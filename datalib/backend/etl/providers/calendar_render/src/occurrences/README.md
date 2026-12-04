@@ -15,6 +15,7 @@ other shape: one row per occurrence, the way Google's
 [[steps]]
 id = "calendar/render_occurrences"
 command = "datalib-step run render_occurrences calendar"
+network = "none"
 inputs = ["calendar/ingest"]
 reads = "pinned"
 

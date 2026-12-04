@@ -9,6 +9,7 @@ type = "google_drive"
 [[steps]]
 id = "google_drive/ingest"
 command = "datalib-step run ingest google_drive"
+network = "any"
 
 [steps.params.api]
 
@@ -17,5 +18,6 @@ command = "datalib-step run ingest google_drive"
 [[steps]]
 id = "google_drive/render_markdown"
 command = "datalib-step run render_markdown google_drive"
+network = "none"
 inputs = ["google_drive/ingest"]
 reads = "pinned"

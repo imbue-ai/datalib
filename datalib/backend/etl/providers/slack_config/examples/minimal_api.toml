@@ -9,11 +9,13 @@ type = "slack"
 [[steps]]
 id = "slack/ingest"
 command = "datalib-step run ingest slack"
+network = "any"
 
 [steps.params.api]
 
 [[steps]]
 id = "slack/render_markdown"
 command = "datalib-step run render_markdown slack"
+network = "none"
 inputs = ["slack/ingest"]
 reads = "pinned"

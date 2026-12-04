@@ -9,6 +9,7 @@ type = "baby_connect"
 [[steps]]
 id = "baby_connect/ingest"
 command = "datalib-step run ingest baby_connect"
+network = "any"
 
 [steps.params.api]
 
@@ -17,6 +18,7 @@ command = "datalib-step run ingest baby_connect"
 [[steps]]
 id = "baby_connect/render_markdown"
 command = "datalib-step run render_markdown baby_connect"
+network = "none"
 inputs = ["baby_connect/ingest"]
 reads = "pinned"
 

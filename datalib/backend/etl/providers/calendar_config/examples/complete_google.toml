@@ -8,6 +8,7 @@ type = "calendar"
 [[steps]]
 id = "calendar/ingest"
 command = "datalib-step run ingest calendar"
+network = "any"
 
 # When to give up on a failing server. The download always backs off and
 # retries; these only decide when to stop.
@@ -38,6 +39,7 @@ until = "+21d"  # last day mirrored, included, the same way; omit for no end. Wi
 [[steps]]
 id = "calendar/render_markdown"
 command = "datalib-step run render_markdown calendar"
+network = "none"
 inputs = ["calendar/ingest"]
 reads = "pinned"
 
@@ -46,6 +48,7 @@ reads = "pinned"
 [[steps]]
 id = "calendar/embed"
 command = "datalib-step run embed calendar"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -57,6 +60,7 @@ locks = ["embedder"]
 [[steps]]
 id = "calendar/render_occurrences"
 command = "datalib-step run render_occurrences calendar"
+network = "none"
 inputs = ["calendar/ingest"]
 reads = "pinned"
 

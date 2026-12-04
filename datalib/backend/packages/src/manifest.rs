@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::{bail, Context, Result};
-use datalib_config::Reads;
+use datalib_config::{Network, Reads};
 use serde::{Deserialize, Serialize};
 
 use crate::platform::{ANY, TARGETS};
@@ -80,8 +80,9 @@ pub struct SourceTemplate {
     pub applets: Vec<AppletTemplate>,
 }
 
-/// What one function's step runs, and the `reads` and `locks` the wizard
-/// writes on it. A manifest writes either the command alone or a table.
+/// What one function's step runs, and the `reads`, `locks` and `network`
+/// the wizard writes on it. A manifest writes either the command alone or
+/// a table; left out, `network` is `"none"`, as on a `[[steps]]` entry.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(from = "StepCommandSpelling")]
 pub struct StepCommand {
@@ -90,6 +91,8 @@ pub struct StepCommand {
     pub reads: Option<Reads>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub locks: Vec<String>,
+    #[serde(default)]
+    pub network: Network,
 }
 
 #[derive(Deserialize)]
@@ -107,6 +110,8 @@ struct StepCommandTable {
     reads: Option<Reads>,
     #[serde(default)]
     locks: Vec<String>,
+    #[serde(default)]
+    network: Network,
 }
 
 impl From<StepCommandSpelling> for StepCommand {
@@ -116,11 +121,13 @@ impl From<StepCommandSpelling> for StepCommand {
                 command,
                 reads: None,
                 locks: Vec::new(),
+                network: Network::None,
             },
             StepCommandSpelling::Table(t) => StepCommand {
                 command: t.command,
                 reads: t.reads,
                 locks: t.locks,
+                network: t.network,
             },
         }
     }

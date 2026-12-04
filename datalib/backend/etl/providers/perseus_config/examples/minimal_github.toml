@@ -9,11 +9,13 @@ type = "perseus"
 [[steps]]
 id = "perseus/ingest"
 command = "datalib-step run ingest perseus"
+network = "any"
 
 [steps.params.github]
 
 [[steps]]
 id = "perseus/render_markdown"
 command = "datalib-step run render_markdown perseus"
+network = "any"
 inputs = ["perseus/ingest"]
 reads = "files"

@@ -10,6 +10,7 @@ type = "linkedin"
 [[steps]]
 id = "linkedin/ingest"
 command = "datalib-step run ingest linkedin"
+network = "any"
 
 [steps.params.export]
 path = "~/Downloads/linkedin-export"  # the unzipped export: the folder of CSVs
@@ -17,6 +18,7 @@ path = "~/Downloads/linkedin-export"  # the unzipped export: the folder of CSVs
 [[steps]]
 id = "linkedin/render_markdown"
 command = "datalib-step run render_markdown linkedin"
+network = "none"
 inputs = ["linkedin/ingest"]
 reads = "pinned"
 
@@ -25,6 +27,7 @@ reads = "pinned"
 [[steps]]
 id = "linkedin/embed"
 command = "datalib-step run embed linkedin"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]

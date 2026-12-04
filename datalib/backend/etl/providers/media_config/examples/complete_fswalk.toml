@@ -9,6 +9,7 @@ type = "media"
 [[steps]]
 id = "media/ingest"
 command = "datalib-step run ingest media"
+network = "any"
 
 [steps.params]
 ignore = ["**/.Trash/**", "**/Thumbnails/**"]  # gitignore-style patterns left out of the
@@ -28,5 +29,6 @@ path = "~/Music"  # the folder to scan
 [[steps]]
 id = "media/render_markdown"
 command = "datalib-step run render_markdown media"
+network = "none"
 inputs = ["media/ingest"]
 reads = "pinned"

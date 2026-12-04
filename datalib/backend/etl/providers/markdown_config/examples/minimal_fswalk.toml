@@ -9,6 +9,7 @@ type = "markdown"
 [[steps]]
 id = "markdown/ingest"
 command = "datalib-step run ingest markdown"
+network = "any"
 
 [steps.params.fswalk]
 path = "~/Documents/Notes"
@@ -16,5 +17,6 @@ path = "~/Documents/Notes"
 [[steps]]
 id = "markdown/render_markdown"
 command = "datalib-step run render_markdown markdown"
+network = "none"
 inputs = ["markdown/ingest"]
 reads = "pinned"

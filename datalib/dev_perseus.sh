@@ -71,6 +71,7 @@ type = "perseus"
 [[steps]]
 id = "perseus/render_markdown"
 command = "datalib-step run render_markdown perseus"
+network = "any"
 reads = "files"
 [steps.params.common]
 input_path = "$PERSEUS_FIXTURE_DIR"
@@ -81,6 +82,7 @@ id = "unified_grid_and_search_index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
+network = "none"
 inputs = ["*/render_markdown"]
 reads = "pinned"
 locks = ["index"]
@@ -88,6 +90,7 @@ locks = ["index"]
 [[steps]]
 id = "perseus/embed"
 command = "datalib-step run embed perseus"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]

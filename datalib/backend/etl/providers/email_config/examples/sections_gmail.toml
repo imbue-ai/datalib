@@ -10,6 +10,7 @@ type = "email"
 [[steps]]
 id = "email/ingest"
 command = "datalib-step run ingest email"
+network = "any"
 
 # Sections add up: what is fetched is the union of them, and a label two
 # sections name goes as far back as either asks. `fetch` replaces
@@ -25,5 +26,6 @@ whole_threads = false   # keep only the messages under these labels; default tru
 [[steps]]
 id = "email/render_markdown"
 command = "datalib-step run render_markdown email"
+network = "none"
 inputs = ["email/ingest"]
 reads = "pinned"

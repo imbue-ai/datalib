@@ -9,6 +9,7 @@ type = "apple_photos"
 [[steps]]
 id = "apple_photos/ingest"
 command = "datalib-step run ingest apple_photos"
+network = "any"
 
 # Which tables and columns to mirror. Globs: `*` and `?` only.
 [steps.params]
@@ -40,5 +41,6 @@ path = "~/Pictures/Photos Library.photoslibrary"
 [[steps]]
 id = "apple_photos/render_markdown"
 command = "datalib-step run render_markdown apple_photos"
+network = "none"
 inputs = ["apple_photos/ingest"]
 reads = "pinned"

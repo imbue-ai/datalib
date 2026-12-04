@@ -8,6 +8,7 @@ type = "pdf"
 [[steps]]
 id = "pdf/ingest"
 command = "datalib-step run ingest pdf"
+network = "any"
 
 [steps.params.fswalk]
 path = "~/Documents/papers"
@@ -15,5 +16,6 @@ path = "~/Documents/papers"
 [[steps]]
 id = "pdf/render_markdown"
 command = "datalib-step run render_markdown pdf"
+network = "none"
 inputs = ["pdf/ingest"]
 reads = "pinned"

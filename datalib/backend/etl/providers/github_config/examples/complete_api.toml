@@ -8,6 +8,7 @@ type = "github"
 [[steps]]
 id = "github/ingest"
 command = "datalib-step run ingest github"
+network = "any"
 
 # When to give up on rate limits. The download always backs off and
 # retries; these only decide when to stop.
@@ -33,6 +34,7 @@ pull_requests = [         # only these PRs, as `owner/repo#NUM` or a github.com 
 [[steps]]
 id = "github/render_markdown"
 command = "datalib-step run render_markdown github"
+network = "none"
 inputs = ["github/ingest"]
 reads = "pinned"
 
@@ -41,6 +43,7 @@ reads = "pinned"
 [[steps]]
 id = "github/embed"
 command = "datalib-step run embed github"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]

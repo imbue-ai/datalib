@@ -41,7 +41,7 @@ noaa = 1
 type = "weather"                  # the group `type` such a source gets
 probe = "bin/probe-weather"       # answers "Check connection"; optional
 [sources.commands]                # the command each function's step runs
-ingest = { command = "bin/fetch-weather", locks = ["noaa"] }
+ingest = { command = "bin/fetch-weather", locks = ["noaa"], network = "any" }
 render_markdown = "bin/render-weather"
 [sources.wizard]                  # its add-source form
 label = "Weather station"
@@ -69,10 +69,13 @@ command = "bin/weather-chart"
   unpacked archive. What each program must do is the step protocol
   (`step_protocol.md`). A command is either the command alone or a
   table: `command`, `reads` (`"pinned"` or `"files"`, as in a
-  `[[steps]]` entry, `config_model.md`) and `locks`, the names of the
-  locks the step holds. The wizard writes `reads` and `locks` on the
+  `[[steps]]` entry, `config_model.md`), `locks`, the names of the
+  locks the step holds, and `network`, `"any"` for a step that reaches
+  the network. The wizard writes `reads`, `locks` and `network` on the
   step as the table gives them; with no `reads`, a step that has inputs
-  gets `reads = "pinned"`.
+  gets `reads = "pinned"`, and with no `network` it gets `"none"`, so
+  its program can open no internet socket (`config_model.md`
+  §"What a step may reach").
 - **`locks`**: each lock a command names, with its slots. A lock a
   command names and `locks` does not is refused. Adding a source writes
   a `[[locks]]` entry with these slots for each lock its steps hold that
@@ -150,6 +153,7 @@ sha256 = "…"   # the manifest's
 [[steps]]
 id = "sfo/ingest"
 command = "system/packages/3f9a1c2e3f9a1c2e/bin/fetch-weather"
+network = "any"
 ```
 
 - `source` is what the person typed, and what "Check for update" looks

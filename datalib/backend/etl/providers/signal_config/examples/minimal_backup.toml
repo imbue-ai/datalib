@@ -12,6 +12,7 @@ type = "signal"
 [[steps]]
 id = "signal/ingest"
 command = "datalib-step run ingest signal"
+network = "any"
 
 [steps.params.backup]
 path = "~/Downloads/signal-backup"
@@ -20,5 +21,6 @@ aep_env_var = "SIGNAL_BACKUP_PASSPHRASE"  # the variable holding the passphrase
 [[steps]]
 id = "signal/render_markdown"
 command = "datalib-step run render_markdown signal"
+network = "none"
 inputs = ["signal/ingest"]
 reads = "pinned"

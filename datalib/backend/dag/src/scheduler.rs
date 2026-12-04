@@ -312,7 +312,13 @@ impl Runner {
             reads: BTreeMap::new(),
         });
         async move {
-            let StepRun::Subprocess { argv, env, params } = &spec.run else {
+            let StepRun::Subprocess {
+                argv,
+                env,
+                params,
+                network,
+            } = &spec.run
+            else {
                 return Err(InvokeError::Failed("not a subprocess step".to_string()));
             };
             let ctx = StepCtx {
@@ -335,6 +341,7 @@ impl Runner {
                 &argv,
                 env,
                 params.as_deref(),
+                *network,
                 &child_env,
                 1,
                 &ctx,
@@ -797,11 +804,17 @@ pub(crate) async fn invoke(
     });
     let res = match run {
         StepRun::InProcess(f) => f(ctx.clone()).await,
-        StepRun::Subprocess { argv, env, params } => {
+        StepRun::Subprocess {
+            argv,
+            env,
+            params,
+            network,
+        } => {
             crate::subprocess::run_subprocess(
                 argv,
                 env,
                 params.as_deref(),
+                *network,
                 child_env,
                 attempt,
                 &ctx,

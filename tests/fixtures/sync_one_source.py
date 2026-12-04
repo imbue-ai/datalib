@@ -43,11 +43,13 @@ type = "{type_str}"
 [[steps]]
 id = "{source_id}/ingest"
 command = "{run.format("ingest")}"
+network = "any"
 params = {ingest_params}
 
 [[steps]]
 id = "{source_id}/render_markdown"
 command = "{run.format("render_markdown")}"
+network = "none"
 inputs = ["{source_id}/ingest"]
 reads = "pinned"
 
@@ -57,6 +59,7 @@ id = "unified_grid_and_search_index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
+network = "none"
 reads = "pinned"
 locks = ["index"]
 inputs = ["*/render_markdown"]

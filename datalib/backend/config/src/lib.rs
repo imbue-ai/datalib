@@ -243,6 +243,43 @@ impl Reads {
     }
 }
 
+/// What a step's process may reach over the network. The runner holds the
+/// process and everything it starts to it (`datalib/backend/step_sandbox`).
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Deserialize,
+    Serialize,
+    strum::EnumString,
+    strum::IntoStaticStr,
+    strum::VariantArray,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum Network {
+    /// Nothing: it cannot open an internet socket, loopback included, or
+    /// look up a name. Unix sockets and pipes still work.
+    #[default]
+    None,
+    /// Whatever the machine reaches.
+    Any,
+}
+
+impl Network {
+    pub fn as_str(self) -> &'static str {
+        self.into()
+    }
+
+    /// `None` for a spelling this build does not know.
+    pub fn parse(s: &str) -> Option<Self> {
+        s.parse().ok()
+    }
+}
+
 /// When a step may start on inputs that are still being written.
 #[derive(
     Debug,
@@ -440,6 +477,8 @@ pub struct StepEntry {
     /// When it may start on inputs still being written. `None` is
     /// [`StartWhen::OnEachSeal`].
     pub start: Option<StartWhen>,
+    /// What it may reach over the network. Left out, nothing.
+    pub network: Network,
 }
 
 /// A `[[steps]]` table exactly as a person writes it. `group` and
@@ -471,6 +510,8 @@ struct StepTable {
     reads: Option<Reads>,
     #[serde(default)]
     start: Option<StartWhen>,
+    #[serde(default)]
+    network: Network,
 }
 
 impl TryFrom<StepTable> for StepEntry {
@@ -503,6 +544,7 @@ impl TryFrom<StepTable> for StepEntry {
             locks: t.locks,
             reads: t.reads,
             start: t.start,
+            network: t.network,
         })
     }
 }
@@ -2058,6 +2100,30 @@ mod tests {
             assert_eq!(json, format!("\"{}\"", v.as_str()), "{v:?}");
             assert_eq!(Reads::parse(v.as_str()), Some(v));
         }
+    }
+
+    #[test]
+    fn network_as_str_matches_the_serde_spelling() {
+        use strum::VariantArray;
+        for &v in Network::VARIANTS {
+            let json = serde_json::to_string(&v).unwrap();
+            assert_eq!(json, format!("\"{}\"", v.as_str()), "{v:?}");
+            assert_eq!(Network::parse(v.as_str()), Some(v));
+        }
+    }
+
+    /// A step that does not say gets no network: a forgotten line is the
+    /// safe one.
+    #[test]
+    fn a_step_that_names_no_network_gets_none() {
+        let step = |extra: &str| -> std::result::Result<StepEntry, String> {
+            let text = format!("id = \"a/b\"\ncommand = \"prog\"\n{extra}");
+            toml::from_str::<StepEntry>(&text).map_err(|e| e.to_string())
+        };
+        assert_eq!(step("").unwrap().network, Network::None);
+        assert_eq!(step("network = \"any\"").unwrap().network, Network::Any);
+        assert_eq!(step("network = \"none\"").unwrap().network, Network::None);
+        assert!(step("network = \"lan\"").is_err());
     }
 
     /// strum and serde spell a verb independently: the config is read
