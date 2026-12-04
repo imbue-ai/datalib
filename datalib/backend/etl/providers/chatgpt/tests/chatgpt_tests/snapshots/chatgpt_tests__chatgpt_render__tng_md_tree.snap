@@ -7,10 +7,7 @@ expression: bundle
 name: "Locate Commander Riker"
 provider: chatgpt
 source_label: "ChatGPT"
-chat_uuid: 00000000-0000-830d-9462-61805b0c632f
 document_uuid: 00000000-0000-830d-9462-61805b0c632f
-display: "Locate Commander Riker"
-account: "data@enterprise.starfleet.test"
 external_id: "68fa0007-fake-7000-8000-positronic0007"
 item_count: 2
 ---
@@ -402,10 +399,7 @@ The fit gives approximately y = 1.014 x² + 0.06 x + 1.07. R² ≈ 0.9997. The r
 name: "Away Team Roster for the Risa Survey"
 provider: chatgpt
 source_label: "ChatGPT"
-chat_uuid: 00000000-0000-8e7d-97c8-4e4753aab413
 document_uuid: 00000000-0000-8e7d-97c8-4e4753aab413
-display: "Away Team Roster for the Risa Survey"
-account: "data@enterprise.starfleet.test"
 external_id: "68fa0006-fake-7000-8000-positronic0006"
 item_count: 2
 ---

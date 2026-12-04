@@ -5,8 +5,8 @@ expression: text
 === google-calendar 00000000-0000-8469-a4a7-5fe4eb1cc14c Senior staff briefing: the Risa survey
 --- chunk 0
 title: Senior staff briefing: the Risa survey | text: Source: Calendar
+In: picard@enterprise.starfleet (Calendar)
 Kind: Event
-Calendar: picard@enterprise.starfleet
 
 Senior staff briefing: the Risa survey
 
@@ -28,8 +28,8 @@ Senior staff briefing: the Risa survey
 
 --- chunk 1
 title: Senior staff briefing: the Risa survey | text: Source: Calendar
+In: picard@enterprise.starfleet (Calendar)
 Kind: Event
-Calendar: picard@enterprise.starfleet
 
 ## Description
 
@@ -38,8 +38,8 @@ Assign the away team and review the survey plan before we reach orbit.
 === google-calendar 00000000-0000-8daa-baaf-c61103cb8308 Captain's holiday
 --- chunk 0
 title: Captain's holiday | text: Source: Calendar
+In: picard@enterprise.starfleet (Calendar)
 Kind: Event
-Calendar: picard@enterprise.starfleet
 
 Captain's holiday
 
@@ -54,7 +54,7 @@ Captain's holiday
 === google-calendar 00000000-0000-8e6c-a67c-4a1985efe94f picard@enterprise.starfleet
 --- chunk 0
 title: picard@enterprise.starfleet | text: Source: Calendar
-Group: People
+In: People
 
 # picard@enterprise.starfleet
 
