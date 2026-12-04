@@ -81,6 +81,8 @@ export function appletToml(applet: BuiltinApplet): string {
     ...(applet.group ? [`group = ${quote(applet.group)}`] : []),
     `id = ${quote(applet.id)}`,
     `command = ${quote(`datalib-applet ${applet.id}`)}`,
+    // None of these fetches anything.
+    `network = "none"`,
   ].join("\n");
 }
 

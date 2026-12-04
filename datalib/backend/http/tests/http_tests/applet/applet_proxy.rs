@@ -197,11 +197,19 @@ workspace = "Home"
 // The client half on its own, against a listener this test owns.
 
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::os::unix::net::UnixListener;
 
-fn one_shot_server(response: &'static [u8]) -> (u16, std::thread::JoinHandle<String>) {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let port = listener.local_addr().unwrap().port();
+/// A fake applet listening on a unix socket in a directory of its own
+/// under `/tmp`, as the gateway places one.
+struct Socket {
+    _dir: tempfile::TempDir,
+    path: std::path::PathBuf,
+}
+
+fn one_shot_server(response: &'static [u8]) -> (Socket, std::thread::JoinHandle<String>) {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let path = dir.path().join("s");
+    let listener = UnixListener::bind(&path).unwrap();
     let handle = std::thread::spawn(move || {
         let (mut sock, _) = listener.accept().unwrap();
         let mut raw = Vec::new();
@@ -241,16 +249,16 @@ fn one_shot_server(response: &'static [u8]) -> (u16, std::thread::JoinHandle<Str
         drop(sock);
         seen
     });
-    (port, handle)
+    (Socket { _dir: dir, path }, handle)
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn forwards_the_callers_content_type_verbatim() {
-    let (port, seen) =
+    let (socket, seen) =
         one_shot_server(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"ok\":true}");
     let resp = tokio::task::spawn_blocking(move || {
         datalib_http::applets::forward(
-            port,
+            &socket.path,
             "POST",
             "/thing?a=1",
             Some("text/csv"),
@@ -281,11 +289,11 @@ async fn forwards_the_callers_content_type_verbatim() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn preserves_an_arbitrary_status_and_type() {
-    let (port, seen) = one_shot_server(
+    let (socket, seen) = one_shot_server(
         b"HTTP/1.1 418 I'm a teapot\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nshort and stout",
     );
     let resp = tokio::task::spawn_blocking(move || {
-        datalib_http::applets::forward(port, "GET", "/teapot", None, b"", None)
+        datalib_http::applets::forward(&socket.path, "GET", "/teapot", None, b"", None)
     })
     .await
     .unwrap()

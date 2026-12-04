@@ -40,11 +40,14 @@ import concurrent.futures
 import datetime
 import hashlib
 import html
+import http.client
 import json
 import os
 import platform
 import re
 import secrets
+import shutil
+import socket
 import sqlite3
 import statistics
 import subprocess
@@ -66,7 +69,9 @@ REPO = Path(__file__).resolve().parent.parent
 
 
 class Applet:
-    """A search applet this script started, asked directly on its port."""
+    """A search applet this script started, asked directly on its unix
+    socket, which is in a directory of its own under `/tmp` since a
+    socket's path is limited to about 100 bytes."""
 
     def __init__(self, binary: str, root: Path, tz: str | None = None):
         self.secret = secrets.token_hex(16)
@@ -80,8 +85,10 @@ class Applet:
         env["DATALIB_APPLET_SECRET_FILE"] = self.secret_file
         env.setdefault("RUST_LOG", "warn")
         env["DATALIB_LOG_FORMAT"] = "json"
+        self.socket_dir = tempfile.mkdtemp(prefix="datalib-", dir="/tmp")
+        self.socket = os.path.join(self.socket_dir, "s")
         self.proc = subprocess.Popen(
-            [binary, "unified_grid_and_search_index", "-p", "0"],
+            [binary, "unified_grid_and_search_index", "--socket", self.socket],
             env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -95,22 +102,25 @@ class Applet:
         )
         self.reader.start()
         for line in self.proc.stdout:
-            if line.startswith("DATALIB_APPLET_PORT="):
-                self.port = int(line.split("=", 1)[1])
+            if line.strip() == "DATALIB_APPLET_READY":
                 break
         else:
-            raise SystemExit(f"{binary} exited without announcing a port")
+            raise SystemExit(f"{binary} exited without saying it was ready")
 
     def get(self, path: str) -> Any:
-        req = urllib.request.Request(
-            f"http://127.0.0.1:{self.port}{path}",
-            headers={"x-datalib-applet-secret": self.secret},
-        )
-        with urllib.request.urlopen(req, timeout=300) as r:
-            worked = sql_work_of(r.headers.get(SQL_WORK_HEADER))
-            if worked:
-                self.worked.append({"at": time.time(), "statements": worked})
-            return json.load(r)
+        conn = UnixHTTPConnection(self.socket, timeout=300)
+        try:
+            conn.request("GET", path, headers={"x-datalib-applet-secret": self.secret})
+            r = conn.getresponse()
+            body = r.read()
+        finally:
+            conn.close()
+        if r.status != 200:
+            raise SystemExit(f"GET {path}: {r.status} {body.decode()}")
+        worked = sql_work_of(r.headers.get(SQL_WORK_HEADER))
+        if worked:
+            self.worked.append({"at": time.time(), "statements": worked})
+        return json.loads(body)
 
     def statements(self, start: float, end: float) -> list[dict[str, Any]]:
         return [s for s in self.logged if start <= s["at"] <= end]
@@ -123,6 +133,20 @@ class Applet:
         self.proc.wait(timeout=30)
         self.reader.join(timeout=30)
         os.unlink(self.secret_file)
+        shutil.rmtree(self.socket_dir, ignore_errors=True)
+
+
+class UnixHTTPConnection(http.client.HTTPConnection):
+    """HTTP to an applet, which listens on a unix socket."""
+
+    def __init__(self, path: str, timeout: float):
+        super().__init__("applet", timeout=timeout)
+        self.socket_path = path
+
+    def connect(self) -> None:
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self.socket_path)
 
 
 class Gateway:

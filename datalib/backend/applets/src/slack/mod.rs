@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -300,7 +299,7 @@ fn channel_response(tree: &Path, channel: &str) -> ChannelResponse {
 
 // Serve mode
 
-pub fn serve(port: u16, params: &serde_json::Value) -> Result<()> {
+pub fn serve(socket: std::path::PathBuf, params: &serde_json::Value) -> Result<()> {
     let tree = str_param(params, "tree")
         .context("params.tree is required: which render_markdown tree this instance reads")?;
     let workspace = str_param(params, "workspace")
@@ -310,17 +309,12 @@ pub fn serve(port: u16, params: &serde_json::Value) -> Result<()> {
         .unwrap_or_else(|| "slack".to_string());
     let tree_path = std::path::PathBuf::from(&tree);
 
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
-        .with_context(|| format!("bind 127.0.0.1:{port}"))?;
-    // `port` may be 0 ("any"), so the bound one is the listener's.
-    let bound = listener
-        .local_addr()
-        .context("read the bound address")?
-        .port();
-    let gate = crate::gate::Gate::from_env(bound)?;
-    tracing::info!(port = bound, tree = %tree, "listening");
-    // Written and bound, in that order — now the gateway may look.
-    crate::print_port(bound);
+    let listener = std::os::unix::net::UnixListener::bind(&socket)
+        .with_context(|| format!("listen on {}", socket.display()))?;
+    let gate = crate::gate::Gate::from_env()?;
+    tracing::info!(socket = %socket.display(), tree = %tree, "listening");
+    // Written and listening, in that order — now the gateway may look.
+    crate::print_ready();
 
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
@@ -332,7 +326,7 @@ pub fn serve(port: u16, params: &serde_json::Value) -> Result<()> {
 }
 
 fn handle(
-    mut stream: TcpStream,
+    mut stream: std::os::unix::net::UnixStream,
     tree: &Path,
     workspace: &str,
     gate: &crate::gate::Gate,
@@ -351,15 +345,14 @@ fn handle(
     };
     let header = |name: &str| header_value(&head, name);
 
-    let (status, body, rows_read) =
-        if !gate.admits(header("host"), header(crate::gate::SECRET_HEADER)) {
-            (401, crate::gate::REFUSAL.to_string(), None)
-        } else {
-            let (answer, rows_read) =
-                datalib_sql_work::counted_blocking(|| answer(tree, workspace, path, query));
-            let (status, body) = answer?;
-            (status, body, rows_read)
-        };
+    let (status, body, rows_read) = if !gate.admits(header(crate::gate::SECRET_HEADER)) {
+        (401, crate::gate::REFUSAL.to_string(), None)
+    } else {
+        let (answer, rows_read) =
+            datalib_sql_work::counted_blocking(|| answer(tree, workspace, path, query));
+        let (status, body) = answer?;
+        (status, body, rows_read)
+    };
 
     let reason = match status {
         200 => "OK",

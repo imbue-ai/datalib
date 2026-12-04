@@ -1,22 +1,39 @@
-//! Holds a step's process, and everything it starts, to what its config
-//! entry's `network` allows. Neither platform's way needs a privilege, and
-//! a child inherits it and cannot drop it.
+//! Holds a step's or an applet's process, and everything it starts, to
+//! what its config entry's `network` allows, and reports each thing a
+//! held process tried and was refused. Neither platform's way needs a
+//! privilege, and a child inherits it and cannot drop it.
 //!
 //! - **macOS**: the command runs under `/usr/bin/sandbox-exec` with a
 //!   profile that refuses every socket but a unix one, and the name
 //!   resolver's unix socket and Mach service, so a name does not resolve.
-//!   macOS cannot put a sandbox inside another, so where the runner is
-//!   told one already holds it (`DATALIB_OUTER_SANDBOX`, Bazel's in a
-//!   test) the command runs as it is.
-//! - **Linux**: a seccomp filter, installed between fork and exec, refuses
+//!   Each refusal carries a tag naming this start, which the kernel's
+//!   report of it repeats; one `log stream` per process reads the reports
+//!   back (`macos.rs`). macOS cannot put a sandbox inside another, so
+//!   where the runner is told one already holds it
+//!   (`DATALIB_OUTER_SANDBOX`, Bazel's in a test) the command runs as it
+//!   is, and nothing is reported.
+//! - **Linux**: a seccomp filter, installed between fork and exec, stops
 //!   creating any socket but a unix one, and `io_uring_setup`, since an
-//!   io_uring can create a socket without the `socket` call.
+//!   io_uring can create a socket without the `socket` call. The filter
+//!   hands each such call to a thread of the parent, which records it and
+//!   refuses it (`linux.rs`). Needs Linux 5.8.
 //!
-//! A refused call fails with `EPERM` ("Operation not permitted").
+//! A refused call fails with `EPERM` ("Operation not permitted"), and the
+//! process carries on however it handles that.
 
 use std::ffi::OsString;
+use std::sync::Arc;
 
 use datalib_config::Network;
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as imp;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as imp;
 
 /// Whether the runner itself already runs inside a sandbox that refuses
 /// the network, which only a mac needs to know.
@@ -36,172 +53,81 @@ impl Outer {
     }
 }
 
-/// The program to start, and its arguments, for a step whose program is
-/// `program`.
-pub fn argv(
-    network: Network,
-    outer: Outer,
-    program: OsString,
-    args: &[String],
-) -> (OsString, Vec<OsString>) {
-    let args = args.iter().map(OsString::from).collect();
-    match network {
-        Network::Any => (program, args),
-        Network::None => none::argv(outer, program, args),
-    }
+/// One thing a held process tried and was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attempt {
+    pub pid: u32,
+    /// The program's name: the file name of its executable on Linux, the
+    /// name the kernel's report gives on a mac.
+    pub program: String,
+    /// The call, as the platform describes it: `socket(AF_INET,
+    /// SOCK_STREAM)` on Linux, `network-outbound remote:*:443` on a mac,
+    /// whose report leaves the address out.
+    pub what: String,
 }
 
-/// Install, in the child about to exec, whatever [`argv`] could not do.
-pub fn hold(cmd: &mut std::process::Command, network: Network) {
-    match network {
-        Network::Any => {}
-        Network::None => none::hold(cmd),
-    }
+type Report = Arc<dyn Fn(Attempt) + Send + Sync>;
+
+/// The hold for one start of one command: made before the start, applied
+/// to its command, then watched once the process runs.
+pub struct Hold {
+    imp: Option<imp::Hold>,
 }
 
-#[cfg(target_os = "macos")]
-mod none {
-    use std::ffi::OsString;
-
-    pub(super) const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
-
-    /// Later rules win over earlier ones.
-    pub(super) const PROFILE: &str = r#"(version 1)
-(allow default)
-(deny network*)
-(allow network* (local unix-socket))
-(allow network* (remote unix-socket))
-(deny network* (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))
-(deny mach-lookup (global-name "com.apple.dnssd.service"))
-"#;
-
-    use super::Outer;
-
-    pub(super) fn argv(
-        outer: Outer,
-        program: OsString,
-        args: Vec<OsString>,
-    ) -> (OsString, Vec<OsString>) {
-        if outer == Outer::RefusesNetwork {
-            return (program, args);
-        }
-        let mut wrapped = vec![OsString::from("-p"), OsString::from(PROFILE), program];
-        wrapped.extend(args);
-        (OsString::from(SANDBOX_EXEC), wrapped)
-    }
-
-    pub(super) fn hold(_cmd: &mut std::process::Command) {}
-}
-
-#[cfg(target_os = "linux")]
-mod none {
-    use std::ffi::OsString;
-    use std::os::unix::process::CommandExt;
-
-    /// A seccomp filter stacks on any a parent installed, so `_outer`
-    /// changes nothing here.
-    pub(super) fn argv(
-        _outer: super::Outer,
-        program: OsString,
-        args: Vec<OsString>,
-    ) -> (OsString, Vec<OsString>) {
-        (program, args)
-    }
-
-    pub(super) fn hold(cmd: &mut std::process::Command) {
-        let filter = filter();
-        // Safety: between fork and exec only async-signal-safe calls may
-        // run. `prctl` is a system call; the filter was built above, before
-        // the fork, and only read here.
-        unsafe {
-            cmd.pre_exec(move || install(&filter));
-        }
-    }
-
-    fn install(filter: &[libc::sock_filter]) -> std::io::Result<()> {
-        let prog = libc::sock_fprog {
-            len: filter.len() as u16,
-            filter: filter.as_ptr() as *mut libc::sock_filter,
+impl Hold {
+    /// On a mac the first hold of a process starts its `log stream` and
+    /// blocks until the stream reads, under a second as measured; an error
+    /// when it does not.
+    pub fn new(network: Network, outer: Outer) -> std::io::Result<Hold> {
+        let imp = match network {
+            Network::Any => None,
+            Network::None => imp::Hold::new(outer)?,
         };
-        // Safety: plain system calls; `prog` points at `filter`, which
-        // outlives both.
-        unsafe {
-            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            if libc::prctl(
-                libc::PR_SET_SECCOMP,
-                libc::SECCOMP_MODE_FILTER,
-                &prog as *const libc::sock_fprog,
-            ) != 0
-            {
-                return Err(std::io::Error::last_os_error());
-            }
-        }
-        Ok(())
+        Ok(Hold { imp })
     }
 
-    // Classic BPF, as `linux/filter.h` and `linux/bpf_common.h` spell it.
-    const BPF_LD_W_ABS: u16 = 0x20;
-    const BPF_JMP_JEQ_K: u16 = 0x15;
-    const BPF_JMP_JGE_K: u16 = 0x35;
-    const BPF_RET_K: u16 = 0x06;
-
-    // Offsets into `struct seccomp_data`: the call's number, the
-    // architecture it was made in, and the low half of its first
-    // argument (both architectures here are little-endian).
-    const NR: u32 = 0;
-    const ARCH: u32 = 4;
-    const ARG0: u32 = 16;
-
-    const ALLOW: u32 = libc::SECCOMP_RET_ALLOW;
-    const REFUSE: u32 = libc::SECCOMP_RET_ERRNO | libc::EPERM as u32;
-
-    #[cfg(target_arch = "x86_64")]
-    const AUDIT_ARCH: u32 = 0xC000_003E;
-    #[cfg(target_arch = "aarch64")]
-    const AUDIT_ARCH: u32 = 0xC000_00B7;
-
-    /// The x32 calls on x86_64 carry this bit; none is allowed.
-    const X32_BIT: u32 = 0x4000_0000;
-
-    fn stmt(code: u16, k: u32) -> libc::sock_filter {
-        libc::sock_filter {
-            code,
-            jt: 0,
-            jf: 0,
-            k,
+    /// The program to start, and its arguments, for a command whose
+    /// program is `program`.
+    pub fn argv(&self, program: OsString, args: &[String]) -> (OsString, Vec<OsString>) {
+        let args = args.iter().map(OsString::from).collect();
+        match &self.imp {
+            None => (program, args),
+            Some(hold) => hold.argv(program, args),
         }
     }
 
-    fn jump(code: u16, k: u32, jt: u8, jf: u8) -> libc::sock_filter {
-        libc::sock_filter { code, jt, jf, k }
+    /// Install, in the child about to exec, whatever [`Hold::argv`] could
+    /// not do.
+    pub fn apply(&self, cmd: &mut std::process::Command) {
+        if let Some(hold) = &self.imp {
+            hold.apply(cmd);
+        }
     }
 
-    /// Allow every call but these, each refused with `EPERM`: any call
-    /// made in another architecture's convention (a 32-bit one, x32),
-    /// `io_uring_setup`, and `socket` for any family but `AF_UNIX`.
-    fn filter() -> Vec<libc::sock_filter> {
-        vec![
-            stmt(BPF_LD_W_ABS, ARCH),
-            jump(BPF_JMP_JEQ_K, AUDIT_ARCH, 1, 0),
-            stmt(BPF_RET_K, REFUSE),
-            stmt(BPF_LD_W_ABS, NR),
-            jump(BPF_JMP_JGE_K, X32_BIT, 0, 1),
-            stmt(BPF_RET_K, REFUSE),
-            jump(BPF_JMP_JEQ_K, libc::SYS_io_uring_setup as u32, 0, 1),
-            stmt(BPF_RET_K, REFUSE),
-            jump(BPF_JMP_JEQ_K, libc::SYS_socket as u32, 0, 3),
-            stmt(BPF_LD_W_ABS, ARG0),
-            jump(BPF_JMP_JEQ_K, libc::AF_UNIX as u32, 1, 0),
-            stmt(BPF_RET_K, REFUSE),
-            stmt(BPF_RET_K, ALLOW),
-        ]
+    /// Once the process has started: call `report` for each attempt it or
+    /// a process it started makes, on a thread of this crate's. Reports
+    /// keep coming until the [`Watch`] is dropped, and on a mac for two
+    /// seconds after, since the system log is that late. An error means
+    /// the process is still held, and its attempts go unreported.
+    pub fn watch(self, report: impl Fn(Attempt) + Send + Sync + 'static) -> std::io::Result<Watch> {
+        let imp = match self.imp {
+            None => None,
+            Some(hold) => Some(hold.watch(Arc::new(report))?),
+        };
+        Ok(Watch { _imp: imp })
     }
+}
+
+pub struct Watch {
+    _imp: Option<imp::Watch>,
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
     use super::*;
 
     /// Set to the network the child runs with, by [`run_child`].
@@ -249,28 +175,78 @@ mod tests {
         }
     }
 
-    /// Run this binary's `sandbox_child` as the runner runs a step: its
-    /// argv through [`argv`], its `Command` through [`hold`].
-    fn run_child(network: Network) -> String {
-        let exe = std::env::current_exe().unwrap();
-        let args = [
-            "--exact",
-            "tests::sandbox_child",
-            "--ignored",
-            "--nocapture",
-        ]
-        .map(String::from);
-        let (program, args) = argv(network, Outer::No, exe.into_os_string(), &args);
+    struct Ran {
+        out: String,
+        ok: bool,
+        err: String,
+        pid: u32,
+        attempts: Arc<Mutex<Vec<Attempt>>>,
+        _watch: Watch,
+    }
+
+    impl Ran {
+        /// The attempts reported once one matches `wanted`, or a failure
+        /// naming what came.
+        fn attempts_once(&self, wanted: impl Fn(&Attempt) -> bool) -> Vec<Attempt> {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                let attempts = self.attempts.lock().unwrap().clone();
+                if attempts.iter().any(&wanted) {
+                    return attempts;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "no such attempt reported in 30 s; reported: {attempts:#?}"
+                );
+                std::thread::park_timeout(Duration::from_millis(50));
+            }
+        }
+    }
+
+    /// Run `program` as the runner runs a step: its argv through
+    /// [`Hold::argv`], its `Command` through [`Hold::apply`], then
+    /// watched.
+    fn run_held(network: Network, program: &Path, args: &[&str]) -> Ran {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        let hold = Hold::new(network, Outer::No).unwrap();
+        let (program, args) = hold.argv(program.as_os_str().to_owned(), &args);
         let mut cmd = std::process::Command::new(program);
-        cmd.args(args).env(CHILD, network.as_str());
-        hold(&mut cmd, network);
-        let out = cmd.output().unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
+        cmd.args(args)
+            .env(CHILD, network.as_str())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        hold.apply(&mut cmd);
+        let child = cmd.spawn().unwrap();
+        let pid = child.id();
+        let attempts = Arc::new(Mutex::new(Vec::new()));
+        let into = attempts.clone();
+        let watch = hold.watch(move |a| into.lock().unwrap().push(a)).unwrap();
+        let out = child.wait_with_output().unwrap();
+        Ran {
+            out: String::from_utf8_lossy(&out.stdout).into_owned(),
+            ok: out.status.success(),
+            err: String::from_utf8_lossy(&out.stderr).into_owned(),
+            pid,
+            attempts,
+            _watch: watch,
+        }
+    }
+
+    /// This binary's `sandbox_child`, held to `network`.
+    fn run_child(network: Network) -> Ran {
+        let exe = std::env::current_exe().unwrap();
+        let ran = run_held(
+            network,
+            &exe,
+            &[
+                "--exact",
+                "tests::sandbox_child",
+                "--ignored",
+                "--nocapture",
+            ],
         );
-        String::from_utf8_lossy(&out.stdout).into_owned()
+        assert!(ran.ok, "{}", ran.err);
+        ran
     }
 
     /// A step with no network cannot open an internet socket, not even on
@@ -278,7 +254,7 @@ mod tests {
     /// program still work. On a mac it cannot look a name up either.
     #[test]
     fn a_step_with_no_network_cannot_open_an_internet_socket() {
-        let out = run_child(Network::None);
+        let out = run_child(Network::None).out;
         let mut want = vec![
             "unix ok",
             "loopback-bind refused",
@@ -294,18 +270,48 @@ mod tests {
         }
     }
 
-    /// The control for the test above: the same child, with the network.
+    /// A refused attempt is reported, naming the process that made it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_refused_attempt_is_reported_with_its_process() {
+        let ran = run_child(Network::None);
+        let bind = "socket(AF_INET, SOCK_STREAM)";
+        let attempts = ran.attempts_once(|a| a.what == bind);
+        let found = attempts.iter().find(|a| a.what == bind).expect("matched");
+        assert_eq!(found.pid, ran.pid, "{attempts:#?}");
+        assert!(!found.program.is_empty(), "{attempts:#?}");
+    }
+
+    /// The same on a mac, where only a program of Apple's has its first
+    /// refusal logged (`macos.rs`), so the held program is `nc`.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_refused_attempt_is_reported_with_its_process() {
+        let ran = run_held(
+            Network::None,
+            Path::new("/usr/bin/nc"),
+            &["-z", "127.0.0.1", "9"],
+        );
+        let wanted = |a: &Attempt| a.program == "nc" && a.what.starts_with("network-outbound");
+        let attempts = ran.attempts_once(wanted);
+        let found = attempts.iter().find(|a| wanted(a)).expect("matched");
+        assert_eq!(found.pid, ran.pid, "{attempts:#?}");
+    }
+
+    /// The control for the tests above: the same child, with the network,
+    /// and nothing to report.
     #[test]
     fn a_step_with_any_network_can() {
-        let out = run_child(Network::Any);
+        let ran = run_child(Network::Any);
         for line in [
             "unix ok",
             "loopback-bind ok",
             "loopback-connect ok",
             "child ok",
         ] {
-            assert!(out.contains(line), "want {line:?} in:\n{out}");
+            assert!(ran.out.contains(line), "want {line:?} in:\n{}", ran.out);
         }
+        assert!(ran.attempts.lock().unwrap().is_empty());
     }
 
     /// Inside a sandbox the runner was told of, a mac starts the command
@@ -315,16 +321,51 @@ mod tests {
     #[test]
     fn inside_an_outer_sandbox_a_mac_starts_the_command_as_it_is() {
         let args = ["run".to_string()];
-        let (program, wrapped) = argv(Network::None, Outer::RefusesNetwork, "prog".into(), &args);
+        let hold = Hold::new(Network::None, Outer::RefusesNetwork).unwrap();
+        let (program, wrapped) = hold.argv("prog".into(), &args);
         assert_eq!(
             (program, wrapped),
             (OsString::from("prog"), vec![OsString::from("run")])
         );
-        let (program, wrapped) = argv(Network::None, Outer::No, "prog".into(), &args);
-        assert_eq!(program, OsString::from(none::SANDBOX_EXEC));
+        let hold = Hold::new(Network::None, Outer::No).unwrap();
+        let (program, wrapped) = hold.argv("prog".into(), &args);
+        assert_eq!(program, OsString::from(macos::SANDBOX_EXEC));
         assert_eq!(
             wrapped[2..],
             [OsString::from("prog"), OsString::from("run")]
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_report_reads_as_its_process_and_call() {
+        let tag = "datalib-network-hold:1-2-3";
+        let msg =
+            format!("Sandbox: Python Helper(13556) deny(1) network-outbound remote:*:9\n{tag}");
+        assert_eq!(
+            macos::parse_report(&msg),
+            Some((
+                tag.to_string(),
+                Attempt {
+                    pid: 13556,
+                    program: "Python Helper".into(),
+                    what: "network-outbound remote:*:9".into(),
+                }
+            ))
+        );
+        assert_eq!(
+            macos::parse_report(&format!(
+                "2 duplicate reports for Sandbox: node(7) deny(1) network-bind local:*:0\n{tag}"
+            )),
+            Some((
+                tag.to_string(),
+                Attempt {
+                    pid: 7,
+                    program: "node".into(),
+                    what: "network-bind local:*:0".into(),
+                }
+            ))
+        );
+        assert_eq!(macos::parse_report(&format!("Sandbox: a b\n{tag}")), None);
     }
 }
