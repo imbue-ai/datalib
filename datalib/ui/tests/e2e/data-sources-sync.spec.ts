@@ -46,7 +46,6 @@ import {
   statusOf,
   statusWord,
   TABLE_ROWS,
-  TERMINAL,
   untilTheSecondTurns,
   expectSyncEverything,
   SAVE_ANSWERED,

@@ -27,7 +27,6 @@ props.ctx.setTitle("Sources");
 props.ctx.setHelp(SOURCES_HELP);
 
 const {
-  cardEl,
   banner,
   busy,
   parseError,

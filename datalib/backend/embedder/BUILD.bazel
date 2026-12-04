@@ -11,6 +11,9 @@ cc_library(
     copts = [
         "-O2",
         "-fPIC",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
     ],
     cxxopts = ["-std=c++17"],
     deps = ["@llama_cpp//:llama"],

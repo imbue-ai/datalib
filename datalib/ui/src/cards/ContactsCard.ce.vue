@@ -29,7 +29,6 @@ import {
   mergeContacts,
   movesPeople,
   people,
-  type NormalizedContact,
 } from "./contacts";
 import {
   contactSortKey,

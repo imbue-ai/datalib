@@ -23,7 +23,6 @@ import {
   savedConfig,
   nameCell,
   expandGroup,
-  pickRowMenu,
   pipelineRow as row,
   readRow,
   rowMenuEntry,
