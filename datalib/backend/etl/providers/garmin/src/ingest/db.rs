@@ -9,6 +9,7 @@ use datalib_etl::bulk::bulk_upsert_in_tx;
 use datalib_etl::doltlite_raw::{self as dr};
 use datalib_etl_web::coverage::{self, Span};
 use datalib_etl_web::owed::{self, Listed};
+use datalib_time::IsoOffsetTimestamp;
 
 use super::schema_raw::{full_ddl, ActivityRow, FILE_KIND_FIT, LADDER};
 use datalib_sql::{sql, sql_id, Sql};
@@ -124,6 +125,7 @@ impl RawDb {
         &self,
         rows: &[ActivityRow],
         enumerated: Option<&Enumerated>,
+        now: &IsoOffsetTimestamp,
     ) -> Result<usize> {
         let gone = match enumerated {
             Some(e) => {
@@ -139,9 +141,8 @@ impl RawDb {
             }
             None => Vec::new(),
         };
-        let now = datalib_time::IsoOffsetTimestamp::now_local();
         let mut tx = self.pool().begin().await?;
-        bulk_upsert_in_tx(&mut tx, rows, &now).await?;
+        bulk_upsert_in_tx(&mut tx, rows, now).await?;
         if let Some(e) = enumerated {
             let edges: Vec<String> = gone
                 .iter()
@@ -213,6 +214,7 @@ impl RawDb {
         &self,
         activity_files: bool,
         wellness_files: bool,
+        now: &IsoOffsetTimestamp,
     ) -> Result<()> {
         for (on, table, owner, what) in [
             (
@@ -261,7 +263,7 @@ impl RawDb {
                 .execute(&mut *tx)
                 .await?;
                 owed::delete_gone(&mut tx, table, id).await?;
-                dr::record_object_error(&mut tx, table, id, &err).await?;
+                dr::record_object_error(&mut tx, table, id, &err, now).await?;
             }
             tx.commit().await?;
             self.set_marker(&marker, "done").await?;

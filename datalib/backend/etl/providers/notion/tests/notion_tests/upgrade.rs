@@ -130,9 +130,15 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
         ("users", PICARD),
         ("notion_attachments", edge_a.as_str()),
     ] {
-        dr::record_object_attempt(&mut tx, table, id, None)
-            .await
-            .unwrap();
+        dr::record_object_attempt(
+            &mut tx,
+            table,
+            id,
+            None,
+            &datalib_time::IsoOffsetTimestamp::now_local(),
+        )
+        .await
+        .unwrap();
     }
     for (table, id, err) in [
         ("pages", SICKBAY, "comments: HTTP 500"),
@@ -141,9 +147,15 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
         ("users", RIKER, "HTTP 500"),
         ("notion_attachments", edge_b.as_str(), "HTTP 500"),
     ] {
-        dr::record_object_error(&mut tx, table, id, err)
-            .await
-            .unwrap();
+        dr::record_object_error(
+            &mut tx,
+            table,
+            id,
+            err,
+            &datalib_time::IsoOffsetTimestamp::now_local(),
+        )
+        .await
+        .unwrap();
     }
     tx.commit().await.unwrap();
     let edited = datalib_time::parse_strict(EDITED).unwrap();

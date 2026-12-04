@@ -5958,8 +5958,8 @@ table. Its bytes are in `blobs.sqlite`, in `cas_objects`, under
 
 ### `markdown_scan_meta`
 
-One row, keyed by the source's id: where the scan ran. Render builds each
-note's `file://` link from it.
+One row, keyed by the source's id: where the scan ran. Render builds the
+link to each note's file from it.
 
 | column | what it holds |
 |---|---|

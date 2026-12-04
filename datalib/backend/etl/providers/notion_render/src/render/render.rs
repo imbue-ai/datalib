@@ -65,7 +65,7 @@ use datalib_etl_notion::ingest::schema_raw::TreeKind;
 ///      node its `datalib:node/…` name, not a `/chat/` or `/name/` path.
 /// v24: a remote image or video the body loads is linked by its key.
 /// v26: the account is one card under the source's `People`.
-pub const RENDER_VERSION: u32 = 26;
+pub const RENDER_VERSION: u32 = 27;
 pub fn notion_url(page_id: &str) -> String {
     format!("https://www.notion.so/{}", page_id.replace('-', ""))
 }
@@ -102,7 +102,7 @@ fn page_front(title: &str, document_uuid: &str, page_id: &str, page: &Value) -> 
         .plain("document_uuid", document_uuid)
         .text("page_id", page_id)
         .text_if("created_at", field("created_time"))
-        .text_if("last_edited_at", field("last_edited_time"))
+        .text_if("modified_at", field("last_edited_time"))
         .text_if("source_url", field("url"))
         .plain("source_label", "Notion")
 }
@@ -309,13 +309,13 @@ fn names_of(v: Option<&Value>) -> String {
 /// comment.
 fn thread_sections(
     stanza: &str,
-    page_title: &str,
+    name: &str,
     members: &[&Value],
     anchor: Option<&str>,
     author_of: &dyn Fn(&Value) -> Option<Handle>,
 ) -> (Front, Vec<Section>) {
     let front = Front::new()
-        .text("name", page_title)
+        .name("name", name)
         .plain("source_label", "Notion");
     let mut out = front.draw();
     // A comment names the block it hangs off and carries no quote of
@@ -477,7 +477,7 @@ pub fn render_notion(
         let ThreadDocument {
             discussion_uuid,
             document_uuid,
-            page_title,
+            name,
             inputs,
             ..
         } = doc;
@@ -492,7 +492,7 @@ pub fn render_notion(
             .map(String::as_str);
         let emails = inputs.lookup("users", &parsed.user_emails);
         let author_of = |c: &Value| comment_author_handle(c, emails);
-        let (front, sections) = thread_sections(stanza, page_title, members, anchor, &author_of);
+        let (front, sections) = thread_sections(stanza, name, members, anchor, &author_of);
         let rows = doc.rows.clone();
         on_doc_complete(RenderedDocument {
             text_hash_blake3: None,
@@ -539,12 +539,12 @@ mod tests {
 
     fn thread_markdown(
         stanza: &str,
-        page_title: &str,
+        name: &str,
         members: &[&Value],
         anchor: Option<&str>,
         author_of: &dyn Fn(&Value) -> Option<Handle>,
     ) -> String {
-        join(&thread_sections(stanza, page_title, members, anchor, author_of).1)
+        join(&thread_sections(stanza, name, members, anchor, author_of).1)
     }
 
     /// A page links an upload by its key, and the key resolves to the bytes
@@ -570,6 +570,7 @@ mod tests {
                 .to_string(),
                 ..Default::default()
             }],
+            &datalib_time::IsoOffsetTimestamp::now_local(),
         )
         .await
         .unwrap();

@@ -49,9 +49,14 @@ impl Fixture {
     async fn ingest(&self) -> Result<Option<String>> {
         let db = RawDb::open(&dr::db_path_for(&self.raw)).await?;
         let store = &db;
-        let fetched = run_problems::collecting(db.pool(), &StopFlag::new(), |found| async move {
-            ingest::fetch(&self.beeper, store, true, &Progress::noop(), &found).await
-        })
+        let fetched = run_problems::collecting(
+            db.pool(),
+            &StopFlag::new(),
+            &datalib_time::IsoOffsetTimestamp::now_local(),
+            |found| async move {
+                ingest::fetch(&self.beeper, store, true, &Progress::noop(), &found).await
+            },
+        )
         .await;
         let commit = match fetched {
             Ok(_) => dr::commit_run(db.pool(), "test: beeper download").await,
@@ -234,8 +239,8 @@ async fn each_room_renders_one_document() -> Result<()> {
         "{march}"
     );
     assert!(
-        march.contains("project: \"tng-picard-account-uuid\""),
-        "{march}"
+        !march.contains("\nproject: "),
+        "the account is the tree's, not the front matter's: {march}"
     );
     let riker = md_of(&docs, "Google Chat", "");
     assert!(

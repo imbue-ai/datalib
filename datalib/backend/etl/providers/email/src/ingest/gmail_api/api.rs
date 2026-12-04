@@ -12,7 +12,7 @@ use tracing::{debug, warn};
 
 use datalib_etl::upstream::Upstream;
 use datalib_etl_web::http::{
-    default_retryability, latchkey_curl_classified, parse_retry_after, percent_encode, HttpError,
+    json_api_retryability, latchkey_curl_classified, parse_retry_after, percent_encode, HttpError,
     HttpRequest, HttpResponse, HttpService, LatchkeySettings, Retryability,
 };
 
@@ -200,7 +200,7 @@ fn gmail_retryability(resp: &HttpResponse) -> Retryability {
     if resp.status == 500 {
         return Retryability::Retry { retry_after: None };
     }
-    default_retryability(resp)
+    json_api_retryability(resp)
 }
 
 fn is_rate_limited(resp: &HttpResponse) -> bool {

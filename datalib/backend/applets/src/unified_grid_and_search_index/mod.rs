@@ -1710,7 +1710,8 @@ async fn with_said(
                         datalib_uri::Name::Group { .. }
                         | datalib_uri::Name::Step { .. }
                         | datalib_uri::Name::Applet { .. }
-                        | datalib_uri::Name::Annotation { .. },
+                        | datalib_uri::Name::Annotation { .. }
+                        | datalib_uri::Name::File { .. },
                     )
                     | None => {}
                 }

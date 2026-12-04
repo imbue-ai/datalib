@@ -63,6 +63,7 @@ async fn the_tng_fixture_ingests_and_renders() {
         cache: cache.clone(),
         progress: Progress::default(),
         control: DownloadControl::default(),
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     };
 
     let s = fetch(opts()).await.unwrap();
@@ -324,6 +325,7 @@ async fn a_sync_reports_the_files_it_reads_and_counts_them_done() {
             cache: cache.clone(),
             progress: Progress::new(counts),
             control: DownloadControl::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         })
     };
 
@@ -378,6 +380,7 @@ async fn a_render_reads_a_page_at_a_time_and_only_what_changed() {
             cache: cache.clone(),
             progress: Progress::default(),
             control: DownloadControl::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         })
         .await
         .unwrap();
@@ -490,6 +493,7 @@ async fn a_remote_image_a_message_loads_is_listed_and_drawn_by_its_key() {
             cache: cache.clone(),
             progress: Progress::default(),
             control: DownloadControl::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         })
         .await
         .unwrap();

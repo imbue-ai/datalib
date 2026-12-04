@@ -195,10 +195,9 @@ fn place(source_id: &str, kind: Kind, m_uuid: &str, rows: &mut [GridRow]) -> Vec
 
 /// Front matter, and the text every document opens with: the front
 /// matter drawn, then the title.
-fn head(m_uuid: &str, source_id: &str, title: &str, created_at: Option<&str>) -> (Front, String) {
+fn head(m_uuid: &str, title: &str, created_at: Option<&str>) -> (Front, String) {
     let front = Front::new()
         .plain("document_uuid", m_uuid)
-        .plain("source_id", source_id)
         .plain("provider", Provider::Garmin)
         .name("name", title)
         .text_if("created_at", created_at);
@@ -335,7 +334,7 @@ fn render_family(
     let modified_at = day_iso(days, last);
 
     let charts = time_series::family_charts(source_id, family, days);
-    let (front, mut body) = head(&m_uuid, source_id, &title, created_at.as_deref());
+    let (front, mut body) = head(&m_uuid, &title, created_at.as_deref());
     let _ = writeln!(body, "**{}:** {latest}\n", stamp_text_html(last));
     for ids in &charts {
         let _ = writeln!(body, "{}\n", time_series_chart(ids));
@@ -390,7 +389,6 @@ fn render_daily_log(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resu
     let last = days.keys().next_back().cloned();
     let (front, opening) = head(
         &m_uuid,
-        source_id,
         &title,
         first.as_deref().and_then(|d| day_iso(days, d)).as_deref(),
     );
@@ -475,7 +473,7 @@ fn render_activity(
     let device = a
         .device_id()
         .and_then(|id| device_names.get(id.as_str()).map(|n| n.to_string()));
-    let (front, mut body) = head(&m_uuid, source_id, &name, created_at.as_deref());
+    let (front, mut body) = head(&m_uuid, &name, created_at.as_deref());
     if a.fit_blake3.is_some() {
         let ids = time_series::activity_chart(source_id, &a.id);
         let _ = writeln!(body, "{}\n", time_series_chart(&ids));
@@ -519,7 +517,7 @@ fn render_listings(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resul
         .map(|a| (a.id.as_str(), a.name()))
         .collect();
     let activity_name = |id: &str| names.get(id).cloned();
-    let (front, opening) = head(&m_uuid, source_id, &title, None);
+    let (front, opening) = head(&m_uuid, &title, None);
     let mut body = Pieces::new();
     body.push_str(&opening);
     let mut lines = Vec::new();
@@ -592,7 +590,7 @@ fn render_markdown(parsed: &ParsedGarmin, source_id: &str, m_uuid: &str) -> (Fro
     let created_at = parsed
         .latest_weigh_in()
         .and_then(|w| iso(w.timestamp_gmt_ms));
-    let (front, opening) = head(m_uuid, source_id, &title, created_at.as_deref());
+    let (front, opening) = head(m_uuid, &title, created_at.as_deref());
     let mut out = Pieces::new();
     out.push_str(&opening);
     render_weight_section(&mut out, parsed, source_id);

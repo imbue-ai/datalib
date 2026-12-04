@@ -177,6 +177,7 @@ impl Rig for Carddav {
                 ..Default::default()
             },
             sealer: None,
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         });
         playback::scope(&self.playback, download).await.map(|_| ())
     }

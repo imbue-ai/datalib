@@ -876,7 +876,8 @@ conversation it predates.
 Each conversation is one document, grid `kind` `Chat`. Each message is a
 row: `User Input` (what the account typed), `LLM Response` (by the
 message's model), `LLM Thinking` (reasoning shown as a summary) and
-`Tool Call` (tool and system messages). A conversation held in a ChatGPT
+`Tool Result` (what a tool gave back) and `System` (a system message,
+such as the custom instructions). A conversation held in a ChatGPT
 Project or custom GPT sits in a container row of kind `ChatGPT Project`
 or `Custom GPT`, which has no name. Nothing is rendered as a time
 series or occurrences.
@@ -1056,8 +1057,8 @@ stored as a task is one `Chat` document too; each Project is one
 document of kind `Project`, with a `Project Knowledge` section per
 knowledge document. Inside a conversation, each message and each
 thinking or tool step is a row: `User Input` (what the account typed),
-`LLM Response` (by the conversation's model), `LLM Thinking` and `Tool
-Call`. A conversation in a Project sits inside that Project, which
+`LLM Response` (by the conversation's model), `LLM Thinking`, `Tool
+Call` and `Tool Result`. A conversation in a Project sits inside that Project, which
 `project:` finds by name. A conversation or a Project the API
 downloaded sits under its organization, a node of kind `Claude
 Organization` that `org:` finds by name; one from an export names no
@@ -1439,7 +1440,7 @@ From `.vcf` files (`vcf`):
   `Contact`; a group card (vCard 4 `KIND:group`, or Apple's and
   Fastmail's `X-ADDRESSBOOKSERVER-KIND:GROUP`) renders as `Contact
   group`. Each card is its own document, under its address book where
-  the raw store names one: a node of kind `Address book`, whose name the
+  the raw store names one: a node of kind `Address Book`, whose name the
   grid's In column shows. Nothing else is rendered: no time series, no
   occurrences.
 - **The raw store** is `<data_root>/<source id>/ingest/entities.doltlite_db`.
@@ -2174,7 +2175,7 @@ latchkey auth set github -H "Authorization: Bearer $(pbpaste)"
 
 ### Reading the copy
 
-One rendered document per pull request, holding its description, reviews, general comments and inline review comments. In the grid, the pull request's own row has `kind = "GitHub PR"` and carries the description, so the description has no row of its own. Each comment gets a row of its own: `"GitHub Review"` for a review, `"GitHub PR Comment"` for a comment in the pull request's conversation, and `"GitHub Review Comment"` for an inline comment on the diff. Every row of one pull request shares its `document_uuid`, and the pull request sits under its repository, a node of kind `GitHub repository` that `project:` finds by its full name. Nothing is rendered as a time series or as occurrences.
+One rendered document per pull request, holding its description, reviews, general comments and inline review comments. In the grid, the pull request's own row has `kind = "GitHub PR"` and carries the description, so the description has no row of its own. Each comment gets a row of its own: `"GitHub Review"` for a review, `"GitHub PR Comment"` for a comment in the pull request's conversation, and `"GitHub Review Comment"` for an inline comment on the diff. Every row of one pull request shares its `document_uuid`, and the pull request sits under its repository, a node of kind `GitHub Repository` that `project:` finds by its full name. Nothing is rendered as a time series or as occurrences.
 
 The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`. `pull_requests` holds one row per pull request. Its comments are in `issue_comments`, `pr_reviews` and `pr_review_comments`, each joined to it on `(repo_full_name, pr_number)`.
 
@@ -2209,7 +2210,7 @@ latchkey auth set gitlab -H "PRIVATE-TOKEN: $(pbpaste)"
 
 ### Reading the copy
 
-One rendered document per merge request, with its description and its discussions unrolled into separate notes. In the grid, the merge request's own row has `kind = "GitLab MR"` and carries the description. Each note a person wrote gets a row of its own: `"GitLab Inline Note"` for a note on the diff, and `"GitLab Discussion Note"` for any other note. Every note after the first in a discussion is a reply to that first note. Every row of one merge request shares its `document_uuid`, and the merge request sits under its project, a node of kind `GitLab project` that `project:` finds by its full path. Nothing is rendered as a time series or as occurrences.
+One rendered document per merge request, with its description and its discussions unrolled into separate notes. In the grid, the merge request's own row has `kind = "GitLab MR"` and carries the description. Each note a person wrote gets a row of its own: `"GitLab Inline Note"` for a note on the diff, and `"GitLab Discussion Note"` for any other note. Every note after the first in a discussion is a reply to that first note. Every row of one merge request shares its `document_uuid`, and the merge request sits under its project, a node of kind `GitLab Project` that `project:` finds by its full path. Nothing is rendered as a time series or as occurrences.
 
 The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`. `merge_requests` holds one row per merge request. Its notes are not in a table of their own. Each `discussions` row is one thread, and the thread's notes are in the row's `payload` under `notes`, joined to the merge request on `(project_full_path, mr_iid)`. Use `json_each(payload, '$.notes')` to read them one by one, and skip notes whose `system` is true to get what a person wrote.
 
@@ -3449,8 +3450,7 @@ shows a profile only to someone signed in.
   conversations.
 - **Who is "me"**: your posts and comments are written as "Me" under the
   primary address in `email_addresses` (else the first listed, else your
-  name from `profile`); that label is also the `account` in each
-  conversation's and post's front matter.
+  name from `profile`).
   In messages nothing marks you: find your messages by your own profile
   link in `SENDER PROFILE URL`.
 
@@ -3535,8 +3535,9 @@ file has changed or gone.
   `source_label` `Markdown`. Its title is the file name without `.md`
   or `.markdown`; its front matter carries `source_path` (the path
   under the folder) and `modified_at`. The grid row's `source_url` is a
-  `file://` link to the note on disk, or none when `fswalk.path` names
-  the folder relative to the library, and its `modified_at` is the
+  `file://` link to the note on disk, or a `datalib:file/<path>` link
+  when `fswalk.path` names the folder relative to the library, and its
+  `modified_at` is the
   file's mtime; it has no `created_at`. No time series, no occurrences.
 - **Each heading starts a section of the page**, with a 🔗 that copies
   a link to it. Only `#` headings do; text underlined with `===` or
@@ -3720,7 +3721,7 @@ scanned, image-only PDF is recorded (`needs_ocr = 1` in the source's
 - **A first scan reads every PDF in full; later scans read only new or changed files.** A file whose size, modified time, change time, inode and device match the last scan is not opened again. Cause: Datalib's own implementation.
 - **A scan cannot be stopped part way, and a scan that is killed keeps nothing.** Nothing is committed until the whole tree is done, so a killed scan leaves the copy as the previous scan left it. Cause: Datalib's own implementation.
 - **`since` has no effect.** Every scan covers the whole tree. Cause: Datalib's own implementation.
-- **Rendered rows hold this computer's absolute path.** A grid row's `source_url` is a `file://` URL, so moving the folder changes every row, and two computers indexing the same files produce different rows. Cause: Datalib's own implementation, deliberate (it is what lets the app reveal the file).
+- **Rendered rows hold this computer's absolute path when `fswalk.path` is absolute.** A grid row's `source_url` is then a `file://` URL, so moving the folder changes every row, and two computers indexing the same files produce different rows. A folder inside the library, named relative to it, gives `datalib:file/<path>` links instead, which do not change when the library moves. Cause: Datalib's own implementation, deliberate (it is what lets the app reveal the file).
 
 ### Reading the copy
 

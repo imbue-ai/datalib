@@ -168,7 +168,7 @@ impl Ctx<'_> {
         let Some(token) = answer.get("sync_token").and_then(Value::as_str) else {
             anyhow::bail!("Todoist's /sync answered with no sync_token, so nothing was stored");
         };
-        let now = IsoOffsetTimestamp::now_local();
+        let now = self.found.now().clone();
         let tx = self.writes.tx().await?;
         let mut n = 0;
         for kind in SYNCED {
@@ -293,7 +293,7 @@ impl Ctx<'_> {
                     .is_some_and(|h| h.satisfies(&db::version_of(r)))
             })
             .collect();
-        let now = IsoOffsetTimestamp::now_local();
+        let now = self.found.now().clone();
         let tx = self.writes.tx().await?;
         let n = db::write(tx, COMPLETED_ITEMS, &changed, Stamp::Fetched, &now).await?;
         for r in &changed {
@@ -325,8 +325,14 @@ fn records_of(kind: Kind, answer: &Value) -> Vec<Value> {
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| download(opts, found))
-        .await
+    let now = opts
+        .now
+        .clone()
+        .unwrap_or_else(IsoOffsetTimestamp::now_local);
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
+        download(opts, found)
+    })
+    .await
 }
 
 async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
@@ -336,11 +342,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
         "since": opts.sync.since,
     });
     let run = DownloadRun::start(&found, db.pool(), &run_config).await?;
-    let now = opts
-        .now
-        .clone()
-        .unwrap_or_else(IsoOffsetTimestamp::now_local);
-    let now = windows::stamp(now.to_unix_millis()).expect("now is a representable instant");
+    let now = windows::stamp(found.now().to_unix_millis()).expect("now is a representable instant");
     let mut ctx = Ctx {
         opts: &opts,
         found: &found,

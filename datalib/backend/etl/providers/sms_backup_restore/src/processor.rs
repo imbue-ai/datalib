@@ -59,6 +59,7 @@ impl DataProcessor for SmsIngest {
                 input_path: self.input_path.clone(),
                 progress: ctx.progress.clone(),
                 control: ctx.control.clone(),
+                now: ctx.run_now()?,
             })
             .await?;
             Ok(format!(

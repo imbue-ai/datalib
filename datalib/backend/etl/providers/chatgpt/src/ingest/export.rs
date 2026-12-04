@@ -100,7 +100,8 @@ pub struct IngestSummary {
 #[instrument(skip_all, fields(export = %opts.input_path.display()))]
 pub async fn ingest(opts: IngestOptions) -> Result<IngestSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
-    run_problems::collecting(&pool, &stop, |found| read_export(opts, found)).await
+    let now = datalib_time::parse_strict(&opts.now).context("run-pinned now")?;
+    run_problems::collecting(&pool, &stop, &now, |found| read_export(opts, found)).await
 }
 
 async fn read_export(opts: IngestOptions, found: RunProblems) -> Result<IngestSummary> {
@@ -130,7 +131,7 @@ async fn read_export(opts: IngestOptions, found: RunProblems) -> Result<IngestSu
     drop(conversations);
     attachments(&opts, &mut archive, &files, &mut summary, &found).await?;
     if !opts.control.stop.requested() {
-        mark_read(&opts.db, &scan, &changes).await?;
+        mark_read(&opts.db, &scan, &changes, found.now()).await?;
     }
     Ok(summary)
 }
@@ -153,10 +154,15 @@ async fn changes_since_last_read(opts: &IngestOptions) -> Result<(Scan, Changes)
 
 /// Stamped only once the whole export has been read, so a run cut off
 /// partway reads it all again.
-async fn mark_read(db: &RawDb, scan: &Scan, changes: &Changes) -> Result<()> {
+async fn mark_read(
+    db: &RawDb,
+    scan: &Scan,
+    changes: &Changes,
+    now: &datalib_time::IsoOffsetTimestamp,
+) -> Result<()> {
     let mut tx = db.pool().begin().await.context("begin export stamp tx")?;
     for f in &scan.files {
-        file_checkpoint::record_file(&mut tx, EXPORT_SCOPE, f).await?;
+        file_checkpoint::record_file(&mut tx, EXPORT_SCOPE, f, now).await?;
     }
     for rel in changes.gone() {
         file_checkpoint::delete_file_stamp(&mut tx, EXPORT_SCOPE, rel).await?;
@@ -230,7 +236,7 @@ async fn conversations_in_one_tx(
     .await?;
     let has_me = db.load_me().await?.is_some();
 
-    let now = datalib_time::parse_strict(&opts.now).context("run-pinned now")?;
+    let now = found.now().clone();
     opts.progress.set_length(Some(listed.len() as u64));
     let mut tx = db.pool().begin().await.context("begin export ingest tx")?;
     if let (Some(user), false) = (user, has_me) {
@@ -248,7 +254,7 @@ async fn conversations_in_one_tx(
         }
         db.store_conversation(&mut tx, &parse_conversation(&l.key, c)?)
             .await?;
-        owed::hold(&mut tx, CONVERSATIONS, &l.key, l.version.as_deref()).await?;
+        owed::hold(&mut tx, CONVERSATIONS, &l.key, l.version.as_deref(), &now).await?;
         summary.conversations += 1;
     }
     if opts.reading == Reading::FillGaps {
@@ -372,11 +378,11 @@ async fn attachments(
         };
         batch.push((edge, bytes));
         if batch_bytes >= BLOB_BATCH_BYTES {
-            store_blobs(db, std::mem::take(&mut batch)).await?;
+            store_blobs(db, std::mem::take(&mut batch), found.now()).await?;
             batch_bytes = 0;
         }
     }
-    store_blobs(db, batch).await?;
+    store_blobs(db, batch, found.now()).await?;
     // Beside `api`, the API run that follows fetches them.
     if summary.not_in_export > 0 && opts.reading == Reading::Snapshot {
         found.phase(
@@ -442,7 +448,11 @@ enum Bytes {
     Read(Vec<u8>, Option<String>),
 }
 
-async fn store_blobs(db: &RawDb, batch: Vec<(Listed, Bytes)>) -> Result<()> {
+async fn store_blobs(
+    db: &RawDb,
+    batch: Vec<(Listed, Bytes)>,
+    now: &datalib_time::IsoOffsetTimestamp,
+) -> Result<()> {
     if batch.is_empty() {
         return Ok(());
     }
@@ -465,7 +475,14 @@ async fn store_blobs(db: &RawDb, batch: Vec<(Listed, Bytes)>) -> Result<()> {
             Bytes::Read(..) => &stored[edge.key.as_str()],
         };
         db.store_blob(&mut tx, &edge.key, blake3).await?;
-        owed::hold(&mut tx, ATTACHMENTS, &edge.key, edge.version.as_deref()).await?;
+        owed::hold(
+            &mut tx,
+            ATTACHMENTS,
+            &edge.key,
+            edge.version.as_deref(),
+            now,
+        )
+        .await?;
     }
     tx.commit().await.context("commit export blobs tx")?;
     Ok(())

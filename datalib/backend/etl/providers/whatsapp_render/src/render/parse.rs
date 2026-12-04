@@ -508,8 +508,6 @@ async fn parse_async(
             display: ch.display,
             named_after: ch.named_after,
             author: None,
-            account: None,
-            project: None,
             external_id: Some(chat_id.natural_key),
             source_url: None,
             upstream_account: None,

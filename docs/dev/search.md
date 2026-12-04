@@ -43,7 +43,9 @@ the `unified_grid_and_search_index` step alone:
   from.
   `term_kinds` gives the word for each number in `terms.kind`
   (`SearchTermKind`), and `edge_kinds` the word for each in
-  `edges.kind`.
+  `edges.kind`. A number missing from `term_kinds` was given once and
+  retired, and is never given again: 5 was a name the row showed (its
+  channel, its account), which the nodes above the row now hold.
 - `search_fts`, `search_sections`, `search_documents`: the keyword index.
   One row per *piece* of a document, a message or a stretch of a page; the
   postings and where each piece falls, never the text.

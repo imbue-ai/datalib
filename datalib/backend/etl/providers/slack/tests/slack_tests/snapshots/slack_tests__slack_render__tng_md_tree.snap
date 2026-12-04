@@ -7,10 +7,7 @@ expression: bundle
 name: "Mr. Data, status report."
 provider: slack
 source_label: "Slack"
-chat_uuid: 00000000-0000-8317-9ef9-393bf7346f79
 document_uuid: 00000000-0000-8317-9ef9-393bf7346f79
-display: "Mr. Data, status report."
-account: "picard@enterprise.starfleet"
 external_id: "C_BRIDGE#12604000100.000100"
 item_count: 3
 ---
@@ -51,10 +48,7 @@ Set a course, Mr. Data. Warp factor five.
 name: "Captain, the away team roster is ready for your review."
 provider: slack
 source_label: "Slack"
-chat_uuid: 00000000-0000-83bc-ae17-f15c9ea6dbb3
 document_uuid: 00000000-0000-83bc-ae17-f15c9ea6dbb3
-display: "Captain, the away team roster is ready for your review."
-account: "picard@enterprise.starfleet"
 external_id: "D_RIKER#12604000900.000900"
 item_count: 1
 ---
@@ -79,10 +73,7 @@ Captain, the away team roster is ready for your review.
 name: "I recommend raising shields, Captain."
 provider: slack
 source_label: "Slack"
-chat_uuid: 00000000-0000-85ce-ad38-deac11f57f93
 document_uuid: 00000000-0000-85ce-ad38-deac11f57f93
-display: "I recommend raising shields, Captain."
-account: "picard@enterprise.starfleet"
 external_id: "C_BRIDGE#12604000400.000400"
 item_count: 1
 ---
@@ -103,10 +94,7 @@ I recommend raising shields, Captain.
 name: "@Jean-Luc Picard, I must object to beaming down unarmed."
 provider: slack
 source_label: "Slack"
-chat_uuid: 00000000-0000-86e8-a93e-c2df52701153
 document_uuid: 00000000-0000-86e8-a93e-c2df52701153
-display: "@Jean-Luc Picard, I must object to beaming down unarmed."
-account: "picard@enterprise.starfleet"
 external_id: "G_AWAYTEAM#12604000903.000903"
 item_count: 1
 ---
@@ -131,10 +119,7 @@ item_count: 1
 name: "Anyone up for poker tonight?"
 provider: slack
 source_label: "Slack"
-chat_uuid: 00000000-0000-8752-b0c1-474a169fdb3c
 document_uuid: 00000000-0000-8752-b0c1-474a169fdb3c
-display: "Anyone up for poker tonight?"
-account: "picard@enterprise.starfleet"
 external_id: "C_TENFWD#12604000600.000600"
 item_count: 2
 ---
@@ -167,10 +152,7 @@ I do not understand the appeal of this Earth game.
 name: "Long-range sensor sweep 🛰️ *complete*"
 provider: slack
 source_label: "Slack"
-chat_uuid: 00000000-0000-8856-b2d7-ca58cf9370ca
 document_uuid: 00000000-0000-8856-b2d7-ca58cf9370ca
-display: "Long-range sensor sweep 🛰️ *complete*"
-account: "picard@enterprise.starfleet"
 external_id: "C_ENG#12604000450.000450"
 item_count: 1
 ---
@@ -205,10 +187,7 @@ Sensor array 3 · Stardate 47988.1
 name: "Warp core efficiency at 99.7%."
 provider: slack
 source_label: "Slack"
-chat_uuid: 00000000-0000-8948-9dff-ce3daf102bd8
 document_uuid: 00000000-0000-8948-9dff-ce3daf102bd8
-display: "Warp core efficiency at 99.7%."
-account: "picard@enterprise.starfleet"
 external_id: "C_ENG#12604000500.000500"
 item_count: 1
 ---
@@ -236,10 +215,7 @@ Main Engineering · Stardate 47988.1
 name: "New combadge prototypes — thoughts?"
 provider: slack
 source_label: "Slack"
-chat_uuid: 00000000-0000-8a4c-aff9-7a14aadb2344
 document_uuid: 00000000-0000-8a4c-aff9-7a14aadb2344
-display: "New combadge prototypes — thoughts?"
-account: "picard@enterprise.starfleet"
 external_id: "C_BRIDGE#12604000700.000700"
 item_count: 1
 ---
@@ -272,10 +248,7 @@ New combadge prototypes — thoughts?
 name: "Noted, Mr. Worf. Phasers on stun."
 provider: slack
 source_label: "Slack"
-chat_uuid: 00000000-0000-8ad6-bdfa-3f1529359a94
 document_uuid: 00000000-0000-8ad6-bdfa-3f1529359a94
-display: "Noted, Mr. Worf. Phasers on stun."
-account: "picard@enterprise.starfleet"
 external_id: "G_AWAYTEAM#12604000904.000904"
 item_count: 1
 ---
@@ -296,10 +269,7 @@ Noted, Mr. Worf. Phasers on stun.
 name: "Thank you, Number One. Make it so."
 provider: slack
 source_label: "Slack"
-chat_uuid: 00000000-0000-8c74-8f5e-10f7cfb23eb4
 document_uuid: 00000000-0000-8c74-8f5e-10f7cfb23eb4
-display: "Thank you, Number One. Make it so."
-account: "picard@enterprise.starfleet"
 external_id: "D_RIKER#12604000901.000901"
 item_count: 1
 ---
@@ -325,10 +295,7 @@ Thank you, Number One. Make it so.
 name: "Sir, I have completed my analysis of the Romulan signature."
 provider: slack
 source_label: "Slack"
-chat_uuid: 00000000-0000-8c86-9536-e7d7234af0ca
 document_uuid: 00000000-0000-8c86-9536-e7d7234af0ca
-display: "Sir, I have completed my analysis of the Romulan signature."
-account: "picard@enterprise.starfleet"
 external_id: "D_DATA#12604000902.000902"
 item_count: 1
 ---
@@ -360,10 +327,7 @@ Sensor analysis attached
 name: "Captain's Log, Stardate 47988.1."
 provider: slack
 source_label: "Slack"
-chat_uuid: 00000000-0000-8d68-b7dc-08d9ae2795f6
 document_uuid: 00000000-0000-8d68-b7dc-08d9ae2795f6
-display: "Captain's Log, Stardate 47988.1."
-account: "picard@enterprise.starfleet"
 external_id: "C_BRIDGE#12604000800.000800"
 item_count: 1
 ---

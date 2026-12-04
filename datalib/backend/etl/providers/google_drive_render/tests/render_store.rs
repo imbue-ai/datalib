@@ -136,7 +136,13 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         Vec::new(),
     );
     let mut tx = db.pool().begin().await.unwrap();
-    store_captures(&mut tx, &[&doc, &sheet]).await.unwrap();
+    store_captures(
+        &mut tx,
+        &[&doc, &sheet],
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     // The Doc was captured in no folder and has since moved into one in a
     // shared drive.
@@ -149,6 +155,7 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
             file_parents: vec![json!({"id": DOC, "parents": ["1Logs"]})],
             shortcuts: 0,
         },
+        &datalib_time::IsoOffsetTimestamp::now_local(),
     )
     .await
     .unwrap();
@@ -204,7 +211,7 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
     places.sort();
     assert_eq!(
         places,
-        vec![("Folder", Some("Logs")), ("Shared drive", Some("Bridge"))]
+        vec![("Folder", Some("Logs")), ("Shared Drive", Some("Bridge"))]
     );
     assert_eq!(
         md.rows[0].place_uuid,

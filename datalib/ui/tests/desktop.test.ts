@@ -68,32 +68,51 @@ describe("revealInFileManager", () => {
   });
 });
 
+const ROOT = "/Users/picard/Datalib";
+
 describe("filePathFromUrl", () => {
+  it("puts a file in the library under the library's folder", () => {
+    const link = "datalib:file/inputs/tng_notes/Bridge/Warp%20core.md";
+    expect(filePathFromUrl(link, ROOT)).toBe(
+      "/Users/picard/Datalib/inputs/tng_notes/Bridge/Warp core.md",
+    );
+    expect(filePathFromUrl(link, "C:\\Datalib\\")).toBe(
+      "C:\\Datalib\\inputs\\tng_notes\\Bridge\\Warp core.md",
+    );
+  });
+
+  /** The library's folder is not known yet, or the link climbs out of it. */
+  it("puts nothing anywhere it cannot place under the library", () => {
+    expect(filePathFromUrl("datalib:file/notes/log.md", null)).toBeNull();
+    expect(filePathFromUrl("datalib:file/notes/../../etc/passwd", ROOT)).toBeNull();
+    expect(filePathFromUrl("datalib:doc/00000000-0000-8000-a000-000000000001", ROOT)).toBeNull();
+  });
+
   it("decodes a plain file URL", () => {
-    expect(filePathFromUrl("file:///corpus/a/b.pdf")).toBe("/corpus/a/b.pdf");
+    expect(filePathFromUrl("file:///corpus/a/b.pdf", ROOT)).toBe("/corpus/a/b.pdf");
   });
 
   it("round-trips a percent-encoded '#', which Rust always encodes", () => {
     // Real filename from the corpus this was built against. Passing the
     // raw URL to the reveal IPC would hunt for a file named `...%23...`.
     const url = "file:///c/Imbue%20Mail%20-%20New%20Order%20%23%20101445654.pdf";
-    expect(filePathFromUrl(url)).toBe("/c/Imbue Mail - New Order # 101445654.pdf");
+    expect(filePathFromUrl(url, ROOT)).toBe("/c/Imbue Mail - New Order # 101445654.pdf");
   });
 
   it("round-trips non-ASCII", () => {
-    expect(filePathFromUrl("file:///c/%E6%97%A5%E6%9C%AC.pdf")).toBe("/c/日本.pdf");
+    expect(filePathFromUrl("file:///c/%E6%97%A5%E6%9C%AC.pdf", ROOT)).toBe("/c/日本.pdf");
   });
 
   it("returns null for http(s) URLs so web rows keep Open source", () => {
-    expect(filePathFromUrl("https://claude.ai/chat/abc")).toBeNull();
-    expect(filePathFromUrl("http://localhost:8080/x")).toBeNull();
+    expect(filePathFromUrl("https://claude.ai/chat/abc", ROOT)).toBeNull();
+    expect(filePathFromUrl("http://localhost:8080/x", ROOT)).toBeNull();
   });
 
   it("returns null for a bare path", () => {
     // The shape the pdf provider used to emit; must not be mistaken for
     // a local file, or the menu would offer to reveal nothing.
-    expect(filePathFromUrl("engineering/warp_core_manual.pdf")).toBeNull();
-    expect(filePathFromUrl("")).toBeNull();
+    expect(filePathFromUrl("engineering/warp_core_manual.pdf", ROOT)).toBeNull();
+    expect(filePathFromUrl("", ROOT)).toBeNull();
   });
 });
 

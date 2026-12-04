@@ -103,6 +103,7 @@ impl RawDb {
 pub async fn store_captures(
     tx: &mut Transaction<'static, Sqlite>,
     captures: &[&Capture],
+    now: &IsoOffsetTimestamp,
 ) -> Result<()> {
     let edges: Vec<CapturePartRow> = captures
         .iter()
@@ -118,16 +119,15 @@ pub async fn store_captures(
         })
         .collect();
 
-    let now = IsoOffsetTimestamp::now_local();
     let files: Vec<&Split<FileRow>> = captures.iter().map(|c| &c.file).collect();
-    upsert_split(tx, FILES, &files, &now).await?;
+    upsert_split(tx, FILES, &files, now).await?;
     let revisions: Vec<&Split<RevisionRow>> = captures.iter().flat_map(|c| &c.revisions).collect();
-    upsert_split(tx, REVISIONS, &revisions, &now).await?;
+    upsert_split(tx, REVISIONS, &revisions, now).await?;
     let comments: Vec<&Split<CommentRow>> = captures.iter().flat_map(|c| &c.comments).collect();
-    upsert_split(tx, COMMENTS, &comments, &now).await?;
+    upsert_split(tx, COMMENTS, &comments, now).await?;
     let rows: Vec<&Split<CaptureRow>> = captures.iter().map(|c| &c.row).collect();
-    upsert_split(tx, CAPTURES, &rows, &now).await?;
-    bulk_upsert_in_tx(tx, &edges, &now).await
+    upsert_split(tx, CAPTURES, &rows, now).await?;
+    bulk_upsert_in_tx(tx, &edges, now).await
 }
 
 /// The folders and shared drives one run listed, as Drive gave them,
@@ -145,7 +145,11 @@ pub struct Places {
 /// Upsert every listed folder, drive and file's parents in one
 /// transaction. Each run lists them all, so an unchanged one is a no-op
 /// write and its sidecar keeps the stamp of the run that first saw it.
-pub async fn store_places(pool: &SqlitePool, places: &Places) -> Result<()> {
+pub async fn store_places(
+    pool: &SqlitePool,
+    places: &Places,
+    now: &IsoOffsetTimestamp,
+) -> Result<()> {
     let rows = |items: &[Value]| -> Result<Vec<WirePayload>> {
         items
             .iter()
@@ -170,11 +174,10 @@ pub async fn store_places(pool: &SqlitePool, places: &Places) -> Result<()> {
         .into_iter()
         .map(|p| FileParentsRow { id_and_payload: p })
         .collect();
-    let now = IsoOffsetTimestamp::now_local();
     let mut tx = pool.begin().await.context("begin storing folders")?;
-    bulk_upsert_first_seen_in_tx(&mut tx, &folders, &now).await?;
-    bulk_upsert_first_seen_in_tx(&mut tx, &drives, &now).await?;
-    bulk_upsert_first_seen_in_tx(&mut tx, &file_parents, &now).await?;
+    bulk_upsert_first_seen_in_tx(&mut tx, &folders, now).await?;
+    bulk_upsert_first_seen_in_tx(&mut tx, &drives, now).await?;
+    bulk_upsert_first_seen_in_tx(&mut tx, &file_parents, now).await?;
     tx.commit().await.context("store folders and drives")
 }
 
@@ -236,6 +239,7 @@ pub async fn store_revision_exports(
     tx: &mut Transaction<'static, Sqlite>,
     cas: &BlobCas,
     exports: &[&RevisionExport],
+    now: &IsoOffsetTimestamp,
 ) -> Result<()> {
     let inserts: Vec<CasInsert<'_, String>> = exports
         .iter()
@@ -257,7 +261,7 @@ pub async fn store_revision_exports(
             blake3: stored.get(&e.id).cloned(),
         })
         .collect();
-    bulk_upsert_in_tx(tx, &edges, &IsoOffsetTimestamp::now_local()).await
+    bulk_upsert_in_tx(tx, &edges, now).await
 }
 
 /// Upsert the rows, then put each one's volatile half in its sidecar,

@@ -32,7 +32,7 @@ pub fn sample_profile() -> RenderProfile {
     RenderProfile {
         provider: Provider::Claude,
         source_label: "Claude".to_string(),
-        chat_kind: datalib_schema::kinds::Kind::new("Chat"),
+        chat_kind: crate::kinds::CHAT,
         message_kind: datalib_schema::kinds::Kind::new("Message"),
         reaction_kind: datalib_schema::kinds::Kind::new("Reaction"),
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
@@ -105,7 +105,7 @@ fn text(uuid: &str, author: &str, at: i64, body: &str) -> NormalizedChatItem {
 
 fn aside(uuid: &str, at: i64, body: &str) -> NormalizedChatItem {
     NormalizedChatItem {
-        kind_label: Some(datalib_schema::kinds::Kind::new("Tool Call")),
+        kind_label: Some(crate::kinds::TOOL_CALL),
         is_aside: true,
         branch: Vec::new(),
         ..text(uuid, "claude-opus-5", at, body)
@@ -124,8 +124,6 @@ fn chat(id: &str, display: &str, items: Vec<NormalizedChatItem>) -> NormalizedCh
         display: display.to_string(),
         title: Some(display.to_string()),
         author: None,
-        account: Some("acct-1701".to_string()),
-        project: None,
         external_id: Some(format!("upstream-{id}")),
         upstream_account: None,
         source_url: Some(format!("https://example.invalid/chat/{id}")),

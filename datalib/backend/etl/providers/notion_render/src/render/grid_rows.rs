@@ -323,7 +323,8 @@ pub struct ThreadDocument {
     /// The id datalib minted for it: the document's `document_uuid`.
     pub document_uuid: String,
     pub page_uuid: String,
-    pub page_title: String,
+    /// The thread's name, as its row has it.
+    pub name: String,
     /// The block this thread hangs off, when it hangs off one. Render
     /// resolves it to the quoted text via `ParsedNotion::anchor_text`.
     pub anchor_block_uuid: Option<String>,
@@ -486,7 +487,7 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
             document_uuid,
             discussion_uuid: disc_id.clone(),
             page_uuid: page_id,
-            page_title: title,
+            name,
             anchor_block_uuid: parent_block_id.clone(),
             inputs,
             rows,
@@ -565,7 +566,7 @@ mod tests {
         assert_eq!(docs.threads.len(), 1);
         let t = &docs.threads[0];
         assert_eq!(t.page_uuid, "p1");
-        assert_eq!(t.page_title, "Standup Notes");
+        assert_eq!(t.rows[0].name.as_ref(), Some(&t.name));
         // thread row + one row per comment, oldest first
         assert_eq!(t.rows.len(), 3);
         assert_eq!(t.rows[0].uuid, t.document_uuid);

@@ -1018,11 +1018,6 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.agent_sessions_render.count_records_by_transcript */ SELECT transcript_id, count(*) FROM records GROUP BY transcript_id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
 statement = "/* sql:slack.list_listed_users_with_error */ SELECT u.id FROM users u JOIN users_bookkeeping b ON b.id = u.id WHERE u.payload IS NOT NULL AND b.last_error IS NOT NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download reads what it holds of every user to work out what it owes (`datalib_etl_web::owed`)."

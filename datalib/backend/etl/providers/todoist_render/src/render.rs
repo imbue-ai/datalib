@@ -35,7 +35,8 @@ use crate::store::{flag, str_of, uid_of, Store};
 /// v5: a due date, a deadline or a "completed" Todoist wrote in `Z` keeps
 ///     it.
 /// v6: a project's own node names no account, as its row names none.
-pub const RENDER_VERSION: u32 = 6;
+/// v7: kinds in Title Case (`Todoist Section`).
+pub const RENDER_VERSION: u32 = 7;
 
 pub const SOURCE_LABEL: &str = "Todoist";
 
@@ -538,8 +539,8 @@ fn front(facts: &ProjectFacts, project: Option<&Value>) -> Front {
         .text("source_label", SOURCE_LABEL)
         .plain("document_uuid", &facts.id.uuid)
         .text("project_id", &facts.project_id);
-    for k in ["created_at", "updated_at"] {
-        front = front.text_if(k, project.and_then(|p| str_of(p, k)));
+    for (key, upstream) in [("created_at", "created_at"), ("modified_at", "updated_at")] {
+        front = front.text_if(key, project.and_then(|p| str_of(p, upstream)));
     }
     front.text("source_url", &facts.url)
 }

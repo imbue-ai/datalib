@@ -642,7 +642,9 @@ async fn record_shape(pool: &SqlitePool, shape: &datalib_store_meta::Shape) -> R
 /// What replacing one document looks its old rows up by, in every store
 /// that holds documents. Without them each document's `DELETE` scans the
 /// whole table, and a full render is quadratic in the store's size.
-/// Apart from `GRID_ROWS_INDEXES`, which are the search bar's.
+/// Apart from `GRID_ROWS_INDEXES`, which are the search bar's. In the grid
+/// index `grid_rows_by_document` is a prefix of `grid_rows_in_document`,
+/// but that one is a read index, dropped while a large build runs.
 pub(crate) const DOCUMENT_LOOKUP_INDEXES: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS grid_rows_by_document ON grid_rows (document_uuid)",
     "CREATE INDEX IF NOT EXISTS edges_by_src_document ON edges (src_document_uuid)",
@@ -2392,7 +2394,6 @@ async fn apply_source(
                     store_tree: Some(store_tree),
                     indexed_at_utc: now.utc.clone(),
                     tz_offset: now.tz_offset.clone(),
-                    documents_applied: documents as i64,
                 },
             )
             .await?;
@@ -2854,7 +2855,8 @@ pub async fn delete_documents(write_lock: &WriteLock, document_uuids: &[String])
 /// thousands of them.
 pub(crate) const DELETE_DOCUMENT_GRID_ROWS: Sql = sql!(
     "etl.render.grid.delete_grid_rows_of_documents",
-    "DELETE FROM grid_rows WHERE document_uuid IN (SELECT value FROM json_each(?)) RETURNING uuid"
+    "DELETE FROM grid_rows INDEXED BY grid_rows_by_document \
+     WHERE document_uuid IN (SELECT value FROM json_each(?)) RETURNING uuid"
 );
 /// A render store's nodes the documents hold.
 const DELETE_DOCUMENT_NODES: Sql = sql!(
@@ -2873,7 +2875,8 @@ pub(crate) const DELETE_NODE_ROWS: Sql = sql!(
 pub(crate) const DELETE_DOCUMENTS: &[Sql] = &[
     sql!(
         "etl.render.grid.delete_edges_of_documents",
-        "DELETE FROM edges WHERE src_document_uuid IN (SELECT value FROM json_each(?))"
+        "DELETE FROM edges INDEXED BY edges_by_src_document \
+         WHERE src_document_uuid IN (SELECT value FROM json_each(?))"
     ),
     sql!(
         "etl.render.grid.delete_filings_of_documents",
@@ -3987,8 +3990,8 @@ mod shape_tests {
         .await
         .unwrap();
         test_sql!(
-            "INSERT INTO source_cursors (source_id, store_commit, indexed_at_utc, documents_applied) \
-             VALUES ('claude_web', 'c1', '2026-11-26T00:00:00Z', 1)"
+            "INSERT INTO source_cursors (source_id, store_commit, indexed_at_utc) \
+             VALUES ('claude_web', 'c1', '2026-11-26T00:00:00Z')"
         )
         .query()
         .execute(&pool)

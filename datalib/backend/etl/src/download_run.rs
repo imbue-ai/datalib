@@ -44,13 +44,15 @@ impl DownloadRun {
                 tracing::warn!(error = %format!("{e:#}"), "head read at run start failed");
                 None
             });
-        let run_id = start_run(pool, config).await?;
+        let now = found.now().clone();
+        let run_id = start_run(pool, config, &now).await?;
         let cursors_before = scope_state::snapshot(pool).await.unwrap_or_else(|e| {
             tracing::warn!(error = %format!("{e:#}"), "scope_state snapshot at start failed");
             HashMap::new()
         });
         found.open_run(OpenRun {
             run_id,
+            now,
             started: std::time::Instant::now(),
             head_at_start,
             cursors_before,
@@ -76,6 +78,7 @@ impl DownloadRun {
 
 pub(crate) struct OpenRun {
     run_id: i64,
+    now: datalib_time::IsoOffsetTimestamp,
     started: std::time::Instant,
     /// HEAD before this run wrote anything, and the `from_ref` the
     /// `deltas` summary is measured against. It has to be the run's own
@@ -127,7 +130,7 @@ impl OpenRun {
                 map.insert("error".into(), Value::from(format!("{e:#}")));
             }
         }
-        if let Err(e) = finish_run(pool, self.run_id, status, &summary_json).await {
+        if let Err(e) = finish_run(pool, self.run_id, status, &summary_json, &self.now).await {
             tracing::warn!(
                 run_id = self.run_id,
                 error = %format!("{e:#}"),
@@ -242,6 +245,10 @@ fn is_safe_identifier(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn now() -> datalib_time::IsoOffsetTimestamp {
+        datalib_time::parse_strict("2369-04-15T00:00:00+00:00").unwrap()
+    }
     use serde_json::json;
 
     use datalib_sql::{test_sql, test_sql_id, Sql};
@@ -296,7 +303,7 @@ mod tests {
             async move {
                 let stop = crate::stop::StopFlag::new();
                 let (store, ran) = (pool.clone(), stop.clone());
-                crate::run_problems::collecting(&pool, &stop, |found| async move {
+                crate::run_problems::collecting(&pool, &stop, &now(), |found| async move {
                     let run = DownloadRun::start(&found, &store, &json!({})).await?;
                     end(&found, &ran);
                     run.summarize(&DummySummary { new: 0, skipped: 0 });
@@ -326,7 +333,7 @@ mod tests {
         let (pool, _dir) = fresh_pool().await;
         let store = &pool;
         let stop = crate::stop::StopFlag::new();
-        crate::run_problems::collecting(&pool, &stop, |found| async move {
+        crate::run_problems::collecting(&pool, &stop, &now(), |found| async move {
             let run = DownloadRun::start(&found, store, &json!({"k": "v"})).await?;
             run.summarize(&DummySummary { new: 7, skipped: 3 });
             Ok(())
@@ -366,7 +373,7 @@ mod tests {
 
         let store = &pool;
         let stop = crate::stop::StopFlag::new();
-        crate::run_problems::collecting(&pool, &stop, |found| async move {
+        crate::run_problems::collecting(&pool, &stop, &now(), |found| async move {
             let run = DownloadRun::start(&found, store, &json!({"k": "v"})).await?;
             test_sql!("INSERT INTO sync_scope_state (scope, last_seen_at_utc) VALUES (?, ?)")
                 .query()
@@ -409,11 +416,11 @@ mod tests {
         let (pool, _dir) = fresh_pool().await;
         // No collector closes a run opened on these, as none closes a
         // killed one.
-        let killed = DownloadRun::start(&RunProblems::unwritten(), &pool, &json!({}))
+        let killed = DownloadRun::start(&RunProblems::unwritten(&now()), &pool, &json!({}))
             .await
             .unwrap()
             .run_id();
-        let next = DownloadRun::start(&RunProblems::unwritten(), &pool, &json!({}))
+        let next = DownloadRun::start(&RunProblems::unwritten(&now()), &pool, &json!({}))
             .await
             .unwrap()
             .run_id();
@@ -432,7 +439,7 @@ mod tests {
         let (pool, _dir) = fresh_pool().await;
         let store = &pool;
         let stop = crate::stop::StopFlag::new();
-        let ran = crate::run_problems::collecting(&pool, &stop, |found| async move {
+        let ran = crate::run_problems::collecting(&pool, &stop, &now(), |found| async move {
             let run = DownloadRun::start(&found, store, &json!({"k": "v"})).await?;
             // Even on error, the partial summary the provider populated
             // before the failure is preserved — that's what makes
@@ -457,7 +464,7 @@ mod tests {
         let (pool, _dir) = fresh_pool().await;
         let store = &pool;
         let stop = crate::stop::StopFlag::new();
-        let ran = crate::run_problems::collecting(&pool, &stop, |found| async move {
+        let ran = crate::run_problems::collecting(&pool, &stop, &now(), |found| async move {
             let _run = DownloadRun::start(&found, store, &json!({})).await?;
             anyhow::bail!("the account listing failed");
             #[allow(unreachable_code)]
@@ -530,7 +537,7 @@ mod tests {
 
         let store = &pool;
         let stop = crate::stop::StopFlag::new();
-        crate::run_problems::collecting(&pool, &stop, |found| async move {
+        crate::run_problems::collecting(&pool, &stop, &now(), |found| async move {
             let run = DownloadRun::start(&found, store, &json!({})).await?;
             for i in 0..4 {
                 test_sql!("INSERT INTO notes (id, body) VALUES (?, ?)")
@@ -582,7 +589,7 @@ mod tests {
         for sealed_after_the_problem in [true, false] {
             let store = &pool;
             let stop = crate::stop::StopFlag::new();
-            crate::run_problems::collecting(&pool, &stop, |found| async move {
+            crate::run_problems::collecting(&pool, &stop, &now(), |found| async move {
                 let run = DownloadRun::start(&found, store, &json!({})).await?;
                 found.listing(
                     &format!("channels sealed={sealed_after_the_problem}"),

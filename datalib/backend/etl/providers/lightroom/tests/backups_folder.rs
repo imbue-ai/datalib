@@ -100,6 +100,7 @@ impl Fixture {
             options,
             &Progress::noop(),
             &StopFlag::default(),
+            &datalib_time::IsoOffsetTimestamp::now_local(),
             "lightroom",
         )
         .await;
@@ -710,6 +711,7 @@ async fn a_stopped_run_leaves_the_last_runs_problems() -> Result<()> {
         &options(),
         &Progress::noop(),
         &stop,
+        &datalib_time::IsoOffsetTimestamp::now_local(),
         "lightroom",
     )
     .await?;

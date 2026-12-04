@@ -263,10 +263,15 @@ async fn a_give_up_keeps_what_it_fetched() {
     let d = tempdir().unwrap();
     let out = d.path().join("out");
     let db = RawDb::open(&db_path_for(&out)).await.unwrap();
-    datalib_etl::run_problems::collecting(db.pool(), &StopFlag::new(), |found| async move {
-        found.listing("search starfleet/defiant", "HTTP 502");
-        Ok(())
-    })
+    datalib_etl::run_problems::collecting(
+        db.pool(),
+        &StopFlag::new(),
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+        |found| async move {
+            found.listing("search starfleet/defiant", "HTTP 502");
+            Ok(())
+        },
+    )
     .await
     .unwrap();
     db.commit_all("an earlier run").await.unwrap();

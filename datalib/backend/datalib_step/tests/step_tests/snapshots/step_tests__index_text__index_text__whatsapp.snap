@@ -5,7 +5,7 @@ expression: text
 === whatsapp 00000000-0000-83c4-ab92-3f0a7e9fbe71 William Riker
 --- chunk 0
 title: William Riker | text: Source: WhatsApp
-Group: People
+In: People
 
 # William Riker <+17015550101>
 
@@ -16,7 +16,7 @@ Phone:
 === whatsapp 00000000-0000-84b6-89f5-797c4490cbc1 Data
 --- chunk 0
 title: Data | text: Source: WhatsApp
-Group: People
+In: People
 
 # Data <+17015550102>
 
@@ -36,7 +36,7 @@ Is this the Enterprise? Wrong number, sorry.
 === whatsapp 00000000-0000-8570-b2d4-01ddb9a0aaad Geordi La Forge
 --- chunk 0
 title: Geordi La Forge | text: Source: WhatsApp
-Group: People
+In: People
 
 # Geordi La Forge <+17015550103>
 
@@ -194,7 +194,7 @@ GIF, not in this backup
 === whatsapp 00000000-0000-8cc8-ac11-3319a56c424a Deanna Troi
 --- chunk 0
 title: Deanna Troi | text: Source: WhatsApp
-Group: People
+In: People
 
 # Deanna Troi <+17015550105>
 
@@ -250,7 +250,7 @@ William Riker sent an album
 === whatsapp 00000000-0000-8fd1-a5d1-576e1cc4df4e Worf
 --- chunk 0
 title: Worf | text: Source: WhatsApp
-Group: People
+In: People
 
 # Worf <+17015550104>
 

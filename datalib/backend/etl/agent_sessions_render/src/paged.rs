@@ -232,9 +232,8 @@ fn render_open<S: SessionRender>(
     target: RenderTarget<'_>,
     on_render_units: &mut dyn FnMut(&[RenderUnit]) -> Result<()>,
 ) -> Result<PagedOutcome> {
-    let (transcripts, counts, scan) = block_on(async {
+    let (transcripts, scan) = block_on(async {
         let transcripts = doltlite_raw::load_payloads_with_id(pool, "transcripts").await?;
-        let counts = record_counts(pool).await?;
         let scan = doltlite_raw::scan_render_units(
             pool,
             range.cursor,
@@ -245,7 +244,7 @@ fn render_open<S: SessionRender>(
             },
         )
         .await?;
-        anyhow::Ok((transcripts, counts, scan))
+        anyhow::Ok((transcripts, scan))
     })?;
 
     let titles = titles(&transcripts);
@@ -266,6 +265,7 @@ fn render_open<S: SessionRender>(
         source.chat_uuid(id)
     });
     on_render_units(&plan.gone)?;
+    let counts = block_on(record_counts(pool, &plan.render))?;
 
     let profile = source.profile();
     // Writing happens inside rendering, in the callback, so its time is
@@ -423,14 +423,22 @@ fn pages(weights: &[u64], size: PageSize) -> Vec<Range<usize>> {
     out
 }
 
-/// How many records each transcript has, from an index that leads with
-/// `transcript_id` (the key, or `records_transcript`): no record is read.
-async fn record_counts(pool: &SqlitePool) -> Result<HashMap<String, u64>> {
+/// How many records each of `transcripts` has, from an index that leads
+/// with `transcript_id` (the key, or `records_transcript`): no record is
+/// read, and no transcript but these is counted.
+async fn record_counts(
+    pool: &SqlitePool,
+    transcripts: &[(String, Value)],
+) -> Result<HashMap<String, u64>> {
+    let ids: Vec<&str> = transcripts.iter().map(|(id, _)| id.as_str()).collect();
     let rows: Vec<(String, i64)> = sql!(
-        "etl.agent_sessions_render.count_records_by_transcript",
-        "SELECT transcript_id, count(*) FROM records GROUP BY transcript_id"
+        "etl.agent_sessions_render.count_records_of_transcripts",
+        "SELECT transcript_id, count(*) FROM records \
+         WHERE transcript_id IN (SELECT value FROM json_each(?1)) \
+         GROUP BY transcript_id"
     )
     .query_as()
+    .bind(serde_json::to_string(&ids)?)
     .fetch_all(pool)
     .await
     .context("count each transcript's records")?;
@@ -447,6 +455,7 @@ fn block_on<F: Future>(f: F) -> F::Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use datalib_sql::{test_sql, test_sql_id, Sql};
     use serde_json::json;
 
     fn transcripts(ids: &[&str]) -> Vec<(String, Value)> {
@@ -489,6 +498,82 @@ mod tests {
         assert_eq!(plan.skipped, 2);
         assert_eq!(keys(&plan.gone), ["u-deleted", "u-gone"]);
         assert!(plan.gone.iter().all(|b| b.inputs.is_empty()));
+    }
+
+    /// Weighing a narrowed pass's pages counted the records of every
+    /// transcript in the store, a pass where one transcript changed
+    /// included. It counts the records of the transcripts it renders.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn weighing_a_narrowed_pass_counts_only_the_transcripts_it_renders() {
+        const RECORDS: i64 = 2_000;
+        // Counting covers only connections opened after it starts.
+        datalib_sql_work::budget::start_counting();
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        test_sql!(
+            "CREATE TABLE records (id TEXT PRIMARY KEY, payload TEXT, transcript_id TEXT NOT NULL)"
+        )
+        .query()
+        .execute(&pool)
+        .await
+        .unwrap();
+        Sql::dynamic(
+            test_sql_id!(),
+            datalib_etl_agent_sessions::RECORDS_BY_TRANSCRIPT,
+        )
+        .query()
+        .execute(&pool)
+        .await
+        .unwrap();
+        test_sql!(
+            "WITH RECURSIVE s(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM s WHERE value < ?1)
+             INSERT INTO records (id, payload, transcript_id)
+             SELECT t || '#' || value, '{}', t
+               FROM s, (SELECT 'picard' AS t UNION ALL SELECT 'riker' UNION ALL SELECT 'data')"
+        )
+        .query()
+        .bind(RECORDS)
+        .execute(&pool)
+        .await
+        .unwrap();
+        test_sql!(
+            "INSERT INTO records (id, payload, transcript_id) VALUES \
+             ('worf#1', '{}', 'worf'), ('worf#2', '{}', 'worf'), ('worf#3', '{}', 'worf')"
+        )
+        .query()
+        .execute(&pool)
+        .await
+        .unwrap();
+        let changed: HashSet<String> = ["worf".to_string()].into();
+        let stale = HashSet::new();
+        let range = RawRange {
+            cursor: Some("abc"),
+            pin: None,
+            stale: Some(&stale),
+        };
+        let plan = plan(
+            transcripts(&["picard", "riker", "data", "worf"]),
+            range,
+            Some(&changed),
+            uuid,
+        );
+        assert_eq!(ids(&plan), ["worf"], "the pass is narrowed");
+
+        let (counts, statements) = datalib_sql_work::Budget::rows_scanned(50)
+            .check(
+                "weighing the pages of a narrowed pass",
+                record_counts(&pool, &plan.render),
+            )
+            .await;
+
+        assert_eq!(counts.unwrap(), [("worf".to_string(), 3)].into());
+        let counted = statements.get("etl.agent_sessions_render.count_records_of_transcripts");
+        assert_eq!(counted.map(|w| w.runs), Some(1), "{statements:?}");
     }
 
     #[test]

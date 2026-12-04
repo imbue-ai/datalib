@@ -2244,7 +2244,6 @@ source_cursors
     store_tree
     indexed_at_utc
     tz_offset
-    documents_applied
 source_photos
     document_uuid
     photo_uuid

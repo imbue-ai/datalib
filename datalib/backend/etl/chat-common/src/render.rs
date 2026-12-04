@@ -70,7 +70,8 @@ pub const ENTITY_KIND_CONVERSATION: &str = "conversation";
 /// v31: a document's own node says what its row says: a chat with no
 /// upstream id is still a `conversation` upstream, and a document that
 /// is part of a chat carries the chat's name.
-pub const LAYOUT_VERSION: u32 = 31;
+/// v32: kinds in Title Case; a chat's name is kept to one line.
+pub const LAYOUT_VERSION: u32 = 32;
 
 /// What every chat-common provider declares through
 /// `RenderProcessor::render_params`, merged with its own knobs: the
@@ -98,7 +99,7 @@ use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::item::{self, Item};
 use datalib_etl_render::message::{chip_link, timestamp_html};
 use datalib_etl_render::section::{msg_class, Section};
-use datalib_etl_render::title::Title;
+use datalib_etl_render::title::{first_line_name, Title};
 use datalib_schema::grid_rows::GridRow;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
@@ -322,7 +323,8 @@ fn chat_heading(chat: &NormalizedChat) -> String {
 }
 
 /// `chat` without its documents, its title and names without bidi
-/// controls ([`without_bidi_controls`]): every page and row reads them
+/// controls ([`without_bidi_controls`]), and its name kept to a line of a
+/// heading's length ([`first_line_name`]): every page and row reads them
 /// from here.
 fn chat_names_shown(chat: &NormalizedChat) -> NormalizedChat {
     let shown = |s: &Option<String>| s.as_deref().map(without_bidi_controls);
@@ -331,11 +333,12 @@ fn chat_names_shown(chat: &NormalizedChat) -> NormalizedChat {
         containers: chat.containers.clone(),
         filed_under: chat.filed_under.clone(),
         chat_uuid: chat.chat_uuid.clone(),
-        display: without_bidi_controls(&chat.display),
+        display: {
+            let display = without_bidi_controls(&chat.display);
+            first_line_name(&display).unwrap_or(display)
+        },
         title: shown(&chat.title),
-        account: shown(&chat.account),
         author: shown(&chat.author),
-        project: shown(&chat.project),
         external_id: chat.external_id.clone(),
         upstream_account: chat.upstream_account.clone(),
         source_url: chat.source_url.clone(),
@@ -443,7 +446,7 @@ fn render_one(
         render_version: profile.render_version,
         rows,
         sections,
-        front: front(profile, chat, doc, &chat_title),
+        front: front(profile, chat, doc),
         edges,
         contact: None,
         data_nodes: tree.data_nodes,
@@ -526,22 +529,14 @@ fn report_missing_bytes(doc: &mut NormalizedDoc, blobs: &BlobBundle) {
 
 // Markdown
 
-/// The document's front matter.
-fn front(
-    profile: &RenderProfile,
-    chat: &NormalizedChat,
-    doc: &NormalizedDoc,
-    chat_title: &str,
-) -> Front {
+/// The document's front matter. Where the chat sits (its account, its
+/// workspace, its channel) is the tree's to say, not the front matter's.
+fn front(profile: &RenderProfile, chat: &NormalizedChat, doc: &NormalizedDoc) -> Front {
     Front::new()
-        .name("name", chat_title)
+        .name("name", &chat.display)
         .plain("provider", profile.provider)
         .text("source_label", &profile.source_label)
-        .plain("chat_uuid", &chat.chat_uuid)
         .plain("document_uuid", &doc.document_uuid)
-        .text("display", &chat.display)
-        .text_if("account", chat.account.as_deref())
-        .text_if("project", chat.project.as_deref())
         .text_if("external_id", chat.external_id.as_deref())
         .plain("item_count", message_count(doc))
 }
@@ -552,7 +547,7 @@ fn render_markdown(
     doc: &NormalizedDoc,
     chat_title: &str,
 ) -> Vec<Section> {
-    let mut s = front(profile, chat, doc, chat_title).draw();
+    let mut s = front(profile, chat, doc).draw();
 
     s.push_str(
         &Title {
@@ -806,17 +801,19 @@ fn render_item(
     let message = Item {
         addressed: addressed(&item.recipients),
         labels: item.labels.clone(),
-        author: non_empty(&item.author_display),
+        author: row_author(&item.author_display, item.author_kind),
         author_handle: item.author_handle.as_ref().map(|h| h.as_str().to_string()),
         at,
+        heading: no_author_label(&item.author_display, item.author_kind),
         link: item.source_url.clone(),
         reactions: reactions
             .into_iter()
             .map(|r| Reaction {
                 uuid: r.reaction_uuid.clone(),
                 emoji: r.emoji.clone(),
-                name: r.reactor_display.clone(),
+                name: row_author(&r.reactor_display, r.reactor_kind),
                 handle: r.reactor_handle.as_ref().map(|h| h.as_str().to_string()),
+                shown: no_author_label(&r.reactor_display, r.reactor_kind),
                 count: r.count,
             })
             .collect(),
@@ -1467,6 +1464,15 @@ fn row_author(shown: &str, kind: AuthorKind) -> Option<String> {
     }
 }
 
+/// What is drawn where an author would be when no one is: the label,
+/// which [`row_author`] leaves off the row.
+fn no_author_label(shown: &str, kind: AuthorKind) -> Option<String> {
+    match kind {
+        AuthorKind::NoAuthor => non_empty(shown),
+        AuthorKind::Named | AuthorKind::Account | AuthorKind::Unknown => None,
+    }
+}
+
 fn non_empty(s: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
 }
@@ -1579,8 +1585,6 @@ mod tests {
             chat_uuid: "11111111-1111-1111-1111-111111111111".to_string(),
             display: "Bridge Crew".to_string(),
             author: None,
-            account: Some("acct-1".to_string()),
-            project: None,
             external_id: Some("bridge-crew@g.us".to_string()),
             source_url: None,
             upstream_account: None,
@@ -1675,14 +1679,14 @@ mod tests {
                 "",
                 "workspace",
                 "src",
-                datalib_schema::kinds::Kind::new("Slack workspace"),
+                datalib_schema::kinds::Kind::new("Slack Workspace"),
             )
             .place(),
             DataNodeRow::new(
                 "",
                 "channel",
                 "src",
-                datalib_schema::kinds::Kind::new("Slack channel"),
+                datalib_schema::kinds::Kind::new("Slack Channel"),
             )
             .place(),
         ];
@@ -1827,7 +1831,7 @@ mod tests {
             "",
             "channel",
             "src",
-            datalib_schema::kinds::Kind::new("Slack channel"),
+            datalib_schema::kinds::Kind::new("Slack Channel"),
         )
         .place()];
         chat.filed_under = vec![vec![DataNodeRow::new(
@@ -3743,9 +3747,7 @@ mod tests {
     fn front_matter_values_stay_on_their_lines() {
         let mut chat = mk_chat();
         chat.display = "a\n---\nb".into();
-        chat.account = Some("acct\nname: forged".into());
-        chat.project = Some("p: q".into());
-        chat.external_id = Some("e\n\n".into());
+        chat.external_id = Some("e\nname: forged".into());
         let sections = render_markdown(&test_profile(), &chat, &chat.render_units[0], "t\n---");
         let front = &sections[0].md;
         let lines: Vec<&str> = front.lines().collect();

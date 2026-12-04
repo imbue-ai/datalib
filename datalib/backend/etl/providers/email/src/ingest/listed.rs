@@ -1163,10 +1163,15 @@ mod tests {
                 sql.query().execute(&pool).await.unwrap();
             }
             let stop = datalib_etl::stop::StopFlag::new();
-            datalib_etl::run_problems::collecting(&pool, &stop, |found| async move {
-                found.record_failed("gmail_messages", "18cb", "HTTP 400");
-                Ok(())
-            })
+            datalib_etl::run_problems::collecting(
+                &pool,
+                &stop,
+                &IsoOffsetTimestamp::now_local(),
+                |found| async move {
+                    found.record_failed("gmail_messages", "18cb", "HTTP 400");
+                    Ok(())
+                },
+            )
             .await
             .unwrap();
             dr::commit_run(&pool, "an older build's rows")

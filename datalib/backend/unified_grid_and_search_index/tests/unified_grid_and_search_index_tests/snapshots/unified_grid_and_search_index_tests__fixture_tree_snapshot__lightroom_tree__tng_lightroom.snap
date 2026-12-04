@@ -2,52 +2,52 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_tree_snapshot.rs
 expression: text
 ---
-Lightroom catalog  00000000-0000-8fab-84e9-09a0cbe98f42 [place]
-  Lightroom section "Folders"  00000000-0000-8019-9aa4-27f8beac1d79 [place]
-    Lightroom folder "Pictures"  00000000-0000-8560-a428-ea072e4bad7c [place]
-      Lightroom folder "Enterprise"  00000000-0000-813a-8b8d-ee7bc67d1da6 [place]
-        Lightroom folder "Bridge"  00000000-0000-8043-8103-ba9c200e2e73 [place]
+Lightroom Catalog  00000000-0000-8fab-84e9-09a0cbe98f42 [place]
+  Lightroom Section "Folders"  00000000-0000-8019-9aa4-27f8beac1d79 [place]
+    Lightroom Folder "Pictures"  00000000-0000-8560-a428-ea072e4bad7c [place]
+      Lightroom Folder "Enterprise"  00000000-0000-813a-8b8d-ee7bc67d1da6 [place]
+        Lightroom Folder "Bridge"  00000000-0000-8043-8103-ba9c200e2e73 [place]
           Photo "picard_ready_room.dng"  00000000-0000-8459-895b-795f4dcdd90e [read]
-            also under 00000000-0000-84a3-8198-bb26b4b0b03a (Lightroom keyword)
-            also under 00000000-0000-8555-a485-c03a4bcbb6de (Lightroom person)
-            also under 00000000-0000-865f-95c3-86ce398a758a (Lightroom keyword)
-            also under 00000000-0000-89d7-b2a9-cf627a943d59 (Lightroom collection)
-            also under 00000000-0000-8a0d-bd87-111d300e5b08 (Lightroom collection)
-            also under 00000000-0000-8f4a-a68d-f18df42707c2 (Lightroom published collection)
+            also under 00000000-0000-84a3-8198-bb26b4b0b03a (Lightroom Keyword)
+            also under 00000000-0000-8555-a485-c03a4bcbb6de (Lightroom Person)
+            also under 00000000-0000-865f-95c3-86ce398a758a (Lightroom Keyword)
+            also under 00000000-0000-89d7-b2a9-cf627a943d59 (Lightroom Collection)
+            also under 00000000-0000-8a0d-bd87-111d300e5b08 (Lightroom Collection)
+            also under 00000000-0000-8f4a-a68d-f18df42707c2 (Lightroom Published Collection)
           Photo "data_at_ops.dng"  00000000-0000-8f23-9f39-6deb052b4b84 [read]
-            also under 00000000-0000-8045-807e-9043599a9fe8 (Lightroom person)
-            also under 00000000-0000-865f-95c3-86ce398a758a (Lightroom keyword)
-            also under 00000000-0000-89d7-b2a9-cf627a943d59 (Lightroom collection)
-            also under 00000000-0000-8c83-81ca-7532ce9b8547 (Lightroom keyword)
+            also under 00000000-0000-8045-807e-9043599a9fe8 (Lightroom Person)
+            also under 00000000-0000-865f-95c3-86ce398a758a (Lightroom Keyword)
+            also under 00000000-0000-89d7-b2a9-cf627a943d59 (Lightroom Collection)
+            also under 00000000-0000-8c83-81ca-7532ce9b8547 (Lightroom Keyword)
           Photo "worf_tactical.dng"  00000000-0000-830c-ba62-fd6e0dce5b52 [read]
-            also under 00000000-0000-89d7-b2a9-cf627a943d59 (Lightroom collection)
-            also under 00000000-0000-8ef3-989e-9289a03f3972 (Lightroom person)
-        Lightroom folder "TenForward"  00000000-0000-8806-ae95-f6552b300bb2 [place]
+            also under 00000000-0000-89d7-b2a9-cf627a943d59 (Lightroom Collection)
+            also under 00000000-0000-8ef3-989e-9289a03f3972 (Lightroom Person)
+        Lightroom Folder "TenForward"  00000000-0000-8806-ae95-f6552b300bb2 [place]
           Photo "troi_ten_forward.jpg"  00000000-0000-8b15-a812-933e52b8f203 [read]
-            also under 00000000-0000-809e-b933-e75384c6d8f5 (Lightroom collection)
-            also under 00000000-0000-82a9-89c9-f145e82cd067 (Lightroom person)
-            also under 00000000-0000-865f-95c3-86ce398a758a (Lightroom keyword)
-            also under 00000000-0000-886a-93ba-e3ad34d3484f (Lightroom person)
-        Lightroom folder "Holodeck"  00000000-0000-8b34-998f-d29470bcc9d2 [place]
-  Lightroom section "People"  00000000-0000-88f9-a48a-336a238a7ad7 [place]
-    Lightroom person "Data"  00000000-0000-8045-807e-9043599a9fe8 [place]
-    Lightroom person "Guinan"  00000000-0000-82a9-89c9-f145e82cd067 [place]
-    Lightroom person "Jean-Luc Picard"  00000000-0000-8555-a485-c03a4bcbb6de [place]
-    Lightroom person "Deanna Troi"  00000000-0000-886a-93ba-e3ad34d3484f [place]
-    Lightroom person "Worf"  00000000-0000-8ef3-989e-9289a03f3972 [place]
-  Lightroom section "Collections"  00000000-0000-89c8-8d99-e2fb8b4c94e0 [place]
-    Lightroom collection "Away missions"  00000000-0000-81eb-853e-6ac5813f22d4 [place]
-      Lightroom collection "Risa"  00000000-0000-809e-b933-e75384c6d8f5 [place]
-      Lightroom collection "Shore leave"  00000000-0000-862d-a980-c19207730a28 [place]
-    Lightroom published collection "Hard Drive"  00000000-0000-83b3-b907-af676ae2e331 [place]
-      Lightroom published collection "Ship's newsletter"  00000000-0000-8f4a-a68d-f18df42707c2 [place]
-    Lightroom collection "Crew portraits"  00000000-0000-89d7-b2a9-cf627a943d59 [place]
-    Lightroom collection "Quick Collection"  00000000-0000-8a0d-bd87-111d300e5b08 [place]
-    Lightroom smart collection "Five stars"  00000000-0000-8d7e-a84d-37ae97b8c39c [place]
-  Lightroom section "Keywords"  00000000-0000-8c3c-be3f-ed7436b00e25 [place]
-    Lightroom keyword "Species"  00000000-0000-859a-abe5-4e680cf8b249 [place]
-      Lightroom keyword "Android"  00000000-0000-8c83-81ca-7532ce9b8547 [place]
-    Lightroom keyword "Crew"  00000000-0000-865f-95c3-86ce398a758a [place]
-    Lightroom keyword "Places"  00000000-0000-8c10-bf5e-ae7b11c427b2 [place]
-      Lightroom keyword "Bridge"  00000000-0000-84a3-8198-bb26b4b0b03a [place]
-      Lightroom keyword "Starbase"  00000000-0000-88dd-9569-573073f70d7a [place]
+            also under 00000000-0000-809e-b933-e75384c6d8f5 (Lightroom Collection)
+            also under 00000000-0000-82a9-89c9-f145e82cd067 (Lightroom Person)
+            also under 00000000-0000-865f-95c3-86ce398a758a (Lightroom Keyword)
+            also under 00000000-0000-886a-93ba-e3ad34d3484f (Lightroom Person)
+        Lightroom Folder "Holodeck"  00000000-0000-8b34-998f-d29470bcc9d2 [place]
+  Lightroom Section "People"  00000000-0000-88f9-a48a-336a238a7ad7 [place]
+    Lightroom Person "Data"  00000000-0000-8045-807e-9043599a9fe8 [place]
+    Lightroom Person "Guinan"  00000000-0000-82a9-89c9-f145e82cd067 [place]
+    Lightroom Person "Jean-Luc Picard"  00000000-0000-8555-a485-c03a4bcbb6de [place]
+    Lightroom Person "Deanna Troi"  00000000-0000-886a-93ba-e3ad34d3484f [place]
+    Lightroom Person "Worf"  00000000-0000-8ef3-989e-9289a03f3972 [place]
+  Lightroom Section "Collections"  00000000-0000-89c8-8d99-e2fb8b4c94e0 [place]
+    Lightroom Collection "Away missions"  00000000-0000-81eb-853e-6ac5813f22d4 [place]
+      Lightroom Collection "Risa"  00000000-0000-809e-b933-e75384c6d8f5 [place]
+      Lightroom Collection "Shore leave"  00000000-0000-862d-a980-c19207730a28 [place]
+    Lightroom Published Collection "Hard Drive"  00000000-0000-83b3-b907-af676ae2e331 [place]
+      Lightroom Published Collection "Ship's newsletter"  00000000-0000-8f4a-a68d-f18df42707c2 [place]
+    Lightroom Collection "Crew portraits"  00000000-0000-89d7-b2a9-cf627a943d59 [place]
+    Lightroom Collection "Quick Collection"  00000000-0000-8a0d-bd87-111d300e5b08 [place]
+    Lightroom Smart Collection "Five stars"  00000000-0000-8d7e-a84d-37ae97b8c39c [place]
+  Lightroom Section "Keywords"  00000000-0000-8c3c-be3f-ed7436b00e25 [place]
+    Lightroom Keyword "Species"  00000000-0000-859a-abe5-4e680cf8b249 [place]
+      Lightroom Keyword "Android"  00000000-0000-8c83-81ca-7532ce9b8547 [place]
+    Lightroom Keyword "Crew"  00000000-0000-865f-95c3-86ce398a758a [place]
+    Lightroom Keyword "Places"  00000000-0000-8c10-bf5e-ae7b11c427b2 [place]
+      Lightroom Keyword "Bridge"  00000000-0000-84a3-8198-bb26b4b0b03a [place]
+      Lightroom Keyword "Starbase"  00000000-0000-88dd-9569-573073f70d7a [place]

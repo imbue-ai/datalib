@@ -49,7 +49,7 @@ turn.
 | each attendee | a recipient of the invitation (`to:` in search, a participant of the document); `email:` handle when it has an address |
 | `Microphone` | "Me", the account (`AuthorKind::Account`) |
 | `System audio (spk1)`, `Speaker A`, … | the label as Granola wrote it, a stand-in: Granola names no one |
-| the account's address (`get_account_info`) | the `account` in each document's front matter, and the account's contact with `me:self` |
+| the account's address (`get_account_info`) | the account's contact with `me:self`, and each document's handles for the account |
 | the account as organizer or attendee | "Me", by `me:self`; left off the attendees of an invitation it sent |
 
 Granola gives the account an address and no name, and an attendee list
@@ -65,11 +65,11 @@ each get a header.
 
 | row | kind |
 |---|---|
-| the meeting (the document) | `Granola meeting` |
-| the invitation | `Granola invitation` |
-| the summary | `Granola summary` |
-| the notes | `Granola notes` |
-| each turn | `Granola transcript line` |
+| the meeting (the document) | `Granola Meeting` |
+| the invitation | `Granola Invitation` |
+| the summary | `Granola Summary` |
+| the notes | `Granola Notes` |
+| each turn | `Granola Transcript Line` |
 
 ## Ids
 

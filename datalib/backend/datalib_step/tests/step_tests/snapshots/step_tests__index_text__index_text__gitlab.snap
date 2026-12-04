@@ -5,13 +5,14 @@ expression: text
 === gitlab 00000000-0000-878f-96ed-96307bf64536 Jean-Luc Picard
 --- chunk 0
 title: Jean-Luc Picard | text: Source: GitLab
-Group: People
+In: People
 
 # Jean-Luc Picard
 
 === gitlab 0b75b9f9-4400-887d-bae6-937c2e6ee3a6 Add Earl Grey, hot to replicator menu
 --- chunk 0
 title: Add Earl Grey, hot to replicator menu | text: Source: GitLab
+In: enterprise-d/holodeck (GitLab Project)
 Project: enterprise-d/holodeck
 Merge request: 17
 State: merged
@@ -40,6 +41,7 @@ I will set the standard temperature to be served warm in case of crisis. Klingon
 
 --- chunk 1
 title: Add Earl Grey, hot to replicator menu | text: Source: GitLab
+In: enterprise-d/holodeck (GitLab Project)
 Project: enterprise-d/holodeck
 Merge request: 17
 State: merged
@@ -54,6 +56,7 @@ Use `enum Tea { EarlGrey, Chamomile, ... }` here rather than a string match — 
 === gitlab 0b75bad4-fe00-8155-aa7c-9db9f663482a Holodeck safety interlock regression test
 --- chunk 0
 title: Holodeck safety interlock regression test | text: Source: GitLab
+In: enterprise-d/holodeck (GitLab Project)
 Project: enterprise-d/holodeck
 Merge request: 18
 State: opened
@@ -76,12 +79,10 @@ Agreed — I can wire that into the simulator harness if Data writes the asserti
 ## Jean-Luc Picard reply Tue Apr 15th, 2369 at 14:20
 
 Concur. Make it so.
-## Beverly Crusher Tue Apr 15th, 2369 at 14:30
-
-Please ensure the medical override path is preserved — Sickbay must be able to disable safeties on a holodeck program in a triage scenario.
 
 --- chunk 1
 title: Holodeck safety interlock regression test | text: Source: GitLab
+In: enterprise-d/holodeck (GitLab Project)
 Project: enterprise-d/holodeck
 Merge request: 18
 State: opened
@@ -89,6 +90,9 @@ Author: Jean-Luc Picard
 Branch: picard/safety-regression
 Into: main
 
+## Beverly Crusher Tue Apr 15th, 2369 at 14:30
+
+Please ensure the medical override path is preserved — Sickbay must be able to disable safeties on a holodeck program in a triage scenario.
 ## Inline comments
 
 ### `tests/safety.rs:42`

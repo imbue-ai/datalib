@@ -307,8 +307,6 @@ fn chat_common() -> Result<Vec<Document>> {
         display: f.hostile("chat display"),
         title: Some(f.hostile("chat title")),
         author: None,
-        account: Some(f.hostile("chat account")),
-        project: Some(f.hostile("chat project")),
         external_id: Some(f.hostile("chat external id")),
         upstream_account: None,
         source_url: None,
@@ -496,7 +494,7 @@ fn contacts() -> Result<Vec<Document>> {
     let profile = ContactRenderProfile {
         provider: Provider::Contacts,
         source_label: "Contacts".into(),
-        contact_kind: datalib_schema::kinds::Kind::new("Contact"),
+        contact_kind: datalib_etl_contact_common::kinds::CONTACT,
         contact_entity_kind: "contact",
         render_version: 1,
     };

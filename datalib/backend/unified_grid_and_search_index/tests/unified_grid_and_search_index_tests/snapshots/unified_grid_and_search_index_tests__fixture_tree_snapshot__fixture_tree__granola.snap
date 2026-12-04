@@ -2,25 +2,25 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_tree_snapshot.rs
 expression: text
 ---
-Granola meeting "Senior staff: the Dyson sphere"  00000000-0000-8598-80dd-5b1cacaf5065 [read] [place]
-  Granola invitation  00000000-0000-844d-a6fd-06f4a1ace4b8
-  Granola summary  00000000-0000-84d7-a149-ce0a76d5576b
-  Granola transcript line  0b75aabd-3208-8380-ae09-ac5f31394998
-  Granola transcript line  0b75aabd-4d60-8a75-b08c-9d23f7278f8c
-  Granola transcript line  0b75aabe-10b0-84ad-8c4b-f77fd74e0533
-  Granola transcript line  0b75aabe-a520-8681-b12d-818212180d64
-  Granola transcript line  0b75aabf-2dd8-837f-81f9-b036c9409f49
-Granola meeting "Ready room: Lieutenant Barclay"  00000000-0000-85b1-a9c9-fe9572345fe4 [read] [place]
-  Granola invitation  00000000-0000-82b8-9153-d32a4384864a
-  Granola notes  00000000-0000-86ea-8ee9-7f68fc97f043
-  Granola summary  00000000-0000-8b3c-8aa5-fc6776c9d9aa
-Granola meeting "Ten Forward: poker night"  00000000-0000-8c28-b543-44e24cae971b [read] [place]
-  Granola summary  00000000-0000-8752-a798-5918e2d2d75a
-  Granola invitation  00000000-0000-87b3-8e6a-a4cadec3cdc9
-  Granola transcript line  0b7569ef-cf38-8a12-8e37-36962e2e4db0
-  Granola transcript line  0b7569ef-e6a8-8ebc-b4ed-163d04f56a03
-  Granola transcript line  0b7569ef-fe18-86ab-a3cc-7f682adf2b93
-  Granola transcript line  0b7569f0-1588-8485-a653-26bf914cdb6c
-Granola meeting "Engineering status: warp core"  00000000-0000-8c84-9eac-641a3815ab34 [read] [place]
-  Granola invitation  00000000-0000-854c-a5cc-9c1e9e612251
-  Granola summary  00000000-0000-863b-888a-11a74a8cf4a9
+Granola Meeting "Senior staff: the Dyson sphere"  00000000-0000-8598-80dd-5b1cacaf5065 [read] [place]
+  Granola Invitation  00000000-0000-844d-a6fd-06f4a1ace4b8
+  Granola Summary  00000000-0000-84d7-a149-ce0a76d5576b
+  Granola Transcript Line  0b75aabd-3208-8380-ae09-ac5f31394998
+  Granola Transcript Line  0b75aabd-4d60-8a75-b08c-9d23f7278f8c
+  Granola Transcript Line  0b75aabe-10b0-84ad-8c4b-f77fd74e0533
+  Granola Transcript Line  0b75aabe-a520-8681-b12d-818212180d64
+  Granola Transcript Line  0b75aabf-2dd8-837f-81f9-b036c9409f49
+Granola Meeting "Ready room: Lieutenant Barclay"  00000000-0000-85b1-a9c9-fe9572345fe4 [read] [place]
+  Granola Invitation  00000000-0000-82b8-9153-d32a4384864a
+  Granola Notes  00000000-0000-86ea-8ee9-7f68fc97f043
+  Granola Summary  00000000-0000-8b3c-8aa5-fc6776c9d9aa
+Granola Meeting "Ten Forward: poker night"  00000000-0000-8c28-b543-44e24cae971b [read] [place]
+  Granola Summary  00000000-0000-8752-a798-5918e2d2d75a
+  Granola Invitation  00000000-0000-87b3-8e6a-a4cadec3cdc9
+  Granola Transcript Line  0b7569ef-cf38-8a12-8e37-36962e2e4db0
+  Granola Transcript Line  0b7569ef-e6a8-8ebc-b4ed-163d04f56a03
+  Granola Transcript Line  0b7569ef-fe18-86ab-a3cc-7f682adf2b93
+  Granola Transcript Line  0b7569f0-1588-8485-a653-26bf914cdb6c
+Granola Meeting "Engineering status: warp core"  00000000-0000-8c84-9eac-641a3815ab34 [read] [place]
+  Granola Invitation  00000000-0000-854c-a5cc-9c1e9e612251
+  Granola Summary  00000000-0000-863b-888a-11a74a8cf4a9

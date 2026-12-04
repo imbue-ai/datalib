@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use datalib_etl_render::file_link::file_link;
 use datalib_id::{composite_key, IdNamespace, Identity};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::filings::FilingRow;
@@ -139,8 +140,9 @@ pub fn document_stamp<'a>(
 
 pub struct DocumentMeta<'a> {
     pub blake3: &'a str,
-    /// Absolute path of a representative copy on disk. Becomes the row's
-    /// `source_url` as a `file://` URL — see [`file_url`].
+    /// A representative copy's path on disk, under the folder as the
+    /// config names it. Becomes the row's `source_url`
+    /// ([`datalib_etl_render::file_link::file_link`]).
     pub abs_path: &'a Path,
     pub title: Option<&'a str>,
     /// Info `/Author` or XMP `dc:creator`. Usually `None`.
@@ -165,10 +167,6 @@ pub fn display_title(title: Option<&str>, rel_path: &str) -> String {
         Some(t) if !t.contains('/') && !t.contains('\\') => t.to_string(),
         _ => filename.to_string(),
     }
-}
-
-pub fn file_url(abs: &Path) -> Option<String> {
-    url::Url::from_file_path(abs).ok().map(|u| u.to_string())
 }
 
 /// Hard ceiling from `grid_rows.author`'s `VARCHAR(255)`. We stay well
@@ -215,9 +213,7 @@ pub fn rows_for_document(
     let doc_uuid = doc.uuid.clone();
     let title = display_title(meta.title, meta.rel_path);
     let author = display_author(meta.author);
-    // NULL rather than a bare path when the URL can't be formed; a
-    // half-valid link is worse than an absent one.
-    let source_url = file_url(meta.abs_path);
+    let source_url = file_link(meta.abs_path);
 
     let mut rows = Vec::with_capacity(pages.len() + 1);
 
@@ -449,10 +445,9 @@ mod tests {
     }
 
     #[test]
-    fn source_url_is_a_file_url_not_a_bare_path() {
-        // Every other provider puts an absolute URL here and the UI
-        // calls window.open on it; a relative path navigates the app to
-        // nowhere.
+    fn source_url_is_a_link_not_a_bare_path() {
+        // A bare relative path in `source_url` navigates the app to
+        // nowhere when the UI opens it.
         let rows = rows_for_document(
             "pdf",
             &meta(Some("T"), "a/b.pdf"),
@@ -463,32 +458,15 @@ mod tests {
             rows[0].source_url.as_deref(),
             Some("file:///corpus/a/b.pdf")
         );
-    }
-
-    #[test]
-    fn hash_in_a_filename_is_percent_encoded() {
-        // Real filename from the corpus this was tested against. A raw
-        // `#` truncates the URL at the fragment, silently losing the
-        // extension and everything before it.
-        let p = Path::new("/c/Imbue Mail - New Order # 101445654.pdf");
-        let u = file_url(p).unwrap();
-        assert!(u.contains("%23"), "{u}");
-        assert!(u.ends_with(".pdf"), "{u}");
-        // And it round-trips back to the exact path.
-        assert_eq!(url::Url::parse(&u).unwrap().to_file_path().unwrap(), p);
-    }
-
-    #[test]
-    fn spaces_and_non_ascii_round_trip() {
-        let p = Path::new("/c/日本 の 文書.pdf");
-        let u = file_url(p).unwrap();
-        assert!(!u.contains(' '), "{u}");
-        assert_eq!(url::Url::parse(&u).unwrap().to_file_path().unwrap(), p);
-    }
-
-    #[test]
-    fn a_relative_path_yields_no_url_rather_than_a_broken_one() {
-        assert_eq!(file_url(Path::new("relative/x.pdf")), None);
+        let in_library = DocumentMeta {
+            abs_path: Path::new("inputs/corpus/a/b.pdf"),
+            ..meta(Some("T"), "a/b.pdf")
+        };
+        let rows = rows_for_document("pdf", &in_library, &[(1, "x".into())], &Lineage::top());
+        assert_eq!(
+            rows[0].source_url.as_deref(),
+            Some("datalib:file/inputs/corpus/a/b.pdf")
+        );
     }
 
     #[test]

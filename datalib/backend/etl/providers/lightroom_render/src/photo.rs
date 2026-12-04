@@ -34,7 +34,8 @@ use crate::xmp::{self, XmpFields};
 /// v10: a photo read as UTC answers to `time_zone:unknown`, and is counted
 ///      in one warning on the source instead of carrying one of its own.
 /// v11: a photo's node is of its row's kind and named as its row is.
-pub const RENDER_VERSION: u32 = 11;
+/// v12: kinds in Title Case (`Lightroom Photo`).
+pub const RENDER_VERSION: u32 = 12;
 
 /// The `time_zone:` term of a photo whose time was read as UTC for want
 /// of a zone.
@@ -180,7 +181,6 @@ pub fn build(image: &ImageRow, ctx: &Context<'_>) -> Built {
 fn front(photo: &NormalizedPhoto, image: &ImageRow) -> Front {
     Front::new()
         .plain("document_uuid", &photo.uuid)
-        .plain("source_id", &photo.source_id)
         .plain("provider", Provider::Lightroom)
         .plain("kind", photo.kind.as_str())
         .name("name", subject(photo))

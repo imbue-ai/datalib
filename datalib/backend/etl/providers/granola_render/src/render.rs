@@ -36,7 +36,7 @@ use crate::store::{Held, Store};
 /// v2: a meeting is a chat-common chat; who was invited, the summary
 /// and the notes are its first items.
 /// v3: those first items have no `author`: their headings name no one.
-pub const RENDER_VERSION: u32 = 3;
+pub const RENDER_VERSION: u32 = 4;
 
 pub const SOURCE_LABEL: &str = "Granola";
 
@@ -235,9 +235,7 @@ pub fn chat_of(
         filed_under: Vec::new(),
         display: title,
         title: None,
-        account: account.as_ref().map(|h| h.value().to_string()),
         author: organizer(m).and_then(|p| p.name.or(p.email)),
-        project: None,
         external_id: Some(id.natural_key.clone()),
         upstream_account: None,
         source_url: Some(url),
@@ -483,11 +481,11 @@ mod tests {
         assert_eq!(
             kinds,
             [
-                "Granola invitation",
-                "Granola summary",
-                "Granola notes",
-                "Granola transcript line",
-                "Granola transcript line"
+                "Granola Invitation",
+                "Granola Summary",
+                "Granola Notes",
+                "Granola Transcript Line",
+                "Granola Transcript Line"
             ]
         );
         let invitation = &items[0];

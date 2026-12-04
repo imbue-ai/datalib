@@ -46,7 +46,7 @@ import tomllib
 import unittest
 import urllib.parse
 import uuid as uuidlib
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 # Bazel runfiles layout: under bzlmod, the workspace dir is `_main`.
@@ -578,6 +578,21 @@ def _argv():
            that script's docstring for why the numbering runs as it does)
     """
     return sys.argv[1:]
+
+
+# The `*_at_utc` columns a step does not stamp from the run's now: when
+# the build that wrote a store opened it, the grid's UTC twins of a
+# record's own times (docs/dev/grid_rows.md), and the order Signal read
+# its snapshots in, of which one run reads several.
+STAMPS_NOT_FROM_THE_RUN = frozenset(
+    {
+        ("_datalib_meta", "written_at_utc"),
+        ("grid_rows", "created_at_utc"),
+        ("grid_rows", "modified_at_utc"),
+        ("grid_rows", "touched_at_utc"),
+        ("ingested_backups", "ingested_at_utc"),
+    }
+)
 
 
 # Run 2's `--now`: the pinned fixture stamp (argv[6], `2369-04-15T00:00:00+00:00`)
@@ -2014,8 +2029,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
             [
                 "slack-diff|Slack Channel|bridge|modified",
                 "slack-diff|Slack Workspace|USS Enterprise NCC-1701-D|modified",
-                "tng_contacts-diff|Address book|Bridge|modified",
-                "tng_contacts-diff|Address book|Maquis|removed",
+                "tng_contacts-diff|Address Book|Bridge|modified",
+                "tng_contacts-diff|Address Book|Maquis|removed",
             ],
             "the diffs' containers",
         )
@@ -2216,6 +2231,18 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # confirms the PK is real in doltlite, which is the assumption
         # the whole collision story rests on.
         self.assertEqual(self._duplicate_uuids(), [], "grid_rows.uuid must be unique")
+        # An item has one place on its document's page: the TNG Doc's
+        # comment threads each numbered their first comment 0.
+        self.assertEqual(
+            self._query(
+                self._index_db,
+                "SELECT document_uuid, message_index FROM grid_rows "
+                "WHERE message_index IS NOT NULL "
+                "GROUP BY document_uuid, message_index HAVING COUNT(*) > 1;",
+            ),
+            [],
+            "message_index must be unique within a document",
+        )
         # One document row per rendered document, across every
         # provider: `is_document` is what a Browse opens on and what the
         # store enforces per document, and this is the check that no
@@ -2328,6 +2355,12 @@ class IngestedTngPipelineTest(unittest.TestCase):
         cursor1 = self._signal_cursor()
         self.assertEqual(
             len(cursor1), 2, f"expected two ingested_backups rows, got {cursor1}"
+        )
+
+        self.assertEqual(
+            self._stamps_off_the_runs_now(),
+            [],
+            "every stamp a step wrote is the run's now (tests/fixtures/README.md)",
         )
 
         # --- Run 2: same data root, no flags, five minutes on. Signal's
@@ -2720,6 +2753,44 @@ class IngestedTngPipelineTest(unittest.TestCase):
             if docs:
                 rendered[step] = rendered.get(step, 0) + docs
         return rendered
+
+    def _stamps_off_the_runs_now(self) -> list[str]:
+        """Every `*_at_utc` value a step wrote that is not the run's now,
+        as `store|table.column|value`. A step stamps from the run's now
+        (`DATALIB_DAG_NOW`), so a pinned run lands on one date every
+        build; the clock it read instead is the leak."""
+        utc = datetime.fromisoformat(self.now).astimezone(UTC)
+        pinned = utc.strftime("%Y-%m-%dT%H:%M:%S.%f+00:00")
+        stores = sorted(
+            p
+            for p in self.workspace.rglob("*")
+            if p.is_file()
+            and (p.suffix == ".doltlite_db" or p.name == "db.sqlite")
+            # The runner's records, and what a person did in the app.
+            and not {"system", "datalib_curated"}
+            & set(p.relative_to(self.workspace).parts)
+        )
+        self.assertTrue(stores, f"no stores under {self.workspace}")
+        off = []
+        for store in stores:
+            columns = self._query(
+                store,
+                "SELECT m.name || '|' || p.name FROM sqlite_master m, "
+                "pragma_table_info(m.name) p WHERE m.type = 'table' "
+                "AND p.name LIKE '%\\_at\\_utc' ESCAPE '\\';",
+            )
+            for table, column in (c.split("|") for c in columns):
+                if (table, column) in STAMPS_NOT_FROM_THE_RUN:
+                    continue
+                for value in self._query(
+                    store,
+                    f'SELECT DISTINCT "{column}" FROM "{table}" '
+                    f'WHERE "{column}" IS NOT NULL AND "{column}" != \'{pinned}\';',
+                ):
+                    off.append(
+                        f"{store.relative_to(self.workspace)}|{table}.{column}|{value}"
+                    )
+        return off
 
     def _assert_beeper_signal_ids_match_the_backup(self) -> None:
         """A Signal message Beeper bridged and the same message in the

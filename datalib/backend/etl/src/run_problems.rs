@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::Poll;
 
 use anyhow::Result;
+use datalib_time::IsoOffsetTimestamp;
 
 use crate::download_problems::{
     self as rows, DownloadProblem, RecordProblem, RunProblem, RunProblemKind, SilentEntry,
@@ -39,12 +40,13 @@ use crate::stop::StopFlag;
 pub async fn collecting<T, Fut>(
     pool: &sqlx::SqlitePool,
     stop: &StopFlag,
+    now: &IsoOffsetTimestamp,
     body: impl FnOnce(RunProblems) -> Fut,
 ) -> Result<T>
 where
     Fut: Future<Output = Result<T>>,
 {
-    collecting_sealed(pool, stop, None, body).await
+    collecting_sealed(pool, stop, None, now, body).await
 }
 
 /// [`collecting`] for a download that seals as it goes: each seal first
@@ -54,6 +56,7 @@ pub async fn collecting_sealed<T, Fut>(
     pool: &sqlx::SqlitePool,
     stop: &StopFlag,
     sealer: Option<&Sealer>,
+    now: &IsoOffsetTimestamp,
     body: impl FnOnce(RunProblems) -> Fut,
 ) -> Result<T>
 where
@@ -62,6 +65,7 @@ where
     let problems = RunProblems {
         state: Arc::default(),
         stop: stop.clone(),
+        now: now.clone(),
     };
     if let Some(sealer) = sealer {
         sealer.carry(Some(problems.clone()));
@@ -145,10 +149,13 @@ pub(crate) enum Ran {
 
 /// A cheap, cloneable handle on one run's problems; every clone adds to
 /// the same set.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct RunProblems {
     state: Arc<Mutex<State>>,
     stop: StopFlag,
+    /// The run's now, which every row and the run's `sync_runs` row are
+    /// stamped with.
+    now: IsoOffsetTimestamp,
 }
 
 impl std::fmt::Debug for RunProblems {
@@ -193,8 +200,12 @@ impl RunProblems {
     /// A collector nothing will write: for a test of one piece of a
     /// download, or a caller with no store. A download gets its own from
     /// [`collecting`].
-    pub fn unwritten() -> Self {
-        Self::default()
+    pub fn unwritten(now: &IsoOffsetTimestamp) -> Self {
+        Self {
+            state: Arc::default(),
+            stop: StopFlag::default(),
+            now: now.clone(),
+        }
     }
 
     /// A listing that did not come back as an enumeration, so what is
@@ -437,7 +448,12 @@ impl RunProblems {
         if sweeps.is_empty() && out.is_empty() {
             return Ok(());
         }
-        rows::apply(pool, &sweeps, out).await
+        rows::apply(pool, &sweeps, out, self.now()).await
+    }
+
+    /// The run's now: what every stamp this download writes says.
+    pub fn now(&self) -> &IsoOffsetTimestamp {
+        &self.now
     }
 
     pub(crate) fn open_run(&self, run: OpenRun) -> Result<()> {
@@ -518,6 +534,10 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn now() -> IsoOffsetTimestamp {
+        datalib_time::parse_strict("2369-04-15T00:00:00+00:00").unwrap()
+    }
     use datalib_problems::{Problem, Reason, Severity};
 
     use datalib_sql::test_sql;
@@ -540,7 +560,7 @@ mod tests {
     }
 
     async fn run_with(pool: &sqlx::SqlitePool, stop: &StopFlag, body: impl FnOnce(&RunProblems)) {
-        collecting(pool, stop, |problems| async move {
+        collecting(pool, stop, &now(), |problems| async move {
             body(&problems);
             Ok(())
         })
@@ -642,7 +662,7 @@ mod tests {
         .await;
         assert_eq!(keys(&pool).await, ["listing:workouts", "phase:fetch"]);
 
-        let failed: Result<()> = collecting(&pool, &StopFlag::new(), |p| async move {
+        let failed: Result<()> = collecting(&pool, &StopFlag::new(), &now(), |p| async move {
             p.listing("devices", "HTTP 502");
             anyhow::bail!("the credential was refused")
         })
@@ -898,7 +918,7 @@ mod tests {
     /// A panic inside one Takeout feed once ended the whole step.
     #[tokio::test]
     async fn a_phase_that_panics_costs_only_itself() {
-        let problems = RunProblems::unwritten();
+        let problems = RunProblems::unwritten(&now());
         let got: Option<()> = problems
             .run_phase("youtube_watch_history", async {
                 panic!("sliced through a character")

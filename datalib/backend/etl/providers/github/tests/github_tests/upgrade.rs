@@ -79,6 +79,7 @@ async fn a_store_from_before_the_listing_opens_holding_what_it_had() {
                 &json!({"number": num, "title": "Safety protocols", "updated_at": at}),
             )
             .unwrap()],
+            &datalib_time::IsoOffsetTimestamp::now_local(),
         )
         .await
         .unwrap();
@@ -89,18 +90,26 @@ async fn a_store_from_before_the_listing_opens_holding_what_it_had() {
         "pull_requests",
         &key(2),
         "could not list its reviews: HTTP 500",
+        &datalib_time::IsoOffsetTimestamp::now_local(),
     )
     .await
     .unwrap();
-    dr::record_object_error(&mut tx, "pull_requests", &key(3), "HTTP 500")
-        .await
-        .unwrap();
+    dr::record_object_error(
+        &mut tx,
+        "pull_requests",
+        &key(3),
+        "HTTP 500",
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+    )
+    .await
+    .unwrap();
     dr::record_object_skipped(
         &mut tx,
         "pull_requests",
         &key(4),
         datalib_problems::Reason::OverSizeLimit,
         "over this run's cap of 1 PRs",
+        &datalib_time::IsoOffsetTimestamp::now_local(),
     )
     .await
     .unwrap();
@@ -240,6 +249,7 @@ async fn a_store_opens_with_the_images_its_pull_requests_load_listed() {
     bulk_upsert(
         &pool,
         &[PullRequestRow::from_payload(REPO, 1, &pr).unwrap()],
+        &datalib_time::IsoOffsetTimestamp::now_local(),
     )
     .await
     .unwrap();
@@ -250,6 +260,7 @@ async fn a_store_opens_with_the_images_its_pull_requests_load_listed() {
     bulk_upsert(
         &pool,
         &[IssueCommentRow::from_payload(REPO, 1, &comment).unwrap()],
+        &datalib_time::IsoOffsetTimestamp::now_local(),
     )
     .await
     .unwrap();

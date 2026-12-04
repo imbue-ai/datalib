@@ -9,7 +9,7 @@ use tracing::instrument;
 
 use datalib_etl::upstream::Upstream;
 use datalib_etl_web::http::{
-    default_retryability, latchkey_curl_classified, parse_retry_after, HttpError, HttpRequest,
+    json_api_retryability, latchkey_curl_classified, parse_retry_after, HttpError, HttpRequest,
     HttpResponse, HttpService, LatchkeySettings, Retryability,
 };
 
@@ -60,7 +60,7 @@ fn slack_retryability(resp: &HttpResponse) -> Retryability {
             retry_after: parse_retry_after(resp.header("retry-after")),
         };
     }
-    default_retryability(resp)
+    json_api_retryability(resp)
 }
 
 fn names_transient_error(body: &[u8]) -> bool {
@@ -271,7 +271,6 @@ mod tests {
             r#"{"ok":false,"error":"invalid_auth"}"#,
             r#"{"ok":false}"#,
             r#"{"ok":true,"messages":[{"text":"\"error\":\"internal_error\""}]}"#,
-            "not json",
         ] {
             assert_eq!(
                 slack_retryability(&answer(200, body, None)),
@@ -281,8 +280,25 @@ mod tests {
         }
         assert_eq!(slack_retryability(&answer(503, "", None)), NO_WAIT);
         assert_eq!(
-            slack_retryability(&answer(500, "", None)),
+            slack_retryability(&answer(404, "", None)),
             Retryability::Accept
         );
+    }
+
+    /// An HTTP 500, or a 200 that is not JSON (a proxy's HTML page), was
+    /// handed back at once; it is sent again a few times first.
+    #[test]
+    fn a_500_or_an_answer_that_is_not_json_is_sent_again_a_few_times() {
+        for (status, body) in [
+            (500, ""),
+            (200, "<html>upstream error</html>"),
+            (200, "not json"),
+        ] {
+            assert_eq!(
+                slack_retryability(&answer(status, body, None)),
+                Retryability::Unexpected,
+                "{status} {body}"
+            );
+        }
     }
 }

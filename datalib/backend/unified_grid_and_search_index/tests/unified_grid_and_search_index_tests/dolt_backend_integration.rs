@@ -289,8 +289,7 @@ async fn dolt_repo_round_trip_search_and_chat_meta() {
     );
     test_sql!(
         "INSERT INTO source_cursors (source_id, store_commit, store_tree, indexed_at_utc, \
-         tz_offset, documents_applied) VALUES ('test', 'abc123', NULL, '2026-01-01T00:00:00Z', \
-         '+00:00', 1)"
+         tz_offset) VALUES ('test', 'abc123', NULL, '2026-01-01T00:00:00Z', '+00:00')"
     )
     .query()
     .execute(&writer)

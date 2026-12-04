@@ -24,8 +24,12 @@ datalib_etl::raw_db!(pub RawDb: CasEntityStore, full_ddl(), LADDER);
 impl RawDb {
     // ── self_identity ───────────────────────────────────────────────
 
-    pub async fn upsert_self_identity(&self, payload: &Value) -> Result<()> {
-        bulk_upsert(self.pool(), &[SelfIdentityRow::from_payload(payload)?]).await
+    pub async fn upsert_self_identity(
+        &self,
+        payload: &Value,
+        now: &IsoOffsetTimestamp,
+    ) -> Result<()> {
+        bulk_upsert(self.pool(), &[SelfIdentityRow::from_payload(payload)?], now).await
     }
 
     pub async fn load_self_identity(&self) -> Result<Option<Value>> {
@@ -239,9 +243,12 @@ mod tests {
     async fn self_identity_round_trips() {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("g.doltlite_db")).await.unwrap();
-        db.upsert_self_identity(&json!({"id": 42, "login": "octocat"}))
-            .await
-            .unwrap();
+        db.upsert_self_identity(
+            &json!({"id": 42, "login": "octocat"}),
+            &IsoOffsetTimestamp::now_local(),
+        )
+        .await
+        .unwrap();
         let me = db.load_self_identity().await.unwrap().expect("self");
         assert_eq!(me["id"], 42);
         assert_eq!(me["login"], "octocat");

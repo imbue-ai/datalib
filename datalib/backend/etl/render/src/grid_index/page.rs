@@ -367,7 +367,7 @@ async fn put_grid_rows(
         .collect();
     let gone: Vec<String> = sql!(
         "etl.render.grid.delete_rows_documents_dropped",
-        "DELETE FROM grid_rows \
+        "DELETE FROM grid_rows INDEXED BY grid_rows_by_document \
           WHERE document_uuid IN (SELECT DISTINCT value ->> 0 FROM json_each(?1)) \
             AND (document_uuid, uuid) NOT IN \
                 (SELECT value ->> 0, value ->> 1 FROM json_each(?1)) \

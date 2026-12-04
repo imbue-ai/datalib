@@ -102,6 +102,8 @@ pub struct FetchOptions {
     pub sync: SyncFlags,
     pub progress: Progress,
     pub control: DownloadControl,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 #[derive(Debug, Default, Clone, Serialize)]
@@ -140,7 +142,8 @@ pub struct FetchSummary {
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
-    run_problems::collecting(&pool, &stop, |found| read_export(opts, found)).await
+    let now = opts.now.clone();
+    run_problems::collecting(&pool, &stop, &now, |found| read_export(opts, found)).await
 }
 
 async fn read_export(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
@@ -226,7 +229,7 @@ async fn read_archives(
     if finished {
         file_checkpoint::clear_scope(pool, unpack::SCOPE).await?;
         for stamp in &stamps {
-            file_checkpoint::record_file_pool(pool, unpack::SCOPE, stamp).await?;
+            file_checkpoint::record_file_pool(pool, unpack::SCOPE, stamp, found.now()).await?;
         }
     }
     summary.archives = parts.len();
