@@ -86,6 +86,7 @@ impl DataProcessor for LightroomIngest {
                 &self.options,
                 ctx.progress,
                 &ctx.control.stop,
+                &ctx.run_now()?,
                 ctx.name,
             )
             .await?;

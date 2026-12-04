@@ -570,6 +570,7 @@ mod tests {
                 .to_string(),
                 ..Default::default()
             }],
+            &datalib_time::IsoOffsetTimestamp::now_local(),
         )
         .await
         .unwrap();

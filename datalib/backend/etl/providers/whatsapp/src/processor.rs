@@ -83,6 +83,7 @@ impl DataProcessor for WhatsappIngest {
                 &cache,
                 &self.knobs,
                 ctx.progress,
+                &ctx.run_now()?,
             )
             .await?;
             Ok(summary.summary())

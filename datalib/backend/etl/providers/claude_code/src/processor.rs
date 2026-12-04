@@ -58,6 +58,7 @@ impl DataProcessor for ClaudeCodeIngest {
                 input_path: self.input_path.clone(),
                 progress: ctx.progress.clone(),
                 control: ctx.control.clone(),
+                now: ctx.run_now()?,
             })
             .await?;
             let media = datalib_etl_web::remote_media::fetch_allowed::<
@@ -69,7 +70,7 @@ impl DataProcessor for ClaudeCodeIngest {
                     ctx,
                     &ctx.allows(),
                     None,
-                ),
+                )?,
                 |tid| Some(crate::ids::transcript_document(ctx.name, tid)),
             )
             .await?;

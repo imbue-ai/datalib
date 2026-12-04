@@ -13,7 +13,6 @@ use datalib_etl::progress::Progress;
 use datalib_etl::run_problems::RunProblems;
 use datalib_etl_files::file_checkpoint;
 use datalib_problems::{Problem, Reason};
-use datalib_time::IsoOffsetTimestamp;
 use serde_json::Value;
 use sqlx::{Sqlite, Transaction};
 
@@ -218,27 +217,30 @@ pub async fn ingest(
     // The attachments land before the files that name them are stamped:
     // a flush that fails leaves the files to be read again.
     let blobs_stored = acc.fetched_len();
-    acc.flush(db.pool(), db.cas(), |owning, ref_id, blake3| {
-        ChatAttachmentRow {
+    acc.flush(
+        db.pool(),
+        db.cas(),
+        found.now(),
+        |owning, ref_id, blake3| ChatAttachmentRow {
             id: ChatAttachmentRow::pk_recipe(owning, ref_id),
             message_id: owning.to_string(),
             attachment: ref_id.to_string(),
             blake3: blake3.map(str::to_string),
-        }
-    })
+        },
+    )
     .await?;
 
-    let now = IsoOffsetTimestamp::now_local();
+    let now = found.now();
     let mut tx = db.pool().begin().await.context("begin google_chat tx")?;
-    bulk_upsert_in_tx(&mut tx, &group_rows, &now).await?;
-    bulk_upsert_in_tx(&mut tx, &user_rows, &now).await?;
-    bulk_upsert_in_tx(&mut tx, &message_rows, &now).await?;
+    bulk_upsert_in_tx(&mut tx, &group_rows, now).await?;
+    bulk_upsert_in_tx(&mut tx, &user_rows, now).await?;
+    bulk_upsert_in_tx(&mut tx, &message_rows, now).await?;
     for f in user_files
         .iter()
         .chain(group_files.iter())
         .chain(messages_files.iter())
     {
-        file_checkpoint::record_file(&mut tx, SCOPE, f).await?;
+        file_checkpoint::record_file(&mut tx, SCOPE, f, now).await?;
     }
     // What the re-read files dropped and what the gone files held go in the
     // transaction that stamps the files: a stamp without its prune would

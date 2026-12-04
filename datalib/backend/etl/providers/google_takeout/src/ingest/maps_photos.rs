@@ -15,7 +15,6 @@ use datalib_etl_files::export_files::is_regular_file;
 use datalib_etl_files::file_changes_scan;
 use datalib_etl_files::file_checkpoint;
 use datalib_problems::{Problem, Reason};
-use datalib_time::IsoOffsetTimestamp;
 use serde_json::Value;
 
 use super::db::RawDb;
@@ -131,10 +130,10 @@ pub async fn ingest(
             MapsPhotoFileRow::new(id, stored.get(id).map(String::as_str))
         })
         .collect();
-    let now = IsoOffsetTimestamp::now_local();
+    let now = found.now();
     let mut tx = db.pool().begin().await.context("begin maps_photos tx")?;
-    bulk_upsert_in_tx(&mut tx, &complete, &now).await?;
-    bulk_upsert_in_tx(&mut tx, &files, &now).await?;
+    bulk_upsert_in_tx(&mut tx, &complete, now).await?;
+    bulk_upsert_in_tx(&mut tx, &files, now).await?;
     // Without the bookkeeping a complete row gets: the attempt below is
     // its stamp, and it keeps when the problem was first seen.
     let rows: Vec<MapsPhotoRow> = without_media.iter().map(|(r, _)| r.clone()).collect();
@@ -143,15 +142,15 @@ pub async fn ingest(
         let id = &row.id_and_payload.id;
         match problem {
             MediaProblem::NotFound(detail) => {
-                record_object_skipped(&mut tx, TABLE, id, Reason::NotFound, detail).await?
+                record_object_skipped(&mut tx, TABLE, id, Reason::NotFound, detail, now).await?
             }
             MediaProblem::Unreadable(detail) => {
-                record_object_error(&mut tx, TABLE, id, detail).await?
+                record_object_error(&mut tx, TABLE, id, detail, now).await?
             }
         }
     }
     for f in &done {
-        file_checkpoint::record_file(&mut tx, SCOPE, f).await?;
+        file_checkpoint::record_file(&mut tx, SCOPE, f, now).await?;
     }
     tx.commit().await.context("commit maps_photos tx")?;
     found.skipped("maps_photos", skipped);

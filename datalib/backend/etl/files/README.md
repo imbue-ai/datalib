@@ -71,7 +71,7 @@ let prev    = load_cursor(pool, SCOPE).await?;
 let changes = listing.changes_since(&prev, |rel| this_feed_reads(rel));
 for &f in changes.to_read() {
     let Some(read) = changes.read_if_changed(f).await? else { continue };
-    …; record_file(&mut tx, SCOPE, &read.file).await?;
+    …; record_file(&mut tx, SCOPE, &read.file, found.now()).await?;
 }
 listing.finish().await?;
 ```

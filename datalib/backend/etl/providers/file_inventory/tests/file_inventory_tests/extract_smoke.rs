@@ -125,6 +125,7 @@ fn fetch_opts(db: &RawDb, root: &Path, cache: FingerprintCache) -> FetchOptions 
         no_stamp: true,
         progress: Progress::noop(),
         control: DownloadControl::default(),
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     }
 }
 

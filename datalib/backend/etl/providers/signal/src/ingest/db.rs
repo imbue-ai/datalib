@@ -42,6 +42,8 @@ impl RawDb {
         snapshot_dir: &str,
         total_byte_size: u64,
     ) -> Result<()> {
+        // The clock, not the run's now: one run reads several snapshots,
+        // and `backups::top` takes the last one stamped as the one on HEAD.
         let (now, tz_offset) = IsoOffsetTimestamp::now_local().to_utc_and_offset();
         sql!(
             "signal.upsert_ingested_backup",

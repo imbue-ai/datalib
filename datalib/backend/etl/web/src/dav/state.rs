@@ -449,6 +449,7 @@ mod tests {
                 RESOURCES,
                 &resource_id(collection, &h.href),
                 h.etag.as_deref(),
+                &datalib_time::IsoOffsetTimestamp::now_local(),
             )
             .await
             .unwrap();
@@ -508,6 +509,7 @@ mod tests {
             RESOURCES,
             &resource_id("book", "/z"),
             "not returned",
+            &datalib_time::IsoOffsetTimestamp::now_local(),
         )
         .await
         .unwrap();

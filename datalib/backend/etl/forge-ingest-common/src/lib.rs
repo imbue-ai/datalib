@@ -207,7 +207,8 @@ pub async fn sync<F: Forge>(
 ) -> Result<F::Summary> {
     let stop = opts.stop.clone();
     let sealer = opts.sealer.cloned();
-    run_problems::collecting_sealed(forge.pool(), &stop, sealer.as_ref(), |found| {
+    let now = opts.now;
+    run_problems::collecting_sealed(forge.pool(), &stop, sealer.as_ref(), now, |found| {
         sync_collecting(forge, client, opts, found)
     })
     .await
@@ -1017,6 +1018,11 @@ mod tests {
     use super::*;
 
     use datalib_sql::test_sql;
+
+    fn now() -> IsoOffsetTimestamp {
+        datalib_time::parse_strict("2369-04-15T00:00:00+00:00").unwrap()
+    }
+
     /// A window of 1,000,000 days put the floor in the year -712, which
     /// went to the search as a date; one of `u32::MAX` days panicked in
     /// the subtraction.
@@ -1240,9 +1246,13 @@ mod tests {
                 .await
                 .unwrap();
         }
-        owed::hold(&mut tx, T, "o/r#1", Some(T2)).await.unwrap();
-        owed::hold(&mut tx, T, "o/r#2", Some(T1)).await.unwrap();
-        datalib_etl::doltlite_raw::record_object_error(&mut tx, T, "o/r#3", "HTTP 500")
+        owed::hold(&mut tx, T, "o/r#1", Some(T2), &now())
+            .await
+            .unwrap();
+        owed::hold(&mut tx, T, "o/r#2", Some(T1), &now())
+            .await
+            .unwrap();
+        datalib_etl::doltlite_raw::record_object_error(&mut tx, T, "o/r#3", "HTTP 500", &now())
             .await
             .unwrap();
         tx.commit().await.unwrap();

@@ -69,21 +69,40 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
         .unwrap();
     }
     let mut tx = pool.begin().await.unwrap();
-    dr::record_object_attempt(&mut tx, "conversations", "c-picard", None)
-        .await
-        .unwrap();
-    dr::record_object_error(&mut tx, "conversations", "c-riker", "HTTP 500")
-        .await
-        .unwrap();
-    dr::record_object_attempt(&mut tx, "chatgpt_attachments", "c-picard#f-log", None)
-        .await
-        .unwrap();
+    dr::record_object_attempt(
+        &mut tx,
+        "conversations",
+        "c-picard",
+        None,
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+    )
+    .await
+    .unwrap();
+    dr::record_object_error(
+        &mut tx,
+        "conversations",
+        "c-riker",
+        "HTTP 500",
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+    )
+    .await
+    .unwrap();
+    dr::record_object_attempt(
+        &mut tx,
+        "chatgpt_attachments",
+        "c-picard#f-log",
+        None,
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+    )
+    .await
+    .unwrap();
     dr::record_object_skipped(
         &mut tx,
         "chatgpt_attachments",
         "c-picard#f-lost",
         Reason::NotFound,
         "file metadata: HTTP 404",
+        &datalib_time::IsoOffsetTimestamp::now_local(),
     )
     .await
     .unwrap();
@@ -92,6 +111,7 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
         "chatgpt_attachments",
         "c-picard#f-fail",
         "HTTP 500",
+        &datalib_time::IsoOffsetTimestamp::now_local(),
     )
     .await
     .unwrap();

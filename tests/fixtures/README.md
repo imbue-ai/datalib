@@ -56,9 +56,18 @@ the same library, synced at image build
   `/Users/picard/`, and he is usually "me" in a chat. Some sources
   belong to another officer (Data's ChatGPT account) or to the ship
   (YoLink's sensors, the AirVisual monitors).
-- **"Now" is `2369-04-15T00:00:00+00:00`.** The pipeline pins its
-  clock there, so anything measured from now (a "since" window, a
-  stamp the pipeline writes) lands on the same date every build.
+- **"Now" is `2369-04-15T00:00:00+00:00`.** The pipeline hands every
+  step that instant as `DATALIB_DAG_NOW`, so anything measured from now
+  (a "since" window) and every `*_at_utc` stamp a step writes in its
+  stores is that instant, the same every build. Four kinds of stamp
+  are not, and `ingested_tng_test.py` (`STAMPS_NOT_FROM_THE_RUN`) names
+  the columns:
+  1. `_datalib_meta.written_at_utc`, when a build opened the store.
+  2. The grid's `*_at_utc` twins of a record's own times.
+  3. Signal's `ingested_backups.ingested_at_utc`, which orders the
+     snapshots one run reads.
+  4. What the runner keeps under `system/` and what the app keeps under
+     `datalib_curated/`, which the clock stamps.
 - **Ids say they are fake.** Hand-written UUIDs follow
   `XXXXXXXX-1701-4d00-8000-…` (1701 is the ship's registry number),
   and ChatGPT's user id is `user-FAKE0DATAANDROID0POSITRONIC1`.

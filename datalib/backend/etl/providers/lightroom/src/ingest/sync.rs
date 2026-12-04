@@ -73,6 +73,7 @@ impl SyncRun {
 
 /// Commits each backup and the live catalog as it mirrors them, and
 /// leaves only the problems for the caller's closing commit.
+#[allow(clippy::too_many_arguments)]
 pub async fn run(
     pool: &SqlitePool,
     cache: &FingerprintCache,
@@ -80,9 +81,10 @@ pub async fn run(
     options: &MirrorOptions,
     progress: &Progress,
     stop: &StopFlag,
+    now: &datalib_time::IsoOffsetTimestamp,
     label: &str,
 ) -> Result<SyncRun> {
-    run_problems::collecting(pool, stop, |found| async move {
+    run_problems::collecting(pool, stop, now, |found| async move {
         let run =
             mirror_inputs(pool, cache, inputs, options, progress, stop, label, &found).await?;
         // Every run re-plans every backup, so one that was not stopped

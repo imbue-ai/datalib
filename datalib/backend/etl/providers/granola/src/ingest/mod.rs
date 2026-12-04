@@ -183,7 +183,7 @@ impl Ctx<'_> {
         };
         let account: Value =
             serde_json::from_str(&text).context("get_account_info answered something not JSON")?;
-        let now = IsoOffsetTimestamp::now_local();
+        let now = self.now.clone();
         let tx = self.writes.tx().await?;
         db::write::<AccountT>(
             tx,
@@ -275,6 +275,7 @@ impl Ctx<'_> {
             control: &self.opts.control,
             progress: &self.opts.progress,
             requests: self.requests,
+            now: &self.now,
         };
         let pool = self.opts.db.pool().clone();
         let l = Loop {
@@ -311,6 +312,7 @@ struct Meetings<'a> {
     control: &'a datalib_etl::control::DownloadControl,
     progress: &'a datalib_etl::progress::Progress,
     requests: &'a AtomicU64,
+    now: &'a IsoOffsetTimestamp,
 }
 
 impl Meetings<'_> {
@@ -434,7 +436,6 @@ impl Fetcher<Meeting> for Meetings<'_> {
         tx: &mut Transaction<'static, Sqlite>,
         batch: &[Fetched<Meeting>],
     ) -> Result<()> {
-        let now = IsoOffsetTimestamp::now_local();
         let mut meetings = Vec::new();
         let mut transcripts = Vec::new();
         for f in batch {
@@ -445,8 +446,8 @@ impl Fetcher<Meeting> for Meetings<'_> {
                 }
             }
         }
-        db::write::<MeetingsT>(tx, &meetings, Stamp::Fetched, &now).await?;
-        db::write::<TranscriptsT>(tx, &transcripts, Stamp::Fetched, &now).await?;
+        db::write::<MeetingsT>(tx, &meetings, Stamp::Fetched, self.now).await?;
+        db::write::<TranscriptsT>(tx, &transcripts, Stamp::Fetched, self.now).await?;
         Ok(())
     }
 
@@ -467,8 +468,14 @@ impl Fetcher<Meeting> for Meetings<'_> {
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| download(opts, found))
-        .await
+    let now = opts
+        .now
+        .clone()
+        .unwrap_or_else(IsoOffsetTimestamp::now_local);
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
+        download(opts, found)
+    })
+    .await
 }
 
 async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
@@ -482,10 +489,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
     let mut ctx = Ctx {
         opts: &opts,
         found: &found,
-        now: opts
-            .now
-            .clone()
-            .unwrap_or_else(IsoOffsetTimestamp::now_local),
+        now: found.now().clone(),
         requests: &requests,
         writes: Batch::new(db.pool(), opts.sealer.as_ref()),
     };

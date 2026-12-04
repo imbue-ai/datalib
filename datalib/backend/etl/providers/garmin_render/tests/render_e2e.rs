@@ -46,6 +46,7 @@ async fn ingest(raw: &Path, playback: &Path) {
         progress: Progress::noop(),
         control: DownloadControl::default(),
         sealer: None,
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     });
     let s = playback::scope(playback, download).await.unwrap();
     assert_eq!(s.errors, 0, "{}", s.line());

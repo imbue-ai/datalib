@@ -54,12 +54,15 @@ pub struct FetchOptions {
     /// Told after each page is stored, so it seals when a seal is due;
     /// the processor passes the one `RunCtx::run_store` gives it.
     pub sealer: Option<Sealer>,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| {
+    let now = opts.now.clone();
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
         sync_account(opts, found)
     })
     .await
@@ -70,7 +73,7 @@ async fn sync_account(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
     let mut summary = FetchSummary::default();
 
     let me = me(lk, &mut summary).await?;
-    let book = store_account(db, &me, &mut summary).await?;
+    let book = store_account(db, &me, found.now(), &mut summary).await?;
     summary.addressbooks = 1;
 
     opts.progress.set_message("listing labels");
@@ -106,6 +109,7 @@ async fn sync_account(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
         selection: &selection,
         lk,
         sealer: opts.sealer.as_ref(),
+        now: found.now(),
     };
     match listing.sync(&mut summary).await {
         Ok(None) => {}
@@ -146,17 +150,25 @@ pub(crate) async fn me(lk: &LatchkeySettings, summary: &mut FetchSummary) -> Res
 
 /// The account and its one address book. A store that held another
 /// account's loses it: the login is not the one it mirrored.
-async fn store_account(db: &RawDb, me: &Me, summary: &mut FetchSummary) -> Result<String> {
-    db.upsert_account(&AccountRow {
-        id: ACCOUNT_ID.into(),
-        server_url: Some(BASE.into()),
-        principal_href: Some(me.resource_name.clone()),
-        addressbook_home_set: None,
-        login: me.email.clone(),
-    })
+async fn store_account(
+    db: &RawDb,
+    me: &Me,
+    now: &datalib_time::IsoOffsetTimestamp,
+    summary: &mut FetchSummary,
+) -> Result<String> {
+    db.upsert_account(
+        &AccountRow {
+            id: ACCOUNT_ID.into(),
+            server_url: Some(BASE.into()),
+            principal_href: Some(me.resource_name.clone()),
+            addressbook_home_set: None,
+            login: me.email.clone(),
+        },
+        now,
+    )
     .await?;
     let href = format!("{}/connections", me.resource_name);
-    db.upsert_addressbook(ACCOUNT_ID, &href, Some(ADDRESSBOOK_NAME), None, None)
+    db.upsert_addressbook(ACCOUNT_ID, &href, Some(ADDRESSBOOK_NAME), None, None, now)
         .await?;
     let book = addressbook_pk(ACCOUNT_ID, &href);
     summary.contacts_deleted += db
@@ -221,7 +233,8 @@ async fn store_groups(
         .map(|(row, _)| row)
         .collect();
     let whole = unidentified == 0 && selection.drops_the_rest();
-    db.store_google_groups(book, chosen, whole).await?;
+    db.store_google_groups(book, chosen, whole, found.now())
+        .await?;
     if unidentified > 0 {
         found.listing(
             "labels",
@@ -253,6 +266,7 @@ struct Listing<'a> {
     selection: &'a Selection,
     lk: &'a LatchkeySettings,
     sealer: Option<&'a Sealer>,
+    now: &'a datalib_time::IsoOffsetTimestamp,
 }
 
 impl Listing<'_> {
@@ -308,7 +322,7 @@ impl Listing<'_> {
             listed.extend(answer.rows.iter().map(|(r, _)| r.id_and_payload.id.clone()));
 
             let mut tx = self.db.pool().begin().await.context("begin a page")?;
-            let mut wrote = RawDb::store_google_page(&mut tx, &answer, summary).await?;
+            let mut wrote = RawDb::store_google_page(&mut tx, &answer, self.now, summary).await?;
             let held_back = held_back(unidentified);
             if let Some(next_token) = next_token.filter(|_| page.is_none()) {
                 if token.is_none() && held_back.is_none() && self.selection.drops_the_rest() {

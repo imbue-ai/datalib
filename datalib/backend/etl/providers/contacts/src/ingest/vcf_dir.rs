@@ -31,6 +31,8 @@ pub struct FetchOptions {
     pub account_id_override: Option<String>,
     pub progress: Progress,
     pub control: DownloadControl,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -56,7 +58,8 @@ const CHECKPOINT_SCOPE: &str = "contacts/vcf";
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
-    run_problems::collecting(&pool, &stop, |found| read_folder(opts, found)).await
+    let now = opts.now.clone();
+    run_problems::collecting(&pool, &stop, &now, |found| read_folder(opts, found)).await
 }
 
 async fn read_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
@@ -67,11 +70,14 @@ async fn read_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
         .clone()
         .unwrap_or_else(|| "local".to_string());
     let server_url = format!("file://{}", opts.input_path.display());
-    db.upsert_account(&AccountRow {
-        id: account_id.clone(),
-        server_url: Some(server_url),
-        ..Default::default()
-    })
+    db.upsert_account(
+        &AccountRow {
+            id: account_id.clone(),
+            server_url: Some(server_url),
+            ..Default::default()
+        },
+        found.now(),
+    )
     .await?;
 
     // One listing answers both questions at once: which `.vcf` files are
@@ -124,6 +130,7 @@ async fn read_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
             &f.path,
             &file.bytes,
             &account_id,
+            found.now(),
             &mut summary,
         )
         .await
@@ -131,7 +138,13 @@ async fn read_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
             Ok(()) => {
                 // Stamp only after a clean ingest, so a crash mid-file
                 // leaves no cursor and the next run re-ingests it.
-                file_checkpoint::record_file_pool(db.pool(), CHECKPOINT_SCOPE, &file.file).await?;
+                file_checkpoint::record_file_pool(
+                    db.pool(),
+                    CHECKPOINT_SCOPE,
+                    &file.file,
+                    found.now(),
+                )
+                .await?;
                 read.insert(f.rel.as_str());
             }
             // Not stamped, so the next run reads it again.
@@ -164,6 +177,7 @@ async fn ingest_one(
     file: &Path,
     bytes: &[u8],
     account_id: &str,
+    now: &datalib_time::IsoOffsetTimestamp,
     summary: &mut FetchSummary,
 ) -> Result<()> {
     let body = std::str::from_utf8(bytes).with_context(|| format!("read {}", file.display()))?;
@@ -174,7 +188,7 @@ async fn ingest_one(
     // panic in it is this file's failure, not the run's.
     let rows =
         run_problems::catching_panics(|| card_rows(file, &label, &book_href, &book_id, body))?;
-    db.upsert_addressbook(account_id, &book_href, Some(&label), None, None)
+    db.upsert_addressbook(account_id, &book_href, Some(&label), None, None, now)
         .await?;
     summary.addressbooks += 1;
 
@@ -188,7 +202,7 @@ async fn ingest_one(
             summary.contacts_new += 1;
         }
     }
-    db.upsert_contacts(&rows).await?;
+    db.upsert_contacts(&rows, now).await?;
     // A `.vcf` file is the whole address book: a card it no longer
     // carries was deleted, and the mirror says so.
     let mut gone: Vec<String> = existing.difference(&seen).cloned().collect();
@@ -334,6 +348,7 @@ mod tests {
             account_id_override: None,
             progress: Progress::default(),
             control: DownloadControl::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         }
     }
 

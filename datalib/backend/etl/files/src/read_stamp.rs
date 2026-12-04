@@ -48,7 +48,11 @@ impl ReadStamp {
 
     /// Call only after a read that finished: stopped, or with a file or a
     /// record it could not read, it would vouch for what it never stored.
-    pub async fn record(&self, pool: &SqlitePool) -> Result<()> {
+    pub async fn record(
+        &self,
+        pool: &SqlitePool,
+        now: &datalib_time::IsoOffsetTimestamp,
+    ) -> Result<()> {
         let held = file_checkpoint::load_cursor(pool, self.scope).await?;
         let mut tx = pool.begin().await.context("begin read stamp tx")?;
         for rel in held.keys() {
@@ -57,7 +61,7 @@ impl ReadStamp {
             }
         }
         for f in &self.rows {
-            file_checkpoint::record_file(&mut tx, self.scope, f).await?;
+            file_checkpoint::record_file(&mut tx, self.scope, f, now).await?;
         }
         tx.commit().await.context("commit read stamp tx")?;
         Ok(())
@@ -126,7 +130,10 @@ mod tests {
 
         let first = stamp(&cache, &input, "labels=[]").await;
         assert!(!first.is_current(&pool).await.unwrap(), "never read");
-        first.record(&pool).await.unwrap();
+        first
+            .record(&pool, &datalib_time::IsoOffsetTimestamp::now_local())
+            .await
+            .unwrap();
         assert!(stamp(&cache, &input, "labels=[]")
             .await
             .is_current(&pool)
@@ -144,12 +151,18 @@ mod tests {
         std::fs::write(input.join("b.mbox"), "two").unwrap();
         let added = stamp(&cache, &input, "labels=[]").await;
         assert!(!added.is_current(&pool).await.unwrap(), "a file added");
-        added.record(&pool).await.unwrap();
+        added
+            .record(&pool, &datalib_time::IsoOffsetTimestamp::now_local())
+            .await
+            .unwrap();
 
         std::fs::remove_file(input.join("b.mbox")).unwrap();
         let removed = stamp(&cache, &input, "labels=[]").await;
         assert!(!removed.is_current(&pool).await.unwrap(), "a file removed");
-        removed.record(&pool).await.unwrap();
+        removed
+            .record(&pool, &datalib_time::IsoOffsetTimestamp::now_local())
+            .await
+            .unwrap();
         assert!(removed.is_current(&pool).await.unwrap());
 
         std::fs::write(input.join("a.mbox"), "ONE").unwrap();
