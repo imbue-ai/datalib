@@ -69,8 +69,8 @@ expression: store_as_jsonl(&snapshot)
 {"document_uuid": "00000000-0000-84dc-9287-55606902e25c", "render_unit_key": "00000000-0000-84dc-9287-55606902e25c", "renderer_version": "rust-v3.29", "source_id": "slack", "text_hash_blake3": "7931c9115cfe8202"}
 {"document_uuid": "00000000-0000-84e6-9994-8925c3e28d23", "render_unit_key": "00000000-0000-84e6-9994-8925c3e28d23", "renderer_version": "rust-v3.17", "source_id": "facebook", "text_hash_blake3": "2c9419acd73ea8be"}
 {"document_uuid": "00000000-0000-84f0-8faa-a404dacb63b6", "render_unit_key": "00000000-0000-84f0-8faa-a404dacb63b6", "renderer_version": "rust-v3.21", "source_id": "whatsapp", "text_hash_blake3": "d9265e6077e579c0"}
-{"document_uuid": "00000000-0000-8555-8237-96f7d7563dd9", "render_unit_key": "people", "renderer_version": "rust-v3.12", "source_id": "google-drive", "text_hash_blake3": "87eb8165b5969c52"}
-{"document_uuid": "00000000-0000-855b-b800-796e1b9e77f3", "render_unit_key": "1WarpCoreMaintenance", "renderer_version": "rust-v3.12", "source_id": "google-drive", "text_hash_blake3": "a4fb233cf43fa8cb"}
+{"document_uuid": "00000000-0000-8555-8237-96f7d7563dd9", "render_unit_key": "people", "renderer_version": "rust-v3.13", "source_id": "google-drive", "text_hash_blake3": "87eb8165b5969c52"}
+{"document_uuid": "00000000-0000-855b-b800-796e1b9e77f3", "render_unit_key": "1WarpCoreMaintenance", "renderer_version": "rust-v3.13", "source_id": "google-drive", "text_hash_blake3": "a4fb233cf43fa8cb"}
 {"document_uuid": "00000000-0000-8570-b2d4-01ddb9a0aaad", "render_unit_key": "people", "renderer_version": "rust-v3.21", "source_id": "whatsapp", "text_hash_blake3": "fc41d5cd83c1b2fc"}
 {"document_uuid": "00000000-0000-858d-8592-42d8db3d75d5", "render_unit_key": "00000000-0000-858d-8592-42d8db3d75d5", "renderer_version": "rust-v3.16", "source_id": "google-takeout", "text_hash_blake3": "93feef9dd09e078c"}
 {"document_uuid": "00000000-0000-8594-aca2-4aa5aabd1723", "render_unit_key": "00000000-0000-8594-aca2-4aa5aabd1723", "renderer_version": "rust-v3.13", "source_id": "beeper", "text_hash_blake3": "f897c06010fa3466"}
@@ -80,11 +80,11 @@ expression: store_as_jsonl(&snapshot)
 {"document_uuid": "00000000-0000-85d9-b5a3-420c27c71680", "render_unit_key": "00000000-0000-85d9-b5a3-420c27c71680", "renderer_version": "rust-v3.10", "source_id": "sms-backup-restore", "text_hash_blake3": "5dcfac424676a5ec"}
 {"document_uuid": "00000000-0000-85e8-967f-c7b5da7d9cbd", "render_unit_key": "people", "renderer_version": "rust-v3.4", "source_id": "discord", "text_hash_blake3": "3b45dc7f377ef228"}
 {"document_uuid": "00000000-0000-85ec-8481-370bffc3afe9", "render_unit_key": "00000000-0000-85ec-8481-370bffc3afe9", "renderer_version": "rust-v3.27", "source_id": "tng_email", "text_hash_blake3": "1b62e68bf357f5a6"}
-{"document_uuid": "00000000-0000-8602-beba-b894e74a00cd", "render_unit_key": "1PicardLog41153", "renderer_version": "rust-v3.12", "source_id": "google-drive", "text_hash_blake3": "6c54211e1db598e2"}
+{"document_uuid": "00000000-0000-8602-beba-b894e74a00cd", "render_unit_key": "1PicardLog41153", "renderer_version": "rust-v3.13", "source_id": "google-drive", "text_hash_blake3": "6c54211e1db598e2"}
 {"document_uuid": "00000000-0000-8622-be12-22e5f6631ff8", "render_unit_key": "00000000-0000-8d0c-bb0a-d0b7f450753a", "renderer_version": "rust-v3.10", "source_id": "garmin", "text_hash_blake3": "65b77c7277aa19ef"}
 {"document_uuid": "00000000-0000-8630-8d5e-f4aae259bc1c", "render_unit_key": "00000000-0000-8630-8d5e-f4aae259bc1c", "renderer_version": "rust-v3.29", "source_id": "slack", "text_hash_blake3": "40da5f19aa4093b9"}
 {"document_uuid": "00000000-0000-866d-b68f-018ed9f3cd4a", "render_unit_key": "people", "renderer_version": "rust-v3.16", "source_id": "signal", "text_hash_blake3": "84eafae756739fcf"}
-{"document_uuid": "00000000-0000-868f-8a6f-73021b82d3b0", "render_unit_key": "1LaForgeEngRoster", "renderer_version": "rust-v3.12", "source_id": "google-drive", "text_hash_blake3": "8684ac0cb0b0599f"}
+{"document_uuid": "00000000-0000-868f-8a6f-73021b82d3b0", "render_unit_key": "1LaForgeEngRoster", "renderer_version": "rust-v3.13", "source_id": "google-drive", "text_hash_blake3": "8684ac0cb0b0599f"}
 {"document_uuid": "00000000-0000-86ab-b7b0-53153bf8d22e", "render_unit_key": "00000000-0000-86ab-b7b0-53153bf8d22e", "renderer_version": "rust-v3.14", "source_id": "codex", "text_hash_blake3": "dd79ba9827cd85c6"}
 {"document_uuid": "00000000-0000-86b8-bc30-d95406ed8e13", "render_unit_key": "people", "renderer_version": "rust-v3.16", "source_id": "signal", "text_hash_blake3": "63e8e34c5625db56"}
 {"document_uuid": "00000000-0000-86be-a0a0-341fa48bbc80", "render_unit_key": "00000000-0000-86be-a0a0-341fa48bbc80", "renderer_version": "rust-v3.22", "source_id": "tng_contacts-diff", "text_hash_blake3": "f4a3b6bd0d115625", "upstream_cursor": "2370-02-11T00:00:00+00:00"}

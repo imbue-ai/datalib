@@ -10,7 +10,7 @@ use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::Inputs;
 use datalib_etl_render::section::Section;
-use datalib_etl_render::title::Title;
+use datalib_etl_render::title::{first_line_name, Title};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::filings::FilingRow;
@@ -45,7 +45,8 @@ use crate::unsupported;
 ///     account's address.
 /// v12: the account is one card under the source's `People`, and a Doc's
 ///     row no longer names it.
-pub const RENDER_VERSION: u32 = 12;
+/// v13: a comment thread with no quote is named for its first comment.
+pub const RENDER_VERSION: u32 = 13;
 
 pub const SOURCE_LABEL: &str = "Google Drive";
 
@@ -325,7 +326,13 @@ impl FileFacts {
             &self.source_id,
             crate::kinds::GOOGLE_DOC_COMMENT,
         )
-        .named(t.quote.clone())
+        .named(
+            t.quote
+                .as_deref()
+                .and_then(first_line_name)
+                .or_else(|| first_line_name(&t.messages[0].text))
+                .unwrap_or_else(|| "(empty thread)".to_string()),
+        )
         .upstream(first.entity_kind, first.natural_key.clone(), self.account())
         .read_together()
         .under(in_file)
