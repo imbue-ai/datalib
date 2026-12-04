@@ -266,7 +266,7 @@ fn front(
         .plain("provider", profile.provider)
         .plain("kind", kind_of(event).label())
         .text("calendar", &event.calendar_label)
-        .name("title", title_of(event))
+        .name("name", title_of(event))
         .text("external_id", &event.upstream_id);
     if let Some(s) = start_instant {
         front = front.plain("start", s);

@@ -234,7 +234,7 @@ fn front(t: &RenderTarget, title: &str) -> Front {
     let mut front = Front::new()
         .plain("provider", grid_rows::PROVIDER)
         .text("blake3", &t.blake3)
-        .name("title", title)
+        .name("name", title)
         .text_if("author", t.author.as_deref())
         .plain("page_count", t.page_count)
         .text("pdf_type", &t.pdf_type)

@@ -128,14 +128,14 @@ mod tests {
     #[test]
     fn front_matter_draws_each_kind_of_value_and_round_trips() {
         let front = Front::new()
-            .name("title", "Ten \u{202e}Forward")
+            .name("name", "Ten \u{202e}Forward")
             .plain("item_count", 3)
             .text("account", "a: b")
             .text_if("project", None)
             .text_or_null("merged_at", None);
         assert_eq!(
             front.draw(),
-            "---\ntitle: \"Ten Forward\"\nitem_count: 3\naccount: \"a: b\"\nmerged_at: null\n---\n\n"
+            "---\nname: \"Ten Forward\"\nitem_count: 3\naccount: \"a: b\"\nmerged_at: null\n---\n\n"
         );
         assert_eq!(Front::from_json(&front.to_json()), Some(front));
         assert_eq!(Front::new().draw(), "---\n---\n\n");

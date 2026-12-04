@@ -29,7 +29,7 @@ export type BrowseColumn = keyof SearchRow;
 /// is what tells a live thread from a dead one. Unlike Modified, Touched
 /// is never empty on a row that has a stamp at all. Then where it sits.
 /// A type can swap the stamp (`STAMP`) or leave a column out (`OMIT`).
-const ALWAYS: BrowseColumn[] = ["kind", "subject_ref", "snippet", "touched_at", "above_ref"];
+const ALWAYS: BrowseColumn[] = ["kind", "name_ref", "snippet", "touched_at", "above_ref"];
 
 /// The stamp a type shows in place of `touched_at`.
 const STAMP: Record<string, BrowseColumn> = {
@@ -81,11 +81,11 @@ const WHOLE: Record<string, BrowseColumn[]> = {
   // An address book: who (the subject, a chip), how to reach them, what
   // the card says. The address book a card is filed in is last, and
   // shown only when there is more than one.
-  contacts: ["subject_ref", "phone", "email", "snippet", "touched_at", "kind", "above_ref"],
+  contacts: ["name_ref", "phone", "email", "snippet", "touched_at", "kind", "above_ref"],
   // A photo library: the picture beside what it is called, its folder,
   // its creator. The caption is in the photo's card, and a person can
   // show it as Contents.
-  lightroom: ["kind", "image", "subject_ref", "touched_at", "above_ref", "author_ref"],
+  lightroom: ["kind", "image", "name_ref", "touched_at", "above_ref", "author_ref"],
 };
 
 /// Columns of `ALWAYS` a source type leaves out.
@@ -131,7 +131,7 @@ const DIFF_COLUMNS: BrowseColumn[] = [
   "diff_status",
   "diff_changed_columns",
   "kind",
-  "subject_ref",
+  "name_ref",
   "snippet",
   "above_ref",
   "author_ref",

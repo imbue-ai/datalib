@@ -568,7 +568,7 @@ mod tests {
     /// `###`, or a `#` inside a code fence, is no chunk boundary.
     #[test]
     fn small_chunks_deep_headings_and_fenced_lines_take_the_heading_in() {
-        let doc = "---\ntitle: x\n---\n# Title\ntext\n### Deep\nmore\n```\n# shell comment\n```\n";
+        let doc = "---\nname: x\n---\n# Title\ntext\n### Deep\nmore\n```\n# shell comment\n```\n";
         assert_eq!(spans(&[doc], 200, 10), [(0, doc.len(), 0, 0)]);
     }
 

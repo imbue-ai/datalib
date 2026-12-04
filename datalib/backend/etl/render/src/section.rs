@@ -575,7 +575,7 @@ mod tests {
             ..Item::new(ItemForm::Message, "Engage.".into())
         };
         let sections = vec![
-            Section::frame("---\ntitle: Bridge\n---\n\n# Bridge\n\n".into()),
+            Section::frame("---\nname: Bridge\n---\n\n# Bridge\n\n".into()),
             Section::item("m1", "msg".into(), riker),
             Section::item(
                 "m2",

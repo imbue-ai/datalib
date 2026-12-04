@@ -1,6 +1,6 @@
 # Containers as nodes: retiring the grid's container columns
 
-*Mirror of the [Containers as nodes](https://claude.ai/artifact/LNj7n8NaKvqwgKLRJMdJ2q) Claude Doc, which is the source of truth while this plan is under review. Edit the doc and re-mirror this file; don't edit it here. Proposal (2026-11-30), revised 2026-12-03; partly built: PR #2241 is on main, and step 4 on a branch (see Status).*
+*Mirror of the [Containers as nodes](https://claude.ai/artifact/LNj7n8NaKvqwgKLRJMdJ2q) Claude Doc, which is the source of truth while this plan is under review. Edit the doc and re-mirror this file; don't edit it here. Proposal (2026-11-30), revised 2026-12-03; partly built: PRs #2241 and #2254 are on main, and step 8 on a branch (see Status).*
 
 **Proposal:** each grid row stops carrying copies of its containers in five text columns. A container that exists upstream becomes a node in the Library tree, everything else about a row becomes a searchable term, and one column the index fills from the nodes above a row replaces the five.
 
@@ -8,7 +8,9 @@
 
 **On `main` since PR #2241:** the search half of step 4, and step 7. `channel:`, `subject:` and `datalib_node_id:` find the rows under a node by walking down `parent_uuid`, with no path column (§ The columns go). Channel and DM names drop their `#` or `@`, and Slack's and Notion's threads are named for their first message. `org_name:` became `org:`, the old spelling kept as an alias.
 
-**Built on branch `claude/datalib-2119-approach-d0agt7`, not yet on `main`:** the rest of step 4. The renders no longer write `account`, `org_uuid`, `org_name`, `project`, `channel`, `conversation_uuid` or `conversation_name`, and the grid index has no such columns. A named thing's name is in `name`, on its own row only, and a row's document is `document_uuid`. `project:`, `org:` and `account:` match nodes of their own kind by name (open question 11). New nodes carry what the columns held: a Claude organization, a Google Takeout product, a Facebook inbox and a Facebook group. The UI shows one column, In, of the names above a row, read up `parent_uuid` when a page of rows is read; it replaces `browsePresets.ts`'s per-source columns. Beeper's account and a ChatGPT project's name have no node to go to, and are not shown.
+**On `main` since PR #2254:** the rest of step 4. The renders no longer write `account`, `org_uuid`, `org_name`, `project`, `channel`, `conversation_uuid` or `conversation_name`, and the grid index has no such columns. A named thing's name is in `name`, on its own row only, and a row's document is `document_uuid`. `project:`, `org:` and `account:` match nodes of their own kind by name (open question 11). New nodes carry what the columns held: a Claude organization, a Google Takeout product, a Facebook inbox and a Facebook group. The UI shows one column, In, of the names above a row, read up `parent_uuid` when a page of rows is read; it replaces `browsePresets.ts`'s per-source columns. Beeper's account and a ChatGPT project's name have no node to go to, and are not shown.
+
+**Built on branch `claude/datalib-2119-approach-d0agt7`, not yet on `main`:** step 8. A document's front matter says `name:`, not `title:`, and `indexed_markdown` reads a document's name from its grid row's `name`. The renderer version moved from `rust-v2` to `rust-v3`, so every source renders again once; nothing is embedded again, since the search index strips the front matter before it draws a document's text. The grid's Subject column is now Name, the row's own name: its contact, else its people on a conversation's own row, else its own name. The In column ends at the row's document, whose chip opens it on a double-click, and the Document column is gone. The sort menu's "Title A to Z" is "Name A to Z", and a saved sort on `subject_ref` still sorts by Name. Step 3 (Garmin) is not started.
 
 What merged since 2026-11-30 and bears on this plan:
 
@@ -135,7 +137,7 @@ A document is a node too, so the two columns that copy a row's document onto eac
 | Where | Today | Becomes |
 | --- | --- | --- |
 | `data_nodes` | `name` | stays |
-| The grid's column | Subject (`conversation_name`, chips in `subject_ref`) | Name: the row's own name; the path column shows the names above it |
+| The grid's column | Subject (`conversation_name`, chips in `subject_ref`) | Name: the row's own name. The In column shows the names above it, ending at its document, and the Document column goes |
 | The grid's sort menu | Title A to Z | Name A to Z |
 | A document's front matter, and `indexed_markdown`'s field | `title` | `name` |
 
@@ -170,11 +172,11 @@ Each step is one PR and useful alone. None migrates a raw store: each costs a re
 1. **This plan, reviewed**, with the open questions below answered.
 2. **New nodes**, one PR per source or a few at a time: Takeout's products, Facebook's Messenger folders and groups, and Claude's orgs. Beeper's accounts wait for open question 5. Each is emitted once (`RenderCtx::emit_containers`), and its rows point at it. The Library tree goldens show the new levels.
 3. **Attributes become terms**: Garmin's activity type. Independent of step 2.
-4. **The columns go**: renders stop writing them, the index drops them, `project:`, `org:` and `account:` match nodes by name and kind, and the UI shows the names above a row in one column. The two document columns go in the same step. Its search half is on `main` since #2241; the rest is built on the branch (see Status). Each row's page read returns every node above it with its name, kind and search key, so a later change can show a column per key (Channel, Project, Org, Account) in a table again without the index changing. Sorting and grouping by those columns on the server is not built.
+4. **The columns go**: renders stop writing them, the index drops them, `project:`, `org:` and `account:` match nodes by name and kind, and the UI shows the names above a row in one column. The two document columns go in the same step. Its search half is on `main` since #2241, the rest since #2254. Each row's page read returns every node above it with its name, kind and search key, so a later change can show a column per key (Channel, Project, Org, Account) in a table again without the index changing. Sorting and grouping by those columns on the server is not built.
 5. **Single-child auto-expand** in the Library card. UI only, any time; the other agent's area.
 6. **`filings` goes, replaced by labels** once the Annotations applet keeps labels (`annotations.md` step 2). Five renders write filings today: email (a thread's labels), Google Drive and PDF (a file in several folders), Lightroom (keywords and collections) and contacts (a group's members). Each writes the same row the applet writes for a person's filing, a thing under a label, into its own render store, since a source's labels stay the source's (`annotations.md` principle 6). The search and the tree read a source's labels and a person's through one reader, so `label:Work` finds both. Open question 8 is how.
 7. **Every node has a good name**, built in #2241: Slack's and Notion's threads are named for their first message through `first_line_name` in `datalib_etl_render`, and channel and DM names drop their `#` or `@`. A Google Drive comment thread is still unnamed.
-8. **One word, Name:** the grid's column and sort menu, the front matter's key and `indexed_markdown`'s field (§ Documents are nodes). A re-render of every source; any time.
+8. **One word, Name:** the grid's column and sort menu, the front matter's key and `indexed_markdown`'s field (§ Documents are nodes). The In column ends at the row's document, and the Document column goes. A re-render of every source; built on the branch (see Status).
 
 ## Open questions
 

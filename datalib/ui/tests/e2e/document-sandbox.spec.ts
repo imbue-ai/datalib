@@ -258,9 +258,11 @@ async function quarksUuid(page: Page): Promise<string> {
   const resp = await page.request.get("/applet/unified_grid_and_search_index/search?q=&limit=2000");
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as {
-    rows: { document_uuid: string | null; document_ref?: { label: string } | null }[];
+    rows: { document_uuid: string | null; name: string | null; above: { name: string | null }[] }[];
   };
-  const prize = rows.find((r) => r.document_uuid && /holosuite/i.test(r.document_ref?.label ?? ""));
+  const prize = rows.find(
+    (r) => r.document_uuid && /holosuite/i.test(r.name ?? r.above.at(-1)?.name ?? ""),
+  );
   expect(prize, "the fixture must have Quark's prize email").toBeTruthy();
   return prize!.document_uuid!;
 }
@@ -555,9 +557,11 @@ async function barTabHref(page: Page): Promise<string> {
   const resp = await page.request.get("/applet/unified_grid_and_search_index/search?q=&limit=2000");
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as {
-    rows: { document_uuid: string | null; document_ref?: { label: string } | null }[];
+    rows: { document_uuid: string | null; name: string | null; above: { name: string | null }[] }[];
   };
-  const tab = rows.find((r) => r.document_uuid && /bar tab/i.test(r.document_ref?.label ?? ""));
+  const tab = rows.find(
+    (r) => r.document_uuid && /bar tab/i.test(r.name ?? r.above.at(-1)?.name ?? ""),
+  );
   expect(tab, "the fixture must have Quark's bar tab").toBeTruthy();
   await page.goto(`/chat/${tab!.document_uuid}`);
   const link = page.frameLocator("iframe.doc-frame").getByRole("link", { name: "bar_tab.xsl" });

@@ -179,7 +179,7 @@ the rows whose source id is that value, and nothing else.
 
 `datalib_node_id:` takes the id Datalib gave anything in the Library (a
 channel, a thread, a conversation, a page) and keeps it and everything
-under it, over every month of a chat; Keep only on a Subject cell writes
+under it, over every month of a chat; Keep only on a Name cell writes
 it. A message's own id keeps that message alone.
 
 `at:` takes a **place** (a channel, a label, a folder, a page with pages
@@ -354,7 +354,7 @@ datalib-applet search ~/datalib 'label:"Away"' --sort byte_size:desc,author_ref
 A sort names a column of the grid and a direction, `:asc` (the default) or
 `:desc`, each column breaking the ties of the one before: `touched_at`,
 `created_at` and `modified_at` for dates, `byte_size` for size, `author_ref`
-for author, `subject_ref` for title, and any other column the table shows.
+for author, `name_ref` for name, and any other column the table shows.
 Text ignores case, and a row with nothing there comes last in either
 direction, so `touched_at:asc` opens on the oldest row that has a date. A
 sort this search does not have comes back in `errors`, and the rows in the

@@ -183,21 +183,19 @@ test("the sort control orders either view, and agrees with the table's headers",
   await expect(results(page).first()).toBeVisible({ timeout: 10_000 });
   await expect(sortPick(page).locator("option:checked")).toHaveText("Newest first");
 
-  await asksFor(page, "subject_ref:asc", () =>
-    sortPick(page).selectOption({ label: "Title A to Z" }),
-  );
-  await expect(results(page).first()).toContainText(await firstTitle(page, "subject_ref:asc"));
+  await asksFor(page, "name_ref:asc", () => sortPick(page).selectOption({ label: "Name A to Z" }));
+  await expect(results(page).first()).toContainText(await firstTitle(page, "name_ref:asc"));
 
   // The table shows the same order, marked on its header.
   await viewTab(page, "Table").click();
-  const subject = shownCards(page).locator(".slick-header-column", { hasText: "Subject" });
-  await expect(subject.locator(".slick-sort-indicator-asc")).toBeVisible();
+  const named = shownCards(page).locator(".slick-header-column", { hasText: "Name" });
+  await expect(named.locator(".slick-sort-indicator-asc")).toBeVisible();
 
   // A date's first click is its newest, which the control then names.
   const touched = shownCards(page).locator(".slick-header-column", { hasText: "Touched" });
   await asksFor(page, "touched_at:desc", () => touched.click());
   await expect(sortPick(page).locator("option:checked")).toHaveText("Newest first");
-  await expect(subject.locator(".slick-sort-indicator-asc")).toHaveCount(0);
+  await expect(named.locator(".slick-sort-indicator-asc")).toHaveCount(0);
 
   // Size is a hidden column, with no header to hold the order.
   await asksFor(page, "byte_size:desc", () =>

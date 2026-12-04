@@ -4,7 +4,7 @@ expression: bundle
 ---
 === 00000000-0000-8305-8a74-7d4a860e0d82 ===
 ---
-title: "Holodeck Malfunction Report"
+name: "Holodeck Malfunction Report"
 provider: claude
 source_label: "Claude"
 chat_uuid: 00000000-0000-8305-8a74-7d4a860e0d82
@@ -361,7 +361,7 @@ A second look: the arch is the holodeck's exit, and the forest is the Robin Hood
 
 === 00000000-0000-83ab-b990-357eea87eda5 ===
 ---
-title: "Claude Project · Stellar Cartography"
+name: "Claude Project · Stellar Cartography"
 provider: claude
 source_label: "Claude"
 chat_uuid: 00000000-0000-83ab-b990-357eea87eda5
@@ -407,7 +407,7 @@ Bearings are given from the ship's current heading, not from galactic north.
 
 === 00000000-0000-84d9-a07c-75bb3c93c654 ===
 ---
-title: "Poisoned: a message with an unreadable stamp"
+name: "Poisoned: a message with an unreadable stamp"
 provider: claude
 source_label: "Claude"
 chat_uuid: 00000000-0000-84d9-a07c-75bb3c93c654
@@ -439,7 +439,7 @@ Stardate 47988.1. The chronometer is on ship's time.
 
 === 00000000-0000-856b-944c-412bf8dca640 ===
 ---
-title: "Klingon Diplomatic Greeting Drafting"
+name: "Klingon Diplomatic Greeting Drafting"
 provider: claude
 source_label: "Claude"
 chat_uuid: 00000000-0000-856b-944c-412bf8dca640
@@ -540,7 +540,7 @@ Perfect. Make it so.
 
 === 00000000-0000-8731-b6c5-2d66a2c4265c ===
 ---
-title: "Warp Field Recalibration"
+name: "Warp Field Recalibration"
 provider: claude
 source_label: "Claude"
 chat_uuid: 00000000-0000-8731-b6c5-2d66a2c4265c
@@ -763,7 +763,7 @@ Coil 2 is under threshold; schedule it for recalibration.
 
 === 00000000-0000-882d-b21e-5e54f3f20dbb ===
 ---
-title: "Borg Encryption Signature Lookup"
+name: "Borg Encryption Signature Lookup"
 provider: claude
 source_label: "Claude"
 chat_uuid: 00000000-0000-882d-b21e-5e54f3f20dbb
@@ -865,7 +865,7 @@ Signature 7-of-9-alpha registered 2368-11-02. Counter: rotating phaser modulatio
 
 === 00000000-0000-8b06-828d-f59d39f6190d ===
 ---
-title: "Tricorder Image Diagnostic"
+name: "Tricorder Image Diagnostic"
 provider: claude
 source_label: "Claude"
 chat_uuid: 00000000-0000-8b06-828d-f59d39f6190d
@@ -899,7 +899,7 @@ The readout shows elevated isoboramine (62 ng/mL; reference 35–40) and depress
 
 === 00000000-0000-8da1-84c9-7ed998e5bd85 ===
 ---
-title: "Claude Project · Bridge Operations"
+name: "Claude Project · Bridge Operations"
 provider: claude
 source_label: "Claude"
 chat_uuid: 00000000-0000-8da1-84c9-7ed998e5bd85

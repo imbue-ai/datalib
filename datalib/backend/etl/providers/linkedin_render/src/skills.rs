@@ -205,7 +205,7 @@ pub fn build(
 /// The document's front matter.
 fn front(doc_id: &datalib_id::Identity) -> Front {
     Front::new()
-        .name("title", TITLE)
+        .name("name", TITLE)
         .plain("provider", Provider::Linkedin)
         .text("source_label", SOURCE_LABEL)
         .plain("document_uuid", &doc_id.uuid)

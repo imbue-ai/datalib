@@ -278,7 +278,7 @@ fn render_book_md(book: &Book) -> (Front, String) {
         .plain("work", WORK_TITLE)
         .plain("work_urn", WORK_URN)
         .text("book", &book.n)
-        .text("title", &title);
+        .text("name", &title);
     let md = format!("{}# {title}\n\n", front.draw());
     (front, md)
 }
@@ -299,7 +299,7 @@ fn render_chapter_sections(
         .text("edition", &edition.id)
         .text("book", &chapter.book_n)
         .text("chapter", &chapter.n)
-        .text("title", &title)
+        .text("name", &title)
         .text("language", &edition.lang);
     let head = format!("{}# {}\n\n", front.draw(), escape_md_inline(&title));
     let mut sections = vec![DocSection::unkeyed(head)];

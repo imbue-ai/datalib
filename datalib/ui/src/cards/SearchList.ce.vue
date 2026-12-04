@@ -348,7 +348,7 @@ function pickAt(i: number) {
 function titled(row: SearchRow) {
   return titleWithin(
     {
-      name: row.name ?? row.document_ref?.label ?? row.above.at(-1)?.name ?? "",
+      name: row.name ?? row.above.at(-1)?.name ?? "",
       author: row.author,
       snippet: row.snippet,
       kind: row.kind,
@@ -370,7 +370,7 @@ function titlePeople(row: SearchRow): { handle: string; shownAs: string }[] {
   if (titled(row).repeats) return [];
   const contact = row.contact_ref ? handleFromUri(row.contact_ref.id) : null;
   if (contact) return [{ handle: contact, shownAs: row.contact_ref!.label }];
-  return (row.subject_ref ?? []).flatMap((p) => {
+  return (row.name_ref ?? []).flatMap((p) => {
     const handle = handleFromUri(p.id);
     return handle ? [{ handle, shownAs: p.label }] : [];
   });

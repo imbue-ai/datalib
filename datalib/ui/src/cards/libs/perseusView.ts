@@ -163,7 +163,7 @@ export function perseusView(): CardRender {
         uuid: string;
         document_uuid: string | null;
         name: string | null;
-        document_ref?: { label: string } | null;
+        above: { name: string | null }[];
       }[],
     ) {
       const byNum = new Map<string, BookNode>();
@@ -207,7 +207,7 @@ export function perseusView(): CardRender {
             c.sections.set(parts[2], s);
           }
           s.byVer[ver] = { md: r.document_uuid ?? r.uuid, anchor: r.uuid };
-          noteVersion(ver, r.document_ref?.label ?? "");
+          noteVersion(ver, r.above.at(-1)?.name ?? "");
         }
       }
       books = [...byNum.values()].sort((a, b) => numCompare(a.n, b.n));

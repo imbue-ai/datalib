@@ -132,12 +132,12 @@ impl KeptSection {
 }
 
 /// A document as the search index takes it: its `documents` row, and the
-/// title and provider its document row shows.
+/// name and provider its document row shows.
 #[derive(sqlx::FromRow)]
 struct DocumentToIndex {
     #[sqlx(flatten)]
     row: datalib_schema::documents::DocumentRow,
-    title: Option<String>,
+    name: Option<String>,
     provider: String,
 }
 
@@ -1399,12 +1399,12 @@ impl IndexedMarkdownStore {
     }
 
     /// These documents' `documents` rows, ordered by id, each with the
-    /// title and provider of its document row.
+    /// name and provider of its document row.
     fn documents_to_index(&self, document_uuids: &[String]) -> Result<Vec<DocumentToIndex>> {
         blocking(async {
             sql!(
                 "etl.render.store.list_documents_to_index",
-                "SELECT d.*, g.name AS title, g.provider \
+                "SELECT d.*, g.name, g.provider \
                  FROM json_each(?) \
                  CROSS JOIN documents d ON d.document_uuid = json_each.value \
                  JOIN grid_rows g INDEXED BY grid_rows_by_document \
@@ -1594,7 +1594,7 @@ impl IndexedMarkdownStore {
             .filter_map(
                 |DocumentToIndex {
                      row,
-                     title,
+                     name,
                      provider,
                  }| {
                     let key = index_key(&row)?;
@@ -1609,7 +1609,7 @@ impl IndexedMarkdownStore {
                         source_id: source_id.to_string(),
                         document_uuid: row.document_uuid,
                         key,
-                        title: title.unwrap_or_default(),
+                        title: name.unwrap_or_default(),
                         head: datalib_search_index::text::head(&pieces, &facts),
                         sections: datalib_search_index::text::draw(&pieces, &facts),
                     })
@@ -3958,7 +3958,7 @@ mod tests {
         let st = store(td.path());
         let boxed = |u: &str| Section::boxed(u, "msg".into(), &format!("{u} said\n"));
         let sections = vec![
-            Section::frame("---\ntitle: x\n---\n\n# Ten Forward\n\n".into()),
+            Section::frame("---\nname: x\n---\n\n# Ten Forward\n\n".into()),
             boxed("a"),
             Section::fold_open("tool-group", "🛠 2 tool steps"),
             boxed("b"),

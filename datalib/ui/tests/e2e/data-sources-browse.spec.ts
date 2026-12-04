@@ -147,8 +147,8 @@ test("a source's row opens that source, with its type's columns", async ({ page 
   // people, and a person's card, as their chips.
   await expect
     .poll(async () => {
-      const subjects = await page
-        .locator(`${SEARCH_ROWS} [col-id="subject_ref"]`)
+      const names = await page
+        .locator(`${SEARCH_ROWS} [col-id="name_ref"]`)
         .evaluateAll((cells) =>
           cells.map((c) =>
             c.querySelector('a.chip[data-handle^="slack:"]')
@@ -161,10 +161,10 @@ test("a source's row opens that source, with its type's columns", async ({ page 
           ),
         );
       return (
-        subjects.includes("named") &&
-        subjects.includes("people") &&
-        !subjects.includes("empty") &&
-        !subjects.includes("sigil")
+        names.includes("named") &&
+        names.includes("people") &&
+        !names.includes("empty") &&
+        !names.includes("sigil")
       );
     })
     .toBe(true);
@@ -192,8 +192,8 @@ test("a source's row opens that source, with its type's columns", async ({ page 
   await expect.poll(() => columnValues(page, "kind")).toContain("Slack Message");
   await expect(name).toHaveText(/ documents$/);
 
-  // Slack's preset: the subject (a channel or DM) and an author.
-  await expect(searchHeader(page, "subject_ref")).toBeVisible();
+  // Slack's preset: the name (a thread's, or a DM's people) and an author.
+  await expect(searchHeader(page, "name_ref")).toBeVisible();
   await expect(searchHeader(page, "author_ref")).toBeVisible();
 });
 

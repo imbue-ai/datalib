@@ -99,7 +99,7 @@ fn a_name_that_carries_its_address_names_it_once() {
 /// links and escapes and all, and the facts its front matter holds.
 fn golden_page() -> (Vec<Piece>, Facts) {
     let text = "---\ndocument_uuid: 00000000-0000-8000-8000-000000000001\nprovider: calendar\n\
-                kind: Recurring Event\ncalendar: \"Bridge\"\ntitle: \"Senior staff\"\n\
+                kind: Recurring Event\ncalendar: \"Bridge\"\nname: \"Senior staff\"\n\
                 external_id: \"c_1701@group.calendar.test#a1\"\n---\n\n\
                 <h1 class=\"page-title\" data-page-title-uuid=\"p\">Senior staff \
                 <a class=\"source-link\" href=\"https://calendar.test/e\" target=\"_blank\">↗</a></h1>\n\n\
