@@ -11,7 +11,11 @@ so nothing has to be shared with an integration — which is what lets the
 mirror default to the whole workspace with no configured starting point.
 `GET /v1/users/me` answers `type: "bot"` for a PAT and for an internal
 integration alike; `bot.owner.type` is what tells them apart — `user`
-for a PAT, `workspace` for an integration. Nothing here checks it.
+for a PAT, `workspace` for an integration. Each run stores the answer
+in `self_identity`, and render makes the PAT's owner (`bot.owner.user`)
+the account's card under `People`, by the address Notion gives for them,
+else by their user id. An integration's token is the workspace's, so
+its source has no account card.
 
 The stored credential must carry **both** headers:
 
@@ -33,7 +37,8 @@ tells you.
 
 ## What a run does
 
-A run is a **listing**, a **trash pass** and six **loops**. The listing
+A run first asks `GET /v1/users/me` who the token acts as, then does a
+**listing**, a **trash pass** and six **loops**. The listing
 stores page objects; the trash pass says which of them are in Notion's
 trash; each loop then fetches what the store lists and does not yet
 hold, through `datalib_etl_web::owed`: the databases and blocks a page
@@ -326,6 +331,7 @@ anything: it was not held, so it is owed, and the next run fetches it.
 | a commented block | `comment_anchors:<id>` | the block fetching |
 | a database or block a page sits under | `tree:<id>` | the parent fetching |
 | a user, other than with a 403 or a 404 | `users:<id>` | the user fetching |
+| `GET /v1/users/me`, other than with a 401 | `phase:account`; what was stored before is kept | a run that hears the answer |
 | a configured root Notion has not got (404) or will not show (403) | `config:roots:<value>` | the root fetching, or leaving the config |
 | a page in the trash a complete listing left out, that did not answer when asked for | `pages:<id>`, a warning; it stays marked as in the trash | the page answering |
 | a page of the trash listing that would not come, or that it could not follow; no mark clears on what it read | `listing:trash` | a trash listing read whole |
@@ -384,6 +390,7 @@ one as the end of a listing would silently truncate.
 | `comments` | one row per comment, with `page_id` and `discussion_id` | — (written with its page's listing) |
 | `comment_anchors` | the text a block-anchored comment hangs off | read once |
 | `users` | display names: from a people property, `GET /v1/users/{id}`, or a comment's name for its author | read once |
+| `self_identity` | one row, `me`: `GET /v1/users/me` as the last run heard it | every run |
 | `notion_attachments` | CAS edge, `ref_id` = the slot, written with the body | its bytes, once |
 | `tree` | each page, database and block a page sits under: kind, title, parent; in roots mode every page the walk down or the search lists | read once; a page's with the page, a database's again when search lists it |
 | `listed_pages` | roots mode only: each page the walk down or the search listed, at its `last_edited_time` | — |

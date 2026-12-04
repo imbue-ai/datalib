@@ -12,6 +12,8 @@ pub const KIND_PAGE: &str = "page";
 pub const KIND_DISCUSSION: &str = "discussion";
 pub const KIND_DATABASE: &str = "database";
 pub const KIND_COMMENT: &str = "comment";
+pub const KIND_USER: &str = "user";
+pub const KIND_PEOPLE: &str = "people";
 
 /// Millis: a stamp here is the record's own string, read back whole
 /// by `record_stamp_ms`, so nothing is rounded away.
@@ -50,6 +52,17 @@ pub fn comment(source_id: &str, comment_id: &str, created_time: Option<&str>) ->
     )
 }
 
+/// The account's card, by the handle it goes by. No stamp: a person
+/// carries no time of their own.
+pub fn user(source_id: &str, handle: &str) -> Identity {
+    IDS.mint(source_id, KIND_USER, handle.to_string(), None)
+}
+
+/// The source's one `People` place.
+pub fn people(source_id: &str) -> Identity {
+    IDS.mint(source_id, KIND_PEOPLE, String::new(), None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -64,6 +77,8 @@ mod tests {
             discussion("src", "d"),
             database("src", "db"),
             comment("src", "c", AT),
+            user("src", "email:picard@enterprise.test"),
+            people("src"),
         ] {
             assert_eq!(
                 got.uuid,
