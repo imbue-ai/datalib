@@ -116,6 +116,10 @@ expression: source.render()
 0b50e825-ca80-8e35-ad72-cbe36618e2a0  WhatsApp Message
   from: me:self
   author: Me
+0b50e828-89a0-8a9d-9f3d-a463599514a5  WhatsApp Message
+  from: tel:+17015550102
+  to: me:self
+  author: Data
 00000000-0000-8b1c-9241-3a10a9e8b6d0  WhatsApp Chat
   title: Worf
   participant: tel:+17015550104
