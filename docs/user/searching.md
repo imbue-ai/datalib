@@ -131,9 +131,9 @@ for every document of a source; `--document <id>` for one, `--at
 The keys for what a row is and where it lives are `source:` (a
 source by its id in the config; also `source_id:`), `kind:` (`Email`,
 `Slack Message`, …), `subject:` (also `conversation:`), `channel:`,
-`account:` (an email account), `calendar:`, `project:` (a project, a repository, a
-folder a source files its conversations in), `id:` (a row by the id its
-source gave it),
+`account:` (an email account), `calendar:`, `project:` (a project, a
+repository, a folder a source files its conversations in), `id:` (a row
+by the id its source gave it),
 `datalib_node_id:` (anything in the Library by Datalib's id for it, and
 everything under it; also `datalib_document_id:`), `at:` (what is
 directly in a place, below), `org:` (an organization: a Claude org, a
@@ -162,8 +162,8 @@ thread, and a Notion comment thread, is named for its first line.
 everything under none.
 
 `project:`, `org:`, `account:` and `calendar:` work the same way, each
-on its own kind of thing. `project:` finds a Claude, ChatGPT, Claude Code or Codex
-project, a GitHub repository or GitLab project, a Todoist project, a
+on its own kind of thing. `project:` finds a Claude, ChatGPT, Claude
+Code or Codex project, a GitHub repository or GitLab project, a Todoist project, a
 Google Takeout product (`project:"Google Chat"`) or a Facebook inbox or
 group (`project:Messenger`). `org:` finds a Claude organization, a Slack
 workspace or a Discord server, `account:` an email account and
