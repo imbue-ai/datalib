@@ -321,7 +321,9 @@ your number finds only your MMS.
 | WhatsApp, Signal, Messages, SMS backup, Google Voice | "Me", as the author of what you sent and the recipient of what you received (texts, and Google Voice's voicemails; not call logs) | your number, where another source names you by it: these backups do not say it, except as below |
 | SMS backup, besides | every number you sent an MMS from, each phone or SIM you used | a number you only ever sent plain texts from, which the backup does not record; one Android wrote as `insert-address-token` |
 | Claude Code, Codex | "Me" | |
-| Notion, calendar and the rest | an address another source already marks as yours, or a handle linked to a contact you marked as you | anything under another name |
+| Notion | the owner of the personal access token, by their address, else their Notion user | everything, when the token is an integration's: it belongs to the workspace, not to you |
+| Calendar | the account's address: Google's, Calendly's, or a CalDAV login that is one | everything, for a folder of `.ics` files or a CalDAV login that is a username |
+| The rest | an address another source already marks as yours, or a handle linked to a contact you marked as you | anything under another name |
 
 Two more limits, whatever the source:
 

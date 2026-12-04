@@ -364,6 +364,24 @@ impl Ctx<'_> {
         Ok(())
     }
 
+    /// Who the token acts as, kept for render to make the account's
+    /// card from. An answer other than a refused credential costs the
+    /// card this run and nothing else.
+    async fn account(&self) -> Result<()> {
+        match self.client.get_user("me").await {
+            Ok(me) => {
+                self.db.store_self_identity(&me).await?;
+                self.wrote(1).await;
+            }
+            Err(e) if e.ends_the_run() => return Err(run_over(e)),
+            Err(e) => self.found.push(RunProblem::phase(
+                "account",
+                format!("Notion would not say who the token acts as, so it is not stored: {e}"),
+            )),
+        }
+        Ok(())
+    }
+
     async fn anchors(&self) -> Result<()> {
         let anchors = self.db.anchors_listed().await?;
         let listed: Vec<Listed> = anchors
@@ -708,6 +726,7 @@ async fn phases(ctx: &Ctx<'_>, s: &mut FetchSummary) -> Result<()> {
             true => Roots::Workspace,
             false => Roots::Pages(ids),
         };
+        phase(&mut ended, ctx.account()).await?;
         phase(&mut ended, ctx.mirror(&scope, s)).await?;
         phase(&mut ended, ctx.ancestors()).await?;
     }
@@ -780,6 +799,8 @@ pub const ENTITY_MARKDOWN: &str = "notion_page_markdown";
 pub const ENTITY_COMMENT: &str = "notion_official_comment";
 pub const ENTITY_USER: &str = "notion_user";
 pub const ENTITY_ANCHOR_BLOCK: &str = "notion_anchor_block";
+/// `GET /v1/users/me`, one record.
+pub const ENTITY_SELF: &str = "notion_self";
 
 #[cfg(test)]
 mod tests {

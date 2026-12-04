@@ -344,7 +344,10 @@ async fn a_body_that_will_not_come_is_held_in_search_mode() {
     // Not asked for again: a request now would miss the tape and fail.
     unserve(&tape, &body);
     let third = run(&tape, &store, &[]).await.unwrap();
-    assert_eq!(third.official_requests, 2, "the search and the trash");
+    assert_eq!(
+        third.official_requests, 3,
+        "who the token acts as, the search and the trash"
+    );
     assert_eq!(
         stored_pages(&store).await,
         vec![BRIDGE.to_string(), SICKBAY.to_string()],
@@ -382,8 +385,8 @@ async fn a_body_that_will_not_come_is_held_in_roots_mode() {
     unserve(&tape, &body);
     let third = run(&tape, &store, &[BRIDGE, SICKBAY]).await.unwrap();
     assert_eq!(
-        third.official_requests, 2,
-        "the search and the trash: both pages are held at the stamp it lists"
+        third.official_requests, 3,
+        "who the token acts as, the search and the trash: both pages are held at the stamp it lists"
     );
     assert_eq!(
         stored_pages(&store).await,
@@ -517,10 +520,10 @@ async fn comments_the_credential_may_not_read_are_one_row() {
 
     let first = run(&tape, &store, &[BRIDGE, SICKBAY]).await.unwrap();
     assert_eq!(first.new_pages, 2);
-    // The search for its newest edit, each root as a block and its
-    // children, the search for what changed since, the trash, two objects,
-    // two bodies, and comments asked once.
-    assert_eq!(first.official_requests, 12);
+    // Who the token acts as, the search for its newest edit, each root as
+    // a block and its children, the search for what changed since, the
+    // trash, two objects, two bodies, and comments asked once.
+    assert_eq!(first.official_requests, 13);
     assert_eq!(
         problems(&store).await,
         vec![row("listing:comments", "warning")]
@@ -529,8 +532,8 @@ async fn comments_the_credential_may_not_read_are_one_row() {
     let second = run(&tape, &store, &[BRIDGE, SICKBAY]).await.unwrap();
     assert_eq!(second.skipped_pages, 2);
     assert_eq!(
-        second.official_requests, 3,
-        "the search, the trash, and comments asked once"
+        second.official_requests, 4,
+        "who the token acts as, the search, the trash, and comments asked once"
     );
     assert_eq!(
         problems(&store).await,
@@ -600,4 +603,27 @@ async fn search_mode_owes_a_body_that_failed() {
     let second = run(&tape, &store, &[]).await.unwrap();
     assert_eq!(second.listed, 1, "the search stopped at what it had");
     assert!(problems(&store).await.is_empty());
+}
+
+/// Who the token acts as is stored for the account's card. When Notion
+/// will not say, the run goes on and leaves one `phase:account` row,
+/// which the next run that hears an answer clears.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_account_is_stored_and_not_hearing_it_is_one_row() {
+    let d = tempdir().unwrap();
+    let (tape, store) = (d.path().join("tape"), d.path().join("s.doltlite_db"));
+    serve_workspace(&tape, &[BRIDGE]);
+    serve_page(&tape, BRIDGE, EDITED, "Captain's log.\n");
+    serve_status(&tape, &me_url(), 500);
+
+    run(&tape, &store, &[BRIDGE]).await.unwrap();
+    assert_eq!(problems(&store).await, vec![row("phase:account", "error")]);
+    assert_eq!(stored_pages(&store).await, vec![BRIDGE.to_string()]);
+
+    serve(&tape, &me_url(), me());
+    run(&tape, &store, &[BRIDGE]).await.unwrap();
+    assert!(problems(&store).await.is_empty());
+    let db = RawDb::open(&store).await.unwrap();
+    assert_eq!(db.load_self_identity().await.unwrap(), Some(me()));
+    db.close().await;
 }
