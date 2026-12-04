@@ -881,13 +881,25 @@ def main() -> int:
     return 0
 
 
+# Every file of the notes folder is last modified at 1980-01-01T00:00:00
+# UTC, the time `make_sample_library.py` gives every entry of the sample
+# library's zip (`ZIP_EPOCH`): a note's date is its file's, and a library
+# unpacked from the zip with its files' times kept then holds the dates
+# the bake stored. A checkout's own file times would differ every bake.
+VAULT_MTIME = 315532800
+
+
 def _lay_vault(fixture: Path, under: Path) -> Path:
     """The notes fixture as a person's folder: real files, copied through
-    the sandbox's links, and then the symbolic links its
-    `markdown_tng_links.json` lists, each made as `ln -s` would."""
+    the sandbox's links and last modified at `VAULT_MTIME`, and then the
+    symbolic links its `markdown_tng_links.json` lists, each made as
+    `ln -s` would."""
     dest = under / fixture.name
     if not dest.exists():
         shutil.copytree(fixture, dest)
+        for p in dest.rglob("*"):
+            if p.is_file():
+                os.utime(p, (VAULT_MTIME, VAULT_MTIME))
         links = json.loads((fixture.parent / "markdown_tng_links.json").read_text())
         for link, target in links.items():
             (dest / link).parent.mkdir(parents=True, exist_ok=True)

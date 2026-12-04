@@ -22,7 +22,9 @@ import zipfile
 TOP = "star_trek_tng_demo_library.datalib"
 
 # The earliest time a zip entry can record: every entry gets it, so the
-# archive is the same bytes for the same stores.
+# archive is the same bytes for the same stores. The notes folder's files
+# are last modified at this time already (`VAULT_MTIME` in
+# `run_sync_pipeline.py`), since a note's date is its file's.
 ZIP_EPOCH = (1980, 1, 1, 0, 0, 0)
 
 # Where the library's config says its inputs are, as the fixture build

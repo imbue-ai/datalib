@@ -48,14 +48,29 @@ fn block_on<F: std::future::Future>(f: F) -> F::Output {
         .block_on(f)
 }
 
-/// The archive unpacked under `into`, as a person unpacks it; its one top
-/// folder is the library.
+/// The archive unpacked under `into`, as a person unpacks it, each file
+/// last modified at its entry's time, as macOS's and Windows' unzip keep
+/// it (a note's date is its file's); its one top folder is the library.
 fn unpack(archive: &Path, into: &Path) -> PathBuf {
     std::fs::create_dir_all(into).expect("make the folder");
     let file = std::fs::File::open(archive).expect("open the archive");
-    zip::ZipArchive::new(file)
-        .and_then(|mut zip| zip.extract(into))
+    let mut zip =
+        zip::ZipArchive::new(file).unwrap_or_else(|e| panic!("read {}: {e}", archive.display()));
+    zip.extract(into)
         .unwrap_or_else(|e| panic!("unzip {}: {e}", archive.display()));
+    for i in 0..zip.len() {
+        let entry = zip.by_index(i).expect("an entry");
+        let (Some(name), Some(at)) = (entry.enclosed_name(), entry.last_modified()) else {
+            continue;
+        };
+        if entry.is_file() {
+            std::fs::File::options()
+                .write(true)
+                .open(into.join(&name))
+                .and_then(|f| f.set_modified(zip_time(at)))
+                .unwrap_or_else(|e| panic!("set {}'s time: {e}", name.display()));
+        }
+    }
     let mut entries: Vec<PathBuf> = std::fs::read_dir(into)
         .expect("read the folder")
         .map(|e| e.expect("an entry").path())
@@ -64,17 +79,34 @@ fn unpack(archive: &Path, into: &Path) -> PathBuf {
     entries.remove(0)
 }
 
-/// `cp -R`, as a person copies a folder.
+/// A zip entry's time, which names no clock, read as UTC.
+fn zip_time(at: zip::DateTime) -> std::time::SystemTime {
+    // Days from 1970-01-01 to the date (Howard Hinnant's `days_from_civil`).
+    let (m, d) = (i64::from(at.month()), i64::from(at.day()));
+    let y = i64::from(at.year()) - i64::from(m <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    let secs = days * 86_400
+        + i64::from(at.hour()) * 3_600
+        + i64::from(at.minute()) * 60
+        + i64::from(at.second());
+    std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs.try_into().expect("after 1970"))
+}
+
+/// `cp -Rp`, as a person copies a folder: the Finder and Explorer keep
+/// each file's modification time.
 fn cp_r(from: &Path, to: &Path) {
     let status = Command::new("cp")
-        .arg("-R")
+        .arg("-Rp")
         .arg(from)
         .arg(to)
         .status()
         .expect("run cp");
     assert!(
         status.success(),
-        "cp -R {} {}",
+        "cp -Rp {} {}",
         from.display(),
         to.display()
     );
@@ -267,6 +299,23 @@ fn samples() -> Vec<(String, PathBuf)> {
 /// files not read again when this build reads them otherwise, a kept
 /// source losing rows; and a library a release published that this build
 /// cannot open and sync.
+/// The sample's notes are last modified at the zip's earliest time
+/// (`VAULT_MTIME` in `tests/fixtures/run_sync_pipeline.py`); an unpack
+/// that read it otherwise would date every note differently from the
+/// library it came from.
+#[test]
+fn a_zip_entry_time_is_read_as_utc() {
+    let at = |y, mo, d, h, mi, s| {
+        let t = zip::DateTime::from_date_and_time(y, mo, d, h, mi, s).expect("a zip time");
+        zip_time(t)
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after 1970")
+            .as_secs()
+    };
+    assert_eq!(at(1980, 1, 1, 0, 0, 0), 315_532_800);
+    assert_eq!(at(2000, 2, 29, 23, 59, 58), 951_868_798);
+}
+
 #[test]
 fn every_sample_library_upgrades_to_what_this_build_makes_afresh() {
     let mut findings = Vec::new();
