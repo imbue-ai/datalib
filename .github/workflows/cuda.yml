@@ -29,6 +29,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR cancels its older run; a dispatch runs alone.
+concurrency:
+  group: cuda-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     name: build libggml-cuda.so
@@ -44,7 +49,7 @@ jobs:
 
       # As the release's `cuda` job does, so the build is checked on a
       # runner whose SDKs are gone.
-      - uses: ./.github/actions/free-runner-disk
+      - uses: $/.github/actions/free-runner-disk
 
       # The contributor cache, as test.yml's PR runs use it
       # (.github/actions/prepare-bazel, whose disk and output-base steps
@@ -129,7 +134,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/free-runner-disk
+      - uses: $/.github/actions/free-runner-disk
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

@@ -1,7 +1,7 @@
 // A field whose backend type is a closed enum is a dropdown, not a text
 // box — `kind: "select"` in `ui/src/config/catalog.ts`.
 import { test, expect, type Page } from "@playwright/test";
-import { openAdvanced, reviewToml } from "./wizard-helpers";
+import { reviewToml } from "./wizard-helpers";
 import {
   fillConfigEditor,
   expandGroup,

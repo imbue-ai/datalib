@@ -16,7 +16,7 @@
 // ctx.host.setSource, or with a copy of the composite via
 // ctx.host.becomeComposite — so the gallery is a transient "what should
 // this card be?" step, not a lingering column.
-import { ref, watch } from "vue";
+import { watch } from "vue";
 import type { CardRender } from "../types";
 import { ensureFrontend, frontendManifest, gallerySource } from "../frontendRegistry";
 import { createComponentWithAgent } from "@/handoff";

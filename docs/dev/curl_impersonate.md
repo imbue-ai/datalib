@@ -71,8 +71,15 @@ signed through Sigstore and stored with that repo) tying its bytes to
 the workflow, commit and run that produced it:
 
 ```sh
-gh attestation verify latchkey-curl-shims-<triple>.tar.gz -R imbue-ai/latchkey-curl-shims
+gh attestation verify latchkey-curl-shims-<triple>.tar.gz -R imbue-ai/latchkey-curl-shims \
+    --signer-workflow imbue-ai/latchkey-curl-shims/.github/workflows/release.yml \
+    --source-ref refs/tags/<tag>
 ```
+
+Pass `--source-ref` with the tag you are pinning. Without it the
+command also accepts an attestation that a `workflow_dispatch` run of
+any branch made, and that branch's `release.yml` need not be the one
+on `main`.
 
 In this tree:
 
@@ -85,6 +92,15 @@ In this tree:
    consumer names: the runfiles of `datalib_etl_web` (so every web
    source's tests have both), `//datalib/backend:dist`, release
    staging, the Tauri sidecar list and the Docker image.
+3. `.github/workflows/curl-shims.yml` runs `tools/check_curl_shims.py`
+   every day and on every PR that touches `MODULE.bazel`. It downloads
+   the pinned release's `x86_64-unknown-linux-gnu` tarball, checks it
+   against the sha256 here, reads from its `SOURCE` file which upstream
+   curl-impersonate commit it was built from, and runs that repo's
+   `scripts/check_upstream.py` on that commit: every library it bundles
+   is looked up in curl's `vuln.json`, NVD and OSV. A vulnerability the
+   shims repo's `curl-impersonate/accepted-vulnerabilities.txt` does not
+   accept turns it red, and a red daily run opens an issue here.
 
 Nothing here is compiled. The repo's old `curl-impersonate-v*` tags
 are ignored by `tools/workspace_status.sh` when it derives Datalib's
@@ -96,9 +112,10 @@ When `latchkey-curl-shims` publishes a new release — a newer Chrome
 profile, a router change:
 
 1. Download the six tarballs and `SHA256SUMS` from the release, check
-   the sums, and run `gh attestation verify` on each tarball (above).
-   The sha256s in `MODULE.bazel` are what every later build trusts, so
-   this is the moment to be sure they name attested bytes.
+   the sums, and run `gh attestation verify` on each tarball with
+   `--source-ref refs/tags/<tag>` (above). The sha256s in `MODULE.bazel`
+   are what every later build trusts, so this is the moment to be sure
+   they name attested bytes.
 2. Set `LATCHKEY_CURL_SHIMS_RELEASE` in `MODULE.bazel` to the new tag
    and copy the six sha256s in.
 3. `bazelisk build //third-party/latchkey-curl-shims` and run one
@@ -108,6 +125,21 @@ profile, a router change:
    sync passes on only from the config's `[env]` or `DATALIB_CHILD_ENV`.
 5. Read the router's source at the new tag against §"The three pieces"
    and correct that section, which says what the pinned release does.
+
+**The pinned v0.8.1 builds upstream curl-impersonate v2.3.3**, which
+bundles curl 8.23.0, brotli 1.2.1 and c-ares 1.34.9. The release before
+it, v0.8.0, built v2.2.2, whose curl 8.21.0 and brotli 1.2.0 have
+published CVEs (CVE-2026-92392 and CVE-2026-111497 among them). Two
+things changed with the move:
+
+- **Names are resolved by c-ares**, not the system resolver, from
+  upstream v2.3.0 on. A host only the system resolver can find (mDNS, a
+  VPN's per-domain resolver on macOS) may not resolve for an
+  impersonated request. The sources that impersonate today (Claude,
+  ChatGPT, Slack, GitHub, GitLab) are public hosts, but a self-hosted
+  GitLab behind a VPN is not.
+- The tarball carries `LICENSE-c-ares`, which the `licenses` glob in
+  `MODULE.bazel` picks up with the other notices.
 
 The names are the contract. If a release ever renames a binary, the
 sibling lookups in `datalib/backend/etl/web/src/latchkey.rs` and the copy

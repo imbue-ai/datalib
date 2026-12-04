@@ -7,7 +7,7 @@ test surface.
 
 "Build green" means `bazelisk test //...` passes — nothing less. It runs the
 Rust unit + integration tests, the cross-language goldens, the `//:lint`
-gate (ruff / pyright / vue-tsc / prettier, all sandboxed), and the Playwright
+gate (ruff / pyright / vue-tsc / prettier / zizmor, all sandboxed), and the Playwright
 e2e suite, the same way CI does. Formatting is checked in every language,
 never fixed by the gate: `bazelisk run //:rustfmt -- <file or directory>...`
 for Rust (it runs the aspect's rustfmt with the aspect's flags, and works
@@ -30,6 +30,31 @@ does a plain `bazelisk test //...`. Which flags and why:
 full run: `-external` silently drops `//datalib/ui:e2e_test`. Coverage:
 [`/docs/dev/coverage.md`](/docs/dev/coverage.md); why a run was slow:
 [`/docs/dev/ci.md`](/docs/dev/ci.md).
+
+## Tests run with no network
+
+Every sandboxed action in a `bazel test` reaches loopback and nothing
+else (`.bazelrc`'s `--sandbox_default_allow_network=false`). So code
+that calls home, ours or a library's, fails a test instead of passing
+it: the connection is refused before anything is sent. A test that
+needs a fake service starts one on `127.0.0.1`.
+
+- **A target tagged `requires-network` keeps the network.** Give the
+  tag only to a target that has to reach a real host; say which host,
+  and why, beside it.
+- **A `no-sandbox` target is not blocked**, since nothing wraps it.
+- **Name lookups still answer on a mac**: `darwin-sandbox` refuses the
+  connection, not the DNS query.
+- **On Linux only `linux-sandbox` blocks the network.** Where it cannot
+  run (inside a Docker container without `--privileged`, say), bazel
+  falls back to `processwrapper-sandbox` without saying so, and that
+  blocks nothing. `//tools:network_blocked_test` connects to `1.1.1.1`
+  and fails when it gets through, so a run that went unblocked is red.
+  CI's test containers run `--privileged` for this.
+
+The setting is not part of a test's cache key, so a pass cached from a
+run with the network would still count. `DATALIB_TEST_NETWORK=blocked`
+in `.bazelrc` is: every result cached under it was run blocked.
 
 ## Updating insta goldens (`.update` targets)
 

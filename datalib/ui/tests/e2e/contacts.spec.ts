@@ -12,7 +12,6 @@ import {
   searchAndAwaitResults,
   searchMenuItem,
   selectRowByUuid,
-  shownCards,
   typeInto,
 } from "./grid-helpers";
 
