@@ -34,6 +34,7 @@ rust_library(
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
+        "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
     ],
 )

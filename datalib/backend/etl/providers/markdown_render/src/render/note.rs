@@ -14,6 +14,7 @@ use datalib_schema::grid_rows::GridRow;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
 
+use super::links::{rewrite, Vault};
 use super::RENDER_VERSION;
 
 pub const PROVIDER: Provider = Provider::Markdown;
@@ -86,6 +87,7 @@ pub fn render_note(
     source_id: &str,
     note: &MarkdownFileRow,
     root: Option<&Path>,
+    vault: &Vault,
 ) -> RenderedDocument {
     let id = note_id(source_id, &note.id);
     let title = title_of(&note.id);
@@ -98,15 +100,16 @@ pub fn render_note(
         .text("source_label", SOURCE_LABEL)
         .plain("document_uuid", &id.uuid)
         .text("source_path", &note.id)
-        .text_if("modified_at", note.modified_at.as_deref())
-        .text_if("source_url", url.as_deref());
+        .text_if("modified_at", note.modified_at.as_deref());
     let mut head = front.draw();
     head.push_str(
         &Title {
             text: &title,
             suffix: None,
             document_uuid: Some(&id.uuid),
-            source_url: url.as_deref(),
+            // The `file://` link names where the folder is now; in the
+            // page's text, moving the folder would change every page.
+            source_url: None,
         }
         .render(),
     );
@@ -122,7 +125,7 @@ pub fn render_note(
     if !body.trim().is_empty() {
         sections.push(Section::unkeyed(format!(
             "{}\n",
-            close_open_blocks(body.trim_end())
+            close_open_blocks(&rewrite(body.trim_end(), &note.id, vault))
         )));
     }
 
@@ -214,6 +217,7 @@ mod tests {
                 "---\ntags: [engineering]\n---\nAntimatter at 98%.\n",
             ),
             Some(Path::new("/vault")),
+            &Vault::default(),
         );
         let path = md.front.facts().iter().find(|f| f.key == "source_path");
         assert!(path.is_some(), "{:?}", md.front);
@@ -224,6 +228,7 @@ mod tests {
         );
         assert!(page.contains("```yaml\ntags: [engineering]\n```"), "{page}");
         assert!(page.ends_with("Antimatter at 98%.\n"), "{page}");
+        assert!(!page.contains("file://"), "{page}");
         assert_eq!(md.rows.len(), 1);
         let row = &md.rows[0];
         assert!(row.is_document);
@@ -238,14 +243,14 @@ mod tests {
     /// An edit moves the mtime; the note's id must not move with it.
     #[test]
     fn a_note_is_its_path_whatever_it_says_or_when() {
-        let a = render_note("notes", &note("log.md", "one"), None);
+        let a = render_note("notes", &note("log.md", "one"), None, &Vault::default());
         let mut edited = note("log.md", "two");
         edited.modified_at = Some("2370-01-01T00:00:00Z".into());
-        let b = render_note("notes", &edited, None);
+        let b = render_note("notes", &edited, None, &Vault::default());
         assert_eq!(a.document_uuid, b.document_uuid);
         assert_ne!(
             a.document_uuid,
-            render_note("notes", &note("Log.md", "one"), None).document_uuid
+            render_note("notes", &note("Log.md", "one"), None, &Vault::default()).document_uuid
         );
     }
 
@@ -253,7 +258,12 @@ mod tests {
     /// file name is text, not markup.
     #[test]
     fn markup_a_note_leaves_open_is_closed_and_its_name_is_text() {
-        let md = render_note("notes", &note("<b>x & co.md", "```\nunclosed"), None);
+        let md = render_note(
+            "notes",
+            &note("<b>x & co.md", "```\nunclosed"),
+            None,
+            &Vault::default(),
+        );
         let page = join(&md.sections);
         assert!(page.contains("&lt;b&gt;x &amp; co"), "{page}");
         assert!(page.trim_end().ends_with("```"), "{page}");
