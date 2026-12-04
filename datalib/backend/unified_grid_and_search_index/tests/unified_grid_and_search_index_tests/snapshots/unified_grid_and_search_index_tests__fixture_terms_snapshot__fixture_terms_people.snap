@@ -180,6 +180,7 @@ google-takeout	email:picard@enterprise.starfleet
 granola	email:picard@enterprise.starfleet
 granola	me:self
 linkedin	email:data@enterprise.starfleet.test
+notion	email:jean-luc.picard@enterprise.starfleet.invalid
 slack	email:picard@enterprise.starfleet
 slack	slack:T_NCC1701D/U_PICARD
 sms-backup-restore	me:self

@@ -6398,6 +6398,18 @@ One row per user a page, a people property or a comment names, read once.
 | `name` | their name: from the user object, a people property, or a comment's `display_name`; NULL when nothing named them |
 | `payload` | the user object (JSONB); NULL when Notion would not show it and no people property carried it |
 
+### `self_identity`
+
+One row, keyed `me`: who the token acts as, `GET /v1/users/me`, as the
+last run heard it. For a personal access token it is a bot owned by a
+person, `$.bot.owner.user`, who is the account; an internal
+integration's is owned by the workspace.
+
+| column | what it holds |
+|---|---|
+| `id` | `me` |
+| `payload` | the answer (JSONB) |
+
 ### `tree`
 
 One row per page, database and block a page sits under, and per page

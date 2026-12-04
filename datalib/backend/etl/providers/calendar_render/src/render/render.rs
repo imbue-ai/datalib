@@ -9,7 +9,7 @@ use datalib_etl_calendar::ingest::db::{LoadedAccount, LoadedGoogleEvent};
 use datalib_etl_calendar_common::{
     calendar_node, render_all as cc_render_all, CalendarRenderProfile, NormalizedEvent,
 };
-use datalib_etl_contact_common::Account;
+use datalib_etl_contact_common::{Account, PEOPLE_RENDER_UNIT};
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{keys_reading, Input, RawRange, RenderUnit, RenderUnits};
 use datalib_handle::Handle;
@@ -170,10 +170,12 @@ fn gone_keys(
         return Vec::new();
     };
     let minted: HashSet<&str> = events.iter().map(|e| e.event_uuid.as_str()).collect();
-    // The calendars' own unit is minted by no event, and is never gone.
+    // The calendars' unit and the account's are minted by no event, and
+    // are never gone.
     let mut gone: Vec<String> = render
         .iter()
-        .filter(|key| key.as_str() != CONTAINERS_RENDER_UNIT && !minted.contains(key.as_str()))
+        .filter(|key| ![CONTAINERS_RENDER_UNIT, PEOPLE_RENDER_UNIT].contains(&key.as_str()))
+        .filter(|key| !minted.contains(key.as_str()))
         .cloned()
         .collect();
     gone.sort();
@@ -390,15 +392,18 @@ mod tests {
         assert!(gone_keys(Some(&asked), &events, &parsed).is_empty());
     }
 
-    /// An incremental render asked for the calendars' own unit dropped what
-    /// that unit reads, as a key no event mints, right after declaring it:
-    /// a later change to `accounts` or `calendars` alone then rendered
-    /// nothing. Found by the sample library's upgrade test.
+    /// An incremental render asked for the calendars' own unit, or the
+    /// account's, dropped what that unit reads, as a key no event mints,
+    /// right after declaring it: a later change to `accounts` or
+    /// `calendars` alone then rendered nothing. Found, for each, by the
+    /// sample library's upgrade test.
     #[test]
-    fn the_calendars_unit_is_never_gone() {
+    fn the_calendars_and_the_accounts_units_are_never_gone() {
         let parsed = tng();
         let events = normalize_all(&parsed, "tng_calendar");
-        let asked: HashSet<String> = [CONTAINERS_RENDER_UNIT.to_string()].into();
+        let asked: HashSet<String> = [CONTAINERS_RENDER_UNIT, PEOPLE_RENDER_UNIT]
+            .map(String::from)
+            .into();
         assert!(gone_keys(Some(&asked), &events, &parsed).is_empty());
     }
 }

@@ -1397,6 +1397,18 @@ pages_bookkeeping
     volatile_payload
     tz_offset
     held_version
+self_identity
+    id
+    payload
+self_identity_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
 tree
     id
     kind
