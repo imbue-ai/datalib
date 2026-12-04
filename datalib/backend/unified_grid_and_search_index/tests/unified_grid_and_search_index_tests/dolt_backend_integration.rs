@@ -579,21 +579,32 @@ async fn every_wire_field_survives_the_round_trip() {
         diff_changed_columns: Some("text".to_string()),
         ..row
     };
-    insert_rows(&writer, &[row]).await;
+    let org = GridRow::builder()
+        .uuid("org-1701")
+        .provider(Provider::Claude)
+        .kind(datalib_schema::kinds::Kind::new("Claude Organization"))
+        .source_label("Claude")
+        .name(Some("Starfleet".to_string()))
+        .build()
+        .unwrap();
+    let org = GridRow {
+        source_id: Some("claude-api".to_string()),
+        ..org
+    };
+    insert_rows(&writer, &[row, org]).await;
     // The chat under an organization, so the nodes above it are read too.
     test_sql!(
-        "INSERT INTO data_nodes (owner_uuid, uuid, source_id, kind, name, search_key, \
-         parent_uuid, sort_key, read_together, is_place) VALUES \
-         ('row-1', 'row-1', 'claude-api', 'Chat', 'Warp field theory', NULL, 'org-1701', '', 0, 0), \
-         ('org-1701', 'org-1701', 'claude-api', 'Claude Organization', 'Starfleet', 'org', NULL, '', 0, 1)"
+        "UPDATE grid_rows SET owner_uuid = uuid, \
+         parent_uuid = iif(uuid = 'row-1', 'org-1701', NULL), \
+         search_key = iif(uuid = 'org-1701', 'org', NULL), is_place = (uuid = 'org-1701')"
     )
     .query()
     .execute(&writer)
     .await
-    .expect("insert the nodes");
+    .expect("make the rows nodes");
     commit(&writer, "rows").await;
 
-    let rows = repo.search(&parse_query(""), 10).await.unwrap();
+    let rows = repo.search(&parse_query("is:document"), 10).await.unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(
         rows[0].above,

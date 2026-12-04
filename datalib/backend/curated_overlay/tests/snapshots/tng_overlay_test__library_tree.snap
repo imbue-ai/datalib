@@ -342,6 +342,7 @@ Data  [area]
     Ready room: Lieutenant Barclay  [Granola meeting] · document
     Engineering status: warp core  [Granola meeting] · document
     Senior staff: the Dyson sphere  [Granola meeting] · document
+  tng_notes  [data]
   google-calendar  [data]
     People  [People]
       - picard@enterprise.starfleet  (Contact)
@@ -470,6 +471,10 @@ Manage  [area]
       render_markdown  [step]
       embed  [step]
     granola  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    tng_notes  [group]
       ingest  [step]
       render_markdown  [step]
       embed  [step]

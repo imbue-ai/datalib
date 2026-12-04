@@ -16,8 +16,8 @@
                                                   run (`calendar_render/src/occurrences/`)
 <data_root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite   grid_rows / documents / edges / problems /
                                                   step_problems (every step's problems, copied) /
-                                                  nodes and filings (the tree the rows sit in;
-                                                  data_nodes is what each node's one owner says of it) /
+                                                  filings, and each node of the tree the rows sit
+                                                  in, as its own grid_rows row /
                                                   contact_records, their handles and numbers, and
                                                   document_contacts
                                                   (who each handle is, per source, and how much

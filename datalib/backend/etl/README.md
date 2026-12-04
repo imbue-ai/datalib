@@ -787,7 +787,8 @@ under any plan. A real store is not:
   with two values) and filtered to the source last: 11–20 s per source
   on a 1.2M-row index, whether one document had changed or none. The
   plan held no `SCAN`, so a test that refuses one would have passed it.
-  It now asks only for the nodes the pass touched, by uuid.
+  The index now keeps no `data_nodes`: it writes a node's row with the
+  document or the node it comes from, and asks a source for nothing.
 - **The vector sweep.** Deleting the vectors no chunk names read the
   whole `vectors` table when every page of it held a 3 KB vector: 150 s
   cold on a 2.7 GB cache. The vectors have since moved into a file of

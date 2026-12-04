@@ -244,7 +244,7 @@ pub const PEOPLE_RENDER_UNIT: &str = "people";
 /// same of it.
 pub fn card_node(profile: &ContactRenderProfile, doc: &ContactDoc, source_id: &str) -> DataNodeRow {
     let md = &doc.doc_uuid;
-    let node = DataNodeRow::new(md, md, source_id, profile.contact_kind)
+    let mut node = DataNodeRow::new(md, md, source_id, profile.contact_kind)
         .named(Some(display_or_id(doc).to_string()))
         .upstream(
             profile.contact_entity_kind,
@@ -252,11 +252,17 @@ pub fn card_node(profile: &ContactRenderProfile, doc: &ContactDoc, source_id: &s
             doc.upstream_account.clone(),
         )
         .read_together();
+    node.upstream_id = upstream_id(&doc.contact);
     if doc.contact.kind == ContactKind::Group {
         node.place()
     } else {
         node
     }
+}
+
+/// The record a card names upstream: none for a card with no key.
+fn upstream_id(contact: &NormalizedContact) -> Option<String> {
+    Some(contact.key.clone()).filter(|k| !k.is_empty())
 }
 
 /// What a card is called: its name, else its key, a handle's by its value
@@ -642,7 +648,7 @@ fn build_grid_row(
         .name(Some(title))
         .body(summary(contact))
         .source_url(contact.source_url.clone())
-        .upstream_id(Some(contact.key.clone()).filter(|k| !k.is_empty()))
+        .upstream_id(upstream_id(contact))
         .upstream_entity_kind(Some(profile.contact_entity_kind.to_string()))
         .upstream_account(doc.upstream_account.clone())
         .document_uuid(Some(doc.doc_uuid.clone()))

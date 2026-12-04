@@ -394,6 +394,12 @@ DISCORD_UNKNOWN_TYPE = (
     "|018f38d6-eac0-8bbe-8261-cb05b68e8f33"
     "|type|uncovered_type|a message of type 99, shown as its text alone"
 )
+NOTE_NOT_UTF8 = (
+    "d3dc99ba-fbca-531b-a1de-c138bdd5b810"
+    "|warning|fetch|entity|file:markdown/files:Sickbay/Medical log.md"
+    "||text|coercion_failed"
+    "|not UTF-8 from byte 50: each byte that is not is stored as U+FFFD"
+)
 EXPECTED_PROBLEMS = {
     "claude-api": [POISONED_PROBLEM, CLAUDE_ATTACHMENT_WITHOUT_BYTES],
     "garmin": [GARMIN_RIDE_WITH_NO_FIT],
@@ -411,6 +417,7 @@ EXPECTED_PROBLEMS = {
             FACEBOOK_GROUP_LEFT_SINCE,
         ]
     ),
+    "tng_notes": [NOTE_NOT_UTF8],
     "tng_pdfs": [PDFS_WITH_NO_TEXT, PDF_THAT_WILL_NOT_IDENTIFY],
     "whatsapp": [
         WHATSAPP_PHOTO_NOT_IN_BACKUP,
@@ -507,10 +514,11 @@ EXPECTED_PROVIDERS = frozenset(
         "linkedin",
         "notion",
         "chatgpt",
-        # The only file-backed source in this fixture that renders.
         # file_inventory and lightroom scan trees too but produce no rows;
         # `pdf` converts what it scans, so it must show up here.
         "pdf",
+        # File-backed: a notes folder with images and symbolic links.
+        "markdown",
         "signal",
         "slack",
         "sms_backup_restore",
@@ -557,8 +565,8 @@ def _argv():
     [5]: doltlite CLI path
     [6]: --now stamp
     [7..]: fixture paths, forwarded verbatim as run_sync_pipeline.py's
-           args 7..22 (the last two being yolink-make-fixture + its
-           spec; see that script's docstring for why they're appended)
+           args 7..33 (yolink-make-fixture and its spec among them; see
+           that script's docstring for why the numbering runs as it does)
     """
     return sys.argv[1:]
 
@@ -1869,7 +1877,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 self._index_db,
                 "SELECT coalesce(g.contact, '') || '|' || b.name FROM grid_rows g "
                 "JOIN documents m ON g.document_uuid = m.document_uuid "
-                "JOIN data_nodes b ON b.uuid = g.parent_uuid "
+                "JOIN grid_rows b ON b.uuid = g.parent_uuid AND b.owner_uuid IS NOT NULL "
                 "WHERE m.source_id = 'tng_contacts' "
                 "AND b.name IN ('Borg', 'Maquis') ORDER BY g.contact;",
             ),
@@ -2000,19 +2008,19 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 0,
                 f"{group}'s rows name parents, or the checks below prove nothing",
             )
-            for table in ("grid_rows", "data_nodes"):
-                self.assertEqual(
-                    self._query(
-                        self._index_db,
-                        f"SELECT c.kind || '|' || c.uuid || '|' || c.parent_uuid FROM {table} c "
-                        f"WHERE c.source_id = '{group}' AND c.parent_uuid IS NOT NULL "
-                        "AND NOT EXISTS (SELECT 1 FROM data_nodes n "
-                        "WHERE n.uuid = c.parent_uuid AND n.source_id = c.source_id) "
-                        "ORDER BY 1;",
-                    ),
-                    [],
-                    f"every parent {group}'s {table} name is one of its own nodes",
-                )
+            self.assertEqual(
+                self._query(
+                    self._index_db,
+                    "SELECT c.kind || '|' || c.uuid || '|' || c.parent_uuid FROM grid_rows c "
+                    f"WHERE c.source_id = '{group}' AND c.parent_uuid IS NOT NULL "
+                    "AND NOT EXISTS (SELECT 1 FROM grid_rows n "
+                    "WHERE n.uuid = c.parent_uuid AND n.owner_uuid IS NOT NULL "
+                    "AND n.source_id = c.source_id) "
+                    "ORDER BY 1;",
+                ),
+                [],
+                f"every parent {group}'s rows name is one of its own nodes",
+            )
         # Each container above a change, and how what lies under it
         # differs: Maquis.vcf went with all its contacts, and the Bridge
         # book and #bridge saw a mix.
@@ -2107,25 +2115,15 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "the stores and the index must hold the same number of rows — "
             f"per-source: {stores}",
         )
-        # Every node of the tree is a row, and a row no document carries is
-        # a node.
+        # A row no document carries is a node.
         self.assertEqual(
             self._scalar(
                 self._index_db,
-                "SELECT COUNT(DISTINCT n.uuid) FROM data_nodes n "
-                "WHERE NOT EXISTS (SELECT 1 FROM grid_rows g WHERE g.uuid = n.uuid);",
+                "SELECT COUNT(*) FROM grid_rows "
+                "WHERE document_uuid IS NULL AND owner_uuid IS NULL;",
             ),
             "0",
-            "every data node must have a grid row",
-        )
-        self.assertEqual(
-            self._scalar(
-                self._index_db,
-                "SELECT COUNT(*) FROM grid_rows g WHERE g.document_uuid IS NULL "
-                "AND NOT EXISTS (SELECT 1 FROM data_nodes n WHERE n.uuid = g.uuid);",
-            ),
-            "0",
-            "a grid row no document carries must be a data node",
+            "a grid row no document carries must be a node",
         )
         self.assertGreater(
             int(

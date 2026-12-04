@@ -1,5 +1,5 @@
 // What a chip naming a node of a source's tree is (docs/dev/chips.md § "A
-// node"): a channel, a label, a folder, a page — any `data_nodes` row.
+// node"): a channel, a label, a folder, a page — any node of the tree.
 // Like a document's, it has no resolver: whoever draws it has the node's
 // name and kind from the index, which change only when its source renders
 // again. The rules are pure; `nodeCell` is the one function that makes

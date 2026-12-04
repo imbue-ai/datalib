@@ -116,7 +116,13 @@ Args (positional):
                       meetings and transcript pages.
                       `datalib-step synthesize granola`
                       expands it into playback fixtures.
-    33: datalib-http binary, optional. Given, every sync goes through a
+    33: markdown_tng  A notes folder in an Obsidian vault's shape, with
+                      pictures the notes show. Its symbolic links are
+                      listed in `markdown_tng_links.json` beside it, since
+                      Bazel hands over every file as a link and follows a
+                      link to a folder: the vault is copied under
+                      `inputs/` and the links made there (`_lay_vault`).
+    34: datalib-http binary, optional. Given, every sync goes through a
                       server on the root, driven over its API the way
                       the web client drives it (`sync_drivers.py`);
                       absent, through `datalib-pipeline`.
@@ -203,6 +209,7 @@ READ_WHERE_THEY_LIE = {
     "linkedin",
     "sms-backup-restore",
     "tng_pdfs",
+    "tng_notes",
     "ship-air",
     "facebook",
     "claude-code",
@@ -316,7 +323,8 @@ def prepare(argv: list[str]) -> Prepared:
     google_drive_spec = Path(argv[30]).resolve()
     discord_fx = Path(argv[31]).resolve()
     granola_fx = Path(argv[32]).resolve()
-    http_bin = Path(argv[33]).resolve() if len(argv) > 33 else None
+    markdown_fx = Path(argv[33]).resolve()
+    http_bin = Path(argv[34]).resolve() if len(argv) > 34 else None
 
     data_root.mkdir(parents=True, exist_ok=True)
     # The DAG config + playback fixtures + per-source input dirs all
@@ -514,6 +522,8 @@ def prepare(argv: list[str]) -> Prepared:
         "discord": ("discord", discord_fx, discord_fx),
         # The same: replayed, its path unused.
         "granola": ("granola", granola_fx, granola_fx),
+        # A notes folder, copied with its symbolic links made.
+        "tng_notes": ("markdown", markdown_fx, _lay_vault(workspace, markdown_fx)),
         # Picard's Google Calendar, replayed: unlike an `.ics` folder,
         # the account names its owner, whose card the source keeps.
         "google-calendar": ("calendar", google_calendar_fx, google_calendar_fx),
@@ -903,6 +913,34 @@ def main() -> int:
     return 0
 
 
+# Every file of the notes folder is last modified at 1980-01-01T00:00:00
+# UTC, the time `make_sample_library.py` gives every entry of the sample
+# library's zip (`ZIP_EPOCH`): a note's date is its file's, and a library
+# unpacked from the zip with its files' times kept then holds the dates
+# the bake stored. A checkout's own file times would differ every bake.
+VAULT_MTIME = 315532800
+
+
+def _lay_vault(workspace: Path, fixture: Path) -> Path:
+    """The notes fixture at `inputs/tng_notes/`, as a person's folder:
+    real files, writable and last modified at `VAULT_MTIME`, and then the
+    symbolic links its `markdown_tng_links.json` lists, each made as
+    `ln -s` would. The path relative to the data root, as `staged` gives."""
+    rel = Path("inputs") / "tng_notes" / fixture.name
+    dest = workspace / rel
+    if not dest.exists():
+        shutil.copytree(fixture, dest)
+        for p in [dest, *dest.rglob("*")]:
+            p.chmod(p.stat().st_mode | 0o200)
+            if p.is_file():
+                os.utime(p, (VAULT_MTIME, VAULT_MTIME))
+        links = json.loads((fixture.parent / "markdown_tng_links.json").read_text())
+        for link, target in links.items():
+            (dest / link).parent.mkdir(parents=True, exist_ok=True)
+            (dest / link).symlink_to(target)
+    return rel
+
+
 # The diff group each source gets, by the source's id — the delta
 # between its first ingest and its second (`docs/dev/config_model.md`).
 DIFF_GROUPS = {"tng_contacts": "tng_contacts-diff", "slack": "slack-diff"}
@@ -1180,6 +1218,8 @@ def _source_config(
                 {"path": str(input_path / "sickbay")},
             ]
         }
+    elif type_str == "markdown":
+        source["fswalk"] = {"path": str(input_path)}
     elif type_str == "pdf":
         # The scanner walks `fswalk.path`; the render step reads the
         # root back from `pdf_scan_meta`, so it needs no params of its

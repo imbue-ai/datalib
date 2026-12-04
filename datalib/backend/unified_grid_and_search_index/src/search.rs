@@ -57,7 +57,7 @@ pub struct SearchRow {
     pub name: Option<String>,
     /// The nodes above the row, top first, ending at the document it is
     /// inside: a message's workspace, channel and thread, a file's
-    /// folders. Read beside the row up `data_nodes.parent_uuid`, its
+    /// folders. Read beside the row up its nodes' `parent_uuid`, its
     /// document from the document's row; never stored on it.
     pub above: Vec<AboveNode>,
     /// The nearest of `above`: what the In cell's Keep only keeps the rows
