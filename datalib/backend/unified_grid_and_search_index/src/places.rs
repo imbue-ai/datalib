@@ -1,7 +1,8 @@
 //! A library's tree, a level at a time: the places directly in a place, or
 //! at a source's top, in `(sort_key, uuid)` order, a page past a cursor.
-//! Every read is off `data_nodes_places`. What else is in a place is searched,
-//! by [`crate::at_node`].
+//! A node is its `grid_rows` row, with an `owner_uuid`; every level is read
+//! off `grid_rows_places`. What else is in a place is searched, by
+//! [`crate::at_node`].
 
 use datalib_sql::{sql, Sql};
 use serde::Serialize;
@@ -86,11 +87,10 @@ pub fn level_sql(parent: &Parent) -> String {
         Parent::SourceTop(_) => "n.parent_uuid IS NULL AND n.source_id = ?1",
     };
     format!(
-        "SELECT n.uuid, n.sort_key, n.kind, n.name, g.preview, g.document_uuid, \
-             EXISTS (SELECT 1 FROM data_nodes b INDEXED BY data_nodes_places \
+        "SELECT n.uuid, n.sort_key, n.kind, n.name, n.preview, n.document_uuid, \
+             EXISTS (SELECT 1 FROM grid_rows b INDEXED BY grid_rows_places \
                      WHERE b.parent_uuid = n.uuid AND b.is_place = 1) AS places_below \
-         FROM data_nodes n INDEXED BY data_nodes_places \
-         LEFT JOIN grid_rows g ON g.uuid = n.uuid \
+         FROM grid_rows n INDEXED BY grid_rows_places \
          WHERE {level} AND n.is_place = 1 AND (n.sort_key, n.uuid) > (?2, ?3) \
          ORDER BY n.sort_key, n.uuid LIMIT ?4"
     )
@@ -140,12 +140,11 @@ pub fn label(name: Option<&str>, preview: Option<&str>, kind: &str) -> String {
 /// The node `?1` names.
 pub const NODE_SQL: Sql = sql!(
     "unified_grid_and_search_index.read_node",
-    "SELECT n.uuid, n.source_id, n.kind, n.name, g.preview, g.document_uuid, \
-         EXISTS (SELECT 1 FROM data_nodes b INDEXED BY data_nodes_places \
+    "SELECT n.uuid, n.source_id, n.kind, n.name, n.preview, n.document_uuid, \
+         EXISTS (SELECT 1 FROM grid_rows b INDEXED BY grid_rows_places \
                  WHERE b.parent_uuid = n.uuid AND b.is_place = 1) AS places_below \
-     FROM data_nodes n INDEXED BY sqlite_autoindex_data_nodes_1 \
-     LEFT JOIN grid_rows g ON g.uuid = n.uuid \
-     WHERE n.uuid = ?1"
+     FROM grid_rows n INDEXED BY sqlite_autoindex_grid_rows_1 \
+     WHERE n.uuid = ?1 AND n.owner_uuid IS NOT NULL"
 );
 
 /// One node and every node above it, its own first, then its parent, up to
@@ -155,11 +154,12 @@ pub const ANCESTORS_SQL: Sql = sql!(
     "unified_grid_and_search_index.read_node_ancestors",
     "WITH RECURSIVE up(uuid, parent_uuid, is_place, source_id, depth) AS ( \
          SELECT uuid, parent_uuid, is_place, source_id, 0 \
-         FROM data_nodes INDEXED BY sqlite_autoindex_data_nodes_1 WHERE uuid = ?1 \
+         FROM grid_rows INDEXED BY sqlite_autoindex_grid_rows_1 \
+         WHERE uuid = ?1 AND owner_uuid IS NOT NULL \
          UNION ALL \
          SELECT n.uuid, n.parent_uuid, n.is_place, n.source_id, up.depth + 1 \
-         FROM data_nodes n INDEXED BY sqlite_autoindex_data_nodes_1 JOIN up ON n.uuid = up.parent_uuid \
-         WHERE up.depth < 64) \
+         FROM grid_rows n INDEXED BY sqlite_autoindex_grid_rows_1 JOIN up ON n.uuid = up.parent_uuid \
+         WHERE n.owner_uuid IS NOT NULL AND up.depth < 64) \
      SELECT uuid, is_place, source_id FROM up ORDER BY depth"
 );
 
@@ -175,6 +175,6 @@ pub struct Ancestor {
 pub const SOURCES_WITH_PLACES_SQL: Sql = sql!(
     "unified_grid_and_search_index.list_sources_with_places",
     "SELECT DISTINCT source_id \
-     FROM data_nodes INDEXED BY data_nodes_places WHERE parent_uuid IS NULL AND is_place = 1 \
+     FROM grid_rows INDEXED BY grid_rows_places WHERE parent_uuid IS NULL AND is_place = 1 \
      ORDER BY source_id"
 );
