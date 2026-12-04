@@ -134,7 +134,8 @@ impl From<StepCommandSpelling> for StepCommand {
 }
 
 /// An applet a package source brings. `id` is the applet's name within the
-/// source; the config's id is composed from the source's and this.
+/// source; the config's id is composed from the source's and this. Left
+/// out, `network` is `"none"`, as on an `[[applets]]` entry.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppletTemplate {
@@ -142,6 +143,8 @@ pub struct AppletTemplate {
     pub command: String,
     #[serde(default)]
     pub params: Option<toml::Table>,
+    #[serde(default)]
+    pub network: Network,
 }
 
 impl Manifest {

@@ -822,7 +822,11 @@ command = "datalib-applet datalib_annotations"
         "contacts:label:Away%20team",
         "../config.toml",
     ] {
-        let (status, body) = get(&socket, &format!("/library/children?node={old}"), Some(SECRET));
+        let (status, body) = get(
+            &socket,
+            &format!("/library/children?node={old}"),
+            Some(SECRET),
+        );
         assert_eq!(status, 400, "{old}: {body}");
         assert!(
             body["error"]
@@ -875,8 +879,13 @@ command = "datalib-applet datalib_contacts"
         .expect("start the applet");
     wait_until_ready(&mut child);
     let contact = |id: &str| format!("datalib:contact/{id}");
-    let ask =
-        |route: &str, node: &str| get(&socket, &format!("/library/{route}?node={node}"), Some(SECRET));
+    let ask = |route: &str, node: &str| {
+        get(
+            &socket,
+            &format!("/library/{route}?node={node}"),
+            Some(SECRET),
+        )
+    };
 
     let (status, body) = ask("node", &contact(&riker));
     assert_eq!(status, 200, "{body}");

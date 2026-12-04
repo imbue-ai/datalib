@@ -214,8 +214,7 @@ async fn pictures_come_from_the_current_preview_else_the_original() {
     .await;
     let (mut child, socket) = start(root.path());
 
-    let thumb = get(
-&socket, "/photo/gg/image?size=thumb", "");
+    let thumb = get(&socket, "/photo/gg/image?size=thumb", "");
     assert_eq!(
         thumb.status,
         200,
@@ -226,8 +225,7 @@ async fn pictures_come_from_the_current_preview_else_the_original() {
     assert_eq!(thumb.header("content-type"), Some("image/jpeg"));
     assert_eq!(thumb.body, preview_file(320));
 
-    let full = get(
-&socket, "/photo/gg/image?size=full", "");
+    let full = get(&socket, "/photo/gg/image?size=full", "");
     assert_eq!(full.body, preview_file(3024));
     let etag = full.header("etag").unwrap().to_string();
     let again = get(
@@ -237,8 +235,7 @@ async fn pictures_come_from_the_current_preview_else_the_original() {
     );
     assert_eq!(again.status, 304);
 
-    let fallback = get(
-&socket, "/photo/no-preview/image?size=full", "");
+    let fallback = get(&socket, "/photo/no-preview/image?size=full", "");
     assert_eq!(fallback.status, 200);
     assert_eq!(fallback.header("x-datalib-image-from"), Some("original"));
     let original = catalog()
@@ -248,7 +245,10 @@ async fn pictures_come_from_the_current_preview_else_the_original() {
     assert_eq!(fallback.body, std::fs::read(&original).unwrap());
 
     let range = get(
-&socket, "/photo/no-preview/original", "Range: bytes=0-9\r\n");
+        &socket,
+        "/photo/no-preview/original",
+        "Range: bytes=0-9\r\n",
+    );
     assert_eq!(range.status, 206);
     assert_eq!(range.body.len(), 10);
     assert!(range
@@ -256,24 +256,21 @@ async fn pictures_come_from_the_current_preview_else_the_original() {
         .unwrap()
         .starts_with("bytes 0-9/"));
 
-    let missing = get(
-&socket, "/photo/nothing/image?size=thumb", "");
+    let missing = get(&socket, "/photo/nothing/image?size=thumb", "");
     assert_eq!(missing.status, 404);
     assert!(missing.json()["error"]
         .as_str()
         .unwrap()
         .contains("not on this computer"));
 
-    let details = get(
-&socket, "/photo/gg", "").json();
+    let details = get(&socket, "/photo/gg", "").json();
     assert_eq!(details["photo"]["uuid"], "gg");
     assert_eq!(
         details["previews"]["long_edges"],
         serde_json::json!([320, 756, 1512, 3024])
     );
 
-    let listed = get(
-&socket, "/photos", "").json();
+    let listed = get(&socket, "/photos", "").json();
     let order: Vec<&str> = listed["photos"]
         .as_array()
         .unwrap()
@@ -282,8 +279,7 @@ async fn pictures_come_from_the_current_preview_else_the_original() {
         .collect();
     assert_eq!(order, ["nothing", "no-preview", "gg"], "newest first");
 
-    assert_eq!(get(
-&socket, "/photo/unknown", "").status, 404);
+    assert_eq!(get(&socket, "/photo/unknown", "").status, 404);
     drop(child.stdin.take());
     let _ = child.wait();
 }

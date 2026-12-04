@@ -13,7 +13,7 @@ beside `[[groups]]` and `[[steps]]`.
 | Lifetime | runs to completion during a sync | long-lived server, started with `datalib-http` |
 | Produces | artifacts on disk | HTTP responses and card components |
 | Scheduled by | `datalib-pipeline`, from artifact dependencies | the http gateway, one for each entry in the config |
-| Declares | `id`, `command`, `inputs`, `params`, `reads`, `locks` | `id`, `command`, `params`, and optionally the `group` its Manage row is filed under |
+| Declares | `id`, `command`, `inputs`, `params`, `reads`, `locks`, `network` | `id`, `command`, `params`, `network`, and optionally the `group` its Manage row is filed under |
 
 An applet declares no `inputs` because it is never scheduled and owns
 no artifacts: it reads what steps already wrote.
@@ -24,6 +24,7 @@ no artifacts: it reads what steps already wrote.
 [[applets]]
 id = "slack_work"
 command = "datalib-applet slack"
+network = "none"
 [applets.params]
 tree = "slack/render_markdown"
 ```
@@ -45,6 +46,17 @@ directory is the data root; and `env` is merged into the child. An
 applet is handed the same short list of the server's own environment as
 a step, but none of latchkey's `LATCHKEY_*` variables.
 
+`network` is what the applet may reach over the network, as for a step
+([`config_model.md`](config_model.md#what-a-step-may-reach-network)):
+left out it is `"none"`, and the gateway starts the applet so that it
+can open no socket but a unix one, which is all the gateway needs.
+`"any"` lifts that. `datalib-applet unified_grid_and_search_index` is
+written `"any"` because it fetches the search model the first time it
+searches by meaning; every other applet `datalib-applet` serves reaches
+nothing. Each attempt the sandbox refuses is an error line in the
+server's log naming the applet, the program and what it tried, as far
+as the platform reports it ([`config_model.md`](config_model.md#what-a-step-may-reach-network)).
+
 The child also gets four variables:
 
 | variable | value |
@@ -52,7 +64,7 @@ The child also gets four variables:
 | `DATALIB_DAG_DATA_ROOT` | absolute path of the data root (also the cwd) — the step protocol's spelling, reused deliberately |
 | `DATALIB_APPLET_ID` | this instance's config id |
 | `DATALIB_APPLET_BASE` | `/applet/<id>/`, the prefix the gateway proxies here. An applet that emits absolute URLs must build them from this rather than assuming the mount layout |
-| `DATALIB_APPLET_SECRET_FILE` | the path of an owner-only file holding a secret the gateway minted for this process (`<root>/system/applet-secret`). **Read the file when you start. Every request the gateway forwards carries the secret in an `X-Datalib-Applet-Secret` header, and an applet must refuse a request without it**, and any request whose `Host` is not `127.0.0.1:<its own port>`. If you cannot read the file, exit rather than answer. The port is loopback, but loopback is not private: any process of the same user can connect, and so can a web page whose hostname resolves to 127.0.0.1. The gateway keeps its routes behind the API token; this is what keeps the applet's port from being a second door to the same data. To run an applet by hand, put any value in a file, name the file in the variable and send the value. |
+| `DATALIB_APPLET_SECRET_FILE` | the path of an owner-only file holding a secret the gateway minted for this process (`<root>/system/applet-secret`). **Read the file when you start. Every request the gateway forwards carries the secret in an `X-Datalib-Applet-Secret` header, and an applet must refuse a request without it.** If you cannot read the file, exit rather than answer. The socket's directory is owner-only, but that is not private: any process of the same user can connect. The gateway keeps its routes behind the API token; this is what keeps the applet's socket from being a second door to the same data. To run an applet by hand, put any value in a file, name the file in the variable and send the value. |
 
 **Don't pass the secret on in an environment variable or an argument**, to a
 program your applet starts or anywhere else: `ps eww` shows both to every
@@ -88,20 +100,36 @@ grid.
 One invocation, one process:
 
 ```
-<command> -p 0 --frontend-dir <root>/system/frontend/<id>
+<command> --socket /tmp/datalib-<random>/s --frontend-dir <root>/system/frontend/<id>
 ```
 
-**Write the directory, bind a port, then print
-`DATALIB_APPLET_PORT=<port>` to stdout** — in that order. The gateway
+**Write the directory, listen on the unix socket `--socket` names, then
+print `DATALIB_APPLET_READY` to stdout** — in that order. The gateway
 waits for that line and then scans the store, so the line is its signal
 that the write finished. An applet that printed it first would race the
 scan and intermittently come up with no components.
 
-`-p 0` means "any port": the OS picks, and the printed line says
-which. The port travels from child to gateway, never the other way: a
-port the gateway picked would have to be released and then raced for by
-the child, and "is anything accepting on that port?" is answered just as
-convincingly by whatever else won the race.
+The gateway makes the socket's directory for this one applet, owner-only,
+and removes it when the applet stops. It is under `/tmp` because a
+socket's path is limited to about 100 bytes, and a data root's path can
+be longer. A unix socket, rather than a port on 127.0.0.1, is what lets
+an applet with `network = "none"` serve at all: on Linux the hold
+refuses every internet socket, a loopback one included.
+
+An applet that prints `DATALIB_APPLET_PORT=<port>`, the line the gateway
+once waited for, is refused as soon as it prints it, with a message
+saying to listen on `--socket` instead.
+
+To try an applet by hand, start it as the gateway would and ask it with
+curl:
+
+```sh
+echo test-secret > /tmp/secret
+DATALIB_APPLET_SECRET_FILE=/tmp/secret DATALIB_DAG_DATA_ROOT=<root> \
+  datalib-applet unified_grid_and_search_index --socket /tmp/search.sock &
+curl --unix-socket /tmp/search.sock -H 'X-Datalib-Applet-Secret: test-secret' \
+  'http://applet/search?q=warp'
+```
 
 The directory's last segment is the namespace, and it is the only
 channel by which a command learns which instance it is. Two instances
@@ -112,7 +140,7 @@ outside.
 Everything on stdout other than that one line is logged and otherwise
 ignored. stderr is the log: the gateway forwards it line by line and
 keeps the tail, which becomes the error message if the applet never
-prints its port. A line of tracing JSON — what `datalib_obs::init` writes
+prints `DATALIB_APPLET_READY`. A line of tracing JSON — what `datalib_obs::init` writes
 when stderr is a pipe, as `datalib-applet` does — is stored at its own
 level, the way the runner stores a step's; any other line at `info`.
 The lines belong to the server's `http` process, with `applet` naming
@@ -133,7 +161,7 @@ terminal there, or `/dev/null`, and reading it would swallow input or
 take an instant EOF as bad news.
 
 Honouring this is what stops an applet outliving the gateway: an
-orphan keeps its port and its data root open, nothing reaps it, and
+orphan keeps its socket and its data root open, nothing reaps it, and
 orphans accumulate. The gateway kills its applets on every exit it can
 still run code for; a SIGKILL is the one it cannot, so the applet has to
 notice by itself.
@@ -150,7 +178,7 @@ stderr is a pipe to a process that no longer exists, so writing to it
 takes `EPIPE`. `eprintln!` *panics* on a failed write, and a panic in
 the watching thread leaves the process running — the leak you were
 fixing, one line from the exit that fixes it. Write best-effort
-(`let _ = writeln!(…)`), the way `print_port` and
+(`let _ = writeln!(…)`), the way `print_ready` and
 `datalib_parent_watch::report` do.
 
 That is the whole contract. There is no protocol version, no handshake,
@@ -168,7 +196,7 @@ Starts run in parallel, so boot waits for the slowest applet rather than
 the sum, and each is capped at 20 seconds, since the HTTP listener is
 already accepting and a hanging applet would otherwise leave requests
 queued with nothing logged. An applet that *exits* without printing
-its port is reported at once.
+`DATALIB_APPLET_READY` is reported at once.
 
 ## The frontend store
 
@@ -279,8 +307,9 @@ outside the browser without a token, gets a `401`, and a link to one from
 another site gets a `403` (`only_from_this_site` in `auth.rs`), so an applet's
 routes are the page's to call and never a page a link can open.
 
-The applet's own server needs no token logic either. It binds loopback
-and is reached only through the gateway, which is already past the
+The applet's own server needs no token logic either. It listens on a
+unix socket, which no browser can reach, and is reached only through
+the gateway, which is already past the
 gate; the secret in `DATALIB_APPLET_SECRET_FILE` is a separate, much
 weaker guard against a stray local process (see the table above).
 
@@ -387,7 +416,7 @@ The gateway forwards an applet's stderr line by line as it arrives and
 keeps the tail, rather than reading the pipe to its end when the applet
 fails: the pipe is held by anything the applet spawned too, so a wrapper
 script's still-living child would block the read. Only for an applet
-that exits without printing its port does the start path wait for the tail,
+that exits without printing `DATALIB_APPLET_READY` does the start path wait for the tail,
 whose last words are the reason, and then for at most two seconds.
 
 ## An applet that contributes no components

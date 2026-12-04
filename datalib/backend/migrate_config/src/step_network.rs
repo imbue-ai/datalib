@@ -44,15 +44,22 @@ pub fn network_for(command: &str) -> Network {
     }
 }
 
-struct Step {
+struct Entry {
     id: String,
     network: Network,
 }
 
-fn steps(text: &str) -> Result<Option<Vec<Step>>> {
+/// The entries of `table` (`steps`, `applets`), each with the network
+/// `network_for` gives its command; `None` when there is none or any of
+/// them already names its `network`.
+fn entries(
+    text: &str,
+    table: &str,
+    network_for: fn(&str) -> Network,
+) -> Result<Option<Vec<Entry>>> {
     let doc: toml::Value = toml::from_str(text).context("parse the config")?;
     let tables = doc
-        .get("steps")
+        .get(table)
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
@@ -65,7 +72,7 @@ fn steps(text: &str) -> Result<Option<Vec<Step>>> {
             .filter_map(|s| {
                 let id = s.get("id")?.as_str()?;
                 let command = s.get("command")?.as_str()?;
-                Some(Step {
+                Some(Entry {
                     id: id.to_string(),
                     network: network_for(command),
                 })
@@ -74,18 +81,28 @@ fn steps(text: &str) -> Result<Option<Vec<Step>>> {
     ))
 }
 
-pub fn is_retired(text: &str) -> Result<bool> {
-    Ok(steps(text)?.is_some())
+pub(crate) fn lacks_network(
+    text: &str,
+    table: &str,
+    network_for: fn(&str) -> Network,
+) -> Result<bool> {
+    Ok(entries(text, table, network_for)?.is_some())
 }
 
-pub fn rewrite(text: &str) -> Result<String> {
-    let Some(steps) = steps(text)? else {
+/// Add `network = "…"` after the one-line `command` of every entry of
+/// `table`, when none of them names one.
+pub(crate) fn add_network(
+    text: &str,
+    table: &str,
+    network_for: fn(&str) -> Network,
+) -> Result<String> {
+    let Some(entries) = entries(text, table, network_for)? else {
         return Ok(text.to_string());
     };
     let mut out = text.to_string();
     let mut by_hand = Vec::new();
-    for Step { id, network } in steps {
-        match command_line_end(&out, &id) {
+    for Entry { id, network } in entries {
+        match command_line_end(&out, table, &id) {
             Some(at) => out.insert_str(at, &format!("\nnetwork = {}", quote(network.as_str()))),
             None => by_hand.push(format!(
                 "{id} (add `network = {}`)",
@@ -95,11 +112,19 @@ pub fn rewrite(text: &str) -> Result<String> {
     }
     if !by_hand.is_empty() {
         bail!(
-            "these steps' `command` is not one line this rewrite can add to: {}",
+            "these {table}' `command` is not one line this rewrite can add to: {}",
             by_hand.join(", ")
         );
     }
     Ok(out)
+}
+
+pub fn is_retired(text: &str) -> Result<bool> {
+    lacks_network(text, "steps", network_for)
+}
+
+pub fn rewrite(text: &str) -> Result<String> {
+    add_network(text, "steps", network_for)
 }
 
 fn quote(s: &str) -> String {
@@ -114,16 +139,36 @@ fn line_end(text: &str, at: usize) -> usize {
     text[at..].find('\n').map_or(text.len(), |i| at + i + 1)
 }
 
-/// The end of the one-line `command = "…"` of the step with `id`, before
-/// its newline. The step's table runs from its `[[steps]]` header to the
-/// next header of any kind.
-fn command_line_end(text: &str, id: &str) -> Option<usize> {
+/// Where the last header line before `at` starts, and that line trimmed:
+/// the table a key at `at` belongs to. A group and an applet may share an
+/// id, so an `id` line alone does not say whose it is.
+fn last_header(text: &str, at: usize) -> Option<(usize, &str)> {
+    let mut found = None;
+    let mut start = 0;
+    while start < at {
+        let end = line_end(text, start);
+        let line = text[start..end].trim();
+        if line.starts_with('[') {
+            found = Some((start, line.split('#').next().unwrap_or_default().trim()));
+        }
+        start = end;
+    }
+    found
+}
+
+/// The end of the one-line `command = "…"` of the entry of `table` with
+/// `id`, before its newline. The entry runs from its `[[<table>]]` header
+/// to the next header of any kind.
+fn command_line_end(text: &str, table: &str, id: &str) -> Option<usize> {
     let id_line = format!("id = {}", quote(id));
-    let at_id = text
+    let wanted = format!("[[{table}]]");
+    let header = text
         .match_indices(&id_line)
         .map(|(i, _)| i)
-        .find(|&i| text[line_start(text, i)..i].trim().is_empty())?;
-    let header = text[..at_id].rfind("[[steps]]")?;
+        .filter(|&i| text[line_start(text, i)..i].trim().is_empty())
+        .filter_map(|i| last_header(text, i))
+        .find(|&(_, name)| name == wanted)?
+        .0;
     let mut at = line_end(text, header);
     while at < text.len() {
         let end = line_end(text, at);

@@ -95,11 +95,12 @@ fn split_command(id: &str, command: &str) -> anyhow::Result<Vec<String>> {
     Ok(argv)
 }
 
+/// The applet's command, and the sandbox hold to watch once it runs.
 fn base_command(
     entry: &AppletEntry,
     data_root: &Path,
     binary_dir: Option<&Path>,
-) -> anyhow::Result<Command> {
+) -> anyhow::Result<(Command, datalib_step_sandbox::Hold)> {
     let argv = split_command(&entry.id, &entry.command)?;
     // A relative path with a `/` in it (a package's program) is relative
     // to the data root, as a step's is.
@@ -107,15 +108,13 @@ fn base_command(
         p if argv[0].contains('/') && p.is_relative() => data_root.join(p),
         p => p.to_path_buf(),
     };
-    let (program, args) = datalib_step_sandbox::argv(
-        entry.network,
-        datalib_step_sandbox::Outer::from_env(),
-        program.into_os_string(),
-        &argv[1..],
-    );
+    let hold =
+        datalib_step_sandbox::Hold::new(entry.network, datalib_step_sandbox::Outer::from_env())
+            .map_err(|e| anyhow::anyhow!("start its sandbox: {e}"))?;
+    let (program, args) = hold.argv(program.into_os_string(), &argv[1..]);
     let mut cmd = Command::new(program);
     cmd.args(args);
-    datalib_step_sandbox::hold(&mut cmd, entry.network);
+    hold.apply(&mut cmd);
     cmd.current_dir(data_root);
     let library_bin = data_root.join(datalib_runtime::layout::BIN_DIR_REL);
     if let Some(path) = child_path(binary_dir, Some(library_bin))
@@ -137,7 +136,7 @@ fn base_command(
         cmd.env(k, v);
     }
     datalib_env::inherit_only(&mut cmd, datalib_env::Child::Applet, &[]);
-    Ok(cmd)
+    Ok((cmd, hold))
 }
 
 fn frontend_root(data_root: &Path) -> anyhow::Result<PathBuf> {
@@ -689,6 +688,7 @@ struct Running {
     /// Holds the socket's directory, which goes when this does.
     _socket_dir: tempfile::TempDir,
     child: Child,
+    _watch: Option<datalib_step_sandbox::Watch>,
 }
 
 /// What an applet's stdout said about its start.
@@ -742,7 +742,7 @@ impl Supervisor {
         binary_dir: Option<&Path>,
         frontend_dir: &Path,
     ) -> Result<PathBuf, String> {
-        let mut cmd = base_command(entry, data_root, binary_dir)
+        let (mut cmd, hold) = base_command(entry, data_root, binary_dir)
             .map_err(|e| format!("applet {:?}: {e:#}", entry.id))?;
         let socket_dir = tempfile::Builder::new()
             .prefix("datalib-")
@@ -788,6 +788,7 @@ impl Supervisor {
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("applet {:?}: spawn {:?}: {e}", entry.id, entry.command))?;
+        let watch = watch_sandbox(hold, &entry.id);
 
         // Drain stderr on a detached thread that both forwards each
         // line and keeps the tail in a shared buffer.
@@ -907,6 +908,7 @@ impl Supervisor {
                     socket: socket.clone(),
                     _socket_dir: socket_dir,
                     child,
+                    _watch: watch,
                 },
             );
         }
@@ -1178,9 +1180,8 @@ fn forward_within(
         }
     }
 
-    let mut req = format!(
-        "{method} {path_and_query} HTTP/1.1\r\nHost: applet\r\nConnection: close\r\n"
-    );
+    let mut req =
+        format!("{method} {path_and_query} HTTP/1.1\r\nHost: applet\r\nConnection: close\r\n");
     if let Some(secret) = secret {
         req.push_str(&format!("{APPLET_SECRET_HEADER}: {secret}\r\n"));
     }
@@ -1270,6 +1271,37 @@ fn parse_response(raw: &[u8]) -> Result<ProxyResponse, String> {
 /// Logs one line an applet wrote as this server's line about it, the way
 /// the runner relays a step's: a tracing-JSON line at its own level, with
 /// the applet's target and fields beside it; anything else at `info`.
+/// Log each thing the applet tried and its sandbox refused, as an error.
+/// An applet has no step folder, so no problem row: the log is the record.
+fn watch_sandbox(
+    hold: datalib_step_sandbox::Hold,
+    id: &str,
+) -> Option<datalib_step_sandbox::Watch> {
+    let applet = id.to_string();
+    let watched = hold.watch(move |a| {
+        tracing::error!(
+            applet = %applet,
+            pid = a.pid,
+            program = %a.program,
+            what = %a.what,
+            "the sandbox refused {} (pid {}) {}: this applet may not reach the network",
+            a.program,
+            a.pid,
+            a.what
+        );
+    });
+    match watched {
+        Ok(watch) => Some(watch),
+        Err(e) => {
+            tracing::error!(
+                applet = %id,
+                "cannot watch the applet's sandbox, so what it refuses goes unreported: {e}"
+            );
+            None
+        }
+    }
+}
+
 fn relay_applet_line(id: &str, line: &str) {
     use app_schema::runs::LogLevel;
     let Some(e) = datalib_dag::subprocess::parse_envelope(line) else {
@@ -1436,7 +1468,14 @@ mod tests {
 
     #[test]
     fn forward_refuses_an_unencoded_target() {
-        let err = match forward(Path::new("/nowhere"), "GET", "/x\r\nEvil: 1", None, b"", None) {
+        let err = match forward(
+            Path::new("/nowhere"),
+            "GET",
+            "/x\r\nEvil: 1",
+            None,
+            b"",
+            None,
+        ) {
             Err(e) => e.to_string(),
             Ok(_) => panic!("a target with CR/LF in it was forwarded"),
         };
@@ -1445,11 +1484,7 @@ mod tests {
 
     /// A unix socket listening in a directory of its own, which the
     /// caller keeps for as long as it needs the socket.
-    fn listening() -> (
-        tempfile::TempDir,
-        PathBuf,
-        std::os::unix::net::UnixListener,
-    ) {
+    fn listening() -> (tempfile::TempDir, PathBuf, std::os::unix::net::UnixListener) {
         let dir = tempfile::Builder::new()
             .prefix("datalib-")
             .tempdir_in(SOCKET_PARENT)

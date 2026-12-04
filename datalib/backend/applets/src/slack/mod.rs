@@ -345,15 +345,14 @@ fn handle(
     };
     let header = |name: &str| header_value(&head, name);
 
-    let (status, body, rows_read) =
-        if !gate.admits(header(crate::gate::SECRET_HEADER)) {
-            (401, crate::gate::REFUSAL.to_string(), None)
-        } else {
-            let (answer, rows_read) =
-                datalib_sql_work::counted_blocking(|| answer(tree, workspace, path, query));
-            let (status, body) = answer?;
-            (status, body, rows_read)
-        };
+    let (status, body, rows_read) = if !gate.admits(header(crate::gate::SECRET_HEADER)) {
+        (401, crate::gate::REFUSAL.to_string(), None)
+    } else {
+        let (answer, rows_read) =
+            datalib_sql_work::counted_blocking(|| answer(tree, workspace, path, query));
+        let (status, body) = answer?;
+        (status, body, rows_read)
+    };
 
     let reason = match status {
         200 => "OK",

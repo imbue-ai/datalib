@@ -23,16 +23,24 @@ fn applets() -> Vec<String> {
         .collect()
 }
 
-struct Running(Child, tempfile::TempDir);
+/// The applet, and the directory its socket is in, removed when it ends.
+struct Running {
+    child: Child,
+    _socket_dir: tempfile::TempDir,
+}
 
 impl Drop for Running {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
-fn start(applet: &str, root: &std::path::Path, secret_file: &std::path::Path) -> (Running, PathBuf) {
+fn start(
+    applet: &str,
+    root: &std::path::Path,
+    secret_file: &std::path::Path,
+) -> (Running, PathBuf) {
     let bin = std::env::var("APPLET_BIN").expect("APPLET_BIN from the BUILD rule");
     let params = serde_json::json!({ "tree": root.join("slack/render_markdown") });
     let dir = tempfile::Builder::new()
@@ -65,7 +73,10 @@ fn start(applet: &str, root: &std::path::Path, secret_file: &std::path::Path) ->
             }
         }
     });
-    let running = Running(child, dir);
+    let running = Running {
+        child,
+        _socket_dir: dir,
+    };
     rx.recv_timeout(DEADLINE)
         .unwrap_or_else(|_| panic!("{applet} never said it was ready"));
     (running, socket)
@@ -75,9 +86,8 @@ fn status_of_health(socket: &std::path::Path, secret: Option<&str>) -> (u16, Str
     let secret = secret
         .map(|s| format!("{}: {s}\r\n", crate::gate::SECRET_HEADER))
         .unwrap_or_default();
-    let request = format!(
-        "GET /health HTTP/1.1\r\nHost: applet\r\n{secret}Connection: close\r\n\r\n"
-    );
+    let request =
+        format!("GET /health HTTP/1.1\r\nHost: applet\r\n{secret}Connection: close\r\n\r\n");
     // One write: the Slack applet reads a request with one `read`.
     let mut conn = UnixStream::connect(socket).expect("connect");
     conn.write_all(request.as_bytes()).expect("send");

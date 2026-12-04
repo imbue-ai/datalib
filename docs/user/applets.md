@@ -59,20 +59,24 @@ stored stays on disk. From the command line, add the entry yourself:
 group = "unified_grid_and_search_index"
 id = "datalib_contacts"
 command = "datalib-applet datalib_contacts"
+network = "none"
 
 [[applets]]
 group = "unified_grid_and_search_index"
 id = "datalib_annotations"
 command = "datalib-applet datalib_annotations"
+network = "none"
 
 [[applets]]
 id = "photos"
 command = "datalib-applet photos"
+network = "none"
 
 [[applets]]
 group = "slack"
 id = "slack_view"
 command = "datalib-applet slack"
+network = "none"
 [applets.params]
 tree = "slack/render_markdown"
 workspace = "Slack"

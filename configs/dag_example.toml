@@ -304,6 +304,7 @@ inputs = ["*/embed"]
 group = "slack"
 id = "slack_view"
 command = "datalib-applet slack"
+network = "none"
 [applets.params]
 tree = "slack/render_markdown"
 workspace = "Slack"
@@ -316,6 +317,7 @@ workspace = "Slack"
 group = "unified_grid_and_search_index"
 id = "unified_grid_and_search_index"
 command = "datalib-applet unified_grid_and_search_index"
+network = "any"
 
 # The contacts app: your own record of who a handle is, which the person
 # chips and search read. `datalib-step help contacts-app`.
@@ -323,6 +325,7 @@ command = "datalib-applet unified_grid_and_search_index"
 group = "unified_grid_and_search_index"
 id = "datalib_contacts"
 command = "datalib-applet datalib_contacts"
+network = "none"
 
 # The Annotations app: labels, stars, thumbs and comments on anything, the
 # contacts' labels among them. `datalib-step help annotations-app`.
@@ -330,6 +333,7 @@ command = "datalib-applet datalib_contacts"
 group = "unified_grid_and_search_index"
 id = "datalib_annotations"
 command = "datalib-applet datalib_annotations"
+network = "none"
 
 # Settings `datalib-step` reads, which the runner hands to every step as
 # environment variables.
