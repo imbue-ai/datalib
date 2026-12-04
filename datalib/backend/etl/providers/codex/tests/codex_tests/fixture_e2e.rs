@@ -317,9 +317,10 @@ async fn the_tng_fixture_ingests_and_renders() {
         2,
         "two typed prompts; the AGENTS.md and turn_aborted injections are harness messages"
     );
+    let nodes = t1.nodes();
     assert!(
-        t1.data_nodes.iter().all(|n| n.parent_uuid.is_some()),
-        "the session sits under its project"
+        !nodes.is_empty() && nodes.iter().all(|n| n.parent_uuid.is_some()),
+        "the session sits under its project: {nodes:?}"
     );
 
     let agent = by_title("Data — sub-agent of The deflector dish");

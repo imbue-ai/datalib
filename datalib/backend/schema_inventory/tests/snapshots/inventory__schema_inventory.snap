@@ -2207,6 +2207,10 @@ grid_rows
     latitude
     longitude
     h3
+    owner_uuid
+    search_key
+    read_together
+    is_place
 problems
     problem_uuid
     source_id

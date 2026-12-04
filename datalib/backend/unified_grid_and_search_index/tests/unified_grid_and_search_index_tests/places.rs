@@ -136,7 +136,7 @@ pub(crate) fn node_document(node: DataNodeRow, minute: u32) -> RenderedDocument 
         front: Default::default(),
         edges: Vec::new(),
         contact: None,
-        data_nodes: vec![node],
+        data_nodes: Vec::new(),
         filings: Vec::new(),
         photos: Vec::new(),
         problems: Vec::new(),
@@ -378,7 +378,7 @@ async fn a_level_holds_only_places() {
     );
 
     let mut wiki = thread("wiki", 8);
-    wiki.data_nodes[0].is_place = true;
+    wiki.rows[0].is_place = true;
     library.sync(vec![], vec![wiki], vec![]).await;
     let page = level(repo, "bridge", 10).await;
     assert_eq!(page.len(), 1, "{page:?}");

@@ -238,7 +238,7 @@ fn render_smoke_produces_one_page_and_its_rows() {
     assert_eq!(rows[2].kind, "Email");
     assert_eq!(rows[0].provider, "email");
     assert_eq!(rows[0].source_label, "Mail");
-    let thread = doc.data_nodes.iter().find(|n| n.uuid == tuid).unwrap();
+    let thread = doc.nodes().into_iter().find(|n| n.uuid == tuid).unwrap();
     assert_eq!(
         thread.parent_uuid,
         Some(ids::account("fastmail", "A1").uuid),

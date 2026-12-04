@@ -135,7 +135,7 @@ pub fn render_doc(
         .join("\n");
     let tree = file.tree(places, inputs);
     rows.extend(file.row(&text, &tree.file, &mut problems));
-    let mut data_nodes = tree.data_nodes;
+    let mut data_nodes = Vec::new();
     for (t, first) in threads.iter().zip(first_comment_indexes(&threads, &placed)) {
         let thread = file.thread_node(t, &tree.inside);
         rows.extend(comment_rows_of(
@@ -146,7 +146,9 @@ pub fn render_doc(
             &tree.inside.below(&thread),
             &mut problems,
         ));
-        data_nodes.push(thread);
+        if !rows.iter().any(|r| r.uuid == thread.uuid) {
+            data_nodes.push(thread);
+        }
     }
 
     let problem_row = |item: Option<&str>, outcome, problem| {
@@ -257,12 +259,11 @@ fn interleave(blocks: &[Block], threads: &[Thread], placed: &[Option<usize>]) ->
     out
 }
 
-/// The containers one Doc carries, and where its rows sit.
+/// The node one Doc is, what it is filed under, and where its rows sit.
 struct FileTree {
-    data_nodes: Vec<DataNodeRow>,
+    /// The node the file's own row is.
+    file: DataNodeRow,
     filings: Vec<FilingRow>,
-    /// Where the file's own row sits.
-    file: Lineage,
     /// Inside the file: where a thread's first comment sits.
     inside: Lineage,
 }
@@ -325,9 +326,8 @@ impl FileFacts {
             .under(&at);
         let inside = at.below(&file);
         FileTree {
-            data_nodes: vec![file],
+            file,
             filings,
-            file: at,
             inside,
         }
     }
@@ -380,7 +380,12 @@ impl FileFacts {
         s
     }
 
-    fn row(&self, text: &str, at: &Lineage, problems: &mut Vec<ProblemRow>) -> Option<GridRow> {
+    fn row(
+        &self,
+        text: &str,
+        node: &DataNodeRow,
+        problems: &mut Vec<ProblemRow>,
+    ) -> Option<GridRow> {
         let (author, handle) = match &self.owner {
             Some((name, handle)) => (
                 Some(name.clone()),
@@ -389,9 +394,8 @@ impl FileFacts {
             None => (None, None),
         };
         GridRow::builder()
-            .uuid(self.id.uuid.clone())
+            .node(node)
             .provider(Provider::GoogleDrive)
-            .kind(crate::kinds::GOOGLE_DOC)
             .source_label(SOURCE_LABEL)
             .is_document(true)
             .item_count(Some(1))
@@ -399,13 +403,9 @@ impl FileFacts {
             .modified_at(self.modified.clone())
             .author(author)
             .author_handle(handle)
-            .name(Some(self.title.clone()))
             .body(format!("{}\n{text}", self.title))
             .source_url(self.url.clone())
-            .upstream_id(Some(self.id.natural_key.clone()))
-            .upstream_entity_kind(Some(self.id.entity_kind.to_string()))
             .document_uuid(Some(self.id.uuid.clone()))
-            .lineage(at)
             .build_or_record(&self.source_id, &self.file_id, RENDER_VERSION, problems)
     }
 }

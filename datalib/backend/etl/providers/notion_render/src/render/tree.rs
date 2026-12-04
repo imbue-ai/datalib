@@ -48,10 +48,8 @@ pub(super) struct PageNode<'a> {
 
 /// A page's own node, and where its rows sit.
 pub(super) struct Placed {
-    /// The page's own node: what a page's document carries.
+    /// The page's own node, which its row is.
     pub own: DataNodeRow,
-    /// Where the page's own row sits.
-    pub page: Lineage,
     /// Inside the page.
     pub inside: Lineage,
 }
@@ -79,11 +77,7 @@ pub(super) fn page(
     .place()
     .under(&at);
     let inside = at.below(&own);
-    Placed {
-        own,
-        page: at,
-        inside,
-    }
+    Placed { own, inside }
 }
 
 /// Every database and page this source does not mirror that a mirrored
@@ -261,7 +255,7 @@ mod tests {
         assert_eq!(own.parent_uuid.as_deref(), Some(db.uuid.as_str()));
         assert_eq!(own.place_uuid.as_deref(), Some(db.uuid.as_str()));
         assert_eq!(own.uuid, ids::page("notion", "p", None).uuid);
-        assert_eq!(at.page.parent_uuid.as_deref(), Some(db.uuid.as_str()));
+        assert_eq!(at.own.parent_uuid.as_deref(), Some(db.uuid.as_str()));
         assert_eq!(at.inside.read_uuid.as_deref(), Some(own.uuid.as_str()));
 
         let disc = thread("md", "notion", "d1", "Make it so.", &at);

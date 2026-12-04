@@ -269,6 +269,10 @@ pub fn rows_for_document(
         latitude: None,
         longitude: None,
         h3: None,
+        owner_uuid: None,
+        search_key: None,
+        read_together: false,
+        is_place: false,
     });
 
     for (number, text) in pages {
@@ -319,6 +323,10 @@ pub fn rows_for_document(
             latitude: None,
             longitude: None,
             h3: None,
+            owner_uuid: None,
+            search_key: None,
+            read_together: false,
+            is_place: false,
         });
     }
     rows

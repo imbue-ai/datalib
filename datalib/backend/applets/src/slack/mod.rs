@@ -223,8 +223,8 @@ fn read_rows(
             "SELECT c.name, g.document_uuid, g.message_index, \
                         IFNULL(g.created_at, ''), IFNULL(g.author, ''), g.preview \
                  FROM grid_rows g \
-                 JOIN data_nodes d ON d.uuid = g.document_uuid \
-                 JOIN data_nodes c ON c.uuid = d.parent_uuid \
+                 JOIN grid_rows d ON d.uuid = g.document_uuid \
+                 JOIN grid_rows c ON c.uuid = d.parent_uuid \
                  WHERE c.search_key = 'channel' AND c.name IS NOT NULL"
         )
         .query()
@@ -498,7 +498,7 @@ mod tests {
         let mut thread = DataNodeRow::new(md, md, "slack", Kind::new("Slack Thread"));
         thread.parent_uuid = Some(channel_uuid);
         for row in rows.iter_mut().filter(|row| row.uuid == md) {
-            row.parent_uuid = thread.parent_uuid.clone();
+            row.set_node(&thread);
         }
         let store = IndexedMarkdownStore::open(dir).unwrap();
         store
@@ -523,7 +523,7 @@ mod tests {
                 front: Default::default(),
                 edges: Vec::new(),
                 contact: None,
-                data_nodes: vec![thread],
+                data_nodes: Vec::new(),
                 filings: Vec::new(),
                 photos: Vec::new(),
                 problems: Vec::new(),
