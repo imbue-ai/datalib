@@ -425,6 +425,11 @@ contact_group_members
     addressbook_id
     member
     member_id
+contact_photos
+    id
+    contact_id
+    card
+    blake3
 contacts
     id
     payload

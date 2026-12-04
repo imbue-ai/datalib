@@ -440,8 +440,9 @@ blob store already (an avatar counts only when the store holds it as an
 image). A vCard carries its photo inside
 the card: the contacts download decodes each inline `PHOTO` into the
 source's blob store before the card is stored, and the source's
-`--prepare` does the same for every card a store already holds. Render
-hashes the card's decoded photo and links it. A Google contact's photo
+`--prepare` does the same for every card a store already holds. The
+card is kept as sent, base64 and all, and `contact_photos` names each
+card's photo by its hash, which render links. A Google contact's photo
 is a link, which the download fetches into the blob store
 (`contacts/INGEST.md`). A photo the blob store
 lacks leaves the contact with no photo and a `blob_missing` problem on
