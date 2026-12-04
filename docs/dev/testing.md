@@ -631,6 +631,12 @@ Its config, file-based source data, and golden snapshots live in the private
 slightly sensitive personal data. Point `DATALIB_MANUAL_E2E_DIR` at it (the
 runner defaults to `~/data_liberation_manual_e2e_test_data`).
 
+`dag.toml` names the files its sources read relative to the library
+(`path = "sources/takeout"`), and the bake copies that directory's
+`sources/` into the root it syncs, so a bake reads the inputs of the
+checkout `DATALIB_MANUAL_E2E_DIR` names and no other. A `path` that is
+absolute or starts with `~` fails the bake before it fetches anything.
+
 ```bash
 datalib/backend/dag/manual_e2e_run.sh --config   # validate config only: offline, no creds
 datalib/backend/dag/manual_e2e_run.sh            # bake: run the pipeline, write new goldens
