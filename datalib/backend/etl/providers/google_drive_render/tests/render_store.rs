@@ -147,6 +147,7 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
                                  "parents": ["0Bridge"], "driveId": "0Bridge"})],
             drives: vec![json!({"id": "0Bridge", "name": "Bridge"})],
             file_parents: vec![json!({"id": DOC, "parents": ["1Logs"]})],
+            shortcuts: 0,
         },
     )
     .await

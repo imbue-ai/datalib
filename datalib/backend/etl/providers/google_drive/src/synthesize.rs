@@ -30,6 +30,9 @@ pub struct DriveSpec {
     /// The shared drives, as `drives.list` returns them.
     #[serde(default)]
     pub drives: Vec<Value>,
+    /// Every shortcut, as `files.list` returns them.
+    #[serde(default)]
+    pub shortcuts: Vec<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -93,6 +96,11 @@ impl Synthesizer for GoogleDriveSynth {
         put(
             api::req_json(&api::drives_url(None)),
             json_response(&json!({"kind": "drive#driveList", "drives": spec.drives})),
+        )?;
+        put(
+            api::req_json(&api::shortcuts_url(None)),
+            json_response(&json!({"kind": "drive#fileList", "incompleteSearch": false,
+                                  "files": spec.shortcuts})),
         )?;
         for file in &spec.files {
             let id = file.entry["id"].as_str().context("a file with no id")?;

@@ -457,9 +457,20 @@ pub fn folders() -> Vec<Value> {
     ]
 }
 
-/// The folder listing as two pages, My Drive's root, and the shared
-/// drives.
+/// The folder listing as two pages, My Drive's root, the shared drives,
+/// and no shortcuts.
 pub fn places(t: &Path, folders: Vec<Value>) {
+    places_with(t, folders, Vec::new());
+}
+
+/// [`places`], with `shortcuts` as their listing's one page.
+pub fn places_with(t: &Path, folders: Vec<Value>, shortcuts: Vec<Value>) {
+    put(
+        t,
+        api::req_json(&api::shortcuts_url(None)),
+        json_response(&json!({"kind": "drive#fileList", "incompleteSearch": false,
+                              "files": shortcuts})),
+    );
     let (first, second) = folders.split_at(folders.len().min(2));
     put(
         t,

@@ -1,7 +1,8 @@
 //! Where a Doc sits: in the folders above it, each a place, top first,
 //! from My Drive or a shared drive down. A file can have several
-//! parents; it sits in the first, in the order the download sorted them,
-//! and is filed under the others.
+//! parents, and a shortcut puts it in one more; it sits in the first of
+//! its own, in the order the download sorted them, else in its first
+//! shortcut's, and is filed under the others.
 //!
 //! Every folder and shared drive a rendered Doc is in, at any depth, is
 //! emitted once ([`Places::containers`]); a Doc's document carries its own
@@ -54,13 +55,31 @@ pub fn parents(entry: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The folders a `file_parents` row puts its file in: its own `parents`,
+/// then each of its `shortcuts`' parents, each folder once.
+pub fn places_of(file_parents: &Value) -> Vec<String> {
+    let mut out = parents(file_parents);
+    let shortcuts = file_parents
+        .get("shortcuts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    for folder in shortcuts.flat_map(parents) {
+        if !out.contains(&folder) {
+            out.push(folder);
+        }
+    }
+    out
+}
+
 /// Every folder and shared drive the store holds, by Drive's id.
 #[derive(Debug, Default)]
 pub struct Places {
     pub folders: HashMap<String, Folder>,
     /// A shared drive's name, by its id, which is its root folder's id.
     pub drives: HashMap<String, String>,
-    /// The folders each file is in as of the newest listing, by file id.
+    /// The folders each file is in as of the newest listing, by file id,
+    /// its shortcuts' after its own ([`places_of`]).
     pub file_parents: HashMap<String, Vec<String>>,
 }
 
@@ -407,6 +426,28 @@ mod tests {
         assert_eq!(
             p.parents_of("doc", &captured, &Inputs::default()),
             vec!["ready".to_string()]
+        );
+    }
+
+    /// A Doc shared with the account sits in no folder it can see; the
+    /// shortcut a person made to it in My Drive is where they find it. A
+    /// Doc with folders of its own sits in the first of those, and is
+    /// filed under each shortcut's folder too, each folder once.
+    #[test]
+    fn a_shortcut_puts_its_file_in_the_shortcuts_folder() {
+        assert_eq!(
+            places_of(&json!({"id": "doc", "shortcuts": [
+                {"id": "s1", "parents": ["ready"]},
+            ]})),
+            ["ready"]
+        );
+        assert_eq!(
+            places_of(&json!({"id": "doc", "parents": ["41000"], "shortcuts": [
+                {"id": "s1", "parents": ["ready", "41000"]},
+                {"id": "s2", "parents": ["logs"]},
+                {"id": "s3"},
+            ]})),
+            ["41000", "ready", "logs"]
         );
     }
 

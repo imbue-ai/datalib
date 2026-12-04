@@ -892,12 +892,57 @@
     "1FolderEngineering"
    ],
    "driveId": "0AEngineeringDrive"
+  },
+  {
+   "id": "1FolderSeniorStaff",
+   "name": "Senior staff",
+   "parents": [
+    "0AEnterpriseMyDrive"
+   ]
   }
  ],
  "drives": [
   {
    "id": "0AEngineeringDrive",
    "name": "Enterprise-D Engineering"
+  }
+ ],
+ "shortcuts": [
+  {
+   "id": "1ShortcutEngNotes",
+   "parents": [
+    "1FolderReadyRoom"
+   ],
+   "shortcutDetails": {
+    "targetId": "1LaForgeEngRoster"
+   }
+  },
+  {
+   "id": "1ShortcutLog41153",
+   "parents": [
+    "1FolderSeniorStaff"
+   ],
+   "shortcutDetails": {
+    "targetId": "1PicardLog41153"
+   }
+  },
+  {
+   "id": "1ShortcutWarpSchedule",
+   "parents": [
+    "1FolderSeniorStaff"
+   ],
+   "shortcutDetails": {
+    "targetId": "1WarpCoreMaintenance"
+   }
+  },
+  {
+   "id": "1ShortcutCaptainsLogs",
+   "parents": [
+    "1FolderSeniorStaff"
+   ],
+   "shortcutDetails": {
+    "targetId": "1FolderCaptainsLogs"
+   }
   }
  ]
 }

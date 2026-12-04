@@ -435,6 +435,122 @@ async fn a_moved_file_is_moved_on_the_next_run_without_a_capture() {
     db.close().await;
 }
 
+/// A shortcut is where a person keeps a file in a second folder. Each
+/// one pointing at a listed file is kept on that file's `file_parents`
+/// row, and one deleted is gone from it on the next run; a shortcut to
+/// anything else is listed and kept nowhere.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_files_shortcuts_are_kept_with_its_parents_and_follow_the_listing() {
+    let d = tempfile::tempdir().unwrap();
+    let store = d.path().join("store");
+    let t = tape::tape(d.path(), Edition::Before);
+    let shortcut = |id: &str, parent: &str, target: &str| {
+        serde_json::json!({"id": id, "parents": [parent],
+                           "shortcutDetails": {"targetId": target}})
+    };
+    tape::places_with(
+        &t,
+        tape::folders(),
+        vec![
+            shortcut("1ShortcutBriefings", "1FolderBriefings", DOC),
+            shortcut("1ShortcutAwayTeams", "1FolderAwayTeams", DOC),
+            shortcut("1ShortcutToAFolder", tape::ROOT, "1FolderLogs"),
+        ],
+    );
+    let s = run(&t, &store).await;
+    assert_eq!(s.shortcuts, 3, "{s:?}");
+    let rows = |store: std::path::PathBuf| async move {
+        let db = open(&store).await;
+        let got: Vec<String> = test_sql!("SELECT json(payload) FROM file_parents ORDER BY id")
+            .query_scalar()
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+        db.close().await;
+        got.iter()
+            .map(|p| serde_json::from_str::<serde_json::Value>(p).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let doc = |shortcuts: serde_json::Value| {
+        let mut row = serde_json::json!({"id": DOC});
+        if shortcuts != serde_json::Value::Null {
+            row["shortcuts"] = shortcuts;
+        }
+        row
+    };
+    let with_both = rows(store.clone()).await;
+    assert_eq!(
+        with_both.iter().find(|r| r["id"] == DOC),
+        Some(&doc(serde_json::json!([
+            {"id": "1ShortcutAwayTeams", "parents": ["1FolderAwayTeams"]},
+            {"id": "1ShortcutBriefings", "parents": ["1FolderBriefings"]},
+        ])))
+    );
+    assert!(
+        with_both
+            .iter()
+            .filter(|r| r["id"] != DOC)
+            .all(|r| r.get("shortcuts").is_none()),
+        "{with_both:?}"
+    );
+
+    let t = tape::tape(d.path(), Edition::Before);
+    tape::places_with(
+        &t,
+        tape::folders(),
+        vec![shortcut("1ShortcutAwayTeams", "1FolderAwayTeams", DOC)],
+    );
+    run(&t, &store).await;
+    assert_eq!(
+        rows(store.clone()).await.iter().find(|r| r["id"] == DOC),
+        Some(&doc(serde_json::json!([
+            {"id": "1ShortcutAwayTeams", "parents": ["1FolderAwayTeams"]},
+        ])))
+    );
+}
+
+/// Had a shortcut listing that failed partway been taken as the whole,
+/// every file its missing pages pointed at would leave the folders they
+/// are in. That run changes no file's folders, and says why.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shortcut_listing_cut_short_changes_no_files_folders() {
+    let d = tempfile::tempdir().unwrap();
+    let store = d.path().join("store");
+    let t = tape::tape(d.path(), Edition::Before);
+    tape::places_with(
+        &t,
+        tape::folders(),
+        vec![serde_json::json!({"id": "1ShortcutAwayTeams",
+                                "parents": ["1FolderAwayTeams"],
+                                "shortcutDetails": {"targetId": DOC}})],
+    );
+    run(&t, &store).await;
+    let db = open(&store).await;
+    let before = dump_tables(db.pool(), &["file_parents"]).await.unwrap();
+    db.close().await;
+
+    let t = tape::tape(d.path(), Edition::Before);
+    tape::put(
+        &t,
+        api::req_json(&api::shortcuts_url(None)),
+        tape::bytes(404, b"{}"),
+    );
+    run(&t, &store).await;
+    let db = open(&store).await;
+    assert_eq!(
+        dump_tables(db.pool(), &["file_parents"]).await.unwrap(),
+        before
+    );
+    let severity: String = test_sql!("SELECT severity FROM problems WHERE scope_key = ?")
+        .query_scalar()
+        .bind("listing:shortcuts")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(severity, "error");
+    db.close().await;
+}
+
 /// A store from before the download listed folders gets them, and every
 /// file's parents, from the next run's listing alone: the open creates
 /// the tables, nothing held is owed again, and nothing is captured.
