@@ -425,7 +425,14 @@ test.** A hand-driven header drag failed 23 times in one day; the
 run-log spec groups through the panel's API instead. When
 a click is the subject, retry the click and its visible effect as a pair
 (`pickRowMenu`, `run-log.spec.ts`'s `rightClick`), because the row the
-click landed on can be replaced by a redraw.
+click landed on can be replaced by a redraw. Retry only as far as what
+the click itself shows. An entry that writes, such as Remove or Reset,
+shows its result only once the server answers, which on a loaded runner
+took longer than one attempt's two seconds. The retry then went back for
+a row the write had removed, and failed five times on `main` in two days.
+Such an entry asks a confirm first, so pick it with
+`pickRowMenuAndConfirm`: it stops retrying once the confirm is asked,
+and the spec then waits for the server's answer.
 
 **Compare like with like.** The run log's line counter counts the lines
 *loaded*, not the lines in the log: after a load it holds the newest

@@ -11,6 +11,7 @@ import {
   expandGroup,
   groupRow,
   pickRowMenu,
+  pickRowMenuAndConfirm,
   pipelineRow as row,
   MANAGE_WITH_CONFIG,
   TABLE_ROWS,
@@ -540,18 +541,14 @@ test("deleting a fetch step takes its render step with it", async ({ page }) => 
   await expect(row(page, "doomed/render_markdown")).toBeVisible();
 
   // A render step whose input is gone is a config datalib refuses to
-  // load, so delete offers both or neither. `on`, not `once`: the click
-  // is retried, and a retry that reaches the confirm needs answering.
-  page.on("dialog", (d) => {
-    expect(d.message()).toContain("Doomed (render markdown)");
-    void d.accept();
-  });
-  await pickRowMenu(
+  // load, so delete offers both or neither.
+  const asked = await pickRowMenuAndConfirm(
     page,
     row(page, "doomed/ingest"),
     /^Remove from config$/,
-    page.getByText("Removed Doomed."),
   );
+  expect(asked).toContain("Doomed (render markdown)");
+  await expect(page.getByText("Removed Doomed.")).toBeVisible({ timeout: SAVE_ANSWERED });
 
   // The group went with its last step, so its row is gone too.
   await expect(page.locator('.tg-grid .slick-row[data-key="doomed/ingest"]')).toHaveCount(0);
@@ -573,17 +570,14 @@ test("deleting the group takes every step under it", async ({ page }) => {
 
   // The confirm says what goes: the group and the three steps under it —
   // ingest, render, and the source's embeddings.
-  page.on("dialog", (d) => {
-    expect(d.message()).toContain("Whole Group");
-    expect(d.message()).toContain("3 steps");
-    void d.accept();
-  });
-  await pickRowMenu(
+  const asked = await pickRowMenuAndConfirm(
     page,
     groupRow(page, "whole-group"),
     "Remove from config, with everything under it",
-    page.getByText("Removed Whole Group."),
   );
+  expect(asked).toContain("Whole Group");
+  expect(asked).toContain("3 steps");
+  await expect(page.getByText("Removed Whole Group.")).toBeVisible({ timeout: SAVE_ANSWERED });
 
   await expect(groupRow(page, "whole-group")).toHaveCount(0);
   await expect(page.locator('.tg-grid .slick-row[data-key^="whole-group/"]')).toHaveCount(0);

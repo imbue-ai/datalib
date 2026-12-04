@@ -32,6 +32,7 @@ import {
   MANAGE_WITH_CONFIG,
   nameCell,
   pickRowMenu,
+  pickRowMenuAndConfirm,
   pipelineRow as row,
   recordStatuses,
   savedConfig,
@@ -48,6 +49,7 @@ import {
   TABLE_ROWS,
   untilTheSecondTurns,
   expectSyncEverything,
+  RESET_ANSWERED,
   SAVE_ANSWERED,
 } from "./grid-helpers";
 import { expectSanePaints, watchPaints } from "./paint-watch";
@@ -856,14 +858,10 @@ command = "/bin/sh -c 'mkdir -p $DATALIB_DAG_STEP; if [ -e ${once} ]; then echo 
 
     // The confirm says what a reset does, and the history is why it can
     // be a menu entry at all.
-    let asked = "";
-    page.on("dialog", (d) => {
-      asked = d.message();
-      void d.accept();
-    });
     const rendered = await stampsBefore(page, [render]);
-    await pickRowMenu(page, groupRow(page, "pdfs"), "Reset…", page.getByText("Reset pdfs."));
+    const asked = await pickRowMenuAndConfirm(page, groupRow(page, "pdfs"), "Reset…");
     expect(asked).toContain("Every row goes, and the history keeps them");
+    await expect(page.getByText("Reset pdfs.")).toBeVisible({ timeout: RESET_ANSWERED });
 
     // Nothing more to click: the render catches up on the emptied store
     // by itself and takes its documents out.
@@ -892,9 +890,11 @@ command = "/bin/sh -c 'mkdir -p $DATALIB_DAG_STEP; if [ -e ${once} ]; then echo 
     await expect.poll(items, { message: "the sync counted no items" }).not.toMatch(/^0?$/);
     const counted = await items();
 
-    page.on("dialog", (d) => void d.accept());
     const rendered = await stampsBefore(page, [render]);
-    await pickRowMenu(page, row(page, render), "Reset…", page.getByText("Reset Render markdown."));
+    await pickRowMenuAndConfirm(page, row(page, render), "Reset…");
+    await expect(page.getByText("Reset Render markdown.")).toBeVisible({
+      timeout: RESET_ANSWERED,
+    });
     // Rebuilt from what is downloaded, with nothing more to click; the
     // download itself is untouched.
     expect(await untilRowFinishesNewRun(page, render, rendered[render])).toBe("Succeeded");
