@@ -5,6 +5,8 @@ expression: text
 People "People"  00000000-0000-806a-900d-88ea9826bbb8 [place]
   Contact "Jean-Luc Picard"  00000000-0000-875a-b2eb-6bcaed4c1ef2 [read]
 Notion Page "Bridge Operations Handbook"  0b75b842-ba60-8131-881b-f4b981d5c44a [read] [place]
+  Notion Database "Crew Manifest"  00000000-0000-891a-a72d-9c6e0397ee97 [place]
+    Notion Page "Data"  0b75b842-ba60-8762-85f7-b824beed758c [read] [place]
   Notion Page "Incident Log: Stardate 47988.1"  0b75b842-ba60-80f0-ab79-7448df7f2124 [read] [place]
   Notion Page "Shift Roster"  0b75b842-ba60-88dd-b090-baf44d88db59 [read] [place]
   Notion Comment Thread "Recommend we lower sensor gain to avoid tipping off the Romulans."  00000000-0000-83c9-9b62-3a0c19713d6c [read]
@@ -12,3 +14,5 @@ Notion Page "Bridge Operations Handbook"  0b75b842-ba60-8131-881b-f4b981d5c44a [
     Notion Comment  0b75b87d-5260-8b4d-85ae-d86bbfcc6a45
   Notion Comment Thread "Make it so."  00000000-0000-86d5-851e-a6d36ec0864a [read]
     Notion Comment  0b75b881-e640-8c48-8004-7b48d5b94f90
+Notion Page "Starfleet Command"  0b75b842-ba60-8e12-a1f2-ba266bb62c1b [read] [place]
+  Notion Page "Prime Directive Briefing"  0b75b842-ba60-80be-84aa-6689a4283f0f [read] [place]

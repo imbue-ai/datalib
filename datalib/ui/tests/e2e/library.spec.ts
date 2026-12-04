@@ -315,8 +315,17 @@ test("the top is Data, Applets, Home and Manage, and Manage shows the Sources ta
   page,
 }) => {
   await openLibrary(page);
+  // Data opens with every source under it, which can push the rows below
+  // it out of the tree's view, and a row out of view is not drawn: close
+  // it to read the top, then open it again.
+  const data = rowAt(page, 1, "Data");
+  await expect(data).toHaveAttribute("aria-expanded", "true");
+  await data.click();
+  await expect(data).toHaveAttribute("aria-expanded", "false");
   const top = page.locator('vs-tree .monaco-list-row[aria-level="1"]');
   await expect(top).toHaveText(["Data", "Applets", "Home", "Manage"]);
+  await data.click();
+  await expect(data).toHaveAttribute("aria-expanded", "true");
 
   // A source's data opens on its places alone, and shows its card on its
   // documents.

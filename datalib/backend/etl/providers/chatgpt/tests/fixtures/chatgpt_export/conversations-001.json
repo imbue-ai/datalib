@@ -513,5 +513,147 @@
     "title": "Risa Survey Briefing",
     "update_time": 12648729905.0,
     "voice": null
+  },
+  {
+    "conversation_id": "68fa0006-fake-7000-8000-positronic0006",
+    "conversation_template_id": "g-p-fake1701awayteamprep",
+    "create_time": 12648211200.0,
+    "current_node": "msg-fake-away-0002",
+    "default_model_slug": "gpt-5",
+    "gizmo_id": "g-p-fake1701awayteamprep",
+    "gizmo_type": "snorlax",
+    "id": "68fa0006-fake-7000-8000-positronic0006",
+    "is_archived": false,
+    "is_do_not_remember": null,
+    "is_read_only": null,
+    "is_starred": null,
+    "is_study_mode": false,
+    "mapping": {
+      "client-created-root": {
+        "id": "client-created-root",
+        "message": null,
+        "parent": null
+      },
+      "msg-fake-away-0001": {
+        "id": "msg-fake-away-0001",
+        "message": {
+          "id": "msg-fake-away-0001",
+          "author": {
+            "role": "user",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 12648211200.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Using the survey briefing in this project, propose an away team of four for the Risa survey."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "client-created-root"
+      },
+      "msg-fake-away-0002": {
+        "id": "msg-fake-away-0002",
+        "message": {
+          "id": "msg-fake-away-0002",
+          "author": {
+            "role": "assistant",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 12648211260.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Commander Riker to lead, Lieutenant Worf for security, Dr. Crusher for the medical survey, and Lieutenant Commander La Forge for the sensor relay. Counselor Troi could replace Dr. Crusher if first contact with the Risians is expected."
+            ]
+          },
+          "metadata": {
+            "model_slug": "gpt-5",
+            "gizmo_id": "g-p-fake1701awayteamprep"
+          }
+        },
+        "parent": "msg-fake-away-0001"
+      }
+    },
+    "memory_scope": "global_enabled",
+    "pinned_time": null,
+    "plugin_ids": null,
+    "title": "Away Team Roster for the Risa Survey",
+    "update_time": 12648211260.0,
+    "voice": null
+  },
+  {
+    "conversation_id": "68fa0007-fake-7000-8000-positronic0007",
+    "conversation_template_id": "g-fake1701shipscomputer",
+    "create_time": 12648297600.0,
+    "current_node": "msg-fake-computer-0002",
+    "default_model_slug": "gpt-5",
+    "gizmo_id": "g-fake1701shipscomputer",
+    "gizmo_type": "gpt",
+    "id": "68fa0007-fake-7000-8000-positronic0007",
+    "is_archived": false,
+    "is_do_not_remember": null,
+    "is_read_only": null,
+    "is_starred": null,
+    "is_study_mode": false,
+    "mapping": {
+      "client-created-root": {
+        "id": "client-created-root",
+        "message": null,
+        "parent": null
+      },
+      "msg-fake-computer-0001": {
+        "id": "msg-fake-computer-0001",
+        "message": {
+          "id": "msg-fake-computer-0001",
+          "author": {
+            "role": "user",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 12648297600.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Computer, locate Commander Riker."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "client-created-root"
+      },
+      "msg-fake-computer-0002": {
+        "id": "msg-fake-computer-0002",
+        "message": {
+          "id": "msg-fake-computer-0002",
+          "author": {
+            "role": "assistant",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 12648297660.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Commander Riker is in Ten Forward."
+            ]
+          },
+          "metadata": {
+            "model_slug": "gpt-5",
+            "gizmo_id": "g-fake1701shipscomputer"
+          }
+        },
+        "parent": "msg-fake-computer-0001"
+      }
+    },
+    "memory_scope": "global_enabled",
+    "pinned_time": null,
+    "plugin_ids": null,
+    "title": "Locate Commander Riker",
+    "update_time": 12648297660.0,
+    "voice": null
   }
 ]

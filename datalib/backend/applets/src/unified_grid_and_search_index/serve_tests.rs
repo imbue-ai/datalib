@@ -259,6 +259,7 @@ fn people_by_handle_gives_each_sources_account() {
         [
             "discord",
             "facebook",
+            "google-calendar",
             "google-drive",
             "google-takeout",
             "granola",
@@ -268,11 +269,13 @@ fn people_by_handle_gives_each_sources_account() {
         ],
         "{body}"
     );
-    // Granola names its account by address alone, so it calls him "Me".
+    // Granola names its account by address alone, so it calls him "Me";
+    // a calendar knows its owner only by address, so it gives no name.
     for c in people[picard].as_array().unwrap() {
         let named = match c["source_id"].as_str() {
-            Some("granola") => "Me",
-            _ => "Jean-Luc Picard",
+            Some("granola") => serde_json::json!("Me"),
+            Some("google-calendar") => serde_json::Value::Null,
+            _ => serde_json::json!("Jean-Luc Picard"),
         };
         assert_eq!(c["names"][0], named, "{body}");
     }

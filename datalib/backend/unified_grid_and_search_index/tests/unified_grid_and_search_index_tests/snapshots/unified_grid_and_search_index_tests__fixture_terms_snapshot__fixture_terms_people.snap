@@ -66,6 +66,7 @@ email:picard@enterprise.starfleet	Captain Picard
 email:picard@enterprise.starfleet	Jean-Luc Picard
 email:picard@enterprise.starfleet	jlpicard
 email:picard@enterprise.starfleet	picard
+email:picard@enterprise.starfleet	picard@enterprise.starfleet
 email:picard@enterprise.test	Jean-Luc Picard
 email:prizes@quarks.example	Quark's Bar
 email:riker@enterprise.org	William T. Riker
@@ -175,6 +176,7 @@ facebook	email:picard@enterprise.starfleet
 facebook	facebook:name/Jean-Luc Picard
 github	github:jlpicard
 gitlab	gitlab:gitlab.com/jlpicard
+google-calendar	email:picard@enterprise.starfleet
 google-drive	email:picard@enterprise.starfleet
 google-takeout	email:picard@enterprise.starfleet
 granola	email:picard@enterprise.starfleet

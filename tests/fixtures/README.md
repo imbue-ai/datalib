@@ -148,7 +148,7 @@ table is in `:ingested_tng`.
 | `slack` | `P/slack/tests/fixtures/slack_api/`, then `slack_api_v2/` | recorded API answers; `v2` is the workspace one sync later |
 | `github` | `P/github/tests/fixtures/github_api/` | recorded API answers |
 | `gitlab` | `P/gitlab/tests/fixtures/gitlab_api/` | recorded API answers |
-| `notion` | `P/notion/tests/fixtures/notion_web/` | recorded API answers |
+| `notion` | `P/notion/tests/fixtures/notion_web/` | recorded API answers, synced with two roots, so a database and a page above a root that is not mirrored are in the tree |
 | `garmin` | `P/garmin/tests/fixtures/garmin_tng/tng.json` | spec → recorded API answers |
 | `google_drive` | `P/google_drive/tests/fixtures/google_drive_tng/tng.json` | spec → recorded API answers |
 | `discord` | `P/discord/tests/fixtures/discord_tng/`, written by [`make_discord_fixtures.py`](make_discord_fixtures.py) and [`draw_discord_files.py`](draw_discord_files.py) | recorded API answers, from what the account can see; the crew are in 2024, the latest century a Discord id can name |
@@ -164,6 +164,7 @@ table is in `:ingested_tng`.
 | `claude_code` | `P/claude_code/tests/fixtures/claude_code_tng/` | files, written by [`make_claude_code_fixtures.py`](make_claude_code_fixtures.py) |
 | `codex` | `P/codex/tests/fixtures/codex_tng/` | files, written by [`make_codex_fixtures.py`](make_codex_fixtures.py) |
 | `calendar` | `P/calendar/tests/fixtures/calendar_tng/` | files (two `.ics` calendars) |
+| `calendar` | `P/calendar/tests/fixtures/google_calendar_tng/` | recorded API answers: Picard's Google calendar list and its events, as the source `google-calendar` |
 | `airvisual` | `P/airvisual/tests/fixtures/airvisual_tng/` | files (two monitors' data folders) |
 | `signal` | `P/signal/tests/fixtures/signal_tng/tng.json` | spec → encrypted backup |
 | `whatsapp` | `P/whatsapp/tests/fixtures/whatsapp_tng/tng.json` | spec → encrypted backup |

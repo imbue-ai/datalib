@@ -528,6 +528,11 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
+statement = "/* sql:calendar.list_calendars_of_account */ SELECT id FROM calendars WHERE account_id = ?"
+files = ["*/ingest/entities.doltlite_db"]
+why = "A store mirrors one account, so every calendar row is the account's and the walk returns each row it reads."
+
+[[scan]]
 statement = "/* sql:google_drive_render.list_comments */ SELECT id, file_id, json(payload) AS payload FROM comments"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."

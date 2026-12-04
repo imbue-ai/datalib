@@ -100,7 +100,10 @@ Args (positional):
     29: calendar_tng  Two calendars as `.ics` files. File-backed; the
                       `ics` method reads them, and renders a document
                       per event, per recurring series and per changed
-                      occurrence.
+                      occurrence. Its sibling `google_calendar_tng/`
+                      is a Google Calendar account's answers, which
+                      `datalib-step synthesize calendar` turns into
+                      playback for a second calendar source.
     30: google_drive_tng  JSON spec for the TNG account's Docs (the
                       path is to the .json file itself; the images it
                       names sit beside it). `datalib-step synthesize
@@ -214,6 +217,18 @@ READ_WHERE_THEY_LIE = {
     "tng_calendar",
 }
 
+# The recorded Google Calendar account, beside the `.ics` calendars.
+GOOGLE_CALENDAR_FIXTURE = "google_calendar_tng"
+
+# The pages the Notion source mirrors, with everything under them: the
+# handbook at the top of the workspace, and a briefing filed in a page
+# the source does not mirror, so the tree holds a page it does not mirror
+# above one it does, as a source that mirrors part of a workspace does.
+NOTION_ROOTS = (
+    "b1d6e000-1701-4d00-8000-000000000001",
+    "b1d6e000-1701-4d00-8000-000000000006",
+)
+
 # Where the library's config says its inputs are, until whoever lays the
 # library down writes the real place (`materialize_tng_root.sh`).
 INPUTS = "@INPUTS@"
@@ -304,6 +319,7 @@ def prepare(argv: list[str]) -> Prepared:
     claude_code_fx = Path(argv[27]).resolve()
     codex_fx = Path(argv[28]).resolve()
     calendar_fx = Path(argv[29]).resolve()
+    google_calendar_fx = calendar_fx.parent / GOOGLE_CALENDAR_FIXTURE
     google_drive_spec = Path(argv[30]).resolve()
     discord_fx = Path(argv[31]).resolve()
     granola_fx = Path(argv[32]).resolve()
@@ -508,6 +524,9 @@ def prepare(argv: list[str]) -> Prepared:
         "granola": ("granola", granola_fx, granola_fx),
         # A notes folder, copied with its symbolic links made.
         "tng_notes": ("markdown", markdown_fx, _lay_vault(workspace, markdown_fx)),
+        # Picard's Google Calendar, replayed: unlike an `.ics` folder,
+        # the account names its owner, whose card the source keeps.
+        "google-calendar": ("calendar", google_calendar_fx, google_calendar_fx),
     }
 
     # ── Synth: build HTTP playback fixtures per source. ─────────────
@@ -565,7 +584,7 @@ def prepare(argv: list[str]) -> Prepared:
     # ── DAG config: a download+render pair per source, plus the index
     # fan-in. The `embed` steps are left out here:
     # `:ingested_tng_search_index` builds the search index separately.
-    notion_seed = _first_notion_page_id(notion_fx)
+    notion_roots = _notion_roots(notion_fx)
 
     def step(
         group: str, function: str, command: str, reads: str | None, lock: str | None
@@ -604,7 +623,7 @@ def prepare(argv: list[str]) -> Prepared:
             _source_config(
                 type_str,
                 extract_input,
-                notion_seed=notion_seed,
+                notion_roots=notion_roots,
                 beeper_data_dir=beeper_data_dir.relative_to(workspace),
                 signal_snapshot_root=signal_snapshot_root.relative_to(workspace),
                 whatsapp_dir=whatsapp_dir.relative_to(workspace),
@@ -634,7 +653,7 @@ type = "{type_str}"
         library_source = _source_config(
             type_str,
             inputs_dir / extract_input.name,
-            notion_seed=notion_seed,
+            notion_roots=notion_roots,
             beeper_data_dir=inputs_dir / beeper_data_dir.name,
             signal_snapshot_root=inputs_dir / signal_snapshot_root.name,
             whatsapp_dir=inputs_dir / whatsapp_dir.name,
@@ -1079,7 +1098,7 @@ def _toml_value(v: object) -> str:
 def _source_config(
     type_str: str,
     input_path: Path,
-    notion_seed: str | None = None,
+    notion_roots: list[str] | None = None,
     beeper_data_dir: Path | None = None,
     signal_snapshot_root: Path | None = None,
     whatsapp_dir: Path | None = None,
@@ -1095,7 +1114,7 @@ def _source_config(
     if type_str == "notion":
         # `roots` narrows the mirror; an empty api block would mirror
         # the whole workspace, which in playback is the fixture tree.
-        source["api"] = {"roots": [notion_seed]} if notion_seed else {}
+        source["api"] = {"roots": notion_roots} if notion_roots else {}
     elif type_str == "slack":
         # Disable media: the synthesizer writes no playback fixture for
         # a file's bytes, so every file would be a failed fetch.
@@ -1185,6 +1204,9 @@ def _source_config(
         pass
     elif type_str in ("claude_code", "codex"):
         source["sessions"] = {"path": str(input_path)}
+    elif type_str == "calendar" and input_path.name == GOOGLE_CALENDAR_FIXTURE:
+        # A recorded Google account, replayed: the method reads no path.
+        source["google"] = {}
     elif type_str == "calendar":
         source["ics"] = {"path": str(input_path)}
     elif type_str == "airvisual":
@@ -1261,26 +1283,18 @@ def _render_config(type_str: str) -> dict | None:
     return None
 
 
-def _first_notion_page_id(notion_fx: Path) -> str | None:
-    """Pick any page id from the notion fixture tree to seed `roots`.
-
-    The walk derives the actual fetched set from the playback fixtures,
-    so this only has to name a page that exists."""
-    candidate = notion_fx / "notion_official_page" / "created" / "events.jsonl"
-    if not candidate.exists():
-        return None
-    with candidate.open() as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                obj = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(obj, dict) and obj.get("id"):
-                return obj["id"]
-    return None
+def _notion_roots(notion_fx: Path) -> list[str]:
+    """`NOTION_ROOTS`, each checked to be a page the fixture records:
+    the walk down from a root the tapes do not answer for finds nothing,
+    and the sync would pass with the source's pages missing."""
+    events = notion_fx / "notion_official_page" / "created" / "events.jsonl"
+    recorded = {
+        json.loads(line)["id"] for line in events.read_text().splitlines() if line
+    }
+    missing = [r for r in NOTION_ROOTS if r not in recorded]
+    if missing:
+        raise SystemExit(f"{events} records no page {missing}")
+    return list(NOTION_ROOTS)
 
 
 def _run(argv: list[str], env: dict[str, str] | None = None) -> None:

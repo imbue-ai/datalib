@@ -1,0 +1,39 @@
+{
+  "kind": "calendar#calendarList",
+  "etag": "\"fake1701list\"",
+  "nextSyncToken": "fake1701calendarlisttoken",
+  "items": [
+    {
+      "kind": "calendar#calendarListEntry",
+      "etag": "\"fake1701primary\"",
+      "id": "picard@enterprise.starfleet",
+      "summary": "picard@enterprise.starfleet",
+      "timeZone": "America/Los_Angeles",
+      "colorId": "14",
+      "backgroundColor": "#9fe1e7",
+      "foregroundColor": "#000000",
+      "selected": true,
+      "accessRole": "owner",
+      "defaultReminders": [
+        {
+          "method": "popup",
+          "minutes": 10
+        }
+      ],
+      "notificationSettings": {
+        "notifications": [
+          {
+            "type": "eventCreation",
+            "method": "email"
+          }
+        ]
+      },
+      "primary": true,
+      "conferenceProperties": {
+        "allowedConferenceSolutionTypes": [
+          "hangoutsMeet"
+        ]
+      }
+    }
+  ]
+}

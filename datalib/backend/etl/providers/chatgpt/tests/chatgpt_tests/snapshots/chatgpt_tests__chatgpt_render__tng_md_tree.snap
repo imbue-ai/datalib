@@ -2,6 +2,35 @@
 source: datalib/backend/etl/providers/chatgpt/tests/chatgpt_tests/chatgpt_render.rs
 expression: bundle
 ---
+=== 00000000-0000-830d-9462-61805b0c632f ===
+---
+name: "Locate Commander Riker"
+provider: chatgpt
+source_label: "ChatGPT"
+document_uuid: 00000000-0000-830d-9462-61805b0c632f
+external_id: "68fa0007-fake-7000-8000-positronic0007"
+item_count: 2
+---
+
+<h1 class="page-title" data-page-title-uuid="00000000-0000-830d-9462-61805b0c632f">Locate Commander Riker <a class="source-link" href="https://chatgpt.com/c/68fa0007-fake-7000-8000-positronic0007" target="_blank" rel="noopener noreferrer">↗</a></h1>
+
+<div id="m-0b80e949-1400-822b-bd41-a970f0fad61d" data-section-uuid="0b80e949-1400-822b-bd41-a970f0fad61d" class="msg msg--chatgpt">
+
+## [Me](datalib:handle/me/self "Me") <time class="msg-ts" datetime="2370-10-23T08:00:00Z" title="2370-10-23 08:00:00 UTC">Fri Oct 23rd, 2370 at 08:00</time>
+
+Computer, locate Commander Riker.
+
+</div>
+
+<div id="m-0b80e949-fe60-8aa0-bf11-d99522c62591" data-section-uuid="0b80e949-fe60-8aa0-bf11-d99522c62591" class="msg msg--chatgpt">
+
+## [gpt-5](datalib:handle/ai_model/gpt-5 "gpt-5") <time class="msg-ts" datetime="2370-10-23T08:01:00Z" title="2370-10-23 08:01:00 UTC">Fri Oct 23rd, 2370 at 08:01</time>
+
+Commander Riker is in Ten Forward.
+
+</div>
+
+
 === 00000000-0000-84b7-85ef-23cb38507f8b ===
 ---
 name: "Sonnet on a Cat Named Spot"
@@ -361,5 +390,34 @@ print(coeffs)
 ## [gpt-5](datalib:handle/ai_model/gpt-5 "gpt-5") <time class="msg-ts" datetime="2370-10-25T08:05:20Z" title="2370-10-25 08:05:20 UTC">Sun Oct 25th, 2370 at 08:05</time>
 
 The fit gives approximately y = 1.014 x² + 0.06 x + 1.07. R² ≈ 0.9997. The residuals suggest the underlying process is very close to pure quadratic with small measurement noise.
+
+</div>
+
+
+=== 00000000-0000-8e7d-97c8-4e4753aab413 ===
+---
+name: "Away Team Roster for the Risa Survey"
+provider: chatgpt
+source_label: "ChatGPT"
+document_uuid: 00000000-0000-8e7d-97c8-4e4753aab413
+external_id: "68fa0006-fake-7000-8000-positronic0006"
+item_count: 2
+---
+
+<h1 class="page-title" data-page-title-uuid="00000000-0000-8e7d-97c8-4e4753aab413">Away Team Roster for the Risa Survey <a class="source-link" href="https://chatgpt.com/c/68fa0006-fake-7000-8000-positronic0006" target="_blank" rel="noopener noreferrer">↗</a></h1>
+
+<div id="m-0b80e422-b800-849a-8016-b099fe42de4c" data-section-uuid="0b80e422-b800-849a-8016-b099fe42de4c" class="msg msg--chatgpt">
+
+## [Me](datalib:handle/me/self "Me") <time class="msg-ts" datetime="2370-10-22T08:00:00Z" title="2370-10-22 08:00:00 UTC">Thu Oct 22nd, 2370 at 08:00</time>
+
+Using the survey briefing in this project, propose an away team of four for the Risa survey.
+
+</div>
+
+<div id="m-0b80e423-a260-8aca-b5e5-fd7d80755b8e" data-section-uuid="0b80e423-a260-8aca-b5e5-fd7d80755b8e" class="msg msg--chatgpt">
+
+## [gpt-5](datalib:handle/ai_model/gpt-5 "gpt-5") <time class="msg-ts" datetime="2370-10-22T08:01:00Z" title="2370-10-22 08:01:00 UTC">Thu Oct 22nd, 2370 at 08:01</time>
+
+Commander Riker to lead, Lieutenant Worf for security, Dr. Crusher for the medical survey, and Lieutenant Commander La Forge for the sensor relay. Counselor Troi could replace Dr. Crusher if first contact with the Risians is expected.
 
 </div>

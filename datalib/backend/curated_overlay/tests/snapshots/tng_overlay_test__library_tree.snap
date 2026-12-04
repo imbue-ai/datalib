@@ -15,6 +15,10 @@ Data  [area]
       Bridge Operations  [Project] · document
         - Klingon Diplomatic Greeting Drafting  (Chat)
   chatgpt-api  [data]
+    ChatGPT Project  [ChatGPT Project]
+      - Away Team Roster for the Risa Survey  (Chat)
+    Custom GPT  [Custom GPT]
+      - Locate Commander Riker  (Chat)
     Sonnet on a Cat Named Spot  [Chat] · document
     Polynomial Fit for Sensor Calibration  [Chat] · document
     I have been reviewing the Daystrom Institute archives on subspace harmonic stabilization,…  [Chat] · document
@@ -63,9 +67,13 @@ Data  [area]
   notion  [data]
     People  [People]
       - Jean-Luc Picard  (Contact)
+    Starfleet Command  [Notion Page]
+      Prime Directive Briefing  [Notion Page] · document
     Bridge Operations Handbook  [Notion Page] · document
       - Make it so.  (Notion Comment Thread)
       - Recommend we lower sensor gain to avoid tipping off the Romulans.  (Notion Comment Thread)
+      Crew Manifest  [Notion Database]
+        Data  [Notion Page] · document
       Incident Log: Stardate 47988.1  [Notion Page] · document
       Shift Roster  [Notion Page] · document
   beeper  [data]
@@ -335,6 +343,12 @@ Data  [area]
     Engineering status: warp core  [Granola Meeting] · document
     Senior staff: the Dyson sphere  [Granola Meeting] · document
   tng_notes  [data]
+  google-calendar  [data]
+    People  [People]
+      - picard@enterprise.starfleet  (Contact)
+    picard@enterprise.starfleet  [Calendar]
+      - Captain's holiday  (Event)
+      - Senior staff briefing: the Risa survey  (Event)
 Applets  [area]
   Contacts  [applet]
   Annotations  [applet]
@@ -461,6 +475,10 @@ Manage  [area]
       render_markdown  [step]
       embed  [step]
     tng_notes  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    google-calendar  [group]
       ingest  [step]
       render_markdown  [step]
       embed  [step]
