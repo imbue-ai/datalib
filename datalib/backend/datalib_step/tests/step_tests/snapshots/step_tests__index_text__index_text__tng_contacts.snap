@@ -5,6 +5,7 @@ expression: text
 === tng_contacts 00000000-0000-8139-9794-990c3029c5e1 Sonya Gomez
 --- chunk 0
 title: Sonya Gomez | text: Source: Contacts
+In: Engineering (Address book)
 
 # Sonya Gomez
 
@@ -15,6 +16,7 @@ Phone cell: (202) 555-0147
 === tng_contacts 00000000-0000-8140-88d9-42badf1b195b drone.4.of.12@unimatrix01.borg
 --- chunk 0
 title: drone.4.of.12@unimatrix01.borg | text: Source: Contacts
+In: Borg (Address book)
 
 # drone.4.of.12@unimatrix01.borg
 
@@ -25,6 +27,8 @@ drone.4.of.12@unimatrix01.borg
 === tng_contacts 00000000-0000-81e2-8596-1ee8f9640d13 Jean-Luc Picard
 --- chunk 0
 title: Jean-Luc Picard | text: Source: Contacts
+In: Bridge (Address book)
+In: Bridge › Senior Staff (Contact group)
 
 Jean-Luc Picard
 
@@ -54,6 +58,7 @@ Note: Make it so.
 === tng_contacts 00000000-0000-81ee-8094-7b4bb677da36 Marie Picard
 --- chunk 0
 title: Marie Picard | text: Source: Contacts
+In: Engineering (Address book)
 
 # Marie Picard <vineyard@labarre.earth>
 
@@ -68,6 +73,7 @@ marie@labarre.earth
 === tng_contacts 00000000-0000-829a-bb9d-4c1b203d3251 Senior Staff
 --- chunk 0
 title: Senior Staff | text: Source: Contacts
+In: Bridge (Address book)
 
 # Senior Staff
 
@@ -79,6 +85,7 @@ title: Senior Staff | text: Source: Contacts
 === tng_contacts 00000000-0000-85d8-ac4b-9c4472cee5ea Worf
 --- chunk 0
 title: Worf | text: Source: Contacts
+In: Bridge (Address book)
 
 Worf
 
@@ -99,6 +106,7 @@ Note: Son of Mogh. Prefers prune juice.
 === tng_contacts 00000000-0000-8acb-9e72-ef58e1a96813 Seven of Nine
 --- chunk 0
 title: Seven of Nine | text: Source: Contacts
+In: Borg (Address book)
 
 # Seven of Nine <seven.of.nine@unimatrix01.borg>
 
@@ -115,6 +123,8 @@ Phone home: +1-555-TERTIARY
 === tng_contacts 00000000-0000-8b00-b38c-a2a290dad572 William T. Riker
 --- chunk 0
 title: William T. Riker | text: Source: Contacts
+In: Bridge (Address book)
+In: Bridge › Senior Staff (Contact group)
 
 William T. Riker
 
@@ -142,6 +152,7 @@ Note: Plays the trombone. Owns a beard.
 === tng_contacts 00000000-0000-8c26-8d0c-160812e0272d Robert Picard
 --- chunk 0
 title: Robert Picard | text: Source: Contacts
+In: Engineering (Address book)
 
 # Robert Picard <vineyard@labarre.earth>
 
@@ -158,6 +169,7 @@ Note: Keeps the family vineyard at La Barre.
 === tng_contacts 00000000-0000-8c51-a4b4-dde335468f6c Hugh
 --- chunk 0
 title: Hugh | text: Source: Contacts
+In: Borg (Address book)
 
 # Hugh <third.of.five@unimatrix01.borg>
 
@@ -170,6 +182,7 @@ Phone work: +1-555-THIRD-OF-5
 === tng_contacts 00000000-0000-8d78-9232-e6b0deeebfb7 Geordi La Forge
 --- chunk 0
 title: Geordi La Forge | text: Source: Contacts
+In: Engineering (Address book)
 
 Geordi La Forge
 
@@ -192,6 +205,7 @@ Note: If we modulate the deflector array we should be able to render this contac
 === tng_contacts 00000000-0000-8f5b-ab9b-f6b9fbf217b5 Locutus of Borg
 --- chunk 0
 title: Locutus of Borg | text: Source: Contacts
+In: Borg (Address book)
 
 # Locutus of Borg <locutus@unicomplex.borg>
 

@@ -53,6 +53,17 @@ pub struct Facts {
     pub source_name: String,
     /// Each key with its value, in order; a value that is `null` left out.
     pub front: Vec<(String, String)>,
+    /// Where it sits, then each place it is filed under besides, read off
+    /// the tree: the same for every source.
+    pub places: Vec<Place>,
+}
+
+/// The containers above a document, from the top down, and what the
+/// nearest of them is (`Calendar`, `Folder`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Place {
+    pub path: Vec<String>,
+    pub kind: String,
 }
 
 /// The facts a page's opening line names, and as what: what the page is,
@@ -103,8 +114,31 @@ pub fn draw(pieces: &[Piece], facts: &Facts) -> Vec<IndexSection> {
     drawn
 }
 
-/// `Source: GitHub`, then each fact [`PAGE_FACTS`] names, a line apiece.
-/// The source is the renderer's own label, else the product's name.
+/// `In: Enterprise-D Engineering › Warp core (Folder)`; a kind the
+/// place's own name already says (`People`) is not said twice.
+fn place_line(place: &Place) -> Option<String> {
+    let names: Vec<&str> = place
+        .path
+        .iter()
+        .map(|n| n.trim())
+        .filter(|n| !n.is_empty())
+        .collect();
+    if names.is_empty() {
+        return None;
+    }
+    let path = names.join(" › ");
+    let kind = place.kind.trim();
+    let named = names.last().is_some_and(|n| n.eq_ignore_ascii_case(kind));
+    Some(if kind.is_empty() || named {
+        format!("In: {path}")
+    } else {
+        format!("In: {path} ({kind})")
+    })
+}
+
+/// `Source: GitHub`, then where the page sits, then each fact
+/// [`PAGE_FACTS`] names, a line apiece. The source is the renderer's own
+/// label, else the product's name.
 fn facts_line(facts: &Facts) -> String {
     let value = |key: &str| {
         facts
@@ -118,6 +152,7 @@ fn facts_line(facts: &Facts) -> String {
     source
         .map(|s| format!("Source: {s}"))
         .into_iter()
+        .chain(facts.places.iter().filter_map(place_line))
         .chain(
             PAGE_FACTS
                 .iter()

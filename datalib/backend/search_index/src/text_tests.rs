@@ -138,6 +138,10 @@ fn golden_page() -> (Vec<Piece>, Facts) {
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect(),
+        places: vec![Place {
+            path: vec!["Bridge".into()],
+            kind: "Calendar".into(),
+        }],
     };
     (page, facts)
 }
@@ -162,7 +166,7 @@ fn a_page_opens_with_its_facts_and_reads_as_its_words() {
     let drawn = draw(&page, &facts);
     assert_eq!(
         drawn[0].text,
-        "Source: Calendar\nKind: Recurring Event\n\n\
+        "Source: Calendar\nIn: Bridge (Calendar)\nKind: Recurring Event\n\n\
          Senior staff\n\n\
          | When | Tue Mar 3rd, 2026 at 09:00 |\n\
          | Organizer | Will Riker <riker@enterprise.test> |\n\n\
@@ -232,7 +236,7 @@ fn a_page_has_a_head_and_a_conversation_does_not() {
     let (page, facts) = golden_page();
     assert_eq!(
         head(&page, &facts).as_deref(),
-        Some("Source: Calendar\nKind: Recurring Event")
+        Some("Source: Calendar\nIn: Bridge (Calendar)\nKind: Recurring Event")
     );
     assert!(draw(&page, &facts)[0]
         .text
@@ -282,6 +286,7 @@ fn the_facts_line_names_the_source_and_the_facts_worth_reading() {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect(),
+        places: Vec::new(),
     };
     assert_eq!(
         facts_line(&facts(
@@ -315,6 +320,40 @@ fn the_facts_line_names_the_source_and_the_facts_worth_reading() {
         "a file's path names the folders it sits in"
     );
     assert_eq!(facts_line(&facts("", &[])), "");
+}
+
+/// Where a page sits is one line a place, spelled one way for every
+/// source: where it is, then each place it is filed under; a place with
+/// no name draws nothing.
+#[test]
+fn the_facts_line_says_where_the_page_sits() {
+    let place = |path: &[&str], kind: &str| Place {
+        path: path.iter().map(|n| n.to_string()).collect(),
+        kind: kind.into(),
+    };
+    let facts = Facts {
+        source_name: "Google Drive".into(),
+        front: vec![("kind".into(), "Google Doc".into())],
+        places: vec![
+            place(
+                &["Enterprise-D Engineering", "Engineering", "Warp core"],
+                "Folder",
+            ),
+            place(&["Ready room"], "Folder"),
+            place(&[" ", ""], "Folder"),
+            place(&["Bridge"], ""),
+            place(&["USS Enterprise", "People"], "People"),
+        ],
+    };
+    assert_eq!(
+        facts_line(&facts),
+        "Source: Google Drive\n\
+         In: Enterprise-D Engineering › Engineering › Warp core (Folder)\n\
+         In: Ready room (Folder)\n\
+         In: Bridge\n\
+         In: USS Enterprise › People\n\
+         Kind: Google Doc"
+    );
 }
 
 /// Each version and the blake3 of what it draws for [`golden`], oldest
@@ -362,10 +401,11 @@ const DRAWN: &[(u32, &str)] = &[
         8,
         "9b930274f1097c64ce76c998d4199271038d8fef32fbdfb9d8267a86faa5b7fa",
     ),
-    // A page's facts no longer name its calendar or its contact group.
+    // A page's facts name where it sits, read off the tree, and no
+    // longer its calendar or its contact group as two renderers wrote them.
     (
         9,
-        "6da92f2277e99f1340e8981a5b2200dd5563b357051d044df99db820981ed5e4",
+        "c6c9bd402a6def5d58042d6d879f42b6231ec2c0b768cb30ecef8c6fd198495c",
     ),
 ];
 

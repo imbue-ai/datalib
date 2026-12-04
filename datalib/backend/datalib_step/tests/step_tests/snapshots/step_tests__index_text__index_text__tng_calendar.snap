@@ -5,6 +5,7 @@ expression: text
 === tng_calendar 00000000-0000-80a6-93ad-832002566f74 Warp core maintenance
 --- chunk 0
 title: Warp core maintenance | text: Source: Calendar
+In: Engineering (Calendar)
 Kind: Recurring Event
 
 Warp core maintenance
@@ -33,6 +34,7 @@ Join from the pod: https://meet.enterprise.test/warp-core
 
 --- chunk 1
 title: Warp core maintenance | text: Source: Calendar
+In: Engineering (Calendar)
 Kind: Recurring Event
 
 ## Occurrences
@@ -46,6 +48,7 @@ Rule: `RRULE:FREQ=MONTHLY;COUNT=12;BYDAY=1TU`
 === tng_calendar 00000000-0000-81a3-9b5c-946dc4b441a8 Starfleet Academy guest lecture: first contact protocols
 --- chunk 0
 title: Starfleet Academy guest lecture: first contact protocols | text: Source: Calendar
+In: Bridge (Calendar)
 Kind: Changed Occurrence
 
 Starfleet Academy guest lecture: first contact protocols
@@ -65,6 +68,7 @@ Starfleet Academy guest lecture: first contact protocols
 === tng_calendar 00000000-0000-8470-8240-1b4ee2c9889a Shore leave on Risa
 --- chunk 0
 title: Shore leave on Risa | text: Source: Calendar
+In: Bridge (Calendar)
 Kind: Event
 
 Shore leave on Risa
@@ -82,6 +86,7 @@ Horga'hn optional.
 === tng_calendar 00000000-0000-8488-9b56-8b957035e673 Senior staff briefing
 --- chunk 0
 title: Senior staff briefing | text: Source: Calendar
+In: Bridge (Calendar)
 Kind: Recurring Event
 
 Senior staff briefing
@@ -106,6 +111,7 @@ Senior staff briefing
 
 --- chunk 1
 title: Senior staff briefing | text: Source: Calendar
+In: Bridge (Calendar)
 Kind: Recurring Event
 
 ## Description
@@ -130,6 +136,7 @@ Cancelled:
 === tng_calendar 00000000-0000-872d-a4f4-3355175938a9 Officers' poker night
 --- chunk 0
 title: Officers' poker night | text: Source: Calendar
+In: Bridge (Calendar)
 Kind: Recurring Event
 
 Officers' poker night
@@ -148,6 +155,7 @@ Rule: `RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=TH`
 === tng_calendar 00000000-0000-87f7-ac79-138f8424fdb5 Senior staff briefing — Borg incursion
 --- chunk 0
 title: Senior staff briefing — Borg incursion | text: Source: Calendar
+In: Bridge (Calendar)
 Kind: Changed Occurrence
 
 Senior staff briefing — Borg incursion
@@ -171,6 +179,7 @@ Senior staff briefing — Borg incursion
 
 --- chunk 1
 title: Senior staff briefing — Borg incursion | text: Source: Calendar
+In: Bridge (Calendar)
 Kind: Changed Occurrence
 
 ## Description
@@ -180,6 +189,7 @@ Moved to Main Engineering so Commander La Forge can show the new shield modulati
 === tng_calendar 00000000-0000-8899-a213-737545dc9ea2 Dilithium shipment arrives
 --- chunk 0
 title: Dilithium shipment arrives | text: Source: Calendar
+In: Engineering (Calendar)
 Kind: Event
 
 Dilithium shipment arrives
@@ -194,6 +204,7 @@ Dilithium shipment arrives
 === tng_calendar 00000000-0000-891b-9146-098a54f0815e Reception for the Klingon delegation
 --- chunk 0
 title: Reception for the Klingon delegation | text: Source: Calendar
+In: Bridge (Calendar)
 Kind: Event
 
 Reception for the Klingon delegation
@@ -222,6 +233,7 @@ Worf has asked that no one serve gagh.
 === tng_calendar 00000000-0000-8eca-8033-c38531904ecf Data's activation day
 --- chunk 0
 title: Data's activation day | text: Source: Calendar
+In: Engineering (Calendar)
 Kind: Recurring Event
 
 Data's activation day
