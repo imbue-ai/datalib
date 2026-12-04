@@ -756,7 +756,7 @@ jobs:
       # this job, and the reason it cannot just be a flag on `bazel-test`.
       - uses: $/.github/actions/prepare-bazel
         with:
-          buildbuddy-api-key: ${{ secrets.BUILD_BUDDY_API_KEY }}
+          buildbuddy-api-key: ${{ secrets.BUILD_BUDDY_API_KEY }}  # zizmor: ignore[secrets-outside-env] the contributor key, which every laptop and PR run holds (ci.md)
           buildbuddy-config: buildbuddy
 
       # The same two commands the PR jobs run, in the same modes, so the

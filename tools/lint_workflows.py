@@ -10,11 +10,10 @@ runfiles tree each is a symlink, and naming them leaves no doubt about
 what was checked. `--offline` because the sandbox has no network; the
 audits that need GitHub's API do not run.
 
-`--persona=pedantic --no-config`: every audit runs, and a finding counts
-even where zizmor judges the value safe, so a `${{ }}` in a `run:` line
-fails whether or not its value can come from outside. Where zizmor is
-wrong about one finding, a `# zizmor: ignore[<audit>]` comment on its
-line says why.
+`--persona=auditor --no-config`: every audit runs, and every finding
+counts, at any confidence, so a `${{ }}` in a `run:` line fails whether
+or not its value can come from outside. Where a finding is a choice made
+on purpose, a `# zizmor: ignore[<audit>]` comment on its line says why.
 
 Args (positional):
     1:  path to the zizmor `.whl` file; `bin/zizmor` beside it is the binary
@@ -48,7 +47,7 @@ def main() -> int:
         str(zizmor),
         "--offline",
         "--no-progress",
-        "--persona=pedantic",
+        "--persona=auditor",
         "--no-config",
         *files,
     ]
@@ -57,7 +56,7 @@ def main() -> int:
             "\nFAILED: zizmor found a problem in `.github/`.\n"
             "Fix it, or, where it is wrong, put `# zizmor: ignore[<audit>] <why>`\n"
             "on a line of the finding. Run it outside Bazel with:\n"
-            "    uv run zizmor --offline --persona=pedantic --no-config .github/\n"
+            "    uv run zizmor --offline --persona=auditor --no-config .github/\n"
         )
         return 1
 

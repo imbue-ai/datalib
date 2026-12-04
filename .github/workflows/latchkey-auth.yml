@@ -35,7 +35,7 @@ jobs:
       # block has the reasoning.
       - name: Configure BuildBuddy remote cache
         env:
-          BUILDBUDDY_API_KEY: ${{ secrets.BUILD_BUDDY_API_KEY }}
+          BUILDBUDDY_API_KEY: ${{ secrets.BUILD_BUDDY_API_KEY }}  # zizmor: ignore[secrets-outside-env] the contributor key, which every laptop and PR run holds (ci.md)
         run: |
           set -euo pipefail
           if [[ -n "${BUILDBUDDY_API_KEY:-}" ]]; then
