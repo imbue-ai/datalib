@@ -487,6 +487,15 @@ UUID_SQL_REGEX = (
 # first and second commits. Not sources: they mirror nothing and so
 # measure nothing, and their rows carry the underlying provider with
 # `diff_status` set.
+# Everyone a row shows, with the name beside them: its author, on its own
+# columns, and the rest of its people, in `row_people`.
+ROWS_PEOPLE = (
+    "(SELECT g.rowid AS row_id, 'author' AS role, g.author_handle AS handle, "
+    "nullif(trim(g.author), '') AS name FROM grid_rows g "
+    "WHERE trim(g.author_handle) > '' "
+    "UNION ALL SELECT row_id, role, handle, name FROM row_people)"
+)
+
 CONTACTS_DIFF_GROUP = "tng_contacts-diff"
 SLACK_DIFF_GROUP = "slack-diff"
 DIFF_GROUPS = (CONTACTS_DIFF_GROUP, SLACK_DIFF_GROUP)
@@ -779,9 +788,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
         """
         rows = self._query(
             self._index_db,
-            "SELECT g.contact || '|' || g.diff_status || '|' || coalesce(g.diff_changed_columns, '') "
+            "SELECT g.name || '|' || g.diff_status || '|' || coalesce(g.diff_changed_columns, '') "
             "FROM grid_rows g JOIN documents m ON g.document_uuid = m.document_uuid "
-            f"WHERE m.source_id = '{group}' ORDER BY g.contact;",
+            f"WHERE m.source_id = '{group}' AND g.is_document = 1 ORDER BY g.name;",
         )
         out: dict[str, tuple[str, str]] = {}
         for row in rows:
@@ -851,7 +860,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._index_db,
             "SELECT DISTINCT m.document_uuid FROM grid_rows g JOIN documents m "
             "ON g.document_uuid = m.document_uuid "
-            f"WHERE m.source_id = '{group}' AND g.contact = '{contact}';",
+            f"WHERE m.source_id = '{group}' AND g.is_document = 1 "
+            f"AND g.name = '{contact}';",
         )
         return self._spelled(group, uuid)
 
@@ -1394,7 +1404,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT DISTINCT g.source_id FROM row_people p "
+                f"SELECT DISTINCT g.source_id FROM {ROWS_PEOPLE} p "
                 "JOIN grid_rows g ON g.rowid = p.row_id "
                 "WHERE p.handle = 'email:picard@enterprise.starfleet' "
                 "AND NOT EXISTS (SELECT 1 FROM contact_record_handles h "
@@ -1504,7 +1514,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT DISTINCT g.source_id FROM row_people p "
+                f"SELECT DISTINCT g.source_id FROM {ROWS_PEOPLE} p "
                 "JOIN grid_rows g ON g.rowid = p.row_id "
                 "WHERE p.handle = 'tel:+12025550101' ORDER BY 1;",
             ),
@@ -1597,8 +1607,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "|| json_extract(c.contact_json, '$.title') "
                 "FROM contact_record_handles h JOIN contact_records c "
                 "ON c.record_id = h.record_id "
-                "JOIN document_contacts d ON d.record_id = c.record_id "
-                "JOIN documents m ON m.document_uuid = d.document_uuid "
+                "JOIN documents m ON m.document_uuid = c.document_uuid "
                 "WHERE m.source_id = 'whatsapp' AND h.handle = 'tel:+17015550105';",
             ),
             ['tel:+17015550105|["Deanna Troi"]|Starfleet|Counselor'],
@@ -1659,7 +1668,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT DISTINCT p.role || '|' || p.name FROM row_people p "
+                f"SELECT DISTINCT p.role || '|' || p.name FROM {ROWS_PEOPLE} p "
                 "WHERE p.handle = 'slack:T_NCC1701D/U_TROI' ORDER BY 1;",
             ),
             ["author|U_TROI", "reacted|U_TROI"],
@@ -1767,7 +1776,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT DISTINCT p.handle || '|' || p.name FROM row_people p "
+                f"SELECT DISTINCT p.handle || '|' || p.name FROM {ROWS_PEOPLE} p "
                 "JOIN grid_rows g ON g.rowid = p.row_id "
                 "WHERE g.source_id = 'facebook' AND (p.handle LIKE 'facebook:deleted/%' "
                 "OR p.handle = 'facebook:name/William Riker') ORDER BY 1;",
@@ -1820,10 +1829,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT DISTINCT p.handle || '|' || p.name FROM row_people p "
-                "JOIN grid_rows g ON g.rowid = p.row_id "
-                "WHERE g.source_id = 'google-drive' AND g.kind = 'Google Doc Comment' "
-                "AND p.role = 'author' ORDER BY 1;",
+                "SELECT DISTINCT author_handle || '|' || trim(author) FROM grid_rows "
+                "WHERE source_id = 'google-drive' AND kind = 'Google Doc Comment' "
+                "AND trim(author_handle) > '' ORDER BY 1;",
             ),
             [
                 "email:picard@enterprise.starfleet|Jean-Luc Picard",
@@ -1890,11 +1898,11 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT coalesce(g.contact, '') || '|' || b.name FROM grid_rows g "
-                "JOIN documents m ON g.document_uuid = m.document_uuid "
+                "SELECT g.name || '|' || b.name FROM grid_rows g "
+                "JOIN contact_records c ON c.document_uuid = g.uuid "
                 "JOIN grid_rows b ON b.uuid = g.parent_uuid AND b.owner_uuid IS NOT NULL "
-                "WHERE m.source_id = 'tng_contacts' "
-                "AND b.name IN ('Borg', 'Maquis') ORDER BY g.contact;",
+                "WHERE c.source_id = 'tng_contacts' "
+                "AND b.name IN ('Borg', 'Maquis') ORDER BY g.name;",
             ),
             [
                 "Hugh|Borg",

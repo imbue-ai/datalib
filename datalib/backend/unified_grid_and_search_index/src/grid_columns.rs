@@ -71,8 +71,9 @@ impl View for GridColumn {
             // name it shows, as the Source cell is by its id.
             GridColumn::AuthorRef => same(G::Author),
             // A card's own columns: sorted, and filtered by no key, since
-            // `with:` finds a card by its name, address or number.
-            GridColumn::ContactRef => (SortBy::Column(G::Contact), None),
+            // `with:` finds a card by its name, address or number. The
+            // Contact cell draws a card's own name.
+            GridColumn::ContactRef => (SortBy::Column(G::Name), None),
             GridColumn::Email => (SortBy::Column(G::Email), None),
             GridColumn::Phone => (SortBy::Column(G::Phone), None),
             GridColumn::ByteSize => same(G::ByteSize),

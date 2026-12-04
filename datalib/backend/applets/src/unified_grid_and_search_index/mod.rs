@@ -2201,7 +2201,7 @@ mod tests {
             sections: Vec::new(),
             front: Default::default(),
             edges: Vec::new(),
-            contacts: Vec::new(),
+            contact: None,
             data_nodes: Vec::new(),
             filings: Vec::new(),
             photos: Vec::new(),
@@ -3166,7 +3166,6 @@ mod tests {
         use datalib_schema::search_terms::SearchTermKind::About;
         let tmp = tempfile::tempdir().unwrap();
         let card = document_row("card-ann", "2026-01-01T09:00:00+00:00", "Contact")
-            .contact(Some("Ann Example".to_string()))
             .build()
             .unwrap();
         let message = document_row("m-ann", "2026-01-02T09:00:00+00:00", "Email")

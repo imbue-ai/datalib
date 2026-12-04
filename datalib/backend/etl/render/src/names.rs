@@ -37,9 +37,9 @@ pub(crate) fn cleaned(md: &RenderedDocument) -> Cow<'_, RenderedDocument> {
     for edge in &mut edges {
         changed |= clean_edge(edge);
     }
-    let mut contacts = md.contacts.clone();
-    for contact in &mut contacts {
-        changed |= clean_contact(contact);
+    let mut contact = md.contact.clone();
+    if let Some(c) = &mut contact {
+        changed |= clean_contact(c);
     }
     let mut photos = md.photos.clone();
     for photo in &mut photos {
@@ -64,7 +64,7 @@ pub(crate) fn cleaned(md: &RenderedDocument) -> Cow<'_, RenderedDocument> {
         text_hash_blake3: md.text_hash_blake3.clone(),
         front: md.front.clone(),
         edges,
-        contacts,
+        contact,
         data_nodes,
         filings: md.filings.clone(),
         photos,
@@ -108,7 +108,6 @@ fn clean_row(row: &mut GridRow) -> bool {
     }
     let names = [
         &mut row.author,
-        &mut row.contact,
         &mut row.email,
         &mut row.phone,
         &mut row.name,
@@ -268,7 +267,7 @@ mod tests {
             front: Default::default(),
             text_hash_blake3: None,
             edges: Vec::new(),
-            contacts: Vec::new(),
+            contact: None,
             data_nodes: Vec::new(),
             filings: Vec::new(),
             photos: Vec::new(),
@@ -376,7 +375,6 @@ mod tests {
     fn every_source_s_rows_and_contacts_lose_their_bidi_controls() {
         let r = row()
             .author(format!("Pic{RLO}ard"))
-            .contact(format!("Wo{RLO}rf"))
             .name(format!("Orders {RLO}exe.live"))
             .build()
             .unwrap();
@@ -385,15 +383,14 @@ mod tests {
         troi.org = Some(format!("{RLO}Betazed"));
         troi.groups = vec![format!("Bridge{RLO}")];
         let got = stored(RenderedDocument {
-            contacts: vec![troi],
+            contact: Some(Box::new(troi)),
             ..doc(r)
         });
 
         let row = &got.rows[0];
         assert_eq!(row.author.as_deref(), Some("Picard"));
-        assert_eq!(row.contact.as_deref(), Some("Worf"));
         assert_eq!(row.name.as_deref(), Some("Orders exe.live"));
-        let troi = &got.contacts[0];
+        let troi = got.contact.as_ref().unwrap();
         assert_eq!(troi.names, ["Deanna Troi", "Deanna\u{200F}"], "marks stay");
         assert_eq!(troi.org.as_deref(), Some("Betazed"));
         assert_eq!(troi.groups, ["Bridge"]);
@@ -414,10 +411,13 @@ mod tests {
             "q@continuum.test".into(),
         ];
         let got = stored(RenderedDocument {
-            contacts: vec![q],
+            contact: Some(Box::new(q)),
             ..doc(row().build().unwrap())
         });
-        assert_eq!(got.contacts[0].names, ["Q", "q@continuum.test"]);
+        assert_eq!(
+            got.contact.as_ref().unwrap().names,
+            ["Q", "q@continuum.test"]
+        );
     }
 
     /// A diff group's documents are written straight to the store, never

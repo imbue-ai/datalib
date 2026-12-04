@@ -92,11 +92,6 @@ const NUMBERED: &[Numbered] = &[
         refers: &[("record_id", Id::Record)],
     },
     Numbered {
-        table: "document_contacts",
-        own: "",
-        refers: &[("record_id", Id::Record)],
-    },
-    Numbered {
         table: "search_documents",
         own: "doc_id",
         refers: &[],

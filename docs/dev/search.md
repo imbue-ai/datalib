@@ -36,8 +36,11 @@ the `unified_grid_and_search_index` step alone:
 - `rows`: the same rows, narrow: each one's row id, uuid and document.
 - `terms`, `vals`, `names` and their full-text tables: who and what each
   row names, for `from:`, `label:` and an id or address typed as it is.
-- `row_people`: each person a row names, its author included, with the
-  name it showed beside them; what `names` is filled from.
+- `row_people`: each person a row's `people` names, with the name it
+  showed beside them. A row's author is on the row itself
+  (`grid_rows.author`, `author_handle`), read through
+  `grid_rows_by_author`. The two together are what `names` is filled
+  from.
   `term_kinds` gives the word for each number in `terms.kind`
   (`SearchTermKind`), and `edge_kinds` the word for each in
   `edges.kind`. A number missing from `term_kinds` was given once and
@@ -46,7 +49,7 @@ the `unified_grid_and_search_index` step alone:
 - `search_fts`, `search_sections`, `search_documents`: the keyword index.
   One row per *piece* of a document, a message or a stretch of a page; the
   postings and where each piece falls, never the text.
-- `documents`, `filings`, `source_contacts` and the rest of what
+- `documents`, `filings`, `contact_records` and the rest of what
   the grid shows.
 
 **The inference cache**, `search_index/inference_cache.sqlite`, written by

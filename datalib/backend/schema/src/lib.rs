@@ -85,12 +85,8 @@ pub mod diff_status {
     include!("diff_status.rs");
 }
 
-pub mod source_contacts {
-    include!("source_contacts.rs");
-}
-
-pub mod source_contact_handles {
-    include!("source_contact_handles.rs");
+pub mod contact_records {
+    include!("contact_records.rs");
 }
 
 pub mod source_photos {

@@ -1,16 +1,18 @@
-// Who a row names, and the name it showed beside each:
-// `grid_rows.people` in a render store, and `row_people` in the grid
-// index, where a row's author joins them, and the handles of the account
-// that holds a document. The person search terms (`To`,
-// `Cc`, `Bcc`, `Mention`, `Subject`) are derived from this list, so a
-// handle and the name shown beside it are written once, together.
+// Who a row names besides its author, and the name it showed beside
+// each: `grid_rows.people`, and `row_people` in the grid index, one line
+// per person, with the handles of the account that holds a document. A
+// row's author is its own columns (`grid_rows.author`, `author_handle`)
+// and nowhere else. The person search terms (`To`, `Cc`, `Bcc`,
+// `Mention`, `Subject`) are derived from this list, so a handle and the
+// name shown beside it are written once, together.
 
 use serde::{Deserialize, Serialize};
 use strum::{EnumString, IntoStaticStr, VariantArray};
 
 use crate::search_terms::{SearchTerm, SearchTermKind};
 
-/// What a person is to the row that names them.
+/// What a person is to the row that names them. Never its author, whom
+/// the row's own columns name.
 #[derive(
     Debug,
     Clone,
@@ -29,16 +31,17 @@ use crate::search_terms::{SearchTerm, SearchTermKind};
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
 pub enum PersonRole {
-    /// Wrote it. Kept in `grid_rows.author` and `author_handle`, never in
-    /// `people`; the index's `row_people` holds it beside the others.
-    Author,
     To,
     Cc,
     Bcc,
     Mentioned,
-    /// On a document's own row: someone the conversation is with, as a
-    /// DM's other party or a group's members.
-    Member,
+    /// On a document's own row: someone a conversation with no title of
+    /// its own is named after, as a DM's other party or a group's members.
+    /// The grid's Subject cell draws them, and each gives the row a
+    /// `Subject` term. Who took part, whether named after or not, is the
+    /// row's `Participant` terms, which its render rolls up from the
+    /// messages.
+    Subject,
     /// Reacted to it, with the name shown beside the reaction.
     Reacted,
     /// On a document's own row: a handle the account that holds the
@@ -57,16 +60,14 @@ impl PersonRole {
         s.parse().ok()
     }
 
-    /// The search term a person in this role gives the row. The author's
-    /// comes from the row's own columns (`search_terms_of`).
+    /// The search term a person in this role gives the row.
     fn term_kind(self) -> Option<SearchTermKind> {
         match self {
-            PersonRole::Author => None,
             PersonRole::To => Some(SearchTermKind::To),
             PersonRole::Cc => Some(SearchTermKind::Cc),
             PersonRole::Bcc => Some(SearchTermKind::Bcc),
             PersonRole::Mentioned => Some(SearchTermKind::Mention),
-            PersonRole::Member => Some(SearchTermKind::Subject),
+            PersonRole::Subject => Some(SearchTermKind::Subject),
             PersonRole::Reacted | PersonRole::Account => None,
         }
     }
@@ -98,7 +99,7 @@ impl RowPerson {
         })
     }
 
-    /// The term this person gives the row: their handle; for a member
+    /// The term this person gives the row: their handle; for a subject
     /// with none, the name shown, which is what the Subject cell draws.
     /// A recipient or a mention with no handle has nothing to match
     /// exactly, and gives none; a reactor and the account give none.
@@ -106,7 +107,7 @@ impl RowPerson {
         let kind = self.role.term_kind()?;
         let value = match (&self.handle, self.role) {
             (Some(handle), _) => handle.clone(),
-            (None, PersonRole::Member) => self.name.clone()?,
+            (None, PersonRole::Subject) => self.name.clone()?,
             (None, _) => return None,
         };
         Some(SearchTerm::new(kind, value))
@@ -127,24 +128,11 @@ pub fn decode_people(json: &str) -> Result<Vec<RowPerson>, String> {
     serde_json::from_str(json).map_err(|e| format!("people {json:?}: {e}"))
 }
 
-/// The index's lines for a row's people, its author first: the author is
-/// on the row's own columns, the rest in `people`.
-pub fn row_people_lines(
-    author_handle: Option<&str>,
-    author: Option<&str>,
-    people: &[RowPerson],
-) -> Vec<RowPerson> {
-    let author = author_handle
-        .map(str::trim)
-        .filter(|h| !h.is_empty())
-        .and_then(|h| RowPerson::new(PersonRole::Author, Some(h.to_string()), author));
-    author.into_iter().chain(people.iter().cloned()).collect()
-}
-
-/// The index's table of every person each row names, its author included,
-/// with the name shown beside them. Written and deleted with the row's
-/// terms (`datalib_etl_render::search_terms`), so a row added or removed
-/// changes only its own lines. `role` is a [`PersonRole`] spelling.
+/// The index's table of every person each row's `people` names, with the
+/// name shown beside them; its author is on the row (`grid_rows_by_author`
+/// reads them). Written and deleted with the row's terms
+/// (`datalib_etl_render::search_terms`), so a row added or removed changes
+/// only its own lines. `role` is a [`PersonRole`] spelling.
 pub const ROW_PEOPLE_DDL: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS row_people (row_id INTEGER NOT NULL, role TEXT NOT NULL, \
      handle TEXT, name TEXT)",
@@ -201,7 +189,7 @@ mod tests {
         assert!(err.contains("reviewer"), "{err}");
     }
 
-    /// A recipient or mention is found by handle alone; a member with no
+    /// A recipient or mention is found by handle alone; a subject with no
     /// handle is found by the name the chat showed, as the Subject cell
     /// draws them; someone with neither is nobody.
     #[test]
@@ -210,9 +198,8 @@ mod tests {
             person(PersonRole::To, Some("email:a@e.org"), Some("A")),
             person(PersonRole::Bcc, None, Some("B")),
             person(PersonRole::Mentioned, Some("slack:T/U1"), None),
-            person(PersonRole::Member, Some("tel:+12025550101"), Some("Troi")),
-            person(PersonRole::Member, None, Some("Guinan")),
-            person(PersonRole::Author, Some("email:me@e.org"), Some("Me")),
+            person(PersonRole::Subject, Some("tel:+12025550101"), Some("Troi")),
+            person(PersonRole::Subject, None, Some("Guinan")),
             person(PersonRole::Reacted, Some("tel:+12025550102"), Some("Data")),
             person(PersonRole::Account, Some("me:self"), None),
         ]
@@ -243,22 +230,14 @@ mod tests {
         );
     }
 
-    /// The author joins the row's people in the index; a row with no
-    /// author handle has no author line.
+    /// The people of a conversation it is named after are its subject, the
+    /// word the term they give it and the grid's Subject cell use; a render
+    /// that still says `member` wrote before the word was one.
     #[test]
-    fn the_author_leads_the_index_lines() {
-        let to = person(PersonRole::To, Some("email:b@e.org"), Some("B"));
-        let lines = row_people_lines(Some("email:a@e.org"), Some("A"), std::slice::from_ref(&to));
-        assert_eq!(
-            lines,
-            [
-                person(PersonRole::Author, Some("email:a@e.org"), Some("A")),
-                to.clone()
-            ]
-        );
-        assert_eq!(
-            row_people_lines(Some(" "), Some("A"), std::slice::from_ref(&to)),
-            [to]
-        );
+    fn a_conversations_named_after_are_its_subject() {
+        assert_eq!(PersonRole::Subject.as_str(), "subject");
+        assert_eq!(PersonRole::parse("member"), None);
+        let json = encode_people([person(PersonRole::Subject, None, Some("Guinan"))]).unwrap();
+        assert_eq!(json, r#"[{"role":"subject","name":"Guinan"}]"#);
     }
 }

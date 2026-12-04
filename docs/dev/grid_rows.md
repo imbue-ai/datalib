@@ -327,19 +327,24 @@ name and key (`unified_grid_and_search_index/src/under_node.rs`). The
 grid's In column reads the nodes above each row's document up
 `parent_uuid` when it reads the row, and stores nothing.
 
-### `contact`, `email`, `phone`
+### `email`, `phone`, and the Contact cell
 
 **Null on every row but a contact's own**: an address-book card, a
 LinkedIn connection, a Facebook friend, all written by
-`contact-common`. `contact` is who the row is about, the person or the
-group, and `email` and `phone` are the card's first address and number
-as the source wrote them, a number with or without its country code.
-The grid's Contact column, and the Name cell on such a row, is the
-contact's chip, drawn from the three, else from the contact's handles
-in `contact_record_handles`, else by its own page ([`chips.md`](chips.md) §"In a grid"). A
-card is its own document, so `name` is the contact's name too, and
-the address book or list it is filed in is the node above it.
-`author` stays null: nobody wrote a contact.
+`contact-common`. `email` and `phone` are the card's first address and
+number as the source wrote them, a number with or without its country
+code. A card is its own document, so `name` is the contact's name, and
+the address book or list it is filed in is the node above it. `author`
+stays null: nobody wrote a contact.
+
+No column says a row is a card: `contact_records` holds one record per
+card, keyed by its document (`contact_records.document_uuid`). The
+applet reads it when it answers for rows, and sets the wire's `contact`
+to the row's name where the row's document has a record. The grid's
+Contact column, and the Name cell on such a row, is the contact's chip,
+drawn from that name, `email` and `phone`, else from the contact's
+handles in `contact_record_handles`, else by its own page
+([`chips.md`](chips.md) §"In a grid"). The column sorts by `name`.
 
 ### `name`: what a named thing is called
 
@@ -652,12 +657,15 @@ that moves to another document takes its terms with it, in one write.
 Who the row names besides its author, with the name it showed beside
 each: who an email went to (`to`, `cc`, `bcc`), who a message mentions
 (`mentioned`), who reacted to it (`reacted`), and on a document's own
-row who the conversation is with (`member`: a DM's other party, an
-untitled group's members) and the handles of the account that holds the
-document (`account`, no name). A JSON array of `{role, handle, name}`
+row who a conversation with no title of its own is named after
+(`subject`: a DM's other party, an untitled group's members) and the
+handles of the account that holds the document (`account`, no name).
+Who took part in a conversation, named after or not, is its
+`participant` terms, which its render rolls up from the messages; they
+are terms, not people. A JSON array of `{role, handle, name}`
 (`datalib_schema::row_people`), sorted and each once; NULL for nobody.
 Either `handle` or `name` may be missing, not both: a mention carries
-its handle alone, and a member a source names without a handle carries
+its handle alone, and a subject a source names without a handle carries
 only the name shown. chat-common writes it with `GridRow::set_people`,
 from the same list the page's recipients line (`sections.addressed`) is
 drawn from; a render that is not a chat names its account with
@@ -668,13 +676,19 @@ The row's person search terms come from it: `to`, `cc`, `bcc` and
 reactor and the account give none: `from:` finds a reaction by its own
 row, and `me` reads the account through `account_handles`. The
 grid index also keeps it as `row_people(row_id, role, handle, name)`,
-one line per person, with the row's author as an `author` line; the
-transaction that rewrites a row's terms rewrites its lines too, so a
-message added to a long chat writes only its own. The search's `names`
-table (every name a handle was seen under), `account_handles`, who
-`/people` says a handle is where no card holds it
-([`contacts.md`](contacts.md)) and a conversation's Name chips read
-those lines.
+one line per person; the transaction that rewrites a row's terms
+rewrites its lines too, so a message added to a long chat writes only
+its own. The row's author is not a line: it is on the row's own
+columns, which `grid_rows_by_author` (and, for a number,
+`grid_rows_by_author_last_digits`) reads. The search's `names` table
+(every name a handle was seen under), `account_handles`, who `/people`
+says a handle is where no card holds it ([`contacts.md`](contacts.md))
+and a conversation's Name chips read those lines and that index.
+
+The index keeps `people` on `grid_rows` as well as in `row_people`:
+the write that keeps the index current compares each row's columns to
+decide whether the row changed, and the terms writer reads a changed
+row's people back from it at the end of the pass, a part at a time.
 
 What may be a term:
 
