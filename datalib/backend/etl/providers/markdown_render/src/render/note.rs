@@ -1,12 +1,13 @@
 //! One note as its document and its grid row.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use datalib_etl_markdown::ingest::schema_raw::MarkdownFileRow;
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{close_open_blocks, md_code_block};
-use datalib_etl_render::section::Section;
+use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
 use datalib_etl_render::title::Title;
 use datalib_id::{IdNamespace, Identity};
 use datalib_schema::data_nodes::DataNodeRow;
@@ -14,6 +15,8 @@ use datalib_schema::grid_rows::GridRow;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
 
+use super::headings;
+use super::links::{rewrite, Vault};
 use super::RENDER_VERSION;
 
 pub const PROVIDER: Provider = Provider::Markdown;
@@ -35,6 +38,38 @@ pub fn note_id(source_id: &str, rel_path: &str) -> Identity {
         rel_path.to_string(),
         None,
     )
+}
+
+/// The note's text, a section for what comes before its first heading and
+/// one for each heading on, each drawn alone with its links pointed at
+/// what they name. A heading's section is boxed under its uuid
+/// ([`headings::section_id`]), so a link to the heading opens the page there.
+fn body_sections(source_id: &str, rel_path: &str, body: &str, vault: &Vault) -> Vec<Section> {
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    let pieces = headings::cut(body);
+    let last = pieces.len().saturating_sub(1);
+    pieces
+        .into_iter()
+        .enumerate()
+        .filter(|(_, (_, text))| !text.trim().is_empty())
+        .map(|(i, (heading, text))| {
+            let drawn = close_open_blocks(&rewrite(text.trim_end(), rel_path, vault));
+            match heading {
+                None if i == last => Section::unkeyed(format!("{drawn}\n")),
+                None => Section::unkeyed(format!("{drawn}\n\n")),
+                Some(key) => {
+                    let nth = seen.entry(key.clone()).or_default();
+                    *nth += 1;
+                    let id = headings::section_id(source_id, rel_path, &key, *nth);
+                    Section::boxed(
+                        &id.uuid,
+                        msg_class(PROVIDER, &[PAGE_PART]),
+                        &format!("{drawn}\n"),
+                    )
+                }
+            }
+        })
+        .collect()
 }
 
 /// The name a person knows a note by: its file name without `.md`, the
@@ -86,6 +121,7 @@ pub fn render_note(
     source_id: &str,
     note: &MarkdownFileRow,
     root: Option<&Path>,
+    vault: &Vault,
 ) -> RenderedDocument {
     let id = note_id(source_id, &note.id);
     let title = title_of(&note.id);
@@ -98,15 +134,16 @@ pub fn render_note(
         .text("source_label", SOURCE_LABEL)
         .plain("document_uuid", &id.uuid)
         .text("source_path", &note.id)
-        .text_if("modified_at", note.modified_at.as_deref())
-        .text_if("source_url", url.as_deref());
+        .text_if("modified_at", note.modified_at.as_deref());
     let mut head = front.draw();
     head.push_str(
         &Title {
             text: &title,
             suffix: None,
             document_uuid: Some(&id.uuid),
-            source_url: url.as_deref(),
+            // The `file://` link names where the folder is now; in the
+            // page's text, moving the folder would change every page.
+            source_url: None,
         }
         .render(),
     );
@@ -119,12 +156,7 @@ pub fn render_note(
             md_code_block("yaml", p)
         )));
     }
-    if !body.trim().is_empty() {
-        sections.push(Section::unkeyed(format!(
-            "{}\n",
-            close_open_blocks(body.trim_end())
-        )));
-    }
+    sections.extend(body_sections(source_id, &note.id, body.trim_end(), vault));
 
     let mut problems: Vec<ProblemRow> = Vec::new();
     let row = GridRow::builder()
@@ -214,6 +246,7 @@ mod tests {
                 "---\ntags: [engineering]\n---\nAntimatter at 98%.\n",
             ),
             Some(Path::new("/vault")),
+            &Vault::default(),
         );
         let path = md.front.facts().iter().find(|f| f.key == "source_path");
         assert!(path.is_some(), "{:?}", md.front);
@@ -224,6 +257,7 @@ mod tests {
         );
         assert!(page.contains("```yaml\ntags: [engineering]\n```"), "{page}");
         assert!(page.ends_with("Antimatter at 98%.\n"), "{page}");
+        assert!(!page.contains("file://"), "{page}");
         assert_eq!(md.rows.len(), 1);
         let row = &md.rows[0];
         assert!(row.is_document);
@@ -238,22 +272,72 @@ mod tests {
     /// An edit moves the mtime; the note's id must not move with it.
     #[test]
     fn a_note_is_its_path_whatever_it_says_or_when() {
-        let a = render_note("notes", &note("log.md", "one"), None);
+        let a = render_note("notes", &note("log.md", "one"), None, &Vault::default());
         let mut edited = note("log.md", "two");
         edited.modified_at = Some("2370-01-01T00:00:00Z".into());
-        let b = render_note("notes", &edited, None);
+        let b = render_note("notes", &edited, None, &Vault::default());
         assert_eq!(a.document_uuid, b.document_uuid);
         assert_ne!(
             a.document_uuid,
-            render_note("notes", &note("Log.md", "one"), None).document_uuid
+            render_note("notes", &note("Log.md", "one"), None, &Vault::default()).document_uuid
         );
+    }
+
+    /// A link to a heading must name a section the page it names has:
+    /// the link and the page mint the section's uuid apart.
+    #[test]
+    fn a_link_to_a_heading_names_a_section_its_page_has() {
+        let vault = Vault::new(
+            "notes",
+            "notes/ingest",
+            ["Bridge/Warp core.md", "Captain's log.md"],
+            [],
+        );
+        let core = render_note(
+            "notes",
+            &note(
+                "Bridge/Warp core.md",
+                "Holding at 98%.\n\n## Diagnostics\n\n```text\n# matrix: aligned\n```\n\n## Diagnostics\n\nAgain.\n",
+            ),
+            None,
+            &vault,
+        );
+        let keyed: Vec<&str> = core
+            .sections
+            .iter()
+            .filter_map(|s| s.uuid.as_deref())
+            .collect();
+        assert_eq!(
+            keyed.len(),
+            2,
+            "one section per heading, none in code: {keyed:?}"
+        );
+        assert_ne!(keyed[0], keyed[1]);
+        let page = join(&core.sections);
+        assert!(page.starts_with(&join(&core.sections[..1])));
+        assert!(page.contains("Holding at 98%.\n\n<div id=\"m-"), "{page}");
+
+        let log = render_note(
+            "notes",
+            &note("Captain's log.md", "See [[Warp core#Diagnostics]]."),
+            None,
+            &vault,
+        );
+        let link = join(&log.sections);
+        let target = format!("datalib:doc/{}#{}", core.document_uuid, keyed[0]);
+        assert!(link.contains(&format!("(<{target}>)")), "{link}");
     }
 
     /// A tag the note leaves open is closed at the note's end, and the
     /// file name is text, not markup.
     #[test]
     fn markup_a_note_leaves_open_is_closed_and_its_name_is_text() {
-        let md = render_note("notes", &note("<b>x & co.md", "```\nunclosed"), None);
+        let md = render_note(
+            "notes",
+            &note("<b>x & co.md", "```\nunclosed"),
+            None,
+            &Vault::default(),
+        );
         let page = join(&md.sections);
         assert!(page.contains("&lt;b&gt;x &amp; co"), "{page}");
         assert!(page.trim_end().ends_with("```"), "{page}");

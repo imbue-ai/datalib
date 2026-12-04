@@ -394,6 +394,12 @@ DISCORD_UNKNOWN_TYPE = (
     "|018f38d6-eac0-8bbe-8261-cb05b68e8f33"
     "|type|uncovered_type|a message of type 99, shown as its text alone"
 )
+NOTE_NOT_UTF8 = (
+    "d3dc99ba-fbca-531b-a1de-c138bdd5b810"
+    "|warning|fetch|entity|file:markdown/files:Sickbay/Medical log.md"
+    "||text|coercion_failed"
+    "|not UTF-8 from byte 50: each byte that is not is stored as U+FFFD"
+)
 EXPECTED_PROBLEMS = {
     "claude-api": [POISONED_PROBLEM, CLAUDE_ATTACHMENT_WITHOUT_BYTES],
     "garmin": [GARMIN_RIDE_WITH_NO_FIT],
@@ -411,6 +417,7 @@ EXPECTED_PROBLEMS = {
             FACEBOOK_GROUP_LEFT_SINCE,
         ]
     ),
+    "tng_notes": [NOTE_NOT_UTF8],
     "tng_pdfs": [PDFS_WITH_NO_TEXT, PDF_THAT_WILL_NOT_IDENTIFY],
     "whatsapp": [
         WHATSAPP_PHOTO_NOT_IN_BACKUP,
@@ -516,10 +523,11 @@ EXPECTED_PROVIDERS = frozenset(
         "linkedin",
         "notion",
         "chatgpt",
-        # The only file-backed source in this fixture that renders.
         # file_inventory and lightroom scan trees too but produce no rows;
         # `pdf` converts what it scans, so it must show up here.
         "pdf",
+        # File-backed: a notes folder with images and symbolic links.
+        "markdown",
         "signal",
         "slack",
         "sms_backup_restore",
@@ -566,8 +574,8 @@ def _argv():
     [5]: doltlite CLI path
     [6]: --now stamp
     [7..]: fixture paths, forwarded verbatim as run_sync_pipeline.py's
-           args 7..22 (the last two being yolink-make-fixture + its
-           spec; see that script's docstring for why they're appended)
+           args 7..33 (yolink-make-fixture and its spec among them; see
+           that script's docstring for why the numbering runs as it does)
     """
     return sys.argv[1:]
 

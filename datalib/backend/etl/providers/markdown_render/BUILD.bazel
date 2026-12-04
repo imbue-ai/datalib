@@ -13,6 +13,7 @@ rust_library(
     ],
     visibility = ["//datalib:__subpackages__"],
     deps = [
+        "//datalib/backend/blob_store:datalib_blob_store",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/providers/markdown:datalib_etl_markdown",
         "//datalib/backend/etl/providers/markdown_config:datalib_etl_markdown_config",
@@ -20,7 +21,9 @@ rust_library(
         "//datalib/backend/id:datalib_id",
         "//datalib/backend/schema:datalib_schema",
         "@datalib_crates//:anyhow",
+        "@datalib_crates//:tracing",
         "@datalib_crates//:url",
+        "@datalib_crates//:urlencoding",
     ],
 )
 

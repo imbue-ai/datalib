@@ -1,14 +1,18 @@
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 # A small TNG notes folder in an Obsidian vault's shape: nested folders,
-# a note with properties, one that is not UTF-8, and the `.obsidian/` and
-# `.trash/` folders a vault keeps, which the scan never opens.
+# a note with properties, one that is not UTF-8, pictures the notes show
+# (an Obsidian embed and two markdown images), and the `.obsidian/` and
+# `.trash/` folders a vault keeps, which the scan never opens. Its
+# symbolic links are listed in `markdown_tng_links.json` and made by
+# whoever copies the folder: Bazel would hand over a link to a file as a
+# file and follow a link to a folder.
 filegroup(
     name = "tng_fixture",
     srcs = glob(
         ["tests/fixtures/markdown_tng/**/*"],
         allow_empty = False,
-    ),
+    ) + ["tests/fixtures/markdown_tng_links.json"],
     visibility = ["//visibility:public"],
 )
 
@@ -30,6 +34,7 @@ rust_library(
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
+        "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
     ],
 )
@@ -50,7 +55,10 @@ rust_test(
     srcs = ["tests/markdown_e2e.rs"],
     data = [":tng_fixture"],
     edition = "2021",
-    env = {"MARKDOWN_FIXTURE_DIR": "datalib/backend/etl/providers/markdown/tests/fixtures/markdown_tng"},
+    env = {
+        "MARKDOWN_FIXTURE_DIR": "datalib/backend/etl/providers/markdown/tests/fixtures/markdown_tng",
+        "MARKDOWN_FIXTURE_LINKS": "datalib/backend/etl/providers/markdown/tests/fixtures/markdown_tng_links.json",
+    },
     deps = [
         ":datalib_etl_markdown",
         "//datalib/backend/etl:datalib_etl",

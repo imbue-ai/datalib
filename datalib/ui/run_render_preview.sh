@@ -18,10 +18,10 @@
 # message, an author whose name is markup, an item with no timestamp at
 # all, a card with every field).
 #
-# The two modes differ only in where the CSS comes from and what happens
-# to the result: `run` reads the .vue files from your working tree (so an
-# edit shows up with no rebuild) and overwrites the golden; `test` reads
-# the copies bazel staged and diffs.
+# The two modes differ only in what happens to the result: `run`
+# overwrites the golden, `test` diffs against it. Both read the UI
+# sources bazel staged beside the script, which `bazel run` re-stages
+# from your working tree, so an edit shows up on the next run.
 set -euo pipefail
 
 f=bazel_tools/tools/bash/runfiles/runfiles.bash
@@ -68,13 +68,10 @@ tar -xf "$fixture_tar" -C "$md" --strip-components=1
 "$samples_bin" "$md/zz-synthetic" >/dev/null
 "$contact_samples_bin" "$md/zz-synthetic-contacts" >/dev/null
 
-# `--ui` names the tree the card CSS is read from; the script always
-# resolves its own npm packages from beside itself in the runfiles.
-if [[ -n "${BUILD_WORKSPACE_DIRECTORY:-}" ]]; then
-  ui_root="$BUILD_WORKSPACE_DIRECTORY/datalib/ui"
-else
-  ui_root="$(dirname "$preview_js")/.."
-fi
+# The staged tree, not the working tree: the text-edge page has Vite
+# bundle renderDocument.ts, and Vite finds its packages by walking up
+# from that file, so the tree must sit beside the rules_js node_modules.
+ui_root="$(dirname "$preview_js")/.."
 
 "$node_bin" "$preview_js" --md "$md" --out "$work/render_preview.html" --ui "$ui_root"
 # Every page contact-common wrote opens with this block.
