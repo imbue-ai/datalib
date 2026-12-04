@@ -318,7 +318,7 @@ folder.
 
 `grid_rows.source_url` holds an absolute `file://` URL, because that is
 what the UI needs to reveal a document in the platform file manager.
-Two things follow, both deliberate:
+Three things follow, all deliberate:
 
 - **PDF grid rows are machine-specific.** The backend index is a derived
   artifact — rebuilt from the per-source render stores by
@@ -329,10 +329,14 @@ Two things follow, both deliberate:
   row's `source_url`, so a changed path changes the row. That is
   arguably correct (the URL really did change) and cheap at ~6 ms/page,
   but it is worth knowing before relocating a large tree.
-
-The same property makes the rows differ between machines, which is why
-`fixture_db_snapshot` (in `unified_grid_and_search_index`'s tests) normalizes
-`source_url` through `stable_source_url`.
+- **A folder named relative to the library gives no `source_url`.** A
+  config may name `fswalk.path` relative to the data root
+  ([`config_model.md`](../../../../../docs/dev/config_model.md)
+  §"Paths: relative to the library"). The scan and the render read it
+  there, `pdf_scan_meta.abs_root` keeps it as written, and since a
+  `file://` URL cannot be relative, the rows have none. The TNG library
+  and the sample library name their PDFs so (`inputs/tng_pdfs/pdf_tng`),
+  and their rows carry no path of the machine that built them.
 
 ## Orphaned documents
 
