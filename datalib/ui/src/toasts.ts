@@ -20,6 +20,37 @@ export type Toast = {
 // use `pushToast` / `dismissToast`.
 export const toasts = reactive<Toast[]>([]);
 
+// While an upgrade rebuilds a store, every read of it is refused, and
+// each refusal would be a toast (AGENTS.md §"While an upgrade runs, the
+// app may show less"). So while the line under the toolbar says the
+// library is being updated, an error is kept here instead, one per
+// message, and that line turns red and lists them.
+export const heldErrors = reactive<string[]>([]);
+const HELD_MAX = 50;
+let holding = false;
+
+/// Errors raised while `on` go to `heldErrors`, and so do the error
+/// toasts already showing; turning it off forgets them.
+export function holdErrors(on: boolean): void {
+  holding = on;
+  if (!on) {
+    heldErrors.splice(0);
+    return;
+  }
+  for (const t of toasts.filter((t) => t.level === "error")) {
+    hold(t.message);
+    dismissToast(t.id);
+  }
+}
+
+/// `false` when the message is held already.
+function hold(message: string): boolean {
+  if (heldErrors.includes(message)) return false;
+  heldErrors.push(message);
+  if (heldErrors.length > HELD_MAX) heldErrors.splice(0, heldErrors.length - HELD_MAX);
+  return true;
+}
+
 let nextId = 1;
 // De-dupe identical-message toasts within this window. The search box
 // re-runs on every keystroke, so a persistent backend error would
@@ -33,6 +64,10 @@ export function pushToast(
   timeoutMs: number | null = level === "error" ? null : 4_000,
 ): number | null {
   if (sessionEnded()) return null;
+  if (holding && level === "error") {
+    if (hold(message)) track("toast", undefined, { level, msg: `held: ${message}` });
+    return null;
+  }
   const now = Date.now();
   const key = `${level}|${message}`;
   const last = recent.get(key);

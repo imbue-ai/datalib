@@ -1122,7 +1122,9 @@ So **don't make app code read a store in a shape an older build
 left** to show more during an upgrade: no second query for the old
 tables, no probe for a missing column, no "older store" branch. The
 refusal is the right answer, and the line under the toolbar is all the
-warning a person gets: no card needs its own. Nor put a screen in front
+warning a person gets: no card needs its own. While it shows, an error
+the app would toast is held there instead (`ui/src/toasts.ts`): the
+line turns red and lists them on a click. Nor put a screen in front
 of the library to hide the gap.
 
 ## Every statement is a named `Sql`

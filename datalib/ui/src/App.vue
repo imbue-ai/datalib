@@ -15,6 +15,7 @@ import LibraryCrumb from "@/components/LibraryCrumb.vue";
 import { isDesktopApp } from "@/desktop";
 import { compactionView, missingData, upgradeView } from "@/pass";
 import { useUpgradeRows } from "@/upgradeRows";
+import { heldErrors, holdErrors } from "@/toasts";
 
 // The app window has no browser chrome, so it draws the two buttons a
 // tab would have; the browser keeps its own.
@@ -114,6 +115,17 @@ function dismissCompaction() {
   }
 }
 
+// While the line under the toolbar says the library is being updated,
+// errors are held there rather than toasted (`toasts.ts`): it turns red,
+// counts them, and lists them on a click.
+const updating = computed(() => !gate.value && !!config.value && missingData(config.value.upgrade));
+watch(updating, (on) => holdErrors(on), { immediate: true });
+const heldShown = ref(false);
+const heldLabel = computed(() => {
+  const n = heldErrors.length;
+  return `${n} ${n === 1 ? "error" : "errors"} while it runs`;
+});
+
 let stop: (() => void) | null = null;
 onMounted(() => {
   refresh();
@@ -160,15 +172,31 @@ onUnmounted(() => stop?.());
         <div class="datalib-toolbar-search"><CommandBox /></div>
       </template>
     </nav>
-    <p
-      v-if="!gate && config && missingData(config.upgrade)"
+    <div
+      v-if="updating"
       class="datalib-upgrade-strip"
+      :class="{ 'datalib-upgrade-strip--errors': heldErrors.length > 0 }"
       role="status"
       data-testid="upgrade-strip"
     >
-      Datalib is updating your library for this version. Until it is done, results in the app may be
-      incomplete or broken.
-    </p>
+      <p>
+        Datalib is updating your library for this version. Until it is done, results in the app may
+        be incomplete or broken.
+        <button
+          v-if="heldErrors.length > 0"
+          type="button"
+          class="datalib-upgrade-strip-toggle"
+          :aria-expanded="heldShown"
+          data-testid="upgrade-strip-errors"
+          @click="heldShown = !heldShown"
+        >
+          {{ heldLabel }}
+        </button>
+      </p>
+      <ul v-if="heldShown && heldErrors.length > 0" class="datalib-upgrade-strip-list">
+        <li v-for="m in heldErrors" :key="m">{{ m }}</li>
+      </ul>
+    </div>
 
     <!-- The cards go edge to edge; the gates keep the shell's
          padding, set here. -->
@@ -220,6 +248,32 @@ onUnmounted(() => stop?.());
   background: var(--datalib-warn-bg);
   color: var(--datalib-warn-fg);
   font-size: var(--datalib-font-size-small);
+}
+.datalib-upgrade-strip p {
+  margin: 0;
+}
+.datalib-upgrade-strip--errors {
+  border-bottom-color: var(--datalib-error-border);
+  background: var(--datalib-error-bg);
+  color: var(--datalib-error-fg);
+}
+.datalib-upgrade-strip-toggle {
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.datalib-upgrade-strip-list {
+  margin: 4px 0 2px;
+  padding-left: 18px;
+  max-height: 30vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
 }
 .datalib-gate {
   flex: 1 1 auto;
