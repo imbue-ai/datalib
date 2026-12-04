@@ -61,7 +61,8 @@
     { "id": 29, "chat_row_id": 102, "from_me": 1, "key_id": "TNG0029", "sender_jid_row_id": 1, "timestamp": 12442120020000, "message_type": 90, "text_data": null, "call": { "jid_row_id": 7, "video_call": false, "duration": 0, "call_result": 2 } },
     { "id": 30, "chat_row_id": 102, "from_me": 1, "key_id": "TNG0030", "sender_jid_row_id": 1, "timestamp": 12442120080000, "message_type": 15, "text_data": null },
     { "id": 31, "chat_row_id": 104, "from_me": 0, "key_id": "TNG0031", "sender_jid_row_id": 9, "timestamp": 12442120140000, "message_type": 16, "text_data": null, "location": { "latitude": 37.79, "longitude": -122.4, "live_location_final_latitude": 37.81, "live_location_final_longitude": -122.42 } },
-    { "id": 32, "chat_row_id": 104, "from_me": 1, "key_id": "TNG0032", "sender_jid_row_id": 1, "timestamp": 12442120200000, "message_type": 13, "text_data": null }
+    { "id": 32, "chat_row_id": 104, "from_me": 1, "key_id": "TNG0032", "sender_jid_row_id": 1, "timestamp": 12442120200000, "message_type": 13, "text_data": null },
+    { "id": 33, "chat_row_id": 102, "from_me": 0, "key_id": "TNG0033", "sender_jid_row_id": 7, "timestamp": 12442120260000, "message_type": 112, "text_data": "Data turned on advanced chat privacy" }
   ],
   "reactions": [
     { "parent_message_id": 8, "from_me": 0, "sender_jid_row_id": 2, "reaction": "🫡", "timestamp": 12442118880000, "key_id": "REACT001" },
