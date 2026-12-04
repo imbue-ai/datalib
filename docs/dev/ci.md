@@ -135,7 +135,11 @@ CUDA adds to a release, on a PR that could change it
 (`docker.md` §"The CUDA variant"); **`latchkey-auth.yml`** runs the
 sign-in suite on a mac, nightly ([`testing.md`](testing.md) §"The
 sign-in suite"); **`tzdata.yml`** goes red, weekly, when the tz
-database the binaries bundle is older than IANA's latest.
+database the binaries bundle is older than IANA's latest;
+**`codeql.yml`** runs CodeQL code scanning. It scans Rust only on `main`
+and weekly, since Rust takes most of a run, so a Rust finding shows once
+its PR has merged. It is not a required check. It replaces GitHub's
+default setup, which has to stay off for its results to be accepted.
 
 **`cargo-update.yml`** keeps `datalib/backend/Cargo.lock` current,
 which Dependabot cannot (`.github/dependabot.yml` says why). Every
