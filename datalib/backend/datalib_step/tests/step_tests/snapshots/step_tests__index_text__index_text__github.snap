@@ -12,7 +12,7 @@ In: People
 === github 0b75b9f9-4400-87fe-99ef-2db45ad92cb6 Recalibrate replicator templates for Earl Grey, hot
 --- chunk 0
 title: Recalibrate replicator templates for Earl Grey, hot | text: Source: GitHub
-In: enterprise-d/replicator-firmware (GitHub repository)
+In: enterprise-d/replicator-firmware (GitHub Repository)
 Repository: enterprise-d/replicator-firmware
 Pull request: 42
 State: closed
@@ -39,7 +39,7 @@ Did you account for water temperature drift on long-duration replicator runs?
 
 --- chunk 1
 title: Recalibrate replicator templates for Earl Grey, hot | text: Source: GitHub
-In: enterprise-d/replicator-firmware (GitHub repository)
+In: enterprise-d/replicator-firmware (GitHub Repository)
 Repository: enterprise-d/replicator-firmware
 Pull request: 42
 State: closed
@@ -60,7 +60,7 @@ Quite right, Number One. Fixed in the next push.
 === github 0b75bad4-fe00-82b8-ab37-5a103480b51c Add holodeck safety interlock for live phaser fire
 --- chunk 0
 title: Add holodeck safety interlock for live phaser fire | text: Source: GitHub
-In: enterprise-d/replicator-firmware (GitHub repository)
+In: enterprise-d/replicator-firmware (GitHub Repository)
 Repository: enterprise-d/replicator-firmware
 Pull request: 43
 State: open
@@ -88,7 +88,7 @@ I have run 47 simulations against this branch. Two edge cases warrant attention;
 
 --- chunk 1
 title: Add holodeck safety interlock for live phaser fire | text: Source: GitHub
-In: enterprise-d/replicator-firmware (GitHub repository)
+In: enterprise-d/replicator-firmware (GitHub Repository)
 Repository: enterprise-d/replicator-firmware
 Pull request: 43
 State: open

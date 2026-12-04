@@ -52,7 +52,7 @@ use datalib_schema::providers::Provider;
 /// 22: a Google contact's photo is linked by its key.
 /// 23: a card's photo is the one `contact_photos` names, which its card
 /// declares it read.
-pub const RENDER_VERSION: u32 = 23;
+pub const RENDER_VERSION: u32 = 24;
 
 /// Every card by `(addressbook, UID)`, for a group to name its members.
 type Cards<'a> = HashMap<(&'a str, &'a str), &'a ParsedContact>;
@@ -89,7 +89,7 @@ pub fn render_all(
 ) -> Result<RenderUnits> {
     let profile = |contact_kind: datalib_schema::kinds::Kind| ContactRenderProfile {
         provider: Provider::Contacts,
-        source_label: humanize_source_label(source_id),
+        source_label: SOURCE_LABEL.to_string(),
         contact_kind,
         contact_entity_kind: ids::KIND_CONTACT,
         // Only a Google source says whose contacts these are.
@@ -386,33 +386,9 @@ fn member_handle(card: &ParsedContact) -> Option<Handle> {
     })
 }
 
-/// `source_id` is the group id (`apple_contacts`, `fastmail_contacts`,
-/// …). Surface a human label on grid rows by stripping the `_contacts`
-/// suffix + casing. Keeps the row's Source column from looking like a
-/// slug.
-pub fn humanize_source_label(source_id: &str) -> String {
-    let base = source_id
-        .strip_suffix("_contacts")
-        .or_else(|| source_id.strip_suffix("-contacts"))
-        .unwrap_or(source_id);
-    let mut out = String::new();
-    let mut capitalize = true;
-    for c in base.chars() {
-        if c == '_' || c == '-' {
-            out.push(' ');
-            capitalize = true;
-        } else if capitalize {
-            out.extend(c.to_uppercase());
-            capitalize = false;
-        } else {
-            out.push(c);
-        }
-    }
-    if out.is_empty() {
-        return "Contacts".to_string();
-    }
-    format!("{out} Contacts")
-}
+/// Every row's `source_label`: the product a card is opened in, whatever
+/// the source is called.
+pub const SOURCE_LABEL: &str = "Contacts";
 
 #[cfg(test)]
 mod tests {
@@ -813,15 +789,5 @@ mod tests {
         assert_eq!(book.upstream_id.as_deref(), Some("acct!/books/bridge/"));
         assert_eq!(book.name.as_deref(), Some("Bridge"));
         assert!(book.is_place);
-    }
-
-    #[test]
-    fn humanize_source_label_strips_contacts_suffix() {
-        assert_eq!(humanize_source_label("apple_contacts"), "Apple Contacts");
-        assert_eq!(
-            humanize_source_label("fastmail-contacts"),
-            "Fastmail Contacts"
-        );
-        assert_eq!(humanize_source_label("home"), "Home Contacts");
     }
 }

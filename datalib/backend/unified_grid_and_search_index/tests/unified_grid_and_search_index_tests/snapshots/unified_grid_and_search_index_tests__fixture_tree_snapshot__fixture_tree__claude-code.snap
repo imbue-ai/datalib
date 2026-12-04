@@ -10,7 +10,7 @@ Claude Code Project "enterprise"  00000000-0000-8786-8f6c-275d45dd8d49 [place]
     Tool Result  0b50ea31-e660-8b02-8cc9-4ed6ea66520a
     LLM Response  0b50ea32-01b8-87b2-b2d9-c27377dd8ce9
     Tool Call  0b50ea32-01b8-8e22-9dcc-09459c5635ff
-    Claude Code Session "Scan the emitter logs since stardate 41153.7 for phase drift events. — subagent of Deflector dish drift"  00000000-0000-83df-8efb-7b99abfef902 [read]
+    Claude Code Session "Scan the emitter logs since stardate 41153.7 for phase… — subagent of Deflector dish drift"  00000000-0000-83df-8efb-7b99abfef902 [read]
       Agent Prompt  0b50ea32-0988-8257-ac0d-e1b50fe1120b
       Tool Call  0b50ea32-24e0-82b0-8ce0-a56e2be502e1
       Tool Result  0b50ea32-4038-88b3-97c0-3246946156aa

@@ -149,15 +149,15 @@ title: Mr. Data | text: Jean-Luc Picard — Tue 2 Apr 2024 11:35
 Excellent. Brief the senior staff at oh-eight-hundred.
 
 
-=== beeper 00000000-0000-8db2-bb39-6c4732048194 #bridge
+=== beeper 00000000-0000-8db2-bb39-6c4732048194 bridge
 --- chunk 0
-title: #bridge | text: Worf — Thu 21 Mar 2024 17:00
+title: bridge | text: Worf — Thu 21 Mar 2024 17:00
 
 Captain, a Romulan warbird is decloaking off the port bow.
 
 
 --- chunk 1
-title: #bridge | text: Jean-Luc Picard — Thu 21 Mar 2024 17:01
+title: bridge | text: Jean-Luc Picard — Thu 21 Mar 2024 17:01
 
 > ↪ in reply to `$tng-slack-001:beeper.com`
 

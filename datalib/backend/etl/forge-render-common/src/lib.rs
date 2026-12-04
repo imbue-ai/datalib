@@ -94,7 +94,7 @@ pub struct ChangeRequest {
 #[derive(Debug, Clone)]
 pub struct Container {
     pub uuid: String,
-    /// What it is, for a person: "GitHub repository".
+    /// What it is, for a person: "GitHub Repository".
     pub kind: Kind,
     /// Its upstream record, as the provider's ids module spells it.
     pub entity_kind: &'static str,
@@ -486,7 +486,7 @@ mod tests {
             container: "enterprise-d/warp".into(),
             container_node: Some(Container {
                 uuid: "repo".into(),
-                kind: datalib_schema::kinds::Kind::new("GitHub repository"),
+                kind: datalib_schema::kinds::Kind::new("GitHub Repository"),
                 entity_kind: "repository",
                 upstream_id: "1701".into(),
             }),

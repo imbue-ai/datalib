@@ -2,9 +2,9 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
-00000000-0000-865f-8ebb-f32b5314f4f0  Address book
+00000000-0000-865f-8ebb-f32b5314f4f0  Address Book
   title: Bridge
-00000000-0000-8c7f-bd43-f865b549e521  Address book
+00000000-0000-8c7f-bd43-f865b549e521  Address Book
   title: Maquis
 00000000-0000-8195-8ee2-d14cb601f004  Contact
   title: Worf

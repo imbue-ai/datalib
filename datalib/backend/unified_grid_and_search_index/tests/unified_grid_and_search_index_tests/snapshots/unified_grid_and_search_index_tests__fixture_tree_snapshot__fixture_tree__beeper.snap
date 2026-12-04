@@ -11,7 +11,7 @@ People "People"  00000000-0000-8179-822e-ee7e07e1c6b8 [place]
 Signal Chat "Dr. Beverly Crusher"  00000000-0000-8594-aca2-4aa5aabd1723 [read] [place]
   Signal Message  018ec961-9780-8f10-8e88-1c035a0571ac
   Signal Message  018ec962-81e0-8a3d-8973-dda498fe68e0
-Google Chat Chat "William T. Riker"  00000000-0000-86c6-9b0f-a87d76d8912c [read] [place]
+Google Chat "William T. Riker"  00000000-0000-86c6-9b0f-a87d76d8912c [read] [place]
   Google Chat Hidden  018e5c27-dc60-85c1-8a9e-49fdc74294c2
   Google Chat Hidden  018e5c28-0370-8149-bab6-ef333bf34f3f
   Google Chat Message  018e5c29-6300-80ae-98a8-e082c6f248ef
@@ -29,6 +29,6 @@ Signal Chat "Mr. Data"  00000000-0000-8c53-b909-d898f9ac9d58 [read] [place]
   Signal Message  018e9e92-bac0-8575-a654-7ea75f4efd30
   Signal Message  018e9e97-4ea0-8a9f-9fbe-483c8a294f33
   Signal Reaction  018ea11c-c100-89e8-953f-22306f533a8b
-Slack Chat "#bridge"  00000000-0000-8db2-bb39-6c4732048194 [read] [place]
+Slack Chat "bridge"  00000000-0000-8db2-bb39-6c4732048194 [read] [place]
   Slack Message  018e61f4-8a80-824d-8c8d-16ea42498a93
   Slack Message  018e61f5-74e0-831b-923a-ef97d75bb84e

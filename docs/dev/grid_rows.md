@@ -230,9 +230,24 @@ stamp, and the account each provider names are in
 `datalib_schema::kinds::Kind` constant, defined once by the crate that
 writes it: a source's own in its render crate's `kinds.rs`, a kind
 several sources write in the crate they share (AGENTS.md §"Name a closed
-set of strings"). The node of the same thing takes the same constant. A label is reworded in its
-one place, but a `kind:` search a person saved under the old label then
-finds nothing, so a rewording is a change to say so in. `source_label` is the plain product name ("Claude", "Slack").
+set of strings"). The node of the same thing takes the same constant. A label is changed in its
+one place. `kind:` compares exactly, so that `grid_rows_by_kind`
+answers it, and a label put in other capitals keeps its old spelling on
+`kinds::RESPELLED`, so a `kind:` a person typed or saved under it finds
+the new one; a label renamed outright gets no such entry. Every kind is
+in title case (`Address Book`, `Slack Workspace`), the product's own
+capitals kept (`GitHub PR`).
+
+`source_label` is the product a person opens the row's record in, by the
+name they know it by: "Slack", "Claude", "Contacts". It is not the
+source (`source_id`, the group a person configured, which may hold any
+name) and not the code that wrote the row (`provider`). The document
+menu says "Open in {source_label}", and a document's first chunk for
+search by meaning opens with `Source: {source_label}`. A source that
+copies several products names each record's: Takeout's rows say
+"YouTube" or "Google Chat", and Beeper's say `Beeper:<network>`
+("Beeper:Signal"), so `source_label LIKE 'Beeper:%'` is everything
+Beeper bridged.
 
 ### `is_document`
 

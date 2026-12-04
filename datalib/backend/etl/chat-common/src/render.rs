@@ -70,7 +70,8 @@ pub const ENTITY_KIND_CONVERSATION: &str = "conversation";
 /// v31: a document's own node says what its row says: a chat with no
 /// upstream id is still a `conversation` upstream, and a document that
 /// is part of a chat carries the chat's name.
-pub const LAYOUT_VERSION: u32 = 31;
+/// v32: kinds in Title Case; a chat's name is kept to one line.
+pub const LAYOUT_VERSION: u32 = 32;
 
 /// What every chat-common provider declares through
 /// `RenderProcessor::render_params`, merged with its own knobs: the
@@ -98,7 +99,7 @@ use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::item::{self, Item};
 use datalib_etl_render::message::{chip_link, timestamp_html};
 use datalib_etl_render::section::{msg_class, Section};
-use datalib_etl_render::title::Title;
+use datalib_etl_render::title::{first_line_name, Title};
 use datalib_schema::grid_rows::GridRow;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
@@ -322,7 +323,8 @@ fn chat_heading(chat: &NormalizedChat) -> String {
 }
 
 /// `chat` without its documents, its title and names without bidi
-/// controls ([`without_bidi_controls`]): every page and row reads them
+/// controls ([`without_bidi_controls`]), and its name kept to a line of a
+/// heading's length ([`first_line_name`]): every page and row reads them
 /// from here.
 fn chat_names_shown(chat: &NormalizedChat) -> NormalizedChat {
     let shown = |s: &Option<String>| s.as_deref().map(without_bidi_controls);
@@ -331,7 +333,10 @@ fn chat_names_shown(chat: &NormalizedChat) -> NormalizedChat {
         containers: chat.containers.clone(),
         filed_under: chat.filed_under.clone(),
         chat_uuid: chat.chat_uuid.clone(),
-        display: without_bidi_controls(&chat.display),
+        display: {
+            let display = without_bidi_controls(&chat.display);
+            first_line_name(&display).unwrap_or(display)
+        },
         title: shown(&chat.title),
         author: shown(&chat.author),
         external_id: chat.external_id.clone(),
@@ -1674,14 +1679,14 @@ mod tests {
                 "",
                 "workspace",
                 "src",
-                datalib_schema::kinds::Kind::new("Slack workspace"),
+                datalib_schema::kinds::Kind::new("Slack Workspace"),
             )
             .place(),
             DataNodeRow::new(
                 "",
                 "channel",
                 "src",
-                datalib_schema::kinds::Kind::new("Slack channel"),
+                datalib_schema::kinds::Kind::new("Slack Channel"),
             )
             .place(),
         ];
@@ -1826,7 +1831,7 @@ mod tests {
             "",
             "channel",
             "src",
-            datalib_schema::kinds::Kind::new("Slack channel"),
+            datalib_schema::kinds::Kind::new("Slack Channel"),
         )
         .place()];
         chat.filed_under = vec![vec![DataNodeRow::new(

@@ -140,7 +140,7 @@ file's own); a file in several was put there before.
 A folder's own chain follows its first parent up to the top:
 
 - in My Drive, to the root folder, named `My Drive`;
-- in a shared drive, to the drive, a place of kind `Shared drive`, by
+- in a shared drive, to the drive, a place of kind `Shared Drive`, by
   its name;
 - a folder shared with the account whose parent it cannot see is at the
   top itself; an id the store holds neither as a folder nor as a drive

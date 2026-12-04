@@ -242,7 +242,7 @@ mod tests {
                 db.read_together,
                 db.is_place
             ),
-            ("Notion database", Some("Logs"), false, true)
+            ("Notion Database", Some("Logs"), false, true)
         );
         assert!(db.owns_itself());
         assert_eq!(db.parent_uuid.as_deref(), Some(top.as_str()));
