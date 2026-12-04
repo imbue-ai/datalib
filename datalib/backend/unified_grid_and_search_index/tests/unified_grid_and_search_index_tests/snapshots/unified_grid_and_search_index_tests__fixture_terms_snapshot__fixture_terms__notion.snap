@@ -4,7 +4,7 @@ expression: source.render()
 ---
 00000000-0000-806a-900d-88ea9826bbb8  People
   title: People
-00000000-0000-891a-a72d-9c6e0397ee97  Notion database
+00000000-0000-891a-a72d-9c6e0397ee97  Notion Database
   title: Crew Manifest
   upstream_id: b1d6e000-1701-4d00-8000-00000000db01
 0b75b842-ba60-8e12-a1f2-ba266bb62c1b  Notion Page
