@@ -20,7 +20,7 @@ use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::stop::StopFlag;
 use datalib_etl::upstream::Upstream;
 use datalib_etl_web::http::{
-    default_retryability, latchkey_curl_classified, percent_encode, HttpError, HttpRequest,
+    json_api_retryability, latchkey_curl_classified, percent_encode, HttpError, HttpRequest,
     HttpResponse, HttpService, LatchkeySettings, Retryability,
 };
 use datalib_etl_web::owed::{self, BatchError, Fetched, Fetcher, Listed, Outcome};
@@ -473,7 +473,7 @@ async fn get_json(url: &str, lk: &LatchkeySettings) -> Result<Value> {
 /// Calendly says when a rate limit lifts in `X-RateLimit-Reset`, in
 /// seconds, rather than `Retry-After`.
 fn retryability(resp: &HttpResponse) -> Retryability {
-    match default_retryability(resp) {
+    match json_api_retryability(resp) {
         Retryability::Retry { retry_after: None } if resp.status == 429 => Retryability::Retry {
             retry_after: resp
                 .header("x-ratelimit-reset")

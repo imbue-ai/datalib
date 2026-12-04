@@ -172,7 +172,8 @@ stays as it was last read. History keeps what a prune took
 ## When part of a sync fails
 
 A listing or a conversation that fails is a `listing:` row and the sync
-goes on; so is a 2xx answer that is not JSON, or is not the list (or,
+goes on; so is a 2xx answer that is not JSON (sent up to two more times
+first, as is a 500, or an unassigned 5xx (509, or 512 and above); 502 to 504 are retried like a 429), or is not the list (or,
 for threads, the object holding one) it should be. One the account may not read (403, "Missing Access") or that is
 gone (404) is a warning: asking again would be answered the same. A
 refused credential ends the run. A 429 is waited out, by its
