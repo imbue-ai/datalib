@@ -21,10 +21,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(table = "edges", primary_key = "edge_uuid")]
 pub struct EdgeRow {
-    /// Stable identifier for one edge. Producers SHOULD derive it as a
-    /// UUIDv5 over the canonical tuple (src_document_uuid,
-    /// src_anchor_uuid, dst_document_uuid, dst_anchor_uuid, label) so
-    /// a re-render writes the same edge. The document card stamps it, as
+    /// Stable identifier for one edge: `datalib_id::edge_id` over
+    /// (src_document_uuid, src_anchor_uuid, dst_document_uuid,
+    /// dst_anchor_uuid, label), so a re-render writes the same edge. The document card stamps it, as
     /// `data-edge-id`, on the element its source anchor names (when
     /// src_anchor_uuid is set), so a click resolves back to the edge.
     #[col(sql = "VARCHAR(96)")]

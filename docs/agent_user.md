@@ -54,13 +54,17 @@ its vectors to the one cache in
 │   └── indexed_markdown.doltlite_db  #   its documents, rows, edges + render problems
 ├── unified_grid_and_search_index/                  # derived; a sync rebuilds it
 │   ├── unified_grid_and_search_index/db.sqlite  # the grid_rows SQL index, each row's search terms and the search index (plain SQLite) — query this
-│   └── search_index/inference_cache.sqlite  # each chunk's vector, by its prompt's hash
+│   └── search_index/               # search by meaning:
+│       ├── inference_cache.sqlite  #   each chunk, by its prompt's hash
+│       └── vectors.<generation>.f16  #   the chunks' vectors
 ├── datalib_curated/                # what a person curates, one directory per app; nothing rebuilds it
 └── system/                         # the server's own state
     ├── supervisor.sqlite           # sync requests, steps turned off, and the loop's record (plain SQLite)
     ├── runs/runs.sqlite            # every run's step states, log lines and metrics (plain SQLite)
     ├── api-token                   # this process's bearer token
-    ├── remote_media.doltlite_db    # remote media a person let a document load
+    ├── library-id                  # this library's id, which a copied datalib: link names
+    ├── bin/                        # the library's own programs, on every step's PATH
+    ├── remote_media.doltlite_db    # the remote images a person let a source download
     └── disk_stats.sqlite           # bytes on disk and free space, over time (plain SQLite)
 ```
 
@@ -93,9 +97,11 @@ End-to-end setup walkthrough:
 
 `<data_root>/config.toml` is TOML: a `[[groups]]` entry per source (an
 `id`, a `name`, a `type`), one `[[steps]]` table per step with its `id`
-(`<group>/<function>`, the tree it writes) and its `command`
-(`datalib-step run <function> <type>` for datalib's own steps), and
-`inputs` naming the steps it reads by that id. Datalib's steps also
+(`<group>/<function>`, the tree it writes), its `command`
+(`datalib-step run <function> <type>` for datalib's own steps),
+`inputs` naming the steps it reads by that id, and `network`: `"any"`
+for a step that reaches the internet, or `"none"`, the default, for
+one the runner starts unable to open any internet socket. Datalib's steps also
 write the `reads` and `locks` they need, and the file lists the verbs
 `datalib-step` takes in a `[[programs]]` entry; `datalib-step examples`
 writes all of it for you.
@@ -124,7 +130,8 @@ header, and a step's `params` sub-tables come after its plain keys — a
   walkthroughs for getting cookies/tokens/exports:
   [`docs/user/getting_your_data.md`](user/getting_your_data.md).
   On auth failure, sync events include a `hint` with the exact
-  `latchkey auth set …` recipe for that provider. With `LATCHKEY_GATEWAY`
+  `latchkey` command for that provider (`latchkey auth browser …` or
+  `latchkey auth set …`). With `LATCHKEY_GATEWAY`
   set, a latchkey gateway holds the credentials: the hint says so, and
   signing in or asking for access happens wherever that gateway is managed.
 - **How far back (and ahead)**: every source that can mirror part of
@@ -198,7 +205,10 @@ else — pending work in other sources waits for a full run. Its flags:
 `--parallelism N`, and `--binary-dir DIR` (put at the front of every
 step's `PATH`, so a bare `command` like `datalib-step` resolves there;
 defaults to the config's `binary_dir`, else the directory
-`datalib-pipeline` itself is in). The other verbs that run steps are
+`datalib-pipeline` itself is in). The library's own
+`<data_root>/system/bin/` comes next on that `PATH`, before the
+shell's, so a program kept there runs by its bare name and travels
+with the library. The other verbs that run steps are
 `reset <data_root> <step-id>…` (see **Resetting** below) and
 `compact` (see **Compacting the library** below); like a sync, each
 is done by the app's loop when the app is up, and otherwise by one it
@@ -301,7 +311,7 @@ sqlite3 <data_root>/system/supervisor.sqlite \
 
 `state` is `running`, `waiting` (for what kind of thing: `waiting_for`,
 one of `upstream`, `reader`, `lock`, `disk_space`, `config`,
-`prepare`, `upgrade`; for which:
+`prepare`, `backoff`, `upgrade`; for which:
 `state_detail`), `off`,
 `blocked`, `failed`, or at rest (`idle`, `stale`, `fresh`); `requests` is
 the open requests it is being run for, a JSON list of their ids. Each request and each step turned
@@ -410,10 +420,17 @@ answers from it without checking can be confidently wrong. Each time:
 2. **A sync is over when its request ends, and not before.**
    `datalib-pipeline sync` returns when its request closes, with its
    outcome as the exit code; over HTTP, a request's `state` leaves
-   `open` (§ "Running a sync"). When the loop starts, it first runs a
-   pass of its own (a run of kind `migrate`) that asks each step to bring
-   what it stored up to date and downloads nothing; its steps end
-   `succeeded` within seconds, and that is not your sync finishing.
+   `open` (§ "Running a sync"). When the loop starts, it first runs
+   each step's command with `--prepare` appended, to bring what the step
+   stored to this build's shape; that pass downloads nothing, is listed
+   in `GET /api/runs` as a job of kind `prepare`, and usually ends within
+   seconds, which is not your sync finishing. After an upgrade the pass
+   can find stores it has to rebuild: the loop then runs their render
+   and index steps again, in a request by `upgrade`, and your request
+   waits, its steps `waiting` with `waiting_for` `upgrade`, until that is done,
+   which can take half an hour on a large library. While `GET
+   /api/config`'s `upgrade.upgrading` is true, search and the grid answer
+   from what the index holds so far.
 3. **Check that the copy is complete.** A request that ended `failed`
    left part of the copy unfinished, and one that ended `done` can still
    hold records whose parts could not be read. Three checks, each of
@@ -689,7 +706,10 @@ doc](dev/contacts.md) § "The contacts app".
   executable can be a pipeline step: declare it in `config.toml` with
   `command`/`inputs`/`params`, and the runner feeds it
   flags + env vars and (optionally) parses NDJSON progress/outcome
-  events from its stdout. A plain shell script works; adopting more of
+  events from its stdout. A step whose entry says no `network`, or
+  `network = "none"`, cannot open an internet socket, and nor can any
+  program it starts: write `network = "any"` on one that downloads.
+  A plain shell script works; adopting more of
   the protocol buys incrementality, live progress, and retry
   classification. **Read
   [`docs/dev/step_protocol.md`](dev/step_protocol.md)** — it is
@@ -706,7 +726,8 @@ doc](dev/contacts.md) § "The contacts app".
 
 An applet is a long-lived server the app runs, one per `[[applets]]`
 entry in the config: `datalib-http` starts each when it starts and
-serves it at `/applet/<id>/`, behind the API token. Search, the
+serves it at `/applet/<id>/`, behind the API token. An applet is held
+to its entry's `network` as a step is. Search, the
 contacts app, the Annotations app, the time-series index, photos and the
 Slack browser are all applets. A sync needs none of them; what they serve needs the app
 up. [The applets](user/applets.md) lists what each one serves.
@@ -771,6 +792,14 @@ document.
   A step re-runs when an input version moved (download steps always run
   — their input is a remote service). `select step, started_at_utc from
   invocations where outcome is null` is what is running now.
+- **A step fails with "Operation not permitted" on a connection**: its
+  entry says `network = "none"`, or says nothing, so the runner started
+  it unable to open an internet socket. Each refused attempt is an
+  error line in the step's log and a `network_refused` row in the
+  `problems` table of `<data_root>/<step id>/sandbox.sqlite`, which the
+  app's problems grid shows. On macOS only some refused attempts are
+  reported. Set `network = "any"` on a step that has to reach the
+  internet.
 - **A sync stuck on `database is locked`**: something holds a write
   transaction on that store — usually a writable `doltlite` session;
   close it. Uncommitted leftovers need no repair, since the next

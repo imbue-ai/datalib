@@ -16,11 +16,11 @@ What a link gets you:
 - **Nothing re-renders.** Links sit over the view: no document changes,
   and nothing is indexed again, so a link costs nothing to make or undo.
 
-The app also holds every handle a person took off a contact. **Labels**
-on people and senders (`real`: in when the person or sender is not spam,
-out when it is) are the Annotations app's:
-[the Annotations app](annotations_app.md). Nothing can rebuild it from the sources, so its history
-keeps every change.
+The app also holds every handle a person took off a contact. Nothing can
+rebuild what it holds from the sources, so its history keeps every
+change. **Labels** on people and senders (`real`: in when the person or
+sender is not spam, out when it is) are the Annotations app's, not this
+one's: [the Annotations app](annotations_app.md).
 
 This page is for an agent asked to do that work. It is the steps; the
 tables and the rules behind them are in [the reference](../dev/contacts.md).
@@ -37,8 +37,11 @@ curl -H "Authorization: Bearer $TOKEN" "<origin>/applet/datalib_contacts/"
 ```
 
 An answer of 502 naming `no applet "datalib_contacts"` means this
-library's config has no entry for it. A root made by `datalib-pipeline init`
-or the app has one; an older one may not. Turning it on is the person's
+library's config has no entry for it. A library the app made has one,
+and so does a config `datalib-step examples <type> --append` gave its
+grid and search index. One made by `datalib-pipeline init`, which
+writes a config with no entries, does not, and an older one may not.
+Turning it on is the person's
 call, in **Add data source** → Contacts app, or with the entry
 [the applets page](applets.md#what-ships) gives, which the app starts
 with no restart.
@@ -130,8 +133,8 @@ curl -H "Authorization: Bearer $TOKEN" "<origin>/applet/datalib_contacts/not_lin
 ```
 
 - `contacts`: every contact, as a table (`columns`, `rows`).
-- `review/items`: every contact or handle with anything proposed or
-  and who said so. `reviewed_at_utc` is when a person looked,
+- `review/items`: every contact with anything an agent proposed, and
+  who said so. `reviewed_at_utc` is when a person looked,
   and `decided_how` of `manual` is their own answer.
 - `not_linked`: every handle a person took off a contact, with the
   `reason` that proposed it where an agent had. Read these for what they

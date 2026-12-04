@@ -147,7 +147,9 @@ From a checkout:
    on `GridRowBuilder` (`schema/src/grid_rows_builder.rs`).
 2. Fill it where rows are built: the shared layers named under
    "Producer side", and the render crates that build rows themselves
-   (notion, pdf, perseus, garmin; pdf writes the struct literally).
+   (baby_connect, garmin, google_drive, lightroom, linkedin, markdown,
+   notion, pdf, perseus, todoist; pdf writes the struct literally, and
+   lightroom fills some of its rows from another).
 3. Update `unified_grid_and_search_index/src/dolt_repo.rs` — both the
    `SEARCH_ROW_COLUMNS` list and `search_row_from`, which name columns
    by `GridRowColumn` — and `SearchRow` in `unified_grid_and_search_index/src/search.rs`
@@ -242,9 +244,11 @@ capitals kept (`GitHub PR`).
 name they know it by: "Slack", "Claude", "Contacts". It is not the
 source (`source_id`, the group a person configured, which may hold any
 name) and not the code that wrote the row (`provider`). The document
-menu says "Open in {source_label}", and a document's first chunk for
-search by meaning opens with `Source: {source_label}`. A source that
-copies several products names each record's: Takeout's rows say
+menu says "Open in {source_label}". A page's text for search, and every
+chunk of it embedded for search by meaning, opens with `Source:` and the
+`source_label` its front matter gives, else the provider's product name
+(`search_index/src/text.rs`); a conversation's names no source. A
+source that copies several products names each record's: Takeout's rows say
 "YouTube" or "Google Chat", and Beeper's say `Beeper:<network>`
 ("Beeper:Signal"), so `source_label LIKE 'Beeper:%'` is everything
 Beeper bridged.
@@ -330,9 +334,10 @@ grid's In column reads the nodes above each row's document up
 ### `email`, `phone`, and the Contact cell
 
 **Null on every row but a contact's own**: an address-book card, a
-LinkedIn connection, a Facebook friend, all written by
-`contact-common`. `email` and `phone` are the card's first address and
-number as the source wrote them, a number with or without its country
+LinkedIn connection, a Facebook friend, a Slack or Discord user, a
+source's own account, all written by `contact-common`. `email` and
+`phone` are the card's first address and number as the source wrote
+them, a number with or without its country
 code. A card is its own document, so `name` is the contact's name, and
 the address book or list it is filed in is the node above it. `author`
 stays null: nobody wrote a contact.
@@ -550,7 +555,7 @@ Two nullable measurements. What each one measures is decided per
 
 | provider.kind | `byte_size` | `item_count` |
 |---|---|---|
-| pdf.document | — | 1 |
+| pdf.PDF Document | — | 1 |
 | markdown.Note | — | 1 |
 | any chat-common conversation row | the sum of its items' `byte_size` | its messages: what a person or an assistant said |
 | any chat-common message row | the body's UTF-8 length | 1; — for a tool call, a tool result or a system note |
@@ -668,8 +673,11 @@ Either `handle` or `name` may be missing, not both: a mention carries
 its handle alone, and a subject a source names without a handle carries
 only the name shown. chat-common writes it with `GridRow::set_people`,
 from the same list the page's recipients line (`sections.addressed`) is
-drawn from; a render that is not a chat names its account with
-`RenderedDocument::name_account`.
+drawn from, and the account from `NormalizedChat::account_handles`. A
+render that is not a chat names no account on its rows. Where it knows
+the account, it writes one card for it under the source's People,
+marked as the account (`account_directory` in contact-common), and
+search reads that card's handles as `me` too.
 
 The row's person search terms come from it: `to`, `cc`, `bcc` and
 `mention` by handle, `subject` by handle else by the name shown. A

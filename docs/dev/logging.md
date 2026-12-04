@@ -260,7 +260,7 @@ goes:
 | a step | its metrics, as it ends: `sql_runs_total`, `sql_rows_total`, `sql_rows_scanned_total` and `sql_microseconds_total`, each labelled `sql=<name>`, and `sql_loop_rows_scanned_total{sql, loop}` (`datalib_metrics`) |
 | the server, per request | the request line's `sql_ms`, its statements' time in all; and on a line at `info` or above, or a request that took a second or more, its `sql` field: the request's own statements, or what its applet sent in `X-Datalib-Sql-Work`, as JSON by name, the loops left off a large one. A page's polls are `debug` lines about once a second, and their statements would be most of the log |
 | the server and its applets | `GET /metrics`, as `datalib_sql_*{process, sql}`: the server's own since it started, and each applet's summed from the answers it sent through the gateway (below) |
-| the runner | one `debug` line under `datalib::sql_work` as each sync ends, its statements during that sync in `statements` |
+| the runner | one `debug` line under `datalib::sql_work` each time the loop has nothing left open or running, its own statements since it last had none in `statements` |
 
 The rows a loop visited are SQLite's scan statistics
 (`SQLITE_ENABLE_STMT_SCANSTATUS`, in `third-party/doltlite/BUILD.bazel`),
@@ -314,7 +314,7 @@ says `where the render's time went`, in `load_ms` (the store's answer),
 - **A number** — rows written, requests made, queue depth — is a
   `metric` event, not a sentence with a number in it. The Manage
   screen's queue and ETA and the sync dashboard's charts come from
-  `metric_samples`.
+  `invocation_metric_samples`.
 
 ## What a line may carry
 

@@ -15,7 +15,8 @@ What it holds is kept like a directory:
   (`datalib:node/<uuid>`: a source's data, a place, an area of the tree,
   a label a person made in the Annotations app, or a folder of *Home*), a
   document (`datalib:doc/…`), a photo, a contact
-  (`datalib:contact/<uuid>`) or a handle, by its chip's link
+  (`datalib:contact/<uuid>`), an annotation (`datalib:annotation/<uuid>`), a
+  file in the library (`datalib:file/<path>`) or a handle, by its chip's link
   (`mailto:…`, `tel:…`).
 
 A source stays in *Data*; putting it in a folder puts a link to it

@@ -79,8 +79,8 @@ it into `~/.local/lib/datalib` and links the tools into
 - `datalib-http` — the app: a local web server with the UI built in.
 - `datalib-pipeline` and `datalib-step` — the sync pipeline, which the app
   runs for you and which you can also run from the terminal.
-- `datalib-applet` — serves the search grid and your contacts inside
-  the app, and searches from the terminal with no app running:
+- `datalib-applet` — serves the search grid, your contacts and your
+  annotations inside the app, and searches from the terminal with no app running:
   `datalib-applet search ~/datalib 'from:picard warp core'` prints what
   the search box would find, as JSON. [Searching your
   mirror](searching.md) is the query language both take.
@@ -248,14 +248,30 @@ What that means for Datalib today:
   Datalib's own programs directly, and whether the Datalib app itself
   gets in without asking. It does not stop a program determined to
   steal from you, which can try to steer Datalib itself.
+- **The desktop app can also keep a library encrypted (experimental,
+  macOS).** Tick **Encrypt it** when you make a new library, instead of
+  the protected folder: a library is one or the other. Its folder then
+  holds an encrypted disk image, and every copy of it, in a backup or a
+  cloud folder, is unreadable without its key. You are shown a recovery
+  key once; keep it, since it is what opens the library on another Mac
+  (double-click `library.sparsebundle` in Finder and type it). On this
+  Mac, opening the library asks for your fingerprint or your login
+  password. **While it is open, it protects nothing:** the library is
+  then an ordinary folder to every program running as you. Closing
+  the library or quitting the app locks it again, unless a program
+  still has a file in it open, which the app then says.
 - **What you can do now:** run Datalib on a computer where you trust
   every program you run. Sign in with read-only access where the
-  service offers it ([Fastmail](getting_your_data.md#fastmail) does,
-  for example). Sign out of a service you stop syncing:
-  `latchkey auth clear <service>`.
+  service offers it: a Google sign-in made in Datalib asks only to
+  read, and [Fastmail](getting_your_data.md#fastmail) offers read-only
+  access too. A Google sign-in stored by an earlier Datalib keeps the
+  access it was granted until you sign in to that service again. Sign
+  out of a service you stop syncing: `latchkey auth clear <service>`.
 
 Spotlight indexes an ordinary library, as it does the rest of your home
-folder, and not one in the protected folder. To keep your libraries out of
+folder, and not one in the protected folder. It indexes an encrypted
+library while it is open, and keeps that index inside the encrypted
+volume. To keep your libraries out of
 its results, add `~/Datalib` to the Search Privacy list in Spotlight's page
 of System Settings.
 
@@ -500,10 +516,9 @@ you write after a `[…]` header belongs to that header's table until the
 next one.
 
 You normally don't write this by hand. The app's first-run screen
-writes the index step and the applets (search, and your contacts)
-for an empty folder, and the
-**Data sources** card's **Add source** button fills in a source (next
-step). From a terminal, two commands do the same:
+writes the index step and the applets (search, your contacts and the
+Annotations app) for an empty folder, and **Add source** on the
+**Manage** tab fills in a source (next step). From a terminal, two commands do the same:
 
 ```bash
 datalib-pipeline init ~/datalib
@@ -580,8 +595,8 @@ datalib-http ./
 
 It binds to `http://127.0.0.1:8731` by default and opens that URL in
 your browser. On an empty folder the first-run screen offers to write a
-config; the **Data sources** card then lets you add sources, and **Sync
-everything** runs the pipeline (`datalib-pipeline` under the hood).
+config; the **Manage** tab, pinned in the sidebar, then lets you add
+sources, and its **Sync everything** runs the pipeline (`datalib-pipeline` under the hood).
 
 The URL it opens carries a one-time `?token=…`, the way a Jupyter
 notebook server's does — the local API is authenticated, so that no web
@@ -629,7 +644,8 @@ faster.
   downloads its model (about 330 MB) once. **The first embed is slow**
   on a CPU, roughly 5–10 minutes per thousand chunks. It is resumable,
   so Ctrl-C and re-run is safe, and one source's `embed` can be turned
-  off on the Data sources card without touching the others. Re-runs
+  off with the switch on its row of the Manage tab without touching
+  the others. Re-runs
   after the backlog drains take seconds. A Mac embeds on its GPU
   (Metal). On x86_64 Linux with an NVIDIA GPU and its driver, an
   `embed` fetches Datalib's CUDA module and runs on the GPU
@@ -657,7 +673,7 @@ faster.
 │   └── render_markdown/
 ├── gmail-takeout/
 │   └── …
-├── datalib_curated/                # what you made by hand: contacts, muted problems
+├── datalib_curated/                # what you made by hand: contacts, annotations, Home's folders, muted problems
 ├── unified_grid_and_search_index/                  # the shared indexes, rebuildable
 │   ├── unified_grid_and_search_index/db.sqlite  #   grid rows + documents + edges + the search index
 │   └── search_index/                #   each passage's vector, for search by meaning
@@ -665,7 +681,8 @@ faster.
     ├── supervisor.sqlite           # syncs asked for, and which steps are up to date
     ├── api-token                   # the running server's bearer token
     ├── lock, runner-lock           # held by the running server
-    ├── remote_media.doltlite_db    # remote media you let a document load
+    ├── library-id                  # this library's id, which a copied datalib: link names
+    ├── remote_media.doltlite_db    # the remote images you let a source download
     ├── runs/runs.sqlite            # every run's step states, logs and metrics
     ├── disk_stats.sqlite           # bytes on disk, and free space, over time
     └── frontend/                   # UI components: the applets', and yours in frontend/user/

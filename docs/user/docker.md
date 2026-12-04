@@ -96,10 +96,11 @@ downloads are turned off and they keep what they already hold, as a
 source of yours does once its export is gone. The contacts app
 already knows a few of the crew, with Picard marked as you, so
 `from:me` and the person chips work; most of the people in the grid are
-linked to nobody yet, for you to try linking. Search by words and by
+linked to nobody yet, for you to try linking. The Annotations app holds
+Picard's labels, stars and comments. Search by words and by
 meaning both work right away: the image was built with every step run,
 the embeddings included. To sync from the command line, the same as
-**Sync everything** on the Data sources card:
+**Sync everything** on the Manage tab:
 
 <!-- doc-test: run demo-index -->
 ```sh

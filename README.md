@@ -34,7 +34,7 @@ Three ways in, from least to most hands-on:
 1. **The desktop app** (macOS, Apple Silicon). Download the `.dmg` from
    the [latest release](https://github.com/imbue-ai/datalib/releases/latest).
    It asks which folder to keep your data in, then opens the app; you
-   add your first source from the **Data sources** card.
+   add your first source with **Add source** on the **Manage** tab.
 2. **The command-line tools** (macOS or Linux). One `curl | sh` installs
    them. The [**first-time user guide**](docs/user/first_time_user.md)
    walks through install, credentials, the config file, and your first

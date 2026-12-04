@@ -97,10 +97,21 @@ The copy keeps `payload` as JSONB (below), which SQLite reads from
 version 3.45 on.
 
 `blobs.sqlite` is plain SQLite, so any SQLite library reads it. It has
-one table, `cas_objects (blake3, byte_len, content_type, bytes)`: each
-row is filed under the blake3 hash of its bytes, in lowercase hex, and
-never changes once written. A doltlite session can attach it
-read-only to join across the two files:
+two tables:
+
+- `cas_objects (blake3, byte_len, content_type, bytes)`: each row is
+  filed under the blake3 hash of its bytes, in lowercase hex, and never
+  changes once written.
+- `refs (edge, ref, blake3)`: each file's key, and the bytes it holds.
+  A key is the table the download keeps the file under (`edge`, such as
+  `email_blobs`) and the id it gives the file there (`ref`, such as an
+  email's `blob_id`). A page links a file by its key,
+  `/data/<group>/ingest/ref/<edge>/<ref>`, whether or not it is held; a
+  file not yet held has no row here. The download fills this table from
+  its own tables after each seal.
+
+A doltlite session can attach it read-only to join across the two
+files:
 
 ```sh
 datalib-doltlite -readonly gmail/ingest/entities.doltlite_db \
@@ -201,19 +212,31 @@ Besides each source's own tables, a store holds these. They are the
 download's record of its own work. `problems` and `sync_runs` are worth
 reading; the others are listed so nothing in `.tables` is a mystery.
 
+**Every stamp a download run takes of its own work holds one
+instant**: when the sync that run served was asked for, which the
+runner hands every step it starts. It is not the moment the row was
+written. So the stamps one run writes in these tables and in each
+source's own (`fetched_at_utc`, `started_at_utc`, `checked_at_utc`, …)
+are equal, and say which sync wrote a row, not how long anything took.
+The one exception is Signal's `ingested_backups.ingested_at_utc`, which
+is the clock's time. A time Datalib read from upstream, such as the
+earliest day a Gmail listing reached, is upstream's.
+
 ### `<table>_bookkeeping`
 
 One sidecar per record table, keyed like it (`emails_bookkeeping` for
 `emails`): what fetching that record cost and what is set aside from
-its payload. The tables made from an export's files, as Facebook's and
-LinkedIn's are, have none.
+its payload. Three kinds of table have none: those made from an
+export's files, as Facebook's and LinkedIn's are; those copied table
+for table from an app's SQLite file, as Apple Messages' and
+Lightroom's are; and File inventory's `files` and `dirs`.
 
 | column | what it holds |
 |---|---|
 | `id` | the record's `id` |
-| `fetched_at_utc` | when a fetch of it last landed, in UTC; NULL if none ever has |
+| `fetched_at_utc` | when the sync whose fetch of it last landed was asked for, in UTC; NULL if none ever has |
 | `attempt_count` | how many times a fetch of it has been tried |
-| `last_attempt_at_utc` | when the last try was, in UTC |
+| `last_attempt_at_utc` | when the sync that last tried it was asked for, in UTC |
 | `last_error` | what the last failed try said |
 | `volatile_payload` | the payload fields that change on every read (JSONB), named per source below |
 | `tz_offset` | the offset the writer's clock was in, for the two stamps |
@@ -237,7 +260,7 @@ document.
 | `reason` | why: `fetch_failed`, `over_size_limit`, `not_found`, `forbidden`, … |
 | `scope_kind` | `entity` in a raw store |
 | `scope_key` | what it is about: mostly `<table>:<id>` for a record (`emails:018f…`), `listing:…` for a listing, `phase:…` for a part of the run; some sources write other forms (`record:<table>:<id>`, `config:<setting>:<value>`, `file:…`), and each source's section says which of its rows mean something is missing |
-| `item_uuid` | empty here; the app's problems list fills it from what render recorded of the record's grid row |
+| `item_uuid` | empty here; the grid index's copy of the row (table `step_problems`, which the app's problems list reads) fills it with the record's grid row, from what render recorded |
 | `field` | the field it is about, when it is one field |
 | `path` | where in the payload, as a JSON pointer, when known |
 | `rule` | the rule that fired, when the loss was deliberate |
@@ -262,12 +285,12 @@ fresh is the mirror?".
 | column | what it holds |
 |---|---|
 | `run_id` | a number counting up |
-| `started_at_utc` | when it started, in UTC |
-| `finished_at_utc` | when it ended; NULL while it runs, or if it was killed |
+| `started_at_utc` | when the sync it served was asked for, in UTC |
+| `finished_at_utc` | the same instant as `started_at_utc`, written when the run ends; NULL while it runs, or if it was killed. How long the run took is `elapsed_ms` in its `summary` |
 | `tz_offset` | the offset for the two stamps |
 | `config` | the step's params as that run saw them, JSON |
-| `status` | `running`, then how it ended: `ok` if it read everything it set out to; `partial` if it ended early, told to stop, giving up on a service that stopped answering, or over a budget such as `message_budget`; `error` if it failed; `interrupted` if it was killed before it could say, set when the next run starts. An old row may say `ok` for a run that ended early, written by a build that had no `partial` |
-| `summary` | what it did, JSON (counts, and why it stopped early if it did). `cursors` lists each sync position the run moved, before and after; where more than five of one kind moved (a first Slack run checks every closed DM), they are one entry in `cursors_by_kind` instead: the kind, how many moved, how many are new, and three examples |
+| `status` | `running`, then how it ended: `ok` if it tried every listing and phase it set out to, though one that failed along the way leaves a `problems` row (and ends the step incomplete on the Manage screen) without changing this; `partial` if it ended early, told to stop, giving up on a service that stopped answering, or over a budget such as `message_budget`; `error` if it failed; `interrupted` if it was killed before it could say, set when the next run starts. An old row may say `ok` for a run that ended early, written by a build that had no `partial` |
+| `summary` | what it did, JSON (counts, `elapsed_ms`, `deltas` with the rows it added, modified and removed per table, and why it stopped early if it did). `cursors` lists each sync position the run moved, before and after; where more than five of one kind moved (a first Slack run checks every closed DM), they are one entry in `cursors_by_kind` instead: the kind, how many moved, how many are new, and three examples |
 
 ### `sync_scope_state`
 
@@ -297,7 +320,7 @@ the files and settings match the stamp, the run skips the read.
 | `rel_path` | its path under that input |
 | `blake3` | the hash of its bytes when last read |
 | `size_bytes` | its size then |
-| `last_finished_at_utc` | when the read that took it in finished, in UTC |
+| `last_finished_at_utc` | when the sync whose read took it in was asked for, in UTC |
 | `tz_offset` | the offset for that stamp |
 
 ## Gmail, Fastmail, Apple Mail and mbox (`email`)
@@ -490,7 +513,8 @@ Three checks, in this order.
    ```
 
 3. **For mbox and Apple Mail**, which keep no listing, read the newest
-   run instead: `ok` means it read everything it set out to.
+   run instead: `ok` means it ran to its end, and what failed along
+   the way is in `problems`.
 
    ```sql
    SELECT status, started_at_utc, finished_at_utc, summary
@@ -752,7 +776,7 @@ download last looked is in `coverage_checked`: at `checked_at_utc`, Slack
 had no top-level message in that conversation newer than its spans,
 because a walk reached the top or `client.counts` showed nothing newer
 (`client.counts` skips a join or leave notice, which the next walk picks
-up). The time is this machine's clock as the sync began, so it errs early. A
+up). The time is when the sync was asked for, before the walk began, so it errs early. A
 conversation that fell behind keeps its older time: a DM closed in the
 sidebar between its daily checks, a walk that failed, a sync stopped
 before reaching it. With `context_after` set, a stretch has a top of its
@@ -818,8 +842,9 @@ name, not its id: `listing:conversations.history <name>`.
 Run each against `<data_root>/<id>/ingest/entities.doltlite_db` with
 `datalib-doltlite -readonly`.
 
-1. **The last sync's outcome.** `ok` means it read everything it set
-   out to; `partial` means it stopped early.
+1. **The last sync's outcome.** `ok` means it ran to its end (what
+   failed along the way is in `problems`); `partial` means it stopped
+   early.
 
    ```sql
    SELECT run_id, started_at_utc, status, summary FROM sync_runs
@@ -887,7 +912,10 @@ Run each against `<data_root>/<id>/ingest/entities.doltlite_db` with
 
 5. **Files without bytes, and authors not yet named.** With `media`
    on, a `slack_attachments` row with no `blake3` is owed, unless a
-   `problems` row says it is over the size limit.
+   `problems` row says it is over the size limit. A file over the limit
+   that a person asked for in the app (**Fetch this file** on its
+   placeholder in a document) is downloaded by the next run whatever
+   its size.
 
    ```sql
    SELECT (SELECT count(*) FROM slack_attachments WHERE blake3 IS NULL) AS files_owed,
@@ -1003,7 +1031,7 @@ Which files each message carries, and where their bytes are in
 | `id` | `<message id>#<file id>` |
 | `message_uuid` | the `messages.id` |
 | `file_id` | Slack's file id, `F…` |
-| `blake3` | the `cas_objects.blake3` holding the bytes; NULL until they are stored, or when `media` is off or the file is over the size limit |
+| `blake3` | the `cas_objects.blake3` holding the bytes; NULL until they are stored, or when `media` is off or the file is over the size limit and nobody asked for it |
 
 ### `channel_read_states`
 
@@ -1210,8 +1238,9 @@ Open the raw store with
      FROM sync_runs ORDER BY run_id DESC LIMIT 1
    ```
 
-   `ok` means the run read everything it set out to; `partial`,
-   `error` or `interrupted` means it did not.
+   `ok` means the run went through everything it set out to, though
+   a listing that failed along the way shows only in `problems`;
+   `partial`, `error` or `interrupted` means it did not.
 
 ### `accounts`
 
@@ -1708,8 +1737,10 @@ payload is replaced without moving the stamp. `held_version` is not used.
 
 ### Is the copy complete?
 
-1. **Problems.** A day whose request failed leaves a `listing:entries`
-   row (an error). Several failed days share that one row, and its
+1. **Problems.** A day whose request failed, or whose answer had no
+   `list` of entries or held an entry with no numeric `Pdt`, leaves a
+   `listing:entries` row (an error), and that day is not recorded as
+   read. Several failed days share that one row, and its
    `sample` names only one of them; use the `coverage` query below to
    list them all. `phase:entries` means no child has a birthday and
    `since` is not set, so nothing was read. A refused session fails the
@@ -1742,7 +1773,8 @@ payload is replaced without moving the stamp. `held_version` is not used.
    ```
 
 3. **The last run.** The newest `sync_runs` row's `status` is `ok` when
-   it read every day it set out to; `partial` when it stopped early.
+   it went through every day it set out to (a day that failed shows
+   only in `problems`); `partial` when it stopped early.
 
    ```sql
    SELECT started_at_utc, status, summary FROM sync_runs ORDER BY run_id DESC LIMIT 1;
@@ -3176,9 +3208,9 @@ Run each against `<data_root>/<id>/ingest/entities.doltlite_db` with
 messages; what is owed is the part of each conversation from `since` up
 to its newest message that `coverage` does not hold.
 
-1. **The last sync's outcome.** `ok` means it read everything it set
-   out to; `partial` that it stopped early; `error` that it failed (a
-   refused sign-in ends the run).
+1. **The last sync's outcome.** `ok` means it ran to its end (what
+   failed along the way is in `problems`); `partial` that it stopped
+   early; `error` that it failed (a refused sign-in ends the run).
 
    ```sql
    SELECT run_id, started_at_utc, status, summary FROM sync_runs
@@ -3228,7 +3260,10 @@ to its newest message that `coverage` does not hold.
    query returning nothing.
 
 4. **Files without bytes.** With `media` on, a row with no `blake3` is
-   owed, unless a `problems` row says it is over the size limit.
+   owed, unless a `problems` row says it is over the size limit. A file
+   over the limit that a person asked for in the app (**Fetch this
+   file** on its placeholder in a document) is downloaded by the next
+   run whatever its size.
 
    ```sql
    SELECT count(*) AS files_owed FROM discord_attachments WHERE blake3 IS NULL;
@@ -3314,7 +3349,7 @@ where their bytes are in `blobs.sqlite`.
 | `id` | `<message key>#<attachment id>` |
 | `message_key` | the `messages.id` |
 | `attachment_id` | Discord's attachment id |
-| `blake3` | the `cas_objects.blake3` holding the bytes; NULL until they are stored, or when `media` is off or the file is over the size limit |
+| `blake3` | the `cas_objects.blake3` holding the bytes; NULL until they are stored, or when `media` is off or the file is over the size limit and nobody asked for it |
 
 ### `coverage`
 
@@ -4376,7 +4411,7 @@ shows and any exports.
 | a revision id | `revisions.id` is `<file id>#<revision id>`; `captures.head_revision_id` is the bare revision id |
 | a comment id (the `disco=` in a comment's link) | `comments.id` is `<file id>#<comment id>` |
 | a reply id | inside its thread's `comments.payload`, `$.replies[*].id` |
-| a folder id | `folders.id`, and in `$.parents` of `files`, `file_parents` and `folders` payloads |
+| a folder id | `folders.id`, and in `$.parents` of `files`, `file_parents` and `folders` payloads; a folder a shortcut is in, in `$.shortcuts[*].parents` of `file_parents` |
 | a shared drive id | `drives.id`; it is also the id of that drive's root folder, so top folders name it as their parent |
 | a blob's blake3 hash | `capture_parts.blake3`, `revision_exports.blake3`, and `cas_objects.blake3` in `blobs.sqlite` |
 
@@ -4464,6 +4499,9 @@ stored copy is of.
      that Drive no longer has (a warning);
    - `listing:files`, `listing:folders`, `listing:drives`: a listing
      that stopped part-way, or that Drive itself called incomplete;
+   - `listing:shortcuts`: the shortcut listing stopped part-way, so
+     that run wrote no `file_parents` row, and each file's folders are
+     as an earlier run left them;
    - `phase:google-docs`, `phase:google-sheets`, `phase:google-slides`,
      `phase:revision exports`: a kind or a pass that stopped, often a
      sign-in missing or refused for that service;
@@ -4512,7 +4550,8 @@ stored copy is of.
    attempted yet, cannot be seen from the store.
 
 3. **The last run.** The newest `sync_runs` row: `status` `ok` means it
-   listed everything and tried every owed file; its `summary` counts
+   went through every listing and tried every owed file (a listing that
+   failed shows only in `problems`); its `summary` counts
    `owed`, `captured`, `failed` and `left` (owed files a stop or a
    give-up left for the next sync).
 
@@ -4610,10 +4649,18 @@ One row per shared drive the account belongs to, listed every sync.
 
 One row per file the listing named, written every sync, so a move shows at the next sync without fetching the file again.
 
+Drive puts a file in one folder only; a person who keeps it in a second
+folder makes a shortcut there, and a file shared with the account is
+often reached only through a shortcut in My Drive. Each run lists every
+shortcut not in the trash, and keeps each one that points at a mirrored
+file on that file's row. A shortcut to a folder, or to a file this
+source does not mirror, is counted in the run's summary (`shortcuts`)
+and kept nowhere.
+
 | column | what it holds |
 |---|---|
 | `id` | the Drive file id |
-| `payload` | `{id, parents}` from the newest listing that named the file, `parents` sorted; no `parents` for a file in no folder |
+| `payload` | `{id, parents}` from the newest listing that named the file, `parents` sorted; no `parents` for a file in no folder. `shortcuts`, where any point at the file: `[{id, parents}]`, one per shortcut: the shortcut's own id and the folder it is in, sorted by that id |
 
 ## Google Takeout (`google_takeout`)
 
@@ -4729,7 +4776,7 @@ run status to read. Check three things.
    | `record:files:<path>` | a file of the export would not open |
    | `skipped:<feed>:<hash>` | an entry read and not stored, or a file that would not read or parse; `sample` says which |
    | `skipped:unread_files:<hash>` (warning) | a kind of file no feed of this source reads |
-   | `chat_attachments:…`, `gemini_attachments:…` | an attachment the export does not hold (`not_found`) or that would not read |
+   | `chat_attachments:…`, `gemini_attachments:…` | an attachment the export does not hold (`not_found`; for Chat, also one whose name matches several numbered files, `x.jpg` and `x(1).jpg`, with nothing saying which is its) or that would not read |
    | `maps_photos:<file>` | a Maps photo whose media is missing or would not read |
 
 2. **Attachments with no bytes**, the one thing a later sync can still
@@ -4743,8 +4790,15 @@ run status to read. Check three things.
                                  WHERE f.photo_id = p.id AND f.blake3 IS NOT NULL);
    ```
 
-   A Voice attachment that is missing has no row at all; it shows only
-   as a `skipped:google_voice:…` warning.
+   A Voice attachment that is missing, or whose name matches several
+   numbered files, has no row at all; it shows only as a
+   `skipped:google_voice:…` warning.
+
+   Google changes a file's name on its way into the export: `?` and `%`
+   become `_`, a long name is cut short with its extension kept, a name
+   with no extension gets one, and names that come out the same are
+   numbered. Chat and Voice attachments are found through those changes;
+   a numbered file is never guessed at.
 
 3. **That the last sync ran to its end.** The store's newest commit
    message is the last download's summary, and names the feeds that
@@ -4801,7 +4855,7 @@ whether or not it is held.
 | `id` | `<message id>#<attachment>` |
 | `message_id` | the message, `chat_messages.id` |
 | `attachment` | `<message id>/<export_name>`, the file's name as `attached_files[].export_name` gives it under the message that names it, since two groups' files can share a name |
-| `blake3` | the key of its bytes in `blobs.sqlite`; NULL when the export does not hold the file or it would not read |
+| `blake3` | the key of its bytes in `blobs.sqlite`; NULL when the export does not hold the file, its name matches several numbered files, or it would not read |
 
 ### `gemini_activity`
 
@@ -4980,7 +5034,9 @@ answered with, in order. Every table is just `id` and `payload`.
 
 A meeting is held at the `updated_at` the listing named
 (`meetings_bookkeeping.held_version`); a sync fetches a meeting again
-only when that moves.
+only when that moves. The listing names every meeting from `since` on,
+with no end date, so a meeting scheduled for later is listed too and
+can be held before it has notes or a transcript.
 
 **Meetings and when they were:**
 
@@ -6343,7 +6399,8 @@ Nothing is set aside in `volatile_payload` for this source.
    whether a page is under a root takes walking `tree` up to a root.
 
 4. **The last run.** The newest `sync_runs` row's `status`: `ok` when it
-   reached everything; `partial` when it stopped early.
+   ran to its end (what failed along the way is in `problems`);
+   `partial` when it stopped early.
 
    ```sql
    SELECT started_at_utc, status, summary FROM sync_runs ORDER BY run_id DESC LIMIT 1;
@@ -6969,7 +7026,7 @@ otherwise.
 
    - `file:sms_backup_restore/xml:<path>` with `outcome = 'dropped'`: that backup file did not parse, or is XML but not a backup, so none of its records are in the copy. With `outcome = 'nulled'` (a warning): the file is read, but some MMS parts in it held no media.
    - `listing:file <path>`: the file could not be opened; it is read again on the next run.
-   - `listing:files`: the folder walk hit an entry it could not read.
+   - `listing:files`: the folder walk hit an entry it could not read, or a link, which it does not follow. Nothing was deleted that run.
    - `record:files:<path>`: a file the scan found and could not open.
    - `listing:removed_records`: files were removed or rewritten but some file could not be read, so no deletion was made; the copy may still hold messages that no backup holds.
    - `sms_attachments:<id>`: one MMS part whose bytes did not decode; the message is there without it.

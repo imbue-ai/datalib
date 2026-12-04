@@ -282,7 +282,11 @@ runner sets it to zero. When you end short of done (stopped, or failed,
 which the Manage row and `datalib-pipeline status` show; when you succeed you
 owe nothing. So a download that gives up with work left must end
 `incomplete`, not succeed. Every series you report is charted on the
-group's sync dashboard.
+group's sync dashboard except five, which the run store keeps only the
+newest value of, since a step reports them once, as it ends:
+`sql_runs_total`, `sql_rows_total`, `sql_rows_scanned_total`,
+`sql_microseconds_total` and `sql_loop_rows_scanned_total`
+(`datalib_metrics::REPORTED_AT_END`).
 
 When what you count varies a great deal in how long each takes (one
 document a message, the next a coding session of thousands), say it in
@@ -412,7 +416,12 @@ its `.doltlite_db` files, which change at every seal and would be
 reopened on every refresh: it counts the `problems` metric you last
 reported in this run instead
 (§"stdout: the event protocol"), so a step that keeps its problems in
-one reports that whole-store count each time it seals. A step with no store of its own keeps them in
+one reports that whole-store count each time it seals. The problems
+grid and a document's banner read neither: they read a copy of every
+step's rows that the `unified_grid_and_search_index` step makes at the
+end of each of its runs, so a problem of a step the index does not read
+(an `embed`, a package's step) shows there only after the index next
+runs. A step with no store of its own keeps them in
 `problems.sqlite` there, and either writes that file itself or sends two
 kinds of line and lets the runner write it:
 
@@ -643,7 +652,7 @@ it:
 | --- | --- | --- |
 | `--reset` | someone resets the step | the runner deletes `<data_root>/<id>/` itself |
 | `--prepare` | each time the runner starts, before the step's first run | nothing |
-| `--compact`, `--collect` | someone asks to compact the library | nothing |
+| `--compact`, `--collect` | someone asks to compact the library; `--compact` also once an upgrade has run the step again | nothing |
 | `--check` | someone saves a config, or runs `datalib-pipeline check` | the step's params are not checked before it runs |
 
 ## Reset
@@ -842,7 +851,10 @@ out: it runs the command of every step that takes the verbs once, to
 give back the disk its store holds, with
 `--compact` appended when old versions of derived data are to be
 dropped (`--drop-old-versions-on-derived-data`,
-`"drop_old_versions_on_derived_data": true`), else `--collect`. Nothing
+`"drop_old_versions_on_derived_data": true`), else `--collect`. Once an
+upgrade has run steps again to rebuild what they wrote, the loop writes
+such a row itself, a compaction of every one of those steps whose
+program takes `--compact` (`dag/README.md` §"Upgrading a root"). Nothing
 that reads a store may be reading it while it is rewritten: the loop
 stops and does not start the steps it runs this way, or any step that
 reads them, until it is done (`dag/README.md`
@@ -1015,7 +1027,11 @@ to that folder, and in the environment:
 - `DATALIB_DAG_INPUTS`, for a step that reads another (a render reads
   `<group>/ingest`);
 - `DATALIB_DAG_PARAMS`, the params as JSON, shaped as the step's
-  `params` table would be.
+  `params` table would be;
+- optionally `DATALIB_DAG_NOW`, the instant (RFC 3339 with an offset) a
+  download stamps the rows it writes with, `sync_runs`' start and end
+  included; left out, the step reads its clock once, to the second, as
+  it starts.
 
 It runs as `datalib-step run <function> <type>`, such as
 `datalib-step run ingest slack`. The step checkpoints as it goes and

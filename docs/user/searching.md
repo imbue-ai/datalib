@@ -107,7 +107,12 @@ it with `id:` (below).
 What the words and the meaning search over is each item drawn plainly:
 who wrote it (with their address, where it is an email or a phone
 number), to whom, when, its labels, then what it says, with links as
-their text. `datalib-step index-text <data root> --source <id>` prints it
+their text. A page that is not a conversation (a file, a calendar's
+event, a contact's card) opens with a line naming its source, then a
+line for where it sits and one for each place it is filed under
+(`In: Bridge › Senior Staff (Contact Group)`), so the name of a folder,
+a calendar or a contact group finds the pages in it, by its words and
+by its meaning. `datalib-step index-text <data root> --source <id>` prints it
 for every document of a source; `--document <id>` for one, `--at
 <commit>` as it was at a commit of the source's render store, and
 `--chunks` as the pieces the meaning embeds.
@@ -156,7 +161,7 @@ thread, and a Notion comment thread, is named for its first line.
 everything under none.
 
 `project:`, `org:` and `account:` work the same way, each on its own
-kind of thing. `project:` finds a Claude, Claude Code or Codex
+kind of thing. `project:` finds a Claude, ChatGPT, Claude Code or Codex
 project, a GitHub repository or GitLab project, a Todoist project, a
 Google Takeout product (`project:"Google Chat"`) or a Facebook inbox or
 group (`project:Messenger`). `org:` finds a Claude organization, a Slack

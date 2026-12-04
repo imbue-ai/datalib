@@ -448,8 +448,9 @@ ingest driver only logs the reach.
 
 ## What the loader checks
 
-The rules sit in `datalib/backend/config/src/lib.rs` (`accept_groups`,
-`accept_steps`, `accept_programs`, `accept_applets`) and the runner's
+The rules sit in `datalib/backend/config/src/lib.rs` (`accept_packages`,
+`accept_groups`, `accept_locks`, `accept_programs`, `accept_steps`,
+`accept_applets`) and the runner's
 `datalib/backend/dag/src/graph.rs`; `datalib/backend/config/src/diagnostics.rs`
 explains the severities. A bad entry is dropped and
 the rest of the file runs. The app shows a dropped entry on its Sources
@@ -465,10 +466,11 @@ the exit code learns that part of the config never ran.
 | a top-level key | it is `checkpoint_cadence`, `render_pages`, `[modal]`, `embed_contexts` or `embed_search_index`, the shape from before `[env]` (the steps still load); an `[env]` name is not a variable name |
 | a lock | its name is not one segment, it has no slots, or it is declared twice |
 | a program | its `command` is more than one word, or it is declared twice |
+| a package | its id is not one segment, its `sha256` is not 64 lowercase hex digits, or its id is a duplicate |
 | a group | its id is not one segment, is reserved, or is a duplicate; it carries `source`, the shape from before a diff group's steps named their source's type |
 | a step | it writes `group` or `function`, or has no `command`, the shape from before every step wrote its id and its whole command; a part of its id is not one segment; its id is under `system` or `datalib_curated`, duplicated, or nested with another; its `command` is empty or has unbalanced quoting; its program is in a package directory no `[[packages]]` entry pins; its params are over 64 KiB as JSON; it holds a lock no `[[locks]]` entry declares; an input names itself |
 | a step (blocked: fix elsewhere) | its group or an input was itself dropped; an input names no step; it sits on a cycle or downstream of one |
-| an applet | its id is not a JS identifier, is `user`, or is a duplicate; its `command` is empty |
+| an applet | its id is not a lowercase JS identifier, is `user`, or is a duplicate; its `command` is empty; its program is in a package directory no `[[packages]]` entry pins |
 
 A refusal of a retired shape names the rewrite: the app makes it when
 it next reads the file, and `datalib-migrate-config` from a terminal
