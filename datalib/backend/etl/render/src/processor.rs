@@ -9,7 +9,7 @@
 //! `RenderedDocument`, it would put `datalib_schema` in front of every
 //! downloader.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -223,6 +223,13 @@ pub type DeclareCallback<'a> = dyn FnMut(&str, RenderUnitEnd<'_>) -> Result<()> 
 /// report.
 pub type ProblemsCallback<'a> = dyn FnMut(&ReadScope, &[ProblemRow]) -> Result<()> + Send + 'a;
 
+/// Where a processor reads what render units declared when they last
+/// rendered: for each unit named, the first row id it read from the
+/// table named. The render step's callback reads the render store it
+/// found the stale units in.
+pub type DeclaredCallback<'a> =
+    dyn FnMut(&[&str], &str) -> Result<HashMap<String, String>> + Send + 'a;
+
 /// What a problem report is the whole truth about, and so what it
 /// replaces in the store.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -313,6 +320,10 @@ struct ProblemsSink<'a> {
     cb: Mutex<&'a mut ProblemsCallback<'a>>,
 }
 
+struct DeclaredSource<'a> {
+    cb: Mutex<&'a mut DeclaredCallback<'a>>,
+}
+
 /// Driver-owned context handed to every [`RenderProcessor::run`].
 pub struct RenderCtx<'a> {
     /// The source's id — its group, the directory its rendered tree
@@ -345,6 +356,7 @@ pub struct RenderCtx<'a> {
     emit: DocSink<'a>,
     declare: DeclareSink<'a>,
     problems: ProblemsSink<'a>,
+    declared: Option<DeclaredSource<'a>>,
     consumed: Mutex<Option<String>>,
     /// The render units [`Self::emit_containers`] declared this run.
     containers: Mutex<HashSet<String>>,
@@ -384,6 +396,7 @@ impl<'a> RenderCtx<'a> {
             problems: ProblemsSink {
                 cb: Mutex::new(on_problems),
             },
+            declared: None,
             consumed: Mutex::new(None),
             containers: Mutex::new(HashSet::new()),
             every_container: false,
@@ -392,6 +405,37 @@ impl<'a> RenderCtx<'a> {
 
     pub fn with_page_size(self, page_size: PageSize) -> Self {
         Self { page_size, ..self }
+    }
+
+    /// Where [`Self::first_row_each_stale_unit_read`] reads: the render
+    /// store the stale render units were found in.
+    pub fn reading_declared_inputs(self, on_declared: &'a mut DeclaredCallback<'a>) -> Self {
+        Self {
+            declared: Some(DeclaredSource {
+                cb: Mutex::new(on_declared),
+            }),
+            ..self
+        }
+    }
+
+    /// For each render unit the driver found stale, the first row of
+    /// `table` it read when it last rendered; a unit that read none is
+    /// left out. A provider whose render unit key is minted from a raw
+    /// key finds that key from this row, without listing every key the
+    /// raw store holds.
+    pub fn first_row_each_stale_unit_read(&self, table: &str) -> Result<HashMap<String, String>> {
+        let Some(stale) = self.stale_render_units.filter(|s| !s.is_empty()) else {
+            return Ok(HashMap::new());
+        };
+        let Some(declared) = &self.declared else {
+            anyhow::bail!(
+                "{} render units are stale, and this run has no render store to read what they declared",
+                stale.len()
+            );
+        };
+        let units: Vec<&str> = stale.iter().map(String::as_str).collect();
+        let mut cb = declared.cb.lock().unwrap();
+        (cb)(&units, table)
     }
 
     /// A diff group's side: it names the containers above every document

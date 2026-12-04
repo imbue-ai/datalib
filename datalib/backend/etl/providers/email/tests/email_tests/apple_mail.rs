@@ -524,6 +524,7 @@ async fn images_mail_kept_aside_are_stored_and_drawn() {
         &db_path_for(&db_path),
         "star-trek-mbox",
         RawRange::cold(),
+        &Default::default(),
         &[],
     )
     .expect("open")

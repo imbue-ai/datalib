@@ -459,6 +459,9 @@ pub fn render_source(
     // The raw commit each processor rendered from, or `None` for one
     // that read no store.
     let mut consumed: Vec<Option<String>> = Vec::with_capacity(processors.len());
+    let mut on_declared = |units: &[&str], table: &str| -> Result<HashMap<String, String>> {
+        store.first_id_each_read(units, table)
+    };
     let ran = (|| -> Result<()> {
         for proc in processors {
             *running_version.lock().unwrap() = proc.render_version();
@@ -474,7 +477,8 @@ pub fn render_source(
                 &mut on_declare,
                 &mut on_problems,
             )
-            .with_page_size(page_size);
+            .with_page_size(page_size)
+            .reading_declared_inputs(&mut on_declared);
             futures::executor::block_on(proc.run(&ctx))
                 .with_context(|| format!("processor {}", proc.id()))?;
             consumed.push(ctx.consumed_commit());

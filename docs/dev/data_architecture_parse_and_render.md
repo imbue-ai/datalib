@@ -934,7 +934,14 @@ and modified rows of its primary tables, or `changed_rows` mapped
 through the rows it loads anyway where the key lives inside the payload.
 `RawRange::narrow` joins the two; `narrow_by` also hands back the stale
 keys whose raw row no longer exists, for the processor to declare with
-nothing. `fanout_query` — a change that re-renders the whole source —
+nothing. A provider whose render unit key is an id minted from a raw
+key has to find that raw key for each stale unit. Listing every key the
+store holds and minting each costs the whole store every pass, so where
+there are many, it asks `RenderCtx::first_row_each_stale_unit_read` for
+the first row of one table each stale unit declared (one seek of
+`render_inputs` per unit) and looks the key up from that row in the raw
+store. A unit whose row has left goes unnamed, and the diff names the
+key that row was under. `fanout_query` — a change that re-renders the whole source —
 is unset everywhere but email under a label filter, where a mailbox
 added, removed, renamed or moved can change which threads render at
 all. It names those columns, not the table: a mailbox row that changed

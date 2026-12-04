@@ -268,11 +268,6 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "A full render pages through every thread, by design; a narrowed pass names its threads."
 
 [[scan]]
-statement = "/* sql:slack_render.list_thread_keys */ SELECT DISTINCT thread_root_uuid FROM messages WHERE payload IS NOT NULL"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Suspect: once per render pass this reads every message's thread to place read marks, whatever changed: #1959's shape on a source it calls narrowed."
-
-[[scan]]
 statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT thread_root_uuid FROM messages WHERE thread_root_uuid IS NOT NULL ORDER BY thread_root_uuid LIMIT ?1"
 files = ["*/ingest/entities.doltlite_db"]
 why = "A full render pages through every thread, by design; a narrowed pass names its threads."

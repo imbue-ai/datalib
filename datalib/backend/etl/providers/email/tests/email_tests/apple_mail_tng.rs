@@ -206,6 +206,7 @@ async fn the_tng_mail_folder_is_copied_and_rendered() {
         &db_path_for(&db_path),
         "star-trek-mbox",
         RawRange::cold(),
+        &Default::default(),
         &[],
     )
     .expect("open")

@@ -137,7 +137,11 @@ store under `<name>/ingest/` keys every row by what the download gave,
 and the render mints the entity id from that raw key;
 [`data_architecture_ingestion.md`](data_architecture_ingestion.md#object-identity-ship-of-theseus-on-uuids)
 has the rule. A render that needs its raw key back (a render unit the
-driver named) keeps a map from id to key, as beeper's parse does.
+driver named) keeps a map from id to key, as beeper's parse does, when
+its keys are few beside its rows. Where a key is had for every few rows,
+as a thread is, it asks `RenderCtx::first_row_each_stale_unit_read` for
+the first row each stale unit read when it last rendered, and reads the
+key from that row, as Slack's and email's parses do.
 
 ### Rows Datalib itself mints
 

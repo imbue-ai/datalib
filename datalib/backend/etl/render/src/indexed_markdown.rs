@@ -1194,6 +1194,38 @@ impl IndexedMarkdownStore {
         })
     }
 
+    /// For each of `render_unit_keys`, the first row id it declared from
+    /// `table`; a unit that declared no row of it is left out. One seek
+    /// per unit.
+    pub fn first_id_each_read(
+        &self,
+        render_unit_keys: &[&str],
+        table: &str,
+    ) -> Result<HashMap<String, String>> {
+        blocking(async {
+            let mut guard = self.write_lock.acquire().await?;
+            let rows: Vec<(String, Option<String>)> = sql!(
+                "etl.render.store.first_input_id_of_each_unit",
+                "SELECT u.value,
+                        (SELECT input_id FROM render_inputs
+                          WHERE render_unit_key = u.value AND input_table = ?2 AND input_id <> ?3
+                          ORDER BY input_id LIMIT 1)
+                   FROM json_each(?1) u"
+            )
+            .query_as()
+            .bind(serde_json::to_string(render_unit_keys)?)
+            .bind(table)
+            .bind(WHOLE_TABLE)
+            .fetch_all(&mut **guard.conn())
+            .await
+            .context("the first row each render unit read from one table")?;
+            Ok(rows
+                .into_iter()
+                .filter_map(|(unit, id)| Some((unit, id?)))
+                .collect())
+        })
+    }
+
     /// Every document and node rendered under any of `render_unit_keys`, as
     /// `(render unit, its uuid)`. One query rather than one per render unit — a run
     /// declares as many render units as it rendered.
@@ -3944,6 +3976,37 @@ mod tests {
             .render_units_reading(&[Input::new("devices", "d-1")])
             .unwrap();
         assert!(stale.is_empty());
+    }
+
+    /// Each unit's first row of the table asked for, whatever else it
+    /// read; a unit that read the table whole, or not at all, names none.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn first_id_each_read_names_one_row_per_unit() {
+        let td = tempfile::tempdir().unwrap();
+        let s = store(td.path());
+        s.put_inputs(
+            "bridge",
+            &[
+                Input::new("messages", "m-2"),
+                Input::new("messages", "m-1"),
+                Input::new("users", "picard"),
+            ],
+        )
+        .unwrap();
+        s.put_inputs("holodeck", &[Input::new("users", "riker")])
+            .unwrap();
+        s.put_inputs("people", &[Input::whole_table("messages")])
+            .unwrap();
+
+        let first = s
+            .first_id_each_read(&["bridge", "holodeck", "people", "never"], "messages")
+            .unwrap();
+        assert_eq!(
+            first,
+            [("bridge".to_string(), "m-1".to_string())]
+                .into_iter()
+                .collect()
+        );
     }
 
     /// A document read a page at a time, from the start and on by each

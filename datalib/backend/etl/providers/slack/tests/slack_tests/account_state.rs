@@ -344,7 +344,7 @@ fn render_threads(
     Option<std::collections::HashSet<String>>,
     BTreeMap<String, String>,
 ) {
-    let store = datalib_etl_slack_render::render::open(raw, "src", range)
+    let store = datalib_etl_slack_render::render::open(raw, "src", range, &Default::default())
         .unwrap()
         .expect("a committed store");
     let mut docs = BTreeMap::new();
