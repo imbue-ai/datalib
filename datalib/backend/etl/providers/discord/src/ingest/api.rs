@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use datalib_etl::upstream::Upstream;
 use datalib_etl_web::http::{
-    default_retryability, latchkey_curl_classified, HttpError, HttpRequest, HttpResponse,
+    json_api_retryability, latchkey_curl_classified, HttpError, HttpRequest, HttpResponse,
     HttpService, LatchkeySettings, Retryability, WhatFailed,
 };
 
@@ -191,7 +191,7 @@ pub async fn send(req: HttpRequest, latchkey: &LatchkeySettings) -> Result<Value
 /// Discord names the wait of a rate limit in the body too, in seconds
 /// with a fraction the `Retry-After` header may not carry.
 fn retryability(resp: &HttpResponse) -> Retryability {
-    match default_retryability(resp) {
+    match json_api_retryability(resp) {
         Retryability::Retry { retry_after } => Retryability::Retry {
             retry_after: retry_after.max(body_retry_after(resp)),
         },

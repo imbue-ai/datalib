@@ -502,6 +502,7 @@ mod tests {
             } => Some(d.as_secs()),
             Retryability::Retry { retry_after: None } => panic!("no wait named for {r:?}"),
             Retryability::RetryAfterUncapped(_) => panic!("an uncapped wait for {r:?}"),
+            Retryability::Unexpected => panic!("a limit taken for a failure: {r:?}"),
             Retryability::Accept => None,
         };
         for status in [403, 429] {

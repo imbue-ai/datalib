@@ -500,7 +500,9 @@ still mirrored.
 
 Every request goes through the shared `latchkey_curl` function, which
 retries a `429` or `502`–`504`, honoring `Retry-After`, within the
-source's `download_params` give-up bounds. When it gives up, the
+source's `download_params` give-up bounds, and sends a request that met
+any other 5xx up to two more times before handing that answer back
+([`data_architecture_ingestion.md`](/docs/dev/data_architecture_ingestion.md#error-handling)). When it gives up, the
 request fails as `ClaudeError::RateLimited` and the run does no more
 requests; see the table above.
 

@@ -149,6 +149,26 @@ with `INPUT_ERROR` ("Query too complex"), and waiting never admits it.
 It fails as any other error does: the list or walk that page belongs to
 stops there for this run, with a `listing:` problem.
 
+### Linear's own failures
+
+Linear documents no failure as worth retrying, and its SDK retries
+nothing. Its SDK reads an HTTP 500 as an internal error, 502 to 504 as
+a network error, and an error whose `extensions.type` is
+`"internal error"` as Linear's own failure. The download handles them
+this way (`linear_retryability`):
+
+- **502 to 504** are retried by the shared loop until the source's
+  `download_params` give-up bounds are spent, as for every source.
+- **Any other 5xx, an error typed `"internal error"` or coded
+  `INTERNAL_SERVER_ERROR` under any status, and a 200 that is not
+  JSON** (an HTML error page) are sent again up to two more times, a
+  few seconds apart (`Retryability::Unexpected`,
+  [`data_architecture_ingestion.md`](/docs/dev/data_architecture_ingestion.md#error-handling)).
+  When the third send fails the same way, the page fails as it did
+  before these retries: a `listing:` problem, and the run goes on.
+- **An error marked `extensions.userError: true`, and every 4xx**, is
+  not sent again: it would fail the same way.
+
 ### One transaction between two seals
 
 The whole run writes through one `datalib_etl::raw_store::Batch`,
