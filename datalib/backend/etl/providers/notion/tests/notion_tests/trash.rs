@@ -136,8 +136,8 @@ async fn a_page_trashed_upstream_shows_the_note_and_a_restored_one_loses_it() {
     let went_in = run(&tape, &store, &[]).await.unwrap();
     assert_eq!(went_in.trashed_pages, 1);
     assert_eq!(
-        went_in.official_requests, 2,
-        "the search and the trash: its stamp did not move, so nothing is owed"
+        went_in.official_requests, 3,
+        "who the token acts as, the search and the trash: its stamp did not move, so nothing is owed"
     );
     assert!(flagged(&store, BRIDGE).await);
     assert!(!flagged(&store, SICKBAY).await);
@@ -162,8 +162,8 @@ async fn a_page_trashed_upstream_shows_the_note_and_a_restored_one_loses_it() {
     let came_out = run(&tape, &store, &[]).await.unwrap();
     assert_eq!(came_out.restored_pages, 1);
     assert_eq!(
-        came_out.official_requests, 3,
-        "the search, the trash, and the page itself"
+        came_out.official_requests, 4,
+        "who the token acts as, the search, the trash, and the page itself"
     );
     assert!(!flagged(&store, BRIDGE).await);
     let doc = document(&store, BRIDGE);
@@ -171,7 +171,10 @@ async fn a_page_trashed_upstream_shows_the_note_and_a_restored_one_loses_it() {
     assert!(rendered_since(&store, &in_trash).contains(BRIDGE));
 
     let quiet = run(&tape, &store, &[]).await.unwrap();
-    assert_eq!(quiet.official_requests, 2, "nothing is asked about again");
+    assert_eq!(
+        quiet.official_requests, 3,
+        "nothing is asked about again: who the token acts as, the search and the trash"
+    );
 
     goes_in(&tape, EDITED);
     run(&tape, &store, &[]).await.unwrap();
@@ -220,8 +223,8 @@ async fn a_stamp_that_moves_going_in_and_coming_out_is_an_edit() {
         "its body, at the new stamp"
     );
     assert_eq!(
-        came_out.official_requests, 4,
-        "the search, the trash, its body and its comments, and no request for the page"
+        came_out.official_requests, 5,
+        "who the token acts as, the search, the trash, its body and its comments, and no request for the page"
     );
 }
 
@@ -239,7 +242,7 @@ async fn a_page_deleted_for_good_is_asked_about_once() {
     serve_trash(&tape, None, json!([]), None);
     serve_status(&tape, &format!("{BASE}/pages/{BRIDGE}"), 404);
     let purged = run(&tape, &store, &[]).await.unwrap();
-    assert_eq!(purged.official_requests, 3);
+    assert_eq!(purged.official_requests, 4);
     assert_eq!(purged.restored_pages, 0);
     assert!(!flagged(&store, BRIDGE).await, "the trash no longer has it");
     assert_eq!(
@@ -253,7 +256,10 @@ async fn a_page_deleted_for_good_is_asked_about_once() {
     assert!(problems(&store).await.is_empty());
 
     let later = run(&tape, &store, &[]).await.unwrap();
-    assert_eq!(later.official_requests, 2, "the search and the trash");
+    assert_eq!(
+        later.official_requests, 3,
+        "who the token acts as, the search and the trash"
+    );
 }
 
 /// Search is not a promise that a listing is up to date: a page it leaves
@@ -316,8 +322,8 @@ async fn a_listing_cut_short_clears_nothing_and_says_so() {
     serve_trash(&tape, None, json!([trashed(SICKBAY, EDITED)]), Some("t2"));
     let cut = run(&tape, &store, &[]).await.unwrap();
     assert_eq!(
-        cut.official_requests, 2,
-        "the search and the first page of the trash; the tape has no second"
+        cut.official_requests, 3,
+        "who the token acts as, the search and the first page of the trash; the tape has no second"
     );
     assert!(flagged(&store, SICKBAY).await, "read before the cut");
     assert!(flagged(&store, BRIDGE).await, "not reached, so not cleared");
@@ -412,7 +418,10 @@ async fn under_roots_a_trashed_page_is_not_owed_against_its_old_stamp() {
     assert!(document(&store, BRIDGE).contains(NOTE));
 
     let after = run(&tape, &store, &[BRIDGE]).await.unwrap();
-    assert_eq!(after.official_requests, 2, "the search and the trash");
+    assert_eq!(
+        after.official_requests, 3,
+        "who the token acts as, the search and the trash"
+    );
 
     serve_trash(&tape, None, json!([]), None);
     serve_object(&tape, BRIDGE, LATER);

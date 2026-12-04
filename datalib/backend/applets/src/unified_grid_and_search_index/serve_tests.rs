@@ -1182,8 +1182,9 @@ type = "email"
 
 /// A node with no name is called by the first line of its text wherever
 /// it is shown: `/library/node` labels it as a level of the tree would
-/// (`places::label`), so a pin of it is titled by its text, not its kind
-/// (a TNG Google Doc's comment).
+/// (`places::label`), so a pin of it is titled by its text, not its kind.
+/// Every TNG node has a name, so the Drive comment threads' names are
+/// cleared in this test's copy of the index.
 #[test]
 fn a_node_with_no_name_is_called_by_its_text_alone_too() {
     use sqlx::{ConnectOptions, Connection};
@@ -1198,10 +1199,17 @@ fn a_node_with_no_name_is_called_by_its_text_alone_too() {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let mut grid = sqlx::sqlite::SqliteConnectOptions::new()
                 .filename(datalib_runtime::layout::grid_index_db(root.path()))
-                .read_only(true)
                 .connect()
                 .await
                 .unwrap();
+            datalib_sql::test_sql!(
+                "UPDATE data_nodes SET name = NULL \
+                 WHERE source_id = 'google-drive' AND kind = 'Google Doc Comment'"
+            )
+            .query()
+            .execute(&mut grid)
+            .await
+            .unwrap();
             let rows = datalib_sql::test_sql!(
                 "SELECT n.uuid, n.kind, g.preview FROM data_nodes n JOIN grid_rows g ON g.uuid = n.uuid \
                  WHERE n.source_id = 'google-drive' AND n.name IS NULL AND g.preview != ''"
@@ -1215,7 +1223,7 @@ fn a_node_with_no_name_is_called_by_its_text_alone_too() {
         });
     assert!(
         !unnamed.is_empty(),
-        "the TNG Drive corpus has a node with no name: a comment"
+        "the TNG Drive corpus has comment threads, now with no name"
     );
     let mut child = applet()
         .env(super::DATA_ROOT_ENV, root.path())

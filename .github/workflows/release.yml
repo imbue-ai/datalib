@@ -591,13 +591,12 @@ jobs:
   #
   # SUPPLY CHAIN: `tauri bundle` cannot compile, and nothing else here
   # builds: no bazel, no cargo beyond `cargo metadata`, no cache restored.
-  # use-vault-secrets exports through $GITHUB_ENV, so
-  # every later step can read the certs. So the job uses no
-  # individually-owned third-party actions (only GitHub/pnpm org actions +
-  # our own), everything is fetched BEFORE the export, which is the last
-  # setup step on purpose, and each step until the certs are blanked is
-  # plain `run:` shell. Third-party code that still runs with the certs in
-  # reach: the Tauri CLI at the version pnpm-lock.yaml names.
+  # `id-token: write` lets every step, not only the export, ask Vault for
+  # the certs, so whatever runs in this job runs with them in reach. That
+  # is GitHub's own actions and ours, the Rust toolchain rustup fetches,
+  # Apple's tools, and the Tauri CLI at the version pnpm-lock.yaml names,
+  # fetched by hash with no package manager. Each step until the certs
+  # are blanked is plain `run:` shell.
   macos-app-sign:
     name: macos-app (sign + notarize)
     needs: macos-app-compile
@@ -622,18 +621,15 @@ jobs:
           rustup default 1.99.1
           rustc --version
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          package_json_file: datalib/ui/package.json
-
-      # The Tauri CLI at the version pnpm-lock.yaml names, from the
-      # tarballs it names, install scripts off.
-      - name: Install the pinned Tauri CLI
+      # The Tauri CLI at the version pnpm-lock.yaml names, each tarball
+      # refused unless its hash is the lockfile's. No pnpm runs here.
+      - name: Fetch the pinned Tauri CLI
+        env:
+          CLI_DIR: ${{ runner.temp }}/tauri-cli
         run: |
           set -euo pipefail
-          cd datalib/tauri
-          pnpm install --frozen-lockfile --ignore-scripts
-          pnpm exec tauri --version
+          python3 -I scripts/release/fetch_tauri_cli.py datalib/tauri/pnpm-lock.yaml "$CLI_DIR"
+          node "$CLI_DIR/tauri.js" --version
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -666,6 +662,7 @@ jobs:
       - name: Sign, bundle, notarize
         env:
           REF_NAME: ${{ github.ref_name }}
+          DATALIB_TAURI_CLI: ${{ runner.temp }}/tauri-cli
         run: |
           set -euo pipefail
           export DATALIB_APP_VERSION="${REF_NAME#v}"

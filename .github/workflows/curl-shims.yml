@@ -20,6 +20,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR cancels its older run; a scheduled or dispatched run
+# runs alone.
+concurrency:
+  group: curl-shims-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   vulnerabilities:
     name: pinned curl shims have no unaccepted known vulnerability
@@ -36,12 +42,13 @@ jobs:
   # A red scheduled run notifies nobody, so it opens an issue, or comments
   # on the one already open.
   report:
+    name: open or comment on the issue for a red scheduled run
     needs: vulnerabilities
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      issues: write
+      issues: write  # open the issue, or comment on the open one
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}

@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 use crate::ingest::official::{search_body, BASE, PAGE_SIZE};
 use crate::ingest::{
-    ENTITY_ANCHOR_BLOCK, ENTITY_COMMENT, ENTITY_MARKDOWN, ENTITY_PAGE, ENTITY_USER,
+    ENTITY_ANCHOR_BLOCK, ENTITY_COMMENT, ENTITY_MARKDOWN, ENTITY_PAGE, ENTITY_SELF, ENTITY_USER,
 };
 
 pub struct NotionSynth {
@@ -262,6 +262,17 @@ impl Synthesizer for NotionSynth {
             write_fixture(
                 out_root,
                 &req_get(&format!("{BASE}/users/{id}")),
+                &json_response(&raw),
+            )?;
+            count += 1;
+        }
+
+        // /v1/users/me — who the token acts as, when one was recorded.
+        for (_, rec) in load_latest_by_key(&self.api_dir, ENTITY_SELF, key_id)? {
+            let raw = rec.get("raw").cloned().unwrap_or(Value::Null);
+            write_fixture(
+                out_root,
+                &req_get(&format!("{BASE}/users/me")),
                 &json_response(&raw),
             )?;
             count += 1;

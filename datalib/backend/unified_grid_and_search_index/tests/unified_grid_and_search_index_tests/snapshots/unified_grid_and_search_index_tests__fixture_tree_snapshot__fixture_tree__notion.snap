@@ -2,6 +2,8 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_tree_snapshot.rs
 expression: text
 ---
+People "People"  00000000-0000-806a-900d-88ea9826bbb8 [place]
+  Contact "Jean-Luc Picard"  00000000-0000-875a-b2eb-6bcaed4c1ef2 [read]
 Notion Page "Bridge Operations Handbook"  0b75b842-ba60-8131-881b-f4b981d5c44a [read] [place]
   Notion Page "Incident Log: Stardate 47988.1"  0b75b842-ba60-80f0-ab79-7448df7f2124 [read] [place]
   Notion Page "Shift Roster"  0b75b842-ba60-88dd-b090-baf44d88db59 [read] [place]

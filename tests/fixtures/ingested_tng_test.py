@@ -1372,10 +1372,10 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # name and address; the address an AI
         # chat's account names, tied to its "Me"; the address a Takeout's
         # Chat, a Drive, a LinkedIn export or a Granola account names as its
-        # owner; the number
+        # owner; the owner of Notion's token; the number
         # an SMS backup's sent MMS came from. A card marks the account
-        # (Slack, Discord, Beeper, GitHub, GitLab, Google Drive); every
-        # other source's documents name it.
+        # (Slack, Discord, Beeper, GitHub, GitLab, Google Drive, Notion);
+        # every other source's documents name it.
         # The search reads these handles as `me` (docs/dev/contacts.md).
         self.assertEqual(
             self._query(
@@ -1399,6 +1399,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "granola|email:picard@enterprise.starfleet",
                 "granola|me:self",
                 "linkedin|email:data@enterprise.starfleet.test",
+                "notion|email:jean-luc.picard@enterprise.starfleet.invalid",
                 "slack|email:picard@enterprise.starfleet",
                 "slack|slack:T_NCC1701D/U_PICARD",
                 "sms-backup-restore|me:self",
@@ -1472,6 +1473,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "gitlab",
                 "google-drive",
                 "linkedin",
+                "notion",
                 "signal",
                 "slack",
                 "tng_contacts",
