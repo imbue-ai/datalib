@@ -565,6 +565,7 @@ test("deleting the group takes every step under it", async ({ page }) => {
   await pickClaude(page);
   await nameField(page).fill("Whole Group");
   await wizard(page).getByRole("button", { name: "Add source" }).click();
+  await expect(page.getByText("Added Whole Group.")).toBeVisible({ timeout: SAVE_ANSWERED });
   await expect(groupRow(page, "whole-group")).toBeVisible();
   await expect(editor).toHaveValue(/id = "whole-group\/render_markdown"/);
 
