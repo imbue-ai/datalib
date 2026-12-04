@@ -26,89 +26,90 @@ pub async fn ingest(
     found: &RunProblems,
 ) -> Result<SnapshotCounts> {
     let mut skipped = None;
-    let n = file_checkpoint::ingest_snapshot(db.pool(), SCOPE, scan, FILE_REL, |bytes| {
-        let skipped = skipped.insert(Vec::new());
-        let html = String::from_utf8_lossy(bytes);
-        let mut rows: Vec<YoutubeWatchRow> = Vec::new();
-        let cells: Vec<&str> = mdl_html::iter_cells(&html).collect();
-        if cells.is_empty() {
-            return Err(super::unknown_layout(FILE_REL, "holds no activity cells"));
-        }
-        let mut no_link = 0;
-        for &cell in &cells {
-            let anchors = mdl_html::iter_anchors(cell);
-            // The first anchor is the video; channel anchor is second
-            // when present. We tolerate cells that only have a video.
-            let Some((video_url, video_title)) = anchors.first().cloned() else {
-                no_link += 1;
-                continue;
-            };
-            let video_id = video_id_from_url(&video_url).unwrap_or_default();
-            if video_id.is_empty() {
-                // A community post, an ad's redirect link, an account
-                // page: entries the history lists that are not videos.
+    let n =
+        file_checkpoint::ingest_snapshot(db.pool(), SCOPE, scan, FILE_REL, found.now(), |bytes| {
+            let skipped = skipped.insert(Vec::new());
+            let html = String::from_utf8_lossy(bytes);
+            let mut rows: Vec<YoutubeWatchRow> = Vec::new();
+            let cells: Vec<&str> = mdl_html::iter_cells(&html).collect();
+            if cells.is_empty() {
+                return Err(super::unknown_layout(FILE_REL, "holds no activity cells"));
+            }
+            let mut no_link = 0;
+            for &cell in &cells {
+                let anchors = mdl_html::iter_anchors(cell);
+                // The first anchor is the video; channel anchor is second
+                // when present. We tolerate cells that only have a video.
+                let Some((video_url, video_title)) = anchors.first().cloned() else {
+                    no_link += 1;
+                    continue;
+                };
+                let video_id = video_id_from_url(&video_url).unwrap_or_default();
+                if video_id.is_empty() {
+                    // A community post, an ad's redirect link, an account
+                    // page: entries the history lists that are not videos.
+                    skipped.push(SkippedRecord {
+                        entry: cell.to_string(),
+                        problem: Problem::lossy(
+                            "youtube_watch_not_a_video",
+                            Some("videoUrl".to_string()),
+                            &super::shape::url_kind(&video_url),
+                        )
+                        .severity(Severity::Warning),
+                    });
+                    continue;
+                }
+                let (channel_url, channel_title) = anchors
+                    .get(1)
+                    .cloned()
+                    .map(|(u, t)| (Some(u), Some(t)))
+                    .unwrap_or((None, None));
+                let channel_id = channel_url
+                    .as_deref()
+                    .and_then(channel_id_from_url)
+                    .map(str::to_string);
+                let when_str = mdl_html::last_timestamp_chunk(cell);
+                let when_ts = when_str.as_deref().and_then(time_parser::parse_mdl_grid);
+                let iso_for_id = when_ts
+                    .clone()
+                    .unwrap_or_else(|| when_str.clone().unwrap_or_default());
+                let id = ns_id(&format!("youtube:watch:{video_id}:{iso_for_id}"));
+                let payload = json!({
+                    "videoUrl": video_url,
+                    "videoId": video_id,
+                    "videoTitle": video_title,
+                    "channelUrl": channel_url,
+                    "channelId": channel_id,
+                    "channelTitle": channel_title,
+                    "whenStr": when_str,
+                });
+                rows.push(YoutubeWatchRow {
+                    id_and_payload: WirePayload {
+                        id,
+                        payload: payload.to_string(),
+                    },
+                    when_ts,
+                    video_id: Some(video_id),
+                    channel_id,
+                });
+            }
+            // Takeout writes such an entry for a video since removed, and a long
+            // history holds many, so they share one row.
+            if no_link > 0 {
                 skipped.push(SkippedRecord {
-                    entry: cell.to_string(),
+                    entry: "no_link".to_string(),
                     problem: Problem::lossy(
-                        "youtube_watch_not_a_video",
-                        Some("videoUrl".to_string()),
-                        &super::shape::url_kind(&video_url),
+                        "youtube_watch_no_link",
+                        None,
+                        &format!("{no_link} entries name no video, as for one since removed"),
                     )
                     .severity(Severity::Warning),
                 });
-                continue;
             }
-            let (channel_url, channel_title) = anchors
-                .get(1)
-                .cloned()
-                .map(|(u, t)| (Some(u), Some(t)))
-                .unwrap_or((None, None));
-            let channel_id = channel_url
-                .as_deref()
-                .and_then(channel_id_from_url)
-                .map(str::to_string);
-            let when_str = mdl_html::last_timestamp_chunk(cell);
-            let when_ts = when_str.as_deref().and_then(time_parser::parse_mdl_grid);
-            let iso_for_id = when_ts
-                .clone()
-                .unwrap_or_else(|| when_str.clone().unwrap_or_default());
-            let id = ns_id(&format!("youtube:watch:{video_id}:{iso_for_id}"));
-            let payload = json!({
-                "videoUrl": video_url,
-                "videoId": video_id,
-                "videoTitle": video_title,
-                "channelUrl": channel_url,
-                "channelId": channel_id,
-                "channelTitle": channel_title,
-                "whenStr": when_str,
-            });
-            rows.push(YoutubeWatchRow {
-                id_and_payload: WirePayload {
-                    id,
-                    payload: payload.to_string(),
-                },
-                when_ts,
-                video_id: Some(video_id),
-                channel_id,
-            });
-        }
-        // Takeout writes such an entry for a video since removed, and a long
-        // history holds many, so they share one row.
-        if no_link > 0 {
-            skipped.push(SkippedRecord {
-                entry: "no_link".to_string(),
-                problem: Problem::lossy(
-                    "youtube_watch_no_link",
-                    None,
-                    &format!("{no_link} entries name no video, as for one since removed"),
-                )
-                .severity(Severity::Warning),
-            });
-        }
-        super::require_some_read(FILE_REL, cells.len(), rows.len())?;
-        Ok(rows)
-    })
-    .await?;
+            super::require_some_read(FILE_REL, cells.len(), rows.len())?;
+            Ok(rows)
+        })
+        .await?;
     // `None`: the file was unchanged, and last run's rows still hold.
     if let Some(skipped) = skipped {
         found.skipped("youtube_watch_history", skipped);

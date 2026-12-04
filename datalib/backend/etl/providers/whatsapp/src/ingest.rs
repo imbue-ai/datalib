@@ -35,6 +35,7 @@ use datalib_whatsapp_backup::decrypt_file;
 
 use crate::schema_raw::{full_ddl, WaMediaFileRow, LADDER, WA_DB_CONTACTS, WA_MEDIA_FILES};
 use datalib_sql::{sql, sql_id, Sql};
+use datalib_time::IsoOffsetTimestamp;
 
 /// The plaintext attachment tree inside a WhatsApp backup, and the prefix
 /// msgstore puts on every `message_media.file_path`.
@@ -112,6 +113,7 @@ pub async fn ingest(
         cache,
         &MirrorKnobs::everything(),
         &Progress::noop(),
+        &IsoOffsetTimestamp::now_local(),
     )
     .await;
     if out.is_ok() {
@@ -128,10 +130,11 @@ pub async fn fetch(
     cache: &FingerprintCache,
     knobs: &MirrorKnobs,
     progress: &Progress,
+    now: &IsoOffsetTimestamp,
 ) -> Result<IngestSummary> {
     // The mirror has no stop to honour, so it always reads the whole backup.
     let never_stops = StopFlag::new();
-    run_problems::collecting(db.pool(), &never_stops, |found| {
+    run_problems::collecting(db.pool(), &never_stops, now, |found| {
         read_backup(backup_dir, root_key, db, cache, knobs, progress, found)
     })
     .await
@@ -616,7 +619,7 @@ mod tests {
             .await
             .expect("open fingerprint cache");
         let mut summary = IngestSummary::default();
-        let found = RunProblems::unwritten();
+        let found = RunProblems::unwritten(&IsoOffsetTimestamp::now_local());
         mirror_media_files(
             db.pool(),
             db.cas(),
@@ -760,18 +763,23 @@ mod tests {
         cache: &FingerprintCache,
         summary: &mut IngestSummary,
     ) -> Result<()> {
-        run_problems::collecting(db.pool(), &StopFlag::new(), |found| async move {
-            super::mirror_beside_msgstore(
-                backup_dir,
-                root_key,
-                db,
-                cache,
-                &Progress::noop(),
-                summary,
-                &found,
-            )
-            .await
-        })
+        run_problems::collecting(
+            db.pool(),
+            &StopFlag::new(),
+            &IsoOffsetTimestamp::now_local(),
+            |found| async move {
+                super::mirror_beside_msgstore(
+                    backup_dir,
+                    root_key,
+                    db,
+                    cache,
+                    &Progress::noop(),
+                    summary,
+                    &found,
+                )
+                .await
+            },
+        )
         .await
     }
 
@@ -1313,6 +1321,7 @@ mod tests {
             &cache,
             &MirrorKnobs::everything(),
             &Progress::noop(),
+            &IsoOffsetTimestamp::now_local(),
         )
         .await
         .expect_err("a link at msgstore fails the run");

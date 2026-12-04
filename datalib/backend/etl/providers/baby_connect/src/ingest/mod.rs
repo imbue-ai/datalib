@@ -126,7 +126,7 @@ impl Ctx<'_> {
             ));
             return Err(RunEnded::new(&e, e.upstream()).into());
         };
-        let now = IsoOffsetTimestamp::now_local();
+        let now = self.found.now().clone();
         let tx = self.writes.tx().await?;
         let n = db::write(tx, KIDS, &home.kids, &now).await?;
         s.kids = n;
@@ -137,11 +137,7 @@ impl Ctx<'_> {
     /// The first and last day to read: the configured window, else the
     /// eldest child's birthday and today.
     fn window(&self, kids: &[Value]) -> Result<Option<(NaiveDate, NaiveDate)>> {
-        let now = self
-            .opts
-            .now
-            .clone()
-            .unwrap_or_else(IsoOffsetTimestamp::now_local);
+        let now = self.found.now().clone();
         let bound = |s: &Option<String>| -> Result<Option<NaiveDate>> {
             let Some(s) = s else { return Ok(None) };
             let at = TimeBound::absolute(s, &now)?;
@@ -246,7 +242,7 @@ impl Ctx<'_> {
         }
         let entries = &day.entries;
         let users = days::users_of(answer);
-        let now = IsoOffsetTimestamp::now_local();
+        let now = self.found.now().clone();
         let recorded_as_read = day.undated.is_empty() && days::may_record_as_read(d, self.today);
         let tx = self.writes.tx().await?;
         let mut n = db::write(tx, USERS, &users, &now).await?;
@@ -266,8 +262,14 @@ impl Ctx<'_> {
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| download(opts, found))
-        .await
+    let now = opts
+        .now
+        .clone()
+        .unwrap_or_else(IsoOffsetTimestamp::now_local);
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
+        download(opts, found)
+    })
+    .await
 }
 
 async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
@@ -277,10 +279,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
         "until": opts.sync.until,
     });
     let run = DownloadRun::start(&found, db.pool(), &run_config).await?;
-    let now = opts
-        .now
-        .clone()
-        .unwrap_or_else(IsoOffsetTimestamp::now_local);
+    let now = found.now().clone();
     let today = days::day(&now.to_rfc3339()).expect("an RFC 3339 stamp starts with its day");
     let mut ctx = Ctx {
         opts: &opts,

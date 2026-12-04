@@ -57,6 +57,7 @@ impl DataProcessor for AirvisualIngest {
                 cache: FingerprintCache::open(&fingerprint_cache::default_cache_path()?).await?,
                 progress: ctx.progress.clone(),
                 control: ctx.control.clone(),
+                now: ctx.run_now()?,
             })
             .await?;
             Ok(format!(

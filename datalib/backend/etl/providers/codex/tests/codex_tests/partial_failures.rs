@@ -64,6 +64,7 @@ impl Env {
             cache: self.cache.clone(),
             progress: Progress::default(),
             control: DownloadControl::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         })
         .await
     }

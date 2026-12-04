@@ -57,7 +57,7 @@ pub async fn ingest(
         None => Some(scan.read(f).await?).filter(|r| prev.get(&f.rel) != Some(&r.file.blake3)),
     };
     let Some(read) = read else {
-        let blobs_stored = retry_unfetched_attachments(db, &cell_dir).await?;
+        let blobs_stored = retry_unfetched_attachments(db, &cell_dir, found.now()).await?;
         return Ok(GeminiSummary {
             blobs_stored,
             ..GeminiSummary::default()
@@ -119,16 +119,16 @@ pub async fn ingest(
 
     // The attachments land before the file is stamped: a flush that fails
     // leaves the file to be read again.
-    let blobs_stored = flush(db, &mut acc).await?;
+    let blobs_stored = flush(db, &mut acc, found.now()).await?;
 
     // The file is the whole activity log, so what it no longer lists is gone.
     let keep: HashSet<String> = rows.iter().map(|r| r.id_and_payload.id.clone()).collect();
-    let now = IsoOffsetTimestamp::now_local();
+    let now = found.now();
     let mut tx = db.pool().begin().await.context("begin gemini_apps tx")?;
-    bulk_upsert_in_tx(&mut tx, &rows, &now).await?;
+    bulk_upsert_in_tx(&mut tx, &rows, now).await?;
     let gone = prune::prune_scope_in_tx(&mut tx, "gemini_activity", &[], &keep).await?;
     prune::delete_owned_in_tx(&mut tx, "gemini_attachments", "activity_id", &gone).await?;
-    file_checkpoint::record_file(&mut tx, SCOPE, &read.file).await?;
+    file_checkpoint::record_file(&mut tx, SCOPE, &read.file, now).await?;
     tx.commit().await.context("commit gemini_apps tx")?;
     prune::record("gemini_activity", keep.len() + gone.len(), gone.len());
     found.skipped("gemini_apps", skipped);
@@ -328,9 +328,13 @@ fn on_disk(dir: &Path, file_name: &str) -> Option<PathBuf> {
 }
 
 /// Returns how many blobs it stored.
-async fn flush(db: &RawDb, acc: &mut CasEdgeAccumulator) -> Result<usize> {
+async fn flush(
+    db: &RawDb,
+    acc: &mut CasEdgeAccumulator,
+    now: &IsoOffsetTimestamp,
+) -> Result<usize> {
     let blobs_stored = acc.fetched_len();
-    acc.flush(db.pool(), db.cas(), |owning, ref_id, blake3| {
+    acc.flush(db.pool(), db.cas(), now, |owning, ref_id, blake3| {
         GeminiAttachmentRow {
             id: GeminiAttachmentRow::pk_recipe(owning, ref_id),
             activity_id: owning.to_string(),
@@ -344,7 +348,11 @@ async fn flush(db: &RawDb, acc: &mut CasEdgeAccumulator) -> Result<usize> {
 
 /// An unchanged activity file is not read again, so this is the only
 /// retry an attachment that did not read gets.
-async fn retry_unfetched_attachments(db: &RawDb, cell_dir: &Path) -> Result<usize> {
+async fn retry_unfetched_attachments(
+    db: &RawDb,
+    cell_dir: &Path,
+    now: &IsoOffsetTimestamp,
+) -> Result<usize> {
     let unfetched: Vec<(String, String)> = sql!(
         "google_takeout.list_gemini_attachments_unfetched",
         "SELECT activity_id, attachment FROM gemini_attachments WHERE blake3 IS NULL"
@@ -362,7 +370,7 @@ async fn retry_unfetched_attachments(db: &RawDb, cell_dir: &Path) -> Result<usiz
             attach(&mut acc, cell_dir, activity_id, file_name);
         }
     }
-    flush(db, &mut acc).await
+    flush(db, &mut acc, now).await
 }
 
 fn guess_content_type(path: &Path) -> Option<String> {

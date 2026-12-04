@@ -138,8 +138,9 @@ pub async fn hold(
     table: &str,
     key: &str,
     version: Option<&str>,
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
-    datalib_etl::doltlite_raw::record_object_attempt(tx, table, key, None).await?;
+    datalib_etl::doltlite_raw::record_object_attempt(tx, table, key, None, now).await?;
     set_held_version(tx, table, key, version).await
 }
 
@@ -553,18 +554,21 @@ async fn write_in<T: Send, F: Fetcher<T>>(
     done: &mut Drained,
 ) -> Result<()> {
     f.store(tx, answered).await?;
+    let now = l.found.now();
     for a in answered {
         let key = a.listed.key.as_str();
         let version = a.listed.version.as_deref();
         match &a.outcome {
             Outcome::Got(_) => {
-                hold(tx, l.table, key, version).await?;
+                hold(tx, l.table, key, version, now).await?;
                 done.got += 1;
             }
             Outcome::Unusable(_, reason, said) => {
-                hold(tx, l.table, key, version).await?;
-                datalib_etl::doltlite_raw::record_object_unusable(tx, l.table, key, *reason, said)
-                    .await?;
+                hold(tx, l.table, key, version, now).await?;
+                datalib_etl::doltlite_raw::record_object_unusable(
+                    tx, l.table, key, *reason, said, now,
+                )
+                .await?;
                 done.got += 1;
             }
             Outcome::Gone => {
@@ -572,12 +576,14 @@ async fn write_in<T: Send, F: Fetcher<T>>(
                 done.gone += 1;
             }
             Outcome::Failed(said) => {
-                datalib_etl::doltlite_raw::record_object_error(tx, l.table, key, said).await?;
+                datalib_etl::doltlite_raw::record_object_error(tx, l.table, key, said, now).await?;
                 done.failed += 1;
             }
             Outcome::Skipped(reason, said) => {
-                datalib_etl::doltlite_raw::record_object_skipped(tx, l.table, key, *reason, said)
-                    .await?;
+                datalib_etl::doltlite_raw::record_object_skipped(
+                    tx, l.table, key, *reason, said, now,
+                )
+                .await?;
                 done.skipped += 1;
             }
         }
@@ -619,6 +625,7 @@ mod tests {
     use std::sync::Mutex;
 
     use datalib_sql::test_sql;
+    use datalib_time::IsoOffsetTimestamp;
     const T: &str = "things";
 
     async fn store_at(dir: &tempfile::TempDir) -> SqlitePool {
@@ -778,7 +785,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let pool = store_at(&d).await;
         let stop = StopFlag::new();
-        let found = RunProblems::unwritten();
+        let found = RunProblems::unwritten(&IsoOffsetTimestamp::now_local());
         let l = a_loop(&pool, &stop, &found, 10, 0);
         let listing = || {
             vec![
@@ -814,7 +821,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let pool = store_at(&d).await;
         let stop = StopFlag::new();
-        let found = RunProblems::unwritten();
+        let found = RunProblems::unwritten(&IsoOffsetTimestamp::now_local());
         let l = a_loop(&pool, &stop, &found, 10, 0);
         let listing = || vec![listed("picture", None), listed("log", Some("v1"))];
         drain(
@@ -844,7 +851,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let pool = store_at(&d).await;
         let stop = StopFlag::new();
-        let found = RunProblems::unwritten();
+        let found = RunProblems::unwritten(&IsoOffsetTimestamp::now_local());
         let l = a_loop(&pool, &stop, &found, 10, 0);
         let listing: Vec<Listed> = ["picard", "riker", "worf", "data", "troi", "crusher"]
             .iter()
@@ -917,7 +924,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let pool = store_at(&d).await;
         let stop = StopFlag::new();
-        let found = RunProblems::unwritten();
+        let found = RunProblems::unwritten(&IsoOffsetTimestamp::now_local());
         let mut l = a_loop(&pool, &stop, &found, 1, 0);
         l.flush = 100;
         let listing: Vec<Listed> = ["a", "b", "c", "d"]
@@ -957,7 +964,7 @@ mod tests {
             .map(|k| listed(k, Some("v1")))
             .collect();
 
-        let found = RunProblems::unwritten();
+        let found = RunProblems::unwritten(&IsoOffsetTimestamp::now_local());
         let l = a_loop(&pool, &stop, &found, 1, 2);
         let mut f = Scripted::all_got();
         f.batch_error = Some(|| BatchError::Batch(anyhow::anyhow!("HTTP 503")));
@@ -974,7 +981,7 @@ mod tests {
         assert!(phases[0].detail.contains("2 left"), "{}", phases[0].detail);
         assert_eq!(problems(&pool).await.len(), 2);
 
-        let found = RunProblems::unwritten();
+        let found = RunProblems::unwritten(&IsoOffsetTimestamp::now_local());
         let l = a_loop(&pool, &stop, &found, 1, 0);
         let mut f = Scripted::all_got();
         f.batch_error = Some(|| BatchError::Terminal(anyhow::anyhow!("HTTP 401")));
@@ -983,7 +990,7 @@ mod tests {
         assert!(drained.terminal.unwrap().contains("HTTP 401"));
         assert_eq!(found.run_problems().len(), 1);
 
-        let found = RunProblems::unwritten();
+        let found = RunProblems::unwritten(&IsoOffsetTimestamp::now_local());
         let l = a_loop(&pool, &stop, &found, 1, 0);
         let mut f = Scripted::all_got();
         f.batch_error = Some(|| BatchError::Abort(anyhow::anyhow!("the store is read-only")));
@@ -999,7 +1006,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let pool = store_at(&d).await;
         let stop = StopFlag::new();
-        let found = RunProblems::unwritten();
+        let found = RunProblems::unwritten(&IsoOffsetTimestamp::now_local());
         let mut l = a_loop(&pool, &stop, &found, 1, 0);
         l.concurrency = 4;
         l.flush = 3;
@@ -1025,7 +1032,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let pool = store_at(&d).await;
         let stop = StopFlag::new();
-        let found = RunProblems::unwritten();
+        let found = RunProblems::unwritten(&IsoOffsetTimestamp::now_local());
         let l = a_loop(&pool, &stop, &found, 1, 0);
         let f = Scripted::all_got().with("k2", Answer::Silent);
         let asked = vec![listed("k1", Some("v1")), listed("k2", Some("v1"))];
@@ -1068,7 +1075,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let pool = store_at(&d).await;
         let stop = StopFlag::new();
-        let found = RunProblems::unwritten();
+        let found = RunProblems::unwritten(&IsoOffsetTimestamp::now_local());
         let l = a_loop(&pool, &stop, &found, 1, 0);
         let listing: Vec<Listed> = ["a", "b", "c"]
             .iter()
@@ -1143,7 +1150,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let pool = store_at(&d).await;
         let stop = StopFlag::new();
-        let found = RunProblems::unwritten();
+        let found = RunProblems::unwritten(&IsoOffsetTimestamp::now_local());
         let mut l = a_loop(&pool, &stop, &found, 1, 0);
         l.flush = 100;
         l.flush_bytes = 10;

@@ -121,10 +121,9 @@ impl RawDb {
         tx: &mut Transaction<'_, Sqlite>,
         rows: &[super::schema_raw::OrgRow],
         now: &IsoOffsetTimestamp,
-        run_now: &IsoOffsetTimestamp,
     ) -> Result<()> {
         bulk_upsert_in_tx(tx, rows, now).await?;
-        record_sweep_in_tx(tx, super::ORGS_SWEEP_KEY, run_now).await
+        record_sweep_in_tx(tx, super::ORGS_SWEEP_KEY, now).await
     }
 
     /// The `orgs` rows we already have, as raw payloads — what a warm
@@ -149,6 +148,7 @@ impl RawDb {
         &self,
         tx: &mut Transaction<'_, Sqlite>,
         rows: &[ProjectUpsert],
+        now: &IsoOffsetTimestamp,
     ) -> Result<()> {
         let built: Vec<ProjectRow> = rows
             .iter()
@@ -165,7 +165,7 @@ impl RawDb {
             .collect();
         bulk_upsert_entity_in_tx(tx, &built).await?;
         for p in rows {
-            owed::hold(tx, PROJECTS, &p.uuid, p.updated_at.as_deref()).await?;
+            owed::hold(tx, PROJECTS, &p.uuid, p.updated_at.as_deref(), now).await?;
         }
         Ok(())
     }
@@ -180,7 +180,6 @@ impl RawDb {
         project_uuid: &str,
         docs: &[Value],
         now: &IsoOffsetTimestamp,
-        run_now: &IsoOffsetTimestamp,
     ) -> Result<usize> {
         let mut rows: Vec<ProjectDocRow> = Vec::with_capacity(docs.len());
         for doc in docs {
@@ -213,7 +212,7 @@ impl RawDb {
         .execute(&mut **tx)
         .await
         .with_context(|| format!("list the docs of {project_uuid}"))?;
-        record_sweep_in_tx(tx, &super::project_docs_sweep_key(project_uuid), run_now).await?;
+        record_sweep_in_tx(tx, &super::project_docs_sweep_key(project_uuid), now).await?;
         Ok(rows.len())
     }
 
@@ -1051,7 +1050,7 @@ mod tests {
         let db = RawDb::open(&d.path().join("a.doltlite_db")).await.unwrap();
         {
             let mut tx = db.pool().begin().await.unwrap();
-            db.store_orgs(&mut tx, &[make_org("org-a", "A Org")], &now(), &now())
+            db.store_orgs(&mut tx, &[make_org("org-a", "A Org")], &now())
                 .await
                 .unwrap();
             tx.commit().await.unwrap();
@@ -1138,7 +1137,7 @@ mod tests {
         let db = RawDb::open(&d.path().join("a.doltlite_db")).await.unwrap();
         let mut tx = db.pool().begin().await.unwrap();
         for id in ["stub-gone", "stub-listed"] {
-            dr::record_object_error(&mut tx, "conversations", id, "HTTP 500")
+            dr::record_object_error(&mut tx, "conversations", id, "HTTP 500", &now())
                 .await
                 .unwrap();
         }
@@ -1190,7 +1189,7 @@ mod tests {
         db.store_conversation(&mut tx, &conversation("c1", &["f1", "f2"]))
             .await
             .unwrap();
-        owed::hold(&mut tx, "conversations", "c1", Some("v1"))
+        owed::hold(&mut tx, "conversations", "c1", Some("v1"), &now())
             .await
             .unwrap();
         db.store_blob(&mut tx, "c1#f1", &"ab".repeat(32))
@@ -1209,7 +1208,7 @@ mod tests {
         db.store_conversation(&mut tx, &conversation("c1", &["f1", "f3"]))
             .await
             .unwrap();
-        owed::hold(&mut tx, "conversations", "c1", Some("v2"))
+        owed::hold(&mut tx, "conversations", "c1", Some("v2"), &now())
             .await
             .unwrap();
         tx.commit().await.unwrap();

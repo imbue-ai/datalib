@@ -110,7 +110,12 @@ pub trait ObjectStore: Sync {
         data: &str,
     ) -> std::result::Result<Self::Row, String>;
 
-    async fn put(&self, tx: &mut Transaction<'_, Sqlite>, rows: &[&Self::Row]) -> Result<()>;
+    async fn put(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        rows: &[&Self::Row],
+        now: &datalib_time::IsoOffsetTimestamp,
+    ) -> Result<()>;
 
     /// Drop whatever is stored for the object at `href`. Returns how
     /// many objects went.
@@ -221,6 +226,7 @@ pub async fn sync_collection<'a, S: ObjectStore>(
             .collect(),
         stored_before: state::stored(run.pool, &ids).await?,
         counts: Default::default(),
+        now: run.found.now(),
     };
     let phase = format!("multiget {label}");
     let l = Loop {
@@ -285,10 +291,12 @@ async fn store_page<S: ObjectStore>(
             }
             Err(why) => Outcome::Unusable((), datalib_problems::Reason::NoIdentity, why),
         };
-        hold(&mut tx, id, etag, &outcome).await?;
+        hold(&mut tx, id, etag, &outcome, run.found.now()).await?;
         synced.count(stored_before.contains(id), &outcome);
     }
-    store.put(&mut tx, &rows.iter().collect::<Vec<_>>()).await?;
+    store
+        .put(&mut tx, &rows.iter().collect::<Vec<_>>(), run.found.now())
+        .await?;
     for href in &page.deleted {
         synced.deleted += store.remove(&mut tx, collection, href).await? as usize;
         state::delete_object(&mut tx, collection, href).await?;
@@ -314,10 +322,12 @@ async fn hold(
     id: &str,
     etag: Option<&str>,
     outcome: &Outcome<()>,
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
-    owed::hold(tx, RESOURCES, id, etag).await?;
+    owed::hold(tx, RESOURCES, id, etag, now).await?;
     if let Outcome::Unusable(_, reason, why) = outcome {
-        datalib_etl::doltlite_raw::record_object_unusable(tx, RESOURCES, id, *reason, why).await?;
+        datalib_etl::doltlite_raw::record_object_unusable(tx, RESOURCES, id, *reason, why, now)
+            .await?;
     }
     Ok(())
 }
@@ -353,6 +363,7 @@ struct Multiget<'a, S: ObjectStore> {
     href_of: HashMap<String, String>,
     stored_before: HashSet<String>,
     counts: Counts,
+    now: &'a datalib_time::IsoOffsetTimestamp,
 }
 
 #[async_trait]
@@ -445,7 +456,7 @@ impl<S: ObjectStore> Fetcher<Option<S::Row>> for Multiget<'_, S> {
                 .unusable
                 .fetch_add(counted.unusable, Ordering::Relaxed);
         }
-        self.store.put(tx, &rows).await
+        self.store.put(tx, &rows, self.now).await
     }
 }
 

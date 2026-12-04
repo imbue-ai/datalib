@@ -65,6 +65,7 @@ impl DataProcessor for GoogleDriveIngest {
                 api: self.api.clone(),
                 progress: ctx.progress.clone(),
                 control: ctx.control.clone(),
+                now: ctx.run_now()?,
                 sealer: Some(sealer),
             })
             .await?;

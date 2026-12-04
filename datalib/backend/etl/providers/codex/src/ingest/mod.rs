@@ -45,11 +45,14 @@ pub struct FetchOptions {
     pub cache: FingerprintCache,
     pub progress: Progress,
     pub control: DownloadControl,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
-    run_problems::collecting(&pool, &stop, |found| read_rollouts(opts, found)).await
+    let now = opts.now.clone();
+    run_problems::collecting(&pool, &stop, &now, |found| read_rollouts(opts, found)).await
 }
 
 async fn read_rollouts(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {

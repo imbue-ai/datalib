@@ -62,6 +62,8 @@ pub struct FetchOptions {
     pub no_stamp: bool,
     pub progress: Progress,
     pub control: DownloadControl,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -142,7 +144,8 @@ async fn delete_gone_cache_entries(
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
-    run_problems::collecting(&pool, &stop, |found| scan_tree(opts, found)).await
+    let now = opts.now.clone();
+    run_problems::collecting(&pool, &stop, &now, |found| scan_tree(opts, found)).await
 }
 
 async fn scan_tree(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
@@ -201,7 +204,7 @@ async fn scan_tree(opts: FetchOptions, found: RunProblems) -> Result<FetchSummar
         StampKind::NoStamp
     };
 
-    let now = datalib_time::IsoOffsetTimestamp::now_local().to_rfc3339();
+    let now = found.now().to_rfc3339();
 
     let (
         mut summary,

@@ -19,6 +19,7 @@ use tracing::info;
 
 use datalib_etl_web::coverage::{self, Span};
 use datalib_etl_web::http::LatchkeySettings;
+use datalib_time::IsoOffsetTimestamp;
 
 use super::db::{self, MessageInput, RawDb};
 use super::schema_raw::slack_thread_key;
@@ -121,6 +122,7 @@ pub(super) struct ReplySearch<'a> {
     pub team_id: &'a str,
     pub latchkey: &'a LatchkeySettings,
     pub progress: &'a datalib_etl::progress::Progress,
+    pub now: &'a IsoOffsetTimestamp,
 }
 
 impl ReplySearch<'_> {
@@ -146,7 +148,7 @@ impl ReplySearch<'_> {
         if !plan.seed.is_empty() {
             let scopes: Vec<String> = plan.seed.iter().map(|c| db::replies_scope(c)).collect();
             self.db
-                .store_reply_search_page(&[], &scopes, Some(&Span::new(since, top)))
+                .store_reply_search_page(&[], &scopes, Some(&Span::new(since, top)), self.now)
                 .await?;
         }
         for (gap, channels) in &plan.searches {
@@ -202,7 +204,7 @@ impl ReplySearch<'_> {
             let roots = self.stale_roots(&hits).await?;
             totals.roots_reread += roots.len();
             self.db
-                .store_reply_search_page(&roots, &scopes, page.covered.as_ref())
+                .store_reply_search_page(&roots, &scopes, page.covered.as_ref(), self.now)
                 .await?;
         }
         Ok(())

@@ -72,13 +72,14 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     // A scan has no stop to honour: it is a stat per unchanged file, and
     // reads only what changed.
     let never_stops = StopFlag::new();
-    run_problems::collecting(&pool, &never_stops, |found| scan_folder(opts, found)).await
+    let now = datalib_time::parse_strict(&opts.now)
+        .with_context(|| format!("parse the run's now {:?}", opts.now))?;
+    run_problems::collecting(&pool, &never_stops, &now, |found| scan_folder(opts, found)).await
 }
 
 async fn scan_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
     let db = &opts.db;
-    let now = datalib_time::parse_strict(&opts.now)
-        .with_context(|| format!("parse the run's now {:?}", opts.now))?;
+    let now = found.now().clone();
 
     let scan = file_changes_scan::list(
         &opts.cache,
@@ -136,6 +137,7 @@ async fn scan_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
                 Some(content_type),
                 CHECKPOINT_SCOPE,
                 &file.file,
+                &now,
             )
             .await?;
             summary.images += 1;

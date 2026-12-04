@@ -79,6 +79,7 @@ impl DataProcessor for FileInventoryIngest {
                 no_stamp: !self.stamp,
                 progress: ctx.progress.clone(),
                 control: ctx.control.clone(),
+                now: ctx.run_now()?,
             })
             .await?;
             Ok(format!(

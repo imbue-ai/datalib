@@ -181,6 +181,7 @@ impl Rig for Caldav {
                 ..Default::default()
             },
             sealer: None,
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         });
         playback::scope(&self.playback, download).await.map(|_| ())
     }

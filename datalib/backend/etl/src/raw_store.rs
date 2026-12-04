@@ -841,6 +841,7 @@ mod tests {
             &entities,
             &crate::stop::StopFlag::new(),
             Some(&sealer),
+            &datalib_time::IsoOffsetTimestamp::now_local(),
             |problems| async {
                 let problems = problems;
                 problems.listing("workouts", "HTTP 500");

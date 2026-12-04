@@ -38,6 +38,7 @@ use datalib_etl_web::coverage::{self, Span};
 use datalib_etl_web::http::LatchkeySettings;
 use datalib_etl_web::owed::{self, BatchError, Fetched, Fetcher, Listed, Outcome};
 use datalib_etl_web::owed_files::{File, SizeLimit};
+use datalib_time::IsoOffsetTimestamp;
 pub use db::{
     block_on_load_all, db_path_for, Enumerated, FetchTarget, LoadedMessage, LoadedRaw,
     MessageInput, OwedFile, RawDb, Thread, UserDirectoryEntry,
@@ -128,11 +129,12 @@ async fn fetch_self(
     db: &RawDb,
     progress: &datalib_etl::progress::Progress,
     latchkey: &LatchkeySettings,
+    now: &IsoOffsetTimestamp,
 ) -> Result<(String, Option<String>)> {
     progress.set_message("auth.test");
     let t0 = std::time::Instant::now();
     let resp = call(M_AUTH_TEST, &empty_params(), latchkey).await?;
-    db.upsert_workspace(&resp).await?;
+    db.upsert_workspace(&resp, now).await?;
     let team_id = resp
         .get("team_id")
         .and_then(|v| v.as_str())
@@ -163,7 +165,7 @@ pub(crate) fn conversation_types(dms: bool) -> &'static str {
     }
 }
 
-#[instrument(skip(db, progress, latchkey))]
+#[instrument(skip(db, progress, latchkey, now))]
 async fn fetch_channels(
     db: &RawDb,
     members_only: bool,
@@ -171,6 +173,7 @@ async fn fetch_channels(
     dms: bool,
     progress: &datalib_etl::progress::Progress,
     latchkey: &LatchkeySettings,
+    now: &IsoOffsetTimestamp,
 ) -> Result<Vec<FetchTarget>> {
     // Archived channels are listed whatever the config says, so each
     // stored `is_archived` follows Slack's: a listing that left them out
@@ -193,7 +196,7 @@ async fn fetch_channels(
         }
         let resp = call(M_CHANNELS, &p, latchkey).await?;
         if let Some(arr) = resp.get("channels").and_then(|v| v.as_array()) {
-            db.upsert_channels(arr).await?;
+            db.upsert_channels(arr, now).await?;
             total += arr.len();
         }
         pages += 1;
@@ -257,7 +260,7 @@ async fn fetch_users(
         }
         let resp = call(M_USERS, &p, latchkey).await?;
         if let Some(arr) = resp.get("members").and_then(|v| v.as_array()) {
-            db.upsert_users(arr).await?;
+            db.upsert_users(arr, &db::stamp(now)?).await?;
             count += arr.len();
         }
         pages += 1;
@@ -443,6 +446,7 @@ async fn store_read_states(
     db: &RawDb,
     in_scope: &HashSet<String>,
     resp: &Value,
+    now: &IsoOffsetTimestamp,
 ) -> Result<Vec<Value>> {
     let mut entries: Vec<Value> = Vec::new();
     for surface in ["channels", "mpims", "ims"] {
@@ -461,7 +465,7 @@ async fn store_read_states(
                 .cloned(),
         );
     }
-    db.upsert_read_states(&entries).await?;
+    db.upsert_read_states(&entries, now).await?;
     Ok(entries)
 }
 
@@ -577,7 +581,9 @@ async fn fetch_bookmarks(
         match listed {
             Ok(bookmarks) => {
                 stored += bookmarks.len();
-                pruned += db.replace_bookmarks(cid, &bookmarks).await?;
+                pruned += db
+                    .replace_bookmarks(cid, &bookmarks, &db::stamp(listing.now)?)
+                    .await?;
             }
             Err(e) => {
                 warn!(event = "slack_bookmarks_failed", channel = %label, error = %format!("{e:#}"), "could not list a conversation's bookmarks");
@@ -634,10 +640,12 @@ async fn fetch_account_state(
                 None => ask_counts(db, listing.now, latchkey).await?,
             };
             anyhow::Ok(match counts {
-                Optional::Answered(resp) => match store_read_states(db, &in_scope, &resp).await {
-                    Ok(entries) => Optional::Answered(entries),
-                    Err(e) => Optional::Failed(e),
-                },
+                Optional::Answered(resp) => {
+                    match store_read_states(db, &in_scope, &resp, &db::stamp(listing.now)?).await {
+                        Ok(entries) => Optional::Answered(entries),
+                        Err(e) => Optional::Failed(e),
+                    }
+                }
                 Optional::Failed(e) => Optional::Failed(e),
                 Optional::Refused { since } => Optional::Refused { since },
             })
@@ -673,7 +681,9 @@ async fn fetch_account_state(
             let listed = items.len();
             let kept = saved_items_in_scope(items, &in_scope);
             totals.saved_items = kept.len();
-            totals.pruned += db.replace_saved_items(&kept, &in_scope).await?;
+            totals.pruned += db
+                .replace_saved_items(&kept, &in_scope, &db::stamp(listing.now)?)
+                .await?;
             info!(
                 event = "slack_saved_items_listed",
                 listed,
@@ -1147,7 +1157,11 @@ impl Fetcher<Thread> for Threads<'_> {
         tx: &mut Transaction<'static, Sqlite>,
         batch: &[Fetched<Thread>],
     ) -> Result<()> {
-        let gone = self.mirror.db.store_threads(tx, batch).await?;
+        let gone = self
+            .mirror
+            .db
+            .store_threads(tx, batch, self.mirror.found.now())
+            .await?;
         self.pruned.fetch_add(gone, Ordering::Relaxed);
         let mut with_files = self.with_files.lock().expect("not poisoned");
         for f in batch {
@@ -1180,6 +1194,7 @@ fn weight(rows: &[MessageInput]) -> usize {
 struct UserLookup<'a> {
     db: &'a RawDb,
     latchkey: &'a LatchkeySettings,
+    now: &'a IsoOffsetTimestamp,
 }
 
 /// `users.info`'s user as `users.list` lists it, so a later listing of
@@ -1224,7 +1239,7 @@ impl Fetcher<Value> for UserLookup<'_> {
         tx: &mut Transaction<'static, Sqlite>,
         batch: &[Fetched<Value>],
     ) -> Result<()> {
-        self.db.store_looked_up_users(tx, batch).await
+        self.db.store_looked_up_users(tx, batch, self.now).await
     }
 }
 
@@ -1232,6 +1247,7 @@ impl Fetcher<Value> for UserLookup<'_> {
 struct BotLookup<'a> {
     db: &'a RawDb,
     latchkey: &'a LatchkeySettings,
+    now: &'a IsoOffsetTimestamp,
 }
 
 #[async_trait]
@@ -1266,7 +1282,7 @@ impl Fetcher<Value> for BotLookup<'_> {
         tx: &mut Transaction<'static, Sqlite>,
         batch: &[Fetched<Value>],
     ) -> Result<()> {
-        self.db.store_looked_up_bots(tx, batch).await
+        self.db.store_looked_up_bots(tx, batch, self.now).await
     }
 }
 
@@ -1278,7 +1294,7 @@ impl Mirror<'_> {
     /// lookup that fails is an attempt on the user's own row, owed still.
     async fn fetch_users_owed(&self, writes: &mut Batch<'_>) -> Result<owed::Drained> {
         self.db
-            .clear_errors_of_listed_users(writes.tx().await?)
+            .clear_errors_of_listed_users(writes.tx().await?, self.found.now())
             .await?;
         let owed = self.db.users_owed(writes.tx().await?).await?;
         if owed.is_empty() {
@@ -1302,6 +1318,7 @@ impl Mirror<'_> {
         let lookup = UserLookup {
             db: self.db,
             latchkey: self.latchkey,
+            now: self.found.now(),
         };
         owed::drain_into(&l, writes, owed, &lookup).await
     }
@@ -1331,6 +1348,7 @@ impl Mirror<'_> {
         let lookup = BotLookup {
             db: self.db,
             latchkey: self.latchkey,
+            now: self.found.now(),
         };
         owed::drain_into(&l, writes, owed, &lookup).await
     }
@@ -1425,7 +1443,14 @@ impl Mirror<'_> {
             });
         let pruned = self
             .db
-            .store_history_page(tx, channel_id, &rows, covered.as_ref(), enumerated.as_ref())
+            .store_history_page(
+                tx,
+                channel_id,
+                &rows,
+                covered.as_ref(),
+                enumerated.as_ref(),
+                self.found.now(),
+            )
             .await?;
 
         if short {
@@ -1767,8 +1792,11 @@ pub struct FetchSummary {
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| download(opts, found))
-        .await
+    let run_now = db::stamp(&opts.now)?;
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &run_now, |found| {
+        download(opts, found)
+    })
+    .await
 }
 
 async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
@@ -1823,7 +1851,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
         let t_setup = std::time::Instant::now();
         // Without the workspace's identity nothing below can be keyed:
         // the one failure that fails the run.
-        let (team_id, self_user_id) = fetch_self(&db, &setup, &opts.latchkey).await?;
+        let (team_id, self_user_id) = fetch_self(&db, &setup, &opts.latchkey, found.now()).await?;
         // The two listings need nothing from each other; a DM's title,
         // which needs the user directory, is worked out once both are in.
         // A listing that fails leaves the stored one.
@@ -1838,6 +1866,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
                 opts.dms,
                 &setup,
                 &opts.latchkey,
+                found.now(),
             ),
         );
         if let Err(e) = users {
@@ -1926,6 +1955,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
                 user_id,
                 latchkey: &opts.latchkey,
                 progress: &setup,
+                now: found.now(),
             };
             // The search and `client.counts` need nothing from each
             // other, so they go out together.
@@ -2018,6 +2048,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
                 team_id: &team_id,
                 latchkey: &opts.latchkey,
                 progress: &setup,
+                now: found.now(),
             };
             let mut totals = ReplySearchTotals::default();
             // A search that fails covers nothing past where it stopped,
@@ -2483,7 +2514,7 @@ async fn read_roots_outside(
         progress.set_message(&format!("{M_HISTORY} a thread root in {cid}"));
         match reply_search::read_root(team_id, cid, root, &opts.latchkey).await {
             Ok(Some(message)) => {
-                db.upsert_messages(&[message]).await?;
+                db.upsert_messages(&[message], found.now()).await?;
                 read += 1;
             }
             Ok(None) => {}

@@ -104,6 +104,7 @@ pub(crate) async fn run(playback: &Path, store: &Path, window: Option<Window>) -
         progress: Default::default(),
         control: Default::default(),
         sealer: None,
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     });
     let summary = playback::scope(playback, download)
         .await

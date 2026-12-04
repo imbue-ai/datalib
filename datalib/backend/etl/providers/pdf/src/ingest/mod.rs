@@ -81,7 +81,9 @@ async fn fetch_with(opts: FetchOptions, identify: Identify) -> Result<FetchSumma
     let pool = opts.db.pool().clone();
     // The scan has no stop to honour, so it always covers the whole tree.
     let never_stops = StopFlag::new();
-    run_problems::collecting(&pool, &never_stops, |found| {
+    let now = datalib_time::parse_strict(&opts.now)
+        .with_context(|| format!("parse the run's now {:?}", opts.now))?;
+    run_problems::collecting(&pool, &never_stops, &now, |found| {
         scan_tree(opts, found, identify)
     })
     .await
@@ -102,8 +104,7 @@ async fn scan_tree(
 
     // Written before the walk, so an interrupted scan still leaves the
     // render step able to find the tree.
-    let now = datalib_time::parse_strict(&opts.now)
-        .with_context(|| format!("parse the run's now {:?}", opts.now))?;
+    let now = found.now().clone();
     opts.db
         .write_scan_meta(
             &PdfScanMetaRow {

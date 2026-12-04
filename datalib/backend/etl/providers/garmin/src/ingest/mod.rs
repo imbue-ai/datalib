@@ -156,6 +156,8 @@ pub struct FetchOptions {
     pub progress: Progress,
     pub control: DownloadControl,
     pub sealer: Option<Sealer>,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -298,7 +300,8 @@ fn listing_start(want: &Span, held: &[Span], refresh_from: NaiveDate) -> Result<
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| {
+    let now = opts.now.clone();
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
         walk_account(opts, found)
     })
     .await
@@ -324,13 +327,14 @@ async fn walk_account(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
     // all share. The run still returns `Ok` after a failed phase: the
     // step driver commits and reports the store's problem counts only on
     // `Ok`, so `Err` here would hide the very rows that say what failed.
-    let (account, settings_failed) = fetch_account(&client, &db, &opts.control.stop).await?;
+    let (account, settings_failed) =
+        fetch_account(&client, &db, &opts.control.stop, found.now()).await?;
     if let Some(problem) = settings_failed {
         s.errors += 1;
         s.listings_failed += 1;
         found.push(problem);
     }
-    db.repair_shared_file_hashes(api.activity_files(), api.wellness_files())
+    db.repair_shared_file_hashes(api.activity_files(), api.wellness_files(), found.now())
         .await?;
     let walk = Walk {
         db: &db,
@@ -441,6 +445,7 @@ async fn fetch_account(
     client: &GarminClient,
     db: &RawDb,
     stop: &StopFlag,
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<(Account, Option<RunProblem>)> {
     let profile = match client
         .get_json("/userprofile-service/socialProfile")
@@ -489,7 +494,7 @@ async fn fetch_account(
             settings_failed = Some(RunProblem::listing("user_settings", format!("{e:#}")));
         }
     }
-    upsert(db, &rows).await?;
+    upsert(db, &rows, now).await?;
     Ok((
         Account {
             display_name,
@@ -499,13 +504,16 @@ async fn fetch_account(
     ))
 }
 
-async fn upsert<T: datalib_etl::bulk::BulkUpsertable>(db: &RawDb, rows: &[T]) -> Result<()> {
+async fn upsert<T: datalib_etl::bulk::BulkUpsertable>(
+    db: &RawDb,
+    rows: &[T],
+    now: &datalib_time::IsoOffsetTimestamp,
+) -> Result<()> {
     if rows.is_empty() {
         return Ok(());
     }
-    let now = datalib_time::IsoOffsetTimestamp::now_local();
     let mut tx = db.pool().begin().await?;
-    bulk_upsert_in_tx(&mut tx, rows, &now).await?;
+    bulk_upsert_in_tx(&mut tx, rows, now).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -715,7 +723,7 @@ impl Walk<'_> {
         }
         self.found.skipped("devices", no_id);
         let keep: HashSet<&str> = rows.iter().map(|r| r.id_and_payload.id.as_str()).collect();
-        upsert(self.db, &rows).await?;
+        upsert(self.db, &rows, self.found.now()).await?;
         self.db.prune_devices(&keep).await?;
         s.devices = rows.len();
         self.wrote(rows.len() as u64).await;
@@ -797,7 +805,7 @@ impl Walk<'_> {
                         seen.insert(r.id_and_payload.id.clone());
                     }
                     s.weigh_ins += rows.len();
-                    upsert(self.db, &rows).await?;
+                    upsert(self.db, &rows, self.found.now()).await?;
                     self.wrote(rows.len() as u64).await;
                 }
                 Err(why) => {
@@ -884,7 +892,7 @@ impl Walk<'_> {
         });
         s.activities_pruned = self
             .db
-            .store_activity_listing(&rows, enumerated.as_ref())
+            .store_activity_listing(&rows, enumerated.as_ref(), self.found.now())
             .await?;
         self.wrote(rows.len() as u64).await;
         self.activity_details_and_files(s).await
@@ -1025,7 +1033,7 @@ impl Walk<'_> {
                 });
             }
             let keep: HashSet<&str> = rows.iter().map(|r| r.id_and_payload.id.as_str()).collect();
-            upsert(self.db, &rows).await?;
+            upsert(self.db, &rows, self.found.now()).await?;
             s.items += rows.len();
             if incomplete.is_none() {
                 self.found.skipped(kind.name, no_id);

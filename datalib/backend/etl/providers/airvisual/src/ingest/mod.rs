@@ -52,6 +52,8 @@ pub struct FetchOptions {
     pub cache: FingerprintCache,
     pub progress: Progress,
     pub control: DownloadControl,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -151,7 +153,8 @@ struct Reached {
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
-    run_problems::collecting(&pool, &stop, |found| read_devices(opts, found)).await
+    let now = opts.now.clone();
+    run_problems::collecting(&pool, &stop, &now, |found| read_devices(opts, found)).await
 }
 
 async fn read_devices(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
@@ -170,7 +173,16 @@ async fn read_devices(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
         if opts.control.stop.requested() {
             break;
         }
-        fetch_device(&db, dev, &opts.cache, &opts.progress, &mut s, &mut reached).await?;
+        fetch_device(
+            &db,
+            dev,
+            &opts.cache,
+            &opts.progress,
+            found.now(),
+            &mut s,
+            &mut reached,
+        )
+        .await?;
     }
     // A stop leaves devices unvisited, and any serial could be one of them.
     let any_unread = reached.unidentified || opts.control.stop.requested();
@@ -260,6 +272,7 @@ async fn fetch_device(
     dev: &AirvisualDevice,
     cache: &FingerprintCache,
     progress: &Progress,
+    now: &datalib_time::IsoOffsetTimestamp,
     s: &mut FetchSummary,
     reached: &mut Reached,
 ) -> Result<()> {
@@ -397,12 +410,13 @@ async fn fetch_device(
                     &scope,
                     &bytes.file,
                     Some((Outcome::Dropped, problem)),
+                    now,
                 )
                 .await?;
                 continue;
             }
         };
-        let (stats, timing) = write_one(&mut tx, &who.id, &scope, &bytes.file, read).await?;
+        let (stats, timing) = write_one(&mut tx, &who.id, &scope, &bytes.file, read, now).await?;
         s.lines += stats.lines;
         s.samples += stats.samples;
         s.sentinels += stats.sentinels;
@@ -548,6 +562,7 @@ async fn write_one(
     scope: &str,
     f: &ScannedFile,
     read: ReadFile,
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<(parse::ParseStats, FileTiming)> {
     let t = std::time::Instant::now();
     let ReadFile {
@@ -577,7 +592,7 @@ async fn write_one(
         .collect();
     schema_raw::upsert_samples(tx, &rows).await?;
     bulk_upsert_entity_in_tx(tx, &unplaced).await?;
-    file_checkpoint::record_file_with_problem(tx, scope, f, problem).await?;
+    file_checkpoint::record_file_with_problem(tx, scope, f, problem, now).await?;
     let upsert_ms = t.elapsed().as_millis();
     Ok((
         parsed.stats,
@@ -702,6 +717,7 @@ mod tests {
             cache: e.cache.clone(),
             progress: Progress::default(),
             control: DownloadControl::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         }
     }
 

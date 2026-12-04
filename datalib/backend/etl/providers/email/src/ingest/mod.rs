@@ -267,6 +267,8 @@ pub struct FetchOptions {
     pub progress: Progress,
     /// Cross-provider knobs (the checkpoint cadence, the stop flag).
     pub control: datalib_etl::control::DownloadControl,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 impl FetchOptions {
@@ -287,6 +289,7 @@ impl FetchOptions {
             blob_flush_bytes: None,
             progress: Progress::noop(),
             control: datalib_etl::control::DownloadControl::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         }
     }
 }
@@ -347,7 +350,8 @@ const BLOB_FLUSH_BYTES: usize = 32 * 1024 * 1024;
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| {
+    let now = opts.now.clone();
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
         sync_account(opts, found)
     })
     .await
@@ -414,13 +418,7 @@ async fn run_sync(
         ..Default::default()
     };
 
-    // One timestamp per fetch run, threaded into every
-    // `bulk_upsert_in_tx` call below. Goes into the bookkeeping
-    // sidecars' `fetched_at_utc` / `last_attempt_at_utc` columns; the value
-    // means "the sync that wrote this row," not "the millisecond the
-    // UPSERT query ran" — so consistency across tables matters more
-    // than sub-second freshness.
-    let now = IsoOffsetTimestamp::now_local();
+    let now = found.now().clone();
 
     // Persist the account row.
     let account_payload = session

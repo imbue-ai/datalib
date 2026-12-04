@@ -27,6 +27,7 @@ use datalib_etl_files::file_changes_scan::ScannedFile;
 use datalib_etl_files::file_checkpoint;
 use datalib_etl_macros::RawStoreHandle;
 use datalib_problems::Reason;
+use datalib_time::IsoOffsetTimestamp;
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::sqlite::SqlitePool;
@@ -133,6 +134,8 @@ pub struct FetchOptions {
     pub input_path: PathBuf,
     pub progress: Progress,
     pub control: DownloadControl,
+    /// The run's now, which every stamp this download writes says.
+    pub now: IsoOffsetTimestamp,
 }
 
 #[derive(Debug, Default, Clone, Serialize)]
@@ -157,7 +160,8 @@ type Tables = BTreeMap<String, BTreeMap<String, Value>>;
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
-    run_problems::collecting(&pool, &stop, |found| read_export(opts, found)).await
+    let now = opts.now.clone();
+    run_problems::collecting(&pool, &stop, &now, |found| read_export(opts, found)).await
 }
 
 async fn read_export(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
@@ -248,7 +252,7 @@ async fn read_export(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
         }
         summary.rows += rows.len();
         for file in chunks.get(table).into_iter().flatten() {
-            file_checkpoint::record_file(&mut tx, &chunk_scope(table), file).await?;
+            file_checkpoint::record_file(&mut tx, &chunk_scope(table), file, found.now()).await?;
         }
     }
     summary.removed = pruned.len();
@@ -260,7 +264,16 @@ async fn read_export(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
     // photo that fails to read costs its edge's problem, never the rows.
     // Through the handle's own CAS, so nothing here opens a second store.
     if let Some(cas) = db.cas() {
-        store_media(&db, cas, &export, &by_table, &opts.progress, &mut summary).await?;
+        store_media(
+            &db,
+            cas,
+            &export,
+            &by_table,
+            &opts.progress,
+            found.now(),
+            &mut summary,
+        )
+        .await?;
     }
     found.extend(problems);
     Ok(summary)
@@ -411,6 +424,7 @@ async fn store_media(
     export: &ExportFiles,
     by_table: &Tables,
     progress: &Progress,
+    now: &IsoOffsetTimestamp,
     summary: &mut FetchSummary,
 ) -> Result<()> {
     let mut known = load_blake3_index(db.pool(), MediaBlobRow::TABLE, MediaBlobRow::REF_COLUMN)
@@ -468,7 +482,7 @@ async fn store_media(
                 }
             }
             if pending_bytes >= MEDIA_FLUSH_BYTES {
-                known.extend(flush_media(&acc, db, cas).await?);
+                known.extend(flush_media(&acc, db, cas, now).await?);
                 pending.clear();
                 acc = CasEdgeAccumulator::new();
                 pending_bytes = 0;
@@ -476,7 +490,7 @@ async fn store_media(
             }
         }
     }
-    flush_media(&acc, db, cas).await?;
+    flush_media(&acc, db, cas, now).await?;
     Ok(())
 }
 
@@ -484,8 +498,9 @@ async fn flush_media(
     acc: &CasEdgeAccumulator,
     db: &RawDb,
     cas: &BlobCas,
+    now: &IsoOffsetTimestamp,
 ) -> Result<HashMap<String, String>> {
-    acc.flush(db.pool(), cas, |owning, uri, blake3| MediaBlobRow {
+    acc.flush(db.pool(), cas, now, |owning, uri, blake3| MediaBlobRow {
         id: MediaBlobRow::pk_recipe(owning, uri),
         owner_id: owning.to_string(),
         uri: uri.to_string(),

@@ -35,6 +35,7 @@ async fn scan_and_commit(raw_path: &std::path::Path, cache: &FingerprintCache) -
         cache: cache.clone(),
         progress: Progress::default(),
         control: DownloadControl::default(),
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     })
     .await
     .unwrap();

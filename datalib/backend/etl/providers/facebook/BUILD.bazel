@@ -33,6 +33,7 @@ rust_library(
         "@datalib_crates//:sqlx",
         "@datalib_crates//:tracing",
         "@datalib_crates//:uuid",
+        "//datalib/backend/time:datalib_time",
     ],
 )
 
@@ -65,5 +66,6 @@ rust_test(
         "@datalib_crates//:serde_json",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
+        "//datalib/backend/time:datalib_time",
     ],
 )

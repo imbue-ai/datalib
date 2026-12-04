@@ -41,7 +41,13 @@ fn body(id: &str, md: &str) -> PageMarkdownUpsert {
 
 async fn store_pages(db: &RawDb, rows: &[PageUpsert]) {
     let mut tx = db.pool().begin().await.unwrap();
-    db.store_pages(&mut tx, rows).await.unwrap();
+    db.store_pages(
+        &mut tx,
+        rows,
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
 }
 
@@ -55,7 +61,14 @@ async fn store_bodies(db: &RawDb, rows: &[PageMarkdownUpsert]) {
 
 async fn store_comments(db: &RawDb, page_id: &str, rows: &[CommentUpsert]) {
     let mut tx = db.pool().begin().await.unwrap();
-    db.store_comments(&mut tx, page_id, rows).await.unwrap();
+    db.store_comments(
+        &mut tx,
+        page_id,
+        rows,
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
 }
 
