@@ -49,14 +49,15 @@ pub fn names_sql(under: Under) -> Option<Sql> {
         Under::Id => None,
         Under::Subject => Some(sql!(
             "unified_grid_and_search_index.count_document_names",
-            "SELECT n.name, count(*) FROM data_nodes n \
-             JOIN grid_rows d ON d.uuid = n.uuid AND d.is_document = 1 \
-             WHERE LOWER(n.name) LIKE ? ESCAPE '\\' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 20"
+            "SELECT name, count(*) FROM grid_rows \
+             WHERE owner_uuid IS NOT NULL AND is_document = 1 \
+             AND LOWER(name) LIKE ? ESCAPE '\\' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 20"
         )),
         Under::Key(_) => Some(sql!(
             "unified_grid_and_search_index.count_node_names",
-            "SELECT name, count(*) FROM data_nodes WHERE search_key = ? \
-             AND LOWER(name) LIKE ? ESCAPE '\\' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 20"
+            "SELECT name, count(*) FROM grid_rows WHERE owner_uuid IS NOT NULL \
+             AND search_key = ? AND LOWER(name) LIKE ? ESCAPE '\\' \
+             GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 20"
         )),
     }
 }
@@ -69,10 +70,10 @@ pub fn names_sql(under: Under) -> Option<Sql> {
 pub fn clause(under: Under, value: &str, negate: bool) -> (String, Vec<String>) {
     if value == ANY_VALUE {
         let start = match under {
-            Under::Id => "SELECT uuid FROM data_nodes".to_string(),
+            Under::Id => "SELECT uuid FROM grid_rows WHERE owner_uuid IS NOT NULL".to_string(),
             Under::Subject => "SELECT uuid FROM grid_rows WHERE is_document = 1".to_string(),
             Under::Key(key) => format!(
-                "SELECT uuid FROM data_nodes WHERE search_key = '{}'",
+                "SELECT uuid FROM grid_rows WHERE owner_uuid IS NOT NULL AND search_key = '{}'",
                 key.as_str()
             ),
         };
@@ -81,14 +82,14 @@ pub fn clause(under: Under, value: &str, negate: bool) -> (String, Vec<String>) 
     let (start, bound) = match under {
         Under::Id => ("SELECT ?".to_string(), vec![value.to_string()]),
         Under::Subject => (
-            "SELECT n.uuid FROM data_nodes n INDEXED BY data_nodes_by_name WHERE n.name = ? \
-             AND EXISTS (SELECT 1 FROM grid_rows d WHERE d.uuid = n.uuid AND d.is_document = 1)"
+            "SELECT uuid FROM grid_rows INDEXED BY grid_rows_nodes_by_name \
+             WHERE name = ? AND owner_uuid IS NOT NULL AND is_document = 1"
                 .to_string(),
             vec![value.to_string()],
         ),
         Under::Key(key) => (
-            "SELECT uuid FROM data_nodes INDEXED BY data_nodes_by_name \
-             WHERE name = ? AND search_key = ?"
+            "SELECT uuid FROM grid_rows INDEXED BY grid_rows_nodes_by_name \
+             WHERE name = ? AND search_key = ? AND owner_uuid IS NOT NULL"
                 .to_string(),
             vec![value.to_string(), key.as_str().to_string()],
         ),
@@ -98,8 +99,9 @@ pub fn clause(under: Under, value: &str, negate: bool) -> (String, Vec<String>) 
 
 fn walk(start: &str, set: &str, negate: bool) -> String {
     let nodes = format!(
-        "WITH RECURSIVE below(uuid) AS ({start} UNION SELECT c.uuid FROM data_nodes c \
-         INDEXED BY data_nodes_by_parent JOIN below ON c.parent_uuid = below.uuid) \
+        "WITH RECURSIVE below(uuid) AS ({start} UNION SELECT c.uuid FROM grid_rows c \
+         INDEXED BY grid_rows_nodes_by_parent JOIN below ON c.parent_uuid = below.uuid \
+         WHERE c.owner_uuid IS NOT NULL) \
          SELECT uuid FROM below"
     );
     // A node below the start is a row whose parent is one of the nodes,

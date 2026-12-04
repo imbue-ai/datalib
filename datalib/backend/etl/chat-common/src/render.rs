@@ -67,7 +67,10 @@ pub const ENTITY_KIND_CONVERSATION: &str = "conversation";
 /// naming the file by `data-ref` where its source fetches one on request.
 /// v30: a document carries no record of a person. Its own row names the
 /// account's handles, and each message row who reacted to it.
-pub const LAYOUT_VERSION: u32 = 30;
+/// v31: a document's own node says what its row says: a chat with no
+/// upstream id is still a `conversation` upstream, and a document that
+/// is part of a chat carries the chat's name.
+pub const LAYOUT_VERSION: u32 = 31;
 
 /// What every chat-common provider declares through
 /// `RenderProcessor::render_params`, merged with its own knobs: the
@@ -983,19 +986,17 @@ fn tree_of(
     if profile.chat_kind.key().is_some() || !chat.containers.iter().any(|c| c.is_place) {
         chat_node = chat_node.place();
     }
-    // As the document row's backpointer: a document that is the whole chat
-    // and says what it is upstream (a sub-agent's transcript) says so here.
-    let own_ref = doc.source_ref.as_ref().filter(|_| *md == chat.chat_uuid);
-    let upstream = match own_ref {
-        Some(r) => Some((r.entity_kind.clone(), r.native_id.clone())),
-        None => chat
-            .external_id
-            .clone()
-            .map(|id| (profile.chat_entity_kind.to_string(), id)),
+    let (kind, id) = if *md == chat.chat_uuid {
+        upstream_of(profile, chat, doc)
+    } else {
+        (
+            profile.chat_entity_kind.to_string(),
+            chat.external_id.clone(),
+        )
     };
-    if let Some((kind, id)) = upstream {
-        chat_node = chat_node.upstream(kind, id, chat.upstream_account.clone());
-    }
+    chat_node.upstream_entity_kind = Some(kind);
+    chat_node.upstream_id = id;
+    chat_node.upstream_account = chat.upstream_account.clone();
     let chat_node = chat_node.under(&at);
     let in_chat = at.below(&chat_node);
     data_nodes.push(chat_node);
@@ -1008,14 +1009,13 @@ fn tree_of(
             inside: in_chat,
         };
     }
-    let mut part = DataNodeRow::new(md, md, source_id, profile.chat_kind).read_together();
-    if let Some(r) = &doc.source_ref {
-        part = part.upstream(
-            r.entity_kind.clone(),
-            r.native_id.clone(),
-            chat.upstream_account.clone(),
-        );
-    }
+    let mut part = DataNodeRow::new(md, md, source_id, profile.chat_kind)
+        .named(Some(chat.display.clone()))
+        .read_together();
+    let (kind, id) = upstream_of(profile, chat, doc);
+    part.upstream_entity_kind = Some(kind);
+    part.upstream_id = id;
+    part.upstream_account = chat.upstream_account.clone();
     let part = part.under(&in_chat);
     let inside = in_chat.below(&part);
     data_nodes.push(part);
@@ -1024,6 +1024,22 @@ fn tree_of(
         filings,
         document: in_chat,
         inside,
+    }
+}
+
+/// What a document's own row and its node say it is upstream: the part of
+/// the chat it is, as a sub-agent's transcript, or else the chat.
+fn upstream_of(
+    profile: &RenderProfile,
+    chat: &NormalizedChat,
+    doc: &NormalizedDoc,
+) -> (String, Option<String>) {
+    match &doc.source_ref {
+        Some(r) => (r.entity_kind.clone(), Some(r.native_id.clone())),
+        None => (
+            profile.chat_entity_kind.to_string(),
+            chat.external_id.clone(),
+        ),
     }
 }
 
@@ -1129,6 +1145,7 @@ fn build_grid_rows(
             .max_by_key(|(ms, _)| *ms),
     );
     let name = Some(chat.display.clone());
+    let (entity_kind, upstream_id) = upstream_of(profile, chat, doc);
     let bodies: Vec<String> = doc.items.iter().map(message_body).collect();
 
     rows.extend(
@@ -1160,14 +1177,8 @@ fn build_grid_rows(
                     .join("\n"),
             )
             .source_url(chat.source_url.clone())
-            .upstream_id(match &doc.source_ref {
-                Some(r) => Some(r.native_id.clone()),
-                None => chat.external_id.clone(),
-            })
-            .upstream_entity_kind(Some(match &doc.source_ref {
-                Some(r) => r.entity_kind.clone(),
-                None => profile.chat_entity_kind.to_string(),
-            }))
+            .upstream_id(upstream_id)
+            .upstream_entity_kind(Some(entity_kind))
             .upstream_account(chat.upstream_account.clone())
             .document_uuid(Some(doc.document_uuid.clone()))
             .build_or_record(
@@ -1723,6 +1734,46 @@ mod tests {
             tree.inside.place_uuid.as_deref(),
             Some(chat.chat_uuid.as_str())
         );
+    }
+
+    /// A document's own row and the node of its uuid are one row of the
+    /// grid index, which refuses the document when they differ. A chat with
+    /// no upstream id, and a document that is part of a chat, once gave
+    /// their node no upstream kind and no name.
+    #[test]
+    fn a_documents_own_node_says_what_its_row_says() {
+        let mut chats = vec![mk_chat(), whole(mk_chat())];
+        for at in 0..2 {
+            let mut unnamed = chats[at].clone();
+            unnamed.external_id = None;
+            chats.push(unnamed);
+        }
+        let mut docs = Vec::new();
+        render_all(
+            &test_profile(),
+            &chats,
+            "test",
+            "test/ingest",
+            &HashMap::new(),
+            &Progress::noop(),
+            &mut |doc| {
+                docs.push(doc);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(docs.len(), 4);
+        let differ: Vec<_> = docs
+            .iter()
+            .filter_map(|doc| {
+                let row = doc.rows.iter().find(|r| r.uuid == doc.document_uuid);
+                let node = doc.data_nodes.iter().find(|n| n.uuid == doc.document_uuid);
+                node.unwrap().differs_from(row.unwrap())
+            })
+            // The store gives a node with no order of its own its row's.
+            .filter(|d| d.column != "sort_key")
+            .collect();
+        assert_eq!(differ, Vec::new());
     }
 
     /// An email thread is filed under each of its labels; a nested label

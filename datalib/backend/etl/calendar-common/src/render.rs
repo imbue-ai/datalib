@@ -93,7 +93,7 @@ fn render_one(
         &event.calendar_upstream_id,
         profile.account.clone(),
     ));
-    let data_nodes = vec![own_node(profile, event, source_id).under(&in_calendar)];
+    let data_nodes = vec![own_node(event, source_id).under(&in_calendar)];
     let row = build_grid_row(
         profile,
         event,
@@ -551,19 +551,11 @@ pub fn calendar_node(
 
 /// The event, read on its own. A changed occurrence sits in the calendar
 /// beside its series, which it links.
-fn own_node(
-    profile: &CalendarRenderProfile,
-    event: &NormalizedEvent,
-    source_id: &str,
-) -> DataNodeRow {
+fn own_node(event: &NormalizedEvent, source_id: &str) -> DataNodeRow {
     let md = &event.event_uuid;
     DataNodeRow::new(md, md, source_id, kind_of(event))
         .named(Some(title_of(event).to_string()))
-        .upstream(
-            event.upstream_entity_kind,
-            event.upstream_id.clone(),
-            profile.account.clone(),
-        )
+        .upstream(event.upstream_entity_kind, event.upstream_id.clone(), None)
         .read_together()
 }
 

@@ -54,7 +54,9 @@ use datalib_schema::providers::Provider;
 /// v17: the tables no feed reads are a note, not a warning.
 /// v18: a connection has no photo: the ones earlier builds fetched are
 ///      no longer read.
-pub const RENDER_VERSION: u32 = 19;
+/// v19: the connections sit under one People place.
+/// v20: the skills page's row is its node, which names no account.
+pub const RENDER_VERSION: u32 = 20;
 
 fn profile() -> RenderProfile {
     RenderProfile {

@@ -34,7 +34,8 @@ use crate::store::{flag, str_of, uid_of, Store};
 ///     their own documents.
 /// v5: a due date, a deadline or a "completed" Todoist wrote in `Z` keeps
 ///     it.
-pub const RENDER_VERSION: u32 = 5;
+/// v6: a project's own node names no account, as its row names none.
+pub const RENDER_VERSION: u32 = 6;
 
 pub const SOURCE_LABEL: &str = "Todoist";
 
@@ -399,12 +400,7 @@ pub fn build(
 /// A project: read together and a place. It owns itself, whether as its
 /// own document or, for one no document is rendered for, emitted once
 /// ([`containers`]); a project below it only says it sits there.
-fn project_node(
-    source_id: &str,
-    id: &str,
-    name: Option<String>,
-    account: Option<String>,
-) -> DataNodeRow {
+fn project_node(source_id: &str, id: &str, name: Option<String>) -> DataNodeRow {
     DataNodeRow::new(
         "",
         ids::project(source_id, id).uuid,
@@ -412,7 +408,7 @@ fn project_node(
         crate::kinds::TODOIST_PROJECT,
     )
     .named(name)
-    .upstream(ids::KIND_PROJECT, id, account)
+    .upstream(ids::KIND_PROJECT, id, None)
     .read_together()
     .place()
     .owning_itself()
@@ -440,7 +436,7 @@ fn ancestors<'s>(store: &'s Store, project_id: &str) -> Vec<(&'s str, Option<&'s
 fn lineage_of(source_id: &str, chain: &[(&str, Option<&str>)]) -> Lineage {
     let mut at = Lineage::top();
     for (id, name) in chain {
-        at = at.below(&project_node(source_id, id, name.map(String::from), None));
+        at = at.below(&project_node(source_id, id, name.map(String::from)));
     }
     at
 }
@@ -461,7 +457,6 @@ fn project_nodes(
         &facts.source_id,
         &facts.project_id,
         Some(facts.name.clone()),
-        facts.account.clone(),
     )
     .under(&at);
     let inside = at.below(&own);
@@ -489,7 +484,7 @@ pub fn containers(store: &Store, source_id: &str) -> Vec<DataNodeRow> {
             if documents.contains(*id) {
                 continue;
             }
-            let node = project_node(source_id, id, name.map(String::from), None)
+            let node = project_node(source_id, id, name.map(String::from))
                 .under(&lineage_of(source_id, &chain[..i]));
             out.insert(node.uuid.clone(), node);
         }
