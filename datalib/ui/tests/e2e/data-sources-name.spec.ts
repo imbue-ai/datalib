@@ -221,7 +221,7 @@ test("a step's Edit opens its source, and Rendering brings a hand-removed render
   const text = await editor.inputValue();
   const without = text
     .replace(
-      /\n\[\[steps\]\]\nid = "fetch-only\/render_markdown"\ncommand = "[^"]*"\ninputs = \["fetch-only\/ingest"\]\nreads = "pinned"\n/,
+      /\n\[\[steps\]\]\nid = "fetch-only\/render_markdown"\ncommand = "[^"]*"\nnetwork = "none"\ninputs = \["fetch-only\/ingest"\]\nreads = "pinned"\n/,
       "\n",
     )
     .replace(/"fetch-only\/render_markdown"(,\s*)?/g, "");
@@ -380,7 +380,7 @@ test("free-text search is a choice, and only the search feels it", async ({ page
   await expect(editor).toHaveValue(stepBlock("rows-only", "embed"));
   const saved = await editor.inputValue();
   expect(saved).toContain(
-    'id = "rows-only/embed"\ncommand = "datalib-step run embed claude"\n' +
+    'id = "rows-only/embed"\ncommand = "datalib-step run embed claude"\nnetwork = "any"\n' +
       'inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]\n' +
       'reads = "files"\nlocks = ["embedder"]',
   );
