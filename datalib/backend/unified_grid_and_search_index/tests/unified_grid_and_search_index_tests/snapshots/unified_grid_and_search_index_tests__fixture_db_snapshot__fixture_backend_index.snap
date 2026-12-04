@@ -135,7 +135,7 @@ expression: store_as_jsonl(&snapshot)
 {"document_uuid": "00000000-0000-899d-bf1b-325112d123ec", "render_unit_key": "1224632917032961701", "renderer_version": "rust-v3.5", "source_id": "discord", "text_hash_blake3": "b92dd80c0d5ecaa2"}
 {"document_uuid": "00000000-0000-89a0-9bd6-7e928c9b2396", "render_unit_key": "T_NCC1701D#D_DATA#12604000902.000902", "renderer_version": "rust-v3.30", "source_id": "slack", "text_hash_blake3": "909924b86df75077"}
 {"document_uuid": "00000000-0000-89ac-8ef1-ba5e79d09b76", "render_unit_key": "picard@enterprise.starfleet|19ba1d49ef3ddc17", "renderer_version": "rust-v3.28", "source_id": "tng_email", "text_hash_blake3": "d76e61d6e1da3f2d"}
-{"document_uuid": "00000000-0000-89af-8390-876943e6455b", "render_unit_key": "68fa0003-fake-7000-8000-positronic0003", "renderer_version": "rust-v3.21", "source_id": "chatgpt-api", "text_hash_blake3": "1dd9950a8e785404"}
+{"document_uuid": "00000000-0000-89af-8390-876943e6455b", "render_unit_key": "68fa0003-fake-7000-8000-positronic0003", "renderer_version": "rust-v3.21", "source_id": "chatgpt-api", "text_hash_blake3": "008082fd0d78b66e"}
 {"document_uuid": "00000000-0000-89b3-8bed-0eecc97d45ce", "render_unit_key": "c0000004-1701-4d00-8000-00000000c004", "renderer_version": "rust-v3.20", "source_id": "claude-api", "text_hash_blake3": "57236db97c83c602"}
 {"document_uuid": "00000000-0000-89bb-b2a4-7601eda1cc26", "render_unit_key": "1224633672007681701", "renderer_version": "rust-v3.5", "source_id": "discord", "text_hash_blake3": "2e5a89bda3f6bed8"}
 {"document_uuid": "00000000-0000-8a01-8633-71325d50b8d7", "render_unit_key": "70000002-1701-4d00-8000-000000000702", "renderer_version": "rust-v3.20", "source_id": "claude-api", "text_hash_blake3": "4aaea13da30e01f0"}
