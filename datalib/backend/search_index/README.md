@@ -52,6 +52,29 @@ then rendered anew) gets a new row id, and the keyword tables are
 rewritten only when a document's text changes, so a row id stored here
 would then name the wrong row.
 
+**`search_chunked` looks like `search_documents`, and is kept apart from
+it on purpose.** Each has one row per document, with its source, text
+hash and text version, and while every source's `embed` is current the
+two agree row for row. They record different things: `search_documents`
+is the rendering the keyword index holds, and `search_chunked` is the
+rendering an `embed` cut the chunks beside it from. The cache cannot
+read the second from the first:
+
+1. **They differ whenever a source's `embed` is behind.** The keyword
+   pass runs in the `unified_grid_and_search_index` step; the cutting
+   runs in each source's `embed`, which comes after it and may be turned
+   off or run by hand. Until it runs, `search_documents` names the new
+   rendering and `search_chunked` the one the chunks were cut from, and
+   the `embed` compares the two to find what to cut again (`cut_owed` in
+   `datalib_step/lib/src/search_index.rs`).
+2. **The keyword tables are emptied when their shape moves; the cache is
+   not.** If the cache read the keyword index's rows, a keyword index
+   rebuilt from nothing would make every source cut every document
+   again.
+3. **A chunk names its document by `doc_id`**, a row in its own file.
+   The `embed` steps that write the cache open the grid index's file
+   read-only, and SQLite keys no row across two files.
+
 ## Words
 
 `search_fts` is FTS5 with `content=''` and `contentless_delete=1`: the

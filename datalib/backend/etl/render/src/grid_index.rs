@@ -2398,7 +2398,6 @@ async fn apply_source(
                     store_tree: Some(store_tree),
                     indexed_at_utc: now.utc.clone(),
                     tz_offset: now.tz_offset.clone(),
-                    documents_applied: documents as i64,
                 },
             )
             .await?;
@@ -4014,8 +4013,8 @@ mod shape_tests {
         .await
         .unwrap();
         test_sql!(
-            "INSERT INTO source_cursors (source_id, store_commit, indexed_at_utc, documents_applied) \
-             VALUES ('claude_web', 'c1', '2026-11-26T00:00:00Z', 1)"
+            "INSERT INTO source_cursors (source_id, store_commit, indexed_at_utc) \
+             VALUES ('claude_web', 'c1', '2026-11-26T00:00:00Z')"
         )
         .query()
         .execute(&pool)
