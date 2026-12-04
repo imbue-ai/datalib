@@ -533,7 +533,7 @@ fn response_item(
                     HARNESS.to_string(),
                     ms,
                     details(&summary, &fenced(&clamp(&text, max_bytes))),
-                    datalib_etl_agent_sessions_render::kinds::TOOL_RESULT,
+                    datalib_etl_chat_common::kinds::TOOL_RESULT,
                     true,
                 ),
                 images_of(p.get("output")),
@@ -584,7 +584,7 @@ fn compacted_item(
         HARNESS.to_string(),
         ms,
         String::new(),
-        crate::kinds::SYSTEM,
+        datalib_etl_chat_common::kinds::SYSTEM,
         true,
     );
     it.kind = ItemKind::System;

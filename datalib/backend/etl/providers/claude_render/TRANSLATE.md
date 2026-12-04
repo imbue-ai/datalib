@@ -42,7 +42,7 @@ their block order, just before the message's answer:
 |---|---|---|---|
 | `thinking` | `LLM Thinking` | no | a `<details>` "Thinking" with the thought quoted |
 | `tool_use` | `Tool Call` | yes | the tool's name, and its `input`: readable for `artifacts` (its title, then the code fenced in its language, or an update's old and new text), `create_file` (the path, then the file fenced) and `bash_tool` (the command fenced as bash); JSON with sorted keys for any other tool, or one missing what that needs |
-| `tool_result` | `Tool Call` | yes | the tool's name, `(error)` when `is_error`, and its content: a `knowledge` item (a page a search or fetch returned) as a link with its site name unless it carries text of its own, text in a fence, anything else as JSON |
+| `tool_result` | `Tool Result` | yes | the tool's name, `(error)` when `is_error`, and its content: a `knowledge` item (a page a search or fetch returned) as a link with its site name unless it carries text of its own, text in a fence, anything else as JSON |
 
 A block's id is keyed on the upstream `tool_use` id where it has one,
 else on `(message_uuid, block_index)` (`src/render/ids.rs`).

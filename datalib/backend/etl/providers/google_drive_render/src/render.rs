@@ -49,7 +49,8 @@ use crate::unsupported;
 /// v14: a comment thread's first row is its node: named as the thread is;
 ///      no node names the account.
 /// v15: a Doc's comments are numbered in the order the page shows them.
-pub const RENDER_VERSION: u32 = 15;
+/// v16: kinds in Title Case (`Shared Drive`).
+pub const RENDER_VERSION: u32 = 16;
 
 pub const SOURCE_LABEL: &str = "Google Drive";
 

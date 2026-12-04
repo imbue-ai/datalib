@@ -2,15 +2,15 @@
 source: datalib/backend/datalib_step/tests/step_tests/index_text.rs
 expression: text
 ---
-=== claude-code 00000000-0000-83df-8efb-7b99abfef902 Scan the emitter logs since stardate 41153.7 for phase drift events. — subagent of Deflector dish drift
+=== claude-code 00000000-0000-83df-8efb-7b99abfef902 Scan the emitter logs since stardate 41153.7 for phase… — subagent of Deflector dish drift
 --- chunk 0
-title: Scan the emitter logs since stardate 41153.7 for phase drift events. — subagent of Deflector dish drift | text: Claude Code — Sat 11 Apr 2364 10:00
+title: Scan the emitter logs since stardate 41153.7 for phase… — subagent of Deflector dish drift | text: Claude Code — Sat 11 Apr 2364 10:00
 
 Scan the emitter logs since stardate 41153.7 for phase drift events.
 
 
 --- chunk 1
-title: Scan the emitter logs since stardate 41153.7 for phase drift events. — subagent of Deflector dish drift | text: claude-opus-5 — Sat 11 Apr 2364 10:00
+title: Scan the emitter logs since stardate 41153.7 for phase… — subagent of Deflector dish drift | text: claude-opus-5 — Sat 11 Apr 2364 10:00
 
 Tool use: Grep
 
@@ -23,7 +23,7 @@ Tool use: Grep
 
 
 --- chunk 2
-title: Scan the emitter logs since stardate 41153.7 for phase drift events. — subagent of Deflector dish drift | text: Claude Code — Sat 11 Apr 2364 10:00
+title: Scan the emitter logs since stardate 41153.7 for phase… — subagent of Deflector dish drift | text: Claude Code — Sat 11 Apr 2364 10:00
 
 Tool result: Grep
 
@@ -35,7 +35,7 @@ logs/emitter/41156.1.log:phase drift 0.31
 
 
 --- chunk 3
-title: Scan the emitter logs since stardate 41153.7 for phase drift events. — subagent of Deflector dish drift | text: claude-opus-5 — Sat 11 Apr 2364 10:00
+title: Scan the emitter logs since stardate 41153.7 for phase… — subagent of Deflector dish drift | text: claude-opus-5 — Sat 11 Apr 2364 10:00
 
 Three drift events since 41153.7, all after the warp core recalibration on 41154.2.
 

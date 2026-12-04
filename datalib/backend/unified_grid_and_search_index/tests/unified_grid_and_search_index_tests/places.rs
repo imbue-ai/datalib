@@ -73,7 +73,7 @@ pub(crate) fn container(
 pub(crate) fn workspace(ws: &str) -> DataNodeRow {
     container(
         ws,
-        "Slack workspace",
+        "Slack Workspace",
         Some(&format!("#{ws}")),
         &Lineage::top(),
     )
@@ -83,7 +83,7 @@ pub(crate) fn channel(ws: &str, channel: &str) -> DataNodeRow {
     let in_workspace = Lineage::top().below(&workspace(ws));
     container(
         channel,
-        "Slack channel",
+        "Slack Channel",
         Some(&format!("#{channel}")),
         &in_workspace,
     )
@@ -100,7 +100,7 @@ pub(crate) fn thread_in(ws: &str, channel_uuid: &str, t: &str, minute: u32) -> R
         t,
         t,
         SOURCE,
-        datalib_schema::kinds::Kind::new("Slack thread"),
+        datalib_schema::kinds::Kind::new("Slack Thread"),
     )
     .named(Some(format!("#{t}")))
     .read_together()
@@ -324,7 +324,7 @@ async fn a_container_emitted_again_elsewhere_is_listed_once_where_it_is() {
     let p = level(repo, "ws", 10).await;
     assert_eq!(p[1].name.as_deref(), Some("#main-bridge"));
 
-    let at_top = container("bridge", "Slack channel", None, &Lineage::top());
+    let at_top = container("bridge", "Slack Channel", None, &Lineage::top());
     library.sync(vec![at_top], vec![], vec![]).await;
     assert_eq!(uuids(repo, "ws").await, ["ops"], "moved out of ws");
     assert_eq!(uuids(repo, "source:slack").await, ["bridge", "ws"]);
@@ -352,7 +352,7 @@ async fn a_level_holds_only_places() {
         [Place {
             uuid: "ws".into(),
             sort_key: String::new(),
-            kind: "Slack workspace".into(),
+            kind: "Slack Workspace".into(),
             name: Some("#ws".into()),
             preview: Some(String::new()),
             document_uuid: None,
@@ -415,7 +415,7 @@ async fn a_node_is_read_by_its_uuid() {
         Some(Node {
             uuid: "bridge".into(),
             source_id: SOURCE.into(),
-            kind: "Slack channel".into(),
+            kind: "Slack Channel".into(),
             name: Some("#bridge".into()),
             preview: Some(String::new()),
             document_uuid: None,

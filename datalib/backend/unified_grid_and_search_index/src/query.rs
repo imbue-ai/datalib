@@ -169,10 +169,14 @@ impl<C: Column> ParsedQuery<C> {
                 datalib_query::Token::Term(t) => match field::<C>(&t.key, &t.value, terms_keys) {
                     Ok(field) => terms.push(FilterTerm {
                         // A node is named one way however its uuid, or the
-                        // link to it, was written.
+                        // link to it, was written; a kind by its old
+                        // spelling too.
                         value: match field {
                             Field::At | Field::Under(Under::Id) => {
                                 datalib_uuid_text::at_end(&t.value).unwrap_or(t.value)
+                            }
+                            Field::Column(k) if k.key == KIND_KEY => {
+                                datalib_schema::kinds::current_spelling(&t.value).to_string()
                             }
                             _ => t.value,
                         },
@@ -327,6 +331,10 @@ impl ParsedQuery<GridRowColumn> {
 
 /// The key that holds a search to one node of the tree.
 pub const AT: &str = "at";
+
+/// The key a row's kind is matched by, whose value may be a kind's old
+/// spelling.
+const KIND_KEY: &str = "kind";
 
 /// One free token of a ranked table's query. An id or an address is a
 /// filter on the row's terms; a quoted, `+` or `-` one a filter on its
@@ -693,6 +701,15 @@ mod tests {
         let q = parse_query("source:slack kind:Chat");
         assert_eq!(kept(&q, col("source_id")), ["slack"]);
         assert_eq!(kept(&q, col("kind")), ["Chat"]);
+    }
+
+    /// A search saved before a kind was respelled finds it by the new
+    /// spelling.
+    #[test]
+    fn a_kind_s_old_spelling_matches_its_new_one() {
+        let q = parse_query(r#"kind:"Address book" -kind:"Lightroom keyword""#);
+        assert_eq!(kept(&q, col("kind")), ["Address Book"]);
+        assert_eq!(q.terms[1].value, "Lightroom Keyword");
     }
 
     /// `source_id:` was the key's name before `source:`; a saved query or

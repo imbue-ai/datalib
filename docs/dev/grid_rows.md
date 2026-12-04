@@ -13,7 +13,11 @@ a copy of every step's problems that the step makes at the end of each
 run (`etl/README.md` §"Problems stay in the step that found them"). The
 applet serves `step_problems` at `/problems`, filtered, sorted, grouped
 (`/problems/groups`) and paged the way `/search` is, through the keys
-declared on `ProblemRow`.
+declared on `ProblemRow`. The two tables have one shape because
+`step_problems` is made from `problems`' own DDL with a `group_id`
+column first, naming the group each row was copied from
+(`grid_index/step_problems.rs`), so a column added to `problems` reaches
+both.
 
 ## Why a union table
 
@@ -73,6 +77,31 @@ history has been folded and the commit is gone, the diff starts from
 the commit that holds the same tree. Each source is one transaction,
 its cursor moving inside it, so a stopped or failed pass keeps every
 source it finished.
+
+**Each part of the file keeps its own cursor.** The file is in parts
+(`grid_index::Part`), and a part whose tables change shape is emptied
+alone, its tables dropped and made again. So each part records how far
+it has read each render store in a table of its own, which is emptied
+with it:
+
+1. `source_cursors`, in the grid's part: the commit and the tree the
+   grid's rows are in line with, and when they were read.
+2. `contact_cursors`, in the contacts' part: written in the same
+   transaction as the grid's, with the same commit. It is missing only
+   after the contacts' part alone was emptied, and that tells the next
+   pass to fill the source's cards from its render store without
+   reading its rows again (`contacts.md`).
+3. `search_sources`, in the keyword part: the commit and the text
+   version the keyword pass read the source's documents at
+   (`datalib/backend/search_index`). The keyword pass writes a source in
+   many short transactions, not one, so it deletes the source's row
+   before it writes anything of that source and writes it again only
+   once every document is in. A pass that stops halfway leaves no row,
+   and the next pass compares each of the source's documents with what
+   the index holds instead of skipping the source.
+
+One table for all three would outlive the emptying of a part, and would
+then say the part holds rows it no longer holds.
 
 ## Consumer side
 
@@ -201,9 +230,24 @@ stamp, and the account each provider names are in
 `datalib_schema::kinds::Kind` constant, defined once by the crate that
 writes it: a source's own in its render crate's `kinds.rs`, a kind
 several sources write in the crate they share (AGENTS.md §"Name a closed
-set of strings"). The node of the same thing takes the same constant. A label is reworded in its
-one place, but a `kind:` search a person saved under the old label then
-finds nothing, so a rewording is a change to say so in. `source_label` is the plain product name ("Claude", "Slack").
+set of strings"). The node of the same thing takes the same constant. A label is changed in its
+one place. `kind:` compares exactly, so that `grid_rows_by_kind`
+answers it, and a label put in other capitals keeps its old spelling on
+`kinds::RESPELLED`, so a `kind:` a person typed or saved under it finds
+the new one; a label renamed outright gets no such entry. Every kind is
+in title case (`Address Book`, `Slack Workspace`), the product's own
+capitals kept (`GitHub PR`).
+
+`source_label` is the product a person opens the row's record in, by the
+name they know it by: "Slack", "Claude", "Contacts". It is not the
+source (`source_id`, the group a person configured, which may hold any
+name) and not the code that wrote the row (`provider`). The document
+menu says "Open in {source_label}", and a document's first chunk for
+search by meaning opens with `Source: {source_label}`. A source that
+copies several products names each record's: Takeout's rows say
+"YouTube" or "Google Chat", and Beeper's say `Beeper:<network>`
+("Beeper:Signal"), so `source_label LIKE 'Beeper:%'` is everything
+Beeper bridged.
 
 ### `is_document`
 

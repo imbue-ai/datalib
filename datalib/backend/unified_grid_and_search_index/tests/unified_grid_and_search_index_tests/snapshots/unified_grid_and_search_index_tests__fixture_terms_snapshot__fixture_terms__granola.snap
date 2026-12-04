@@ -2,72 +2,72 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
-00000000-0000-8598-80dd-5b1cacaf5065  Granola meeting
+00000000-0000-8598-80dd-5b1cacaf5065  Granola Meeting
   title: Senior staff: the Dyson sphere
   author: Jean-Luc Picard
   participant: email:data@enterprise.starfleet
   participant: email:laforge@enterprise.starfleet
   participant: email:riker@enterprise.starfleet
-00000000-0000-844d-a6fd-06f4a1ace4b8  Granola invitation
+00000000-0000-844d-a6fd-06f4a1ace4b8  Granola Invitation
   from: me:self
   to: email:data@enterprise.starfleet
   to: email:laforge@enterprise.starfleet
   to: email:riker@enterprise.starfleet
   author: Me
-00000000-0000-84d7-a149-ce0a76d5576b  Granola summary
-0b75aabd-3208-8380-ae09-ac5f31394998  Granola transcript line
+00000000-0000-84d7-a149-ce0a76d5576b  Granola Summary
+0b75aabd-3208-8380-ae09-ac5f31394998  Granola Transcript Line
   from: me:self
   author: Me
-0b75aabd-4d60-8a75-b08c-9d23f7278f8c  Granola transcript line
+0b75aabd-4d60-8a75-b08c-9d23f7278f8c  Granola Transcript Line
   author: System audio (spk1)
-0b75aabe-10b0-84ad-8c4b-f77fd74e0533  Granola transcript line
+0b75aabe-10b0-84ad-8c4b-f77fd74e0533  Granola Transcript Line
   author: System audio (spk2)
-0b75aabe-a520-8681-b12d-818212180d64  Granola transcript line
+0b75aabe-a520-8681-b12d-818212180d64  Granola Transcript Line
   from: me:self
   author: Me
-0b75aabf-2dd8-837f-81f9-b036c9409f49  Granola transcript line
+0b75aabf-2dd8-837f-81f9-b036c9409f49  Granola Transcript Line
   author: System audio (spk2)
-00000000-0000-85b1-a9c9-fe9572345fe4  Granola meeting
+00000000-0000-85b1-a9c9-fe9572345fe4  Granola Meeting
   title: Ready room: Lieutenant Barclay
   author: Jean-Luc Picard
   participant: email:barclay@enterprise.starfleet
-00000000-0000-82b8-9153-d32a4384864a  Granola invitation
+00000000-0000-82b8-9153-d32a4384864a  Granola Invitation
   from: me:self
   to: email:barclay@enterprise.starfleet
   author: Me
-00000000-0000-8b3c-8aa5-fc6776c9d9aa  Granola summary
-00000000-0000-86ea-8ee9-7f68fc97f043  Granola notes
-00000000-0000-8c28-b543-44e24cae971b  Granola meeting
+00000000-0000-8b3c-8aa5-fc6776c9d9aa  Granola Summary
+00000000-0000-86ea-8ee9-7f68fc97f043  Granola Notes
+00000000-0000-8c28-b543-44e24cae971b  Granola Meeting
   title: Ten Forward: poker night
   author: William Riker
   participant: Guinan
   participant: email:riker@enterprise.starfleet
   participant: email:troi@enterprise.starfleet
-00000000-0000-87b3-8e6a-a4cadec3cdc9  Granola invitation
+00000000-0000-87b3-8e6a-a4cadec3cdc9  Granola Invitation
   from: email:riker@enterprise.starfleet
   to: email:riker@enterprise.starfleet
   to: email:troi@enterprise.starfleet
   to: me:self
   author: William Riker
-00000000-0000-8752-a798-5918e2d2d75a  Granola summary
-0b7569ef-cf38-8a12-8e37-36962e2e4db0  Granola transcript line
+00000000-0000-8752-a798-5918e2d2d75a  Granola Summary
+0b7569ef-cf38-8a12-8e37-36962e2e4db0  Granola Transcript Line
   author: Speaker A
-0b7569ef-e6a8-8ebc-b4ed-163d04f56a03  Granola transcript line
+0b7569ef-e6a8-8ebc-b4ed-163d04f56a03  Granola Transcript Line
   from: me:self
   author: Me
-0b7569ef-fe18-86ab-a3cc-7f682adf2b93  Granola transcript line
+0b7569ef-fe18-86ab-a3cc-7f682adf2b93  Granola Transcript Line
   author: Speaker B
-0b7569f0-1588-8485-a653-26bf914cdb6c  Granola transcript line
+0b7569f0-1588-8485-a653-26bf914cdb6c  Granola Transcript Line
   author: Speaker A
-00000000-0000-8c84-9eac-641a3815ab34  Granola meeting
+00000000-0000-8c84-9eac-641a3815ab34  Granola Meeting
   title: Engineering status: warp core
   author: Geordi La Forge
   participant: email:data@enterprise.starfleet
   participant: email:laforge@enterprise.starfleet
-00000000-0000-854c-a5cc-9c1e9e612251  Granola invitation
+00000000-0000-854c-a5cc-9c1e9e612251  Granola Invitation
   from: email:laforge@enterprise.starfleet
   to: email:data@enterprise.starfleet
   to: email:laforge@enterprise.starfleet
   to: me:self
   author: Geordi La Forge
-00000000-0000-863b-888a-11a74a8cf4a9  Granola summary
+00000000-0000-863b-888a-11a74a8cf4a9  Granola Summary

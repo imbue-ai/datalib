@@ -12,7 +12,7 @@ In: People
 === gitlab 0b75b9f9-4400-887d-bae6-937c2e6ee3a6 Add Earl Grey, hot to replicator menu
 --- chunk 0
 title: Add Earl Grey, hot to replicator menu | text: Source: GitLab
-In: enterprise-d/holodeck (GitLab project)
+In: enterprise-d/holodeck (GitLab Project)
 Project: enterprise-d/holodeck
 Merge request: 17
 State: merged
@@ -41,7 +41,7 @@ I will set the standard temperature to be served warm in case of crisis. Klingon
 
 --- chunk 1
 title: Add Earl Grey, hot to replicator menu | text: Source: GitLab
-In: enterprise-d/holodeck (GitLab project)
+In: enterprise-d/holodeck (GitLab Project)
 Project: enterprise-d/holodeck
 Merge request: 17
 State: merged
@@ -56,7 +56,7 @@ Use `enum Tea { EarlGrey, Chamomile, ... }` here rather than a string match — 
 === gitlab 0b75bad4-fe00-8155-aa7c-9db9f663482a Holodeck safety interlock regression test
 --- chunk 0
 title: Holodeck safety interlock regression test | text: Source: GitLab
-In: enterprise-d/holodeck (GitLab project)
+In: enterprise-d/holodeck (GitLab Project)
 Project: enterprise-d/holodeck
 Merge request: 18
 State: opened
@@ -82,7 +82,7 @@ Concur. Make it so.
 
 --- chunk 1
 title: Holodeck safety interlock regression test | text: Source: GitLab
-In: enterprise-d/holodeck (GitLab project)
+In: enterprise-d/holodeck (GitLab Project)
 Project: enterprise-d/holodeck
 Merge request: 18
 State: opened

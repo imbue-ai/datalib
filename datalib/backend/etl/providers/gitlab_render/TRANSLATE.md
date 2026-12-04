@@ -24,7 +24,7 @@ GitLab `ForgeProfile` (`src/render/mod.rs`). What differs:
   and the like are GitLab's audit log, not conversation.
 - **Rows**: the MR's own row is `kind = "GitLab MR"`; a note's is
   `"GitLab Discussion Note"` or `"GitLab Inline Note"`.
-- **The project** is the place, of kind `GitLab project`, named by its
+- **The project** is the place, of kind `GitLab Project`, named by its
   full path and found by `project:`, keyed by the MR's `project_id`,
   which a rename or a move keeps, emitted once for every project a stored MR is
   in (render unit `repositories`). A note after a discussion's first is a

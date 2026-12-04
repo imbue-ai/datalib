@@ -21,7 +21,7 @@ Data  [area]
       - Locate Commander Riker  (Chat)
     Sonnet on a Cat Named Spot  [Chat] · document
     Polynomial Fit for Sensor Calibration  [Chat] · document
-    I have been reviewing the Daystrom Institute archives on subspace harmonic stabilization, and I'm increasingly convinced that our current dilithium recrystallization approach is a dead end for sustained warp 9+ travel. The original Cochrane equations assume a near-uniform subspace medium, but the Romulan border surveys from stardate 41153 onward show clear evidence of localized subspace shear that the standard recrystallization lattice cannot absorb without micro-fractures propagating along the c-axis. I've been sketching out an alternative: a layered dilithium/trilithium composite with an active feedback loop driven by the warp coil sensor array, similar in spirit to the adaptive optics work the Vulcan Science Academy published last year. The catch is that trilithium is wildly unstable above 1.8K, so we'd need a containment field two orders of magnitude tighter than anything currently flying. Before I take this to Geordi, I want a sanity check from someone who isn't on the engineering team. Does any of this have legs, or am I chasing a phantom?  [Chat] · document
+    I have been reviewing the Daystrom Institute archives on subspace harmonic stabilization,…  [Chat] · document
     Holodeck Cave on Risa  [Chat] · document
     Risa Survey Briefing  [Chat] · document
   slack  [data]
@@ -53,13 +53,13 @@ Data  [area]
       ten-forward  [Slack Channel]
         - Anyone up for poker tonight?  (Slack Thread)
   github  [data]
-    enterprise-d/replicator-firmware  [GitHub repository]
+    enterprise-d/replicator-firmware  [GitHub Repository]
       - Add holodeck safety interlock for live phaser fire  (GitHub PR)
       - Recalibrate replicator templates for Earl Grey, hot  (GitHub PR)
     People  [People]
       - Jean-Luc Picard  (Contact)
   gitlab  [data]
-    enterprise-d/holodeck  [GitLab project]
+    enterprise-d/holodeck  [GitLab Project]
       - Add Earl Grey, hot to replicator menu  (GitLab MR)
       - Holodeck safety interlock regression test  (GitLab MR)
     People  [People]
@@ -84,24 +84,24 @@ Data  [area]
       - William T. Riker  (Contact)
       - Worf  (Contact)
     Mr. Data  [Signal Chat] · document
-    William T. Riker  [Google Chat Chat] · document
-    #bridge  [Slack Chat] · document
+    William T. Riker  [Google Chat] · document
+    bridge  [Slack Chat] · document
     Dr. Beverly Crusher  [Signal Chat] · document
     Bridge crew  [Signal Chat] · document
   tng_contacts  [data]
-    Borg  [Address book]
+    Borg  [Address Book]
       - Hugh  (Contact)
       - Locutus of Borg  (Contact)
       - Seven of Nine  (Contact)
       - drone.4.of.12@unimatrix01.borg  (Contact)
-    Bridge  [Address book]
+    Bridge  [Address Book]
       - Jean-Luc Picard  (Contact)
       - William T. Riker  (Contact)
       - Worf  (Contact)
-      Senior Staff  [Contact group] · document
+      Senior Staff  [Contact Group] · document
         - Jean-Luc Picard  (Contact)
         - William T. Riker  (Contact)
-    Engineering  [Address book]
+    Engineering  [Address Book]
       - Geordi La Forge  (Contact)
       - Marie Picard  (Contact)
       - Robert Picard  (Contact)
@@ -241,7 +241,7 @@ Data  [area]
   claude-code  [data]
     enterprise  [Claude Code Project]
       - Deflector dish drift  (Claude Code Session)
-      - Scan the emitter logs since stardate 41153.7 for phase drift events. — subagent of Deflector dish drift  (Claude Code Session)
+      - Scan the emitter logs since stardate 41153.7 for phase… — subagent of Deflector dish drift  (Claude Code Session)
       - Why does the replicator return cold Earl Grey? Screenshot attached.  (Claude Code Session)
   codex  [data]
     enterprise  [Codex Project]
@@ -262,7 +262,7 @@ Data  [area]
       - Data's activation day  (Recurring Event)
       - Warp core maintenance  (Recurring Event)
   google-drive  [data]
-    Enterprise-D Engineering  [Shared drive]
+    Enterprise-D Engineering  [Shared Drive]
       Engineering  [Folder]
         Warp core  [Folder]
           - Warp core maintenance schedule  (Google Doc)
@@ -338,10 +338,10 @@ Data  [area]
     William T. Riker  [Discord Chat] · document
     Guinan  [Discord Chat] · document
   granola  [data]
-    Ten Forward: poker night  [Granola meeting] · document
-    Ready room: Lieutenant Barclay  [Granola meeting] · document
-    Engineering status: warp core  [Granola meeting] · document
-    Senior staff: the Dyson sphere  [Granola meeting] · document
+    Ten Forward: poker night  [Granola Meeting] · document
+    Ready room: Lieutenant Barclay  [Granola Meeting] · document
+    Engineering status: warp core  [Granola Meeting] · document
+    Senior staff: the Dyson sphere  [Granola Meeting] · document
   tng_notes  [data]
   google-calendar  [data]
     People  [People]
@@ -486,11 +486,11 @@ Manage  [area]
     tng_contacts-diff  [group]
       render_markdown  [step]
       embed  [step]
-      Bridge  [Address book]
+      Bridge  [Address Book]
         - Data  (Contact)
         - Jean-Luc Picard  (Contact)
         - Worf  (Contact)
-      Maquis  [Address book]
+      Maquis  [Address Book]
         - Kalita  (Contact)
         - Ro Laren  (Contact)
     slack-diff  [group]

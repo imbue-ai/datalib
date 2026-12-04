@@ -65,7 +65,7 @@ use datalib_etl_notion::ingest::schema_raw::TreeKind;
 ///      node its `datalib:node/…` name, not a `/chat/` or `/name/` path.
 /// v24: a remote image or video the body loads is linked by its key.
 /// v26: the account is one card under the source's `People`.
-pub const RENDER_VERSION: u32 = 26;
+pub const RENDER_VERSION: u32 = 27;
 pub fn notion_url(page_id: &str) -> String {
     format!("https://www.notion.so/{}", page_id.replace('-', ""))
 }

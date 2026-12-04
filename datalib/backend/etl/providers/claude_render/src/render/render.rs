@@ -806,10 +806,10 @@ fn kind_for_sender(sender: &str) -> Kind {
 }
 
 fn kind_for_block(block_type: &str) -> Kind {
-    if block_type == "thinking" {
-        chat_kinds::LLM_THINKING
-    } else {
-        chat_kinds::TOOL_CALL
+    match block_type {
+        "thinking" => chat_kinds::LLM_THINKING,
+        "tool_result" => chat_kinds::TOOL_RESULT,
+        _ => chat_kinds::TOOL_CALL,
     }
 }
 

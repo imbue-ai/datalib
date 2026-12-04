@@ -1431,7 +1431,7 @@ fn a_drive_opens_onto_its_folders() {
     assert_eq!(
         tops,
         [
-            ("Shared drive", "Enterprise-D Engineering"),
+            ("Shared Drive", "Enterprise-D Engineering"),
             ("Folder", "Geordi's notes"),
             ("Folder", "My Drive"),
             ("People", "People"),
@@ -1533,7 +1533,7 @@ fn a_drive_opens_onto_its_folders() {
         Some(senior_staff.as_str())
     );
     assert_eq!(
-        holds(&place("Shared drive", "Enterprise-D Engineering")),
+        holds(&place("Shared Drive", "Enterprise-D Engineering")),
         vec![folder("Engineering")]
     );
     assert_eq!(

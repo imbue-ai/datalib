@@ -4,54 +4,54 @@ expression: tree
 ---
 Data  [area]
   tng_lightroom  [data]
-    Lightroom catalog  [Lightroom catalog]
-      Collections  [Lightroom section]
-        Away missions  [Lightroom collection]
-          Risa  [Lightroom collection]
+    Lightroom Catalog  [Lightroom Catalog]
+      Collections  [Lightroom Section]
+        Away missions  [Lightroom Collection]
+          Risa  [Lightroom Collection]
             - troi_ten_forward.jpg  (Photo)
-          Shore leave  [Lightroom collection]
-        Crew portraits  [Lightroom collection]
+          Shore leave  [Lightroom Collection]
+        Crew portraits  [Lightroom Collection]
           - data_at_ops.dng  (Photo)
           - picard_ready_room.dng  (Photo)
           - worf_tactical.dng  (Photo)
-        Five stars  [Lightroom smart collection]
-        Hard Drive  [Lightroom published collection]
-          Ship's newsletter  [Lightroom published collection]
+        Five stars  [Lightroom Smart Collection]
+        Hard Drive  [Lightroom Published Collection]
+          Ship's newsletter  [Lightroom Published Collection]
             - picard_ready_room.dng  (Photo)
-        Quick Collection  [Lightroom collection]
+        Quick Collection  [Lightroom Collection]
           - picard_ready_room.dng  (Photo)
-      Folders  [Lightroom section]
-        Pictures  [Lightroom folder]
-          Enterprise  [Lightroom folder]
-            Bridge  [Lightroom folder]
+      Folders  [Lightroom Section]
+        Pictures  [Lightroom Folder]
+          Enterprise  [Lightroom Folder]
+            Bridge  [Lightroom Folder]
               - data_at_ops.dng  (Photo)
               - picard_ready_room.dng  (Photo)
               - worf_tactical.dng  (Photo)
-            Holodeck  [Lightroom folder]
-            TenForward  [Lightroom folder]
+            Holodeck  [Lightroom Folder]
+            TenForward  [Lightroom Folder]
               - troi_ten_forward.jpg  (Photo)
-      Keywords  [Lightroom section]
-        Crew  [Lightroom keyword]
+      Keywords  [Lightroom Section]
+        Crew  [Lightroom Keyword]
           - data_at_ops.dng  (Photo)
           - picard_ready_room.dng  (Photo)
           - troi_ten_forward.jpg  (Photo)
-        Places  [Lightroom keyword]
-          Bridge  [Lightroom keyword]
+        Places  [Lightroom Keyword]
+          Bridge  [Lightroom Keyword]
             - picard_ready_room.dng  (Photo)
-          Starbase  [Lightroom keyword]
-        Species  [Lightroom keyword]
-          Android  [Lightroom keyword]
+          Starbase  [Lightroom Keyword]
+        Species  [Lightroom Keyword]
+          Android  [Lightroom Keyword]
             - data_at_ops.dng  (Photo)
-      People  [Lightroom section]
-        Data  [Lightroom person]
+      People  [Lightroom Section]
+        Data  [Lightroom Person]
           - data_at_ops.dng  (Photo)
-        Deanna Troi  [Lightroom person]
+        Deanna Troi  [Lightroom Person]
           - troi_ten_forward.jpg  (Photo)
-        Guinan  [Lightroom person]
+        Guinan  [Lightroom Person]
           - troi_ten_forward.jpg  (Photo)
-        Jean-Luc Picard  [Lightroom person]
+        Jean-Luc Picard  [Lightroom Person]
           - picard_ready_room.dng  (Photo)
-        Worf  [Lightroom person]
+        Worf  [Lightroom Person]
           - worf_tactical.dng  (Photo)
 Applets  [area]
 Home  [area]

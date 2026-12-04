@@ -5,7 +5,7 @@ expression: source.render()
 00000000-0000-8786-8f6c-275d45dd8d49  Claude Code Project
   title: enterprise
 00000000-0000-83df-8efb-7b99abfef902  Claude Code Session
-  title: Scan the emitter logs since stardate 41153.7 for phase drift events. — subagent of Deflector dish drift
+  title: Scan the emitter logs since stardate 41153.7 for phase… — subagent of Deflector dish drift
   participant: Claude Code
   participant: ai_model:claude-opus-5
 0b50ea32-0988-8257-ac0d-e1b50fe1120b  Agent Prompt
