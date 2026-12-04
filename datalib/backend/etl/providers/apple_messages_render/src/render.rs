@@ -47,7 +47,8 @@ use datalib_sql::{sql, sql_id, Sql};
 /// v9: a chat is one document, keyed on the chat's own uuid, rather than
 ///     one per month; an inline reply is a reply edge to its thread's
 ///     first message.
-pub const RENDER_VERSION: u32 = 9;
+/// v10: each chat's render unit is its raw key, not its document uuid.
+pub const RENDER_VERSION: u32 = 10;
 
 pub const STAMP_PRECISION: RecordStampPrecision = RecordStampPrecision::Seconds;
 
@@ -185,9 +186,7 @@ pub fn render(
         head: new_head,
         dropped,
     } = loaded;
-    let mut changed = changed_chats(all_chats, range, forward.as_ref(), |guid| {
-        chat_uuid(source_id, guid)
-    });
+    let mut changed = changed_chats(all_chats, range, forward.as_ref());
     let summary = datalib_etl_chat_common::render_all(
         &profile(),
         &changed.chats,
@@ -494,7 +493,7 @@ async fn load(
 
 /// The guids of the chats the diff names, at the pinned commit. A chat
 /// the diff names that is gone from it cannot be mapped here; the driver
-/// finds it through the row it declared, and `narrow_by` reports it gone.
+/// finds it through the row it declared, and names it by its guid.
 fn forward_chats(
     changed: &HashMap<String, HashSet<String>>,
     chats: &[ChatBuild],

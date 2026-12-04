@@ -50,7 +50,6 @@ impl SourceRender for BeeperRender {
         use crate::render::{parse::parse, people, render::render_all};
         let parsed = parse(
             raw_path,
-            ctx.name,
             self.networks.as_deref(),
             ctx.raw_range(),
             ctx.raw_range().is_stale(PEOPLE_RENDER_UNIT),
@@ -96,10 +95,7 @@ impl SourceRender for BeeperRender {
         // chat, so chat-common never sees it: it is declared with no
         // inputs, so its documents are deleted. `finish` declares the
         // rooms that did render again, with their inputs, and they stay.
-        for room in parsed.scan.render.iter().flatten() {
-            ctx.declare_render_unit(&crate::render::ids::room(ctx.name, room).uuid, &[])?;
-        }
-        ctx.declare_empty(parsed.scan.gone.iter().map(String::as_str))?;
+        ctx.declare_empty(parsed.scan.render.iter().flatten().map(String::as_str))?;
         ctx.finish(&summary.render_units, parsed.scan.new_head.as_deref())?;
         Ok("rendered".into())
     }

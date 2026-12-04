@@ -520,14 +520,9 @@ async fn images_mail_kept_aside_are_stored_and_drawn() {
     assert_eq!(summary.emails_missing_attachments, 0, "{summary:?}");
 
     let db_path = work.path().join("e.doltlite_db");
-    let store = open(
-        &db_path_for(&db_path),
-        "star-trek-mbox",
-        RawRange::cold(),
-        &[],
-    )
-    .expect("open")
-    .expect("a committed store");
+    let store = open(&db_path_for(&db_path), RawRange::cold(), &[])
+        .expect("open")
+        .expect("a committed store");
     let (docs, _) = super::jmap_mbox::render_paged(
         &store,
         PageSize {

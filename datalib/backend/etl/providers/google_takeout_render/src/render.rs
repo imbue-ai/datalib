@@ -60,7 +60,8 @@ use datalib_sql::{sql_id, Sql};
 /// v15: a Chat, Gemini or Maps photo's file is linked by its key, held or
 ///      not.
 /// v16: a Chat message's `secondary_message_key` is read, not reported.
-pub const RENDER_VERSION: u32 = 16;
+/// v17: each chat's render unit is its raw key, not its document uuid.
+pub const RENDER_VERSION: u32 = 17;
 
 /// Projection for `BlobBundle::load_many` over the Voice CAS edge: the
 /// `ref_name` (attachment filename) is the bundle key; `content_type`
@@ -252,9 +253,7 @@ fn render_open(
         .collect();
     products.sort_by(|a, b| a.uuid.cmp(&b.uuid));
     products.dedup_by(|a, b| a.uuid == b.uuid);
-    let changed = changed_chats(all_chats, range, scan.render.as_ref(), |id| {
-        chat_uuid_for(source_id, id)
-    });
+    let changed = changed_chats(all_chats, range, scan.render.as_ref());
     let mut outcome = RenderOutcome {
         render_units: changed.render_units,
         new_head: scan.new_head,
@@ -390,20 +389,6 @@ async fn load_file_rows(
             })
         })
         .collect()
-}
-
-/// The chat uuid a conversation id mints to, for a conversation the diff
-/// named that no longer has a message: a Google Chat space, a Google
-/// Voice conversation carrying its `voice:` prefix, or an activity feed
-/// carrying its `feed:` one.
-fn chat_uuid_for(source_id: &str, id: &str) -> String {
-    if feeds::is_feed(id) {
-        ids::feed(source_id, id).uuid
-    } else if is_voice(id) {
-        ids::voice_conversation(source_id, id).uuid
-    } else {
-        ids::space(source_id, id).uuid
-    }
 }
 
 fn is_voice(chat_id: &str) -> bool {

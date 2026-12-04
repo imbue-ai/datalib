@@ -202,14 +202,9 @@ async fn the_tng_mail_folder_is_copied_and_rendered() {
     // file linked at addresses the server answers, and the inline image
     // drawn where its `cid:` was.
     let db_path = work.path().join("e.doltlite_db");
-    let store = open(
-        &db_path_for(&db_path),
-        "star-trek-mbox",
-        RawRange::cold(),
-        &[],
-    )
-    .expect("open")
-    .expect("a committed store");
+    let store = open(&db_path_for(&db_path), RawRange::cold(), &[])
+        .expect("open")
+        .expect("a committed store");
     let (docs, _) = super::jmap_mbox::render_paged(
         &store,
         PageSize {

@@ -883,7 +883,14 @@ YoLink, and Perseus with its whole file tree — and may write several
 documents from it. A provider declares each render unit it rendered, once, through
 `RenderCtx::declare_render_unit(render_unit_key, inputs)`
 (`etl/render/src/processor.rs`), and every document it emits carries
-that key. The declaring is done where the rows are read:
+that key. **The key is the raw key the provider loads the unit by**
+(a Slack thread's `team|channel|ts`, an email thread's
+`account|thread`, a WhatsApp chat's JID), not the document's minted
+uuid: the driver hands a stale render unit back by its key, and a key
+the provider can load by directly costs one seek per stale unit, where
+a uuid would have to be found by hashing every key the store holds.
+chat-common declares each chat under `NormalizedChat::id`, so that id
+is unique among a source's render units. The declaring is done where the rows are read:
 `datalib_etl_render::inputs::Inputs` collects them as a render unit is
 built, and `Lookup` wraps a lookup table (users, channels, recipients)
 so a key cannot be read without being declared, a miss included. A
@@ -932,9 +939,9 @@ The provider adds its own **forward** scan, because a row that *arrived*
 was nobody's input yet: a `scan_render_units` query over the added
 and modified rows of its primary tables, or `changed_rows` mapped
 through the rows it loads anyway where the key lives inside the payload.
-`RawRange::narrow` joins the two; `narrow_by` also hands back the stale
-keys whose raw row no longer exists, for the processor to declare with
-nothing. `fanout_query` — a change that re-renders the whole source —
+`RawRange::narrow` joins the two. A stale key whose rows are gone is
+still in the set: the processor declares every key in it with nothing
+first, and the ones it renders replace that. `fanout_query` — a change that re-renders the whole source —
 is unset everywhere but email under a label filter, where a mailbox
 added, removed, renamed or moved can change which threads render at
 all. It names those columns, not the table: a mailbox row that changed
@@ -988,7 +995,9 @@ in the same transaction as the cursor (`seal_run`), and it has two halves:
   keeps. A first run with no cursor is not a full walk, and
   neither is one in which a processor read no store (none on disk,
   nothing committed): it said nothing about what should exist, and
-  nothing is swept.
+  nothing is swept. A full walk also forgets the `render_inputs` of
+  every render unit it did not declare, so a render unit re-keyed by
+  the walk leaves no inputs behind under its old key.
 
 A kept document still carries the render version that last built it.
 The version checks (`IndexedMarkdownStore::render_versions`) leave out

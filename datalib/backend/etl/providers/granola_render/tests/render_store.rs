@@ -109,7 +109,7 @@ async fn each_meeting_becomes_a_chat_with_every_turn() {
     commit_run(db.pool(), "test fixture").await.unwrap();
     db.close().await;
 
-    let s = store::open(&tree, "granola", RawRange::cold())
+    let s = store::open(&tree, RawRange::cold())
         .unwrap()
         .expect("committed");
     assert_eq!(s.render, None, "a cold run renders everything");
@@ -168,9 +168,7 @@ async fn a_later_render_narrows_to_the_meetings_whose_rows_moved() {
         pin: None,
         stale: Some(&stale),
     };
-    let s = store::open(&tree, "granola", range)
-        .unwrap()
-        .expect("committed");
+    let s = store::open(&tree, range).unwrap().expect("committed");
     assert_eq!(s.render, Some(HashSet::from([FARPOINT.to_string()])));
     let pages = every_page(&s);
     s.close();

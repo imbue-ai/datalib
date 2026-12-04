@@ -262,9 +262,7 @@ fn render_open<S: SessionRender>(
     // No early return on an empty store: a run that deleted every
     // transcript still has to declare their render units empty so the
     // documents are deleted.
-    let plan = plan(transcripts, range, scan.render.as_ref(), |id| {
-        source.chat_uuid(id)
-    });
+    let plan = plan(transcripts, range, scan.render.as_ref());
     on_render_units(&plan.gone)?;
 
     let profile = source.profile();
@@ -362,19 +360,13 @@ struct Plan {
 }
 
 /// Cut `transcripts` down to the ones the provider's diff names in
-/// `changed` and the ones the driver found stale by document id.
+/// `changed` and the ones the driver found stale, both by transcript id.
 fn plan(
     transcripts: Vec<(String, Value)>,
     range: RawRange<'_>,
     changed: Option<&HashSet<String>>,
-    uuid_of: impl Fn(&str) -> String,
 ) -> Plan {
-    let id_by_uuid: HashMap<String, &str> = transcripts
-        .iter()
-        .map(|(id, _)| (uuid_of(id), id.as_str()))
-        .collect();
-    let narrowed = range.narrow_by(changed, |key| id_by_uuid.get(key).map(|id| id.to_string()));
-    let Some(wanted) = narrowed.render else {
+    let Some(wanted) = range.narrow(changed) else {
         return Plan {
             render: transcripts,
             gone: Vec::new(),
@@ -390,8 +382,7 @@ fn plan(
     let gone = wanted
         .iter()
         .filter(|id| !held.contains(id.as_str()))
-        .map(|id| uuid_of(id))
-        .chain(narrowed.gone)
+        .cloned()
         .collect::<BTreeSet<String>>()
         .into_iter()
         .map(|key| RenderUnit {
@@ -455,10 +446,6 @@ mod tests {
             .collect()
     }
 
-    fn uuid(id: &str) -> String {
-        format!("u-{id}")
-    }
-
     fn ids(plan: &Plan) -> Vec<&str> {
         plan.render.iter().map(|(id, _)| id.as_str()).collect()
     }
@@ -468,32 +455,26 @@ mod tests {
     }
 
     /// The narrowed run loads only the transcripts the diff or the
-    /// driver named, and names the ones with no row left empty, by the
-    /// id they rendered under.
+    /// driver named, and names the ones with no row left empty.
     #[test]
     fn a_narrowed_run_renders_only_what_changed() {
         let changed: HashSet<String> = ["b", "gone"].map(String::from).into();
-        let stale: HashSet<String> = ["u-c", "u-deleted"].map(String::from).into();
+        let stale: HashSet<String> = ["c", "deleted"].map(String::from).into();
         let range = RawRange {
             cursor: Some("abc"),
             pin: None,
             stale: Some(&stale),
         };
-        let plan = plan(
-            transcripts(&["a", "b", "c", "d"]),
-            range,
-            Some(&changed),
-            uuid,
-        );
+        let plan = plan(transcripts(&["a", "b", "c", "d"]), range, Some(&changed));
         assert_eq!(ids(&plan), ["b", "c"]);
         assert_eq!(plan.skipped, 2);
-        assert_eq!(keys(&plan.gone), ["u-deleted", "u-gone"]);
+        assert_eq!(keys(&plan.gone), ["deleted", "gone"]);
         assert!(plan.gone.iter().all(|b| b.inputs.is_empty()));
     }
 
     #[test]
     fn a_run_that_cannot_narrow_renders_everything() {
-        let plan = plan(transcripts(&["a", "b"]), RawRange::cold(), None, uuid);
+        let plan = plan(transcripts(&["a", "b"]), RawRange::cold(), None);
         assert_eq!(ids(&plan), ["a", "b"]);
         assert_eq!(plan.skipped, 0);
         assert!(plan.gone.is_empty());

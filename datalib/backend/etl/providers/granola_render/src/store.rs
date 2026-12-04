@@ -18,8 +18,6 @@ use datalib_sql::{sql, Sql};
 use serde_json::Value;
 use sqlx::SqlitePool;
 
-use crate::ids;
-
 const UNIT_KEY: KeyColumn = KeyColumn {
     table: MEETINGS.table,
     column: "id",
@@ -71,22 +69,22 @@ pub struct Store {
 
 /// The store under `path`, open at the driver's commit. `None` when there
 /// is none, or nothing is committed in it.
-pub fn open(path: &Path, source_id: &str, range: RawRange<'_>) -> Result<Option<Store>> {
+pub fn open(path: &Path, range: RawRange<'_>) -> Result<Option<Store>> {
     let db_path = db_path_for(path);
     if !db_path.exists() {
         return Ok(None);
     }
-    block_on(open_async(&db_path, source_id, range))
+    block_on(open_async(&db_path, range))
 }
 
-async fn open_async(db_path: &Path, source_id: &str, range: RawRange<'_>) -> Result<Option<Store>> {
+async fn open_async(db_path: &Path, range: RawRange<'_>) -> Result<Option<Store>> {
     let Some(db) = RawDb::open_reader(db_path, range.pin)
         .await
         .with_context(|| format!("open granola doltlite for render {}", db_path.display()))?
     else {
         return Ok(None);
     };
-    match prepare(&db, source_id, range).await {
+    match prepare(&db, range).await {
         Ok(parts) => Ok(Some(parts.into_store(db, blob_step_of(db_path)))),
         Err(e) => {
             db.close().await;
@@ -117,7 +115,7 @@ impl Parts {
     }
 }
 
-async fn prepare(db: &RawDb, source_id: &str, range: RawRange<'_>) -> Result<Parts> {
+async fn prepare(db: &RawDb, range: RawRange<'_>) -> Result<Parts> {
     let pool = db.pool();
     let pin = db
         .pin()
@@ -133,37 +131,41 @@ async fn prepare(db: &RawDb, source_id: &str, range: RawRange<'_>) -> Result<Par
         },
     )
     .await?;
-    let all: Vec<String> = MEETING_IDS_SQL
-        .query_scalar()
-        .fetch_all(pool)
-        .await
-        .context("list meetings")?;
     // Every one there is, and those there no longer are: each has to be
     // looked at for its document to go.
     let forward = match (scan.render, scan.changed_render_units) {
         (Some(render), _) => Some(render),
-        (None, Some(changed)) => Some(all.iter().cloned().chain(changed).collect()),
+        (None, Some(changed)) => Some(
+            meeting_ids(pool)
+                .await?
+                .into_iter()
+                .chain(changed)
+                .collect(),
+        ),
         (None, None) => None,
     };
-    // The driver names a stale meeting by its document's id.
-    let by_uuid: BTreeMap<String, String> = match (&range.stale, &forward) {
-        (Some(_), Some(_)) => all
-            .iter()
-            .map(|id| (ids::meeting(source_id, id).uuid, id.clone()))
-            .collect(),
-        _ => BTreeMap::new(),
-    };
-    let narrowed = range.narrow_by(forward.as_ref(), |uuid| by_uuid.get(uuid).cloned());
+    let render = range.narrow(forward.as_ref());
     let mut unparsed = Vec::new();
     let account = account(pool, &mut unparsed).await?;
-    let meetings = narrowed.render.as_ref().map_or(all.len(), HashSet::len);
+    let meetings = match &render {
+        Some(render) => render.len(),
+        None => meeting_ids(pool).await?.len(),
+    };
     Ok(Parts {
         account,
-        render: narrowed.render,
+        render,
         new_head: scan.new_head,
         meetings,
         unparsed,
     })
+}
+
+async fn meeting_ids(pool: &SqlitePool) -> Result<Vec<String>> {
+    MEETING_IDS_SQL
+        .query_scalar()
+        .fetch_all(pool)
+        .await
+        .context("list meetings")
 }
 
 async fn account(pool: &SqlitePool, unparsed: &mut Vec<Unparsed>) -> Result<Option<String>> {

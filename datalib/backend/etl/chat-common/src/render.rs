@@ -278,7 +278,7 @@ impl<'a> ChatRenderer<'a> {
 
     pub fn render_chat(&mut self, chat: &NormalizedChat, bundle: &BlobBundle) -> Result<()> {
         self.summary.render_units.push(RenderUnit {
-            key: chat.chat_uuid.clone(),
+            key: chat.id.clone(),
             inputs: chat.inputs.clone(),
         });
         let shown = chat_names_shown(chat);
@@ -439,7 +439,7 @@ fn render_one(
         document_uuid: doc.document_uuid.clone(),
         source_id: source_id.to_string(),
         upstream_cursor: None,
-        render_unit_key: Some(chat.chat_uuid.clone()),
+        render_unit_key: Some(chat.id.clone()),
         render_version: profile.render_version,
         rows,
         sections,

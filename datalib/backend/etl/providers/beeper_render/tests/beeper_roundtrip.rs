@@ -62,7 +62,7 @@ impl Fixture {
     }
 
     fn parse(&self, networks: Option<&[String]>) -> Result<ParsedBeeper> {
-        parse(&self.raw, "tng", networks, RawRange::cold(), true)
+        parse(&self.raw, networks, RawRange::cold(), true)
     }
 
     fn render(&self) -> Result<(RenderSummary, Vec<RenderedDocument>)> {

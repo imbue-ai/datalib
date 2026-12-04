@@ -205,7 +205,6 @@ async fn a_store_from_before_the_gizmo_index_lists_its_projects_once_opened() {
     db.close().await;
     let parsed = datalib_etl_chatgpt_render::render::parse::parse(
         d.path(),
-        "src",
         datalib_etl_render::inputs::RawRange::cold(),
     )
     .unwrap();

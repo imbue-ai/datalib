@@ -172,14 +172,9 @@ async fn an_image_a_person_let_load_is_fetched_once_and_its_key_resolves() {
         "nobody let the pixel load"
     );
 
-    let store = open(
-        &db_path_for(&db_path),
-        "star-trek-mbox",
-        RawRange::cold(),
-        &[],
-    )
-    .expect("open")
-    .expect("a committed store");
+    let store = open(&db_path_for(&db_path), RawRange::cold(), &[])
+        .expect("open")
+        .expect("a committed store");
     let (docs, _) = crate::jmap_mbox::render_paged(&store, PageSize::DEFAULT);
     store.close();
     let md = join(&docs[0].sections);

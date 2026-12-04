@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::ids;
-use super::parse::{EmailStore, EmailThreadRenderUnit, Shared};
+use super::parse::{render_unit_key, EmailStore, EmailThreadRenderUnit, Shared};
 use anyhow::{Context, Result};
 use datalib_blob_store::ref_address;
 use datalib_etl::blob_cas::{blake3_hex, BlobBundle, Described};
@@ -84,7 +84,8 @@ use mail_parser::{AddressList, MessageParser, MessagePart, PartKind};
 /// v27: a remote image names its key, held or not, not its copy or the
 ///     sender's host; a part is linked inside its `.eml` by the `.eml`'s
 ///     key, not its hash.
-pub const RENDER_VERSION: u32 = 27;
+/// v28: each chat's render unit is its raw key, not its document uuid.
+pub const RENDER_VERSION: u32 = 28;
 
 /// Which webmail to build each email's `↗` outlink for. Mirrors
 /// `datalib_etl_email_config::EmailOutlink`; `outlink_format` in this
@@ -320,18 +321,15 @@ pub fn render_store(
         cold_start = store.scan.render.is_none(),
         "[render] email dolt_diff scan"
     );
-    let uuids = |pairs: &[(String, String)]| -> Vec<String> {
-        pairs
-            .iter()
-            .map(|(a, t)| ids::thread(source_id, a, t).uuid)
-            .collect()
+    let keys = |pairs: &[(String, String)]| -> Vec<String> {
+        pairs.iter().map(|(a, t)| render_unit_key(a, t)).collect()
     };
     if !store.left_out.is_empty() {
         on_page(PageEnd {
             looked_at: Vec::new(),
             rendered: Rendered {
                 render_units: Vec::new(),
-                excluded: uuids(&store.left_out),
+                excluded: keys(&store.left_out),
             },
         })?;
     }
@@ -356,9 +354,9 @@ pub fn render_store(
             outlink,
             &mut renderer,
         )?;
-        let excluded = uuids(&page.left_out);
+        let excluded = keys(&page.left_out);
         progress.inc(excluded.len() as u64);
-        let looked_at = uuids(&page.looked_at);
+        let looked_at = keys(&page.looked_at);
         on_page(PageEnd {
             looked_at,
             rendered: Rendered {
@@ -726,7 +724,7 @@ fn build_chat(
         named_after: Vec::new(),
         account_handles: account_handles(account_label.get(account_id)),
         inputs: Vec::new(),
-        id: tuid.clone(),
+        id: render_unit_key(account_id, &render_unit.thread_id),
         containers: vec![account],
         filed_under,
         chat_uuid: tuid.clone(),

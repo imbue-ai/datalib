@@ -77,7 +77,8 @@ use datalib_schema::providers::Provider;
 /// v18: a project's description, instructions and files have no `author`:
 ///     their headings name no one.
 /// v19: an image on another host a message loads is named by its key.
-pub const RENDER_VERSION: u32 = 19;
+/// v20: each chat's render unit is its raw key, not its document uuid.
+pub const RENDER_VERSION: u32 = 20;
 
 pub const SOURCE_LABEL: &str = "Claude";
 
@@ -512,7 +513,7 @@ fn build_chat(
     let containers = org.into_iter().chain(project).collect();
     NormalizedChat {
         named_after: Vec::new(),
-        id: chat_uuid.clone(),
+        id: conv_uuid.clone(),
         containers,
         filed_under: Vec::new(),
         chat_uuid: chat_uuid.clone(),
@@ -717,7 +718,7 @@ fn build_project_page(
     }
     NormalizedChat {
         named_after: Vec::new(),
-        id: page_uuid.clone(),
+        id: project_uuid.clone(),
         containers: project
             .org_uuid
             .as_deref()
