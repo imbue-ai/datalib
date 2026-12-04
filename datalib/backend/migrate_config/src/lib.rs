@@ -57,6 +57,7 @@
 
 pub mod aggregator_drop;
 pub mod annotations_applet;
+pub mod applet_network;
 pub mod backup_secrets;
 pub mod check_verb;
 pub mod conversation_settings;
@@ -147,6 +148,9 @@ pub fn detect(text: &str) -> Result<LegacyFormat> {
     if step_network::is_retired(text)? {
         return Ok(LegacyFormat::NoStepNetwork);
     }
+    if applet_network::is_retired(text)? {
+        return Ok(LegacyFormat::NoAppletNetwork);
+    }
     bail!("this config is already in the current shape — there is nothing to migrate")
 }
 
@@ -168,7 +172,8 @@ pub fn convert(text: &str) -> Result<String> {
         | LegacyFormat::InferredByTheRunner
         | LegacyFormat::UnnamedBackupSecret
         | LegacyFormat::UncheckedParams
-        | LegacyFormat::NoStepNetwork => text.to_string(),
+        | LegacyFormat::NoStepNetwork
+        | LegacyFormat::NoAppletNetwork => text.to_string(),
         _ => convert::rewrite(text)?,
     };
     let out = lowercase_ids::rewrite(&out)?;
@@ -205,6 +210,7 @@ pub fn convert(text: &str) -> Result<String> {
         out
     };
     let out = step_network::rewrite(&out)?;
+    let out = applet_network::rewrite(&out)?;
     // The conversion is value-level, so anything the loader would refuse in
     // the result surfaces here rather than on the next run. Report what the
     // runner rejected and let the message speak.
@@ -349,6 +355,17 @@ pub fn upgrade_step_network(text: &str) -> Result<Option<String>> {
         return Ok(None);
     }
     let out = step_network::rewrite(text)?;
+    refuse_a_loss(text, &out, str::to_string)?;
+    Ok(Some(out))
+}
+
+/// Give each applet the `network` that keeps it doing what it did, now
+/// that an applet that names none gets none (`applet_network.rs`).
+pub fn upgrade_applet_network(text: &str) -> Result<Option<String>> {
+    if !applet_network::is_retired(text).unwrap_or(false) {
+        return Ok(None);
+    }
+    let out = applet_network::rewrite(text)?;
     refuse_a_loss(text, &out, str::to_string)?;
     Ok(Some(out))
 }
@@ -511,7 +528,7 @@ pub struct Rewrite {
 /// Every unattended rewrite, in the order they are made. `datalib-http`
 /// runs these on its config, and a config the repo ships or documents is
 /// tested to need none of them.
-pub const UNATTENDED: [Rewrite; 19] = [
+pub const UNATTENDED: [Rewrite; 20] = [
     Rewrite {
         why: "has an id with capitals in it",
         what: "every group, step and applet id, and every function, is lower case, \
@@ -634,6 +651,13 @@ pub const UNATTENDED: [Rewrite; 19] = [
                needs: `\"any\"` for an ingest, `embed`, perseus's render and another program's \
                step, `\"none\"` for the rest",
         run: upgrade_step_network,
+    },
+    Rewrite {
+        why: "has applets and none says what it may reach over the network",
+        what: "an applet that names no `network` reaches nothing, so each applet names the one \
+               it needs: `\"any\"` for the search applet, which fetches its model, and another \
+               program's applet, `\"none\"` for the rest",
+        run: upgrade_applet_network,
     },
 ];
 

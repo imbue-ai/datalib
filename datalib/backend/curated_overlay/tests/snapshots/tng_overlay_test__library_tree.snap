@@ -334,6 +334,7 @@ Data  [area]
     Ready room: Lieutenant Barclay  [Granola Meeting] · document
     Engineering status: warp core  [Granola Meeting] · document
     Senior staff: the Dyson sphere  [Granola Meeting] · document
+  tng_notes  [data]
 Applets  [area]
   Contacts  [applet]
   Annotations  [applet]
@@ -456,6 +457,10 @@ Manage  [area]
       render_markdown  [step]
       embed  [step]
     granola  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    tng_notes  [group]
       ingest  [step]
       render_markdown  [step]
       embed  [step]

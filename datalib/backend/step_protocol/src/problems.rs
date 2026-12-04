@@ -44,6 +44,9 @@ crate::closed_set! {
         TimeSeries = "time_series",
         /// Listing a calendar's occurrences.
         Occurrences = "occurrences",
+        /// The step's process as a whole, outside any one record: what the
+        /// runner saw it do.
+        Run = "run",
     }
 }
 
@@ -107,6 +110,9 @@ crate::closed_set! {
         Silent = "silent",
         /// Nothing was lost; a finding worth publishing.
         Noted = "noted",
+        /// A process of a step held to no network tried to reach it and
+        /// was refused; the row names the program and what it tried.
+        NetworkRefused = "network_refused",
     }
 }
 
@@ -116,8 +122,9 @@ crate::closed_set! {
         /// The id of the document the record belongs to.
         Markdown = "markdown",
         /// The step's own key for the record, file or part of its run:
-        /// `<table>:<id>`, `file:<path>`, `listing:<name>` or
-        /// `phase:<name>`. What a [`Covered`] line matches.
+        /// `<table>:<id>`, `file:<path>`, `listing:<name>`,
+        /// `phase:<name>`, or `process:<program>` for a run-stage row.
+        /// What a [`Covered`] line matches.
         Entity = "entity",
     }
 }

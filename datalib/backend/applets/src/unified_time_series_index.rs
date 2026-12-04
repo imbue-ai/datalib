@@ -7,7 +7,6 @@
 //! the design.
 
 use std::collections::{BTreeMap, HashMap};
-use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -33,7 +32,7 @@ const DATA_ROOT_ENV: &str = datalib_step_protocol::env::DATALIB_DAG_DATA_ROOT;
 const DEFAULT_BUDGET: i64 = 1_000;
 const MAX_BUDGET: i64 = 20_000;
 
-pub fn serve(port: u16) -> Result<()> {
+pub fn serve(socket: PathBuf) -> Result<()> {
     let root = std::env::var_os(DATA_ROOT_ENV)
         .map(PathBuf::from)
         .with_context(|| {
@@ -47,18 +46,14 @@ pub fn serve(port: u16) -> Result<()> {
         .build()
         .context("build tokio runtime")?;
     rt.block_on(async move {
-        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-        let listener = tokio::net::TcpListener::bind(addr)
-            .await
-            .with_context(|| format!("bind {addr}"))?;
-        let bound = listener.local_addr().context("read the bound address")?;
-        let gate = Arc::new(crate::gate::Gate::from_env(bound.port())?);
+        let listener = crate::listen(&socket)?;
+        let gate = Arc::new(crate::gate::Gate::from_env()?);
         let app = routes(Arc::new(root)).layer(middleware::from_fn_with_state(
             gate,
             crate::gate::require_gateway,
         ));
-        tracing::info!(address = %bound, "listening");
-        crate::print_port(bound.port());
+        tracing::info!(socket = %socket.display(), "listening");
+        crate::print_ready();
         axum::serve(listener, app).await.context("serve")
     })
 }

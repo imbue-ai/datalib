@@ -98,9 +98,12 @@ command = "bin/weather-chart"
   removed with it. A package has no applets of its own. `id` is the
   applet's name within the source (letters, digits, `_`); the config's
   id is `<group>_<id>` in lower case. The applet gets `source = "<group>"` in its
-  params, so it knows which source's trees to read. `applets.md` is the
-  contract; the command's first word is a path inside the package, as
-  for a step.
+  params, so it knows which source's trees to read. `network` is
+  written on its entry as on a step's, `"none"` when left out, so an
+  applet that fetches anything says `network = "any"`. `applets.md` is
+  the contract, which an applet now answers on a unix socket rather
+  than a port; the command's first word is a path inside the package,
+  as for a step.
 
 The platforms Datalib is released for (`.github/workflows/release.yml`),
 and so the keys `artifacts` may use:

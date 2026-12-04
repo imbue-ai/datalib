@@ -43,10 +43,10 @@ function arg(name, fallback) {
 const edgesFile = arg("edges", "");
 const mdDir = edgesFile ? "" : resolve(arg("md"));
 const outFile = resolve(arg("out"));
-// Two roots, deliberately. `--ui` is the *source* tree, so editing a
-// .vue and re-running shows the new CSS with no rebuild. Packages come
-// from wherever this script actually sits, which under `bazel run` is
-// the rules_js-linked node_modules rather than a host `pnpm install`.
+// `--ui` is the tree the CSS, the decoration module and renderDocument
+// are read from; it must have node_modules above it for the Vite bundle.
+// Packages this script imports itself come from wherever it sits, which
+// under bazel is the rules_js-linked node_modules.
 const uiRoot = resolve(arg("ui", join(import.meta.dirname, "..")));
 const only = arg("only", "");
 const pageTitle = arg("title", edgesFile ? "Text edges" : "Render preview");
@@ -135,8 +135,7 @@ const css = [
   `,
 ].join("\n");
 
-// The app's own decoration module, inlined verbatim. Read from
-// `--ui` so an edit shows up on the next run without a rebuild.
+// The app's own decoration module, inlined verbatim.
 const sectionsModule = readFileSync(
   join(uiRoot, "src/cards/chatSections.js"),
   "utf8",

@@ -234,7 +234,7 @@ export type EdgeOut = {
 /// `datalib_problems`; change both halves together.
 export type ProblemSeverity = "error" | "warning" | "info";
 export type ProblemStage =
-  "fetch" | "parse" | "render" | "grid_row" | "time_series" | "occurrences";
+  "fetch" | "parse" | "render" | "grid_row" | "time_series" | "occurrences" | "run";
 export type ProblemOutcome = "dropped" | "nulled" | "ok";
 export type ProblemReason =
   | "undeserializable"
@@ -252,6 +252,7 @@ export type ProblemReason =
   | "ignored"
   | "no_document"
   | "silent"
+  | "network_refused"
   | "noted";
 
 /// One problem on a document, as the document view lists it above the
@@ -1272,6 +1273,7 @@ export type PackageApplet = {
   id: string;
   command: string;
   params?: Record<string, unknown> | null;
+  network?: Network;
 };
 
 /// `datalib-package.toml`, as the server parsed it.
