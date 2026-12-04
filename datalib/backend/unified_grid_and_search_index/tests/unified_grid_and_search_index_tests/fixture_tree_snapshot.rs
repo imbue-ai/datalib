@@ -65,12 +65,13 @@ impl Tree {
         .fetch_all(&pool)
         .await
         .expect("read where the rows sit");
-        let roles: Vec<(String, bool, bool)> =
-            test_sql!("SELECT uuid, read_together, is_place FROM data_nodes")
-                .query_as()
-                .fetch_all(&pool)
-                .await
-                .expect("read the containers");
+        let roles: Vec<(String, bool, bool)> = test_sql!(
+            "SELECT uuid, read_together, is_place FROM grid_rows WHERE owner_uuid IS NOT NULL"
+        )
+        .query_as()
+        .fetch_all(&pool)
+        .await
+        .expect("read the containers");
         let filings: Vec<(String, String)> =
             test_sql!("SELECT node_uuid, under_uuid FROM filings ORDER BY node_uuid, under_uuid")
                 .query_as()
