@@ -5,7 +5,7 @@ expression: docs_bundle(&docs)
 === 00000000-0000-830d-9462-61805b0c632f ===
 {
   "edges": [],
-  "render_version": 20,
+  "render_version": 21,
   "rows": [
     {
       "author": null,
@@ -1523,7 +1523,7 @@ expression: docs_bundle(&docs)
 === 00000000-0000-8e7d-97c8-4e4753aab413 ===
 {
   "edges": [],
-  "render_version": 20,
+  "render_version": 21,
   "rows": [
     {
       "author": null,
