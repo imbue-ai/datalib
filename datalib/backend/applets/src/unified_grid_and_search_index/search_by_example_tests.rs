@@ -390,13 +390,7 @@ async fn how_it_is_filed(
     root: &Path,
     supplied: &HashSet<(String, SearchTermKind, String)>,
 ) -> String {
-    const COLUMNS: [&str; 5] = [
-        "kind",
-        "email",
-        "phone",
-        "author",
-        "author_handle",
-    ];
+    const COLUMNS: [&str; 5] = ["kind", "email", "phone", "author", "author_handle"];
     let read_only = |path| SqliteConnectOptions::new().filename(path).read_only(true);
     let mut grid = read_only(datalib_runtime::layout::grid_index_db(root))
         .connect()
