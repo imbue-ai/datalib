@@ -1,9 +1,0 @@
-# zizmor's settings for `.github/`, read by `//tools:zizmor_test` and
-# by `zizmor .github/` run by hand. A single finding is ignored where it
-# is, with a `# zizmor: ignore[<audit>]` comment giving the reason.
-rules:
-  # It asks for `uses: $/...` in place of `uses: ./...`. `release.yml`
-  # runs only on a tag, so a PR's CI cannot show that the new form works
-  # in every place we would change.
-  self-repository:
-    disable: true

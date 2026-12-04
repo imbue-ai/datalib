@@ -10,10 +10,12 @@ runfiles tree each is a symlink, and naming them leaves no doubt about
 what was checked. `--offline` because the sandbox has no network; the
 audits that need GitHub's API do not run.
 
+`--no-config`: every audit runs. Where zizmor is wrong about one
+finding, a `# zizmor: ignore[<audit>]` comment on its line says why.
+
 Args (positional):
     1:  path to the zizmor `.whl` file; `bin/zizmor` beside it is the binary
-    2:  path to `.github/zizmor.yml`
-    3+: the workflow, action and dependabot files to check
+    2+: the workflow, action and dependabot files to check
 """
 
 from __future__ import annotations
@@ -24,11 +26,11 @@ from pathlib import Path
 
 
 def main() -> int:
-    if len(sys.argv) < 4:
-        sys.stderr.write(f"usage: {sys.argv[0]} ZIZMOR_WHL CONFIG FILE...\n")
+    if len(sys.argv) < 3:
+        sys.stderr.write(f"usage: {sys.argv[0]} ZIZMOR_WHL FILE...\n")
         return 2
-    whl, config = Path(sys.argv[1]), sys.argv[2]
-    files = sys.argv[3:]
+    whl = Path(sys.argv[1])
+    files = sys.argv[2:]
 
     zizmor = whl.parent / "bin" / "zizmor"
     if not zizmor.is_file():
@@ -39,13 +41,13 @@ def main() -> int:
         return 2
 
     print(f"[workflows] zizmor ({len(files)} files)", flush=True)
-    cmd = [str(zizmor), "--offline", "--no-progress", "--config", config, *files]
+    cmd = [str(zizmor), "--offline", "--no-progress", "--no-config", *files]
     if subprocess.run(cmd, check=False).returncode != 0:
         sys.stderr.write(
             "\nFAILED: zizmor found a problem in `.github/`.\n"
             "Fix it, or, where it is wrong, put `# zizmor: ignore[<audit>] <why>`\n"
             "on a line of the finding. Run it outside Bazel with:\n"
-            "    uv run zizmor --offline .github/\n"
+            "    uv run zizmor --offline --no-config .github/\n"
         )
         return 1
 

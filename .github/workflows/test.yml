@@ -295,7 +295,7 @@ jobs:
       # PRs, dispatches — uses the contributor group, which laptops write
       # too. No release reads either. `.bazelrc`'s BuildBuddy block has
       # the reasoning.
-      - uses: ./.github/actions/prepare-bazel
+      - uses: $/.github/actions/prepare-bazel
         with:
           buildbuddy-api-key: ${{ github.event_name == 'push' && secrets.BUILD_BUDDY_RELEASE_API_KEY || secrets.BUILD_BUDDY_API_KEY }}
           buildbuddy-config: ${{ github.event_name == 'push' && 'buildbuddy-release' || 'buildbuddy' }}
@@ -446,7 +446,7 @@ jobs:
           path: artifact/datalib-x86_64-unknown-linux-gnu.tar.gz
           retention-days: 3
 
-      - uses: ./.github/actions/disk-low-point
+      - uses: $/.github/actions/disk-low-point
         if: ${{ !cancelled() }}
 
   # The check the merge ruleset requires, under the name the test job had
@@ -521,7 +521,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - uses: ./.github/actions/prepare-bazel
+      - uses: $/.github/actions/prepare-bazel
         with:
           buildbuddy-api-key: ${{ github.event_name == 'push' && secrets.BUILD_BUDDY_RELEASE_API_KEY || secrets.BUILD_BUDDY_API_KEY }}
           buildbuddy-config: ${{ github.event_name == 'push' && 'buildbuddy-release' || 'buildbuddy' }}
@@ -664,7 +664,7 @@ jobs:
           path: e2e-report/*.log
           retention-days: 14
 
-      - uses: ./.github/actions/disk-low-point
+      - uses: $/.github/actions/disk-low-point
         if: ${{ !cancelled() }}
 
   # The check the merge ruleset requires, under the name the e2e job had
@@ -741,7 +741,7 @@ jobs:
 
       # The contributor key unconditionally — that is the whole point of
       # this job, and the reason it cannot just be a flag on `bazel-test`.
-      - uses: ./.github/actions/prepare-bazel
+      - uses: $/.github/actions/prepare-bazel
         with:
           buildbuddy-api-key: ${{ secrets.BUILD_BUDDY_API_KEY }}
           buildbuddy-config: buildbuddy
@@ -765,7 +765,7 @@ jobs:
             --build_metadata=ROLE=CACHE \
             //datalib/backend:dist
 
-      - uses: ./.github/actions/disk-low-point
+      - uses: $/.github/actions/disk-low-point
         if: ${{ !cancelled() }}
 
   # PR-time gate for the fully-static musl release leg. The musl dist
@@ -819,7 +819,7 @@ jobs:
       # PRs, dispatches — uses the contributor group, which laptops write
       # too. No release reads either. `.bazelrc`'s BuildBuddy block has
       # the reasoning.
-      - uses: ./.github/actions/prepare-bazel
+      - uses: $/.github/actions/prepare-bazel
         with:
           buildbuddy-api-key: ${{ github.event_name == 'push' && secrets.BUILD_BUDDY_RELEASE_API_KEY || secrets.BUILD_BUDDY_API_KEY }}
           buildbuddy-config: ${{ github.event_name == 'push' && 'buildbuddy-release' || 'buildbuddy' }}
@@ -866,7 +866,7 @@ jobs:
           DATALIB_VCF_DIR="datalib/backend/etl/providers/contacts/tests/fixtures/carddav_tng" \
               datalib/backend/doltlite_link_test.sh
 
-      - uses: ./.github/actions/disk-low-point
+      - uses: $/.github/actions/disk-low-point
         if: ${{ !cancelled() }}
 
 
