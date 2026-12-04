@@ -5,10 +5,12 @@ Generates the DAG config `datalib-pipeline` needs, runs the synth phase
 (per-source `datalib-step synthesize`) and then the pipeline
 (download → render → index) hermetically against playback fixtures,
 and leaves the staged outputs where `tar_rendered.py` can pick them up.
-Beside them it writes the TNG library's config, `config_body.toml`,
-and copies each file-reading source's files to `inputs/`: the same
-sources, synced again from those copies or kept as their raw stores
-hold them, for `materialize_tng_root.sh` to lay down from the tars.
+Each file-reading source reads a copy of its files under the data root's
+`inputs/`, and every path the config names is relative to the data root,
+so no store records the folder the build ran in. Beside the outputs it
+writes the TNG library's config, `config_body.toml`: the same sources,
+synced again from those copies or kept as their raw stores hold them,
+for `materialize_tng_root.sh` to lay down from the tars.
 
 Splitting the genrule into a python driver keeps the Bazel `cmd =` block
 readable and concentrates the file-layout logic in one place — the
@@ -36,10 +38,10 @@ Args (positional):
                                    BeeperTexts-shaped dir from it)
     14: carddav_tng   fixture dir (vCard files; file mode — extract
                                    walks `.vcf` files straight from
-                                   `vcf.path`). Copied into the
-                                   workspace so its sibling
-                                   `carddav_tng_v2/` can be laid over
-                                   it for the second ingest — see
+                                   `vcf.path`). Its copy is named
+                                   `carddav_work`, and its sibling
+                                   `carddav_tng_v2/` is laid over that
+                                   copy for the second ingest — see
                                    `_run_pipeline_twice_and_diff`.
     15: signal_tng    JSON spec for the TNG signal backup; the path is
                       to the .json file itself. We run
@@ -237,8 +239,6 @@ class Prepared:
     env: dict[str, str]
     sources: list[str]
     ingest_ids: list[str]
-    # Each source in `READ_WHERE_THEY_LIE` → the file or folder it reads.
-    library_inputs: dict[str, Path]
     # `(diffs, count)` → the DAG's config text and a materialized root's.
     config_texts: Callable[..., tuple[str, str]]
     reset: bool
@@ -332,24 +332,42 @@ def prepare(argv: list[str]) -> Prepared:
     }
     _stage_embed_model(workspace)
 
+    # A source that reads files reads a copy of them at
+    # `inputs/<source>/` (READ_WHERE_THEY_LIE), and the config names it
+    # relative to the data root, which a step runs in. A store that
+    # records the path then holds no folder of the build's own. The copies
+    # are real files and writable, as a person's are: a sandbox's inputs
+    # are read-only links, and some readers follow none. A second run over
+    # this workspace finds them as the first left them, as a re-sync would.
+    def staged(name: str, fixture: Path, as_name: str | None = None) -> Path:
+        rel = Path("inputs") / name / (as_name or fixture.name)
+        dest = workspace / rel
+        if not dest.exists():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if fixture.is_dir():
+                shutil.copytree(fixture, dest)
+            else:
+                shutil.copyfile(fixture, dest)
+            for p in [dest, *dest.rglob("*")]:
+                p.chmod(p.stat().st_mode | 0o200)
+        return rel
+
     # Contacts are ingested twice: once from the checked-in address
     # books, once after `carddav_tng_v2/` is copied over them, so the
     # raw store has two commits for the diff group to compare. The path
     # in the config stays the same across both, which is what keeps the
     # second run an ordinary re-sync rather than a config change.
     carddav_v2 = carddav_fx.parent / "carddav_tng_v2"
-    carddav_work = workspace / "carddav_work"
     reset = os.environ.get("INGESTED_TNG_RESET") == "1"
     if reset:
         # The raw stores are about to be thrown away, and the commits the
         # diff groups named with them: start both stories over from the
         # first address books and the first Slack capture.
-        shutil.rmtree(carddav_work, ignore_errors=True)
+        shutil.rmtree(workspace / "inputs" / "tng_contacts", ignore_errors=True)
         for group in DIFF_GROUPS.values():
             shutil.rmtree(workspace / group, ignore_errors=True)
         _diff_pairs_file(workspace).unlink(missing_ok=True)
-    if not carddav_work.exists():
-        shutil.copytree(carddav_fx, carddav_work)
+    carddav_work = staged("tng_contacts", carddav_fx, "carddav_work")
 
     # Materialize a BeeperTexts-shaped directory from the SQL +
     # media fixtures. Beeper doesn't go through the synth/playback
@@ -417,19 +435,10 @@ def prepare(argv: list[str]) -> Prepared:
             ]
         )
 
-    # An export's reader follows no link, and the sandbox's inputs are all
-    # links: a person's export is real files, so these are too. A second run
-    # over this workspace finds them as the first left them, as a re-sync would.
-    def unpacked(name: str, fixture: Path) -> Path:
-        dest = workspace / "exports" / name / fixture.name
-        if not dest.exists():
-            shutil.copytree(fixture, dest)
-        return dest
-
     # Every source: name → (source type, synth input fixture dir, the
     # file-backed method's `path`). The synth input is the checked-in
     # fixture tree the synthesizer reads; the path is what a file-backed
-    # provider walks at pipeline time (the fixture/export trees; unused
+    # provider walks at pipeline time, its copy under `inputs/` (unused
     # by the HTTP providers, whose method is `api`). Raw doltlite stores
     # always land at the ingest step's tree, `<data_root>/<name>/ingest`.
     sources: dict[str, tuple[str, Path, Path]] = {
@@ -443,17 +452,17 @@ def prepare(argv: list[str]) -> Prepared:
         "tng_contacts": ("contacts", carddav_fx, carddav_work),
         "signal": ("signal", signal_snapshot_root, raw_root / "signal"),
         "whatsapp": ("whatsapp", whatsapp_dir, raw_root / "whatsapp"),
-        "tng_email": ("email", email_mbox, email_mbox),
+        "tng_email": ("email", email_mbox, staged("tng_email", email_mbox)),
         "google-takeout": (
             "google_takeout",
             gtk_fx,
-            unpacked("google-takeout", gtk_fx),
+            staged("google-takeout", gtk_fx),
         ),
-        "linkedin": ("linkedin", linkedin_fx, unpacked("linkedin", linkedin_fx)),
+        "linkedin": ("linkedin", linkedin_fx, staged("linkedin", linkedin_fx)),
         "sms-backup-restore": (
             "sms_backup_restore",
             sms_fx,
-            unpacked("sms-backup-restore", sms_fx),
+            staged("sms-backup-restore", sms_fx),
         ),
         # Render-only; its raw store was seeded above. The path is
         # unused by yolink, but every entry in this table declares one,
@@ -461,23 +470,27 @@ def prepare(argv: list[str]) -> Prepared:
         "yolink": ("yolink", yolink_spec, yolink_spec),
         # File-backed and rendering: PDFs under this tree become
         # markdown + grid_rows, so the fan-in steps index them.
-        "tng_pdfs": ("pdf", pdf_fx, pdf_fx),
+        "tng_pdfs": ("pdf", pdf_fx, staged("tng_pdfs", pdf_fx)),
         # The synth input is the spec file; the ingest walk replays the
         # fixtures it wrote. The path is unused (the method is `api`).
         "garmin": ("garmin", garmin_spec, garmin_spec),
         # Two AirVisual Pros' data folders under this tree, one
         # `export.devices` entry each; renders one page of plots.
-        "ship-air": ("airvisual", airvisual_fx, airvisual_fx),
+        "ship-air": ("airvisual", airvisual_fx, staged("ship-air", airvisual_fx)),
         # File-backed and rendering: the export's posts, album, comments,
         # reactions and friends become markdown + grid_rows.
-        "facebook": ("facebook", facebook_fx, unpacked("facebook", facebook_fx)),
+        "facebook": ("facebook", facebook_fx, staged("facebook", facebook_fx)),
         # The transcripts root, as Claude Code lays it out.
-        "claude-code": ("claude_code", claude_code_fx, claude_code_fx),
+        "claude-code": (
+            "claude_code",
+            claude_code_fx,
+            staged("claude-code", claude_code_fx),
+        ),
         # The Codex home, as Codex lays it out.
-        "codex": ("codex", codex_fx, codex_fx),
+        "codex": ("codex", codex_fx, staged("codex", codex_fx)),
         # Two calendars as `.ics` exports: a series with a moved and a
         # cancelled occurrence, all-day and floating events.
-        "tng_calendar": ("calendar", calendar_fx, calendar_fx),
+        "tng_calendar": ("calendar", calendar_fx, staged("tng_calendar", calendar_fx)),
         # The synth input is the spec file; the ingest replays the tapes
         # it wrote. The path is unused (the method is `api`).
         "google-drive": ("google_drive", google_drive_spec, google_drive_spec),
@@ -575,9 +588,9 @@ def prepare(argv: list[str]) -> Prepared:
                 type_str,
                 extract_input,
                 notion_seed=notion_seed,
-                beeper_data_dir=beeper_data_dir,
-                signal_snapshot_root=signal_snapshot_root,
-                whatsapp_dir=whatsapp_dir,
+                beeper_data_dir=beeper_data_dir.relative_to(workspace),
+                signal_snapshot_root=signal_snapshot_root.relative_to(workspace),
+                whatsapp_dir=whatsapp_dir.relative_to(workspace),
             )
         )
         render_params = _render_config(type_str)
@@ -802,10 +815,9 @@ inputs = [{grid_list}]"""
         env=pipeline_env,
         sources=list(sources),
         ingest_ids=ingest_ids,
-        library_inputs={n: sources[n][2] for n in READ_WHERE_THEY_LIE},
         config_texts=config_texts,
         reset=reset,
-        carddav_work=carddav_work,
+        carddav_work=workspace / carddav_work,
         carddav_v2=carddav_v2,
         playback_live=playback_live,
         playback_v2=playback_v2,
@@ -862,25 +874,7 @@ def main() -> int:
         )
     finally:
         driver.close()
-    _copy_library_inputs(workspace, fx.library_inputs)
     return 0
-
-
-def _copy_library_inputs(workspace: Path, inputs: dict[str, Path]) -> None:
-    """Each file-reading source's files as its last sync read them, at
-    `inputs/<source>/<name>`, where the library's config points. Real
-    files, and writable, as a person's own are."""
-    dest_root = workspace / "inputs"
-    shutil.rmtree(dest_root, ignore_errors=True)
-    for name, src in sorted(inputs.items()):
-        dest = dest_root / name / src.name
-        dest.parent.mkdir(parents=True)
-        if src.is_dir():
-            shutil.copytree(src, dest)
-        else:
-            shutil.copyfile(src, dest)
-    for p in [dest_root, *dest_root.rglob("*")]:
-        p.chmod(p.stat().st_mode | 0o200)
 
 
 # The diff group each source gets, by the source's id — the delta
