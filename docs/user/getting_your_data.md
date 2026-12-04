@@ -3511,7 +3511,9 @@ file has changed or gone.
   top folder, then by name anywhere; one that finds nothing, or points
   outside the folder, stays as written. Two files of one name: the one
   in the note's own folder wins, then the one nearest the top. A link
-  to a heading opens the note at its top, and an embed's size
+  to a heading (`[[Note#Heading]]`, `[text](Note.md#heading)`) opens the
+  note at that heading; one to a heading the note does not have, or to
+  a block (`[[Note#^id]]`), opens it at its top. An embed's size
   (`![[image.png|300]]`) is not applied. Cause: Datalib's
   implementation.
 - **Tags and properties are not structured.** `#tag` stays as text in
@@ -3535,8 +3537,12 @@ file has changed or gone.
   under the folder) and `modified_at`. The grid row's `source_url` is a
   `file://` link to the note on disk, and its `modified_at` is the
   file's mtime; it has no `created_at`. No time series, no occurrences.
+- **Each heading starts a section of the page**, with a 🔗 that copies
+  a link to it. Only `#` headings do; text underlined with `===` or
+  `---` starts none.
 - **A link in a note** to another note is `datalib:doc/<uuid>`, that
-  note's page; to an image, its key in the blob store,
+  note's page, with `#<section>` after it for a heading; to an image,
+  its key in the blob store,
   `/data/<group>/ingest/ref/markdown_attachments/<path>`. Both name
   paths under the folder, so moving the folder or the library changes
   no page.

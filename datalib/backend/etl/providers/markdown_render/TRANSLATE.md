@@ -26,10 +26,25 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   text. A block that never closes is part of the body, as an editor
   reads it.
 - **The body** goes in as its author wrote it, HTML included, its links
-  pointed at what they name (below), in a section of its own, with any
-  fence or HTML block it leaves open closed at its end
-  (`close_open_blocks`). Each section is rendered alone, so
-  nothing in a note reaches its title.
+  pointed at what they name (below), cut into sections: the text before
+  the first heading, then one section from each heading to the next
+  (`src/render/headings.rs`). A heading is an ATX heading, `#` to
+  `######` at the start of a line outside a fenced code block; a
+  setext heading (text underlined with `===`) starts no section. Each
+  heading's section is drawn in a box of class `msg--page`, the class a
+  PDF's page has, under its uuid, so a link to the heading opens the
+  page there and the section has a 🔗 that copies a link to it. Each
+  section has any fence or HTML block it leaves open closed at its end
+  (`close_open_blocks`), and is rendered alone, so nothing in a note
+  reaches its title or the next heading.
+- **A heading's section uuid** is minted from the note's path and the
+  heading's key (`IdNamespace::Markdown`, entity kind `heading`, no
+  stamp): its letters and digits, lowercased, so `Captain's log,
+  stardate 41153.7` and the slug `captains-log-stardate-411537` are one
+  key. A heading repeated in a note gets the occurrence after the key,
+  from the second on. A link mints the same uuid from the same two
+  things, without reading the note it names. Renaming a heading changes
+  its uuid, and a link to the old name then opens the page at its top.
 
 ## Links
 
@@ -40,7 +55,13 @@ the store holds at that thing in the library (`src/render/links.rs`):
 - `[[Name]]`, `[[Name#Heading|shown]]` and `[text](Name.md)` to a note
   become a markdown link to `datalib:doc/<uuid>`, the note's page. The
   uuid is minted from the source's id and the path, so render needs no
-  lookup, and the heading is dropped.
+  lookup.
+- A heading in the link, `[[Name#Heading]]`, `[text](Name.md#heading)`,
+  or `[[#Heading]]` and `[text](#heading)` in the same note, adds the
+  heading's section: `datalib:doc/<uuid>#<section>`. Of Obsidian's
+  `[[Name#Heading#Subheading]]` the last heading is the one named. A
+  link to a block (`[[Name#^id]]`) goes to the note. A wiki link with
+  no `|shown` text reads as Obsidian shows it, `Name > Heading`.
 - `![[picture.png]]` and `![alt](picture.png)` to an image become an
   image at its key, `/data/<group>/ingest/ref/markdown_attachments/<path>`
   ([`../markdown/INGEST.md`](../markdown/INGEST.md)). `![[picture.png|300]]`
@@ -59,9 +80,9 @@ A link is looked for, letters in either case, with and without `.md`:
    anywhere: the one in the note's own folder, else the one with the
    fewest folders above it, else the first by path.
 
-A link that finds nothing, a link with a scheme (`https:`, `datalib:`),
-a link to a heading of the same note, and anything in a fenced code
-block or a code span are left as written. A code span is read within
+A link that finds nothing, a link with a scheme (`https:`, `datalib:`)
+or only a query (`?…`), a bare `#`, and anything in a fenced code block
+or a code span are left as written. A code span is read within
 its line.
 
 The grid row's text is the title and the whole note, which is what the

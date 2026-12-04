@@ -3,6 +3,7 @@
 //! and its text as its author wrote it, its links pointed at what they
 //! name in the library.
 
+pub mod headings;
 pub mod links;
 pub mod note;
 
@@ -23,7 +24,8 @@ use links::Vault;
 
 /// v1: one document per note.
 /// v2: links inside a note point at the note's page or the image's key;
-/// the `file://` link is on the grid row only.
+/// the `file://` link is on the grid row only; each heading starts a
+/// section a link can name.
 pub const RENDER_VERSION: u32 = 2;
 
 /// The notes at one commit, and which of them this run renders.

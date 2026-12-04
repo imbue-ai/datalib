@@ -1,6 +1,7 @@
 //! The links inside a note, pointed at what they name in the library: a
 //! note at its page (`datalib:doc/<uuid>`), an image at its key in the
 //! blob store (`/data/<group>/ingest/ref/markdown_attachments/<path>`).
+//! A link to a heading goes to the heading's section of the page.
 //! Both are made from paths under the folder, so a page does not change
 //! when the folder or the library moves. How a link is resolved is in
 //! `TRANSLATE.md` §"Links".
@@ -10,6 +11,7 @@ use std::collections::HashMap;
 use datalib_etl_markdown::ingest::schema_raw::MARKDOWN_ATTACHMENTS;
 use datalib_etl_render::html::{closes_fence, code_span_parts, opens_fence};
 
+use super::headings;
 use super::note::note_id;
 
 /// Every note and image the store holds, by the forms a link may name
@@ -107,6 +109,29 @@ impl Vault {
             .map(|(p, is_note)| (p.as_str(), *is_note))
     }
 
+    /// Where a link to `target` (`Note`, `Note#Heading`, `#Heading`),
+    /// written in the note at `from`, goes, and whether it names a note.
+    /// A heading of a note names its section; `None` when the link names
+    /// nothing the store holds.
+    pub fn link(&self, target: &str, from: &str) -> Option<(String, bool)> {
+        let (path_part, heading) = match target.split_once('#') {
+            Some((path, heading)) => (path, section_key(heading)),
+            None => (target, None),
+        };
+        let (path, is_note) = if path_part.trim().is_empty() {
+            heading.as_ref()?;
+            (from, true)
+        } else {
+            self.resolve(path_part, from)?
+        };
+        let mut href = self.href(path, is_note);
+        if let Some(key) = heading.filter(|_| is_note) {
+            href.push('#');
+            href.push_str(&headings::section_id(&self.source_id, path, &key, 1).uuid);
+        }
+        Some((href, is_note))
+    }
+
     /// Where a link to `path` goes.
     pub fn href(&self, path: &str, is_note: bool) -> String {
         if is_note {
@@ -193,12 +218,10 @@ fn wiki_link<'t>(text: &'t str, from: &str, vault: &Vault) -> Option<(String, &'
         Some((t, s)) => (t, Some(s.trim())),
         None => (inner, None),
     };
-    let path_part = target.split('#').next().unwrap_or("");
-    let (path, is_note) = vault.resolve(path_part, from)?;
-    let href = vault.href(path, is_note);
+    let (href, is_note) = vault.link(target, from)?;
     // `![[picture.png|300]]` sizes the picture; it does not name it.
     let shown = shown.filter(|s| !(embed && !is_note && is_size(s)));
-    let label = escape_label(shown.unwrap_or(target.trim()));
+    let label = escape_label(&shown.map_or_else(|| shown_target(target), str::to_string));
     let link = if embed && !is_note {
         format!("![{label}](<{href}>)")
     } else {
@@ -221,13 +244,33 @@ fn inline_destination<'t>(text: &'t str, from: &str, vault: &Vault) -> Option<(S
             (&rest[..end], &rest[end..])
         }
     };
-    if dest.is_empty() || has_scheme(dest) || dest.starts_with(['#', '?']) {
+    if dest.is_empty() || has_scheme(dest) || dest.starts_with('?') {
         return None;
     }
     let decoded = urlencoding::decode(dest).ok()?;
-    let path_part = decoded.split('#').next().unwrap_or("");
-    let (path, is_note) = vault.resolve(path_part, from)?;
-    Some((format!("](<{}>", vault.href(path, is_note)), after))
+    let (href, _) = vault.link(&decoded, from)?;
+    Some((format!("](<{href}>"), after))
+}
+
+/// The key of the heading a link's `#…` names: the last of Obsidian's
+/// `Heading#Subheading`. `None` for a block (`#^id`), which has no
+/// section, or nothing.
+fn section_key(heading: &str) -> Option<String> {
+    let last = heading.rsplit('#').find(|h| !h.trim().is_empty())?;
+    if last.trim_start().starts_with('^') {
+        return None;
+    }
+    Some(headings::key(last)).filter(|k| !k.is_empty())
+}
+
+/// A wiki link's target as Obsidian shows it: `Note > Heading`, or
+/// `Heading` for one in the same note.
+fn shown_target(target: &str) -> String {
+    let target = target.trim();
+    target
+        .strip_prefix('#')
+        .unwrap_or(target)
+        .replace('#', " > ")
 }
 
 /// Where a destination written without `<…>` ends: at a space, or at a
@@ -395,7 +438,7 @@ mod tests {
     fn wiki_links_and_embeds_become_markdown_links_and_images() {
         let v = vault();
         let out = rewrite(
-            "See [[Warp core#Breach|the core]] and [[Spot]].\n![[spot.png|300]] ![[earth from orbit.jpg]]",
+            "See [[Warp core|the core]] and [[Spot]].\n![[spot.png|300]] ![[earth from orbit.jpg]]",
             "Captain's log.md",
             &v,
         );
@@ -432,9 +475,50 @@ mod tests {
     #[test]
     fn what_names_nothing_held_or_sits_in_code_is_left_as_written() {
         let v = vault();
-        let text = "[[Deneb IV]] [web](https://example.com/Spot.md) [top](#top) \
-                    [gone](Gone.md) `[[Spot]]`\n```\n[[Spot]]\n```\n~~~~\n![x](../spot.png)\n~~~~";
+        let text = "[[Deneb IV]] [web](https://example.com/Spot.md) [q](?a=1) [here](#) \
+                    [gone](Gone.md) [[Gone#Heading]] `[[Spot]]`\n```\n[[Spot]]\n```\n~~~~\n![x](../spot.png)\n~~~~";
         assert_eq!(rewrite(text, "Captain's log.md", &v), text);
+    }
+
+    fn section(path: &str, heading: &str) -> String {
+        format!(
+            "{}#{}",
+            doc(path),
+            headings::section_id("notes", path, heading, 1).uuid
+        )
+    }
+
+    #[test]
+    fn a_link_to_a_heading_goes_to_its_section() {
+        let v = vault();
+        let out = rewrite(
+            "[[Warp core#Containment breach]] [[Warp core#Engines#Containment breach|the breach]] \
+             [[#Away team]] [breach](../../Bridge/Warp%20core.md#containment-breach) [team](#away-team)",
+            "Crew/Data/Spot.md",
+            &v,
+        );
+        let breach = section("Bridge/Warp core.md", "containmentbreach");
+        let team = section("Crew/Data/Spot.md", "awayteam");
+        assert_eq!(
+            out,
+            format!(
+                "[Warp core > Containment breach](<{breach}>) [the breach](<{breach}>) \
+                 [Away team](<{team}>) [breach](<{breach}>) [team](<{team}>)"
+            )
+        );
+    }
+
+    #[test]
+    fn a_link_to_a_block_or_an_image_heading_goes_to_the_file() {
+        let v = vault();
+        let out = rewrite("[[Spot#^b1c2]] ![x](spot.png#top)", "Captain's log.md", &v);
+        assert_eq!(
+            out,
+            format!(
+                "[Spot > ^b1c2](<{}>) ![x](</data/notes/ingest/ref/markdown_attachments/Attachments%2Fspot.png>)",
+                doc("Crew/Data/Spot.md")
+            )
+        );
     }
 
     #[test]
