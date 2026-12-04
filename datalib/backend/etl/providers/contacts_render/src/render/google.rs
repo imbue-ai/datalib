@@ -577,7 +577,7 @@ mod tests {
 
     fn named<'a>(docs: &'a [RenderedDocument], name: &str) -> &'a RenderedDocument {
         docs.iter()
-            .find(|d| d.rows[0].contact.as_deref() == Some(name))
+            .find(|d| d.contact.is_some() && d.rows[0].name.as_deref() == Some(name))
             .unwrap_or_else(|| panic!("no page for {name}"))
     }
 
@@ -593,7 +593,7 @@ mod tests {
         let docs = rendered(vec![riker(), data]);
         assert_eq!(docs.len(), 3);
         let label = named(&docs, "Bridge crew");
-        assert_eq!(label.rows[0].kind, "Contact group");
+        assert_eq!(label.rows[0].kind, "Contact Group");
         assert_eq!(
             label.rows[0].source_url.as_deref(),
             Some("https://contacts.google.com/label/5ea9?authuser=picard%40enterprise.test")
@@ -606,7 +606,7 @@ mod tests {
         assert!(text.contains("- Data\n"), "{text}");
 
         let riker = named(&docs, "William Riker");
-        let groups = &riker.contacts[0].groups;
+        let groups = &riker.contact.as_ref().unwrap().groups;
         assert_eq!(*groups, ["Bridge crew", "Starred"]);
         let filed: Vec<&str> = riker
             .filings

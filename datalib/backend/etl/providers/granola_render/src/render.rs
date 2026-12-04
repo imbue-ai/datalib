@@ -36,8 +36,9 @@ use crate::store::{Held, Store};
 /// v2: a meeting is a chat-common chat; who was invited, the summary
 /// and the notes are its first items.
 /// v3: those first items have no `author`: their headings name no one.
-/// v4: each chat's render unit is its raw key, not its document uuid.
-pub const RENDER_VERSION: u32 = 4;
+/// v4: kinds in one casing; a transcript line's name is a line long.
+/// v5: each chat's render unit is its raw key, not its document uuid.
+pub const RENDER_VERSION: u32 = 5;
 
 pub const SOURCE_LABEL: &str = "Granola";
 
@@ -478,11 +479,11 @@ mod tests {
         assert_eq!(
             kinds,
             [
-                "Granola invitation",
-                "Granola summary",
-                "Granola notes",
-                "Granola transcript line",
-                "Granola transcript line"
+                "Granola Invitation",
+                "Granola Summary",
+                "Granola Notes",
+                "Granola Transcript Line",
+                "Granola Transcript Line"
             ]
         );
         let invitation = &items[0];

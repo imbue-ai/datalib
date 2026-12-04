@@ -219,6 +219,15 @@ too; it is not in the item's grid text, which is what was said.
 Slack is the one provider that sets it
 (`slack_render/TRANSLATE.md`).
 
+## A chat's name
+
+A chat's name, on its document's row, its node and its page's heading
+when it has no title, is the provider's `NormalizedChat::display` kept to
+its first line and cut on a word near 90 characters, with an ellipsis
+(`title::first_line_name`, the rule a Slack thread is named by). Upstream
+sometimes names a chat with a whole message (ChatGPT does, for a chat
+nobody titled), and a name of a thousand characters is no name.
+
 ## A chat's layout
 
 `RenderProfile::layout` says how a provider's documents are read. A

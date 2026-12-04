@@ -489,12 +489,12 @@ async fn record_unreadable_store(
 #[strum(serialize_all = "snake_case")]
 pub enum Part {
     /// The rows, documents, edges, nodes, filings, photos, the index's
-    /// own problems, cursors and terms. Emptying it empties [`Part::Contacts`] too: the
-    /// people are kept per grid document, and a document the refill no
-    /// longer finds would leave its people behind.
+    /// own problems, cursors and terms. Emptying it empties [`Part::Contacts`] too: a
+    /// card is kept by its document, and a document the refill no longer
+    /// finds would leave its card behind.
     Grid,
-    /// The people the documents carry (`contact_records`), with a cursor
-    /// per source of their own, so the step fills them alone.
+    /// The cards the documents are (`contact_records`), with a cursor per
+    /// source of their own, so the step fills them alone.
     Contacts,
     /// The keyword index's `search_*` tables, which the step's keyword
     /// pass fills and keyword search reads (`datalib_search_index`).
@@ -623,15 +623,10 @@ fn shape_without_indexes() -> datalib_store_meta::Shape {
 /// Every index of the grid index's own tables.
 fn indexes() -> impl Iterator<Item = &'static str> {
     read_indexes()
-        .chain(
-            DOCUMENT_LOOKUP_INDEXES
-                .iter()
-                .copied()
-                .filter(|ddl| *ddl != HANDLES_BY_HANDLE),
-        )
+        .chain(DOCUMENT_LOOKUP_INDEXES.iter().copied())
         .chain(contact_records::INDEXES.iter().copied())
         .chain(step_problems::INDEXES.iter().copied())
-        .chain([AUTHORS_INDEX, NODE_ROWS_INDEX])
+        .chain([AUTHORS_INDEX, AUTHOR_NUMBERS_INDEX, NODE_ROWS_INDEX])
 }
 
 async fn record_shape(pool: &SqlitePool, shape: &datalib_store_meta::Shape) -> Result<()> {
@@ -644,12 +639,6 @@ async fn record_shape(pool: &SqlitePool, shape: &datalib_store_meta::Shape) -> R
     Ok(())
 }
 
-/// Only a render store's, and nothing reads it: it keeps its place among
-/// the indexes below because a render store's recorded shape is a hash of
-/// them in order.
-const HANDLES_BY_HANDLE: &str =
-    "CREATE INDEX IF NOT EXISTS source_contact_handles_by_handle ON source_contact_handles (handle)";
-
 /// What replacing one document looks its old rows up by, in every store
 /// that holds documents. Without them each document's `DELETE` scans the
 /// whole table, and a full render is quadratic in the store's size.
@@ -659,7 +648,6 @@ const HANDLES_BY_HANDLE: &str =
 pub(crate) const DOCUMENT_LOOKUP_INDEXES: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS grid_rows_by_document ON grid_rows (document_uuid)",
     "CREATE INDEX IF NOT EXISTS edges_by_src_document ON edges (src_document_uuid)",
-    HANDLES_BY_HANDLE,
     // The photos applet asks for one photo by its id.
     "CREATE INDEX IF NOT EXISTS source_photos_by_photo ON source_photos (photo_uuid)",
 ];
@@ -672,6 +660,12 @@ pub(crate) const DOCUMENT_LOOKUP_INDEXES: &[&str] = &[
 /// dropped for a remake, since the queries name it.
 pub(crate) const AUTHORS_INDEX: &str = "CREATE INDEX IF NOT EXISTS grid_rows_by_author \
      ON grid_rows (author_handle, source_id, document_uuid, created_at_utc, author)";
+
+/// The numbers rows were written by, read by the last digits they share
+/// (`datalib_handle::SHARED_DIGITS`), as the cards' and `row_people`'s are.
+pub(crate) const AUTHOR_NUMBERS_INDEX: &str =
+    "CREATE INDEX IF NOT EXISTS grid_rows_by_author_last_digits \
+     ON grid_rows (substr(author_handle, -7)) WHERE substr(author_handle, 1, 4) = 'tel:'";
 
 /// The grid index's tables, and the terms' with their indexes, then the
 /// contacts', the keyword index's and the steps' problems'.
@@ -1437,9 +1431,11 @@ pub struct RenderedDocument {
     pub data_nodes: Vec<DataNodeRow>,
     /// What its rows and containers are filed under besides their parent.
     pub filings: Vec<FilingRow>,
-    /// The people this document describes or mentions, as its source
-    /// describes them; owned by the document like its edges.
-    pub contacts: Vec<NormalizedContact>,
+    /// The person or group this document is the card of, as its source
+    /// describes them: an address book's card, a profile, a chat source's
+    /// entry in its `People`. A chat names people in its rows' `people`
+    /// and carries no record of anyone. Boxed: most documents are no card.
+    pub contact: Option<Box<NormalizedContact>>,
     /// The photos or videos this document is, as its source describes
     /// them; owned by the document like its contacts.
     pub photos: Vec<NormalizedPhoto>,
@@ -2398,7 +2394,6 @@ async fn apply_source(
                     store_tree: Some(store_tree),
                     indexed_at_utc: now.utc.clone(),
                     tz_offset: now.tz_offset.clone(),
-                    documents_applied: documents as i64,
                 },
             )
             .await?;
@@ -2595,13 +2590,7 @@ async fn fill_contacts_of(
             .map_err(|e| UnreadPage(format!("read the contacts of {stanza}: {e:#}")))?;
         let carried: Vec<(&str, &NormalizedContact)> = page
             .iter()
-            .flat_map(|md| {
-                contacts
-                    .get(md)
-                    .into_iter()
-                    .flatten()
-                    .map(move |c| (md.as_str(), c))
-            })
+            .filter_map(|md| Some((md.as_str(), contacts.get(md)?)))
             .collect();
         carried_in_all += carried.len();
         let mut guard = write_lock.acquire().await?;
@@ -2910,20 +2899,9 @@ const RENDER_NODE_DELETES: &[Sql] = &[sql!(
     "DELETE FROM rendered_nodes WHERE uuid IN (SELECT value FROM json_each(?))"
 )];
 
-const RENDER_CONTACT_DELETES: &[Sql] = &[
-    sql!(
-        "etl.render.store.delete_contacts_of_documents",
-        "DELETE FROM source_contacts WHERE document_uuid IN (SELECT value FROM json_each(?))"
-    ),
-    sql!(
-        "etl.render.store.delete_contact_handles_of_documents",
-        "DELETE FROM source_contact_handles \
-                     WHERE document_uuid IN (SELECT value FROM json_each(?))"
-    ),
-];
-const INDEX_CONTACT_DELETES: &[Sql] = &[sql!(
-    "etl.render.grid.delete_contacts_of_documents",
-    "DELETE FROM document_contacts WHERE document_uuid IN (SELECT value FROM json_each(?))"
+const RENDER_CONTACT_DELETES: &[Sql] = &[sql!(
+    "etl.render.store.delete_contacts_of_documents",
+    "DELETE FROM contact_records WHERE document_uuid IN (SELECT value FROM json_each(?))"
 )];
 
 impl Store {
@@ -2932,7 +2910,7 @@ impl Store {
     pub(crate) fn delete_contacts(self) -> &'static [Sql] {
         match self {
             Store::Render => RENDER_CONTACT_DELETES,
-            Store::Index => INDEX_CONTACT_DELETES,
+            Store::Index => contact_records::DELETE_OF_DOCUMENTS,
         }
     }
 
@@ -3248,7 +3226,6 @@ mod insert_round_trip_tests {
             is_document: true,
             author: Some("Jean-Luc Picard".into()),
             author_handle: Some("email:picard@enterprise.org".into()),
-            contact: Some("Jean-Luc Picard".into()),
             email: Some("picard@enterprise.org".into()),
             phone: Some("+1 202 555 0101".into()),
             name: Some("Klingon Diplomatic Greeting".into()),
@@ -3378,7 +3355,6 @@ mod write_lock_tests {
             is_document: true,
             author: None,
             author_handle: None,
-            contact: None,
             email: None,
             phone: None,
             name: Some(format!("Conv {uuid}")),
@@ -3420,7 +3396,7 @@ mod write_lock_tests {
             sections: Vec::new(),
             front: Default::default(),
             edges: Vec::new(),
-            contacts: Vec::new(),
+            contact: None,
             data_nodes: Vec::new(),
             filings: Vec::new(),
             photos: Vec::new(),
@@ -4014,8 +3990,8 @@ mod shape_tests {
         .await
         .unwrap();
         test_sql!(
-            "INSERT INTO source_cursors (source_id, store_commit, indexed_at_utc, documents_applied) \
-             VALUES ('claude_web', 'c1', '2026-11-26T00:00:00Z', 1)"
+            "INSERT INTO source_cursors (source_id, store_commit, indexed_at_utc) \
+             VALUES ('claude_web', 'c1', '2026-11-26T00:00:00Z')"
         )
         .query()
         .execute(&pool)
@@ -4373,7 +4349,7 @@ mod source_cursor_tests {
             sections: Vec::new(),
             front: Default::default(),
             edges: Vec::new(),
-            contacts: Vec::new(),
+            contact: None,
             data_nodes: Vec::new(),
             filings: Vec::new(),
             photos: Vec::new(),
@@ -5579,18 +5555,13 @@ mod source_cursor_tests {
         );
     }
 
-    /// What a reader sees once a pass has returned: what its transactions
-    /// committed, a rolled-back one leaving nothing.
-    /// Each document's people as the grid index holds them.
+    /// Each document's card as the grid index holds it.
     async fn people(pool: &SqlitePool) -> Vec<(String, String)> {
-        test_sql!(
-            "SELECT d.document_uuid, r.contact_json FROM document_contacts d \
-             JOIN contact_records r USING (record_id) ORDER BY 1, 2"
-        )
-        .query_as()
-        .fetch_all(pool)
-        .await
-        .unwrap()
+        test_sql!("SELECT document_uuid, contact_json FROM contact_records ORDER BY 1, 2")
+            .query_as()
+            .fetch_all(pool)
+            .await
+            .unwrap()
     }
 
     /// A build that changes only the contacts tables empties them on open,
@@ -5606,7 +5577,7 @@ mod source_cursor_tests {
         let mut riker = NormalizedContact::new("src", "U_RIKER", ContactKind::Person);
         riker.names = vec!["Will Riker".into()];
         riker.handles = vec![ContactHandle::email(None, "riker@enterprise.org")];
-        carrying.contacts = vec![riker];
+        carrying.contact = Some(Box::new(riker));
         render(root, "src", &[carrying, doc("src", "md-2", "other")]);
         let sources = ["src".to_string()];
         let pool = index_pool(root).await;
@@ -6388,18 +6359,22 @@ mod work_tests {
     }
 
     /// A document filed under its source's channel ([`containers_of`]),
-    /// which is itself a chat and has its row; and the one person who
-    /// wrote it, as in every document of its source.
+    /// which is itself a chat and has its row. A chat is no one's card.
     fn carrying(source: &str, uuid: &str, text: &str) -> RenderedDocument {
         let [workspace, channel] = containers_of(source);
         let at = Lineage::top().below(&workspace).below(&channel);
         let chat = DataNodeRow::new(uuid, uuid, source, datalib_schema::kinds::Kind::new("Chat"))
             .read_together();
-        let mut d = node_doc(source, chat.under(&at), text);
-        let mut author =
-            NormalizedContact::new(source, format!("{source}-picard"), ContactKind::Person);
-        author.handles = vec![ContactHandle::email(None, "picard@enterprise.org")];
-        d.contacts = vec![author];
+        node_doc(source, chat.under(&at), text)
+    }
+
+    /// [`carrying`], as the card of a person, so the pass writes a record.
+    fn card(source: &str, uuid: &str, text: &str) -> RenderedDocument {
+        let mut d = carrying(source, uuid, text);
+        let mut picard =
+            NormalizedContact::new(source, format!("{source}-{uuid}"), ContactKind::Person);
+        picard.handles = vec![ContactHandle::email(None, "picard@enterprise.org")];
+        d.contact = Some(Box::new(picard));
         d
     }
 
@@ -6451,8 +6426,8 @@ mod work_tests {
             root,
             "small",
             &[
-                carrying("small", "small-00000", "changed"),
-                carrying("small", "small-new", "new"),
+                card("small", "small-00000", "changed"),
+                card("small", "small-new", "new"),
             ],
         );
         unrender(root, "small", "small-00001");

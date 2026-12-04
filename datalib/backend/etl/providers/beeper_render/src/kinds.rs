@@ -8,8 +8,14 @@ use datalib_schema::kinds::Kind;
 
 use crate::render::normalize::network_label;
 
+/// A chat on `network`: `Signal Chat`, and `Google Chat` for Google
+/// Chat's, as Takeout's own Google Chat source names it.
 pub fn chat(network: &str) -> Kind {
-    Kind::interned(format!("{} Chat", network_label(network)))
+    let label = network_label(network);
+    Kind::interned(match label.ends_with(" Chat") {
+        true => label.to_string(),
+        false => format!("{label} Chat"),
+    })
 }
 
 pub fn reaction(network: &str) -> Kind {

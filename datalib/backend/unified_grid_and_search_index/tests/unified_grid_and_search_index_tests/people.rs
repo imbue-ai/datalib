@@ -73,7 +73,7 @@ fn addressed(mut md: RenderedDocument, handle: &str, name: &str) -> RenderedDocu
     md
 }
 
-fn document(uuid: &str, contacts: Vec<NormalizedContact>) -> RenderedDocument {
+fn document(uuid: &str, contact: Option<NormalizedContact>) -> RenderedDocument {
     let row = GridRow::builder()
         .uuid(uuid)
         .provider(Provider::Email)
@@ -96,7 +96,7 @@ fn document(uuid: &str, contacts: Vec<NormalizedContact>) -> RenderedDocument {
         sections: Vec::new(),
         front: Default::default(),
         edges: Vec::new(),
-        contacts,
+        contact: contact.map(Box::new),
         data_nodes: Vec::new(),
         filings: Vec::new(),
         photos: Vec::new(),
@@ -133,29 +133,29 @@ async fn asked(repo: &DoltRepo, handles: &[&str], pages: &[&str]) -> People {
 async fn a_person_is_counted_from_the_rows_they_wrote() {
     let (repo, _w) = index_of(&[
         wrote(
-            document("t-1", vec![]),
+            document("t-1", None),
             RIKER,
             "Will Riker",
             2,
             "2369-01-01T10:00:00+00:00",
         ),
         wrote(
-            document("t-2", vec![]),
+            document("t-2", None),
             RIKER,
             "Will Riker",
             3,
             "2369-05-01T10:00:00+00:00",
         ),
         wrote(
-            document("t-3", vec![]),
+            document("t-3", None),
             RIKER,
             "Number One",
             4,
             "2369-03-01T10:00:00+00:00",
         ),
-        addressed(document("t-4", vec![]), RIKER, "Will Riker"),
-        addressed(document("t-5", vec![]), TROI, "Deanna Troi"),
-        addressed(document("t-6", vec![]), TROI, "Deanna Troi"),
+        addressed(document("t-4", None), RIKER, "Will Riker"),
+        addressed(document("t-5", None), TROI, "Deanna Troi"),
+        addressed(document("t-6", None), TROI, "Deanna Troi"),
     ])
     .await;
     let got = people(&repo, &[RIKER, TROI, "email:nobody@enterprise.org"]).await;
@@ -182,10 +182,10 @@ async fn a_person_is_counted_from_the_rows_they_wrote() {
 #[tokio::test]
 async fn a_name_written_under_comes_before_one_only_others_used() {
     let mut documents: Vec<RenderedDocument> = (0..5)
-        .map(|i| addressed(document(&format!("t-{i}"), vec![]), RIKER, "Will Riker"))
+        .map(|i| addressed(document(&format!("t-{i}"), None), RIKER, "Will Riker"))
         .collect();
     documents.push(wrote(
-        document("t-9", vec![]),
+        document("t-9", None),
         RIKER,
         "Number One",
         4,
@@ -204,7 +204,7 @@ async fn a_name_written_under_comes_before_one_only_others_used() {
 #[tokio::test]
 async fn a_documents_account_handles_are_one_person() {
     let mut chat = wrote(
-        document("t-1", vec![]),
+        document("t-1", None),
         "me:self",
         "Me",
         2,
@@ -256,7 +256,7 @@ async fn a_documents_account_handles_are_one_person() {
 }
 
 fn member(handle: &str, shown: Option<&str>) -> RowPerson {
-    RowPerson::new(PersonRole::Member, Some(handle.to_string()), shown).unwrap()
+    RowPerson::new(PersonRole::Subject, Some(handle.to_string()), shown).unwrap()
 }
 
 /// A conversation named by its people gets each one with the name it
@@ -264,7 +264,7 @@ fn member(handle: &str, shown: Option<&str>) -> RowPerson {
 /// one it showed no name for is there by handle alone.
 #[tokio::test]
 async fn a_conversation_names_its_people_from_its_own_document() {
-    let mut chat = document("t-1", vec![]);
+    let mut chat = document("t-1", None);
     let worf = "email:worf@enterprise.org";
     chat.rows[0].set_people([
         member(RIKER, Some("Will Riker")),
@@ -274,7 +274,7 @@ async fn a_conversation_names_its_people_from_its_own_document() {
     let chat = wrote(chat, RIKER, "Will Riker", 2, "2369-01-01T10:00:00+00:00");
     let chat = wrote(chat, TROI, "Deanna Troi", 5, "2369-01-01T10:00:00+00:00");
     let other = wrote(
-        document("t-2", vec![]),
+        document("t-2", None),
         RIKER,
         "Will Riker",
         9,
@@ -297,17 +297,31 @@ async fn a_conversation_names_its_people_from_its_own_document() {
     );
 }
 
-/// A contact's own row gets the handles its document's contact carries.
+/// A card's own row is its contact, by the name it shows, and gets the
+/// handles the card carries; a row with no card is nobody's, whatever its
+/// name.
 #[tokio::test]
 async fn a_contacts_row_gets_its_handles() {
     let mut card = record("riker@enterprise.org", &["Will Riker"]);
     card.handles
         .push(ContactHandle::phone(None, "+1 202 555 0101"));
-    let mut md = document("card", vec![card]);
-    md.rows[0].contact = Some("Will Riker".into());
-    let (repo, _w) = index_of(&[md]).await;
-    let rows = repo.rows_by_uuids(&["card".into()]).await.expect("rows");
-    assert_eq!(rows[0].contact_handles, [RIKER, "tel:+12025550101"]);
+    let mut md = document("card", Some(card));
+    md.rows[0].name = Some("Will Riker".into());
+    let mut thread = document("thread", None);
+    thread.rows[0].name = Some("Away team".into());
+    let (repo, _w) = index_of(&[md, thread]).await;
+    let rows = repo
+        .rows_by_uuids(&["card".into(), "thread".into()])
+        .await
+        .expect("rows");
+    let card = rows.iter().find(|r| r.uuid == "card").expect("the card");
+    assert_eq!(card.contact.as_deref(), Some("Will Riker"));
+    assert_eq!(card.contact_handles, [RIKER, "tel:+12025550101"]);
+    let thread = rows
+        .iter()
+        .find(|r| r.uuid == "thread")
+        .expect("the thread");
+    assert_eq!(thread.contact, None);
 }
 
 /// What answering for Riker does when `n` documents name them: the rows
@@ -319,7 +333,7 @@ async fn cost_of_a_person_in(n: usize) -> (Vec<(String, u64)>, u64) {
     let lock = WriteLock::for_index(pool.clone());
     for i in 0..n {
         let md = wrote(
-            document(&format!("t-{i}"), vec![]),
+            document(&format!("t-{i}"), None),
             RIKER,
             "Will Riker",
             1 + i % 3,
@@ -378,8 +392,9 @@ async fn who_a_handle_is_is_read_by_its_handle() {
         ),
         (
             SHOWN_SQL,
-            vec![r#"["email:riker@enterprise.org"]"#, "author"],
+            vec![r#"["email:riker@enterprise.org"]"#],
             vec![
+                "SEARCH grid_rows USING COVERING INDEX grid_rows_by_author (author_handle=?)",
                 "SEARCH p USING INDEX row_people_by_handle (handle=?)",
                 "SEARCH g USING INTEGER PRIMARY KEY (rowid=?)",
             ],
@@ -420,14 +435,14 @@ async fn a_number_with_no_country_code_is_matched_by_its_digits() {
         let mut c = NormalizedContact::new("book", key, ContactKind::Person);
         c.names = vec![name.into()];
         c.handles = vec![ContactHandle::phone(None, number)];
-        let mut md = document(key, vec![c]);
-        md.rows[0].contact = Some(name.into());
+        let mut md = document(key, Some(c));
+        md.rows[0].name = Some(name.into());
         md
     };
     let caller = |n: usize, number: &str| {
         let handle = datalib_handle::Handle::tel(number).unwrap();
         wrote(
-            document(&format!("call-{n}"), vec![]),
+            document(&format!("call-{n}"), None),
             handle.as_str(),
             number,
             1,
@@ -500,7 +515,16 @@ async fn numbers_and_pages_are_read_by_index() {
             r#"["5550147"]"#,
             "SEARCH row_people USING INDEX row_people_by_last_digits",
         ),
-        (CONTACT_PAGES_SQL, r#"["kalita"]"#, "SEARCH d USING"),
+        (
+            FULL_NUMBERS_SQL,
+            r#"["5550147"]"#,
+            "SEARCH grid_rows USING INDEX grid_rows_by_author_last_digits",
+        ),
+        (
+            CONTACT_PAGES_SQL,
+            r#"["kalita"]"#,
+            "SEARCH r USING INDEX sqlite_autoindex_contact_records_1",
+        ),
     ] {
         // Audited: a constant statement of ours.
         let rows: Vec<(i64, i64, i64, String)> =

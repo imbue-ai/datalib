@@ -30,7 +30,7 @@ expression: source.render()
   author: Dr. Beverly Crusher
 018ec962-81e0-8a3d-8973-dda498fe68e0  Signal Message
   author: Jean-Luc Picard
-00000000-0000-86c6-9b0f-a87d76d8912c  Google Chat Chat
+00000000-0000-86c6-9b0f-a87d76d8912c  Google Chat
   title: William T. Riker
   participant: Jean-Luc Picard
   participant: email:riker@enterprise.org
@@ -85,7 +85,7 @@ expression: source.render()
 018e9e97-4ea0-8a9f-9fbe-483c8a294f33  Signal Message
   author: Jean-Luc Picard
 00000000-0000-8db2-bb39-6c4732048194  Slack Chat
-  title: #bridge
+  title: bridge
   participant: slack:T1701D/U0PICARD
   participant: slack:T1701D/U0WORF
 018e61f4-8a80-824d-8c8d-16ea42498a93  Slack Message

@@ -194,8 +194,8 @@ pub const SAME_DIGITS_SQL: Sql = sql!(
      ORDER BY w.digits, w.record_id"
 );
 
-/// Every full number a card holds or a row names that ends in one of the
-/// last digits in the JSON array `?1`.
+/// Every full number a card holds, a row was written by or a row names
+/// that ends in one of the last digits in the JSON array `?1`.
 pub const FULL_NUMBERS_SQL: Sql = sql!(
     "unified_grid_and_search_index.list_full_numbers_by_last_digits",
     "\
@@ -204,6 +204,10 @@ pub const FULL_NUMBERS_SQL: Sql = sql!(
      WHERE substr(handle, 1, 4) = 'tel:' \
        AND substr(handle, -7) IN (SELECT value FROM json_each(?1)) \
     UNION \
+    SELECT author_handle FROM grid_rows INDEXED BY grid_rows_by_author_last_digits \
+     WHERE substr(author_handle, 1, 4) = 'tel:' \
+       AND substr(author_handle, -7) IN (SELECT value FROM json_each(?1)) \
+    UNION \
     SELECT handle FROM row_people INDEXED BY row_people_by_last_digits \
      WHERE substr(handle, 1, 4) = 'tel:' \
        AND substr(handle, -7) IN (SELECT value FROM json_each(?1)) \
@@ -211,28 +215,32 @@ pub const FULL_NUMBERS_SQL: Sql = sql!(
 );
 
 /// The record of each contact's own page in the JSON array `?1`, by the
-/// page's id.
+/// page's id: a card's page is its document.
 pub const CONTACT_PAGES_SQL: Sql = sql!(
     "unified_grid_and_search_index.list_people_of_contact_pages",
     "\
-    SELECT g.uuid AS handle, r.record_id, r.source_id, r.contact_json \
-      FROM grid_rows g \
-      JOIN document_contacts d ON d.document_uuid = g.document_uuid \
-      JOIN contact_records r ON r.record_id = d.record_id \
-     WHERE g.uuid IN (SELECT value FROM json_each(?1)) \
-       AND g.uuid = g.document_uuid AND g.contact IS NOT NULL"
+    SELECT r.document_uuid AS handle, r.record_id, r.source_id, r.contact_json \
+      FROM contact_records r INDEXED BY sqlite_autoindex_contact_records_1 \
+     WHERE r.document_uuid IN (SELECT value FROM json_each(?1))"
 );
 
 /// How many rows of each source showed each handle in the JSON array
-/// `?1` under each name, apart for the rows it wrote (role `?2`).
+/// `?1` under each name: the rows it wrote, by their author columns, apart
+/// from those that name it otherwise, by their people.
 pub const SHOWN_SQL: Sql = sql!(
     "unified_grid_and_search_index.count_names_shown_by_handle",
     "\
-    SELECT p.handle, g.source_id, p.name, p.role = ?2 AS wrote, count(*) AS n \
+    SELECT author_handle, source_id, nullif(trim(author), '') AS shown_as, 1 AS wrote, \
+           count(*) AS n \
+      FROM grid_rows INDEXED BY grid_rows_by_author \
+     WHERE author_handle IN (SELECT value FROM json_each(?1)) \
+     GROUP BY author_handle, source_id, shown_as \
+    UNION ALL \
+    SELECT p.handle, g.source_id, p.name, 0 AS wrote, count(*) AS n \
       FROM row_people p INDEXED BY row_people_by_handle \
       JOIN grid_rows g ON g.rowid = p.row_id \
      WHERE p.handle IN (SELECT value FROM json_each(?1)) \
-     GROUP BY p.handle, g.source_id, p.name, wrote"
+     GROUP BY p.handle, g.source_id, p.name"
 );
 
 /// Every source's account handles.
@@ -312,7 +320,7 @@ async fn add_subject_people<'r>(
           GROUP BY g.uuid, person"
     )
     .query_as()
-    .bind(datalib_schema::row_people::PersonRole::Member.as_str())
+    .bind(datalib_schema::row_people::PersonRole::Subject.as_str())
     .bind(wanted)
     .fetch_all(&mut *at.tx)
     .await
@@ -341,16 +349,17 @@ async fn add_subject_people<'r>(
     Ok(())
 }
 
-/// Each contact's own row gets the handles its document's contact
-/// carries, so the Contact cell can be a chip by any of them, and its
-/// page where that contact is a person.
+/// A card's own row, the row of a document `contact_records` holds a
+/// record for, gets the contact its name says and every handle the record
+/// holds, so the Contact cell can be a chip by any of them, and its page
+/// where that contact is a person.
 async fn add_contact_handles<'r>(
     at: &mut At,
     rows: impl Iterator<Item = &'r mut SearchRow>,
 ) -> Result<(), RepoError> {
     let mut contacts: std::collections::HashMap<String, Vec<&'r mut SearchRow>> =
         std::collections::HashMap::new();
-    for row in rows.filter(|r| r.contact.is_some()) {
+    for row in rows.filter(|r| r.is_document) {
         if let Some(doc) = row.document_uuid.clone() {
             contacts.entry(doc).or_default().push(row);
         }
@@ -363,11 +372,11 @@ async fn add_contact_handles<'r>(
         .map_err(|e| RepoError::Internal(format!("encode documents: {e}")))?;
     let read: Vec<(String, String, Option<String>)> = match sql!(
         "unified_grid_and_search_index.list_contact_kinds_and_handles",
-        "SELECT d.document_uuid, r.contact_json ->> '$.kind', h.handle FROM document_contacts d \
-           JOIN contact_records r ON r.record_id = d.record_id \
-           LEFT JOIN contact_record_handles h ON h.record_id = d.record_id \
-          WHERE d.document_uuid IN (SELECT value FROM json_each(?)) \
-          ORDER BY d.document_uuid, h.handle"
+        "SELECT r.document_uuid, r.contact_json ->> '$.kind', h.handle \
+           FROM contact_records r INDEXED BY sqlite_autoindex_contact_records_1 \
+           LEFT JOIN contact_record_handles h ON h.record_id = r.record_id \
+          WHERE r.document_uuid IN (SELECT value FROM json_each(?)) \
+          ORDER BY r.document_uuid, h.handle"
     )
     .query_as()
     .bind(wanted)
@@ -380,6 +389,7 @@ async fn add_contact_handles<'r>(
     for (doc, kind, handle) in read {
         let person = ContactKind::parse(&kind) == Some(ContactKind::Person);
         for row in contacts.get_mut(&doc).into_iter().flatten() {
+            row.contact = row.name.clone();
             row.contact_handles.extend(handle.clone());
             if person && row.uuid == doc {
                 row.contact_page = Some(doc.clone());
@@ -406,7 +416,6 @@ const SEARCH_ROW_COLUMNS: &[GridRowColumn] = {
         G::IsDocument,
         G::Author,
         G::AuthorHandle,
-        G::Contact,
         G::Email,
         G::Phone,
         G::Name,
@@ -512,10 +521,7 @@ fn search_row_from(r: &sqlx::sqlite::SqliteRow) -> SearchRow {
             .ok()
             .flatten(),
         author_ref: None,
-        contact: r
-            .try_get::<Option<String>, _>(G::Contact.as_str())
-            .ok()
-            .flatten(),
+        contact: None,
         email: r
             .try_get::<Option<String>, _>(G::Email.as_str())
             .ok()
@@ -781,7 +787,6 @@ impl At {
         let rows: Vec<(String, String, Option<String>, bool, i64)> = SHOWN_SQL
             .query_as()
             .bind(json_array(handles)?)
-            .bind(datalib_schema::row_people::PersonRole::Author.as_str())
             .fetch_all(&mut *self.tx)
             .await
             .map_err(|e| RepoError::Internal(format!("read the names rows showed: {e}")))?;

@@ -2,7 +2,7 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
-00000000-0000-889d-ab8c-e960fbf429ce  GitHub repository
+00000000-0000-889d-ab8c-e960fbf429ce  GitHub Repository
   title: enterprise-d/replicator-firmware
 00000000-0000-88a3-940d-76bec0b69460  People
   title: People

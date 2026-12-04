@@ -105,7 +105,7 @@ pub struct DataNodeRow {
     pub uuid: String,
     #[col(sql = "VARCHAR(128)")]
     pub source_id: String,
-    /// What it is, for a person: "Slack channel", "Label", "Chat".
+    /// What it is, for a person: "Slack Channel", "Label", "Chat".
     #[col(sql = "VARCHAR(64)")]
     pub kind: String,
     #[col(sql = "TEXT")]
@@ -346,11 +346,11 @@ mod tests {
             "md",
             "channel",
             "s",
-            crate::kinds::Kind::new("Slack channel"),
+            crate::kinds::Kind::new("Slack Channel"),
         )
         .place();
         let in_channel = Lineage::top().below(&channel);
-        let thread = DataNodeRow::new("md", "thread", "s", crate::kinds::Kind::new("Slack thread"))
+        let thread = DataNodeRow::new("md", "thread", "s", crate::kinds::Kind::new("Slack Thread"))
             .read_together()
             .under(&in_channel);
         assert_eq!(thread.parent_uuid.as_deref(), Some("channel"));

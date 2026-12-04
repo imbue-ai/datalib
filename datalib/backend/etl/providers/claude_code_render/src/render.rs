@@ -18,6 +18,7 @@ use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::indexed_markdown::join_key;
 use datalib_etl_render::inputs::{Inputs, RawRange, RenderUnit};
 use datalib_etl_render::pages::PageSize;
+use datalib_etl_render::title::first_line_name_before;
 use datalib_handle::Handle;
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -323,8 +324,14 @@ fn build_chat(
 
     let own_title = str_of(meta, "title").unwrap_or("(untitled)").to_string();
     let display = match (agent_id, parent_title) {
-        (Some(_), Some(parent)) => format!("{own_title} — subagent of {parent}"),
-        (Some(_), None) => format!("{own_title} — subagent"),
+        (Some(_), parent) => {
+            let after = match parent {
+                Some(parent) => format!(" — subagent of {parent}"),
+                None => " — subagent".to_string(),
+            };
+            let own = first_line_name_before(&own_title, &after).unwrap_or(own_title.clone());
+            format!("{own}{after}")
+        }
         (None, _) => own_title.clone(),
     };
     let id = ids::transcript(source_id, session_id, agent_id);
@@ -385,7 +392,7 @@ fn user_items(
                 HARNESS.to_string(),
                 ms.map(|m| m + n as i64),
                 details(&summary, &body),
-                datalib_etl_agent_sessions_render::kinds::TOOL_RESULT,
+                datalib_etl_chat_common::kinds::TOOL_RESULT,
                 true,
             ),
             b.get("content"),
@@ -666,7 +673,7 @@ fn system_item(
         HARNESS.to_string(),
         ms,
         String::new(),
-        crate::kinds::SYSTEM,
+        datalib_etl_chat_common::kinds::SYSTEM,
         true,
     );
     it.kind = ItemKind::System;

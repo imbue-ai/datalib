@@ -151,13 +151,12 @@ database per source, at
     added it, filled from the sections a store already held, and the
     render step leaves it out of its params, so no source rendered again
     for it (`indexed_markdown::LADDER`).
-  - `source_contacts` and `source_contact_handles` — the people it
-    describes or mentions, each as its source describes them (a
-    `NormalizedContact`, `contact_schema/`), and the handles that reach
-    them. chat-common adds one per author handle with no provider code;
-    contact-common adds a card's own. Like edges they belong to the
-    document, and the index, which keeps each distinct record once
-    ([`contacts.md`](contacts.md)), answers "who is this handle" from them
+  - `contact_records` — the person or group a card is, as its source
+    describes them (a `NormalizedContact`, `contact_schema/`), one row
+    per card, keyed by its document. contact-common writes a card's own;
+    a chat writes none. Like edges it belongs to the document, and the
+    index, which keeps a table of the same name
+    ([`contacts.md`](contacts.md)), answers "who is this handle" from it
     (`unified_grid_and_search_index`'s `POST /people`).
   - `problems` — what render could not do getting there (§4).
   - `render_inputs` and `render_cursor` — what each render unit was rendered

@@ -13,7 +13,11 @@ a copy of every step's problems that the step makes at the end of each
 run (`etl/README.md` §"Problems stay in the step that found them"). The
 applet serves `step_problems` at `/problems`, filtered, sorted, grouped
 (`/problems/groups`) and paged the way `/search` is, through the keys
-declared on `ProblemRow`.
+declared on `ProblemRow`. The two tables have one shape because
+`step_problems` is made from `problems`' own DDL with a `group_id`
+column first, naming the group each row was copied from
+(`grid_index/step_problems.rs`), so a column added to `problems` reaches
+both.
 
 ## Why a union table
 
@@ -73,6 +77,31 @@ history has been folded and the commit is gone, the diff starts from
 the commit that holds the same tree. Each source is one transaction,
 its cursor moving inside it, so a stopped or failed pass keeps every
 source it finished.
+
+**Each part of the file keeps its own cursor.** The file is in parts
+(`grid_index::Part`), and a part whose tables change shape is emptied
+alone, its tables dropped and made again. So each part records how far
+it has read each render store in a table of its own, which is emptied
+with it:
+
+1. `source_cursors`, in the grid's part: the commit and the tree the
+   grid's rows are in line with, and when they were read.
+2. `contact_cursors`, in the contacts' part: written in the same
+   transaction as the grid's, with the same commit. It is missing only
+   after the contacts' part alone was emptied, and that tells the next
+   pass to fill the source's cards from its render store without
+   reading its rows again (`contacts.md`).
+3. `search_sources`, in the keyword part: the commit and the text
+   version the keyword pass read the source's documents at
+   (`datalib/backend/search_index`). The keyword pass writes a source in
+   many short transactions, not one, so it deletes the source's row
+   before it writes anything of that source and writes it again only
+   once every document is in. A pass that stops halfway leaves no row,
+   and the next pass compares each of the source's documents with what
+   the index holds instead of skipping the source.
+
+One table for all three would outlive the emptying of a part, and would
+then say the part holds rows it no longer holds.
 
 ## Consumer side
 
@@ -201,9 +230,24 @@ stamp, and the account each provider names are in
 `datalib_schema::kinds::Kind` constant, defined once by the crate that
 writes it: a source's own in its render crate's `kinds.rs`, a kind
 several sources write in the crate they share (AGENTS.md §"Name a closed
-set of strings"). The node of the same thing takes the same constant. A label is reworded in its
-one place, but a `kind:` search a person saved under the old label then
-finds nothing, so a rewording is a change to say so in. `source_label` is the plain product name ("Claude", "Slack").
+set of strings"). The node of the same thing takes the same constant. A label is changed in its
+one place. `kind:` compares exactly, so that `grid_rows_by_kind`
+answers it, and a label put in other capitals keeps its old spelling on
+`kinds::RESPELLED`, so a `kind:` a person typed or saved under it finds
+the new one; a label renamed outright gets no such entry. Every kind is
+in title case (`Address Book`, `Slack Workspace`), the product's own
+capitals kept (`GitHub PR`).
+
+`source_label` is the product a person opens the row's record in, by the
+name they know it by: "Slack", "Claude", "Contacts". It is not the
+source (`source_id`, the group a person configured, which may hold any
+name) and not the code that wrote the row (`provider`). The document
+menu says "Open in {source_label}", and a document's first chunk for
+search by meaning opens with `Source: {source_label}`. A source that
+copies several products names each record's: Takeout's rows say
+"YouTube" or "Google Chat", and Beeper's say `Beeper:<network>`
+("Beeper:Signal"), so `source_label LIKE 'Beeper:%'` is everything
+Beeper bridged.
 
 ### `is_document`
 
@@ -283,19 +327,24 @@ name and key (`unified_grid_and_search_index/src/under_node.rs`). The
 grid's In column reads the nodes above each row's document up
 `parent_uuid` when it reads the row, and stores nothing.
 
-### `contact`, `email`, `phone`
+### `email`, `phone`, and the Contact cell
 
 **Null on every row but a contact's own**: an address-book card, a
 LinkedIn connection, a Facebook friend, all written by
-`contact-common`. `contact` is who the row is about, the person or the
-group, and `email` and `phone` are the card's first address and number
-as the source wrote them, a number with or without its country code.
-The grid's Contact column, and the Name cell on such a row, is the
-contact's chip, drawn from the three, else from the contact's handles
-in `contact_record_handles`, else by its own page ([`chips.md`](chips.md) §"In a grid"). A
-card is its own document, so `name` is the contact's name too, and
-the address book or list it is filed in is the node above it.
-`author` stays null: nobody wrote a contact.
+`contact-common`. `email` and `phone` are the card's first address and
+number as the source wrote them, a number with or without its country
+code. A card is its own document, so `name` is the contact's name, and
+the address book or list it is filed in is the node above it. `author`
+stays null: nobody wrote a contact.
+
+No column says a row is a card: `contact_records` holds one record per
+card, keyed by its document (`contact_records.document_uuid`). The
+applet reads it when it answers for rows, and sets the wire's `contact`
+to the row's name where the row's document has a record. The grid's
+Contact column, and the Name cell on such a row, is the contact's chip,
+drawn from that name, `email` and `phone`, else from the contact's
+handles in `contact_record_handles`, else by its own page
+([`chips.md`](chips.md) §"In a grid"). The column sorts by `name`.
 
 ### `name`: what a named thing is called
 
@@ -608,12 +657,15 @@ that moves to another document takes its terms with it, in one write.
 Who the row names besides its author, with the name it showed beside
 each: who an email went to (`to`, `cc`, `bcc`), who a message mentions
 (`mentioned`), who reacted to it (`reacted`), and on a document's own
-row who the conversation is with (`member`: a DM's other party, an
-untitled group's members) and the handles of the account that holds the
-document (`account`, no name). A JSON array of `{role, handle, name}`
+row who a conversation with no title of its own is named after
+(`subject`: a DM's other party, an untitled group's members) and the
+handles of the account that holds the document (`account`, no name).
+Who took part in a conversation, named after or not, is its
+`participant` terms, which its render rolls up from the messages; they
+are terms, not people. A JSON array of `{role, handle, name}`
 (`datalib_schema::row_people`), sorted and each once; NULL for nobody.
 Either `handle` or `name` may be missing, not both: a mention carries
-its handle alone, and a member a source names without a handle carries
+its handle alone, and a subject a source names without a handle carries
 only the name shown. chat-common writes it with `GridRow::set_people`,
 from the same list the page's recipients line (`sections.addressed`) is
 drawn from; a render that is not a chat names its account with
@@ -624,13 +676,19 @@ The row's person search terms come from it: `to`, `cc`, `bcc` and
 reactor and the account give none: `from:` finds a reaction by its own
 row, and `me` reads the account through `account_handles`. The
 grid index also keeps it as `row_people(row_id, role, handle, name)`,
-one line per person, with the row's author as an `author` line; the
-transaction that rewrites a row's terms rewrites its lines too, so a
-message added to a long chat writes only its own. The search's `names`
-table (every name a handle was seen under), `account_handles`, who
-`/people` says a handle is where no card holds it
-([`contacts.md`](contacts.md)) and a conversation's Name chips read
-those lines.
+one line per person; the transaction that rewrites a row's terms
+rewrites its lines too, so a message added to a long chat writes only
+its own. The row's author is not a line: it is on the row's own
+columns, which `grid_rows_by_author` (and, for a number,
+`grid_rows_by_author_last_digits`) reads. The search's `names` table
+(every name a handle was seen under), `account_handles`, who `/people`
+says a handle is where no card holds it ([`contacts.md`](contacts.md))
+and a conversation's Name chips read those lines and that index.
+
+The index keeps `people` on `grid_rows` as well as in `row_people`:
+the write that keeps the index current compares each row's columns to
+decide whether the row changed, and the terms writer reads a changed
+row's people back from it at the end of the pass, a part at a time.
 
 What may be a term:
 

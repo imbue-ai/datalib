@@ -30,4 +30,5 @@ rust_test(
     size = "small",
     crate = ":datalib_etl_agent_sessions_render",
     edition = "2021",
+    deps = ["//datalib/backend/sql_work:datalib_sql_work"],
 )

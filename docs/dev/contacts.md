@@ -63,7 +63,7 @@ What is still to build is §"Not built" at the end.
 | **render** | the pipeline's render step: it writes a source's documents (their markdown) and grid rows into its render store during a sync, and the grid index and the search index read them from there. "Renders again" means those stored documents are rewritten. |
 | **draw** | what the UI does with a chip when it is shown: it asks who the handle is and paints the name, photo and mark. Nothing is stored. |
 | **chip link** | how a document names a person: a markdown link whose href is the handle as a URI, `[Will Riker](mailto:riker@enterprise.org "Will Riker <riker@enterprise.org>")`. The viewer draws it as a chip. |
-| **source contact** | what one source says of one person, as a `NormalizedContact` keyed by `source_id` and the source's own `key`. A card's is stored: a render store keeps it in `source_contacts`, on the person's card, and the index in `contact_records`. A source with no card for the person has one made by `/people` from the names its rows showed. The UI holds them as `Who.sourceContacts`. |
+| **source contact** | what one source says of one person, as a `NormalizedContact` keyed by `source_id` and the source's own `key`. A card's is stored: a render store keeps it in `contact_records`, on the person's card, and the index in a table of the same name. A source with no card for the person has one made by `/people` from the names its rows showed. The UI holds them as `Who.sourceContacts`. |
 | **contact** | a person's own record in the contacts app, of a person or an organization they added, also served as a `NormalizedContact` (always `kind: person`), with `source_id = "datalib_contacts"`. |
 | **link** | a row in the contacts app saying a handle belongs to a contact. Made by a person, or proposed by an agent for a person to confirm; no source or step makes one. |
 | **label** | a word a person files a handle or a contact under (`family`, and `real`, not spam), in or out, with who said so. The Annotations app's, not the contacts app's: [`annotations_app.md`](../user/annotations_app.md), and the store's `datalib/backend/annotations/README.md`. |
@@ -338,34 +338,32 @@ A chat writes none. Each of its rows names who wrote it (`author`,
 `author_handle`), and its `people` who it went to, who it mentions and
 who reacted, each with the name shown beside them
 ([`grid_rows.md`](grid_rows.md) §"`people`"). A document's own row also
-names who the conversation is with, and the handles of the account
-that holds it (role `account`; §"Searching for a person"). The index
-keeps these lines in `row_people`, and `/people` weighs them below.
+names who the conversation is named after (role `subject`), and the
+handles of the account that holds it (role `account`; §"Searching for
+a person"). The index keeps these lines in `row_people`, beside each
+row's author on the row itself, and `/people` weighs them below.
 
-A card's `RenderedDocument` carries its `contacts`. The render store
-holds them in two tables: `source_contacts` (`document_uuid`,
+A card's `RenderedDocument` carries its `contact`, one record. The
+render store holds it in `contact_records` (`document_uuid`,
 `contact_key`, `source_id`, `name`, and the whole record as
-`contact_json`) and `source_contact_handles` (`document_uuid`,
-`contact_key`, `handle`).
+`contact_json`), one row per card, keyed by its document.
 
-**The index holds each distinct record once**
+**The index holds each card's record once, under its document**
 (`etl/render/src/grid_index/contact_records.rs`): the record in
-`contact_records` (`record_id`, `source_id`, `contact_key`, `name`,
-`contact_json`), its handles in `contact_record_handles` (`record_id`,
-`handle`), its numbers with no country code in `contact_record_numbers`
-(`record_id`, `digits`), and a row for the card that carries it in
-`document_contacts` (`document_uuid`, `record_id`). A re-render replaces
-its document's `document_contacts` rows,
-and a record no document carries is deleted once at the end of each
-run of `unified_grid_and_search_index` that committed anything, in a
-commit of its own (`refresh_people` in `etl/render/src/grid_index.rs`,
-which calls `contact_records::sweep`).
+`contact_records` (`record_id`, `document_uuid`, `source_id`,
+`contact_key`, `name`, `contact_json`), its handles in
+`contact_record_handles` (`record_id`, `handle`), and its numbers with
+no country code in `contact_record_numbers` (`record_id`, `digits`). A
+re-render deletes its document's record, handles and numbers and writes
+them again, so nothing is left for a later pass to sweep. Two cards
+that say the same thing are two records: a card is its own document,
+so two documents rarely hold one record.
 
 These tables are a part of the grid index's file of their own
 (`grid_index::Part::Contacts`), with a cursor per source
 (`contact_cursors`, written beside the grid's). A build that changes
 them empties only them, and the step's next run fills them from each
-source's `source_contacts` alone, a page of documents at a time, without
+source's `contact_records` alone, a page of documents at a time, without
 reading or writing the rest of the grid. A build that changes the grid's
 own tables empties these with it.
 
@@ -381,7 +379,7 @@ ranked by `unified_grid_and_search_index/src/people.rs`:
 
 1. **Every card holding the handle**, first.
 2. **For each other source whose rows show the handle**, one made from
-   those rows (`row_people`): its names those the handle was shown
+   those rows (their author columns and `row_people`): its names those the handle was shown
    under (§"The contacts list" says how they are weighed), and where the
    handle is one of the source's account handles (`account_handles`),
    every one of them, marked `account`. So a source's `me:self` and the
@@ -859,8 +857,8 @@ contacts store (`ContactsReader::filing`, a detached read):
   them when an answer changes. The applet names the mark for a handle's
   kind in `columns.rs::handle_mark`.
 - A contact's own row is drawn by who it is about, not by where it is
-  filed ([`grid_rows.md`](grid_rows.md) §"`contact`, `email`, `phone`"
-  has its columns). The grid's Contact column is a chip
+  filed ([`grid_rows.md`](grid_rows.md) §"`email`, `phone`, and the
+  Contact cell" has its columns). The grid's Contact column is a chip
   (`columns.rs::contact_identity`: the address, else the number, by the
   rule `contact-common::chip_handle` writes the members' chips by, else
   any handle the index holds for the contact), and the search list
@@ -879,7 +877,7 @@ source has no card for a handle, `/people` names it from the rows
 (`unified_grid_and_search_index/src/people.rs::shown_in_sources`): the
 names the handle wrote under come first, the one it wrote the most rows
 under leading; then the names others showed beside it (as a recipient,
-a mention, a reactor, a member), the most rows first; a tie goes to the
+a mention, a reactor, a subject), the most rows first; a tie goes to the
 name that sorts first. So one forged message in a spam folder cannot
 rename the sender on the rest of their mail, and writing to someone
 under a name cannot rename them at all. Names are weighed only where no
@@ -905,8 +903,9 @@ The keys read the search terms, which hold each row's people by handle
 ([`grid_rows.md`](grid_rows.md) §"`people`"). A name also
 reaches every handle a source ever showed under it, through the search
 terms' `names` table, filled from the names rows showed beside a handle
-(`row_people`: authors, recipients, mentions, reactors, a
-conversation's members) and from the cards in `contact_records`. A chip's "Everything with <name>" writes
+(each row's author, and in `row_people` its recipients, mentions,
+reactors and the people an untitled conversation is named after) and
+from the cards in `contact_records`. A chip's "Everything with <name>" writes
 `with:contact:<id>` when the handle is linked to one of your contacts,
 else `with:<handle>` (`chipActions.ts::everythingWith`). Typing `@` at
 the start of a word offers people and writes the pick as `with:`.
@@ -922,7 +921,7 @@ What a document's own row answers to:
   row each; without `is:document` it also finds each of his messages.
 - **Who an untitled conversation is named after.** The provider fills
   `NormalizedChat::named_after` (a DM's other party, an untitled
-  group's members) and chat-common writes each as a `member` of the
+  group's members) and chat-common writes each as a `subject` of the
   document row's `people`, which gives it a `subject` term. The Name
   cell on that row draws them as chips under the name the conversation
   showed, and

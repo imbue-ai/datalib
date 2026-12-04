@@ -173,7 +173,7 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
             sections,
             text_hash_blake3: None,
             edges: Vec::new(),
-            contacts: Vec::new(),
+            contact: None,
             data_nodes: vec![node],
             filings: Vec::new(),
             photos: Vec::new(),

@@ -56,7 +56,7 @@ impl SourceRender for ContactsRender {
                 render_unit_key: render::CONTAINERS_RENDER_UNIT,
                 reads: render::CONTAINERS_READ,
                 provider: Provider::Contacts,
-                source_label: &render::humanize_source_label(ctx.name),
+                source_label: render::SOURCE_LABEL,
                 render_version: render::RENDER_VERSION,
             },
             || Ok(render::containers(&parsed, ctx.name)),

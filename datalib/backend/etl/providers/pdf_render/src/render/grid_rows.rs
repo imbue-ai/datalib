@@ -236,7 +236,6 @@ pub fn rows_for_document(
         touched_at: meta.modified_at.or(when).map(str::to_string),
         author: meta.author.map(str::to_string),
         author_handle: None,
-        contact: None,
         email: None,
         phone: None,
         name: Some(title.clone()),
@@ -290,7 +289,6 @@ pub fn rows_for_document(
             // the grid can filter without a join.
             author: author.clone(),
             author_handle: None,
-            contact: None,
             email: None,
             phone: None,
             name: None,

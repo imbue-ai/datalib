@@ -23,7 +23,7 @@ expression: source.render()
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
   upstream_id: 30000002-1701-4d00-8000-000000030002
-0b75b541-af60-85fe-a766-abc7e2f3cee4  Tool Call
+0b75b541-af60-85fe-a766-abc7e2f3cee4  Tool Result
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
 0b75b542-99c0-8310-bcb9-5ca68ee391c2  User Input
@@ -41,7 +41,7 @@ expression: source.render()
 0b75c9a3-5a08-8774-a4f0-88f06b979c64  Tool Call
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
-0b75c9a3-65c0-8cf3-8faa-bfdbd1d74e36  Tool Call
+0b75c9a3-65c0-8cf3-8faa-bfdbd1d74e36  Tool Result
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
 0b75c9a3-94a0-8946-8b50-e001e23974c8  LLM Response
@@ -63,7 +63,7 @@ expression: source.render()
 0b75c9a5-2ec8-8ed5-b054-634468b6a72e  Tool Call
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
-0b75c9a5-32b0-8aa0-b61b-87712fc773aa  Tool Call
+0b75c9a5-32b0-8aa0-b61b-87712fc773aa  Tool Result
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
 0b75c9a5-4250-857b-8b81-5e02408abcf8  Tool Call
@@ -75,7 +75,7 @@ expression: source.render()
 0b75c9a5-6960-81e1-92fe-e8dfd3f8beb6  Tool Call
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
-0b75c9a5-7ce8-82c7-8676-f3a6b8cb7c22  Tool Call
+0b75c9a5-7ce8-82c7-8676-f3a6b8cb7c22  Tool Result
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
 0b75c9a5-9070-8f81-b330-d956c36e5e05  LLM Response
@@ -100,10 +100,10 @@ expression: source.render()
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
   upstream_id: 50000002-1701-4d00-8000-000000050002
-0b75bf57-ee10-80b6-b3a5-35a42c423133  Tool Call
+0b75bf57-ee10-80b6-b3a5-35a42c423133  Tool Result
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
-0b75bf57-ee10-8410-b150-cd2fa6faefec  Tool Call
+0b75bf57-ee10-8410-b150-cd2fa6faefec  Tool Result
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
 00000000-0000-89b3-8bed-0eecc97d45ce  Chat
@@ -141,13 +141,13 @@ expression: source.render()
 0b75b509-f5c0-802b-ad27-019d4217da5c  Tool Call
   from: ai_model:claude-opus-5-5
   author: claude-opus-5-5
-0b75b509-f5c0-8212-9eea-2d2d96cb08e8  Tool Call
+0b75b509-f5c0-8212-9eea-2d2d96cb08e8  Tool Result
   from: ai_model:claude-opus-5-5
   author: claude-opus-5-5
 0b75b509-f5c0-815c-bf79-bdf91c7aaa6a  Tool Call
   from: ai_model:claude-opus-5-5
   author: claude-opus-5-5
-0b75b509-f5c0-8b80-9b7a-41d24a772552  Tool Call
+0b75b509-f5c0-8b80-9b7a-41d24a772552  Tool Result
   from: ai_model:claude-opus-5-5
   author: claude-opus-5-5
 0b75b509-f5c0-8cde-bd22-eecab3b39ec6  LLM Response
@@ -161,7 +161,7 @@ expression: source.render()
 0b75b50c-bcb0-860c-8a1c-1ac59b44471a  Tool Call
   from: ai_model:claude-opus-5-5
   author: claude-opus-5-5
-0b75b50c-bcb0-813e-947e-7463155f5a2b  Tool Call
+0b75b50c-bcb0-813e-947e-7463155f5a2b  Tool Result
   from: ai_model:claude-opus-5-5
   author: claude-opus-5-5
 0b75b50c-bcb0-8a31-ba67-66bd98ccee9e  LLM Response
@@ -182,7 +182,7 @@ expression: source.render()
 0b7611f3-6be0-887a-8afa-fc9700525277  Tool Call
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
-0b7611f3-6be0-8dc9-8751-ccd0ff9215d0  Tool Call
+0b7611f3-6be0-8dc9-8751-ccd0ff9215d0  Tool Result
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
 0b7611f3-b230-8ba0-99c9-60c1cf5b8ffc  LLM Response
@@ -199,7 +199,7 @@ expression: source.render()
 0b7611f5-40a0-8dc4-a877-1ee3c3eda29b  Tool Call
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
-0b7611f5-40a0-8ef7-9071-4dbaf906d82c  Tool Call
+0b7611f5-40a0-8ef7-9071-4dbaf906d82c  Tool Result
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
 0b7611f5-ae00-8355-8ddb-2d04ce2d70f7  LLM Response
@@ -216,19 +216,19 @@ expression: source.render()
 0b7611f6-2330-8b27-a61c-00a9a6232014  Tool Call
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
-0b7611f6-2718-8443-adf7-614edb6cac84  Tool Call
+0b7611f6-2718-8443-adf7-614edb6cac84  Tool Result
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
 0b7611f6-4a40-8d68-9e0f-122a251c5f63  Tool Call
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
-0b7611f6-7150-87ee-b757-7f2f8e24789e  Tool Call
+0b7611f6-7150-87ee-b757-7f2f8e24789e  Tool Result
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
 0b7611f6-9860-83ca-8b5c-3db8eaea2189  Tool Call
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
-0b7611f6-9c48-8851-8b3e-320ef00c7ad0  Tool Call
+0b7611f6-9c48-8851-8b3e-320ef00c7ad0  Tool Result
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
 0b7611f6-bf70-8e69-b5e0-27e3fb4f723e  LLM Response
@@ -245,7 +245,7 @@ expression: source.render()
 0b7611f7-f7f0-8979-9d66-05aeb2b9f860  Tool Call
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
-0b7611f7-fbd8-862d-87a0-46a8d0c8b3cc  Tool Call
+0b7611f7-fbd8-862d-87a0-46a8d0c8b3cc  Tool Result
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
 0b7611f8-4610-8780-a026-e85c5efa46c4  LLM Response

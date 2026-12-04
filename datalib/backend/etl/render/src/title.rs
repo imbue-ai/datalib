@@ -39,19 +39,19 @@ pub struct Title<'a> {
 const MAX_TITLE_CHARS: usize = 90;
 
 /// `(shown, full)` — `full` is `None` when nothing was cut.
-fn clamp(text: &str) -> (String, Option<&str>) {
+fn clamp(text: &str, max: usize) -> (String, Option<&str>) {
     // The margin keeps the clamp from firing where it cannot pay for
     // itself: cutting a 92-character title to 90 spends an ellipsis and
     // a tooltip to hide two characters.
-    if text.chars().count() <= MAX_TITLE_CHARS + 12 {
+    if text.chars().count() <= max + 12 {
         return (text.to_string(), None);
     }
     // Cut on a word boundary when there is one near the limit, so the
     // heading does not end mid-word; fall back to the hard limit for a
     // string with no spaces at all (a URL, a hash).
-    let hard: String = text.chars().take(MAX_TITLE_CHARS).collect();
+    let hard: String = text.chars().take(max).collect();
     let cut = match hard.rfind(' ') {
-        Some(i) if i >= MAX_TITLE_CHARS * 2 / 3 => &hard[..i],
+        Some(i) if i >= max * 2 / 3 => &hard[..i],
         _ => hard.as_str(),
     };
     (format!("{}…", cut.trim_end()), Some(text))
@@ -64,7 +64,7 @@ impl<'a> Title<'a> {
     /// terminators.
     pub fn render(&self) -> String {
         let text = without_bidi_controls(self.text);
-        let (shown, full) = clamp(&text);
+        let (shown, full) = clamp(&text, MAX_TITLE_CHARS);
         let mut out = String::new();
         out.push_str("<h1 class=\"page-title\"");
         if let Some(uuid) = self.document_uuid {
@@ -97,18 +97,28 @@ impl<'a> Title<'a> {
     }
 }
 
-/// The name of a thread that has none of its own: its first message's
-/// first non-blank line, at most 80 characters. `None` when the message
-/// has no text. A line ends at any of Unicode's line breaks, U+2028
+/// A name made of text: its first non-blank line, cut as a heading is
+/// cut. What a thread with no name of its own is called after its first
+/// message, and what a chat's name is kept to when upstream named it with
+/// a whole message (ChatGPT names an untitled chat so). `None` when the
+/// text has no words. A line ends at any of Unicode's line breaks, U+2028
 /// included.
 pub fn first_line_name(text: &str) -> Option<String> {
+    first_line_name_before(text, "")
+}
+
+/// [`first_line_name`], cut shorter so that `after` still fits behind it
+/// in a name of a heading's length: a Claude Code subagent keeps its
+/// " — subagent of …".
+pub fn first_line_name_before(text: &str, after: &str) -> Option<String> {
     let line = text
         .split([
             '\n', '\r', '\u{2028}', '\u{2029}', '\u{85}', '\u{0b}', '\u{0c}',
         ])
         .map(str::trim)
         .find(|l| !l.is_empty())?;
-    Some(line.chars().take(80).collect())
+    let max = MAX_TITLE_CHARS.saturating_sub(after.chars().count());
+    Some(clamp(line, max).0)
 }
 
 #[cfg(test)]
@@ -125,6 +135,33 @@ mod tests {
         );
         assert_eq!(first_line_name("a\r\nb").as_deref(), Some("a"));
         assert_eq!(first_line_name(" \n\u{2029} "), None);
+    }
+
+    /// A ChatGPT chat upstream never titled was named by its whole first
+    /// message, 1,061 characters in the TNG library.
+    #[test]
+    fn a_name_is_cut_as_a_heading_is() {
+        let message = "Make it so. ".repeat(90);
+        let name = first_line_name(&message).unwrap();
+        assert!(name.chars().count() <= MAX_TITLE_CHARS + 1, "{name}");
+        let kept = name.strip_suffix('…').expect("the cut is marked");
+        assert!(
+            message.starts_with(kept) && kept.ends_with("Make"),
+            "{name}"
+        );
+        let short = "Tea, Earl Grey, hot.";
+        assert_eq!(first_line_name(short).as_deref(), Some(short));
+    }
+
+    /// A Claude Code subagent named by a long prompt lost the " — subagent
+    /// of …" its name ends with.
+    #[test]
+    fn a_name_leaves_room_for_what_follows_it() {
+        let after = " — subagent of Deflector dish drift";
+        let prompt = "Scan the emitter logs since stardate 41153.7 for phase drift events.";
+        let name = format!("{}{after}", first_line_name_before(prompt, after).unwrap());
+        assert_eq!(first_line_name(&name).as_deref(), Some(name.as_str()));
+        assert!(name.contains('…'), "{name}");
     }
 
     /// A right-to-left override in a title showed `evil.exe` as

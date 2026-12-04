@@ -280,7 +280,7 @@ async fn every_folder_is_keyed_by_its_catalog_id() {
     let catalog = load().await;
     let folders: Vec<_> = tree::containers("lr", &catalog.containers, None)
         .into_iter()
-        .filter(|n| n.kind == "Lightroom folder")
+        .filter(|n| n.kind == "Lightroom Folder")
         .collect();
     assert!(!folders.is_empty(), "the catalog lists folders");
     for f in &folders {
