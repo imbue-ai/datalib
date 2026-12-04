@@ -312,39 +312,26 @@ impl EmailThreadRenderUnit {
     }
 }
 
-/// `first_read` names, for each render unit the driver found stale, the
-/// first `emails` row it read when it last rendered
-/// ([`RenderCtx::first_row_each_stale_unit_read`]). `only_labels` is the
-/// render step's label filter, empty for none: a thread renders when any
-/// of its emails is filed under one of them. `None` when there is no
-/// store, or nothing committed in it, to read.
-///
-/// [`RenderCtx::first_row_each_stale_unit_read`]: datalib_etl_render::processor::RenderCtx::first_row_each_stale_unit_read
+/// `only_labels` is the render step's label filter, empty for none: a
+/// thread renders when any of its emails is filed under one of them.
+/// `None` when there is no store, or nothing committed in it, to read.
 pub fn open(
     input: &Path,
     source_id: &str,
     range: RawRange<'_>,
-    first_read: &HashMap<String, String>,
     only_labels: &[String],
 ) -> Result<Option<EmailStore>> {
     let db_path = db_path_for(input);
     if !db_path.is_file() {
         return Ok(None);
     }
-    block_on(open_async(
-        &db_path,
-        source_id,
-        range,
-        first_read,
-        only_labels,
-    ))
+    block_on(open_async(&db_path, source_id, range, only_labels))
 }
 
 async fn open_async(
     db_path: &Path,
     source_id: &str,
     range: RawRange<'_>,
-    first_read: &HashMap<String, String>,
     only_labels: &[String],
 ) -> Result<Option<EmailStore>> {
     // Opened at the driver's commit, else HEAD. No commit means nothing
@@ -364,7 +351,7 @@ async fn open_async(
     let mailboxes = load_payloads(&pool, "mailboxes", &mut unparsed).await?;
     let mailbox_accounts = load_mailbox_accounts(&pool).await?;
     let allowed = (!only_labels.is_empty()).then(|| resolve_labels(&mailboxes, only_labels).ids);
-    let scan = scan_diff(&pool, source_id, range, first_read, &pin, allowed.is_some()).await?;
+    let scan = scan_diff(&pool, source_id, range, &pin, allowed.is_some()).await?;
     let marks = read_marks::load(&pool).await?;
     let (selection, left_out) = select(&pool, &scan, allowed.as_ref()).await?;
     let threads = match &selection {
@@ -582,7 +569,6 @@ async fn scan_diff(
     pool: &SqlitePool,
     source_id: &str,
     range: RawRange<'_>,
-    first_read: &HashMap<String, String>,
     pin: &datalib_etl::pin::Pin,
     label_filter: bool,
 ) -> Result<ScanResult> {
@@ -628,9 +614,9 @@ async fn scan_diff(
     }
     // The driver names render units by the thread uuid; the load wants the
     // `(account, thread)` pair. Only a run that narrows maps them.
-    let by_uuid: HashMap<String, String> = match scan.render {
-        Some(_) => pairs_named(pool, source_id, first_read).await?,
-        None => HashMap::new(),
+    let by_uuid: HashMap<String, String> = match (range.stale, &scan.render) {
+        (Some(stale), Some(_)) => pairs_named(pool, source_id, stale).await?,
+        _ => HashMap::new(),
     };
     let narrowed = range.narrow_by(scan.render.as_ref(), |key| by_uuid.get(key).cloned());
     let split = |set: HashSet<String>| {
@@ -673,39 +659,26 @@ async fn threads_of_moved_marks(pool: &SqlitePool, from: &str, to: &str) -> Resu
     Ok(rows.into_iter().map(|(a, t)| format!("{a}|{t}")).collect())
 }
 
-/// The `account|thread` key of each stale render unit, from the email it
-/// read first (`first_read`, unit to email): a seek per unit. A unit
-/// whose email is gone, or now in a thread with another id, is left out;
-/// the diff names the thread that email was in.
+/// The `account|thread` key of each thread whose uuid is in `uuids`.
 async fn pairs_named(
     pool: &SqlitePool,
     source_id: &str,
-    first_read: &HashMap<String, String>,
+    uuids: &HashSet<String>,
 ) -> Result<HashMap<String, String>> {
-    if first_read.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let emails: Vec<&str> = first_read.values().map(String::as_str).collect();
-    let pair_of: HashMap<String, (String, String)> = sql!(
-        "email_render.list_threads_of_emails",
-        "SELECT id, account_id, thread_id FROM emails
-          WHERE id IN (SELECT value FROM json_each(?))"
+    let rows: Vec<(String, String)> = sql!(
+        "email_render.list_account_thread_pairs",
+        "SELECT DISTINCT account_id, thread_id FROM emails"
     )
-    .query_as::<(String, String, String)>()
-    .bind(serde_json::to_string(&emails)?)
+    .query_as()
     .fetch_all(pool)
     .await
-    .context("the threads of the emails the stale threads read")?
-    .into_iter()
-    .filter(|(_, a, t)| !a.is_empty() && !t.is_empty())
-    .map(|(id, a, t)| (id, (a, t)))
-    .collect();
-    Ok(first_read
-        .iter()
-        .filter_map(|(uuid, email)| {
-            let (a, t) = pair_of.get(email)?;
-            (super::ids::thread(source_id, a, t).uuid == *uuid)
-                .then(|| (uuid.clone(), format!("{a}|{t}")))
+    .context("load all (account_id, thread_id) pairs")?;
+    Ok(rows
+        .into_iter()
+        .filter(|(a, t)| !a.is_empty() && !t.is_empty())
+        .filter_map(|(a, t)| {
+            let uuid = super::ids::thread(source_id, &a, &t).uuid;
+            uuids.contains(&uuid).then(|| (uuid, format!("{a}|{t}")))
         })
         .collect())
 }
@@ -1090,7 +1063,6 @@ mod tests {
                 // The driver found nothing stale by what the thread declared.
                 stale: Some(&HashSet::new()),
             },
-            &HashMap::new(),
             &[],
         )
         .unwrap()
@@ -1158,7 +1130,6 @@ mod tests {
                 pin: None,
                 stale: Some(&HashSet::new()),
             },
-            &HashMap::new(),
             &["Inbox".to_string()],
         )
         .unwrap()
@@ -1231,7 +1202,6 @@ mod tests {
                 pin: None,
                 stale: Some(&HashSet::new()),
             },
-            &HashMap::new(),
             &["Inbox".to_string()],
         )
         .unwrap()
@@ -1296,68 +1266,5 @@ mod tests {
             .map(|d| (d.account_id.as_str(), d.thread_id.as_str(), d.emails.len()))
             .collect();
         assert_eq!(got, vec![("a1", "t1", 1), ("a1", "t2", 0)]);
-    }
-
-    /// Finding the thread of each stale render unit listed every thread in
-    /// the store, reading every email, on every narrowed render. It reads
-    /// one email per stale thread.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn finding_stale_threads_reads_the_stale_threads_not_the_store() {
-        const THREADS: i64 = 2_000;
-        // Counting covers only connections opened after it starts.
-        datalib_sql_work::budget::start_counting();
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .idle_timeout(None)
-            .max_lifetime(None)
-            .connect_with(SqliteConnectOptions::from_str("sqlite::memory:").unwrap())
-            .await
-            .unwrap();
-        for sql in EmailRow::all_ddl() {
-            Sql::dynamic(test_sql_id!(), sql)
-                .query()
-                .execute(&pool)
-                .await
-                .unwrap();
-        }
-        // Each thread two emails, in Picard's account.
-        test_sql!(
-            "WITH RECURSIVE s(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM s WHERE value < ?1)
-             INSERT INTO emails (id, account_id, thread_id, blob_id)
-             SELECT 'e' || value || n, 'picard', 't' || value, 'b' || value || n
-               FROM s, (SELECT 'a' AS n UNION ALL SELECT 'b')"
-        )
-        .query()
-        .bind(THREADS)
-        .execute(&pool)
-        .await
-        .unwrap();
-        let uuid = |thread: &str| super::super::ids::thread("mail", "picard", thread).uuid;
-        // What each stale unit last declared it read from `emails`: a
-        // thread still held, and one whose emails are all gone.
-        let read: HashMap<String, String> = [
-            (uuid("t7"), "e7b".to_string()),
-            (uuid("t1999"), "e1999a".to_string()),
-            (uuid("t4001"), "e4001a".to_string()),
-        ]
-        .into_iter()
-        .collect();
-
-        let (named, statements) = datalib_sql_work::Budget::rows_scanned(50)
-            .check(
-                "the threads of the stale render units",
-                pairs_named(&pool, "mail", &read),
-            )
-            .await;
-
-        let expected: HashMap<String, String> = [
-            (uuid("t7"), "picard|t7".to_string()),
-            (uuid("t1999"), "picard|t1999".to_string()),
-        ]
-        .into_iter()
-        .collect();
-        assert_eq!(named.unwrap(), expected);
-        let ran = statements.get("email_render.list_threads_of_emails");
-        assert_eq!(ran.map(|w| w.runs), Some(1), "{statements:?}");
     }
 }

@@ -176,7 +176,6 @@ async fn an_image_a_person_let_load_is_fetched_once_and_its_key_resolves() {
         &db_path_for(&db_path),
         "star-trek-mbox",
         RawRange::cold(),
-        &Default::default(),
         &[],
     )
     .expect("open")

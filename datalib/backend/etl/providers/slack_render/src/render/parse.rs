@@ -313,31 +313,20 @@ impl SlackStore {
     }
 }
 
-/// The store under `path`, open at the driver's commit. `first_read`
-/// names, for each render unit the driver found stale, the first
-/// `messages` row it read when it last rendered
-/// ([`RenderCtx::first_row_each_stale_unit_read`]). `None` when there is
-/// no store, or nothing committed in it, to read.
-///
-/// [`RenderCtx::first_row_each_stale_unit_read`]: datalib_etl_render::processor::RenderCtx::first_row_each_stale_unit_read
-pub fn open(
-    path: &Path,
-    source_id: &str,
-    range: RawRange<'_>,
-    first_read: &HashMap<String, String>,
-) -> Result<Option<SlackStore>> {
+/// The store under `path`, open at the driver's commit. `None` when
+/// there is no store, or nothing committed in it, to read.
+pub fn open(path: &Path, source_id: &str, range: RawRange<'_>) -> Result<Option<SlackStore>> {
     let db_path = db_path_for(path);
     if !db_path.exists() {
         return Ok(None);
     }
-    block_on(open_async(&db_path, source_id, range, first_read))
+    block_on(open_async(&db_path, source_id, range))
 }
 
 async fn open_async(
     db_path: &Path,
     source_id: &str,
     range: RawRange<'_>,
-    first_read: &HashMap<String, String>,
 ) -> Result<Option<SlackStore>> {
     // Opened at the driver's commit, else HEAD. No commit means nothing
     // has been committed here to render: emptiness, not a reason to read
@@ -351,7 +340,7 @@ async fn open_async(
     let pool = reader.pool().clone();
     let pin = reader.pin().clone();
 
-    let scan = scan_diff(&pool, source_id, range, first_read, &pin).await?;
+    let scan = scan_diff(&pool, source_id, range, &pin).await?;
     let read_marks = load_read_marks(&pool).await?;
 
     let mut unparsed: Vec<Unparsed> = Vec::new();
@@ -404,7 +393,6 @@ async fn scan_diff(
     pool: &SqlitePool,
     source_id: &str,
     range: RawRange<'_>,
-    first_read: &HashMap<String, String>,
     pin: &datalib_etl::pin::Pin,
 ) -> Result<ScanResult> {
     let render_unit_query = format!(
@@ -427,9 +415,17 @@ async fn scan_diff(
     // The driver names stale render units by the thread's entity id; the load
     // wants the raw thread key the id was minted from.
     // Only a run that narrows maps them.
-    let by_uuid: HashMap<String, String> = match scan.render {
-        Some(_) => threads_named(pool, source_id, first_read).await?,
-        None => HashMap::new(),
+    let by_uuid: HashMap<String, String> = match (range.stale, &scan.render) {
+        (Some(stale), Some(_)) => load_thread_keys(pool)
+            .await?
+            .into_iter()
+            .filter_map(|key| {
+                let (team, channel, ts) = split_key(&key)?;
+                let uuid = super::ids::thread(source_id, team, channel, ts).uuid;
+                stale.contains(&uuid).then_some((uuid, key))
+            })
+            .collect(),
+        _ => HashMap::new(),
     };
     Ok(ScanResult {
         render: range
@@ -520,40 +516,15 @@ async fn load_read_marks(pool: &SqlitePool) -> Result<ReadMarks> {
     Ok(marks)
 }
 
-/// The thread key of each stale render unit, from the message it read
-/// first (`first_read`, unit to message): a seek per unit. A unit whose
-/// message is gone, or now in a thread with another id, is left out; the
-/// diff names the thread that message was in.
-async fn threads_named(
-    pool: &SqlitePool,
-    source_id: &str,
-    first_read: &HashMap<String, String>,
-) -> Result<HashMap<String, String>> {
-    if first_read.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let messages: Vec<&str> = first_read.values().map(String::as_str).collect();
-    let thread_of: HashMap<String, String> = sql!(
-        "slack_render.list_threads_of_messages",
-        "SELECT id, thread_root_uuid FROM messages \
-         WHERE id IN (SELECT value FROM json_each(?)) AND payload IS NOT NULL"
+async fn load_thread_keys(pool: &SqlitePool) -> Result<Vec<String>> {
+    sql!(
+        "slack_render.list_thread_keys",
+        "SELECT DISTINCT thread_root_uuid FROM messages WHERE payload IS NOT NULL"
     )
-    .query_as::<(String, String)>()
-    .bind(serde_json::to_string(&messages)?)
+    .query_scalar::<String>()
     .fetch_all(pool)
     .await
-    .context("the threads of the messages the stale threads read")?
-    .into_iter()
-    .collect();
-    Ok(first_read
-        .iter()
-        .filter_map(|(uuid, message)| {
-            let key = thread_of.get(message)?;
-            let (team, channel, ts) = split_key(key)?;
-            (super::ids::thread(source_id, team, channel, ts).uuid == *uuid)
-                .then(|| (uuid.clone(), key.clone()))
-        })
-        .collect())
+    .context("list threads")
 }
 
 async fn load_workspace(pool: &SqlitePool) -> Result<Option<Workspace>> {
@@ -1093,88 +1064,7 @@ mod no_data_tests {
     /// "Rendering a source with no data".
     #[test]
     fn parse_missing_source_returns_empty_silently() {
-        let store = open(
-            Path::new("/this/does/not/exist"),
-            "src",
-            RawRange::cold(),
-            &HashMap::new(),
-        )
-        .unwrap();
+        let store = open(Path::new("/this/does/not/exist"), "src", RawRange::cold()).unwrap();
         assert!(store.is_none());
-    }
-}
-
-#[cfg(test)]
-mod narrowing_tests {
-    use super::*;
-    use datalib_etl::doltlite_raw::WirePayloadRow;
-    use datalib_etl_slack::ingest::schema_raw::{MessageRow, MESSAGES_BY_THREAD_INDEX_DDL};
-    use datalib_sql::{test_sql, test_sql_id, Sql};
-    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
-    use std::str::FromStr;
-
-    /// Finding the thread of each stale render unit listed every thread in
-    /// the store, reading every message, on every narrowed render. It
-    /// reads one message per stale thread.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn finding_stale_threads_reads_the_stale_threads_not_the_store() {
-        const THREADS: i64 = 2_000;
-        // Counting covers only connections opened after it starts.
-        datalib_sql_work::budget::start_counting();
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .idle_timeout(None)
-            .max_lifetime(None)
-            .connect_with(SqliteConnectOptions::from_str("sqlite::memory:").unwrap())
-            .await
-            .unwrap();
-        for ddl in [MessageRow::ddl(), MESSAGES_BY_THREAD_INDEX_DDL.to_string()] {
-            Sql::dynamic(test_sql_id!(), ddl)
-                .query()
-                .execute(&pool)
-                .await
-                .unwrap();
-        }
-        // Each thread a root and a reply, in #ten-forward.
-        test_sql!(
-            "WITH RECURSIVE s(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM s WHERE value < ?1)
-             INSERT INTO messages (id, team_id, channel_id, ts, thread_ts, thread_root_uuid,
-                                   is_thread_root, payload)
-             SELECT 'T1#C10#' || value || reply, 'T1', 'C10', value || reply, value || '.0',
-                    'T1#C10#' || value || '.0', reply = '.0', '{}'
-               FROM s, (SELECT '.0' AS reply UNION ALL SELECT '.1')"
-        )
-        .query()
-        .bind(THREADS)
-        .execute(&pool)
-        .await
-        .unwrap();
-        let uuid = |ts: &str| super::super::ids::thread("src", "T1", "C10", ts).uuid;
-        // What each stale unit last declared it read from `messages`: a
-        // thread still held, and one whose messages are all gone.
-        let read: HashMap<String, String> = [
-            (uuid("7.0"), "T1#C10#7.1".to_string()),
-            (uuid("1999.0"), "T1#C10#1999.0".to_string()),
-            (uuid("4001.0"), "T1#C10#4001.0".to_string()),
-        ]
-        .into_iter()
-        .collect();
-
-        let (named, statements) = datalib_sql_work::Budget::rows_scanned(50)
-            .check(
-                "the threads of the stale render units",
-                threads_named(&pool, "src", &read),
-            )
-            .await;
-
-        let expected: HashMap<String, String> = [
-            (uuid("7.0"), "T1#C10#7.0".to_string()),
-            (uuid("1999.0"), "T1#C10#1999.0".to_string()),
-        ]
-        .into_iter()
-        .collect();
-        assert_eq!(named.unwrap(), expected);
-        let ran = statements.get("slack_render.list_threads_of_messages");
-        assert_eq!(ran.map(|w| w.runs), Some(1), "{statements:?}");
     }
 }

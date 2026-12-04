@@ -62,8 +62,6 @@ impl SourceRender for EmailRender {
         use crate::render::render::{
             containers, render_store, PageEnd, CONTAINERS_READ, CONTAINERS_RENDER_UNIT,
         };
-        use datalib_etl::bulk::BulkUpsertable;
-        use datalib_etl_email::ingest::schema_raw::EmailRow;
 
         let db = ingest::db_path_for(raw_path);
         if !db.exists() {
@@ -75,15 +73,7 @@ impl SourceRender for EmailRender {
             return Ok("skipped (no raw db)".into());
         }
 
-        let first_read = ctx.first_row_each_stale_unit_read(EmailRow::TABLE)?;
-        let Some(store) = open(
-            &db,
-            ctx.name,
-            ctx.raw_range(),
-            &first_read,
-            &self.only_render_labels,
-        )?
-        else {
+        let Some(store) = open(&db, ctx.name, ctx.raw_range(), &self.only_render_labels)? else {
             return Ok("rendered".into());
         };
         // `threads` is read by no render, so a stale parse problem on

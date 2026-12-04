@@ -323,7 +323,6 @@ async fn render_only_labels_filters_to_thread_subset() {
         &db_path_for(&db_path),
         "star-trek-mbox",
         RawRange::cold(),
-        &Default::default(),
         &[],
     )
     .expect("open")
@@ -365,7 +364,6 @@ async fn render_only_labels_filters_to_thread_subset() {
             &db_path_for(&db_path),
             "star-trek-mbox",
             RawRange::cold(),
-            &Default::default(),
             &sent,
         )
         .expect("open")
@@ -420,7 +418,6 @@ async fn star_trek_mbox_renders_through_render_all() {
         &db_path_for(&db_path),
         "star-trek-mbox",
         RawRange::cold(),
-        &Default::default(),
         &[],
     )
     .expect("open")
@@ -553,7 +550,6 @@ async fn an_email_keeps_the_offset_its_date_was_written_in() {
         &db_path_for(&db_path),
         "star-trek-mbox",
         RawRange::cold(),
-        &Default::default(),
         &[],
     )
     .expect("open")

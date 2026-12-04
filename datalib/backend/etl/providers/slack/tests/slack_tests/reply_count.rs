@@ -76,7 +76,7 @@ async fn sync(out: &Path, api: &Path, playback: &Path) -> String {
 /// The threads the render was narrowed to, and the markdown of the
 /// "status report" thread if it rendered.
 fn render(raw: &Path, range: RawRange<'_>) -> (Option<HashSet<String>>, Option<String>) {
-    let store = datalib_etl_slack_render::render::open(raw, "src", range, &Default::default())
+    let store = datalib_etl_slack_render::render::open(raw, "src", range)
         .unwrap()
         .expect("a committed store");
     let mut thread = None;

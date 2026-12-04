@@ -69,11 +69,8 @@ impl SourceRender for SlackRender {
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
         use crate::render::render::{render_all, render_store};
         use crate::render::{open, parse_raw_json_dir};
-        use datalib_etl::bulk::BulkUpsertable;
-        use datalib_etl_slack::ingest::schema_raw::MessageRow;
 
-        let first_read = ctx.first_row_each_stale_unit_read(MessageRow::TABLE)?;
-        let Some(store) = open(raw_path, ctx.name, ctx.raw_range(), &first_read)
+        let Some(store) = open(raw_path, ctx.name, ctx.raw_range())
             .with_context(|| format!("slack open {}", raw_path.display()))?
         else {
             // No store and no legacy tree: this source has never been
