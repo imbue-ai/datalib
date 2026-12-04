@@ -57,6 +57,7 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
             cache: FingerprintCache::open(&tmp.path().join("fpcache.sqlite")).await?,
             progress: Progress::noop(),
             control: Default::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         })
         .await
         .context("fetch")?;
@@ -99,6 +100,7 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
             cache: FingerprintCache::open(&tmp.path().join("fpcache.sqlite")).await?,
             progress: Progress::noop(),
             control: Default::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         })
         .await
         .context("second fetch")?;
@@ -255,6 +257,7 @@ fn a_deleted_backup_takes_only_what_no_other_file_holds() -> Result<()> {
                     cache: FingerprintCache::open(&cache).await?,
                     progress: Progress::noop(),
                     control: Default::default(),
+                    now: datalib_time::IsoOffsetTimestamp::now_local(),
                 })
                 .await
             }
@@ -335,6 +338,7 @@ fn a_walk_error_deletes_nothing() -> Result<()> {
             cache,
             progress: Progress::noop(),
             control: Default::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         };
         ingest::fetch(opts(&db, FingerprintCache::open(&cache).await?)).await?;
 
@@ -418,6 +422,7 @@ async fn fetch_dir(
         cache: FingerprintCache::open(cache).await?,
         progress: Progress::noop(),
         control: Default::default(),
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     })
     .await
 }

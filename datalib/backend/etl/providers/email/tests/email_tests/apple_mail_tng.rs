@@ -42,6 +42,7 @@ async fn sync(mail: &Path, work: &Path) -> FetchSummary {
         cache,
         progress: datalib_etl::progress::Progress::noop(),
         control: datalib_etl::control::DownloadControl::default(),
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     })
     .await
     .expect("apple mail fetch");

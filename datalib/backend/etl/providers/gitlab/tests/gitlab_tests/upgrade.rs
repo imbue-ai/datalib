@@ -68,6 +68,7 @@ async fn a_store_from_before_the_listing_opens_holding_what_it_had() {
                 )
                 .unwrap(),
             ],
+            &datalib_time::IsoOffsetTimestamp::now_local(),
         )
         .await
         .unwrap();
@@ -78,18 +79,26 @@ async fn a_store_from_before_the_listing_opens_holding_what_it_had() {
         "merge_requests",
         &key(2),
         "could not list its discussions: HTTP 500",
+        &datalib_time::IsoOffsetTimestamp::now_local(),
     )
     .await
     .unwrap();
-    dr::record_object_error(&mut tx, "merge_requests", &key(3), "HTTP 500")
-        .await
-        .unwrap();
+    dr::record_object_error(
+        &mut tx,
+        "merge_requests",
+        &key(3),
+        "HTTP 500",
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+    )
+    .await
+    .unwrap();
     dr::record_object_skipped(
         &mut tx,
         "merge_requests",
         &key(4),
         datalib_problems::Reason::OverSizeLimit,
         "over this run's cap of 1 MRs",
+        &datalib_time::IsoOffsetTimestamp::now_local(),
     )
     .await
     .unwrap();
@@ -232,6 +241,7 @@ async fn a_store_opens_with_the_images_its_merge_requests_load_listed() {
     bulk_upsert(
         &pool,
         &[MergeRequestRow::from_payload(PROJECT, 1, &mr).unwrap()],
+        &datalib_time::IsoOffsetTimestamp::now_local(),
     )
     .await
     .unwrap();
@@ -242,6 +252,7 @@ async fn a_store_opens_with_the_images_its_merge_requests_load_listed() {
     bulk_upsert(
         &pool,
         &[DiscussionRow::from_payload(PROJECT, 1, &discussion).unwrap()],
+        &datalib_time::IsoOffsetTimestamp::now_local(),
     )
     .await
     .unwrap();

@@ -149,6 +149,7 @@ pub(crate) async fn download(
         progress: Default::default(),
         control,
         sealer: None,
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     });
     playback::scope(playback, download).await
 }

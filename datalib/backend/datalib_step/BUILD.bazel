@@ -282,6 +282,7 @@ rust_test(
         "@datalib_crates//:tar",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
+        "//datalib/backend/time:datalib_time",
     ],
 )
 

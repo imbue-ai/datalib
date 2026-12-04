@@ -541,6 +541,7 @@ pub(crate) async fn apply(
     pool: &sqlx::SqlitePool,
     sweeps: &[Sweep],
     rows: Vec<Row>,
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> anyhow::Result<()> {
     use anyhow::Context as _;
     use datalib_problems::{ProblemRow, Scope, ScopeKind, Stage};
@@ -632,7 +633,7 @@ pub(crate) async fn apply(
             .await
             .context("clear the rows this run has a verdict on")?;
     }
-    let (now, tz_offset) = datalib_time::IsoOffsetTimestamp::now_local().to_utc_and_offset();
+    let (now, tz_offset) = now.to_utc_and_offset();
     let mut news = Vec::new();
     for (key, outcome, problem) in &rows {
         let row = ProblemRow::new(

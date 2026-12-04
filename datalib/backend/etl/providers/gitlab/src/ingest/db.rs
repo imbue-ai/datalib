@@ -25,7 +25,11 @@ datalib_etl::raw_db!(pub RawDb: CasEntityStore, full_ddl(), LADDER);
 impl RawDb {
     // ── self_identity ───────────────────────────────────────────────
 
-    pub async fn upsert_self_identity(&self, payload: &Value) -> Result<()> {
+    pub async fn upsert_self_identity(
+        &self,
+        payload: &Value,
+        now: &IsoOffsetTimestamp,
+    ) -> Result<()> {
         let payload = &canonicalize_payload(payload);
         // The clock reading goes to the sidecar, or this row differs on
         // every sync (see `SELF_IDENTITY_VOLATILE_PATHS`).
@@ -42,6 +46,7 @@ impl RawDb {
             &[row],
             &[(id.as_str(), payload)],
             &volatile_pairs,
+            now,
         )
         .await
     }
@@ -246,6 +251,7 @@ mod tests {
         let db = RawDb::open(&d.path().join("g.doltlite_db")).await.unwrap();
         db.upsert_self_identity(
             &json!({"id": 7, "username": "tt", "web_url": "https://gitlab.com/tt"}),
+            &IsoOffsetTimestamp::now_local(),
         )
         .await
         .unwrap();

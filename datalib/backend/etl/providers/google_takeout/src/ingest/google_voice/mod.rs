@@ -18,7 +18,6 @@ use datalib_etl_files::export_files::is_regular_file;
 use datalib_etl_files::file_changes_scan;
 use datalib_etl_files::file_checkpoint;
 use datalib_problems::{Problem, Reason, Severity};
-use datalib_time::IsoOffsetTimestamp;
 use serde_json::json;
 use sqlx::{Sqlite, Transaction};
 
@@ -235,14 +234,17 @@ pub async fn ingest(
     // a flush that fails leaves the files to be read again.
     let blobs_stored = acc.fetched_len();
     let stored = acc
-        .flush(db.pool(), db.cas(), |owning, ref_id, blake3| {
-            VoiceAttachmentRow {
+        .flush(
+            db.pool(),
+            db.cas(),
+            found.now(),
+            |owning, ref_id, blake3| VoiceAttachmentRow {
                 id: VoiceAttachmentRow::pk_recipe(owning, ref_id),
                 message_id: owning.to_string(),
                 ref_name: ref_id.to_string(),
                 blake3: blake3.map(str::to_string),
-            }
-        })
+            },
+        )
         .await?;
     let greeting_rows: Vec<VoiceGreetingRow> = greetings
         .into_iter()
@@ -252,13 +254,13 @@ pub async fn ingest(
         })
         .collect();
 
-    let now = IsoOffsetTimestamp::now_local();
+    let now = found.now();
     let mut tx = db.pool().begin().await.context("begin google_voice tx")?;
-    bulk_upsert_in_tx(&mut tx, &message_rows, &now).await?;
-    bulk_upsert_in_tx(&mut tx, &bill_rows, &now).await?;
-    bulk_upsert_in_tx(&mut tx, &greeting_rows, &now).await?;
+    bulk_upsert_in_tx(&mut tx, &message_rows, now).await?;
+    bulk_upsert_in_tx(&mut tx, &bill_rows, now).await?;
+    bulk_upsert_in_tx(&mut tx, &greeting_rows, now).await?;
     for f in done.iter().filter(stamp) {
-        file_checkpoint::record_file(&mut tx, SCOPE, f).await?;
+        file_checkpoint::record_file(&mut tx, SCOPE, f, now).await?;
     }
     // An incomplete file is read again next run. Its old stamp would say
     // "rewritten" for good and make every run read every file, so once

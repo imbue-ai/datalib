@@ -126,6 +126,7 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
         aep: FIXTURE_AEP.into(),
         progress: Progress::noop(),
         control: DownloadControl::default(),
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     })
     .await?;
     assert_eq!(summary.recipients, 3, "expected 3 recipients");
@@ -484,6 +485,7 @@ async fn fetch_summary(
         aep: FIXTURE_AEP.into(),
         progress: Progress::noop(),
         control,
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     })
     .await;
     // The CAS beside it is plain SQLite and commits as it writes.
@@ -1382,6 +1384,7 @@ async fn a_passphrase_that_opens_nothing_fails_the_run() -> Result<()> {
         aep: "1".repeat(64),
         progress: Progress::noop(),
         control: DownloadControl::default(),
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     })
     .await;
     db.close().await;

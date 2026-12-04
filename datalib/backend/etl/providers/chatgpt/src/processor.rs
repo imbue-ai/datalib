@@ -137,7 +137,7 @@ impl DataProcessor for ChatgptIngest {
                     ctx,
                     &ctx.allows(),
                     Some(&sealer),
-                ),
+                )?,
                 |id| Some(crate::ids::conversation(ctx.name, id).uuid),
             )
             .await?;
@@ -209,7 +209,7 @@ impl DataProcessor for ChatgptExportIngest {
                     ctx,
                     &ctx.allows(),
                     None,
-                ),
+                )?,
                 |id| Some(crate::ids::conversation(ctx.name, id).uuid),
             )
             .await?;

@@ -229,6 +229,7 @@ async fn sync_with(
         cache,
         progress,
         control: datalib_etl::control::DownloadControl::default(),
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     })
     .await
     .expect("apple mail fetch");

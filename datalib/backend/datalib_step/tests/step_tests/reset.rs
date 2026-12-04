@@ -17,10 +17,15 @@ async fn a_reset_download_reports_the_emptied_stores_problems() {
     let store = datalib_etl::raw_layout::entities_db(&root.join("tng/ingest"));
     std::fs::create_dir_all(store.parent().unwrap()).unwrap();
     let pool = datalib_etl::doltlite_raw::open(&store, &[]).await.unwrap();
-    collecting(&pool, &StopFlag::new(), |found| async move {
-        found.phase("messages", "upstream fell over");
-        Ok(())
-    })
+    collecting(
+        &pool,
+        &StopFlag::new(),
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+        |found| async move {
+            found.phase("messages", "upstream fell over");
+            Ok(())
+        },
+    )
     .await
     .unwrap();
     datalib_etl::doltlite_raw::commit_run(&pool, "seed")

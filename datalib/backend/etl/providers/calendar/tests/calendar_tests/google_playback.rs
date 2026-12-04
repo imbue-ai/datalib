@@ -78,6 +78,7 @@ async fn try_run_in(
         progress: Default::default(),
         control: Default::default(),
         sealer: None,
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     });
     let summary = playback::scope(playback, download).await;
     if summary.is_ok() {
@@ -406,6 +407,7 @@ async fn a_stopped_run_leaves_the_last_listing_rows() {
         progress: Default::default(),
         control,
         sealer: None,
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     });
     playback::scope(&playback, download)
         .await

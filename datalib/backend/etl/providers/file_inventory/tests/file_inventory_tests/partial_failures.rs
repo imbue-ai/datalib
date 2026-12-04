@@ -53,6 +53,7 @@ impl Env {
             no_stamp: !stamp,
             progress: Progress::noop(),
             control: DownloadControl::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         })
         .await
         .unwrap()

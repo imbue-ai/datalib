@@ -187,6 +187,8 @@ pub struct FetchOptions {
     pub flush_batch: Option<usize>,
     pub progress: Progress,
     pub control: DownloadControl,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 impl FetchOptions {
@@ -206,6 +208,7 @@ impl FetchOptions {
             flush_batch: None,
             progress: Progress::noop(),
             control: DownloadControl::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         }
     }
 }
@@ -293,7 +296,8 @@ fn window_widened(listed_from: Option<&str>, since: Option<&IsoOffsetTimestamp>)
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| {
+    let now = opts.now.clone();
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
         sync_account(opts, found)
     })
     .await
@@ -335,7 +339,7 @@ async fn run_sync(db: &RawDb, opts: &FetchOptions, found: &RunProblems) -> Resul
     let mut throttle = QuotaThrottle::new(cfg.quota_units_per_minute());
     let client = throttle.client(opts.latchkey.clone());
     let mut summary = FetchSummary::default();
-    let now = IsoOffsetTimestamp::now_local();
+    let now = found.now().clone();
 
     // ── account ─────────────────────────────────────────────────────
     throttle.acquire(api::UNITS_GET_PROFILE).await;
@@ -1457,6 +1461,7 @@ impl Fetcher<Stored> for MessagesGet<'_> {
                     &s.eml.id,
                     datalib_problems::Reason::OverSizeLimit,
                     why,
+                    self.now,
                 )
                 .await?;
             }

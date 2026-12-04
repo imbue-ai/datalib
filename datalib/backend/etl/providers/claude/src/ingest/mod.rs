@@ -230,8 +230,14 @@ pub struct FetchSummary {
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| download(opts, found))
-        .await
+    let now = match &opts.now {
+        Some(s) => datalib_time::parse_strict(s).context("--now")?,
+        None => IsoOffsetTimestamp::now_local(),
+    };
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
+        download(opts, found)
+    })
+    .await
 }
 
 async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
@@ -246,14 +252,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
     });
     let run = DownloadRun::start(&found, db.pool(), &run_config).await?;
     let client = ClaudeClient::with_latchkey(opts.latchkey.clone());
-    // One `now` per fetch — threaded into every bulk upsert so all
-    // `<table>_bookkeeping.fetched_at_utc` stamps from a single sync share
-    // a timestamp.
-    let now = IsoOffsetTimestamp::now_local();
-    let run_now = match &opts.now {
-        Some(s) => datalib_time::parse_strict(s).context("--now")?,
-        None => now.clone(),
-    };
+    let now = found.now().clone();
     // Nothing is known before the org listing returns, so the bar
     // starts with no total rather than a guess.
     let bar = RunBar::new(&opts.progress, 0);
@@ -264,7 +263,6 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
         found: &found,
         bar: &bar,
         now,
-        run_now,
         files: Mutex::new(HashMap::new()),
         forbidden_orgs: Mutex::new(BTreeMap::new()),
         config_problems: Mutex::new(Vec::new()),
@@ -310,10 +308,9 @@ pub(crate) struct Ctx<'a> {
     pub opts: &'a FetchOptions,
     pub found: &'a RunProblems,
     pub bar: &'a RunBar,
-    /// Stamps the bookkeeping of the rows written outside the loops.
+    /// The run's now: every stamp this download writes, and what the
+    /// sweep markers are aged against.
     pub now: IsoOffsetTimestamp,
-    /// What the sweep markers are stamped with and aged against.
-    pub run_now: IsoOffsetTimestamp,
     /// Per conversation fetched this run, the file objects it names:
     /// what the file loop asks for without reading the row back.
     pub files: Mutex<HashMap<String, Vec<Value>>>,
@@ -443,7 +440,7 @@ impl Ctx<'_> {
     /// dead sessionKey fails the run right here with setup instructions.
     async fn orgs(&self) -> Result<Vec<Value>> {
         let db = self.db;
-        if let Some(age) = db.sweep_age(ORGS_SWEEP_KEY, &self.run_now).await? {
+        if let Some(age) = db.sweep_age(ORGS_SWEEP_KEY, &self.now).await? {
             if age < ORGS_TTL {
                 let orgs = db.load_orgs().await?;
                 // An empty `orgs` table with a fresh marker must not
@@ -486,8 +483,7 @@ impl Ctx<'_> {
             });
         }
         let mut tx = db.pool().begin().await.context("begin orgs tx")?;
-        db.store_orgs(&mut tx, &rows, &self.now, &self.run_now)
-            .await?;
+        db.store_orgs(&mut tx, &rows, &self.now).await?;
         tx.commit().await.context("commit orgs tx")?;
         Ok(orgs)
     }
@@ -635,7 +631,7 @@ impl Ctx<'_> {
             s.projects_skipped += held_already;
             if !write.is_empty() {
                 let mut tx = self.db.pool().begin().await.context("begin projects tx")?;
-                self.db.store_projects(&mut tx, &write).await?;
+                self.db.store_projects(&mut tx, &write, &self.now).await?;
                 tx.commit().await.context("commit projects tx")?;
                 self.wrote(write.len() as u64).await;
                 s.projects_fetched += write.len();
@@ -668,7 +664,7 @@ impl Ctx<'_> {
                 .into_iter()
                 .map(|l| l.key)
                 .collect();
-        let ages = self.db.project_docs_sweep_ages(&self.run_now).await?;
+        let ages = self.db.project_docs_sweep_ages(&self.now).await?;
         let owed: Vec<Listed> = listed
             .into_iter()
             .filter(|l| {
@@ -778,7 +774,14 @@ impl Ctx<'_> {
                     let c = parse_conversation(org_uuid, &org_name, conv_uuid, &full)?;
                     let mut tx = self.db.pool().begin().await?;
                     self.db.store_conversation(&mut tx, &c).await?;
-                    owed::hold(&mut tx, CONVERSATIONS, conv_uuid, c.updated_at.as_deref()).await?;
+                    owed::hold(
+                        &mut tx,
+                        CONVERSATIONS,
+                        conv_uuid,
+                        c.updated_at.as_deref(),
+                        &self.now,
+                    )
+                    .await?;
                     tx.commit().await?;
                     self.remember_files(&c.uuid, c.files.clone());
                     s.fetched += 1;
@@ -820,8 +823,14 @@ impl Ctx<'_> {
                 Err(e) => {
                     warn!(event = "claude_fetch_error", uuid = conv_uuid, error = %e, "a conversation could not be fetched");
                     let mut tx = self.db.pool().begin().await?;
-                    dr::record_object_error(&mut tx, CONVERSATIONS, conv_uuid, &e.to_string())
-                        .await?;
+                    dr::record_object_error(
+                        &mut tx,
+                        CONVERSATIONS,
+                        conv_uuid,
+                        &e.to_string(),
+                        &self.now,
+                    )
+                    .await?;
                     tx.commit().await?;
                     s.errors += 1;
                     return Ok(SingleOutcome::Failed);

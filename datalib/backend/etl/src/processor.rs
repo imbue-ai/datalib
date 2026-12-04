@@ -9,7 +9,7 @@ use app_schema::remote_media::Kept;
 use std::path::Path;
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 
 use crate::control::DownloadControl;
@@ -98,6 +98,12 @@ impl<'a> RunCtx<'a> {
             allows: Arc::default(),
             kept: Arc::default(),
         }
+    }
+
+    /// [`Self::now`] as a timestamp: what every stamp this run writes says.
+    pub fn run_now(&self) -> Result<datalib_time::IsoOffsetTimestamp> {
+        datalib_time::parse_strict(self.now)
+            .with_context(|| format!("read the run's now {:?}", self.now))
     }
 
     /// The rows `datalib-http` keeps of what a person let load or fetch

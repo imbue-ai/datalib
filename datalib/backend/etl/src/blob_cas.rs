@@ -1493,6 +1493,7 @@ impl CasEdgeAccumulator {
         &self,
         pool: &sqlx::SqlitePool,
         cas: &BlobCas,
+        now: &datalib_time::IsoOffsetTimestamp,
         build_row: F,
     ) -> Result<HashMap<String, String>>
     where
@@ -1554,7 +1555,7 @@ impl CasEdgeAccumulator {
             }
         }
 
-        flush_cas_edges(pool, rows, &error_stamps).await?;
+        flush_cas_edges(pool, rows, &error_stamps, now).await?;
         Ok(stored
             .into_iter()
             .map(|(ref_id, key)| (ref_id.to_string(), key))
@@ -1582,11 +1583,11 @@ pub async fn flush_cas_edges<T: crate::bulk::BulkUpsertable>(
     pool: &SqlitePool,
     rows: Vec<T>,
     errors: &[BlobNotFetched],
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
     if rows.is_empty() && errors.is_empty() {
         return Ok(());
     }
-    let now = datalib_time::IsoOffsetTimestamp::now_local();
     let mut tx = pool
         .begin()
         .await
@@ -1607,7 +1608,7 @@ pub async fn flush_cas_edges<T: crate::bulk::BulkUpsertable>(
         .iter()
         .map(|r| r.id())
         .filter(|id| !not_fetched.contains(id));
-    crate::bulk::bulk_stamp_first_seen(&mut tx, T::TABLE, landed, &now).await?;
+    crate::bulk::bulk_stamp_first_seen(&mut tx, T::TABLE, landed, now).await?;
     for problem in errors {
         let not_fetched = match problem.reason {
             datalib_problems::Reason::FetchFailed => NotFetched::Failed(&problem.detail),
@@ -1621,6 +1622,7 @@ pub async fn flush_cas_edges<T: crate::bulk::BulkUpsertable>(
             T::TABLE,
             &problem.ref_id,
             not_fetched,
+            now,
         )
         .await?;
     }
@@ -2304,11 +2306,16 @@ mod tests {
         cas: &BlobCas,
         acc: &CasEdgeAccumulator,
     ) -> HashMap<String, String> {
-        acc.flush(pool, cas, |owner, ref_id, blake3| WidgetBlob {
-            id: format!("{owner}#{ref_id}"),
-            owner: owner.to_string(),
-            blake3: blake3.map(String::from),
-        })
+        acc.flush(
+            pool,
+            cas,
+            &datalib_time::IsoOffsetTimestamp::now_local(),
+            |owner, ref_id, blake3| WidgetBlob {
+                id: format!("{owner}#{ref_id}"),
+                owner: owner.to_string(),
+                blake3: blake3.map(String::from),
+            },
+        )
         .await
         .unwrap()
     }

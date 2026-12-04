@@ -53,6 +53,8 @@ pub struct FetchOptions {
     pub cache: FingerprintCache,
     pub progress: Progress,
     pub control: DownloadControl,
+    /// The run's now, which every stamp this download writes says.
+    pub now: IsoOffsetTimestamp,
 }
 
 #[derive(Debug, Default, Clone, Serialize)]
@@ -72,7 +74,8 @@ pub struct FetchSummary {
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
-    run_problems::collecting(&pool, &stop, |found| read_backups(opts, found)).await
+    let now = opts.now.clone();
+    run_problems::collecting(&pool, &stop, &now, |found| read_backups(opts, found)).await
 }
 
 async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
@@ -208,7 +211,8 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
 
     // The attachments land before the files that name them are stamped:
     // a flush that fails leaves the files to be read again.
-    acc.flush(db.pool(), db.cas(), |owning, ref_id, blake3| {
+    let now = found.now().clone();
+    acc.flush(db.pool(), db.cas(), &now, |owning, ref_id, blake3| {
         SmsAttachmentRow {
             id: SmsAttachmentRow::pk_recipe(owning, ref_id),
             message_id: owning.to_string(),
@@ -220,7 +224,6 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
 
     // The prune lands with the stamps: a stamp that committed without it
     // would tell the next run the rewritten file was already dealt with.
-    let now = IsoOffsetTimestamp::now_local();
     let mut tx = db
         .pool()
         .begin()
@@ -252,10 +255,11 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
                     SCOPE,
                     f,
                     Some((Outcome::Nulled, problem)),
+                    &now,
                 )
                 .await?;
             }
-            _ => file_checkpoint::record_file(&mut tx, SCOPE, f).await?,
+            _ => file_checkpoint::record_file(&mut tx, SCOPE, f, &now).await?,
         }
     }
     for (f, why) in &unparsed {
@@ -268,6 +272,7 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
             SCOPE,
             f,
             Some((Outcome::Dropped, problem)),
+            &now,
         )
         .await?;
     }
@@ -282,6 +287,7 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
             SCOPE,
             f,
             Some((Outcome::Dropped, problem)),
+            &now,
         )
         .await?;
     }

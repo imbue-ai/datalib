@@ -51,6 +51,7 @@ impl RawDb {
         book: &str,
         rows: Vec<(GoogleContactGroupRow, Option<Value>)>,
         whole: bool,
+        now: &datalib_time::IsoOffsetTimestamp,
     ) -> Result<()> {
         let mut tx = self.pool().begin().await.context("begin labels")?;
         let listed: HashSet<String> = rows
@@ -62,8 +63,7 @@ impl RawDb {
             .into_iter()
             .filter(|(r, _)| !is_held(&held, &r.id_and_payload))
             .unzip();
-        let now = datalib_time::IsoOffsetTimestamp::now_local();
-        bulk_upsert_in_tx(&mut tx, &rows, &now).await?;
+        bulk_upsert_in_tx(&mut tx, &rows, now).await?;
         set_volatile(
             &mut tx,
             GROUPS,
@@ -85,6 +85,7 @@ impl RawDb {
     pub async fn store_google_page(
         tx: &mut Transaction<'static, Sqlite>,
         page: &Page,
+        now: &datalib_time::IsoOffsetTimestamp,
         summary: &mut FetchSummary,
     ) -> Result<u64> {
         let (rows, volatile): (Vec<GooglePersonRow>, Vec<Option<Value>>) =
@@ -98,8 +99,7 @@ impl RawDb {
                 summary.contacts_updated += 1;
             }
         }
-        let now = datalib_time::IsoOffsetTimestamp::now_local();
-        bulk_upsert_in_tx(tx, &rows, &now).await?;
+        bulk_upsert_in_tx(tx, &rows, now).await?;
         set_volatile(
             tx,
             PEOPLE,

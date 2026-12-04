@@ -27,6 +27,8 @@ pub struct FetchOptions {
     pub cache: FingerprintCache,
     pub progress: Progress,
     pub control: DownloadControl,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 const CHECKPOINT_SCOPE: &str = "calendar/ics";
@@ -35,7 +37,8 @@ const ACCOUNT_ID: &str = "ics";
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let config = serde_json::json!({"method": "ics", "path": opts.input_path});
-    run_problems::collecting(&pool, &stop, |found| {
+    let now = opts.now.clone();
+    run_problems::collecting(&pool, &stop, &now, |found| {
         recorded(found.clone(), &pool, &config, read_folder(opts, found))
     })
     .await
@@ -43,13 +46,16 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
 
 async fn read_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
     let db = &opts.db;
-    db.upsert_account(&AccountRow {
-        id: ACCOUNT_ID.into(),
-        method: "ics".into(),
-        server_url: Some(format!("file://{}", opts.input_path.display())),
-        principal_href: None,
-        login: None,
-    })
+    db.upsert_account(
+        &AccountRow {
+            id: ACCOUNT_ID.into(),
+            method: "ics".into(),
+            server_url: Some(format!("file://{}", opts.input_path.display())),
+            principal_href: None,
+            login: None,
+        },
+        found.now(),
+    )
     .await?;
 
     let scan = file_changes_scan::list(
@@ -97,7 +103,16 @@ async fn read_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
                 continue;
             }
         };
-        match ingest_one(db, &scan.given_resolved, &f.path, &file.bytes, &mut summary).await {
+        match ingest_one(
+            db,
+            &scan.given_resolved,
+            &f.path,
+            &file.bytes,
+            found.now(),
+            &mut summary,
+        )
+        .await
+        {
             // Stamped only after a clean read, so a crash mid-file leaves
             // no cursor and the next run reads it again.
             Ok(without_uid) => {
@@ -107,6 +122,7 @@ async fn read_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
                     CHECKPOINT_SCOPE,
                     &file.file,
                     no_uid_problem(without_uid),
+                    found.now(),
                 )
                 .await?;
                 tx.commit().await.context("commit ics stamp tx")?;
@@ -156,6 +172,7 @@ async fn ingest_one(
     root: &Path,
     file: &Path,
     bytes: &[u8],
+    now: &datalib_time::IsoOffsetTimestamp,
     summary: &mut FetchSummary,
 ) -> Result<usize> {
     let body = std::str::from_utf8(bytes).with_context(|| format!("read {}", file.display()))?;
@@ -172,15 +189,18 @@ async fn ingest_one(
             .and_then(|s| s.to_str())
             .map(str::to_string)
     });
-    db.upsert_calendars(&[CalendarRow {
-        id: calendar_id.clone(),
-        account_id: ACCOUNT_ID.into(),
-        href: Some(relative(root, file)),
-        display_name: name,
-        description: None,
-        color: None,
-        time_zone: split.time_zone.clone(),
-    }])
+    db.upsert_calendars(
+        &[CalendarRow {
+            id: calendar_id.clone(),
+            account_id: ACCOUNT_ID.into(),
+            href: Some(relative(root, file)),
+            display_name: name,
+            description: None,
+            color: None,
+            time_zone: split.time_zone.clone(),
+        }],
+        now,
+    )
     .await?;
     summary.errors += split.events_without_uid;
 
@@ -197,7 +217,7 @@ async fn ingest_one(
             summary.events_new += 1;
         }
     }
-    db.upsert_ics_objects(&rows).await?;
+    db.upsert_ics_objects(&rows, now).await?;
     let kept: std::collections::HashSet<&str> = rows.iter().map(|r| r.uid.as_str()).collect();
     let mut gone: Vec<String> = existing
         .iter()
@@ -306,6 +326,7 @@ mod tests {
                 cache: self.cache.clone(),
                 progress: Progress::default(),
                 control: DownloadControl::default(),
+                now: datalib_time::IsoOffsetTimestamp::now_local(),
             })
             .await
             .unwrap()

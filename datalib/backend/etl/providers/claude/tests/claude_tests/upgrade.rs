@@ -107,25 +107,44 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
         ("projects", "p-holo"),
         ("claude_attachments", "c-picard#f-log"),
     ] {
-        dr::record_object_attempt(&mut tx, table, id, None)
-            .await
-            .unwrap();
-    }
-    dr::record_object_error(&mut tx, "conversations", "c-riker", "HTTP 500")
+        dr::record_object_attempt(
+            &mut tx,
+            table,
+            id,
+            None,
+            &datalib_time::IsoOffsetTimestamp::now_local(),
+        )
         .await
         .unwrap();
+    }
+    dr::record_object_error(
+        &mut tx,
+        "conversations",
+        "c-riker",
+        "HTTP 500",
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+    )
+    .await
+    .unwrap();
     dr::record_object_skipped(
         &mut tx,
         "claude_attachments",
         "c-picard#f-lost",
         Reason::NotFound,
         "HTTP 404, claude.ai no longer has it",
+        &datalib_time::IsoOffsetTimestamp::now_local(),
     )
     .await
     .unwrap();
-    dr::record_object_error(&mut tx, "claude_attachments", "c-picard#f-fail", "HTTP 500")
-        .await
-        .unwrap();
+    dr::record_object_error(
+        &mut tx,
+        "claude_attachments",
+        "c-picard#f-fail",
+        "HTTP 500",
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     let swept = datalib_time::parse_strict("2369-02-01T00:00:00Z").unwrap();
     dr::upsert_scope_stamp(&pool, "claude:sweep:project_docs:p-bridge", &swept)

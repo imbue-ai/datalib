@@ -112,7 +112,10 @@ impl Fetcher<PageUpsert> for Objects<'_> {
                 _ => None,
             })
             .collect();
-        self.ctx.db.store_pages(tx, &rows).await?;
+        self.ctx
+            .db
+            .store_pages(tx, &rows, self.ctx.found.now())
+            .await?;
         for row in &rows {
             let count = if self.had.contains(&row.id) {
                 &self.updated
@@ -629,7 +632,10 @@ impl Fetcher<Vec<CommentUpsert>> for Comments<'_> {
     ) -> Result<()> {
         for f in batch {
             if let Outcome::Got(rows) | Outcome::Unusable(rows, ..) = &f.outcome {
-                self.0.db.store_comments(tx, &f.listed.key, rows).await?;
+                self.0
+                    .db
+                    .store_comments(tx, &f.listed.key, rows, self.0.found.now())
+                    .await?;
                 self.0
                     .counts
                     .comments
@@ -803,7 +809,10 @@ impl Fetcher<Placed> for Ancestors<'_> {
                 _ => None,
             })
             .collect();
-        self.ctx.db.store_placed(tx, &rows).await?;
+        self.ctx
+            .db
+            .store_placed(tx, &rows, self.ctx.found.now())
+            .await?;
         self.ctx
             .counts
             .ancestors_resolved
