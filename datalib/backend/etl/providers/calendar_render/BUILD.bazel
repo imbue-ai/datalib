@@ -17,6 +17,8 @@ rust_library(
         "//datalib/backend/store_meta:datalib_store_meta",
         "//datalib/backend/html_entities:datalib_html_entities",
         "//datalib/backend/etl/calendar-common:datalib_etl_calendar_common",
+        "//datalib/backend/etl/contact-common:datalib_etl_contact_common",
+        "//datalib/backend/handle:datalib_handle",
         "//datalib/backend/etl/providers/calendar:datalib_etl_calendar",
         "//datalib/backend/etl/providers/calendar_config:datalib_etl_calendar_config",
         "//datalib/backend/etl/render:datalib_etl_render",

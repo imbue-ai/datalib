@@ -13,6 +13,8 @@ pub const KIND_EVENT: &str = "event";
 /// One changed occurrence of a series.
 pub const KIND_OCCURRENCE: &str = "occurrence";
 pub const KIND_CALENDAR: &str = "calendar";
+pub const KIND_USER: &str = "user";
+pub const KIND_PEOPLE: &str = "people";
 
 const IDS: Minter = Minter::unstamped(ID_NAMESPACE);
 
@@ -50,6 +52,16 @@ pub fn calendar(source_id: &str, calendar_id: &str) -> Identity {
     IDS.mint(source_id, KIND_CALENDAR, calendar_id.to_string(), None)
 }
 
+/// The account's card, by the handle it goes by.
+pub fn user(source_id: &str, handle: &str) -> Identity {
+    IDS.mint(source_id, KIND_USER, handle.to_string(), None)
+}
+
+/// The source's one `People` place.
+pub fn people(source_id: &str) -> Identity {
+    IDS.mint(source_id, KIND_PEOPLE, String::new(), None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -62,6 +74,8 @@ mod tests {
             ics_occurrence("c", "bridge", "uid-1", "20260312T170000Z"),
             google_occurrence("c", "picard@enterprise.test", "abc_20260312T170000Z"),
             calendar("c", "bridge"),
+            user("c", "email:picard@enterprise.test"),
+            people("c"),
         ] {
             assert_eq!(
                 got.uuid,

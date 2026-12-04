@@ -9,8 +9,10 @@ use datalib_etl_calendar::ingest::db::{LoadedAccount, LoadedGoogleEvent};
 use datalib_etl_calendar_common::{
     calendar_node, render_all as cc_render_all, CalendarRenderProfile, NormalizedEvent,
 };
+use datalib_etl_contact_common::Account;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{keys_reading, Input, RawRange, RenderUnit, RenderUnits};
+use datalib_handle::Handle;
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::providers::Provider;
 
@@ -27,8 +29,9 @@ use super::{calendly, google, ics, ids};
 /// `GMT-0700` `TZID` began to resolve; 11 when an iCalendar description
 /// written as HTML began to read as text; 12 when each calendar was
 /// emitted once rather than copied into every event; 13 when an "Added"
-/// or "Last changed" the service wrote in `Z` kept it.
-pub const RENDER_VERSION: u32 = 13;
+/// or "Last changed" the service wrote in `Z` kept it; 14 when the
+/// account became one card under the source's `People`.
+pub const RENDER_VERSION: u32 = 14;
 
 /// A calendar as its events need it.
 #[derive(Debug, Clone)]
@@ -238,6 +241,15 @@ pub fn normalize_all(parsed: &Parsed, source_id: &str) -> Vec<NormalizedEvent> {
     out
 }
 
+/// The account the calendars belong to, when its login is an address:
+/// Google's primary calendar, Calendly's user, most CalDAV servers'
+/// principal. A login that is no address, and a folder of `.ics` files,
+/// name no one.
+pub fn account_of(account: Option<&LoadedAccount>) -> Option<Account> {
+    let handle = Handle::email(account?.login.as_deref()?)?;
+    Some(Account { handle, name: None })
+}
+
 /// The grid's Source column: the service a person recognizes, where the
 /// store says which one it is.
 pub fn source_label(account: Option<&LoadedAccount>) -> &'static str {
@@ -388,5 +400,33 @@ mod tests {
         let events = normalize_all(&parsed, "tng_calendar");
         let asked: HashSet<String> = [CONTAINERS_RENDER_UNIT.to_string()].into();
         assert!(gone_keys(Some(&asked), &events, &parsed).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod account_tests {
+    use super::*;
+
+    fn account(method: &str, login: Option<&str>) -> LoadedAccount {
+        LoadedAccount {
+            id: method.into(),
+            method: method.into(),
+            login: login.map(String::from),
+            ..Default::default()
+        }
+    }
+
+    /// A login that is an address is the account's card; a username, a
+    /// folder of `.ics` files or no account row names no one.
+    #[test]
+    fn the_account_is_its_login_when_that_is_an_address() {
+        let google = account("google", Some("picard@enterprise.test"));
+        assert_eq!(
+            account_of(Some(&google)).map(|a| a.handle.as_str().to_string()),
+            Some("email:picard@enterprise.test".to_string())
+        );
+        assert!(account_of(Some(&account("caldav", Some("jlpicard")))).is_none());
+        assert!(account_of(Some(&account("ics", None))).is_none());
+        assert!(account_of(None).is_none());
     }
 }
