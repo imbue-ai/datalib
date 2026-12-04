@@ -148,7 +148,7 @@ mod tests {
     #[test]
     fn a_key_is_found_by_its_name_or_its_column() {
         let key = |typed| table::key::<GridRow>(typed).map(|k| k.column);
-        for walks in ["channel", "project", "org", "account"] {
+        for walks in ["channel", "project", "org", "account", "calendar"] {
             assert_eq!(key(walks), None, "`{walks}:` walks the tree");
         }
         assert_eq!(key("author"), None, "`author:` is `from:`, a terms key");

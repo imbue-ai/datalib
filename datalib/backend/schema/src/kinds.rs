@@ -41,6 +41,8 @@ pub enum NodeKey {
     Org,
     /// A login a source holds several of: an email account.
     Account,
+    /// A calendar.
+    Calendar,
 }
 
 impl NodeKey {

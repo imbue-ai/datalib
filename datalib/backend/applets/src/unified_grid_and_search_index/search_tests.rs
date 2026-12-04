@@ -436,6 +436,37 @@ async fn an_address_finds_the_emails_it_received_and_a_label_its_emails() {
     );
 }
 
+/// `calendar:` keeps a calendar and its events by the calendar's name,
+/// as `channel:` keeps a channel and its messages: `calendar:Bridge`
+/// holds the Bridge calendar's events and not Engineering's.
+#[tokio::test]
+async fn a_calendar_keeps_its_events_by_its_name() {
+    let root = fixture_root();
+    let s = index_over(root.path()).await;
+    let r = search(&s, "calendar:Bridge", None, 1_000, None).await;
+    assert!(r.errors.is_empty() && r.refused.is_empty(), "{r:?}");
+    let names: HashSet<&str> = r
+        .rows
+        .iter()
+        .filter_map(|row| row.name.as_deref())
+        .collect();
+    assert!(
+        names.contains("Reception for the Klingon delegation"),
+        "{names:?}"
+    );
+    assert!(!names.contains("Warp core maintenance"), "{names:?}");
+    let labels: HashSet<&str> = r.rows.iter().map(|row| row.source.as_str()).collect();
+    assert_eq!(labels, HashSet::from(["Calendar"]));
+
+    let worded = search(&s, "calendar:Bridge klingon semantic:off", None, 10, None).await;
+    assert!(
+        worded.errors.is_empty() && worded.refused.is_empty(),
+        "{worded:?}"
+    );
+    let first = worded.rows.first().and_then(|row| row.name.as_deref());
+    assert_eq!(first, Some("Reception for the Klingon delegation"));
+}
+
 /// A person is found where they were only blind-copied or mentioned:
 /// Troi on the log Picard sent her a Bcc of, Geordi where an email
 /// @-mentions him, Riker (by his number) where a Signal message does.
