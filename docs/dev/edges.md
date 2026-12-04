@@ -66,6 +66,11 @@ clickable spans in the body, so their `label` can be metadata
 - `GET /applet/unified_grid_and_search_index/doc/{document_uuid}` returns
   the document's `Link` edges as `outgoing_edges`, each with the
   destination's title (`dst_title`). `ReplyTo` edges are not returned.
+- Nothing in the app reads `ReplyTo` edges. They are the one place the
+  index records which message answers which, for a query a person or an
+  agent writes: `SELECT … FROM edges WHERE kind = 1` over the grid index,
+  through `POST /applet/unified_grid_and_search_index/sql`
+  ([applets](../user/applets.md)).
 - `DocCard.ce.vue` lists the whole-doc outgoing edges at the top of the
   preview.
 - `ChatBody.ce.vue` marks every `[data-section-uuid]` that matches an

@@ -669,13 +669,13 @@ impl RawDb {
 /// folder lost would walk them all.
 const ADDRESSBOOK_GROUP_MEMBERS: &str = "DELETE FROM contact_group_members \
      INDEXED BY contact_group_members_by_group WHERE group_id IN \
-     (SELECT id FROM contacts INDEXED BY contacts_by_addressbook WHERE addressbook_id = ?)";
+     (SELECT id FROM contacts INDEXED BY contacts_by_href WHERE addressbook_id = ?)";
 const ADDRESSBOOK_CATEGORIES: &str = "DELETE FROM contact_categories \
      INDEXED BY contact_categories_by_contact WHERE contact_id IN \
-     (SELECT id FROM contacts INDEXED BY contacts_by_addressbook WHERE addressbook_id = ?)";
+     (SELECT id FROM contacts INDEXED BY contacts_by_href WHERE addressbook_id = ?)";
 const ADDRESSBOOK_PHOTOS: &str = "DELETE FROM contact_photos \
      INDEXED BY contact_photos_by_contact WHERE contact_id IN \
-     (SELECT id FROM contacts INDEXED BY contacts_by_addressbook WHERE addressbook_id = ?)";
+     (SELECT id FROM contacts INDEXED BY contacts_by_href WHERE addressbook_id = ?)";
 
 #[cfg(test)]
 mod tests {
@@ -719,7 +719,7 @@ mod tests {
             );
             assert!(
                 plan.iter().any(|d| d.starts_with("SEARCH contacts USING ")
-                    && d.ends_with("INDEX contacts_by_addressbook (addressbook_id=?)")),
+                    && d.ends_with("INDEX contacts_by_href (addressbook_id=?)")),
                 "{sql}: {plan:?}"
             );
         }
