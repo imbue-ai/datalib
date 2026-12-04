@@ -53,7 +53,7 @@ impl RawDb {
         bulk_upsert_in_tx(&mut tx, std::slice::from_ref(row), now)
             .await
             .context("upsert markdown_files")?;
-        file_checkpoint::record_file_with_problem(&mut tx, scope, file, problem).await?;
+        file_checkpoint::record_file_with_problem(&mut tx, scope, file, problem, now).await?;
         tx.commit().await.context("commit note tx")?;
         Ok(())
     }

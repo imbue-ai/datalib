@@ -84,15 +84,20 @@ async fn a_store_from_before_the_listing_opens_holding_what_it_had_and_owing_the
             .unwrap();
         tx.commit().await.unwrap();
         let stop = StopFlag::new();
-        run_problems::collecting(&pool, &stop, |found| async move {
-            found.records_failed([RecordProblem::new(
-                "contacts",
-                &href("tng-data"),
-                "the vCard has no UID, so it cannot be stored",
-            )]);
-            found.records_tried_all("contacts");
-            Ok::<(), anyhow::Error>(())
-        })
+        run_problems::collecting(
+            &pool,
+            &stop,
+            &datalib_time::IsoOffsetTimestamp::now_local(),
+            |found| async move {
+                found.records_failed([RecordProblem::new(
+                    "contacts",
+                    &href("tng-data"),
+                    "the vCard has no UID, so it cannot be stored",
+                )]);
+                found.records_tried_all("contacts");
+                Ok::<(), anyhow::Error>(())
+            },
+        )
         .await
         .unwrap();
         dr::commit_run(&pool, "an earlier build").await.unwrap();

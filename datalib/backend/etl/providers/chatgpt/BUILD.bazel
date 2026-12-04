@@ -94,6 +94,7 @@ rust_test(
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
         "@datalib_crates//:zip",
+        "//datalib/backend/time:datalib_time",
     ],
 )
 

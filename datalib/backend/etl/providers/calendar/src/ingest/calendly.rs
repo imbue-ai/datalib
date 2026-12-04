@@ -51,13 +51,16 @@ pub struct FetchOptions {
     /// Told after each page is stored, so it seals when a seal is due;
     /// the processor passes the one `RunCtx::run_store` gives it.
     pub sealer: Option<Sealer>,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let config = serde_json::json!({"method": "calendly", "window": opts.window});
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| {
+    let now = opts.now.clone();
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
         recorded(found.clone(), &pool, &config, sync(opts, found))
     })
     .await
@@ -136,15 +139,19 @@ async fn sync(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
 
     opts.progress.set_message("reading the Calendly account");
     let me = me(lk, &mut summary).await?;
-    db.upsert_account(&AccountRow {
-        id: ACCOUNT_ID.into(),
-        method: "calendly".into(),
-        server_url: Some(BASE.into()),
-        principal_href: Some(me.uri.clone()),
-        login: me.email.clone(),
-    })
+    db.upsert_account(
+        &AccountRow {
+            id: ACCOUNT_ID.into(),
+            method: "calendly".into(),
+            server_url: Some(BASE.into()),
+            principal_href: Some(me.uri.clone()),
+            login: me.email.clone(),
+        },
+        found.now(),
+    )
     .await?;
-    db.upsert_calendars(&[calendar_row(&me)]).await?;
+    db.upsert_calendars(&[calendar_row(&me)], found.now())
+        .await?;
     // A token for someone else: the other user's meetings go.
     summary.events_deleted += db
         .delete_calendars_not_in(ACCOUNT_ID, std::slice::from_ref(&me.uuid))
@@ -159,6 +166,7 @@ async fn sync(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
         window: opts.window.as_ref(),
         stop,
         sealer: opts.sealer.as_ref(),
+        now: found.now(),
     };
     match listing.run(&mut summary).await {
         Ok(None) => {}
@@ -180,6 +188,7 @@ async fn sync(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
         lk,
         stop,
         requests: AtomicUsize::new(0),
+        now: found.now(),
     };
     let drained = owed::drain(
         &owed::Loop {
@@ -245,6 +254,7 @@ struct Listing<'a> {
     window: Option<&'a Window>,
     stop: &'a StopFlag,
     sealer: Option<&'a Sealer>,
+    now: &'a datalib_time::IsoOffsetTimestamp,
 }
 
 impl Listing<'_> {
@@ -302,7 +312,7 @@ impl Listing<'_> {
             }
             let last = next.is_none();
             let mut tx = self.db.pool().begin().await.context("begin a page")?;
-            RawDb::upsert_calendly_events_in_tx(&mut tx, &rows).await?;
+            RawDb::upsert_calendly_events_in_tx(&mut tx, &rows, self.now).await?;
             let mut wrote = rows.len() as u64;
             let held_back = (unidentified > 0).then(|| {
                 format!(
@@ -355,6 +365,7 @@ struct Invitees<'a> {
     lk: &'a LatchkeySettings,
     stop: &'a StopFlag,
     requests: AtomicUsize,
+    now: &'a datalib_time::IsoOffsetTimestamp,
 }
 
 #[async_trait]
@@ -394,7 +405,7 @@ impl Fetcher<Vec<Value>> for Invitees<'_> {
                 _ => None,
             })
             .collect();
-        RawDb::upsert_calendly_invitees_in_tx(tx, &rows).await
+        RawDb::upsert_calendly_invitees_in_tx(tx, &rows, self.now).await
     }
 }
 

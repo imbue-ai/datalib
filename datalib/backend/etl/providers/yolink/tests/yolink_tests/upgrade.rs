@@ -60,6 +60,7 @@ async fn earlier_store(dir: &tempfile::TempDir, rows: &[String]) -> std::path::P
         "yolink_windows",
         &format!("warp-core-coolant#{}#{}", day(7), day(14) + FIVE_MIN),
         "connection reset by peer",
+        &datalib_time::IsoOffsetTimestamp::now_local(),
     )
     .await
     .unwrap();

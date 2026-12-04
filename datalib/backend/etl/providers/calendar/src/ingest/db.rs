@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use anyhow::{Context, Result};
 use datalib_etl::bulk::{bulk_upsert_in_tx, BulkUpsertable};
 use datalib_etl::doltlite_raw as dr;
+use datalib_time::IsoOffsetTimestamp;
 use sqlx::{Row, Sqlite, Transaction};
 
 pub use datalib_etl::doltlite_raw::db_path_for;
@@ -71,17 +72,21 @@ pub struct UnreadableRow {
 }
 
 impl RawDb {
-    async fn upsert<T: BulkUpsertable>(&self, rows: &[T], what: &str) -> Result<()> {
+    async fn upsert<T: BulkUpsertable>(
+        &self,
+        rows: &[T],
+        what: &str,
+        now: &IsoOffsetTimestamp,
+    ) -> Result<()> {
         if rows.is_empty() {
             return Ok(());
         }
-        let now = datalib_time::IsoOffsetTimestamp::now_local();
         let mut tx = self
             .pool()
             .begin()
             .await
             .with_context(|| format!("begin {what} tx"))?;
-        bulk_upsert_in_tx(&mut tx, rows, &now).await?;
+        bulk_upsert_in_tx(&mut tx, rows, now).await?;
         tx.commit()
             .await
             .with_context(|| format!("commit {what} tx"))?;
@@ -90,12 +95,16 @@ impl RawDb {
 
     // ── accounts and calendars ──────────────────────────────────────
 
-    pub async fn upsert_account(&self, row: &AccountRow) -> Result<()> {
-        self.upsert(std::slice::from_ref(row), "account").await
+    pub async fn upsert_account(&self, row: &AccountRow, now: &IsoOffsetTimestamp) -> Result<()> {
+        self.upsert(std::slice::from_ref(row), "account", now).await
     }
 
-    pub async fn upsert_calendars(&self, rows: &[CalendarRow]) -> Result<()> {
-        self.upsert(rows, "calendars").await
+    pub async fn upsert_calendars(
+        &self,
+        rows: &[CalendarRow],
+        now: &IsoOffsetTimestamp,
+    ) -> Result<()> {
+        self.upsert(rows, "calendars", now).await
     }
 
     /// The token the last listing page of this calendar left; `None`
@@ -136,17 +145,21 @@ impl RawDb {
 
     // ── ics_objects ─────────────────────────────────────────────────
 
-    pub async fn upsert_ics_objects(&self, rows: &[IcsObjectRow]) -> Result<()> {
-        self.upsert(rows, "ics_objects").await
+    pub async fn upsert_ics_objects(
+        &self,
+        rows: &[IcsObjectRow],
+        now: &IsoOffsetTimestamp,
+    ) -> Result<()> {
+        self.upsert(rows, "ics_objects", now).await
     }
 
     pub async fn upsert_ics_objects_in_tx(
         tx: &mut Transaction<'_, Sqlite>,
         rows: &[&IcsObjectRow],
+        now: &IsoOffsetTimestamp,
     ) -> Result<()> {
         let owned: Vec<IcsObjectRow> = rows.iter().map(|r| (*r).clone()).collect();
-        let now = datalib_time::IsoOffsetTimestamp::now_local();
-        bulk_upsert_in_tx(tx, &owned, &now).await
+        bulk_upsert_in_tx(tx, &owned, now).await
     }
 
     pub async fn ics_uids(&self, calendar_id: &str) -> Result<HashSet<String>> {
@@ -318,9 +331,9 @@ impl RawDb {
         tx: &mut Transaction<'_, Sqlite>,
         rows: &[GoogleEventRow],
         volatile: &[Option<serde_json::Value>],
+        now: &IsoOffsetTimestamp,
     ) -> Result<()> {
-        let now = datalib_time::IsoOffsetTimestamp::now_local();
-        bulk_upsert_in_tx(tx, rows, &now).await?;
+        bulk_upsert_in_tx(tx, rows, now).await?;
         let volatile: Vec<(&str, &serde_json::Value)> = rows
             .iter()
             .zip(volatile)
@@ -395,9 +408,9 @@ impl RawDb {
     pub async fn upsert_calendly_events_in_tx(
         tx: &mut Transaction<'_, Sqlite>,
         rows: &[CalendlyEventRow],
+        now: &IsoOffsetTimestamp,
     ) -> Result<()> {
-        let now = datalib_time::IsoOffsetTimestamp::now_local();
-        bulk_upsert_in_tx(tx, rows, &now).await
+        bulk_upsert_in_tx(tx, rows, now).await
     }
 
     /// `key → listing_hash` of the Calendly events stored for this
@@ -443,9 +456,9 @@ impl RawDb {
     pub async fn upsert_calendly_invitees_in_tx(
         tx: &mut Transaction<'_, Sqlite>,
         rows: &[CalendlyInviteesRow],
+        now: &IsoOffsetTimestamp,
     ) -> Result<()> {
-        let now = datalib_time::IsoOffsetTimestamp::now_local();
-        bulk_upsert_in_tx(tx, rows, &now).await
+        bulk_upsert_in_tx(tx, rows, now).await
     }
 
     /// Drop these Calendly events with their invitees, the sidecars of
@@ -677,6 +690,11 @@ mod tests {
     use crate::ingest::schema_raw::{event_pk, DATA_TABLES};
 
     use datalib_sql::test_sql;
+
+    fn now() -> IsoOffsetTimestamp {
+        IsoOffsetTimestamp::now_local()
+    }
+
     #[tokio::test]
     async fn open_creates_every_table_and_its_sidecar() {
         let dir = tempfile::tempdir().unwrap();
@@ -710,7 +728,7 @@ mod tests {
             display_name: Some("Bridge".into()),
             ..Default::default()
         };
-        db.upsert_calendars(std::slice::from_ref(&cal))
+        db.upsert_calendars(std::slice::from_ref(&cal), &now())
             .await
             .unwrap();
         let mut tx = db.pool().begin().await.unwrap();
@@ -718,7 +736,7 @@ mod tests {
             .await
             .unwrap();
         tx.commit().await.unwrap();
-        db.upsert_calendars(&[cal]).await.unwrap();
+        db.upsert_calendars(&[cal], &now()).await.unwrap();
         assert_eq!(
             db.sync_token("bridge").await.unwrap().as_deref(),
             Some("tok-1")
@@ -731,7 +749,7 @@ mod tests {
             None,
             "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n",
         );
-        db.upsert_ics_objects(&[row]).await.unwrap();
+        db.upsert_ics_objects(&[row], &now()).await.unwrap();
         let mut tx = db.pool().begin().await.unwrap();
         assert_eq!(
             RawDb::delete_ics_href(&mut tx, "bridge", "/c/staff.ics")

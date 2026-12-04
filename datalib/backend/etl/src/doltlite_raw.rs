@@ -2039,8 +2039,12 @@ async fn discard_dirty_working_tree(pool: &SqlitePool, db_path: &Path) -> Result
 
 // ── sync_runs ───────────────────────────────────────────────────────
 
-pub async fn start_run(pool: &SqlitePool, config: &Value) -> Result<i64> {
-    let (now, tz_offset) = datalib_time::IsoOffsetTimestamp::now_local().to_utc_and_offset();
+pub async fn start_run(
+    pool: &SqlitePool,
+    config: &Value,
+    now: &datalib_time::IsoOffsetTimestamp,
+) -> Result<i64> {
+    let (now, tz_offset) = now.to_utc_and_offset();
     let cfg = serde_json::to_string(config).context("serialize run config")?;
     // A store has one writer, so a run still `running` as this one starts
     // was killed before it could say how it ended.
@@ -2073,8 +2077,9 @@ pub async fn finish_run(
     run_id: i64,
     status: &str,
     summary: &Value,
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
-    let (now, tz_offset) = datalib_time::IsoOffsetTimestamp::now_local().to_utc_and_offset();
+    let (now, tz_offset) = now.to_utc_and_offset();
     let s = serde_json::to_string(summary).context("serialize run summary")?;
     sql!(
         "etl.doltlite_raw.update_finished_sync_run",
@@ -2765,9 +2770,10 @@ pub async fn record_object_attempt(
     table: &str,
     id: &str,
     result: Option<&str>,
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
-    record_object_bookkeeping(tx, table, id, result, OnRepeat::Count).await?;
-    record_fetch_problem(tx, table, id, result.map(NotFetched::Failed)).await
+    record_object_bookkeeping(tx, table, id, result, OnRepeat::Count, now).await?;
+    record_fetch_problem(tx, table, id, result.map(NotFetched::Failed), now).await
 }
 
 /// A failed or declined fetch, for a source that reads its whole input
@@ -2779,9 +2785,18 @@ pub async fn record_not_fetched_first_seen(
     table: &str,
     id: &str,
     not_fetched: NotFetched<'_>,
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
-    record_object_bookkeeping(tx, table, id, Some(not_fetched.detail()), OnRepeat::Leave).await?;
-    record_fetch_problem(tx, table, id, Some(not_fetched)).await
+    record_object_bookkeeping(
+        tx,
+        table,
+        id,
+        Some(not_fetched.detail()),
+        OnRepeat::Leave,
+        now,
+    )
+    .await?;
+    record_fetch_problem(tx, table, id, Some(not_fetched), now).await
 }
 
 /// What a sidecar does when the same failure is recorded again.
@@ -2803,6 +2818,7 @@ async fn record_object_bookkeeping(
     id: &str,
     result: Option<&str>,
     on_repeat: OnRepeat,
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
     // Keep the always-paired invariant: a failure recorded before any
     // successful fetch has no data row yet.
@@ -2817,7 +2833,7 @@ async fn record_object_bookkeeping(
         .execute(&mut **tx)
         .await
         .with_context(|| format!("record_object_attempt data stub {table}={id}"))?;
-    let (now, tz_offset) = datalib_time::IsoOffsetTimestamp::now_local().to_utc_and_offset();
+    let (now, tz_offset) = now.to_utc_and_offset();
     let sql = Sql::dynamic(sql_id!("etl.doltlite_raw.upsert_object_attempt_bookkeeping"), match result {
         None => format!(
             "INSERT INTO {table}_bookkeeping \
@@ -2849,7 +2865,7 @@ async fn record_object_bookkeeping(
     // Audited: both arms interpolate only `table`; the rest is bound.
     let q = sql.query().bind(id).bind(&now);
     let q = match result {
-        None => q,
+        None => q.bind(&now),
         Some(err) => q.bind(err),
     };
     let q = q.bind(&tz_offset);
@@ -2876,9 +2892,11 @@ pub async fn record_object_skipped(
     id: &str,
     reason: datalib_problems::Reason,
     detail: &str,
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
-    record_object_bookkeeping(tx, table, id, Some(detail), OnRepeat::Count).await?;
-    record_fetch_problem(tx, table, id, Some(NotFetched::Skipped { reason, detail })).await
+    record_object_bookkeeping(tx, table, id, Some(detail), OnRepeat::Count, now).await?;
+    let skipped = NotFetched::Skipped { reason, detail };
+    record_fetch_problem(tx, table, id, Some(skipped), now).await
 }
 
 /// A record that was fetched and stored with part of it lost — a file
@@ -2892,9 +2910,11 @@ pub async fn record_object_unusable(
     id: &str,
     reason: datalib_problems::Reason,
     detail: &str,
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
-    record_object_bookkeeping(tx, table, id, Some(detail), OnRepeat::Count).await?;
-    record_fetch_problem(tx, table, id, Some(NotFetched::Skipped { reason, detail })).await
+    record_object_bookkeeping(tx, table, id, Some(detail), OnRepeat::Count, now).await?;
+    let skipped = NotFetched::Skipped { reason, detail };
+    record_fetch_problem(tx, table, id, Some(skipped), now).await
 }
 
 /// Why a record has no payload after this run touched it. A failure is
@@ -2932,6 +2952,7 @@ async fn record_fetch_problem(
     table: &str,
     id: &str,
     result: Option<NotFetched<'_>>,
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
     use crate::bulk::BulkUpsertable;
     use datalib_problems::{
@@ -2992,7 +3013,7 @@ async fn record_fetch_problem(
         }
         NotFetched::Failed(_) => (Outcome::Dropped, Severity::Error, Reason::FetchFailed),
     };
-    let (now, tz_offset) = datalib_time::IsoOffsetTimestamp::now_local().to_utc_and_offset();
+    let (now, tz_offset) = now.to_utc_and_offset();
     let row = ProblemRow::new(
         datalib_problems::step_source(),
         Stage::Fetch,
@@ -3033,17 +3054,19 @@ pub async fn write_event_to_raw_storage_layer(
     table: &str,
     id: &str,
     payload: &serde_json::Value,
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
-    write_events_to_raw_storage_layer(tx, tape, &[(table, id, payload)]).await
+    write_events_to_raw_storage_layer(tx, tape, &[(table, id, payload)], now).await
 }
 
 pub async fn write_events_to_raw_storage_layer(
     mut tx: sqlx::Transaction<'_, sqlx::Sqlite>,
     tape: Option<&crate::event_tape::EventTape>,
     events: &[(&str, &str, &serde_json::Value)],
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
     for (table, id, _) in events {
-        record_object_attempt(&mut tx, table, id, None).await?;
+        record_object_attempt(&mut tx, table, id, None, now).await?;
     }
     tx.commit()
         .await
@@ -3118,8 +3141,9 @@ pub async fn bulk_upsert_with_tape<T: crate::bulk::BulkUpsertable>(
     tape: Option<&crate::event_tape::EventTape>,
     rows: &[T],
     payloads: &[(&str, &serde_json::Value)],
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
-    bulk_upsert_with_tape_split(pool, tape, rows, payloads, &[]).await
+    bulk_upsert_with_tape_split(pool, tape, rows, payloads, &[], now).await
 }
 
 /// [`bulk_upsert_with_tape`] where the caller has already run
@@ -3133,16 +3157,16 @@ pub async fn bulk_upsert_with_tape_split<T: crate::bulk::BulkUpsertable>(
     rows: &[T],
     tape_payloads: &[(&str, &serde_json::Value)],
     volatile: &[(&str, &serde_json::Value)],
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
     if rows.is_empty() {
         return Ok(());
     }
-    let now = datalib_time::IsoOffsetTimestamp::now_local();
     let mut tx = pool
         .begin()
         .await
         .with_context(|| format!("begin bulk_upsert_with_tape {} tx", T::TABLE))?;
-    crate::bulk::bulk_upsert_in_tx(&mut tx, rows, &now).await?;
+    crate::bulk::bulk_upsert_in_tx(&mut tx, rows, now).await?;
     set_volatile_payloads_in_tx(&mut tx, T::TABLE, volatile).await?;
     tx.commit()
         .await
@@ -3640,8 +3664,9 @@ pub async fn record_object_error(
     table: &str,
     id: &str,
     err: &str,
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
-    record_object_attempt(tx, table, id, Some(err)).await
+    record_object_attempt(tx, table, id, Some(err), now).await
 }
 
 pub async fn failed_ids(pool: &SqlitePool, table: &str) -> Result<Vec<String>> {
@@ -3804,6 +3829,11 @@ mod tests {
     use tempfile::tempdir;
 
     use datalib_sql::{test_sql, test_sql_id, Sql};
+
+    fn now() -> datalib_time::IsoOffsetTimestamp {
+        datalib_time::parse_strict("2369-04-15T09:00:00+02:00").unwrap()
+    }
+
     async fn write_then_read_back(db: &Path) -> Result<()> {
         let writer = open(db, &["CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)"]).await?;
         test_sql!("INSERT INTO t VALUES (1, 'row')")
@@ -4124,7 +4154,9 @@ mod tests {
         assert_eq!(Some(v1.clone()), head_commit(&pool).await.unwrap());
 
         // A run's own record and a sidecar stamp: `main` moves, the version not.
-        start_run(&pool, &serde_json::json!({})).await.unwrap();
+        start_run(&pool, &serde_json::json!({}), &now())
+            .await
+            .unwrap();
         exec("INSERT INTO widgets_bookkeeping (id, attempt_count) VALUES ('a', 1)").await;
         commit_run(&pool, "bookkeeping").await.unwrap();
         assert_ne!(Some(v1.clone()), head_commit(&pool).await.unwrap());
@@ -4132,7 +4164,7 @@ mod tests {
 
         // A problem reaches the index, so it moves the version.
         let mut tx = pool.begin().await.unwrap();
-        record_object_error(&mut tx, "widgets", "b", "HTTP 500")
+        record_object_error(&mut tx, "widgets", "b", "HTTP 500", &now())
             .await
             .unwrap();
         tx.commit().await.unwrap();
@@ -4145,7 +4177,9 @@ mod tests {
 
         // Reopening keeps it, and reads it from disk the same.
         let pool = open_test(&path).await;
-        start_run(&pool, &serde_json::json!({})).await.unwrap();
+        start_run(&pool, &serde_json::json!({}), &now())
+            .await
+            .unwrap();
         commit_run(&pool, "bookkeeping again").await.unwrap();
         assert_eq!(content_commit(&pool).await.unwrap(), Some(v2.clone()));
 
@@ -4684,6 +4718,7 @@ mod tests {
             "w1",
             Reason::OverSizeLimit,
             "size 25107330 > limit 5000000",
+            &now(),
         )
         .await
         .unwrap();
@@ -4709,7 +4744,7 @@ mod tests {
 
         // And a real failure on the same table still reads as one.
         let mut tx = pool.begin().await.unwrap();
-        record_object_error(&mut tx, "widgets", "w2", "HTTP 500")
+        record_object_error(&mut tx, "widgets", "w2", "HTTP 500", &now())
             .await
             .unwrap();
         tx.commit().await.unwrap();
@@ -4721,6 +4756,55 @@ mod tests {
             .unwrap();
         assert_eq!(failed.get::<String, _>(0), Severity::Error.as_str());
         assert_eq!(failed.get::<String, _>(1), Reason::FetchFailed.as_str());
+    }
+
+    /// An attempt is stamped at the run's now, not the clock's, and a
+    /// clean fetch keeps its offset in `tz_offset`: a pinned TNG build
+    /// once wrote the day it was built, and a clean fetch's offset in
+    /// `last_attempt_at_utc`.
+    #[tokio::test]
+    async fn an_attempt_is_stamped_at_the_runs_now() {
+        let d = tempdir().unwrap();
+        let pool = open_test(&d.path().join("f.doltlite_db")).await;
+        let mut tx = pool.begin().await.unwrap();
+        record_object_error(&mut tx, "widgets", "failed", "HTTP 500", &now())
+            .await
+            .unwrap();
+        record_object_attempt(&mut tx, "widgets", "fetched", None, &now())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        type Stamps = (String, Option<String>, String, String);
+        let sidecars: Vec<Stamps> = test_sql!(
+            "SELECT id, fetched_at_utc, last_attempt_at_utc, tz_offset \
+             FROM widgets_bookkeeping ORDER BY id"
+        )
+        .query_as()
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let at = "2369-04-15T07:00:00.000000+00:00".to_string();
+        let offset = "+02:00".to_string();
+        assert_eq!(
+            sidecars,
+            [
+                ("failed".into(), None, at.clone(), offset.clone()),
+                (
+                    "fetched".into(),
+                    Some(at.clone()),
+                    at.clone(),
+                    offset.clone()
+                ),
+            ]
+        );
+        let problem: (String, String, String) =
+            test_sql!("SELECT first_seen_at_utc, changed_at_utc, tz_offset FROM problems")
+                .query_as()
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(problem, (at.clone(), at, offset));
+        pool.close().await;
     }
 
     /// A failed fetch is a `problems` row on the entity: an error
@@ -4759,7 +4843,7 @@ mod tests {
         };
 
         let mut tx = pool.begin().await.unwrap();
-        record_object_error(&mut tx, "widgets", "w1", "HTTP 500")
+        record_object_error(&mut tx, "widgets", "w1", "HTTP 500", &now())
             .await
             .unwrap();
         tx.commit().await.unwrap();
@@ -4778,7 +4862,7 @@ mod tests {
         let long = "GET https://api.example.test/v1/widgets/w1?includeEverything=true\
                     &view=FULL: 403: You do not have permission to access this widget.";
         let mut tx = pool.begin().await.unwrap();
-        record_object_error(&mut tx, "widgets", "w1", long)
+        record_object_error(&mut tx, "widgets", "w1", long, &now())
             .await
             .unwrap();
         tx.commit().await.unwrap();
@@ -4788,7 +4872,7 @@ mod tests {
         assert_eq!(again[0].3, first[0].3, "first seen is kept");
 
         let mut tx = pool.begin().await.unwrap();
-        record_object_attempt(&mut tx, "widgets", "w1", None)
+        record_object_attempt(&mut tx, "widgets", "w1", None, &now())
             .await
             .unwrap();
         tx.commit().await.unwrap();
@@ -4797,7 +4881,7 @@ mod tests {
         // Fetched once, then failing: what the reader has is stale, not
         // missing.
         let mut tx = pool.begin().await.unwrap();
-        record_object_error(&mut tx, "widgets", "w1", "HTTP 429")
+        record_object_error(&mut tx, "widgets", "w1", "HTTP 429", &now())
             .await
             .unwrap();
         tx.commit().await.unwrap();
@@ -4961,7 +5045,7 @@ mod tests {
         ] {
             sql.query().execute(&pool).await.unwrap();
         }
-        start_run(&pool, &json!({})).await.unwrap();
+        start_run(&pool, &json!({}), &now()).await.unwrap();
         commit_run(&pool, "setup").await.unwrap();
         let commits_before = count(&pool, "dolt_log").await;
         pool.close().await;
@@ -5998,8 +6082,8 @@ mod tests {
     async fn run_lifecycle() {
         let d = tempdir().unwrap();
         let pool = open_test(&d.path().join("y.doltlite_db")).await;
-        let id = start_run(&pool, &json!({"x": 1})).await.unwrap();
-        finish_run(&pool, id, "ok", &json!({"done": true}))
+        let id = start_run(&pool, &json!({"x": 1}), &now()).await.unwrap();
+        finish_run(&pool, id, "ok", &json!({"done": true}), &now())
             .await
             .unwrap();
     }
@@ -6017,7 +6101,7 @@ mod tests {
         }
         for err in ["boom", "boom2"] {
             let mut tx = pool.begin().await.unwrap();
-            record_object_error(&mut tx, "widgets", "w1", err)
+            record_object_error(&mut tx, "widgets", "w1", err, &now())
                 .await
                 .unwrap();
             tx.commit().await.unwrap();

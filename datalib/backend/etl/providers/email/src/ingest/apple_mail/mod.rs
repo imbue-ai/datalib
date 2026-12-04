@@ -65,6 +65,8 @@ pub struct FetchOptions {
     pub cache: FingerprintCache,
     pub progress: Progress,
     pub control: DownloadControl,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 #[derive(Debug, Default, Serialize, Clone)]
@@ -86,7 +88,8 @@ pub struct FetchSummary {
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
-    run_problems::collecting(&pool, &stop, |found| read_accounts(opts, found)).await
+    let now = opts.now.clone();
+    run_problems::collecting(&pool, &stop, &now, |found| read_accounts(opts, found)).await
 }
 
 /// The folder Mail keeps its version's data in: the one holding
@@ -514,11 +517,11 @@ async fn read_accounts(opts: FetchOptions, found: RunProblems) -> Result<FetchSu
             batch.emails.push(email.row);
         }
         if batch.emails.len() >= FLUSH_BATCH {
-            summary.emails_upserted += flush(&db, &mut batch, &mut read_files).await?;
+            summary.emails_upserted += flush(&db, &mut batch, &mut read_files, found.now()).await?;
         }
     }
     opts.progress.inc((done % PROGRESS_EVERY) as u64);
-    summary.emails_upserted += flush(&db, &mut batch, &mut read_files).await?;
+    summary.emails_upserted += flush(&db, &mut batch, &mut read_files, found.now()).await?;
     listing.finish().await?;
 
     // The account row's settings are for the one account `account` names.
@@ -536,6 +539,7 @@ async fn read_accounts(opts: FetchOptions, found: RunProblems) -> Result<FetchSu
             &c.plan,
             threads,
             &mut summary,
+            found.now(),
         )
         .await?;
     }
@@ -630,12 +634,17 @@ async fn read_message(
     })
 }
 
-async fn flush(db: &RawDb, batch: &mut PendingBatch, read: &mut Vec<ScannedFile>) -> Result<usize> {
-    let n = write_batch(db, batch).await?;
+async fn flush(
+    db: &RawDb,
+    batch: &mut PendingBatch,
+    read: &mut Vec<ScannedFile>,
+    now: &datalib_time::IsoOffsetTimestamp,
+) -> Result<usize> {
+    let n = write_batch(db, batch, now).await?;
     if !read.is_empty() {
         let mut tx = db.pool().begin().await.context("begin cursor tx")?;
         for f in read.drain(..) {
-            file_checkpoint::record_file(&mut tx, SCOPE, &f).await?;
+            file_checkpoint::record_file(&mut tx, SCOPE, &f, now).await?;
         }
         tx.commit().await.context("commit cursor tx")?;
     }
@@ -649,8 +658,8 @@ async fn write_account_and_lookups(
     plan: &plan::Plan,
     threads: &Threads,
     summary: &mut FetchSummary,
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
-    let now = datalib_time::IsoOffsetTimestamp::now_local();
     let mut tx = db.pool().begin().await.context("begin lookups tx")?;
     let display_name = config
         .display_name
@@ -662,7 +671,7 @@ async fn write_account_and_lookups(
         config.email_address.as_deref(),
         config.is_personal.unwrap_or(true),
     );
-    datalib_etl::bulk::bulk_upsert_first_seen_in_tx(&mut tx, &[account_row], &now).await?;
+    datalib_etl::bulk::bulk_upsert_first_seen_in_tx(&mut tx, &[account_row], now).await?;
 
     let mailbox_specs: Vec<(String, String, Option<&'static str>, String)> = plan
         .mailboxes
@@ -680,7 +689,7 @@ async fn write_account_and_lookups(
         &mut tx,
         "mailboxes",
         mailbox_specs.iter().map(|(id, ..)| id.as_str()),
-        &now,
+        now,
     )
     .await?;
     summary.mailboxes_upserted += mailbox_specs.len();
@@ -705,7 +714,7 @@ async fn write_account_and_lookups(
         &mut tx,
         "threads",
         thread_specs.iter().map(|(id, ..)| id.as_str()),
-        &now,
+        now,
     )
     .await?;
     summary.threads_upserted += thread_specs.len();
@@ -721,7 +730,7 @@ async fn write_account_and_lookups(
         .map(|id| (id, None))
         .collect();
     summary.mailboxes_removed += gone.len();
-    super::refile_mailboxes(db, &now, &gone).await?;
+    super::refile_mailboxes(db, now, &gone).await?;
     Ok(())
 }
 

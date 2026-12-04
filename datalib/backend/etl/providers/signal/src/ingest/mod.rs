@@ -22,6 +22,7 @@ use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::stop::StopFlag;
 use datalib_etl_files::export_files::{refuse_links_below, LINK_REFUSED};
 use datalib_signal_backup::{backup, decrypt_attachment, local_media_name, Snapshot};
+use datalib_time::IsoOffsetTimestamp;
 use serde::Serialize;
 use tracing::info;
 
@@ -55,6 +56,8 @@ pub struct FetchOptions {
     pub aep: String,
     pub progress: Progress,
     pub control: DownloadControl,
+    /// The run's now, which every stamp this download writes says.
+    pub now: IsoOffsetTimestamp,
 }
 
 #[derive(Debug, Default, Serialize, Clone)]
@@ -105,7 +108,8 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     // stop: a snapshot is read whole once begun, and the run's stop is
     // honoured between snapshots.
     let never_stops = StopFlag::new();
-    run_problems::collecting(&pool, &never_stops, |found| read_backups(opts, found)).await
+    let now = opts.now.clone();
+    run_problems::collecting(&pool, &never_stops, &now, |found| read_backups(opts, found)).await
 }
 
 async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
@@ -160,7 +164,7 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
         if stop.requested() {
             break;
         }
-        match read_snapshot(db, aep, &files, snap, &mut summary).await? {
+        match read_snapshot(db, aep, &files, snap, &mut summary, found.now()).await? {
             Ok(read) => {
                 let date = commit_date(read.backup_time_ms);
                 let msg = format!("download signal: backup {}", snap.name);
@@ -184,7 +188,7 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
     if !stop.requested() {
         match backups::top(&plan, &db.read_ledger().await?, &failed) {
             Top::Read(snap) => {
-                match read_snapshot(db, aep, &files, snap, &mut summary).await? {
+                match read_snapshot(db, aep, &files, snap, &mut summary, found.now()).await? {
                     Ok(read) => {
                         // Dated now: the reason for this commit is now, not
                         // when the backup was taken.
@@ -306,6 +310,7 @@ async fn read_snapshot(
     files: &FilesTree,
     snap: &Found,
     summary: &mut FetchSummary,
+    now: &IsoOffsetTimestamp,
 ) -> Result<Result<Read, String>> {
     info!(
         event = "signal_open_snapshot",
@@ -450,12 +455,11 @@ async fn read_snapshot(
     // A row's sidecar is stamped the first time a snapshot holds it and
     // left alone after, so a day's commit holds only what that day changed.
     let read_whole = undecoded.is_empty();
-    let now = datalib_time::IsoOffsetTimestamp::now_local();
     let mut tx = db.pool().begin().await.context("begin snapshot tx")?;
-    bulk_upsert_first_seen_in_tx(&mut tx, &accounts, &now).await?;
-    bulk_upsert_first_seen_in_tx(&mut tx, &recipients, &now).await?;
-    bulk_upsert_first_seen_in_tx(&mut tx, &chats, &now).await?;
-    bulk_upsert_first_seen_in_tx(&mut tx, &chat_items, &now).await?;
+    bulk_upsert_first_seen_in_tx(&mut tx, &accounts, now).await?;
+    bulk_upsert_first_seen_in_tx(&mut tx, &recipients, now).await?;
+    bulk_upsert_first_seen_in_tx(&mut tx, &chats, now).await?;
+    bulk_upsert_first_seen_in_tx(&mut tx, &chat_items, now).await?;
     read_marks::write(&mut tx, &marks).await?;
     if read_whole {
         let kept = [
@@ -489,7 +493,7 @@ async fn read_snapshot(
     // Attachment bulk-flush: one CAS-pool tx (`put_many`) + one
     // entity-pool tx (chat_item_attachments + bookkeeping + per-row
     // error annotations), committed with the rows above.
-    flush_attachments(db, pending_attachments).await?;
+    flush_attachments(db, pending_attachments, now).await?;
 
     db.record_snapshot_ingested(
         &snap.fingerprint,
@@ -732,7 +736,11 @@ fn locate(att: &backup::MessageAttachment) -> Result<(Vec<u8>, [u8; 64]), &'stat
 /// row taking the key its bytes were stored under, then the shared
 /// [`datalib_etl::blob_cas::flush_cas_edges`] (bulk UPSERT
 /// `chat_item_attachments` → bookkeeping `last_error` stamps).
-async fn flush_attachments(db: &RawDb, pending: PendingAttachments) -> Result<()> {
+async fn flush_attachments(
+    db: &RawDb,
+    pending: PendingAttachments,
+    now: &IsoOffsetTimestamp,
+) -> Result<()> {
     use datalib_etl::blob_cas::CasInsert;
     let PendingAttachments {
         mut rows,
@@ -750,7 +758,7 @@ async fn flush_attachments(db: &RawDb, pending: PendingAttachments) -> Result<()
     for (row, key) in db.cas().put_many(cas_inserts).await? {
         rows[row].blake3 = Some(key);
     }
-    datalib_etl::blob_cas::flush_cas_edges(db.pool(), rows, &errors).await
+    datalib_etl::blob_cas::flush_cas_edges(db.pool(), rows, &errors, now).await
 }
 
 /// A blob this provider could not read or decrypt. Signal has no

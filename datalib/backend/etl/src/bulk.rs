@@ -214,18 +214,21 @@ pub async fn bulk_upsert_first_seen_in_tx<T: BulkUpsertable>(
     bulk_stamp_first_seen(tx, T::TABLE, rows.iter().map(|r| r.id()), now).await
 }
 
-/// [`bulk_upsert_in_tx`] in a transaction of its own, stamped now.
-pub async fn bulk_upsert<T: BulkUpsertable>(pool: &sqlx::SqlitePool, rows: &[T]) -> Result<()> {
+/// [`bulk_upsert_in_tx`] in a transaction of its own.
+pub async fn bulk_upsert<T: BulkUpsertable>(
+    pool: &sqlx::SqlitePool,
+    rows: &[T],
+    now: &IsoOffsetTimestamp,
+) -> Result<()> {
     if rows.is_empty() {
         return Ok(());
     }
     let table = T::TABLE;
-    let now = IsoOffsetTimestamp::now_local();
     let mut tx = pool
         .begin()
         .await
         .with_context(|| format!("begin {table} tx"))?;
-    bulk_upsert_in_tx(&mut tx, rows, &now).await?;
+    bulk_upsert_in_tx(&mut tx, rows, now).await?;
     tx.commit()
         .await
         .with_context(|| format!("commit {table} tx"))

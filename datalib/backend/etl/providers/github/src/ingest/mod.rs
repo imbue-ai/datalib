@@ -170,6 +170,7 @@ pub struct PullRequest {
 
 struct Github<'a> {
     db: &'a RawDb,
+    now: &'a IsoOffsetTimestamp,
 }
 
 #[async_trait]
@@ -189,7 +190,7 @@ impl Forge for Github<'_> {
     }
 
     async fn store_self(&self, me: &Value) -> Result<()> {
-        self.db.upsert_self_identity(me).await
+        self.db.upsert_self_identity(me, self.now).await
     }
 
     async fn search(
@@ -282,7 +283,6 @@ impl Forge for Github<'_> {
             .store_pull_request(tx, repo, num, &pr.payload)
             .await?;
         summary.new_prs += 1;
-        let now = IsoOffsetTimestamp::now_local();
         for (child, listed) in &pr.children {
             let keep: HashSet<String> = listed
                 .iter()
@@ -290,7 +290,7 @@ impl Forge for Github<'_> {
                 .map(|n| n.to_string())
                 .collect();
             self.db
-                .store_children(tx, child.table, repo, num, listed, &now)
+                .store_children(tx, child.table, repo, num, listed, self.now)
                 .await?;
             *(child.count)(summary) += listed.len();
             summary.pruned += self
@@ -401,7 +401,10 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
         "full_sync": opts.full_sync,
     });
     sync(
-        &Github { db: &opts.db },
+        &Github {
+            db: &opts.db,
+            now: &opts.now,
+        },
         &client,
         SyncOptions {
             scopes: &opts.scopes,

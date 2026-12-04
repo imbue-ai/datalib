@@ -146,6 +146,7 @@ fn ingests_complete_export_and_renders_all_message_feeds() -> Result<()> {
             input_path: export.clone(),
             progress: Progress::noop(),
             control: Default::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         })
         .await
         .context("fetch")?;
@@ -470,6 +471,7 @@ async fn a_file_that_will_not_read_keeps_its_rows_and_is_a_problem_until_it_read
             input_path: export.clone(),
             progress: Progress::noop(),
             control: Default::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         })
     };
     fetch().await?;
@@ -524,6 +526,7 @@ async fn an_export_path_that_is_not_there_fails_the_run() -> Result<()> {
         input_path: tmp.path().join("not-unpacked-yet"),
         progress: Progress::noop(),
         control: Default::default(),
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     })
     .await;
     assert!(got.is_err(), "{got:?}");
@@ -546,6 +549,7 @@ async fn a_walk_error_deletes_no_article() -> Result<()> {
             input_path: export.clone(),
             progress: Progress::noop(),
             control: Default::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         })
     };
     fetch().await?;
@@ -590,6 +594,7 @@ async fn only_a_well_formed_csv_empties_its_table() -> Result<()> {
             input_path: export.clone(),
             progress: Progress::noop(),
             control: Default::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         })
     };
     fetch().await?;

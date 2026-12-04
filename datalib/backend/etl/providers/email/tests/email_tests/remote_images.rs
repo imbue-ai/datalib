@@ -107,6 +107,7 @@ async fn pass_keeping(
             control: &control,
             sealer: None,
             kept: Arc::new(kept),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         },
         |email_id: &str| threads.get(email_id).cloned(),
     )

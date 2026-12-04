@@ -12,6 +12,7 @@ use sqlx::{Row, Sqlite, Transaction};
 use datalib_etl::blob_cas::{cas_path_for, BlobCas, CasInsert};
 use datalib_etl::bulk::{bulk_upsert_entity_in_tx, bulk_upsert_in_tx};
 use datalib_etl::doltlite_raw::{self as dr};
+use datalib_time::IsoOffsetTimestamp;
 
 pub use datalib_etl::doltlite_raw::db_path_for;
 
@@ -131,10 +132,9 @@ impl RawDb {
 
     // ── accounts ────────────────────────────────────────────────────
 
-    pub async fn upsert_account(&self, row: &AccountRow) -> Result<()> {
-        let now = datalib_time::IsoOffsetTimestamp::now_local();
+    pub async fn upsert_account(&self, row: &AccountRow, now: &IsoOffsetTimestamp) -> Result<()> {
         let mut tx = self.pool.begin().await.context("begin account tx")?;
-        bulk_upsert_in_tx(&mut tx, std::slice::from_ref(row), &now).await?;
+        bulk_upsert_in_tx(&mut tx, std::slice::from_ref(row), now).await?;
         tx.commit().await.context("commit account tx")?;
         Ok(())
     }
@@ -151,6 +151,7 @@ impl RawDb {
         display_name: Option<&str>,
         description: Option<&str>,
         ctag: Option<&str>,
+        now: &IsoOffsetTimestamp,
     ) -> Result<()> {
         let row = AddressbookRow {
             id: addressbook_pk(account_id, href),
@@ -160,9 +161,8 @@ impl RawDb {
             description: description.map(String::from),
             ctag: ctag.map(String::from),
         };
-        let now = datalib_time::IsoOffsetTimestamp::now_local();
         let mut tx = self.pool.begin().await.context("begin addressbook tx")?;
-        bulk_upsert_in_tx(&mut tx, &[row], &now).await?;
+        bulk_upsert_in_tx(&mut tx, &[row], now).await?;
         tx.commit().await.context("commit addressbook tx")?;
         Ok(())
     }
@@ -273,20 +273,24 @@ impl RawDb {
     // ── contacts ────────────────────────────────────────────────────
 
     /// Upsert one vCard. Idempotent.
-    pub async fn upsert_contact(&self, row: &ContactRow) -> Result<()> {
-        self.upsert_contacts(std::slice::from_ref(row)).await
+    pub async fn upsert_contact(&self, row: &ContactRow, now: &IsoOffsetTimestamp) -> Result<()> {
+        self.upsert_contacts(std::slice::from_ref(row), now).await
     }
 
     /// Upsert a whole page of cards in a single transaction, after their
     /// photos. One `fsync` per page instead of per row.
-    pub async fn upsert_contacts(&self, rows: &[ContactRow]) -> Result<()> {
+    pub async fn upsert_contacts(
+        &self,
+        rows: &[ContactRow],
+        now: &IsoOffsetTimestamp,
+    ) -> Result<()> {
         if rows.is_empty() {
             return Ok(());
         }
         let rows: Vec<&ContactRow> = rows.iter().collect();
         self.put_photos(&rows).await?;
         let mut tx = self.pool.begin().await.context("begin contacts batch tx")?;
-        Self::upsert_contacts_in_tx(&mut tx, &rows).await?;
+        Self::upsert_contacts_in_tx(&mut tx, &rows, now).await?;
         tx.commit().await.context("commit contacts batch tx")?;
         Ok(())
     }
@@ -294,13 +298,13 @@ impl RawDb {
     pub async fn upsert_contacts_in_tx(
         tx: &mut Transaction<'_, Sqlite>,
         rows: &[&ContactRow],
+        now: &IsoOffsetTimestamp,
     ) -> Result<()> {
         if rows.is_empty() {
             return Ok(());
         }
-        let now = datalib_time::IsoOffsetTimestamp::now_local();
         let owned: Vec<ContactRow> = rows.iter().map(|r| (*r).clone()).collect();
-        bulk_upsert_in_tx(tx, &owned, &now).await?;
+        bulk_upsert_in_tx(tx, &owned, now).await?;
         // Delete-then-insert: the members, categories and photos are
         // whatever the card holds now.
         let mut members: Vec<GroupMemberRow> = Vec::new();
@@ -679,6 +683,11 @@ mod tests {
     use crate::ingest::schema_raw::DATA_TABLES;
 
     use datalib_sql::{test_sql, test_sql_id, Sql};
+
+    fn now() -> IsoOffsetTimestamp {
+        IsoOffsetTimestamp::now_local()
+    }
+
     /// Deleting an address book deletes its cards' derived rows through
     /// the cards' index, so a folder of `.vcf` files that lost many walks
     /// neither table once per file.
@@ -725,19 +734,24 @@ mod tests {
         let db = RawDb::open(&dir.path().join("contacts.doltlite_db"))
             .await
             .unwrap();
-        db.upsert_contact(&group_row(&["tng-picard"]))
+        db.upsert_contact(&group_row(&["tng-picard"]), &now())
             .await
             .unwrap();
-        db.upsert_contact(&labelled("Bridge")).await.unwrap();
-        db.upsert_contact(&ContactRow::new(
-            "away".into(),
-            "tng-ro".into(),
-            "/cards/ro.vcf".into(),
-            None,
-            Some("Ro".into()),
-            None,
-            "BEGIN:VCARD\nVERSION:3.0\nUID:tng-ro\nFN:Ro\nCATEGORIES:Away\nEND:VCARD\n",
-        ))
+        db.upsert_contact(&labelled("Bridge"), &now())
+            .await
+            .unwrap();
+        db.upsert_contact(
+            &ContactRow::new(
+                "away".into(),
+                "tng-ro".into(),
+                "/cards/ro.vcf".into(),
+                None,
+                Some("Ro".into()),
+                None,
+                "BEGIN:VCARD\nVERSION:3.0\nUID:tng-ro\nFN:Ro\nCATEGORIES:Away\nEND:VCARD\n",
+            ),
+            &now(),
+        )
         .await
         .unwrap();
 
@@ -777,11 +791,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("contacts.doltlite_db");
         let db = RawDb::open(&path).await.unwrap();
-        db.upsert_account(&AccountRow {
-            id: "contacts.icloud.com".into(),
-            server_url: Some("https://contacts.icloud.com/".into()),
-            ..Default::default()
-        })
+        db.upsert_account(
+            &AccountRow {
+                id: "contacts.icloud.com".into(),
+                server_url: Some("https://contacts.icloud.com/".into()),
+                ..Default::default()
+            },
+            &now(),
+        )
         .await
         .unwrap();
         db.upsert_addressbook(
@@ -790,6 +807,7 @@ mod tests {
             Some("Home"),
             None,
             Some("ctag-1"),
+            &now(),
         )
         .await
         .unwrap();
@@ -803,7 +821,7 @@ mod tests {
             Some("20260603T120000Z".into()),
             "BEGIN:VCARD\nVERSION:3.0\nUID:8a4d-7c1f\nFN:Pat Q\nEND:VCARD\n",
         );
-        db.upsert_contact(&row).await.unwrap();
+        db.upsert_contact(&row, &now()).await.unwrap();
 
         let id = contact_pk(&ab_id, "8a4d-7c1f");
         let r = test_sql!("SELECT display_name FROM contacts WHERE id = ?")
@@ -880,7 +898,7 @@ mod tests {
         let db = RawDb::open(&dir.path().join("contacts.doltlite_db"))
             .await
             .unwrap();
-        db.upsert_contact(&group_row(&["tng-picard", "tng-riker"]))
+        db.upsert_contact(&group_row(&["tng-picard", "tng-riker"]), &now())
             .await
             .unwrap();
         assert_eq!(
@@ -891,7 +909,7 @@ mod tests {
             ]
         );
 
-        db.upsert_contact(&group_row(&["tng-picard"]))
+        db.upsert_contact(&group_row(&["tng-picard"]), &now())
             .await
             .unwrap();
         assert_eq!(
@@ -932,7 +950,7 @@ mod tests {
         let db = RawDb::open(&dir.path().join("contacts.doltlite_db"))
             .await
             .unwrap();
-        db.upsert_contact(&labelled("myContacts,starred,Bridge"))
+        db.upsert_contact(&labelled("myContacts,starred,Bridge"), &now())
             .await
             .unwrap();
         assert_eq!(
@@ -940,7 +958,9 @@ mod tests {
             vec!["Bridge", "myContacts", "starred"]
         );
 
-        db.upsert_contact(&labelled("myContacts")).await.unwrap();
+        db.upsert_contact(&labelled("myContacts"), &now())
+            .await
+            .unwrap();
         assert_eq!(categories(&db).await, vec!["myContacts"]);
 
         assert_eq!(delete(&db, "ab", "/cards/picard.vcf").await, 1);
@@ -993,7 +1013,7 @@ mod tests {
         let db = RawDb::open(&dir.path().join("contacts.doltlite_db"))
             .await
             .unwrap();
-        db.upsert_contact(&photographed("tng-picard", true))
+        db.upsert_contact(&photographed("tng-picard", true), &now())
             .await
             .unwrap();
         assert_eq!(
@@ -1012,12 +1032,12 @@ mod tests {
             .unwrap();
         assert!(stored.contains(PNG_B64), "the card lost its photo");
 
-        db.upsert_contact(&photographed("tng-picard", false))
+        db.upsert_contact(&photographed("tng-picard", false), &now())
             .await
             .unwrap();
         assert!(photos(&db).await.is_empty());
 
-        db.upsert_contact(&photographed("tng-picard", true))
+        db.upsert_contact(&photographed("tng-picard", true), &now())
             .await
             .unwrap();
         assert_eq!(delete(&db, "ab", "/cards/tng-picard.vcf").await, 1);

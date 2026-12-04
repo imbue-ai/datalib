@@ -66,6 +66,7 @@ async fn the_tng_fixture_ingests_and_renders() {
         cache: cache.clone(),
         progress: Progress::default(),
         control: DownloadControl::default(),
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     };
 
     let s = fetch(opts()).await.unwrap();

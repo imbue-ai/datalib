@@ -11,7 +11,6 @@ use datalib_etl::prune;
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl_files::{file_changes_scan, file_checkpoint};
 use datalib_problems::{Problem, Reason};
-use datalib_time::IsoOffsetTimestamp;
 
 use super::db::RawDb;
 
@@ -83,13 +82,13 @@ pub async fn ingest<T: FromFile>(
         }
     }
 
-    let now = IsoOffsetTimestamp::now_local();
+    let now = found.now();
     let mut tx = db
         .pool()
         .begin()
         .await
         .with_context(|| format!("begin {scope} tx"))?;
-    bulk_upsert_in_tx(&mut tx, &rows, &now).await?;
+    bulk_upsert_in_tx(&mut tx, &rows, now).await?;
     let mut counts = Counts {
         written: rows.len(),
         removed: 0,
@@ -103,7 +102,7 @@ pub async fn ingest<T: FromFile>(
         counts.removed += prune::prune_scope_in_tx(&mut tx, T::TABLE, &[("file", &f.rel)], &keep)
             .await?
             .len();
-        file_checkpoint::record_file(&mut tx, &scope, f).await?;
+        file_checkpoint::record_file(&mut tx, &scope, f, now).await?;
     }
     // A file that is gone takes its rows, unless the whole product is
     // missing: then it was left out of this export, not emptied.

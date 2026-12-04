@@ -60,6 +60,7 @@ async fn fetch_uploads(raw: &Path, pb: &Path) -> Summary {
                 policy: RemotePolicy::default(),
                 control: &control,
                 sealer: None,
+                now: datalib_time::IsoOffsetTimestamp::now_local(),
                 kept: Default::default(),
             },
             &Uploads { client: &client },

@@ -42,6 +42,7 @@ async fn opts(work: &Path, db: &RawDb, sync: SyncFlags) -> FetchOptions {
         sync,
         progress: Progress::noop(),
         control: Default::default(),
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     }
 }
 

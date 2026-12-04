@@ -167,6 +167,7 @@ async fn try_run_with(
         progress: Default::default(),
         control,
         sealer: None,
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     });
     let summary = playback::scope(playback, download).await;
     if summary.is_ok() {
