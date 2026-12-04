@@ -522,7 +522,7 @@ mod tests {
                 sections: Vec::new(),
                 front: Default::default(),
                 edges: Vec::new(),
-                contacts: Vec::new(),
+                contact: None,
                 data_nodes: vec![thread],
                 filings: Vec::new(),
                 photos: Vec::new(),

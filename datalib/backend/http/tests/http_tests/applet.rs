@@ -91,7 +91,7 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
             sections: Vec::new(),
             front: Default::default(),
             edges: Vec::new(),
-            contacts: Vec::new(),
+            contact: None,
             data_nodes: vec![thread],
             filings: Vec::new(),
             photos: Vec::new(),

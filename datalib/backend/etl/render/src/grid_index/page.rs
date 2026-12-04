@@ -805,62 +805,61 @@ async fn put_filings(
     Ok(())
 }
 
-/// The people each document carries. A render store keeps each one's
-/// whole record under the document, two accounts of one person in one
-/// document being one row, the later winning; the grid index keeps a
-/// record once (`contact_records`).
+/// The card each document is, in `contact_records`: a render store's row
+/// is keyed by its document, the grid index's has a `record_id` its
+/// handles and numbers name.
 async fn put_contacts(
     conn: &mut SqliteConnection,
     store: Store,
     kept: &[&RenderedDocument],
     documents: &str,
 ) -> Result<()> {
-    let carried: Vec<(&str, &datalib_contact_schema::NormalizedContact)> = kept
+    let cards: Vec<(&str, &datalib_contact_schema::NormalizedContact)> = kept
         .iter()
-        .flat_map(|md| md.contacts.iter().map(|c| (md.document_uuid.as_str(), c)))
+        .filter_map(|md| Some((md.document_uuid.as_str(), md.contact.as_deref()?)))
         .collect();
-    replace_contacts(conn, store, documents, &carried).await
+    replace_contacts(conn, store, documents, &cards).await
 }
 
-/// The people the documents in the JSON array `documents` carry, replaced
-/// by `carried`, `(document_uuid, contact)`.
+/// The cards of the documents in the JSON array `documents`, replaced by
+/// `cards`, `(document_uuid, contact)`.
 pub(super) async fn replace_contacts(
     conn: &mut SqliteConnection,
     store: Store,
     documents: &str,
-    carried: &[(&str, &datalib_contact_schema::NormalizedContact)],
+    cards: &[(&str, &datalib_contact_schema::NormalizedContact)],
 ) -> Result<()> {
     for sql in store.delete_contacts() {
         sql.query()
             .bind(documents)
             .execute(&mut *conn)
             .await
-            .context("delete prior source contacts")?;
+            .context("delete the documents' prior contact records")?;
     }
-    if carried.is_empty() {
+    if cards.is_empty() {
         return Ok(());
     }
     match store {
-        Store::Index => contact_records::insert_page(conn, carried).await,
-        Store::Render => put_source_contacts(conn, carried).await,
+        Store::Index => contact_records::insert_page(conn, cards).await,
+        Store::Render => put_render_contact_records(conn, cards).await,
     }
 }
 
-async fn put_source_contacts(
+async fn put_render_contact_records(
     conn: &mut SqliteConnection,
-    carried: &[(&str, &datalib_contact_schema::NormalizedContact)],
+    cards: &[(&str, &datalib_contact_schema::NormalizedContact)],
 ) -> Result<()> {
-    let records = carried
+    let records = cards
         .iter()
         .map(|(md, c)| {
-            let json = serde_json::to_string(c).context("serialize a source contact")?;
+            let json = serde_json::to_string(c).context("serialize a contact record")?;
             Ok((*md, *c, json))
         })
         .collect::<Result<Vec<_>>>()?;
     values(
         conn,
-        sql_id!("etl.render.grid.upsert_source_contacts"),
-        "INSERT OR REPLACE INTO source_contacts \
+        sql_id!("etl.render.store.insert_contact_records"),
+        "INSERT INTO contact_records \
          (document_uuid, contact_key, source_id, name, contact_json)",
         5,
         "",
@@ -874,27 +873,7 @@ async fn put_source_contacts(
         },
     )
     .await
-    .context("insert source contacts")?;
-    let handles: Vec<(&str, &str, &str)> = carried
-        .iter()
-        .flat_map(|(md, c)| {
-            c.handles
-                .iter()
-                .filter_map(|h| h.handle.as_ref())
-                .map(move |h| (*md, c.key.as_str(), h.as_str()))
-        })
-        .collect();
-    values(
-        conn,
-        sql_id!("etl.render.grid.insert_source_contact_handles"),
-        "INSERT OR IGNORE INTO source_contact_handles (document_uuid, contact_key, handle)",
-        3,
-        "",
-        &handles,
-        |q, (md, key, handle)| q.bind(*md).bind(*key).bind(*handle),
-    )
-    .await
-    .context("insert source contact handles")?;
+    .context("insert the contact records")?;
     Ok(())
 }
 
@@ -1068,7 +1047,7 @@ mod tests {
     /// the page drops.
     fn earlier() -> Vec<RenderedDocument> {
         let mut a = with_messages("src", "md-a", &["a-1", "a-stale"]);
-        a.contacts = vec![person("riker", "Riker")];
+        a.contact = Some(Box::new(person("riker", "Riker")));
         vec![
             a,
             with_messages("src", "md-old", &["moving"]),
@@ -1077,12 +1056,12 @@ mod tests {
     }
 
     /// The page: a re-render of `md-a` that drops a row and changes one,
-    /// a new `md-b` carrying the same person and a container, `md-c`
+    /// a new `md-b` that is a card and holds a container, `md-c`
     /// taking a row over from `md-old`, and `md-gone` with no rows left.
     fn page() -> Vec<RenderedDocument> {
         let mut a = with_messages("src", "md-a", &["a-1", "a-2"]);
         a.rows[1].author = Some("a changed author".into());
-        a.contacts = vec![person("riker", "Will Riker")];
+        a.contact = Some(Box::new(person("riker", "Will Riker")));
         a.edges = vec![EdgeRow {
             edge_uuid: "e-1".into(),
             src_document_uuid: "md-a".into(),
@@ -1093,7 +1072,7 @@ mod tests {
             kind: 1,
         }];
         let mut b = with_messages("src", "md-b", &["b-1"]);
-        b.contacts = vec![person("riker", "Will Riker"), person("troi", "Deanna Troi")];
+        b.contact = Some(Box::new(person("troi", "Deanna Troi")));
         b.data_nodes = vec![node("md-b", "n-bridge")];
         b.filings = vec![FilingRow::new("md-b", "b-1", "n-bridge")];
         let c = with_messages("src", "md-c", &["moving"]);

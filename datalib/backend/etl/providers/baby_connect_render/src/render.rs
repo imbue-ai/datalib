@@ -208,7 +208,7 @@ pub fn build(
         sections,
         front,
         edges: Vec::new(),
-        contacts: Vec::new(),
+        contact: None,
         data_nodes: vec![kid_node],
         filings: Vec::new(),
         photos: Vec::new(),

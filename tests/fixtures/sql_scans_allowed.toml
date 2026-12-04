@@ -53,21 +53,6 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.render.grid.delete_uncarried_contact_records */ DELETE FROM contact_record_handles WHERE NOT EXISTS (SELECT 1 FROM document_contacts d INDEXED BY document_contacts_by_record WHERE d.record_id = contact_record_handles.record_id)"
-files = ["*/unified_grid_and_search_index/db.sqlite"]
-why = "Once per pass that changed anything: records no document carries any more, in tables of one row per distinct record, or per handle of one."
-
-[[scan]]
-statement = "/* sql:etl.render.grid.delete_uncarried_contact_records */ DELETE FROM contact_record_numbers WHERE NOT EXISTS (SELECT 1 FROM document_contacts d INDEXED BY document_contacts_by_record WHERE d.record_id = contact_record_numbers.record_id)"
-files = ["*/unified_grid_and_search_index/db.sqlite"]
-why = "Once per pass that changed anything: records no document carries any more, in a table of one row per number a record writes with no country code."
-
-[[scan]]
-statement = "/* sql:etl.render.grid.delete_uncarried_contact_records */ DELETE FROM contact_records WHERE NOT EXISTS (SELECT 1 FROM document_contacts d INDEXED BY document_contacts_by_record WHERE d.record_id = contact_records.record_id)"
-files = ["*/unified_grid_and_search_index/db.sqlite"]
-why = "Once per pass that changed anything: records no document carries any more, in tables of one row per distinct record, or per handle of one."
-
-[[scan]]
 statement = "/* sql:pdf.prune_unnamed.delete_pdf_documents */ DELETE FROM pdf_documents WHERE blake3 NOT IN (SELECT blake3 FROM pdf_paths)"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, after the scan: rows for PDFs no path names any more, in tables of one row per PDF."

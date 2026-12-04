@@ -551,7 +551,6 @@ async fn every_wire_field_survives_the_round_trip() {
         .modified_at(Some("2026-06-03T09:30:00-07:00".to_string()))
         .author(Some("Jean-Luc Picard".to_string()))
         .author_handle(Some("email:picard@enterprise.org".to_string()))
-        .contact(Some("Jean-Luc Picard".to_string()))
         .email(Some("picard@enterprise.org".to_string()))
         .phone(Some("+1 202 555 0101".to_string()))
         .name(Some("Captain's Log".to_string()))
@@ -627,7 +626,13 @@ async fn every_wire_field_survives_the_round_trip() {
     for key in not_the_repos {
         assert!(wire.get(key).is_none(), "{key}: {wire}");
     }
+    // Set from the card `contact_records` holds for the row's document,
+    // which this one has none of.
+    let not_the_rows = ["contact"];
     for (key, value) in wire.as_object().unwrap() {
+        if not_the_rows.contains(&key.as_str()) {
+            continue;
+        }
         let blank = value.is_null() || value.as_str().is_some_and(str::is_empty);
         assert!(
             !blank,

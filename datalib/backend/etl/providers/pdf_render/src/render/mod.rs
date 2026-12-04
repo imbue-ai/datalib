@@ -335,7 +335,7 @@ fn render_one(
         rows,
         sections,
         edges: Vec::new(),
-        contacts: Vec::new(),
+        contact: None,
         data_nodes: vec![node],
         filings: folders.filings,
         photos: Vec::new(),

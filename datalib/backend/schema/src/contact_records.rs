@@ -1,16 +1,16 @@
-// People as sources describe them (`NormalizedContact`, in
-// `datalib_contact_schema`), carried by the document that saw them, the
-// way a document carries its edges: a re-render replaces its own rows,
-// and a person mentioned in many documents has a row in each. Both tables
-// are a render store's; the grid index keeps each record once
+// The person or group a document is the card of, as its source describes
+// them (`NormalizedContact`, in `datalib_contact_schema`), one row per
+// card a render store holds: a re-render replaces its document's row, as
+// it does the document's edges. The grid index keeps a table of the same
+// name with a `record_id` of its own, which its handles name
 // (`etl/render/src/grid_index/contact_records.rs`).
 
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
-#[portable_table(table = "source_contacts", primary_key = "document_uuid, contact_key")]
-pub struct SourceContactRow {
+#[portable_table(table = "contact_records", primary_key = "document_uuid")]
+pub struct ContactRecordRow {
     #[col(sql = "VARCHAR(96)")]
     pub document_uuid: String,
     /// The source's own id for the person: `NormalizedContact::key`.
@@ -22,7 +22,7 @@ pub struct SourceContactRow {
     #[col(sql = "TEXT")]
     pub name: Option<String>,
     /// The whole `NormalizedContact`, as JSON, so the type can grow without
-    /// a column per field.
+    /// a column per field. Its handles are in it; no table repeats them.
     #[col(sql = "TEXT")]
     pub contact_json: String,
 }

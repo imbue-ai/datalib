@@ -158,7 +158,7 @@ impl Out<'_> {
             sections,
             front,
             edges: Vec::new(),
-            contacts: Vec::new(),
+            contact: None,
             data_nodes,
             filings: Vec::new(),
             photos: Vec::new(),

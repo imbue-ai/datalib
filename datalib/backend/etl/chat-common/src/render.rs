@@ -448,7 +448,7 @@ fn render_one(
         sections,
         front: front(profile, chat, doc),
         edges,
-        contacts: Vec::new(),
+        contact: None,
         data_nodes: tree.data_nodes,
         filings: tree.filings,
         photos: Vec::new(),
@@ -1284,7 +1284,7 @@ fn put_people_and_terms(chat: &NormalizedChat, doc: &NormalizedDoc, rows: &mut [
             );
             let members = chat.named_after.iter().filter_map(|p| {
                 RowPerson::new(
-                    PersonRole::Member,
+                    PersonRole::Subject,
                     handle_text(p.handle.as_ref()),
                     shown_name(p.handle.as_ref(), &p.shown),
                 )

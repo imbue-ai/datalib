@@ -231,9 +231,9 @@ A grid draws a chip from an `identity` typed cell,
   (`author_ref`, built by `columns.rs::author_identity` from
   `grid_rows.author_handle`), and so is its Contact column on a
   contact's own row (`contact_ref`, built by
-  `columns.rs::contact_identity` from `grid_rows.contact`, `email` and
+  `columns.rs::contact_identity` from the row's name, `email` and
   `phone`, else any handle `contact_record_handles` holds for the
-  contact). An identity cell whose `id` is no handle is drawn as plain
+  contact, on a row whose document `contact_records` holds a card for). An identity cell whose `id` is no handle is drawn as plain
   text: a group of contacts.
   One whose `id` is a `datalib:contact_page/` URI, a person whose card
   has no handle, is drawn as that page's chip ([below](#a-contacts-page))

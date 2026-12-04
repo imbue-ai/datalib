@@ -22,6 +22,7 @@ use datalib_contact_schema::NormalizedContact;
 use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 
+use datalib_schema::contact_records::DDL as CONTACT_RECORDS_DDL;
 use datalib_schema::documents::DDL as DOCUMENTS_DDL;
 use datalib_schema::edges::DDL as EDGES_DDL;
 use datalib_schema::grid_rows::DDL as GRID_ROWS_DDL;
@@ -30,8 +31,6 @@ use datalib_schema::problems::{
 };
 use datalib_schema::render_cursor::{RenderCursorRow, DDL as RENDER_CURSOR_DDL};
 use datalib_schema::render_inputs::{DDL as RENDER_INPUTS_DDL, INDEX_DDL as RENDER_INPUTS_INDEX};
-use datalib_schema::source_contact_handles::DDL as SOURCE_CONTACT_HANDLES_DDL;
-use datalib_schema::source_contacts::DDL as SOURCE_CONTACTS_DDL;
 use datalib_schema::source_photos::DDL as SOURCE_PHOTOS_DDL;
 
 use crate::grid_index::{RenderedDocument, WriteLock};
@@ -447,8 +446,7 @@ pub(crate) fn store_tables() -> impl Iterator<Item = (&'static str, &'static str
         .chain(datalib_schema::drawings::DDL.iter())
         .chain(datalib_schema::folds::DDL.iter())
         .chain(datalib_schema::document_sizes::DDL.iter())
-        .chain(SOURCE_CONTACTS_DDL.iter())
-        .chain(SOURCE_CONTACT_HANDLES_DDL.iter())
+        .chain(CONTACT_RECORDS_DDL.iter())
         .chain(SOURCE_PHOTOS_DDL.iter())
         .chain(PROBLEMS_DDL.iter())
         .chain(ENTITY_ITEMS_DDL.iter())
@@ -1868,37 +1866,29 @@ fn index_facts(
     }
 }
 
-// `wanted` is a JSON array of document ids, bound as `?1`.
-/// The people each of the documents in the JSON array `wanted` carries,
-/// by document.
+/// The card each of the documents in the JSON array `wanted` (bound as
+/// `?1`) is, by document.
 async fn contacts_of(
     pool: &SqlitePool,
     wanted: &str,
-) -> Result<HashMap<String, Vec<NormalizedContact>>> {
-    let rows = group_by_document::<datalib_schema::source_contacts::SourceContactRow>(
-        pool,
-        sql!(
-            "etl.render.store.read_back_source_contacts",
-            "SELECT * FROM source_contacts \
-              WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
-              ORDER BY document_uuid, contact_key"
-        ),
-        "document_uuid",
-        wanted,
+) -> Result<HashMap<String, NormalizedContact>> {
+    let rows: Vec<datalib_schema::contact_records::ContactRecordRow> = sql!(
+        "etl.render.store.read_back_contact_records",
+        "SELECT * FROM contact_records \
+          WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
+          ORDER BY document_uuid"
     )
+    .query_as()
+    .bind(wanted)
+    .fetch_all(pool)
     .await
-    .context("read source contacts")?;
+    .context("read the contact records")?;
     rows.into_iter()
-        .map(|(md, rows)| {
-            let contacts = rows
-                .into_iter()
-                .map(|r| {
-                    serde_json::from_str(&r.contact_json).with_context(|| {
-                        format!("source contact {} of {}", r.contact_key, r.document_uuid)
-                    })
-                })
-                .collect::<Result<Vec<_>>>()?;
-            Ok((md, contacts))
+        .map(|r| {
+            let contact = serde_json::from_str(&r.contact_json).with_context(|| {
+                format!("contact record {} of {}", r.contact_key, r.document_uuid)
+            })?;
+            Ok((r.document_uuid, contact))
         })
         .collect()
 }
@@ -2227,7 +2217,7 @@ impl IndexedMarkdownStore {
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                         UNION
                         SELECT coalesce(to_document_uuid, from_document_uuid) AS document_uuid
-                          FROM dolt_diff_source_contacts
+                          FROM dolt_diff_contact_records
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                         UNION
                         SELECT coalesce(to_owner_uuid, from_owner_uuid) AS document_uuid
@@ -2369,9 +2359,7 @@ impl IndexedMarkdownStore {
                 let edges = edges_by_doc.remove(&md.document_uuid).unwrap_or_default();
                 let data_nodes = nodes_by_doc.remove(&md.document_uuid).unwrap_or_default();
                 let filings = filings_by_doc.remove(&md.document_uuid).unwrap_or_default();
-                let contacts = contacts_by_doc
-                    .remove(&md.document_uuid)
-                    .unwrap_or_default();
+                let contact = contacts_by_doc.remove(&md.document_uuid).map(Box::new);
                 let photos = photos_by_doc
                     .remove(&md.document_uuid)
                     .unwrap_or_default()
@@ -2405,7 +2393,7 @@ impl IndexedMarkdownStore {
                         .and_then(crate::front_matter::Front::from_json)
                         .unwrap_or_default(),
                     edges,
-                    contacts,
+                    contact,
                     data_nodes,
                     filings,
                     photos,
@@ -2416,12 +2404,12 @@ impl IndexedMarkdownStore {
         })
     }
 
-    /// The people each of `documents` carries, by document, and nothing
-    /// else of them: what the grid index reads to fill its contacts alone.
+    /// The card each of `documents` is, by document, and nothing else of
+    /// them: what the grid index reads to fill its contacts alone.
     pub fn contacts_matching(
         &self,
         documents: &[String],
-    ) -> Result<HashMap<String, Vec<NormalizedContact>>> {
+    ) -> Result<HashMap<String, NormalizedContact>> {
         blocking(contacts_of(&self.pool, &serde_json::to_string(documents)?))
     }
 
@@ -2721,7 +2709,7 @@ mod tests {
             sections: Vec::new(),
             front: Default::default(),
             edges: Vec::new(),
-            contacts: Vec::new(),
+            contact: None,
             data_nodes: Vec::new(),
             filings: Vec::new(),
             photos: Vec::new(),
@@ -2747,10 +2735,10 @@ mod tests {
     /// must still put every row and edge under its own document, in key
     /// order, and `only` must still drop the rest.
     #[test]
-    /// A document's people round-trip through the store with every field
-    /// they had, and a re-render that no longer names someone drops them —
-    /// rows and handles both — the way a re-render drops stale edges.
-    fn source_contacts_travel_with_their_document() {
+    /// A document's card round-trips through the store with every field
+    /// it had, and a re-render that is no card drops it, the way a
+    /// re-render drops stale edges.
+    fn a_contact_record_travels_with_its_document() {
         use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
         let td = tempfile::tempdir().unwrap();
         let st = store(td.path());
@@ -2762,22 +2750,9 @@ mod tests {
             ContactHandle::phone(Some("cell".into()), "(555) 010-1234"),
         ];
         let mut d = doc("a", "fp");
-        d.contacts = vec![riker.clone()];
+        d.contact = Some(Box::new(riker.clone()));
         st.put_document(&d).unwrap();
         st.commit("with riker").unwrap();
-        let handles = |st: &IndexedMarkdownStore| -> Vec<String> {
-            blocking(
-                test_sql!("SELECT handle FROM source_contact_handles ORDER BY handle")
-                    .query_scalar()
-                    .fetch_all(&st.pool),
-            )
-            .unwrap()
-        };
-        assert_eq!(
-            handles(&st),
-            ["email:riker@enterprise.org"],
-            "only a handle the source could normalize is looked up by"
-        );
         st.close();
 
         let rd = IndexedMarkdownStore::open_for_reading(td.path(), None)
@@ -2785,14 +2760,13 @@ mod tests {
             .expect("a committed store is readable");
         let pin = rd.pin().unwrap().clone();
         let docs = rd.documents_matching(None, &pin).unwrap();
-        assert_eq!(docs[0].contacts, vec![riker]);
+        assert_eq!(docs[0].contact.as_deref(), Some(&riker));
         rd.close();
 
         let st = store(td.path());
         st.put_document(&doc("a", "fp")).unwrap();
-        assert!(handles(&st).is_empty());
         let rows: i64 = blocking(
-            test_sql!("SELECT count(*) FROM source_contacts")
+            test_sql!("SELECT count(*) FROM contact_records")
                 .query_scalar()
                 .fetch_one(&st.pool),
         )

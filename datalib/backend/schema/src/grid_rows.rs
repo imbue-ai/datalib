@@ -128,13 +128,6 @@ pub struct GridRow {
     /// finds it through the search terms (a `from` term).
     #[col(sql = "VARCHAR(255)")]
     pub author_handle: Option<String>,
-    /// On a contact's own row (an address-book card, a LinkedIn
-    /// connection, a group of contacts): the name of the person or group
-    /// the row is about. What the grid's Contact chip is labelled with;
-    /// null on every other row. No key reads it: `with:` finds a card by
-    /// its name, its addresses and its numbers (its `About` terms).
-    #[col(sql = "VARCHAR(255)")]
-    pub contact: Option<String>,
     /// A contact's first email address, as the source wrote it. Null on
     /// every row that is not a contact.
     #[col(sql = "VARCHAR(255)")]

@@ -50,6 +50,7 @@ const RANKS: &[(&str, Rank)] = &[
     ("grid_rows_by_diff_status", Rank::Many),
     ("grid_rows_by_place", Rank::Some),
     ("grid_rows_by_author", Rank::Some),
+    ("grid_rows_by_author_last_digits", Rank::Some),
     ("grid_rows_in_document", Rank::Few),
     ("grid_rows_by_parent", Rank::Few),
     ("grid_rows_places", Rank::Few),

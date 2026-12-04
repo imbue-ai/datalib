@@ -171,7 +171,7 @@ fn render_one(
         // The page is about this person, so it carries them: the index
         // can then say who any of their handles is, and where their
         // photo is served from.
-        contacts: vec![with_photo_url(contact)],
+        contact: Some(Box::new(with_photo_url(contact))),
         data_nodes,
         filings,
         photos: Vec::new(),
@@ -633,7 +633,6 @@ fn build_grid_row(
         .item_count(Some(1))
         .created_at(contact.created_at.clone())
         .modified_at(contact.modified_at.clone())
-        .contact(Some(title.clone()))
         .email(first_value(contact, Medium::Email).map(str::to_string))
         .phone(first_value(contact, Medium::Phone).map(str::to_string))
         .name(Some(title))
@@ -1026,7 +1025,6 @@ mod tests {
             Some(row.uuid.as_str()),
             "the contact is the document"
         );
-        assert_eq!(row.contact.as_deref(), Some("Jean-Luc Picard"));
         assert_eq!(row.author, None, "nobody wrote a contact");
     }
 
@@ -1067,7 +1065,7 @@ mod tests {
         .unwrap();
         let urls: Vec<Option<String>> = got
             .iter()
-            .map(|r| r.contacts[0].photo_url.clone())
+            .map(|r| r.contact.as_ref().unwrap().photo_url.clone())
             .collect();
         assert_eq!(urls, [Some(address.clone()), None, None]);
         let page = |r: &RenderedDocument| join(&r.sections);
