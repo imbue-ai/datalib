@@ -87,8 +87,8 @@ pub enum Node {
 }
 
 impl Node {
-    /// `None` for anything that is no name of a node: a photo and a
-    /// handle live in no tree.
+    /// `None` for anything that is no name of a node: a photo, a handle
+    /// and a file live in no tree.
     pub fn parse(spelled: Option<&str>) -> Option<Node> {
         let Some(s) = spelled.filter(|s| !s.is_empty()) else {
             return Some(Node::Top);
@@ -100,7 +100,9 @@ impl Node {
             Name::Node { id } => Area::by_uuid(&id).map_or(Node::Uuid(id), Node::Area),
             Name::Doc { page, .. } => Node::Uuid(page),
             Name::Contact { id } => Node::Contact(id),
-            Name::Photo { .. } | Name::Handle(_) | Name::Annotation { .. } => return None,
+            Name::Photo { .. } | Name::Handle(_) | Name::Annotation { .. } | Name::File { .. } => {
+                return None
+            }
         })
     }
 }
@@ -230,7 +232,7 @@ pub fn home_level(entries: &[Entry], found: impl Fn(&str) -> Found) -> Vec<Child
 
 /// The node a link's target is, for listing what is under it; `None` for
 /// a target that holds nothing here (a step, a document, a photo, a
-/// contact, a handle).
+/// contact, a handle, a file).
 pub fn target_node(target: &Name) -> Option<Node> {
     match target {
         Name::Group { id } => Some(Node::Group(id.clone())),
@@ -241,6 +243,7 @@ pub fn target_node(target: &Name) -> Option<Node> {
         | Name::Photo { .. }
         | Name::Contact { .. }
         | Name::Annotation { .. }
+        | Name::File { .. }
         | Name::Handle(_) => None,
     }
 }
@@ -900,9 +903,9 @@ async fn find(s: &Index, config: &Sources, target: &str) -> anyhow::Result<Found
             let runs = config.applet_ids().any(|a| a == id);
             return Ok(there(runs, id == ANNOTATIONS_APPLET));
         }
-        Some(Name::Photo { .. } | Name::Handle(_) | Name::Annotation { .. }) => {
-            return Ok(Found::Leaf)
-        }
+        Some(
+            Name::Photo { .. } | Name::Handle(_) | Name::Annotation { .. } | Name::File { .. },
+        ) => return Ok(Found::Leaf),
         Some(Name::Contact { id }) => {
             return Ok(there(contact(&s.root, &id).await?.is_some(), false))
         }
