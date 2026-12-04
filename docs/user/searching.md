@@ -136,8 +136,8 @@ Slack workspace, a Discord server; also `org_name:`), and the id of any
 other column the grid shows (`created_at:`, …) but a contact card's name, email
 and phone: `with:` finds a card by any of those (below). These match the
 whole value as stored, case and all: `kind:Email`, not `kind:email`. A
-kind Datalib has since spelled another way still finds it by the old
-spelling: `kind:"Address book"` finds what is now `Address Book`. A
+kind Datalib has since written in other capitals still finds it by the
+old ones: `kind:"Address book"` finds what is now `Address Book`. A
 uuid is the one exception: 32 hex digits, with or without the four
 dashes, match the same uuid however it is written and however its
 source stored it, dashed or not, in capitals or not.

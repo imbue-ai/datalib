@@ -201,9 +201,11 @@ stamp, and the account each provider names are in
 `datalib_schema::kinds::Kind` constant, defined once by the crate that
 writes it: a source's own in its render crate's `kinds.rs`, a kind
 several sources write in the crate they share (AGENTS.md §"Name a closed
-set of strings"). The node of the same thing takes the same constant. A label is reworded in its
-one place, and its old spelling goes on `kinds::RESPELLED`, so a `kind:`
-search a person typed or saved under it finds the new one. Every kind is
+set of strings"). The node of the same thing takes the same constant. A label is changed in its
+one place. `kind:` compares exactly, so that `grid_rows_by_kind`
+answers it, and a label put in other capitals keeps its old spelling on
+`kinds::RESPELLED`, so a `kind:` a person typed or saved under it finds
+the new one; a label renamed outright gets no such entry. Every kind is
 in title case (`Address Book`, `Slack Workspace`), the product's own
 capitals kept (`GitHub PR`).
 

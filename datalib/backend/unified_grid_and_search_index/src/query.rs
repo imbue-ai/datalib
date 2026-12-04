@@ -707,9 +707,9 @@ mod tests {
     /// spelling.
     #[test]
     fn a_kind_s_old_spelling_matches_its_new_one() {
-        let q = parse_query(r#"kind:"Address book" -kind:"Google Chat Chat""#);
+        let q = parse_query(r#"kind:"Address book" -kind:"Lightroom keyword""#);
         assert_eq!(kept(&q, col("kind")), ["Address Book"]);
-        assert_eq!(q.terms[1].value, "Google Chat");
+        assert_eq!(q.terms[1].value, "Lightroom Keyword");
     }
 
     /// `source_id:` was the key's name before `source:`; a saved query or

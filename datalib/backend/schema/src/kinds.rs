@@ -94,15 +94,16 @@ impl Kind {
     }
 }
 
-/// Kinds an earlier build spelled another way, the old spelling first. A
-/// `kind:` a person typed, or saved in a search, in the old spelling finds
-/// the kind by its new one ([`current_spelling`]).
+/// Kinds an earlier build spelled in other capitals, the old spelling
+/// first. `kind:` compares exactly, so that `grid_rows_by_kind` answers it,
+/// and a `kind:` a person typed or saved in the old spelling finds the
+/// kind by its new one ([`current_spelling`]). A kind renamed outright is
+/// not here: its old name finds nothing.
 const RESPELLED: &[(&str, &str)] = &[
     ("Address book", "Address Book"),
     ("Contact group", "Contact Group"),
     ("GitHub repository", "GitHub Repository"),
     ("GitLab project", "GitLab Project"),
-    ("Google Chat Chat", "Google Chat"),
     ("Granola invitation", "Granola Invitation"),
     ("Granola meeting", "Granola Meeting"),
     ("Granola notes", "Granola Notes"),
@@ -175,7 +176,6 @@ mod tests {
     #[test]
     fn an_old_spelling_finds_the_new_one() {
         assert_eq!(current_spelling("Address book"), "Address Book");
-        assert_eq!(current_spelling("Google Chat Chat"), "Google Chat");
         assert_eq!(current_spelling("Slack Message"), "Slack Message");
         for (old, new) in RESPELLED {
             assert_eq!(current_spelling(new), *new, "{old} -> {new}");

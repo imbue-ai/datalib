@@ -496,7 +496,7 @@ fn contacts() -> Result<Vec<Document>> {
     let profile = ContactRenderProfile {
         provider: Provider::Contacts,
         source_label: "Contacts".into(),
-        contact_kind: datalib_schema::kinds::Kind::new("Contact"),
+        contact_kind: datalib_etl_contact_common::kinds::CONTACT,
         contact_entity_kind: "contact",
         render_version: 1,
     };
