@@ -161,6 +161,17 @@ Sheet, a deck and a Doc shared with the account): the first run made 4
 captures with 4 exports and 17 images in 58 s, and the second run owed
 nothing.
 
+The shortcut listing was checked on a real account on 2026-12-04, with
+five shortcuts in My Drive: to a Doc the account owns, to a Doc shared
+with it that is in no folder it can see, to a Doc in a shared drive whose
+folder it cannot see, and to a folder. Drive returned all five, each
+with one `parent` and `shortcutDetails.targetId`. The shared Doc and the
+shared-drive Doc then sat in the shortcuts' folder, the owned Doc was
+filed under its shortcut's folder too, and after one shortcut was moved
+to the trash, the next run took its Doc out of that folder. A run with
+nothing changed captured nothing. A shortcut kept inside a shared drive
+was not tried.
+
 **Why nothing is re-fetched for a version already held.** An export is
 not byte-stable: two exports of one version differ in their zip
 timestamps. A second capture of an unchanged file would store a second
