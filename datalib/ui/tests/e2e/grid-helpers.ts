@@ -8,7 +8,13 @@
 // as `data-key`; those helpers are further down. Before writing a spec,
 // read docs/dev/testing.md §"Writing a spec that does not flake".
 
-import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  type APIRequestContext,
+  type Dialog,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 
 /// The search grid's rows, wherever it is on the page.
 // The containers layout: the tabs down the side, and the cards the
@@ -353,6 +359,11 @@ export const MANAGE_WITH_CONFIG = "/sourcesView():1.6/configView()";
 /// syncs that is several seconds, past the default five.
 export const SAVE_ANSWERED = 15_000;
 
+/// How long a Reset may take to answer: the server waits up to ten
+/// seconds for the loop to empty the steps (`WIPE_WAIT`) before it says
+/// it will finish later.
+export const RESET_ANSWERED = 15_000;
+
 /// How long the sources card may take to draw and load its rows after a
 /// navigation. Each sandboxed spec is a project of its own, so its first
 /// page is a cold browser's, and the first four start together on a
@@ -458,11 +469,14 @@ export function rowMenuEntry(page: Page, row: Locator, entry: string | RegExp) {
   };
 }
 
-/// Pick a Manage row's menu entry and wait for what it does, retrying the
-/// pair. A save remounts the table, and a menu opened on a row the grid
-/// is about to replace closes with it, so one attempt is a race. `effect`
-/// already visible means an earlier attempt landed, so nothing is picked
-/// twice.
+/// Pick a Manage row's menu entry and wait for what the click shows,
+/// retrying the pair. A save remounts the table, and a menu opened on a
+/// row the grid is about to replace closes with it, so one attempt is a
+/// race. `effect` already visible means an earlier attempt landed, so
+/// nothing is picked twice. `effect` has to be something the page shows
+/// without waiting on the server, such as a dialog or a card: an attempt
+/// gives it two seconds. For an entry that asks before it writes, use
+/// `pickRowMenuAndConfirm`.
 export async function pickRowMenu(
   page: Page,
   row: Locator,
@@ -482,6 +496,47 @@ export async function pickRowMenu(
     timeout: 15_000,
     intervals: [250, 500, 1_000],
   });
+}
+
+/// Pick a Manage row's menu entry that asks a confirm before it writes
+/// (Remove, Reset), accept the confirm, and return its question. Only
+/// the pick is retried, and only until the confirm is asked: the page
+/// asks it before sending anything, so once it is asked the entry ran.
+/// What the entry writes is then the server's to answer, which can take
+/// longer than an attempt; wait for that after this returns, with
+/// `SAVE_ANSWERED` or `RESET_ANSWERED`.
+export async function pickRowMenuAndConfirm(
+  page: Page,
+  row: Locator,
+  entry: string | RegExp,
+): Promise<string> {
+  const asked: string[] = [];
+  const accept = (dialog: Dialog) => {
+    asked.push(dialog.message());
+    void dialog.accept();
+  };
+  page.on("dialog", accept);
+  try {
+    await expect(
+      async () => {
+        if (asked.length > 0) return;
+        await page.keyboard.press("Escape");
+        const option = await rowMenuEntry(page, row, entry).open();
+        await option.click({ timeout: 2_000 });
+        await expect
+          .poll(() => asked.length, { message: "the entry asked no confirm", timeout: 2_000 })
+          .toBeGreaterThan(0);
+      },
+      `${String(entry)} never asked to confirm`,
+    ).toPass({
+      timeout: 15_000,
+      intervals: [250, 500, 1_000],
+    });
+  } finally {
+    page.off("dialog", accept);
+  }
+  expect(asked, `${String(entry)} asked more than once`).toHaveLength(1);
+  return asked[0];
 }
 
 /// One drawing of a Pipeline row: every cell a spec reads, taken in one
