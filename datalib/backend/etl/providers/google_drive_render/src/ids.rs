@@ -12,6 +12,8 @@ pub const KIND_COMMENT: &str = "comment";
 pub const KIND_REPLY: &str = "reply";
 pub const KIND_FOLDER: &str = "folder";
 pub const KIND_DRIVE: &str = "drive";
+pub const KIND_USER: &str = "user";
+pub const KIND_PEOPLE: &str = "people";
 
 const IDS: Minter = Minter::new(ID_NAMESPACE, RecordStampPrecision::Millis);
 
@@ -30,6 +32,17 @@ pub fn folder(source_id: &str, folder_id: &str) -> Identity {
 /// kind is what keeps the two apart.
 pub fn drive(source_id: &str, drive_id: &str) -> Identity {
     IDS.mint(source_id, KIND_DRIVE, drive_id.to_string(), None)
+}
+
+/// The account's card, by the handle it goes by. No stamp: a person
+/// carries no time of their own.
+pub fn user(source_id: &str, handle: &str) -> Identity {
+    IDS.mint(source_id, KIND_USER, handle.to_string(), None)
+}
+
+/// The source's one `People` place.
+pub fn people(source_id: &str) -> Identity {
+    IDS.mint(source_id, KIND_PEOPLE, String::new(), None)
 }
 
 /// `comment_key` is the raw store's, `{file}#{comment}`.
@@ -64,6 +77,8 @@ mod tests {
             file("src", "1Log"),
             folder("src", "0Logs"),
             drive("src", "0Eng"),
+            user("src", "email:picard@enterprise.test"),
+            people("src"),
             comment("src", "1Log#AAA", at),
             reply("src", "1Log#AAA#BBB", at),
         ] {

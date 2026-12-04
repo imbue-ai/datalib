@@ -440,10 +440,10 @@ impl<'a> RenderCtx<'a> {
         self.end_render_unit(render_unit_key, RenderUnitEnd::Failed(why))
     }
 
-    /// A containers unit [`Self::emit_containers`] declared keeps that word:
-    /// it reads whole tables, so the driver's stale set names it, and a
+    /// A unit [`Self::declare_whole_tables`] declared keeps that word: it
+    /// reads whole tables, so the driver's stale set names it, and a
     /// renderer that declares every stale key it has no rows for as built
-    /// from nothing would otherwise keep containers that went.
+    /// from nothing would otherwise keep what went.
     fn end_render_unit(&self, render_unit_key: &str, end: RenderUnitEnd<'_>) -> Result<()> {
         let from_nothing = matches!(end, RenderUnitEnd::Read(inputs) if inputs.is_empty());
         if from_nothing && self.containers.lock().unwrap().contains(render_unit_key) {
@@ -504,13 +504,21 @@ impl<'a> RenderCtx<'a> {
                 unit.render_version,
             ))?;
         }
+        self.declare_whole_tables(unit)?;
+        Ok(true)
+    }
+
+    /// `unit` was built from the whole of each table it reads, emitted
+    /// or not; what it held and did not emit goes. It keeps that word
+    /// against a later declaration of its key as built from nothing.
+    pub fn declare_whole_tables(&self, unit: &Containers<'_>) -> Result<()> {
         let inputs: Vec<Input> = unit.reads.iter().map(|t| Input::whole_table(*t)).collect();
         self.declare_render_unit(unit.render_unit_key, &inputs)?;
         self.containers
             .lock()
             .unwrap()
             .insert(unit.render_unit_key.to_string());
-        Ok(true)
+        Ok(())
     }
 
     /// What this run could not do with raw entities, before it knew

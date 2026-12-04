@@ -43,7 +43,9 @@ use crate::unsupported;
 /// v10: an image is linked by its key, held or not.
 /// v11: a Doc carries no record of its commenters; its own row names the
 ///     account's address.
-pub const RENDER_VERSION: u32 = 11;
+/// v12: the account is one card under the source's `People`, and a Doc's
+///     row no longer names it.
+pub const RENDER_VERSION: u32 = 12;
 
 pub const SOURCE_LABEL: &str = "Google Drive";
 
@@ -163,7 +165,7 @@ pub fn render_doc(
         problems.push(problem_row(Some(&file.id.uuid), Outcome::Nulled, p));
     }
 
-    let mut doc = RenderedDocument {
+    let doc = RenderedDocument {
         text_hash_blake3: None,
         document_uuid: file.id.uuid.clone(),
         source_id: source_id.to_string(),
@@ -180,7 +182,6 @@ pub fn render_doc(
         photos: Vec::new(),
         problems,
     };
-    doc.name_account(file.me.as_slice())?;
     Ok(doc)
 }
 
@@ -266,19 +267,7 @@ struct FileFacts {
 impl FileFacts {
     fn of(source_id: &str, file_id: &str, entry: &Value, native: &Value) -> Self {
         let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
-        let users = || {
-            entry
-                .get("owners")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .chain(entry.get("lastModifyingUser"))
-                .chain(entry.get("sharingUser"))
-        };
-        let me = users()
-            .filter(|u| u.get("me").and_then(Value::as_bool) == Some(true))
-            .find_map(|u| u.get("emailAddress").and_then(Value::as_str))
-            .and_then(Handle::email);
+        let me = crate::store::account_of(entry).map(|a| a.handle);
         let owner = entry.get("owners").and_then(|o| o.get(0)).and_then(|o| {
             let name = s(o, "displayName")?;
             let handle = o

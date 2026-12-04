@@ -2,6 +2,17 @@
 source: datalib/backend/datalib_step/tests/step_tests/index_text.rs
 expression: text
 ---
+=== google-drive 00000000-0000-8555-8237-96f7d7563dd9 Jean-Luc Picard
+--- chunk 0
+title: Jean-Luc Picard | text: Source: Google Drive
+Group: People
+
+# Jean-Luc Picard <picard@enterprise.starfleet>
+
+Email:
+
+picard@enterprise.starfleet
+
 === google-drive 00000000-0000-855b-b800-796e1b9e77f3 Warp core maintenance schedule
 --- chunk 0
 title: Warp core maintenance schedule | text: Source: Google Drive
