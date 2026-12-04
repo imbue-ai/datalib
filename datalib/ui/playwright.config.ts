@@ -184,6 +184,7 @@ locks = ["index"]
 group = "unified_grid_and_search_index"
 id = "unified_grid_and_search_index"
 command = "'${APPLET_BIN}' unified_grid_and_search_index"
+network = "any"
 `,
   );
   const index = path.join(root, "unified_grid_and_search_index");
@@ -206,10 +207,12 @@ function contactsRoot(prefix: string): string {
 [[applets]]
 id = "datalib_contacts"
 command = "'${APPLET_BIN}' datalib_contacts"
+network = "none"
 
 [[applets]]
 id = "datalib_annotations"
 command = "'${APPLET_BIN}' datalib_annotations"
+network = "none"
 `,
   );
   return root;

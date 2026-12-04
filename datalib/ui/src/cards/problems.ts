@@ -33,6 +33,8 @@ export function problemLabel(p: Pick<DocProblem, "field" | "reason" | "rule">): 
       return `${what} is set, but another setting takes its place, so it does nothing`;
     case "no_document":
       return "this document did not render again, though its rows are still upstream; this is the last rendering";
+    case "network_refused":
+      return `a program of this step tried to reach the network, which the step may not, and was refused${p.field ? `: ${p.field}` : ""}`;
     case "noted":
       return `${what}: a finding, nothing lost`;
     default:
