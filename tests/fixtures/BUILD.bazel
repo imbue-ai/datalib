@@ -272,7 +272,8 @@ genrule(
             "datalib/backend/etl/providers/claude_code/tests/fixtures/claude_code_tng",
             # Codex: a `~/.codex` home (arg 28, appended likewise).
             "datalib/backend/etl/providers/codex/tests/fixtures/codex_tng",
-            # Calendar: two `.ics` calendars (arg 29, appended likewise).
+            # Calendar: two `.ics` calendars (arg 29, appended likewise);
+            # its sibling `google_calendar_tng/` is the Google source.
             "datalib/backend/etl/providers/calendar/tests/fixtures/calendar_tng",
             # Google Drive: the JSON spec the synthesizer expands (arg 30,
             # appended likewise).
@@ -375,7 +376,8 @@ _TNG_FIXTURE_ARGS = [
     "datalib/backend/etl/providers/claude_code/tests/fixtures/claude_code_tng",
     # Codex (arg 28, appended likewise).
     "datalib/backend/etl/providers/codex/tests/fixtures/codex_tng",
-    # Calendar (arg 29, appended likewise).
+    # Calendar (arg 29, appended likewise), and its sibling
+    # `google_calendar_tng/`.
     "datalib/backend/etl/providers/calendar/tests/fixtures/calendar_tng",
     # Google Drive: the JSON spec the synthesizer expands (arg 30).
     "datalib/backend/etl/providers/google_drive/tests/fixtures/google_drive_tng/tng.json",

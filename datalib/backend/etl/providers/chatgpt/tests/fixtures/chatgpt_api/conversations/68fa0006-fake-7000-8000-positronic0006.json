@@ -1,0 +1,82 @@
+{
+  "title": "Away Team Roster for the Risa Survey",
+  "create_time": 12648816000.0,
+  "update_time": 12648816060.0,
+  "conversation_id": "68fa0006-fake-7000-8000-positronic0006",
+  "is_archived": false,
+  "is_starred": false,
+  "default_model_slug": "gpt-5",
+  "gizmo_id": "g-p-fake1701awayteamprep",
+  "gizmo_type": "snorlax",
+  "conversation_template_id": "g-p-fake1701awayteamprep",
+  "current_node": "msg-fake-away-0002",
+  "mapping": {
+    "client-created-root": {
+      "id": "client-created-root",
+      "message": null,
+      "parent": null,
+      "children": [
+        "msg-fake-away-0001"
+      ]
+    },
+    "msg-fake-away-0001": {
+      "id": "msg-fake-away-0001",
+      "message": {
+        "id": "msg-fake-away-0001",
+        "author": {
+          "role": "user",
+          "name": null,
+          "metadata": {}
+        },
+        "create_time": 12648816000.0,
+        "update_time": null,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Using the survey briefing in this project, propose an away team of four for the Risa survey."
+          ]
+        },
+        "status": "finished_successfully",
+        "end_turn": true,
+        "weight": 1.0,
+        "metadata": {},
+        "recipient": "all",
+        "channel": null
+      },
+      "parent": "client-created-root",
+      "children": [
+        "msg-fake-away-0002"
+      ]
+    },
+    "msg-fake-away-0002": {
+      "id": "msg-fake-away-0002",
+      "message": {
+        "id": "msg-fake-away-0002",
+        "author": {
+          "role": "assistant",
+          "name": null,
+          "metadata": {}
+        },
+        "create_time": 12648816060.0,
+        "update_time": null,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Commander Riker to lead, Lieutenant Worf for security, Dr. Crusher for the medical survey, and Lieutenant Commander La Forge for the sensor relay. Counselor Troi could replace Dr. Crusher if first contact with the Risians is expected."
+          ]
+        },
+        "status": "finished_successfully",
+        "end_turn": true,
+        "weight": 1.0,
+        "metadata": {
+          "model_slug": "gpt-5",
+          "gizmo_id": "g-p-fake1701awayteamprep"
+        },
+        "recipient": "all",
+        "channel": null
+      },
+      "parent": "msg-fake-away-0001",
+      "children": []
+    }
+  }
+}

@@ -15,6 +15,10 @@ Data  [area]
       Bridge Operations  [Project] · document
         - Klingon Diplomatic Greeting Drafting  (Chat)
   chatgpt-api  [data]
+    ChatGPT Project  [ChatGPT Project]
+      - Away Team Roster for the Risa Survey  (Chat)
+    Custom GPT  [Custom GPT]
+      - Locate Commander Riker  (Chat)
     Sonnet on a Cat Named Spot  [Chat] · document
     Polynomial Fit for Sensor Calibration  [Chat] · document
     I have been reviewing the Daystrom Institute archives on subspace harmonic stabilization, and I'm increasingly convinced that our current dilithium recrystallization approach is a dead end for sustained warp 9+ travel. The original Cochrane equations assume a near-uniform subspace medium, but the Romulan border surveys from stardate 41153 onward show clear evidence of localized subspace shear that the standard recrystallization lattice cannot absorb without micro-fractures propagating along the c-axis. I've been sketching out an alternative: a layered dilithium/trilithium composite with an active feedback loop driven by the warp coil sensor array, similar in spirit to the adaptive optics work the Vulcan Science Academy published last year. The catch is that trilithium is wildly unstable above 1.8K, so we'd need a containment field two orders of magnitude tighter than anything currently flying. Before I take this to Geordi, I want a sanity check from someone who isn't on the engineering team. Does any of this have legs, or am I chasing a phantom?  [Chat] · document
@@ -63,9 +67,13 @@ Data  [area]
   notion  [data]
     People  [People]
       - Jean-Luc Picard  (Contact)
+    Starfleet Command  [Notion Page]
+      Prime Directive Briefing  [Notion Page] · document
     Bridge Operations Handbook  [Notion Page] · document
       - Make it so.  (Notion Comment Thread)
       - Recommend we lower sensor gain to avoid tipping off the Romulans.  (Notion Comment Thread)
+      Crew Manifest  [Notion database]
+        Data  [Notion Page] · document
       Incident Log: Stardate 47988.1  [Notion Page] · document
       Shift Roster  [Notion Page] · document
   beeper  [data]
@@ -334,6 +342,12 @@ Data  [area]
     Ready room: Lieutenant Barclay  [Granola meeting] · document
     Engineering status: warp core  [Granola meeting] · document
     Senior staff: the Dyson sphere  [Granola meeting] · document
+  google-calendar  [data]
+    People  [People]
+      - picard@enterprise.starfleet  (Contact)
+    picard@enterprise.starfleet  [Calendar]
+      - Captain's holiday  (Event)
+      - Senior staff briefing: the Risa survey  (Event)
 Applets  [area]
   Contacts  [applet]
   Annotations  [applet]
@@ -456,6 +470,10 @@ Manage  [area]
       render_markdown  [step]
       embed  [step]
     granola  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    google-calendar  [group]
       ingest  [step]
       render_markdown  [step]
       embed  [step]

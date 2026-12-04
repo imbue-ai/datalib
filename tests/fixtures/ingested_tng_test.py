@@ -1048,6 +1048,33 @@ class IngestedTngPipelineTest(unittest.TestCase):
             out[source] = self._count(store, "grid_rows")
         return out
 
+    def _render_units_never_emitting(self) -> list[str]:
+        """Each render unit that recorded what it read but emitted no
+        document and no node in any source of its type, as `type|unit`.
+        A diff group's unit for a document that did not change emits
+        nothing by design, so the diff groups are left out."""
+        config = tomllib.loads((self.workspace / "dag.toml").read_text())
+        types = {g["id"]: g["type"] for g in config["groups"] if "type" in g}
+        emitted: dict[tuple[str, str], bool] = {}
+        for store in sorted(
+            self.workspace.glob("*/render_markdown/indexed_markdown.doltlite_db")
+        ):
+            source = store.parent.parent.name
+            if source in DIFF_GROUPS:
+                continue
+            for line in self._query(
+                store,
+                "SELECT k || '|' || (EXISTS (SELECT 1 FROM rendered_nodes n "
+                "WHERE n.render_unit_key = k) OR EXISTS (SELECT 1 FROM documents d "
+                "WHERE d.render_unit_key = k)) "
+                "FROM (SELECT DISTINCT render_unit_key AS k FROM render_inputs);",
+            ):
+                unit, did = line.rsplit("|", 1)
+                key = (types[source], unit)
+                emitted[key] = emitted.get(key, False) or did == "1"
+        self.assertNotEqual(emitted, {}, "the render stores recorded no render unit")
+        return sorted(f"{t}|{u}" for (t, u), did in emitted.items() if not did)
+
     def _whatsapp_attachments(self) -> tuple[list[str], list[str]]:
         """WhatsApp's rendered attachments, as (held, not held).
 
@@ -1394,6 +1421,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "facebook|facebook:name/Jean-Luc Picard",
                 "github|github:jlpicard",
                 "gitlab|gitlab:gitlab.com/jlpicard",
+                "google-calendar|email:picard@enterprise.starfleet",
                 "google-drive|email:picard@enterprise.starfleet",
                 "google-takeout|email:picard@enterprise.starfleet",
                 "granola|email:picard@enterprise.starfleet",
@@ -1471,6 +1499,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "facebook",
                 "github",
                 "gitlab",
+                "google-calendar",
                 "google-drive",
                 "linkedin",
                 "notion",
@@ -2055,6 +2084,16 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertNotEqual(stores, {}, "every rendering source must write a store")
         for source, rows in stores.items():
             self.assertGreater(rows, 0, f"{source}'s render store holds no rows")
+        # A render unit that reads a whole table to make containers (a
+        # ChatGPT project, a Notion database, a calendar account's card)
+        # emits nothing when the corpus has no rows of that shape, and
+        # then its code runs on every build and is checked by none. Each
+        # unit emits something in some source of its type.
+        self.assertEqual(
+            self._render_units_never_emitting(),
+            [],
+            "render units that emitted nothing in any source of their type",
+        )
         # A data node no document holds a row for has a row of its own in
         # the index alone (`document_uuid` null), so it is left out here.
         self.assertEqual(

@@ -259,10 +259,17 @@ pub fn card_node(profile: &ContactRenderProfile, doc: &ContactDoc, source_id: &s
     }
 }
 
+/// What a card is called: its name, else its key, a handle's by its value
+/// (the address, not `email:…`), else its document's id.
 fn display_or_id(doc: &ContactDoc) -> &str {
+    let key = doc.contact.key.as_str();
+    let key_shown = match Handle::parse(key) {
+        Some(_) => key.split_once(':').map_or(key, |(_, value)| value),
+        None => key,
+    };
     doc.contact
         .name()
-        .or(Some(doc.contact.key.as_str()).filter(|k| !k.is_empty()))
+        .or(Some(key_shown).filter(|k| !k.is_empty()))
         .unwrap_or(&doc.doc_uuid)
 }
 
@@ -722,6 +729,23 @@ mod tests {
             contact_entity_kind: "contact",
             render_version: 1,
         }
+    }
+
+    /// An account a source knows only by its address, as a calendar
+    /// knows its login, is called by the address, not by the handle's
+    /// stored spelling `email:…`.
+    #[test]
+    fn an_account_with_no_name_is_called_by_its_address() {
+        let account = crate::Account {
+            handle: Handle::email("picard@enterprise.starfleet").unwrap(),
+            name: None,
+        };
+        let (_, cards) = crate::account_directory(Some(&account), "cal", |_| crate::AccountIds {
+            people: "people".into(),
+            card: "card".into(),
+        });
+        let node = card_node(&mk_profile(), &cards[0], "cal");
+        assert_eq!(node.name.as_deref(), Some("picard@enterprise.starfleet"));
     }
 
     /// A card is read on its own inside its address book, a place, and

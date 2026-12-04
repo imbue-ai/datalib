@@ -799,6 +799,9 @@ pub const ENTITY_MARKDOWN: &str = "notion_page_markdown";
 pub const ENTITY_COMMENT: &str = "notion_official_comment";
 pub const ENTITY_USER: &str = "notion_user";
 pub const ENTITY_ANCHOR_BLOCK: &str = "notion_anchor_block";
+/// `GET /v1/databases/{id}`; its rows are the recorded pages whose parent
+/// names one of its data sources.
+pub const ENTITY_DATABASE: &str = "notion_database";
 /// `GET /v1/users/me`, one record.
 pub const ENTITY_SELF: &str = "notion_self";
 
