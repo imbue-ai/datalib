@@ -51,7 +51,8 @@ use datalib_sql::sql;
 ///     store.
 /// v11: an image is linked by its key, held or not.
 /// v12: so is an image on another host a message loads.
-pub const RENDER_VERSION: u32 = 14;
+/// v15: each chat's render unit is its raw key, not its document uuid.
+pub const RENDER_VERSION: u32 = 15;
 
 /// Who the harness's own rows are by: its notes, a tool's result. A tool's
 /// name is not a person, and `from:` must not find it as one.

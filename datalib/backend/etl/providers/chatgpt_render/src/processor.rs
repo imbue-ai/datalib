@@ -55,7 +55,7 @@ impl SourceRender for ChatgptRender {
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
         use crate::render::{parse::parse, render::render_all};
-        let parsed = parse(raw_path, ctx.name, ctx.raw_range())
+        let parsed = parse(raw_path, ctx.raw_range())
             .with_context(|| format!("chatgpt parse {}", raw_path.display()))?;
         ctx.report_unparsed(
             &ReadScope::Whole(vec!["conversations"]),
@@ -85,13 +85,7 @@ impl SourceRender for ChatgptRender {
         // A conversation this run looked at that builds no page is
         // declared with nothing, so its page goes; the rendered ones
         // follow and replace that.
-        for conv_id in parsed.scan.render.iter().flatten() {
-            ctx.declare_render_unit(
-                &datalib_etl_chatgpt::ids::conversation(ctx.name, conv_id).uuid,
-                &[],
-            )?;
-        }
-        ctx.declare_empty(parsed.scan.gone.iter().map(String::as_str))?;
+        ctx.declare_empty(parsed.scan.render.iter().flatten().map(String::as_str))?;
         ctx.finish(&render_units, parsed.scan.new_head.as_deref())?;
         Ok("rendered".into())
     }

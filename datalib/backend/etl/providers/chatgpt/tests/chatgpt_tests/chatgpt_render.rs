@@ -19,7 +19,7 @@ fn fixture_dir() -> PathBuf {
 
 #[test]
 fn renders_tng_fixture() {
-    let parsed = parse_api_dir(&fixture_dir(), "chatgpt_api").expect("parse");
+    let parsed = parse_api_dir(&fixture_dir()).expect("parse");
     let mut docs = Vec::new();
     render_all(
         &parsed,

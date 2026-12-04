@@ -73,7 +73,7 @@ impl SourceRender for EmailRender {
             return Ok("skipped (no raw db)".into());
         }
 
-        let Some(store) = open(&db, ctx.name, ctx.raw_range(), &self.only_render_labels)? else {
+        let Some(store) = open(&db, ctx.raw_range(), &self.only_render_labels)? else {
             return Ok("rendered".into());
         };
         // `threads` is read by no render, so a stale parse problem on
@@ -102,7 +102,6 @@ impl SourceRender for EmailRender {
             },
             || Ok(containers(ctx.name, &store.shared)),
         )?;
-        ctx.declare_empty(store.scan.gone.iter().map(String::as_str))?;
         // Each page is declared before the next is read. A stale thread
         // no email still belongs to builds no chat: declared with
         // nothing, its documents go once the diff says its emails left.

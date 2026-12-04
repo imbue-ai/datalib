@@ -38,7 +38,8 @@ use super::parse::{ParsedSignal, ATTACHMENTS_PROJECTION_SQL};
 ///      reply edge to the message it quotes.
 /// v16: every recipient with a handle is a card under `People`, and a
 ///      chat carries no copy of who wrote in it.
-pub const RENDER_VERSION: u32 = 16;
+/// v17: each chat's render unit is its raw key, not its document uuid.
+pub const RENDER_VERSION: u32 = 17;
 
 pub(crate) const SOURCE_LABEL: &str = "Signal";
 pub(crate) const PROVIDER: Provider = Provider::Signal;

@@ -28,7 +28,7 @@ use datalib_etl_contact_common::{people_node, ContactDoc, ContactRenderProfile};
 use datalib_etl_render::inputs::{Inputs, Lookup};
 use datalib_etl_render::pages::{PageSize, RenderUnitPages};
 use datalib_etl_render::title::first_line_name;
-use datalib_etl_slack::ingest::schema_raw::{split_key, SlackAttachmentRow};
+use datalib_etl_slack::ingest::schema_raw::SlackAttachmentRow;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::problems::{Problem, Reason, Severity};
 use datalib_schema::providers::Provider;
@@ -87,7 +87,8 @@ use datalib_schema::providers::Provider;
 /// v27: a DM or group DM sits under its workspace's `DMs`.
 /// v28: a reaction counted without names has no `author`; its count is
 ///     its `item_count`.
-pub const RENDER_VERSION: u32 = 29;
+/// v30: each chat's render unit is its raw key, not its document uuid.
+pub const RENDER_VERSION: u32 = 30;
 
 #[derive(Debug, Default)]
 pub struct RenderSummary {
@@ -197,18 +198,7 @@ impl PagedChats for Chats<'_> {
         &self,
         pages: &mut RenderUnitPages,
     ) -> Result<Option<Page<SlackThreadRenderUnit>>> {
-        let page = self.store.next_page(pages)?;
-        Ok(page.map(|page| Page {
-            looked_at: page
-                .looked_at
-                .iter()
-                .filter_map(|key| {
-                    let (team, channel, ts) = split_key(key)?;
-                    Some(ids::thread(self.source_id, team, channel, ts).uuid)
-                })
-                .collect(),
-            ..page
-        }))
+        self.store.next_page(pages)
     }
 
     fn attachment_bytes(&self, thread: &SlackThreadRenderUnit) -> u64 {
@@ -363,7 +353,7 @@ fn build_chat(
 
     NormalizedChat {
         named_after,
-        id: thread_uuid.clone(),
+        id: render_unit.thread_key.clone(),
         containers,
         filed_under: Vec::new(),
         chat_uuid: thread_uuid.clone(),

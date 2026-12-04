@@ -385,12 +385,12 @@ fn narrow_chats(
         chats
             .iter()
             .filter(|c| all || touched(&c.inputs, changed))
-            .map(|c| c.chat_uuid.clone())
+            .map(|c| c.id.clone())
             .collect::<HashSet<String>>()
     });
     let render = range.narrow(forward.as_ref());
     if let Some(render) = &render {
-        chats.retain(|c| render.contains(&c.chat_uuid));
+        chats.retain(|c| render.contains(&c.id));
     }
     empty_render_units(render)
 }

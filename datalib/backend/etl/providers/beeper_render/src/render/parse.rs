@@ -136,9 +136,6 @@ pub struct ScanResult {
     /// stale through their declared inputs, plus the ones the diff
     /// named. `None` → every room.
     pub render: Option<HashSet<String>>,
-    /// Render unit keys the driver found stale whose room row is gone —
-    /// declared with no inputs, so their documents are deleted.
-    pub gone: Vec<String>,
     /// The commit this parse read. `None` when nothing was committed.
     pub new_head: Option<String>,
 }
@@ -165,7 +162,6 @@ pub struct ParsedBeeper {
 /// room, for the rooms of `networks` (every room when `None`).
 pub fn parse(
     input: &Path,
-    source_id: &str,
     networks: Option<&[String]>,
     range: RawRange<'_>,
     with_directory: bool,
@@ -191,7 +187,6 @@ pub fn parse(
                 load(
                     reader.pool(),
                     &db_path,
-                    source_id,
                     networks,
                     range,
                     reader.pin(),
@@ -212,7 +207,6 @@ pub fn parse(
 async fn load(
     pool: &SqlitePool,
     db_path: &Path,
-    source_id: &str,
     networks: Option<&[String]>,
     range: RawRange<'_>,
     pin: &datalib_etl::pin::Pin,
@@ -300,16 +294,8 @@ async fn load(
                 .filter(|room| rooms.contains_key(room))
                 .collect::<HashSet<String>>()
         });
-    let room_by_render_unit: HashMap<String, &str> = rooms
-        .keys()
-        .map(|room| (super::ids::room(source_id, room).uuid, room.as_str()))
-        .collect();
-    let narrowed = range.narrow_by(forward.as_ref(), |key| {
-        room_by_render_unit.get(key).map(|r| r.to_string())
-    });
     let scan = ScanResult {
-        render: narrowed.render,
-        gone: narrowed.gone,
+        render: range.narrow(forward.as_ref()),
         new_head: Some(pin.commit().to_string()),
     };
     let loading: Vec<&str> = match &scan.render {
