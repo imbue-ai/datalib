@@ -281,7 +281,7 @@ files.
 | `attest` | `actions/attest-build-provenance`, `gh`, nothing built | `id-token: write`, `attestations: write`, `packages: write` |
 | `publish-release` | `gh`, nothing built | `contents: write` |
 | `macos-app-compile` | Bazel, the shell's crates, cargo-about | `contents: read` |
-| `macos-app-sign` | `codesign`, the Tauri CLI's bundler, `notarytool`, the dmg maker | `id-token: write`, then the certs |
+| `macos-app-sign` | `codesign`, the Tauri CLI's bundler, `notarytool`, the dmg maker; before them, the Rust toolchain rustup fetches and `fetch_tauri_cli.py`, no pnpm | `id-token: write`, then the certs |
 | `macos-app-verify` | the signed app: its Node, latchkey | `contents: read` |
 | `docker-image`, `docker-image-cuda` | `docker buildx`, whose `RUN` steps see no credentials | `packages: write` |
 | `docker-publish`, `docker-publish-cuda` | `docker buildx imagetools`, the image's walkthrough | `packages: write` |
@@ -325,8 +325,20 @@ measurably does (2.12.4):
   staged tree with `sign-staged.sh` and runs `tauri bundle`, and has no
   way to compile.
 
-What can still run with the certs in reach: the Tauri CLI at the version
-`pnpm-lock.yaml` names, Apple's tools, and `imbue-ai/use-vault-secrets`.
+What can still run with the certs in reach is everything in
+`macos-app-sign`, since `id-token: write` lets any step ask Vault for them,
+not only the step that exports them:
+
+1. the Tauri CLI at the version `pnpm-lock.yaml` names. No package
+   manager installs it: `scripts/release/fetch_tauri_cli.py` downloads
+   its two tarballs, the JavaScript wrapper and the macOS binary, and
+   refuses each unless its sha512 is the lockfile's. The runner's `node`
+   runs it.
+2. the Rust toolchain rustup fetches, for the `cargo metadata` and
+   `rustc -vV` that `tauri bundle` calls.
+3. Apple's tools, and the rest of the runner image.
+4. GitHub's `checkout`, `download-artifact` and `upload-artifact`, and
+   `imbue-ai/use-vault-secrets`.
 A compromised build can still put bad code in what it builds, and
 `macos-app-sign` would sign it; that is true of any signed build. What
 the jobs prevent is the build taking the key, or rewriting a release.
