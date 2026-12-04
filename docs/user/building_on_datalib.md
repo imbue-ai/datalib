@@ -237,7 +237,8 @@ sqlite3 <data_root>/system/runs/runs.sqlite \
 
 `invocation_metrics` holds each series' newest value per invocation, and
 `invocation_metric_samples` holds the same series over time, for a rate
-or an ETA of your own. A `queued` with a `from=<step>` label is
+or an ETA of your own; the `sql_*` series a step reports once, as it
+ends, have only their newest value. A `queued` with a `from=<step>` label is
 something else: the rows that producer has sealed and this step has not
 read yet, which fall as the step reports reading them (its `read`
 series with the same label), and `dequeued_total` with that label

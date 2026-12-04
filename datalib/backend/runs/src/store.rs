@@ -2539,7 +2539,8 @@ struct SeriesPlan {
 /// until its next move. When an invocation in `ended` has just finished,
 /// and on the writer's last flush, whatever each series of it ended at is
 /// written however recent its previous sample: a rate drawn to the end
-/// needs that point.
+/// needs that point. A series reported only as its step ends
+/// (`datalib_metrics::REPORTED_AT_END`) is never sampled.
 fn plan_series(
     series: &HashMap<SeriesKey, SeriesState>,
     batch: &BTreeMap<SeriesKey, InvocationMetricRow>,
@@ -2552,7 +2553,10 @@ fn plan_series(
         samples: Vec::new(),
         next: Vec::new(),
     };
-    for (key, m) in batch {
+    for (key, m) in batch
+        .iter()
+        .filter(|(key, _)| datalib_metrics::is_sampled(&key.2))
+    {
         let previous = series.get(key);
         let due = match previous {
             None => true,
@@ -2717,6 +2721,36 @@ mod tests {
             &none,
         );
         assert_eq!(apply(&mut series, again), [], "written once");
+    }
+
+    /// A step reports each statement's work once, as it ends. Every such
+    /// series was sampled too, the sample repeating the metric row: about
+    /// half of a bake's 185 MB run store, and five one-point charts on
+    /// every step's dashboard panel.
+    #[test]
+    fn a_series_reported_at_the_end_is_not_sampled() {
+        let row = |name: &str| InvocationMetricRow {
+            invocation_id: "i".into(),
+            step: "s".into(),
+            name: name.into(),
+            labels: "sql=runs.example".into(),
+            value: 7,
+            updated_at_utc: "t1".into(),
+            ..Default::default()
+        };
+        let batch: BTreeMap<SeriesKey, InvocationMetricRow> =
+            [datalib_metrics::SQL_MICROSECONDS, "done_total"]
+                .into_iter()
+                .map(|name| (series_key(&row(name)), row(name)))
+                .collect();
+        let ended = BTreeSet::from(["i"]);
+        let plan = plan_series(&HashMap::new(), &batch, Instant::now(), true, &ended);
+        let sampled: Vec<&str> = plan.samples.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(sampled, ["done_total"]);
+        assert!(plan
+            .next
+            .iter()
+            .all(|(key, _)| key.2 != datalib_metrics::SQL_MICROSECONDS));
     }
 
     /// A store from another schema version, with a reader that opened

@@ -18,7 +18,7 @@ loop; `datalib-http` writes it for the life of the server. The tables:
 | `invocations` | an invocation: one process the loop started for one step: one attempt, a retry being the next invocation. What it was started with (`fingerprint`, `reads`, `now`, `verb` for one a job started), its state (`running`, then how it ended), attempt, error, message, exit, start and end. One whose loop died is closed as `stopped` by the next loop |
 | `invocation_requests` | an invocation and a request it served: each open request whose scope wanted the step, or the job (a reset, a compaction, the prepare pass) that started it. Request and job rows themselves are in `system/supervisor.sqlite` |
 | `log` | a line |
-| `invocation_metrics`, `invocation_metric_samples` | an invocation's numbers — the newest value of each series, and a sparse time series. A value the runner keeps for a step it is not running (a consumer's `queued{from=…}`) goes under the step's latest invocation, or under an empty id before it has one |
+| `invocation_metrics`, `invocation_metric_samples` | an invocation's numbers — the newest value of each series, and a sparse time series of each but the five a step reports once as it ends (`datalib_metrics::REPORTED_AT_END`, what its statements did), whose newest value is all there is. A value the runner keeps for a step it is not running (a consumer's `queued{from=…}`) goes under the step's latest invocation, or under an empty id before it has one |
 | `runs`, `step_runs`, `metrics`, `metric_samples` | what builds before invocations recorded, a row per busy period of the loop (a run) and its steps' rows and numbers. Nothing writes them now; readers read them beside the invocations until retention ages them out |
 | `store_changes` | a part of the store a reader can depend on (`invocations`, `metrics`, `processes`, an invocation's lines, the runner's and the server's own lines), with a counter each write bumps |
 
@@ -219,11 +219,13 @@ own `warn`.
 each SQLite statement did (`datalib_sql_work`): the steps SQLite's engine
 ran, about three for each row it walks, and the rows the statement
 answered with. One that ran 100,000 steps or more, and 100 or more for
-each row it answered or each key it was handed as a set (`inputs`, the
-values a `json_each(?)` gave it, which an index looks up one by one
-whether it finds them or not), writes a `warn` line under the target
+each row it answered or each value it was handed (`inputs`: every bound
+parameter, and every key of a set bound as one, which a `json_each(?)`
+gives it and an index looks up one by one whether it finds it or not;
+a 500-row upsert that changes nothing answers no row but was handed
+every value of every row), writes a `warn` line under the target
 `datalib::sql_work`: the `statement`, the `file` it ran on, its
-`params` by shape (`text(12)`, `json[9577]`, `int`), SQLite's
+`params` by shape (`text(12)`, `json[9577]`, `int`), the first 64 and how many more, SQLite's
 counters, `fullscan_steps` among them, and in `loops` each loop with
 the rows it visited, which says which one did the walking. Work, unlike time, does not
 change with a cold disk, a lock or a busy machine, so such a line is a
@@ -273,7 +275,7 @@ sync is over:
 ```sh
 sqlite3 -readonly <root>/system/runs/runs.sqlite \
   "SELECT step, substr(labels, length('sql=') + 1) AS statement, value AS microseconds
-     FROM metrics WHERE name = 'sql_microseconds_total'
+     FROM invocation_metrics WHERE name = 'sql_microseconds_total'
     ORDER BY value DESC LIMIT 20"
 ```
 

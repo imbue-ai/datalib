@@ -56,6 +56,10 @@ pub const CENSUS_ENV: &str = datalib_env::DATALIB_SQL_CENSUS;
 /// The longest statement text a line carries.
 const SQL_CHARS: usize = 4_000;
 
+/// The most parameter shapes a line names; a batched insert binds tens of
+/// thousands.
+const PARAM_SHAPES: usize = 64;
+
 /// The table-valued functions a statement is handed a set of keys through.
 /// A loop over one visits the keys, not a table.
 const SET_FUNCTIONS: [&str; 2] = ["json_each", "json_tree"];
@@ -166,14 +170,14 @@ fn finished(stmt: Stmt<'_>, nanos: i64) {
         .with(|s| s.borrow_mut().remove(&stmt.key()))
         .map_or(nanos.max(0) as u64, |at| at.elapsed().as_nanos() as u64);
     let sql = stmt.sql();
-    let (loops, inputs) = loops_of(stmt);
+    let (loops, set_keys) = loops_of(stmt);
     let mut work = Work {
         vm_steps: stmt.take_status(ffi::SQLITE_STMTSTATUS_VM_STEP),
         fullscan_steps: stmt.take_status(ffi::SQLITE_STMTSTATUS_FULLSCAN_STEP),
         autoindex_rows: stmt.take_status(ffi::SQLITE_STMTSTATUS_AUTOINDEX),
         sorts: stmt.take_status(ffi::SQLITE_STMTSTATUS_SORT),
         rows: returned,
-        inputs,
+        inputs: set_keys + stmt.parameter_count(),
         nanos,
     };
     // Doltlite marks some reads as writes, and the connection's count of
@@ -237,7 +241,7 @@ fn say(work: &Work, sql: &str, file: &str, expanded: &str, loops: &[(&str, u64)]
     let shown: String = shown.split_whitespace().collect::<Vec<_>>().join(" ");
     let shown: String = shown.chars().take(SQL_CHARS).collect();
     let params = match params::shapes(sql, expanded) {
-        Some(shapes) => shapes.join(", "),
+        Some(shapes) => params::listed(&shapes, PARAM_SHAPES),
         None => "(unread)".to_string(),
     };
     let msg = format!(
