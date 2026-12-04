@@ -524,8 +524,8 @@ One row per mailbox or label.
 | `id` | JMAP's mailbox id; for Gmail `gmail:<account id>:<label id>`; for a Takeout label known only by name, and for every Apple Mail mailbox, `mbox-` and a hash of the name |
 | `payload` | the mailbox object; for Gmail `{id, name, role}`. Its message counts are in `volatile_payload` |
 | `account_id` | the `accounts.id` it belongs to |
-| `name` | its name; for Gmail the full label path (`Work/Projects`) |
-| `parent_id` | the parent mailbox's id, where the server nests them |
+| `name` | its name; for a Gmail label, a Takeout label and an Apple Mail mailbox, the full path (`Work/Projects`) |
+| `parent_id` | the parent mailbox's id, for a JMAP mailbox; NULL for the others, which nest only by the `/` in their name, so a level such as `Work` may have no row of its own |
 | `role` | `inbox`, `sent`, `drafts`, `trash`, `junk`, `archive`, or NULL |
 | `sort_order` | the server's sort order, where it has one |
 
