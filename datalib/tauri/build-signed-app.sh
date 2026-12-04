@@ -10,7 +10,9 @@
 #   sign           Reads the secrets, signs what compile staged, then
 #                  `tauri bundle`: bundler, codesign, notarytool, dmg.
 #                  `tauri bundle` never compiles, and this phase contacts
-#                  no package registry.
+#                  no package registry: it runs the Tauri CLI from
+#                  $DATALIB_TAURI_CLI, which scripts/release/
+#                  fetch_tauri_cli.py fills beforehand, with no pnpm.
 #   verify <dmg>   Copies the app out of the dmg and runs it, which runs
 #                  the JS trees it bundles. Needs no build and no secret.
 #
@@ -104,12 +106,12 @@ cleanup_signing() {
 
 sign() {
     cd "$here"
-    # Straight from node_modules: pnpm could reach for the registry.
-    local tauri="$here/node_modules/.bin/tauri"
-    if [[ ! -x "$tauri" ]]; then
-        echo "ERROR: no Tauri CLI at $tauri; the compile phase installs it." >&2
+    local cli_dir="${DATALIB_TAURI_CLI:?the directory scripts/release/fetch_tauri_cli.py filled}"
+    if [[ ! -f "$cli_dir/tauri.js" ]]; then
+        echo "ERROR: no Tauri CLI in $cli_dir; scripts/release/fetch_tauri_cli.py puts it there." >&2
         exit 1
     fi
+    local tauri=(node "$cli_dir/tauri.js")
 
     # Fetch whichever of the three secrets the environment doesn't already
     # provide (all three in a local run; none in CI).
@@ -222,7 +224,7 @@ MSG
     # The dmg maker (AppleScript + hdiutil) intermittently fails to detach the
     # volume; retry, clearing any stale mount between tries.
     local attempt=0
-    until "$tauri" "${bundle_args[@]}"; do
+    until "${tauri[@]}" "${bundle_args[@]}"; do
         attempt=$((attempt + 1))
         if (( attempt >= 3 )); then
             echo "ERROR: tauri bundle failed after $attempt attempts." >&2
@@ -292,7 +294,11 @@ case "$phase" in
     verify) verify "${2:?usage: $0 verify <dmg>}" ;;
     all)
         "$BASH" "$script" compile
-        "$BASH" "$script" sign
+        cli_parent="$(mktemp -d)"
+        trap 'rm -rf "$cli_parent"' EXIT
+        python3 -I "$here/../../scripts/release/fetch_tauri_cli.py" \
+            "$here/pnpm-lock.yaml" "$cli_parent/tauri-cli"
+        DATALIB_TAURI_CLI="$cli_parent/tauri-cli" "$BASH" "$script" sign
         # The target dir may be redirected (e.g. a shared CARGO_TARGET_DIR or
         # a `build.target-dir` config so worktrees reuse one cache) — ask cargo
         # where it actually built instead of assuming ./target.

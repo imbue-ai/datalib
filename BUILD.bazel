@@ -193,6 +193,19 @@ py_test(
 )
 
 py_test(
+    name = "fetch_tauri_cli_test",
+    size = "small",
+    srcs = [
+        "scripts/release/fetch_tauri_cli.py",
+        "scripts/release/fetch_tauri_cli_test.py",
+    ],
+    args = ["$(rootpath //datalib/tauri:pnpm-lock.yaml)"],
+    data = ["//datalib/tauri:pnpm-lock.yaml"],
+    imports = ["scripts/release"],
+    main = "scripts/release/fetch_tauri_cli_test.py",
+)
+
+py_test(
     name = "publish_release_test",
     size = "small",
     srcs = [
