@@ -504,6 +504,22 @@ pub const LADDER: &[Migration] = &[
             })
         },
     },
+    Migration {
+        version: 7,
+        name: "contacts lose their address book index; contacts_by_href starts with it",
+        apply: |conn| {
+            Box::pin(async move {
+                sql!(
+                    "contacts.migrate.drop_contacts_by_addressbook",
+                    "DROP INDEX IF EXISTS contacts_by_addressbook"
+                )
+                .query()
+                .execute(&mut *conn)
+                .await?;
+                Ok(())
+            })
+        },
+    },
 ];
 
 fn google_ddl() -> Vec<String> {
@@ -581,9 +597,6 @@ pub fn synthesized_name_uid_nth(given: &str, family: &str, nth: usize) -> String
         .to_string()
 }
 
-pub const CONTACTS_BY_ADDRESSBOOK_INDEX_DDL: &str =
-    "CREATE INDEX IF NOT EXISTS contacts_by_addressbook ON contacts(addressbook_id)";
-
 pub const CONTACTS_BY_HREF_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS contacts_by_href ON contacts(addressbook_id, href)";
 
@@ -595,7 +608,6 @@ pub fn full_ddl() -> Vec<String> {
         ADDRESSBOOKS_DDL.to_string(),
         ADDRESSBOOKS_BY_ACCOUNT_INDEX_DDL.to_string(),
         ContactRow::ddl(),
-        CONTACTS_BY_ADDRESSBOOK_INDEX_DDL.to_string(),
         CONTACTS_BY_HREF_INDEX_DDL.to_string(),
         // Resume cursor for the local-`.vcf` path: skip re-ingesting a
         // file whose `(size, mtime)` hasn't moved since last run. The

@@ -52,6 +52,10 @@ const RANKS: &[(&str, Rank)] = &[
     ("grid_rows_by_author", Rank::Some),
     ("grid_rows_in_document", Rank::Few),
     ("grid_rows_by_parent", Rank::Few),
+    ("grid_rows_places", Rank::Few),
+    ("grid_rows_node_rows", Rank::Few),
+    ("grid_rows_nodes_by_name", Rank::Few),
+    ("grid_rows_nodes_by_parent", Rank::Few),
     ("grid_rows_by_notion_page", Rank::Few),
     ("grid_rows_by_h3", Rank::Few),
     // Read by no search, only by name: said to hold more than

@@ -288,7 +288,8 @@ pub const SHARED_DDL: &[&str] = &[SYNC_RUNS_DDL, SYNC_SCOPE_STATE_DDL, PROBLEMS_
 pub const SHARED_LOOKUP_INDEXES: &[&str] = &[datalib_problems::BY_SCOPE_INDEX_DDL];
 
 /// The framework's ladder, for the tables stores share rather than own:
-/// `problems`, which every raw and render store holds. Every store this
+/// `problems`, which every raw and render store holds, and the raw
+/// stores' `_bookkeeping` sidecars. Every store this
 /// module opens runs the rungs of it the store has not had, before its
 /// owner's ladder, and records how many it has had in
 /// `_datalib_meta.shared_schema_version`. A rung checks the
@@ -342,7 +343,48 @@ pub const SHARED_LADDER: &[Migration] = &[
             })
         },
     },
+    Migration {
+        version: 3,
+        name: "a fetched record's sidecar keeps its offset in tz_offset",
+        apply: |conn| Box::pin(put_fetch_offsets_back(conn)),
+    },
 ];
+
+/// Rung 3. A fetch with no error bound three values to four
+/// placeholders, so its sidecar holds the writer's offset in
+/// `last_attempt_at_utc` and NULL in `tz_offset`. That attempt was the
+/// fetch, so `fetched_at_utc` is its time.
+async fn put_fetch_offsets_back(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    let sidecars: Vec<String> = sql!(
+        "etl.doltlite_raw.list_sidecars_with_attempt_stamps",
+        "SELECT m.name FROM sqlite_master m \
+         WHERE m.type = 'table' AND m.name LIKE '%\\_bookkeeping' ESCAPE '\\' \
+           AND (SELECT COUNT(*) FROM pragma_table_info(m.name) \
+                WHERE name IN ('fetched_at_utc', 'last_attempt_at_utc', 'tz_offset')) = 3 \
+         ORDER BY m.name"
+    )
+    .query_scalar()
+    .fetch_all(&mut *conn)
+    .await?;
+    for sidecar in sidecars {
+        // Audited: the name is quoted; it came from the store's catalog.
+        Sql::dynamic(
+            sql_id!("etl.doltlite_raw.migrate_put_fetch_offset_back"),
+            format!(
+                "UPDATE {} SET tz_offset = last_attempt_at_utc, \
+                 last_attempt_at_utc = fetched_at_utc \
+                 WHERE tz_offset IS NULL AND fetched_at_utc IS NOT NULL \
+                   AND last_attempt_at_utc GLOB '[+-][0-9][0-9]:[0-9][0-9]'",
+                quote_ident(&sidecar)
+            ),
+        )
+        .query()
+        .execute(&mut *conn)
+        .await
+        .with_context(|| format!("put the fetch offsets of {sidecar} back"))?;
+    }
+    Ok(())
+}
 
 /// Rung 2. `sync_scope_state.last_seen_at_utc` held both kinds of value,
 /// written by one function that split a time into UTC and offset and kept
@@ -2849,7 +2891,7 @@ async fn record_object_bookkeeping(
     // Audited: both arms interpolate only `table`; the rest is bound.
     let q = sql.query().bind(id).bind(&now);
     let q = match result {
-        None => q,
+        None => q.bind(&now),
         Some(err) => q.bind(err),
     };
     let q = q.bind(&tz_offset);
@@ -5322,7 +5364,10 @@ mod tests {
         );
         assert_eq!(scope_token(&pool, "slack:sweep:users").await.unwrap(), None);
         let meta = datalib_store_meta::read(&pool).await.unwrap().unwrap();
-        assert_eq!(meta.shared_schema_version, 2);
+        assert_eq!(
+            meta.shared_schema_version,
+            datalib_store_meta::ladder::top(SHARED_LADDER)
+        );
         pool.close().await;
     }
 
@@ -5350,6 +5395,108 @@ mod tests {
         ] {
             assert!(both_or_neither.query().execute(&pool).await.is_err());
         }
+        pool.close().await;
+    }
+
+    /// A fetch with no error once bound four placeholders with three
+    /// values: its sidecar held the offset as the attempt's time and no
+    /// `tz_offset`. The attempt is the fetch, at one time and one offset.
+    #[tokio::test]
+    async fn a_clean_fetch_stamps_its_attempt_and_keeps_its_offset() {
+        let d = tempdir().unwrap();
+        let pool = open_test(&d.path().join("f.doltlite_db")).await;
+        let mut tx = pool.begin().await.unwrap();
+        record_object_attempt(&mut tx, "widgets", "w1", None)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let (fetched, attempted, offset): (Option<String>, Option<String>, Option<String>) =
+            test_sql!(
+                "SELECT fetched_at_utc, last_attempt_at_utc, tz_offset \
+                 FROM widgets_bookkeeping WHERE id = 'w1'"
+            )
+            .query_as()
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(fetched.is_some(), "a clean fetch is stamped fetched");
+        assert_eq!(attempted, fetched, "the attempt is the fetch");
+        let (_, want_offset) = datalib_time::IsoOffsetTimestamp::now_local().to_utc_and_offset();
+        assert_eq!(offset, Some(want_offset), "the writer's offset");
+        pool.close().await;
+    }
+
+    /// Rung 3: the sidecars a clean fetch left with its offset in
+    /// `last_attempt_at_utc` get it back in `tz_offset`, and the fetch's
+    /// time as the attempt's. A failed attempt's row, and a row that was
+    /// never tried, stay as they were.
+    #[tokio::test]
+    async fn the_shared_ladder_puts_a_fetchs_offset_back() {
+        let d = tempdir().unwrap();
+        let p = d.path().join("raw.doltlite_db");
+        {
+            let pool = open_test(&p).await;
+            for sql in [
+                test_sql!(
+                    "INSERT INTO widgets_bookkeeping \
+                     (id, fetched_at_utc, attempt_count, last_attempt_at_utc, last_error, tz_offset) \
+                     VALUES \
+                     ('fetched', '2369-04-15T09:00:00.000000+00:00', 1, '+02:00', NULL, NULL), \
+                     ('west', '2369-04-15T09:00:00.000000+00:00', 1, '-07:00', NULL, NULL), \
+                     ('failed', NULL, 1, '2369-04-15T10:00:00.000000+00:00', 'HTTP 500', '+02:00'), \
+                     ('stale', '2369-04-14T09:00:00.000000+00:00', 2, \
+                      '2369-04-15T10:00:00.000000+00:00', 'HTTP 429', '+02:00'), \
+                     ('untried', NULL, 0, NULL, NULL, NULL)"
+                ),
+                test_sql!(
+                    "UPDATE _datalib_meta SET value = '2' WHERE key = 'shared_schema_version'"
+                ),
+            ] {
+                sql.query().execute(&pool).await.unwrap();
+            }
+            commit_run(&pool, "an earlier build").await.unwrap();
+            pool.close().await;
+        }
+
+        let pool = open_test(&p).await;
+        type Row = (String, Option<String>, Option<String>, Option<String>);
+        let rows: Vec<Row> = test_sql!(
+            "SELECT id, fetched_at_utc, last_attempt_at_utc, tz_offset \
+             FROM widgets_bookkeeping ORDER BY id"
+        )
+        .query_as()
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let s = |v: &str| Some(v.to_string());
+        let at9 = "2369-04-15T09:00:00.000000+00:00";
+        let at10 = "2369-04-15T10:00:00.000000+00:00";
+        assert_eq!(
+            rows,
+            [
+                ("failed".into(), None, s(at10), s("+02:00")),
+                ("fetched".into(), s(at9), s(at9), s("+02:00")),
+                (
+                    "stale".into(),
+                    s("2369-04-14T09:00:00.000000+00:00"),
+                    s(at10),
+                    s("+02:00")
+                ),
+                ("untried".into(), None, None, None),
+                ("west".into(), s(at9), s(at9), s("-07:00")),
+            ]
+        );
+        let messages: Vec<String> = test_sql!("SELECT message FROM dolt_log()")
+            .query_scalar()
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.starts_with("migrate shared v3: ")),
+            "{messages:?}"
+        );
         pool.close().await;
     }
 

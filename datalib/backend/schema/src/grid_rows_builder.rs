@@ -259,6 +259,25 @@ impl GridRowBuilder {
             .read_uuid(at.read_uuid.clone())
             .place_uuid(at.place_uuid.clone())
     }
+    /// The row of `node`, which its document carries too: its uuid, kind,
+    /// name, place in the tree and upstream record are the node's, so the
+    /// two cannot say different things (`DataNodeRow::differs_from`).
+    pub fn node(self, node: &crate::data_nodes::DataNodeRow) -> Self {
+        let sort_key = (!node.sort_key.is_empty()).then(|| node.sort_key.clone());
+        Self {
+            uuid: node.uuid.clone(),
+            kind: node.kind.clone(),
+            name: node.name.clone(),
+            parent_uuid: node.parent_uuid.clone(),
+            read_uuid: node.read_uuid.clone(),
+            place_uuid: node.place_uuid.clone(),
+            sort_key,
+            upstream_entity_kind: node.upstream_entity_kind.clone(),
+            upstream_id: node.upstream_id.clone(),
+            upstream_account: node.upstream_account.clone(),
+            ..self
+        }
+    }
     opt_setter!(image);
 
     /// Where the thing was: latitude and longitude, in degrees.

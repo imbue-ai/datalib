@@ -38,11 +38,12 @@ async fn a_request_whose_caller_hangs_up_is_dropped() {
             }
         }),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let socket = dir.path().join("s");
+    let listener = crate::listen(&socket).unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await });
 
-    let mut caller = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let mut caller = tokio::net::UnixStream::connect(&socket).await.unwrap();
     caller
         .write_all(b"GET /search HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
         .await

@@ -86,20 +86,33 @@ render step for each, and syncs it. A fixture gets in one of four ways:
   network. Garmin's and Google Drive's fixtures are a JSON spec the
   synthesizer expands; the others are the answers themselves.
 - **Files read where they lie.** For a source that reads an export or
-  a local folder, the download step reads the fixture directory
-  directly, as it would read a person's own. The Google Takeout,
-  LinkedIn and Facebook exports are copied into the workspace first,
-  because a sandbox's inputs are links and those readers follow none.
+  a local folder, the driver copies the fixture into the data root at
+  `inputs/<source>/`, and the download step reads that copy as it would
+  read a person's own folder. The copies are real files, because a
+  sandbox's inputs are links and some readers follow none, and they are
+  the library's `inputs/` too.
+  The markdown notes folder is copied the same way and then given the
+  symbolic links its manifest lists, since Bazel turns every file into
+  a link and follows a link to a folder.
 - **A spec expanded into a backup.** Signal's and WhatsApp's fixtures
   are a JSON spec; `signal-make-fixture` and `whatsapp-make-fixture`
-  turn each into an encrypted backup, which the download then decrypts.
-  Beeper's is SQL and media, which
-  [`make_beeper_texts.py`](make_beeper_texts.py) lays out as a Beeper
-  Texts data directory.
+  turn each into an encrypted backup in the data root, which the
+  download then decrypts. Beeper's is SQL and media, which
+  [`make_beeper_texts.py`](make_beeper_texts.py) lays out there as a
+  Beeper Texts data directory.
 - **A store written for it.** YoLink fetches its data with a plain
   `curl`, which the playback tapes cannot stand in for, so
   `yolink-make-fixture` writes its raw store from a spec and the
   pipeline runs only its render step (`PRESEEDED_RAW` in the driver).
+
+**Paths.** The config names every file and folder a download reads
+relative to the data root (`inputs/tng_pdfs/pdf_tng`), which a step
+runs in ([`config_model.md`](../../docs/dev/config_model.md) §"Paths:
+relative to the library"). A store that records such a path records it
+as written, so nothing the build ships holds the folder it ran in, which
+would change with the sandbox and name the builder's home directory.
+[`check_build_paths.py`](check_build_paths.py) refuses the build if a
+store does.
 
 The genrule runs every sync through `datalib-http`, driven over its API
 the way the web client drives it ([`sync_drivers.py`](sync_drivers.py)).
@@ -138,6 +151,7 @@ table is in `:ingested_tng`.
 | `sms_backup_restore` | `P/sms_backup_restore/tests/fixtures/sms_backup_restore_tng/` | files |
 | `facebook` | `P/facebook/tests/fixtures/facebook_tng/` | files |
 | `pdf` | `P/pdf/tests/fixtures/pdf_tng/` | files, written by [`make_pdf_fixtures.py`](make_pdf_fixtures.py) |
+| `markdown` | `P/markdown/tests/fixtures/markdown_tng/`, and the symbolic links `markdown_tng_links.json` lists beside it | files: notes, images and links; every file last modified at 1980-01-01T00:00:00 UTC (`VAULT_MTIME` in [`run_sync_pipeline.py`](run_sync_pipeline.py)) |
 | `claude_code` | `P/claude_code/tests/fixtures/claude_code_tng/` | files, written by [`make_claude_code_fixtures.py`](make_claude_code_fixtures.py) |
 | `codex` | `P/codex/tests/fixtures/codex_tng/` | files, written by [`make_codex_fixtures.py`](make_codex_fixtures.py) |
 | `calendar` | `P/calendar/tests/fixtures/calendar_tng/` | files (two `.ics` calendars) |
@@ -241,6 +255,7 @@ can agree by luck.
 | target | what it asserts |
 |---|---|
 | `:ingested_tng` itself | refuses to build if a source synced without error but left no rows in the index ([`check_ingested.py`](check_ingested.py)); `:check_ingested_test` proves that check fails |
+| `:ingested_tng` itself | refuses to build if a store it ships holds a path under the folder the build ran in ([`check_build_paths.py`](check_build_paths.py)); `:check_build_paths_test` proves that check fails |
 | `:ingested_tng_test` | row counts and per-source coverage, over three syncs of one root: fresh, unchanged, and after a `reset` |
 | `:render_contract_test` | for every table of every source's raw store: change it, render incrementally and from scratch, and get the same result |
 | `//datalib/backend/unified_grid_and_search_index:unified_grid_and_search_index_tests` | `fixture_db_snapshot`, an insta snapshot of the index's rows; `fixture_terms_snapshot`, what each row answers to (`from:`, `to:`, `with:`, `label:`, `pictured:`, …), one snapshot per source, and the handles' names; `fixture_tree_snapshot`, each source's tree of containers and rows and what each row is also filed under, after checking that every parent is a row and `read_uuid`/`place_uuid` name the nearest container above. All three over `:ingested_tng`, the last two over `:ingested_lightroom` too |

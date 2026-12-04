@@ -55,7 +55,8 @@ impl DataProcessor for MarkdownIngest {
     async fn run(&self, ctx: &RunCtx<'_>) -> Result<String> {
         let entity_db = raw_layout::entities_db(&self.raw_path);
         let db = ingest::RawDb::open(&entity_db).await?;
-        ctx.run_store(db.pool().clone(), None, |_| async {
+        let (pool, cas_pool) = (db.pool().clone(), db.cas().pool().clone());
+        ctx.run_store(pool, Some(cas_pool), |_| async {
             let s = ingest::fetch(ingest::FetchOptions {
                 db,
                 source_id: ctx.name.to_string(),
@@ -68,8 +69,15 @@ impl DataProcessor for MarkdownIngest {
             })
             .await?;
             Ok(format!(
-                "files={} added={} changed={} unchanged={} removed={} too_large={} errors={}",
-                s.files_seen, s.added, s.changed, s.unchanged, s.removed, s.too_large, s.errors,
+                "files={} added={} changed={} unchanged={} removed={} images={} too_large={} errors={}",
+                s.files_seen,
+                s.added,
+                s.changed,
+                s.unchanged,
+                s.removed,
+                s.images,
+                s.too_large,
+                s.errors,
             ))
         })
         .await

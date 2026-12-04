@@ -59,7 +59,7 @@ pub struct GridRow {
     pub provider: String,
     /// Display label for the Kind column; drives the row-type filter and the
     /// icon. Not the same thing as `upstream_entity_kind`.
-    #[col(sql = "VARCHAR(32)", search)]
+    #[col(sql = "VARCHAR(64)", search)]
     pub kind: String,
     /// Human-friendly provider name for the Source column.
     #[col(sql = "VARCHAR(32)")]

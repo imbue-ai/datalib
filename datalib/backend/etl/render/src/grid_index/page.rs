@@ -9,15 +9,16 @@ use std::collections::{HashMap, HashSet};
 use anyhow::{bail, Context, Result};
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_schema::grid_rows::GridRow;
+use datalib_schema::providers::Provider;
 use datalib_sql::values::fetch as values;
-use datalib_sql::{sql, sql_id};
+use datalib_sql::{sql, sql_id, Sql};
 use sqlx::{Row, SqliteConnection};
 
-use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::data_nodes::{DataNodeRow, NodeFacts, NODE_COLUMNS};
 use datalib_schema::rendered_nodes::RenderedNodeRow;
 
 use super::{
-    contact_records, delete_document_rows, document_row, first_repeated, misfiled,
+    contact_records, delete_document_rows, document_row, first_repeated, misfiled, NodeRows,
     RenderedDocument, RenderedNode, Store, WriteLock, RENDERER_VERSION,
 };
 
@@ -43,8 +44,9 @@ pub(super) async fn apply_page(write_lock: &WriteLock, page: &[RenderedDocument]
 
 /// Write `nodes`, each replacing whatever the store held under its uuid: a
 /// node's earlier self, or the document that uuid was, whose rows go. A
-/// render store keeps each node's `rendered_nodes` row; the index writes
-/// its grid row instead, from the provider and label that row gave.
+/// render store keeps each node's `data_nodes` and `rendered_nodes` rows;
+/// the index writes its grid row instead, from the provider and label that
+/// row gave.
 pub(super) async fn apply_nodes(write_lock: &WriteLock, nodes: &[RenderedNode]) -> Result<()> {
     if nodes.is_empty() {
         return Ok(());
@@ -66,25 +68,30 @@ pub(super) async fn apply_nodes(write_lock: &WriteLock, nodes: &[RenderedNode]) 
     if let Some(twice) = first_repeated(&owners.iter().map(String::as_str).collect::<Vec<_>>()) {
         bail!("node {twice} was emitted twice in one page");
     }
+    let store = write_lock.store();
     let mut guard = write_lock.acquire().await?;
     let pool_conn = guard.conn();
-    delete_document_rows(pool_conn, write_lock.store(), &owners)
+    delete_document_rows(pool_conn, store, &owners, NodeRows::Keep)
         .await?
         .note(write_lock);
     let conn: &mut SqliteConnection = pool_conn;
-    let data_nodes: Vec<&DataNodeRow> = nodes.iter().map(|n| &n.node).collect();
-    insert_data_nodes(conn, write_lock, &data_nodes).await?;
-    if write_lock.store() == Store::Index {
+    if store == Store::Index {
         let rows = nodes
             .iter()
             .map(|n| {
-                super::nodes::node_row(&n.node, n.provider, n.source_label.clone())
-                    .map(|row| super::nodes::differing(row, n.diff_status))
-                    .with_context(|| format!("node {} makes no grid row", n.uuid()))
+                let row = super::nodes::node_row(&n.node, n.provider, n.source_label.clone())
+                    .with_context(|| format!("node {} makes no grid row", n.uuid()))?;
+                Ok(Written {
+                    row: super::nodes::differing(row, n.diff_status),
+                    node: n.node.facts(),
+                })
             })
             .collect::<Result<Vec<_>>>()?;
+        one_owner_of_each_row(conn, &rows).await?;
         return write_grid_rows(conn, write_lock, &rows).await;
     }
+    let data_nodes: Vec<&DataNodeRow> = nodes.iter().map(|n| &n.node).collect();
+    insert_data_nodes(conn, &data_nodes).await?;
     let rows: Vec<RenderedNodeRow> = nodes.iter().map(RenderedNode::row).collect();
     values(
         conn,
@@ -124,6 +131,7 @@ fn check<'a>(run: &[&'a RenderedDocument]) -> Result<Checked<'a>> {
         kept: Vec::new(),
     };
     let mut holder: HashMap<&str, &str> = HashMap::new();
+    let mut node_owner: HashMap<&str, &str> = HashMap::new();
     for md in run.iter().copied() {
         if md.rows.is_empty() {
             checked.empty.push(md.document_uuid.clone());
@@ -149,17 +157,21 @@ fn check<'a>(run: &[&'a RenderedDocument]) -> Result<Checked<'a>> {
                 );
             }
         }
-        if let Some(node) = md
-            .data_nodes
-            .iter()
-            .find(|n| n.owner_uuid != md.document_uuid)
-        {
-            bail!(
-                "document {} carries container {} under document {}",
-                md.document_uuid,
-                node.uuid,
-                node.owner_uuid
-            );
+        for node in &md.data_nodes {
+            if node.owner_uuid != md.document_uuid {
+                bail!(
+                    "document {} carries container {} under document {}",
+                    md.document_uuid,
+                    node.uuid,
+                    node.owner_uuid
+                );
+            }
+            if let Some(other) = node_owner.insert(&node.uuid, &node.owner_uuid) {
+                bail!("{}", two_owners(&node.uuid, other, &node.owner_uuid));
+            }
+            if let Some(why) = node_differs_from_its_row(md, node) {
+                bail!("{why}");
+            }
         }
         if let Some(f) = md.filings.iter().find(|f| f.owner_uuid != md.document_uuid) {
             bail!(
@@ -174,18 +186,43 @@ fn check<'a>(run: &[&'a RenderedDocument]) -> Result<Checked<'a>> {
     Ok(checked)
 }
 
+/// Why `node`, which `md` holds, cannot be written: `md` has a row of the
+/// same uuid that says something else of it. The grid index keeps a node
+/// and its row as one row, so they must agree on every column both have.
+/// `None` when it has no such row, or they agree.
+pub(crate) fn node_differs_from_its_row(
+    md: &RenderedDocument,
+    node: &DataNodeRow,
+) -> Option<String> {
+    let row = md.rows.iter().find(|r| r.uuid == node.uuid)?;
+    let disagreement = if node.source_id != md.source_id {
+        format!(
+            "its node says source_id = {:?} and its document {:?}",
+            node.source_id, md.source_id
+        )
+    } else {
+        node.differs_from(row)?.to_string()
+    };
+    Some(format!(
+        "document {}: row {} is also a node the document holds, and {disagreement}; \
+         a node and its row are one row of the grid index, so they must agree",
+        md.document_uuid, node.uuid
+    ))
+}
+
 async fn apply_run(write_lock: &WriteLock, run: &[&RenderedDocument]) -> Result<usize> {
     if run.is_empty() {
         return Ok(0);
     }
     let checked = check(run)?;
+    let store = write_lock.store();
     // Inside `begin_transaction` every guard hands back the same
     // connection, so the page joins the batch; otherwise it auto-commits
     // statement by statement, as a single document does.
     let mut guard = write_lock.acquire().await?;
     let pool_conn = guard.conn();
     if !checked.empty.is_empty() {
-        delete_document_rows(pool_conn, write_lock.store(), &checked.empty)
+        delete_document_rows(pool_conn, store, &checked.empty, NodeRows::Delete)
             .await?
             .note(write_lock);
         for document in &checked.empty {
@@ -204,18 +241,107 @@ async fn apply_run(write_lock: &WriteLock, run: &[&RenderedDocument]) -> Result<
             .collect::<Vec<_>>(),
     )?;
 
-    put_grid_rows(conn, write_lock, kept).await?;
+    put_grid_rows(conn, write_lock, kept, &documents).await?;
     put_edges(conn, kept, &documents).await?;
-    put_nodes(conn, write_lock, kept, &documents).await?;
+    if store == Store::Render {
+        put_nodes(conn, kept, &documents).await?;
+    }
     put_filings(conn, kept, &documents).await?;
-    put_contacts(conn, write_lock.store(), kept, &documents).await?;
+    put_contacts(conn, store, kept, &documents).await?;
     put_photos(conn, kept, &documents).await?;
-    put_documents(conn, write_lock.store(), kept, &documents).await?;
+    put_documents(conn, store, kept, &documents).await?;
     for md in kept {
         write_lock.note_written(&md.document_uuid);
     }
     Ok(kept.iter().map(|md| md.rows.len()).sum())
 }
+
+/// One grid row as a store writes it, and in the grid index what a node is
+/// beyond its row: the default for a row that is no node.
+pub(super) struct Written {
+    pub row: GridRow,
+    pub node: NodeFacts,
+}
+
+/// What the grid index writes for each document: its rows, a row that is
+/// one of its nodes with that node's facts, and a row of its own for each
+/// node it holds that is none of its rows. A render store writes its rows
+/// alone, and keeps its nodes in `data_nodes`.
+fn rows_written(store: Store, md: &RenderedDocument) -> Result<Vec<Written>> {
+    let nodes: HashMap<&str, &DataNodeRow> = match store {
+        Store::Index => md.data_nodes.iter().map(|n| (n.uuid.as_str(), n)).collect(),
+        Store::Render => HashMap::new(),
+    };
+    let mut out: Vec<Written> = md
+        .rows
+        .iter()
+        .map(|row| Written {
+            row: GridRow {
+                source_id: Some(md.source_id.clone()),
+                ..row.clone()
+            },
+            node: nodes
+                .get(row.uuid.as_str())
+                .map(|n| n.facts())
+                .unwrap_or_default(),
+        })
+        .collect();
+    if store == Store::Render {
+        return Ok(out);
+    }
+    let own = document_row(&md.rows, &md.document_uuid)?;
+    let provider = Provider::parse(&own.provider).with_context(|| {
+        format!(
+            "document {} names a provider this build does not know: {}",
+            md.document_uuid, own.provider
+        )
+    })?;
+    let in_rows: HashSet<&str> = md.rows.iter().map(|r| r.uuid.as_str()).collect();
+    for node in md
+        .data_nodes
+        .iter()
+        .filter(|n| !in_rows.contains(n.uuid.as_str()))
+    {
+        let row = super::nodes::node_row(node, provider, own.source_label.clone())
+            .with_context(|| format!("node {} makes no grid row", node.uuid))?;
+        out.push(Written {
+            row,
+            node: node.facts(),
+        });
+    }
+    Ok(out)
+}
+
+/// The rows the grid index wrote for nodes the documents of the JSON
+/// array `?1` held and no longer hold, of the `[owner, node]` pairs `?2`
+/// they hold now.
+const DELETE_DROPPED_NODE_ROWS: Sql = sql!(
+    "etl.render.grid.delete_node_rows_documents_dropped",
+    "DELETE FROM grid_rows INDEXED BY grid_rows_node_rows \
+      WHERE document_uuid IS NULL \
+        AND owner_uuid IN (SELECT value FROM json_each(?1)) \
+        AND (owner_uuid, uuid) NOT IN (SELECT value ->> 0, value ->> 1 FROM json_each(?2)) \
+     RETURNING uuid"
+);
+
+/// Of the `[node, owner]` pairs `?`, each node the index holds under
+/// another owner, with that owner.
+pub(super) const FIND_OTHER_OWNERS: Sql = sql!(
+    "etl.render.grid.find_other_owners_of_node_rows",
+    "SELECT g.uuid, g.owner_uuid, json_each.value ->> 1 FROM json_each(?) \
+     CROSS JOIN grid_rows g INDEXED BY sqlite_autoindex_grid_rows_1 \
+        ON g.uuid = json_each.value ->> 0 \
+     WHERE g.owner_uuid IS NOT NULL AND g.owner_uuid != json_each.value ->> 1"
+);
+
+/// Every statement the grid index runs to write or drop a node's row,
+/// which a test holds to reading by uuid or by owner.
+#[cfg(test)]
+pub(super) const NODE_ROW_STATEMENTS: &[Sql] = &[
+    DELETE_DROPPED_NODE_ROWS,
+    FIND_OTHER_OWNERS,
+    super::DELETE_NODE_ROWS,
+];
 
 /// Each document's rows: only the rows it no longer has are deleted, the
 /// rest are written where they differ, and one that did not change is not
@@ -228,18 +354,20 @@ async fn put_grid_rows(
     conn: &mut SqliteConnection,
     write_lock: &WriteLock,
     kept: &[&RenderedDocument],
+    documents: &str,
 ) -> Result<()> {
-    let held: Vec<(&str, &str)> = kept
+    let store = write_lock.store();
+    let mut rows: Vec<Written> = Vec::new();
+    for md in kept {
+        rows.extend(rows_written(store, md)?);
+    }
+    let held: Vec<(&str, &str)> = rows
         .iter()
-        .flat_map(|md| {
-            md.rows
-                .iter()
-                .map(|r| (md.document_uuid.as_str(), r.uuid.as_str()))
-        })
+        .filter_map(|w| Some((w.row.document_uuid.as_deref()?, w.row.uuid.as_str())))
         .collect();
     let gone: Vec<String> = sql!(
         "etl.render.grid.delete_rows_documents_dropped",
-        "DELETE FROM grid_rows \
+        "DELETE FROM grid_rows INDEXED BY grid_rows_by_document \
           WHERE document_uuid IN (SELECT DISTINCT value ->> 0 FROM json_each(?1)) \
             AND (document_uuid, uuid) NOT IN \
                 (SELECT value ->> 0, value ->> 1 FROM json_each(?1)) \
@@ -251,43 +379,76 @@ async fn put_grid_rows(
     .await
     .context("delete the rows these documents no longer have")?;
     write_lock.note_gone(gone);
-
-    let rows: Vec<GridRow> = kept
-        .iter()
-        .flat_map(|md| {
-            md.rows.iter().map(|row| GridRow {
-                source_id: Some(md.source_id.clone()),
-                ..row.clone()
-            })
-        })
-        .collect();
+    if store == Store::Index {
+        let node_rows: Vec<(&str, &str)> = rows
+            .iter()
+            .filter(|w| w.row.document_uuid.is_none())
+            .filter_map(|w| Some((w.node.owner_uuid.as_deref()?, w.row.uuid.as_str())))
+            .collect();
+        let gone: Vec<String> = DELETE_DROPPED_NODE_ROWS
+            .query_scalar()
+            .bind(documents)
+            .bind(serde_json::to_string(&node_rows)?)
+            .fetch_all(&mut *conn)
+            .await
+            .context("delete the rows of the nodes these documents no longer hold")?;
+        write_lock.note_gone(gone);
+        one_owner_of_each_row(conn, &rows).await?;
+    }
     write_grid_rows(conn, write_lock, &rows).await
 }
 
-/// Writes `rows`, each where it differs from what the index holds, and
+/// Refuses `rows` when one is a node the index already holds under another
+/// owner: a node has one owner. Their owners' earlier rows are already
+/// gone, so a row still held under another owner is that owner's.
+async fn one_owner_of_each_row(conn: &mut SqliteConnection, rows: &[Written]) -> Result<()> {
+    let owned: Vec<(&str, &str)> = rows
+        .iter()
+        .filter_map(|w| Some((w.row.uuid.as_str(), w.node.owner_uuid.as_deref()?)))
+        .collect();
+    if owned.is_empty() {
+        return Ok(());
+    }
+    let held: Vec<(String, String, String)> = FIND_OTHER_OWNERS
+        .query_as()
+        .bind(serde_json::to_string(&owned)?)
+        .fetch_all(&mut *conn)
+        .await
+        .context("find the owners of the nodes being written")?;
+    if let Some((uuid, held_by, incoming)) = held.first() {
+        bail!("{}", two_owners(uuid, held_by, incoming));
+    }
+    Ok(())
+}
+
+/// Writes `rows`, each where it differs from what the store holds, and
 /// decides a uuid another document holds by who wrote that document (see
 /// [`put_grid_rows`]). The uuids in `rows` are distinct.
 pub(super) async fn write_grid_rows(
     conn: &mut SqliteConnection,
     write_lock: &WriteLock,
-    rows: &[GridRow],
+    rows: &[Written],
 ) -> Result<()> {
-    let columns = 1 + GridRow::TYPED_COLUMNS.len();
+    let store = write_lock.store();
+    let statement = GridRowsStatement::of(store);
     let written: HashSet<String> = values(
         conn,
         sql_id!("etl.render.grid.upsert_grid_rows"),
-        &grid_row_head(),
-        columns,
-        &PUT_GRID_ROWS_TAIL,
+        statement.head(),
+        statement.columns(),
+        statement.tail(),
         rows,
-        |q, row| row.bind_into(q),
+        |q, w| statement.bind(q, w),
     )
     .await
     .context("write grid rows")?
     .iter()
     .map(|r| r.try_get::<String, _>(0))
     .collect::<Result<_, _>>()?;
-    let unwritten: Vec<&GridRow> = rows.iter().filter(|r| !written.contains(&r.uuid)).collect();
+    let unwritten: Vec<&Written> = rows
+        .iter()
+        .filter(|w| !written.contains(&w.row.uuid))
+        .collect();
     write_lock.note_changed(written);
     if unwritten.is_empty() {
         return Ok(());
@@ -304,7 +465,7 @@ pub(super) async fn write_grid_rows(
     .bind(serde_json::to_string(
         &unwritten
             .iter()
-            .map(|r| r.uuid.as_str())
+            .map(|w| w.row.uuid.as_str())
             .collect::<Vec<_>>(),
     )?)
     .fetch_all(&mut *conn)
@@ -313,14 +474,24 @@ pub(super) async fn write_grid_rows(
     .into_iter()
     .map(|(uuid, provider, md)| (uuid, (provider, md)))
     .collect();
-    let mut moved: Vec<&GridRow> = Vec::new();
-    for row in unwritten {
+    let mut moved: Vec<&Written> = Vec::new();
+    for w in unwritten {
+        let row = &w.row;
         let incoming = row.document_uuid.as_deref().unwrap_or("");
         let Some((provider, md)) = owners.get(&row.uuid) else {
             bail!("grid_row {} was neither written nor held", row.uuid);
         };
         if md == incoming {
             continue;
+        }
+        if md.is_empty() || incoming.is_empty() {
+            let document = if md.is_empty() { incoming } else { md.as_str() };
+            bail!(
+                "grid_row {} is document {document}'s row and a node another document \
+                 holds; a node is the row of the document that holds it, or of no \
+                 document",
+                row.uuid,
+            );
         }
         if *provider != row.provider || write_lock.written_this_run(md) {
             bail!(
@@ -333,12 +504,12 @@ pub(super) async fn write_grid_rows(
             );
         }
         tracing::info!(uuid = %row.uuid, from = %md, to = incoming, "grid_row moved to another document");
-        moved.push(row);
+        moved.push(w);
     }
     if moved.is_empty() {
         return Ok(());
     }
-    let moved_uuids: Vec<String> = moved.iter().map(|r| r.uuid.clone()).collect();
+    let moved_uuids: Vec<String> = moved.iter().map(|w| w.row.uuid.clone()).collect();
     sql!(
         "etl.render.grid.delete_moved_grid_rows",
         "DELETE FROM grid_rows WHERE uuid IN (SELECT value FROM json_each(?))"
@@ -351,11 +522,11 @@ pub(super) async fn write_grid_rows(
     values(
         conn,
         sql_id!("etl.render.grid.insert_moved_grid_rows"),
-        &grid_row_head(),
-        columns,
+        statement.head(),
+        statement.columns(),
         "",
         &moved,
-        |q, row| row.bind_into(q),
+        |q, w| statement.bind(q, w),
     )
     .await
     .context("insert the moved grid rows")?;
@@ -363,39 +534,106 @@ pub(super) async fn write_grid_rows(
     Ok(())
 }
 
-fn grid_row_head() -> String {
-    let mut columns = vec![GridRow::ID_COLUMN];
-    columns.extend(GridRow::TYPED_COLUMNS);
-    format!("INSERT INTO {} ({})", GridRow::TABLE, columns.join(", "))
+/// The columns a store's `grid_rows` is written with: a `GridRow`'s, and in
+/// the grid index [`NODE_COLUMNS`] after them.
+#[derive(Clone, Copy)]
+struct GridRowsStatement {
+    store: Store,
 }
 
-/// On a uuid its own document already holds, rewrite the row only where it
-/// differs: an unchanged row then costs no index write and, in the grid
-/// index, no new search terms. What it returns is what changed.
-static PUT_GRID_ROWS_TAIL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    let columns = GridRow::TYPED_COLUMNS;
-    let list = |prefix: &str| -> String {
+impl GridRowsStatement {
+    fn of(store: Store) -> Self {
+        GridRowsStatement { store }
+    }
+
+    fn column_names(self) -> Vec<&'static str> {
+        let mut columns = vec![GridRow::ID_COLUMN];
+        columns.extend(GridRow::TYPED_COLUMNS);
+        if self.store == Store::Index {
+            columns.extend(NODE_COLUMNS.iter().map(|(name, _)| *name));
+        }
         columns
+    }
+
+    fn columns(self) -> usize {
+        self.column_names().len()
+    }
+
+    fn head(self) -> &'static str {
+        static RENDER: std::sync::LazyLock<String> =
+            std::sync::LazyLock::new(|| GridRowsStatement::of(Store::Render).make_head());
+        static INDEX: std::sync::LazyLock<String> =
+            std::sync::LazyLock::new(|| GridRowsStatement::of(Store::Index).make_head());
+        match self.store {
+            Store::Render => &RENDER,
+            Store::Index => &INDEX,
+        }
+    }
+
+    fn make_head(self) -> String {
+        format!(
+            "INSERT INTO {} ({})",
+            GridRow::TABLE,
+            self.column_names().join(", ")
+        )
+    }
+
+    /// On a uuid its own document already holds, rewrite the row only where
+    /// it differs: an unchanged row then costs no index write and, in the
+    /// grid index, no new search terms. What it returns is what changed.
+    fn tail(self) -> &'static str {
+        static RENDER: std::sync::LazyLock<String> =
+            std::sync::LazyLock::new(|| GridRowsStatement::of(Store::Render).make_tail());
+        static INDEX: std::sync::LazyLock<String> =
+            std::sync::LazyLock::new(|| GridRowsStatement::of(Store::Index).make_tail());
+        match self.store {
+            Store::Render => &RENDER,
+            Store::Index => &INDEX,
+        }
+    }
+
+    fn make_tail(self) -> String {
+        let names = self.column_names();
+        let columns = &names[1..];
+        let list = |prefix: &str| -> String {
+            columns
+                .iter()
+                .map(|c| format!("{prefix}{c}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let set: Vec<String> = columns
             .iter()
-            .map(|c| format!("{prefix}{c}"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let set: Vec<String> = columns
-        .iter()
-        .map(|c| format!("{c} = excluded.{c}"))
-        .collect();
-    format!(
-        "ON CONFLICT ({id}) DO UPDATE SET {} \
-         WHERE {table}.document_uuid IS excluded.document_uuid AND ({}) IS NOT ({}) \
-         RETURNING {id}",
-        set.join(", "),
-        list(&format!("{}.", GridRow::TABLE)),
-        list("excluded."),
-        id = GridRow::ID_COLUMN,
-        table = GridRow::TABLE,
-    )
-});
+            .map(|c| format!("{c} = excluded.{c}"))
+            .collect();
+        format!(
+            "ON CONFLICT ({id}) DO UPDATE SET {} \
+             WHERE {table}.document_uuid IS excluded.document_uuid AND ({}) IS NOT ({}) \
+             RETURNING {id}",
+            set.join(", "),
+            list(&format!("{}.", GridRow::TABLE)),
+            list("excluded."),
+            id = GridRow::ID_COLUMN,
+            table = GridRow::TABLE,
+        )
+    }
+
+    fn bind<'q>(
+        self,
+        q: sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments>,
+        w: &'q Written,
+    ) -> sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments> {
+        let q = w.row.bind_into(q);
+        match self.store {
+            Store::Render => q,
+            Store::Index => q
+                .bind(&w.node.owner_uuid)
+                .bind(&w.node.search_key)
+                .bind(w.node.read_together)
+                .bind(w.node.is_place),
+        }
+    }
+}
 
 /// Each document owns the edges whose `src_document_uuid` it is, so a
 /// re-render replaces its outgoing set. Incoming edges belong to the other
@@ -438,37 +676,32 @@ async fn put_edges(
     Ok(())
 }
 
-/// The containers each document's rows live in, under the document.
+/// A render store's containers each document's rows live in, under the
+/// document.
 async fn put_nodes(
     conn: &mut SqliteConnection,
-    write_lock: &WriteLock,
     kept: &[&RenderedDocument],
     documents: &str,
 ) -> Result<()> {
-    let carried: Vec<String> = sql!(
-        "etl.render.grid.delete_nodes_of_page",
+    sql!(
+        "etl.render.store.delete_nodes_of_page",
         "DELETE FROM data_nodes INDEXED BY data_nodes_by_owner \
-         WHERE owner_uuid IN (SELECT value FROM json_each(?)) RETURNING uuid"
+         WHERE owner_uuid IN (SELECT value FROM json_each(?))"
     )
-    .query_scalar()
+    .query()
     .bind(documents)
-    .fetch_all(&mut *conn)
+    .execute(&mut *conn)
     .await
     .context("delete prior containers")?;
-    write_lock.touch_nodes(carried);
     let nodes: Vec<_> = kept.iter().flat_map(|md| &md.data_nodes).collect();
-    insert_data_nodes(conn, write_lock, &nodes).await
+    insert_data_nodes(conn, &nodes).await
 }
 
-async fn insert_data_nodes(
-    conn: &mut SqliteConnection,
-    write_lock: &WriteLock,
-    nodes: &[&DataNodeRow],
-) -> Result<()> {
+async fn insert_data_nodes(conn: &mut SqliteConnection, nodes: &[&DataNodeRow]) -> Result<()> {
     one_owner_each(conn, nodes).await?;
     values(
         conn,
-        sql_id!("etl.render.grid.insert_data_nodes"),
+        sql_id!("etl.render.store.insert_data_nodes"),
         "INSERT INTO data_nodes \
          (owner_uuid, uuid, source_id, kind, name, search_key, parent_uuid, sort_key, \
           read_together, is_place, read_uuid, place_uuid, upstream_entity_kind, upstream_id, \
@@ -496,7 +729,6 @@ async fn insert_data_nodes(
     )
     .await
     .context("insert data nodes")?;
-    write_lock.touch_nodes(nodes.iter().map(|n| n.uuid.clone()));
     Ok(())
 }
 
@@ -516,7 +748,7 @@ async fn one_owner_each(conn: &mut SqliteConnection, nodes: &[&DataNodeRow]) -> 
     }
     let uuids = serde_json::to_string(&owner_of.keys().collect::<Vec<_>>())?;
     let held: Vec<(String, String)> = sql!(
-        "etl.render.grid.find_owners_of_nodes",
+        "etl.render.store.find_owners_of_nodes",
         "SELECT d.uuid, d.owner_uuid FROM json_each(?) \
          CROSS JOIN data_nodes d INDEXED BY sqlite_autoindex_data_nodes_1 \
             ON d.uuid = json_each.value"
@@ -870,10 +1102,7 @@ mod tests {
         vec![a, b, c, gone]
     }
 
-    async fn written(
-        db: &Path,
-        by_page: bool,
-    ) -> (serde_json::Value, BTreeSet<String>, BTreeSet<String>) {
+    async fn written(db: &Path, by_page: bool) -> (serde_json::Value, BTreeSet<String>) {
         let pool = open_index(db).await.unwrap();
         let lock = WriteLock::for_index(pool.clone());
         for md in earlier() {
@@ -891,7 +1120,6 @@ mod tests {
             }
         }
         let changed: BTreeSet<String> = lock.take_changed().into_iter().collect();
-        let touched: BTreeSet<String> = lock.take_touched_nodes().into_iter().collect();
         seal(&lock).await.unwrap();
         close_index(pool).await.unwrap();
         let dump = datalib_store_dump::dump(db, |table| match table {
@@ -900,23 +1128,20 @@ mod tests {
             _ => datalib_store_dump::Keep::Rows,
         })
         .await;
-        (dump, changed, touched)
+        (dump, changed)
     }
 
     /// A page writes what its documents written one at a time do, over an
     /// index holding older versions of some of them: the same rows in
-    /// every table, the same rows changed and the same nodes touched,
-    /// which the terms, the nodes and search follow.
+    /// every table and the same rows changed, which the terms and search
+    /// follow.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_page_writes_what_its_documents_one_at_a_time_do() {
         let dir = tempfile::tempdir().unwrap();
-        let (paged, paged_changed, paged_touched) =
-            written(&dir.path().join("paged.sqlite"), true).await;
-        let (single, single_changed, single_touched) =
-            written(&dir.path().join("single.sqlite"), false).await;
+        let (paged, paged_changed) = written(&dir.path().join("paged.sqlite"), true).await;
+        let (single, single_changed) = written(&dir.path().join("single.sqlite"), false).await;
         assert_eq!(paged, single);
         assert_eq!(paged_changed, single_changed);
-        assert_eq!(paged_touched, single_touched);
         let rows: Vec<&str> = paged["grid_rows"]
             .as_array()
             .unwrap()
@@ -925,7 +1150,7 @@ mod tests {
             .collect();
         assert_eq!(
             rows,
-            ["a-1", "a-2", "md-a", "md-b", "b-1", "md-c", "md-old", "moving"]
+            ["a-1", "a-2", "md-a", "md-b", "b-1", "md-c", "md-old", "moving", "n-bridge"]
                 .iter()
                 .copied()
                 .collect::<BTreeSet<_>>()

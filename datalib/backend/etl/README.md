@@ -85,7 +85,10 @@ the same input twice under two nows and it must name no table — each
 file-backed provider's tests do exactly that.
 
 Every object row gets a sidecar row in the same transaction; use
-`ensure_object_row` to seed both.
+`ensure_object_row` to seed both. Two kinds of table keep none, since a
+file read whole has no per-record fetch to stamp: a table the mirror
+engine copies from a SQLite file (`etl/sqlite_mirror`), and an export's
+per-file tables (`datalib_etl_files::export_files`).
 
 ## Problems stay in the step that found them
 
@@ -618,7 +621,8 @@ it refuses one that records a schema version above 0, as it refuses one
 a newer build wrote.
 
 **The shared ladder.** A table every store holds rather than one an
-owner declares — `problems`, in every raw and render store — is
+owner declares — `problems`, in every raw and render store, and a raw
+store's `_bookkeeping` sidecars — is
 migrated by the framework's ladder, `doltlite_raw::SHARED_LADDER`,
 counted by `_datalib_meta.shared_schema_version`. Every store
 `doltlite_raw` opens runs that ladder's rungs from the version it
@@ -783,7 +787,8 @@ under any plan. A real store is not:
   with two values) and filtered to the source last: 11–20 s per source
   on a 1.2M-row index, whether one document had changed or none. The
   plan held no `SCAN`, so a test that refuses one would have passed it.
-  It now asks only for the nodes the pass touched, by uuid.
+  The index now keeps no `data_nodes`: it writes a node's row with the
+  document or the node it comes from, and asks a source for nothing.
 - **The vector sweep.** Deleting the vectors no chunk names read the
   whole `vectors` table when every page of it held a 3 KB vector: 150 s
   cold on a 2.7 GB cache. The vectors have since moved into a file of

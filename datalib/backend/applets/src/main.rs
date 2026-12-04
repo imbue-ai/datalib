@@ -22,8 +22,8 @@ use datalib_cli_help::Example;
 
 const EXAMPLES: &[Example] = &[
     Example {
-        what: "serve the search applet on a port the OS picks, as the gateway does",
-        command: "DATALIB_DAG_PARAMS=\"$(cat params.json)\" datalib-applet unified_grid_and_search_index --port 0",
+        what: "serve the search applet on a unix socket, as the gateway does",
+        command: "DATALIB_DAG_PARAMS=\"$(cat params.json)\" datalib-applet unified_grid_and_search_index --socket /tmp/search.sock",
     },
     Example {
         what: "search a data root as the app's search box does, and print the answer as JSON",
@@ -50,8 +50,8 @@ const EXAMPLES: &[Example] = &[
                   search box does, as JSON, with no server; `datalib-step help search` \
                   has its query language. The other commands are \
                   applets: datalib-http's gateway starts one for each [[applets]] entry \
-                  in the config and reads the port it prints, and you reach each through \
-                  it, at /applet/<id>/. `datalib-step help applets` says what each serves; \
+                  in the config, names the unix socket it listens on, and you reach each \
+                  through it, at /applet/<id>/. `datalib-step help applets` says what each serves; \
                   you run one yourself only to work on it (`datalib-step help \
                   writing-applets`).",
     after_help = datalib_cli_help::render(EXAMPLES)
@@ -65,11 +65,10 @@ struct Cli {
     /// two instances of one command differ solely in configuration.
     #[arg(long, global = true)]
     frontend_dir: Option<PathBuf>,
-    /// Port to serve on. Loopback only. `0` — what the gateway passes
-    /// — means "any": the OS picks, and [`print_port`] reports back
-    /// which one it picked.
-    #[arg(short = 'p', long, global = true)]
-    port: Option<u16>,
+    /// The unix socket to listen on, which the gateway names. Nothing
+    /// may be at that path yet.
+    #[arg(long, global = true)]
+    socket: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -145,13 +144,20 @@ struct SearchArgs {
     within: Option<String>,
 }
 
-pub fn print_port(port: u16) {
+/// Listens on the unix socket `--socket` named, inside a tokio runtime.
+pub fn listen(socket: &std::path::Path) -> Result<tokio::net::UnixListener> {
+    tokio::net::UnixListener::bind(socket)
+        .with_context(|| format!("listen on {}", socket.display()))
+}
+
+/// Tells the gateway this applet has written its components and listens.
+pub fn print_ready() {
     use std::io::Write;
     let mut out = std::io::stdout().lock();
     // Best effort on both counts: a gateway that has already given up
     // leaves us writing to a closed pipe, and there is nothing useful
     // to do about it that killing the process would not do worse.
-    let _ = writeln!(out, "DATALIB_APPLET_PORT={port}");
+    let _ = writeln!(out, "DATALIB_APPLET_READY");
     let _ = out.flush();
 }
 
@@ -204,45 +210,45 @@ fn run(cli: Cli) -> Result<()> {
             _ => serde_json::Value::Null,
         };
     // Write, then serve. The order is the contract: the gateway waits
-    // for the `DATALIB_APPLET_PORT=` line `print_port` prints on
-    // stdout and then scans the store, so printing it early would race
-    // the scan.
+    // for the `DATALIB_APPLET_READY` line `print_ready` prints on stdout
+    // and then scans the store, so printing it early would race the
+    // scan.
     match cli.applet {
         Which::Slack => {
             if let Some(dir) = &cli.frontend_dir {
                 slack::write_frontend(dir, &params)?;
             }
-            let port = cli.port.context("-p <port> is required")?;
-            slack::serve(port, &params)
+            let socket = cli.socket.context("--socket <path> is required")?;
+            slack::serve(socket, &params)
         }
         // Contributes no components, so there is nothing to write
         // first: the app's grid and document views are builtins, and
         // this applet only serves the endpoints behind them.
         Which::UnifiedGridAndSearchIndex => {
-            let port = cli.port.context("-p <port> is required")?;
-            unified_grid_and_search_index::serve(port)
+            let socket = cli.socket.context("--socket <path> is required")?;
+            unified_grid_and_search_index::serve(socket)
         }
         // The app's chart is a builtin; nothing to write first.
         Which::UnifiedTimeSeriesIndex => {
-            let port = cli.port.context("-p <port> is required")?;
-            unified_time_series_index::serve(port)
+            let socket = cli.socket.context("--socket <path> is required")?;
+            unified_time_series_index::serve(socket)
         }
         // Builtins draw its chips and cards; nothing to write first.
         Which::DatalibContacts => {
-            let port = cli.port.context("-p <port> is required")?;
-            datalib_contacts::serve(port)
+            let socket = cli.socket.context("--socket <path> is required")?;
+            datalib_contacts::serve(socket)
         }
         // Builtins draw its chips and cards; nothing to write first.
         Which::DatalibAnnotations => {
-            let port = cli.port.context("-p <port> is required")?;
-            datalib_annotations::serve(port)
+            let socket = cli.socket.context("--socket <path> is required")?;
+            datalib_annotations::serve(socket)
         }
         Which::Photos => {
             if let Some(dir) = &cli.frontend_dir {
                 photos::write_frontend(dir)?;
             }
-            let port = cli.port.context("-p <port> is required")?;
-            photos::serve(port)
+            let socket = cli.socket.context("--socket <path> is required")?;
+            photos::serve(socket)
         }
         Which::Search(args) => search(args),
         Which::Tree(args) => tree(args),

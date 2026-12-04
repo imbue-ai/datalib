@@ -22,6 +22,7 @@ use datalib_time::NamedZone;
 use crate::photo::{self, Context as PhotoContext, RENDER_VERSION, SOURCE_LABEL};
 use crate::read::{self, Catalog};
 use crate::tree;
+use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::grid_rows::GridRow;
 
 /// Every photo and every container is filed under one render unit, read
@@ -112,6 +113,15 @@ impl SourceRender for LightroomRender {
                 place_uuid: tree.photo.place_uuid.clone(),
                 ..r
             });
+            // The photo's node is its row: of the row's kind, by its name.
+            let own = match &row {
+                Some(r) => DataNodeRow {
+                    kind: r.kind.clone(),
+                    name: r.name.clone(),
+                    ..tree.own
+                },
+                None => tree.own,
+            };
             ctx.emit_doc(RenderedDocument {
                 text_hash_blake3: None,
                 document_uuid: built.photo.uuid.clone(),
@@ -124,7 +134,7 @@ impl SourceRender for LightroomRender {
                 front: built.front,
                 edges: Vec::new(),
                 contacts: Vec::new(),
-                data_nodes: vec![tree.own],
+                data_nodes: vec![own],
                 filings: tree.filings,
                 photos: vec![built.photo],
                 problems: built.problems,

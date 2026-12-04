@@ -3458,7 +3458,8 @@ shows a profile only to someone signed in.
 
 `type = "markdown"` — a folder on disk (`fswalk.path`), such as an
 Obsidian vault. Mirrors every `.md` and `.markdown` file under it, one
-document per note, so notes show up in the grid and in search.
+document per note, so notes show up in the grid and in search, and every
+image beside them, so a note shows the pictures it embeds.
 
 Nothing but a path. A note is its path under the folder: editing it
 updates its document, and renaming or moving it replaces the document
@@ -3504,14 +3505,25 @@ file has changed or gone.
 - **Text that is not UTF-8 is stored with each bad byte replaced by
   U+FFFD**, and the note carries a problem saying from which byte.
   Cause: Datalib's implementation.
-- **Links, embeds and tags are not followed or structured.** Obsidian's
-  `[[Note]]`, `![[image]]` and `#tag` stay as text in the note; a note
-  has no link to the notes it names. The YAML properties block at the
-  top is shown as a code block and is not parsed into fields. Cause:
-  Datalib's implementation.
-- **Images, PDFs and other files beside the notes are not read.** Cause:
-  Datalib's implementation. Point a `media` or `pdf` source at the same
-  folder for those.
+- **A link opens the note or shows the image it names only when the
+  copy holds it.** `[[Note]]`, `[text](Note.md)`, `![[image.png]]` and
+  `![alt](image.png)` are found under the note's folder, then under the
+  top folder, then by name anywhere; one that finds nothing, or points
+  outside the folder, stays as written. Two files of one name: the one
+  in the note's own folder wins, then the one nearest the top. A link
+  to a heading (`[[Note#Heading]]`, `[text](Note.md#heading)`) opens the
+  note at that heading; one to a heading the note does not have, or to
+  a block (`[[Note#^id]]`), opens it at its top. An embed's size
+  (`![[image.png|300]]`) is not applied. Cause: Datalib's
+  implementation.
+- **Tags and properties are not structured.** `#tag` stays as text in
+  the note, and the YAML properties block at the top is shown as a code
+  block, not parsed into fields. Cause: Datalib's implementation.
+- **Images are kept; PDFs, audio and other files beside the notes are
+  not.** An image is a `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`,
+  `.avif`, `.bmp` or `.svg` file, in any case. Cause: Datalib's
+  implementation. Point a `pdf` source at the same folder for PDFs; a
+  `media` source there keeps a second copy of the images.
 - **The date is the file's modification time, at whole seconds, in no
   named time zone.** There is no creation date: a file's mtime is not
   when the note was written, and a sync tool that rewrites files moves
@@ -3522,12 +3534,24 @@ file has changed or gone.
 - **One document per note**, with one grid row of kind `Note` and
   `source_label` `Markdown`. Its title is the file name without `.md`
   or `.markdown`; its front matter carries `source_path` (the path
-  under the folder), `modified_at` and a `file://` `source_url`. The
-  grid row's `modified_at` is the file's mtime; it has no
-  `created_at`. No time series, no occurrences.
+  under the folder) and `modified_at`. The grid row's `source_url` is a
+  `file://` link to the note on disk, or none when `fswalk.path` names
+  the folder relative to the library, and its `modified_at` is the
+  file's mtime; it has no `created_at`. No time series, no occurrences.
+- **Each heading starts a section of the page**, with a 🔗 that copies
+  a link to it. Only `#` headings do; text underlined with `===` or
+  `---` starts none.
+- **A link in a note** to another note is `datalib:doc/<uuid>`, that
+  note's page, with `#<section>` after it for a heading; to an image,
+  its key in the blob store,
+  `/data/<group>/ingest/ref/markdown_attachments/<path>`. Both name
+  paths under the folder, so moving the folder or the library changes
+  no page.
 - **The raw store** is `<data_root>/<group>/ingest/entities.doltlite_db`.
   `markdown_files` holds each note's whole text under its path;
-  `markdown_scan_meta` holds the folder the paths are under.
+  `markdown_attachments` holds each image's path and the hash its bytes
+  are under in `blobs.sqlite` beside it; `markdown_scan_meta` holds the
+  folder the paths are under.
 - **A note's path is its identity everywhere**: `markdown_files.id`,
   the grid row's `upstream_id`, and the `rel_path` of its
   `ingested_files` row. The rendered uuid is minted from the path alone,

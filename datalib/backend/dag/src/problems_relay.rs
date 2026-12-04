@@ -38,6 +38,17 @@ pub(crate) struct Relay {
     sink: Arc<dyn EventSink>,
 }
 
+/// The run's pinned now, which every problem row of the run is stamped
+/// with.
+pub(crate) fn run_now(extra_env: &BTreeMap<String, String>) -> datalib_time::StoredStamp {
+    extra_env
+        .get(DATALIB_DAG_NOW)
+        .map(|s| datalib_time::split_stamp(s))
+        .unwrap_or_else(|| {
+            datalib_time::split_stamp(&datalib_time::IsoOffsetTimestamp::now_local().to_string())
+        })
+}
+
 impl Relay {
     pub(crate) fn new(
         data_root: PathBuf,
@@ -45,14 +56,7 @@ impl Relay {
         extra_env: &BTreeMap<String, String>,
         sink: Arc<dyn EventSink>,
     ) -> Self {
-        let now = extra_env
-            .get(DATALIB_DAG_NOW)
-            .map(|s| datalib_time::split_stamp(s))
-            .unwrap_or_else(|| {
-                datalib_time::split_stamp(
-                    &datalib_time::IsoOffsetTimestamp::now_local().to_string(),
-                )
-            });
+        let now = run_now(extra_env);
         Relay {
             data_root,
             step_id: step_id.to_string(),

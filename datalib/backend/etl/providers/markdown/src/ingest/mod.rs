@@ -49,17 +49,19 @@ pub struct FetchOptions {
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct FetchSummary {
-    /// Markdown files the walk found and read, or could have.
+    /// Notes and images the walk found and read, or could have.
     pub files_seen: usize,
-    /// Notes stored that were not stored before.
+    /// Notes and images stored that were not stored before.
     pub added: usize,
-    /// Notes whose file now holds other bytes.
+    /// Notes and images whose file now holds other bytes.
     pub changed: usize,
     /// Files whose bytes are what the store already holds.
     pub unchanged: usize,
-    /// Notes whose file is gone: deleted, or moved (then `added` at the
-    /// new path).
+    /// Notes and images whose file is gone: deleted, or moved (then
+    /// `added` at the new path).
     pub removed: usize,
+    /// Images stored this run, new or changed.
+    pub images: usize,
     /// Files skipped for exceeding `max_bytes`.
     pub too_large: usize,
     pub errors: usize,
@@ -87,13 +89,13 @@ async fn scan_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
             progress: opts.progress.clone(),
             ..Default::default()
         },
-        is_markdown,
+        |p| is_markdown(p) || image_type(p).is_some(),
     )
     .await?;
     db.write_scan_meta(
         &MarkdownScanMetaRow {
             id: opts.source_id.clone(),
-            abs_root: scan.given_resolved.to_string_lossy().to_string(),
+            abs_root: opts.root.to_string_lossy().to_string(),
         },
         &now,
     )
@@ -127,14 +129,26 @@ async fn scan_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
                 continue;
             }
         };
-        let (row, problem) = note_row(&file, modified_at(&f.path));
+        if let Some(content_type) = image_type(&f.path) {
+            db.write_attachment(
+                &f.rel,
+                &file.bytes,
+                Some(content_type),
+                CHECKPOINT_SCOPE,
+                &file.file,
+            )
+            .await?;
+            summary.images += 1;
+        } else {
+            let (row, problem) = note_row(&file, modified_at(&f.path));
+            db.write_file(&row, CHECKPOINT_SCOPE, &file.file, problem, &now)
+                .await?;
+        }
         if prev.contains_key(&f.rel) {
             summary.changed += 1;
         } else {
             summary.added += 1;
         }
-        db.write_file(&row, CHECKPOINT_SCOPE, &file.file, problem, &now)
-            .await?;
         read.insert(f.rel.as_str());
     }
 
@@ -154,6 +168,23 @@ fn is_markdown(p: &Path) -> bool {
     p.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
+}
+
+/// An image a note can show, by its extension in any case, as Obsidian
+/// embeds them, with the type it is served as. The blob store keeps the
+/// type the bytes' own signature names where it knows one.
+fn image_type(p: &Path) -> Option<&'static str> {
+    let ext = p.extension()?.to_str()?.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        _ => return None,
+    })
 }
 
 /// One read file as its row, and what the read could not keep: bytes
@@ -210,6 +241,15 @@ mod tests {
         }
         for no in ["a.txt", "md", "a.mdx", "a.md.bak"] {
             assert!(!is_markdown(Path::new(no)), "{no}");
+        }
+    }
+
+    #[test]
+    fn an_image_is_known_by_its_extension_in_any_case() {
+        assert_eq!(image_type(Path::new("a/Spot.PNG")), Some("image/png"));
+        assert_eq!(image_type(Path::new("x.jpeg")), Some("image/jpeg"));
+        for no in ["a.md", "a.pdf", "png", "a.png.bak"] {
+            assert_eq!(image_type(Path::new(no)), None, "{no}");
         }
     }
 

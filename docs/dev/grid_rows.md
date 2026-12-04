@@ -277,7 +277,7 @@ Each is a node above the row (`parent_uuid`, below): a Slack workspace
 and its channel, a Claude organization and its project, an email
 account and its labels, a Google Takeout product, a Facebook inbox. A
 node's kind says which search key finds it (`Kind::found_by`, written
-as `data_nodes.search_key`): `channel:`, `project:`, `org:` (also
+as the node's `search_key`): `channel:`, `project:`, `org:` (also
 `org_name:`) and `account:` each keep the rows under a node of that
 name and key (`unified_grid_and_search_index/src/under_node.rs`). The
 grid's In column reads the nodes above each row's document up
@@ -317,11 +317,15 @@ for a row inside a document is that document. `id:` is the row's
 ### `parent_uuid`, `sort_key`, `read_uuid`, `place_uuid`: where a row sits
 
 Every row sits in a tree of **containers**: the chat, thread, channel,
-page, calendar, folder or label it lives in, each one row of the
-`data_nodes` table, by its uuid. A container is a **data node**, and a
-document is one kind of data node: one that has markdown. A render store
-holds its source's nodes, and the grid index every source's, each filed
-under its **owner** in `owner_uuid`:
+page, calendar, folder or label it lives in. A container is a **data
+node**, and a document is one kind of data node: one that has markdown.
+A render store holds its source's nodes in its `data_nodes` table, by
+uuid. The grid index holds every source's, and has no such table: there
+a node is its own `grid_rows` row, with four columns no other row fills
+(`data_nodes::NODE_COLUMNS`): `owner_uuid`, `search_key`,
+`read_together` and `is_place`. `owner_uuid` is null on a row that is no
+node, and is what tells the two apart. Each node is filed under its
+**owner**:
 
 1. **A document owns its own node**: a thread, a chat, a page, a PDF, a
    photo, under its own uuid.
@@ -347,14 +351,24 @@ under its **owner** in `owner_uuid`:
 
 4. **A node has one owner.** A document may also hold a node that is no
    document of its own (a Google Doc's comment), but no two owners tell
-   of one node: `data_nodes` is keyed by the node's uuid alone. Both a
-   render store and the index refuse a second owner, naming the node and
-   both owners (`grid_index/page.rs`); in the index, which holds every
-   source, that is two sources whose uuid recipe left the source out,
-   and it fails the index build. Writing a document replaces the node
-   that owns itself under its uuid, and emitting a node replaces the
-   document of its uuid, so a container that turns from one into the
-   other is never held twice.
+   of one node: a node is keyed by its uuid alone. Both a render store
+   and the index refuse a second owner, naming the node and both owners
+   (`grid_index/page.rs`); in the index, which holds every source, that
+   is two sources whose uuid recipe left the source out, and it fails
+   the index build. So does a node one document holds whose uuid is
+   another document's row. Writing a document replaces the node that
+   owns itself under its uuid, and emitting a node replaces the document
+   of its uuid, so a container that turns from one into the other is
+   never held twice.
+5. **A node and its row say the same.** Where a document holds a node
+   that is also one of its rows (its own node, a comment thread that is
+   its first comment), the two are one row of the index, so they must
+   agree on every column both have: kind, name, parent, sort key, read
+   and place, upstream kind, id and account. A render and the index both
+   refuse a document whose node and row disagree, naming the column
+   (`node_differs_from_its_row` in `grid_index/page.rs`).
+   `GridRowBuilder::node` builds a row from its node, so a renderer says
+   these once.
 
 What a source emits is its own to say, and the choice follows what a
 person sees upstream. Email lists every account and mailbox, an empty
@@ -376,10 +390,14 @@ past a `(sort_key, uuid)` pair and a null in that comparison would put
 the place on no page. A container that is also a row of its document (a
 thread, a chat) takes that row's sort key unless its renderer gave it
 one. The Library tree's route lists the places in a place in that
-order ([the route](../user/applets.md#places)), off `data_nodes_places`,
-which only the grid index has (`data_nodes::TREE_INDEXES`). No index finds the
-rows whose parent a container is: a search finds them by their place or
-their conversation. A container is **read together** (what a
+order ([the route](../user/applets.md#places)), off `grid_rows_places`,
+a partial index over the rows with `is_place = 1`, which only the grid
+index has (`data_nodes::TREE_INDEXES`). The keys that walk down the tree
+(`channel:`, `subject:`, `datalib_node_id:`) find the rows whose parent a
+container is off `grid_rows_by_parent` (`data_nodes::UNDER_INDEXES`).
+Their clause is an `OR` of the row's own uuid and its parent, which
+SQLite answers from two indexes, so it cannot name one;
+`dolt_backend_integration`'s plan test checks it is served. A container is **read together** (what a
 search groups by and the viewer opens: a thread, a chat, a page) or a
 **place** (what a person browses: a channel, a mailbox, a calendar), or
 both; `read_uuid` and `place_uuid` are the nearest container above the
@@ -411,17 +429,19 @@ filed under it, and its own document when it is one, off
 
 **Every container is a row.** Most are already a document's row: a
 thread or a chat is the document that holds its messages, under the
-same uuid. The rest (a Slack channel or workspace, an email label or
-account, a folder, a project, a calendar, an address book) are written
-by the `unified_grid_and_search_index` step from `data_nodes`, one row per
-container: its `kind`, its `name`, its place in the
-tree and its upstream id, and no author, time or text
+same uuid, and the index writes the node's four columns on that row.
+The rest (a Slack channel or workspace, an email label or account, a
+folder, a project, a calendar, an address book) are written by the
+`unified_grid_and_search_index` step from the render store's
+`data_nodes`, one row per container: its `kind`, its `name`, its place
+in the tree and its upstream id, and no author, time or text
 (`etl/render/src/grid_index/nodes.rs`). A node that owns itself gets its
 row when the index applies it, with the `provider` and `source_label`
 its render store's `rendered_nodes` row gives; a node a document holds
 gets its owner's document row's. Such a row has no `document_uuid`,
 because it is no document's: it is kept while its node is, and deleted
-with it. So a container's uuid opens a row like any other.
+with it, by its owner (`grid_rows_node_rows`). So a container's uuid
+opens a row like any other.
 
 ### `preview`, `body_hash_blake3`
 
@@ -464,6 +484,15 @@ kept in its source's render store under that id, and nowhere else; the
 store refuses a document holding a row of another document (`misfiled`
 in `grid_index.rs`). A search hit names its document by that id and
 finds the document's rows through `grid_rows_by_document`.
+
+`grid_rows_by_document` is a prefix of `grid_rows_in_document`, and both
+are kept on purpose. `grid_rows_in_document` is one of the search's read
+indexes, which a build into an empty index, or one that rewrites a large
+share of it, drops first and makes again at its end
+(`grid_index::drop_search_indexes`). `grid_rows_by_document` stays
+throughout (`grid_index::DOCUMENT_LOOKUP_INDEXES`), since replacing a
+document deletes its old rows by it, and without it each document
+written during such a build would scan the table.
 
 ### `byte_size`, `item_count`
 
