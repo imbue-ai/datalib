@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 
 use datalib_etl_web::http::{
-    default_retryability, latchkey_curl_classified, HttpError, HttpRequest, HttpResponse,
+    json_api_retryability, latchkey_curl_classified, HttpError, HttpRequest, HttpResponse,
     HttpService, LatchkeySettings, Retryability,
 };
 
@@ -180,7 +180,11 @@ fn names_ratelimited(body: &[u8]) -> bool {
 /// A refusal is retried after exactly the wait its `Retry-After` names,
 /// however long; the shared loop would otherwise cap it at ten minutes and
 /// send again into another refusal. A refusal naming no wait in seconds is
-/// handed back, and [`LinearClient::query`] ends the run with it.
+/// handed back, and [`LinearClient::query`] ends the run with it. An error
+/// Linear marks as the asker's (`extensions.userError`) is never sent
+/// again; one it calls internal, under any status, is sent again a few
+/// times, as is a 500, an unassigned 5xx (509, or 512 and above), and a
+/// 2xx that is not JSON.
 pub fn linear_retryability(resp: &HttpResponse) -> Retryability {
     match rate_limit_refusal(resp) {
         Some(RateLimitRefusal {
@@ -188,8 +192,39 @@ pub fn linear_retryability(resp: &HttpResponse) -> Retryability {
             ..
         }) => Retryability::RetryAfterUncapped(wait),
         Some(_) => Retryability::Accept,
-        None => default_retryability(resp),
+        None => {
+            let errors = response_errors(&resp.body);
+            if errors.iter().any(is_user_error) {
+                Retryability::Accept
+            } else if errors.iter().any(is_internal_error) {
+                Retryability::Unexpected
+            } else {
+                json_api_retryability(resp)
+            }
+        }
     }
+}
+
+fn response_errors(body: &[u8]) -> Vec<Value> {
+    serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|mut v| v.get_mut("errors").map(Value::take))
+        .and_then(|e| match e {
+            Value::Array(errors) => Some(errors),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+fn is_user_error(e: &Value) -> bool {
+    e.pointer("/extensions/userError").and_then(Value::as_bool) == Some(true)
+}
+
+/// Linear's SDK reads `extensions.type: "internal error"` as Linear's own
+/// failure; `INTERNAL_SERVER_ERROR` is the code it comes with.
+fn is_internal_error(e: &Value) -> bool {
+    e.pointer("/extensions/type").and_then(Value::as_str) == Some("internal error")
+        || error_code(e) == "INTERNAL_SERVER_ERROR"
 }
 
 fn refusal_message(refusal: &RateLimitRefusal, said: &str) -> String {
@@ -458,6 +493,56 @@ mod tests {
             linear_retryability(&answer(503, json!({}), None)),
             Retryability::Retry { retry_after: None }
         );
+    }
+
+    /// A v0.58.0 run met HTTP 500 `INTERNAL_SERVER_ERROR` on one page and
+    /// failed it at once; Linear's own failure is now sent again a few
+    /// times, whether it comes as a 500, as an error under a 200, or as a
+    /// page that is not JSON.
+    #[test]
+    fn linears_own_failure_is_sent_again_a_few_times() {
+        let internal = json!({"errors": [{"message": "Internal server error",
+            "extensions": {"code": "INTERNAL_SERVER_ERROR", "type": "internal error"}}]});
+        assert_eq!(
+            linear_retryability(&answer(500, internal.clone(), None)),
+            Retryability::Unexpected
+        );
+        assert_eq!(
+            linear_retryability(&answer(200, internal, None)),
+            Retryability::Unexpected
+        );
+        let typed_only = json!({"data": null, "errors": [{"message": "boom",
+            "extensions": {"type": "internal error"}}]});
+        assert_eq!(
+            linear_retryability(&answer(200, typed_only, None)),
+            Retryability::Unexpected
+        );
+        let html = HttpResponse {
+            status: 200,
+            headers: Default::default(),
+            body: b"<html><body>upstream connect error</body></html>".to_vec(),
+            duration_ms: 0,
+        };
+        assert_eq!(linear_retryability(&html), Retryability::Unexpected);
+        assert_eq!(
+            linear_retryability(&answer(200, json!({"data": {}}), None)),
+            Retryability::Accept
+        );
+    }
+
+    /// An error Linear marks as the asker's fails the same way every time,
+    /// whatever status it comes under.
+    #[test]
+    fn a_user_error_is_not_sent_again() {
+        let body = json!({"errors": [{"message": "Entity not found",
+            "extensions": {"code": "INVALID_INPUT", "type": "invalid input", "userError": true}}]});
+        for status in [200, 400, 500] {
+            assert_eq!(
+                linear_retryability(&answer(status, body.clone(), None)),
+                Retryability::Accept,
+                "{status}"
+            );
+        }
     }
 
     /// A query past Linear's per-query maximum never fits, so waiting

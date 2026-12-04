@@ -43,6 +43,7 @@ async fn run_with(
         progress,
         control: DownloadControl::default(),
         sealer: None,
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     });
     let summary = playback::scope(playback, download).await;
     db.commit_all("test").await.unwrap();

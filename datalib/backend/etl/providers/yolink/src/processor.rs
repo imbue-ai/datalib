@@ -68,6 +68,7 @@ impl DataProcessor for YolinkIngest {
                 now_ms,
                 progress: ctx.progress.clone(),
                 control: ctx.control.clone(),
+                now: ctx.run_now()?,
                 sealer: Some(sealer),
             })
             .await?;

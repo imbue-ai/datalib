@@ -136,7 +136,7 @@ impl DataProcessor for ClaudeIngest {
                 s.forbidden_retry_recoveries,
             );
             let media = datalib_etl_web::remote_media::fetch_allowed::<ingest::schema_raw::ClaudeRemoteMediaRow>(
-                datalib_etl_web::remote_media::Options::of_run(db.pool(), db.cas(), ctx, &ctx.allows(), Some(&sealer)),
+                datalib_etl_web::remote_media::Options::of_run(db.pool(), db.cas(), ctx, &ctx.allows(), Some(&sealer))?,
                 |id| Some(crate::ids::conversation(ctx.name, id).uuid),
             )
             .await?;
@@ -196,7 +196,7 @@ impl DataProcessor for ClaudeExportIngest {
                     ctx,
                     &ctx.allows(),
                     None,
-                ),
+                )?,
                 |id| Some(crate::ids::conversation(ctx.name, id).uuid),
             )
             .await?;

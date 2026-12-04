@@ -76,6 +76,7 @@ async fn a_store_with_thread_stamps_opens_holding_each_thread_at_its_stamp() {
         "replies_pages",
         &slack_message_key("T1", "C1", READ),
         None,
+        &datalib_time::IsoOffsetTimestamp::now_local(),
     )
     .await
     .unwrap();
@@ -92,6 +93,7 @@ async fn a_store_with_thread_stamps_opens_holding_each_thread_at_its_stamp() {
         "replies_pages",
         &slack_message_key("T1", "C1", TRIED),
         "internal_error",
+        &datalib_time::IsoOffsetTimestamp::now_local(),
     )
     .await
     .unwrap();

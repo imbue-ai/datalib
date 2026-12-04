@@ -24,55 +24,56 @@ pub async fn ingest(
     found: &RunProblems,
 ) -> Result<SnapshotCounts> {
     let mut skipped = None;
-    let n = file_checkpoint::ingest_snapshot(db.pool(), SCOPE, scan, FILE_REL, |bytes| {
-        let skipped = skipped.insert(Vec::new());
-        let geo: Value = serde_json::from_slice(bytes).context("parse Reviews.json")?;
-        let features = geo
-            .get("features")
-            .and_then(|v| v.as_array())
-            .ok_or_else(|| super::unknown_layout(FILE_REL, "has no `features` list"))?;
-        let mut rows: Vec<MapsReviewRow> = Vec::with_capacity(features.len());
-        for f in features {
-            let Some(props) = f.get("properties") else {
-                skipped.push(SkippedRecord {
-                    entry: f.to_string(),
-                    problem: Problem::field("properties", Reason::NoIdentity, ""),
-                });
-                continue;
-            };
-            let date = props.get("date").and_then(|v| v.as_str()).unwrap_or("");
-            let url = props
-                .get("google_maps_url")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            let ftid = extract_ftid(url).unwrap_or("");
-            if ftid.is_empty() || date.is_empty() {
-                let (field, value) = if date.is_empty() {
-                    ("date", date)
-                } else {
-                    ("google_maps_url", url)
+    let n =
+        file_checkpoint::ingest_snapshot(db.pool(), SCOPE, scan, FILE_REL, found.now(), |bytes| {
+            let skipped = skipped.insert(Vec::new());
+            let geo: Value = serde_json::from_slice(bytes).context("parse Reviews.json")?;
+            let features = geo
+                .get("features")
+                .and_then(|v| v.as_array())
+                .ok_or_else(|| super::unknown_layout(FILE_REL, "has no `features` list"))?;
+            let mut rows: Vec<MapsReviewRow> = Vec::with_capacity(features.len());
+            for f in features {
+                let Some(props) = f.get("properties") else {
+                    skipped.push(SkippedRecord {
+                        entry: f.to_string(),
+                        problem: Problem::field("properties", Reason::NoIdentity, ""),
+                    });
+                    continue;
                 };
-                skipped.push(SkippedRecord {
-                    entry: f.to_string(),
-                    problem: Problem::field(
-                        field,
-                        Reason::NoIdentity,
-                        &super::shape::url_kind(value),
-                    ),
+                let date = props.get("date").and_then(|v| v.as_str()).unwrap_or("");
+                let url = props
+                    .get("google_maps_url")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let ftid = extract_ftid(url).unwrap_or("");
+                if ftid.is_empty() || date.is_empty() {
+                    let (field, value) = if date.is_empty() {
+                        ("date", date)
+                    } else {
+                        ("google_maps_url", url)
+                    };
+                    skipped.push(SkippedRecord {
+                        entry: f.to_string(),
+                        problem: Problem::field(
+                            field,
+                            Reason::NoIdentity,
+                            &super::shape::url_kind(value),
+                        ),
+                    });
+                    continue;
+                }
+                let id = ns_id(&format!("maps_review:{ftid}:{date}"));
+                let payload = serde_json::to_string(f).context("serialize maps_review feature")?;
+                rows.push(MapsReviewRow {
+                    id_and_payload: WirePayload { id, payload },
+                    when_ts: Some(date.to_string()),
                 });
-                continue;
             }
-            let id = ns_id(&format!("maps_review:{ftid}:{date}"));
-            let payload = serde_json::to_string(f).context("serialize maps_review feature")?;
-            rows.push(MapsReviewRow {
-                id_and_payload: WirePayload { id, payload },
-                when_ts: Some(date.to_string()),
-            });
-        }
-        super::require_some_read(FILE_REL, features.len(), rows.len())?;
-        Ok(rows)
-    })
-    .await?;
+            super::require_some_read(FILE_REL, features.len(), rows.len())?;
+            Ok(rows)
+        })
+        .await?;
     // `None`: the file was unchanged, and last run's rows still hold.
     if let Some(skipped) = skipped {
         found.skipped("maps_reviews", skipped);

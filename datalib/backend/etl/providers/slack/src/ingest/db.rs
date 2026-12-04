@@ -85,7 +85,7 @@ impl RawDb {
 
     // ── workspace ───────────────────────────────────────────────────
 
-    pub async fn upsert_workspace(&self, payload: &Value) -> Result<()> {
+    pub async fn upsert_workspace(&self, payload: &Value, now: &IsoOffsetTimestamp) -> Result<()> {
         let team_id = payload
             .get("team_id")
             .and_then(|v| v.as_str())
@@ -109,7 +109,7 @@ impl RawDb {
                 .map(String::from),
         };
         let payloads: Vec<(&str, &Value)> = vec![(team_id, payload)];
-        bulk_upsert_with_tape(self.pool(), self.tape_ref(), &[row], &payloads).await
+        bulk_upsert_with_tape(self.pool(), self.tape_ref(), &[row], &payloads, now).await
     }
 
     pub async fn cached_team_id(&self) -> Result<Option<String>> {
@@ -151,7 +151,7 @@ impl RawDb {
 
     // ── users ───────────────────────────────────────────────────────
 
-    pub async fn upsert_users(&self, payloads: &[Value]) -> Result<()> {
+    pub async fn upsert_users(&self, payloads: &[Value], now: &IsoOffsetTimestamp) -> Result<()> {
         let users = PreparedUsers::new(payloads)?;
         bulk_upsert_with_tape_split(
             self.pool(),
@@ -159,6 +159,7 @@ impl RawDb {
             &users.rows,
             &users.tape,
             &users.volatile(),
+            now,
         )
         .await
     }
@@ -186,6 +187,7 @@ impl RawDb {
     pub async fn clear_errors_of_listed_users(
         &self,
         tx: &mut Transaction<'_, Sqlite>,
+        now: &IsoOffsetTimestamp,
     ) -> Result<usize> {
         let ids: Vec<String> = sql!(
             "slack.list_listed_users_with_error",
@@ -197,7 +199,7 @@ impl RawDb {
         .await
         .context("select the listed users with a failed lookup")?;
         for id in &ids {
-            dr::record_object_attempt(tx, UserRow::TABLE, id, None).await?;
+            dr::record_object_attempt(tx, UserRow::TABLE, id, None, now).await?;
         }
         Ok(ids.len())
     }
@@ -208,6 +210,7 @@ impl RawDb {
         &self,
         tx: &mut Transaction<'_, Sqlite>,
         fetched: &[Fetched<Value>],
+        now: &IsoOffsetTimestamp,
     ) -> Result<()> {
         let payloads: Vec<Value> = fetched
             .iter()
@@ -220,8 +223,7 @@ impl RawDb {
         if users.rows.is_empty() {
             return Ok(());
         }
-        let now = datalib_time::IsoOffsetTimestamp::now_local();
-        bulk_upsert_in_tx(tx, &users.rows, &now).await?;
+        bulk_upsert_in_tx(tx, &users.rows, now).await?;
         dr::set_volatile_payloads_in_tx(tx, UserRow::TABLE, &users.volatile()).await?;
         if let Some(tape) = self.tape_ref() {
             let batch = EventBatch {
@@ -267,6 +269,7 @@ impl RawDb {
         &self,
         tx: &mut Transaction<'_, Sqlite>,
         fetched: &[Fetched<Value>],
+        now: &IsoOffsetTimestamp,
     ) -> Result<()> {
         let mut rows: Vec<BotRow> = Vec::new();
         let mut volatile: Vec<(String, Value)> = Vec::new();
@@ -289,8 +292,7 @@ impl RawDb {
         if rows.is_empty() {
             return Ok(());
         }
-        let now = datalib_time::IsoOffsetTimestamp::now_local();
-        bulk_upsert_in_tx(tx, &rows, &now).await?;
+        bulk_upsert_in_tx(tx, &rows, now).await?;
         let volatile: Vec<(&str, &Value)> =
             volatile.iter().map(|(id, v)| (id.as_str(), v)).collect();
         dr::set_volatile_payloads_in_tx(tx, BotRow::TABLE, &volatile).await?;
@@ -303,11 +305,16 @@ impl RawDb {
 
     // ── channels ────────────────────────────────────────────────────
 
-    pub async fn upsert_channel(&self, payload: &Value) -> Result<()> {
-        self.upsert_channels(std::slice::from_ref(payload)).await
+    pub async fn upsert_channel(&self, payload: &Value, now: &IsoOffsetTimestamp) -> Result<()> {
+        self.upsert_channels(std::slice::from_ref(payload), now)
+            .await
     }
 
-    pub async fn upsert_channels(&self, payloads: &[Value]) -> Result<()> {
+    pub async fn upsert_channels(
+        &self,
+        payloads: &[Value],
+        now: &IsoOffsetTimestamp,
+    ) -> Result<()> {
         if payloads.is_empty() {
             return Ok(());
         }
@@ -364,6 +371,7 @@ impl RawDb {
             &rows,
             &tape_pairs,
             &volatile_pairs,
+            now,
         )
         .await
     }
@@ -445,10 +453,14 @@ impl RawDb {
 
     // ── messages ────────────────────────────────────────────────────
 
-    pub async fn upsert_messages(&self, inputs: &[MessageInput]) -> Result<()> {
+    pub async fn upsert_messages(
+        &self,
+        inputs: &[MessageInput],
+        now: &IsoOffsetTimestamp,
+    ) -> Result<()> {
         let page = prepare(inputs)?;
         let mut tx = self.pool().begin().await.context("begin messages")?;
-        write_messages(&mut tx, &page).await?;
+        write_messages(&mut tx, &page, now).await?;
         tx.commit().await.context("commit messages")?;
         self.tape_messages(&page);
         Ok(())
@@ -465,9 +477,10 @@ impl RawDb {
         inputs: &[MessageInput],
         covered: Option<&Span>,
         enumerated: Option<&Enumerated>,
+        now: &IsoOffsetTimestamp,
     ) -> Result<usize> {
         let page = prepare(inputs)?;
-        write_messages(tx, &page).await?;
+        write_messages(tx, &page, now).await?;
         if let Some(span) = covered {
             coverage::cover(tx, &history_scope(channel_id), span.clone()).await?;
         }
@@ -491,6 +504,7 @@ impl RawDb {
         roots: &[MessageInput],
         scopes: &[String],
         covered: Option<&Span>,
+        now: &IsoOffsetTimestamp,
     ) -> Result<()> {
         let page = prepare(roots)?;
         let mut tx = self
@@ -498,7 +512,7 @@ impl RawDb {
             .begin()
             .await
             .context("begin reply search page")?;
-        write_messages(&mut tx, &page).await?;
+        write_messages(&mut tx, &page, now).await?;
         if let Some(span) = covered {
             for scope in scopes {
                 coverage::cover(&mut tx, scope, span.clone()).await?;
@@ -516,10 +530,10 @@ impl RawDb {
         rows: &[InvolvingRow],
         scope: &str,
         covered: Option<&Span>,
+        now: &IsoOffsetTimestamp,
     ) -> Result<()> {
         let mut tx = self.pool().begin().await.context("begin involving page")?;
-        let now = datalib_time::IsoOffsetTimestamp::now_local();
-        bulk_upsert_in_tx(&mut tx, rows, &now).await?;
+        bulk_upsert_in_tx(&mut tx, rows, now).await?;
         if let Some(span) = covered {
             coverage::cover(&mut tx, scope, span.clone()).await?;
         }
@@ -603,6 +617,7 @@ impl RawDb {
         &self,
         tx: &mut Transaction<'_, Sqlite>,
         fetched: &[Fetched<Thread>],
+        now: &IsoOffsetTimestamp,
     ) -> Result<usize> {
         let mut pruned = 0;
         for f in fetched {
@@ -619,7 +634,7 @@ impl RawDb {
             .await
             .with_context(|| format!("list the thread {}", f.listed.key))?;
             let page = prepare(&thread.rows)?;
-            write_messages(tx, &page).await?;
+            write_messages(tx, &page, now).await?;
             let returned: HashSet<String> = page
                 .iter()
                 .map(|p| p.row.id_and_payload.id.clone())
@@ -719,7 +734,11 @@ impl RawDb {
     /// Each conversation's `client.counts` entry: its read mark into
     /// `read_marks`, keyed by the conversation id, and the rest into
     /// `channel_read_states`, in one transaction.
-    pub async fn upsert_read_states(&self, entries: &[Value]) -> Result<()> {
+    pub async fn upsert_read_states(
+        &self,
+        entries: &[Value],
+        now: &IsoOffsetTimestamp,
+    ) -> Result<()> {
         let mut rows: Vec<ChannelReadStateRow> = Vec::with_capacity(entries.len());
         let mut marks: Vec<ReadMarkRow> = Vec::new();
         let mut tape_pairs: Vec<(&str, &Value)> = Vec::with_capacity(entries.len());
@@ -747,9 +766,8 @@ impl RawDb {
         }
         let volatile_pairs: Vec<(&str, &Value)> =
             volatile_store.iter().map(|(id, v)| (*id, v)).collect();
-        let now = datalib_time::IsoOffsetTimestamp::now_local();
         let mut tx = self.pool().begin().await.context("begin read states")?;
-        bulk_upsert_in_tx(&mut tx, &rows, &now).await?;
+        bulk_upsert_in_tx(&mut tx, &rows, now).await?;
         dr::set_volatile_payloads_in_tx(&mut tx, ChannelReadStateRow::TABLE, &volatile_pairs)
             .await?;
         read_marks::write(&mut tx, &marks).await?;
@@ -816,7 +834,12 @@ impl RawDb {
     /// Store one conversation's `bookmarks.list` answer and drop the
     /// bookmarks it no longer names: the listing is not paged, so it is
     /// the conversation's whole set. Returns how many went.
-    pub async fn replace_bookmarks(&self, channel_id: &str, payloads: &[Value]) -> Result<usize> {
+    pub async fn replace_bookmarks(
+        &self,
+        channel_id: &str,
+        payloads: &[Value],
+        now: &IsoOffsetTimestamp,
+    ) -> Result<usize> {
         let mut rows: Vec<BookmarkRow> = Vec::with_capacity(payloads.len());
         let mut tape_pairs: Vec<(&str, &Value)> = Vec::with_capacity(payloads.len());
         for payload in payloads {
@@ -834,7 +857,7 @@ impl RawDb {
         }
         let keep: HashSet<String> = rows.iter().map(|r| r.id_and_payload.id.clone()).collect();
         if !rows.is_empty() {
-            bulk_upsert_with_tape(self.pool(), self.tape_ref(), &rows, &tape_pairs).await?;
+            bulk_upsert_with_tape(self.pool(), self.tape_ref(), &rows, &tape_pairs, now).await?;
         }
         let gone = datalib_etl::prune::prune_scope(
             self.pool(),
@@ -876,6 +899,7 @@ impl RawDb {
         &self,
         items: &[Value],
         in_scope: &HashSet<String>,
+        now: &IsoOffsetTimestamp,
     ) -> Result<usize> {
         let mut rows: Vec<SavedItemRow> = Vec::with_capacity(items.len());
         let mut tape_pairs: Vec<(String, &Value)> = Vec::with_capacity(items.len());
@@ -900,7 +924,7 @@ impl RawDb {
         if !rows.is_empty() {
             let pairs: Vec<(&str, &Value)> =
                 tape_pairs.iter().map(|(id, v)| (id.as_str(), *v)).collect();
-            bulk_upsert_with_tape(self.pool(), self.tape_ref(), &rows, &pairs).await?;
+            bulk_upsert_with_tape(self.pool(), self.tape_ref(), &rows, &pairs, now).await?;
         }
 
         let stored: Vec<(String, String)> = sql!(
@@ -1064,7 +1088,7 @@ pub async fn record_sweep<'e>(
 
 const SWEEPS: Sweeps = Sweeps::new("slack");
 
-fn stamp(now: &DateTime<Utc>) -> Result<IsoOffsetTimestamp> {
+pub(super) fn stamp(now: &DateTime<Utc>) -> Result<IsoOffsetTimestamp> {
     IsoOffsetTimestamp::try_from(now.fixed_offset()).context("the run's now")
 }
 
@@ -1220,7 +1244,11 @@ fn prepare(inputs: &[MessageInput]) -> Result<Vec<Prepared<'_>>> {
 /// Slack serves. An edge already there is left alone: it may hold the
 /// bytes. A root copy without a mark (the `conversations.history` one)
 /// leaves the thread's mark as it was.
-async fn write_messages(tx: &mut Transaction<'_, Sqlite>, page: &[Prepared<'_>]) -> Result<()> {
+async fn write_messages(
+    tx: &mut Transaction<'_, Sqlite>,
+    page: &[Prepared<'_>],
+    now: &IsoOffsetTimestamp,
+) -> Result<()> {
     let rows: Vec<MessageRow> = page.iter().map(|p| p.row.clone()).collect();
     let volatile: Vec<(&str, &Value)> = page
         .iter()
@@ -1233,8 +1261,7 @@ async fn write_messages(tx: &mut Transaction<'_, Sqlite>, page: &[Prepared<'_>])
             Some(ReadMarkRow::through(&p.row.thread_root_uuid, mark))
         })
         .collect();
-    let now = datalib_time::IsoOffsetTimestamp::now_local();
-    bulk_upsert_in_tx(tx, &rows, &now).await?;
+    bulk_upsert_in_tx(tx, &rows, now).await?;
     dr::merge_volatile_payloads_in_tx(tx, MessageRow::TABLE, &volatile).await?;
     read_marks::write(tx, &marks).await?;
     list_authors(tx, page).await?;
@@ -1487,6 +1514,11 @@ mod tests {
     use serde_json::json;
 
     use datalib_sql::test_sql;
+
+    fn now() -> IsoOffsetTimestamp {
+        datalib_time::parse_strict("2369-04-15T00:00:00+00:00").unwrap()
+    }
+
     #[tokio::test]
     async fn event_tape_mirrors_upserts_to_jsonl() {
         let d = tempfile::tempdir().unwrap();
@@ -1495,27 +1527,33 @@ mod tests {
         let mut db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
         db.attach_event_tape(tape);
 
-        db.upsert_workspace(&json!({"team_id": "T1", "team": "Enterprise"}))
+        db.upsert_workspace(&json!({"team_id": "T1", "team": "Enterprise"}), &now())
             .await
             .unwrap();
-        db.upsert_users(&[
-            json!({"id": "U1", "name": "picard"}),
-            json!({"id": "U2", "name": "riker"}),
-        ])
+        db.upsert_users(
+            &[
+                json!({"id": "U1", "name": "picard"}),
+                json!({"id": "U2", "name": "riker"}),
+            ],
+            &now(),
+        )
         .await
         .unwrap();
-        db.upsert_channel(&json!({"id": "C1", "name": "bridge"}))
+        db.upsert_channel(&json!({"id": "C1", "name": "bridge"}), &now())
             .await
             .unwrap();
-        db.upsert_messages(&[MessageInput {
-            team_id: "T1".into(),
-            channel_id: "C1".into(),
-            ts: "1700000000.000100".into(),
-            thread_ts: None,
-            is_thread_root: true,
-            user_id: Some("U1".into()),
-            payload: json!({"ts": "1700000000.000100", "text": "make it so"}),
-        }])
+        db.upsert_messages(
+            &[MessageInput {
+                team_id: "T1".into(),
+                channel_id: "C1".into(),
+                ts: "1700000000.000100".into(),
+                thread_ts: None,
+                is_thread_root: true,
+                user_id: Some("U1".into()),
+                payload: json!({"ts": "1700000000.000100", "text": "make it so"}),
+            }],
+            &now(),
+        )
         .await
         .unwrap();
 
@@ -1544,7 +1582,7 @@ mod tests {
         let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
         db.upsert_workspace(&json!({
             "team_id": "T1", "team": "Enterprise", "url": "https://e.slack.com/", "user_id": "U1"
-        }))
+        }), &now())
         .await
         .unwrap();
         let w = db.load_workspace().await.unwrap().expect("workspace");
@@ -1558,7 +1596,7 @@ mod tests {
     async fn a_workspace_that_does_not_parse_is_an_error() {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
-        db.upsert_workspace(&json!({"team_id": "T1", "team": "Enterprise"}))
+        db.upsert_workspace(&json!({"team_id": "T1", "team": "Enterprise"}), &now())
             .await
             .unwrap();
         let w = db
@@ -1590,10 +1628,10 @@ mod tests {
             user_id: Some("U1".into()),
             payload: json!({"ts": "1700000000.000100", "text": "hi", "user": "U1"}),
         };
-        db.upsert_messages(std::slice::from_ref(&row))
+        db.upsert_messages(std::slice::from_ref(&row), &now())
             .await
             .unwrap();
-        db.upsert_messages(std::slice::from_ref(&row))
+        db.upsert_messages(std::slice::from_ref(&row), &now())
             .await
             .unwrap();
         let msgs = db.load_messages().await.unwrap();
@@ -1606,9 +1644,12 @@ mod tests {
     async fn payload_stored_as_jsonb_blob() {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
-        db.upsert_channel(&json!({"id": "C1", "name": "general", "is_member": true}))
-            .await
-            .unwrap();
+        db.upsert_channel(
+            &json!({"id": "C1", "name": "general", "is_member": true}),
+            &now(),
+        )
+        .await
+        .unwrap();
         let row = test_sql!("SELECT typeof(payload) AS t FROM channels WHERE id='C1'")
             .query()
             .fetch_one(db.pool())
@@ -1624,16 +1665,19 @@ mod tests {
         let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
         db.upsert_channel(
             &json!({"id": "C1", "name": "a", "is_member": true, "is_archived": false}),
+            &now(),
         )
         .await
         .unwrap();
         db.upsert_channel(
             &json!({"id": "C2", "name": "b", "is_member": false, "is_archived": false}),
+            &now(),
         )
         .await
         .unwrap();
         db.upsert_channel(
             &json!({"id": "C3", "name": "c", "is_member": true, "is_archived": true}),
+            &now(),
         )
         .await
         .unwrap();
@@ -1654,20 +1698,26 @@ mod tests {
     async fn dms_are_selected_by_their_own_predicate() {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
-        db.upsert_channel(&json!({"id": "C1", "name": "a", "is_member": true}))
+        db.upsert_channel(&json!({"id": "C1", "name": "a", "is_member": true}), &now())
             .await
             .unwrap();
         // Exactly what conversations.list returns for a 1:1 DM: no
         // name, no is_member, no is_archived.
-        db.upsert_channel(&json!({"id": "D1", "is_im": true, "user": "U2", "is_archived": false}))
-            .await
-            .unwrap();
+        db.upsert_channel(
+            &json!({"id": "D1", "is_im": true, "user": "U2", "is_archived": false}),
+            &now(),
+        )
+        .await
+        .unwrap();
         // A live mpim looks like a private channel that also carries
         // `members` — including the account itself.
-        db.upsert_channel(&json!({
-            "id": "G1", "is_mpim": true, "is_member": true, "is_archived": false,
-            "name": "mpdm-a--b--c-1", "members": ["U1", "U2", "U3"],
-        }))
+        db.upsert_channel(
+            &json!({
+                "id": "G1", "is_mpim": true, "is_member": true, "is_archived": false,
+                "name": "mpdm-a--b--c-1", "members": ["U1", "U2", "U3"],
+            }),
+            &now(),
+        )
         .await
         .unwrap();
 
@@ -1700,10 +1750,13 @@ mod tests {
     async fn user_directory_round_trips() {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
-        db.upsert_users(&[
-            json!({"id": "U1", "name": "picard", "real_name": "Jean-Luc Picard"}),
-            json!({"id": "U2", "name": "riker", "profile": {"display_name": "Number One"}}),
-        ])
+        db.upsert_users(
+            &[
+                json!({"id": "U1", "name": "picard", "real_name": "Jean-Luc Picard"}),
+                json!({"id": "U2", "name": "riker", "profile": {"display_name": "Number One"}}),
+            ],
+            &now(),
+        )
         .await
         .unwrap();
         let dir = db.user_directory().await.unwrap();
@@ -1754,10 +1807,10 @@ mod tests {
             }),
         };
         let mut tx = db.pool().begin().await.unwrap();
-        db.store_threads(&mut tx, std::slice::from_ref(&fetched))
+        db.store_threads(&mut tx, std::slice::from_ref(&fetched), &now())
             .await
             .unwrap();
-        datalib_etl_web::owed::hold(&mut tx, THREADS, &key, Some(latest_reply))
+        datalib_etl_web::owed::hold(&mut tx, THREADS, &key, Some(latest_reply), &now())
             .await
             .unwrap();
         tx.commit().await.unwrap();
@@ -1770,11 +1823,14 @@ mod tests {
     async fn a_thread_is_owed_while_its_root_lists_a_version_it_is_not_held_at() {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
-        db.upsert_messages(&[
-            root("1.0", 2, Some("3.0")),
-            root("5.0", 0, None),
-            root("6.0", 1, Some("7.0")),
-        ])
+        db.upsert_messages(
+            &[
+                root("1.0", 2, Some("3.0")),
+                root("5.0", 0, None),
+                root("6.0", 1, Some("7.0")),
+            ],
+            &now(),
+        )
         .await
         .unwrap();
         assert_eq!(owed_threads(&db).await, ["1.0", "6.0"]);
@@ -1782,7 +1838,7 @@ mod tests {
         read_thread(&db, "1.0", "3.0").await;
         assert_eq!(owed_threads(&db).await, ["6.0"]);
 
-        db.upsert_messages(&[root("1.0", 3, Some("4.0"))])
+        db.upsert_messages(&[root("1.0", 3, Some("4.0"))], &now())
             .await
             .unwrap();
         assert_eq!(owed_threads(&db).await, ["1.0", "6.0"]);
@@ -1796,16 +1852,16 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
         let thread = root("1.0", 2, Some("3.0"));
-        db.upsert_messages(std::slice::from_ref(&thread))
+        db.upsert_messages(std::slice::from_ref(&thread), &now())
             .await
             .unwrap();
         let key = slack_message_key("T1", "C1", "1.0");
         let mut tx = db.pool().begin().await.unwrap();
-        dr::record_object_error(&mut tx, THREADS, &key, "internal_error")
+        dr::record_object_error(&mut tx, THREADS, &key, "internal_error", &now())
             .await
             .unwrap();
         tx.commit().await.unwrap();
-        db.upsert_messages(std::slice::from_ref(&thread))
+        db.upsert_messages(std::slice::from_ref(&thread), &now())
             .await
             .unwrap();
 
@@ -1857,12 +1913,12 @@ mod tests {
     async fn a_re_minted_block_id_is_not_a_change_to_the_message() {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
-        db.upsert_messages(&[with_block_id(root("1.0", 0, None), "Ab1")])
+        db.upsert_messages(&[with_block_id(root("1.0", 0, None), "Ab1")], &now())
             .await
             .unwrap();
         let (first, _) = message_payload_and_volatile(&db, "1.0").await;
 
-        db.upsert_messages(&[with_block_id(root("1.0", 0, None), "Zz9")])
+        db.upsert_messages(&[with_block_id(root("1.0", 0, None), "Zz9")], &now())
             .await
             .unwrap();
         let (second, volatile) = message_payload_and_volatile(&db, "1.0").await;
@@ -1883,11 +1939,11 @@ mod tests {
         let mut replies_copy = with_block_id(root("1.0", 1, Some("2.0")), "Ab1");
         replies_copy.payload["last_read"] = json!("1.0");
         replies_copy.payload["subscribed"] = json!(true);
-        db.upsert_messages(&[replies_copy]).await.unwrap();
+        db.upsert_messages(&[replies_copy], &now()).await.unwrap();
         let (first, _) = message_payload_and_volatile(&db, "1.0").await;
 
         let history_copy = with_block_id(root("1.0", 1, Some("2.0")), "Zz9");
-        db.upsert_messages(&[history_copy]).await.unwrap();
+        db.upsert_messages(&[history_copy], &now()).await.unwrap();
         let (second, volatile) = message_payload_and_volatile(&db, "1.0").await;
 
         assert_eq!(first, second);
@@ -1907,7 +1963,7 @@ mod tests {
 
         let mut read_further = with_block_id(root("1.0", 1, Some("2.0")), "Qq1");
         read_further.payload["last_read"] = json!("2.0");
-        db.upsert_messages(&[read_further]).await.unwrap();
+        db.upsert_messages(&[read_further], &now()).await.unwrap();
         assert_eq!(
             read_marks::load(db.pool()).await.unwrap()[&slack_thread_key("T1", "C1", "1.0")],
             read_marks::ReadMark::Through("2.0".into())
@@ -1939,7 +1995,7 @@ mod tests {
             with_file("1.0", log.clone()),
             with_file("2.0", json!({"id": "F2", "mode": "tombstone"})),
         ];
-        db.upsert_messages(&messages).await.unwrap();
+        db.upsert_messages(&messages, &now()).await.unwrap();
         let listed = db.files_listed("T1", "C1").await.unwrap();
         assert_eq!(listed, [Listed::new("T1#C1#1.0#F1", None::<String>)]);
         let mut conn = db.pool().acquire().await.unwrap();
@@ -1962,7 +2018,7 @@ mod tests {
             .execute(db.pool())
             .await
             .unwrap();
-        db.upsert_messages(&messages).await.unwrap();
+        db.upsert_messages(&messages, &now()).await.unwrap();
         assert!(db.files_listed("T1", "C1").await.unwrap().is_empty());
     }
 
@@ -1982,12 +2038,17 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
         let bm = |id: &str| json!({"id": id, "type": "link"});
-        db.replace_bookmarks("C1", &[bm("B1"), bm("B2")])
+        db.replace_bookmarks("C1", &[bm("B1"), bm("B2")], &now())
             .await
             .unwrap();
-        db.replace_bookmarks("C2", &[bm("B3")]).await.unwrap();
+        db.replace_bookmarks("C2", &[bm("B3")], &now())
+            .await
+            .unwrap();
 
-        let gone = db.replace_bookmarks("C1", &[bm("B2")]).await.unwrap();
+        let gone = db
+            .replace_bookmarks("C1", &[bm("B2")], &now())
+            .await
+            .unwrap();
 
         assert_eq!(gone, 1);
         assert_eq!(
@@ -2004,13 +2065,13 @@ mod tests {
         let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
         let item = |cid: &str, ts: &str| json!({"item_type": "message", "item_id": cid, "ts": ts});
         let both: HashSet<String> = ["C1", "C2"].map(String::from).into();
-        db.replace_saved_items(&[item("C1", "1.0"), item("C2", "2.0")], &both)
+        db.replace_saved_items(&[item("C1", "1.0"), item("C2", "2.0")], &both, &now())
             .await
             .unwrap();
 
         // `C2` has left the config; `C1`'s item was unsaved upstream.
         let only_c1: HashSet<String> = ["C1".to_string()].into();
-        let gone = db.replace_saved_items(&[], &only_c1).await.unwrap();
+        let gone = db.replace_saved_items(&[], &only_c1, &now()).await.unwrap();
 
         assert_eq!(gone, 1);
         assert_eq!(

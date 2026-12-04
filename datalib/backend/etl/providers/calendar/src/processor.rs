@@ -103,6 +103,7 @@ impl DataProcessor for CalendarIngest {
                         latchkey: self.latchkey.clone(),
                         progress: ctx.progress.clone(),
                         control: ctx.control.clone(),
+                        now: ctx.run_now()?,
                         sealer: Some(sealer),
                     })
                     .await
@@ -120,6 +121,7 @@ impl DataProcessor for CalendarIngest {
                         latchkey: self.latchkey.clone(),
                         progress: ctx.progress.clone(),
                         control: ctx.control.clone(),
+                        now: ctx.run_now()?,
                         sealer: Some(sealer),
                     })
                     .await
@@ -131,6 +133,7 @@ impl DataProcessor for CalendarIngest {
                         latchkey: self.latchkey.clone(),
                         progress: ctx.progress.clone(),
                         control: ctx.control.clone(),
+                        now: ctx.run_now()?,
                         sealer: Some(sealer),
                     })
                     .await
@@ -144,6 +147,7 @@ impl DataProcessor for CalendarIngest {
                         cache,
                         progress: ctx.progress.clone(),
                         control: ctx.control.clone(),
+                        now: ctx.run_now()?,
                     })
                     .await
                 }

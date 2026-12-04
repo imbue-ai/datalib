@@ -117,7 +117,9 @@ async fn fetch_with(opts: FetchOptions, identify: Identify) -> Result<FetchSumma
     let pool = opts.db.pool().clone();
     // The scan has no stop to honour, so it always covers the whole tree.
     let never_stops = StopFlag::new();
-    run_problems::collecting(&pool, &never_stops, |found| {
+    let now = datalib_time::parse_strict(&opts.now)
+        .with_context(|| format!("parse the run's now {:?}", opts.now))?;
+    run_problems::collecting(&pool, &never_stops, &now, |found| {
         scan_tree(opts, found, identify)
     })
     .await
@@ -129,8 +131,7 @@ async fn scan_tree(
     identify: Identify,
 ) -> Result<FetchSummary> {
     let mut summary = FetchSummary::default();
-    let now = datalib_time::parse_strict(&opts.now)
-        .with_context(|| format!("parse the run's now {:?}", opts.now))?;
+    let now = found.now().clone();
 
     // The rescan cache, read once so the walk never touches the
     // database. Nothing is deleted here: stale rows are deleted at the

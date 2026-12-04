@@ -291,9 +291,11 @@ impl Ctx<'_> {
         rows: &[PageUpsert],
         listing: Listing,
     ) -> Result<()> {
-        self.db.store_pages(tx, rows).await?;
+        self.db.store_pages(tx, rows, self.found.now()).await?;
         if listing == Listing::Roots {
-            self.db.store_listed_pages(tx, rows).await?;
+            self.db
+                .store_listed_pages(tx, rows, self.found.now())
+                .await?;
         }
         Ok(())
     }
@@ -381,8 +383,12 @@ impl Ctx<'_> {
         let held = owed::held_versions(self.db.pool(), PAGES, ids).await?;
         let (rows, stored) = not_yet_held(rows, &held);
         let mut tx = self.db.pool().begin().await?;
-        self.db.store_pages(&mut tx, &rows).await?;
-        self.db.store_tree(&mut tx, databases).await?;
+        self.db
+            .store_pages(&mut tx, &rows, self.found.now())
+            .await?;
+        self.db
+            .store_tree(&mut tx, databases, self.found.now())
+            .await?;
         if let Some(span) = span {
             coverage::cover(&mut tx, SEARCH_SCOPE, span).await?;
         }
@@ -402,8 +408,12 @@ impl Ctx<'_> {
         span: Option<Span>,
     ) -> Result<()> {
         let mut tx = self.db.pool().begin().await?;
-        self.db.store_listed_pages(&mut tx, rows).await?;
-        self.db.store_tree(&mut tx, databases).await?;
+        self.db
+            .store_listed_pages(&mut tx, rows, self.found.now())
+            .await?;
+        self.db
+            .store_tree(&mut tx, databases, self.found.now())
+            .await?;
         if let Some(span) = span {
             coverage::cover(&mut tx, ROOTS_SCOPE, span).await?;
         }
@@ -603,7 +613,8 @@ impl Ctx<'_> {
                 }
                 Err(e) => {
                     let mut tx = self.db.pool().begin().await?;
-                    dr::record_object_error(&mut tx, PAGES, pid, &e.to_string()).await?;
+                    dr::record_object_error(&mut tx, PAGES, pid, &e.to_string(), self.found.now())
+                        .await?;
                     tx.commit().await?;
                     s.failed_pages += 1;
                 }

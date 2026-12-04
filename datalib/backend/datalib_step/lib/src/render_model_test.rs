@@ -1211,9 +1211,13 @@ async fn a_raw_commit_with_nothing_to_render_moves_no_version() {
     let first = world.render_report(&synth, false).await.unwrap().head;
 
     let pool = doltlite_raw::open(&world.raw_db, RAW_DDL).await.unwrap();
-    doltlite_raw::start_run(&pool, &serde_json::json!({}))
-        .await
-        .unwrap();
+    doltlite_raw::start_run(
+        &pool,
+        &serde_json::json!({}),
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+    )
+    .await
+    .unwrap();
     doltlite_raw::commit_run(&pool, "a run that fetched nothing")
         .await
         .unwrap();

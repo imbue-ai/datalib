@@ -320,6 +320,7 @@ mod tests {
             progress: Progress::noop(),
             control: Default::default(),
             sealer: None,
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         });
         datalib_etl_web::playback::scope(&playback, download)
             .await

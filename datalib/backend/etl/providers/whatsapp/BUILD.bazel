@@ -37,6 +37,7 @@ rust_library(
         "@datalib_crates//:sqlx",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tracing",
+        "//datalib/backend/time:datalib_time",
     ],
 )
 

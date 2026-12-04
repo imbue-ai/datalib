@@ -11,6 +11,7 @@
 use std::collections::HashSet;
 
 use anyhow::{Context, Result};
+use datalib_time::IsoOffsetTimestamp;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
 use crate::file_changes_scan::{FileScanCursor, Listing, ScannedFile};
@@ -68,8 +69,9 @@ pub async fn record_file(
     tx: &mut Transaction<'_, Sqlite>,
     scope: &str,
     file: &ScannedFile,
+    now: &IsoOffsetTimestamp,
 ) -> Result<()> {
-    record_file_with_problem(tx, scope, file, None).await
+    record_file_with_problem(tx, scope, file, None, now).await
 }
 
 /// [`record_file`], and what this read of the file could not use: a
@@ -82,9 +84,10 @@ pub async fn record_file_with_problem(
     scope: &str,
     file: &ScannedFile,
     problem: Option<(datalib_problems::Outcome, datalib_problems::Problem)>,
+    now: &IsoOffsetTimestamp,
 ) -> Result<()> {
-    replace_file_problem(tx, scope, &file.rel, problem).await?;
-    let (now, tz_offset) = datalib_time::IsoOffsetTimestamp::now_local().to_utc_and_offset();
+    replace_file_problem(tx, scope, &file.rel, problem, now).await?;
+    let (now, tz_offset) = now.to_utc_and_offset();
     sql!(
         "etl.files.checkpoint.upsert_ingested_file",
         "INSERT INTO ingested_files \
@@ -119,7 +122,7 @@ pub async fn delete_file_stamp(
     scope: &str,
     rel: &str,
 ) -> Result<()> {
-    replace_file_problem(tx, scope, rel, None).await?;
+    take_file_problem(tx, &file_problem_key(scope, rel)).await?;
     sql!(
         "etl.files.checkpoint.delete_ingested_file",
         "DELETE FROM ingested_files WHERE scope = ? AND rel_path = ?"
@@ -140,16 +143,12 @@ fn file_problem_key(scope: &str, rel: &str) -> String {
 /// The sweep key's prefix of every row [`record_file_with_problem`] writes.
 pub const FILE_PROBLEM_PREFIX: &str = "file:";
 
-/// Set or clear one file's problem row, stamped by `ProblemRow::stamped`.
-async fn replace_file_problem(
+/// Delete one file's problem row, returning it.
+async fn take_file_problem(
     tx: &mut Transaction<'_, Sqlite>,
-    scope: &str,
-    rel: &str,
-    problem: Option<(datalib_problems::Outcome, datalib_problems::Problem)>,
-) -> Result<()> {
-    use datalib_etl::bulk::BulkUpsertable as _;
-    use datalib_problems::{ProblemRow, Scope, ScopeKind, Stage};
-    let key = file_problem_key(scope, rel);
+    key: &str,
+) -> Result<Option<datalib_problems::ProblemRow>> {
+    use datalib_problems::{ProblemRow, ScopeKind};
     let earlier = sql!(
         "etl.files.checkpoint.find_file_problem",
         "SELECT * FROM problems INDEXED BY problems_by_scope \
@@ -157,7 +156,7 @@ async fn replace_file_problem(
     )
     .query()
     .bind(ScopeKind::Entity.as_str())
-    .bind(&key)
+    .bind(key)
     .fetch_optional(&mut **tx)
     .await
     .with_context(|| format!("read the problem of {key}"))?
@@ -170,14 +169,29 @@ async fn replace_file_problem(
     )
     .query()
     .bind(ScopeKind::Entity.as_str())
-    .bind(&key)
+    .bind(key)
     .execute(&mut **tx)
     .await
     .with_context(|| format!("clear the problem of {key}"))?;
+    Ok(earlier)
+}
+
+/// Set or clear one file's problem row, stamped by `ProblemRow::stamped`.
+async fn replace_file_problem(
+    tx: &mut Transaction<'_, Sqlite>,
+    scope: &str,
+    rel: &str,
+    problem: Option<(datalib_problems::Outcome, datalib_problems::Problem)>,
+    now: &IsoOffsetTimestamp,
+) -> Result<()> {
+    use datalib_etl::bulk::BulkUpsertable as _;
+    use datalib_problems::{ProblemRow, Scope, Stage};
+    let key = file_problem_key(scope, rel);
+    let earlier = take_file_problem(tx, &key).await?;
     let Some((outcome, problem)) = problem else {
         return Ok(());
     };
-    let (now, tz_offset) = datalib_time::IsoOffsetTimestamp::now_local().to_utc_and_offset();
+    let (now, tz_offset) = now.to_utc_and_offset();
     let row = ProblemRow::new(
         datalib_problems::step_source(),
         Stage::Fetch,
@@ -220,9 +234,14 @@ pub async fn delete_file_stamps(pool: &SqlitePool, scope: &str, rels: &[&str]) -
 }
 
 /// [`record_file`] for callers that don't already own a transaction.
-pub async fn record_file_pool(pool: &SqlitePool, scope: &str, file: &ScannedFile) -> Result<()> {
+pub async fn record_file_pool(
+    pool: &SqlitePool,
+    scope: &str,
+    file: &ScannedFile,
+    now: &IsoOffsetTimestamp,
+) -> Result<()> {
     let mut tx = pool.begin().await.context("begin record_file tx")?;
-    record_file(&mut tx, scope, file).await?;
+    record_file(&mut tx, scope, file, now).await?;
     tx.commit().await.context("commit record_file tx")?;
     Ok(())
 }
@@ -256,6 +275,7 @@ pub async fn ingest_snapshot<T, F>(
     scope: &str,
     listing: &Listing,
     rel: &str,
+    now: &IsoOffsetTimestamp,
     parse: F,
 ) -> Result<SnapshotCounts>
 where
@@ -275,12 +295,11 @@ where
     }
     let rows = parse(&read.bytes)?;
 
-    let now = datalib_time::IsoOffsetTimestamp::now_local();
     let mut tx = pool
         .begin()
         .await
         .with_context(|| format!("begin {scope} tx"))?;
-    datalib_etl::bulk::bulk_upsert_in_tx(&mut tx, &rows, &now).await?;
+    datalib_etl::bulk::bulk_upsert_in_tx(&mut tx, &rows, now).await?;
     let keep: HashSet<String> = rows.iter().map(|r| r.id().to_string()).collect();
     let gone = datalib_etl::prune::prune_scope_in_tx(&mut tx, T::TABLE, &[], &keep).await?;
     datalib_etl::prune::record(T::TABLE, keep.len() + gone.len(), gone.len());
@@ -288,7 +307,7 @@ where
         written: rows.len(),
         removed: gone.len(),
     };
-    record_file(&mut tx, scope, &read.file).await?;
+    record_file(&mut tx, scope, &read.file, now).await?;
     tx.commit()
         .await
         .with_context(|| format!("commit {scope} tx"))?;
@@ -354,6 +373,10 @@ mod tests {
     use tempfile::tempdir;
 
     use datalib_sql::{test_sql, test_sql_id, Sql};
+    fn now() -> IsoOffsetTimestamp {
+        datalib_time::parse_strict("2369-04-15T00:00:00+00:00").unwrap()
+    }
+
     fn is_unchanged(cursor: &FileScanCursor, f: &ScannedFile) -> bool {
         cursor.get(&f.rel) == Some(&f.blake3)
     }
@@ -442,7 +465,9 @@ mod tests {
         e.write("a.txt", b"hello");
         let scan = e.scan().await;
         let f = scan.file("a.txt").unwrap();
-        record_file_pool(&e.pool, "p/feed", f).await.unwrap();
+        record_file_pool(&e.pool, "p/feed", f, &now())
+            .await
+            .unwrap();
 
         let cursor = load_cursor(&e.pool, "p/feed").await.unwrap();
         assert!(is_unchanged(&cursor, f));
@@ -473,7 +498,7 @@ mod tests {
             )
         });
         let mut tx = e.pool.begin().await.unwrap();
-        record_file_with_problem(&mut tx, scope, f, problem)
+        record_file_with_problem(&mut tx, scope, f, problem, &now())
             .await
             .unwrap();
         tx.commit().await.unwrap();
@@ -526,7 +551,7 @@ mod tests {
         e.write("a.txt", b"hello");
         let scan = e.scan().await;
         let f = scan.file("a.txt").unwrap();
-        record_file_pool(&e.pool, "p/one", f).await.unwrap();
+        record_file_pool(&e.pool, "p/one", f, &now()).await.unwrap();
         // A different scope sees nothing for the same file.
         let other = load_cursor(&e.pool, "p/two").await.unwrap();
         assert!(!is_unchanged(&other, f));
@@ -537,7 +562,7 @@ mod tests {
         let e = env().await;
         e.write("a.txt", b"hello");
         let first = e.scan().await;
-        record_file_pool(&e.pool, "p/feed", first.file("a.txt").unwrap())
+        record_file_pool(&e.pool, "p/feed", first.file("a.txt").unwrap(), &now())
             .await
             .unwrap();
 
@@ -555,7 +580,7 @@ mod tests {
         let e = env().await;
         e.write("a.txt", b"hello");
         let first = e.scan().await;
-        record_file_pool(&e.pool, "p/feed", first.file("a.txt").unwrap())
+        record_file_pool(&e.pool, "p/feed", first.file("a.txt").unwrap(), &now())
             .await
             .unwrap();
 
@@ -587,7 +612,7 @@ mod tests {
         let e = env().await;
         e.write("a.txt", b"aaaaa");
         let first = e.scan().await;
-        record_file_pool(&e.pool, "p/feed", first.file("a.txt").unwrap())
+        record_file_pool(&e.pool, "p/feed", first.file("a.txt").unwrap(), &now())
             .await
             .unwrap();
 
@@ -610,7 +635,7 @@ mod tests {
         let scan = e.scan().await;
         let f = scan.file("a.txt").unwrap();
         for scope in ["google_takeout/maps", "google_takeout/youtube", "other/x"] {
-            record_file_pool(&e.pool, scope, f).await.unwrap();
+            record_file_pool(&e.pool, scope, f, &now()).await.unwrap();
         }
         clear_scope_prefix(&e.pool, "google_takeout/")
             .await

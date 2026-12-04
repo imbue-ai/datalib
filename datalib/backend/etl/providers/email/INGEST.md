@@ -341,7 +341,8 @@ Fastmail doesn't 429 us in practice — JMAP's batch shape (one
 methodCalls envelope = one HTTP request, regardless of how many
 created/updated ids it carries) keeps the request count tame. A 429 or
 502–504 is retried with backoff, honouring `Retry-After`, by the shared
-HTTP layer (`datalib_etl_web::http::default_retryability`).
+HTTP layer (`datalib_etl_web::http::default_retryability`); a 500, or an
+unassigned 5xx (509, or 512 and above), is sent up to two more times.
 
 ## Tests
 

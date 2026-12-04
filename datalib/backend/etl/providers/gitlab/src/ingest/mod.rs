@@ -126,6 +126,7 @@ pub struct MergeRequest {
 
 struct Gitlab<'a> {
     db: &'a RawDb,
+    now: &'a IsoOffsetTimestamp,
 }
 
 #[async_trait]
@@ -145,7 +146,7 @@ impl Forge for Gitlab<'_> {
     }
 
     async fn store_self(&self, me: &Value) -> Result<()> {
-        self.db.upsert_self_identity(me).await
+        self.db.upsert_self_identity(me, self.now).await
     }
 
     async fn search(
@@ -237,13 +238,7 @@ impl Forge for Gitlab<'_> {
             .await?;
         summary.new_mrs += 1;
         self.db
-            .store_discussions(
-                tx,
-                proj,
-                iid,
-                &mr.discussions,
-                &IsoOffsetTimestamp::now_local(),
-            )
+            .store_discussions(tx, proj, iid, &mr.discussions, self.now)
             .await?;
         summary.new_discussions += mr.discussions.len();
         summary.pruned += self
@@ -320,7 +315,10 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
         "full_sync": opts.full_sync,
     });
     sync(
-        &Gitlab { db: &opts.db },
+        &Gitlab {
+            db: &opts.db,
+            now: &opts.now,
+        },
         &client,
         SyncOptions {
             scopes: &opts.scopes,

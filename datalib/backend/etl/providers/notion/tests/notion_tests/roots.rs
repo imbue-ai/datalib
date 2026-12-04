@@ -268,9 +268,15 @@ async fn a_database_root_clears_the_page_error_an_older_build_left() {
     workspace(&tape);
     let db = RawDb::open(&store).await.unwrap();
     let mut tx = db.pool().begin().await.unwrap();
-    dr::record_object_error(&mut tx, PAGES, MISSIONS, "HTTP 400: a database, not a page")
-        .await
-        .unwrap();
+    dr::record_object_error(
+        &mut tx,
+        PAGES,
+        MISSIONS,
+        "HTTP 400: a database, not a page",
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     db.commit_all("as an older build left it").await.unwrap();
     db.close().await;

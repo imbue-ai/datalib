@@ -231,6 +231,7 @@ mod tests {
                 payload: json!({"id": "p1", "object": "page"}).to_string(),
                 ..Default::default()
             }],
+            &datalib_time::IsoOffsetTimestamp::now_local(),
         )
         .await
         .unwrap();
@@ -274,6 +275,7 @@ mod tests {
                 payload: json!({"id": "row1"}).to_string(),
                 ..Default::default()
             }],
+            &datalib_time::IsoOffsetTimestamp::now_local(),
         )
         .await
         .unwrap();

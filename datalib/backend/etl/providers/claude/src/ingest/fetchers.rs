@@ -91,7 +91,7 @@ impl Fetcher<Vec<Value>> for Docs<'_> {
             if let Outcome::Got(docs) | Outcome::Unusable(docs, ..) = &f.outcome {
                 let n = ctx
                     .db
-                    .store_project_docs(tx, &f.listed.key, docs, &ctx.now, &ctx.run_now)
+                    .store_project_docs(tx, &f.listed.key, docs, &ctx.now)
                     .await?;
                 ctx.counts.project_docs.fetch_add(n, Ordering::Relaxed);
             }

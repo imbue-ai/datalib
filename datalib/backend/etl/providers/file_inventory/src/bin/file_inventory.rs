@@ -113,6 +113,7 @@ async fn main() -> Result<()> {
         no_stamp: args.no_stamp,
         progress: progress.clone(),
         control: DownloadControl::default(),
+        now: IsoOffsetTimestamp::now_local(),
     };
 
     let summary = ingest::fetch(opts).await?;

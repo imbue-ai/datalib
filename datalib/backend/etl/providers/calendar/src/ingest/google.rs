@@ -42,6 +42,8 @@ pub struct FetchOptions {
     /// Told after each page is stored, so it seals when a seal is due;
     /// the processor passes the one `RunCtx::run_store` gives it.
     pub sealer: Option<Sealer>,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
@@ -49,7 +51,8 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let config =
         serde_json::json!({"method": "google", "calendars": opts.calendars, "window": opts.window});
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| {
+    let now = opts.now.clone();
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
         recorded(found.clone(), &pool, &config, sync_account(opts, found))
     })
     .await
@@ -68,16 +71,19 @@ async fn sync_account(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
 
     let list = list_calendars(lk, &mut summary).await?;
     let login = primary_id(&list);
-    db.upsert_account(&AccountRow {
-        id: "google".into(),
-        method: "google".into(),
-        server_url: Some(BASE.into()),
-        principal_href: None,
-        login,
-    })
+    db.upsert_account(
+        &AccountRow {
+            id: "google".into(),
+            method: "google".into(),
+            server_url: Some(BASE.into()),
+            principal_href: None,
+            login,
+        },
+        found.now(),
+    )
     .await?;
     let rows: Vec<CalendarRow> = list.iter().filter_map(calendar_row).collect();
-    db.upsert_calendars(&rows).await?;
+    db.upsert_calendars(&rows, found.now()).await?;
     let unidentified = list.len() - rows.len();
     if unidentified == 0 {
         let listed: Vec<String> = rows.iter().map(|c| c.id.clone()).collect();
@@ -112,6 +118,7 @@ async fn sync_account(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
             window: opts.window.as_ref(),
             lk,
             sealer: opts.sealer.as_ref(),
+            now: found.now(),
         };
         match sync_calendar(&cal_opts, &cal.id, &mut summary).await {
             Ok(None) => {}
@@ -187,6 +194,7 @@ struct CalendarOptions<'a> {
     window: Option<&'a Window>,
     lk: &'a LatchkeySettings,
     sealer: Option<&'a Sealer>,
+    now: &'a datalib_time::IsoOffsetTimestamp,
 }
 
 /// One calendar: the changes since its sync token, or everything when
@@ -243,7 +251,16 @@ async fn sync_calendar(
         page = str_of(&v, "nextPageToken");
         let last = page.is_none();
         let mut tx = db.pool().begin().await.context("begin a page")?;
-        let wrote_rows = apply(&mut tx, calendar_id, &items, &known, &mut seen, summary).await?;
+        let wrote_rows = apply(
+            &mut tx,
+            calendar_id,
+            &items,
+            &known,
+            &mut seen,
+            summary,
+            o.now,
+        )
+        .await?;
         let held_back = seen.held_back();
         if last {
             if full && held_back.is_none() {
@@ -318,6 +335,7 @@ async fn apply(
     known: &HashMap<String, Value>,
     seen: &mut Seen,
     summary: &mut FetchSummary,
+    now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<u64> {
     let mut deleted: Vec<String> = Vec::new();
     let mut kept = Vec::new();
@@ -360,7 +378,7 @@ async fn apply(
             Some(_) => {}
         }
     }
-    RawDb::upsert_google_events_in_tx(tx, &rows, &volatile).await?;
+    RawDb::upsert_google_events_in_tx(tx, &rows, &volatile, now).await?;
     let mut wrote = rows.len() as u64;
     if !deleted.is_empty() {
         let mut gone = RawDb::google_occurrences_of(tx, calendar_id, &deleted).await?;

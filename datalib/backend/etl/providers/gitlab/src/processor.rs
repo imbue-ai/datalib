@@ -93,7 +93,7 @@ impl DataProcessor for GitlabIngest {
             .await?;
             let client = ingest::uploads_client(&self.latchkey);
             let uploads = remote_media::fetch_own::<GitlabAttachmentRow>(
-                Options::of_run(db.pool(), db.cas(), ctx, &[], Some(&sealer)),
+                Options::of_run(db.pool(), db.cas(), ctx, &[], Some(&sealer))?,
                 &ingest::uploads::Uploads { client: &client },
             )
             .await?;
@@ -104,7 +104,7 @@ impl DataProcessor for GitlabIngest {
                 db.remote_media_documents(ctx.name).await?
             };
             let media = remote_media::fetch_allowed::<GitlabRemoteMediaRow>(
-                Options::of_run(db.pool(), db.cas(), ctx, &allows, Some(&sealer)),
+                Options::of_run(db.pool(), db.cas(), ctx, &allows, Some(&sealer))?,
                 |mr: &str| documents.get(mr).cloned(),
             )
             .await?;

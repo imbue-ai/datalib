@@ -21,6 +21,7 @@ use super::schema_raw::{
     PAGES, TREE, TREE_ROW_OF_LISTED_PAGE_SQL, TREE_ROW_OF_PLACED_PAGE_SQL, TREE_UPDATE,
 };
 use datalib_sql::{sql, sql_id, Sql};
+use datalib_time::IsoOffsetTimestamp;
 
 datalib_etl::raw_db!(pub RawDb: CasEntityStore, full_ddl(), LADDER);
 
@@ -639,6 +640,7 @@ impl RawDb {
         &self,
         tx: &mut Transaction<'_, Sqlite>,
         rows: &[PageUpsert],
+        now: &IsoOffsetTimestamp,
     ) -> Result<()> {
         for r in rows {
             sql!("notion.upsert_page", "INSERT INTO pages (id, parent_type, parent_id, in_trash, created_time, last_edited_time, url, payload)
@@ -662,7 +664,7 @@ impl RawDb {
             .execute(&mut **tx)
             .await
             .with_context(|| format!("upsert page {}", r.id))?;
-            owed::hold(tx, PAGES, &r.id, r.last_edited_time.as_deref()).await?;
+            owed::hold(tx, PAGES, &r.id, r.last_edited_time.as_deref(), now).await?;
             // Audited: a constant filter, the id bound.
             Sql::dynamic(
                 sql_id!("notion.place_page_in_tree"),
@@ -673,7 +675,7 @@ impl RawDb {
             .execute(&mut **tx)
             .await
             .with_context(|| format!("place page {} in the tree", r.id))?;
-            owed::hold(tx, TREE, &r.id, None).await?;
+            owed::hold(tx, TREE, &r.id, None, now).await?;
         }
         Ok(())
     }
@@ -705,6 +707,7 @@ impl RawDb {
         &self,
         tx: &mut Transaction<'_, Sqlite>,
         rows: &[PageUpsert],
+        now: &IsoOffsetTimestamp,
     ) -> Result<()> {
         for r in rows {
             TREE_ROW_OF_LISTED_PAGE_SQL
@@ -717,7 +720,7 @@ impl RawDb {
                 .execute(&mut **tx)
                 .await
                 .with_context(|| format!("place listed page {} in the tree", r.id))?;
-            owed::hold(tx, TREE, &r.id, None).await?;
+            owed::hold(tx, TREE, &r.id, None, now).await?;
             list_stamp(tx, &r.id, r.last_edited_time.as_deref()).await?;
         }
         Ok(())
@@ -728,6 +731,7 @@ impl RawDb {
         &self,
         tx: &mut Transaction<'_, Sqlite>,
         rows: &[TreeUpsert],
+        now: &IsoOffsetTimestamp,
     ) -> Result<()> {
         for r in rows {
             // Audited: `TREE_UPDATE` is a constant; every value is bound.
@@ -747,7 +751,7 @@ impl RawDb {
             .execute(&mut **tx)
             .await
             .with_context(|| format!("place {} in the tree", r.id))?;
-            owed::hold(tx, TREE, &r.id, None).await?;
+            owed::hold(tx, TREE, &r.id, None, now).await?;
         }
         Ok(())
     }
@@ -759,6 +763,7 @@ impl RawDb {
         &self,
         tx: &mut Transaction<'_, Sqlite>,
         placed: &[Placed],
+        now: &IsoOffsetTimestamp,
     ) -> Result<()> {
         let mut others: Vec<TreeUpsert> = Vec::new();
         for p in placed {
@@ -779,10 +784,10 @@ impl RawDb {
                 .execute(&mut **tx)
                 .await
                 .with_context(|| format!("place page {} in the tree", p.id))?;
-            owed::hold(tx, TREE, &p.id, None).await?;
+            owed::hold(tx, TREE, &p.id, None, now).await?;
             list_stamp(tx, &p.id, p.last_edited_time.as_deref()).await?;
         }
-        self.store_tree(tx, &others).await
+        self.store_tree(tx, &others, now).await
     }
 
     /// A body, and the attachment edges for the slots it names: an edge
@@ -917,6 +922,7 @@ impl RawDb {
         tx: &mut Transaction<'_, Sqlite>,
         page_id: &str,
         rows: &[CommentUpsert],
+        now: &IsoOffsetTimestamp,
     ) -> Result<()> {
         sql!(
             "notion.insert_page_comments_row",
@@ -927,7 +933,7 @@ impl RawDb {
         .execute(&mut **tx)
         .await
         .with_context(|| format!("list the comments of {page_id}"))?;
-        upsert_comments_in_tx(tx, rows).await?;
+        upsert_comments_in_tx(tx, rows, now).await?;
         let keep: HashSet<String> = rows.iter().map(|r| r.id.clone()).collect();
         let gone =
             datalib_etl::prune::prune_scope_in_tx(tx, COMMENTS, &[("page_id", page_id)], &keep)
@@ -1187,6 +1193,7 @@ async fn list_stamp(
 async fn upsert_comments_in_tx(
     tx: &mut Transaction<'_, Sqlite>,
     rows: &[CommentUpsert],
+    now: &IsoOffsetTimestamp,
 ) -> Result<()> {
     for r in rows {
         sql!("notion.upsert_comment", "INSERT INTO comments (id, discussion_id, parent_type, parent_id, page_id, created_time, last_edited_time, payload)
@@ -1210,7 +1217,7 @@ async fn upsert_comments_in_tx(
         .execute(&mut **tx)
         .await
         .with_context(|| format!("upsert comment {}", r.id))?;
-        dr::record_object_attempt(tx, COMMENTS, &r.id, None).await?;
+        dr::record_object_attempt(tx, COMMENTS, &r.id, None, now).await?;
     }
     Ok(())
 }
@@ -1222,6 +1229,11 @@ mod tests {
     use serde_json::json;
 
     use datalib_sql::test_sql;
+
+    fn now() -> IsoOffsetTimestamp {
+        datalib_time::parse_strict("2369-04-15T00:00:00+00:00").unwrap()
+    }
+
     fn page(id: &str, edited: &str, payload: Value) -> PageUpsert {
         PageUpsert {
             id: id.into(),
@@ -1256,6 +1268,7 @@ mod tests {
         db.store_pages(
             &mut tx,
             &[page("p1", "2026-05-21T19:37:00.000Z", json!({"id": "p1"}))],
+            &now(),
         )
         .await
         .unwrap();
@@ -1297,6 +1310,7 @@ mod tests {
             PAGE_MARKDOWN,
             "p1",
             Some("2026-05-21T19:37:00.000Z"),
+            &now(),
         )
         .await
         .unwrap();
@@ -1332,6 +1346,7 @@ mod tests {
                     },
                 }),
             )],
+            &now(),
         )
         .await
         .unwrap();
@@ -1347,6 +1362,7 @@ mod tests {
                     .to_string(),
                 ..Default::default()
             }],
+            &now(),
         )
         .await
         .unwrap();
@@ -1494,13 +1510,15 @@ mod tests {
             ..Default::default()
         };
         let mut tx = db.pool().begin().await.unwrap();
-        db.store_comments(&mut tx, "p1", &[c("c1"), c("c2")])
+        db.store_comments(&mut tx, "p1", &[c("c1"), c("c2")], &now())
             .await
             .unwrap();
         tx.commit().await.unwrap();
         assert_eq!(db.load_comments().await.unwrap().len(), 2);
         let mut tx = db.pool().begin().await.unwrap();
-        db.store_comments(&mut tx, "p1", &[c("c2")]).await.unwrap();
+        db.store_comments(&mut tx, "p1", &[c("c2")], &now())
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
         let left = db.load_comments().await.unwrap();
         assert_eq!(left.len(), 1);
@@ -1529,6 +1547,7 @@ mod tests {
                 "2026-01-01T00:00:00Z",
                 json!({"a": [1, 2, 3], "b": "hi"}),
             )],
+            &now(),
         )
         .await
         .unwrap();

@@ -59,6 +59,8 @@ pub struct FetchOptions {
     pub progress: Progress,
     pub control: DownloadControl,
     pub sealer: Option<Sealer>,
+    /// The run's now, which every stamp this download writes says.
+    pub now: datalib_time::IsoOffsetTimestamp,
 }
 
 #[derive(Debug, Default, Clone, serde::Serialize)]
@@ -117,7 +119,11 @@ impl FetchSummary {
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let sealer = opts.sealer.clone();
-    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), |found| walk(opts, found)).await
+    let now = opts.now.clone();
+    run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |found| {
+        walk(opts, found)
+    })
+    .await
 }
 
 /// The run's own record in `sync_runs`: its config, its summary, and what
@@ -144,7 +150,7 @@ async fn walk_files(
     summary.folders = places.folders.len();
     summary.drives = places.drives.len();
     summary.shortcuts = places.shortcuts;
-    db::store_places(opts.db.pool(), &places).await?;
+    db::store_places(opts.db.pool(), &places, found.now()).await?;
 
     let mut by_kind: HashMap<FileKind, Vec<Value>> = HashMap::new();
     for entry in entries {
@@ -189,6 +195,7 @@ async fn walk_files(
             db: &opts.db,
             progress: &opts.progress,
             stop: &opts.control.stop,
+            now: found.now(),
             entries: entries
                 .into_iter()
                 .filter_map(|e| Some((str_of(&e, "id")?, e)))
@@ -305,6 +312,7 @@ async fn export_revisions(
         db: &opts.db,
         progress: &opts.progress,
         stop: &opts.control.stop,
+        now: found.now(),
         wanted,
         gone: AtomicUsize::new(0),
     };
@@ -347,6 +355,7 @@ struct RevisionExports<'a> {
     db: &'a RawDb,
     progress: &'a Progress,
     stop: &'a datalib_etl::stop::StopFlag,
+    now: &'a datalib_time::IsoOffsetTimestamp,
     wanted: HashMap<String, Wanted>,
     gone: AtomicUsize,
 }
@@ -410,7 +419,7 @@ impl Fetcher<RevisionExport> for RevisionExports<'_> {
                 _ => None,
             })
             .collect();
-        db::store_revision_exports(tx, self.db.cas(), &exports).await
+        db::store_revision_exports(tx, self.db.cas(), &exports, self.now).await
     }
 
     fn weight(&self, content: &RevisionExport) -> usize {
@@ -608,6 +617,7 @@ struct Captures<'a> {
     db: &'a RawDb,
     progress: &'a Progress,
     stop: &'a datalib_etl::stop::StopFlag,
+    now: &'a datalib_time::IsoOffsetTimestamp,
     entries: HashMap<String, Value>,
     /// Read before the drain: a fetch must not wait on the store's one
     /// connection, which a flush can hold while this fetch is not polled.
@@ -651,7 +661,7 @@ impl Fetcher<Capture> for Captures<'_> {
                 _ => None,
             })
             .collect();
-        db::store_captures(tx, &captures).await
+        db::store_captures(tx, &captures, self.now).await
     }
 }
 

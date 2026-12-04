@@ -56,6 +56,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
             input_path: export.clone(),
             progress: Progress::noop(),
             control: Default::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         })
         .await
         .context("fetch")?;
@@ -116,6 +117,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
             input_path: export.clone(),
             progress: Progress::noop(),
             control: Default::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         })
         .await?;
         assert_eq!(again.rows, summary.rows);
@@ -498,6 +500,7 @@ impl Export {
             input_path: self.root.clone(),
             progress: Progress::noop(),
             control: Default::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
         })
         .await
         .unwrap()
@@ -1046,6 +1049,7 @@ async fn a_store_from_before_the_messenger_tables_is_migrated_on_open() {
         input_path: root.clone(),
         progress: Progress::noop(),
         control: Default::default(),
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
     })
     .await
     .unwrap();
