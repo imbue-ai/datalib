@@ -9,11 +9,13 @@ type = "claude_code"
 [[steps]]
 id = "claude_code/ingest"
 command = "datalib-step run ingest claude_code"
+network = "any"
 
 [steps.params.sessions]
 
 [[steps]]
 id = "claude_code/render_markdown"
 command = "datalib-step run render_markdown claude_code"
+network = "none"
 inputs = ["claude_code/ingest"]
 reads = "pinned"

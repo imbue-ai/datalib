@@ -9,6 +9,7 @@ type = "granola"
 [[steps]]
 id = "granola/ingest"
 command = "datalib-step run ingest granola"
+network = "any"
 
 # When to give up on failed requests. The download retries and backs off
 # on its own; these only decide when to stop.
@@ -34,6 +35,7 @@ workspace_notes = true
 [[steps]]
 id = "granola/render_markdown"
 command = "datalib-step run render_markdown granola"
+network = "none"
 inputs = ["granola/ingest"]
 reads = "pinned"
 
@@ -42,6 +44,7 @@ reads = "pinned"
 [[steps]]
 id = "granola/embed"
 command = "datalib-step run embed granola"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]

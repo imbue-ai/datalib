@@ -19,7 +19,8 @@ pub const STARTER_CONFIG: &str = r##"# ── the unified grid and search index 
 # reads by that id, or every step of one function at once:
 # `*/render_markdown` is each source's render, those added later too.
 # `command` is the program a step runs, and `datalib-step` is the one
-# Datalib ships: `datalib-step run <function>`.
+# Datalib ships: `datalib-step run <function>`. `network` is what the
+# step may reach: "none", or "any" for a step that downloads.
 #
 # Sources go above this block: a [[groups]] entry with a `type`, then
 # its steps. The file then reads in the order data flows, each step
@@ -44,6 +45,7 @@ name = "Grid and Search Index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
+network = "none"
 inputs = ["*/render_markdown"]
 reads = "pinned"
 locks = ["index"]

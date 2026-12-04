@@ -8,6 +8,7 @@ type = "linear"
 [[steps]]
 id = "linear/ingest"
 command = "datalib-step run ingest linear"
+network = "any"
 
 # When to give up on failed requests. The download retries and backs off
 # on its own; these only decide when to stop.
@@ -32,5 +33,6 @@ projects = ["Warp core refit"]  # by name, as Linear shows it
 [[steps]]
 id = "linear/render_markdown"
 command = "datalib-step run render_markdown linear"
+network = "none"
 inputs = ["linear/ingest"]
 reads = "pinned"

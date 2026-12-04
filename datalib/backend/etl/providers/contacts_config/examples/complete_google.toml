@@ -8,6 +8,7 @@ type = "contacts"
 [[steps]]
 id = "contacts/ingest"
 command = "datalib-step run ingest contacts"
+network = "any"
 
 # Photos larger than this are not downloaded. Omit it for no limit.
 [steps.params.common]
@@ -37,6 +38,7 @@ labels = ["Bridge crew", "Away team"]
 [[steps]]
 id = "contacts/render_markdown"
 command = "datalib-step run render_markdown contacts"
+network = "none"
 inputs = ["contacts/ingest"]
 reads = "pinned"
 
@@ -45,6 +47,7 @@ reads = "pinned"
 [[steps]]
 id = "contacts/embed"
 command = "datalib-step run embed contacts"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]

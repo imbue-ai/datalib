@@ -8,6 +8,7 @@ type = "lightroom"
 [[steps]]
 id = "lightroom/ingest"
 command = "datalib-step run ingest lightroom"
+network = "any"
 
 # Which tables and columns to mirror. Globs: `*` and `?` only.
 [steps.params]
@@ -41,5 +42,6 @@ path = "~/Pictures/Lightroom/Backups"
 [[steps]]
 id = "lightroom/render_markdown"
 command = "datalib-step run render_markdown lightroom"
+network = "none"
 inputs = ["lightroom/ingest"]
 reads = "pinned"

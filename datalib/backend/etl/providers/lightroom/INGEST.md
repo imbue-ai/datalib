@@ -832,6 +832,7 @@ type = "lightroom"
 [[steps]]
 id = "lightroom/ingest"
 command = "datalib-step run ingest lightroom"
+network = "any"
 [steps.params.catalog]
 path = "~/Pictures/Lightroom/Lightroom Catalog-v14.lrcat"
 ```

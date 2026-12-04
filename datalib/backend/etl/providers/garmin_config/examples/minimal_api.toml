@@ -10,12 +10,14 @@ type = "garmin"
 [[steps]]
 id = "garmin/ingest"
 command = "datalib-step run ingest garmin"
+network = "any"
 
 [steps.params.api]
 
 [[steps]]
 id = "garmin/render_markdown"
 command = "datalib-step run render_markdown garmin"
+network = "none"
 inputs = ["garmin/ingest"]
 reads = "pinned"
 
@@ -23,5 +25,6 @@ reads = "pinned"
 [[steps]]
 id = "garmin/render_time_series"
 command = "datalib-step run render_time_series garmin"
+network = "none"
 inputs = ["garmin/ingest"]
 reads = "pinned"

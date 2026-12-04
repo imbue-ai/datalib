@@ -56,6 +56,18 @@ The setting is not part of a test's cache key, so a pass cached from a
 run with the network would still count. `DATALIB_TEST_NETWORK=blocked`
 in `.bazelrc` is: every result cached under it was run blocked.
 
+A step whose `network` is `"none"` is held by the runner as well
+([config model](config_model.md) § "What a step may reach: `network`"),
+in a test too, with one difference on a mac: macOS cannot start a
+sandbox inside another, and `darwin-sandbox` is one, so `.bazelrc` sets
+`DATALIB_OUTER_SANDBOX=1` on a mac's tests and the runner then starts a
+step's command as it is. Bazel's sandbox still blocks the network
+there. The runner's own hold is tested by
+`//datalib/backend/step_sandbox:step_sandbox_unittests`, which is
+`no-sandbox` for that reason. On Linux the seccomp filter stacks on
+Bazel's sandbox, and a step with `"none"` cannot reach even a fake
+service on `127.0.0.1`: give its entry `network = "any"`.
+
 ## Updating insta goldens (`.update` targets)
 
 `bazel test` runs in a sandbox, so `INSTA_UPDATE=always` would write new

@@ -22,6 +22,7 @@ id = "unified_grid_and_search_index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
+network = "none"
 reads = "pinned"
 locks = ["index"]
 inputs = ["*/render_markdown"]
@@ -37,18 +38,21 @@ type = "email"
 [[steps]]
 id = "gmail-takeout/ingest"
 command = "datalib-step run ingest email"
+network = "any"
 [steps.params.mbox]
 path = "~/backups/Takeout/Mail/All mail Including Spam and Trash.mbox"
 
 [[steps]]
 id = "gmail-takeout/render_markdown"
 command = "datalib-step run render_markdown email"
+network = "none"
 reads = "pinned"
 inputs = ["gmail-takeout/ingest"]
 
 [[steps]]
 id = "gmail-takeout/embed"
 command = "datalib-step run embed email"
+network = "any"
 reads = "files"
 locks = ["embedder"]
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
@@ -65,6 +69,7 @@ type = "slack"
 [[steps]]
 id = "slack/ingest"
 command = "datalib-step run ingest slack"
+network = "any"
 
 [steps.params.common]
 blob_size_limit_bytes = "1 MB"  # skip larger file uploads
@@ -94,12 +99,14 @@ channels = ["project-data-liberation"]
 [[steps]]
 id = "slack/render_markdown"
 command = "datalib-step run render_markdown slack"
+network = "none"
 reads = "pinned"
 inputs = ["slack/ingest"]
 
 [[steps]]
 id = "slack/embed"
 command = "datalib-step run embed slack"
+network = "any"
 reads = "files"
 locks = ["embedder"]
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
@@ -116,6 +123,7 @@ type = "claude"
 [[steps]]
 id = "claude-api/ingest"
 command = "datalib-step run ingest claude"
+network = "any"
 [steps.params.api]
 # refetch_newest_conversations = 3   # fetch the 3 newest again every sync
 # since = "2025-01-01"      # only sync conversations updated at/after this
@@ -126,12 +134,14 @@ command = "datalib-step run ingest claude"
 [[steps]]
 id = "claude-api/render_markdown"
 command = "datalib-step run render_markdown claude"
+network = "none"
 reads = "pinned"
 inputs = ["claude-api/ingest"]
 
 [[steps]]
 id = "claude-api/embed"
 command = "datalib-step run embed claude"
+network = "any"
 reads = "files"
 locks = ["embedder"]
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]

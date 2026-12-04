@@ -8,6 +8,7 @@ type = "garmin"
 [[steps]]
 id = "garmin/ingest"
 command = "datalib-step run ingest garmin"
+network = "any"
 
 # When to give up on rate limits. The download always backs off and
 # retries; these only decide when to stop.
@@ -43,6 +44,7 @@ wellness_files = false     # each day's wellness FIT bundle (one zip a day, sens
 [[steps]]
 id = "garmin/render_markdown"
 command = "datalib-step run render_markdown garmin"
+network = "none"
 inputs = ["garmin/ingest"]
 reads = "pinned"
 
@@ -50,5 +52,6 @@ reads = "pinned"
 [[steps]]
 id = "garmin/render_time_series"
 command = "datalib-step run render_time_series garmin"
+network = "none"
 inputs = ["garmin/ingest"]
 reads = "pinned"

@@ -111,6 +111,7 @@ description = "The company Slack, mostly the infra and on-call channels."
 [[steps]]
 id = "slack/ingest"
 command = "datalib-step run ingest slack"
+network = "any"
 [steps.params.api]
 media = true
 channels = ["chat-qi"]
@@ -119,6 +120,7 @@ since = "2026-06-15"
 [[steps]]
 id = "slack/render_markdown"
 command = "datalib-step run render_markdown slack"
+network = "none"
 reads = "pinned"
 inputs = ["slack/ingest"]
 
@@ -131,6 +133,7 @@ inputs = ["slack/ingest"]
 [[steps]]
 id = "slack/embed"
 command = "datalib-step run embed slack"
+network = "any"
 reads = "files"
 locks = ["embedder"]
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
@@ -153,18 +156,21 @@ type = "claude"
 [[steps]]
 id = "claude/ingest"
 command = "datalib-step run ingest claude"
+network = "any"
 [steps.params.api]
 conv_uuids = ["f6e7d4bb-991e-433d-91f0-e19b2c8a1e37"]
 
 [[steps]]
 id = "claude/render_markdown"
 command = "datalib-step run render_markdown claude"
+network = "none"
 reads = "pinned"
 inputs = ["claude/ingest"]
 
 [[steps]]
 id = "claude/embed"
 command = "datalib-step run embed claude"
+network = "any"
 reads = "files"
 locks = ["embedder"]
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
@@ -186,6 +192,7 @@ type = "diff"
 [[steps]]
 id = "slack-diff/render_markdown"
 command = "datalib-step run render_markdown diff --source-type slack"
+network = "none"
 reads = "pinned"
 inputs = ["slack/ingest"]
 [steps.params.diff]
@@ -198,6 +205,7 @@ max_documents = 200
 [[steps]]
 id = "slack-diff/embed"
 command = "datalib-step run embed diff --source-type slack"
+network = "any"
 reads = "files"
 locks = ["embedder"]
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
@@ -247,6 +255,7 @@ id = "unified_grid_and_search_index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
+network = "none"
 reads = "pinned"
 locks = ["index"]
 inputs = ["*/render_markdown"]
@@ -258,6 +267,7 @@ inputs = ["*/render_markdown"]
 [[steps]]
 id = "unified_grid_and_search_index/embedding_map"
 command = "datalib-step run embedding_map"
+network = "none"
 reads = "files"
 locks = ["index"]
 inputs = ["*/embed"]

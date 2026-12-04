@@ -69,6 +69,7 @@ name = "Grid and Search Index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
+network = "none"
 inputs = ["*/render_markdown"]
 reads = "pinned"
 locks = ["index"]
@@ -102,6 +103,7 @@ name = "Time Series Index"
 [[steps]]
 id = "unified_time_series_index/time_series_index"
 command = "datalib-step run time_series_index"
+network = "none"
 inputs = ["*/render_time_series"]
 reads = "pinned"
 locks = ["index"]
@@ -124,6 +126,7 @@ type = "airvisual"
 [[steps]]
 id = "airvisual/ingest"
 command = "datalib-step run ingest airvisual"
+network = "any"
 
 # One entry per monitor. Every `YYYYMM_AirVisual_values.txt` under `path`
 # is read, the `archive*/` folders too.
@@ -143,6 +146,7 @@ path = "~/Downloads/airvisual-export/ten-forward"
 [[steps]]
 id = "airvisual/render_markdown"
 command = "datalib-step run render_markdown airvisual"
+network = "none"
 inputs = ["airvisual/ingest"]
 reads = "pinned"
 
@@ -150,6 +154,7 @@ reads = "pinned"
 [[steps]]
 id = "airvisual/render_time_series"
 command = "datalib-step run render_time_series airvisual"
+network = "none"
 inputs = ["airvisual/ingest"]
 reads = "pinned"
 
@@ -166,6 +171,7 @@ type = "apple_messages"
 [[steps]]
 id = "apple_messages/ingest"
 command = "datalib-step run ingest apple_messages"
+network = "any"
 
 # Which tables and columns to mirror. Globs: `*` and `?` only.
 [steps.params]
@@ -190,6 +196,7 @@ path = "~/Library/Messages"
 [[steps]]
 id = "apple_messages/render_markdown"
 command = "datalib-step run render_markdown apple_messages"
+network = "none"
 inputs = ["apple_messages/ingest"]
 reads = "pinned"
 
@@ -198,6 +205,7 @@ reads = "pinned"
 [[steps]]
 id = "apple_messages/embed"
 command = "datalib-step run embed apple_messages"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -215,6 +223,7 @@ type = "apple_photos"
 [[steps]]
 id = "apple_photos/ingest"
 command = "datalib-step run ingest apple_photos"
+network = "any"
 
 # Which tables and columns to mirror. Globs: `*` and `?` only.
 [steps.params]
@@ -246,6 +255,7 @@ path = "~/Pictures/Photos Library.photoslibrary"
 [[steps]]
 id = "apple_photos/render_markdown"
 command = "datalib-step run render_markdown apple_photos"
+network = "none"
 inputs = ["apple_photos/ingest"]
 reads = "pinned"
 
@@ -261,6 +271,7 @@ type = "baby_connect"
 [[steps]]
 id = "baby_connect/ingest"
 command = "datalib-step run ingest baby_connect"
+network = "any"
 
 # When to give up on failed requests. The download retries and backs off
 # on its own; these only decide when to stop.
@@ -288,6 +299,7 @@ until = "2372-12-31"
 [[steps]]
 id = "baby_connect/render_markdown"
 command = "datalib-step run render_markdown baby_connect"
+network = "none"
 inputs = ["baby_connect/ingest"]
 reads = "pinned"
 
@@ -299,6 +311,7 @@ time_zone = "America/Los_Angeles"
 [[steps]]
 id = "baby_connect/embed"
 command = "datalib-step run embed baby_connect"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -315,6 +328,7 @@ type = "beeper"
 [[steps]]
 id = "beeper/ingest"
 command = "datalib-step run ingest beeper"
+network = "any"
 
 [steps.params.texts]
 path = "~/Library/Application Support/BeeperTexts"  # the app's data directory; this is
@@ -325,6 +339,7 @@ media = true         # copy the app's cached media into blobs; false keeps the
 [[steps]]
 id = "beeper/render_markdown"
 command = "datalib-step run render_markdown beeper"
+network = "none"
 inputs = ["beeper/ingest"]
 reads = "pinned"
 
@@ -337,6 +352,7 @@ networks = ["signal", "googlechat"]  # which networks to render; omit for every 
 [[steps]]
 id = "beeper/embed"
 command = "datalib-step run embed beeper"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -353,6 +369,7 @@ type = "calendar"
 [[steps]]
 id = "calendar-google/ingest"
 command = "datalib-step run ingest calendar"
+network = "any"
 
 # When to give up on a failing server. The download always backs off and
 # retries; these only decide when to stop.
@@ -383,6 +400,7 @@ until = "+21d"  # last day mirrored, included, the same way; omit for no end. Wi
 [[steps]]
 id = "calendar-google/render_markdown"
 command = "datalib-step run render_markdown calendar"
+network = "none"
 inputs = ["calendar-google/ingest"]
 reads = "pinned"
 
@@ -391,6 +409,7 @@ reads = "pinned"
 [[steps]]
 id = "calendar-google/embed"
 command = "datalib-step run embed calendar"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -402,6 +421,7 @@ locks = ["embedder"]
 [[steps]]
 id = "calendar-google/render_occurrences"
 command = "datalib-step run render_occurrences calendar"
+network = "none"
 inputs = ["calendar-google/ingest"]
 reads = "pinned"
 
@@ -422,6 +442,7 @@ type = "calendar"
 [[steps]]
 id = "calendar-fastmail/ingest"
 command = "datalib-step run ingest calendar"
+network = "any"
 
 # When to give up on a failing server. The download always backs off and
 # retries; these only decide when to stop.
@@ -453,6 +474,7 @@ until = "2026-12-31"  # last day mirrored, included; omit for no end. With eithe
 [[steps]]
 id = "calendar-fastmail/render_markdown"
 command = "datalib-step run render_markdown calendar"
+network = "none"
 inputs = ["calendar-fastmail/ingest"]
 reads = "pinned"
 
@@ -461,6 +483,7 @@ reads = "pinned"
 [[steps]]
 id = "calendar-fastmail/embed"
 command = "datalib-step run embed calendar"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -472,6 +495,7 @@ locks = ["embedder"]
 [[steps]]
 id = "calendar-fastmail/render_occurrences"
 command = "datalib-step run render_occurrences calendar"
+network = "none"
 inputs = ["calendar-fastmail/ingest"]
 reads = "pinned"
 
@@ -491,6 +515,7 @@ type = "calendar"
 [[steps]]
 id = "calendar-caldav/ingest"
 command = "datalib-step run ingest calendar"
+network = "any"
 
 # When to give up on a failing server. The download always backs off and
 # retries; these only decide when to stop.
@@ -523,6 +548,7 @@ until = "2026-12-31"  # last day mirrored, included; omit for no end. With eithe
 [[steps]]
 id = "calendar-caldav/render_markdown"
 command = "datalib-step run render_markdown calendar"
+network = "none"
 inputs = ["calendar-caldav/ingest"]
 reads = "pinned"
 
@@ -531,6 +557,7 @@ reads = "pinned"
 [[steps]]
 id = "calendar-caldav/embed"
 command = "datalib-step run embed calendar"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -542,6 +569,7 @@ locks = ["embedder"]
 [[steps]]
 id = "calendar-caldav/render_occurrences"
 command = "datalib-step run render_occurrences calendar"
+network = "none"
 inputs = ["calendar-caldav/ingest"]
 reads = "pinned"
 
@@ -562,6 +590,7 @@ type = "calendar"
 [[steps]]
 id = "calendar-calendly/ingest"
 command = "datalib-step run ingest calendar"
+network = "any"
 
 # When to give up on a failing server. The download always backs off and
 # retries; these only decide when to stop.
@@ -589,6 +618,7 @@ until = "+21d"        # last day mirrored, included, the same way; omit for no e
 [[steps]]
 id = "calendar-calendly/render_markdown"
 command = "datalib-step run render_markdown calendar"
+network = "none"
 inputs = ["calendar-calendly/ingest"]
 reads = "pinned"
 
@@ -597,6 +627,7 @@ reads = "pinned"
 [[steps]]
 id = "calendar-calendly/embed"
 command = "datalib-step run embed calendar"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -608,6 +639,7 @@ locks = ["embedder"]
 [[steps]]
 id = "calendar-calendly/render_occurrences"
 command = "datalib-step run render_occurrences calendar"
+network = "none"
 inputs = ["calendar-calendly/ingest"]
 reads = "pinned"
 
@@ -627,6 +659,7 @@ type = "calendar"
 [[steps]]
 id = "calendar-ics/ingest"
 command = "datalib-step run ingest calendar"
+network = "any"
 
 # A JSONL copy of every row written, under ingest/events/, for debugging.
 # Nothing reads it and it grows every run.
@@ -639,6 +672,7 @@ path = "~/Downloads/calendar-export"  # the folder; each `.ics` file in it is on
 [[steps]]
 id = "calendar-ics/render_markdown"
 command = "datalib-step run render_markdown calendar"
+network = "none"
 inputs = ["calendar-ics/ingest"]
 reads = "pinned"
 
@@ -647,6 +681,7 @@ reads = "pinned"
 [[steps]]
 id = "calendar-ics/embed"
 command = "datalib-step run embed calendar"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -658,6 +693,7 @@ locks = ["embedder"]
 [[steps]]
 id = "calendar-ics/render_occurrences"
 command = "datalib-step run render_occurrences calendar"
+network = "none"
 inputs = ["calendar-ics/ingest"]
 reads = "pinned"
 
@@ -677,6 +713,7 @@ type = "chatgpt"
 [[steps]]
 id = "chatgpt-api/ingest"
 command = "datalib-step run ingest chatgpt"
+network = "any"
 
 [steps.params]
 # What becomes of the copy of a conversation you delete on chatgpt.com:
@@ -723,6 +760,7 @@ path = "~/Downloads/chatgpt-export.zip"
 [[steps]]
 id = "chatgpt-api/render_markdown"
 command = "datalib-step run render_markdown chatgpt"
+network = "none"
 inputs = ["chatgpt-api/ingest"]
 reads = "pinned"
 
@@ -731,6 +769,7 @@ reads = "pinned"
 [[steps]]
 id = "chatgpt-api/embed"
 command = "datalib-step run embed chatgpt"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -751,6 +790,7 @@ type = "chatgpt"
 [[steps]]
 id = "chatgpt-export/ingest"
 command = "datalib-step run ingest chatgpt"
+network = "any"
 
 [steps.params]
 # What becomes of the copy of a conversation a newer export no longer holds:
@@ -764,6 +804,7 @@ path = "~/Downloads/chatgpt-export.zip"  # the .zip, or the folder it was unzipp
 [[steps]]
 id = "chatgpt-export/render_markdown"
 command = "datalib-step run render_markdown chatgpt"
+network = "none"
 inputs = ["chatgpt-export/ingest"]
 reads = "pinned"
 
@@ -772,6 +813,7 @@ reads = "pinned"
 [[steps]]
 id = "chatgpt-export/embed"
 command = "datalib-step run embed chatgpt"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -789,6 +831,7 @@ type = "claude"
 [[steps]]
 id = "claude-api/ingest"
 command = "datalib-step run ingest claude"
+network = "any"
 
 [steps.params]
 # What becomes of the copy of a conversation you delete on claude.ai:
@@ -834,6 +877,7 @@ cowork_session_ids = [                # only these Cowork tasks, by id or pasted
 [[steps]]
 id = "claude-api/render_markdown"
 command = "datalib-step run render_markdown claude"
+network = "none"
 inputs = ["claude-api/ingest"]
 reads = "pinned"
 
@@ -846,6 +890,7 @@ max_project_doc_bytes = 131072  # cut a project knowledge document's text at thi
 [[steps]]
 id = "claude-api/embed"
 command = "datalib-step run embed claude"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -863,6 +908,7 @@ type = "claude"
 [[steps]]
 id = "claude-export/ingest"
 command = "datalib-step run ingest claude"
+network = "any"
 
 [steps.params]
 # What becomes of the copy of a conversation a newer export no longer holds:
@@ -876,6 +922,7 @@ path = "~/Downloads/claude-export"  # the folder holding `conversations.json`
 [[steps]]
 id = "claude-export/render_markdown"
 command = "datalib-step run render_markdown claude"
+network = "none"
 inputs = ["claude-export/ingest"]
 reads = "pinned"
 
@@ -888,6 +935,7 @@ max_project_doc_bytes = 131072  # cut a project knowledge document's text at thi
 [[steps]]
 id = "claude-export/embed"
 command = "datalib-step run embed claude"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -905,6 +953,7 @@ type = "claude_code"
 [[steps]]
 id = "claude_code/ingest"
 command = "datalib-step run ingest claude_code"
+network = "any"
 
 [steps.params.sessions]
 path = "~/Downloads/claude-code-backup/projects"  # a copy of another machine's
@@ -914,6 +963,7 @@ path = "~/Downloads/claude-code-backup/projects"  # a copy of another machine's
 [[steps]]
 id = "claude_code/render_markdown"
 command = "datalib-step run render_markdown claude_code"
+network = "none"
 inputs = ["claude_code/ingest"]
 reads = "pinned"
 
@@ -928,6 +978,7 @@ max_tool_result_bytes = 16384  # the default
 [[steps]]
 id = "claude_code/embed"
 command = "datalib-step run embed claude_code"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -945,6 +996,7 @@ type = "codex"
 [[steps]]
 id = "codex/ingest"
 command = "datalib-step run ingest codex"
+network = "any"
 
 [steps.params.sessions]
 path = "~/Downloads/codex-backup"  # a copy of another machine's Codex home, the folder
@@ -954,6 +1006,7 @@ path = "~/Downloads/codex-backup"  # a copy of another machine's Codex home, the
 [[steps]]
 id = "codex/render_markdown"
 command = "datalib-step run render_markdown codex"
+network = "none"
 inputs = ["codex/ingest"]
 reads = "pinned"
 
@@ -968,6 +1021,7 @@ max_tool_result_bytes = 16384  # the default
 [[steps]]
 id = "codex/embed"
 command = "datalib-step run embed codex"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -984,6 +1038,7 @@ type = "contacts"
 [[steps]]
 id = "contacts-google/ingest"
 command = "datalib-step run ingest contacts"
+network = "any"
 
 # Photos larger than this are not downloaded. Omit it for no limit.
 [steps.params.common]
@@ -1013,6 +1068,7 @@ labels = ["Bridge crew", "Away team"]
 [[steps]]
 id = "contacts-google/render_markdown"
 command = "datalib-step run render_markdown contacts"
+network = "none"
 inputs = ["contacts-google/ingest"]
 reads = "pinned"
 
@@ -1021,6 +1077,7 @@ reads = "pinned"
 [[steps]]
 id = "contacts-google/embed"
 command = "datalib-step run embed contacts"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -1038,6 +1095,7 @@ type = "contacts"
 [[steps]]
 id = "contacts-fastmail/ingest"
 command = "datalib-step run ingest contacts"
+network = "any"
 
 # When to give up on a failing server. The download always backs off and
 # retries; these only decide when to stop.
@@ -1064,6 +1122,7 @@ addressbooks = ["Enterprise Crew"]  # names as the server shows them, matched ex
 [[steps]]
 id = "contacts-fastmail/render_markdown"
 command = "datalib-step run render_markdown contacts"
+network = "none"
 inputs = ["contacts-fastmail/ingest"]
 reads = "pinned"
 
@@ -1072,6 +1131,7 @@ reads = "pinned"
 [[steps]]
 id = "contacts-fastmail/embed"
 command = "datalib-step run embed contacts"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -1088,6 +1148,7 @@ type = "contacts"
 [[steps]]
 id = "contacts-carddav/ingest"
 command = "datalib-step run ingest contacts"
+network = "any"
 
 # When to give up on a failing server. The download always backs off and
 # retries; these only decide when to stop.
@@ -1115,6 +1176,7 @@ addressbooks = ["Enterprise Crew"]  # names as the server shows them, matched ex
 [[steps]]
 id = "contacts-carddav/render_markdown"
 command = "datalib-step run render_markdown contacts"
+network = "none"
 inputs = ["contacts-carddav/ingest"]
 reads = "pinned"
 
@@ -1123,6 +1185,7 @@ reads = "pinned"
 [[steps]]
 id = "contacts-carddav/embed"
 command = "datalib-step run embed contacts"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -1139,6 +1202,7 @@ type = "contacts"
 [[steps]]
 id = "contacts-vcf/ingest"
 command = "datalib-step run ingest contacts"
+network = "any"
 
 # A JSONL copy of every row written, under ingest/events/, for debugging.
 # Nothing reads it and it grows every run.
@@ -1154,6 +1218,7 @@ path = "~/Downloads/contacts-export"
 [[steps]]
 id = "contacts-vcf/render_markdown"
 command = "datalib-step run render_markdown contacts"
+network = "none"
 inputs = ["contacts-vcf/ingest"]
 reads = "pinned"
 
@@ -1162,6 +1227,7 @@ reads = "pinned"
 [[steps]]
 id = "contacts-vcf/embed"
 command = "datalib-step run embed contacts"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -1179,6 +1245,7 @@ type = "discord"
 [[steps]]
 id = "discord/ingest"
 command = "datalib-step run ingest discord"
+network = "any"
 
 [steps.params.common]
 blob_size_limit_bytes = "5 MB"  # skip a file larger than this; unset is no limit
@@ -1220,6 +1287,7 @@ list_every_hours = 6           # list roles and threads at most this often; defa
 [[steps]]
 id = "discord/render_markdown"
 command = "datalib-step run render_markdown discord"
+network = "none"
 inputs = ["discord/ingest"]
 reads = "pinned"
 
@@ -1228,6 +1296,7 @@ reads = "pinned"
 [[steps]]
 id = "discord/embed"
 command = "datalib-step run embed discord"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -1244,6 +1313,7 @@ type = "email"
 [[steps]]
 id = "email-jmap/ingest"
 command = "datalib-step run ingest email"
+network = "any"
 
 # Mirror only mail under these mailboxes. Labels are full paths and match
 # exactly: `Work` does not take in `Work/Projects`, so list nested ones.
@@ -1275,6 +1345,7 @@ blob_download_concurrency = 8  # .eml files downloaded at once; default 8, 1 is 
 [[steps]]
 id = "email-jmap/render_markdown"
 command = "datalib-step run render_markdown email"
+network = "none"
 inputs = ["email-jmap/ingest"]
 reads = "pinned"
 
@@ -1288,6 +1359,7 @@ only_render_labels = ["Inbox"]  # render only threads with a message under these
 [[steps]]
 id = "email-jmap/embed"
 command = "datalib-step run embed email"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -1304,6 +1376,7 @@ type = "email"
 [[steps]]
 id = "email-gmail/ingest"
 command = "datalib-step run ingest email"
+network = "any"
 
 # Mirror only mail under these labels. Labels are full paths and match
 # exactly: `Work` does not take in `Work/Projects`, so list nested ones.
@@ -1354,6 +1427,7 @@ path = "~/Takeout/Mail"
 [[steps]]
 id = "email-gmail/render_markdown"
 command = "datalib-step run render_markdown email"
+network = "none"
 inputs = ["email-gmail/ingest"]
 reads = "pinned"
 
@@ -1367,6 +1441,7 @@ only_render_labels = ["Inbox"]  # render only threads with a message under these
 [[steps]]
 id = "email-gmail/embed"
 command = "datalib-step run embed email"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -1385,6 +1460,7 @@ type = "email"
 [[steps]]
 id = "email-mbox/ingest"
 command = "datalib-step run ingest email"
+network = "any"
 
 # Mirror only messages carrying these Gmail labels (the `X-Gmail-Labels`
 # header). Labels are full paths and match exactly: `Work` does not take
@@ -1404,6 +1480,7 @@ is_personal = true                    # a personal (not work) account; default t
 [[steps]]
 id = "email-mbox/render_markdown"
 command = "datalib-step run render_markdown email"
+network = "none"
 inputs = ["email-mbox/ingest"]
 reads = "pinned"
 
@@ -1417,6 +1494,7 @@ only_render_labels = ["Inbox"]  # render only threads with a message under these
 [[steps]]
 id = "email-mbox/embed"
 command = "datalib-step run embed email"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -1434,6 +1512,7 @@ type = "email"
 [[steps]]
 id = "email-apple_mail/ingest"
 command = "datalib-step run ingest email"
+network = "any"
 
 # Mirror only messages in these mailboxes, named as Mail shows them, with
 # a nested one as its full path. Several add up. The default, [], is all.
@@ -1455,6 +1534,7 @@ is_personal = true                               # a personal (not work) account
 [[steps]]
 id = "email-apple_mail/render_markdown"
 command = "datalib-step run render_markdown email"
+network = "none"
 inputs = ["email-apple_mail/ingest"]
 reads = "pinned"
 
@@ -1466,6 +1546,7 @@ only_render_labels = ["Inbox"]  # render only threads with a message in these ma
 [[steps]]
 id = "email-apple_mail/embed"
 command = "datalib-step run embed email"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -1483,6 +1564,7 @@ type = "facebook"
 [[steps]]
 id = "facebook/ingest"
 command = "datalib-step run ingest facebook"
+network = "any"
 
 [steps.params.export]
 path = "~/Downloads/facebook-export"  # the folder the export's zips were unzipped into
@@ -1490,6 +1572,7 @@ path = "~/Downloads/facebook-export"  # the folder the export's zips were unzipp
 [[steps]]
 id = "facebook/render_markdown"
 command = "datalib-step run render_markdown facebook"
+network = "none"
 inputs = ["facebook/ingest"]
 reads = "pinned"
 
@@ -1498,6 +1581,7 @@ reads = "pinned"
 [[steps]]
 id = "facebook/embed"
 command = "datalib-step run embed facebook"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -1514,6 +1598,7 @@ type = "file_inventory"
 [[steps]]
 id = "file_inventory/ingest"
 command = "datalib-step run ingest file_inventory"
+network = "any"
 
 [steps.params]
 stamp = false  # true writes `.file_inventory.toml` UUID breadcrumbs into each directory
@@ -1526,6 +1611,7 @@ path = "~/Documents/starfleet"  # the tree to scan; `~` is your home folder
 [[steps]]
 id = "file_inventory/render_markdown"
 command = "datalib-step run render_markdown file_inventory"
+network = "none"
 inputs = ["file_inventory/ingest"]
 reads = "pinned"
 
@@ -1541,6 +1627,7 @@ type = "garmin"
 [[steps]]
 id = "garmin/ingest"
 command = "datalib-step run ingest garmin"
+network = "any"
 
 # When to give up on rate limits. The download always backs off and
 # retries; these only decide when to stop.
@@ -1576,6 +1663,7 @@ wellness_files = false     # each day's wellness FIT bundle (one zip a day, sens
 [[steps]]
 id = "garmin/render_markdown"
 command = "datalib-step run render_markdown garmin"
+network = "none"
 inputs = ["garmin/ingest"]
 reads = "pinned"
 
@@ -1583,6 +1671,7 @@ reads = "pinned"
 [[steps]]
 id = "garmin/render_time_series"
 command = "datalib-step run render_time_series garmin"
+network = "none"
 inputs = ["garmin/ingest"]
 reads = "pinned"
 
@@ -1598,6 +1687,7 @@ type = "github"
 [[steps]]
 id = "github/ingest"
 command = "datalib-step run ingest github"
+network = "any"
 
 # When to give up on rate limits. The download always backs off and
 # retries; these only decide when to stop.
@@ -1623,6 +1713,7 @@ pull_requests = [         # only these PRs, as `owner/repo#NUM` or a github.com 
 [[steps]]
 id = "github/render_markdown"
 command = "datalib-step run render_markdown github"
+network = "none"
 inputs = ["github/ingest"]
 reads = "pinned"
 
@@ -1631,6 +1722,7 @@ reads = "pinned"
 [[steps]]
 id = "github/embed"
 command = "datalib-step run embed github"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -1648,6 +1740,7 @@ type = "gitlab"
 [[steps]]
 id = "gitlab/ingest"
 command = "datalib-step run ingest gitlab"
+network = "any"
 
 # When to give up on rate limits. The download always backs off and
 # retries; these only decide when to stop.
@@ -1673,6 +1766,7 @@ merge_requests = [        # only these MRs, as `namespace/project!IID` or a gitl
 [[steps]]
 id = "gitlab/render_markdown"
 command = "datalib-step run render_markdown gitlab"
+network = "none"
 inputs = ["gitlab/ingest"]
 reads = "pinned"
 
@@ -1681,6 +1775,7 @@ reads = "pinned"
 [[steps]]
 id = "gitlab/embed"
 command = "datalib-step run embed gitlab"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -1698,6 +1793,7 @@ type = "google_drive"
 [[steps]]
 id = "google_drive/ingest"
 command = "datalib-step run ingest google_drive"
+network = "any"
 
 # When to give up on rate limits. The download always backs off and
 # retries; these only decide when to stop.
@@ -1732,6 +1828,7 @@ file_ids = [               # only these files, as a bare id or a pasted docs.goo
 [[steps]]
 id = "google_drive/render_markdown"
 command = "datalib-step run render_markdown google_drive"
+network = "none"
 inputs = ["google_drive/ingest"]
 reads = "pinned"
 
@@ -1740,6 +1837,7 @@ reads = "pinned"
 [[steps]]
 id = "google_drive/embed"
 command = "datalib-step run embed google_drive"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -1756,6 +1854,7 @@ type = "google_takeout"
 [[steps]]
 id = "google_takeout/ingest"
 command = "datalib-step run ingest google_takeout"
+network = "any"
 
 # Each Takeout is a complete snapshot of the products you ticked: a record a
 # newer export no longer holds leaves the mirror on the next sync. A product
@@ -1779,6 +1878,7 @@ youtube_subscriptions = true       # the channels you subscribe to
 [[steps]]
 id = "google_takeout/render_markdown"
 command = "datalib-step run render_markdown google_takeout"
+network = "none"
 inputs = ["google_takeout/ingest"]
 reads = "pinned"
 
@@ -1787,6 +1887,7 @@ reads = "pinned"
 [[steps]]
 id = "google_takeout/embed"
 command = "datalib-step run embed google_takeout"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -1804,6 +1905,7 @@ type = "granola"
 [[steps]]
 id = "granola/ingest"
 command = "datalib-step run ingest granola"
+network = "any"
 
 # When to give up on failed requests. The download retries and backs off
 # on its own; these only decide when to stop.
@@ -1829,6 +1931,7 @@ workspace_notes = true
 [[steps]]
 id = "granola/render_markdown"
 command = "datalib-step run render_markdown granola"
+network = "none"
 inputs = ["granola/ingest"]
 reads = "pinned"
 
@@ -1837,6 +1940,7 @@ reads = "pinned"
 [[steps]]
 id = "granola/embed"
 command = "datalib-step run embed granola"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -1853,6 +1957,7 @@ type = "lightroom"
 [[steps]]
 id = "lightroom-catalog/ingest"
 command = "datalib-step run ingest lightroom"
+network = "any"
 
 # Which tables and columns to mirror. Globs: `*` and `?` only.
 [steps.params]
@@ -1883,6 +1988,7 @@ path = "~/Pictures/Lightroom/Enterprise.lrcat"
 [[steps]]
 id = "lightroom-catalog/render_markdown"
 command = "datalib-step run render_markdown lightroom"
+network = "none"
 inputs = ["lightroom-catalog/ingest"]
 reads = "pinned"
 
@@ -1898,6 +2004,7 @@ type = "lightroom"
 [[steps]]
 id = "lightroom-backups/ingest"
 command = "datalib-step run ingest lightroom"
+network = "any"
 
 # Which tables and columns to mirror. Globs: `*` and `?` only.
 [steps.params]
@@ -1931,6 +2038,7 @@ path = "~/Pictures/Lightroom/Backups"
 [[steps]]
 id = "lightroom-backups/render_markdown"
 command = "datalib-step run render_markdown lightroom"
+network = "none"
 inputs = ["lightroom-backups/ingest"]
 reads = "pinned"
 
@@ -1946,6 +2054,7 @@ type = "linear"
 [[steps]]
 id = "linear/ingest"
 command = "datalib-step run ingest linear"
+network = "any"
 
 # When to give up on failed requests. The download retries and backs off
 # on its own; these only decide when to stop.
@@ -1970,6 +2079,7 @@ projects = ["Warp core refit"]  # by name, as Linear shows it
 [[steps]]
 id = "linear/render_markdown"
 command = "datalib-step run render_markdown linear"
+network = "none"
 inputs = ["linear/ingest"]
 reads = "pinned"
 
@@ -1987,6 +2097,7 @@ type = "linkedin"
 [[steps]]
 id = "linkedin/ingest"
 command = "datalib-step run ingest linkedin"
+network = "any"
 
 [steps.params.export]
 path = "~/Downloads/linkedin-export"  # the unzipped export: the folder of CSVs
@@ -1994,6 +2105,7 @@ path = "~/Downloads/linkedin-export"  # the unzipped export: the folder of CSVs
 [[steps]]
 id = "linkedin/render_markdown"
 command = "datalib-step run render_markdown linkedin"
+network = "none"
 inputs = ["linkedin/ingest"]
 reads = "pinned"
 
@@ -2002,6 +2114,7 @@ reads = "pinned"
 [[steps]]
 id = "linkedin/embed"
 command = "datalib-step run embed linkedin"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -2019,6 +2132,7 @@ type = "markdown"
 [[steps]]
 id = "markdown/ingest"
 command = "datalib-step run ingest markdown"
+network = "any"
 
 [steps.params]
 ignore = ["templates/**", "**/archive/**"]  # gitignore-style patterns to skip, on top of any
@@ -2038,6 +2152,7 @@ path = "~/Documents/Notes"  # the folder to scan, and everything under it
 [[steps]]
 id = "markdown/render_markdown"
 command = "datalib-step run render_markdown markdown"
+network = "none"
 inputs = ["markdown/ingest"]
 reads = "pinned"
 
@@ -2046,6 +2161,7 @@ reads = "pinned"
 [[steps]]
 id = "markdown/embed"
 command = "datalib-step run embed markdown"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -2063,6 +2179,7 @@ type = "media"
 [[steps]]
 id = "media/ingest"
 command = "datalib-step run ingest media"
+network = "any"
 
 [steps.params]
 ignore = ["**/.Trash/**", "**/Thumbnails/**"]  # gitignore-style patterns left out of the
@@ -2082,6 +2199,7 @@ path = "~/Music"  # the folder to scan
 [[steps]]
 id = "media/render_markdown"
 command = "datalib-step run render_markdown media"
+network = "none"
 inputs = ["media/ingest"]
 reads = "pinned"
 
@@ -2098,6 +2216,7 @@ type = "notion"
 [[steps]]
 id = "notion/ingest"
 command = "datalib-step run ingest notion"
+network = "any"
 
 # When to give up on rate limits. The download always honours a 429's
 # Retry-After and backs off; these only decide when to stop.
@@ -2128,6 +2247,7 @@ attachments = true       # files attached to pages; default true
 [[steps]]
 id = "notion/render_markdown"
 command = "datalib-step run render_markdown notion"
+network = "none"
 inputs = ["notion/ingest"]
 reads = "pinned"
 
@@ -2136,6 +2256,7 @@ reads = "pinned"
 [[steps]]
 id = "notion/embed"
 command = "datalib-step run embed notion"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -2153,6 +2274,7 @@ type = "pdf"
 [[steps]]
 id = "pdf/ingest"
 command = "datalib-step run ingest pdf"
+network = "any"
 
 [steps.params]
 ignore = ["drafts/**", "**/.Trash/**"]  # gitignore-style patterns to skip, on top of any
@@ -2173,6 +2295,7 @@ path = "~/Documents/papers"  # the folder to scan, and everything under it
 [[steps]]
 id = "pdf/render_markdown"
 command = "datalib-step run render_markdown pdf"
+network = "none"
 inputs = ["pdf/ingest"]
 reads = "pinned"
 
@@ -2181,6 +2304,7 @@ reads = "pinned"
 [[steps]]
 id = "pdf/embed"
 command = "datalib-step run embed pdf"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -2198,6 +2322,7 @@ type = "perseus"
 [[steps]]
 id = "perseus/ingest"
 command = "datalib-step run ingest perseus"
+network = "any"
 
 # A JSONL copy of every row written, under ingest/events/, for debugging.
 # Nothing reads it and it grows every run.
@@ -2216,6 +2341,7 @@ files = [
 [[steps]]
 id = "perseus/render_markdown"
 command = "datalib-step run render_markdown perseus"
+network = "any"
 inputs = ["perseus/ingest"]
 reads = "files"
 
@@ -2234,6 +2360,7 @@ alignment_pairs = [["perseus-grc2", "perseus-eng4"]]
 [[steps]]
 id = "perseus/embed"
 command = "datalib-step run embed perseus"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -2252,6 +2379,7 @@ type = "signal"
 [[steps]]
 id = "signal/ingest"
 command = "datalib-step run ingest signal"
+network = "any"
 
 # A JSONL copy of every row written, under ingest/events/, for debugging.
 # Nothing reads it and it grows every run.
@@ -2266,6 +2394,7 @@ aep_env_var = "SIGNAL_BACKUP_PASSPHRASE_PICARD"  # env var holding the passphras
 [[steps]]
 id = "signal/render_markdown"
 command = "datalib-step run render_markdown signal"
+network = "none"
 inputs = ["signal/ingest"]
 reads = "pinned"
 
@@ -2274,6 +2403,7 @@ reads = "pinned"
 [[steps]]
 id = "signal/embed"
 command = "datalib-step run embed signal"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -2290,6 +2420,7 @@ type = "slack"
 [[steps]]
 id = "slack/ingest"
 command = "datalib-step run ingest slack"
+network = "any"
 
 [steps.params.common]
 blob_size_limit_bytes = "1 MB"  # skip an attachment larger than this; unset is no limit
@@ -2346,6 +2477,7 @@ context_after = "+2d"          # walk only this long after each one; unset walks
 [[steps]]
 id = "slack/render_markdown"
 command = "datalib-step run render_markdown slack"
+network = "none"
 inputs = ["slack/ingest"]
 reads = "pinned"
 
@@ -2354,6 +2486,7 @@ reads = "pinned"
 [[steps]]
 id = "slack/embed"
 command = "datalib-step run embed slack"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -2370,6 +2503,7 @@ type = "sms_backup_restore"
 [[steps]]
 id = "sms_backup_restore/ingest"
 command = "datalib-step run ingest sms_backup_restore"
+network = "any"
 
 # A JSONL copy of every row written, under ingest/events/, for debugging.
 # Nothing reads it and it grows every run.
@@ -2384,6 +2518,7 @@ path = "~/Downloads/sms-backup"
 [[steps]]
 id = "sms_backup_restore/render_markdown"
 command = "datalib-step run render_markdown sms_backup_restore"
+network = "none"
 inputs = ["sms_backup_restore/ingest"]
 reads = "pinned"
 
@@ -2392,6 +2527,7 @@ reads = "pinned"
 [[steps]]
 id = "sms_backup_restore/embed"
 command = "datalib-step run embed sms_backup_restore"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -2409,6 +2545,7 @@ type = "todoist"
 [[steps]]
 id = "todoist/ingest"
 command = "datalib-step run ingest todoist"
+network = "any"
 
 # When to give up on failed requests. The download retries and backs off
 # on its own; these only decide when to stop.
@@ -2434,6 +2571,7 @@ since = "2024-01-01"
 [[steps]]
 id = "todoist/render_markdown"
 command = "datalib-step run render_markdown todoist"
+network = "none"
 inputs = ["todoist/ingest"]
 reads = "pinned"
 
@@ -2442,6 +2580,7 @@ reads = "pinned"
 [[steps]]
 id = "todoist/embed"
 command = "datalib-step run embed todoist"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -2459,6 +2598,7 @@ type = "whatsapp"
 [[steps]]
 id = "whatsapp/ingest"
 command = "datalib-step run ingest whatsapp"
+network = "any"
 
 # The decrypted database is mirrored table for table; these pick the tables.
 [steps.params]
@@ -2478,6 +2618,7 @@ key_env_var = "WHATSAPP_ENTERPRISE_PHONE_KEY"  # the variable holding the key as
 [[steps]]
 id = "whatsapp/render_markdown"
 command = "datalib-step run render_markdown whatsapp"
+network = "none"
 inputs = ["whatsapp/ingest"]
 reads = "pinned"
 
@@ -2486,6 +2627,7 @@ reads = "pinned"
 [[steps]]
 id = "whatsapp/embed"
 command = "datalib-step run embed whatsapp"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -2504,6 +2646,7 @@ type = "yolink"
 [[steps]]
 id = "yolink/ingest"
 command = "datalib-step run ingest yolink"
+network = "any"
 
 # When to give up on failed requests. The download retries and backs off
 # on its own; these only decide when to stop.
@@ -2540,6 +2683,7 @@ device_udid = "ffeeddccbbaa99887766554433221100"
 [[steps]]
 id = "yolink/render_markdown"
 command = "datalib-step run render_markdown yolink"
+network = "none"
 inputs = ["yolink/ingest"]
 reads = "pinned"
 
@@ -2547,5 +2691,6 @@ reads = "pinned"
 [[steps]]
 id = "yolink/render_time_series"
 command = "datalib-step run render_time_series yolink"
+network = "none"
 inputs = ["yolink/ingest"]
 reads = "pinned"

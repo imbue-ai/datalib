@@ -71,6 +71,7 @@ pub mod lowercase_ids;
 pub mod qmd_steps;
 mod retired;
 pub mod step_commands;
+pub mod step_network;
 pub mod time_series_embeds;
 pub mod time_series_steps;
 pub mod todoist_since;
@@ -143,6 +144,9 @@ pub fn detect(text: &str) -> Result<LegacyFormat> {
     if check_verb::is_retired(text)? {
         return Ok(LegacyFormat::UncheckedParams);
     }
+    if step_network::is_retired(text)? {
+        return Ok(LegacyFormat::NoStepNetwork);
+    }
     bail!("this config is already in the current shape — there is nothing to migrate")
 }
 
@@ -163,7 +167,8 @@ pub fn convert(text: &str) -> Result<String> {
         | LegacyFormat::SearchLockNames
         | LegacyFormat::InferredByTheRunner
         | LegacyFormat::UnnamedBackupSecret
-        | LegacyFormat::UncheckedParams => text.to_string(),
+        | LegacyFormat::UncheckedParams
+        | LegacyFormat::NoStepNetwork => text.to_string(),
         _ => convert::rewrite(text)?,
     };
     let out = lowercase_ids::rewrite(&out)?;
@@ -199,6 +204,7 @@ pub fn convert(text: &str) -> Result<String> {
     } else {
         out
     };
+    let out = step_network::rewrite(&out)?;
     // The conversion is value-level, so anything the loader would refuse in
     // the result surfaces here rather than on the next run. Report what the
     // runner rejected and let the message speak.
@@ -331,6 +337,18 @@ pub fn upgrade_annotations_applet(text: &str) -> Result<Option<String>> {
         return Ok(None);
     }
     let out = annotations_applet::rewrite(text)?;
+    refuse_a_loss(text, &out, str::to_string)?;
+    Ok(Some(out))
+}
+
+/// Give each step the `network` that keeps it doing what it did, now
+/// that a step that names none gets none (`step_network.rs`). Refused,
+/// naming the step, when its `command` spans lines.
+pub fn upgrade_step_network(text: &str) -> Result<Option<String>> {
+    if !step_network::is_retired(text).unwrap_or(false) {
+        return Ok(None);
+    }
+    let out = step_network::rewrite(text)?;
     refuse_a_loss(text, &out, str::to_string)?;
     Ok(Some(out))
 }
@@ -493,7 +511,7 @@ pub struct Rewrite {
 /// Every unattended rewrite, in the order they are made. `datalib-http`
 /// runs these on its config, and a config the repo ships or documents is
 /// tested to need none of them.
-pub const UNATTENDED: [Rewrite; 18] = [
+pub const UNATTENDED: [Rewrite; 19] = [
     Rewrite {
         why: "has an id with capitals in it",
         what: "every group, step and applet id, and every function, is lower case, \
@@ -609,6 +627,13 @@ pub const UNATTENDED: [Rewrite; 18] = [
         what: "labels on contacts and senders are the Annotations app's, so it is turned on \
                beside the contacts app, which no longer holds them",
         run: upgrade_annotations_applet,
+    },
+    Rewrite {
+        why: "has steps and none says what it may reach over the network",
+        what: "a step that names no `network` reaches nothing, so each step names the one it \
+               needs: `\"any\"` for an ingest, `embed`, perseus's render and another program's \
+               step, `\"none\"` for the rest",
+        run: upgrade_step_network,
     },
 ];
 
@@ -1058,7 +1083,7 @@ inputs = ["slack/render_markdown"]
             .to_string();
         assert!(err.contains("already"), "{err}");
         // A config with only custom steps has nothing to regroup either.
-        let err = detect("[[steps]]\nid = \"x/out\"\ncommand = \"c\"\n")
+        let err = detect("[[steps]]\nid = \"x/out\"\ncommand = \"c\"\nnetwork = \"any\"\n")
             .unwrap_err()
             .to_string();
         assert!(err.contains("already"), "{err}");
@@ -1287,7 +1312,7 @@ inputs = ["mail/render_markdown"]
         assert_eq!(upgrade_todoist_since(&out).unwrap(), None);
         assert_eq!(
             convert(before).unwrap(),
-            explicit_steps::rewrite(&out).unwrap()
+            step_network::rewrite(&explicit_steps::rewrite(&out).unwrap()).unwrap()
         );
     }
 
@@ -1309,7 +1334,7 @@ inputs = ["mail/render_markdown"]
         assert_eq!(upgrade_conversation_settings(&out).unwrap(), None);
         assert_eq!(
             convert(before).unwrap(),
-            explicit_steps::rewrite(&out).unwrap()
+            step_network::rewrite(&explicit_steps::rewrite(&out).unwrap()).unwrap()
         );
     }
 
@@ -1341,6 +1366,8 @@ inputs = ["mail/render_markdown"]
         assert_eq!(upgrade_index_name("not [ toml").unwrap(), None);
         let out = upgrade_explicit_steps(&out).unwrap().unwrap();
         assert_eq!(upgrade_explicit_steps(&out).unwrap(), None);
+        let out = upgrade_step_network(&out).unwrap().unwrap();
+        assert_eq!(upgrade_step_network(&out).unwrap(), None);
         assert!(
             datalib_dag::config_check::check_text(&out).is_clean(),
             "{out}"
@@ -1382,7 +1409,10 @@ inputs = ["mail/render_markdown"]
                    [[steps]]\ngroup = \"mail\"\nfunction = \"ingest\"\n";
         let first = upgrade_unattended(old);
         assert!(first.refused.is_empty());
-        assert_eq!(first.done, [UNATTENDED[5].what, UNATTENDED[14].what]);
+        assert_eq!(
+            first.done,
+            [UNATTENDED[5].what, UNATTENDED[14].what, UNATTENDED[18].what]
+        );
         assert!(
             first
                 .text
@@ -1423,8 +1453,15 @@ inputs = ["mail/render_markdown"]
         assert_eq!(detect(&old).unwrap(), LegacyFormat::UnreadGridInputs);
         let first = upgrade_unattended(&old);
         assert!(first.refused.is_empty());
-        let current = explicit_steps::rewrite(current).unwrap();
-        assert_eq!(first.done, [UNATTENDED[12].what, UNATTENDED[14].what]);
+        let current = step_network::rewrite(&explicit_steps::rewrite(current).unwrap()).unwrap();
+        assert_eq!(
+            first.done,
+            [
+                UNATTENDED[12].what,
+                UNATTENDED[14].what,
+                UNATTENDED[18].what
+            ]
+        );
         assert_eq!(first.text, current);
         assert_eq!(convert(&old).unwrap(), current);
         let second = upgrade_unattended(&first.text);
@@ -1441,7 +1478,8 @@ inputs = ["mail/render_markdown"]
             [
                 UNATTENDED[10].what,
                 UNATTENDED[12].what,
-                UNATTENDED[14].what
+                UNATTENDED[14].what,
+                UNATTENDED[18].what
             ]
         );
         assert_eq!(both.text, current);

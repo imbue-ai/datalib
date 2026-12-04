@@ -548,9 +548,16 @@ def prepare(argv: list[str]) -> Prepared:
         group: str, function: str, command: str, reads: str | None, lock: str | None
     ) -> str:
         """A `[[steps]]` header and its keys, as `datalib-step examples`
-        writes one: the id, the command, and the `reads` and `locks` the
-        runner does not infer (docs/dev/config_model.md)."""
-        text = f'[[steps]]\nid = "{group}/{function}"\ncommand = "{command}"'
+        writes one: the id, the command, and the `network`, `reads` and
+        `locks` the runner does not infer (docs/dev/config_model.md)."""
+        fetches = function in ("ingest", "embed") or (
+            function == "render_markdown" and command.endswith(" perseus")
+        )
+        network = "any" if fetches else "none"
+        text = (
+            f'[[steps]]\nid = "{group}/{function}"\ncommand = "{command}"'
+            f'\nnetwork = "{network}"'
+        )
         if reads:
             text += f'\nreads = "{reads}"'
         if lock:

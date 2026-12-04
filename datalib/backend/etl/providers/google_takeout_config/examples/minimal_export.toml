@@ -9,6 +9,7 @@ type = "google_takeout"
 [[steps]]
 id = "google_takeout/ingest"
 command = "datalib-step run ingest google_takeout"
+network = "any"
 
 [steps.params.export]
 path = "~/Downloads/takeout-export"
@@ -17,5 +18,6 @@ google_chat = true
 [[steps]]
 id = "google_takeout/render_markdown"
 command = "datalib-step run render_markdown google_takeout"
+network = "none"
 inputs = ["google_takeout/ingest"]
 reads = "pinned"

@@ -9,11 +9,13 @@ type = "email"
 [[steps]]
 id = "email/ingest"
 command = "datalib-step run ingest email"
+network = "any"
 
 [steps.params.apple_mail]
 
 [[steps]]
 id = "email/render_markdown"
 command = "datalib-step run render_markdown email"
+network = "none"
 inputs = ["email/ingest"]
 reads = "pinned"

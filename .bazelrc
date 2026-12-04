@@ -57,6 +57,10 @@ test --test_env=DATALIB_CHILD_ENV=DATALIB_EMBED_THREADS,DATALIB_CACHE_DIR
 # below is: a result cached before the block was run with the network.
 test --sandbox_default_allow_network=false
 test --test_env=DATALIB_TEST_NETWORK=blocked
+# macOS cannot put a sandbox inside another, so the runner in a test
+# starts a step with `network = "none"` under `darwin-sandbox` alone,
+# which refuses all but loopback (datalib/backend/step_sandbox).
+test:macos --test_env=DATALIB_OUTER_SANDBOX=1
 
 # Every bazel action inherits a fixed PATH, not the developer's host
 # PATH. Build and test actions resolve `npx`, `perl`, etc. against

@@ -9,6 +9,7 @@ type = "pdf"
 [[steps]]
 id = "pdf/ingest"
 command = "datalib-step run ingest pdf"
+network = "any"
 
 [steps.params]
 ignore = ["drafts/**", "**/.Trash/**"]  # gitignore-style patterns to skip, on top of any
@@ -29,6 +30,7 @@ path = "~/Documents/papers"  # the folder to scan, and everything under it
 [[steps]]
 id = "pdf/render_markdown"
 command = "datalib-step run render_markdown pdf"
+network = "none"
 inputs = ["pdf/ingest"]
 reads = "pinned"
 
@@ -37,6 +39,7 @@ reads = "pinned"
 [[steps]]
 id = "pdf/embed"
 command = "datalib-step run embed pdf"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
