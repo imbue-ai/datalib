@@ -541,7 +541,6 @@ mod tests {
             transcripts(&["picard", "riker", "data", "worf"]),
             range,
             Some(&changed),
-            uuid,
         );
         assert_eq!(ids(&plan), ["worf"], "the pass is narrowed");
 
