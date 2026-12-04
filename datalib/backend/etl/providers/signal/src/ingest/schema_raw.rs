@@ -54,11 +54,6 @@ pub struct ChatItemRow {
     pub date_sent: i64,
 }
 
-/// Index on `chats.recipient_id` — supports joining a chat to its
-/// peer / group without scanning.
-pub const CHATS_BY_RECIPIENT_INDEX_DDL: &str =
-    "CREATE INDEX IF NOT EXISTS chats_by_recipient ON chats(recipient_id)";
-
 /// Index on `chat_items(chat_id, date_sent)` — supports the
 /// "all messages in a chat, ordered by time" query that render
 /// uses to materialize one document per chat.
@@ -174,11 +169,29 @@ const READ_IN_FRAME: &str = "$.directional_details.Incoming.read";
 
 /// The raw store's migration ladder (etl/README.md §"The migration
 /// ladder").
-pub const LADDER: &[Migration] = &[Migration {
-    version: 1,
-    name: "an incoming message's read flag moves to read_marks",
-    apply: |conn| Box::pin(move_read_flags_to_read_marks(conn)),
-}];
+pub const LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "an incoming message's read flag moves to read_marks",
+        apply: |conn| Box::pin(move_read_flags_to_read_marks(conn)),
+    },
+    Migration {
+        version: 2,
+        name: "chats lose their recipient index, which nothing reads",
+        apply: |conn| {
+            Box::pin(async move {
+                sql!(
+                    "signal.migrate_drop_chats_by_recipient",
+                    "DROP INDEX IF EXISTS chats_by_recipient"
+                )
+                .query()
+                .execute(&mut *conn)
+                .await?;
+                Ok(())
+            })
+        },
+    },
+];
 
 /// The table is created here rather than by the DDL, which would leave
 /// it empty until the next backup that changes.
@@ -234,7 +247,6 @@ pub fn full_ddl() -> Vec<String> {
         AccountRow::ddl(),
         RecipientRow::ddl(),
         ChatRow::ddl(),
-        CHATS_BY_RECIPIENT_INDEX_DDL.to_string(),
         ChatItemRow::ddl(),
         CHAT_ITEMS_BY_CHAT_INDEX_DDL.to_string(),
         // Resume cursor — see INGESTED_BACKUPS_DDL. Not in
