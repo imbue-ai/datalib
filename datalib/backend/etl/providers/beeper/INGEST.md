@@ -29,6 +29,7 @@ chats.
    [[steps]]
    id = "beeper/ingest"
    command = "datalib-step run ingest beeper"
+   network = "any"
    [steps.params.texts]
    media = true
    # path = "~/Library/Application Support/BeeperTexts"   # the default
@@ -36,6 +37,7 @@ chats.
    [[steps]]
    id = "beeper/render_markdown"
    command = "datalib-step run render_markdown beeper"
+   network = "none"
    inputs = ["beeper/ingest"]
    reads = "pinned"
    [steps.params]

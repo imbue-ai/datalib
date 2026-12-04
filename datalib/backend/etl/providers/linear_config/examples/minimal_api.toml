@@ -9,6 +9,7 @@ type = "linear"
 [[steps]]
 id = "linear/ingest"
 command = "datalib-step run ingest linear"
+network = "any"
 
 [steps.params.api]
 
@@ -17,5 +18,6 @@ command = "datalib-step run ingest linear"
 [[steps]]
 id = "linear/render_markdown"
 command = "datalib-step run render_markdown linear"
+network = "none"
 inputs = ["linear/ingest"]
 reads = "pinned"

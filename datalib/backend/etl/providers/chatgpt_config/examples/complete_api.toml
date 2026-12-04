@@ -8,6 +8,7 @@ type = "chatgpt"
 [[steps]]
 id = "chatgpt/ingest"
 command = "datalib-step run ingest chatgpt"
+network = "any"
 
 [steps.params]
 # What becomes of the copy of a conversation you delete on chatgpt.com:
@@ -54,6 +55,7 @@ path = "~/Downloads/chatgpt-export.zip"
 [[steps]]
 id = "chatgpt/render_markdown"
 command = "datalib-step run render_markdown chatgpt"
+network = "none"
 inputs = ["chatgpt/ingest"]
 reads = "pinned"
 
@@ -62,6 +64,7 @@ reads = "pinned"
 [[steps]]
 id = "chatgpt/embed"
 command = "datalib-step run embed chatgpt"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]

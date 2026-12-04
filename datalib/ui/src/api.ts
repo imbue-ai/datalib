@@ -10,6 +10,7 @@ import type {
   PassState,
   RunKind,
   JobKind,
+  Network,
 } from "./generated/enums";
 import { ApiError, errorDetail, FailureError } from "./apiError";
 import { pushToast } from "./toasts";
@@ -1253,6 +1254,7 @@ export type PackageCommand = {
   command: string;
   reads?: "pinned" | "files" | null;
   locks?: string[];
+  network?: Network;
 };
 
 /// A source type a package adds: its group `type`, the command each

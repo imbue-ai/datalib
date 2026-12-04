@@ -9,6 +9,7 @@ type = "claude"
 [[steps]]
 id = "claude/ingest"
 command = "datalib-step run ingest claude"
+network = "any"
 
 [steps.params]
 # What becomes of the copy of a conversation a newer export no longer holds:
@@ -22,6 +23,7 @@ path = "~/Downloads/claude-export"  # the folder holding `conversations.json`
 [[steps]]
 id = "claude/render_markdown"
 command = "datalib-step run render_markdown claude"
+network = "none"
 inputs = ["claude/ingest"]
 reads = "pinned"
 
@@ -34,6 +36,7 @@ max_project_doc_bytes = 131072  # cut a project knowledge document's text at thi
 [[steps]]
 id = "claude/embed"
 command = "datalib-step run embed claude"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]

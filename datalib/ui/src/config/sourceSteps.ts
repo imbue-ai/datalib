@@ -28,6 +28,7 @@ import { expandInputs, namesStep, patternFunction } from "./inputPattern";
 import { catalogForStep, packageLockSlots } from "./catalog";
 import type { Answer, CatalogEntry, Field, FieldPhase, PackageOrigin, Preset } from "./catalog";
 import type { PackageCommand } from "@/api";
+import type { Network } from "@/generated/enums";
 import { editStringArray, quote } from "./tomlText";
 import { deleteIn, setIn } from "./tomlPatch";
 
@@ -1028,8 +1029,28 @@ function schedulingLines(opts: {
   ];
 }
 
-/// The `[[steps]]` block itself: id, command, inputs, how it reads and
-/// what it locks, then a params body already rendered as TOML. What
+/// What a step may reach over the network. A package's step takes what
+/// its manifest's command says, `"none"` where it says nothing. A
+/// `datalib-step` ingest reaches its service or the remote media a person
+/// let load, an embed fetches its model the first time and may run on
+/// Modal, and perseus's render fetches its model the first time; every
+/// other step reaches nothing (`step_entry::network`, the same rule).
+function networkOf(opts: {
+  fn: string;
+  type: string | null;
+  builtin: boolean;
+  scheduling?: PackageCommand;
+}): Network {
+  const { fn, type, builtin, scheduling } = opts;
+  if (scheduling) return scheduling.network ?? "none";
+  if (!builtin) return "none";
+  const fetches =
+    fn === "ingest" || fn === "embed" || (fn === "render_markdown" && type === "perseus");
+  return fetches ? "any" : "none";
+}
+
+/// The `[[steps]]` block itself: id, command, what it may reach, inputs,
+/// how it reads and what it locks, then a params body already rendered as TOML. What
 /// `buildStep` writes once it has turned form values into that body — the
 /// one place the shape of a step is spelled out.
 export function stepToml(opts: {
@@ -1054,6 +1075,7 @@ export function stepToml(opts: {
     "[[steps]]",
     `id = ${quote(`${opts.group}/${fn}`)}`,
     `command = ${quote(command)}`,
+    `network = ${quote(networkOf({ fn, type, builtin: isDatalibStep(command), scheduling: opts.scheduling }))}`,
     ...(inputs !== undefined ? [`inputs = [${inputs.map(quote).join(", ")}]`] : []),
     ...schedulingLines({
       fn,
@@ -1895,9 +1917,10 @@ export function untouchedSettings(
 }
 
 /// The keys of a `[[steps]]` entry the wizard writes or reads its
-/// meaning from. `command`, `inputs`, `reads` and `locks` are here because
-/// the form never changes them, so there is nothing to warn about.
-const FORM_STEP_KEYS = new Set(["id", "command", "inputs", "reads", "locks", "params"]);
+/// meaning from. `command`, `network`, `inputs`, `reads` and `locks` are
+/// here because the form never changes them, so there is nothing to warn
+/// about.
+const FORM_STEP_KEYS = new Set(["id", "command", "network", "inputs", "reads", "locks", "params"]);
 
 /// A human name reduced to something that can be a directory: NFKD
 /// normalize, drop combining marks, lowercase, every run of

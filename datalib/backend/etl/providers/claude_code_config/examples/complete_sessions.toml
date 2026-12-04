@@ -9,6 +9,7 @@ type = "claude_code"
 [[steps]]
 id = "claude_code/ingest"
 command = "datalib-step run ingest claude_code"
+network = "any"
 
 [steps.params.sessions]
 path = "~/Downloads/claude-code-backup/projects"  # a copy of another machine's
@@ -18,6 +19,7 @@ path = "~/Downloads/claude-code-backup/projects"  # a copy of another machine's
 [[steps]]
 id = "claude_code/render_markdown"
 command = "datalib-step run render_markdown claude_code"
+network = "none"
 inputs = ["claude_code/ingest"]
 reads = "pinned"
 
@@ -32,6 +34,7 @@ max_tool_result_bytes = 16384  # the default
 [[steps]]
 id = "claude_code/embed"
 command = "datalib-step run embed claude_code"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]

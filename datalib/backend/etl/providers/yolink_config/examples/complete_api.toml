@@ -10,6 +10,7 @@ type = "yolink"
 [[steps]]
 id = "yolink/ingest"
 command = "datalib-step run ingest yolink"
+network = "any"
 
 # When to give up on failed requests. The download retries and backs off
 # on its own; these only decide when to stop.
@@ -46,6 +47,7 @@ device_udid = "ffeeddccbbaa99887766554433221100"
 [[steps]]
 id = "yolink/render_markdown"
 command = "datalib-step run render_markdown yolink"
+network = "none"
 inputs = ["yolink/ingest"]
 reads = "pinned"
 
@@ -53,5 +55,6 @@ reads = "pinned"
 [[steps]]
 id = "yolink/render_time_series"
 command = "datalib-step run render_time_series yolink"
+network = "none"
 inputs = ["yolink/ingest"]
 reads = "pinned"

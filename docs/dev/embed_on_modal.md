@@ -26,6 +26,7 @@ On a source's `embed` step, and nowhere else:
 [[steps]]
 id = "slack/embed"
 command = "datalib-step run embed slack"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 [steps.params]
 embed_on_modal_from_n_chunks = 5000

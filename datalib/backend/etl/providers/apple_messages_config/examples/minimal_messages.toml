@@ -9,6 +9,7 @@ type = "apple_messages"
 [[steps]]
 id = "apple_messages/ingest"
 command = "datalib-step run ingest apple_messages"
+network = "any"
 
 [steps.params.messages]
 path = "~/Library/Messages"
@@ -16,5 +17,6 @@ path = "~/Library/Messages"
 [[steps]]
 id = "apple_messages/render_markdown"
 command = "datalib-step run render_markdown apple_messages"
+network = "none"
 inputs = ["apple_messages/ingest"]
 reads = "pinned"

@@ -9,6 +9,7 @@ type = "email"
 [[steps]]
 id = "email/ingest"
 command = "datalib-step run ingest email"
+network = "any"
 
 # Mirror only messages in these mailboxes, named as Mail shows them, with
 # a nested one as its full path. Several add up. The default, [], is all.
@@ -30,6 +31,7 @@ is_personal = true                               # a personal (not work) account
 [[steps]]
 id = "email/render_markdown"
 command = "datalib-step run render_markdown email"
+network = "none"
 inputs = ["email/ingest"]
 reads = "pinned"
 
@@ -41,6 +43,7 @@ only_render_labels = ["Inbox"]  # render only threads with a message in these ma
 [[steps]]
 id = "email/embed"
 command = "datalib-step run embed email"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]

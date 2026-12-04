@@ -9,6 +9,7 @@ type = "whatsapp"
 [[steps]]
 id = "whatsapp/ingest"
 command = "datalib-step run ingest whatsapp"
+network = "any"
 
 # The decrypted database is mirrored table for table; these pick the tables.
 [steps.params]
@@ -28,6 +29,7 @@ key_env_var = "WHATSAPP_ENTERPRISE_PHONE_KEY"  # the variable holding the key as
 [[steps]]
 id = "whatsapp/render_markdown"
 command = "datalib-step run render_markdown whatsapp"
+network = "none"
 inputs = ["whatsapp/ingest"]
 reads = "pinned"
 
@@ -36,6 +38,7 @@ reads = "pinned"
 [[steps]]
 id = "whatsapp/embed"
 command = "datalib-step run embed whatsapp"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]

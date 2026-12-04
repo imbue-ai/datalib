@@ -155,10 +155,12 @@ pub fn env_vars_named_in(params_json: &str) -> Vec<String> {
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_subprocess(
     argv: &[String],
     env: &BTreeMap<String, String>,
     params: Option<&str>,
+    network: datalib_config::Network,
     extra_env: &BTreeMap<String, String>,
     attempt: u32,
     ctx: &StepCtx,
@@ -175,12 +177,16 @@ pub(crate) async fn run_subprocess(
     // A relative path with a `/` in it (a package's program) is relative
     // to the data root, the child's working directory; joined here so it
     // does not depend on how the platform resolves one.
-    let mut cmd = if prog.contains('/') && Path::new(prog).is_relative() {
-        tokio::process::Command::new(ctx.data_root.join(prog))
+    let program = if prog.contains('/') && Path::new(prog).is_relative() {
+        ctx.data_root.join(prog).into_os_string()
     } else {
-        tokio::process::Command::new(prog)
+        prog.into()
     };
+    let outer = datalib_step_sandbox::Outer::from_env();
+    let (program, args) = datalib_step_sandbox::argv(network, outer, program, args);
+    let mut cmd = tokio::process::Command::new(program);
     cmd.args(args);
+    datalib_step_sandbox::hold(cmd.as_std_mut(), network);
     // Before the run's and the step's own `env`, so either may turn it back on.
     #[cfg(target_os = "macos")]
     cmd.env(datalib_env::MALLOC_LARGE_CACHE, "0");
@@ -807,6 +813,7 @@ mod tests {
             argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
             env: BTreeMap::new(),
             params: None,
+            network: datalib_config::Network::Any,
         }
     }
 
@@ -1495,6 +1502,7 @@ mod tests {
                     ],
                     env: BTreeMap::new(),
                     params: params.map(str::to_string),
+                    network: datalib_config::Network::Any,
                 },
             )
         };
@@ -2026,6 +2034,7 @@ mod tests {
                 ],
                 env: [("OVERRIDE_ME".to_string(), "step".to_string())].into(),
                 params: None,
+                network: datalib_config::Network::Any,
             },
         );
         let g = Graph::build(vec![spec]).unwrap();
@@ -2105,6 +2114,7 @@ mod tests {
                 ],
                 env: BTreeMap::new(),
                 params: Some(serde_json::json!({ "backup": { "key_env_var": NAMED } }).to_string()),
+                network: datalib_config::Network::Any,
             },
         );
         let g = Graph::build(vec![spec]).unwrap();
@@ -2151,6 +2161,7 @@ mod tests {
                     ],
                     env,
                     params: None,
+                    network: datalib_config::Network::Any,
                 },
             )
         };

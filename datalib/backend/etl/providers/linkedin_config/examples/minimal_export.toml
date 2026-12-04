@@ -8,6 +8,7 @@ type = "linkedin"
 [[steps]]
 id = "linkedin/ingest"
 command = "datalib-step run ingest linkedin"
+network = "any"
 
 [steps.params.export]
 path = "~/Downloads/linkedin-export"
@@ -15,5 +16,6 @@ path = "~/Downloads/linkedin-export"
 [[steps]]
 id = "linkedin/render_markdown"
 command = "datalib-step run render_markdown linkedin"
+network = "none"
 inputs = ["linkedin/ingest"]
 reads = "pinned"

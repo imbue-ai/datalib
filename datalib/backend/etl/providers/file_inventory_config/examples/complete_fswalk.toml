@@ -8,6 +8,7 @@ type = "file_inventory"
 [[steps]]
 id = "file_inventory/ingest"
 command = "datalib-step run ingest file_inventory"
+network = "any"
 
 [steps.params]
 stamp = false  # true writes `.file_inventory.toml` UUID breadcrumbs into each directory
@@ -20,5 +21,6 @@ path = "~/Documents/starfleet"  # the tree to scan; `~` is your home folder
 [[steps]]
 id = "file_inventory/render_markdown"
 command = "datalib-step run render_markdown file_inventory"
+network = "none"
 inputs = ["file_inventory/ingest"]
 reads = "pinned"

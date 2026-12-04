@@ -67,6 +67,7 @@ fn spec_of(
             argv,
             env: e.env.clone(),
             params,
+            network: e.network,
         },
     );
     spec.code_version = e.code_version.clone();

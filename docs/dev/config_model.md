@@ -28,12 +28,14 @@ type = "slack"             # what is mirrored — makes this a source
 [[steps]]
 id = "work-slack/ingest"   # its group is the first part
 command = "datalib-step run ingest slack"
+network = "any"
 [steps.params.api]         # the method: Slack's own API
 channels = ["chat-qi"]
 
 [[steps]]
 id = "work-slack/render_markdown"
 command = "datalib-step run render_markdown slack"
+network = "none"
 inputs = ["work-slack/ingest"]
 reads = "pinned"
 
@@ -43,6 +45,7 @@ id = "unified_grid_and_search_index"       # no type: it mirrors nothing
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
+network = "none"
 # every source's render
 inputs = ["*/render_markdown"]
 reads = "pinned"
@@ -74,8 +77,15 @@ must be `<group>/<function>`. Another program may write any id and any
 command; a step whose id's first part names no `[[groups]]` entry is a
 step outside any group.
 
-A step of `datalib-step` also writes the `reads` and `locks` it needs,
-since the runner infers nothing from the program's name:
+A step of `datalib-step` also writes the `network`, `reads` and `locks`
+it needs, since the runner infers nothing from the program's name:
+
+- **`network`.** `ingest` and `embed` write `network = "any"`, and so
+  does perseus's `render_markdown`: an ingest reaches its service, or
+  the remote media a person let load; an embed fetches its model the
+  first time and may run on Modal; perseus's render fetches its model
+  the first time. Every other step writes `network = "none"`
+  (§"What a step may reach: `network`").
 
 - **`reads`.** `ingest` writes none, since it reads nothing. `embed`,
   `embedding_map` and perseus's
@@ -345,6 +355,7 @@ off in the download step's params:
 [[steps]]
 id = "linkedin/ingest"
 command = "datalib-step run ingest linkedin"
+network = "any"
 [steps.params.export]
 path = "/opt/datalib/demo/inputs/linkedin/linkedin_tng"
 [steps.params.common]
@@ -525,6 +536,33 @@ a download that streams (`"on_each_seal"`, the default); no step of
 rules are the dag README's "What keeps steps apart";
 `configs/dag_example.toml` shows the syntax.
 
+## What a step may reach: `network`
+
+A step's `network` is `"none"` or `"any"`, and left out it is
+`"none"`. With `"none"`, the runner starts the step's process so that
+it, and every process it starts, cannot open an internet socket: not
+to another machine, not to `localhost`. A unix socket still works, and
+so does everything else. A program that tries fails with "Operation
+not permitted" (`EPERM`), the step fails as any failed call would make
+it, and nothing it would have sent leaves the machine.
+
+How the runner holds the process (`datalib/backend/step_sandbox/`):
+
+- **macOS**: the command runs under `/usr/bin/sandbox-exec` with a
+  profile that refuses every socket but a unix one, and refuses the
+  system's name resolver, so a host name does not resolve either.
+- **Linux**: a seccomp filter, installed in the child just before it
+  runs the program, refuses creating any socket but a unix one, and
+  refuses `io_uring_setup`, since an io_uring can create a socket
+  without calling `socket`.
+
+Neither needs a privilege, and a program cannot undo either. The
+`--prepare`, `--check` and other verb runs of a step go through the
+same start, so they are held to the same `network`. An applet is not
+held at all yet.
+
+`network` is not in the fingerprint: changing it runs nothing again.
+
 ## The fan-ins read exactly their `inputs`
 
 An input is a step id, or a pattern that names every step of one
@@ -670,7 +708,7 @@ download …` command lines become groups and steps, retired type words become t
 `common.input_path` / `common.raw_path` become method tables with
 their own `path` (`convert.rs`). The rewrite is value-level, so comments do not
 survive. The loader and `datalib-step` recognize the old shapes only
-well enough to name the tool. Seventeen rewrites are made without asking,
+well enough to name the tool. Nineteen rewrites are made without asking,
 all text edits that keep comments, and each refuses a result that would
 drop an entry the original ran, other than one it exists to take out. They are listed, in this
 order, in `datalib_migrate_config::UNATTENDED`, which `datalib-http` runs
@@ -836,6 +874,15 @@ the next would put the first back:
     group. Labels on contacts and senders are the Annotations app's, so
     a library that labels its contacts needs it. A config without the
     contacts app is left alone.
+19. Each step's network (`upgrade_step_network`, `step_network.rs`): in
+    a config that has steps and in which no step writes `network`,
+    every step gets the line that keeps it doing what it did before a
+    step that names none reached nothing (§"What a step may reach:
+    `network`"). A `datalib-step` ingest, embed and perseus render get
+    `network = "any"`, as does every step of another program, whose
+    needs the rewrite cannot know; every other `datalib-step` step gets
+    `network = "none"`. A step whose `command` spans lines is refused,
+    naming it.
 
 `datalib-migrate-config` is Datalib's own migration tool, and it may
 know `datalib-step`: most of its rewrites are about `datalib-step`'s

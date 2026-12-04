@@ -8,6 +8,7 @@ type = "media"
 [[steps]]
 id = "media/ingest"
 command = "datalib-step run ingest media"
+network = "any"
 
 [steps.params.fswalk]
 path = "~/Music"
@@ -17,5 +18,6 @@ path = "~/Music"
 [[steps]]
 id = "media/render_markdown"
 command = "datalib-step run render_markdown media"
+network = "none"
 inputs = ["media/ingest"]
 reads = "pinned"
