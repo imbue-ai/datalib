@@ -1221,7 +1221,7 @@ The login this source mirrors. One row.
 |---|---|
 | `id` | `google` for Google, `calendly` for Calendly, `ics` for files, the server's host for CalDAV |
 | `method` | `google`, `calendly`, `caldav` or `ics` |
-| `server_url` | the CalDAV server's URL; Calendly's API; for Google `https://www.googleapis.com/calendar/v3`; for `.ics` `file://` and the configured path |
+| `server_url` | the CalDAV server's URL; Calendly's API; for Google `https://www.googleapis.com/calendar/v3`; for `.ics` the folder's link: `datalib:file/<path>` for a folder named from the library's root, `file:///…` for an absolute one |
 | `principal_href` | the CalDAV principal it found; the Calendly user's URI |
 | `login` | whose calendars these are: for CalDAV the first `mailto:` address the principal lists, else the last part of its URL; Google's primary calendar id (the account's address); the Calendly user's address; NULL for `.ics` |
 
@@ -2057,7 +2057,7 @@ row per host; a source whose server changed host keeps the old row.
 | column | what it holds |
 |---|---|
 | `id` | the server's host (`carddav.fastmail.com`), `local` for files, or `google` |
-| `server_url` | the configured server URL without a trailing `/`; `file://<path>` for files |
+| `server_url` | the configured server URL without a trailing `/`; for `.vcf` files the folder's link: `datalib:file/<path>` for a folder named from the library's root, `file:///…` for an absolute one |
 | `principal_href` | the full URL of the account's CardDAV principal that discovery found; for Google, the account's own resource name, `people/<id>`; NULL for files |
 | `addressbook_home_set` | the full URL under which the server lists the address books; NULL for files and for Google |
 | `login` | for Google, the signed-in account's address; NULL for CardDAV and files |
@@ -4442,7 +4442,8 @@ it, and comments and revisions Google later drops. Nothing in the store
 says which files Drive still has.
 
 **Set aside from the payload** (in `volatile_payload`): a file's
-`thumbnailLink` and every `photoLink` (of `owners`, `permissions`,
+`thumbnailLink`, its `isAppAuthorized` (whether the app asking made or
+opened it) and every `photoLink` (of `owners`, `permissions`,
 `lastModifyingUser`, `sharingUser`); a revision's
 `lastModifyingUser.photoLink`; a comment's `author.photoLink` and its
 replies'; and on `captures_bookkeeping`, the image links taken out of

@@ -2,13 +2,13 @@
 
 use std::path::Path;
 
-use datalib_etl_render::file_link::file_link;
 use datalib_id::{composite_key, IdNamespace, Identity};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::filings::FilingRow;
 use datalib_schema::grid_rows::{body_hash_blake3, preview, GridRow};
 use datalib_schema::providers::Provider;
 use datalib_time::record_stamp_ms;
+use datalib_uri::file_link;
 
 pub const PROVIDER: Provider = Provider::Pdf;
 pub const SOURCE_LABEL: &str = "PDF";
@@ -142,7 +142,7 @@ pub struct DocumentMeta<'a> {
     pub blake3: &'a str,
     /// A representative copy's path on disk, under the folder as the
     /// config names it. Becomes the row's `source_url`
-    /// ([`datalib_etl_render::file_link::file_link`]).
+    /// ([`datalib_uri::file_link`]).
     pub abs_path: &'a Path,
     pub title: Option<&'a str>,
     /// Info `/Author` or XMP `dc:creator`. Usually `None`.

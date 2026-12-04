@@ -8,6 +8,7 @@ load("//tools:insta.bzl", "insta_update")
 rust_library(
     name = "datalib_uri",
     srcs = [
+        "src/file_link.rs",
         "src/lib.rs",
         "src/library.rs",
     ],
@@ -19,6 +20,7 @@ rust_library(
         "//datalib/backend/id:datalib_id",
         "//datalib/backend/uuid_text:datalib_uuid_text",
         "@datalib_crates//:strum",
+        "@datalib_crates//:url",
     ],
 )
 

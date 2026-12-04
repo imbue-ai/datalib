@@ -187,7 +187,7 @@ Drive's:
 
 | table | key | holds |
 |---|---|---|
-| `files` | file id | the listing entry, as of the newest capture. `permissionIds`, `permissions`, `owners`, `parents` and `spaces` are sorted (`shape::order_file_entry`); `thumbnailLink` and every `photoLink` go to the sidecar's `volatile_payload` |
+| `files` | file id | the listing entry, as of the newest capture. `permissionIds`, `permissions`, `owners`, `parents` and `spaces` are sorted (`shape::order_file_entry`); `thumbnailLink`, `isAppAuthorized` and every `photoLink` go to the sidecar's `volatile_payload` |
 | `revisions` | `{file}#{revision}` | each revision Drive listed: number, time, author, its `exportLinks` |
 | `comments` | `{file}#{comment}` | each thread with its replies inline, deleted ones marked `deleted` |
 | `captures` | `{file}#{version}` | one row per version captured: the listing's `modifiedTime`, the native JSON's own `revisionId` (Docs and Slides), and the newest Drive revision listed |

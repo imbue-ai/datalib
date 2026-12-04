@@ -38,6 +38,7 @@ rust_library(
         "//datalib/backend/problems:datalib_problems",
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/time:datalib_time",
+        "//datalib/backend/uri:datalib_uri",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:chrono",
         "@datalib_crates//:quick-xml",
@@ -52,6 +53,7 @@ rust_library(
 rust_test(
     name = "calendar_unittests",
     size = "small",
+    data = [":tng_fixture"],
     crate = ":datalib_etl_calendar",
     edition = "2021",
     deps = [

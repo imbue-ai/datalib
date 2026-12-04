@@ -50,7 +50,7 @@ async fn read_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
         &AccountRow {
             id: ACCOUNT_ID.into(),
             method: "ics".into(),
-            server_url: Some(format!("file://{}", opts.input_path.display())),
+            server_url: datalib_uri::file_link(&opts.input_path),
             principal_href: None,
             login: None,
         },
@@ -355,6 +355,34 @@ mod tests {
                 .await
                 .unwrap()
         }
+    }
+
+    /// Guards the account's address for a folder the config names from
+    /// the library's root (`sources/calendar`): it was `file://` and the
+    /// path as written, which reads `sources` as a host.
+    #[tokio::test]
+    async fn a_folder_named_from_the_library_is_linked_as_a_library_file() {
+        let mut e = Env::new().await;
+        // A relative path is relative to the data root, a step's working
+        // directory. A test's is its runfiles root, where the fixture is.
+        e.input_path = "datalib/backend/etl/providers/calendar/tests/fixtures/calendar_tng".into();
+        assert!(
+            e.input_path.is_dir(),
+            "no {} under {:?}",
+            e.input_path.display(),
+            std::env::current_dir()
+        );
+        e.fetch().await;
+        let server_url: Option<String> = test_sql!("SELECT server_url FROM accounts")
+            .query_scalar()
+            .fetch_one(e.db.pool())
+            .await
+            .unwrap();
+        assert_eq!(
+            server_url.as_deref(),
+            Some("datalib:file/datalib/backend/etl/providers/calendar/tests/fixtures/calendar_tng")
+        );
+        e.db.close().await;
     }
 
     /// #898: deleting a whole `.ics` file left its events in the store.

@@ -4,7 +4,6 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use datalib_etl_markdown::ingest::schema_raw::MarkdownFileRow;
-use datalib_etl_render::file_link::file_link;
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{close_open_blocks, md_code_block};
@@ -15,6 +14,7 @@ use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::grid_rows::GridRow;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
+use datalib_uri::file_link;
 
 use super::headings;
 use super::links::{rewrite, Vault};
