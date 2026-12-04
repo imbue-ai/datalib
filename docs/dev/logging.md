@@ -219,9 +219,11 @@ own `warn`.
 each SQLite statement did (`datalib_sql_work`): the steps SQLite's engine
 ran, about three for each row it walks, and the rows the statement
 answered with. One that ran 100,000 steps or more, and 100 or more for
-each row it answered or each key it was handed as a set (`inputs`, the
-values a `json_each(?)` gave it, which an index looks up one by one
-whether it finds them or not), writes a `warn` line under the target
+each row it answered or each value it was handed (`inputs`: every bound
+parameter, and every key of a set bound as one, which a `json_each(?)`
+gives it and an index looks up one by one whether it finds it or not;
+a 500-row upsert that changes nothing answers no row but was handed
+every value of every row), writes a `warn` line under the target
 `datalib::sql_work`: the `statement`, the `file` it ran on, its
 `params` by shape (`text(12)`, `json[9577]`, `int`), the first 64 and how many more, SQLite's
 counters, `fullscan_steps` among them, and in `loops` each loop with

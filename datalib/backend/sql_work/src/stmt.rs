@@ -74,6 +74,12 @@ impl<'cb> Stmt<'cb> {
         }
     }
 
+    /// The values bound to it; a parameter written twice (`?1 … ?1`) is one.
+    pub(crate) fn parameter_count(self) -> u64 {
+        // Safety: the statement is live.
+        u64::try_from(unsafe { ffi::sqlite3_bind_parameter_count(self.raw()) }).unwrap_or(0)
+    }
+
     pub(crate) fn readonly(self) -> bool {
         // Safety: the statement is live.
         unsafe { ffi::sqlite3_stmt_readonly(self.raw()) != 0 }

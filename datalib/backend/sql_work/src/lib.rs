@@ -170,14 +170,14 @@ fn finished(stmt: Stmt<'_>, nanos: i64) {
         .with(|s| s.borrow_mut().remove(&stmt.key()))
         .map_or(nanos.max(0) as u64, |at| at.elapsed().as_nanos() as u64);
     let sql = stmt.sql();
-    let (loops, inputs) = loops_of(stmt);
+    let (loops, set_keys) = loops_of(stmt);
     let mut work = Work {
         vm_steps: stmt.take_status(ffi::SQLITE_STMTSTATUS_VM_STEP),
         fullscan_steps: stmt.take_status(ffi::SQLITE_STMTSTATUS_FULLSCAN_STEP),
         autoindex_rows: stmt.take_status(ffi::SQLITE_STMTSTATUS_AUTOINDEX),
         sorts: stmt.take_status(ffi::SQLITE_STMTSTATUS_SORT),
         rows: returned,
-        inputs,
+        inputs: set_keys + stmt.parameter_count(),
         nanos,
     };
     // Doltlite marks some reads as writes, and the connection's count of
