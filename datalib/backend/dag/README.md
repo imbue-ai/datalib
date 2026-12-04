@@ -458,7 +458,9 @@ nothing the upgrade runs waits on it. The app stays open meanwhile,
 and what it shows may be incomplete: a store still in another shape
 is refused, and the index answers from what it holds so far (AGENTS.md
 §"While an upgrade runs, the app may show less"). From the end of the
-pass until the job closes, a line under the toolbar says so; every
+pass until the job closes, a line under the toolbar says so, and
+turns red, listing them, for the errors the app would otherwise have
+toasted meanwhile; every
 launch runs a pass, mostly finding nothing to do, and the line would
 only flash. A pill where the
 sync indicator sits says how far it has got: amber with how
