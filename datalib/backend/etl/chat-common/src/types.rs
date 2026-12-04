@@ -399,7 +399,10 @@ pub struct NormalizedDoc {
 /// A complete chat as exposed to chat-common's renderer.
 #[derive(Debug, Clone, Serialize)]
 pub struct NormalizedChat {
-    /// Provider-local chat id. Goes into the on-disk path slug.
+    /// The chat's key in the provider's raw store, as its diff names it:
+    /// the render unit the chat is declared under, which the driver hands
+    /// back when something the chat read changed. Unique among the render
+    /// units of the source's store.
     pub id: String,
     /// Stable per-chat UUID minted by the provider. Same value across
     /// every render unit of this chat.

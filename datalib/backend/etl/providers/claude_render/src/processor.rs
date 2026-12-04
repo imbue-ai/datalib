@@ -64,7 +64,7 @@ impl SourceRender for ClaudeRender {
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
         use crate::render::{parse::parse, render::render_all};
-        let parsed = parse(raw_path, ctx.name, ctx.raw_range())
+        let parsed = parse(raw_path, ctx.raw_range())
             .with_context(|| format!("claude parse {}", raw_path.display()))?;
         ctx.emit_containers(
             &Containers {
@@ -94,23 +94,12 @@ impl SourceRender for ClaudeRender {
         for (id, why) in &parsed.failed {
             let uuid = datalib_etl_claude::ids::conversation(ctx.name, id).uuid;
             ctx.report_document_failed(&uuid, why, Some(self.render_version()))?;
-            ctx.fail_render_unit(&uuid, why)?;
+            ctx.fail_render_unit(id, why)?;
         }
-        // A render unit this run looked at is a conversation or a project;
-        // both uuids are declared with nothing, so whichever page it had
-        // that this run did not produce goes. The rendered ones follow
+        // Each render unit this run looked at is declared with nothing, so
+        // one whose row is gone loses its page. The rendered ones follow
         // and replace that.
-        for render_unit in parsed.scan.render.iter().flatten() {
-            ctx.declare_render_unit(
-                &datalib_etl_claude::ids::conversation(ctx.name, render_unit).uuid,
-                &[],
-            )?;
-            ctx.declare_render_unit(
-                &datalib_etl_claude::ids::project(ctx.name, render_unit).uuid,
-                &[],
-            )?;
-        }
-        ctx.declare_empty(parsed.scan.gone.iter().map(String::as_str))?;
+        ctx.declare_empty(parsed.scan.render.iter().flatten().map(String::as_str))?;
         ctx.finish(&render_units, parsed.scan.new_head.as_deref())?;
         Ok("rendered".into())
     }

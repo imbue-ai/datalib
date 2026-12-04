@@ -188,6 +188,11 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "The SQLite mirror copies each table of the source file whole on every run that finds the file changed, by design (`etl/sqlite_mirror`)."
 
 [[scan]]
+statement = "/* sql:etl.render.store.delete_inputs_of_undeclared_render_units */ DELETE FROM render_inputs WHERE render_unit_key NOT IN (SELECT value FROM json_each(?))"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "Only at the seal of a full walk, which has just written the inputs of every render unit it declared: it reads every row of render_inputs to drop those of units the walk no longer has."
+
+[[scan]]
 statement = "/* sql:etl.render.store.list_documents_rows */ SELECT * FROM documents ORDER BY document_uuid"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
@@ -251,11 +256,6 @@ why = "Twice per render pass: which versions every document and every node that 
 statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT thread_id FROM emails WHERE thread_id IS NOT NULL ORDER BY thread_id LIMIT ?1"
 files = ["*/ingest/entities.doltlite_db"]
 why = "A full render pages through every thread, by design; a narrowed pass names its threads."
-
-[[scan]]
-statement = "/* sql:slack_render.list_thread_keys */ SELECT DISTINCT thread_root_uuid FROM messages WHERE payload IS NOT NULL"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Suspect: once per render pass this reads every message's thread to place read marks, whatever changed: #1959's shape on a source it calls narrowed."
 
 [[scan]]
 statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT thread_root_uuid FROM messages WHERE thread_root_uuid IS NOT NULL ORDER BY thread_root_uuid LIMIT ?1"

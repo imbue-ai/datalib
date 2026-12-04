@@ -178,12 +178,11 @@ pub fn render_changed_batched(
     all: Vec<NormalizedChat>,
     scan: DiffScan,
     range: RawRange<'_>,
-    uuid_of: impl Fn(&str) -> String,
     blobs: &ChatBlobs<'_>,
     blob_bytes: u64,
     target: RenderTarget<'_>,
 ) -> Result<RenderOutcome> {
-    let mut changed = changed_chats(all, range, scan.render.as_ref(), uuid_of);
+    let mut changed = changed_chats(all, range, scan.render.as_ref());
     let docs_total = changed.chats.iter().map(|c| c.render_units.len()).sum();
     let mut renderer = ChatRenderer::new(
         profile,

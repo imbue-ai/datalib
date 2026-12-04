@@ -66,7 +66,8 @@ use serde_json::Value;
 /// v19: the project or custom GPT is emitted once, not copied into every
 ///     conversation.
 /// v20: an image on another host a message loads is named by its key.
-pub const RENDER_VERSION: u32 = 20;
+/// v21: each chat's render unit is its raw key, not its document uuid.
+pub const RENDER_VERSION: u32 = 21;
 
 pub const SOURCE_LABEL: &str = "ChatGPT";
 
@@ -275,7 +276,7 @@ fn build_chat(
         named_after: Vec::new(),
         account_handles: stand_in_account(account.as_deref()),
         inputs: Vec::new(),
-        id: chat_uuid.clone(),
+        id: conv_id.clone(),
         containers: conv
             .gizmo_id
             .iter()

@@ -64,7 +64,7 @@ impl SourceRender for DiscordRender {
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
         // No store: this source has never been downloaded, which is the
         // normal state of every source in a fresh config.
-        let Some(store) = store::open(raw_path, ctx.name, ctx.raw_range())
+        let Some(store) = store::open(raw_path, ctx.raw_range())
             .with_context(|| format!("discord open {}", raw_path.display()))?
         else {
             return Ok("rendered".into());

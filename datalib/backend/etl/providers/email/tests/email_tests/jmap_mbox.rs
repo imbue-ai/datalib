@@ -12,7 +12,9 @@ use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_email::ingest::db::{db_path_for, RawDb};
 use datalib_etl_email::ingest::mbox;
 use datalib_etl_email_render::render::ids;
-use datalib_etl_email_render::render::parse::{open, EmailStore, EmailThreadRenderUnit};
+use datalib_etl_email_render::render::parse::{
+    open, render_unit_key, EmailStore, EmailThreadRenderUnit,
+};
 use datalib_etl_email_render::render::render::{render_store, OutlinkFormat, PageEnd};
 use datalib_etl_render::pages::PageSize;
 use datalib_sql::test_sql;
@@ -319,14 +321,9 @@ async fn mbox_only_labels_keeps_whole_threads() {
 #[tokio::test(flavor = "multi_thread")]
 async fn render_only_labels_filters_to_thread_subset() {
     let (_tmp_extract, db_path) = fetch_into_tmp(fixture_path()).await;
-    let unfiltered = open(
-        &db_path_for(&db_path),
-        "star-trek-mbox",
-        RawRange::cold(),
-        &[],
-    )
-    .expect("open")
-    .expect("a committed store");
+    let unfiltered = open(&db_path_for(&db_path), RawRange::cold(), &[])
+        .expect("open")
+        .expect("a committed store");
     let threads = every_thread(&unfiltered);
 
     // "Sent" is a flat mbox label, so its full path equals its name.
@@ -360,14 +357,9 @@ async fn render_only_labels_filters_to_thread_subset() {
 
     let sent = ["Sent".to_string()];
     let open_sent = || {
-        open(
-            &db_path_for(&db_path),
-            "star-trek-mbox",
-            RawRange::cold(),
-            &sent,
-        )
-        .expect("open")
-        .expect("a committed store")
+        open(&db_path_for(&db_path), RawRange::cold(), &sent)
+            .expect("open")
+            .expect("a committed store")
     };
     let store = open_sent();
     assert_eq!(
@@ -396,13 +388,16 @@ async fn render_only_labels_filters_to_thread_subset() {
         .iter()
         .flat_map(|p| p.rendered.excluded.iter().cloned())
         .collect();
-    let every: HashSet<String> = threads
+    let key = |b: &EmailThreadRenderUnit| render_unit_key(&b.account_id, &b.thread_id);
+    let kept: HashSet<String> = threads
         .iter()
-        .map(|b| thread_uuid(&b.account_id, &b.thread_id))
+        .filter(|b| expected.contains(&thread_uuid(&b.account_id, &b.thread_id)))
+        .map(key)
         .collect();
+    let every: HashSet<String> = threads.iter().map(key).collect();
     assert_eq!(
         excluded,
-        &every - &expected,
+        &every - &kept,
         "every other thread is excluded, without being loaded"
     );
 }
@@ -414,14 +409,9 @@ async fn render_only_labels_filters_to_thread_subset() {
 #[tokio::test(flavor = "multi_thread")]
 async fn star_trek_mbox_renders_through_render_all() {
     let (_tmp_extract, db_path) = fetch_into_tmp(fixture_path()).await;
-    let store = open(
-        &db_path_for(&db_path),
-        "star-trek-mbox",
-        RawRange::cold(),
-        &[],
-    )
-    .expect("open")
-    .expect("a committed store");
+    let store = open(&db_path_for(&db_path), RawRange::cold(), &[])
+        .expect("open")
+        .expect("a committed store");
     assert!(
         every_thread(&store).iter().all(|b| b.blobs.is_empty()),
         "a page loaded `.eml` bytes before the render asked for them"
@@ -439,7 +429,10 @@ async fn star_trek_mbox_renders_through_render_all() {
         .flat_map(|p| p.rendered.render_units.iter().map(|b| b.key.clone()))
         .collect();
     declared.sort();
-    let mut emitted: Vec<String> = docs.iter().map(|d| d.document_uuid.clone()).collect();
+    let mut emitted: Vec<String> = docs
+        .iter()
+        .filter_map(|d| d.render_unit_key.clone())
+        .collect();
     emitted.sort();
     assert_eq!(
         declared, emitted,
@@ -546,14 +539,9 @@ async fn an_email_keeps_the_offset_its_date_was_written_in() {
     )
     .unwrap();
     let (_tmp, db_path) = fetch_into_tmp(mbox_path).await;
-    let store = open(
-        &db_path_for(&db_path),
-        "star-trek-mbox",
-        RawRange::cold(),
-        &[],
-    )
-    .expect("open")
-    .expect("a committed store");
+    let store = open(&db_path_for(&db_path), RawRange::cold(), &[])
+        .expect("open")
+        .expect("a committed store");
     let (docs, _) = render_paged(&store, PageSize::DEFAULT);
     store.close();
 

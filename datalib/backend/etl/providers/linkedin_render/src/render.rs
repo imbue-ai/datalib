@@ -56,7 +56,8 @@ use datalib_schema::providers::Provider;
 ///      no longer read.
 /// v19: the connections sit under one People place.
 /// v20: the skills page's row is its node, which names no account.
-pub const RENDER_VERSION: u32 = 20;
+/// v21: each chat's render unit is its raw key, not its document uuid.
+pub const RENDER_VERSION: u32 = 21;
 
 fn profile() -> RenderProfile {
     RenderProfile {
@@ -149,7 +150,7 @@ pub fn render(
 }
 
 pub(crate) fn chat_key(c: &NormalizedChat) -> (&str, &[Input]) {
-    (c.chat_uuid.as_str(), c.inputs.as_slice())
+    (c.id.as_str(), c.inputs.as_slice())
 }
 
 /// What to render: the documents the driver found stale, plus the ones a

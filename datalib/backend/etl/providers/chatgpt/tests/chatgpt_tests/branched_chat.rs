@@ -105,7 +105,7 @@ fn a_conversation_branched_into_a_new_chat_mints_its_own_row_ids() {
         ],
     );
 
-    let parsed = parse_api_dir(&api, "chatgpt_api").expect("parse");
+    let parsed = parse_api_dir(&api).expect("parse");
     let mut docs = Vec::new();
     render_all(
         &parsed,

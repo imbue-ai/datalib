@@ -285,7 +285,6 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
             let stale = std::collections::HashSet::new();
             datalib_etl_signal_render::render::parse(
                 &raw,
-                "signal-tng",
                 datalib_etl_render::inputs::RawRange {
                     cursor: Some(last_hash.as_str()),
                     pin: None,
@@ -1461,7 +1460,7 @@ async fn render_signal(
             pin: None,
             stale: cursor.as_ref().map(|_| &nothing_stale),
         };
-        let parsed = datalib_etl_signal_render::render::parse(&store, "signal-tng", range)?;
+        let parsed = datalib_etl_signal_render::render::parse(&store, range)?;
         let mut docs = Vec::new();
         render_all(
             &parsed,

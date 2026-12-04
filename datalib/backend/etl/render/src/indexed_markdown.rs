@@ -1040,6 +1040,30 @@ impl IndexedMarkdownStore {
         })
     }
 
+    /// Forget the inputs of every render unit but `render_unit_keys`: after a
+    /// full walk, a render unit it did not declare is one the source no
+    /// longer has. Says how many rows went.
+    pub fn keep_inputs_of_only(&self, render_unit_keys: &[&str]) -> Result<u64> {
+        let keys = serde_json::to_string(render_unit_keys)?;
+        self.transaction(|| {
+            blocking(async {
+                let mut guard = self.write_lock.acquire().await?;
+                let conn = guard.conn();
+                Ok(sql!(
+                    "etl.render.store.delete_inputs_of_undeclared_render_units",
+                    "DELETE FROM render_inputs \
+                     WHERE render_unit_key NOT IN (SELECT value FROM json_each(?))"
+                )
+                .query()
+                .bind(&keys)
+                .execute(&mut **conn)
+                .await
+                .context("forget the inputs of render units the walk did not declare")?
+                .rows_affected())
+            })
+        })
+    }
+
     /// What each of `render_unit_keys` was last declared to read.
     pub fn inputs_of(&self, render_unit_keys: &[&str]) -> Result<HashMap<String, Vec<Input>>> {
         blocking(async {

@@ -45,7 +45,8 @@ use super::parse::{DocRenderUnit, ParsedBeeper};
 /// v13: everyone in a room this source renders is a card under
 ///      `People`, with their avatar, and a chat carries no copy of who
 ///      is in it.
-pub const RENDER_VERSION: u32 = 13;
+/// v14: each chat's render unit is its raw key, not its document uuid.
+pub const RENDER_VERSION: u32 = 14;
 
 #[derive(Debug, Default, Clone)]
 pub struct RenderSummary {

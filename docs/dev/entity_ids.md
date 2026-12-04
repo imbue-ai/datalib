@@ -136,8 +136,10 @@ The source id belongs in the *rendered* id and nowhere else. A raw
 store under `<name>/ingest/` keys every row by what the download gave,
 and the render mints the entity id from that raw key;
 [`data_architecture_ingestion.md`](data_architecture_ingestion.md#object-identity-ship-of-theseus-on-uuids)
-has the rule. A render that needs its raw key back (a render unit the
-driver named) keeps a map from id to key, as beeper's parse does.
+has the rule. A render unit is declared under that raw key, not the
+minted id, so a render unit the driver names stale is a key the parse
+can load by directly
+([`data_architecture_parse_and_render.md`](data_architecture_parse_and_render.md#what-is-recorded)).
 
 ### Rows Datalib itself mints
 
@@ -340,9 +342,8 @@ backup, and expect a re-key when you do:
    `ContactRenderProfile::contact_entity_kind` and
    `ContactDoc::upstream_account` (the external id is the contact's `key`).
 3. Thread `source_id` — the render's `ctx.name` — to wherever the ids
-   are minted; a render unit key the driver hands back is the raw key, so
-   a parse that narrows by it maps the id back (beeper, chatgpt,
-   claude, email, slack all do).
+   are minted. A render unit key is the raw key, not the minted id, so
+   a re-key of the id leaves the render units alone.
 4. Bump the provider's `RENDER_VERSION`. A re-key moves each
    document's id. The bump makes the next render
    a full walk, whose sweep removes every document the walk did not

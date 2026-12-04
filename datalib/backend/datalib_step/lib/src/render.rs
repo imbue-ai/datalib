@@ -871,6 +871,10 @@ pub(crate) fn seal_run(store: &IndexedMarkdownStore, end: RunEnd<'_>) -> Result<
                     "this source no longer produces these documents; dropped them",
                 );
             }
+            let declared: Vec<&str> = end.render_units.keys().map(String::as_str).collect();
+            store
+                .keep_inputs_of_only(&declared)
+                .context("forget the inputs of render units this source no longer has")?;
         }
         // A swept render unit produces exactly what it emitted; a document the
         // store still holds for it is from a period that emptied or a
@@ -1671,10 +1675,63 @@ mod plan_tests {
         store.close();
     }
 
+    /// A full walk forgets the inputs of every render unit it did not
+    /// declare. A render whose units are now keyed by raw id walks
+    /// everything once; without this, the inputs it declared under the
+    /// old keys stay, and every later change to those rows names a
+    /// render unit nothing renders.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_full_walk_forgets_the_inputs_of_render_units_it_did_not_declare() {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path().join("src/render_markdown");
+        let store = IndexedMarkdownStore::open(&root).unwrap();
+        let read = |unit: &str| {
+            store
+                .put_inputs(unit, &[Input::new("messages", format!("{unit}-m1"))])
+                .unwrap();
+        };
+        read("old-key");
+        read("raw-id");
+        let declared: BTreeMap<String, Ending> = [(
+            "raw-id".to_string(),
+            Ending {
+                fate: Fate::Swept,
+                inputs_unwritten: false,
+                render_version: None,
+            },
+        )]
+        .into_iter()
+        .collect();
+        let keep = BTreeSet::new();
+        let end = |sweep| RunEnd {
+            source_id: "src",
+            sweep,
+            keep: &keep,
+            render_units: &declared,
+            cursor: None,
+        };
+        seal_run(&store, end(false)).unwrap();
+        let units = |store: &IndexedMarkdownStore| -> Vec<String> {
+            let mut units: Vec<String> = store
+                .inputs_of(&["old-key", "raw-id"])
+                .unwrap()
+                .into_keys()
+                .collect();
+            units.sort();
+            units
+        };
+        assert_eq!(
+            units(&store),
+            ["old-key", "raw-id"],
+            "no sweep, no forgetting"
+        );
+        seal_run(&store, end(true)).unwrap();
+        assert_eq!(units(&store), ["raw-id"]);
+        store.close();
+    }
+
     /// Only a kept render unit that holds a document is counted as keeping
-    /// one. Claude declares each id under both its conversation and its
-    /// project uuid, and the shape that never had a page used to make the
-    /// warning name every rendered render unit.
+    /// one: a unit the run declared that never had a page is not.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_kept_render_unit_with_no_document_is_not_counted_as_keeping_one() {
         let td = tempfile::tempdir().unwrap();

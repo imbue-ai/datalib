@@ -70,7 +70,7 @@ impl SourceRender for SlackRender {
         use crate::render::render::{render_all, render_store};
         use crate::render::{open, parse_raw_json_dir};
 
-        let Some(store) = open(raw_path, ctx.name, ctx.raw_range())
+        let Some(store) = open(raw_path, ctx.raw_range())
             .with_context(|| format!("slack open {}", raw_path.display()))?
         else {
             // No store and no legacy tree: this source has never been

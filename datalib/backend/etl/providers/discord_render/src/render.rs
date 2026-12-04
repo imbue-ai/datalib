@@ -36,7 +36,8 @@ use crate::store::{Channel, Conversation, Message, Shared, Store};
 
 /// Bump when the rendered output changes in a way that must invalidate
 /// stale documents.
-pub const RENDER_VERSION: u32 = 4;
+/// v5: each chat's render unit is its raw key, not its document uuid.
+pub const RENDER_VERSION: u32 = 5;
 
 /// Conversations read at once: a busy channel is a great many messages,
 /// so far fewer than the shared page of render units.
@@ -102,13 +103,7 @@ impl PagedChats for Chats<'_> {
     type Conversation = Conversation;
 
     fn next_page(&self, pages: &mut RenderUnitPages) -> Result<Option<Page<Conversation>>> {
-        let page = self.store.next_page(pages)?;
-        Ok(page.map(|mut page| {
-            for id in &mut page.looked_at {
-                *id = ids::conversation(self.source_id, id).uuid;
-            }
-            page
-        }))
+        self.store.next_page(pages)
     }
 
     fn attachment_bytes(&self, c: &Conversation) -> u64 {
@@ -179,7 +174,7 @@ fn build_chat(shared: &Shared, c: &Conversation, source_id: &str) -> NormalizedC
     let conversation = ids::conversation(source_id, &c.channel_id);
     NormalizedChat {
         named_after,
-        id: conversation.uuid.clone(),
+        id: c.channel_id.clone(),
         containers: containers_of(source_id, channels, guilds, &c.channel_id),
         filed_under: Vec::new(),
         chat_uuid: conversation.uuid.clone(),

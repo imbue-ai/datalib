@@ -75,7 +75,7 @@ async fn a_cowork_task_renders_as_a_conversation() {
     let summary = download(&raw, |_| {}).await;
     assert_eq!(summary.cowork_fetched, 1);
 
-    let parsed = parse(&raw, "claude", RawRange::cold()).unwrap();
+    let parsed = parse(&raw, RawRange::cold()).unwrap();
     let mut docs = Vec::new();
     render_all(
         &parsed,

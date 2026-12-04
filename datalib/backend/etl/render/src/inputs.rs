@@ -51,50 +51,17 @@ impl<'a> RawRange<'a> {
         self.stale.is_none_or(|stale| stale.contains(key))
     }
 
-    /// What to render: the driver's stale set joined with the provider's
-    /// forward scan, or everything when either side could not narrow.
-    /// For a provider whose render unit key is the raw id.
+    /// What to render, by raw id: the driver's stale set joined with the
+    /// provider's forward scan, or everything when either side could not
+    /// narrow. A render unit's key is the raw id its rows are found by, so
+    /// a stale key whose rows are gone is still named here, and the run
+    /// declares it with nothing.
     pub fn narrow(&self, forward: Option<&HashSet<String>>) -> Option<HashSet<String>> {
-        self.narrow_by(forward, |key| Some(key.to_string())).render
-    }
-
-    /// The same, for a provider whose render unit key is minted from the raw
-    /// id: `to_raw` maps a stale render unit key back to the row to load, and
-    /// a key it cannot map — the row is gone — comes back in `gone`, for
-    /// the processor to declare with nothing so its documents go.
-    pub fn narrow_by(
-        &self,
-        forward: Option<&HashSet<String>>,
-        to_raw: impl Fn(&str) -> Option<String>,
-    ) -> Narrowed {
         let (Some(stale), Some(forward)) = (self.stale, forward) else {
-            return Narrowed::default();
+            return None;
         };
-        let mut render = forward.clone();
-        let mut gone = Vec::new();
-        for key in stale {
-            match to_raw(key) {
-                Some(raw) => {
-                    render.insert(raw);
-                }
-                None => gone.push(key.clone()),
-            }
-        }
-        gone.sort();
-        Narrowed {
-            render: Some(render),
-            gone,
-        }
+        Some(forward.union(stale).cloned().collect())
     }
-}
-
-/// [`RawRange::narrow_by`]'s answer.
-#[derive(Debug, Default)]
-pub struct Narrowed {
-    /// Raw ids to load and render; `None` renders everything.
-    pub render: Option<HashSet<String>>,
-    /// Render unit keys the driver found stale whose raw row no longer exists.
-    pub gone: Vec<String>,
 }
 
 /// One render unit a run rendered: its key and the rows it read — what a
@@ -294,20 +261,7 @@ mod tests {
             stale: Some(&stale),
         };
         let both = range.narrow(Some(&forward)).unwrap();
-        assert_eq!(both.len(), 2);
-        let mapped = range.narrow_by(Some(&forward), |key| (key == "a").then(|| "raw-a".into()));
-        assert_eq!(
-            mapped.render.unwrap().len(),
-            2,
-            "a maps to its raw id, b is forward"
-        );
-        assert!(mapped.gone.is_empty());
-        let unmapped = range.narrow_by(Some(&forward), |_| None);
-        assert_eq!(
-            unmapped.gone,
-            vec!["a".to_string()],
-            "an unmappable stale key is gone"
-        );
+        assert_eq!(both, ["a", "b"].map(String::from).into());
         assert!(
             range.narrow(None).is_none(),
             "a fan-out hit renders everything"

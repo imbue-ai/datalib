@@ -107,6 +107,12 @@ enum Selection {
     },
 }
 
+/// A thread's render unit key: `account|thread`, as the diff scan
+/// spells it.
+pub fn render_unit_key(account_id: &str, thread_id: &str) -> String {
+    format!("{account_id}|{thread_id}")
+}
+
 /// Result of the dolt_diff scan.
 #[derive(Debug, Clone, Default)]
 pub struct ScanResult {
@@ -115,9 +121,6 @@ pub struct ScanResult {
     /// declared inputs, plus the ones the diff named. `None` → cold
     /// start, render every thread.
     pub render: Option<HashSet<(String, String)>>,
-    /// Render unit keys the driver found stale that no email still belongs
-    /// to — declared with nothing so their documents go.
-    pub gone: Vec<String>,
     /// The HEAD commit hash at scan time. `None` if `dolt_log()` was
     /// unavailable (non-doltlite sqlite); cursor stays unwritten.
     pub new_head: Option<String>,
@@ -317,7 +320,6 @@ impl EmailThreadRenderUnit {
 /// `None` when there is no store, or nothing committed in it, to read.
 pub fn open(
     input: &Path,
-    source_id: &str,
     range: RawRange<'_>,
     only_labels: &[String],
 ) -> Result<Option<EmailStore>> {
@@ -325,12 +327,11 @@ pub fn open(
     if !db_path.is_file() {
         return Ok(None);
     }
-    block_on(open_async(&db_path, source_id, range, only_labels))
+    block_on(open_async(&db_path, range, only_labels))
 }
 
 async fn open_async(
     db_path: &Path,
-    source_id: &str,
     range: RawRange<'_>,
     only_labels: &[String],
 ) -> Result<Option<EmailStore>> {
@@ -351,7 +352,7 @@ async fn open_async(
     let mailboxes = load_payloads(&pool, "mailboxes", &mut unparsed).await?;
     let mailbox_accounts = load_mailbox_accounts(&pool).await?;
     let allowed = (!only_labels.is_empty()).then(|| resolve_labels(&mailboxes, only_labels).ids);
-    let scan = scan_diff(&pool, source_id, range, &pin, allowed.is_some()).await?;
+    let scan = scan_diff(&pool, range, &pin, allowed.is_some()).await?;
     let marks = read_marks::load(&pool).await?;
     let (selection, left_out) = select(&pool, &scan, allowed.as_ref()).await?;
     let threads = match &selection {
@@ -567,7 +568,6 @@ async fn select(
 /// mark that moved renders the thread of its email.
 async fn scan_diff(
     pool: &SqlitePool,
-    source_id: &str,
     range: RawRange<'_>,
     pin: &datalib_etl::pin::Pin,
     label_filter: bool,
@@ -612,13 +612,6 @@ async fn scan_diff(
     if let (Some(from), Some(render)) = (range.cursor, scan.render.as_mut()) {
         render.extend(threads_of_moved_marks(pool, from, pin.commit()).await?);
     }
-    // The driver names render units by the thread uuid; the load wants the
-    // `(account, thread)` pair. Only a run that narrows maps them.
-    let by_uuid: HashMap<String, String> = match (range.stale, &scan.render) {
-        (Some(stale), Some(_)) => pairs_named(pool, source_id, stale).await?,
-        _ => HashMap::new(),
-    };
-    let narrowed = range.narrow_by(scan.render.as_ref(), |key| by_uuid.get(key).cloned());
     let split = |set: HashSet<String>| {
         set.into_iter()
             .filter_map(|key| {
@@ -628,8 +621,7 @@ async fn scan_diff(
             .collect::<HashSet<(String, String)>>()
     };
     Ok(ScanResult {
-        render: narrowed.render.map(split),
-        gone: narrowed.gone,
+        render: range.narrow(scan.render.as_ref()).map(split),
         new_head: scan.new_head,
         scan_elapsed: scan.scan_elapsed,
     })
@@ -656,30 +648,9 @@ async fn threads_of_moved_marks(pool: &SqlitePool, from: &str, to: &str) -> Resu
     .fetch_all(pool)
     .await
     .context("the threads of the emails whose read mark moved")?;
-    Ok(rows.into_iter().map(|(a, t)| format!("{a}|{t}")).collect())
-}
-
-/// The `account|thread` key of each thread whose uuid is in `uuids`.
-async fn pairs_named(
-    pool: &SqlitePool,
-    source_id: &str,
-    uuids: &HashSet<String>,
-) -> Result<HashMap<String, String>> {
-    let rows: Vec<(String, String)> = sql!(
-        "email_render.list_account_thread_pairs",
-        "SELECT DISTINCT account_id, thread_id FROM emails"
-    )
-    .query_as()
-    .fetch_all(pool)
-    .await
-    .context("load all (account_id, thread_id) pairs")?;
     Ok(rows
         .into_iter()
-        .filter(|(a, t)| !a.is_empty() && !t.is_empty())
-        .filter_map(|(a, t)| {
-            let uuid = super::ids::thread(source_id, &a, &t).uuid;
-            uuids.contains(&uuid).then(|| (uuid, format!("{a}|{t}")))
-        })
+        .map(|(a, t)| render_unit_key(&a, &t))
         .collect())
 }
 
@@ -1056,7 +1027,6 @@ mod tests {
 
         let store = open(
             dir.path(),
-            "mail",
             RawRange {
                 cursor: Some(&rendered),
                 pin: None,
@@ -1124,7 +1094,6 @@ mod tests {
     fn inbox_render_from(dir: &Path, cursor: &str) -> Option<HashSet<(String, String)>> {
         let store = open(
             dir,
-            "mail",
             RawRange {
                 cursor: Some(cursor),
                 pin: None,
@@ -1196,7 +1165,6 @@ mod tests {
 
         let store = open(
             dir.path(),
-            "mail",
             RawRange {
                 cursor: Some(&first),
                 pin: None,
@@ -1266,5 +1234,82 @@ mod tests {
             .map(|d| (d.account_id.as_str(), d.thread_id.as_str(), d.emails.len()))
             .collect();
         assert_eq!(got, vec![("a1", "t1", 1), ("a1", "t2", 0)]);
+    }
+
+    /// A narrowed render reads the stale threads and nothing else. It used
+    /// to list the thread of every email in the store to find the stale
+    /// ones, whose render units were named by a hash of their key.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_narrowed_render_reads_the_stale_threads_not_the_store() {
+        use datalib_etl::doltlite_raw::{commit_run, head_commit};
+        use datalib_etl_email::ingest::db::RawDb;
+
+        const THREADS: i64 = 2_000;
+        // Counting covers only connections opened after it starts.
+        datalib_sql_work::budget::start_counting();
+        let dir = tempfile::tempdir().unwrap();
+        let db = RawDb::open(&db_path_for(dir.path())).await.unwrap();
+        // Each thread one email, in Picard's account.
+        test_sql!(
+            "WITH RECURSIVE s(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM s WHERE value < ?1)
+             INSERT INTO emails (id, payload, account_id, thread_id, blob_id)
+             SELECT 'e' || value, json_object('id', 'e' || value), 'picard', 't' || value,
+                    'b' || value
+               FROM s"
+        )
+        .query()
+        .bind(THREADS)
+        .execute(db.pool())
+        .await
+        .unwrap();
+        commit_run(db.pool(), "seed").await.unwrap();
+        let head = head_commit(db.pool()).await.unwrap().unwrap();
+        db.close().await;
+        let key = |thread: &str| render_unit_key("picard", thread);
+        // Two threads still held, and one whose emails are all gone.
+        let stale: HashSet<String> = [key("t7"), key("t1999"), key("t4001")].into();
+        let range = RawRange {
+            cursor: Some(&head),
+            pin: None,
+            stale: Some(&stale),
+        };
+
+        // Opening any store walks its schema, about 200 rows whatever its
+        // size; reading every thread's key would walk 2,000 more.
+        let ((loaded, looked_at), statements) = datalib_sql_work::Budget::rows_scanned(500)
+            .check("a render narrowed to three threads", async {
+                let store = open(dir.path(), range, &[]).unwrap().unwrap();
+                let mut pages = store.pages(100);
+                let (mut loaded, mut looked_at) = (Vec::new(), Vec::new());
+                while let Some(page) = store.next_page(&mut pages).unwrap() {
+                    // A stale thread no email belongs to any more comes back
+                    // with none, and builds no chat.
+                    loaded.extend(
+                        page.docs
+                            .into_iter()
+                            .filter(|d| !d.emails.is_empty())
+                            .map(|d| key(&d.thread_id)),
+                    );
+                    looked_at.extend(page.looked_at.iter().map(|(a, t)| render_unit_key(a, t)));
+                }
+                store.close();
+                (loaded, looked_at)
+            })
+            .await;
+
+        let sorted = |mut keys: Vec<String>| {
+            keys.sort();
+            keys
+        };
+        assert_eq!(sorted(loaded), sorted(vec![key("t1999"), key("t7")]));
+        assert_eq!(
+            sorted(looked_at),
+            sorted(stale.into_iter().collect()),
+            "the gone thread is looked at, so it is declared with nothing"
+        );
+        assert!(
+            statements.contains_key("email_render.load_emails_of_threads"),
+            "{statements:?}"
+        );
     }
 }

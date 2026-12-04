@@ -2,7 +2,7 @@
 //! chats this run renders, which render units it names empty first, and the
 //! outcome the processor declares.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use anyhow::Result;
 use datalib_etl::progress::Progress;
@@ -27,39 +27,23 @@ pub struct ChangedChats {
 }
 
 /// Cut `all` down to the chats this run renders: those the provider's
-/// diff names in `changed`, by chat id, and those the driver found stale
-/// by chat uuid. `uuid_of` mints the render unit key for a chat id no chat
-/// was built for — one whose rows are all gone.
+/// diff names in `changed` and those the driver found stale, both by chat
+/// id.
 pub fn changed_chats(
     all: Vec<NormalizedChat>,
     range: RawRange<'_>,
     changed: Option<&HashSet<String>>,
-    uuid_of: impl Fn(&str) -> String,
 ) -> ChangedChats {
-    let id_by_uuid: HashMap<&str, &str> = all
-        .iter()
-        .map(|c| (c.chat_uuid.as_str(), c.id.as_str()))
-        .collect();
-    let narrowed = range.narrow_by(changed, |key| id_by_uuid.get(key).map(|id| id.to_string()));
-    let uuid_by_id: HashMap<&str, &str> = all
-        .iter()
-        .map(|c| (c.id.as_str(), c.chat_uuid.as_str()))
-        .collect();
-    let render_units = narrowed
-        .render
+    let render = range.narrow(changed);
+    let render_units = render
         .iter()
         .flatten()
-        .map(|id| match uuid_by_id.get(id.as_str()) {
-            Some(uuid) => uuid.to_string(),
-            None => uuid_of(id),
-        })
-        .chain(narrowed.gone.iter().cloned())
-        .map(|key| RenderUnit {
-            key,
+        .map(|id| RenderUnit {
+            key: id.clone(),
             inputs: Vec::new(),
         })
         .collect();
-    let Some(render) = narrowed.render else {
+    let Some(render) = render else {
         return ChangedChats {
             render_units,
             chats: all,

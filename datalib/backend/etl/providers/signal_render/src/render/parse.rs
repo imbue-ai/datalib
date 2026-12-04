@@ -34,9 +34,6 @@ pub struct ScanResult {
     /// the driver found stale through their declared inputs, plus the
     /// ones the diff named. `None` → cold start, render every chat.
     pub render: Option<HashSet<String>>,
-    /// Render unit keys the driver found stale whose `chats` row is gone —
-    /// declared with nothing so their documents go.
-    pub gone: Vec<String>,
     /// The HEAD commit hash at scan time, ready to stamp into the
     /// render cursor on success. `None` if we couldn't read HEAD —
     /// next run is another cold start.
@@ -165,21 +162,21 @@ pub struct ParsedAttachment {
 }
 
 pub fn parse_raw_dir(input: &Path) -> Result<ParsedSignal> {
-    parse(input, "signal", RawRange::cold())
+    parse(input, RawRange::cold())
 }
 
-pub fn parse(input: &Path, source_id: &str, range: RawRange<'_>) -> Result<ParsedSignal> {
+pub fn parse(input: &Path, range: RawRange<'_>) -> Result<ParsedSignal> {
     let db_path = datalib_etl::doltlite_raw::db_path_for(input);
     if !db_path.is_file() {
         return Ok(ParsedSignal::default());
     }
     tokio::task::block_in_place(|| {
         tokio::runtime::Handle::current()
-            .block_on(async move { parse_async(&db_path, source_id, range).await })
+            .block_on(async move { parse_async(&db_path, range).await })
     })
 }
 
-async fn parse_async(db_path: &Path, source_id: &str, range: RawRange<'_>) -> Result<ParsedSignal> {
+async fn parse_async(db_path: &Path, range: RawRange<'_>) -> Result<ParsedSignal> {
     // Opened at the driver's commit, else HEAD. No commit means nothing
     // has been committed here to render: emptiness, not a reason to read
     // the working set.
@@ -190,7 +187,7 @@ async fn parse_async(db_path: &Path, source_id: &str, range: RawRange<'_>) -> Re
         return Ok(ParsedSignal::default());
     };
     let commit = reader.pin().commit().to_string();
-    let parsed = parse_open(&reader, source_id, range).await;
+    let parsed = parse_open(&reader, range).await;
     // Closed, not dropped: render opens this store again for the bytes.
     reader.close().await;
     let mut parsed = parsed?;
@@ -203,7 +200,6 @@ async fn parse_async(db_path: &Path, source_id: &str, range: RawRange<'_>) -> Re
 
 async fn parse_open(
     reader: &datalib_etl::doltlite_raw::Reader,
-    source_id: &str,
     range: RawRange<'_>,
 ) -> Result<ParsedSignal> {
     let pool = reader.pool().clone();
@@ -214,7 +210,7 @@ async fn parse_open(
     let orphan_chats = load_orphan_chats(&pool).await?;
 
     // ── Phase 1: which chats changed since the cursor? ────────────
-    let scan = scan_diff(&pool, range, &pin, source_id, &chats).await?;
+    let scan = scan_diff(&pool, range, &pin).await?;
 
     // Decide the load set.
     let (to_load_chats, docs_skipped) = match &scan.render {
@@ -417,8 +413,6 @@ async fn scan_diff(
     pool: &SqlitePool,
     range: RawRange<'_>,
     pin: &datalib_etl::pin::Pin,
-    source_id: &str,
-    chats: &HashMap<String, ParsedChat>,
 ) -> Result<ScanResult> {
     let scan = datalib_etl::doltlite_raw::scan_render_units(
         pool,
@@ -458,17 +452,8 @@ async fn scan_diff(
     if let (Some(forward), Some(from)) = (forward.as_mut(), range.cursor) {
         forward.extend(marked_since(pool, from, pin).await?);
     }
-    // The driver names render units by the chat uuid; the load wants chat ids.
-    let by_uuid: HashMap<String, &str> = chats
-        .keys()
-        .map(|id| (super::ids::chat(source_id, id).uuid, id.as_str()))
-        .collect();
-    let narrowed = range.narrow_by(forward.as_ref(), |key| {
-        by_uuid.get(key).map(|id| id.to_string())
-    });
     Ok(ScanResult {
-        render: narrowed.render,
-        gone: narrowed.gone,
+        render: range.narrow(forward.as_ref()),
         new_head: scan.new_head,
         scan_elapsed: scan.scan_elapsed,
     })
