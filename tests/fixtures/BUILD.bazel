@@ -134,6 +134,7 @@ filegroup(
         "//datalib/backend/etl/providers/google_drive:tng_fixture",
         "//datalib/backend/etl/providers/discord:tng_fixture",
         "//datalib/backend/etl/providers/granola:tng_fixture",
+        "//datalib/backend/etl/providers/markdown:tng_fixture",
     ],
     visibility = ["//visibility:public"],
 )
@@ -276,7 +277,9 @@ genrule(
             # Granola: what its MCP server answers the account (arg 32,
             # appended likewise).
             "datalib/backend/etl/providers/granola/tests/fixtures/granola_tng",
-            # The server every sync goes through (arg 33).
+            # Markdown: a notes folder, whose links the driver makes (arg 33).
+            "datalib/backend/etl/providers/markdown/tests/fixtures/markdown_tng",
+            # The server every sync goes through (arg 34).
             "$(execpath //datalib/backend/http:datalib_http_bin)",
         ]),
         # Copy the grid index store out of the workspace.
@@ -323,7 +326,7 @@ genrule(
     visibility = ["//visibility:public"],
 )
 
-# `run_sync_pipeline.py`'s arguments 7–32, as a test passes them: the
+# `run_sync_pipeline.py`'s arguments 7–33, as a test passes them: the
 # fixture trees, and the YoLink maker among them (see its docstring for
 # why the numbering runs as it does).
 _TNG_FIXTURE_ARGS = [
@@ -364,6 +367,8 @@ _TNG_FIXTURE_ARGS = [
     "datalib/backend/etl/providers/discord/tests/fixtures/discord_tng",
     # Granola: what its MCP server answers the account (arg 32).
     "datalib/backend/etl/providers/granola/tests/fixtures/granola_tng",
+    # Markdown: a notes folder, whose links the driver makes (arg 33).
+    "datalib/backend/etl/providers/markdown/tests/fixtures/markdown_tng",
 ]
 
 # Sources synced on their own rather than in `:ingested_tng`

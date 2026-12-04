@@ -3,6 +3,8 @@
 Antimatter containment holding at 98%. Geordi recommends a full
 diagnostic before the next jump.
 
+![The warp core at full power](../Attachments/warp_core.webp)
+
 ```text
 dilithium matrix: aligned
 plasma flow:      nominal

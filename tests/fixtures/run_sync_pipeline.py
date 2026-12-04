@@ -111,7 +111,14 @@ Args (positional):
                       meetings and transcript pages.
                       `datalib-step synthesize granola`
                       expands it into playback fixtures.
-    33: datalib-http binary, optional. Given, every sync goes through a
+    33: markdown_tng  A notes folder in an Obsidian vault's shape, with
+                      pictures the notes show. Its symbolic links are
+                      listed in `markdown_tng_links.json` beside it, since
+                      Bazel hands over every file as a link and follows a
+                      link to a folder: the vault is copied into the
+                      workspace and the links made there (`_lay_vault`),
+                      and the scan walks that copy.
+    34: datalib-http binary, optional. Given, every sync goes through a
                       server on the root, driven over its API the way
                       the web client drives it (`sync_drivers.py`);
                       absent, through `datalib-pipeline`.
@@ -198,6 +205,7 @@ READ_WHERE_THEY_LIE = {
     "linkedin",
     "sms-backup-restore",
     "tng_pdfs",
+    "tng_notes",
     "ship-air",
     "facebook",
     "claude-code",
@@ -300,7 +308,8 @@ def prepare(argv: list[str]) -> Prepared:
     google_drive_spec = Path(argv[30]).resolve()
     discord_fx = Path(argv[31]).resolve()
     granola_fx = Path(argv[32]).resolve()
-    http_bin = Path(argv[33]).resolve() if len(argv) > 33 else None
+    markdown_fx = Path(argv[33]).resolve()
+    http_bin = Path(argv[34]).resolve() if len(argv) > 34 else None
 
     data_root.mkdir(parents=True, exist_ok=True)
     # The DAG config + playback fixtures + per-source input dirs all
@@ -485,6 +494,12 @@ def prepare(argv: list[str]) -> Prepared:
         "discord": ("discord", discord_fx, discord_fx),
         # The same: replayed, its path unused.
         "granola": ("granola", granola_fx, granola_fx),
+        # A notes folder, copied with its symbolic links made.
+        "tng_notes": (
+            "markdown",
+            markdown_fx,
+            _lay_vault(markdown_fx, workspace / "exports" / "tng_notes"),
+        ),
     }
 
     # ── Synth: build HTTP playback fixtures per source. ─────────────
@@ -866,21 +881,39 @@ def main() -> int:
     return 0
 
 
+def _lay_vault(fixture: Path, under: Path) -> Path:
+    """The notes fixture as a person's folder: real files, copied through
+    the sandbox's links, and then the symbolic links its
+    `markdown_tng_links.json` lists, each made as `ln -s` would."""
+    dest = under / fixture.name
+    if not dest.exists():
+        shutil.copytree(fixture, dest)
+        links = json.loads((fixture.parent / "markdown_tng_links.json").read_text())
+        for link, target in links.items():
+            (dest / link).parent.mkdir(parents=True, exist_ok=True)
+            (dest / link).symlink_to(target)
+    return dest
+
+
 def _copy_library_inputs(workspace: Path, inputs: dict[str, Path]) -> None:
     """Each file-reading source's files as its last sync read them, at
     `inputs/<source>/<name>`, where the library's config points. Real
-    files, and writable, as a person's own are."""
+    files, and writable, as a person's own are. A tree in the sandbox is
+    links to the fixture's files, which are copied through; a tree this
+    script copied into the workspace holds only the links its fixture
+    asks for (`_lay_vault`), which are kept."""
     dest_root = workspace / "inputs"
     shutil.rmtree(dest_root, ignore_errors=True)
     for name, src in sorted(inputs.items()):
         dest = dest_root / name / src.name
         dest.parent.mkdir(parents=True)
         if src.is_dir():
-            shutil.copytree(src, dest)
+            shutil.copytree(src, dest, symlinks=src.is_relative_to(workspace))
         else:
             shutil.copyfile(src, dest)
     for p in [dest_root, *dest_root.rglob("*")]:
-        p.chmod(p.stat().st_mode | 0o200)
+        if not p.is_symlink():
+            p.chmod(p.stat().st_mode | 0o200)
 
 
 # The diff group each source gets, by the source's id — the delta
@@ -1157,6 +1190,8 @@ def _source_config(
                 {"path": str(input_path / "sickbay")},
             ]
         }
+    elif type_str == "markdown":
+        source["fswalk"] = {"path": str(input_path)}
     elif type_str == "pdf":
         # The scanner walks `fswalk.path`; the render step reads the
         # root back from `pdf_scan_meta`, so it needs no params of its

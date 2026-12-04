@@ -1,7 +1,7 @@
 //! The TNG notes folder scanned into a real raw store, committed, and read
-//! back by the render: what the scan keeps and skips, what a second scan
-//! of an unchanged folder costs, and which notes an edit, a move and a
-//! delete make the next render look at.
+//! back by the render: what the scan keeps and skips, what it makes of a
+//! symbolic link, what a second scan of an unchanged folder costs, and
+//! which notes an edit, a move and a delete make the next render look at.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -22,6 +22,15 @@ fn fixture_dir() -> PathBuf {
     let p = PathBuf::from(&rel);
     assert!(p.is_dir(), "fixture dir not found: {rel}");
     p
+}
+
+/// The vault's symbolic links, link → target as `ln -s` writes it. Bazel
+/// hands a test every file as a link of its own and follows a link to a
+/// folder, so the fixture lists them and the copy makes them.
+fn fixture_links() -> serde_json::Map<String, serde_json::Value> {
+    let rel = std::env::var("MARKDOWN_FIXTURE_LINKS").expect("set by the build");
+    let text = std::fs::read_to_string(&rel).unwrap();
+    serde_json::from_str(&text).unwrap()
 }
 
 fn copy_tree(from: &Path, to: &Path) {
@@ -52,6 +61,11 @@ impl Harness {
         let root = tmp.path().join("vault");
         std::fs::create_dir_all(&raw_dir).unwrap();
         copy_tree(&fixture_dir(), &root);
+        for (link, target) in fixture_links() {
+            let link = root.join(link);
+            std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(target.as_str().unwrap(), &link).unwrap();
+        }
         Self {
             _tmp: tmp,
             raw_dir,
@@ -120,7 +134,7 @@ fn ids(loaded: &render::Loaded) -> Vec<&str> {
 async fn a_scan_stores_each_note_under_its_path() {
     let h = Harness::new();
     let s = h.scan().await;
-    assert_eq!((s.files_seen, s.added, s.errors), (4, 4, 0), "{s:?}");
+    assert_eq!((s.files_seen, s.added, s.errors), (6, 6, 0), "{s:?}");
 
     let loaded = render::load(&h.raw_dir, RawRange::cold())
         .await
@@ -132,10 +146,12 @@ async fn a_scan_stores_each_note_under_its_path() {
             "Bridge/Away teams/Roster.markdown",
             "Bridge/Warp core.md",
             "Captain's log.md",
+            "Crew/Data/Spot.md",
+            "Ready room/Captain's log.md",
             "Sickbay/Medical log.md",
         ]
     );
-    let medical = &loaded.notes[3];
+    let medical = &loaded.notes[5];
     assert!(medical.text.contains("38\u{FFFD}C"), "{}", medical.text);
     let problems = h.query(test_sql!("SELECT scope_key FROM problems")).await;
     assert_eq!(problems, ["file:markdown/files:Sickbay/Medical log.md"]);
@@ -149,6 +165,59 @@ async fn a_scan_stores_each_note_under_its_path() {
         page.contains("Our destination is planet [[Deneb IV]]"),
         "{page}"
     );
+    assert!(page.contains("![[earth_from_orbit.jpg]]"), "{page}");
+}
+
+/// A link to a note is that note, read again under the link's path; a
+/// link to a folder is not followed, so nothing under `Crew/Data/Bridge/`
+/// is read; a link to a picture is passed over as the picture is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_to_a_note_is_a_second_note_and_a_link_to_a_folder_is_not_followed() {
+    let h = Harness::new();
+    for link in ["Ready room/Captain's log.md", "Crew/Data/Bridge", "Attachments/cat.png"] {
+        let meta = std::fs::symlink_metadata(h.root.join(link)).unwrap();
+        assert!(meta.file_type().is_symlink(), "{link} is not a link");
+    }
+    assert!(h.root.join("Crew/Data/Bridge/Warp core.md").is_file());
+    h.scan().await;
+
+    let loaded = render::load(&h.raw_dir, RawRange::cold())
+        .await
+        .unwrap()
+        .unwrap();
+    let note = |id: &str| loaded.notes.iter().find(|n| n.id == id);
+    assert_eq!(
+        note("Ready room/Captain's log.md").map(|n| &n.text),
+        note("Captain's log.md").map(|n| &n.text)
+    );
+    assert!(
+        !ids(&loaded).iter().any(|id| id.starts_with("Crew/Data/Bridge/")),
+        "{:?}",
+        ids(&loaded)
+    );
+}
+
+/// A note moved out from under a link leaves the link pointing nowhere.
+/// The scan says so, stores the note at its new path, and deletes nothing,
+/// since it could not read the whole folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_left_pointing_nowhere_is_reported_and_deletes_nothing() {
+    let h = Harness::new();
+    h.scan().await;
+    std::fs::rename(
+        h.root.join("Captain's log.md"),
+        h.root.join("Bridge/Captain's log.md"),
+    )
+    .unwrap();
+    let s = h.scan().await;
+    assert_eq!((s.added, s.removed, s.errors), (1, 0, 1), "{s:?}");
+    let problems = h
+        .query(test_sql!("SELECT scope_key FROM problems ORDER BY scope_key"))
+        .await;
+    assert!(
+        problems.iter().any(|p| p == "listing:files"),
+        "{problems:?}"
+    );
 }
 
 /// An unchanged folder costs a stat per file and commits nothing.
@@ -160,7 +229,7 @@ async fn a_second_scan_of_an_unchanged_folder_commits_nothing() {
     let s = h.scan().await;
     assert_eq!(
         (s.added, s.changed, s.removed, s.unchanged),
-        (0, 0, 0, 4),
+        (0, 0, 0, 6),
         "{s:?}"
     );
     assert_eq!(h.head().await, before);
@@ -175,11 +244,7 @@ async fn an_edit_a_move_and_a_delete_render_only_those_notes() {
     let cursor = h.head().await.unwrap();
 
     h.write("Bridge/Warp core.md", "# Warp core\n\nEjected. Again.\n");
-    std::fs::rename(
-        h.root.join("Captain's log.md"),
-        h.root.join("Bridge/Captain's log.md"),
-    )
-    .unwrap();
+    std::fs::rename(h.root.join("Crew/Data/Spot.md"), h.root.join("Bridge/Spot.md")).unwrap();
     std::fs::remove_file(h.root.join("Bridge/Away teams/Roster.markdown")).unwrap();
     let s = h.scan().await;
     assert_eq!((s.added, s.changed, s.removed), (1, 1, 2), "{s:?}");
@@ -195,11 +260,11 @@ async fn an_edit_a_move_and_a_delete_render_only_those_notes() {
     let loaded = render::load(&h.raw_dir, range).await.unwrap().unwrap();
     assert_eq!(
         ids(&loaded),
-        ["Bridge/Captain's log.md", "Bridge/Warp core.md"]
+        ["Bridge/Spot.md", "Bridge/Warp core.md"]
     );
     assert_eq!(
         loaded.gone,
-        ["Bridge/Away teams/Roster.markdown", "Captain's log.md"]
+        ["Bridge/Away teams/Roster.markdown", "Crew/Data/Spot.md"]
     );
     assert!(loaded.notes[1].text.contains("Ejected"));
 }

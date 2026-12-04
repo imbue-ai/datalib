@@ -557,8 +557,8 @@ def _argv():
     [5]: doltlite CLI path
     [6]: --now stamp
     [7..]: fixture paths, forwarded verbatim as run_sync_pipeline.py's
-           args 7..22 (the last two being yolink-make-fixture + its
-           spec; see that script's docstring for why they're appended)
+           args 7..33 (yolink-make-fixture and its spec among them; see
+           that script's docstring for why the numbering runs as it does)
     """
     return sys.argv[1:]
 
