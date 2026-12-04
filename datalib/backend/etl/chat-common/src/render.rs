@@ -1741,46 +1741,6 @@ mod tests {
         );
     }
 
-    /// A document's own row and the node of its uuid are one row of the
-    /// grid index, which refuses the document when they differ. A chat with
-    /// no upstream id, and a document that is part of a chat, once gave
-    /// their node no upstream kind and no name.
-    #[test]
-    fn a_documents_own_node_says_what_its_row_says() {
-        let mut chats = vec![mk_chat(), whole(mk_chat())];
-        for at in 0..2 {
-            let mut unnamed = chats[at].clone();
-            unnamed.external_id = None;
-            chats.push(unnamed);
-        }
-        let mut docs = Vec::new();
-        render_all(
-            &test_profile(),
-            &chats,
-            "test",
-            "test/ingest",
-            &HashMap::new(),
-            &Progress::noop(),
-            &mut |doc| {
-                docs.push(doc);
-                Ok(())
-            },
-        )
-        .unwrap();
-        assert_eq!(docs.len(), 4);
-        let differ: Vec<_> = docs
-            .iter()
-            .filter_map(|doc| {
-                let row = doc.rows.iter().find(|r| r.uuid == doc.document_uuid);
-                let node = doc.data_nodes.iter().find(|n| n.uuid == doc.document_uuid);
-                node.unwrap().differs_from(row.unwrap())
-            })
-            // The store gives a node with no order of its own its row's.
-            .filter(|d| d.column != "sort_key")
-            .collect();
-        assert_eq!(differ, Vec::new());
-    }
-
     /// An email thread is filed under each of its labels; a nested label
     /// brings its parents, and two labels under one parent carry it once.
     #[test]

@@ -167,6 +167,10 @@ pub struct GridRowBuilder {
     item_count: Option<i64>,
     image: Option<String>,
     geo: Option<(f64, f64)>,
+    owner_uuid: Option<String>,
+    search_key: Option<String>,
+    read_together: bool,
+    is_place: bool,
 }
 
 /// Generate a required-field setter (`impl Into<String>`).
@@ -257,9 +261,9 @@ impl GridRowBuilder {
             .read_uuid(at.read_uuid.clone())
             .place_uuid(at.place_uuid.clone())
     }
-    /// The row of `node`, which its document carries too: its uuid, kind,
-    /// name, place in the tree and upstream record are the node's, so the
-    /// two cannot say different things (`DataNodeRow::differs_from`).
+    /// The row of `node`: its uuid, kind, name, place in the tree, upstream
+    /// record and what it is as a node are the node's. A node is its row,
+    /// so a document never also carries a node that is one of its rows.
     pub fn node(self, node: &crate::data_nodes::DataNodeRow) -> Self {
         let sort_key = (!node.sort_key.is_empty()).then(|| node.sort_key.clone());
         Self {
@@ -273,6 +277,10 @@ impl GridRowBuilder {
             upstream_entity_kind: node.upstream_entity_kind.clone(),
             upstream_id: node.upstream_id.clone(),
             upstream_account: node.upstream_account.clone(),
+            owner_uuid: Some(node.owner_uuid.clone()),
+            search_key: node.search_key.clone(),
+            read_together: node.read_together,
+            is_place: node.is_place,
             ..self
         }
     }
@@ -448,6 +456,10 @@ impl GridRowBuilder {
                 .geo
                 .and_then(|(lat, lng)| datalib_h3::locate(lat, lng))
                 .map(datalib_h3::stored),
+            owner_uuid: self.owner_uuid,
+            search_key: self.search_key,
+            read_together: self.read_together,
+            is_place: self.is_place,
         })
     }
 }

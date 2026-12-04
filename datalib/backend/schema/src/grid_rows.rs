@@ -137,16 +137,16 @@ pub struct GridRow {
     #[col(sql = "VARCHAR(64)")]
     pub phone: Option<String>,
     /// The row's own name, where it is a named thing: a document's title,
-    /// a channel's or a folder's name on the row the index writes for its
-    /// node. Null on a row inside a document, whose names are its nodes'
-    /// (`data_nodes.name`), read up `parent_uuid`. `subject:` finds the
+    /// a channel's or a folder's name on its node's row. Null on a row
+    /// inside a document, whose names are its containers', read up
+    /// `parent_uuid`. `subject:` finds the
     /// node of a name instead, and `datalib_node_id:` a node by its id
     /// (`unified_grid_and_search_index::under_node`).
     #[col(sql = "TEXT")]
     pub name: Option<String>,
-    /// The container this row lives in, a `data_nodes.uuid`: the chat, thread,
-    /// page or session that holds it. Null where no container holds it.
-    /// Its siblings are the rows and data_nodes with the same parent.
+    /// The container this row lives in, the uuid of a node's row: the chat,
+    /// thread, page or session that holds it. Null where no container
+    /// holds it. Its siblings are the rows with the same parent.
     #[col(sql = "VARCHAR(96)")]
     pub parent_uuid: Option<String>,
     /// How the row sorts among its parent's children: its
@@ -252,8 +252,8 @@ pub struct GridRow {
     /// (`/applet/unified_grid_and_search_index/doc/{document_uuid}`), and
     /// what the index replaces and removes a document's rows by.
     ///
-    /// NULL only on a row the grid index writes for a data node that no
-    /// document has a row for (`etl/render/src/grid_index/nodes.rs`). A
+    /// NULL only on the row of a data node that is no row of a document
+    /// (`etl/render/src/grid_index/nodes.rs`). A
     /// document's own rows must name it: the index refuses a document
     /// holding a row that does not (`grid_index::misfiled`).
     #[col(sql = "VARCHAR(96)")]
@@ -323,4 +323,23 @@ pub struct GridRow {
     /// (`datalib_h3`). Set by the builder from those two, never by hand.
     #[col(sql = "INTEGER")]
     pub h3: Option<i64>,
+    /// Set where the row is a data node, a container other rows sit under
+    /// (`data_nodes::DataNodeRow`): the data node that owns it, which is
+    /// the document that holds it, or the node itself when a render emits
+    /// it on its own (a folder, a label). Null on a row that is no node,
+    /// which is what tells the two apart. A node has one owner, so a store
+    /// refuses a second.
+    #[col(sql = "VARCHAR(96)")]
+    pub owner_uuid: Option<String>,
+    /// The key that finds the node by its name, from its kind
+    /// (`crate::kinds::NodeKey`): `channel`. Null for most.
+    #[col(sql = "VARCHAR(32)")]
+    pub search_key: Option<String>,
+    /// The node's children are read together: what a search groups by and
+    /// the viewer opens.
+    #[col(sql = "INTEGER DEFAULT 0")]
+    pub read_together: bool,
+    /// A person browses or filters by the node.
+    #[col(sql = "INTEGER DEFAULT 0")]
+    pub is_place: bool,
 }
