@@ -9,6 +9,7 @@ type = "perseus"
 [[steps]]
 id = "perseus/ingest"
 command = "datalib-step run ingest perseus"
+network = "any"
 
 # A JSONL copy of every row written, under ingest/events/, for debugging.
 # Nothing reads it and it grows every run.
@@ -27,6 +28,7 @@ files = [
 [[steps]]
 id = "perseus/render_markdown"
 command = "datalib-step run render_markdown perseus"
+network = "any"
 inputs = ["perseus/ingest"]
 reads = "files"
 
@@ -45,6 +47,7 @@ alignment_pairs = [["perseus-grc2", "perseus-eng4"]]
 [[steps]]
 id = "perseus/embed"
 command = "datalib-step run embed perseus"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]

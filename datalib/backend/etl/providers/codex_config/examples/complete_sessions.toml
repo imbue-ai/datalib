@@ -9,6 +9,7 @@ type = "codex"
 [[steps]]
 id = "codex/ingest"
 command = "datalib-step run ingest codex"
+network = "any"
 
 [steps.params.sessions]
 path = "~/Downloads/codex-backup"  # a copy of another machine's Codex home, the folder
@@ -18,6 +19,7 @@ path = "~/Downloads/codex-backup"  # a copy of another machine's Codex home, the
 [[steps]]
 id = "codex/render_markdown"
 command = "datalib-step run render_markdown codex"
+network = "none"
 inputs = ["codex/ingest"]
 reads = "pinned"
 
@@ -32,6 +34,7 @@ max_tool_result_bytes = 16384  # the default
 [[steps]]
 id = "codex/embed"
 command = "datalib-step run embed codex"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]

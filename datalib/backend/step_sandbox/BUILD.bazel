@@ -1,0 +1,31 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# Holds a step's process to its config entry's `network`. The runner and
+# nothing else links it.
+rust_library(
+    name = "datalib_step_sandbox",
+    srcs = ["src/lib.rs"],
+    crate_name = "datalib_step_sandbox",
+    edition = "2021",
+    visibility = ["//datalib:__subpackages__"],
+    deps = [
+        "//datalib/backend/config:datalib_config",
+        "//datalib/backend/env:datalib_env",
+    ] + select({
+        "@platforms//os:linux": ["@datalib_crates//:libc"],
+        "//conditions:default": [],
+    }),
+)
+
+# `no-sandbox`: macOS cannot put a sandbox inside another, and Bazel's
+# `darwin-sandbox` is one. Outside it, a refusal is this crate's alone.
+rust_test(
+    name = "step_sandbox_unittests",
+    size = "small",
+    crate = ":datalib_step_sandbox",
+    edition = "2021",
+    tags = [
+        "no-remote-exec",
+        "no-sandbox",
+    ],
+)

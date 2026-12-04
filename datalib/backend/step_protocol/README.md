@@ -105,6 +105,7 @@ Its config entry, with a producer upstream of it:
 [[steps]]
 id = "report/build"
 command = "/path/to/minimal_step"
+network = "none"
 inputs = ["a/make"]
 reads = "pinned"
 params = { greeting = "hello" }

@@ -5,6 +5,7 @@
 //! check finds a config's `datalib-step` steps by it.
 
 use clap::Parser;
+use datalib_config::Network;
 
 use crate::function::Function;
 use crate::source::RunArgs;
@@ -72,6 +73,18 @@ pub fn reads(function: Function, group_type: Option<&str>) -> Option<&'static st
     }
 }
 
+/// What a step of `function` under a group of `group_type` may reach.
+/// An ingest reaches its service, or the remote media a person let load;
+/// an embed fetches its model the first time and may run on Modal; a
+/// perseus render fetches its model the first time.
+pub fn network(function: Function, group_type: Option<&str>) -> Network {
+    match function {
+        Function::Ingest | Function::Embed => Network::Any,
+        Function::RenderMarkdown if group_type == Some("perseus") => Network::Any,
+        _ => Network::None,
+    }
+}
+
 /// The one lock a step of `function` under a group of `group_type` names,
 /// or `None` for the runner's default.
 pub fn lock(function: Function, group_type: Option<&str>) -> Option<&'static str> {
@@ -87,8 +100,9 @@ pub fn lock(function: Function, group_type: Option<&str>) -> Option<&'static str
 /// `examples --append` write it.
 pub fn entry(group: &str, function: Function, group_type: Option<&str>, inputs: &[&str]) -> String {
     let mut out = format!(
-        "[[steps]]\nid = \"{group}/{function}\"\ncommand = \"{}\"\n",
-        command(function, group_type, None)
+        "[[steps]]\nid = \"{group}/{function}\"\ncommand = \"{}\"\nnetwork = \"{}\"\n",
+        command(function, group_type, None),
+        network(function, group_type).as_str()
     );
     if function != Function::Ingest {
         let quoted: Vec<String> = inputs.iter().map(|i| format!("\"{i}\"")).collect();

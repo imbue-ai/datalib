@@ -297,6 +297,10 @@ datalib/
                    diagnostics, and editing it as text. The runner, the
                    server, `datalib-step` and `datalib-migrate-config`
                    link it; it links none of them.
+    step_sandbox/  `datalib_step_sandbox`: holds a step whose `network` is
+                   `"none"` to no internet socket, by `sandbox-exec` on a
+                   mac and a seccomp filter on Linux; only the runner
+                   links it.
     supervisor_store/ `datalib_supervisor_store`: what the server and the
                    loop say to each other — `system/supervisor.sqlite`
                    (requests, jobs, turn-offs, each step's record), the

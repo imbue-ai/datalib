@@ -9,12 +9,14 @@ type = "calendar"
 [[steps]]
 id = "calendar/ingest"
 command = "datalib-step run ingest calendar"
+network = "any"
 
 [steps.params.fastmail]
 
 [[steps]]
 id = "calendar/render_markdown"
 command = "datalib-step run render_markdown calendar"
+network = "none"
 inputs = ["calendar/ingest"]
 reads = "pinned"
 
@@ -23,5 +25,6 @@ reads = "pinned"
 [[steps]]
 id = "calendar/render_occurrences"
 command = "datalib-step run render_occurrences calendar"
+network = "none"
 inputs = ["calendar/ingest"]
 reads = "pinned"

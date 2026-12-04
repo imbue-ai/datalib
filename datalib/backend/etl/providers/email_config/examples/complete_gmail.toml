@@ -8,6 +8,7 @@ type = "email"
 [[steps]]
 id = "email/ingest"
 command = "datalib-step run ingest email"
+network = "any"
 
 # Mirror only mail under these labels. Labels are full paths and match
 # exactly: `Work` does not take in `Work/Projects`, so list nested ones.
@@ -58,6 +59,7 @@ path = "~/Takeout/Mail"
 [[steps]]
 id = "email/render_markdown"
 command = "datalib-step run render_markdown email"
+network = "none"
 inputs = ["email/ingest"]
 reads = "pinned"
 
@@ -71,6 +73,7 @@ only_render_labels = ["Inbox"]  # render only threads with a message under these
 [[steps]]
 id = "email/embed"
 command = "datalib-step run embed email"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]

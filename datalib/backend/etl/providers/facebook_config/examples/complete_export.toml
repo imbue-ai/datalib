@@ -9,6 +9,7 @@ type = "facebook"
 [[steps]]
 id = "facebook/ingest"
 command = "datalib-step run ingest facebook"
+network = "any"
 
 [steps.params.export]
 path = "~/Downloads/facebook-export"  # the folder the export's zips were unzipped into
@@ -16,6 +17,7 @@ path = "~/Downloads/facebook-export"  # the folder the export's zips were unzipp
 [[steps]]
 id = "facebook/render_markdown"
 command = "datalib-step run render_markdown facebook"
+network = "none"
 inputs = ["facebook/ingest"]
 reads = "pinned"
 
@@ -24,6 +26,7 @@ reads = "pinned"
 [[steps]]
 id = "facebook/embed"
 command = "datalib-step run embed facebook"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]

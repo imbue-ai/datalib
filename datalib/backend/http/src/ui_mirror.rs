@@ -60,6 +60,10 @@ mod tests {
                 "JobKind",
                 "JobKind in datalib/backend/supervisor_store/src/store.rs",
             ),
+            union::<datalib_config::Network>(
+                "Network",
+                "Network in datalib/backend/config/src/lib.rs",
+            ),
         ] {
             out.push_str(&block);
             out.push('\n');

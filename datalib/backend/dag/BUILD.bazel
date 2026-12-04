@@ -38,6 +38,7 @@ rust_library(
         "//datalib/backend/problems:datalib_problems",
         "//datalib/backend/step_problems:datalib_step_problems",
         "//datalib/backend/step_protocol:datalib_step_protocol",
+        "//datalib/backend/step_sandbox:datalib_step_sandbox",
         "//datalib/backend/supervisor_store:datalib_supervisor_store",
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",

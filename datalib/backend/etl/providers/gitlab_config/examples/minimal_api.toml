@@ -9,11 +9,13 @@ type = "gitlab"
 [[steps]]
 id = "gitlab/ingest"
 command = "datalib-step run ingest gitlab"
+network = "any"
 
 [steps.params.api]
 
 [[steps]]
 id = "gitlab/render_markdown"
 command = "datalib-step run render_markdown gitlab"
+network = "none"
 inputs = ["gitlab/ingest"]
 reads = "pinned"

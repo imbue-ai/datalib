@@ -164,6 +164,8 @@ pub enum Retired {
     /// A `datalib-step` `[[programs]]` entry whose verbs leave out `check`
     /// (`check_verb.rs`).
     UncheckedParams,
+    /// Steps none of which names its `network` (`step_network.rs`).
+    NoStepNetwork,
 }
 
 /// Which retired shape this config is in, or `None` when it is already

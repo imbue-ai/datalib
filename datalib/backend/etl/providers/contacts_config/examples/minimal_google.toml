@@ -9,11 +9,13 @@ type = "contacts"
 [[steps]]
 id = "contacts/ingest"
 command = "datalib-step run ingest contacts"
+network = "any"
 
 [steps.params.google]
 
 [[steps]]
 id = "contacts/render_markdown"
 command = "datalib-step run render_markdown contacts"
+network = "none"
 inputs = ["contacts/ingest"]
 reads = "pinned"

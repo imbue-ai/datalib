@@ -261,7 +261,11 @@ describe("buildSource", () => {
     expect(out.groupBody).toBeNull();
     expect(out.stepsBody).toContain(
       'id = "photos/render_markdown"\ncommand = "datalib-step run render_markdown lightroom"\n' +
-        'inputs = ["photos/ingest"]\nreads = "pinned"',
+        'network = "none"\ninputs = ["photos/ingest"]\nreads = "pinned"',
+    );
+    // The download reaches its service; the render reaches nothing.
+    expect(out.stepsBody).toContain(
+      'id = "photos/ingest"\ncommand = "datalib-step run ingest lightroom"\nnetwork = "any"\n',
     );
     expect(out.renderId).toBe("photos/render_markdown");
   });
@@ -348,7 +352,7 @@ describe("buildStep", () => {
     });
     expect(body).toContain(
       'id = "slack/render_markdown"\ncommand = "datalib-step run render_markdown slack"\n' +
-        'inputs = ["slack/ingest"]\nreads = "pinned"',
+        'network = "none"\ninputs = ["slack/ingest"]\nreads = "pinned"',
     );
     // A source's render holds the runner's default lock.
     expect(body).not.toContain("locks =");

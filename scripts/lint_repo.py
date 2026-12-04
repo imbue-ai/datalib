@@ -144,6 +144,10 @@ ALLOWED_NO_SANDBOX: dict[str, str] = {
     # Applet coverage starts real applet processes and proxies to them
     # over loopback. The store semantics they sit on top of are unit
     # tested hermetically in datalib/backend/http/src/frontend.rs.
+    "datalib/backend/step_sandbox:step_sandbox_unittests": (
+        "macOS cannot start sandbox-exec inside darwin-sandbox; the test "
+        "checks the runner's own hold on a step"
+    ),
     "datalib/backend/http:applet_tests": (
         "starts applet subprocesses and binds loopback ports"
     ),

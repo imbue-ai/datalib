@@ -9,6 +9,7 @@ type = "sms_backup_restore"
 [[steps]]
 id = "sms_backup_restore/ingest"
 command = "datalib-step run ingest sms_backup_restore"
+network = "any"
 
 [steps.params.backup]
 path = "~/Downloads/sms-backup"
@@ -16,5 +17,6 @@ path = "~/Downloads/sms-backup"
 [[steps]]
 id = "sms_backup_restore/render_markdown"
 command = "datalib-step run render_markdown sms_backup_restore"
+network = "none"
 inputs = ["sms_backup_restore/ingest"]
 reads = "pinned"
