@@ -533,7 +533,10 @@ mod tests {
             ..Item::new(ItemForm::Message, "Engage.".into())
         };
         let drawn = item.draw();
-        assert!(drawn.starts_with("## Custom instructions"), "{drawn}");
+        assert!(
+            drawn.starts_with("## <span class=\"msg-author\">Custom instructions</span>"),
+            "{drawn}"
+        );
         assert!(drawn.contains("🖖 4<span"), "{drawn}");
         assert!(drawn.contains("\">3 people</span>"), "{drawn}");
         let row = item.row("doc", 0, Some("m1".into()));

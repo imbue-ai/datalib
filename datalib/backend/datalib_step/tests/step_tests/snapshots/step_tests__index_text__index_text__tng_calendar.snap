@@ -6,7 +6,6 @@ expression: text
 --- chunk 0
 title: Warp core maintenance | text: Source: Calendar
 Kind: Recurring Event
-Calendar: Engineering
 
 Warp core maintenance
 
@@ -35,7 +34,6 @@ Join from the pod: https://meet.enterprise.test/warp-core
 --- chunk 1
 title: Warp core maintenance | text: Source: Calendar
 Kind: Recurring Event
-Calendar: Engineering
 
 ## Occurrences
 
@@ -49,7 +47,6 @@ Rule: `RRULE:FREQ=MONTHLY;COUNT=12;BYDAY=1TU`
 --- chunk 0
 title: Starfleet Academy guest lecture: first contact protocols | text: Source: Calendar
 Kind: Changed Occurrence
-Calendar: Bridge
 
 Starfleet Academy guest lecture: first contact protocols
 
@@ -69,7 +66,6 @@ Starfleet Academy guest lecture: first contact protocols
 --- chunk 0
 title: Shore leave on Risa | text: Source: Calendar
 Kind: Event
-Calendar: Bridge
 
 Shore leave on Risa
 
@@ -87,7 +83,6 @@ Horga'hn optional.
 --- chunk 0
 title: Senior staff briefing | text: Source: Calendar
 Kind: Recurring Event
-Calendar: Bridge
 
 Senior staff briefing
 
@@ -112,7 +107,6 @@ Senior staff briefing
 --- chunk 1
 title: Senior staff briefing | text: Source: Calendar
 Kind: Recurring Event
-Calendar: Bridge
 
 ## Description
 
@@ -137,7 +131,6 @@ Cancelled:
 --- chunk 0
 title: Officers' poker night | text: Source: Calendar
 Kind: Recurring Event
-Calendar: Bridge
 
 Officers' poker night
 
@@ -156,7 +149,6 @@ Rule: `RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=TH`
 --- chunk 0
 title: Senior staff briefing — Borg incursion | text: Source: Calendar
 Kind: Changed Occurrence
-Calendar: Bridge
 
 Senior staff briefing — Borg incursion
 
@@ -180,7 +172,6 @@ Senior staff briefing — Borg incursion
 --- chunk 1
 title: Senior staff briefing — Borg incursion | text: Source: Calendar
 Kind: Changed Occurrence
-Calendar: Bridge
 
 ## Description
 
@@ -190,7 +181,6 @@ Moved to Main Engineering so Commander La Forge can show the new shield modulati
 --- chunk 0
 title: Dilithium shipment arrives | text: Source: Calendar
 Kind: Event
-Calendar: Engineering
 
 Dilithium shipment arrives
 
@@ -205,7 +195,6 @@ Dilithium shipment arrives
 --- chunk 0
 title: Reception for the Klingon delegation | text: Source: Calendar
 Kind: Event
-Calendar: Bridge
 
 Reception for the Klingon delegation
 
@@ -234,7 +223,6 @@ Worf has asked that no one serve gagh.
 --- chunk 0
 title: Data's activation day | text: Source: Calendar
 Kind: Recurring Event
-Calendar: Engineering
 
 Data's activation day
 

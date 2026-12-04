@@ -6,10 +6,7 @@ expression: md
 name: "Senior staff roster"
 provider: claude
 source_label: "Claude"
-chat_uuid: 00000000-0000-8916-81e1-fc590e392e83
 document_uuid: 00000000-0000-8916-81e1-fc590e392e83
-display: "Senior staff roster"
-account: "jlpicard@enterprise.starfleet.test"
 external_id: "cse_01TngRosterReadyRoom1701D"
 item_count: 5
 ---

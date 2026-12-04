@@ -3257,7 +3257,7 @@ mod tests {
                         id,
                         "msg".into(),
                         crate::item::Item {
-                            author: Some("Description".into()),
+                            heading: Some("Description".into()),
                             ..crate::item::Item::new(
                                 datalib_schema::sections::ItemForm::Message,
                                 "hi".into(),

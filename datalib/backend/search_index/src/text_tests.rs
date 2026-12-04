@@ -362,6 +362,11 @@ const DRAWN: &[(u32, &str)] = &[
         8,
         "9b930274f1097c64ce76c998d4199271038d8fef32fbdfb9d8267a86faa5b7fa",
     ),
+    // A page's facts no longer name its calendar or its contact group.
+    (
+        9,
+        "6da92f2277e99f1340e8981a5b2200dd5563b357051d044df99db820981ed5e4",
+    ),
 ];
 
 /// The guard on [`INDEX_TEXT_VERSION`]: a drawing that changes while the
