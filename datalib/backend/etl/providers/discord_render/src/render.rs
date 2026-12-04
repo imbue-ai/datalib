@@ -186,8 +186,6 @@ fn build_chat(shared: &Shared, c: &Conversation, source_id: &str) -> NormalizedC
         display,
         title: None,
         author: None,
-        account: shared.account.as_ref().and_then(|(_, label)| label.clone()),
-        project: None,
         external_id: Some(conversation.natural_key),
         source_url: Some(link(guild_id, &c.channel_id, None)),
         upstream_account: None,

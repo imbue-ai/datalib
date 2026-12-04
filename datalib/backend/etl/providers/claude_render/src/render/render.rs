@@ -519,13 +519,6 @@ fn build_chat(
         display: title.clone(),
         title: Some(title),
         author: None,
-        account: parsed.account_label(&conv.account_uuid),
-        project: conv.project_uuid.as_ref().map(|uuid| {
-            project_names
-                .get(uuid)
-                .cloned()
-                .unwrap_or_else(|| uuid.clone())
-        }),
         // Anthropic's own conversation UUID — the only way back to
         // claude.ai, since `uuid` is minted here, and what
         // the grid's "Copy source ID(s)" action reads.
@@ -735,8 +728,6 @@ fn build_project_page(
         // The account that downloaded the project, not the colleague who
         // created it: a shared Team project is here because of the same
         // login every conversation is.
-        account: parsed.viewer_account_label(),
-        project: Some(name),
         // The project's own UUID — same round-trip role as a
         // conversation's, see `build_chat`.
         external_id: Some(project_uuid.clone()),

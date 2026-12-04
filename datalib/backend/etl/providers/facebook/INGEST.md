@@ -209,7 +209,7 @@ them against the render cursor, then six feeds:
 | comments | `…comments_and_reactions_comments` + `…groups_your_comments_in_groups` | the whole feed: the comment, with Facebook's sentence about it in italics beneath, any photo attached and any link |
 | reactions | `…comments_and_reactions_likes_and_reactions` | the whole feed: `👍 X liked Y's post.`, the URL as the header's `↗` |
 | friends | `connections_friends_your_friends` | friend, as a contact in one "Friends" group with a "Friends since" field, and their name as their handle |
-| Messenger | `messenger_threads` + `messenger_messages` | conversation: each message with its photos, sticker, shared link (`🔗`) and reactions; an unsent one as a note. It sits under the inbox Facebook filed it in, a `Facebook Inbox` node that `project:` finds by name (`Messenger`, `Messenger · requests`, …), and its front matter's `project` is the same name |
+| Messenger | `messenger_threads` + `messenger_messages` | conversation: each message with its photos, sticker, shared link (`🔗`) and reactions; an unsent one as a note. It sits under the inbox Facebook filed it in, a `Facebook Inbox` node that `project:` finds by name (`Messenger`, `Messenger · requests`, …) |
 
 Comments and reactions are each one feed, oldest first, because the export does not
 say which post they were left on in any form we can resolve: a comment
@@ -225,8 +225,7 @@ events. Render merges them on `(timestamp, reaction)` and takes what each
 has — the sentence from one, the URL from the other — so a reaction is
 one row, not two.
 
-The `account` in the front matter of every document but a friend's card
-is the profile's first listed email, else its full name; every item is written under the full name. Every document
+Every item is written under the profile's full name. Every document
 declares the profile row beside its own, so a name change re-renders
 everything, which is what it should do.
 
@@ -306,14 +305,12 @@ datalib-doltlite -readonly <root>/<source id>/render_markdown/indexed_markdown.d
 A post in a group (`groups/group_posts_and_comments.json`,
 `group_posts_v2`) is a timeline post's shape and renders as one, under
 its group: a `Facebook Group` node, named for the group, that
-`project:` finds, and the group's name as its front matter's
-`project`. The record names its group only in
+`project:` finds. The record names its group only in
 Facebook's sentence about it ("X posted in Ten Forward Regulars."), so
 the group is the one `groups/your_group_membership_activity.json`
 lists that the sentence names, the longest first; a group post reads
 those rows. A group left since is not listed: the post sits under no
-group, its front matter's `project` is "Facebook group", and an info row
-says so. A comment in a group
+group, and an info row says so. A comment in a group
 (`your_comments_in_groups.json`) is a comment's shape plus a `group`,
 and joins the comments feed.
 

@@ -184,10 +184,7 @@ fn render_smoke_produces_one_page_and_its_rows() {
 
     let tuid = ids::thread("fastmail", "A1", "T1").uuid;
     let md = only_page(&completed);
-    assert!(
-        md.contains("display: \"Hello\""),
-        "subject as display: {md}"
-    );
+    assert!(md.contains("name: \"Hello\""), "subject as name: {md}");
     assert!(
         md.contains("external_id: \"T1\""),
         "thread_id as external_id"

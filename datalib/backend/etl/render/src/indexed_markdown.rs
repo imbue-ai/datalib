@@ -81,9 +81,8 @@ const DOCUMENT_SIZE: Sql = sql!(
     "DELETE FROM document_sizes WHERE document_uuid = ?"
 );
 /// Every column of `sections`, in the order a `SectionRow` is read.
-const SECTION_COLUMNS: &str = "document_uuid, seq, uuid, text, framed, form, author, \
-     author_handle, at, tags, link, reactions, replies, replies_held, continues, addressed, \
-     labels, class";
+const SECTION_COLUMNS: &str = "document_uuid, seq, uuid, text, framed, form, heading, link, \
+     reactions, replies, replies_held, continues, addressed, labels, class";
 
 /// A kept section as [`IndexedMarkdownStore::kept_sections`] reads it.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
@@ -213,7 +212,7 @@ async fn put_sections(write_lock: &WriteLock, md: &RenderedDocument) -> Result<(
             sql_id!("etl.render.store.insert_section"),
             format!(
                 "INSERT INTO sections ({SECTION_COLUMNS}) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             ),
         )
         .query()
@@ -223,10 +222,7 @@ async fn put_sections(write_lock: &WriteLock, md: &RenderedDocument) -> Result<(
         .bind(&row.text)
         .bind(row.framed)
         .bind(&row.form)
-        .bind(&row.author)
-        .bind(&row.author_handle)
-        .bind(&row.at)
-        .bind(&row.tags)
+        .bind(&row.heading)
         .bind(&row.link)
         .bind(&row.reactions)
         .bind(row.replies)
@@ -284,10 +280,17 @@ type Pieces = (
     Vec<datalib_schema::sections::SectionRow>,
     Vec<datalib_schema::drawings::DrawingRow>,
     Vec<datalib_schema::folds::FoldRow>,
+    HashMap<String, crate::item::RowFacts>,
 );
 
+/// The pieces between `first` and `last` spelled.
+fn spelled((sections, drawn, folds, rows): &Pieces) -> Vec<crate::section::SpelledSection> {
+    crate::section::spell(sections, drawn, folds, rows)
+}
+
 /// The rows the store keeps of a document's pieces from place `first` to
-/// `last`, both included.
+/// `last`, both included, and the grid rows its items draw from: each
+/// item's own and each of its reactions'.
 async fn pieces_between(
     pool: &SqlitePool,
     document_uuid: &str,
@@ -295,7 +298,7 @@ async fn pieces_between(
     last: i64,
 ) -> Result<Pieces> {
     // The column list is a constant; every value is bound.
-    let sections = Sql::dynamic(
+    let sections: Vec<datalib_schema::sections::SectionRow> = Sql::dynamic(
         sql_id!("etl.render.store.read_sections_in_range"),
         format!(
             "SELECT {SECTION_COLUMNS} \
@@ -333,7 +336,33 @@ async fn pieces_between(
     .fetch_all(pool)
     .await
     .context("read a document's folds")?;
-    Ok((sections, drawn, folds))
+    let uuids: Vec<String> = sections
+        .iter()
+        .filter(|s| s.form.is_some())
+        .flat_map(|s| {
+            let reactions = s
+                .reactions
+                .as_deref()
+                .and_then(datalib_schema::sections::parse_reactions)
+                .unwrap_or_default();
+            s.uuid
+                .clone()
+                .into_iter()
+                .chain(reactions.into_iter().map(|r| r.uuid))
+        })
+        .collect();
+    let rows: Vec<crate::item::RowFacts> = sql!(
+        "etl.render.store.read_item_rows",
+        "SELECT uuid, author, author_handle, created_at, item_count FROM grid_rows \
+         WHERE uuid IN (SELECT value FROM json_each(?))"
+    )
+    .query_as()
+    .bind(serde_json::to_string(&uuids)?)
+    .fetch_all(pool)
+    .await
+    .context("read the rows of a document's items")?;
+    let rows = rows.into_iter().map(|r| (r.uuid.clone(), r)).collect();
+    Ok((sections, drawn, folds, rows))
 }
 
 pub fn path_for(rendered_root: &Path) -> PathBuf {
@@ -1399,6 +1428,44 @@ impl IndexedMarkdownStore {
         })
     }
 
+    /// Where each of these documents sits, then each place it is filed
+    /// under, as the containers above it in this store's tree.
+    fn places_of(
+        &self,
+        document_uuids: &[String],
+    ) -> Result<HashMap<String, Vec<datalib_search_index::text::Place>>> {
+        let steps: Vec<PlaceStep> = blocking(async {
+            sql!(
+                "etl.render.store.read_places_of_documents",
+                "WITH RECURSIVE \
+                 starts(doc, first, filed) AS ( \
+                   SELECT g.uuid, g.parent_uuid, 0 FROM json_each(?1) j \
+                     CROSS JOIN grid_rows g ON g.uuid = j.value \
+                     WHERE g.parent_uuid IS NOT NULL \
+                   UNION ALL \
+                   SELECT f.node_uuid, f.under_uuid, 1 FROM json_each(?1) j \
+                     CROSS JOIN filings f ON f.owner_uuid = j.value AND f.node_uuid = j.value \
+                 ), \
+                 chain(doc, first, filed, node, depth) AS ( \
+                   SELECT doc, first, filed, first, 0 FROM starts \
+                   UNION ALL \
+                   SELECT c.doc, c.first, c.filed, n.parent_uuid, c.depth + 1 \
+                     FROM chain c JOIN data_nodes n ON n.uuid = c.node \
+                     WHERE n.parent_uuid IS NOT NULL AND c.depth < 64 \
+                 ) \
+                 SELECT c.doc, c.first, c.filed, c.depth, n.name, n.kind \
+                 FROM chain c JOIN data_nodes n ON n.uuid = c.node \
+                 ORDER BY c.doc, c.filed, c.first, c.depth DESC"
+            )
+            .query_as()
+            .bind(serde_json::to_string(document_uuids)?)
+            .fetch_all(&self.pool)
+            .await
+            .context("read where documents sit")
+        })?;
+        Ok(places_from_steps(steps))
+    }
+
     /// These documents' `documents` rows, ordered by id, each with the
     /// name and provider of its document row.
     fn documents_to_index(&self, document_uuids: &[String]) -> Result<Vec<DocumentToIndex>> {
@@ -1431,7 +1498,7 @@ impl IndexedMarkdownStore {
             sql!(
                 "etl.render.store.read_kept_sections",
                 "SELECT s.document_uuid, s.seq, s.uuid, s.text, s.framed, s.addressed, \
-                        s.labels, COALESCE(g.author, s.author) AS author, \
+                        s.labels, COALESCE(g.author, s.heading) AS author, \
                         g.author_handle, g.created_at \
                  FROM sections s LEFT JOIN grid_rows g ON g.uuid = s.uuid \
                  WHERE s.document_uuid IN (SELECT value FROM json_each(?)) \
@@ -1453,12 +1520,11 @@ impl IndexedMarkdownStore {
         document_uuid: &str,
     ) -> Result<Option<Vec<crate::section::SpelledSection>>> {
         blocking(async {
-            let (sections, drawn, folds) =
-                pieces_between(&self.pool, document_uuid, 0, i64::MAX).await?;
-            if sections.is_empty() && drawn.is_empty() {
+            let pieces = pieces_between(&self.pool, document_uuid, 0, i64::MAX).await?;
+            if pieces.0.is_empty() && pieces.1.is_empty() {
                 return Ok(None);
             }
-            Ok(Some(crate::section::spell(&sections, &drawn, &folds)))
+            Ok(Some(spelled(&pieces)))
         })
     }
 
@@ -1521,10 +1587,9 @@ impl IndexedMarkdownStore {
             let Some(w) = window(&spans(len, &folds), ask, limit) else {
                 return Ok(Some(DocumentPage::default()));
             };
-            let (sections, drawn, folds) =
-                pieces_between(&self.pool, document_uuid, w.first, w.last).await?;
+            let pieces = pieces_between(&self.pool, document_uuid, w.first, w.last).await?;
             Ok(Some(DocumentPage {
-                sections: crate::section::spell(&sections, &drawn, &folds),
+                sections: spelled(&pieces),
                 before: w.before,
                 after: w.after,
                 from_top: w.first == 0,
@@ -1586,6 +1651,7 @@ impl IndexedMarkdownStore {
         document_uuids: &[String],
     ) -> Result<Vec<datalib_search_index::IndexDoc>> {
         let rows = self.documents_to_index(document_uuids)?;
+        let mut places = self.places_of(document_uuids)?;
         let mut kept: HashMap<String, Vec<KeptSection>> = HashMap::new();
         for k in self.kept_sections(document_uuids)? {
             kept.entry(k.document_uuid.clone()).or_default().push(k);
@@ -1605,7 +1671,8 @@ impl IndexedMarkdownStore {
                         .into_iter()
                         .map(KeptSection::piece)
                         .collect();
-                    let facts = index_facts(&row, &provider);
+                    let mut facts = index_facts(&row, &provider);
+                    facts.places = places.remove(&row.document_uuid).unwrap_or_default();
                     Some(datalib_search_index::IndexDoc {
                         source_id: source_id.to_string(),
                         document_uuid: row.document_uuid,
@@ -1736,6 +1803,41 @@ impl IndexedMarkdownStore {
     }
 }
 
+/// Each document's places from the steps of their chains, which come
+/// ordered by document, placement before filing, then from the top down:
+/// where it sits first, then the places it is filed under by their names.
+/// One container on the way up from a document: the document, the first
+/// container above it, whether that is a filing, how far up, its name and kind.
+type PlaceStep = (String, String, i64, i64, Option<String>, Option<String>);
+
+fn places_from_steps(
+    steps: Vec<PlaceStep>,
+) -> HashMap<String, Vec<datalib_search_index::text::Place>> {
+    use datalib_search_index::text::Place;
+    let mut chains: Vec<((String, i64, String), Place)> = Vec::new();
+    for (doc, first, filed, depth, name, kind) in steps {
+        let key = (doc, filed, first);
+        if chains.last().is_none_or(|(k, _)| *k != key) {
+            chains.push((key, Place::default()));
+        }
+        let (_, place) = chains.last_mut().expect("just pushed");
+        place.path.extend(name);
+        if depth == 0 {
+            place.kind = kind.unwrap_or_default();
+        }
+    }
+    let mut out: HashMap<String, Vec<(i64, Place)>> = HashMap::new();
+    for ((doc, filed, _), place) in chains {
+        out.entry(doc).or_default().push((filed, place));
+    }
+    out.into_iter()
+        .map(|(doc, mut places)| {
+            places.sort_by(|a, b| (a.0, &a.1.path).cmp(&(b.0, &b.1.path)));
+            (doc, places.into_iter().map(|(_, p)| p).collect())
+        })
+        .collect()
+}
+
 /// A document's front matter as the search index draws its facts line
 /// from it. A `front` this build cannot read is no facts, as from a store
 /// an older build wrote.
@@ -1762,6 +1864,7 @@ fn index_facts(
                 FrontValue::Null => None,
             })
             .collect(),
+        places: Vec::new(),
     }
 }
 
@@ -3243,7 +3346,7 @@ mod tests {
                         id,
                         "msg".into(),
                         crate::item::Item {
-                            author: Some("Description".into()),
+                            heading: Some("Description".into()),
                             ..crate::item::Item::new(
                                 datalib_schema::sections::ItemForm::Message,
                                 "hi".into(),

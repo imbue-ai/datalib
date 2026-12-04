@@ -118,7 +118,6 @@ pub fn build_posts(rows: &PostRows<'_>, owner: &Owner) -> Vec<NormalizedChat> {
             .map(|name| group_node(&owner.source_id, name))
             .into_iter()
             .collect();
-        chat.project = Some(group.unwrap_or("Facebook group").to_string());
         chat.inputs.extend(
             rows.groups_joined
                 .iter()
@@ -535,8 +534,6 @@ fn one_item_chat(
         display,
         title: None,
         author: Some(owner.name.clone()),
-        account: owner.account.clone(),
-        project: None,
         external_id: Some(post.natural_key),
         source_url,
         upstream_account: None,

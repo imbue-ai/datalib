@@ -4,7 +4,7 @@
 // (documentChip.ts). Pure; the card showing the document does what an
 // entry names (DocCard.ce.vue).
 import type { DocumentResponse } from "@/api";
-import { filePathFromUrl } from "@/desktop";
+import { filePathFromUrl, isLocalFileLink } from "@/desktop";
 import { outsideLink } from "@/outsideLink";
 import { writeDoc } from "@/uri";
 
@@ -39,6 +39,9 @@ export type Host = {
   /** The desktop app's name for revealing a file; null in a browser,
    *  which cannot. */
   revealLabel: string | null;
+  /** The library's folder, which a `datalib:file/…` link's path is
+   *  under; null while it is not known. */
+  root: string | null;
 };
 
 export function documentTitle(doc: DocumentAbout): string {
@@ -59,11 +62,12 @@ export function documentCopyText(doc: DocumentAbout): string {
 export function outlinkOf(doc: DocumentAbout, host: Host): Outlink | null {
   const url = doc.source_url;
   if (!url) return null;
-  const path = filePathFromUrl(url);
-  if (path === null) {
+  if (!isLocalFileLink(url)) {
     const label = doc.source_label ? `Open in ${doc.source_label}` : "Open at the source";
     return { id: "open-url", label, target: url };
   }
+  const path = filePathFromUrl(url, host.root);
+  if (path === null) return null;
   return host.revealLabel
     ? { id: "reveal", label: host.revealLabel, target: path }
     : { id: "copy-path", label: "Copy file path", target: path };

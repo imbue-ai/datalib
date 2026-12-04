@@ -366,8 +366,6 @@ fn feed_chat(
         display: display.to_string(),
         title: None,
         author: Some(owner.name.clone()),
-        account: owner.account.clone(),
-        project: None,
         external_id: Some(feed.natural_key),
         source_url: None,
         upstream_account: None,

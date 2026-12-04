@@ -26,7 +26,9 @@ use links::Vault;
 /// v2: links inside a note point at the note's page or the image's key;
 /// the `file://` link is on the grid row only; each heading starts a
 /// section a link can name.
-pub const RENDER_VERSION: u32 = 2;
+/// v3: a note under a folder named from the library's root links its file
+/// as `datalib:file/<path>`.
+pub const RENDER_VERSION: u32 = 3;
 
 /// The notes at one commit, and which of them this run renders.
 #[derive(Debug, Default)]

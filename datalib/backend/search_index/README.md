@@ -104,7 +104,13 @@ cache lacks and embeds only those, which means:
 - a change to the chunker re-embeds only the chunks whose text moved.
 
 A document whose title changes re-embeds all its chunks, since the title
-is part of every chunk's prompt. The sweep deletes the vectors no chunk
+is part of every chunk's prompt. So does a page whose facts change: each
+of a page's chunks opens with them (`text.rs`), `Source:` first, then an
+`In:` line for where the page sits and one for each place it is filed
+under, both read off its render store's tree, then what its front
+matter says (`Kind:`, `Author:`, …). The search index draws a page's text
+again only when the page's own row changes, so a folder renamed above a
+page reaches its `In:` line when the page itself next changes. The sweep deletes the vectors no chunk
 names and every other model's. The cache is a file of its own so that
 rebuilding the keyword index, or the grid index, never throws embedding
 work away.
