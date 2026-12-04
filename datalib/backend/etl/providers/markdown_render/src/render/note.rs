@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use datalib_etl_markdown::ingest::schema_raw::MarkdownFileRow;
+use datalib_etl_render::file_link::file_link;
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{close_open_blocks, md_code_block};
@@ -109,14 +110,6 @@ pub fn split_properties(text: &str) -> (Option<&str>, &str) {
     (None, text)
 }
 
-/// `file:///…` for the note's place on disk; `None` where the path does
-/// not make one, since a half-valid link is worse than none.
-pub fn file_url(root: &Path, rel_path: &str) -> Option<String> {
-    url::Url::from_file_path(root.join(rel_path))
-        .ok()
-        .map(|u| u.to_string())
-}
-
 pub fn render_note(
     source_id: &str,
     note: &MarkdownFileRow,
@@ -125,7 +118,7 @@ pub fn render_note(
 ) -> RenderedDocument {
     let id = note_id(source_id, &note.id);
     let title = title_of(&note.id);
-    let url = root.and_then(|r| file_url(r, &note.id));
+    let url = root.and_then(|r| file_link(&r.join(&note.id)));
     let (properties, body) = split_properties(&note.text);
 
     let front = Front::new()
@@ -141,7 +134,7 @@ pub fn render_note(
             text: &title,
             suffix: None,
             document_uuid: Some(&id.uuid),
-            // The `file://` link names where the folder is now; in the
+            // The file's link names where the folder is now; in the
             // page's text, moving the folder would change every page.
             source_url: None,
         }
@@ -267,6 +260,16 @@ mod tests {
             Some("file:///vault/Bridge/Warp%20core.md")
         );
         assert_eq!(md.render_unit_key.as_deref(), Some("Bridge/Warp core.md"));
+        let in_library = render_note(
+            "notes",
+            &note("Bridge/Warp core.md", "Antimatter at 98%.\n"),
+            Some(Path::new("inputs/vault")),
+            &Vault::default(),
+        );
+        assert_eq!(
+            in_library.rows[0].source_url.as_deref(),
+            Some("datalib:file/inputs/vault/Bridge/Warp%20core.md")
+        );
     }
 
     /// An edit moves the mtime; the note's id must not move with it.

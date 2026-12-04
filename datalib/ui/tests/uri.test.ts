@@ -4,6 +4,7 @@ import {
   parseApplet,
   parseContact,
   parseDoc,
+  parseFile,
   parseHandle,
   parseGroup,
   parseNode,
@@ -19,6 +20,7 @@ import {
   titleSlug,
   withLibrary,
   writeDoc,
+  writeFile,
   writeNode,
   writePhoto,
   type DocName,
@@ -40,6 +42,7 @@ type Fixture = {
   applet?: string;
   contact?: string;
   annotation?: string;
+  file?: string;
   handle?: string;
   library?: string;
 };
@@ -68,6 +71,9 @@ describe("datalib names", () => {
       expect(parseAnnotation(name)).toEqual(f.annotation ?? null);
       expect(parseHandle(name)).toEqual(f.handle ?? null);
     });
+    it(`reads ${f.name} as a file or not`, () => {
+      expect(parseFile(name)).toEqual(f.file ?? null);
+    });
     for (const [id, write] of [
       [f.group, writeGroup],
       [f.step, writeStep],
@@ -75,6 +81,7 @@ describe("datalib names", () => {
       [f.contact, writeContact],
       [f.annotation, writeAnnotation],
       [f.handle, writeHandle],
+      [f.file, writeFile],
     ] as const) {
       if (id) {
         it(`writes ${f.name}`, () => {
@@ -91,6 +98,7 @@ describe("datalib names", () => {
       f.applet ||
       f.contact ||
       f.annotation ||
+      f.file ||
       f.handle
     ) {
       it(`reads ${f.name}'s library`, () => {

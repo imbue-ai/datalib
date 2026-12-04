@@ -18,7 +18,9 @@ use std::path::Path;
 /// v12: a page's box is a part of the page (`PAGE_PART`), drawn flat.
 /// v13: every folder a PDF is in is emitted once, and a document carries
 ///      its own node alone (grid_rows.rs, `folder_nodes`).
-pub const RENDER_VERSION: u32 = 13;
+/// v14: a document under a folder named from the library's root links its
+///      file as `datalib:file/<path>`.
+pub const RENDER_VERSION: u32 = 14;
 
 /// One page of converted text.
 pub struct Page {

@@ -3534,8 +3534,9 @@ file has changed or gone.
   `source_label` `Markdown`. Its title is the file name without `.md`
   or `.markdown`; its front matter carries `source_path` (the path
   under the folder) and `modified_at`. The grid row's `source_url` is a
-  `file://` link to the note on disk, or none when `fswalk.path` names
-  the folder relative to the library, and its `modified_at` is the
+  `file://` link to the note on disk, or a `datalib:file/<path>` link
+  when `fswalk.path` names the folder relative to the library, and its
+  `modified_at` is the
   file's mtime; it has no `created_at`. No time series, no occurrences.
 - **Each heading starts a section of the page**, with a 🔗 that copies
   a link to it. Only `#` headings do; text underlined with `===` or
@@ -3719,7 +3720,7 @@ scanned, image-only PDF is recorded (`needs_ocr = 1` in the source's
 - **A first scan reads every PDF in full; later scans read only new or changed files.** A file whose size, modified time, change time, inode and device match the last scan is not opened again. Cause: Datalib's own implementation.
 - **A scan cannot be stopped part way, and a scan that is killed keeps nothing.** Nothing is committed until the whole tree is done, so a killed scan leaves the copy as the previous scan left it. Cause: Datalib's own implementation.
 - **`since` has no effect.** Every scan covers the whole tree. Cause: Datalib's own implementation.
-- **Rendered rows hold this computer's absolute path.** A grid row's `source_url` is a `file://` URL, so moving the folder changes every row, and two computers indexing the same files produce different rows. Cause: Datalib's own implementation, deliberate (it is what lets the app reveal the file).
+- **Rendered rows hold this computer's absolute path when `fswalk.path` is absolute.** A grid row's `source_url` is then a `file://` URL, so moving the folder changes every row, and two computers indexing the same files produce different rows. A folder inside the library, named relative to it, gives `datalib:file/<path>` links instead, which do not change when the library moves. Cause: Datalib's own implementation, deliberate (it is what lets the app reveal the file).
 
 ### Reading the copy
 
