@@ -3511,7 +3511,8 @@ file has changed or gone.
   top folder, then by name anywhere; one that finds nothing, or points
   outside the folder, stays as written. Two files of one name: the one
   in the note's own folder wins, then the one nearest the top. A link
-  to a heading opens the note at its top. Cause: Datalib's
+  to a heading opens the note at its top, and an embed's size
+  (`![[image.png|300]]`) is not applied. Cause: Datalib's
   implementation.
 - **Tags and properties are not structured.** `#tag` stays as text in
   the note, and the YAML properties block at the top is shown as a code
