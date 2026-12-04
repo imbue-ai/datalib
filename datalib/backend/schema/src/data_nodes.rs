@@ -24,8 +24,8 @@ pub const BY_OWNER_INDEX: &str =
 pub const NODE_COLUMNS: &[(&str, &str)] = &[
     ("owner_uuid", "VARCHAR(96)"),
     ("search_key", "VARCHAR(32)"),
-    ("read_together", "INTEGER NOT NULL"),
-    ("is_place", "INTEGER NOT NULL"),
+    ("read_together", "INTEGER NOT NULL DEFAULT 0"),
+    ("is_place", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
 /// What the grid index writes in [`NODE_COLUMNS`] for one row: the default

@@ -1840,7 +1840,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 self._index_db,
                 "SELECT coalesce(g.contact, '') || '|' || b.name FROM grid_rows g "
                 "JOIN documents m ON g.document_uuid = m.document_uuid "
-                "JOIN data_nodes b ON b.uuid = g.parent_uuid "
+                "JOIN grid_rows b ON b.uuid = g.parent_uuid AND b.owner_uuid IS NOT NULL "
                 "WHERE m.source_id = 'tng_contacts' "
                 "AND b.name IN ('Borg', 'Maquis') ORDER BY g.contact;",
             ),
@@ -1971,19 +1971,19 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 0,
                 f"{group}'s rows name parents, or the checks below prove nothing",
             )
-            for table in ("grid_rows", "data_nodes"):
-                self.assertEqual(
-                    self._query(
-                        self._index_db,
-                        f"SELECT c.kind || '|' || c.uuid || '|' || c.parent_uuid FROM {table} c "
-                        f"WHERE c.source_id = '{group}' AND c.parent_uuid IS NOT NULL "
-                        "AND NOT EXISTS (SELECT 1 FROM data_nodes n "
-                        "WHERE n.uuid = c.parent_uuid AND n.source_id = c.source_id) "
-                        "ORDER BY 1;",
-                    ),
-                    [],
-                    f"every parent {group}'s {table} name is one of its own nodes",
-                )
+            self.assertEqual(
+                self._query(
+                    self._index_db,
+                    "SELECT c.kind || '|' || c.uuid || '|' || c.parent_uuid FROM grid_rows c "
+                    f"WHERE c.source_id = '{group}' AND c.parent_uuid IS NOT NULL "
+                    "AND NOT EXISTS (SELECT 1 FROM grid_rows n "
+                    "WHERE n.uuid = c.parent_uuid AND n.owner_uuid IS NOT NULL "
+                    "AND n.source_id = c.source_id) "
+                    "ORDER BY 1;",
+                ),
+                [],
+                f"every parent {group}'s rows name is one of its own nodes",
+            )
         # Each container above a change, and how what lies under it
         # differs: Maquis.vcf went with all its contacts, and the Bridge
         # book and #bridge saw a mix.
@@ -2068,25 +2068,15 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "the stores and the index must hold the same number of rows — "
             f"per-source: {stores}",
         )
-        # Every node of the tree is a row, and a row no document carries is
-        # a node.
+        # A row no document carries is a node.
         self.assertEqual(
             self._scalar(
                 self._index_db,
-                "SELECT COUNT(DISTINCT n.uuid) FROM data_nodes n "
-                "WHERE NOT EXISTS (SELECT 1 FROM grid_rows g WHERE g.uuid = n.uuid);",
+                "SELECT COUNT(*) FROM grid_rows "
+                "WHERE document_uuid IS NULL AND owner_uuid IS NULL;",
             ),
             "0",
-            "every data node must have a grid row",
-        )
-        self.assertEqual(
-            self._scalar(
-                self._index_db,
-                "SELECT COUNT(*) FROM grid_rows g WHERE g.document_uuid IS NULL "
-                "AND NOT EXISTS (SELECT 1 FROM data_nodes n WHERE n.uuid = g.uuid);",
-            ),
-            "0",
-            "a grid row no document carries must be a data node",
+            "a grid row no document carries must be a node",
         )
         self.assertGreater(
             int(

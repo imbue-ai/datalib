@@ -1,5 +1,5 @@
 //! Golden of what a reader gets of each TNG source's containers: every
-//! `nodes` row with the grid row written for it, every level of the tree
+//! node's grid row, every level of the tree
 //! as the Library tree's route lists it from the source's top, and what `at:`
 //! finds at each place. One snapshot per source, over `:ingested_tng` and
 //! the Lightroom fixture. Recorded before documents stopped carrying a
@@ -46,25 +46,26 @@ fn line(row: &sqlx::sqlite::SqliteRow) -> String {
 async fn answers(index: &Path, prefix: &str) {
     let root = library(index);
     let pool = open_readonly(&datalib_core::layout::grid_index_db(&root)).await;
-    let sources: Vec<String> =
-        test_sql!("SELECT DISTINCT source_id FROM data_nodes ORDER BY source_id")
-            .query_scalar()
-            .fetch_all(&pool)
-            .await
-            .expect("list the sources with nodes");
+    let sources: Vec<String> = test_sql!(
+        "SELECT DISTINCT source_id FROM grid_rows WHERE owner_uuid IS NOT NULL \
+             ORDER BY source_id"
+    )
+    .query_scalar()
+    .fetch_all(&pool)
+    .await
+    .expect("list the sources with nodes");
     assert!(!sources.is_empty(), "the index holds nodes");
     let repo = DoltRepo::open(root.clone()).await.expect("open the repo");
     for source in sources {
         let mut out = String::new();
-        writeln!(out, "# nodes, and the grid row each has").unwrap();
+        writeln!(out, "# nodes, each a grid row").unwrap();
         let nodes = test_sql!(
-            "SELECT n.*, g.document_uuid AS row_document_uuid, g.is_document AS row_is_document, \
-                    g.kind AS row_kind, g.provider AS row_provider, \
-                    g.source_label AS row_source_label, g.name AS row_name, \
-                    g.parent_uuid AS row_parent_uuid, g.place_uuid AS row_place_uuid, \
-                    g.read_uuid AS row_read_uuid \
-               FROM data_nodes n LEFT JOIN grid_rows g ON g.uuid = n.uuid \
-              WHERE n.source_id = ? ORDER BY n.uuid"
+            "SELECT owner_uuid, uuid, source_id, kind, name, search_key, parent_uuid, \
+                    sort_key, read_together, is_place, read_uuid, place_uuid, \
+                    upstream_entity_kind, upstream_id, upstream_account, \
+                    document_uuid AS row_document_uuid, is_document AS row_is_document, \
+                    provider AS row_provider, source_label AS row_source_label \
+               FROM grid_rows WHERE owner_uuid IS NOT NULL AND source_id = ? ORDER BY uuid"
         )
         .query()
         .bind(&source)
@@ -132,35 +133,4 @@ async fn every_sources_containers_answer_as_recorded() {
 #[tokio::test(flavor = "multi_thread")]
 async fn lightroom_containers_answer_as_recorded() {
     answers(&lightroom_index_path(), "lightroom_containers").await;
-}
-
-/// `(source, rows, nodes)` of `data_nodes` for every source in `index`.
-async fn rows_and_nodes(index: &Path) -> Vec<(String, i64, i64)> {
-    let pool = open_readonly(index).await;
-    let out: Vec<(String, i64, i64)> = test_sql!(
-        "SELECT source_id, count(*), count(DISTINCT uuid) FROM data_nodes \
-         GROUP BY source_id ORDER BY source_id"
-    )
-    .query_as()
-    .fetch_all(&pool)
-    .await
-    .expect("count the nodes");
-    pool.close().await;
-    assert!(!out.is_empty(), "{} has no nodes", index.display());
-    out
-}
-
-/// Every node is one `data_nodes` row: a container is emitted once or is
-/// a document of its own, and no document carries a copy of one. Before
-/// the containers moved, a source that copied them had more rows than
-/// nodes (claude-code 8 rows for 5 nodes, tng_contacts 27 for 16).
-#[tokio::test(flavor = "multi_thread")]
-async fn every_source_stores_each_node_once() {
-    let mut counts = rows_and_nodes(&fixture_db_path()).await;
-    counts.extend(rows_and_nodes(&lightroom_index_path()).await);
-    let copied: Vec<_> = counts
-        .iter()
-        .filter(|(_, rows, nodes)| rows != nodes)
-        .collect();
-    assert!(copied.is_empty(), "(source, rows, nodes): {copied:?}");
 }
