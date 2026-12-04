@@ -318,7 +318,7 @@ pub fn render_all(
             rows,
             sections,
             edges: tree::reply_edges(&cr.uuid, &comments),
-            contacts: Vec::new(),
+            contact: None,
             data_nodes: tree.data_nodes,
             filings: Vec::new(),
             photos: Vec::new(),

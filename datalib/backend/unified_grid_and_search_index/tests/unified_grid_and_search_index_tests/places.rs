@@ -135,7 +135,7 @@ pub(crate) fn node_document(node: DataNodeRow, minute: u32) -> RenderedDocument 
         sections: Vec::new(),
         front: Default::default(),
         edges: Vec::new(),
-        contacts: Vec::new(),
+        contact: None,
         data_nodes: vec![node],
         filings: Vec::new(),
         photos: Vec::new(),

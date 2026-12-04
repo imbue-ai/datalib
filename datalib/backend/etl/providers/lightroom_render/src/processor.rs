@@ -133,7 +133,7 @@ impl SourceRender for LightroomRender {
                 sections: vec![built.section],
                 front: built.front,
                 edges: Vec::new(),
-                contacts: Vec::new(),
+                contact: None,
                 data_nodes: vec![own],
                 filings: tree.filings,
                 photos: vec![built.photo],

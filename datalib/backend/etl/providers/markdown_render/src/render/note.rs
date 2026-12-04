@@ -158,7 +158,7 @@ pub fn render_note(
         sections,
         front,
         edges: Vec::new(),
-        contacts: Vec::new(),
+        contact: None,
         data_nodes: vec![node],
         filings: Vec::new(),
         photos: Vec::new(),

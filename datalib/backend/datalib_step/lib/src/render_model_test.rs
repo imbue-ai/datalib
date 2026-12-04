@@ -416,7 +416,7 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedDocument {
         )],
         front: Default::default(),
         edges,
-        contacts: Vec::new(),
+        contact: None,
         data_nodes: Vec::new(),
         filings: Vec::new(),
         photos: Vec::new(),

@@ -100,7 +100,8 @@ pub struct SearchRow {
     /// fields above; never read from the index.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author_ref: Option<datalib_columns::Identity>,
-    /// On a contact's own row, who it is about; `None` elsewhere.
+    /// On a contact's own row, who it is about: the row's name, set where
+    /// `contact_records` holds a card for its document; `None` elsewhere.
     pub contact: Option<String>,
     /// A contact's first email address and phone number, as written.
     pub email: Option<String>,

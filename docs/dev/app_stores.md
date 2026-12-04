@@ -18,8 +18,8 @@
                                                   step_problems (every step's problems, copied) /
                                                   filings, and each node of the tree the rows sit
                                                   in, as its own grid_rows row /
-                                                  contact_records, their handles and numbers, and
-                                                  document_contacts
+                                                  contact_records (one per card, by its
+                                                  document), their handles and numbers
                                                   (who each handle is, per source, and how much
                                                   they wrote in each document);
                                                   the search terms: every id, handle, title,

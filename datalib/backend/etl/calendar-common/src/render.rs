@@ -112,7 +112,7 @@ fn render_one(
         rows: row.into_iter().collect(),
         sections,
         edges: edges(event),
-        contacts: Vec::new(),
+        contact: None,
         data_nodes,
         filings: Vec::new(),
         photos: Vec::new(),

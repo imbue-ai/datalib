@@ -179,7 +179,7 @@ pub fn render_doc(
         front,
         sections,
         edges: Vec::new(),
-        contacts: Vec::new(),
+        contact: None,
         data_nodes,
         filings: tree.filings,
         photos: Vec::new(),

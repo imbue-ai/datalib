@@ -497,7 +497,7 @@ async fn people_are_cards_with_their_avatars() -> Result<()> {
     let contact = |key: &str| {
         rendered
             .iter()
-            .flat_map(|d| d.contacts.iter())
+            .filter_map(|d| d.contact.as_deref())
             .find(|c| c.key == key)
             .unwrap_or_else(|| panic!("no card for {key}"))
     };

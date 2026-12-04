@@ -8,7 +8,7 @@
 //! `account_handles`) once a pass.
 
 use anyhow::{Context, Result};
-use datalib_schema::row_people::{decode_people, row_people_lines, RowPerson};
+use datalib_schema::row_people::{decode_people, RowPerson};
 use datalib_schema::search_terms::{
     decode_supplied, search_terms_of, stored_value, SearchTerm, SearchTermSource,
 };
@@ -208,17 +208,12 @@ async fn write_part(conn: &mut SqliteConnection, uuids: &[String]) -> Result<usi
     Ok(terms.len())
 }
 
-/// Each of `rows`' people, its author first, one line apiece: who the row
-/// names and the name it showed beside them.
+/// Each of `rows`' people, one line apiece: who the row names besides its
+/// author, and the name it showed beside them.
 async fn write_row_people(conn: &mut SqliteConnection, rows: &[SearchTermSource]) -> Result<()> {
     let mut lines: Vec<(i64, RowPerson)> = Vec::new();
     for row in rows {
-        let people = people_of(row)?;
-        lines.extend(
-            row_people_lines(row.author_handle.as_deref(), row.author.as_deref(), &people)
-                .into_iter()
-                .map(|p| (row.row_id, p)),
-        );
+        lines.extend(people_of(row)?.into_iter().map(|p| (row.row_id, p)));
     }
     for chunk in lines.chunks(CHUNK) {
         // Audited: four placeholders per line, every value bound.
@@ -253,13 +248,17 @@ fn people_of(row: &SearchTermSource) -> Result<Vec<RowPerson>> {
     }
 }
 
-/// Every `(handle, name)` pair a row showed, its author's and the rest,
-/// read from `row_people_by_handle` alone. Pinned, so a dropped or renamed
-/// index fails the pass instead of reading every line (#1803).
+/// Every `(handle, name)` pair a row showed: its author's, read from
+/// `grid_rows_by_author` alone, and the rest, from `row_people_by_handle`
+/// alone. Pinned, so a dropped or renamed index fails the pass instead of
+/// reading every row (#1803).
 const SHOWN: Sql = sql!(
     "etl.render.terms.list_names_shown",
-    "SELECT DISTINCT handle, name FROM row_people INDEXED BY row_people_by_handle \
-     WHERE handle IS NOT NULL AND name IS NOT NULL"
+    "SELECT DISTINCT author_handle, trim(author) FROM grid_rows INDEXED BY grid_rows_by_author \
+      WHERE author_handle > '' AND trim(author_handle) > '' AND trim(author) > '' \
+     UNION \
+     SELECT DISTINCT handle, name FROM row_people INDEXED BY row_people_by_handle \
+      WHERE handle IS NOT NULL AND name IS NOT NULL"
 );
 
 /// Each handle with every name it was seen under: the name a row showed
@@ -277,7 +276,6 @@ pub(crate) async fn write_people(conn: &mut SqliteConnection) -> Result<PeopleWr
         .await
         .context("read the names rows showed")?;
     let shown_ms = millis_since(started);
-    crate::grid_index::contact_records::sweep(conn).await?;
     let contacts: Vec<(String, String)> = sql!(
         "etl.render.terms.list_contact_handles_with_json",
         "SELECT h.handle, r.contact_json FROM contact_record_handles h \
@@ -593,7 +591,7 @@ mod tests {
             sections: Vec::new(),
             front: Default::default(),
             edges: Vec::new(),
-            contacts: Vec::new(),
+            contact: None,
             data_nodes: Vec::new(),
             filings: Vec::new(),
             photos: Vec::new(),
@@ -771,9 +769,10 @@ mod tests {
         assert!(g.holds("Kept").await);
     }
 
-    /// A row's people reach `row_people` with the name it showed, its
-    /// author first, and the search's `names` with them; they leave with
-    /// the row, so a name nobody shows any more is gone.
+    /// A row's people reach `row_people` with the name it showed, and the
+    /// search's `names` with them, the author's from the row itself, which
+    /// writes no line; they leave with the row, so a name nobody shows any
+    /// more is gone.
     #[tokio::test]
     async fn a_rows_people_come_and_go_with_it() {
         use datalib_schema::row_people::PersonRole;
@@ -808,15 +807,8 @@ mod tests {
         assert_eq!(
             lines().await,
             [
-                line(
-                    "c-a",
-                    "author",
-                    "email:picard@enterprise.org",
-                    Some("Jean-Luc Picard")
-                ),
                 line("c-a", "mentioned", "slack:T/U_DATA", None),
                 line("c-a", "to", riker, Some("Will Riker")),
-                line("c-b", "author", "email:troi@enterprise.org", None),
             ]
         );
         assert_eq!(g.matching(riker).await, [hit("c-a", "to")]);
@@ -830,16 +822,16 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(names_of("email:riker@enterprise.org").await, ["Will Riker"]);
+        assert_eq!(
+            names_of("email:picard@enterprise.org").await,
+            ["Jean-Luc Picard"]
+        );
 
         g.seal(&[], &["c-a"]).await;
-        assert_eq!(
-            lines().await,
-            [line("c-b", "author", "email:troi@enterprise.org", None)]
-        );
-        assert_eq!(
-            names_of("email:riker@enterprise.org").await,
-            Vec::<String>::new()
-        );
+        assert_eq!(lines().await, []);
+        for gone in ["email:riker@enterprise.org", "email:picard@enterprise.org"] {
+            assert_eq!(names_of(gone).await, Vec::<String>::new(), "{gone}");
+        }
     }
 
     fn supplied(md: &mut RenderedDocument, terms: &[(SearchTermKind, &str)]) {

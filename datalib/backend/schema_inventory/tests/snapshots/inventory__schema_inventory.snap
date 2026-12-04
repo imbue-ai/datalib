@@ -2178,7 +2178,6 @@ grid_rows
     is_document
     author
     author_handle
-    contact
     email
     phone
     name

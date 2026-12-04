@@ -390,9 +390,8 @@ async fn how_it_is_filed(
     root: &Path,
     supplied: &HashSet<(String, SearchTermKind, String)>,
 ) -> String {
-    const COLUMNS: [&str; 6] = [
+    const COLUMNS: [&str; 5] = [
         "kind",
-        "contact",
         "email",
         "phone",
         "author",

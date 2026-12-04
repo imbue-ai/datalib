@@ -259,7 +259,7 @@ pub fn write_page(
         sections,
         front,
         edges: Vec::new(),
-        contacts: Vec::new(),
+        contact: None,
         data_nodes,
         filings: Vec::new(),
         photos: Vec::new(),

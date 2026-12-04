@@ -44,7 +44,6 @@ dm-thread
 picard-card
   columns
     kind           Contact
-    contact        Jean-Luc Picard
     email          picard@enterprise.org
   terms
     id         picard-card                              derived
@@ -96,7 +95,6 @@ riker-thread
 senior-staff-card
   columns
     kind           Contact group
-    contact        Senior Staff
     email          senior-staff@enterprise.org
   terms
     id         senior-staff-card                        derived

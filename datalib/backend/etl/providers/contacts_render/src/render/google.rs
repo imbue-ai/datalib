@@ -577,7 +577,7 @@ mod tests {
 
     fn named<'a>(docs: &'a [RenderedDocument], name: &str) -> &'a RenderedDocument {
         docs.iter()
-            .find(|d| d.rows[0].contact.as_deref() == Some(name))
+            .find(|d| d.contact.is_some() && d.rows[0].name.as_deref() == Some(name))
             .unwrap_or_else(|| panic!("no page for {name}"))
     }
 
@@ -606,7 +606,7 @@ mod tests {
         assert!(text.contains("- Data\n"), "{text}");
 
         let riker = named(&docs, "William Riker");
-        let groups = &riker.contacts[0].groups;
+        let groups = &riker.contact.as_ref().unwrap().groups;
         assert_eq!(*groups, ["Bridge crew", "Starred"]);
         let filed: Vec<&str> = riker
             .filings
