@@ -25,6 +25,8 @@ dev = [
     # version is DOLTLITE_VERSION's; `//tools:version_pins_test` holds
     # them together.
     "doltlite==0.51.16",
+    # `//tools:zizmor_test` checks `.github/` with it.
+    "zizmor>=1.33.1",
 ]
 
 [tool.ruff]

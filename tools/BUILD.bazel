@@ -206,6 +206,27 @@ py_test(
     main = "lint_python.py",
 )
 
+# --- Hermetic GitHub Actions lint -----------------------------------
+#
+# zizmor, in its pedantic mode, over every workflow, local action and
+# `dependabot.yml`, offline, from the hash-pinned `//:requirements.txt`. See tools/lint_workflows.py.
+py_test(
+    name = "zizmor_test",
+    size = "small",
+    srcs = ["lint_workflows.py"],
+    args = [
+        "$(rootpath @py_pip//zizmor:whl)",
+        "$(rootpaths //:github_actions_files)",
+    ],
+    data = [
+        "//:github_actions_files",
+        # The wheel only locates `bin/zizmor`; this puts it in the runfiles.
+        "@py_pip//zizmor:extracted_whl_files",
+        "@py_pip//zizmor:whl",
+    ],
+    main = "lint_workflows.py",
+)
+
 # --- Cross-file version pin consistency -----------------------------
 #
 # One declarative table covering every version that is written down in

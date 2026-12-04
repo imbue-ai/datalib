@@ -57,6 +57,24 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 
+# Every file GitHub Actions reads from `.github/`, for //tools:zizmor_test.
+# A glob, so a new workflow or action is checked without an entry here.
+filegroup(
+    name = "github_actions_files",
+    srcs = glob([
+        ".github/workflows/*.yml",
+        ".github/actions/*/action.yml",
+        ".github/dependabot.yml",
+    ]) + glob(
+        [
+            ".github/workflows/*.yaml",
+            ".github/actions/*/action.yaml",
+        ],
+        allow_empty = True,  # none today; GitHub reads either spelling
+    ),
+    visibility = ["//tools:__pkg__"],
+)
+
 test_suite(
     name = "all_tests",
     tests = [
@@ -238,6 +256,7 @@ test_suite(
         "//datalib/ui:format_test",
         "//datalib/ui:typecheck_test",
         "//tools:ruff_test",
+        "//tools:zizmor_test",
         "//tools/lint:pyright_test",
     ],
 )
