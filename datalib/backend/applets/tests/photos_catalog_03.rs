@@ -4,7 +4,7 @@
 //! the files Lightroom wrote.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
@@ -105,12 +105,30 @@ async fn index(root: &Path, photos: &[NormalizedPhoto]) {
         .unwrap();
 }
 
-fn start(root: &Path) -> (Child, u16) {
+/// Where the applet listens: a directory of its own under `/tmp`, as the
+/// gateway places it, since a socket's path is limited to about 100 bytes.
+struct Socket(tempfile::TempDir);
+
+impl Socket {
+    fn path(&self) -> PathBuf {
+        self.0.path().join("s")
+    }
+}
+
+fn start(root: &Path) -> (Child, Socket) {
     let bin = std::fs::canonicalize(std::env::var("APPLET_BIN").unwrap()).unwrap();
     let secret_file = root.join("system/applet-secret");
     datalib_env::secret_file::write(&secret_file, SECRET).unwrap();
+    let socket = Socket(
+        tempfile::Builder::new()
+            .prefix("datalib-")
+            .tempdir_in("/tmp")
+            .unwrap(),
+    );
     let mut child = Command::new(bin)
-        .args(["photos", "-p", "0"])
+        .arg("photos")
+        .arg("--socket")
+        .arg(socket.path())
         .env(datalib_env::DATALIB_APPLET_SECRET_FILE, &secret_file)
         .env("DATALIB_DAG_DATA_ROOT", root)
         .env("DATALIB_PARENT_PIPE", "0")
@@ -123,15 +141,14 @@ fn start(root: &Path) -> (Child, u16) {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if let Some(port) = line.strip_prefix("DATALIB_APPLET_PORT=") {
-                let _ = tx.send(port.parse::<u16>().unwrap());
+            if line == "DATALIB_APPLET_READY" {
+                let _ = tx.send(());
             }
         }
     });
-    let port = rx
-        .recv_timeout(Duration::from_secs(30))
-        .expect("the applet never announced a port");
-    (child, port)
+    rx.recv_timeout(Duration::from_secs(30))
+        .expect("the applet never said it was ready");
+    (child, socket)
 }
 
 struct Answer {
@@ -153,11 +170,11 @@ impl Answer {
     }
 }
 
-fn get(port: u16, path: &str, extra: &str) -> Answer {
-    let mut conn = TcpStream::connect(("127.0.0.1", port)).unwrap();
+fn get(socket: &Socket, path: &str, extra: &str) -> Answer {
+    let mut conn = UnixStream::connect(socket.path()).unwrap();
     write!(
         conn,
-        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{}: {SECRET}\r\n\
+        "GET {path} HTTP/1.1\r\nHost: applet\r\n{}: {SECRET}\r\n\
          {extra}Connection: close\r\n\r\n",
         datalib_env::APPLET_SECRET_HEADER
     )
@@ -195,9 +212,10 @@ async fn pictures_come_from_the_current_preview_else_the_original() {
         ],
     )
     .await;
-    let (mut child, port) = start(root.path());
+    let (mut child, socket) = start(root.path());
 
-    let thumb = get(port, "/photo/gg/image?size=thumb", "");
+    let thumb = get(
+&socket, "/photo/gg/image?size=thumb", "");
     assert_eq!(
         thumb.status,
         200,
@@ -208,17 +226,19 @@ async fn pictures_come_from_the_current_preview_else_the_original() {
     assert_eq!(thumb.header("content-type"), Some("image/jpeg"));
     assert_eq!(thumb.body, preview_file(320));
 
-    let full = get(port, "/photo/gg/image?size=full", "");
+    let full = get(
+&socket, "/photo/gg/image?size=full", "");
     assert_eq!(full.body, preview_file(3024));
     let etag = full.header("etag").unwrap().to_string();
     let again = get(
-        port,
+        &socket,
         "/photo/gg/image?size=full",
         &format!("If-None-Match: {etag}\r\n"),
     );
     assert_eq!(again.status, 304);
 
-    let fallback = get(port, "/photo/no-preview/image?size=full", "");
+    let fallback = get(
+&socket, "/photo/no-preview/image?size=full", "");
     assert_eq!(fallback.status, 200);
     assert_eq!(fallback.header("x-datalib-image-from"), Some("original"));
     let original = catalog()
@@ -227,7 +247,8 @@ async fn pictures_come_from_the_current_preview_else_the_original() {
         .join("../../test_photos/Hermann_Hesse_2.jpg");
     assert_eq!(fallback.body, std::fs::read(&original).unwrap());
 
-    let range = get(port, "/photo/no-preview/original", "Range: bytes=0-9\r\n");
+    let range = get(
+&socket, "/photo/no-preview/original", "Range: bytes=0-9\r\n");
     assert_eq!(range.status, 206);
     assert_eq!(range.body.len(), 10);
     assert!(range
@@ -235,21 +256,24 @@ async fn pictures_come_from_the_current_preview_else_the_original() {
         .unwrap()
         .starts_with("bytes 0-9/"));
 
-    let missing = get(port, "/photo/nothing/image?size=thumb", "");
+    let missing = get(
+&socket, "/photo/nothing/image?size=thumb", "");
     assert_eq!(missing.status, 404);
     assert!(missing.json()["error"]
         .as_str()
         .unwrap()
         .contains("not on this computer"));
 
-    let details = get(port, "/photo/gg", "").json();
+    let details = get(
+&socket, "/photo/gg", "").json();
     assert_eq!(details["photo"]["uuid"], "gg");
     assert_eq!(
         details["previews"]["long_edges"],
         serde_json::json!([320, 756, 1512, 3024])
     );
 
-    let listed = get(port, "/photos", "").json();
+    let listed = get(
+&socket, "/photos", "").json();
     let order: Vec<&str> = listed["photos"]
         .as_array()
         .unwrap()
@@ -258,7 +282,8 @@ async fn pictures_come_from_the_current_preview_else_the_original() {
         .collect();
     assert_eq!(order, ["nothing", "no-preview", "gg"], "newest first");
 
-    assert_eq!(get(port, "/photo/unknown", "").status, 404);
+    assert_eq!(get(
+&socket, "/photo/unknown", "").status, 404);
     drop(child.stdin.take());
     let _ = child.wait();
 }

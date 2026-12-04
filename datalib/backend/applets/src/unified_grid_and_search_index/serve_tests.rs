@@ -1,10 +1,10 @@
 //! The `unified_grid_and_search_index` applet as the gateway runs it: the real binary, on
-//! port 0, with the data root and the secret's file in its environment and
-//! the parent pipe on stdin.
+//! a unix socket, with the data root and the secret's file in its
+//! environment and the parent pipe on stdin.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
-use std::path::Path;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{mpsc, OnceLock};
 use std::time::{Duration, Instant};
@@ -31,9 +31,29 @@ fn secret_file() -> &'static Path {
     })
 }
 
-fn applet() -> Command {
+/// Where one applet listens, in a directory of its own under `/tmp`, as
+/// the gateway places it: a socket's path is limited to about 100 bytes.
+struct Socket {
+    _dir: tempfile::TempDir,
+    path: PathBuf,
+}
+
+impl Socket {
+    fn new() -> Socket {
+        let dir = tempfile::Builder::new()
+            .prefix("datalib-")
+            .tempdir_in("/tmp")
+            .expect("a socket directory");
+        let path = dir.path().join("s");
+        Socket { _dir: dir, path }
+    }
+}
+
+fn applet(socket: &Socket) -> Command {
     let mut cmd = applet_bin();
-    cmd.args(["unified_grid_and_search_index", "-p", "0"])
+    cmd.arg("unified_grid_and_search_index")
+        .arg("--socket")
+        .arg(&socket.path)
         .env(crate::gate::ENV_SECRET_FILE, secret_file());
     cmd
 }
@@ -44,45 +64,42 @@ fn search_command(root: &std::path::Path, q: &str) -> Command {
     cmd
 }
 
-/// The port the applet prints on stdout (`DATALIB_APPLET_PORT=`), once it
-/// is listening.
-fn printed_port(child: &mut Child) -> u16 {
+/// Returns once the applet prints `DATALIB_APPLET_READY` on stdout.
+fn wait_until_ready(child: &mut Child) {
     let stdout = child.stdout.take().expect("piped stdout");
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if let Some(port) = line.strip_prefix("DATALIB_APPLET_PORT=") {
-                let _ = tx.send(port.parse::<u16>().expect("a port number"));
+            if line == "DATALIB_APPLET_READY" {
+                let _ = tx.send(());
             }
         }
     });
     rx.recv_timeout(DEADLINE)
-        .expect("the applet never announced a port")
+        .expect("the applet never said it was ready")
 }
 
-fn get(port: u16, path: &str, secret: Option<&str>) -> (u16, serde_json::Value) {
+fn get(socket: &Socket, path: &str, secret: Option<&str>) -> (u16, serde_json::Value) {
     let secret = secret
         .map(|s| format!("{}: {s}\r\n", crate::gate::SECRET_HEADER))
         .unwrap_or_default();
     let (head, body) = exchange(
-        port,
-        &format!(
-            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{secret}Connection: close\r\n\r\n"
-        ),
+        socket,
+        &format!("GET {path} HTTP/1.1\r\nHost: applet\r\n{secret}Connection: close\r\n\r\n"),
     );
     (status_of(&head), body)
 }
 
-fn post(port: u16, path: &str, body: &str) -> (u16, serde_json::Value) {
-    let (head, body) = post_for_head(port, path, body);
+fn post(socket: &Socket, path: &str, body: &str) -> (u16, serde_json::Value) {
+    let (head, body) = post_for_head(socket, path, body);
     (status_of(&head), body)
 }
 
-fn post_for_head(port: u16, path: &str, body: &str) -> (String, serde_json::Value) {
+fn post_for_head(socket: &Socket, path: &str, body: &str) -> (String, serde_json::Value) {
     exchange(
-        port,
+        socket,
         &format!(
-            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{}: {SECRET}\r\n\
+            "POST {path} HTTP/1.1\r\nHost: applet\r\n{}: {SECRET}\r\n\
              Content-Type: application/json\r\nContent-Length: {}\r\n\
              Connection: close\r\n\r\n{body}",
             crate::gate::SECRET_HEADER,
@@ -91,8 +108,8 @@ fn post_for_head(port: u16, path: &str, body: &str) -> (String, serde_json::Valu
     )
 }
 
-fn exchange(port: u16, request: &str) -> (String, serde_json::Value) {
-    let mut conn = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+fn exchange(socket: &Socket, request: &str) -> (String, serde_json::Value) {
+    let mut conn = UnixStream::connect(&socket.path).expect("connect");
     conn.write_all(request.as_bytes()).expect("send");
     let mut response = String::new();
     conn.read_to_string(&mut response).expect("read");
@@ -126,14 +143,14 @@ fn exit_code_within_deadline(child: &mut Child) -> Option<i32> {
     }
 }
 
-/// Started the way the gateway starts it, the applet prints the port it
-/// bound, answers a search that carries the secret, refuses one that does
+/// Started the way the gateway starts it, the applet says it is ready, answers a search that carries the secret, refuses one that does
 /// not, and exits cleanly when its parent's pipe closes.
 #[test]
 fn it_serves_the_root_it_was_started_on_and_leaves_with_its_parent() {
     let root = tempfile::tempdir().unwrap();
     datalib_search_fixture::copy_grid_index(root.path());
-    let mut child = applet()
+    let socket = Socket::new();
+    let mut child = applet(&socket)
         .env(super::DATA_ROOT_ENV, root.path())
         .env("DATALIB_PARENT_PIPE", "0")
         .current_dir(root.path())
@@ -141,14 +158,14 @@ fn it_serves_the_root_it_was_started_on_and_leaves_with_its_parent() {
         .stdout(Stdio::piped())
         .spawn()
         .expect("start the applet");
-    let port = printed_port(&mut child);
+    wait_until_ready(&mut child);
 
-    let (status, body) = get(port, "/search?q=&limit=3", Some(SECRET));
+    let (status, body) = get(&socket, "/search?q=&limit=3", Some(SECRET));
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["rows"].as_array().map(Vec::len), Some(3), "{body}");
     assert!(body["total"].as_u64() > Some(3), "{body}");
 
-    let (status, _) = get(port, "/search?q=", None);
+    let (status, _) = get(&socket, "/search?q=", None);
     assert_eq!(status, 401, "a request without the secret got through");
 
     drop(child.stdin.take());
@@ -163,7 +180,8 @@ fn it_leaves_with_its_parent_after_a_search_by_meaning() {
     let root = tempfile::tempdir().unwrap();
     datalib_search_fixture::materialize_root(root.path());
     let log = root.path().join("applet.stderr");
-    let mut child = applet()
+    let socket = Socket::new();
+    let mut child = applet(&socket)
         .env(super::DATA_ROOT_ENV, root.path())
         .env("DATALIB_PARENT_PIPE", "0")
         .env("RUST_LOG", "info")
@@ -173,9 +191,9 @@ fn it_leaves_with_its_parent_after_a_search_by_meaning() {
         .stderr(std::fs::File::create(&log).unwrap())
         .spawn()
         .expect("start the applet");
-    let port = printed_port(&mut child);
+    wait_until_ready(&mut child);
 
-    let (status, body) = get(port, "/search?q=the%20enterprise&limit=3", Some(SECRET));
+    let (status, body) = get(&socket, "/search?q=the%20enterprise&limit=3", Some(SECRET));
     assert_eq!(status, 200, "{body}");
     assert_eq!(
         body["query_echo"]["search_error"],
@@ -198,7 +216,7 @@ fn it_leaves_with_its_parent_after_a_search_by_meaning() {
 /// rather than serving whatever directory it happened to start in.
 #[test]
 fn without_a_data_root_it_says_so_and_stops() {
-    let out = applet().output().expect("run the applet");
+    let out = applet(&Socket::new()).output().expect("run the applet");
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains(super::DATA_ROOT_ENV), "{stderr}");
@@ -211,17 +229,18 @@ fn without_a_data_root_it_says_so_and_stops() {
 fn people_by_handle_gives_each_sources_account() {
     let root = tempfile::tempdir().unwrap();
     datalib_search_fixture::copy_grid_index(root.path());
-    let mut child = applet()
+    let socket = Socket::new();
+    let mut child = applet(&socket)
         .env(super::DATA_ROOT_ENV, root.path())
         .current_dir(root.path())
         .stdout(Stdio::piped())
         .spawn()
         .expect("start the applet");
-    let port = printed_port(&mut child);
+    wait_until_ready(&mut child);
 
     let picard = "email:picard@enterprise.starfleet";
     let (status, body) = post(
-        port,
+        &socket,
         "/people",
         &format!(r#"{{"handles":["{picard}","email:nobody@nowhere.test"]}}"#),
     );
@@ -295,15 +314,16 @@ fn contacts_are_counted_as_from_finds_and_unfiled_is_everyone_else() {
         annotations.close().await;
         riker
     });
-    let mut child = applet()
+    let socket = Socket::new();
+    let mut child = applet(&socket)
         .env(super::DATA_ROOT_ENV, root.path())
         .current_dir(root.path())
         .stdout(Stdio::piped())
         .spawn()
         .expect("start the applet");
-    let port = printed_port(&mut child);
+    wait_until_ready(&mut child);
 
-    let (status, body) = get(port, "/people/contacts", Some(SECRET));
+    let (status, body) = get(&socket, "/people/contacts", Some(SECRET));
     assert_eq!(status, 200, "{body}");
     let items = body["counts"][&riker]["items"].as_u64().expect("a count");
     let found = search_command(root.path(), &format!("from:contact:{riker}"))
@@ -326,7 +346,7 @@ fn contacts_are_counted_as_from_finds_and_unfiled_is_everyone_else() {
             .map(|r| r["handle"].as_str().unwrap().to_string())
             .collect()
     };
-    let (status, body) = get(port, "/people/unfiled", Some(SECRET));
+    let (status, body) = get(&socket, "/people/unfiled", Some(SECRET));
     assert_eq!(status, 200, "{body}");
     let unfiled = handles(&body);
     assert!(!unfiled.is_empty(), "{body}");
@@ -344,7 +364,7 @@ fn contacts_are_counted_as_from_finds_and_unfiled_is_everyone_else() {
         .collect();
     assert!(counts.windows(2).all(|w| w[0] >= w[1]), "{counts:?}");
 
-    let (_, body) = get(port, "/people/unfiled?not_real=true", Some(SECRET));
+    let (_, body) = get(&socket, "/people/unfiled?not_real=true", Some(SECRET));
     let quarks = body["rows"]
         .as_array()
         .unwrap()
@@ -362,16 +382,17 @@ fn contacts_are_counted_as_from_finds_and_unfiled_is_everyone_else() {
 fn sql_reads_a_store_it_lists() {
     let root = tempfile::tempdir().unwrap();
     datalib_search_fixture::copy_grid_index(root.path());
-    let mut child = applet()
+    let socket = Socket::new();
+    let mut child = applet(&socket)
         .env(super::DATA_ROOT_ENV, root.path())
         .current_dir(root.path())
         .stdout(Stdio::piped())
         .spawn()
         .expect("start the applet");
-    let port = printed_port(&mut child);
+    wait_until_ready(&mut child);
     let grid = "unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite";
 
-    let (status, body) = get(port, "/sql/stores", Some(SECRET));
+    let (status, body) = get(&socket, "/sql/stores", Some(SECRET));
     assert_eq!(status, 200, "{body}");
     let listed: Vec<&str> = body["stores"]
         .as_array()
@@ -382,7 +403,7 @@ fn sql_reads_a_store_it_lists() {
     assert!(listed.contains(&grid), "{body}");
 
     let (status, body) = post(
-        port,
+        &socket,
         "/sql",
         &serde_json::json!({
             "store": grid,
@@ -401,7 +422,7 @@ fn sql_reads_a_store_it_lists() {
     assert!(body["rows"][0][1].as_i64() > Some(0), "{body}");
     assert_eq!(body["next_offset"], serde_json::Value::Null, "{body}");
 
-    let (status, _) = get(port, "/sql/stores", None);
+    let (status, _) = get(&socket, "/sql/stores", None);
     assert_eq!(status, 401, "a request without the secret got through");
     child.kill().ok();
 }
@@ -413,20 +434,21 @@ fn sql_reads_a_store_it_lists() {
 fn an_answer_says_how_many_rows_it_took() {
     let root = tempfile::tempdir().unwrap();
     datalib_search_fixture::copy_grid_index(root.path());
-    let mut child = applet()
+    let socket = Socket::new();
+    let mut child = applet(&socket)
         .env(super::DATA_ROOT_ENV, root.path())
         .current_dir(root.path())
         .stdout(Stdio::piped())
         .spawn()
         .expect("start the applet");
-    let port = printed_port(&mut child);
+    wait_until_ready(&mut child);
 
     let read_for = |limit: usize| {
         let asked = serde_json::json!({
             "store": "unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite",
             "sql": format!("SELECT uuid FROM grid_rows LIMIT {limit}"),
         });
-        let (head, body) = post_for_head(port, "/sql", &asked.to_string());
+        let (head, body) = post_for_head(&socket, "/sql", &asked.to_string());
         assert_eq!(body["rows"].as_array().map(Vec::len), Some(limit), "{body}");
         rows_read(&head)
     };
@@ -434,7 +456,7 @@ fn an_answer_says_how_many_rows_it_took() {
 
     let picard = "email:picard@enterprise.starfleet";
     let asked = serde_json::json!({ "handles": [picard] });
-    let (head, body) = post_for_head(port, "/people", &asked.to_string());
+    let (head, body) = post_for_head(&socket, "/people", &asked.to_string());
     let answered = body["people"][picard].as_array().expect("people").len() as u64;
     assert!(answered > 0, "{body}");
     assert!(rows_read(&head) >= answered, "{head}");
@@ -554,20 +576,21 @@ command = "datalib-applet datalib_annotations"
 "#,
     )
     .unwrap();
-    let mut child = applet()
+    let socket = Socket::new();
+    let mut child = applet(&socket)
         .env(super::DATA_ROOT_ENV, root.path())
         .current_dir(root.path())
         .stdout(Stdio::piped())
         .spawn()
         .expect("start the applet");
-    let port = printed_port(&mut child);
+    wait_until_ready(&mut child);
     let children = |node: &str| -> Vec<serde_json::Value> {
         let path = if node.is_empty() {
             "/library/children".to_string()
         } else {
             format!("/library/children?node={node}")
         };
-        let (status, body) = get(port, &path, Some(SECRET));
+        let (status, body) = get(&socket, &path, Some(SECRET));
         assert_eq!(status, 200, "{node}: {body}");
         body["children"].as_array().unwrap().clone()
     };
@@ -724,7 +747,7 @@ command = "datalib-applet datalib_annotations"
 
     // Where each lives, by name.
     let path = |node: &str| -> Vec<String> {
-        let (status, body) = get(port, &format!("/library/path?node={node}"), Some(SECRET));
+        let (status, body) = get(&socket, &format!("/library/path?node={node}"), Some(SECRET));
         assert_eq!(status, 200, "{node}: {body}");
         serde_json::from_value(body["path"].clone()).unwrap()
     };
@@ -763,7 +786,7 @@ command = "datalib-applet datalib_annotations"
         ]
     );
     let (status, body) = get(
-        port,
+        &socket,
         &format!("/library/node?node={}", data("tng_email")),
         Some(SECRET),
     );
@@ -787,7 +810,7 @@ command = "datalib-applet datalib_annotations"
             "datalib:applet/unified_grid_and_search_index".to_string()
         ]
     );
-    let (status, body) = get(port, &format!("/library/node?node={away}"), Some(SECRET));
+    let (status, body) = get(&socket, &format!("/library/node?node={away}"), Some(SECRET));
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["node"]["label"], "Away team");
 
@@ -799,7 +822,7 @@ command = "datalib-applet datalib_annotations"
         "contacts:label:Away%20team",
         "../config.toml",
     ] {
-        let (status, body) = get(port, &format!("/library/children?node={old}"), Some(SECRET));
+        let (status, body) = get(&socket, &format!("/library/children?node={old}"), Some(SECRET));
         assert_eq!(status, 400, "{old}: {body}");
         assert!(
             body["error"]
@@ -843,16 +866,17 @@ command = "datalib-applet datalib_contacts"
         store.close().await;
         (riker, old)
     });
-    let mut child = applet()
+    let socket = Socket::new();
+    let mut child = applet(&socket)
         .env(super::DATA_ROOT_ENV, root.path())
         .current_dir(root.path())
         .stdout(Stdio::piped())
         .spawn()
         .expect("start the applet");
-    let port = printed_port(&mut child);
+    wait_until_ready(&mut child);
     let contact = |id: &str| format!("datalib:contact/{id}");
     let ask =
-        |route: &str, node: &str| get(port, &format!("/library/{route}?node={node}"), Some(SECRET));
+        |route: &str, node: &str| get(&socket, &format!("/library/{route}?node={node}"), Some(SECRET));
 
     let (status, body) = ask("node", &contact(&riker));
     assert_eq!(status, 200, "{body}");
@@ -887,7 +911,7 @@ command = "datalib-applet datalib_contacts"
 
     let link = |target: &str| {
         let body = serde_json::json!({ "target": target, "name": target });
-        let (status, answer) = post(port, "/library/link", &body.to_string());
+        let (status, answer) = post(&socket, "/library/link", &body.to_string());
         assert_eq!(status, 200, "{answer}");
     };
     link(&contact(&riker));
@@ -937,16 +961,17 @@ type = "email"
 "#,
     )
     .unwrap();
-    let mut child = applet()
+    let socket = Socket::new();
+    let mut child = applet(&socket)
         .env(super::DATA_ROOT_ENV, root.path())
         .current_dir(root.path())
         .stdout(Stdio::piped())
         .spawn()
         .expect("start the applet");
-    let port = printed_port(&mut child);
+    wait_until_ready(&mut child);
     let children = |node: &str| -> Vec<serde_json::Value> {
         let (status, body) = get(
-            port,
+            &socket,
             &format!("/library/children?node={node}"),
             Some(SECRET),
         );
@@ -961,12 +986,12 @@ type = "email"
     };
     let n = |uuid: &str| format!("datalib:node/{uuid}");
     let made = |path: &str, body: serde_json::Value| -> String {
-        let (status, answer) = post(port, path, &body.to_string());
+        let (status, answer) = post(&socket, path, &body.to_string());
         assert_eq!(status, 200, "{answer}");
         answer["uuid"].as_str().unwrap().to_string()
     };
     let refused = |path: &str, body: serde_json::Value| {
-        let (status, answer) = post(port, path, &body.to_string());
+        let (status, answer) = post(&socket, path, &body.to_string());
         assert_eq!(status, 400, "{answer}");
     };
     let home_area = Area::Home.name().write();
@@ -1042,7 +1067,7 @@ type = "email"
     );
     assert!(level[2].get("source").is_none());
     let (status, body) = get(
-        port,
+        &socket,
         &format!("/library/node?node={}", n(&to_source)),
         Some(SECRET),
     );
@@ -1056,7 +1081,7 @@ type = "email"
 
     // Where each lives: its canonical path, a link's being what it names'.
     let path = |node: &str| -> Vec<String> {
-        let (status, body) = get(port, &format!("/library/path?node={node}"), Some(SECRET));
+        let (status, body) = get(&socket, &format!("/library/path?node={node}"), Some(SECRET));
         assert_eq!(status, 200, "{node}: {body}");
         serde_json::from_value(body["path"].clone()).unwrap()
     };
@@ -1074,7 +1099,7 @@ type = "email"
     assert_eq!(path(&n(&ops)), [home_area.clone(), n(&away), n(&ops)]);
     assert_eq!(path(&manage), std::slice::from_ref(&manage));
     let (status, body) = get(
-        port,
+        &socket,
         &format!("/library/path?node={}", n(&to_gone)),
         Some(SECRET),
     );
@@ -1111,13 +1136,13 @@ type = "email"
     );
 
     let (status, body) = post(
-        port,
+        &socket,
         "/library/rename",
         &serde_json::json!({ "uuid": away, "name": "Away team" }).to_string(),
     );
     assert_eq!(status, 200, "{body}");
     let (status, body) = post(
-        port,
+        &socket,
         "/library/move",
         &serde_json::json!({ "uuid": ops, "parent": null }).to_string(),
     );
@@ -1127,7 +1152,7 @@ type = "email"
     assert_eq!(home[0]["label"], "Away team");
 
     let (status, body) = post(
-        port,
+        &socket,
         "/library/remove",
         &serde_json::json!({ "uuid": away }).to_string(),
     );
@@ -1142,7 +1167,7 @@ type = "email"
     // One node itself, by its name; a link to an area opens onto what the
     // area holds.
     let one = |node: &str| -> (u16, serde_json::Value) {
-        get(port, &format!("/library/node?node={node}"), Some(SECRET))
+        get(&socket, &format!("/library/node?node={node}"), Some(SECRET))
     };
     let (status, body) = one(&manage);
     assert_eq!(status, 200, "{body}");
@@ -1225,16 +1250,17 @@ fn a_node_with_no_name_is_called_by_its_text_alone_too() {
         !unnamed.is_empty(),
         "the TNG Drive corpus has comment threads, now with no name"
     );
-    let mut child = applet()
+    let socket = Socket::new();
+    let mut child = applet(&socket)
         .env(super::DATA_ROOT_ENV, root.path())
         .current_dir(root.path())
         .stdout(Stdio::piped())
         .spawn()
         .expect("start the applet");
-    let port = printed_port(&mut child);
+    wait_until_ready(&mut child);
     for (uuid, kind, preview) in unnamed {
         let (status, body) = get(
-            port,
+            &socket,
             &format!("/library/node?node=datalib:node/{uuid}"),
             Some(SECRET),
         );
@@ -1261,16 +1287,17 @@ fn a_node_with_no_name_is_called_by_its_text_alone_too() {
 fn places_list_a_library_a_level_at_a_time() {
     let root = tempfile::tempdir().unwrap();
     datalib_search_fixture::copy_grid_index(root.path());
-    let mut child = applet()
+    let socket = Socket::new();
+    let mut child = applet(&socket)
         .env(super::DATA_ROOT_ENV, root.path())
         .current_dir(root.path())
         .stdout(Stdio::piped())
         .spawn()
         .expect("start the applet");
-    let port = printed_port(&mut child);
+    wait_until_ready(&mut child);
     let level = |node: &str| -> Vec<serde_json::Value> {
         let (status, body) = get(
-            port,
+            &socket,
             &format!("/library/children?node={node}"),
             Some(SECRET),
         );
@@ -1311,7 +1338,7 @@ fn places_list_a_library_a_level_at_a_time() {
     let inbox = uuid_of(labels.iter().find(|p| p["label"] == "Inbox").unwrap());
     let inbox = inbox.as_str();
     let (status, body) = get(
-        port,
+        &socket,
         &format!("/search?q=at:{inbox}%20is:document"),
         Some(SECRET),
     );
@@ -1324,7 +1351,7 @@ fn places_list_a_library_a_level_at_a_time() {
         .collect();
     listed.sort();
     let (status, filed) = post(
-        port,
+        &socket,
         "/sql",
         &serde_json::json!({
             "store": "unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite",
@@ -1357,17 +1384,18 @@ fn places_list_a_library_a_level_at_a_time() {
 fn a_drive_opens_onto_its_folders() {
     let root = tempfile::tempdir().unwrap();
     datalib_search_fixture::copy_grid_index(root.path());
-    let mut child = applet()
+    let socket = Socket::new();
+    let mut child = applet(&socket)
         .env(super::DATA_ROOT_ENV, root.path())
         .env(super::SEARCH_NOW_ENV, "2400-01-01T00:00:00Z")
         .current_dir(root.path())
         .stdout(Stdio::piped())
         .spawn()
         .expect("start the applet");
-    let port = printed_port(&mut child);
+    wait_until_ready(&mut child);
     let sql = |sql: &str| {
         let (status, body) = post(
-            port,
+            &socket,
             "/sql",
             &serde_json::json!({
                 "store": "unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite",
@@ -1413,7 +1441,7 @@ fn a_drive_opens_onto_its_folders() {
             .to_string()
     };
     let rows = |path: &str, key: &str| {
-        let (status, body) = get(port, path, Some(SECRET));
+        let (status, body) = get(&socket, path, Some(SECRET));
         assert_eq!(status, 200, "{body}");
         body[key].as_array().unwrap().clone()
     };
@@ -1499,13 +1527,14 @@ fn percent_encoded(s: &str) -> String {
 fn the_search_command_answers_what_the_search_box_gets() {
     let root = tempfile::tempdir().unwrap();
     datalib_search_fixture::materialize_root(root.path());
-    let mut server = applet()
+    let socket = Socket::new();
+    let mut server = applet(&socket)
         .env(super::DATA_ROOT_ENV, root.path())
         .current_dir(root.path())
         .stdout(Stdio::piped())
         .spawn()
         .expect("start the applet");
-    let port = printed_port(&mut server);
+    wait_until_ready(&mut server);
 
     let searches: &[(&str, &[(&str, &str)])] = &[
         ("", &[("limit", "3")]),
@@ -1525,7 +1554,7 @@ fn the_search_command_answers_what_the_search_box_gets() {
             path.push_str(&format!("&{key}={}", percent_encoded(value)));
             cli.arg(format!("--{key}")).arg(value);
         }
-        let (status, served) = get(port, &path, Some(SECRET));
+        let (status, served) = get(&socket, &path, Some(SECRET));
         assert_eq!(status, 200, "{served}");
         let out = cli.output().expect("run the search command");
         let printed: serde_json::Value =
@@ -1722,15 +1751,16 @@ fn a_search_finds_what_a_person_said_beside_the_sources() {
 fn what_the_sources_said_of_a_thing_is_read_off_its_terms() {
     let root = tempfile::tempdir().unwrap();
     datalib_search_fixture::copy_grid_index(root.path());
-    let mut child = applet()
+    let socket = Socket::new();
+    let mut child = applet(&socket)
         .env(super::DATA_ROOT_ENV, root.path())
         .current_dir(root.path())
         .stdout(Stdio::piped())
         .spawn()
         .expect("start the applet");
-    let port = printed_port(&mut child);
+    wait_until_ready(&mut child);
     let (status, labelled) = post(
-        port,
+        &socket,
         "/sql",
         &serde_json::json!({
             "store": "unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite",
@@ -1749,7 +1779,7 @@ fn what_the_sources_said_of_a_thing_is_read_off_its_terms() {
     let doc = format!("datalib:doc/{thread}");
     let contact = "datalib:contact/4b1d0000-0000-4000-8000-000000000005";
     let (status, said) = post(
-        port,
+        &socket,
         "/said_by_sources",
         &serde_json::json!({ "targets": [doc, contact] }).to_string(),
     );

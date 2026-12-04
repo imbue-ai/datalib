@@ -1,7 +1,7 @@
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
-# Holds a step's process to its config entry's `network`. The runner and
-# nothing else links it.
+# Holds a step's or an applet's process to its config entry's `network`.
+# The runner and the server's applet gateway link it.
 rust_library(
     name = "datalib_step_sandbox",
     srcs = ["src/lib.rs"],
