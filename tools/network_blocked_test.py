@@ -3,7 +3,6 @@
 does not block the network, so a green suite says its tests ran offline."""
 
 import socket
-import sys
 import unittest
 
 # Cloudflare's public resolver: an address that answers from anywhere
@@ -21,8 +20,8 @@ class NetworkBlocked(unittest.TestCase):
             f"connected to {OUTSIDE[0]}:{OUTSIDE[1]} from a test. This "
             "sandbox lets tests reach the network: on Linux bazel fell "
             "back from `linux-sandbox` to `processwrapper-sandbox`, which "
-            "cannot block it (docs/dev/testing.md §\"Tests run with no "
-            "network\")."
+            'cannot block it (docs/dev/testing.md §"Tests run with no '
+            'network").'
         )
 
     def test_loopback_still_works(self):
@@ -34,4 +33,4 @@ class NetworkBlocked(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    sys.exit(unittest.main())
+    unittest.main()
