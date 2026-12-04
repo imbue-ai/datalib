@@ -11,6 +11,7 @@ type = "granola"
 [[steps]]
 id = "granola/ingest"
 command = "datalib-step run ingest granola"
+network = "any"
 
 [steps.params.mcp]
 
@@ -18,5 +19,6 @@ command = "datalib-step run ingest granola"
 [[steps]]
 id = "granola/render_markdown"
 command = "datalib-step run render_markdown granola"
+network = "none"
 inputs = ["granola/ingest"]
 reads = "pinned"

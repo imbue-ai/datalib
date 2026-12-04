@@ -177,6 +177,7 @@ type = "apple_photos"
 [[steps]]
 id = "apple_photos/ingest"
 command = "datalib-step run ingest apple_photos"
+network = "any"
 [steps.params.library]
 path = "~/Pictures/Photos Library.photoslibrary"
 ```

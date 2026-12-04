@@ -20,6 +20,8 @@ def tng_source(name, source_id, type, ingest_params, inputs, **kwargs):
             "//tests/fixtures:sync_one_source",
         ],
         cmd = " ".join([
+            # As `:ingested_tng` says.
+            "DATALIB_OUTER_SANDBOX=1",
             "$(execpath //tests/fixtures:quiet.sh) $(RULEDIR)/" + name + ".log",
             "$(execpath //tests/fixtures:sync_one_source)",
             "--pipeline $(execpath //datalib/backend/dag:datalib_pipeline_bin)",

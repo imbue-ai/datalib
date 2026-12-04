@@ -8,6 +8,7 @@ type = "contacts"
 [[steps]]
 id = "contacts/ingest"
 command = "datalib-step run ingest contacts"
+network = "any"
 
 # When to give up on a failing server. The download always backs off and
 # retries; these only decide when to stop.
@@ -35,6 +36,7 @@ addressbooks = ["Enterprise Crew"]  # names as the server shows them, matched ex
 [[steps]]
 id = "contacts/render_markdown"
 command = "datalib-step run render_markdown contacts"
+network = "none"
 inputs = ["contacts/ingest"]
 reads = "pinned"
 
@@ -43,6 +45,7 @@ reads = "pinned"
 [[steps]]
 id = "contacts/embed"
 command = "datalib-step run embed contacts"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]

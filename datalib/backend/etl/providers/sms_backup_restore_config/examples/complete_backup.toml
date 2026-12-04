@@ -8,6 +8,7 @@ type = "sms_backup_restore"
 [[steps]]
 id = "sms_backup_restore/ingest"
 command = "datalib-step run ingest sms_backup_restore"
+network = "any"
 
 # A JSONL copy of every row written, under ingest/events/, for debugging.
 # Nothing reads it and it grows every run.
@@ -22,6 +23,7 @@ path = "~/Downloads/sms-backup"
 [[steps]]
 id = "sms_backup_restore/render_markdown"
 command = "datalib-step run render_markdown sms_backup_restore"
+network = "none"
 inputs = ["sms_backup_restore/ingest"]
 reads = "pinned"
 
@@ -30,6 +32,7 @@ reads = "pinned"
 [[steps]]
 id = "sms_backup_restore/embed"
 command = "datalib-step run embed sms_backup_restore"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]

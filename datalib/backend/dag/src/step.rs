@@ -100,7 +100,9 @@ impl StepSpec {
         m.push('\u{1}');
         match &self.run {
             StepRun::InProcess(_) => m.push_str("in-process"),
-            StepRun::Subprocess { argv, env, params } => {
+            StepRun::Subprocess {
+                argv, env, params, ..
+            } => {
                 for a in argv {
                     m.push_str(a);
                     m.push('\u{2}');
@@ -187,6 +189,8 @@ pub enum StepRun {
         /// tokens and device ids, and argv is visible to every user on
         /// the machine through `ps`.
         params: Option<String>,
+        /// What its process may reach (`datalib_step_sandbox`).
+        network: datalib_config::Network,
     },
 }
 

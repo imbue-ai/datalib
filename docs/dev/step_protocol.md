@@ -29,6 +29,7 @@ name = "Weather at SFO"
 [[steps]]
 id = "weather/ingest"
 command = "fetch-weather --station KSFO"   # split shell-style
+network = "any"                            # it fetches; left out, "none"
 env = { WEATHER_DEBUG = "1" }              # extra child environment
 [steps.params]                             # arbitrary TOML, yours
 units = "metric"
@@ -46,6 +47,7 @@ reads it.
 | --- | --- |
 | `id` | the directory `<data_root>/<id>/`; only this step writes there, and no two ids are equal or nested |
 | `command` | required: the argv, below |
+| `network` | `"none"` (the default) or `"any"`: with `"none"` the step's process, and every process it starts, cannot open an internet socket, even to `localhost`, and such a call fails with `EPERM` ([config model](config_model.md) § "What a step may reach: `network`") |
 | `inputs` | the ids of the steps it reads: it waits for each one's first output and runs again when one's version moves |
 | `params` | any TOML, handed to the step as JSON in `DATALIB_DAG_PARAMS`; at most 64 KiB |
 | `env` | variables added to the step's environment |
@@ -56,7 +58,8 @@ reads it.
 
 A step's fingerprint, which decides whether its definition changed
 since its last success, covers `id`, `command`, `inputs`, `params`,
-`env` and `code_version`, and not `reads`, `start` or `locks`.
+`env` and `code_version`, and not `network`, `reads`, `start` or
+`locks`.
 
 Two top-level tables concern every step:
 
@@ -901,6 +904,7 @@ reads its tree runs after every sync):
 [[steps]]
 id = "notes/ingest"
 command = "sh -c 'mkdir -p notes/ingest && cp -R \"$HOME/notes/.\" notes/ingest/'"
+network = "none"
 ```
 
 A Python step using inputs, progress and an outcome, which opens each

@@ -9,11 +9,13 @@ type = "notion"
 [[steps]]
 id = "notion/ingest"
 command = "datalib-step run ingest notion"
+network = "any"
 
 [steps.params.api]
 
 [[steps]]
 id = "notion/render_markdown"
 command = "datalib-step run render_markdown notion"
+network = "none"
 inputs = ["notion/ingest"]
 reads = "pinned"

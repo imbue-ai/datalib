@@ -160,6 +160,7 @@ type = "email"
 [[steps]]
 id = "gmail/ingest"
 command = "datalib-step run ingest email"
+network = "any"
 [steps.params.mbox]
 path = "/import/$(basename "$MBOX")"
 account_id = "you@gmail.com"
@@ -170,6 +171,7 @@ is_personal = true
 [[steps]]
 id = "gmail/render_markdown"
 command = "datalib-step run render_markdown email"
+network = "none"
 inputs = ["gmail/ingest"]
 reads = "pinned"
 [steps.params]
@@ -181,6 +183,7 @@ id = "unified_grid_and_search_index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
+network = "none"
 inputs = ["*/render_markdown"]
 reads = "pinned"
 locks = ["index"]
@@ -188,6 +191,7 @@ locks = ["index"]
 [[steps]]
 id = "gmail/embed"
 command = "datalib-step run embed email"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]

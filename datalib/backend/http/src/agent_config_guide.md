@@ -82,6 +82,7 @@ type = "slack"
 [[steps]]
 id = "slack/ingest"
 command = "datalib-step run ingest slack"
+network = "any"
 # A sub-table ends the table it sits in, so `params` goes after this
 # step's plain keys — and the next entry starts with its own [[…]].
 # The one table under it names how the data is reached: `api` is the
@@ -91,6 +92,7 @@ command = "datalib-step run ingest slack"
 [[steps]]
 id = "slack/render_markdown"
 command = "datalib-step run render_markdown slack"
+network = "none"
 inputs = ["slack/ingest"]
 reads = "pinned"
 
@@ -100,6 +102,7 @@ reads = "pinned"
 [[steps]]
 id = "slack/embed"
 command = "datalib-step run embed slack"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
@@ -116,6 +119,7 @@ id = "unified_grid_and_search_index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
+network = "none"
 inputs = ["*/render_markdown"]
 reads = "pinned"
 locks = ["index"]

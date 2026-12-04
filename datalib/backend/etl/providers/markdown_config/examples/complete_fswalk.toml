@@ -9,6 +9,7 @@ type = "markdown"
 [[steps]]
 id = "markdown/ingest"
 command = "datalib-step run ingest markdown"
+network = "any"
 
 [steps.params]
 ignore = ["templates/**", "**/archive/**"]  # gitignore-style patterns to skip, on top of any
@@ -28,6 +29,7 @@ path = "~/Documents/Notes"  # the folder to scan, and everything under it
 [[steps]]
 id = "markdown/render_markdown"
 command = "datalib-step run render_markdown markdown"
+network = "none"
 inputs = ["markdown/ingest"]
 reads = "pinned"
 
@@ -36,6 +38,7 @@ reads = "pinned"
 [[steps]]
 id = "markdown/embed"
 command = "datalib-step run embed markdown"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]

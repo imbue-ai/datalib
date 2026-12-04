@@ -9,6 +9,7 @@ type = "chatgpt"
 [[steps]]
 id = "chatgpt/ingest"
 command = "datalib-step run ingest chatgpt"
+network = "any"
 
 [steps.params.export]
 path = "~/Downloads/chatgpt-export.zip"
@@ -16,5 +17,6 @@ path = "~/Downloads/chatgpt-export.zip"
 [[steps]]
 id = "chatgpt/render_markdown"
 command = "datalib-step run render_markdown chatgpt"
+network = "none"
 inputs = ["chatgpt/ingest"]
 reads = "pinned"

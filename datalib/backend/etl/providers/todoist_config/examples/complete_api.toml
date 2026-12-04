@@ -9,6 +9,7 @@ type = "todoist"
 [[steps]]
 id = "todoist/ingest"
 command = "datalib-step run ingest todoist"
+network = "any"
 
 # When to give up on failed requests. The download retries and backs off
 # on its own; these only decide when to stop.
@@ -34,6 +35,7 @@ since = "2024-01-01"
 [[steps]]
 id = "todoist/render_markdown"
 command = "datalib-step run render_markdown todoist"
+network = "none"
 inputs = ["todoist/ingest"]
 reads = "pinned"
 
@@ -42,6 +44,7 @@ reads = "pinned"
 [[steps]]
 id = "todoist/embed"
 command = "datalib-step run embed todoist"
+network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]

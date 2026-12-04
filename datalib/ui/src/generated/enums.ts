@@ -81,3 +81,8 @@ export type JobKind =
   | "collect"
   | "prepare";
 
+/** `Network in datalib/backend/config/src/lib.rs`. */
+export type Network =
+  | "none"
+  | "any";
+

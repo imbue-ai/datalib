@@ -57,6 +57,13 @@ pub const SIGNAL_BACKUP_PASSPHRASE: &str = "SIGNAL_BACKUP_PASSPHRASE";
 /// are not handed it.
 pub const DATALIB_PROTECTED_LIBRARY: &str = "DATALIB_PROTECTED_LIBRARY";
 
+/// Set, to `1`, where the runner and everything it starts already run
+/// inside a macOS sandbox that refuses the network: Bazel's, in a test.
+/// macOS cannot put a sandbox inside another, so the runner then starts a
+/// step with no network as it is (`datalib_step_sandbox`). Read on a mac
+/// only, and only by the runner.
+pub const DATALIB_OUTER_SANDBOX: &str = "DATALIB_OUTER_SANDBOX";
+
 /// Names of more variables every child is handed, comma-separated: for a
 /// custom step or applet that reads one of its own, or a test harness.
 pub const DATALIB_CHILD_ENV: &str = "DATALIB_CHILD_ENV";

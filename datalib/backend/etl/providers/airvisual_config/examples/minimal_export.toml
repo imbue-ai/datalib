@@ -9,6 +9,7 @@ type = "airvisual"
 [[steps]]
 id = "airvisual/ingest"
 command = "datalib-step run ingest airvisual"
+network = "any"
 
 [[steps.params.export.devices]]
 path = "/Volumes/airvisual"
@@ -16,6 +17,7 @@ path = "/Volumes/airvisual"
 [[steps]]
 id = "airvisual/render_markdown"
 command = "datalib-step run render_markdown airvisual"
+network = "none"
 inputs = ["airvisual/ingest"]
 reads = "pinned"
 
@@ -23,5 +25,6 @@ reads = "pinned"
 [[steps]]
 id = "airvisual/render_time_series"
 command = "datalib-step run render_time_series airvisual"
+network = "none"
 inputs = ["airvisual/ingest"]
 reads = "pinned"

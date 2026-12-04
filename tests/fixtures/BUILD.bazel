@@ -202,6 +202,10 @@ genrule(
     ],
     cmd = " && ".join([
         " ".join([
+            # The runner runs inside Bazel's sandbox here, and macOS
+            # cannot start a step's sandbox inside it (docs/dev/testing.md
+            # §"Tests run with no network").
+            "DATALIB_OUTER_SANDBOX=1",
             # The sync's event stream goes to a log, printed only on
             # failure; see quiet.sh.
             "$(execpath quiet.sh) $(RULEDIR)/sync.log",
