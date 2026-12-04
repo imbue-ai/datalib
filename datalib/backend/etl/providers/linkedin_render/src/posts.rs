@@ -55,7 +55,7 @@ pub fn render_posts(
     let Source {
         raw_dir,
         name: source_id,
-        account,
+        account: _,
         owner,
         account_inputs,
         range,
@@ -96,10 +96,7 @@ pub fn render_posts(
         source_id,
         &shares,
         &comments,
-        Owner {
-            account,
-            handle: owner,
-        },
+        Owner { handle: owner },
         account_inputs,
     );
 
@@ -119,11 +116,10 @@ pub fn render_posts(
     Ok(outcome)
 }
 
-/// Whose export this is: the `account` label, and the handle every share
-/// and comment is written under.
+/// Whose export this is: the handle every share and comment is written
+/// under.
 #[derive(Clone, Copy, Default)]
 struct Owner<'a> {
-    account: Option<&'a str>,
     handle: Option<&'a Handle>,
 }
 
@@ -251,8 +247,6 @@ fn build_post_chats(
             display: thread_title(thread.share.map(|(_, s)| s), &comment_payloads),
             title: None,
             author: None,
-            account: owner.account.map(str::to_string),
-            project: None,
             external_id: Some(post.natural_key),
             // Whole-post linkout on the thread header / chat-level row.
             source_url: nonempty(&thread.url).map(str::to_string),
@@ -577,7 +571,6 @@ mod tests {
         let ugc = "https://www.linkedin.com/feed/update/urn%3Ali%3AugcPost%3A1";
         let picard = Handle::email("jlpicard@starfleet.gov").unwrap();
         let owner = Owner {
-            account: Some("jlpicard@starfleet.gov"),
             handle: Some(&picard),
         };
         let chats = build_post_chats(

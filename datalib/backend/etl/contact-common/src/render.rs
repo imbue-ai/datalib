@@ -127,7 +127,7 @@ fn render_one(
     let contact = &doc.contact;
 
     let photo = contact.photo.as_ref().and_then(photo_address);
-    let sections = render_markdown(profile, doc, source_id, photo.as_deref());
+    let sections = render_markdown(profile, doc, photo.as_deref());
 
     let mut problems: Vec<ProblemRow> = doc
         .problems
@@ -176,7 +176,7 @@ fn render_one(
         filings,
         photos: Vec::new(),
         problems,
-        front: front(profile, doc, source_id),
+        front: front(profile, doc),
     })
     .with_context(|| format!("on_doc_complete {m_uuid}"))?;
 
@@ -431,14 +431,13 @@ fn summary(contact: &NormalizedContact) -> String {
 }
 
 /// The document's front matter. A stamp we don't have is omitted, never
-/// written empty; the grid row is `None` to match.
-fn front(profile: &ContactRenderProfile, doc: &ContactDoc, source_id: &str) -> Front {
+/// written empty; the grid row is `None` to match. The address book a card
+/// is in is the tree's to say.
+fn front(profile: &ContactRenderProfile, doc: &ContactDoc) -> Front {
     let contact = &doc.contact;
     let mut front = Front::new()
         .plain("document_uuid", &doc.doc_uuid)
-        .plain("source_id", source_id)
-        .plain("provider", profile.provider)
-        .text("group", &doc.group_label);
+        .plain("provider", profile.provider);
     if !contact.key.is_empty() {
         front = front.text("external_id", &contact.key);
     }
@@ -453,12 +452,11 @@ fn front(profile: &ContactRenderProfile, doc: &ContactDoc, source_id: &str) -> F
 fn render_markdown(
     profile: &ContactRenderProfile,
     doc: &ContactDoc,
-    source_id: &str,
     photo: Option<&str>,
 ) -> Vec<Section> {
     let m_uuid = &doc.doc_uuid;
     let contact = &doc.contact;
-    let frontmatter = Section::unkeyed(front(profile, doc, source_id).draw());
+    let frontmatter = Section::unkeyed(front(profile, doc).draw());
 
     // The page body — the head, the fields, a group's members — is the
     // one section the contact's grid row names.
@@ -875,7 +873,7 @@ mod tests {
 
     #[test]
     fn markdown_has_a_head_and_a_field_list() {
-        let sections = render_markdown(&mk_profile(), &mk_contact(), "linkedin", None);
+        let sections = render_markdown(&mk_profile(), &mk_contact(), None);
         assert_eq!(sections[0].uuid, None, "frontmatter belongs to no row");
         assert_eq!(
             sections[1].uuid.as_deref(),
@@ -911,7 +909,7 @@ mod tests {
             ContactHandle::phone(Some("cell".into()), "+1 202 555 0101"),
             ContactHandle::email(Some("work".into()), "jlp@enterprise.test"),
         ];
-        let md = join(&render_markdown(&mk_profile(), &doc, "linkedin", None));
+        let md = join(&render_markdown(&mk_profile(), &doc, None));
         assert!(
             md.contains(
                 "# [Jean-Luc Picard](mailto:jlp@enterprise.test \"Jean-Luc Picard <jlp@enterprise.test>\")"
@@ -929,7 +927,7 @@ mod tests {
         doc.contact.handles = vec![ContactHandle::of(
             Handle::facebook_name("Jean-Luc Picard").unwrap(),
         )];
-        let md = join(&render_markdown(&mk_profile(), &doc, "linkedin", None));
+        let md = join(&render_markdown(&mk_profile(), &doc, None));
         assert!(
             md.contains("# [Jean-Luc Picard](datalib:handle/facebook/name/Jean-Luc%20Picard "),
             "{md}"
@@ -957,7 +955,6 @@ mod tests {
         let md = join(&render_markdown(
             &mk_profile(),
             &contact,
-            "linkedin",
             Some("blobs/p.png"),
         ));
         let (_, body) = md
@@ -1200,7 +1197,7 @@ mod tests {
         doc.contact.names = vec!["Kalita".into()];
         doc.contact.handles = vec![ContactHandle::phone(None, "(555) 010-1234")];
         let heading = |doc: &ContactDoc| {
-            let md = join(&render_markdown(&mk_profile(), doc, "book", None));
+            let md = join(&render_markdown(&mk_profile(), doc, None));
             let line = md.lines().find(|l| l.starts_with("# ")).unwrap();
             line.to_string()
         };
@@ -1223,7 +1220,7 @@ mod tests {
         let mut doc = mk_contact();
         doc.contact.members = vec!["Will Riker".into(), "Q".into()];
         doc.member_handles = vec![Handle::email("riker@enterprise.org"), None];
-        let md = join(&render_markdown(&mk_profile(), &doc, "linkedin", None));
+        let md = join(&render_markdown(&mk_profile(), &doc, None));
         assert!(
             md.contains(
                 "## Members\n\n\

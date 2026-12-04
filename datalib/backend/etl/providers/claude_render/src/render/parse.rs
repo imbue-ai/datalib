@@ -253,10 +253,6 @@ impl ParsedExport {
             row.and_then(|a| a.full_name.as_deref()),
         )
     }
-
-    pub fn viewer_account_label(&self) -> Option<String> {
-        self.account_label(self.viewer_account_uuid.as_deref()?)
-    }
 }
 
 fn str_field(v: &Map<String, Value>, k: &str) -> Option<String> {
@@ -900,13 +896,5 @@ mod account_label_tests {
     fn no_account_at_all_stays_none() {
         let p = parsed(&[("u1", Some("jlp@x.test"), None)]);
         assert_eq!(p.account_label(""), None);
-        assert_eq!(p.viewer_account_label(), None, "no viewer uuid recorded");
-    }
-
-    #[test]
-    fn the_viewer_is_the_first_user_of_the_store() {
-        let mut p = parsed(&[("u1", Some("jlp@x.test"), None)]);
-        p.viewer_account_uuid = Some("u1".into());
-        assert_eq!(p.viewer_account_label().as_deref(), Some("jlp@x.test"));
     }
 }

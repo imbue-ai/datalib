@@ -85,9 +85,14 @@ database per source, at
     an identical row. Its `front` is the document's front
     matter as its renderer handed it: facts in order
     (`etl/render/src/front_matter.rs`'s `Front`), which one function
-    draws as the YAML block the document opens with. Every renderer
-    hands its front matter this way and its document as sections, and
-    the fixture test refuses a provider that does not.
+    draws as the YAML block the document opens with. It says what the
+    document is (its `name`, which is its row's, its provider, its ids,
+    its times as `created_at` and `modified_at`), so an exported file
+    stands alone, and never where it sits: the source, an account, a
+    channel, a calendar or an address book are the tree's (`data_nodes`
+    below). Every renderer hands its front matter this way and its
+    document as sections, and the fixture test refuses a provider that
+    does not.
   - `grid_rows` — the document's projected rows. Each carries, in its
     `people` column, who it names besides its author and the name shown
     beside each (an email's To, Cc and Bcc, the people a message
@@ -105,11 +110,19 @@ database per source, at
   - `sections` — what each piece of the document says, in order, kept
     apart from how it is drawn. An item a renderer hands over as facts
     (chat-common's, `etl/render/src/item.rs`) keeps its body alone and,
-    in columns of its own, everything its box shows: who wrote it and
-    when, who it was addressed to, its labels and tags, its own link, its
-    reactions and its replies count, and whether it continues its
-    author's run in a chat; whatever reads it draws the box from
-    them with `Item::draw`, as render did.
+    in columns of its own, what its box shows that its grid row does not
+    hold: who it was addressed to, its labels, its own link, its replies
+    count, whether it continues its author's run in a chat, the
+    `heading` its header shows where no one wrote it ("Description", a
+    file's name), and its reactions in the order they are drawn, each
+    as the uuid of its own grid row and its emoji (the row keeps the
+    emoji only as a plain-text `preview`). Who wrote the item and when,
+    and who reacted and how many, are read from those rows (`grid_rows`
+    above, in the same store); whatever reads the piece draws the box
+    from both with `Item::draw`, as render did. `addressed` and `labels`
+    repeat what the row's `people` and `supplied_terms` say, in the
+    order the box draws them, since those columns hold more than the
+    box shows.
     Any other piece is kept whole and marked `framed`, so whatever reads
     it draws nothing around it; a piece that is layout alone (front
     matter, a `<details>` opener) the renderer marks as frame, and
@@ -119,7 +132,7 @@ database per source, at
     (who, to whom, when), its labels and its body; a page, a document
     whose first piece is framed, as a line of the facts worth searching
     for from its front matter (`documents.front`: the source, the kind,
-    the calendar, the repository …), then each framed piece as the words
+    the repository …), then each framed piece as the words
     a person reads, without its front matter, tags, link targets or
     escapes. The grid index does not copy it
     ([`documents_to_blocks.md`](plans/documents_to_blocks.md)
@@ -872,7 +885,13 @@ Two tables in the render store, both written by the driver
   its sub-agents' transcripts), and the inputs belong to the
   conversation.
   `documents.render_unit_key` is the link back: the render unit each document
-  came from.
+  came from. A render unit may hold inputs and no document or node: one
+  that read whole tables and found nothing to emit this time (ChatGPT's
+  projects and custom GPTs, Notion's databases and unmirrored pages, a
+  calendar's card for its account, when its `accounts` row has no
+  login address), or, in a
+  diff group, a card that did not change between the two renders the
+  diff compares. Its inputs stay so that a row arriving later names it.
 
 A **render unit** is what a provider loads and renders together, and
 what the render decides to redo when a download row changes: a

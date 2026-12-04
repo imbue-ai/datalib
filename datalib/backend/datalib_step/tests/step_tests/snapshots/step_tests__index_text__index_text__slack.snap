@@ -43,7 +43,7 @@ Captain's Log, Stardate 47988.1. Sensors detect a Romulan signature bearing 27
 === slack 00000000-0000-817b-963f-ddcaf5ea368f Slackbot
 --- chunk 0
 title: Slackbot | text: Source: Slack
-Group: People
+In: USS Enterprise NCC-1701-D › People
 
 # Slackbot
 
@@ -64,7 +64,7 @@ Main Engineering · Stardate 47988.1
 === slack 00000000-0000-8204-9cae-73a6c9a71f58 Worf
 --- chunk 0
 title: Worf | text: Source: Slack
-Group: People
+In: USS Enterprise NCC-1701-D › People
 
 # Worf
 
@@ -73,7 +73,7 @@ Chief of Security
 === slack 00000000-0000-8336-8322-56c2bd356b56 Jean-Luc Picard
 --- chunk 0
 title: Jean-Luc Picard | text: Source: Slack
-Group: People
+In: USS Enterprise NCC-1701-D › People
 
 # Jean-Luc Picard <picard@enterprise.starfleet>
 
@@ -90,7 +90,7 @@ picard@enterprise.starfleet
 === slack 00000000-0000-83b8-ad9a-1e1c72cb8e5a William T. Riker
 --- chunk 0
 title: William T. Riker | text: Source: Slack
-Group: People
+In: USS Enterprise NCC-1701-D › People
 
 # William T. Riker
 
@@ -219,7 +219,7 @@ title: @Jean-Luc Picard, I must object to beaming down unarmed. | text: Worf —
 === slack 00000000-0000-8fd0-bf85-1618912a22cf Lt. Cmdr. Data
 --- chunk 0
 title: Lt. Cmdr. Data | text: Source: Slack
-Group: People
+In: USS Enterprise NCC-1701-D › People
 
 # Lt. Cmdr. Data
 

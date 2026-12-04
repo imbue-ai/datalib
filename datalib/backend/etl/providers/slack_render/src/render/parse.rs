@@ -134,21 +134,6 @@ impl Shared {
             .as_ref()
             .map_or("unknown", |w| w.team_id.as_str())
     }
-
-    /// What the grid's Account column shows: the login `auth.test`
-    /// named, resolved through its own `users` row — email, else real
-    /// name, else handle, else the bare user id. `None` when the store
-    /// has no workspace row at all.
-    pub fn account_label(&self) -> Option<String> {
-        let ws = self.workspace.as_ref()?;
-        let self_id = ws.self_user_id.as_deref()?;
-        let user = self.users.get(self_id);
-        datalib_etl_chat_common::account_label(
-            self_id,
-            user.and_then(|u| u.email.as_deref()),
-            user.map(|u| u.label()).as_deref(),
-        )
-    }
 }
 
 /// A source read whole, from the legacy JSON tree: what every thread

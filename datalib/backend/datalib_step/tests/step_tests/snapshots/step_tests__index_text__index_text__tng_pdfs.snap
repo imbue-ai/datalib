@@ -5,6 +5,7 @@ expression: text
 === tng_pdfs 00000000-0000-8a13-8568-fa91d9598906 Hull Integrity Survey
 --- chunk 0
 title: Hull Integrity Survey | text: Source: PDF
+In: engineering (Folder)
 Pages: 2
 Path: engineering/hull_survey.pdf
 
@@ -15,6 +16,7 @@ Hull Integrity Survey, Stardate 41209.2 Ablative plating on decks nine through t
 === tng_pdfs 00000000-0000-8ccc-b967-791c3561a091 warp_core_manual.pdf
 --- chunk 0
 title: warp_core_manual.pdf | text: Source: PDF
+In: engineering (Folder)
 Author: Geordi La Forge
 Pages: 1
 Path: engineering/warp_core_manual.pdf
@@ -25,6 +27,8 @@ Warp Core Maintenance, Galaxy Class Recalibrate the dilithium articulation frame
 === tng_pdfs 0b50f5ba-0c60-856f-8ff1-ea60e22c037d Captain's Log
 --- chunk 0
 title: Captain's Log | text: Source: PDF
+In: archive › 2364 › stardate_41153 (Folder)
+In: archive (Folder)
 Author: Jean-Luc Picard
 Pages: 1
 Path: archive/2364/stardate_41153/captains_log.pdf

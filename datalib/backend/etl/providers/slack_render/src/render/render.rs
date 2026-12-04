@@ -122,7 +122,6 @@ struct Lookups<'a> {
     shared: &'a Shared,
     user_labels: BTreeMap<String, String>,
     channel_labels: BTreeMap<String, String>,
-    account: Option<String>,
     workspace_name: Option<String>,
 }
 
@@ -140,7 +139,6 @@ impl<'a> Lookups<'a> {
                 .iter()
                 .filter_map(|(id, c)| Some((id.clone(), c.name.clone()?)))
                 .collect(),
-            account: shared.account_label(),
             workspace_name: shared
                 .workspace
                 .as_ref()
@@ -362,8 +360,6 @@ fn build_chat(
         display: name,
         title: None,
         author: None,
-        account: lookups.account.clone(),
-        project: None,
         // The exact natural key the thread's `uuid` was minted
         // from — `{channel_id}#{thread_ts}`, the tuple
         // `conversations.replies` takes back. Must be this
@@ -937,7 +933,6 @@ mod reaction_tests {
             shared: &shared,
             user_labels: BTreeMap::new(),
             channel_labels: BTreeMap::new(),
-            account: None,
             workspace_name: None,
         };
         let render_unit = SlackThreadRenderUnit {

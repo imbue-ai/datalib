@@ -563,8 +563,6 @@ fn build_voice_chats(source_id: &str, messages: &[(String, Value)]) -> Vec<Norma
             chat_uuid: conversation.uuid.clone(),
             display,
             author: None,
-            account: None,
-            project: Some("Google Voice".to_string()),
             external_id: Some(conversation.natural_key),
             source_url: None,
             upstream_account: None,

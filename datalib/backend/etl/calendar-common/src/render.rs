@@ -83,8 +83,8 @@ fn render_one(
         .collect();
     let start = resolve_start(event, source_id, profile, &mut problems);
 
-    let front = front(profile, event, source_id, start.as_deref());
-    let sections = render_markdown(profile, event, source_id, start.as_deref());
+    let front = front(profile, event, start.as_deref());
+    let sections = render_markdown(profile, event, start.as_deref());
     let in_calendar = Lineage::top().below(&calendar_node(
         source_id,
         &event.calendar_uuid,
@@ -253,37 +253,34 @@ fn repeats_lines(event: &NormalizedEvent) -> Vec<String> {
     rules.iter().map(|r| rrule::describe(r, tz)).collect()
 }
 
-/// The document's front matter.
+/// The document's front matter. The calendar an event is in is the
+/// tree's to say.
 fn front(
     profile: &CalendarRenderProfile,
     event: &NormalizedEvent,
-    source_id: &str,
     start_instant: Option<&str>,
 ) -> Front {
     let mut front = Front::new()
         .plain("document_uuid", &event.event_uuid)
-        .plain("source_id", source_id)
         .plain("provider", profile.provider)
         .plain("kind", kind_of(event).label())
-        .text("calendar", &event.calendar_label)
         .name("name", title_of(event))
         .text("external_id", &event.upstream_id);
     if let Some(s) = start_instant {
         front = front.plain("start", s);
     }
     front
-        .text_if("created", event.created.as_deref())
+        .text_if("created_at", event.created.as_deref())
         .text_if("modified_at", event.modified_at.as_deref())
 }
 
 fn render_markdown(
     profile: &CalendarRenderProfile,
     event: &NormalizedEvent,
-    source_id: &str,
     start_instant: Option<&str>,
 ) -> Vec<Section> {
     let uuid = &event.event_uuid;
-    let fm = front(profile, event, source_id, start_instant).draw();
+    let fm = front(profile, event, start_instant).draw();
 
     let mut out = String::with_capacity(2048);
     out.push_str(
@@ -832,7 +829,7 @@ mod tests {
         if let EventShape::Series { changed, .. } = &mut event.shape {
             changed[0].title = Some(format!("moved: {MARKUP}"));
         }
-        let md = join(&render_markdown(&profile(), &event, "tng_calendar", None));
+        let md = join(&render_markdown(&profile(), &event, None));
         let (_, body) = md
             .split_once("---\n\n")
             .expect("front matter, then the body");
@@ -927,12 +924,7 @@ mod tests {
 
     #[test]
     fn a_series_document_says_how_it_repeats_and_what_changed() {
-        let md = join(&render_markdown(
-            &profile(),
-            &series(),
-            "tng_calendar",
-            None,
-        ));
+        let md = join(&render_markdown(&profile(), &series(), None));
         assert!(
             md.contains(
                 "| When | <span class=\"time-range\"><time datetime=\"2026-01-05T09:00:00-08:00\""
@@ -1040,7 +1032,7 @@ mod tests {
                 },
             ],
         }];
-        let md = join(&render_markdown(&profile(), &event, "tng_calendar", None));
+        let md = join(&render_markdown(&profile(), &event, None));
         let section = md
             .split_once("## Booking answers\n\n")
             .expect("an answers section")
@@ -1097,7 +1089,7 @@ mod tests {
             back[0].label.as_deref(),
             Some("Series: Senior staff briefing")
         );
-        let md = join(&render_markdown(&profile(), &moved, "tng_calendar", None));
+        let md = join(&render_markdown(&profile(), &moved, None));
         assert!(
             md.contains(
                 "| Occurrence of | Senior staff briefing, originally <time datetime=\"2026-03-12T09:00:00-07:00\""

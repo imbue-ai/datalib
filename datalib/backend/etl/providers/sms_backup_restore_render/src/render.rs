@@ -303,8 +303,6 @@ fn build_chats(
             chat_uuid: conversation.uuid,
             display,
             author: None,
-            account: None,
-            project: Some("SMS Backup".to_string()),
             external_id: Some(conversation.natural_key),
             source_url: None,
             upstream_account: None,

@@ -5,13 +5,14 @@ expression: text
 === github 00000000-0000-8718-95aa-5ae6c24d83eb Jean-Luc Picard
 --- chunk 0
 title: Jean-Luc Picard | text: Source: GitHub
-Group: People
+In: People
 
 # Jean-Luc Picard
 
 === github 0b75b9f9-4400-87fe-99ef-2db45ad92cb6 Recalibrate replicator templates for Earl Grey, hot
 --- chunk 0
 title: Recalibrate replicator templates for Earl Grey, hot | text: Source: GitHub
+In: enterprise-d/replicator-firmware (GitHub repository)
 Repository: enterprise-d/replicator-firmware
 Pull request: 42
 State: closed
@@ -35,12 +36,10 @@ LGTM, Captain. Make it so.
 ## geordi-laforge Tue Apr 15th, 2369 at 09:30
 
 Did you account for water temperature drift on long-duration replicator runs?
-## Inline comments
-
-### `src/replicator/tea.c:17`
 
 --- chunk 1
 title: Recalibrate replicator templates for Earl Grey, hot | text: Source: GitHub
+In: enterprise-d/replicator-firmware (GitHub repository)
 Repository: enterprise-d/replicator-firmware
 Pull request: 42
 State: closed
@@ -48,6 +47,9 @@ Author: jlpicard
 Branch: picard/earl-grey-temp
 Into: main
 
+## Inline comments
+
+### `src/replicator/tea.c:17`
 ## wtriker Tue Apr 15th, 2369 at 10:00
 
 Should be 85 degC, not 82. Earl Grey wants it HOT.
@@ -58,6 +60,7 @@ Quite right, Number One. Fixed in the next push.
 === github 0b75bad4-fe00-82b8-ab37-5a103480b51c Add holodeck safety interlock for live phaser fire
 --- chunk 0
 title: Add holodeck safety interlock for live phaser fire | text: Source: GitHub
+In: enterprise-d/replicator-firmware (GitHub repository)
 Repository: enterprise-d/replicator-firmware
 Pull request: 43
 State: open
@@ -82,10 +85,10 @@ Mr. Data, I will answer your second edge case once Geordi has run the numbers.
 ## data-soong COMMENTED Tue Apr 15th, 2369 at 14:00
 
 I have run 47 simulations against this branch. Two edge cases warrant attention; see inline.
-## General discussion
 
 --- chunk 1
 title: Add holodeck safety interlock for live phaser fire | text: Source: GitHub
+In: enterprise-d/replicator-firmware (GitHub repository)
 Repository: enterprise-d/replicator-firmware
 Pull request: 43
 State: open
@@ -93,6 +96,7 @@ Author: jlpicard
 Branch: picard/holodeck-safety
 Into: main
 
+## General discussion
 ## worf-rozhenko Tue Apr 15th, 2369 at 13:30
 
 Approved. Honor demands no compromise on safety.

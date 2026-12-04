@@ -287,8 +287,6 @@ fn build_chat(
         display: title.clone(),
         title: Some(title),
         author: None,
-        account,
-        project: None,
         // ChatGPT's own conversation id, the way back to chatgpt.com:
         // `uuid` is minted here and is not ChatGPT's.
         external_id: Some(conv_id.clone()),

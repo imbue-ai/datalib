@@ -378,8 +378,6 @@ fn conversation(source_id: &str, space: &str, s: &Space, account: &Account) -> N
         chat_uuid: chat_id.uuid.clone(),
         display,
         author: None,
-        account: None,
-        project: None,
         external_id: Some(chat_id.natural_key),
         source_url: None,
         upstream_account: None,

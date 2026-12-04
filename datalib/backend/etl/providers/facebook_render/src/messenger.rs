@@ -195,8 +195,6 @@ fn conversation(
         display: display(row_id, thread, &participants, owner),
         title: None,
         author: None,
-        account: owner.account.clone(),
-        project: Some(folder_label(folder)),
         external_id: Some(chat.natural_key),
         source_url: None,
         upstream_account: None,
