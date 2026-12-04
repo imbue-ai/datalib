@@ -263,6 +263,7 @@ expression: named.apply(&overlay)
         "discord",
         "github",
         "gitlab",
+        "google-drive",
         "google-takeout",
         "granola",
         "linkedin",
@@ -280,6 +281,7 @@ expression: named.apply(&overlay)
         "beeper"
       ],
       "email:riker@enterprise.starfleet": [
+        "google-drive",
         "google-takeout",
         "granola",
         "tng_contacts",

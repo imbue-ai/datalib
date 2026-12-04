@@ -326,11 +326,12 @@ class RenderContractTest(unittest.TestCase):
 
     def _render_step(self, data_root: Path, group: str) -> str | None:
         """One `datalib-step render_markdown` for `group`, as the runner
-        would invoke it: the group's type and the step's params from the
-        generated config, its ingest tree as the one input. `None` on
-        success, else the step's error line — a provider may refuse a
-        raw state on purpose (an enum value it does not know), and the
-        contract then only asks that cold refuse it the same way."""
+        would invoke it, in its data root: the group's type and the
+        step's params from the generated config, its ingest tree as the
+        one input. `None` on success, else the step's error line — a
+        provider may refuse a raw state on purpose (an enum value it does
+        not know), and the contract then only asks that cold refuse it
+        the same way."""
         gtype = next(g["type"] for g in self.config["groups"] if g["id"] == group)
         step = next(
             s for s in self.config["steps"] if s["id"] == f"{group}/render_markdown"
@@ -347,7 +348,9 @@ class RenderContractTest(unittest.TestCase):
             env["DATALIB_DAG_PARAMS"] = json.dumps(step["params"])
         argv = [str(self.cwd / self.step_bin), "run", "render_markdown", gtype]
         try:
-            result = _run(argv, cwd=str(self.cwd), env=env, timeout=_SPAWN_TIMEOUT_SECS)
+            result = _run(
+                argv, cwd=str(data_root), env=env, timeout=_SPAWN_TIMEOUT_SECS
+            )
         except subprocess.TimeoutExpired as hung:
             self.fail(
                 f"datalib-step render_markdown for {group} hung for "
@@ -744,12 +747,14 @@ class RenderContractTest(unittest.TestCase):
         self, tag: str, source: str, ingest_from: Path, *, with_render_store: bool
     ) -> Path:
         """A data root holding one source: its ingest tree copied from
-        `ingest_from`, and its render store from the pipeline's workspace
-        or none at all."""
+        `ingest_from`, its render store from the pipeline's workspace or
+        none at all, and the workspace's `inputs/`, where the config names
+        the files a source reads (a PDF's render reads them again)."""
         root = self.tmp / "contract" / tag
         if root.exists():
             shutil.rmtree(root)
         (root / source).mkdir(parents=True)
+        (root / "inputs").symlink_to(self.workspace / "inputs")
         shutil.copytree(ingest_from, root / source / "ingest")
         if with_render_store:
             shutil.copytree(

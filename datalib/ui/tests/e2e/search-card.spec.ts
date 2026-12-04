@@ -221,7 +221,10 @@ test("the list keeps what is loaded and picked when the index moves", async ({ p
   await results(page).last().scrollIntoViewIfNeeded();
   await expect(results(page)).toHaveCount(100);
   await results(page).nth(70).click();
-  const title = await pickedResult(page).locator(".sc-title").innerText();
+  // textContent, as toHaveText reads it: innerText breaks a title of chips
+  // into lines.
+  const title = (await pickedResult(page).locator(".sc-title").textContent()) ?? "";
+  expect(title).not.toBe("");
 
   const reread = page.waitForResponse((r) => {
     const url = new URL(r.url());

@@ -26,14 +26,6 @@ pub(crate) fn fixture_db_path() -> PathBuf {
     bazel_bin
 }
 
-/// A local file's own path is the build sandbox's.
-fn stable_source_url(url: &str) -> String {
-    match url.strip_prefix("file://") {
-        Some(rest) => format!("file://…/{}", rest.rsplit('/').next().unwrap_or(rest)),
-        None => url.to_string(),
-    }
-}
-
 /// What a row says beside the text it stands for: a document's text is the
 /// render preview's to show, and the terms have a snapshot of their own
 /// (`fixture_terms_snapshot`). A row's text is in its `body_hash_blake3`.
@@ -47,7 +39,6 @@ fn shown(row: &Map<String, Value>) -> Value {
         .filter(|(k, v)| !v.is_null() && !NOT_SHOWN.contains(&k.as_str()));
     let cells = cells.map(|(k, v)| {
         let v = match (k.as_str(), v.as_str()) {
-            ("source_url", Some(url)) => json!(stable_source_url(url)),
             ("body_hash_blake3" | "text_hash_blake3", Some(hash)) => {
                 json!(hash.get(..16).unwrap_or(hash))
             }
