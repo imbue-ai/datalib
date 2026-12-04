@@ -84,7 +84,7 @@ pub fn render(
     let Source {
         raw_dir,
         name: source_id,
-        account,
+        account: _,
         owner: _,
         account_inputs,
         range,
@@ -125,7 +125,7 @@ pub fn render(
 
     let mut chats: Vec<NormalizedChat> = Vec::new();
     for (table, rows) in &by_table {
-        chats.extend(build_chats(source_id, table, rows, account, account_inputs));
+        chats.extend(build_chats(source_id, table, rows, account_inputs));
     }
 
     // The conversation id lives inside the payload, so a changed row
@@ -187,7 +187,6 @@ fn build_chats(
     source_id: &str,
     table: &str,
     rows: &[(String, Value)],
-    account: Option<&str>,
     account_inputs: &[Input],
 ) -> Vec<NormalizedChat> {
     // BTreeMap keeps conversation order stable across runs.
@@ -269,8 +268,6 @@ fn build_chats(
             display,
             title: None,
             author: None,
-            account: account.map(str::to_string),
-            project: None,
             external_id: Some(conversation.natural_key),
             // No public per-conversation URL in the message export.
             source_url: None,
@@ -385,7 +382,7 @@ mod tests {
             msg("c1", "B", "A", "2026-06-16 04:58:21 UTC", "first"),
             msg("c2", "A", "C", "2026-01-01 00:00:00 UTC", "other"),
         ];
-        let chats = build_chats("li", "messages", &with_ids(&payloads), None, &[]);
+        let chats = build_chats("li", "messages", &with_ids(&payloads), &[]);
         assert_eq!(chats.len(), 2);
         let c1 = chats.iter().find(|c| c.id == "messages:c1").unwrap();
         assert_eq!(c1.render_units[0].items.len(), 2);
@@ -415,7 +412,7 @@ mod tests {
             picard,
             msg("c1", "Q", "A", "2026-01-01 00:01:00 UTC", "Hm."),
         ];
-        let chats = build_chats("li", "messages", &with_ids(&payloads), None, &[]);
+        let chats = build_chats("li", "messages", &with_ids(&payloads), &[]);
         let handles: Vec<_> = chats[0].render_units[0]
             .items
             .iter()
@@ -438,7 +435,7 @@ mod tests {
         );
         m["SENDER PROFILE URL"] = json!("https://www.linkedin.com/in/jlpicard");
         m["RECIPIENT PROFILE URLS"] = json!("https://www.linkedin.com/in/wriker");
-        let chats = build_chats("li", "messages", &with_ids(&[m.clone()]), None, &[]);
+        let chats = build_chats("li", "messages", &with_ids(&[m.clone()]), &[]);
         let named: Vec<_> = chats[0]
             .named_after
             .iter()
@@ -452,7 +449,7 @@ mod tests {
             ]
         );
         m["CONVERSATION TITLE"] = json!("Bridge");
-        let chats = build_chats("li", "messages", &with_ids(&[m]), None, &[]);
+        let chats = build_chats("li", "messages", &with_ids(&[m]), &[]);
         assert!(chats[0].named_after.is_empty());
     }
 
@@ -484,7 +481,7 @@ mod tests {
     #[test]
     fn undated_message_gets_a_null_timestamp() {
         let payloads = vec![msg("c1", "A", "B", "", "undated")];
-        let chats = build_chats("li", "messages", &with_ids(&payloads), None, &[]);
+        let chats = build_chats("li", "messages", &with_ids(&payloads), &[]);
         assert_eq!(chats[0].render_units[0].items[0].date_ms, None);
     }
 }

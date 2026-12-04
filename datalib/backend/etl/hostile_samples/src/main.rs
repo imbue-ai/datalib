@@ -307,8 +307,6 @@ fn chat_common() -> Result<Vec<Document>> {
         display: f.hostile("chat display"),
         title: Some(f.hostile("chat title")),
         author: None,
-        account: Some(f.hostile("chat account")),
-        project: Some(f.hostile("chat project")),
         external_id: Some(f.hostile("chat external id")),
         upstream_account: None,
         source_url: None,

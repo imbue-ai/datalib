@@ -162,7 +162,7 @@ fn a_page_opens_with_its_facts_and_reads_as_its_words() {
     let drawn = draw(&page, &facts);
     assert_eq!(
         drawn[0].text,
-        "Source: Calendar\nKind: Recurring Event\nCalendar: Bridge\n\n\
+        "Source: Calendar\nKind: Recurring Event\n\n\
          Senior staff\n\n\
          | When | Tue Mar 3rd, 2026 at 09:00 |\n\
          | Organizer | Will Riker <riker@enterprise.test> |\n\n\
@@ -232,7 +232,7 @@ fn a_page_has_a_head_and_a_conversation_does_not() {
     let (page, facts) = golden_page();
     assert_eq!(
         head(&page, &facts).as_deref(),
-        Some("Source: Calendar\nKind: Recurring Event\nCalendar: Bridge")
+        Some("Source: Calendar\nKind: Recurring Event")
     );
     assert!(draw(&page, &facts)[0]
         .text
@@ -302,7 +302,7 @@ fn the_facts_line_names_the_source_and_the_facts_worth_reading() {
     assert_eq!(
         facts_line(&facts(
             "Google Drive",
-            &[("source_label", "Google Drive"), ("group", " ")]
+            &[("source_label", "Google Drive"), ("kind", " ")]
         )),
         "Source: Google Drive"
     );

@@ -1,8 +1,9 @@
 // What each piece of a rendered document says, in order, kept apart from
 // how it is drawn, so the viewer, an export and the search index can each
 // draw it their own way (docs/dev/plans/documents_to_blocks.md
-// §"Store the body, format on read"). An item's piece keeps every fact its
-// box shows, and is drawn from them when it is read; `drawings` keeps only
+// §"Store the body, format on read"). An item's piece keeps what its box
+// shows that its grid row does not hold; who wrote it, when, and who
+// reacted are read from the rows when it is drawn. `drawings` keeps only
 // the layout between items. Held by the render store alone; the grid index
 // never copies it.
 
@@ -36,29 +37,18 @@ pub struct SectionRow {
     /// for a piece kept whole.
     #[col(sql = "TEXT")]
     pub form: Option<String>,
-    /// Who wrote the item, as its header shows them, or what the header
-    /// shows in their place for an item no one wrote ("Description", "3
-    /// people"); null for a header that shows neither. Unlike the row's
-    /// `author`, which names only a writer.
+    /// What the item's header shows where an author would be, for an
+    /// item no one wrote: "Description", a file's name. Null for an item
+    /// whose header names its grid row's `author`, and draws its time and
+    /// handle from that row too.
     #[col(sql = "TEXT")]
-    pub author: Option<String>,
-    /// Who wrote it, as a handle (`Handle::as_str`), where the source
-    /// names one.
-    #[col(sql = "TEXT")]
-    pub author_handle: Option<String>,
-    /// When, as its header shows it: an RFC 3339 instant, `Z` where the
-    /// source named no clock, or a day.
-    #[col(sql = "TEXT")]
-    pub at: Option<String>,
-    /// Words the source says about the item beside its author (a review's
-    /// `APPROVED`): a JSON list of strings; null for none.
-    #[col(sql = "TEXT")]
-    pub tags: Option<String>,
+    pub heading: Option<String>,
     /// The item's own page at its source, its header's `↗`.
     #[col(sql = "TEXT")]
     pub link: Option<String>,
     /// The reactions on the item, in the order they are drawn: a JSON list
-    /// of [`Reaction`]. Null for none.
+    /// of [`ReactionRef`], each naming the reaction's grid row, which says
+    /// who reacted and how many. Null for none.
     #[col(sql = "TEXT")]
     pub reactions: Option<String>,
     /// How many replies the thread this item opens has upstream; null
@@ -125,27 +115,32 @@ impl ItemForm {
 }
 
 /// One reaction on an item, as its item draws it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reaction {
     /// The reaction's own uuid: its grid row, and its anchor in the item.
     pub uuid: String,
     pub emoji: String,
-    /// Who reacted, as the source shows them.
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Who reacted, as the source shows them; `None` for nobody named.
+    pub name: Option<String>,
     pub handle: Option<String>,
+    /// What is shown in place of a reactor where nobody is named ("3
+    /// people").
+    pub shown: Option<String>,
     /// How many reacted, where the source counts them and names nobody;
     /// one where `name` is who did.
-    #[serde(default = "one", skip_serializing_if = "is_one")]
     pub count: u32,
 }
 
-fn one() -> u32 {
-    1
-}
-
-fn is_one(count: &u32) -> bool {
-    *count == 1
+/// A reaction as `sections.reactions` keeps it: its grid row, and what
+/// that row cannot say. The row keeps its emoji only as a plain-text
+/// preview, which may not spell it as drawn.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReactionRef {
+    pub uuid: String,
+    pub emoji: String,
+    /// [`Reaction::shown`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<String>,
 }
 
 /// One person an item was addressed to, as the item names them.
@@ -201,16 +196,23 @@ pub fn labels_json(labels: &[String]) -> Option<String> {
 
 /// `reactions` as stored: `None` for none.
 pub fn reactions_json(reactions: &[Reaction]) -> Option<String> {
-    (!reactions.is_empty())
-        .then(|| serde_json::to_string(reactions).expect("a reaction always serializes"))
+    let refs: Vec<ReactionRef> = reactions
+        .iter()
+        .map(|r| ReactionRef {
+            uuid: r.uuid.clone(),
+            emoji: r.emoji.clone(),
+            shown: r.shown.clone(),
+        })
+        .collect();
+    (!refs.is_empty()).then(|| serde_json::to_string(&refs).expect("a reaction always serializes"))
 }
 
 /// `None` for a column this build cannot read.
-pub fn parse_reactions(json: &str) -> Option<Vec<Reaction>> {
+pub fn parse_reactions(json: &str) -> Option<Vec<ReactionRef>> {
     serde_json::from_str(json).ok()
 }
 
-/// `None` for a column this build cannot read. `tags` is read the same way.
+/// `None` for a column this build cannot read.
 pub fn parse_labels(json: &str) -> Option<Vec<String>> {
     serde_json::from_str(json).ok()
 }
@@ -246,26 +248,46 @@ mod tests {
         assert_eq!(ItemForm::parse("page"), None);
     }
 
+    /// A reaction is kept as its grid row's uuid, its emoji, and what is
+    /// shown in place of a reactor no one is named; the rest is its row's.
     #[test]
-    fn reactions_round_trip_and_none_is_null() {
-        let r = vec![Reaction {
+    fn a_reaction_is_kept_as_its_row_and_none_is_null() {
+        let spock = Reaction {
             uuid: "r1".into(),
             emoji: "🖖".into(),
-            name: "Spock".into(),
-            handle: None,
+            name: Some("Spock".into()),
+            handle: Some("email:spock@vulcan.test".into()),
+            shown: None,
             count: 1,
-        }];
-        let json = reactions_json(&r).unwrap();
-        assert_eq!(json, r#"[{"uuid":"r1","emoji":"🖖","name":"Spock"}]"#);
-        assert_eq!(parse_reactions(&json), Some(r.clone()));
-        let crowd = vec![Reaction {
-            name: "3 people".into(),
+        };
+        let crowd = Reaction {
+            uuid: "r2".into(),
+            name: None,
+            handle: None,
+            shown: Some("3 people".into()),
             count: 3,
-            ..r[0].clone()
-        }];
-        let json = reactions_json(&crowd).unwrap();
-        assert!(json.ends_with(r#""count":3}]"#), "{json}");
-        assert_eq!(parse_reactions(&json), Some(crowd));
+            ..spock.clone()
+        };
+        let json = reactions_json(&[spock, crowd]).unwrap();
+        assert_eq!(
+            json,
+            r#"[{"uuid":"r1","emoji":"🖖"},{"uuid":"r2","emoji":"🖖","shown":"3 people"}]"#
+        );
+        assert_eq!(
+            parse_reactions(&json),
+            Some(vec![
+                ReactionRef {
+                    uuid: "r1".into(),
+                    emoji: "🖖".into(),
+                    shown: None
+                },
+                ReactionRef {
+                    uuid: "r2".into(),
+                    emoji: "🖖".into(),
+                    shown: Some("3 people".into())
+                },
+            ])
+        );
         assert_eq!(reactions_json(&[]), None);
     }
 

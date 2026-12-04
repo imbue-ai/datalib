@@ -1,10 +1,12 @@
 //! An item's piece of a document as facts, and the one drawing of them.
 //!
-//! A renderer hands an item over as an [`Item`]; the render store keeps its
-//! facts in `sections`, and whatever reads the document draws the piece
-//! from them with [`Item::draw`], the function render drew it with. So
-//! nothing drawn around a body is stored, and what is read is what was
-//! rendered.
+//! A renderer hands an item over as an [`Item`]; the render store keeps in
+//! `sections` the facts its grid row does not hold, and whatever reads the
+//! document draws the piece from those and the rows ([`Item::of_row`])
+//! with [`Item::draw`], the function render drew it with. So nothing drawn
+//! around a body is stored, and what is read is what was rendered.
+
+use std::collections::HashMap;
 
 use datalib_handle::Handle;
 use datalib_schema::sections::{
@@ -27,14 +29,16 @@ pub struct Item {
     pub addressed: Vec<Addressee>,
     /// Where it is filed upstream.
     pub labels: Vec<String>,
-    /// Who wrote it, as shown; `None` for nobody.
+    /// Who wrote it, as shown, and as its grid row's `author` says; `None`
+    /// for nobody.
     pub author: Option<String>,
     /// Who wrote it, as a handle (`Handle::as_str`).
     pub author_handle: Option<String>,
     /// When: an RFC 3339 instant, `Z` for an unknown clock, or a day.
     pub at: Option<String>,
-    /// Words the source says beside the author (`APPROVED`, `reply`).
-    pub tags: Vec<String>,
+    /// What the header shows where an author would be, for an item no one
+    /// wrote: "Description", a file's name.
+    pub heading: Option<String>,
     /// The item's own page at its source.
     pub link: Option<String>,
     /// In the order they are drawn.
@@ -64,7 +68,7 @@ impl Item {
             author: None,
             author_handle: None,
             at: None,
-            tags: Vec::new(),
+            heading: None,
             link: None,
             reactions: Vec::new(),
             replies: None,
@@ -127,12 +131,14 @@ impl Item {
 
     fn header(&self) -> String {
         let handle = self.author_handle.as_deref().and_then(Handle::parse);
-        let tags: Vec<&str> = self.tags.iter().map(String::as_str).collect();
         MessageHeader {
-            author: self.author.as_deref().unwrap_or(""),
+            author: self
+                .author
+                .as_deref()
+                .or(self.heading.as_deref())
+                .unwrap_or(""),
             handle: handle.as_ref(),
             stamp: self.at.as_deref(),
-            tags: &tags,
             labels: &self.labels(),
             source_url: self.link.as_deref(),
             ..Default::default()
@@ -147,7 +153,8 @@ impl Item {
         }
     }
 
-    /// The item as the render store keeps it, at `seq` of `document_uuid`.
+    /// The item as the render store keeps it, at `seq` of `document_uuid`:
+    /// what its grid row does not hold.
     pub fn row(&self, document_uuid: &str, seq: i64, uuid: Option<String>) -> SectionRow {
         let count = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
         SectionRow {
@@ -157,10 +164,7 @@ impl Item {
             text: self.body.clone(),
             framed: false,
             form: Some(self.form.as_str().to_string()),
-            author: self.author.clone(),
-            author_handle: self.author_handle.clone(),
-            at: self.at.clone(),
-            tags: labels_json(&self.tags),
+            heading: self.heading.clone(),
             link: self.link.clone(),
             reactions: reactions_json(&self.reactions),
             replies: self.replies.map(|r| count(r.upstream)),
@@ -172,12 +176,35 @@ impl Item {
         }
     }
 
-    /// The item a row keeps. `None` for a row that keeps a piece whole,
-    /// or one in a form this build does not know.
-    pub fn of_row(row: &SectionRow) -> Option<Self> {
+    /// The item a row keeps, with who wrote it and when from its grid row
+    /// in `rows`, and each reaction from its own. `None` for a row that
+    /// keeps a piece whole, or one in a form this build does not know. A
+    /// reaction whose row is not in `rows` is not drawn.
+    pub fn of_row(row: &SectionRow, rows: &HashMap<String, RowFacts>) -> Option<Self> {
         let form = ItemForm::parse(row.form.as_deref()?)?;
-        let list = |json: &Option<String>| json.as_deref().and_then(parse_labels);
         let count = |n: Option<i64>| u64::try_from(n.unwrap_or(0)).unwrap_or(0);
+        let own = row.uuid.as_ref().and_then(|uuid| rows.get(uuid));
+        let reactions = row
+            .reactions
+            .as_deref()
+            .and_then(parse_reactions)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|r| {
+                let facts = rows.get(&r.uuid)?;
+                Some(Reaction {
+                    emoji: r.emoji,
+                    name: facts.author.clone(),
+                    handle: facts.author_handle.clone(),
+                    count: facts
+                        .item_count
+                        .and_then(|n| u32::try_from(n).ok())
+                        .unwrap_or(1),
+                    uuid: r.uuid,
+                    shown: r.shown,
+                })
+            })
+            .collect();
         Some(Self {
             form,
             body: row.text.clone(),
@@ -186,17 +213,17 @@ impl Item {
                 .as_deref()
                 .and_then(parse_addressed)
                 .unwrap_or_default(),
-            labels: list(&row.labels).unwrap_or_default(),
-            author: row.author.clone(),
-            author_handle: row.author_handle.clone(),
-            at: row.at.clone(),
-            tags: list(&row.tags).unwrap_or_default(),
-            link: row.link.clone(),
-            reactions: row
-                .reactions
+            labels: row
+                .labels
                 .as_deref()
-                .and_then(parse_reactions)
+                .and_then(parse_labels)
                 .unwrap_or_default(),
+            author: own.and_then(|r| r.author.clone()),
+            author_handle: own.and_then(|r| r.author_handle.clone()),
+            at: own.and_then(|r| r.created_at.clone()),
+            heading: row.heading.clone(),
+            link: row.link.clone(),
+            reactions,
             replies: row.replies.map(|upstream| Replies {
                 upstream: count(Some(upstream)),
                 held: count(row.replies_held),
@@ -204,6 +231,17 @@ impl Item {
             continues: row.continues,
         })
     }
+}
+
+/// What an item's grid row, or a reaction's, says that its piece draws.
+#[derive(Debug, Clone, Default, PartialEq, Eq, sqlx::FromRow)]
+pub struct RowFacts {
+    pub uuid: String,
+    pub author: Option<String>,
+    pub author_handle: Option<String>,
+    pub created_at: Option<String>,
+    /// How many reacted, on a reaction's row that names nobody.
+    pub item_count: Option<i64>,
 }
 
 /// A person named in an item: a chip where there is a handle this build
@@ -302,9 +340,10 @@ fn reaction_pills(reactions: &[Reaction]) -> Option<String> {
 }
 
 fn reactor(r: &Reaction) -> String {
+    let name = r.name.as_deref().or(r.shown.as_deref()).unwrap_or("");
     match r.handle.as_deref().and_then(Handle::parse) {
-        Some(h) => chip_link(&r.name, &h),
-        None => escape_md_inline(&r.name),
+        Some(h) => chip_link(name, &h),
+        None => escape_md_inline(name),
     }
 }
 
@@ -325,8 +364,53 @@ fn replies_line(replies: Replies) -> Option<String> {
 }
 
 #[cfg(test)]
+impl Item {
+    /// The grid rows this item's piece reads when it is drawn back, as
+    /// render writes them: its own as `uuid`, and each reaction's.
+    pub(crate) fn rows(&self, uuid: &str) -> HashMap<String, RowFacts> {
+        let own = RowFacts {
+            uuid: uuid.into(),
+            author: self.author.clone(),
+            author_handle: self.author_handle.clone(),
+            created_at: self.at.clone(),
+            ..RowFacts::default()
+        };
+        let reactions = self.reactions.iter().map(|r| RowFacts {
+            uuid: r.uuid.clone(),
+            author: r.name.clone(),
+            author_handle: r.handle.clone(),
+            item_count: r.name.is_none().then_some(i64::from(r.count)),
+            ..RowFacts::default()
+        });
+        std::iter::once(own)
+            .chain(reactions)
+            .map(|r| (r.uuid.clone(), r))
+            .collect()
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rows_of(item: &Item, uuid: &str) -> HashMap<String, RowFacts> {
+        item.rows(uuid)
+    }
+
+    fn read_back(item: &Item) -> Option<Item> {
+        Item::of_row(&item.row("doc", 0, Some("m1".into())), &rows_of(item, "m1"))
+    }
+
+    fn spock(uuid: &str, emoji: &str, name: &str) -> Reaction {
+        Reaction {
+            count: 1,
+            uuid: uuid.into(),
+            emoji: emoji.into(),
+            name: Some(name.into()),
+            handle: None,
+            shown: None,
+        }
+    }
 
     fn riker() -> Item {
         Item {
@@ -346,15 +430,8 @@ mod tests {
             author: Some("Will Riker".into()),
             author_handle: Some("email:riker@enterprise.starfleet".into()),
             at: Some("2364-04-11T09:00:00+01:00".into()),
-            tags: vec!["reply".into()],
             link: Some("https://example.invalid/m/1".into()),
-            reactions: vec![Reaction {
-                count: 1,
-                uuid: "r1".into(),
-                emoji: "🖖".into(),
-                name: "Spock".into(),
-                handle: None,
-            }],
+            reactions: vec![spock("r1", "🖖", "Spock")],
             replies: Some(Replies {
                 upstream: 3,
                 held: 1,
@@ -371,7 +448,6 @@ mod tests {
         let blocks: Vec<&str> = drawn.split("\n\n").collect();
         assert_eq!(blocks.len(), 6, "{drawn}");
         assert!(blocks[0].starts_with("## [Will Riker](mailto:riker@enterprise.starfleet "));
-        assert!(blocks[0].contains("<span class=\"msg-tag\">reply</span>"));
         assert!(blocks[0].contains("datetime=\"2364-04-11T09:00:00+01:00\""));
         assert!(blocks[0].contains(
             "</time> <span class=\"msg-labels\"><span class=\"msg-label\">Bridge &lt;crew&gt;</span> \
@@ -401,13 +477,6 @@ mod tests {
     /// link, and reactions are one pill per emoji naming who reacted.
     #[test]
     fn a_chat_message_continues_a_run_and_counts_its_reactions() {
-        let spock = |uuid: &str, emoji: &str, name: &str| Reaction {
-            count: 1,
-            uuid: uuid.into(),
-            emoji: emoji.into(),
-            name: name.into(),
-            handle: None,
-        };
         let item = Item {
             form: ItemForm::Chat,
             continues: true,
@@ -443,7 +512,48 @@ mod tests {
             ..item.clone()
         };
         assert!(first.draw().starts_with("## [Will Riker]"));
-        assert_eq!(Item::of_row(&item.row("doc", 0, None)), Some(item));
+        assert_eq!(read_back(&item), Some(item));
+    }
+
+    /// An item no one wrote shows its heading where an author would be,
+    /// and a reaction no one is named for shows how many reacted; both
+    /// are kept, since no row says them.
+    #[test]
+    fn a_heading_and_a_count_stand_where_no_one_is_named() {
+        let crowd = Reaction {
+            name: None,
+            shown: Some("3 people".into()),
+            count: 3,
+            ..spock("r2", "🖖", "")
+        };
+        let item = Item {
+            heading: Some("Custom instructions".into()),
+            reactions: vec![spock("r1", "🖖", "Spock"), crowd],
+            form: ItemForm::Chat,
+            ..Item::new(ItemForm::Message, "Engage.".into())
+        };
+        let drawn = item.draw();
+        assert!(drawn.starts_with("## Custom instructions"), "{drawn}");
+        assert!(drawn.contains("🖖 4<span"), "{drawn}");
+        assert!(drawn.contains("\">3 people</span>"), "{drawn}");
+        let row = item.row("doc", 0, Some("m1".into()));
+        assert_eq!(row.heading.as_deref(), Some("Custom instructions"));
+        assert_eq!(
+            row.reactions.as_deref(),
+            Some(r#"[{"uuid":"r1","emoji":"🖖"},{"uuid":"r2","emoji":"🖖","shown":"3 people"}]"#)
+        );
+        assert_eq!(read_back(&item), Some(item));
+    }
+
+    /// A reaction whose row the store does not hold is not drawn, rather
+    /// than drawn with nobody and nothing.
+    #[test]
+    fn a_reaction_without_its_row_is_not_drawn() {
+        let item = riker();
+        let mut rows = rows_of(&item, "m1");
+        rows.remove("r1");
+        let back = Item::of_row(&item.row("doc", 0, Some("m1".into())), &rows).unwrap();
+        assert!(back.reactions.is_empty());
     }
 
     /// A message with nothing but a header is its header; one with no
@@ -471,17 +581,19 @@ mod tests {
         );
     }
 
-    /// What the store keeps of an item is the item: read back, it draws
-    /// the same piece.
+    /// What the store keeps of an item, with its rows, is the item: read
+    /// back, it draws the same piece. Who wrote it and when are its row's,
+    /// not kept twice.
     #[test]
     fn an_item_round_trips_through_its_row() {
         let item = riker();
         let row = item.row("doc", 3, Some("m1".into()));
         assert!(!row.framed);
         assert_eq!(row.form.as_deref(), Some("message"));
-        assert_eq!(Item::of_row(&row), Some(item.clone()));
+        assert_eq!(row.heading, None);
+        assert_eq!(read_back(&item), Some(item.clone()));
         let event = Item::new(ItemForm::Event, "Worf joined".into());
-        assert_eq!(Item::of_row(&event.row("doc", 0, None)), Some(event));
+        assert_eq!(read_back(&event), Some(event));
     }
 
     /// A row kept whole, or in a form a newer build wrote, is no item.
@@ -489,9 +601,9 @@ mod tests {
     fn a_whole_piece_or_an_unknown_form_is_no_item() {
         let mut row = riker().row("doc", 0, None);
         row.form = None;
-        assert_eq!(Item::of_row(&row), None);
+        assert_eq!(Item::of_row(&row, &HashMap::new()), None);
         row.form = Some("page".into());
-        assert_eq!(Item::of_row(&row), None);
+        assert_eq!(Item::of_row(&row, &HashMap::new()), None);
     }
 
     #[test]

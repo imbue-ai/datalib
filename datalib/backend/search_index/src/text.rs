@@ -15,7 +15,7 @@ use crate::IndexSection;
 /// document was drawn with and draws it again when this moves;
 /// `text_tests::the_golden_draw_is_this_versions` fails when the drawing
 /// changes and this does not.
-pub const INDEX_TEXT_VERSION: u32 = 8;
+pub const INDEX_TEXT_VERSION: u32 = 9;
 
 /// One piece of a document as the render store keeps it, with the facts
 /// its item's row adds.
@@ -61,8 +61,6 @@ pub struct Facts {
 /// anyone searches for, and the title is already the prompt's frame.
 const PAGE_FACTS: &[(&str, &str)] = &[
     ("kind", "Kind"),
-    ("calendar", "Calendar"),
-    ("group", "Group"),
     ("project", "Project"),
     ("repo", "Repository"),
     ("pr_number", "Pull request"),

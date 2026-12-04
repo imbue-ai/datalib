@@ -81,9 +81,8 @@ const DOCUMENT_SIZE: Sql = sql!(
     "DELETE FROM document_sizes WHERE document_uuid = ?"
 );
 /// Every column of `sections`, in the order a `SectionRow` is read.
-const SECTION_COLUMNS: &str = "document_uuid, seq, uuid, text, framed, form, author, \
-     author_handle, at, tags, link, reactions, replies, replies_held, continues, addressed, \
-     labels, class";
+const SECTION_COLUMNS: &str = "document_uuid, seq, uuid, text, framed, form, heading, link, \
+     reactions, replies, replies_held, continues, addressed, labels, class";
 
 /// A kept section as [`IndexedMarkdownStore::kept_sections`] reads it.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
@@ -213,7 +212,7 @@ async fn put_sections(write_lock: &WriteLock, md: &RenderedDocument) -> Result<(
             sql_id!("etl.render.store.insert_section"),
             format!(
                 "INSERT INTO sections ({SECTION_COLUMNS}) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             ),
         )
         .query()
@@ -223,10 +222,7 @@ async fn put_sections(write_lock: &WriteLock, md: &RenderedDocument) -> Result<(
         .bind(&row.text)
         .bind(row.framed)
         .bind(&row.form)
-        .bind(&row.author)
-        .bind(&row.author_handle)
-        .bind(&row.at)
-        .bind(&row.tags)
+        .bind(&row.heading)
         .bind(&row.link)
         .bind(&row.reactions)
         .bind(row.replies)
@@ -284,10 +280,17 @@ type Pieces = (
     Vec<datalib_schema::sections::SectionRow>,
     Vec<datalib_schema::drawings::DrawingRow>,
     Vec<datalib_schema::folds::FoldRow>,
+    HashMap<String, crate::item::RowFacts>,
 );
 
+/// The pieces between `first` and `last` spelled.
+fn spelled((sections, drawn, folds, rows): &Pieces) -> Vec<crate::section::SpelledSection> {
+    crate::section::spell(sections, drawn, folds, rows)
+}
+
 /// The rows the store keeps of a document's pieces from place `first` to
-/// `last`, both included.
+/// `last`, both included, and the grid rows its items draw from: each
+/// item's own and each of its reactions'.
 async fn pieces_between(
     pool: &SqlitePool,
     document_uuid: &str,
@@ -295,7 +298,7 @@ async fn pieces_between(
     last: i64,
 ) -> Result<Pieces> {
     // The column list is a constant; every value is bound.
-    let sections = Sql::dynamic(
+    let sections: Vec<datalib_schema::sections::SectionRow> = Sql::dynamic(
         sql_id!("etl.render.store.read_sections_in_range"),
         format!(
             "SELECT {SECTION_COLUMNS} \
@@ -333,7 +336,33 @@ async fn pieces_between(
     .fetch_all(pool)
     .await
     .context("read a document's folds")?;
-    Ok((sections, drawn, folds))
+    let uuids: Vec<String> = sections
+        .iter()
+        .filter(|s| s.form.is_some())
+        .flat_map(|s| {
+            let reactions = s
+                .reactions
+                .as_deref()
+                .and_then(datalib_schema::sections::parse_reactions)
+                .unwrap_or_default();
+            s.uuid
+                .clone()
+                .into_iter()
+                .chain(reactions.into_iter().map(|r| r.uuid))
+        })
+        .collect();
+    let rows: Vec<crate::item::RowFacts> = sql!(
+        "etl.render.store.read_item_rows",
+        "SELECT uuid, author, author_handle, created_at, item_count FROM grid_rows \
+         WHERE uuid IN (SELECT value FROM json_each(?))"
+    )
+    .query_as()
+    .bind(serde_json::to_string(&uuids)?)
+    .fetch_all(pool)
+    .await
+    .context("read the rows of a document's items")?;
+    let rows = rows.into_iter().map(|r| (r.uuid.clone(), r)).collect();
+    Ok((sections, drawn, folds, rows))
 }
 
 pub fn path_for(rendered_root: &Path) -> PathBuf {
@@ -1430,7 +1459,7 @@ impl IndexedMarkdownStore {
             sql!(
                 "etl.render.store.read_kept_sections",
                 "SELECT s.document_uuid, s.seq, s.uuid, s.text, s.framed, s.addressed, \
-                        s.labels, COALESCE(g.author, s.author) AS author, \
+                        s.labels, COALESCE(g.author, s.heading) AS author, \
                         g.author_handle, g.created_at \
                  FROM sections s LEFT JOIN grid_rows g ON g.uuid = s.uuid \
                  WHERE s.document_uuid IN (SELECT value FROM json_each(?)) \
@@ -1452,12 +1481,11 @@ impl IndexedMarkdownStore {
         document_uuid: &str,
     ) -> Result<Option<Vec<crate::section::SpelledSection>>> {
         blocking(async {
-            let (sections, drawn, folds) =
-                pieces_between(&self.pool, document_uuid, 0, i64::MAX).await?;
-            if sections.is_empty() && drawn.is_empty() {
+            let pieces = pieces_between(&self.pool, document_uuid, 0, i64::MAX).await?;
+            if pieces.0.is_empty() && pieces.1.is_empty() {
                 return Ok(None);
             }
-            Ok(Some(crate::section::spell(&sections, &drawn, &folds)))
+            Ok(Some(spelled(&pieces)))
         })
     }
 
@@ -1520,10 +1548,9 @@ impl IndexedMarkdownStore {
             let Some(w) = window(&spans(len, &folds), ask, limit) else {
                 return Ok(Some(DocumentPage::default()));
             };
-            let (sections, drawn, folds) =
-                pieces_between(&self.pool, document_uuid, w.first, w.last).await?;
+            let pieces = pieces_between(&self.pool, document_uuid, w.first, w.last).await?;
             Ok(Some(DocumentPage {
-                sections: crate::section::spell(&sections, &drawn, &folds),
+                sections: spelled(&pieces),
                 before: w.before,
                 after: w.after,
                 from_top: w.first == 0,
