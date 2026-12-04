@@ -46,7 +46,7 @@ use crate::unsupported;
 /// v12: the account is one card under the source's `People`, and a Doc's
 ///     row no longer names it.
 /// v13: a comment thread with no quote is named for its first comment.
-pub const RENDER_VERSION: u32 = 13;
+pub const RENDER_VERSION: u32 = 14;
 
 pub const SOURCE_LABEL: &str = "Google Drive";
 
@@ -132,11 +132,12 @@ pub fn render_doc(
     let tree = file.tree(places, inputs);
     rows.extend(file.row(&text, &tree.file, &mut problems));
     let mut data_nodes = tree.data_nodes;
-    for t in &threads {
+    for (t, first) in threads.iter().zip(first_comment_indexes(&threads, &placed)) {
         let thread = file.thread_node(t, &tree.inside);
         rows.extend(comment_rows_of(
             &file,
             t,
+            first,
             &tree.inside,
             &tree.inside.below(&thread),
             &mut problems,
@@ -190,6 +191,21 @@ pub fn render_doc(
 /// on a list item waits for the end of its list, so the list stays one
 /// list; threads placed nowhere go at the end, under a heading of their
 /// own.
+/// Where each thread's first comment falls among the document's comments
+/// in the order [`interleave`] lays them out: by the block each follows,
+/// then those tied to no text.
+fn first_comment_indexes(threads: &[Thread], placed: &[Option<usize>]) -> Vec<i64> {
+    let mut in_page_order: Vec<usize> = (0..threads.len()).collect();
+    in_page_order.sort_by_key(|&k| (placed[k].is_none(), placed[k]));
+    let mut first = vec![0; threads.len()];
+    let mut next = 0;
+    for k in in_page_order {
+        first[k] = next;
+        next += threads[k].messages.len() as i64;
+    }
+    first
+}
+
 fn interleave(blocks: &[Block], threads: &[Thread], placed: &[Option<usize>]) -> Vec<Section> {
     let mut after: BTreeMap<usize, Vec<&Thread>> = BTreeMap::new();
     let mut unplaced: Vec<&Thread> = Vec::new();
@@ -401,6 +417,7 @@ impl FileFacts {
 fn comment_rows_of(
     file: &FileFacts,
     t: &Thread,
+    first: i64,
     in_file: &Lineage,
     in_thread: &Lineage,
     problems: &mut Vec<ProblemRow>,
@@ -430,7 +447,7 @@ fn comment_rows_of(
                 .modified_at(m.modified.clone())
                 .author(Some(m.author.clone()))
                 .author_handle(m.handle.as_ref().map(|h| h.as_str().to_string()))
-                .message_index(Some(i as i64))
+                .message_index(Some(first + i as i64))
                 .body(body)
                 .source_url(url.clone())
                 .upstream_id(Some(m.id.natural_key.clone()))
@@ -486,6 +503,25 @@ mod tests {
         let md = join(&interleave(&b, &t, &placed));
         let list = md.find("- Riker\n- Worf\n\n<details").expect(&md);
         assert!(md[list..].contains("</details>\n\nEnergize.\n"), "{md}");
+    }
+
+    /// The TNG Doc's three threads each numbered their first comment 0.
+    #[test]
+    fn comments_are_numbered_in_the_order_the_page_shows_them() {
+        let b = blocks(&[
+            ("Captain's log.", BlockKind::Plain),
+            ("Engage.", BlockKind::Plain),
+        ]);
+        let t = vec![
+            thread("src", "f#1", "not in the text"),
+            thread("src", "f#2", "Engage."),
+            thread("src", "f#3", "Captain's log."),
+        ];
+        let placed = comments::place(&t, &b);
+        assert_eq!(first_comment_indexes(&t, &placed), [2, 1, 0]);
+        let md = join(&interleave(&b, &t, &placed));
+        let at = |k: usize| md.find(&t[k].messages[0].id.uuid).expect(&md);
+        assert!(at(2) < at(1) && at(1) < at(0), "{md}");
     }
 
     #[test]
