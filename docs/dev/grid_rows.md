@@ -380,7 +380,9 @@ order ([the route](../user/applets.md#places)), off `data_nodes_places`,
 which only the grid index has (`data_nodes::TREE_INDEXES`). The keys
 that walk down the tree (`channel:`, `subject:`, `datalib_node_id:`)
 find the rows whose parent a container is off `grid_rows_by_parent`
-(`data_nodes::UNDER_INDEXES`). A container is **read together** (what a
+(`data_nodes::UNDER_INDEXES`). Their clause is an `OR` of the row's own
+uuid and its parent, which SQLite answers from two indexes, so it cannot
+name one; `dolt_backend_integration`'s plan test checks it is served. A container is **read together** (what a
 search groups by and the viewer opens: a thread, a chat, a page) or a
 **place** (what a person browses: a channel, a mailbox, a calendar), or
 both; `read_uuid` and `place_uuid` are the nearest container above the

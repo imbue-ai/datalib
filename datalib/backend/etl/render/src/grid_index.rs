@@ -2890,7 +2890,8 @@ pub async fn delete_documents(write_lock: &WriteLock, document_uuids: &[String])
 /// thousands of them.
 pub(crate) const DELETE_DOCUMENT_GRID_ROWS: Sql = sql!(
     "etl.render.grid.delete_grid_rows_of_documents",
-    "DELETE FROM grid_rows WHERE document_uuid IN (SELECT value FROM json_each(?)) RETURNING uuid"
+    "DELETE FROM grid_rows INDEXED BY grid_rows_by_document \
+     WHERE document_uuid IN (SELECT value FROM json_each(?)) RETURNING uuid"
 );
 const DELETE_DOCUMENT_NODES: Sql = sql!(
     "etl.render.grid.delete_nodes_of_documents",
@@ -2900,7 +2901,8 @@ const DELETE_DOCUMENT_NODES: Sql = sql!(
 pub(crate) const DELETE_DOCUMENTS: &[Sql] = &[
     sql!(
         "etl.render.grid.delete_edges_of_documents",
-        "DELETE FROM edges WHERE src_document_uuid IN (SELECT value FROM json_each(?))"
+        "DELETE FROM edges INDEXED BY edges_by_src_document \
+         WHERE src_document_uuid IN (SELECT value FROM json_each(?))"
     ),
     sql!(
         "etl.render.grid.delete_filings_of_documents",

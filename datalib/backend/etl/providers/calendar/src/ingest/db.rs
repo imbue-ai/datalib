@@ -152,7 +152,7 @@ impl RawDb {
     pub async fn ics_uids(&self, calendar_id: &str) -> Result<HashSet<String>> {
         let uids: Vec<String> = sql!(
             "calendar.list_ics_uids",
-            "SELECT uid FROM ics_objects WHERE calendar_id = ?"
+            "SELECT uid FROM ics_objects INDEXED BY ics_objects_by_href WHERE calendar_id = ?"
         )
         .query_scalar()
         .bind(calendar_id)
@@ -183,7 +183,8 @@ impl RawDb {
     ) -> Result<u64> {
         let ids: Vec<String> = sql!(
             "calendar.find_ics_objects_by_href",
-            "SELECT id FROM ics_objects WHERE calendar_id = ? AND href = ?"
+            "SELECT id FROM ics_objects INDEXED BY ics_objects_by_href \
+             WHERE calendar_id = ? AND href = ?"
         )
         .query_scalar()
         .bind(calendar_id)
@@ -268,13 +269,17 @@ impl RawDb {
         .context("select the calendar's calendly events")?;
         Self::delete_calendly_invitees(tx, &invitees).await?;
         let mut events = 0;
-        for table in ["ics_objects", "google_events", "calendly_events"] {
-            // Audited: `table` is one of the three literals above.
+        for (table, by_calendar) in [
+            ("ics_objects", "ics_objects_by_href"),
+            ("google_events", "google_events_by_calendar"),
+            ("calendly_events", "calendly_events_by_calendar"),
+        ] {
+            // Audited: `table` and `by_calendar` are the literals above.
             Sql::dynamic(
                 sql_id!("calendar.delete_event_sidecars_of_calendar"),
                 format!(
                     "DELETE FROM {table}_bookkeeping WHERE id IN \
-                 (SELECT id FROM {table} WHERE calendar_id = ?)"
+                 (SELECT id FROM {table} INDEXED BY {by_calendar} WHERE calendar_id = ?)"
                 ),
             )
             .query()
@@ -284,7 +289,7 @@ impl RawDb {
             .context("delete the calendar's event sidecars")?;
             events += Sql::dynamic(
                 sql_id!("calendar.delete_events_of_calendar"),
-                format!("DELETE FROM {table} WHERE calendar_id = ?"),
+                format!("DELETE FROM {table} INDEXED BY {by_calendar} WHERE calendar_id = ?"),
             )
             .query()
             .bind(calendar_id)
