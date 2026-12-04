@@ -1699,7 +1699,7 @@ impl IndexedMarkdownStore {
                         source_id: source_id.to_string(),
                         document_uuid: row.document_uuid,
                         key,
-                        title: name.unwrap_or_default(),
+                        title: datalib_search_index::text::title(name, &facts),
                         head: datalib_search_index::text::head(&pieces, &facts),
                         sections: datalib_search_index::text::draw(&pieces, &facts),
                     })
@@ -3150,6 +3150,60 @@ mod tests {
 
         st.remove_documents(&["a".to_string()]).unwrap();
         assert_eq!(kept(&st), vec![b]);
+        st.close();
+    }
+
+    /// A long email subject is the thread's name cut to a heading's length,
+    /// and the search index took that cut name as its title, so the words
+    /// past the cut found nothing. A document whose front matter has a
+    /// `title` is indexed under it; one with none, under its row's name.
+    #[test]
+    fn a_document_is_indexed_under_its_front_matter_title() {
+        use crate::front_matter::Front;
+        use crate::section::Section;
+        let td = tempfile::tempdir().unwrap();
+        let st = store(td.path());
+        let named = |id: &str, name: &str, front: Front| {
+            let row = GridRow::builder()
+                .uuid(id)
+                .kind(datalib_schema::kinds::Kind::new("Test"))
+                .name(name.to_string());
+            RenderedDocument {
+                rows: vec![row_of(row, id)],
+                sections: vec![Section::unkeyed("Tea, Earl Grey, hot.\n".into())],
+                text_hash_blake3: Some(format!("hash-{id}")),
+                front,
+                ..doc(id, "fp")
+            }
+        };
+        let cut = "Senior staff: the warp core breach drill moves to Thursday…";
+        let whole = "Senior staff: the warp core breach drill moves to Thursday, \
+                     bring the plasma flow figures";
+        st.put_document(&named(
+            "cut",
+            cut,
+            Front::new().name("name", cut).name("title", whole),
+        ))
+        .unwrap();
+        st.put_document(&named(
+            "short",
+            "Ten Forward",
+            Front::new().name("name", "Ten Forward"),
+        ))
+        .unwrap();
+        let titles: Vec<(String, String)> = st
+            .index_docs("src", &["cut".to_string(), "short".to_string()])
+            .unwrap()
+            .into_iter()
+            .map(|d| (d.document_uuid, d.title))
+            .collect();
+        assert_eq!(
+            titles,
+            [
+                ("cut".into(), whole.into()),
+                ("short".into(), "Ten Forward".into())
+            ]
+        );
         st.close();
     }
 

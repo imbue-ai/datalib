@@ -87,7 +87,9 @@ database per source, at
     (`etl/render/src/front_matter.rs`'s `Front`), which one function
     draws as the YAML block the document opens with. It says what the
     document is (its `name`, which is its row's, its provider, its ids,
-    its times as `created_at` and `modified_at`), so an exported file
+    its times as `created_at` and `modified_at`; and where chat-common
+    cut the name to a heading's length, the whole line as `title`, the
+    title the search index takes), so an exported file
     stands alone, and never where it sits: the source, an account, a
     channel, a calendar or an address book are the tree's (`data_nodes`
     below). Every renderer hands its front matter this way and its

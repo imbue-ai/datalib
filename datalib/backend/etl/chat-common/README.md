@@ -228,6 +228,11 @@ its first line and cut on a word near 90 characters, with an ellipsis
 sometimes names a chat with a whole message (ChatGPT does, for a chat
 nobody titled), and a name of a thousand characters is no name.
 
+When the cut drops words, the front matter keeps the whole first line as
+`title` beside the cut `name`, and the search index takes `title` as the
+document's title. An email's subject is in none of its messages, so
+without it the words past the cut could not be searched for.
+
 ## A chat's layout
 
 `RenderProfile::layout` says how a provider's documents are read. A
