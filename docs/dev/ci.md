@@ -200,7 +200,7 @@ shard's tests link is compiled in each shard that misses it in the
 cache, so the shards cost more runner-minutes than one job, not less.
 
 To rebalance, read each shard's `bazel test` step time and its `N
-processes: … processwrapper-sandbox` line (§"Reading a run"), and move
+processes: … linux-sandbox` line (§"Reading a run"), and move
 a package pattern from the slowest shard to the fastest.
 
 ## Two caches: contributor and release
@@ -399,8 +399,10 @@ The log is served only after the job finishes. The three `grep`ped
 lines are usually the whole diagnosis:
 
 - `N processes: A remote cache hit, B internal, C local, D
-  processwrapper-sandbox` — **`D` is the real signal**; sandboxed
-  actions are the ones that compiled or ran.
+  linux-sandbox` — **`D` is the real signal**; sandboxed actions are
+  the ones that compiled or ran. A test job that says
+  `processwrapper-sandbox` instead ran its tests with the network
+  ([`testing.md`](testing.md) §"Tests run with no network").
 - `Executed N out of M tests` — on a warm `main` this is 0.
 - `Critical Path` — read with care. On a saturated 4-vCPU runner it
   is mostly time an action spent *waiting for a slot*: in one 1664 s

@@ -227,8 +227,6 @@ function depth(l: Label): string {
 
 // ── Chips ──────────────────────────────────────────────────────────────
 
-const root = ref<HTMLElement | null>(null);
-
 /** Draw the chip of what `a` is about into `el`, once. */
 function chipInto(el: unknown, a: Annotation) {
   if (!(el instanceof HTMLElement) || el.dataset.drawn === a.target) return;
@@ -261,7 +259,7 @@ onBeforeUnmount(() => stop?.());
 </script>
 
 <template>
-  <div ref="root" class="annotations-card" @dblclick="onDblClick">
+  <div class="annotations-card" @dblclick="onDblClick">
     <p v-if="absent" class="annotations-muted">
       This library does not run the Annotations app. Turn it on in
       <b>Add data source</b> &rarr; Annotations app.

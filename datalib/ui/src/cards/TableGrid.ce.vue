@@ -496,6 +496,7 @@ function onBeforeEditCell(_e: SlickEventData, args: OnBeforeEditCellEventArgs) {
     return false;
   }
   editing = { item: args.item as T, field, before: readPath(args.item, field) };
+  return true;
 }
 
 function onCellChange(_e: SlickEventData, args: OnCellChangeEventArgs) {

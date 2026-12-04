@@ -215,7 +215,7 @@ class ChipWidget extends WidgetType {
   ) {
     super();
   }
-  eq(other: ChipWidget): boolean {
+  override eq(other: ChipWidget): boolean {
     return (
       chipKey(other.chip) === chipKey(this.chip) &&
       other.shown === this.shown &&
@@ -242,7 +242,7 @@ class DateWidget extends WidgetType {
   ) {
     super();
   }
-  eq(other: DateWidget): boolean {
+  override eq(other: DateWidget): boolean {
     return (
       other.value === this.value && other.selected === this.selected && other.view === this.view
     );
