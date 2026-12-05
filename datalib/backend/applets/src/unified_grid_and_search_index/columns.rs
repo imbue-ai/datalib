@@ -327,7 +327,8 @@ fn declared() -> Vec<ColumnSpec> {
                 "Where the row sits, top first, ending at the document it is in: a workspace, \
                  a channel and a thread; a project and its organization; a file's folders. \
                  Double-click the document to open it. Keep only keeps the rows under the \
-                 nearest; `channel:`, `project:`, `org:` and `account:` find one by name.",
+                 nearest; `channel:`, `project:`, `org:`, `account:` and `calendar:` find one \
+                 by name.",
             )
             .unsorted(),
         ColumnSpec::new("touched_at", "Touched", ColumnType::Datetime).describe(

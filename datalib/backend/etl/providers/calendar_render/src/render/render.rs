@@ -32,8 +32,9 @@ use super::{calendly, google, ics, ids};
 /// or "Last changed" the service wrote in `Z` kept it; 14 when the
 /// account became one card under the source's `People`; 15 when an
 /// event's node stopped naming the account its row does not; 16 when an
-/// account card with no name was called by its address, not `email:…`.
-pub const RENDER_VERSION: u32 = 16;
+/// account card with no name was called by its address, not `email:…`;
+/// 17 when a calendar's node became what `calendar:` finds.
+pub const RENDER_VERSION: u32 = 17;
 
 /// A calendar as its events need it.
 #[derive(Debug, Clone)]

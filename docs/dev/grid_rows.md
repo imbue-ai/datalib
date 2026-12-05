@@ -326,7 +326,7 @@ and its channel, a Claude organization and its project, an email
 account and its labels, a Google Takeout product, a Facebook inbox. A
 node's kind says which search key finds it (`Kind::found_by`, written
 as the node's `search_key`): `channel:`, `project:`, `org:` (also
-`org_name:`) and `account:` each keep the rows under a node of that
+`org_name:`), `account:` and `calendar:` each keep the rows under a node of that
 name and key (`unified_grid_and_search_index/src/under_node.rs`). The
 grid's In column reads the nodes above each row's document up
 `parent_uuid` when it reads the row, and stores nothing.

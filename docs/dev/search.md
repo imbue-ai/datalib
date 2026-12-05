@@ -136,7 +136,7 @@ The stamp puts a key's rows in the order the grid shows, `is_document` and
 `uuid` let the listing be answered without the row, and `source_id` lets
 the key beside `source:` be too. A key whose one value many rows share
 (`kind`, `change`, and the place, the parent and the document `at:`,
-`channel:`, `project:`, `org:`, `account:` and `subject:` read) ends in
+`channel:`, `project:`, `org:`, `account:`, `calendar:` and `subject:` read) ends in
 `source_id`; one whose
 value names one thing (`id`, `notion_page`) has few rows to read. Each is
 about 0.1 GB on a 1.2M-row index, `source_id` about 22 MB of it.
