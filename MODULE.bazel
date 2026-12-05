@@ -303,7 +303,9 @@ LIGHTROOM_DB_DIFF_COMMIT = "733187a5216ccf631a92969a8fc147a4885353df"
 # 12). //datalib/backend/dag:sample_upgrade_test upgrades each, and its
 # `SAMPLES` names each `@sample_library_<X_Y_Z>//file`. Releases before
 # the first to publish one have none.
-SAMPLE_LIBRARIES = []
+SAMPLE_LIBRARIES = [
+    ("0.59.0", "ba864c2c83a54491ab855939f5878bbff1811e87b5f62887c4a788b5e2c2be84"),
+]
 
 [
     http_file(
