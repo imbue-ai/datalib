@@ -7,9 +7,12 @@
 //! past them and writes none. A handle is named as its chip links to it
 //! ([`datalib_handle::Handle::to_uri`]), mostly in a scheme other apps
 //! follow (`mailto:`), so not every name starts `datalib:`. [`library`]
-//! names the Library tree's own areas.
+//! names the Library tree's own areas; [`file_link`] links a file on disk.
 
+pub mod file_link;
 pub mod library;
+
+pub use file_link::file_link;
 
 use datalib_handle::Handle;
 

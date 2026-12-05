@@ -318,7 +318,7 @@ folder.
 
 `grid_rows.source_url` names the document's file, because that is what
 the UI needs to reveal it in the platform file manager
-(`datalib_etl_render::file_link`): an absolute `file://` URL for a
+(`datalib_uri::file_link`): an absolute `file://` URL for a
 folder the config names by its absolute path, and
 `datalib:file/<path>` for one it names relative to the library. For an
 absolute folder, three things follow, all deliberate:

@@ -69,11 +69,10 @@ async fn read_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
         .account_id_override
         .clone()
         .unwrap_or_else(|| "local".to_string());
-    let server_url = format!("file://{}", opts.input_path.display());
     db.upsert_account(
         &AccountRow {
             id: account_id.clone(),
-            server_url: Some(server_url),
+            server_url: datalib_uri::file_link(&opts.input_path),
             ..Default::default()
         },
         found.now(),
@@ -358,6 +357,39 @@ mod tests {
             .fetch_one(db.pool())
             .await
             .unwrap()
+    }
+
+    /// Guards the account's address for a folder the config names from
+    /// the library's root (`sources/contacts`): it was `file://` and the
+    /// path as written, which reads `sources` as a host.
+    #[tokio::test]
+    async fn a_folder_named_from_the_library_is_linked_as_a_library_file() {
+        // A relative path is relative to the data root, a step's working
+        // directory. A test's is its runfiles root, where the fixture is.
+        let input = Path::new("datalib/backend/etl/providers/contacts/tests/fixtures/carddav_tng");
+        assert!(
+            input.is_dir(),
+            "no {} under {:?}",
+            input.display(),
+            std::env::current_dir()
+        );
+        let store = tempfile::tempdir().unwrap();
+        let db = RawDb::open(&store.path().join("c.doltlite_db"))
+            .await
+            .unwrap();
+        fetch(options(&db, input, test_cache().await))
+            .await
+            .unwrap();
+        let server_url: Option<String> = test_sql!("SELECT server_url FROM accounts")
+            .query_scalar()
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(
+            server_url.as_deref(),
+            Some("datalib:file/datalib/backend/etl/providers/contacts/tests/fixtures/carddav_tng")
+        );
+        db.close().await;
     }
 
     #[tokio::test]

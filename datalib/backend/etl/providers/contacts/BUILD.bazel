@@ -30,6 +30,7 @@ rust_library(
         "//datalib/backend/problems:datalib_problems",
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/time:datalib_time",
+        "//datalib/backend/uri:datalib_uri",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:base64",
         "@datalib_crates//:futures",
@@ -44,6 +45,7 @@ rust_library(
 rust_test(
     name = "contacts_unittests",
     size = "small",
+    data = [":tng_fixture"],
     crate = ":datalib_etl_contacts",
     edition = "2021",
     deps = [

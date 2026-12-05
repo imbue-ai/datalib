@@ -22,7 +22,7 @@ pub fn file_link(path: &Path) -> Option<String> {
             Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
         }
     }
-    datalib_uri::Name::file(&segments.join("/")).map(|name| name.write())
+    crate::Name::file(&segments.join("/")).map(|name| name.write())
 }
 
 #[cfg(test)]
@@ -60,8 +60,8 @@ mod tests {
         assert_eq!(url::Url::parse(&u).unwrap().to_file_path().unwrap(), p);
         let rel = file_link(Path::new("c/日本.pdf")).unwrap();
         assert_eq!(
-            datalib_uri::Name::parse(&rel),
-            Some(datalib_uri::Name::File {
+            crate::Name::parse(&rel),
+            Some(crate::Name::File {
                 path: "c/日本.pdf".into()
             })
         );

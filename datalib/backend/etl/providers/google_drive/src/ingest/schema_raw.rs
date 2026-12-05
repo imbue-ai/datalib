@@ -45,10 +45,12 @@ pub struct FileRow {
 }
 
 /// Fields of a listing entry that change between two reads of an
-/// unedited file: a freshly signed thumbnail URL every time, and
-/// avatar URLs now and then.
+/// unedited file: a freshly signed thumbnail URL every time, avatar URLs
+/// now and then, and `isAppAuthorized`, which says whether the app asking
+/// created or opened the file, not anything about the file.
 pub const FILE_VOLATILE_PATHS: &[dr::VolatilePath] = &[
     &["thumbnailLink"],
+    &["isAppAuthorized"],
     &["lastModifyingUser", "photoLink"],
     &["sharingUser", "photoLink"],
     &["owners", dr::EVERY_ELEMENT, "photoLink"],
@@ -300,4 +302,30 @@ pub fn full_ddl() -> Vec<String> {
         out.push(dr::bookkeeping_ddl_for(table));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Guards the bake's reset-and-re-download check: two Docs made for a
+    /// test listed `isAppAuthorized` true, then false after the reset,
+    /// with nothing else about them changed.
+    #[test]
+    fn the_app_being_authorized_does_not_move_the_content_payload() {
+        let doc = |authorized: bool| {
+            json!({
+                "id": "1TNGshortcuttarget",
+                "name": "Shortcut target",
+                "mimeType": "application/vnd.google-apps.document",
+                "version": "7",
+                "isAppAuthorized": authorized,
+            })
+        };
+        let (before, before_volatile) = dr::split_volatile(&doc(true), FILE_VOLATILE_PATHS);
+        let (after, after_volatile) = dr::split_volatile(&doc(false), FILE_VOLATILE_PATHS);
+        assert_eq!(before, after, "isAppAuthorized reached the content payload");
+        assert_ne!(before_volatile, after_volatile);
+    }
 }
