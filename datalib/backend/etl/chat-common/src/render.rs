@@ -71,7 +71,9 @@ pub const ENTITY_KIND_CONVERSATION: &str = "conversation";
 /// upstream id is still a `conversation` upstream, and a document that
 /// is part of a chat carries the chat's name.
 /// v32: kinds in Title Case; a chat's name is kept to one line.
-pub const LAYOUT_VERSION: u32 = 32;
+/// v33: a name the cut shortened keeps its whole line as the front
+/// matter's `title`.
+pub const LAYOUT_VERSION: u32 = 33;
 
 /// What every chat-common provider declares through
 /// `RenderProcessor::render_params`, merged with its own knobs: the
@@ -99,7 +101,7 @@ use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::item::{self, Item};
 use datalib_etl_render::message::{chip_link, timestamp_html};
 use datalib_etl_render::section::{msg_class, Section};
-use datalib_etl_render::title::{first_line_name, Title};
+use datalib_etl_render::title::{first_line, first_line_name, Title};
 use datalib_schema::grid_rows::GridRow;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
@@ -319,12 +321,23 @@ impl<'a> ChatRenderer<'a> {
 /// of its name read twice where the name holds it already ("WhatsApp ·
 /// WhatsApp user …0108").
 fn chat_heading(chat: &NormalizedChat) -> String {
-    chat.title.clone().unwrap_or_else(|| chat.display.clone())
+    chat.title.clone().unwrap_or_else(|| chat_name(chat))
+}
+
+/// A chat's name on its row, its node and its front matter: `display` kept
+/// to a line of a heading's length ([`first_line_name`]).
+fn chat_name(chat: &NormalizedChat) -> String {
+    first_line_name(&chat.display).unwrap_or_else(|| chat.display.clone())
+}
+
+/// The whole line [`chat_name`] was cut from, when the cut dropped words:
+/// an email's long subject is in no message, so search reads it here.
+fn chat_name_uncut(chat: &NormalizedChat) -> Option<&str> {
+    first_line(&chat.display).filter(|line| *line != chat_name(chat))
 }
 
 /// `chat` without its documents, its title and names without bidi
-/// controls ([`without_bidi_controls`]), and its name kept to a line of a
-/// heading's length ([`first_line_name`]): every page and row reads them
+/// controls ([`without_bidi_controls`]): every page and row reads them
 /// from here.
 fn chat_names_shown(chat: &NormalizedChat) -> NormalizedChat {
     let shown = |s: &Option<String>| s.as_deref().map(without_bidi_controls);
@@ -333,10 +346,7 @@ fn chat_names_shown(chat: &NormalizedChat) -> NormalizedChat {
         containers: chat.containers.clone(),
         filed_under: chat.filed_under.clone(),
         chat_uuid: chat.chat_uuid.clone(),
-        display: {
-            let display = without_bidi_controls(&chat.display);
-            first_line_name(&display).unwrap_or(display)
-        },
+        display: without_bidi_controls(&chat.display),
         title: shown(&chat.title),
         author: shown(&chat.author),
         external_id: chat.external_id.clone(),
@@ -533,7 +543,8 @@ fn report_missing_bytes(doc: &mut NormalizedDoc, blobs: &BlobBundle) {
 /// workspace, its channel) is the tree's to say, not the front matter's.
 fn front(profile: &RenderProfile, chat: &NormalizedChat, doc: &NormalizedDoc) -> Front {
     Front::new()
-        .name("name", &chat.display)
+        .name("name", chat_name(chat))
+        .name_if("title", chat_name_uncut(chat))
         .plain("provider", profile.provider)
         .text("source_label", &profile.source_label)
         .plain("document_uuid", &doc.document_uuid)
@@ -984,7 +995,7 @@ fn tree_of(
         }
     }
     let mut chat_node = DataNodeRow::new(md, &chat.chat_uuid, source_id, profile.chat_kind)
-        .named(Some(chat.display.clone()))
+        .named(Some(chat_name(chat)))
         .read_together();
     // A chat is a place when nothing above it is one, and when a key finds
     // its kind by name: a Claude project's page, in its organization.
@@ -1015,7 +1026,7 @@ fn tree_of(
         };
     }
     let mut part = DataNodeRow::new(md, md, source_id, profile.chat_kind)
-        .named(Some(chat.display.clone()))
+        .named(Some(chat_name(chat)))
         .read_together();
     let (kind, id) = upstream_of(profile, chat, doc);
     part.upstream_entity_kind = Some(kind);
@@ -1149,7 +1160,7 @@ fn build_grid_rows(
             )
             .max_by_key(|(ms, _)| *ms),
     );
-    let name = Some(chat.display.clone());
+    let name = Some(chat_name(chat));
     let (entity_kind, upstream_id) = upstream_of(profile, chat, doc);
     let bodies: Vec<String> = doc.items.iter().map(message_body).collect();
 
@@ -3408,6 +3419,68 @@ mod tests {
         assert_eq!(chat_heading(&chat), "WhatsApp user …0108");
         chat.title = Some("#bridge: Make it so.".to_string());
         assert_eq!(chat_heading(&chat), "#bridge: Make it so.");
+    }
+
+    /// An email's subject is its chat's name and is in none of its
+    /// messages, so when the name was cut to a heading's length, the words
+    /// past the cut could not be searched for. The front matter keeps the
+    /// whole line as `title`, which the search index takes as its title.
+    #[test]
+    fn a_cut_name_keeps_its_whole_line_in_the_front_matter() {
+        let front_of = |chat: NormalizedChat| -> (Vec<(String, String)>, Option<String>) {
+            let mut docs = Vec::new();
+            render_all(
+                &test_profile(),
+                &[chat],
+                "test",
+                "test/ingest",
+                &HashMap::new(),
+                &Progress::noop(),
+                &mut |doc| {
+                    docs.push(doc);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            let doc = docs.remove(0);
+            let facts = doc
+                .front
+                .facts()
+                .iter()
+                .map(|f| match &f.value {
+                    datalib_etl_render::front_matter::FrontValue::Name(v) => {
+                        (f.key.clone(), v.clone())
+                    }
+                    other => (f.key.clone(), format!("{other:?}")),
+                })
+                .filter(|(key, _)| key == "name" || key == "title")
+                .collect();
+            let name = doc
+                .rows
+                .iter()
+                .find(|r| r.is_document)
+                .and_then(|r| r.name.clone());
+            (facts, name)
+        };
+        let subject = "Senior staff: the warp core breach drill moves to Thursday, \
+                       bring the dilithium inventory and Geordi's plasma flow figures";
+        let mut chat = mk_chat();
+        chat.display = subject.to_string();
+        chat.title = Some(subject.to_string());
+        let (facts, name) = front_of(chat);
+        let cut = first_line_name(subject).unwrap();
+        assert!(cut.ends_with('…') && !cut.contains("plasma"), "{cut}");
+        assert_eq!(
+            facts,
+            [
+                ("name".into(), cut.clone()),
+                ("title".into(), subject.into())
+            ]
+        );
+        assert_eq!(name, Some(cut));
+
+        let (facts, _) = front_of(mk_chat());
+        assert_eq!(facts, [("name".into(), "Bridge Crew".into())]);
     }
 
     #[test]

@@ -33,9 +33,9 @@ pub struct Title<'a> {
 /// A conversation upstream never named gets titled after its first
 /// message — ChatGPT does this — so a page title can run to several
 /// hundred characters and push everything else off the screen. The
-/// full string is not lost: it goes in the `title` attribute, the
-/// frontmatter, and `grid_rows.name`, which is what
-/// search reads.
+/// full string is not lost: it goes in the `title` attribute, and a
+/// name cut to this length keeps its whole first line in the front
+/// matter's `title`, which is what search reads.
 const MAX_TITLE_CHARS: usize = 90;
 
 /// `(shown, full)` — `full` is `None` when nothing was cut.
@@ -111,14 +111,18 @@ pub fn first_line_name(text: &str) -> Option<String> {
 /// in a name of a heading's length: a Claude Code subagent keeps its
 /// " — subagent of …".
 pub fn first_line_name_before(text: &str, after: &str) -> Option<String> {
-    let line = text
-        .split([
-            '\n', '\r', '\u{2028}', '\u{2029}', '\u{85}', '\u{0b}', '\u{0c}',
-        ])
-        .map(str::trim)
-        .find(|l| !l.is_empty())?;
     let max = MAX_TITLE_CHARS.saturating_sub(after.chars().count());
-    Some(clamp(line, max).0)
+    Some(clamp(first_line(text)?, max).0)
+}
+
+/// The first non-blank line of `text`, trimmed and whole: what
+/// [`first_line_name`] cuts.
+pub fn first_line(text: &str) -> Option<&str> {
+    text.split([
+        '\n', '\r', '\u{2028}', '\u{2029}', '\u{85}', '\u{0b}', '\u{0c}',
+    ])
+    .map(str::trim)
+    .find(|l| !l.is_empty())
 }
 
 #[cfg(test)]
