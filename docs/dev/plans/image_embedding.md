@@ -102,8 +102,9 @@ again.
 ## 4. Decisions
 
 1. **Text moves to EmbeddingGemma 2 now**, before any image is
-   embedded. There is then one model and one query embedding, and never
-   two text models side by side.
+   embedded. Search then uses one model and one query embedding. The
+   old model's vectors stay on disk beside the new ones, in a file
+   named for their model, so the two can be compared (§5.1).
 2. **Images are embedded on this machine.** Modal is left out for
    images. Text keeps its Modal path.
 3. **Lightroom first, then blob rows, then email parts.**
@@ -118,10 +119,26 @@ again.
 
 ### 5.1 Vectors
 
-- **One vectors file per key**, with the key in the file's name and
-  its own row in `vector_file`. Text vectors and image vectors are in
-  separate files even though one model makes both, because an image
-  search reads only image vectors.
+- **One vectors file per key, with the model's name in the file's
+  name**, and its own row in `vector_file`. Text vectors and image
+  vectors are in separate files even though one model makes both,
+  because an image search reads only image vectors.
+- **Note to ourselves: the old and the new text vectors live side by
+  side.** The new model's vectors go into a file named for it, and the
+  old model's are kept, not swept, so the two can be compared on one
+  library. Three things follow:
+  1. Today's file, `vectors.<generation>.f16`, names no model. It is
+     renamed for the old model when the cache's shape changes, not
+     emptied.
+  2. The sweep keeps the files of a short list of models, not one.
+     When the comparison is done the old model leaves the list and its
+     file is deleted.
+  3. A text vector's hash is of its prompt. If the new model's prompt
+     format differs, the new chunks' hashes name no old vector, and the
+     old vectors cannot be joined to documents through
+     `search_chunks`. To settle in step 2: hash the chunk's text
+     without the prompt's framing, or keep the old model's chunk rows
+     beside the new.
 - **The text key** is the text model's file and SHA-256, as now.
 - **The image key** adds the vision file's SHA-256 and the image token
   budget, since either changes the vector. The whole library uses one
@@ -130,7 +147,7 @@ again.
   the model. A Lightroom preview's hash also covers its orientation
   code, because the same bytes turned another way are another image.
 - **The sweep** runs per key: it deletes a key's vectors that nothing
-  names, and whole files whose key this build does not use.
+  names, and whole files whose key is not on this build's list.
 
 ### 5.2 The embedder
 
@@ -218,13 +235,14 @@ through that table.
 
 ## 6. Existing data
 
-- **Text vectors**: the sweep already deletes vectors of any model but
-  the pinned one. After the upgrade every `embed` step runs again and
-  refills them; meanwhile keyword search is whole and search by meaning
-  is partial. Nothing is lost that cannot be made again.
+- **Text vectors**: after the upgrade every `embed` step runs again
+  and fills the new model's file; meanwhile keyword search is whole and
+  search by meaning is partial. The old model's vectors are kept beside
+  them until the comparison is done (§5.1), which costs their size on
+  disk: 1.5 KB a chunk.
 - **The inference cache's tables** change (a `vector_file` row per
-  key). A change to those tables already empties the cache, which costs
-  nothing more than the model change does.
+  key). A change to those tables empties the cache today; this one
+  needs a migration that keeps the old vectors and renames their file.
 - **Raw stores** do not change. The blob and part nodes are written by
   render, so they cost a re-render of the sources that have blobs.
 - **The `semantic:` cutoff** a person types keeps its meaning; its
@@ -241,11 +259,15 @@ through that table.
    - measure images a second, and try queries in several languages;
    - check that `previews.db` can be read while Lightroom has the
      catalog open.
-2. **Text on EmbeddingGemma 2**: the pins, the notice, the model's own
+2. **A vectors file per key, named for its model**, with the old
+   model's file kept (§5.1). This comes before the model changes, so
+   the old vectors are never swept.
+3. **Text on EmbeddingGemma 2**: the pins, the notice, the model's own
    prompt formats and context length, a new golden (today's parity test
    compares with qmd's answers for the old model), the cutoff, the
-   Docker image.
-3. **A vectors file per key, and image input in the embedder.**
+   Docker image. Then compare the two models' vectors on one library,
+   and drop the old model from the sweep's list. After that, image
+   input in the embedder.
 4. **Lightroom**: the previews crate, `embed_images`, search.
 5. **Blob nodes, then blob images.**
 6. **Email parts.**
