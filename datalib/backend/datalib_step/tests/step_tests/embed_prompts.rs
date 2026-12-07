@@ -3,7 +3,9 @@
 //! vector is the one the fixture's embed put in the inference cache for
 //! that hash. The cache may have been made on another device (Metal on a
 //! mac, the CPU on CI), and keeps each vector in half precision, so the
-//! two are held to a cosine, not to the bit.
+//! two are held to a cosine, not to the bit. Each line names the model
+//! under the key the cache files its vector by, though `--model` hands
+//! it the file by a name of its own.
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -94,8 +96,10 @@ async fn embed_prompts_gives_the_vectors_the_embed_step_cached() {
         .await
         .unwrap();
     cache.close().await;
+    let model = datalib_search_index::model_key();
     for ((hash, _), line) in prompts.iter().zip(&got) {
         assert_eq!(line["hash"], hash.as_str());
+        assert_eq!(line["model"], model.as_str(), "named by its sha256");
         let vector: Vec<f32> = serde_json::from_value(line["vector"].clone()).unwrap();
         assert_eq!(vector.len(), 768);
         let held = cached

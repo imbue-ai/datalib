@@ -277,10 +277,13 @@ const OPTIONS_ENV: &str = "DATALIB_MODAL_OPTIONS";
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum Reply {
+    /// `model` is the key of the model the Sandbox's `embed-prompts`
+    /// loaded, `None` from one that names none.
     Vector {
         hash: String,
         vector: Vec<f32>,
         cut: bool,
+        model: Option<String>,
     },
     /// A slice that failed twice: its prompts are still owed.
     Failed { failed: Vec<String>, error: String },
@@ -289,6 +292,30 @@ pub(crate) enum Reply {
     Sandbox { sandbox_ms: u64, ok: bool },
     /// Nothing could start.
     Fatal { fatal: String, sign_in: bool },
+}
+
+/// Whether a vector the driver brought back was made by `wanted`, the model
+/// this build files vectors under; when not, why, naming the model it was
+/// made by and what to do. The Sandboxes run the image this build's version
+/// names, the last release's on a build between releases, which embeds
+/// with that release's model.
+pub(crate) fn check_model(
+    got: Option<&str>,
+    wanted: &str,
+    image: &str,
+) -> std::result::Result<(), String> {
+    let made_by = match got {
+        Some(got) if got == wanted => return Ok(()),
+        Some(got) => format!("embedded with {got}"),
+        None => "named no model it embedded with, as a release before replies named one does"
+            .to_string(),
+    };
+    Err(format!(
+        "a Modal Sandbox on {image} {made_by}, not {wanted}, the model this build files \
+         vectors under, so none of that Sandbox's vectors were cached. A build between \
+         releases runs the last release's image, whose model may be another: set \
+         `{IMAGE_ENV}` to an image of this build, or take out `{PARAM}` to embed here"
+    ))
 }
 
 /// The Sandboxes a run started, as they ended.
@@ -476,19 +503,46 @@ mod tests {
 
     #[test]
     fn the_driver_replies_parse_by_shape() {
-        let v: Reply = serde_json::from_str(r#"{"hash":"h","vector":[0.5],"cut":false}"#).unwrap();
+        let v: Reply =
+            serde_json::from_str(r#"{"hash":"h","vector":[0.5],"cut":false,"model":"m@1"}"#)
+                .unwrap();
         assert_eq!(
             v,
             Reply::Vector {
                 hash: "h".into(),
                 vector: vec![0.5],
-                cut: false
+                cut: false,
+                model: Some("m@1".into()),
             }
         );
+        for unnamed in [
+            r#"{"hash":"h","vector":[0.5],"cut":false,"model":null}"#,
+            r#"{"hash":"h","vector":[0.5],"cut":false}"#,
+        ] {
+            let v: Reply = serde_json::from_str(unnamed).unwrap();
+            assert!(matches!(v, Reply::Vector { model: None, .. }), "{unnamed}");
+        }
         let f: Reply = serde_json::from_str(r#"{"failed":["a"],"error":"boom"}"#).unwrap();
         assert!(matches!(f, Reply::Failed { .. }));
         let x: Reply = serde_json::from_str(r#"{"fatal":"no","sign_in":true}"#).unwrap();
         assert!(matches!(x, Reply::Fatal { sign_in: true, .. }));
+    }
+
+    /// Only the model this build files under passes; another, or none,
+    /// is refused, naming what came, what was wanted and both ways out.
+    #[test]
+    fn a_vector_passes_only_from_the_model_this_build_files_under() {
+        let image = "ghcr.io/imbue-ai/datalib:0.59.0-cuda";
+        assert_eq!(check_model(Some("new@2"), "new@2", image), Ok(()));
+        for (got, says) in [
+            (Some("old@1"), "embedded with old@1"),
+            (None, "named no model"),
+        ] {
+            let err = check_model(got, "new@2", image).unwrap_err();
+            for want in [says, "not new@2", image, IMAGE_ENV, PARAM] {
+                assert!(err.contains(want), "{got:?}: wants {want}: {err}");
+            }
+        }
     }
 
     #[test]
