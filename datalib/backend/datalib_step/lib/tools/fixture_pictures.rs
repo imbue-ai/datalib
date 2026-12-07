@@ -1,5 +1,5 @@
-//! The TNG fixture's picture vectors. Embedding a picture loads a 555 MB
-//! image projector, so CI does not embed them: `update` embeds every
+//! The TNG fixture's picture vectors. The fixture's build does not embed
+//! its pictures, since its inputs change on every build: `update` embeds every
 //! picture of the groups named with the real model, through the step's own
 //! code, and writes `tests/fixtures/picture_vectors.tsv`, which is checked
 //! in; `replay` files those vectors in the root's inference cache through

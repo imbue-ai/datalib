@@ -240,9 +240,10 @@ text's).
 **The pictures' vectors are checked in**, in
 [`picture_vectors.tsv`](picture_vectors.tsv), one per picture of the
 fixture, keyed by the hash the `embed_images` step files it under.
-Embedding a picture loads a 555 MB image projector, which CI does not
-fetch, so `:ingested_tng_pictures` hands the step's own code the
-checked-in vectors in place of the model's
+Embedding a picture takes seconds on a CPU, and `rendered.tar` changes
+on every build of the fixture (its stamps do), so
+`:ingested_tng_pictures` does not embed: it hands the step's own code
+the checked-in vectors in place of the model's
 (`datalib/backend/datalib_step/lib/tools/fixture_pictures.rs`). It
 fails, naming the command below, when a picture of the fixture has no
 vector in the file, when the file holds one for a picture the fixture

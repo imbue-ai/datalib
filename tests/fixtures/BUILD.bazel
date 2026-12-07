@@ -667,8 +667,9 @@ genrule(
 )
 
 # The pictures' vectors, filed in the cache beside the text's. Embedding a
-# picture loads a 555 MB image projector, so CI does not: the vectors are
-# checked in, in picture_vectors.tsv, and this files them through the
+# picture takes seconds on a CPU, and this action's inputs change on every
+# sync of the fixture, so it does not embed: the vectors are checked in,
+# in picture_vectors.tsv, and this files them through the
 # `embed_images` step's own code, failing on a picture the file does not
 # hold. `bazelisk run :picture_vectors.update` embeds them again with the
 # real model; `:picture_vectors_test` (manual) checks the file against it.
@@ -904,7 +905,10 @@ py_test(
 # it built there, so it cannot rot unnoticed (scripts/lint_repo.py).
 build_test(
     name = "manual_targets_build",
-    targets = [":tng_fuzz_test"],
+    targets = [
+        ":picture_vectors_test",
+        ":tng_fuzz_test",
+    ],
 )
 
 # The TNG library `materialize_tng_root` lays down syncs: twice, with
