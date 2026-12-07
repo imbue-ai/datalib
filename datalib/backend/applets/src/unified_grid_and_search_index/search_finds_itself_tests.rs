@@ -373,9 +373,9 @@ async fn every_row_is_found_by_what_it_holds() {
 
 /// The same check over Lightroom, synced on its own
 /// (`//tests/fixtures:ingested_lightroom`): every photo key (`rating:`,
-/// `keyword:`, `pictured:`, `collection:`, `place:`, `caption:`, `with:`)
+/// `keyword:`, `pictured:`, `collection:`, `place:`, `camera:`, `with:`)
 /// finds exactly the photos holding the value, each caption typed as a
-/// phrase finds its photo, and a photo's own H3 cell finds it by `place:`
+/// phrase finds its photo's document, and a photo's own H3 cell finds it by `place:`
 /// and `near:`. Its root holds the grid index alone: there are no vectors
 /// to search by meaning.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -415,14 +415,31 @@ async fn every_lightroom_row_is_found_by_what_it_holds() {
     );
 }
 
+/// Each photo's caption, read from the photo the grid index keeps whole,
+/// with the photos that have it.
+async fn captions_of(root: &std::path::Path) -> BTreeMap<String, BTreeSet<String>> {
+    let mut grid = open_read_only(&datalib_runtime::layout::grid_index_db(root)).await;
+    let pairs: Vec<(String, String)> = test_sql!(
+        "SELECT photo_uuid, json_extract(photo_json, '$.caption') FROM source_photos \
+         WHERE json_extract(photo_json, '$.caption') IS NOT NULL"
+    )
+    .query_as()
+    .fetch_all(&mut grid)
+    .await
+    .unwrap();
+    grid.close().await.unwrap();
+    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (uuid, caption) in pairs {
+        out.entry(caption).or_default().insert(uuid);
+    }
+    out
+}
+
 /// Each caption, typed as a quoted phrase, finds its photo on the words.
 async fn by_its_caption_on_the_words(f: Arc<Fixture>) -> Findings {
     let s = index_over(&f.root).await;
     let mut found = Findings::default();
-    for ((kind, caption), holding) in terms_of(&f.root).await {
-        if kind != SearchTermKind::Caption.as_str() {
-            continue;
-        }
+    for (caption, holding) in captions_of(&f.root).await {
         let q = format!("{caption:?}");
         let got: HashSet<String> = every_uuid(&s, &q, Some(Part::Words))
             .await

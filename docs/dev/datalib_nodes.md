@@ -654,13 +654,15 @@ photo's own coordinates are in its `NormalizedPhoto` (`source_photos`). `place:<
 `near:<cell>` are ranges of this one indexed column, at any resolution
 (`datalib-step help search`).
 
-**A photo's document has no text.** Its render store keeps its rows and
-no markdown: the `photos` applet draws the photo from the
-`NormalizedPhoto` its document carries in `source_photos`
+**A photo is drawn by the `photos` applet.** The applet draws the photo
+from the `NormalizedPhoto` its document carries in `source_photos`
 (`datalib_photo_schema`), which the index copies whole. `/doc/<uuid>` answers such a document with its
-`image` and no text, and the document card hands it to the applet's
-card. The search index holds nothing for it, which is why a photo's
-caption is a `caption:` term.
+`image`, and the document card hands it to the applet's card. What
+search reads of it is its one section, a summary listing its title,
+caption, file, time taken, keywords, people, albums, place and rating
+(`lightroom_render/src/photo.rs::summary`): the keyword index and the
+embeddings take it as any document's text, so a caption's words are
+found by free text and no term holds them.
 
 ### `supplied_terms`
 

@@ -121,7 +121,8 @@ pub struct ParsedQuery<C: 'static = DatalibNodeColumn> {
     pub terms: Vec<FilterTerm<C>>,
     /// The words to rank by, space-separated, with no quotes: every bare,
     /// quoted and `+` word (`qmd:` and `qmd_vsearch:` being other
-    /// spellings). Empty when nothing is to be ranked: the filters are
+    /// spellings, and `caption:` a phrase). Empty when nothing is to be
+    /// ranked: the filters are
     /// then listed in order.
     pub free_text: String,
     pub semantic: Semantic,
@@ -164,6 +165,14 @@ impl<C: Column> ParsedQuery<C> {
                     } else {
                         t.value
                     };
+                    free_token(&typed, &mut terms, &mut free_terms);
+                }
+                // `caption:` read a photo's caption from the terms; it is
+                // now in the photo's document, so a saved `caption:` search
+                // is that phrase in the text.
+                datalib_query::Token::Term(t) if ranked && t.key == "caption" => {
+                    let not = if t.negate { "-" } else { "" };
+                    let typed = format!("{not}{}", datalib_query::quote(&t.value));
                     free_token(&typed, &mut terms, &mut free_terms);
                 }
                 datalib_query::Token::Term(t) => match field::<C>(&t.key, &t.value, terms_keys) {
@@ -779,6 +788,22 @@ mod tests {
         assert_eq!(q.free_text, "earl grey");
         assert_eq!(q.terms[0].field, Field::Text);
         assert_eq!(parse_query("qmd_vsearch:tea").free_text, "tea");
+    }
+
+    /// A saved `caption:` search is its value as a phrase in the text,
+    /// where a photo's caption now is.
+    #[test]
+    fn a_caption_is_a_phrase_in_the_text() {
+        let q = parse_query("caption:\"shore leave\" -caption:Risa");
+        assert_eq!(q.refusal(), None);
+        let text: Vec<(&str, bool)> = q
+            .terms
+            .iter()
+            .filter(|t| t.field == Field::Text)
+            .map(|t| (t.value.as_str(), t.negate))
+            .collect();
+        assert_eq!(text, [("shore leave", false), ("Risa", true)]);
+        assert_eq!(q.free_text, "shore leave");
     }
 
     /// An id or an address typed as free text is a filter on what a row

@@ -347,7 +347,8 @@ datalib/
                    over etl/files/src/fswalk.rs); five mirror a SQLite
                    file through etl/sqlite_mirror/; three render time
                    series (airvisual, yolink, garmin); lightroom renders
-                   a row per photo and writes no markdown. file_inventory,
+                   a row per photo and a short summary of it for
+                   search to read. file_inventory,
                    media, apple_photos and linear have no <p>_render.
     etl/sqlite_mirror/ the table-for-table SQLite→doltlite mirror engine.
     table/         `BulkUpsertable`, alone.

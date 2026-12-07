@@ -262,9 +262,17 @@ fn expand_search(
             for word in std::iter::once(&key).chain(&s.aliases) {
                 // `before:`, `after:` and `is:` are the search's own;
                 // `semantic:` and `qmd:` say how free text is searched on a
-                // ranked table.
-                if ["before", "after", "is", "semantic", "qmd", "qmd_vsearch"]
-                    .contains(&word.as_str())
+                // ranked table, and `caption:` is a phrase in it.
+                if [
+                    "before",
+                    "after",
+                    "is",
+                    "semantic",
+                    "qmd",
+                    "qmd_vsearch",
+                    "caption",
+                ]
+                .contains(&word.as_str())
                     || spelled.contains(word)
                 {
                     return Err(syn::Error::new(

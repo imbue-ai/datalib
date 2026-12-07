@@ -168,10 +168,6 @@ async fn the_golden_gate_photo_says_what_the_catalog_holds() {
         let cell = datalib_h3::parse(&cell.cell).unwrap();
         assert!(datalib_h3::finest_range(cell).contains(&located));
     }
-    assert_eq!(
-        terms(b, SearchTermKind::Caption),
-        [p.caption.clone().unwrap()]
-    );
     assert!(terms(b, SearchTermKind::Label).contains(&"Landmarks".to_string()));
 
     match &p.pictures {

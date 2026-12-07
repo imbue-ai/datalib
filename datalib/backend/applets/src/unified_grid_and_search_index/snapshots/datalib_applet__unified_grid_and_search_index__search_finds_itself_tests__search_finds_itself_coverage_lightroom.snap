@@ -24,8 +24,6 @@ source:
   checked: tng_lightroom 33
 terms: camera:
   checked: tng_lightroom 2
-terms: caption:
-  checked: tng_lightroom 2
 terms: collection:
   checked: tng_lightroom 10
 terms: from:

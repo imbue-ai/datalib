@@ -245,7 +245,7 @@ A person is found by the part they played:
 | `label:` (also `in:`, as Gmail writes `in:sent`) | (not a person) an email's labels and mailboxes; a photo's keywords (and the keywords above them), the people tagged in it and its albums; and what you filed under a label of your own, or a label inside it, in the Annotations app (below) |
 | `place:` | (not a person) where a photo was taken: a city or a landmark; or, given an [H3](https://h3geo.org) cell at any resolution (`place:86283082fffffff`), every row whose location falls in it |
 | `near:` | (not a person) given an H3 cell, every row in it or in one of its six neighbours: what the photo card's "photos in this area" writes. `place:` with a cell can miss a row just inside the cell's edge, because H3's coarse cells do not exactly hold their finer ones; `near:` never does, and also finds some rows just outside |
-| `caption:` | (not a person) a photo's caption. Free text finds it too, on the photo's page, unless the photo's source is in `not_searched` |
+| `caption:` | a phrase in the text, as if quoted: `caption:"shore leave"` finds what `"shore leave"` finds. A photo's caption is in its document, so free text finds it; the key is kept for searches saved with it |
 | `keyword:` (also `tag:`) | (not a person) a photo's keywords, and the keywords above them in the keyword tree |
 | `rating:` | (not a person) a photo's stars, and the stars you gave anything, `1` to `5`: `rating:4` exactly, or compared, `rating:>=3`, `rating:<2` (`>`, `>=`, `<`, `<=`). `-rating:*` is the unrated ones |
 | `pick:` | (not a person) `pick:up` or `pick:down`: a Lightroom photo picked or rejected, and what you gave a thumbs up or down |

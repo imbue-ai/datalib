@@ -2847,9 +2847,6 @@ export const CATALOG: CatalogEntry[] = [
     nameHint: "Lightroom catalog",
     wizard: true,
     applet: "photos",
-    // Download-only: a photo catalog isn't chat-shaped, so nothing is
-    // rendered and no render step is declared.
-    rendersDocuments: false,
     requiresOneOf: ["catalog.path", "backups.path"],
     intro:
       "Copies a Lightroom Classic catalog, with full history. Choose the catalog, the backups " +
@@ -2983,7 +2980,7 @@ export const CATALOG: CatalogEntry[] = [
     defaultName: "apple_photos",
     nameHint: "Photos library",
     wizard: true,
-    // Download-only, like lightroom: nothing is rendered.
+    // Download-only: nothing renders a photo from it yet.
     rendersDocuments: false,
     intro:
       "Copies the database inside your Photos library (database/Photos.sqlite), with full history.",

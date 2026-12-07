@@ -251,23 +251,35 @@ describe("buildSource", () => {
   // the Manage row counts problems the Problems card cannot show.
   it("writes no group when editing, and a render step for a download-only provider even when asked not to", () => {
     const out = buildSource({
-      entry: LIGHTROOM,
+      entry: APPLE_PHOTOS,
       group: "photos",
       name: "",
-      values: { "catalog.path": "~/cat.lrcat" },
+      values: { "library.path": "~/Pictures/Photos Library.photoslibrary" },
       withGroup: false,
       renders: false,
     });
     expect(out.groupBody).toBeNull();
     expect(out.stepsBody).toContain(
-      'id = "photos/render_markdown"\ncommand = "datalib-step run render_markdown lightroom"\n' +
+      'id = "photos/render_markdown"\ncommand = "datalib-step run render_markdown apple_photos"\n' +
         'network = "none"\ninputs = ["photos/ingest"]\nreads = "pinned"',
     );
-    // The download reaches its service; the render reaches nothing.
-    expect(out.stepsBody).toContain(
-      'id = "photos/ingest"\ncommand = "datalib-step run ingest lightroom"\nnetwork = "any"\n',
-    );
     expect(out.renderId).toBe("photos/render_markdown");
+  });
+
+  // A Lightroom photo is a document, so its render step is a choice, as
+  // any rendering source's is.
+  it("writes a Lightroom render step only when asked for one", () => {
+    const build = (renders: boolean) =>
+      buildSource({
+        entry: LIGHTROOM,
+        group: "photos",
+        name: "",
+        values: { "catalog.path": "~/cat.lrcat" },
+        withGroup: false,
+        renders,
+      });
+    expect(build(true).renderId).toBe("photos/render_markdown");
+    expect(build(false).stepsBody).not.toContain("photos/render_markdown");
   });
 
   // Each phase's fields land on its own step and nowhere else — a

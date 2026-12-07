@@ -146,7 +146,6 @@ pub const TERMS_KEYS: &[TermsKey] = &[
         cells: Cells::Near,
         ..plain("near", &[], &[Kind::Place])
     },
-    plain("caption", &[], &[Kind::Caption]),
     plain("keyword", &["tag"], &[Kind::Keyword]),
     // A face is not a handle: `pictured:` matches it by name, and so does
     // `with:`, which reads every person kind.

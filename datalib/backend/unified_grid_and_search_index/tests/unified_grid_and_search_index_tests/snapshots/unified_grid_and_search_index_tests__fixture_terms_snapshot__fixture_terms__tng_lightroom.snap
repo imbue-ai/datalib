@@ -78,7 +78,6 @@ expression: source.render()
   label: Quick Collection
   author: Data
   upstream_id: IMAGE-0101-PICARD
-  caption: The captain in his ready room, tea in hand.
   keyword: Bridge
   keyword: Crew
   keyword: Places
@@ -101,7 +100,6 @@ expression: source.render()
   place: Risa
   place: Suraya Bay
   place: Temtibi Lagoon
-  caption: Counselor Troi on shore leave.
   keyword: Crew
   pictured: Deanna Troi
   pictured: Guinan

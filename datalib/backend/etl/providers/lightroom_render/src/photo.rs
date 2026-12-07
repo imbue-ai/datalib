@@ -36,7 +36,8 @@ use crate::xmp::{self, XmpFields};
 /// v11: a photo's node is of its row's kind and named as its row is.
 /// v12: kinds in Title Case (`Lightroom Photo`).
 /// v13: camera and lens terms, for `camera:` and `lens:`.
-pub const RENDER_VERSION: u32 = 13;
+/// v14: no caption term: the caption is in the photo's document.
+pub const RENDER_VERSION: u32 = 14;
 
 /// The `time_zone:` term of a photo whose time was read as UTC for want
 /// of a zone.
@@ -235,7 +236,7 @@ fn datalib_node(
 /// above them; the people in it; its rating and its pick flag; its
 /// collections, each by
 /// its name, the sets above it and its whole path; its place names; its
-/// caption, title and Lightroom's own id; its camera and lens, which
+/// title and Lightroom's own id; its camera and lens, which
 /// `source_photos` keeps typed too; `time_zone:unknown` when its
 /// time was read as UTC. Its location is the row's own
 /// column, which `place:<cell>` reads. Keywords, people and albums are
@@ -273,12 +274,6 @@ pub fn terms(photo: &NormalizedPhoto, image: &ImageRow) -> Vec<SearchTerm> {
             .map(|w| term(SearchTermKind::Pick, w)),
     );
     out.extend(photo.place.names().map(place));
-    out.extend(
-        photo
-            .caption
-            .iter()
-            .map(|c| SearchTerm::new(SearchTermKind::Caption, c)),
-    );
     out.extend(
         [&photo.title, &photo.headline]
             .into_iter()

@@ -68,10 +68,8 @@ pub enum SearchTermKind {
     /// Where the row was: a place's name (a city, a landmark) or an H3
     /// cell it falls in. What `place:` finds a photo by.
     Place = 16,
-    /// The row's caption, where it has one apart from its body: a
-    /// photo's. What `caption:` finds it by, since a photo has no page
-    /// for free text to search.
-    Caption = 17,
+    // 17 was a photo's caption, which its document now holds for free
+    // text to find; a code is never given again.
     /// A keyword the row is tagged with, or one above it in its source's
     /// keyword tree: a photo's. What `keyword:` finds it by.
     Keyword = 18,
@@ -141,7 +139,6 @@ impl SearchTermKind {
             | SearchTermKind::Subject
             | SearchTermKind::Label
             | SearchTermKind::Place
-            | SearchTermKind::Caption
             | SearchTermKind::Keyword
             | SearchTermKind::Pictured
             | SearchTermKind::Collection
@@ -172,7 +169,6 @@ impl SearchTermKind {
             | SearchTermKind::Subject
             | SearchTermKind::Label
             | SearchTermKind::Place
-            | SearchTermKind::Caption
             | SearchTermKind::Keyword
             | SearchTermKind::Pictured
             | SearchTermKind::Rating
@@ -487,7 +483,6 @@ mod tests {
             SearchTermKind::Author,
             SearchTermKind::UpstreamId,
             SearchTermKind::Place,
-            SearchTermKind::Caption,
             SearchTermKind::Camera,
             SearchTermKind::Lens,
         ]
@@ -508,7 +503,6 @@ mod tests {
                 (SearchTermKind::Author, 11),
                 (SearchTermKind::UpstreamId, 15),
                 (SearchTermKind::Place, 16),
-                (SearchTermKind::Caption, 17),
                 (SearchTermKind::Camera, 24),
                 (SearchTermKind::Lens, 25),
             ]
