@@ -91,6 +91,7 @@ impl Phase {
             Some("unified_grid_and_search_index")
             | Some("time_series_index")
             | Some("embed")
+            | Some("embed_images")
             | Some("embedding_map") => Phase::Index,
             _ => Phase::Other,
         }
@@ -631,6 +632,7 @@ fn child_label(step: &WrittenStep, group_type: Option<&str>) -> String {
         Some("time_series_index") => "Time series index",
         Some("unified_grid_and_search_index") => "Grid and search index",
         Some("embed") => "Semantic indexing",
+        Some("embed_images") => "Semantic indexing of pictures",
         Some("embedding_map") => "Embedding map",
         Some(other) => other,
         None => "Step",

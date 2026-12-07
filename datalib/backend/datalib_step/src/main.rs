@@ -933,6 +933,10 @@ async fn run_function(
             index_steps::run_embed(data_root, &env, params, models_dir, emitter, &control.stop)
                 .await
         }
+        Function::EmbedImages => {
+            datalib_step_lib::embed_images::run(data_root, &env, models_dir, emitter, &control.stop)
+                .await
+        }
         Function::EmbeddingMap => {
             writes_the_index_tree(&env, &embedding_map::out_rel())?;
             embedding_map::run(data_root, now, emitter).await

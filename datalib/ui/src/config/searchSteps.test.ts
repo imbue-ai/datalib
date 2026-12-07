@@ -5,7 +5,13 @@
 
 import { describe, expect, it } from "vitest";
 
-import { listSteps, searchIndexingOf, setSearchSteps } from "./sourceSteps";
+import {
+  embedsPicturesOf,
+  listSteps,
+  searchIndexingOf,
+  setPictureSteps,
+  setSearchSteps,
+} from "./sourceSteps";
 
 const config = (type: string) => `[[groups]]
 id = "away-team"
@@ -67,5 +73,32 @@ describe("setSearchSteps", () => {
     expect(notSearched(back)).toBeUndefined();
     expect(back).not.toContain("not_searched");
     expect(searchIndexingOf(listSteps(back), "away-team")).toBe("keyword");
+  });
+});
+
+describe("setPictureSteps", () => {
+  /// A Lightroom source's pictures get a step of their own, reading the
+  /// index, under the one embedder lock; a source of another type gets
+  /// none, and leaving search takes the step away.
+  it("embeds a Lightroom source's pictures while it is searched", () => {
+    const out = setPictureSteps(config("lightroom"), "away-team", true);
+    const step = listSteps(out).find((s) => s.id === "away-team/embed_images");
+    expect(step?.inputs).toEqual(["unified_grid_and_search_index/unified_grid_and_search_index"]);
+    expect(out).toContain('command = "datalib-step run embed_images lightroom"');
+    expect(out).toMatch(/id = "away-team\/embed_images"(?:(?!\[\[)[\s\S])*locks = \["embedder"\]/);
+    expect(embedsPicturesOf(listSteps(out), "away-team")).toBe(true);
+    expect(setPictureSteps(out, "away-team", true)).toBe(out);
+
+    const off = setPictureSteps(out, "away-team", false);
+    expect(embedsPicturesOf(listSteps(off), "away-team")).toBe(false);
+
+    const unsearched = setSearchSteps(out, "away-team", "none");
+    expect(embedsPicturesOf(listSteps(unsearched), "away-team")).toBe(false);
+    expect(setPictureSteps(unsearched, "away-team", true)).toBe(unsearched);
+  });
+
+  it("gives a source of any other type no picture step", () => {
+    const text = config("email");
+    expect(setPictureSteps(text, "away-team", true)).toBe(text);
   });
 });

@@ -49,6 +49,7 @@ import {
   listSteps,
   paramsObject,
   patchSource,
+  picturesAllowed,
   seedFieldValues,
   slugify,
   stepIdFor,
@@ -133,6 +134,8 @@ const props = defineProps<{
     /// Which of its own search steps this source has today — the config's
     /// way of saying how free-text search reaches it.
     searchIndexing: SearchIndexing;
+    /// Whether it has an `embed_images` step today.
+    embedsPictures: boolean;
     /// The whole config as it was when the form opened.
     text: string;
   } | null;
@@ -173,6 +176,9 @@ const emit = defineEmits<{
       /// step's `not_searched`, out of free-text search; the grid itself
       /// is not a choice.
       searchIndexing: SearchIndexing;
+      /// Whether its pictures are embedded for search by meaning: an
+      /// `embed_images` step, for a type that has one (`picturesAllowed`).
+      embedPictures: boolean;
       /// The built-in applet the source offers (`CatalogEntry.applet`),
       /// and whether it is to be on. Null when the entry offers none.
       applet: { id: string; on: boolean } | null;
@@ -230,6 +236,16 @@ const renders = computed(
 const keywordWanted = ref(props.editing ? props.editing.searchIndexing !== "none" : true);
 const embedWanted = ref(
   props.editing ? props.editing.searchIndexing === "keyword_and_embed" : true,
+);
+
+/// Whether this source's pictures are embedded too. Off by default for a
+/// new source: a picture costs about ten seconds on four CPU cores, so a
+/// large catalog takes days. Only while the source is searched, since
+/// the index's sweep drops what is filed for one it does not search.
+const picturesWanted = ref(props.editing ? props.editing.embedsPictures : false);
+const pictures = computed(() => picturesAllowed(chosen.value?.type));
+const embedPictures = computed(
+  () => pictures.value && picturesWanted.value && searchIndexing.value !== "none",
 );
 
 /// How far into the search index this source goes: only as far as there is markdown to
@@ -1544,6 +1560,7 @@ function submit() {
     stepsBody: source.value.stepsBody,
     renderId: source.value.renderId,
     searchIndexing: searchIndexing.value,
+    embedPictures: embedPictures.value,
     applet: offeredApplet.value ? { id: offeredApplet.value.id, on: appletWanted.value } : null,
   });
 }
@@ -2568,6 +2585,22 @@ function submit() {
                         >
                           It reads the keyword index, so it needs that on.</template
                         >
+                      </small>
+                    </span>
+                  </label>
+                  <label v-if="pictures" class="wiz-choice">
+                    <input
+                      v-model="picturesWanted"
+                      type="checkbox"
+                      class="wiz-bool"
+                      :disabled="!renderWanted || !keywordWanted"
+                    />
+                    <span>
+                      Embed its pictures for search by meaning
+                      <small class="wiz-help">
+                        Step <code>{{ `${groupId || "…"}/embed_images` }}</code>. Reads the preview
+                        Lightroom drew of each photo; nothing leaves this computer. About ten
+                        seconds a picture on four CPU cores, so a large catalog takes days.
                       </small>
                     </span>
                   </label>

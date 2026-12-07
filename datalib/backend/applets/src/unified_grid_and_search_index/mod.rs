@@ -47,7 +47,7 @@ use datalib_etl_render::section::Node;
 use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::Within;
-use datalib_unified_grid_and_search_index::hits::index_state::DocReport;
+use datalib_unified_grid_and_search_index::hits::index_state::{DocReport, IndexStamp};
 use datalib_unified_grid_and_search_index::hits::{display_snippet, GridIndex, IndexSummary};
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery, Semantic};
 use datalib_unified_grid_and_search_index::repo::{DocRow, DynIndexRepo, EdgeRowOut};
@@ -723,7 +723,7 @@ async fn group_list(
         None
     } else {
         let head = s.repo.head().await.map_err(index)?;
-        let answer = ranked(s, q, parsed, head).await?;
+        let answer = ranked(s, q, parsed, head, vectors_stamp(s, parsed)).await?;
         Some(
             answer
                 .list
@@ -939,6 +939,7 @@ async fn search_results(
         sort: sort.to_vec(),
         within: within.to_vec(),
         at: s.repo.head().await.map_err(index)?,
+        vectors: vectors_stamp(s, parsed),
     };
     if let Some(list) = s.results.get(&key) {
         return Ok((list, key.at, None));
@@ -957,7 +958,7 @@ async fn search_results(
             .collect();
         (list, listing.at, true)
     } else {
-        let answer = ranked(s, q, parsed, key.at.clone()).await?;
+        let answer = ranked(s, q, parsed, key.at.clone(), key.vectors.clone()).await?;
         partial = answer.partial;
         let keep = answer.keep;
         let ranked = answer.list;
@@ -1005,6 +1006,13 @@ async fn search_results(
     Ok((list, at, partial))
 }
 
+/// The inference cache's file now, for a search with free text to rank by
+/// meaning; `None` for one with none, which reads no vector.
+fn vectors_stamp(s: &Index, parsed: &ParsedQuery) -> Option<IndexStamp> {
+    (!parsed.free_text.is_empty())
+        .then(|| IndexStamp::of(&datalib_runtime::layout::inference_cache_db(&s.root)))
+}
+
 /// A free-text search's ranked list, with the commit it was read at, whether
 /// it may be kept, and what part of the search could not answer.
 struct Ranked {
@@ -1025,12 +1033,14 @@ async fn ranked(
     q: &str,
     parsed: &ParsedQuery,
     at: Option<String>,
+    vectors: Option<IndexStamp>,
 ) -> Result<Ranked, SearchFailure> {
     let key = results::Key {
         q: q.to_string(),
         sort: Vec::new(),
         within: Vec::new(),
         at,
+        vectors,
     };
     let cached = |list, at| Ranked {
         list,
@@ -1079,8 +1089,9 @@ async fn ranked(
 type Ranking = Vec<(String, results::Hit)>;
 
 /// A search's one ranking: its words and, unless `semantic:off`, its
-/// meaning, each within the rows the search's filters keep, fused by
-/// reciprocal rank, one entry a document, cut once.
+/// meaning, of the text and of the pictures, each within the rows the
+/// search's filters keep, fused by reciprocal rank, one entry a document,
+/// cut once.
 ///
 /// A part that fails costs that part and says so, since the rest are still
 /// true matches and search by meaning has a model to wait for: the first
@@ -1097,8 +1108,11 @@ async fn fused_ranking(s: &Index, parsed: &ParsedQuery) -> Result<Answer, Search
         }
     };
     let words = part("words", words);
-    let meaning = part("meaning", meaning);
-    let rankings: [Ranking; 2] = [words, meaning];
+    let (text, pictures) = match meaning {
+        Ok(Meaning { text, pictures }) => (text, pictures),
+        Err(e) => (part("meaning", Err(e)), Vec::new()),
+    };
+    let rankings: [Ranking; 3] = [words, text, pictures];
     let partial = match failed {
         Some(failure) if rankings.iter().all(Vec::is_empty) => return Err(failure),
         Some(SearchFailure::Index(e)) => return Err(SearchFailure::Index(e)),
@@ -1182,24 +1196,50 @@ async fn word_hits(s: &Index, parsed: &ParsedQuery) -> Result<Vec<DocumentHit>, 
 /// `semantic:off`. Structured terms narrow the documents before any is
 /// scored, so a filter never empties a ranking cut too shallow to hold its
 /// rows. The search index's vectors, with the query embedded here.
-async fn meaning_ranking(s: &Index, parsed: &ParsedQuery) -> Result<Ranking, SearchFailure> {
+async fn meaning_ranking(s: &Index, parsed: &ParsedQuery) -> Result<Meaning, SearchFailure> {
     let Some(cutoff) = parsed.semantic.cutoff() else {
-        return Ok(Vec::new());
+        return Ok(Meaning::default());
     };
     let text = parsed.free_text.clone();
     if text.trim().is_empty() {
-        return Ok(Vec::new());
+        return Ok(Meaning::default());
     }
-    let mut hits = search_index_nearest(s, parsed, text).await?;
-    let found = hits.len();
-    hits.retain(|(_, h)| h.score >= cutoff);
+    let Nearest {
+        mut text,
+        mut pictures,
+    } = search_index_nearest(s, parsed, text).await?;
+    let found = (text.len(), pictures.len());
+    text.retain(|(_, h)| h.score >= cutoff);
+    pictures.retain(|(_, h)| h.score >= cutoff);
     tracing::info!(
-        found,
-        hits = hits.len(),
+        found = found.0,
+        hits = text.len(),
+        pictures_found = found.1,
+        pictures = pictures.len(),
         cutoff,
         "ranked a search by meaning"
     );
-    documents_of_hits(s, parsed, hits).await
+    Ok(Meaning {
+        text: documents_of_hits(s, parsed, text).await?,
+        pictures: documents_of_hits(s, parsed, pictures).await?,
+    })
+}
+
+/// A search's rankings by meaning: of the documents' text, and of their
+/// pictures. A picture is held to the text's cutoff: a caption is about
+/// 0.73 from its own picture and 0.57 from others
+/// (`datalib/backend/embedder/README.md`), on either side of it.
+#[derive(Default)]
+pub(super) struct Meaning {
+    pub(super) text: Ranking,
+    pub(super) pictures: Ranking,
+}
+
+/// The documents nearest a query: at their text's chunks, and at their
+/// pictures.
+struct Nearest {
+    text: Vec<DocumentHit>,
+    pictures: Vec<DocumentHit>,
 }
 
 fn embedding_failed(e: anyhow::Error) -> SearchFailure {
@@ -1210,7 +1250,7 @@ async fn search_index_nearest(
     s: &Index,
     parsed: &ParsedQuery,
     text: String,
-) -> Result<Vec<DocumentHit>, SearchFailure> {
+) -> Result<Nearest, SearchFailure> {
     let started = std::time::Instant::now();
     let embedder = s.local_embedder.clone();
     let query = tokio::task::spawn_blocking(move || embedder.embed(&text))
@@ -1222,20 +1262,30 @@ async fn search_index_nearest(
     let among = keyed.as_deref().map(|k| &k.kept);
     let narrowed = started.elapsed();
     let scope = search_scope(s).await?;
-    let hits = s
-        .held_vectors
-        .nearest(&s.root, &query, Some(scope.as_slice()), among, RANK_DEPTH)
+    let held = &s.held_vectors;
+    let scope = Some(scope.as_slice());
+    let hits = held
+        .nearest(&s.root, &query, scope, among, RANK_DEPTH)
         .await
         .map_err(embedding_failed)?
         .ok_or(SearchFailure::NoIndex)?;
+    let pictures = held
+        .nearest_images(&s.root, &query, scope, among, RANK_DEPTH)
+        .await
+        .map_err(embedding_failed)?
+        .unwrap_or_default();
     tracing::info!(
         embed_ms = embedded.as_millis() as u64,
         narrow_ms = (narrowed - embedded).as_millis() as u64,
         score_ms = (started.elapsed() - narrowed).as_millis() as u64,
         among = among.map(|a| a.len()),
+        pictures = pictures.len(),
         "scored the search index's vectors"
     );
-    Ok(hits)
+    Ok(Nearest {
+        text: hits,
+        pictures,
+    })
 }
 
 /// What the structured terms keep of each document they reach: the rows
@@ -1354,7 +1404,9 @@ async fn ranked_rows(
     depth: usize,
 ) -> Result<Vec<SearchRow>, SearchFailure> {
     let head = s.repo.head().await.map_err(index)?;
-    let list = ranked(s, q, parsed, head).await?.list;
+    let list = ranked(s, q, parsed, head, vectors_stamp(s, parsed))
+        .await?
+        .list;
     let uuids: Vec<String> = list.iter().take(depth).map(|e| e.uuid.clone()).collect();
     s.repo.rows_by_uuids(&uuids).await.map_err(index)
 }
@@ -3474,6 +3526,7 @@ mod tests {
     pub(super) enum Part {
         Words,
         Meaning,
+        Pictures,
     }
 
     pub(super) async fn search_part(
@@ -3488,7 +3541,8 @@ mod tests {
         let (parsed, _) = with_people(&s.root, q, parsed).await.unwrap();
         let ranking = match part {
             Part::Words => words_ranking(s, &parsed).await,
-            Part::Meaning => meaning_ranking(s, &parsed).await,
+            Part::Meaning => meaning_ranking(s, &parsed).await.map(|m| m.text),
+            Part::Pictures => meaning_ranking(s, &parsed).await.map(|m| m.pictures),
         };
         let answered = async {
             let list: Vec<results::Entry> = ranking?
@@ -3588,6 +3642,7 @@ mod tests {
             sort: Vec::new(),
             within: Vec::new(),
             at: Some(at.clone()),
+            vectors: None,
         };
         assert!(
             s.results.get(&key).is_some(),
