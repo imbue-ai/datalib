@@ -330,8 +330,8 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
             "one who left is still named: {md}"
         );
         let parent = |d: &RenderedDocument| {
-            d.data_nodes
-                .iter()
+            d.nodes()
+                .into_iter()
                 .find(|n| n.uuid == d.document_uuid)
                 .and_then(|n| n.parent_uuid.clone())
         };

@@ -199,7 +199,7 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
     db.close().await;
 
     assert!(
-        md.data_nodes.iter().all(|n| !n.is_place),
+        md.data_nodes.is_empty() && md.rows.iter().all(|r| !r.is_place),
         "a Doc carries no folder: {:?}",
         md.data_nodes
     );
@@ -386,8 +386,9 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
     .unwrap();
     // kind, name, is a place, read together, parent
     type Role<'a> = (&'a str, Option<&'a str>, bool, bool, Option<&'a str>);
-    let roles: Vec<Role> = md
-        .data_nodes
+    assert_eq!(md.data_nodes, [], "each node is a row");
+    let nodes: Vec<_> = md.rows.iter().filter(|r| r.owner_uuid.is_some()).collect();
+    let roles: Vec<Role> = nodes
         .iter()
         .map(|n| {
             (
@@ -421,7 +422,7 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
             ),
         ]
     );
-    assert_eq!(md.data_nodes[1].uuid, thread);
+    assert_eq!(nodes[1].uuid, thread);
     let at: Vec<(Option<&str>, Option<&str>, Option<&str>)> = md
         .rows
         .iter()

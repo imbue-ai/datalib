@@ -320,8 +320,9 @@ fn render_one(
         modified_at: t.doc_modified_at.as_deref(),
     };
     let folders = grid_rows::folders(source_id, doc_uuid, &t.rel_path, &t.path_ids);
-    let rows = grid_rows::rows_for_document(source_id, &meta, &page_rows, &folders.at);
+    let mut rows = grid_rows::rows_for_document(source_id, &meta, &page_rows, &folders.at);
     let node = grid_rows::document_node(source_id, &meta, &folders.at);
+    rows[0].set_node(&node);
 
     RenderedDocument {
         text_hash_blake3: None,
@@ -336,7 +337,7 @@ fn render_one(
         sections,
         edges: Vec::new(),
         contact: None,
-        data_nodes: vec![node],
+        data_nodes: Vec::new(),
         filings: folders.filings,
         photos: Vec::new(),
         problems,

@@ -352,8 +352,9 @@ fn a_task_sits_in_its_section_its_parent_and_its_project() {
     let refit = ids::project("todoist", REFIT).uuid;
     let section = ids::section("todoist", "6SecEngineering").uuid;
     let data_nodes: Vec<(&str, Option<&str>, bool, bool)> = doc
-        .data_nodes
+        .rows
         .iter()
+        .filter(|r| r.owner_uuid.is_some())
         .map(|n| {
             (
                 n.uuid.as_str(),
@@ -362,6 +363,14 @@ fn a_task_sits_in_its_section_its_parent_and_its_project() {
                 n.is_place,
             )
         })
+        .chain(doc.data_nodes.iter().map(|n| {
+            (
+                n.uuid.as_str(),
+                n.parent_uuid.as_deref(),
+                n.read_together,
+                n.is_place,
+            )
+        }))
         .collect();
     // The project above is its own document, so this one carries only
     // its own node, pointing at it.

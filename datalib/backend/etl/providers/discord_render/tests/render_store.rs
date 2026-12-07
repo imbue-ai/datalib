@@ -188,13 +188,11 @@ async fn each_conversation_is_a_document_and_declares_what_it_read() {
     // The thread sits in the channel, which sits in the server. Each is
     // emitted once, and the thread's document carries only its own node.
     let thread = doc(&r, THREAD);
-    let places: Vec<Option<String>> = thread.data_nodes.iter().map(|n| n.name.clone()).collect();
+    let nodes = thread.nodes();
+    let places: Vec<Option<String>> = nodes.iter().map(|n| n.name.clone()).collect();
     assert_eq!(places, [Some("Warp core".to_string())]);
     let bridge_uuid = ids::channel("discord", BRIDGE).uuid;
-    assert_eq!(
-        thread.data_nodes[0].parent_uuid.as_deref(),
-        Some(bridge_uuid.as_str())
-    );
+    assert_eq!(nodes[0].parent_uuid.as_deref(), Some(bridge_uuid.as_str()));
     let mut containers = r.containers.clone();
     containers.sort();
     assert_eq!(

@@ -577,10 +577,11 @@ fn combine(a: DiffStatus, b: DiffStatus) -> DiffStatus {
     }
 }
 
-/// The nodes a diff document carries: its own, and the ones inside it (a
-/// Google Doc's comment), from either side. The containers above it are
-/// emitted on their own instead ([`containers_above`]), each with how
-/// what lies under it differs.
+/// The nodes a diff document carries beside its rows: the ones inside it
+/// (a Google Doc's comment), from either side. Its own node is its row,
+/// which the diff's rows keep; the containers above it are emitted on
+/// their own instead ([`containers_above`]), each with how what lies
+/// under it differs.
 fn nodes_inside(
     document_uuid: &str,
     to: Option<&Collected>,
@@ -588,12 +589,12 @@ fn nodes_inside(
 ) -> Vec<DataNodeRow> {
     let mut out: Vec<DataNodeRow> = Vec::new();
     for side in [to, from].into_iter().flatten() {
-        let held = &side.md.data_nodes;
+        let all = side.md.nodes();
         let by_uuid: HashMap<&str, &DataNodeRow> =
-            held.iter().map(|n| (n.uuid.as_str(), n)).collect();
+            all.iter().map(|n| (n.uuid.as_str(), n)).collect();
         let inside = |node: &DataNodeRow| {
             let mut at = Some(node.uuid.as_str());
-            for _ in 0..=held.len() {
+            for _ in 0..=all.len() {
                 match at {
                     Some(uuid) if uuid == document_uuid => return true,
                     Some(uuid) => at = by_uuid.get(uuid).and_then(|n| n.parent_uuid.as_deref()),
@@ -602,7 +603,7 @@ fn nodes_inside(
             }
             false
         };
-        for node in held.iter().filter(|n| inside(n)) {
+        for node in side.md.data_nodes.iter().filter(|n| inside(n)) {
             if !out.iter().any(|n| n.uuid == node.uuid) {
                 out.push(node.clone());
             }
@@ -663,9 +664,9 @@ fn known_nodes(to: &Side, from: &Side) -> HashMap<String, Known> {
             let Some(provider) = Provider::parse(&row.provider) else {
                 continue;
             };
-            for node in &md.data_nodes {
+            for node in md.nodes() {
                 known.entry(node.uuid.clone()).or_insert_with(|| Known {
-                    node: node.clone(),
+                    node,
                     provider,
                     source_label: row.source_label.clone(),
                     render_unit_key: md
@@ -944,10 +945,11 @@ mod tests {
         );
     }
 
-    /// A document carries its own node and those inside it, from either
-    /// side; the containers above it are left to `containers_above`.
+    /// A document carries the nodes inside it, from either side, however
+    /// deep; its own node is its row, and the containers above it are left
+    /// to `containers_above`.
     #[test]
-    fn a_document_carries_its_own_node_and_what_is_inside_it() {
+    fn a_document_carries_what_is_inside_it() {
         let node = |uuid: &str, parent: Option<&str>| {
             DataNodeRow::new("doc", uuid, "s", datalib_schema::kinds::Kind::new("Node")).under(
                 &datalib_schema::data_nodes::Lineage {
@@ -956,6 +958,15 @@ mod tests {
                 },
             )
         };
+        let own = GridRow::builder()
+            .node(&node("doc", Some("book")))
+            .provider(Provider::Test)
+            .source_label("S")
+            .is_document(true)
+            .body("b".to_string())
+            .document_uuid(Some("doc".to_string()))
+            .build()
+            .unwrap();
         let collected = |nodes: Vec<DataNodeRow>| Collected {
             md: RenderedDocument {
                 text_hash_blake3: None,
@@ -964,7 +975,7 @@ mod tests {
                 upstream_cursor: None,
                 render_unit_key: None,
                 render_version: 1,
-                rows: vec![],
+                rows: vec![own.clone()],
                 sections: vec![],
                 front: Default::default(),
                 edges: vec![],
@@ -976,14 +987,9 @@ mod tests {
             },
             sections: vec![],
         };
-        let to = collected(vec![
-            node("book", None),
-            node("doc", Some("book")),
-            node("comment", Some("doc")),
-        ]);
+        let to = collected(vec![node("book", None), node("comment", Some("doc"))]);
         let from = collected(vec![
             node("book", None),
-            node("doc", Some("book")),
             node("gone", Some("comment-gone")),
             node("comment-gone", Some("doc")),
         ]);
@@ -991,7 +997,7 @@ mod tests {
             .into_iter()
             .map(|n| n.uuid)
             .collect();
-        assert_eq!(uuids, ["doc", "comment", "gone", "comment-gone"]);
+        assert_eq!(uuids, ["comment", "gone", "comment-gone"]);
     }
 
     #[test]

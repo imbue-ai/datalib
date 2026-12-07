@@ -373,13 +373,11 @@ for a row inside a document is that document. `id:` is the row's
 Every row sits in a tree of **containers**: the chat, thread, channel,
 page, calendar, folder or label it lives in. A container is a **data
 node**, and a document is one kind of data node: one that has markdown.
-A render store holds its source's nodes in its `data_nodes` table, by
-uuid. The grid index holds every source's, and has no such table: there
-a node is its own `grid_rows` row, with four columns no other row fills
-(`data_nodes::NODE_COLUMNS`): `owner_uuid`, `search_key`,
-`read_together` and `is_place`. `owner_uuid` is null on a row that is no
-node, and is what tells the two apart. Each node is filed under its
-**owner**:
+A render store holds its source's nodes and the grid index every
+source's, the same way: a node is a `grid_rows` row, with four columns
+no other row fills: `owner_uuid`, `search_key`, `read_together` and
+`is_place`. `owner_uuid` is null on a row that is no node, and is what
+tells the two apart. Each node is filed under its **owner**:
 
 1. **A document owns its own node**: a thread, a chat, a page, a PDF, a
    photo, under its own uuid.
@@ -396,8 +394,8 @@ node, and is what tells the two apart. Each node is filed under its
 3. **A document carries no copy of a container above it.** A container
    is emitted on its own, as above, or is a document of its own (a
    Notion page, a Todoist project, a Claude project, a contact group's
-   card, a sub-agent's session), and a document carries its own node
-   alone, pointing at the one above it; chat-common and contact-common
+   card, a sub-agent's session), and a document's own node is its row,
+   pointing at the one above it; chat-common and contact-common
    carry no container that owns itself. A container known only from the
    documents under it (a ChatGPT project, a Claude project the store
    holds no row of) is listed through an expression index on the raw
@@ -414,15 +412,13 @@ node, and is what tells the two apart. Each node is filed under its
    owns itself under its uuid, and emitting a node replaces the document
    of its uuid, so a container that turns from one into the other is
    never held twice.
-5. **A node and its row say the same.** Where a document holds a node
-   that is also one of its rows (its own node, a comment thread that is
-   its first comment), the two are one row of the index, so they must
-   agree on every column both have: kind, name, parent, sort key, read
-   and place, upstream kind, id and account. A render and the index both
-   refuse a document whose node and row disagree, naming the column
-   (`node_differs_from_its_row` in `grid_index/page.rs`).
-   `GridRowBuilder::node` builds a row from its node, so a renderer says
-   these once.
+5. **A node that is a row of its document is that row.** A document's
+   own node, or a comment thread that is its first comment, is written
+   once, as the row: `GridRowBuilder::node` builds a row from its node,
+   and `GridRow::set_node` puts a node on a row already built.
+   `RenderedDocument::data_nodes` holds only the nodes that are none of
+   its rows, and a store refuses a document that carries a node there
+   beside a row of the same uuid (`grid_index/page.rs`).
 
 What a source emits is its own to say, and the choice follows what a
 person sees upstream. Email lists every account and mailbox, an empty
@@ -483,18 +479,19 @@ filed under it, and its own document when it is one, off
 
 **Every container is a row.** Most are already a document's row: a
 thread or a chat is the document that holds its messages, under the
-same uuid, and the index writes the node's four columns on that row.
-The rest (a Slack channel or workspace, an email label or account, a
-folder, a project, a calendar, an address book) are written by the
-`unified_grid_and_search_index` step from the render store's
-`data_nodes`, one row per container: its `kind`, its `name`, its place
-in the tree and its upstream id, and no author, time or text
-(`etl/render/src/grid_index/nodes.rs`). A node that owns itself gets its
-row when the index applies it, with the `provider` and `source_label`
-its render store's `rendered_nodes` row gives; a node a document holds
-gets its owner's document row's. Such a row has no `document_uuid`,
-because it is no document's: it is kept while its node is, and deleted
-with it, by its owner (`grid_rows_node_rows`). So a container's uuid
+same uuid, and that row carries the node's four columns. The rest (a
+Slack channel or workspace, an email label or account, a folder, a
+project, a calendar, an address book) get a row of their own, one per
+container: its `kind`, its `name`, its place in the tree and its
+upstream id, and no author, time or text
+(`etl/render/src/grid_index/nodes.rs`). The render store writes it with
+the document that holds the node, or when the node is emitted on its
+own, and the `unified_grid_and_search_index` step copies it into the
+index. A node that owns itself takes the `provider` and `source_label`
+its `rendered_nodes` row gives; a node a document holds takes its owner's
+document row's. Such a row has no `document_uuid`, because it is no
+document's: it is kept while its node is, and deleted with it, by its
+owner (`grid_rows_node_rows`, in both stores). So a container's uuid
 opens a row like any other.
 
 ### `preview`, `body_hash_blake3`
