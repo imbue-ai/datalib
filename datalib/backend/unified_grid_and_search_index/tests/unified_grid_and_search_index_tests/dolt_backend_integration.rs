@@ -3,7 +3,7 @@
 use datalib_query::table::SearchTable;
 use datalib_schema::data_nodes::PLACE_INDEX;
 use datalib_schema::data_nodes::UNDER_INDEXES;
-use datalib_schema::grid_rows::{GridRow, GridRowColumn, INDEXES as GRID_INDEXES};
+use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn, INDEXES as GRID_INDEXES};
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
 use datalib_sql::{test_sql, test_sql_id, Sql};
@@ -55,15 +55,15 @@ pub(crate) async fn copy_problems(writer: &sqlx::SqlitePool, root: &Path) {
 /// The INSERT the index itself uses, from the derived column list, so the
 /// load-time columns (`touched_at_utc`, `source_id`, …) are computed as
 /// the step computes them and the test cannot drift from the DDL.
-pub(crate) async fn insert_rows(writer: &sqlx::SqlitePool, rows: &[GridRow]) {
-    let columns = std::iter::once(GridRow::ID_COLUMN)
-        .chain(GridRow::TYPED_COLUMNS.iter().copied())
+pub(crate) async fn insert_rows(writer: &sqlx::SqlitePool, rows: &[DatalibNode]) {
+    let columns = std::iter::once(DatalibNode::ID_COLUMN)
+        .chain(DatalibNode::TYPED_COLUMNS.iter().copied())
         .collect::<Vec<_>>();
     let placeholders = vec!["?"; columns.len()].join(", ");
     let sql = Sql::dynamic(
         test_sql_id!(),
         format!(
-            "INSERT INTO grid_rows ({}) VALUES ({placeholders})",
+            "INSERT INTO datalib_nodes ({}) VALUES ({placeholders})",
             columns.join(", ")
         ),
     );
@@ -76,12 +76,12 @@ pub(crate) async fn insert_rows(writer: &sqlx::SqlitePool, rows: &[GridRow]) {
 }
 
 /// A document row: a chat, filed under `source`.
-fn chat_row(uuid: &str, source: &str) -> GridRow {
+fn chat_row(uuid: &str, source: &str) -> DatalibNode {
     chat_row_at(uuid, source, "2026-04-01T10:00:00+00:00")
 }
 
-fn chat_row_at(uuid: &str, source: &str, created_at: &str) -> GridRow {
-    let row = GridRow::builder()
+fn chat_row_at(uuid: &str, source: &str, created_at: &str) -> DatalibNode {
+    let row = DatalibNode::builder()
         .uuid(uuid)
         .provider(Provider::Claude)
         .kind(datalib_schema::kinds::Kind::new("Chat"))
@@ -94,7 +94,7 @@ fn chat_row_at(uuid: &str, source: &str, created_at: &str) -> GridRow {
         .document_uuid(Some(uuid.to_string()))
         .build()
         .expect("a valid chat row");
-    GridRow {
+    DatalibNode {
         source_id: Some(source.to_string()),
         ..row
     }
@@ -140,7 +140,7 @@ async fn an_index_reads_as_empty_until_filled_and_is_refused_in_another_shape() 
         .unwrap()
         .is_empty());
     assert!(repo
-        .grid_row_refs_for_documents(&["c-1".into()])
+        .datalib_node_refs_for_documents(&["c-1".into()])
         .await
         .unwrap()
         .is_empty());
@@ -190,7 +190,7 @@ async fn a_hit_finds_the_rows_of_its_document_and_no_others() {
     commit(&writer, "rows").await;
 
     let refs = repo
-        .grid_row_refs_for_documents(&["week-12".to_string()])
+        .datalib_node_refs_for_documents(&["week-12".to_string()])
         .await
         .unwrap();
     let uuids: Vec<&str> = refs.iter().map(|r| r.uuid.as_str()).collect();
@@ -207,7 +207,7 @@ async fn dolt_repo_round_trip_search_and_chat_meta() {
     let writer = writer(&root).await;
 
     commit(&writer, "schema").await;
-    let message = GridRow::builder()
+    let message = DatalibNode::builder()
         .uuid("m-1")
         .provider(Provider::Claude)
         .kind(datalib_schema::kinds::Kind::new("User Input"))
@@ -426,7 +426,7 @@ async fn a_key_suggests_its_values_most_rows_first() {
     let values = |q: &'static str, typed: &'static str| {
         let repo = &repo;
         async move {
-            repo.value_counts(&parse_query(q), GridRowColumn::Author, typed)
+            repo.value_counts(&parse_query(q), DatalibNodeColumn::Author, typed)
                 .await
                 .unwrap()
         }
@@ -473,13 +473,13 @@ async fn a_row_the_step_has_not_committed_is_not_served() {
 
     let mut tx = writer.begin().await.unwrap();
     let row = chat_row("c-1", "chats");
-    let columns = std::iter::once(GridRow::ID_COLUMN)
-        .chain(GridRow::TYPED_COLUMNS.iter().copied())
+    let columns = std::iter::once(DatalibNode::ID_COLUMN)
+        .chain(DatalibNode::TYPED_COLUMNS.iter().copied())
         .collect::<Vec<_>>();
     let sql = Sql::dynamic(
         test_sql_id!(),
         format!(
-            "INSERT INTO grid_rows ({}) VALUES ({})",
+            "INSERT INTO datalib_nodes ({}) VALUES ({})",
             columns.join(", "),
             vec!["?"; columns.len()].join(", ")
         ),
@@ -541,7 +541,7 @@ async fn every_wire_field_survives_the_round_trip() {
     let writer = writer(&root).await;
     commit(&writer, "schema").await;
 
-    let row = GridRow::builder()
+    let row = DatalibNode::builder()
         .uuid("row-1")
         .provider(Provider::Claude)
         .kind(datalib_schema::kinds::Kind::new("Chat"))
@@ -557,12 +557,9 @@ async fn every_wire_field_survives_the_round_trip() {
         .message_index(Some(0))
         .body("Stardate 47988.1")
         .source_url(Some("https://claude.ai/chat/row-1".to_string()))
-        .git_sha(Some("abc123".to_string()))
         .upstream_id(Some("row-1".to_string()))
         .upstream_entity_kind(Some("conversation".to_string()))
         .upstream_account(Some("org-1701".to_string()))
-        .notion_page_uuid(Some("page-1".to_string()))
-        .notion_block_uuid(Some("block-1".to_string()))
         .document_uuid(Some("row-1".to_string()))
         .byte_size(Some(4096))
         .item_count(Some(7))
@@ -571,13 +568,13 @@ async fn every_wire_field_survives_the_round_trip() {
         .unwrap();
     // The builder has no setters for these: the writer files a row under
     // its source, and a diff marks a finished row.
-    let row = GridRow {
+    let row = DatalibNode {
         source_id: Some("claude-api".to_string()),
         diff_status: Some("modified".to_string()),
         diff_changed_columns: Some("text".to_string()),
         ..row
     };
-    let org = GridRow::builder()
+    let org = DatalibNode::builder()
         .uuid("org-1701")
         .provider(Provider::Claude)
         .kind(datalib_schema::kinds::Kind::new("Claude Organization"))
@@ -585,14 +582,14 @@ async fn every_wire_field_survives_the_round_trip() {
         .name(Some("Starfleet".to_string()))
         .build()
         .unwrap();
-    let org = GridRow {
+    let org = DatalibNode {
         source_id: Some("claude-api".to_string()),
         ..org
     };
     insert_rows(&writer, &[row, org]).await;
     // The chat under an organization, so the nodes above it are read too.
     test_sql!(
-        "UPDATE grid_rows SET owner_uuid = uuid, \
+        "UPDATE datalib_nodes SET owner_uuid = uuid, \
          parent_uuid = iif(uuid = 'row-1', 'org-1701', NULL), \
          search_key = iif(uuid = 'org-1701', 'org', NULL), is_place = (uuid = 'org-1701')"
     )
@@ -696,7 +693,7 @@ async fn every_filter_key_is_served_by_an_index() {
             .await
             .expect("create");
     }
-    let key_queries: Vec<(String, bool)> = GridRow::KEYS
+    let key_queries: Vec<(String, bool)> = DatalibNode::KEYS
         .iter()
         .map(|k| (format!("{}:x", k.key), SCANS.contains(&k.key)))
         .collect();
@@ -715,7 +712,7 @@ async fn every_filter_key_is_served_by_an_index() {
         // unfiltered grid may do it.
         let served = if q.is_empty() {
             plan.iter().any(|d| {
-                d.starts_with("SCAN grid_rows USING") && d.contains("grid_rows_by_touched")
+                d.starts_with("SCAN datalib_nodes USING") && d.contains("nodes_by_touched")
             })
         } else {
             searched_index(&plan).is_some()
@@ -760,8 +757,8 @@ async fn every_filter_key_is_served_by_an_index() {
         let plan = plan_of(&writer, &q).await;
         let by_location = plan
             .iter()
-            .filter(|d| d.starts_with("SEARCH grid_rows"))
-            .all(|d| d.contains("INDEX grid_rows_by_h3 "));
+            .filter(|d| d.starts_with("SEARCH datalib_nodes"))
+            .all(|d| d.contains("INDEX nodes_by_h3 "));
         match searched_index(&plan) {
             Some(index) if by_location => {
                 used.insert(index.to_string());
@@ -782,9 +779,9 @@ async fn every_filter_key_is_served_by_an_index() {
     ] {
         let plan = plan_of(&writer, &q).await;
         let index = if q.starts_with("at:") {
-            "grid_rows_in_document"
+            "nodes_in_document"
         } else {
-            "grid_rows_by_parent"
+            "nodes_by_parent"
         };
         if !plan.iter().any(|d| d.contains(&format!("INDEX {index} "))) {
             unserved.push(format!("{q:?} (not served by {index}): {plan:?}"));
@@ -817,7 +814,7 @@ async fn every_filter_key_is_served_by_an_index() {
 
 /// Keys whose one value names one thing, so few rows: their index needs no
 /// `source_id`, because the rows read for it are few.
-const NAMES_ONE_THING: &[&str] = &["id", "notion_page"];
+const NAMES_ONE_THING: &[&str] = &["id"];
 
 /// What may stand beside a source and one other key.
 const BESIDE: &[&str] = &[
@@ -836,9 +833,9 @@ const AT_ARMS: &[(Arms, Option<&str>)] = {
         Arms { held, filed, own }
     }
     &[
-        (arms(true, false, false), Some("grid_rows_by_place")),
-        (arms(false, true, false), Some("grid_rows_in_document")),
-        (arms(false, false, true), Some("grid_rows_in_document")),
+        (arms(true, false, false), Some("nodes_by_place")),
+        (arms(false, true, false), Some("nodes_in_document")),
+        (arms(false, false, true), Some("nodes_in_document")),
         (arms(true, true, false), None),
         (arms(true, false, true), None),
         (arms(false, true, true), None),
@@ -857,13 +854,13 @@ fn statements_of(
         (
             "groups",
             (
-                group_sql("grid_rows", &where_sql, &[GridRowColumn::Author]),
+                group_sql("datalib_nodes", &where_sql, &[DatalibNodeColumn::Author]),
                 params,
             ),
         ),
     ];
     if within.is_empty() {
-        statements.push(("matching", matching_sql("grid_rows", KEPT_ROWS, parsed)));
+        statements.push(("matching", matching_sql("datalib_nodes", KEPT_ROWS, parsed)));
     }
     statements
 }
@@ -907,8 +904,8 @@ async fn beside_a_key_a_source_is_tested_never_walked() {
             .expect("close");
         let writer = self::writer(&root).await;
         let mut wrong: Vec<String> = Vec::new();
-        for key in GridRow::KEYS {
-            if key.column == GridRowColumn::SourceId || SCANS.contains(&key.key) {
+        for key in DatalibNode::KEYS {
+            if key.column == DatalibNodeColumn::SourceId || SCANS.contains(&key.key) {
                 continue;
             }
             let alone = plan_of(&writer, &format!("{}:x", key.key)).await;
@@ -925,7 +922,7 @@ async fn beside_a_key_a_source_is_tested_never_walked() {
                     (format!("source:x {}:x{beside}", key.key), vec![]),
                     (
                         format!("{}:x{beside}", key.key),
-                        vec![held(GridRowColumn::SourceId)],
+                        vec![held(DatalibNodeColumn::SourceId)],
                     ),
                     (format!("source:x{beside}"), vec![held(key.column)]),
                 ] {
@@ -936,9 +933,9 @@ async fn beside_a_key_a_source_is_tested_never_walked() {
                         let reads_the_index_alone =
                             covered && what != "groups" && !beside.contains("email");
                         let wanted = if reads_the_index_alone {
-                            format!("SEARCH grid_rows USING COVERING INDEX {index} ")
+                            format!("SEARCH datalib_nodes USING COVERING INDEX {index} ")
                         } else {
-                            "SEARCH grid_rows USING ".to_string()
+                            "SEARCH datalib_nodes USING ".to_string()
                         };
                         if searched_index(&plan) != Some(index.as_str())
                             || !plan.iter().any(|d| d.starts_with(&wanted))
@@ -958,7 +955,7 @@ async fn beside_a_key_a_source_is_tested_never_walked() {
                     (
                         format!("at:{node}{beside}"),
                         vec![Within {
-                            column: GridRowColumn::SourceId,
+                            column: DatalibNodeColumn::SourceId,
                             value: Some("x".to_string()),
                         }],
                     ),
@@ -968,23 +965,23 @@ async fn beside_a_key_a_source_is_tested_never_walked() {
                     for (what, (sql, params)) in statements_of(&parsed, &within) {
                         let plan = explain(&writer, &sql, &params).await;
                         let reads_the_index_alone = what != "groups" && !beside.contains("email");
-                        let first = plan.iter().find(|d| d.contains(" grid_rows"));
+                        let first = plan.iter().find(|d| d.contains(" datalib_nodes"));
                         let starts = |with: &str| first.is_some_and(|d| d.starts_with(with));
                         let right = match index {
-                            Some(index) if reads_the_index_alone => {
-                                starts(&format!("SEARCH grid_rows USING COVERING INDEX {index} "))
-                            }
+                            Some(index) if reads_the_index_alone => starts(&format!(
+                                "SEARCH datalib_nodes USING COVERING INDEX {index} "
+                            )),
                             Some(index) => searched_index(&plan) == Some(*index),
                             None => plan.iter().any(|d| d == "MULTI-INDEX OR"),
                         };
                         // However many ways it holds rows, no one is read
                         // off what is wider than the node.
                         let wide = plan.iter().any(|d| {
-                            d.starts_with("SCAN grid_rows")
+                            d.starts_with("SCAN datalib_nodes")
                                 || [
-                                    "grid_rows_by_source_id",
-                                    "grid_rows_by_is_document",
-                                    "grid_rows_by_touched",
+                                    "nodes_by_source_id",
+                                    "nodes_by_is_document",
+                                    "nodes_by_touched",
                                 ]
                                 .iter()
                                 .any(|index| d.contains(index))
@@ -1010,7 +1007,7 @@ async fn beside_a_key_a_source_is_tested_never_walked() {
             "source:x email:x",
         ] {
             let plan = plan_of(&writer, q).await;
-            if searched_index(&plan) != Some("grid_rows_by_source_id") {
+            if searched_index(&plan) != Some("nodes_by_source_id") {
                 wrong.push(format!("{q:?} (not by its source): {plan:?}"));
             }
         }
@@ -1042,12 +1039,12 @@ pub(crate) async fn explain(db: &sqlx::SqlitePool, sql: &str, params: &[String])
         .collect()
 }
 
-/// The `grid_rows_by_*` index a plan SEARCHes `grid_rows` with.
+/// The `nodes_by_*` index a plan SEARCHes `datalib_nodes` with.
 fn searched_index(plan: &[String]) -> Option<&str> {
     plan.iter()
-        .filter(|d| d.starts_with("SEARCH grid_rows USING"))
+        .filter(|d| d.starts_with("SEARCH datalib_nodes USING"))
         .find_map(|d| d.split("INDEX ").nth(1)?.split_whitespace().next())
-        .filter(|name| name.starts_with("grid_rows_"))
+        .filter(|name| name.starts_with("nodes_"))
 }
 
 /// A search narrowed to documents, alone or within sources, reads the
@@ -1092,14 +1089,14 @@ async fn a_narrowing_to_documents_reads_their_index_alone() {
                 .collect::<Vec<String>>()
         }
     };
-    let covered = format!("SEARCH grid_rows USING COVERING INDEX {DOCUMENTS_INDEX} ");
+    let covered = format!("SEARCH datalib_nodes USING COVERING INDEX {DOCUMENTS_INDEX} ");
     for q in [
         "is:document",
         "source:x is:document",
         "-source:x source:y is:document",
     ] {
         for columns in [KEPT_ROWS, KEPT_DOCUMENTS] {
-            let (sql, params) = matching_sql("grid_rows", columns, &parse_query(q));
+            let (sql, params) = matching_sql("datalib_nodes", columns, &parse_query(q));
             let plan = plan_of(sql, params).await;
             assert!(
                 plan.iter().any(|d| d.starts_with(&covered)),
@@ -1108,11 +1105,11 @@ async fn a_narrowing_to_documents_reads_their_index_alone() {
         }
     }
     for q in ["source:x", "kind:x", "id:x", "from:riker source:x"] {
-        let (sql, params) = matching_sql("grid_rows", KEPT_ROWS, &parse_query(q));
+        let (sql, params) = matching_sql("datalib_nodes", KEPT_ROWS, &parse_query(q));
         let plan = plan_of(sql, params).await;
         let reads_the_table = plan
             .iter()
-            .filter(|d| d.contains(" grid_rows ") || d.ends_with(" grid_rows"))
+            .filter(|d| d.contains(" datalib_nodes ") || d.ends_with(" datalib_nodes"))
             .any(|d| !d.contains("COVERING INDEX"));
         assert!(!reads_the_table, "{q:?}: {plan:?}");
     }
@@ -1121,7 +1118,7 @@ async fn a_narrowing_to_documents_reads_their_index_alone() {
         "kind:x is:document",
         "after:2025-01-01 is:document",
     ] {
-        let (sql, _) = matching_sql("grid_rows", KEPT_ROWS, &parse_query(q));
+        let (sql, _) = matching_sql("datalib_nodes", KEPT_ROWS, &parse_query(q));
         assert!(!sql.contains("INDEXED BY"), "{q:?}: {sql}");
     }
 }
@@ -1144,14 +1141,14 @@ async fn a_committed_problem_is_read_back_by_query_and_by_document() {
     .execute(&writer)
     .await
     .expect("insert a documents row");
-    let document = GridRow {
+    let document = DatalibNode {
         name: Some("Away team".to_string()),
         ..chat_row("md-1", "slack")
     };
     insert_rows(&writer, &[document]).await;
     let row = ProblemRow::new(
         "slack",
-        Stage::GridRow,
+        Stage::DatalibNode,
         Scope::Markdown("md-1"),
         Some("row-1"),
         Outcome::Nulled,
@@ -1216,7 +1213,7 @@ async fn an_entity_problem_is_located_at_its_items_document() {
     let root = Arc::new(db_path.parent().unwrap().to_path_buf());
     let repo = DoltRepo::open(root.clone()).await.unwrap();
     let writer = writer(&root).await;
-    let message = GridRow::builder()
+    let message = DatalibNode::builder()
         .uuid("msg-2")
         .provider(Provider::Slack)
         .kind(datalib_schema::kinds::Kind::new("Slack Message"))
@@ -1284,7 +1281,7 @@ async fn a_cell_finds_the_rows_located_in_it() {
         })
         .expect("a cell has an edge");
     let located = |uuid: &str, geo: Option<(f64, f64)>| {
-        GridRow::builder()
+        DatalibNode::builder()
             .uuid(uuid)
             .provider(Provider::Lightroom)
             .kind(datalib_schema::kinds::Kind::new("Photo"))

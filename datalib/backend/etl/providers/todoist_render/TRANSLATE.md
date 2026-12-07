@@ -96,7 +96,7 @@ download problem naming the project finds its document; a task by its
 id and `added_at`; a comment by its id and `posted_at`, task and
 project comments as two kinds.
 
-**Where a row sits** (`grid_rows.md` §"`parent_uuid`…"). A project is
+**Where a row sits** (`datalib_nodes.md` §"`parent_uuid`…"). A project is
 read together and a place, of kind `Todoist Project`, which `project:`
 finds by name, inside the project above it (`parent_id`);
 a project's document carries its own node alone, since each project

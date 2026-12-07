@@ -1,10 +1,10 @@
-//! The `grid_rows` for one change request's document: its own row, then
+//! The `datalib_nodes` for one change request's document: its own row, then
 //! one per comment in the order the document shows them. A row that
 //! will not validate is dropped and recorded on `problems` rather than
-//! failing the source's render — see `GridRowBuilder::build_or_record`.
+//! failing the source's render — see `DatalibNodeBuilder::build_or_record`.
 
 use datalib_id::composite_key;
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::ProblemRow;
 
 use crate::tree::Tree;
@@ -17,13 +17,13 @@ pub(crate) fn rows_for(
     stanza: &str,
     tree: &Tree,
     problems: &mut Vec<ProblemRow>,
-) -> Vec<GridRow> {
+) -> Vec<DatalibNode> {
     let version = profile.render_version;
 
     let comments: Vec<&Comment> = ordered(comments).flat().collect();
-    let mut rows: Vec<GridRow> = Vec::new();
+    let mut rows: Vec<DatalibNode> = Vec::new();
     rows.extend(
-        GridRow::builder()
+        DatalibNode::builder()
             .node(&tree.own)
             .provider(profile.provider)
             .source_label(profile.source_label)
@@ -39,14 +39,13 @@ pub(crate) fn rows_for(
                 format!("{}\n\n{}", cr.title, cr.body)
             })
             .source_url(cr.url.clone())
-            .git_sha(cr.head_sha.clone())
             .document_uuid(Some(cr.uuid.clone()))
             .build_or_record(stanza, &cr.uuid, version, problems),
     );
 
     for (idx, c) in comments.into_iter().enumerate() {
         rows.extend(
-            GridRow::builder()
+            DatalibNode::builder()
                 .uuid(c.uuid.clone())
                 .provider(profile.provider)
                 .kind(c.kind)
@@ -66,7 +65,6 @@ pub(crate) fn rows_for(
                 .message_index(Some(idx as i64))
                 .body(c.body.clone())
                 .source_url(c.url.clone())
-                .git_sha(c.commit_sha.clone())
                 .upstream_id(Some(composite_key(&[
                     &cr.container,
                     &c.external_id.to_string(),

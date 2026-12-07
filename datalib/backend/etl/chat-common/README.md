@@ -1,7 +1,7 @@
 # chat-common — one markdown layout for every chat provider
 
 Fifteen providers' render crates hand this crate a `NormalizedChat`
-and get back a rendered document plus the `grid_rows` that go with it
+and get back a rendered document plus the `datalib_nodes` that go with it
 (`claude_code` and `codex` through `agent_sessions_render`). This file covers
 the parts of that markdown you have to know about before changing it.
 
@@ -287,7 +287,7 @@ Three constraints, each easy to undo by accident:
 ## What a provider parameterizes
 
 Most of a provider's shape reaches the renderer through
-`RenderProfile` — its `grid_rows` taxonomy, its `source_label`, its
+`RenderProfile` — its `datalib_nodes` taxonomy, its `source_label`, its
 `created_at` precision, its layout (§"A chat's layout"). Two knobs exist for one source each, and are
 worth knowing about before you invent a third:
 

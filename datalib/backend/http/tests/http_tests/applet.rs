@@ -20,11 +20,11 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
     use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
     use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
     use datalib_schema::data_nodes::DataNodeRow;
-    use datalib_schema::grid_rows::GridRow;
+    use datalib_schema::datalib_nodes::DatalibNode;
     use datalib_schema::kinds::{Kind, NodeKey};
 
     let mk = |uuid: String, index: Option<i64>, author: Option<&str>, text: &str, when: &str| {
-        GridRow::builder()
+        DatalibNode::builder()
             .uuid(uuid)
             .provider(Provider::Slack)
             .kind(if index.is_some() {

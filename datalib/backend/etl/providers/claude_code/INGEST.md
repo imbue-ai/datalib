@@ -208,7 +208,7 @@ so they are the keys under `IdNamespace::ClaudeCode`, with no account:
 Transcripts contain whatever the tools saw: the output of `env`, a
 pasted token, the contents of a `.env` file. The raw store keeps the
 record as Claude Code wrote it; the rendered document and
-`grid_rows.text` carry the same bytes, cut at the limit above. Nothing
+`datalib_nodes.text` carry the same bytes, cut at the limit above. Nothing
 here redacts. Treat a mirror of this source as sensitive as the
 sessions themselves.
 

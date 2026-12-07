@@ -8,13 +8,13 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::{bail, Context, Result};
 use datalib_etl::bulk::BulkUpsertable;
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::providers::Provider;
 use datalib_sql::values::fetch as values;
 use datalib_sql::{sql, sql_id, Sql};
 use sqlx::{Row, SqliteConnection};
 
-use datalib_schema::rendered_nodes::RenderedNodeRow;
+use datalib_schema::node_renders::RenderedNodeRow;
 
 use super::{
     contact_records, delete_document_rows, document_row, first_repeated, misfiled, NodeRows,
@@ -44,7 +44,7 @@ pub(super) async fn apply_page(write_lock: &WriteLock, page: &[RenderedDocument]
 /// Write `nodes`, each replacing whatever the store held under its uuid: a
 /// node's earlier self, or the document that uuid was, whose rows go. Each
 /// is written as its row, with the provider and label it was emitted with;
-/// a render store also keeps its `rendered_nodes` row.
+/// a render store also keeps its `node_renders` row.
 pub(super) async fn apply_nodes(write_lock: &WriteLock, nodes: &[RenderedNode]) -> Result<()> {
     if nodes.is_empty() {
         return Ok(());
@@ -82,15 +82,15 @@ pub(super) async fn apply_nodes(write_lock: &WriteLock, nodes: &[RenderedNode]) 
         })
         .collect::<Result<Vec<_>>>()?;
     one_owner_of_each_row(conn, &rows).await?;
-    write_grid_rows(conn, write_lock, &rows).await?;
+    write_datalib_nodes(conn, write_lock, &rows).await?;
     if store == Store::Index {
         return Ok(());
     }
     let rows: Vec<RenderedNodeRow> = nodes.iter().map(RenderedNode::row).collect();
     values(
         conn,
-        sql_id!("etl.render.grid.insert_rendered_nodes"),
-        "INSERT INTO rendered_nodes \
+        sql_id!("etl.render.grid.insert_node_renders"),
+        "INSERT INTO node_renders \
          (uuid, source_id, provider, source_label, renderer_version, render_unit_key, \
           diff_status)",
         7,
@@ -167,7 +167,7 @@ fn check<'a>(run: &[&'a RenderedDocument]) -> Result<Checked<'a>> {
                 bail!(
                     "document {} carries node {} beside a row of the same uuid; a node \
                      that is a row of its document is that row, built with \
-                     `GridRowBuilder::node`",
+                     `DatalibNodeBuilder::node`",
                     md.document_uuid,
                     node.uuid
                 );
@@ -217,7 +217,7 @@ async fn apply_run(write_lock: &WriteLock, run: &[&RenderedDocument]) -> Result<
             .collect::<Vec<_>>(),
     )?;
 
-    put_grid_rows(conn, write_lock, kept, &documents).await?;
+    put_datalib_nodes(conn, write_lock, kept, &documents).await?;
     put_edges(conn, kept, &documents).await?;
     put_filings(conn, kept, &documents).await?;
     put_contacts(conn, store, kept, &documents).await?;
@@ -231,11 +231,11 @@ async fn apply_run(write_lock: &WriteLock, run: &[&RenderedDocument]) -> Result<
 
 /// What a store writes for each document: its rows, and a row of its own
 /// for each node it holds that is none of its rows.
-fn rows_written(md: &RenderedDocument) -> Result<Vec<GridRow>> {
-    let mut out: Vec<GridRow> = md
+fn rows_written(md: &RenderedDocument) -> Result<Vec<DatalibNode>> {
+    let mut out: Vec<DatalibNode> = md
         .rows
         .iter()
-        .map(|row| GridRow {
+        .map(|row| DatalibNode {
             source_id: Some(md.source_id.clone()),
             ..row.clone()
         })
@@ -260,7 +260,7 @@ fn rows_written(md: &RenderedDocument) -> Result<Vec<GridRow>> {
 /// they hold now.
 const DELETE_DROPPED_NODE_ROWS: Sql = sql!(
     "etl.render.grid.delete_node_rows_documents_dropped",
-    "DELETE FROM grid_rows INDEXED BY grid_rows_node_rows \
+    "DELETE FROM datalib_nodes INDEXED BY nodes_of_no_document \
       WHERE document_uuid IS NULL \
         AND owner_uuid IN (SELECT value FROM json_each(?1)) \
         AND (owner_uuid, uuid) NOT IN (SELECT value ->> 0, value ->> 1 FROM json_each(?2)) \
@@ -272,7 +272,7 @@ const DELETE_DROPPED_NODE_ROWS: Sql = sql!(
 pub(super) const FIND_OTHER_OWNERS: Sql = sql!(
     "etl.render.grid.find_other_owners_of_node_rows",
     "SELECT g.uuid, g.owner_uuid, json_each.value ->> 1 FROM json_each(?) \
-     CROSS JOIN grid_rows g INDEXED BY sqlite_autoindex_grid_rows_1 \
+     CROSS JOIN datalib_nodes g INDEXED BY sqlite_autoindex_datalib_nodes_1 \
         ON g.uuid = json_each.value ->> 0 \
      WHERE g.owner_uuid IS NOT NULL AND g.owner_uuid != json_each.value ->> 1"
 );
@@ -293,13 +293,13 @@ pub(super) const NODE_ROW_STATEMENTS: &[Sql] = &[
 /// re-bucketed into another period, a chat whose document id is minted
 /// from a name that changed), and this document takes it over; one this
 /// run wrote means two documents minted one id, which fails.
-async fn put_grid_rows(
+async fn put_datalib_nodes(
     conn: &mut SqliteConnection,
     write_lock: &WriteLock,
     kept: &[&RenderedDocument],
     documents: &str,
 ) -> Result<()> {
-    let mut rows: Vec<GridRow> = Vec::new();
+    let mut rows: Vec<DatalibNode> = Vec::new();
     for md in kept {
         rows.extend(rows_written(md)?);
     }
@@ -309,7 +309,7 @@ async fn put_grid_rows(
         .collect();
     let gone: Vec<String> = sql!(
         "etl.render.grid.delete_rows_documents_dropped",
-        "DELETE FROM grid_rows INDEXED BY grid_rows_by_document \
+        "DELETE FROM datalib_nodes INDEXED BY nodes_by_document \
           WHERE document_uuid IN (SELECT DISTINCT value ->> 0 FROM json_each(?1)) \
             AND (document_uuid, uuid) NOT IN \
                 (SELECT value ->> 0, value ->> 1 FROM json_each(?1)) \
@@ -335,13 +335,13 @@ async fn put_grid_rows(
         .context("delete the rows of the nodes these documents no longer hold")?;
     write_lock.note_gone(gone);
     one_owner_of_each_row(conn, &rows).await?;
-    write_grid_rows(conn, write_lock, &rows).await
+    write_datalib_nodes(conn, write_lock, &rows).await
 }
 
 /// Refuses `rows` when one is a node the store already holds under another
 /// owner: a node has one owner. Their owners' earlier rows are already
 /// gone, so a row still held under another owner is that owner's.
-async fn one_owner_of_each_row(conn: &mut SqliteConnection, rows: &[GridRow]) -> Result<()> {
+async fn one_owner_of_each_row(conn: &mut SqliteConnection, rows: &[DatalibNode]) -> Result<()> {
     let owned: Vec<(&str, &str)> = rows
         .iter()
         .filter_map(|r| Some((r.uuid.as_str(), r.owner_uuid.as_deref()?)))
@@ -363,17 +363,17 @@ async fn one_owner_of_each_row(conn: &mut SqliteConnection, rows: &[GridRow]) ->
 
 /// Writes `rows`, each where it differs from what the store holds, and
 /// decides a uuid another document holds by who wrote that document (see
-/// [`put_grid_rows`]). The uuids in `rows` are distinct.
-pub(super) async fn write_grid_rows(
+/// [`put_datalib_nodes`]). The uuids in `rows` are distinct.
+pub(super) async fn write_datalib_nodes(
     conn: &mut SqliteConnection,
     write_lock: &WriteLock,
-    rows: &[GridRow],
+    rows: &[DatalibNode],
 ) -> Result<()> {
     let written: HashSet<String> = values(
         conn,
-        sql_id!("etl.render.grid.upsert_grid_rows"),
+        sql_id!("etl.render.grid.upsert_datalib_nodes"),
         &UPSERT_HEAD,
-        GridRow::TYPED_COLUMNS.len() + 1,
+        DatalibNode::TYPED_COLUMNS.len() + 1,
         &UPSERT_TAIL,
         rows,
         |q, r| r.bind_into(q),
@@ -383,7 +383,7 @@ pub(super) async fn write_grid_rows(
     .iter()
     .map(|r| r.try_get::<String, _>(0))
     .collect::<Result<_, _>>()?;
-    let unwritten: Vec<&GridRow> = rows.iter().filter(|r| !written.contains(&r.uuid)).collect();
+    let unwritten: Vec<&DatalibNode> = rows.iter().filter(|r| !written.contains(&r.uuid)).collect();
     write_lock.note_changed(written);
     if unwritten.is_empty() {
         return Ok(());
@@ -392,8 +392,8 @@ pub(super) async fn write_grid_rows(
     // Nothing written: the row is here unchanged, or another document
     // holds its uuid.
     let owners: HashMap<String, (String, String)> = sql!(
-        "etl.render.grid.find_grid_row_owners",
-        "SELECT uuid, provider, IFNULL(document_uuid, '') FROM grid_rows \
+        "etl.render.grid.find_datalib_node_owners",
+        "SELECT uuid, provider, IFNULL(document_uuid, '') FROM datalib_nodes \
           WHERE uuid IN (SELECT value FROM json_each(?))"
     )
     .query_as::<(String, String, String)>()
@@ -409,11 +409,11 @@ pub(super) async fn write_grid_rows(
     .into_iter()
     .map(|(uuid, provider, md)| (uuid, (provider, md)))
     .collect();
-    let mut moved: Vec<&GridRow> = Vec::new();
+    let mut moved: Vec<&DatalibNode> = Vec::new();
     for row in unwritten {
         let incoming = row.document_uuid.as_deref().unwrap_or("");
         let Some((provider, md)) = owners.get(&row.uuid) else {
-            bail!("grid_row {} was neither written nor held", row.uuid);
+            bail!("datalib_node {} was neither written nor held", row.uuid);
         };
         if md == incoming {
             continue;
@@ -421,7 +421,7 @@ pub(super) async fn write_grid_rows(
         if md.is_empty() || incoming.is_empty() {
             let document = if md.is_empty() { incoming } else { md.as_str() };
             bail!(
-                "grid_row {} is document {document}'s row and a node another document \
+                "datalib_node {} is document {document}'s row and a node another document \
                  holds; a node is the row of the document that holds it, or of no \
                  document",
                 row.uuid,
@@ -429,7 +429,7 @@ pub(super) async fn write_grid_rows(
         }
         if *provider != row.provider || write_lock.written_this_run(md) {
             bail!(
-                "insert grid_row {}: an existing {provider} row already holds that \
+                "insert datalib_node {}: an existing {provider} row already holds that \
                  uuid (markdown {md}, written this run); the incoming row is a {} \
                  from markdown {}",
                 row.uuid,
@@ -437,7 +437,7 @@ pub(super) async fn write_grid_rows(
                 row.document_uuid.as_deref().unwrap_or("<none>"),
             );
         }
-        tracing::info!(uuid = %row.uuid, from = %md, to = incoming, "grid_row moved to another document");
+        tracing::info!(uuid = %row.uuid, from = %md, to = incoming, "datalib_node moved to another document");
         moved.push(row);
     }
     if moved.is_empty() {
@@ -445,8 +445,8 @@ pub(super) async fn write_grid_rows(
     }
     let moved_uuids: Vec<String> = moved.iter().map(|r| r.uuid.clone()).collect();
     sql!(
-        "etl.render.grid.delete_moved_grid_rows",
-        "DELETE FROM grid_rows WHERE uuid IN (SELECT value FROM json_each(?))"
+        "etl.render.grid.delete_moved_datalib_nodes",
+        "DELETE FROM datalib_nodes WHERE uuid IN (SELECT value FROM json_each(?))"
     )
     .query()
     .bind(serde_json::to_string(&moved_uuids)?)
@@ -455,9 +455,9 @@ pub(super) async fn write_grid_rows(
     .context("release the moved grid rows")?;
     values(
         conn,
-        sql_id!("etl.render.grid.insert_moved_grid_rows"),
+        sql_id!("etl.render.grid.insert_moved_datalib_nodes"),
         &UPSERT_HEAD,
-        GridRow::TYPED_COLUMNS.len() + 1,
+        DatalibNode::TYPED_COLUMNS.len() + 1,
         "",
         &moved,
         |q, r| r.bind_into(q),
@@ -469,16 +469,16 @@ pub(super) async fn write_grid_rows(
 }
 
 fn column_names() -> Vec<&'static str> {
-    let mut columns = vec![GridRow::ID_COLUMN];
-    columns.extend(GridRow::TYPED_COLUMNS);
+    let mut columns = vec![DatalibNode::ID_COLUMN];
+    columns.extend(DatalibNode::TYPED_COLUMNS);
     columns
 }
 
-/// The insert every store writes `grid_rows` with, every column named.
+/// The insert every store writes `datalib_nodes` with, every column named.
 static UPSERT_HEAD: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     format!(
         "INSERT INTO {} ({})",
-        GridRow::TABLE,
+        DatalibNode::TABLE,
         column_names().join(", ")
     )
 });
@@ -505,10 +505,10 @@ static UPSERT_TAIL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
          WHERE {table}.document_uuid IS excluded.document_uuid AND ({}) IS NOT ({}) \
          RETURNING {id}",
         set.join(", "),
-        list(&format!("{}.", GridRow::TABLE)),
+        list(&format!("{}.", DatalibNode::TABLE)),
         list("excluded."),
-        id = GridRow::ID_COLUMN,
-        table = GridRow::TABLE,
+        id = DatalibNode::ID_COLUMN,
+        table = DatalibNode::TABLE,
     )
 });
 
@@ -572,7 +572,7 @@ async fn put_filings(
 ) -> Result<()> {
     sql!(
         "etl.render.grid.delete_filings_of_page",
-        "DELETE FROM filings WHERE owner_uuid IN (SELECT value FROM json_each(?))"
+        "DELETE FROM node_filings WHERE owner_uuid IN (SELECT value FROM json_each(?))"
     )
     .query()
     .bind(documents)
@@ -583,7 +583,7 @@ async fn put_filings(
     values(
         conn,
         sql_id!("etl.render.grid.insert_filings"),
-        "INSERT OR IGNORE INTO filings (owner_uuid, node_uuid, under_uuid)",
+        "INSERT OR IGNORE INTO node_filings (owner_uuid, node_uuid, under_uuid)",
         3,
         "",
         &filings,
@@ -780,9 +780,9 @@ mod tests {
 
     use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
     use datalib_schema::data_nodes::DataNodeRow;
+    use datalib_schema::datalib_nodes::DatalibNode;
     use datalib_schema::edges::EdgeRow;
-    use datalib_schema::filings::FilingRow;
-    use datalib_schema::grid_rows::GridRow;
+    use datalib_schema::node_filings::FilingRow;
 
     use crate::grid_index::source_cursor_tests::doc;
     use crate::grid_index::{
@@ -792,7 +792,7 @@ mod tests {
     fn with_messages(source: &str, uuid: &str, messages: &[&str]) -> RenderedDocument {
         let mut md = doc(source, uuid, &format!("the text of {uuid}"));
         for m in messages {
-            let mut row: GridRow = md.rows[0].clone();
+            let mut row: DatalibNode = md.rows[0].clone();
             row.uuid = (*m).to_string();
             row.is_document = false;
             row.author = Some(format!("author of {m}"));
@@ -910,7 +910,7 @@ mod tests {
         let (single, single_changed) = written(&dir.path().join("single.sqlite"), false).await;
         assert_eq!(paged, single);
         assert_eq!(paged_changed, single_changed);
-        let rows: Vec<&str> = paged["grid_rows"]
+        let rows: Vec<&str> = paged["datalib_nodes"]
             .as_array()
             .unwrap()
             .iter()
@@ -926,7 +926,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             "a-stale and md-gone's rows went; moving is md-c's"
         );
-        let moving = paged["grid_rows"]
+        let moving = paged["datalib_nodes"]
             .as_array()
             .unwrap()
             .iter()
@@ -958,7 +958,7 @@ mod tests {
             said.contains("md-x") && said.contains("md-y") && said.contains("shared"),
             "{said}"
         );
-        let n: i64 = datalib_sql::test_sql!("SELECT count(*) FROM grid_rows")
+        let n: i64 = datalib_sql::test_sql!("SELECT count(*) FROM datalib_nodes")
             .query_scalar()
             .fetch_one(&pool)
             .await
@@ -979,11 +979,12 @@ mod tests {
             with_messages("src", "md-x", &["x-2"]),
         ];
         apply_page(&lock, &page).await.unwrap();
-        let held: Vec<String> = datalib_sql::test_sql!("SELECT uuid FROM grid_rows ORDER BY uuid")
-            .query_scalar()
-            .fetch_all(&pool)
-            .await
-            .unwrap();
+        let held: Vec<String> =
+            datalib_sql::test_sql!("SELECT uuid FROM datalib_nodes ORDER BY uuid")
+                .query_scalar()
+                .fetch_all(&pool)
+                .await
+                .unwrap();
         assert_eq!(held, ["md-x", "x-2"]);
         close_index(pool).await.unwrap();
     }

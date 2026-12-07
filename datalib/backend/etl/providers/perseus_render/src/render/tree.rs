@@ -6,7 +6,7 @@
 
 use datalib_etl_perseus::WORK_TITLE;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 
 use super::parse::Edition;
 use crate::ids;
@@ -92,7 +92,7 @@ pub(super) fn containers(source_id: &str, editions: &[Edition]) -> Vec<DataNodeR
 
 /// The document's own row as its node (the last of `chain`), every other
 /// row inside it. The containers above it are emitted on their own.
-pub(super) fn place(rows: &mut [GridRow], chain: &[DataNodeRow]) {
+pub(super) fn place(rows: &mut [DatalibNode], chain: &[DataNodeRow]) {
     let Some(own) = chain.last() else {
         return;
     };

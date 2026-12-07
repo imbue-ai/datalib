@@ -1,4 +1,4 @@
-//! `render_all` — one document + one [`GridRow`] per contact, handed to
+//! `render_all` — one document + one [`DatalibNode`] per contact, handed to
 //! the `on_doc_complete` callback the provider's render processor passes
 //! in (`RenderCtx::emit_doc`).
 //! Provider-agnostic: everything provider-specific arrives via
@@ -16,9 +16,9 @@ use datalib_etl_render::message::{chip_link, entity_link};
 use datalib_etl_render::photo::{photo_address, with_photo_url};
 use datalib_etl_render::section::Section;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::filings::FilingRow;
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::kinds::Kind;
+use datalib_schema::node_filings::FilingRow;
 use datalib_schema::problems::{Outcome, ProblemRow, Scope, Stage};
 use datalib_schema::providers::Provider;
 use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
@@ -43,7 +43,7 @@ pub struct ContactRenderProfile {
     pub source_label: String,
     /// Discriminator for the contact's grid row (e.g. `"Contact"`).
     pub contact_kind: Kind,
-    /// `grid_rows.upstream_entity_kind` for every row — the
+    /// `datalib_nodes.upstream_entity_kind` for every row — the
     /// `entity_kind` component of the `datalib_id` recipe that minted
     /// `doc_uuid`.
     pub contact_entity_kind: &'static str,
@@ -145,7 +145,7 @@ fn render_one(
         })
         .collect();
     let (mut data_nodes, filings, card) = tree(profile, doc, source_id);
-    let mut row = build_grid_row(profile, doc, source_id, &mut problems);
+    let mut row = build_datalib_node(profile, doc, source_id, &mut problems);
     match &mut row {
         Some(row) => {
             row.set_supplied_terms(about_terms(contact));
@@ -623,16 +623,16 @@ fn lines_html(value: &str) -> String {
 }
 
 /// `None`, with the reason recorded on `problems`, when the row will
-/// not validate — see `GridRowBuilder::build_or_record`.
-fn build_grid_row(
+/// not validate — see `DatalibNodeBuilder::build_or_record`.
+fn build_datalib_node(
     profile: &ContactRenderProfile,
     doc: &ContactDoc,
     source_id: &str,
     problems: &mut Vec<ProblemRow>,
-) -> Option<GridRow> {
+) -> Option<DatalibNode> {
     let contact = &doc.contact;
     let title = display_or_id(doc).to_string();
-    GridRow::builder()
+    DatalibNode::builder()
         .uuid(doc.doc_uuid.clone())
         .provider(profile.provider)
         .kind(profile.contact_kind)
@@ -667,7 +667,7 @@ mod tests {
         );
         contact.names = vec!["Jean-Luc Picard".to_string()];
         // Offset-bearing per the grid's created_at contract (the
-        // builder rejects bare dates — see GridRowBuilder).
+        // builder rejects bare dates — see DatalibNodeBuilder).
         contact.created_at = Some("2024-01-02T00:00:00+00:00".to_string());
         contact.source_url = Some("https://www.linkedin.com/in/jlp".to_string());
         contact.org = Some("Starfleet".to_string());
@@ -1022,9 +1022,9 @@ mod tests {
     }
 
     #[test]
-    fn grid_row_carries_uuid_url_and_searchtext() {
+    fn datalib_node_carries_uuid_url_and_searchtext() {
         let mut problems = Vec::new();
-        let row = build_grid_row(&mk_profile(), &mk_contact(), "linkedin", &mut problems)
+        let row = build_datalib_node(&mk_profile(), &mk_contact(), "linkedin", &mut problems)
             .expect("valid contact grid row");
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(row.uuid, "11111111-1111-1111-1111-111111111111");
@@ -1132,7 +1132,7 @@ mod tests {
         ];
         doc.contact.note = Some("Plays the trombone".into());
         doc.contact.groups = vec!["Bridge".into()];
-        let row = build_grid_row(&mk_profile(), &doc, "linkedin", &mut Vec::new())
+        let row = build_datalib_node(&mk_profile(), &doc, "linkedin", &mut Vec::new())
             .expect("valid contact grid row");
         assert_eq!(row.email.as_deref(), Some("riker@enterprise.org"));
         assert_eq!(row.phone.as_deref(), Some("(555) 010-1234"));
@@ -1155,7 +1155,7 @@ mod tests {
             Handle::facebook_name("Will Riker").unwrap(),
         )];
         doc.contact.details = vec![Detail::new("Friends since", "2364-01-05")];
-        let row = build_grid_row(&mk_profile(), &doc, "facebook", &mut Vec::new())
+        let row = build_datalib_node(&mk_profile(), &doc, "facebook", &mut Vec::new())
             .expect("valid contact grid row");
         assert_eq!(row.preview, "2364-01-05");
     }

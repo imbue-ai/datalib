@@ -1,6 +1,6 @@
 //! Where a change request's rows sit in the grid's tree: its repository
 //! or project is a **place**, and the change request is **read together**
-//! (`docs/dev/grid_rows.md` §"`parent_uuid`, `sort_key`, `read_uuid`,
+//! (`docs/dev/datalib_nodes.md` §"`parent_uuid`, `sort_key`, `read_uuid`,
 //! `place_uuid`: where a row sits"). The repository or project is emitted
 //! once, and the change request's own row is its node: the row is the
 //! description, as a Notion page's is. Its

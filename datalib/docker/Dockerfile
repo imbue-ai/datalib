@@ -275,7 +275,7 @@ RUN set -eux; \
     datalib-doltlite -readonly /opt/datalib/demo/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite \
         "SELECT count(*) FROM search_documents;" | grep -qv '^0$'; \
     datalib-doltlite -readonly /opt/datalib/demo/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite \
-        "SELECT provider, count(*) FROM grid_rows GROUP BY 1;" \
+        "SELECT provider, count(*) FROM datalib_nodes GROUP BY 1;" \
         | tee /dev/stderr | grep -q .
 
 # LATCHKEY_CURL points latchkey at the router curl (which hands

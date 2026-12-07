@@ -1,5 +1,5 @@
 //! Golden test for `slack::render` against the checked-in TNG-themed
-//! fixture under `tests/fixtures/slack_api`. Locks in the grid_rows
+//! fixture under `tests/fixtures/slack_api`. Locks in the datalib_nodes
 //! projection — UUID derivation, thread grouping, dedup, mention
 //! resolution.
 

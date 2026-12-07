@@ -13,8 +13,8 @@ use datalib_etl_render::section::Section;
 use datalib_etl_render::title::{first_line_name, Title};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::filings::FilingRow;
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
+use datalib_schema::node_filings::FilingRow;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
 use serde_json::Value;
@@ -125,7 +125,7 @@ pub fn render_doc(
     sections.extend(interleave(&body.blocks, &threads, &placed));
 
     let mut problems: Vec<ProblemRow> = Vec::new();
-    let mut rows: Vec<GridRow> = Vec::new();
+    let mut rows: Vec<DatalibNode> = Vec::new();
     let text = body
         .blocks
         .iter()
@@ -385,7 +385,7 @@ impl FileFacts {
         text: &str,
         node: &DataNodeRow,
         problems: &mut Vec<ProblemRow>,
-    ) -> Option<GridRow> {
+    ) -> Option<DatalibNode> {
         let (author, handle) = match &self.owner {
             Some((name, handle)) => (
                 Some(name.clone()),
@@ -393,7 +393,7 @@ impl FileFacts {
             ),
             None => (None, None),
         };
-        GridRow::builder()
+        DatalibNode::builder()
             .node(node)
             .provider(Provider::GoogleDrive)
             .source_label(SOURCE_LABEL)
@@ -419,7 +419,7 @@ fn comment_rows_of(
     thread: &DataNodeRow,
     in_thread: &Lineage,
     problems: &mut Vec<ProblemRow>,
-) -> Vec<GridRow> {
+) -> Vec<DatalibNode> {
     let url = file.url.as_deref().map(|u| {
         format!(
             "{u}{}disco={}",
@@ -436,8 +436,8 @@ fn comment_rows_of(
                 body = format!("{q}\n{body}");
             }
             let row = match i {
-                0 => GridRow::builder().node(thread),
-                _ => GridRow::builder()
+                0 => DatalibNode::builder().node(thread),
+                _ => DatalibNode::builder()
                     .uuid(m.id.uuid.clone())
                     .kind(crate::kinds::GOOGLE_DOC_COMMENT)
                     .upstream_id(Some(m.id.natural_key.clone()))

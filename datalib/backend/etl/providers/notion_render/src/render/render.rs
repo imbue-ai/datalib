@@ -23,8 +23,8 @@ use datalib_handle::Handle;
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
+use super::datalib_nodes::{comment_author_handle, gather_documents, PageDocument, ThreadDocument};
 use super::enhanced;
-use super::grid_rows::{comment_author_handle, gather_documents, PageDocument, ThreadDocument};
 use super::parse::{in_trash, ParsedNotion};
 use super::tree;
 use datalib_etl_notion::ingest::db::TreeRow;

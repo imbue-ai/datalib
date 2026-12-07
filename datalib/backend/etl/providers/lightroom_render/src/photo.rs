@@ -31,7 +31,9 @@ pub use datalib_etl_photo_common::Built;
 /// v11: a photo's node is of its row's kind and named as its row is.
 /// v12: kinds in Title Case (`Lightroom Photo`).
 /// v13: a photo says whether it is a favourite (`photo-common`).
-pub const RENDER_VERSION: u32 = 13;
+/// v14: camera and lens terms, for `camera:` and `lens:`.
+/// v15: no caption term: the caption is in the photo's document.
+pub const RENDER_VERSION: u32 = 15;
 
 pub const ENTITY_KIND: &str = "image";
 

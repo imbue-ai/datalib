@@ -27,18 +27,18 @@ pub fn parse_within<V: View>(spelled: &str) -> Result<Vec<Within<V::Column>>, St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_schema::grid_rows::GridRowColumn;
+    use datalib_schema::datalib_nodes::DatalibNodeColumn;
     use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 
     #[test]
     fn columns_are_named_by_the_grids_ids() {
         assert_eq!(
             parse_by::<GridColumn>("source_ref,kind"),
-            Ok(vec![GridRowColumn::SourceId, GridRowColumn::Kind])
+            Ok(vec![DatalibNodeColumn::SourceId, DatalibNodeColumn::Kind])
         );
         assert_eq!(
             parse_by::<GridColumn>("created_at"),
-            Ok(vec![GridRowColumn::CreatedAtUtc])
+            Ok(vec![DatalibNodeColumn::CreatedAtUtc])
         );
         assert!(parse_by::<GridColumn>("score")
             .unwrap_err()
@@ -52,11 +52,11 @@ mod tests {
             parse_within::<GridColumn>(r#"[["kind","Chat"],["author",null]]"#),
             Ok(vec![
                 Within {
-                    column: GridRowColumn::Kind,
+                    column: DatalibNodeColumn::Kind,
                     value: Some("Chat".into())
                 },
                 Within {
-                    column: GridRowColumn::Author,
+                    column: DatalibNodeColumn::Author,
                     value: None
                 },
             ])

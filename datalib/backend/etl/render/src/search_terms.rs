@@ -1,4 +1,4 @@
-//! The search terms in the grid index: every term each `grid_rows` row
+//! The search terms in the grid index: every term each `datalib_nodes` row
 //! answers to (`datalib_schema::search_terms`), in the `rows`, `vals`,
 //! `vals_fts`, `vals_tri` and `terms` tables. It is the grid's rows melted, one
 //! indexed row per term: what each row's columns say (`search_terms_of`)
@@ -15,7 +15,7 @@ use datalib_schema::search_terms::{
 use datalib_sql::{sql, sql_id, Sql};
 use sqlx::SqliteConnection;
 
-/// Rewrite the terms of the grid rows `uuids` names, as `grid_rows` holds
+/// Rewrite the terms of the grid rows `uuids` names, as `datalib_nodes` holds
 /// them on `conn` now: a row it no longer holds only loses its terms.
 /// Says after each part how many of the rows are done, of how many: a
 /// source that changed every row takes minutes here. Returns the terms
@@ -44,7 +44,7 @@ async fn write_part(conn: &mut SqliteConnection, uuids: &[String]) -> Result<usi
     let rows = rows_by_uuid(conn, uuids).await?;
     // The batch is staged first, so the dictionary tables fill by joins
     // rather than a lookup per term. `cleared` is every row id the batch
-    // rewrites: each uuid's old one, and the one `grid_rows` gives it now,
+    // rewrites: each uuid's old one, and the one `datalib_nodes` gives it now,
     // which a removed row may have held. `dropped` holds the values the
     // cleared rows used: the only ones that can have lost their last term.
     for sql in [
@@ -77,7 +77,7 @@ async fn write_part(conn: &mut SqliteConnection, uuids: &[String]) -> Result<usi
                 "INSERT OR IGNORE INTO temp.cleared SELECT row_id FROM rows WHERE uuid IN ({p})"
             ),
             format!(
-                "INSERT OR IGNORE INTO temp.cleared SELECT rowid FROM grid_rows WHERE uuid IN ({p})"
+                "INSERT OR IGNORE INTO temp.cleared SELECT rowid FROM datalib_nodes WHERE uuid IN ({p})"
             ),
         ] {
             // Audited: a placeholder per value, every value bound.
@@ -116,8 +116,8 @@ async fn write_part(conn: &mut SqliteConnection, uuids: &[String]) -> Result<usi
             sql_id!("etl.render.terms.insert_rows_from_grid"),
             format!(
                 "INSERT INTO rows (row_id, uuid, doc_row_id, is_document) \
-             SELECT g.rowid, g.uuid, d.rowid, g.is_document FROM grid_rows g \
-             LEFT JOIN grid_rows d ON d.uuid = g.document_uuid WHERE g.uuid IN ({})",
+             SELECT g.rowid, g.uuid, d.rowid, g.is_document FROM datalib_nodes g \
+             LEFT JOIN datalib_nodes d ON d.uuid = g.document_uuid WHERE g.uuid IN ({})",
                 placeholders(chunk.len(), 1)
             ),
         );
@@ -249,12 +249,12 @@ fn people_of(row: &SearchTermSource) -> Result<Vec<RowPerson>> {
 }
 
 /// Every `(handle, name)` pair a row showed: its author's, read from
-/// `grid_rows_by_author` alone, and the rest, from `row_people_by_handle`
+/// `nodes_by_author` alone, and the rest, from `row_people_by_handle`
 /// alone. Pinned, so a dropped or renamed index fails the pass instead of
 /// reading every row (#1803).
 const SHOWN: Sql = sql!(
     "etl.render.terms.list_names_shown",
-    "SELECT DISTINCT author_handle, trim(author) FROM grid_rows INDEXED BY grid_rows_by_author \
+    "SELECT DISTINCT author_handle, trim(author) FROM datalib_nodes INDEXED BY nodes_by_author \
       WHERE author_handle > '' AND trim(author_handle) > '' AND trim(author) > '' \
      UNION \
      SELECT DISTINCT handle, name FROM row_people INDEXED BY row_people_by_handle \
@@ -289,7 +289,7 @@ pub(crate) async fn write_people(conn: &mut SqliteConnection) -> Result<PeopleWr
         "etl.render.terms.list_account_lines",
         "SELECT DISTINCT p.handle, g.source_id \
            FROM row_people p INDEXED BY row_people_accounts \
-           JOIN grid_rows g ON g.rowid = p.row_id \
+           JOIN datalib_nodes g ON g.rowid = p.row_id \
           WHERE p.role = 'account'"
     )
     .query_as()
@@ -429,9 +429,9 @@ async fn rows_by_uuid(
     for chunk in uuids.chunks(CHUNK) {
         // Audited: a placeholder per value, every value bound.
         let sql = Sql::dynamic(
-            sql_id!("etl.render.terms.read_grid_rows_for_terms"),
+            sql_id!("etl.render.terms.read_datalib_nodes_for_terms"),
             format!(
-                "SELECT {} FROM grid_rows WHERE uuid IN ({})",
+                "SELECT {} FROM datalib_nodes WHERE uuid IN ({})",
                 SearchTermSource::COLUMNS,
                 placeholders(chunk.len(), 1)
             ),
@@ -443,7 +443,7 @@ async fn rows_by_uuid(
         out.extend(
             q.fetch_all(&mut *conn)
                 .await
-                .context("read changed grid_rows")?,
+                .context("read changed datalib_nodes")?,
         );
     }
     Ok(out)
@@ -492,7 +492,7 @@ fn placeholders(rows: usize, per_row: usize) -> String {
 mod tests {
     use super::*;
     use crate::grid_index::{apply_one, delete_documents, open_index, RenderedDocument, WriteLock};
-    use datalib_schema::grid_rows::GridRow;
+    use datalib_schema::datalib_nodes::DatalibNode;
     use datalib_schema::providers::Provider;
     use datalib_schema::search_terms::SearchTermKind;
 
@@ -567,7 +567,7 @@ mod tests {
 
     /// A document of one row: its uuid, its author's handle, its title.
     fn doc(uuid: &str, handle: &str, title: &str) -> RenderedDocument {
-        let row = GridRow::builder()
+        let row = DatalibNode::builder()
             .uuid(uuid)
             .provider(Provider::Claude)
             .kind(datalib_schema::kinds::Kind::new("Chat"))
@@ -662,7 +662,7 @@ mod tests {
         (uuid.to_string(), kind.to_string())
     }
 
-    /// #1803: the authors were read by scanning `grid_rows`, every row's
+    /// #1803: the authors were read by scanning `datalib_nodes`, every row's
     /// text with them, on each pass. The names rows showed must come from
     /// their index alone.
     #[tokio::test]
@@ -719,7 +719,8 @@ mod tests {
             g.matching("email:ann@example.com").await,
             [hit("c-a", "from")]
         );
-        assert_eq!(g.matching("c-b").await, [hit("c-b", "id")]);
+        assert_eq!(g.matching("Bridge").await, [hit("c-b", "title")]);
+        assert_eq!(g.matching("c-b").await, [], "a row's own uuid is no term");
     }
 
     /// A write rewrites the terms of the rows it changed: a value no row

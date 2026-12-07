@@ -307,7 +307,7 @@ test.describe("onboarding: empty folder → indexed PDFs", () => {
     // one. `source` is the provider label. `datalib` is not a second
     // source — it is where the storage rows every source emits are
     // filed, so that a measurement never sits in the same bucket as
-    // what it measures. See docs/dev/grid_rows.md.
+    // what it measures. See docs/dev/datalib_nodes.md.
     expect(
       first.every((r) => r.source_id === "pdfs" || r.source_id === "datalib"),
       `every row should come from the one source configured: ${JSON.stringify(first)}`,

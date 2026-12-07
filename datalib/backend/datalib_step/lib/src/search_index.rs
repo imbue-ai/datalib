@@ -828,7 +828,7 @@ mod tests {
     use super::*;
     use datalib_etl_render::grid_index::RenderedDocument;
     use datalib_etl_render::section::{join, Section};
-    use datalib_schema::grid_rows::GridRow;
+    use datalib_schema::datalib_nodes::DatalibNode;
     use datalib_schema::providers::Provider;
     use datalib_search_index::chunk::four_bytes_a_token;
 
@@ -852,7 +852,7 @@ mod tests {
     }
 
     fn rendered_doc_of(group: &str, uuid: &str, sections: Vec<Section>) -> RenderedDocument {
-        let row = GridRow::builder()
+        let row = DatalibNode::builder()
             .uuid(uuid)
             .provider(Provider::Test)
             .kind(datalib_schema::kinds::Kind::new("Test"))

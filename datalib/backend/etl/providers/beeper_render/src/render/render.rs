@@ -4,7 +4,7 @@
 //! `datalib_etl_chat_common`. What is here is the stage plumbing: it
 //! loads each render unit's attachment bytes out of the blob CAS a batch
 //! at a time, and calls chat-common once per bridged network, because
-//! the `grid_rows` taxonomy and the `source_label` are per-network.
+//! the `datalib_nodes` taxonomy and the `source_label` are per-network.
 
 use std::collections::HashMap;
 use std::path::Path;

@@ -16,7 +16,7 @@ use datalib_etl_render::title::Title;
 use datalib_handle::Handle;
 use datalib_id::Identity;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
 use serde_json::Value;
@@ -362,7 +362,7 @@ pub fn build(
         Some(d) => format!("{}\n{d}", facts.name),
         None => facts.name.clone(),
     };
-    let doc_row = GridRow::builder()
+    let doc_row = DatalibNode::builder()
         .node(&own)
         .provider(Provider::Todoist)
         .source_label(SOURCE_LABEL)
@@ -576,7 +576,7 @@ struct Out<'f, 'p, 'a> {
     /// parent, a comment in its task.
     task_uuids: HashMap<&'a str, String>,
     sections: Vec<Section>,
-    rows: Vec<GridRow>,
+    rows: Vec<DatalibNode>,
     problems: Vec<ProblemRow>,
     /// Every stamp in the document, as `(ms, as written)`, for the
     /// document row's span.
@@ -648,7 +648,7 @@ impl Out<'_, '_, '_> {
         }
         let modified = updated.filter(|u| Some(*u) != added).map(String::from);
         let index = self.rows.len() as i64;
-        let built = GridRow::builder()
+        let built = DatalibNode::builder()
             .uuid(id.uuid.clone())
             .provider(Provider::Todoist)
             .kind(crate::kinds::TODOIST_TASK)
@@ -816,7 +816,7 @@ impl Out<'_, '_, '_> {
             body.push_str(name);
         }
         let index = self.rows.len() as i64;
-        let built = GridRow::builder()
+        let built = DatalibNode::builder()
             .uuid(id.uuid.clone())
             .provider(Provider::Todoist)
             .kind(crate::kinds::TODOIST_COMMENT)

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
 use datalib_etl_render::grid_index::{apply_one, seal, RenderedDocument, WriteLock};
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::providers::Provider;
 use datalib_schema::row_people::{PersonRole, RowPerson};
 use datalib_unified_grid_and_search_index::dolt_repo::{
@@ -42,7 +42,7 @@ fn wrote(
     let document = md.document_uuid.clone();
     for i in 0..n {
         let uuid = format!("{document}-{handle}-{i}");
-        let row = GridRow::builder()
+        let row = DatalibNode::builder()
             .uuid(uuid.as_str())
             .provider(Provider::Email)
             .kind(datalib_schema::kinds::Kind::new("Email"))
@@ -74,7 +74,7 @@ fn addressed(mut md: RenderedDocument, handle: &str, name: &str) -> RenderedDocu
 }
 
 fn document(uuid: &str, contact: Option<NormalizedContact>) -> RenderedDocument {
-    let row = GridRow::builder()
+    let row = DatalibNode::builder()
         .uuid(uuid)
         .provider(Provider::Email)
         .kind(datalib_schema::kinds::Kind::new("Email Thread"))
@@ -394,7 +394,7 @@ async fn who_a_handle_is_is_read_by_its_handle() {
             SHOWN_SQL,
             vec![r#"["email:riker@enterprise.org"]"#],
             vec![
-                "SEARCH grid_rows USING COVERING INDEX grid_rows_by_author (author_handle=?)",
+                "SEARCH datalib_nodes USING COVERING INDEX nodes_by_author (author_handle=?)",
                 "SEARCH p USING INDEX row_people_by_handle (handle=?)",
                 "SEARCH g USING INTEGER PRIMARY KEY (rowid=?)",
             ],
@@ -402,7 +402,7 @@ async fn who_a_handle_is_is_read_by_its_handle() {
         (
             AUTHORED_SQL,
             vec![r#"["email:riker@enterprise.org"]"#, r#"["mail"]"#],
-            vec!["SEARCH grid_rows USING COVERING INDEX grid_rows_by_author (author_handle=? AND source_id=?)"],
+            vec!["SEARCH datalib_nodes USING COVERING INDEX nodes_by_author (author_handle=? AND source_id=?)"],
         ),
     ] {
         // Audited: a constant statement of ours.
@@ -518,7 +518,7 @@ async fn numbers_and_pages_are_read_by_index() {
         (
             FULL_NUMBERS_SQL,
             r#"["5550147"]"#,
-            "SEARCH grid_rows USING INDEX grid_rows_by_author_last_digits",
+            "SEARCH datalib_nodes USING INDEX nodes_by_author_last_digits",
         ),
         (
             CONTACT_PAGES_SQL,

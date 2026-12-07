@@ -227,7 +227,7 @@ A grid draws a chip from an `identity` typed cell,
 - **A person**: the cell's `id` is the handle as a URI and its `label`
   the name the source showed. The search grid's Author column is one
   (`author_ref`, built by `columns.rs::author_identity` from
-  `grid_rows.author_handle`), and so is its Contact column on a
+  `datalib_nodes.author_handle`), and so is its Contact column on a
   contact's own row (`contact_ref`, built by
   `columns.rs::contact_identity` from the row's name, `email` and
   `phone`, else any handle `contact_record_handles` holds for the
@@ -427,7 +427,7 @@ from the cell alone, and a new search shows the new title.
 **Every node of a source's tree is a chip by its name**, named by its
 `datalib:node/<uuid>` (`ui/src/cards/nodeChip.ts`): a channel, a label,
 a folder, a page, a thread, any node of the tree
-([`grid_rows.md`](grid_rows.md) § "where a row sits"). Like a
+([`datalib_nodes.md`](datalib_nodes.md) § "where a row sits"). Like a
 document's, it has **no resolver**: whoever draws it read the node's
 name and kind from the index, and those change only when its source
 renders again. A node that is also a document (a Notion page, a

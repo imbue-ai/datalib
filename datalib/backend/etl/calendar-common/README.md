@@ -2,7 +2,7 @@
 
 A calendar provider turns what its upstream sent into
 `NormalizedEvent`s; this crate turns each one into a markdown page, a
-`grid_rows` row and the `edges` that link it to its relatives. The one
+`datalib_nodes` row and the `edges` that link it to its relatives. The one
 provider is `calendar`, which has five ways in — Google's API,
 Fastmail over CalDAV, any other CalDAV server, Calendly's API and
 `.ics` files — and three raw shapes (iCalendar text, Google's JSON and
@@ -51,7 +51,7 @@ it (`Changed: <date>`) through `edges`, so the preview pane walks either
 way. An occurrence of a series the store does not hold — an invitation
 to one date of someone else's meeting — stands alone and says so.
 
-**Where a row sits** (`docs/dev/grid_rows.md` §"`parent_uuid`…"). The
+**Where a row sits** (`docs/dev/datalib_nodes.md` §"`parent_uuid`…"). The
 calendar is a place, keyed by upstream's id for it (a CalDAV collection,
 a Google calendar id), which a rename keeps; each event is read together
 inside it. The calendar is emitted once (`calendar_node`, which owns

@@ -152,18 +152,18 @@ async fn declared_statistics_are_believed_whatever_the_table_holds() {
 #[tokio::test]
 async fn an_or_of_two_keys_beside_a_flag_reads_the_flags_index() {
     let db = unranked().await;
-    let or = "SELECT uuid FROM grid_rows WHERE likelihood(is_document = 1, 0.5) \
+    let or = "SELECT uuid FROM datalib_nodes WHERE likelihood(is_document = 1, 0.5) \
          AND (place_uuid = 'a' OR document_uuid IN \
-              (SELECT uuid FROM grid_rows WHERE uuid = 'a' AND is_document = 1)) \
+              (SELECT uuid FROM datalib_nodes WHERE uuid = 'a' AND is_document = 1)) \
          ORDER BY touched_at_utc DESC";
     let plan = explain(&db, or, &[]).await;
     let reads_every_document =
-        |plan: &[String]| plan.iter().any(|d| d.contains("grid_rows_by_is_document"));
+        |plan: &[String]| plan.iter().any(|d| d.contains("nodes_by_is_document"));
     assert!(reads_every_document(&plan), "{plan:?}");
-    let set = "SELECT uuid FROM grid_rows WHERE likelihood(is_document = 1, 0.5) \
-         AND rowid IN (SELECT rowid FROM grid_rows WHERE place_uuid = 'a' \
-              UNION SELECT rowid FROM grid_rows WHERE document_uuid IN \
-              (SELECT uuid FROM grid_rows WHERE uuid = 'a' AND is_document = 1)) \
+    let set = "SELECT uuid FROM datalib_nodes WHERE likelihood(is_document = 1, 0.5) \
+         AND rowid IN (SELECT rowid FROM datalib_nodes WHERE place_uuid = 'a' \
+              UNION SELECT rowid FROM datalib_nodes WHERE document_uuid IN \
+              (SELECT uuid FROM datalib_nodes WHERE uuid = 'a' AND is_document = 1)) \
          ORDER BY touched_at_utc DESC";
     let plan = explain(&db, set, &[]).await;
     assert!(!reads_every_document(&plan), "{plan:?}");
@@ -174,7 +174,7 @@ async fn an_or_of_two_keys_beside_a_flag_reads_the_flags_index() {
 #[tokio::test]
 async fn two_sets_one_index_covers_are_tried_in_pairs() {
     let db = unranked().await;
-    let pairs = "SELECT document_uuid FROM grid_rows INDEXED BY grid_rows_by_author \
+    let pairs = "SELECT document_uuid FROM datalib_nodes INDEXED BY nodes_by_author \
          WHERE source_id = 'x' AND document_uuid IN (SELECT document_uuid FROM documents) \
          AND author_handle IN (SELECT value FROM json_each('[\"a\"]'))";
     let plan = explain(&db, pairs, &[]).await;

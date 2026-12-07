@@ -14,8 +14,9 @@ network = "any"
 [steps.params.library]
 path = "~/Pictures/Photos Library.photoslibrary"
 
-# Apple Photos' render writes no markdown: it puts a grid row per photo
-# and video in the grid, and is what the photos applet draws from. The
+# Apple Photos' render puts a row per photo and video in the
+# grid, with a short document of it for search to read, and is what
+# the photos applet draws from. The
 # applet finds each photo's pictures in the library named here.
 [[steps]]
 id = "apple_photos/render_markdown"

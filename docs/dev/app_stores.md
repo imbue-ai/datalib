@@ -14,17 +14,17 @@
                                                   a calendar's occurrences in a window of
                                                   days, one row each, replaced whole by each
                                                   run (`calendar_render/src/occurrences/`)
-<data_root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite   grid_rows / documents / edges / problems /
+<data_root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite   datalib_nodes / documents / edges / problems /
                                                   step_problems (every step's problems, copied) /
                                                   filings, and each node of the tree the rows sit
-                                                  in, as its own grid_rows row /
+                                                  in, as its own datalib_nodes row /
                                                   contact_records (one per card, by its
                                                   document), their handles and numbers
                                                   (who each handle is, per source, and how much
                                                   they wrote in each document);
                                                   the search terms: every id, handle, title,
                                                   label and name each row answers to, each
-                                                  row named by its `grid_rows` rowid, indexed
+                                                  row named by its `datalib_nodes` rowid, indexed
                                                   by word and by every three characters (so
                                                   `from:ike` is a lookup), and the names each
                                                   handle went by (`etl/render/src/search_terms.rs`); plain
