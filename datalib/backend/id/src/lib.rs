@@ -63,6 +63,9 @@ pub enum IdNamespace {
     /// Apple's Messages app: chats and messages by the guids Messages
     /// mints for them.
     AppleMessages,
+    /// An Apple Photos library: assets, albums, keywords and people by the
+    /// `ZUUID` Photos mints for each.
+    ApplePhotos,
     /// Baby Connect's own ids: a child, and every entry logged for one.
     BabyConnect,
     Beeper,

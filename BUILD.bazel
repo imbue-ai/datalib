@@ -164,6 +164,19 @@ py_test(
     main = "scripts/upgrade_timing_test.py",
 )
 
+# What `loc_photo_corpus.py` reads from a Library of Congress record: the
+# photos it keeps, the date and place it writes, the queries it expects.
+py_test(
+    name = "loc_photo_corpus_test",
+    size = "small",
+    srcs = [
+        "scripts/loc_photo_corpus.py",
+        "scripts/loc_photo_corpus_test.py",
+    ],
+    imports = ["scripts"],
+    main = "scripts/loc_photo_corpus_test.py",
+)
+
 # devcontainer.yml's prune: what it deletes, and that a pinned image is not.
 py_test(
     name = "prune_devcontainer_test",

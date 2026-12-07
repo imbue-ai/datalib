@@ -170,7 +170,6 @@ impl SourceType {
         match self {
             SourceType::FileInventory => Some("files"),
             SourceType::Media => Some("media_files"),
-            SourceType::ApplePhotos => Some("ZASSET"),
             SourceType::Linear => Some("issues"),
             _ => None,
         }
@@ -271,10 +270,7 @@ mod tests {
             let tag = Provider::parse(t.as_str());
             let download_only = matches!(
                 t,
-                SourceType::ApplePhotos
-                    | SourceType::FileInventory
-                    | SourceType::Linear
-                    | SourceType::Media
+                SourceType::FileInventory | SourceType::Linear | SourceType::Media
             );
             assert_eq!(
                 tag.is_some(),
