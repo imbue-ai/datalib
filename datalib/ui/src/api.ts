@@ -234,7 +234,7 @@ export type EdgeOut = {
 /// `datalib_problems`; change both halves together.
 export type ProblemSeverity = "error" | "warning" | "info";
 export type ProblemStage =
-  "fetch" | "parse" | "render" | "grid_row" | "time_series" | "occurrences" | "run";
+  "fetch" | "parse" | "render" | "grid_row" | "time_series" | "occurrences" | "embed" | "run";
 export type ProblemOutcome = "dropped" | "nulled" | "ok";
 export type ProblemReason =
   | "undeserializable"
@@ -253,7 +253,9 @@ export type ProblemReason =
   | "no_document"
   | "silent"
   | "network_refused"
-  | "noted";
+  | "noted"
+  | "no_picture"
+  | "not_decoded";
 
 /// One problem on a document, as the document view lists it above the
 /// body. Mirrors the applet's `DocProblem`.

@@ -363,9 +363,11 @@ fn derived_store(env: &StepEnv, data_root: &Path, tree: &Path) -> Option<Derived
             datalib_etl::layout::render_occurrences_db(data_root, &env.group),
             datalib_etl_calendar_render::occurrences::store::shape(),
         ),
-        Function::RenderMarkdown | Function::Ingest | Function::Embed | Function::EmbeddingMap => {
-            return None
-        }
+        Function::RenderMarkdown
+        | Function::Ingest
+        | Function::Embed
+        | Function::EmbedImages
+        | Function::EmbeddingMap => return None,
     };
     Some(Derived {
         path,
@@ -411,7 +413,9 @@ async fn reopen(function: Function, tree: &Path, store: &Path) -> Result<()> {
                 .await;
             Ok(())
         }
-        Function::Ingest | Function::Embed | Function::EmbeddingMap => Ok(()),
+        Function::Ingest | Function::Embed | Function::EmbedImages | Function::EmbeddingMap => {
+            Ok(())
+        }
     }
 }
 

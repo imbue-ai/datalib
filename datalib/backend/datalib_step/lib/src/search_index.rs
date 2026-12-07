@@ -787,10 +787,10 @@ async fn embed_batch<E: EmbedPrompt>(
 }
 
 /// The `unified_grid_and_search_index` step's sweep, after its keyword
-/// passes: deletes the filed chunks of every source it does not search,
-/// then every vector, chunk and vectors file of a model not kept
-/// (`datalib_search_index::kept_models`) and every vector no filed chunk
-/// of its model names. Returns how many vectors went.
+/// passes: deletes the filed chunks and images of every source it does
+/// not search, then every vector, chunk, image and vectors file of a
+/// model not kept (`datalib_search_index::kept_models`) and every vector
+/// nothing filed for its model names. Returns how many vectors went.
 /// Touches nothing that does not exist yet.
 pub(crate) async fn sweep(root: &Path, searched: &[String]) -> Result<u64> {
     let cache_path = layout::inference_cache_db(root);
@@ -800,6 +800,7 @@ pub(crate) async fn sweep(root: &Path, searched: &[String]) -> Result<u64> {
     let cache = InferenceCache::open(&cache_path).await?;
     let gone = async {
         cache.keep_chunked_sources(searched).await?;
+        cache.keep_image_sources(searched).await?;
         cache.sweep(&datalib_search_index::kept_models()).await
     }
     .await;

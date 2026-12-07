@@ -35,6 +35,10 @@ export function problemLabel(p: Pick<DocProblem, "field" | "reason" | "rule">): 
       return "this document did not render again, though its rows are still upstream; this is the last rendering";
     case "network_refused":
       return `a program of this step tried to reach the network, which the step may not, and was refused${p.field ? `: ${p.field}` : ""}`;
+    case "no_picture":
+      return `${what} has no picture to read, so search by meaning cannot see it`;
+    case "not_decoded":
+      return `${what} is a picture in a format the search model does not read`;
     case "noted":
       return `${what}: a finding, nothing lost`;
     default:

@@ -6,7 +6,9 @@ EmbeddingGemma 2 (llama.cpp b12418, the pins, the notice, a golden from
 the reference implementation, the cutoff), then image input in the
 embedder (the projector's pin, `Embedder::embed_image`, a golden of the
 reference's image vectors); comparing the two models on a real library
-is not. Neither are steps 4 to 6.** §2 and §3 are reads of
+is not. Of step 4 the previews crate and `embed_images` are built, as
+§5.3 and §5.4 note; search does not read image vectors yet. Steps 5
+and 6 are not built.** §2 and §3 are reads of
 the tree and of the published models on that day. §9 lists what was
 taken from third parties and not checked.
 
@@ -188,6 +190,15 @@ grid index as `embed` does.
 - It skips images under a minimum size (tracking pixels, icons). The
   size is to be chosen in the spike.
 
+**As built for Lightroom** (`datalib_step/lib/src/embed_images.rs`):
+there is one kind of bytes so far, so no enum yet. The step reads the
+source's photos from the grid index's `source_photos`, and files each
+in a `search_images` table of the inference cache with the words its
+reader used for the picture (render, size, turn) and the hash of what
+the model was handed, or why it was not. A photo whose words have not
+moved is not read again. No minimum size: a Lightroom preview is never
+an icon.
+
 ### 5.4 Lightroom
 
 - **The preview readers move to a crate of their own**, say
@@ -207,6 +218,14 @@ grid index as `embed` does.
   has been viewed or previews were asked for. The step reads the
   original when it is a format it decodes, and otherwise records a
   `problems` row.
+
+**As built:** the step reads `previews.db` once a run, one query for
+every photo's render, rather than asking `file_changes_scan` first; it
+then reads only the JPEGs whose render, size or turn moved. The
+embedder's shim turns the decoded pixels by the EXIF orientation the
+step passes, so the same code serves any image with an orientation. A
+photo with no preview is a `no_picture` problem; the original is not
+read yet.
 
 ### 5.5 Blobs
 

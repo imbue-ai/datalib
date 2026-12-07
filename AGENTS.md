@@ -360,6 +360,10 @@ datalib/
                    and answer, alone.
     migrate_config/ `datalib-migrate-config`: rewrites a config in any
                    retired shape into the current one.
+    lightroom_previews/ `datalib_lightroom_previews`: a Lightroom catalog's
+                   own previews, read-only: which render `previews.db`
+                   names current, its sizes, its turn and its JPEG. The
+                   photos applet and `embed_images` link it.
     lightroom_retime/ `datalib-lightroom-retime`: applies a file of
                    capture-time edits to a Lightroom catalog, the one
                    thing here that writes a catalog. Not shipped.
@@ -552,9 +556,12 @@ source searched by meaning has one more step of its own, `embed`, which
 reads `unified_grid_and_search_index`, cuts the source's documents into
 chunks and fills their vectors in
 `unified_grid_and_search_index/search_index/inference_cache.sqlite`, so
-the slow embedding can be turned off or run by hand per source; nothing
-else loads the embedding model. `unified_grid_and_search_index` also
-sweeps the vectors no chunk names and reports what search holds of each
+the slow embedding can be turned off or run by hand per source. A
+Lightroom source may also have `embed_images`, which embeds a preview of
+each of its photos into the same cache; search does not read those
+vectors yet. Nothing else loads the embedding model.
+`unified_grid_and_search_index` also
+sweeps the vectors no chunk or picture names and reports what search holds of each
 source. `embedding_map` reads every `embed` and lays the embeddings out
 on a plane for the map card
 (`datalib/backend/embedding_map/README.md`).

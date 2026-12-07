@@ -15,7 +15,7 @@ file per model, is a migration (§"Meaning").
 | file | tables | written by |
 |---|---|---|
 | the grid index's file, `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite` (plain SQLite, WAL) | `search_documents`, `search_sections`, `search_fts`, `search_state`, `search_sources` (`store.rs`) | the `unified_grid_and_search_index` step's keyword pass |
-| the inference cache, `unified_grid_and_search_index/search_index/inference_cache.sqlite` | `vectors`, `vector_file` (`cache.rs`, `vector_file.rs`); `search_chunked`, `search_chunks` (`chunked.rs`) | each source's `embed`, one at a time under the `embedder` lock; the index step's sweep, which never runs beside one |
+| the inference cache, `unified_grid_and_search_index/search_index/inference_cache.sqlite` | `vectors`, `vector_file` (`cache.rs`, `vector_file.rs`); `search_chunked`, `search_chunks` (`chunked.rs`); `search_images` (`images.rs`) | each source's `embed` and `embed_images`, one at a time under the `embedder` lock; the index step's sweep, which never runs beside one |
 | a vectors file per model beside it, `search_index/vectors.<model>.<generation>.f16` | the vectors themselves, no tables (`vector_file.rs`) | the inference cache's writers, in the same transactions |
 
 **The keyword tables sit beside `grid_rows`** so that one query can narrow
@@ -143,12 +143,28 @@ matter says (`Kind:`, `Author:`, …). The search index draws a page's text
 again only when the page's own row changes, so a folder renamed above a
 page reaches its `In:` line when the page itself next changes.
 
+**A picture is embedded as an image, by the node it is of.** A
+source's `embed_images` step (Lightroom's, so far) reads one picture of
+each photo, hands the model its bytes and how to turn them, and keeps
+the vector under the blake3 of those bytes and that turn, in the same
+`vectors` table and vectors files as text, under a model of its own
+(`image_key`: the text model, its image projector and the tokens an
+image is scaled to). `search_images` files each photo's node with the
+words its reader used for the picture it read (for Lightroom, the
+render, its size and its turn), and either that hash or why the model
+did not take it. A photo whose words have not changed is not read again;
+the same bytes in two photos are embedded once. A picture is not cut
+into chunks: one picture, one vector. Search does not read these
+vectors yet.
+
 **The sweep keeps a short list of models** (`kept_models`): the pinned
-one, and any listed in `datalib_runtime::models::KEPT_EMBED_MODELS`,
-which nothing embeds with any more but whose vectors are kept so the two
-can be compared on one library. It deletes every vector, chunk and
-vectors file of a model off the list, and every vector of a listed model
-that none of that model's chunks names. A model leaves the list when its
+one, its image key, and any listed in
+`datalib_runtime::models::KEPT_EMBED_MODELS`, which nothing embeds with
+any more but whose vectors are kept so the two can be compared on one
+library. It deletes every vector, chunk, image and vectors file of a
+model off the list, and every vector of a listed model that none of
+that model's chunks or images names; a listed model with nothing filed
+keeps all its vectors. A model leaves the list when its
 comparison is done, and the next sweep deletes what it held. The cache
 is a file of its own so that rebuilding the keyword index, or the grid
 index, never throws embedding work away.
@@ -156,7 +172,7 @@ index, never throws embedding work away.
 **A cache in another shape is emptied; one a newer line wrote is
 refused.** Opening the cache as its writer (`InferenceCache::open`)
 drops every table when the tables `_datalib_meta` records are not this
-build's, and makes them again. Two shapes it moves instead, one after
+build's, and makes them again. Three shapes it moves instead, one after
 the other, the open (and the `unified_grid_and_search_index` step's
 `--prepare`, which says so on its progress line) doing each in one
 transaction; a reader refuses either until then:
@@ -174,6 +190,8 @@ transaction; a reader refuses either until then:
    new name before the commit and its old name removed after it, so
    neither an interrupted move nor a failed commit loses it
    (`cache::key_by_model`).
+3. **No `search_images` table.** The table and its index are made, and
+   nothing else moves (`cache::add_images`).
 
 A cache whose `datalib_version` is a
 newer `major.minor` than this build's is refused before that, with the
