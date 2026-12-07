@@ -357,7 +357,7 @@ notice beside them (`/opt/datalib/licenses/CUDA-NOTICE.md`), with
 NVIDIA's own license text for each.
 
 Both images carry the embedding model search by meaning uses, Google's
-EmbeddingGemma 2. It is licensed under the Apache License, Version 2.0,
+EmbeddingGemma 2, with its image projector. It is licensed under the Apache License, Version 2.0,
 not Datalib's MIT license. The notice, with the license's text, is
 beside the model, at `/root/.cache/qmd/models/NOTICE`.
 

@@ -33,8 +33,8 @@ impl PinnedModel {
 /// The embedding model, EmbeddingGemma 2's text model (every embed and
 /// every query); its image projector, which turns an image into input the
 /// text model reads; then the two other models qmd 2.8.3 could load,
-/// query expansion and reranker (neither loaded). Only [`EMBED_MODELS`]
-/// and [`IMAGE_PROJECTOR`] are ever fetched or shipped.
+/// query expansion and reranker (neither loaded). Only [`SHIPPED_MODELS`]
+/// are ever fetched or shipped.
 pub const PINNED_MODELS: &[PinnedModel] = &[
     PinnedModel {
         repo: "ggml-org/embeddinggemma-2-GGUF",
@@ -70,6 +70,11 @@ pub const EMBED_MODELS: &[PinnedModel] = PINNED_MODELS.split_at(1).0;
 /// image embed loads beside [`EMBED_MODELS`]. A text embed and a query
 /// never load it.
 pub const IMAGE_PROJECTOR: PinnedModel = PINNED_MODELS[1];
+
+/// The text model and its image projector, the first two of
+/// [`PINNED_MODELS`]: what `datalib-step pull-models` puts in place, and
+/// so what the docker image carries.
+pub const SHIPPED_MODELS: &[PinnedModel] = PINNED_MODELS.split_at(2).0;
 
 /// The tokens an image is scaled to, as near as its shape allows: the
 /// reference processor's `max_soft_tokens`. An image's vector is made at
@@ -109,5 +114,12 @@ mod tests {
             PINNED_MODELS[0].url(),
             "https://huggingface.co/ggml-org/embeddinggemma-2-GGUF/resolve/6ea3e3a309d12a4779cfda98b8c19800d2d5da71/embeddinggemma-2-Q8_0.gguf"
         );
+    }
+
+    /// `pull-models` once fetched the text model alone, so the docker
+    /// image could not embed a picture with fetching off.
+    #[test]
+    fn shipped_models_are_what_an_image_embed_loads() {
+        assert_eq!(SHIPPED_MODELS, &[EMBED_MODELS[0], IMAGE_PROJECTOR]);
     }
 }

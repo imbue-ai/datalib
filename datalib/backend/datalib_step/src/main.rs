@@ -117,7 +117,7 @@ const EXAMPLES: &[Example] = &[
         command: "datalib-step pull-runtime --into /opt/datalib/runtime",
     },
     Example {
-        what: "fetch the search index's embedding models before the first embed",
+        what: "fetch the embedding model and its image projector before the first embed",
         command: "datalib-step pull-models",
     },
     Example {
@@ -256,10 +256,10 @@ enum Cmd {
         #[arg(long)]
         list: Option<String>,
     },
-    /// Utility (not a pipeline step): put the pinned GGUF models in
-    /// place, sha256-verified — what an `embed` step does before
-    /// it embeds, runnable ahead of time (an image build, a first-run
-    /// warmup). Needs no data root.
+    /// Utility (not a pipeline step): put the embedding model and its
+    /// image projector in place, sha256-verified — what an `embed` or
+    /// `embed_images` step does before it embeds, runnable ahead of time
+    /// (an image build, a first-run warmup). Needs no data root.
     PullModels {
         /// Where the models go; default is the shared cache qmd used,
         /// `$XDG_CACHE_HOME/qmd/models` or `~/.cache/qmd/models`.
@@ -537,7 +537,7 @@ async fn main() {
             tokio::task::spawn_blocking(move || {
                 datalib_embedding_models::ensure_models(
                     &dir,
-                    datalib_runtime::models::EMBED_MODELS,
+                    datalib_runtime::models::SHIPPED_MODELS,
                     datalib_embedding_models::Fetch::from_env(),
                 )
             })
@@ -546,7 +546,9 @@ async fn main() {
         };
         match ensure {
             Ok(outcomes) => {
-                for (model, outcome) in datalib_runtime::models::EMBED_MODELS.iter().zip(&outcomes)
+                for (model, outcome) in datalib_runtime::models::SHIPPED_MODELS
+                    .iter()
+                    .zip(&outcomes)
                 {
                     datalib_obs::status_line!(
                         "{:?}: {}",

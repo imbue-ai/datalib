@@ -160,7 +160,7 @@ step's side is `datalib_step/lib/src/modal.rs` and `embed_on_modal` in
   stdout.** The Sandbox idles (`sleep`). The driver writes the slice to
   `/tmp/datalib-embed/in.jsonl` with the SDK's `filesystem` calls, runs
   `/opt/datalib/datalib-step embed-prompts --models-dir
-  /root/.cache/qmd/models` (the model the image bakes in) with `exec`,
+  /root/.cache/qmd/models` (the models the image bakes in) with `exec`,
   its stdin and stdout on files, and reads the output file once it has
   exited. A GPU Sandbox's stdout loses most of a large answer and still
   ends cleanly: 32 MB written there arrived as 702 of its 4,096 lines
