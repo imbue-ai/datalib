@@ -90,26 +90,24 @@ pub(super) fn containers(source_id: &str, editions: &[Edition]) -> Vec<DataNodeR
     out
 }
 
-/// What a document carries of its chain: its own node, the last.
-pub(super) fn own(mut chain: Vec<DataNodeRow>) -> Vec<DataNodeRow> {
-    chain.split_off(chain.len().saturating_sub(1))
-}
-
-/// The document's own row where its container sits (the last of
-/// `data_nodes`), every other row inside it.
-pub(super) fn place(rows: &mut [GridRow], data_nodes: &[DataNodeRow]) {
-    let Some(own) = data_nodes.last() else {
+/// The document's own row as its node (the last of `chain`), every other
+/// row inside it. The containers above it are emitted on their own.
+pub(super) fn place(rows: &mut [GridRow], chain: &[DataNodeRow]) {
+    let Some(own) = chain.last() else {
         return;
     };
     let mut at = Lineage::top();
-    for n in &data_nodes[..data_nodes.len() - 1] {
+    for n in &chain[..chain.len() - 1] {
         at = at.below(n);
     }
     let inside = at.below(own);
     for row in rows {
-        let l = if row.uuid == own.uuid { &at } else { &inside };
-        row.parent_uuid = l.parent_uuid.clone();
-        row.read_uuid = l.read_uuid.clone();
-        row.place_uuid = l.place_uuid.clone();
+        if row.uuid == own.uuid {
+            row.set_node(own);
+            continue;
+        }
+        row.parent_uuid = inside.parent_uuid.clone();
+        row.read_uuid = inside.read_uuid.clone();
+        row.place_uuid = inside.place_uuid.clone();
     }
 }

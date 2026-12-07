@@ -116,7 +116,7 @@ item_count: 1
 
 === 00000000-0000-8752-b0c1-474a169fdb3c ===
 ---
-name: "Anyone up for poker tonight?"
+name: "Anyone up for poker tonight? :latinum:"
 provider: slack
 source_label: "Slack"
 document_uuid: 00000000-0000-8752-b0c1-474a169fdb3c
@@ -124,13 +124,13 @@ external_id: "C_TENFWD#12604000600.000600"
 item_count: 2
 ---
 
-<h1 class="page-title" data-page-title-uuid="00000000-0000-8752-b0c1-474a169fdb3c">Anyone up for poker tonight? <a class="source-link" href="https://enterprise-d.slack.com/archives/C_TENFWD/p12604000600000600" target="_blank" rel="noopener noreferrer">↗</a></h1>
+<h1 class="page-title" data-page-title-uuid="00000000-0000-8752-b0c1-474a169fdb3c">Anyone up for poker tonight? :latinum: <a class="source-link" href="https://enterprise-d.slack.com/archives/C_TENFWD/p12604000600000600" target="_blank" rel="noopener noreferrer">↗</a></h1>
 
 <div id="m-0b7698fa-7fc0-88ac-8adf-c22400c25539" data-section-uuid="0b7698fa-7fc0-88ac-8adf-c22400c25539" class="msg msg--slack msg--chat">
 
 ## [William T. Riker](slack://user?team=T_NCC1701D&id=U_RIKER "William T. Riker (slack:T_NCC1701D/U_RIKER)") <time class="msg-ts" datetime="2369-05-28T15:16:40Z" title="2369-05-28 15:16:40 UTC">Wed May 28th, 2369 at 15:16</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/C_TENFWD/p12604000600000600" target="_blank" rel="noopener noreferrer">↗</a>
 
-Anyone up for poker tonight?
+Anyone up for poker tonight? :latinum:
 
 <span class="msg-replies">1 reply</span>
 
@@ -142,7 +142,7 @@ Anyone up for poker tonight?
 
 I do not understand the appeal of this Earth game.
 
-<span class="msg-reaction">😂 1<span class="msg-reactors"> <span id="m-0b7698fc-0660-8c96-864b-e6aa68422a4e" data-section-uuid="0b7698fc-0660-8c96-864b-e6aa68422a4e">[William T. Riker](slack://user?team=T_NCC1701D&id=U_RIKER "William T. Riker (slack:T_NCC1701D/U_RIKER)")</span></span></span>
+<span class="msg-reaction">:borg-cube: 1<span class="msg-reactors"> <span id="m-0b7698fc-0660-8c8c-91fa-26f2a6c57c16" data-section-uuid="0b7698fc-0660-8c8c-91fa-26f2a6c57c16">[Jean-Luc Picard](slack://user?team=T_NCC1701D&id=U_PICARD "Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)")</span></span></span> <span class="msg-reaction">:tribble: 1<span class="msg-reactors"> <span id="m-0b7698fc-0660-84f7-9dfe-928082e7d08c" data-section-uuid="0b7698fc-0660-84f7-9dfe-928082e7d08c">[Lt. Cmdr. Data](slack://user?team=T_NCC1701D&id=U_DATA "Lt. Cmdr. Data (slack:T_NCC1701D/U_DATA)")</span></span></span> <span class="msg-reaction">😂 1<span class="msg-reactors"> <span id="m-0b7698fc-0660-8c96-864b-e6aa68422a4e" data-section-uuid="0b7698fc-0660-8c96-864b-e6aa68422a4e">[William T. Riker](slack://user?team=T_NCC1701D&id=U_RIKER "William T. Riker (slack:T_NCC1701D/U_RIKER)")</span></span></span>
 
 </div>
 

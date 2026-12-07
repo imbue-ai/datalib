@@ -93,15 +93,11 @@ fn render_one(
         &event.calendar_upstream_id,
         profile.account.clone(),
     ));
-    let data_nodes = vec![own_node(event, source_id).under(&in_calendar)];
-    let row = build_grid_row(
-        profile,
-        event,
-        source_id,
-        start,
-        &in_calendar,
-        &mut problems,
-    );
+    let own = own_node(event, source_id).under(&in_calendar);
+    let row = build_grid_row(profile, event, source_id, start, &own, &mut problems);
+    // A row that would not validate is recorded as a problem; the event
+    // still has its place in the calendar.
+    let data_nodes = if row.is_some() { Vec::new() } else { vec![own] };
     Ok(RenderedDocument {
         text_hash_blake3: None,
         document_uuid: uuid.clone(),
@@ -460,13 +456,12 @@ fn build_grid_row(
     event: &NormalizedEvent,
     source_id: &str,
     start: Option<String>,
-    at: &Lineage,
+    own: &DataNodeRow,
     problems: &mut Vec<ProblemRow>,
 ) -> Option<GridRow> {
     // What the event is, when and where, and what it says, before the
     // calendar and the guest list, which fill a cell with addresses.
-    let title = title_of(event).to_string();
-    let mut text: Vec<String> = vec![title.clone()];
+    let mut text: Vec<String> = vec![title_of(event).to_string()];
     text.extend(when_line(event));
     text.extend(repeats_lines(event));
     text.extend(event.location.clone());
@@ -488,9 +483,8 @@ fn build_grid_row(
     );
 
     GridRow::builder()
-        .uuid(event.event_uuid.clone())
+        .node(own)
         .provider(profile.provider)
-        .kind(kind_of(event))
         .source_label(profile.source_label.clone())
         .is_document(true)
         .item_count(Some(1))
@@ -516,13 +510,9 @@ fn build_grid_row(
                 .and_then(Handle::email)
                 .map(|h| h.as_str().to_string()),
         )
-        .name(Some(title))
         .body(text.join("\n"))
         .source_url(event.source_url.clone())
-        .upstream_id(Some(event.upstream_id.clone()))
-        .upstream_entity_kind(Some(event.upstream_entity_kind.to_string()))
         .document_uuid(Some(event.event_uuid.clone()))
-        .lineage(at)
         .build_or_record(
             source_id,
             &event.event_uuid,
@@ -782,27 +772,16 @@ mod tests {
     #[test]
     fn an_event_sits_in_its_calendar() {
         let doc = render_one(&profile(), &series(), "tng_calendar").unwrap();
-        type Node<'a> = (&'a str, Option<&'a str>, bool, bool, Option<&'a str>);
-        let data_nodes: Vec<Node<'_>> = doc
-            .data_nodes
-            .iter()
-            .map(|n| {
-                (
-                    n.uuid.as_str(),
-                    n.parent_uuid.as_deref(),
-                    n.is_place,
-                    n.read_together,
-                    n.upstream_id.as_deref(),
-                )
-            })
-            .collect();
-        let cal = "33333333-3333-8333-8333-333333333333";
-        assert_eq!(
-            data_nodes,
-            vec![(SERIES, Some(cal), false, true, Some("bridge#staff"))],
-            "the event carries its own node alone; its calendar is emitted once"
+        assert!(
+            doc.data_nodes.is_empty(),
+            "the event is its row; its calendar is emitted once"
         );
+        let cal = "33333333-3333-8333-8333-333333333333";
         let row = &doc.rows[0];
+        assert_eq!(row.uuid, SERIES);
+        assert_eq!(row.owner_uuid.as_deref(), Some(SERIES));
+        assert!(row.read_together && !row.is_place);
+        assert_eq!(row.upstream_id.as_deref(), Some("bridge#staff"));
         assert_eq!(row.parent_uuid.as_deref(), Some(cal));
         assert_eq!(row.place_uuid.as_deref(), Some(cal));
         assert_eq!(row.read_uuid, None);
@@ -988,7 +967,7 @@ mod tests {
             &series(),
             "tng_calendar",
             start,
-            &Lineage::top(),
+            &own_node(&series(), "tng_calendar"),
             &mut problems,
         )
         .expect("valid row");
@@ -1055,7 +1034,7 @@ mod tests {
             &event,
             "tng_calendar",
             None,
-            &Lineage::top(),
+            &own_node(&event, "tng_calendar"),
             &mut problems,
         )
         .expect("valid row");

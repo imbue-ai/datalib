@@ -13,7 +13,9 @@ async fn slack_synth_playback_extract_roundtrip() {
     History::cold("C1")
         .record(&t.api, json!([msg("1735689600.000000", "hello")]))
         .unwrap();
-    assert_eq!(t.serve(), 4);
+    // auth.test, emoji.list, users.list, conversations.list, and the
+    // channel's history.
+    assert_eq!(t.serve(), 5);
 
     let summary = fetch_into(&t.playback, &t.out, |o| o).await.unwrap();
     assert_eq!(summary.messages, 1);

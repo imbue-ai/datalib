@@ -144,7 +144,7 @@ impl Out<'_> {
     ) -> Result<()> {
         let mut problems: Vec<ProblemRow> = Vec::new();
         let mut rows = build_rows(&mut problems);
-        let data_nodes = place(self.source_id, kind, m_uuid, &mut rows);
+        place(self.source_id, kind, m_uuid, &mut rows);
         (self.on_doc)(RenderedDocument {
             text_hash_blake3: None,
             document_uuid: m_uuid.to_string(),
@@ -159,7 +159,7 @@ impl Out<'_> {
             front,
             edges: Vec::new(),
             contact: None,
-            data_nodes,
+            data_nodes: Vec::new(),
             filings: Vec::new(),
             photos: Vec::new(),
             problems,
@@ -171,11 +171,10 @@ impl Out<'_> {
 /// Makes the document a container at the top of the source, marked
 /// read together (`docs/dev/grid_rows.md`), and sets the `parent_uuid`
 /// and `read_uuid` of every other row it holds (a device, a day, a
-/// listing) to that container. The container is the one the
-/// document's own row describes.
-fn place(source_id: &str, kind: Kind, m_uuid: &str, rows: &mut [GridRow]) -> Vec<DataNodeRow> {
-    let Some(doc) = rows.iter().find(|r| r.uuid == m_uuid) else {
-        return Vec::new();
+/// listing) to that container. The container is the document's own row.
+fn place(source_id: &str, kind: Kind, m_uuid: &str, rows: &mut [GridRow]) {
+    let Some(doc) = rows.iter_mut().find(|r| r.uuid == m_uuid) else {
+        return;
     };
     debug_assert_eq!(doc.kind, kind, "a document's node is its own row's kind");
     let mut node = DataNodeRow::new(m_uuid, m_uuid, source_id, kind)
@@ -184,13 +183,13 @@ fn place(source_id: &str, kind: Kind, m_uuid: &str, rows: &mut [GridRow]) -> Vec
     if let (Some(kind), Some(id)) = (&doc.upstream_entity_kind, &doc.upstream_id) {
         node = node.upstream(kind.clone(), id.clone(), doc.upstream_account.clone());
     }
+    doc.set_node(&node);
     let inside = Lineage::top().below(&node);
     for row in rows.iter_mut().filter(|r| r.uuid != m_uuid) {
         row.parent_uuid = inside.parent_uuid.clone();
         row.read_uuid = inside.read_uuid.clone();
         row.place_uuid = inside.place_uuid.clone();
     }
-    vec![node]
 }
 
 /// Front matter, and the text every document opens with: the front
@@ -850,16 +849,16 @@ mod tests {
                 .unwrap()
         };
         let mut rows = vec![row("page", true), row("device", false)];
-        let data_nodes = place(
+        place(
             "garmin",
             datalib_schema::kinds::Kind::new("k"),
             "page",
             &mut rows,
         );
-        assert_eq!(data_nodes.len(), 1);
-        assert!(data_nodes[0].read_together && data_nodes[0].parent_uuid.is_none());
-        assert_eq!(data_nodes[0].upstream_id.as_deref(), Some("g"));
-        assert_eq!(rows[0].parent_uuid, None);
+        assert_eq!(rows[0].owner_uuid.as_deref(), Some("page"));
+        assert!(rows[0].read_together && rows[0].parent_uuid.is_none());
+        assert_eq!(rows[0].upstream_id.as_deref(), Some("g"));
+        assert_eq!(rows[1].owner_uuid, None);
         assert_eq!(rows[1].parent_uuid.as_deref(), Some("page"));
         assert_eq!(rows[1].read_uuid.as_deref(), Some("page"));
     }

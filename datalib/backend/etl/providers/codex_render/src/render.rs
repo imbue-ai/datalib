@@ -1006,8 +1006,8 @@ mod tree_tests {
 
     /// Each node's (uuid, parent, read together, place).
     fn tree(doc: &RenderedDocument) -> Vec<(String, Option<String>, bool, bool)> {
-        doc.data_nodes
-            .iter()
+        doc.nodes()
+            .into_iter()
             .map(|n| {
                 (
                     n.uuid.clone(),

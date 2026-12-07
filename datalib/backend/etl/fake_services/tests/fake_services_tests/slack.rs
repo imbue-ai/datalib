@@ -132,10 +132,10 @@ fn calls(fakes: &Fakes, phase: &str, method: &str) -> Vec<String> {
         .collect()
 }
 
-/// The one thing the Slack download asks for that the fake has no answer
-/// to, and treats as optional: the bookmarks.
+/// What the Slack download asks for that the fake has no answer to, and
+/// treats as optional: the saved items and the custom emoji.
 fn optional_calls() -> BTreeSet<String> {
-    ["slack:saved.list"]
+    ["slack:saved.list", "slack:emoji.list"]
         .into_iter()
         .map(str::to_string)
         .collect()
@@ -173,7 +173,7 @@ async fn a_first_sync_mirrors_the_channels_the_account_is_in() {
     // Picard is not in #ten-forward, and asked for no direct messages.
     assert!(!texts(&raw).contains("Poker tonight."));
     assert!(!texts(&raw).contains("A word in private, sir?"));
-    // Every call the download made is one Slack has, besides the two it
+    // Every call the download made is one Slack has, besides the ones it
     // treats as optional.
     let unsupported: BTreeSet<String> = fakes.unsupported_calls().into_keys().collect();
     assert!(unsupported.is_subset(&optional_calls()), "{unsupported:?}");

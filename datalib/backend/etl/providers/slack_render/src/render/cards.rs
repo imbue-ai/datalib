@@ -12,7 +12,7 @@ use datalib_handle::Handle;
 use datalib_html_entities::decode;
 use serde_json::Value;
 
-use super::emoji::emojize;
+use super::emoji::{emojize, emojize_with, CustomEmoji};
 use super::mrkdwn::{to_commonmark, Labels};
 
 /// A link preview's description longer than this is left out: Slack cuts
@@ -193,7 +193,7 @@ fn draw_block(b: &Value, labels: Labels<'_>) -> Result<Option<String>, String> {
 fn text_object(t: &Value, labels: Labels<'_>) -> Option<String> {
     let text = str_of(t, "text")?;
     let md = match t.get("type").and_then(Value::as_str) {
-        Some("plain_text") => plain(text),
+        Some("plain_text") => plain_with(text, labels.emoji),
         _ => to_commonmark(text, labels),
     };
     (!md.trim().is_empty()).then_some(md)
@@ -201,9 +201,14 @@ fn text_object(t: &Value, labels: Labels<'_>) -> Option<String> {
 
 /// Plain text Slack wrote, entities and all, on markdown lines.
 fn plain(text: &str) -> String {
+    plain_with(text, None)
+}
+
+/// [`plain`], drawing the workspace's own emoji as images.
+fn plain_with(text: &str, emoji: Option<CustomEmoji<'_>>) -> String {
     decode(text)
         .lines()
-        .map(|line| escape_md_inline(&emojize(line)))
+        .map(|line| emojize_with(line, emoji, escape_md_inline))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -369,6 +374,7 @@ mod tests {
             users: INPUTS.lookup("users", &USERS),
             channels: INPUTS.lookup("channels", &NONE),
             team_id: "T01",
+            emoji: None,
         }
     }
 
