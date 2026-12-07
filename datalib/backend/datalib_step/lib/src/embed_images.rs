@@ -51,10 +51,11 @@ pub const PREVIEW_LONG_EDGE: i64 = 1024;
 /// finds then is another.
 const NO_PICTURE: &str = "none";
 
-/// A blob smaller than this is not embedded, nor filed: a tracking pixel,
-/// an icon, a custom emoji. Its pixels are not known until it is decoded,
-/// so its size in bytes stands in for them.
-pub const MIN_BLOB_BYTES: usize = 4096;
+/// A blob no longer than this on its long side is not embedded, nor filed:
+/// an icon, a custom emoji (Slack's and Discord's are at most 128), a
+/// tracking pixel. Its header says its size; one whose header does not is
+/// handed the model, which says whether it decodes.
+pub const ICON_SIDE: usize = 128;
 
 /// What the step embeds an image with: the embedder, or a test's stand-in.
 pub trait EmbedImage: Send + 'static {
@@ -113,7 +114,7 @@ pub(crate) struct Done {
     pub(crate) already_held: usize,
     /// Filed as not embedded this run.
     pub(crate) not_embedded: usize,
-    /// Blobs under [`MIN_BLOB_BYTES`], left unfiled.
+    /// Blobs no larger than an icon ([`ICON_SIDE`]), left unfiled.
     pub(crate) too_small: usize,
     /// Pictures the source no longer has, whose filing went.
     pub(crate) gone: usize,
@@ -492,7 +493,7 @@ enum Read {
         why: String,
         render: String,
     },
-    /// A blob under [`MIN_BLOB_BYTES`].
+    /// A blob no larger than an icon ([`ICON_SIDE`]).
     TooSmall,
 }
 
@@ -652,12 +653,16 @@ fn blob_read(render: String, kept: &Kept, bytes: Option<Vec<u8>>) -> Read {
             },
             render: NO_PICTURE.into(),
         },
-        Some(bytes) if bytes.len() < MIN_BLOB_BYTES => Read::TooSmall,
+        Some(bytes) if is_icon(&bytes) => Read::TooSmall,
         Some(bytes) => {
             let orientation = exif_orientation(&bytes);
             Read::Bytes(Bytes::new(render, bytes, orientation))
         }
     }
+}
+
+fn is_icon(bytes: &[u8]) -> bool {
+    imagesize::blob_size(bytes).is_ok_and(|s| s.width.max(s.height) <= ICON_SIDE)
 }
 
 /// A listed picture as it is now, or `None` when its catalog's previews

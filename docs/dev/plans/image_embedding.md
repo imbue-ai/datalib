@@ -203,10 +203,12 @@ an icon.
 **As built for blobs**: the enum is `Where`, with two kinds, a
 Lightroom photo's previews and a blob row. A `search_images` row is
 keyed by its node and which of the node's pictures it is (`picture`),
-since a message can carry several. The minimum size is 4 KiB of bytes,
-not pixels: no code of ours knows an image's pixels before the model's
-decoder has read it. A blob under it is not filed, so each run reads
-its few bytes again. A blob's turn is its EXIF orientation, read with
+since a message can carry several. The minimum size is in pixels, read
+from the picture's header with `imagesize`: a blob no longer than 128
+pixels on its long side (an icon, a custom emoji, a tracking pixel) is
+not embedded. One whose header says no size is handed the model, which
+says whether it decodes. A blob under the minimum is not filed, so each
+run reads its few bytes again. A blob's turn is its EXIF orientation, read with
 `kamadak-exif`.
 
 ### 5.4 Lightroom

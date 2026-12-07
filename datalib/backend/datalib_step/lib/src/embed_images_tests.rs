@@ -305,7 +305,12 @@ fn own(node: &str) -> PictureKey {
 
 /// A JPEG whose EXIF says to turn it by `orientation`, padded to `len`
 /// bytes with a comment.
-fn turned_jpeg(orientation: u16, len: usize) -> Vec<u8> {
+fn turned_jpeg(orientation: u16, side: u16) -> Vec<u8> {
+    jpeg(orientation, side, side)
+}
+
+/// The header of a JPEG `width` by `height`, turned by `orientation`.
+fn jpeg(orientation: u16, width: u16, height: u16) -> Vec<u8> {
     let mut tiff = b"MM\0\x2a\0\0\0\x08\0\x01".to_vec();
     tiff.extend([0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01]);
     tiff.extend(orientation.to_be_bytes());
@@ -315,10 +320,10 @@ fn turned_jpeg(orientation: u16, len: usize) -> Vec<u8> {
     let mut out = vec![0xFF, 0xD8, 0xFF, 0xE1];
     out.extend(u16::try_from(app1.len() + 2).unwrap().to_be_bytes());
     out.extend(app1);
-    let comment = len - out.len() - 6;
-    out.extend([0xFF, 0xFE]);
-    out.extend(u16::try_from(comment + 2).unwrap().to_be_bytes());
-    out.extend(vec![b'.'; comment]);
+    out.extend([0xFF, 0xC0, 0x00, 0x11, 0x08]);
+    out.extend(height.to_be_bytes());
+    out.extend(width.to_be_bytes());
+    out.extend([3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
     out.extend([0xFF, 0xD9]);
     out
 }
@@ -377,9 +382,9 @@ async fn an_image_a_message_carries_is_read_from_its_blob_store() {
     )
     .await
     .unwrap();
-    let sideways = turned_jpeg(6, MIN_BLOB_BYTES + 100);
-    let upright = turned_jpeg(1, MIN_BLOB_BYTES);
-    let icon = turned_jpeg(1, MIN_BLOB_BYTES - 1);
+    let sideways = turned_jpeg(6, 480);
+    let upright = turned_jpeg(1, ICON_SIDE as u16 + 1);
+    let icon = turned_jpeg(1, ICON_SIDE as u16);
     let mut hashes = Vec::new();
     for bytes in [&sideways, &upright, &icon] {
         hashes.push(cas.put(bytes, Some("image/jpeg")).await.unwrap());
@@ -402,9 +407,11 @@ async fn an_image_a_message_carries_is_read_from_its_blob_store() {
     let fake = Fake::default();
 
     let done = run(root.path(), &fake).await;
-    let mut handed: Vec<(usize, u16)> = fake.taken().iter().map(|(b, o)| (b.len(), *o)).collect();
+    let mut handed = fake.taken();
     handed.sort();
-    assert_eq!(handed, [(MIN_BLOB_BYTES, 1), (MIN_BLOB_BYTES + 100, 6)]);
+    let mut want = vec![(sideways.clone(), 6), (upright.clone(), 1)];
+    want.sort();
+    assert_eq!(handed, want);
     assert_eq!(
         (
             done.pictures,
@@ -492,7 +499,7 @@ async fn an_image_an_email_carries_is_read_from_its_message() {
     )
     .await
     .unwrap();
-    let jpeg = turned_jpeg(6, MIN_BLOB_BYTES + 10);
+    let jpeg = turned_jpeg(6, 480);
     let eml = cas
         .put(&email_with(&jpeg), Some("message/rfc822"))
         .await
@@ -714,11 +721,15 @@ fn a_blob_is_read_by_its_size_and_turn() {
             render: NO_PICTURE.into(),
         }
     );
-    assert_eq!(
-        read(Some(turned_jpeg(1, MIN_BLOB_BYTES - 1))),
-        Read::TooSmall
-    );
-    let at_floor = turned_jpeg(1, MIN_BLOB_BYTES);
+    assert_eq!(read(Some(turned_jpeg(1, ICON_SIDE as u16))), Read::TooSmall);
+    for not_an_icon in [
+        jpeg(1, ICON_SIDE as u16 + 1, 1),
+        jpeg(1, 1, ICON_SIDE as u16 + 1),
+        b"no header says its size".to_vec(),
+    ] {
+        assert!(matches!(read(Some(not_an_icon)), Read::Bytes(_)));
+    }
+    let at_floor = turned_jpeg(1, ICON_SIDE as u16 + 1);
     let Read::Bytes(upright) = read(Some(at_floor.clone())) else {
         panic!("a blob at the floor is read");
     };
@@ -726,7 +737,7 @@ fn a_blob_is_read_by_its_size_and_turn() {
         (upright.render.as_str(), upright.orientation, upright.bytes),
         ("blob:ab", 1, at_floor)
     );
-    let Read::Bytes(sideways) = read(Some(turned_jpeg(6, MIN_BLOB_BYTES))) else {
+    let Read::Bytes(sideways) = read(Some(turned_jpeg(6, ICON_SIDE as u16 + 1))) else {
         panic!("a turned blob is read");
     };
     assert_eq!(sideways.orientation, 6);
