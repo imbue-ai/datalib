@@ -951,7 +951,7 @@ expression: store_as_jsonl(&snapshot)
 {"document_uuid": "00000000-0000-8070-a9de-01e39618f484", "render_unit_key": "Ready room/Captain's log.md", "renderer_version": "rust-v3.4", "source_id": "tng_notes", "text_hash_blake3": "30835fd42189a1cd"}
 {"document_uuid": "00000000-0000-8087-98c3-35796eae6f68", "render_unit_key": "T_NCC1701D#C_TENFWD#12604000600.000600", "renderer_version": "rust-v3.31", "source_id": "slack", "text_hash_blake3": "34147041ba20396c"}
 {"document_uuid": "00000000-0000-80a6-93ad-832002566f74", "render_unit_key": "00000000-0000-80a6-93ad-832002566f74", "renderer_version": "rust-v3.17", "source_id": "tng_calendar", "text_hash_blake3": "0826fb21540d9e63", "upstream_cursor": "2025-12-20T10:15:00+00:00"}
-{"document_uuid": "00000000-0000-80b3-8c56-6d41b85ab9c6", "render_unit_key": "picard@enterprise.starfleet|19b98c1db001a2b5", "renderer_version": "rust-v3.28", "source_id": "tng_email", "text_hash_blake3": "d1d474ef3e11e1db"}
+{"document_uuid": "00000000-0000-80b3-8c56-6d41b85ab9c6", "render_unit_key": "picard@enterprise.starfleet|19b98c1db001a2b5", "renderer_version": "rust-v3.29", "source_id": "tng_email", "text_hash_blake3": "d1d474ef3e11e1db"}
 {"document_uuid": "00000000-0000-80b6-a0f6-2a808ceb34db", "render_unit_key": "00000000-0000-8d0c-bb0a-d0b7f450753a", "renderer_version": "rust-v3.10", "source_id": "garmin", "text_hash_blake3": "6b5437c7df4a764e"}
 {"document_uuid": "00000000-0000-80d5-a95b-fe11f630248a", "render_unit_key": "post:682574ed-7629-53a8-8de6-1df00f6fe697", "renderer_version": "rust-v3.18", "source_id": "facebook", "text_hash_blake3": "a90b2b254e68b67f"}
 {"document_uuid": "00000000-0000-80d6-b5a5-2617d0679dab", "render_unit_key": "T_NCC1701D#G_AWAYTEAM#12604000904.000904", "renderer_version": "rust-v3.31", "source_id": "slack", "text_hash_blake3": "4bcd6e84c5359289"}
@@ -1024,7 +1024,7 @@ expression: store_as_jsonl(&snapshot)
 {"document_uuid": "00000000-0000-85d8-ac4b-9c4472cee5ea", "render_unit_key": "00000000-0000-85d8-ac4b-9c4472cee5ea", "renderer_version": "rust-v3.24", "source_id": "tng_contacts", "text_hash_blake3": "6aa754759d3c15c3", "upstream_cursor": "2371-01-02T00:00:00+00:00"}
 {"document_uuid": "00000000-0000-85d9-b5a3-420c27c71680", "render_unit_key": "sms:+12025550104", "renderer_version": "rust-v3.11", "source_id": "sms-backup-restore", "text_hash_blake3": "9fe297c88f00f841"}
 {"document_uuid": "00000000-0000-85e8-967f-c7b5da7d9cbd", "render_unit_key": "people", "renderer_version": "rust-v3.5", "source_id": "discord", "text_hash_blake3": "b4021ba6dac7f7f5"}
-{"document_uuid": "00000000-0000-85ec-8481-370bffc3afe9", "render_unit_key": "picard@enterprise.starfleet|19b9ceb55deedc16", "renderer_version": "rust-v3.28", "source_id": "tng_email", "text_hash_blake3": "b5a77aa8dabbc544"}
+{"document_uuid": "00000000-0000-85ec-8481-370bffc3afe9", "render_unit_key": "picard@enterprise.starfleet|19b9ceb55deedc16", "renderer_version": "rust-v3.29", "source_id": "tng_email", "text_hash_blake3": "b5a77aa8dabbc544"}
 {"document_uuid": "00000000-0000-85f8-8414-d7bf03fd815f", "render_unit_key": "68fa0007-fake-7000-8000-positronic0007", "renderer_version": "rust-v3.21", "source_id": "chatgpt-api", "text_hash_blake3": "d99dd1c2778bfb0b"}
 {"document_uuid": "00000000-0000-8602-beba-b894e74a00cd", "render_unit_key": "1PicardLog41153", "renderer_version": "rust-v3.16", "source_id": "google-drive", "text_hash_blake3": "6c54211e1db598e2"}
 {"document_uuid": "00000000-0000-8622-be12-22e5f6631ff8", "render_unit_key": "00000000-0000-8d0c-bb0a-d0b7f450753a", "renderer_version": "rust-v3.10", "source_id": "garmin", "text_hash_blake3": "243dd3c570b6ea7a"}
@@ -1074,7 +1074,7 @@ expression: store_as_jsonl(&snapshot)
 {"document_uuid": "00000000-0000-8980-b4a1-ea8e394399fe", "render_unit_key": "00000000-0000-8980-b4a1-ea8e394399fe", "renderer_version": "rust-v3.21", "source_id": "linkedin", "text_hash_blake3": "c2d1404e916afe9b"}
 {"document_uuid": "00000000-0000-899d-bf1b-325112d123ec", "render_unit_key": "1224632917032961701", "renderer_version": "rust-v3.5", "source_id": "discord", "text_hash_blake3": "b92dd80c0d5ecaa2"}
 {"document_uuid": "00000000-0000-89a0-9bd6-7e928c9b2396", "render_unit_key": "T_NCC1701D#D_DATA#12604000902.000902", "renderer_version": "rust-v3.31", "source_id": "slack", "text_hash_blake3": "909924b86df75077"}
-{"document_uuid": "00000000-0000-89ac-8ef1-ba5e79d09b76", "render_unit_key": "picard@enterprise.starfleet|19ba1d49ef3ddc17", "renderer_version": "rust-v3.28", "source_id": "tng_email", "text_hash_blake3": "d76e61d6e1da3f2d"}
+{"document_uuid": "00000000-0000-89ac-8ef1-ba5e79d09b76", "render_unit_key": "picard@enterprise.starfleet|19ba1d49ef3ddc17", "renderer_version": "rust-v3.29", "source_id": "tng_email", "text_hash_blake3": "d76e61d6e1da3f2d"}
 {"document_uuid": "00000000-0000-89af-8390-876943e6455b", "render_unit_key": "68fa0003-fake-7000-8000-positronic0003", "renderer_version": "rust-v3.21", "source_id": "chatgpt-api", "text_hash_blake3": "008082fd0d78b66e"}
 {"document_uuid": "00000000-0000-89b3-8bed-0eecc97d45ce", "render_unit_key": "c0000004-1701-4d00-8000-00000000c004", "renderer_version": "rust-v3.21", "source_id": "claude-api", "text_hash_blake3": "57236db97c83c602"}
 {"document_uuid": "00000000-0000-89bb-b2a4-7601eda1cc26", "render_unit_key": "1224633672007681701", "renderer_version": "rust-v3.5", "source_id": "discord", "text_hash_blake3": "2e5a89bda3f6bed8"}
@@ -1086,7 +1086,7 @@ expression: store_as_jsonl(&snapshot)
 {"document_uuid": "00000000-0000-8a29-a97a-3aa759a898ef", "render_unit_key": "voice:+12025550142", "renderer_version": "rust-v3.17", "source_id": "google-takeout", "text_hash_blake3": "74847f478dd1e87b"}
 {"document_uuid": "00000000-0000-8a32-861f-a85bca667a83", "render_unit_key": "sms:+12025550102", "renderer_version": "rust-v3.11", "source_id": "sms-backup-restore", "text_hash_blake3": "6e07f94e37ee90b9"}
 {"document_uuid": "00000000-0000-8a3c-a66b-d2616975dbfc", "render_unit_key": "00000000-0000-8a3c-a66b-d2616975dbfc", "renderer_version": "rust-v3.18", "source_id": "facebook", "text_hash_blake3": "b52a6e45e4e5c3c6", "upstream_cursor": "2364-01-06T10:00:00+00:00"}
-{"document_uuid": "00000000-0000-8a58-a8a4-0d3e51a39a59", "render_unit_key": "picard@enterprise.starfleet|19b9251e8001a2b3", "renderer_version": "rust-v3.28", "source_id": "tng_email", "text_hash_blake3": "50c236ad8025b6a0"}
+{"document_uuid": "00000000-0000-8a58-a8a4-0d3e51a39a59", "render_unit_key": "picard@enterprise.starfleet|19b9251e8001a2b3", "renderer_version": "rust-v3.29", "source_id": "tng_email", "text_hash_blake3": "50c236ad8025b6a0"}
 {"document_uuid": "00000000-0000-8a5c-92c1-f761ed74e325", "render_unit_key": "voice:+12025550147", "renderer_version": "rust-v3.17", "source_id": "google-takeout", "text_hash_blake3": "83b1b6f230bdc14a"}
 {"document_uuid": "00000000-0000-8a61-a56c-880768e14dde", "render_unit_key": "people", "renderer_version": "rust-v3.5", "source_id": "discord", "text_hash_blake3": "6f74efca6ef4e1c3"}
 {"document_uuid": "00000000-0000-8a77-bcf1-64f2ad0583fa", "render_unit_key": "16e654a6-fc21-5e23-a5a4-def9b696c409", "renderer_version": "rust-v3.17", "source_id": "claude-code", "text_hash_blake3": "a66b067e74bab8e9"}
@@ -1138,7 +1138,7 @@ expression: store_as_jsonl(&snapshot)
 {"document_uuid": "00000000-0000-8cc8-ac11-3319a56c424a", "render_unit_key": "people", "renderer_version": "rust-v3.22", "source_id": "whatsapp", "text_hash_blake3": "76d03c8ddfeca37c"}
 {"document_uuid": "00000000-0000-8ccc-b967-791c3561a091", "render_unit_key": "c0a8fee85e97d71d110b7051d050937d464d84e1450557168c88371e2588bdbf", "renderer_version": "rust-v3.14", "source_id": "tng_pdfs", "text_hash_blake3": "eb5cf4192934befd"}
 {"document_uuid": "00000000-0000-8cce-a52f-e56db2f9fc70", "render_unit_key": "feed:youtube_subscriptions", "renderer_version": "rust-v3.17", "source_id": "google-takeout", "text_hash_blake3": "93629efcf13d1556"}
-{"document_uuid": "00000000-0000-8ce7-94d1-18948b029452", "render_unit_key": "picard@enterprise.starfleet|19b8d627a801a2b0", "renderer_version": "rust-v3.28", "source_id": "tng_email", "text_hash_blake3": "822181f40f32236a"}
+{"document_uuid": "00000000-0000-8ce7-94d1-18948b029452", "render_unit_key": "picard@enterprise.starfleet|19b8d627a801a2b0", "renderer_version": "rust-v3.29", "source_id": "tng_email", "text_hash_blake3": "822181f40f32236a"}
 {"document_uuid": "00000000-0000-8d08-85b0-d2533cc3a460", "render_unit_key": "17015550101@s.whatsapp.net", "renderer_version": "rust-v3.22", "source_id": "whatsapp", "text_hash_blake3": "740b389ef5c81f7d"}
 {"document_uuid": "00000000-0000-8d0c-bb0a-d0b7f450753a", "render_unit_key": "00000000-0000-8d0c-bb0a-d0b7f450753a", "renderer_version": "rust-v3.10", "source_id": "garmin", "text_hash_blake3": "562aeea2555c1beb"}
 {"document_uuid": "00000000-0000-8d5b-95c0-1e95e75b6e77", "render_unit_key": "00000000-0000-8d5b-95c0-1e95e75b6e77", "renderer_version": "rust-v3.21", "source_id": "linkedin", "text_hash_blake3": "e24ed0e0d3e3e3c6", "upstream_cursor": "2369-04-09T00:00:00+00:00"}
@@ -1155,7 +1155,7 @@ expression: store_as_jsonl(&snapshot)
 {"document_uuid": "00000000-0000-8dd8-a539-f770864341aa", "render_unit_key": "1235229238886401701", "renderer_version": "rust-v3.5", "source_id": "discord", "text_hash_blake3": "b10ea00f07dbfe63"}
 {"document_uuid": "00000000-0000-8de9-9372-33794d9cebad", "render_unit_key": "people", "renderer_version": "rust-v3.5", "source_id": "discord", "text_hash_blake3": "e53dfb32c5db71cf"}
 {"document_uuid": "00000000-0000-8e1c-8c2e-c30f42ab6c8b", "render_unit_key": "post:72840e2b-cefb-58e0-a56c-96c3843c6a38", "renderer_version": "rust-v3.18", "source_id": "facebook", "text_hash_blake3": "71debce9341c7197"}
-{"document_uuid": "00000000-0000-8e37-8bef-9f0edb66b8be", "render_unit_key": "picard@enterprise.starfleet|19b97af32801a2b4", "renderer_version": "rust-v3.28", "source_id": "tng_email", "text_hash_blake3": "17de9ce1f0b1ea7d"}
+{"document_uuid": "00000000-0000-8e37-8bef-9f0edb66b8be", "render_unit_key": "picard@enterprise.starfleet|19b97af32801a2b4", "renderer_version": "rust-v3.29", "source_id": "tng_email", "text_hash_blake3": "17de9ce1f0b1ea7d"}
 {"document_uuid": "00000000-0000-8e5f-8eb1-967f63ffb4eb", "render_unit_key": "AAAATenFwd", "renderer_version": "rust-v3.17", "source_id": "google-takeout", "text_hash_blake3": "eed3326a8457e5dd"}
 {"document_uuid": "00000000-0000-8e6c-a67c-4a1985efe94f", "render_unit_key": "people", "renderer_version": "rust-v3.17", "source_id": "google-calendar", "text_hash_blake3": "1e1ea9632604dc09"}
 {"document_uuid": "00000000-0000-8e83-90ed-0739bc991138", "render_unit_key": "people", "renderer_version": "rust-v3.17", "source_id": "signal", "text_hash_blake3": "30bb39aa028f3149"}
