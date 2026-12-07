@@ -340,11 +340,12 @@ Design notes:
   model file without its weights, and only when a document needs cutting;
   a chunk filed earlier is shown to the model from its span, with no
   tokenizer (`search_index/src/chunk.rs`).
-- **Models cache**: the embedding model (~300 MB) is shared across data
-  roots in `~/.cache/qmd/models` (`$XDG_CACHE_HOME/qmd/models` when that
-  is set), unless a root has its own `unified_grid_and_search_index/models`.
+- **Models cache**: the embedding model (~310 MB) and its image
+  projector (~555 MB) are shared across data roots in
+  `~/.cache/qmd/models` (`$XDG_CACHE_HOME/qmd/models` when that is set),
+  unless a root has its own `unified_grid_and_search_index/models`.
   Override with `datalib-step --models-dir`; `datalib-step pull-models`
-  fetches it ahead of time.
+  fetches both ahead of time.
 
 ### Manual integration tests (live provider APIs)
 

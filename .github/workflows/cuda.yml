@@ -186,7 +186,7 @@ jobs:
               --build-context ubuntu:26.04=docker-image://mirror.gcr.io/library/ubuntu:24.04@sha256:2198e4c65076e9cb0b3d695219df667c0e3b0072da64ca3c2648aca17dcecaf5 \
               --target app --tag localhost:5000/datalib:cuda-second --push ctx
 
-      - name: The CUDA layers have the same digests in both
+      - name: The CUDA and model layers have the same digests in both
         run: |
           set -euo pipefail
           for tag in cuda-first cuda-second; do
@@ -194,7 +194,7 @@ jobs:
             echo "$tag:" && cat "$RUNNER_TEMP/$tag.txt"
           done
           if ! diff "$RUNNER_TEMP/cuda-first.txt" "$RUNNER_TEMP/cuda-second.txt"; then
-            echo "::error::the CUDA layers' digests moved between two builds"
+            echo "::error::the CUDA or model layers' digests moved between two builds"
             exit 1
           fi
 
@@ -202,7 +202,7 @@ jobs:
         run: |
           docker pull localhost:5000/datalib:cuda-first
           docker run --rm --entrypoint sh localhost:5000/datalib:cuda-first -c \
-              'ls -la /opt/datalib/lib /usr/local/lib/datalib-cuda/cublas; ldd /opt/datalib/lib/libggml-cuda.so | grep -E "cublas|cuda"'
+              'ls -la /opt/datalib/lib /usr/local/lib/datalib-cuda/cublas; ls -la --time-style=+%s /root/.cache/qmd/models; ldd /opt/datalib/lib/libggml-cuda.so | grep -E "cublas|cuda"'
           # The embedding model's notice, beside the model it covers.
           docker run --rm --entrypoint grep localhost:5000/datalib:cuda-first -qx \
               'EmbeddingGemma 2 is licensed under the Apache License, Version 2.0.' \

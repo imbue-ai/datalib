@@ -1,8 +1,9 @@
 """Print the digest of each `-cuda` image layer an `ADD ... rootfs-*.tar`
-made, as a registry holds it: what a pull of the image compares against
-the layers it already has. `.github/workflows/cuda.yml` runs it on two
-builds over different Ubuntus and wants the same lines from both
-(docs/dev/docker.md § "The CUDA variant").
+made, and of the one the embedding models' `COPY ... /models-root/` made,
+as a registry holds it: what a pull of the image compares against the
+layers it already has. `.github/workflows/cuda.yml` runs it on two builds
+over different Ubuntus and wants the same lines from both
+(docs/dev/docker.md § "The CUDA variant", § "The embedding models").
 
     python3 scripts/release/cuda_layer_digests.py <registry> <repository> <tag>
 
@@ -51,8 +52,11 @@ def main() -> int:
             name = created_by.split("rootfs-", 1)[1].split()[0]
             print(f"rootfs-{name} {layer['digest']} {layer['size']}")
             found += 1
-    if found != 2:
-        print(f"found {found} CUDA layers, not 2", file=sys.stderr)
+        elif "COPY" in created_by and "/models-root/" in created_by:
+            print(f"models {layer['digest']} {layer['size']}")
+            found += 1
+    if found != 3:
+        print(f"found {found} of the CUDA and model layers, not 3", file=sys.stderr)
         return 1
     return 0
 
