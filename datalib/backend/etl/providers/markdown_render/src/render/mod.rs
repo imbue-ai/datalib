@@ -28,7 +28,13 @@ use links::Vault;
 /// section a link can name.
 /// v3: a note under a folder named from the library's root links its file
 /// as `datalib:file/<path>`.
-pub const RENDER_VERSION: u32 = 3;
+/// v4: each folder a note is in is a node, and a note sits in its folder.
+pub const RENDER_VERSION: u32 = 4;
+
+/// The render unit every folder is emitted under. It reads the notes'
+/// paths whole, so a note added, moved or removed anywhere names it.
+pub const FOLDERS_RENDER_UNIT: &str = "folders";
+pub const FOLDERS_READ: &[&str] = &[MARKDOWN_FILES];
 
 /// The notes at one commit, and which of them this run renders.
 #[derive(Debug, Default)]
@@ -46,6 +52,8 @@ pub struct Loaded {
     /// Every note and image the commit holds, which a link resolves
     /// against.
     pub vault: Vault,
+    /// The path of every note the commit holds, whatever this run renders.
+    pub note_paths: Vec<String>,
 }
 
 /// One open of the store for the whole pass. `None` means the store
@@ -103,6 +111,7 @@ async fn read(db: &RawDb, source_id: &str, blob_step: &str, range: RawRange<'_>)
         gone,
         head: Some(pin.commit().to_string()),
         vault,
+        note_paths,
     })
 }
 

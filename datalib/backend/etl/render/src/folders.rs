@@ -1,0 +1,48 @@
+//! The folders of a source that reads a tree of files, as nodes of the
+//! Library tree: each folder a place under the folder its path is in, and
+//! a file in the folder its path says. `id` mints a folder's id from its
+//! root-relative path (`Missions/Borg`), in the source's own namespace:
+//! the folders are what the paths say, so the path is the key, and a
+//! folder renamed on disk is a new one.
+
+use datalib_id::Identity;
+use datalib_schema::data_nodes::{DataNodeRow, Lineage};
+
+fn in_folder(dir: Option<&str>, id: &impl Fn(&str) -> Identity) -> Lineage {
+    let uuid = dir.map(|d| id(d).uuid);
+    Lineage {
+        parent_uuid: uuid.clone(),
+        read_uuid: None,
+        place_uuid: uuid,
+    }
+}
+
+/// Where the file at `path` sits: in its folder, or at the top when it
+/// is at the root. Nothing above a file is read together.
+pub fn of_file(path: &str, id: &impl Fn(&str) -> Identity) -> Lineage {
+    in_folder(path.rsplit_once('/').map(|(dir, _file)| dir), id)
+}
+
+/// The node of each of `paths`, which hold their parents
+/// (`datalib_etl_files::folders::above`).
+pub fn nodes(
+    source_id: &str,
+    paths: &[String],
+    id: &impl Fn(&str) -> Identity,
+) -> Vec<DataNodeRow> {
+    paths
+        .iter()
+        .map(|path| {
+            let own = id(path);
+            let (parent, name) = match path.rsplit_once('/') {
+                Some((parent, name)) => (Some(parent), name),
+                None => (None, path.as_str()),
+            };
+            DataNodeRow::new("", own.uuid, source_id, crate::kinds::FOLDER)
+                .named(Some(name.to_string()))
+                .upstream(own.entity_kind, own.natural_key, None)
+                .place()
+                .under(&in_folder(parent, id))
+        })
+        .collect()
+}
