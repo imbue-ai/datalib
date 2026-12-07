@@ -5,6 +5,7 @@ expression: text
 === tng_notes 00000000-0000-8070-a9de-01e39618f484 Captain's log
 --- chunk 0
 title: Captain's log | text: Source: Markdown
+In: Ready room (Folder)
 Path: Ready room/Captain's log.md
 
 Captain's log
@@ -27,6 +28,7 @@ earth_from_orbit.jpg
 === tng_notes 00000000-0000-830f-b1bb-611641484238 Roster
 --- chunk 0
 title: Roster | text: Source: Markdown
+In: Bridge › Away teams (Folder)
 Path: Bridge/Away teams/Roster.markdown
 
 Roster
@@ -62,6 +64,7 @@ earth_from_orbit.jpg
 === tng_notes 00000000-0000-848e-824e-8be851f24e1a Spot
 --- chunk 0
 title: Spot | text: Source: Markdown
+In: Crew › Data (Folder)
 Path: Crew/Data/Spot.md
 
 Spot
@@ -76,6 +79,7 @@ See also the Medical log for her allergy to Commander Riker.
 === tng_notes 00000000-0000-8a8b-b97f-9bc9dc02c83c Medical log
 --- chunk 0
 title: Medical log | text: Source: Markdown
+In: Sickbay (Folder)
 Path: Sickbay/Medical log.md
 
 Medical log
@@ -86,6 +90,7 @@ Dr. Crusher: patient temperature 38�C, recovering.
 === tng_notes 00000000-0000-8ca4-9bae-01a6b1db131e Warp core
 --- chunk 0
 title: Warp core | text: Source: Markdown
+In: Bridge (Folder)
 Path: Bridge/Warp core.md
 
 Warp core

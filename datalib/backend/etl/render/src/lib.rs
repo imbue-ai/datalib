@@ -10,6 +10,7 @@
 
 pub mod diff;
 pub mod document_window;
+pub mod folders;
 pub mod front_matter;
 pub mod grid_index;
 pub mod html;

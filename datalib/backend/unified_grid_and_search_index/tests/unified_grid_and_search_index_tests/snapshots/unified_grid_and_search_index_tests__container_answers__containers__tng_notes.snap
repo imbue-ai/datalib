@@ -3,14 +3,34 @@ source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_sea
 expression: out
 ---
 # the nodes that are not inside a document
-uuid="00000000-0000-8070-a9de-01e39618f484" source_id="tng_notes" kind="Note" name="Captain's log" sort_key="" is_place=0 upstream_entity_kind="note" upstream_id="Ready room/Captain's log.md" row_document_uuid="00000000-0000-8070-a9de-01e39618f484" row_is_document=1 row_provider="markdown" row_source_label="Markdown"
-uuid="00000000-0000-830f-b1bb-611641484238" source_id="tng_notes" kind="Note" name="Roster" sort_key="" is_place=0 upstream_entity_kind="note" upstream_id="Bridge/Away teams/Roster.markdown" row_document_uuid="00000000-0000-830f-b1bb-611641484238" row_is_document=1 row_provider="markdown" row_source_label="Markdown"
+uuid="00000000-0000-8070-a9de-01e39618f484" source_id="tng_notes" kind="Note" name="Captain's log" parent_uuid="00000000-0000-8dad-bb1a-9a453be51063" sort_key="" is_place=0 place_uuid="00000000-0000-8dad-bb1a-9a453be51063" upstream_entity_kind="note" upstream_id="Ready room/Captain's log.md" row_document_uuid="00000000-0000-8070-a9de-01e39618f484" row_is_document=1 row_provider="markdown" row_source_label="Markdown"
+uuid="00000000-0000-80f9-bba5-2bea6d9fbd03" source_id="tng_notes" kind="Folder" name="Bridge" sort_key="" is_place=1 upstream_entity_kind="folder" upstream_id="Bridge" row_is_document=0 row_provider="markdown" row_source_label="Markdown"
+uuid="00000000-0000-830f-b1bb-611641484238" source_id="tng_notes" kind="Note" name="Roster" parent_uuid="00000000-0000-89a9-9db5-66504c800430" sort_key="" is_place=0 place_uuid="00000000-0000-89a9-9db5-66504c800430" upstream_entity_kind="note" upstream_id="Bridge/Away teams/Roster.markdown" row_document_uuid="00000000-0000-830f-b1bb-611641484238" row_is_document=1 row_provider="markdown" row_source_label="Markdown"
 uuid="00000000-0000-83f0-84ba-2866ffc5ea2b" source_id="tng_notes" kind="Note" name="Captain's log" sort_key="" is_place=0 upstream_entity_kind="note" upstream_id="Captain's log.md" row_document_uuid="00000000-0000-83f0-84ba-2866ffc5ea2b" row_is_document=1 row_provider="markdown" row_source_label="Markdown"
-uuid="00000000-0000-848e-824e-8be851f24e1a" source_id="tng_notes" kind="Note" name="Spot" sort_key="" is_place=0 upstream_entity_kind="note" upstream_id="Crew/Data/Spot.md" row_document_uuid="00000000-0000-848e-824e-8be851f24e1a" row_is_document=1 row_provider="markdown" row_source_label="Markdown"
-uuid="00000000-0000-8a8b-b97f-9bc9dc02c83c" source_id="tng_notes" kind="Note" name="Medical log" sort_key="" is_place=0 upstream_entity_kind="note" upstream_id="Sickbay/Medical log.md" row_document_uuid="00000000-0000-8a8b-b97f-9bc9dc02c83c" row_is_document=1 row_provider="markdown" row_source_label="Markdown"
-uuid="00000000-0000-8ca4-9bae-01a6b1db131e" source_id="tng_notes" kind="Note" name="Warp core" sort_key="" is_place=0 upstream_entity_kind="note" upstream_id="Bridge/Warp core.md" row_document_uuid="00000000-0000-8ca4-9bae-01a6b1db131e" row_is_document=1 row_provider="markdown" row_source_label="Markdown"
+uuid="00000000-0000-848e-824e-8be851f24e1a" source_id="tng_notes" kind="Note" name="Spot" parent_uuid="00000000-0000-8c2f-977d-1f597f4f6212" sort_key="" is_place=0 place_uuid="00000000-0000-8c2f-977d-1f597f4f6212" upstream_entity_kind="note" upstream_id="Crew/Data/Spot.md" row_document_uuid="00000000-0000-848e-824e-8be851f24e1a" row_is_document=1 row_provider="markdown" row_source_label="Markdown"
+uuid="00000000-0000-85a2-98dc-b938c6cb6d80" source_id="tng_notes" kind="Folder" name="Crew" sort_key="" is_place=1 upstream_entity_kind="folder" upstream_id="Crew" row_is_document=0 row_provider="markdown" row_source_label="Markdown"
+uuid="00000000-0000-89a9-9db5-66504c800430" source_id="tng_notes" kind="Folder" name="Away teams" parent_uuid="00000000-0000-80f9-bba5-2bea6d9fbd03" sort_key="" is_place=1 place_uuid="00000000-0000-80f9-bba5-2bea6d9fbd03" upstream_entity_kind="folder" upstream_id="Bridge/Away teams" row_is_document=0 row_provider="markdown" row_source_label="Markdown"
+uuid="00000000-0000-8a8b-b97f-9bc9dc02c83c" source_id="tng_notes" kind="Note" name="Medical log" parent_uuid="00000000-0000-8fdd-b15a-8ac24f5013ea" sort_key="" is_place=0 place_uuid="00000000-0000-8fdd-b15a-8ac24f5013ea" upstream_entity_kind="note" upstream_id="Sickbay/Medical log.md" row_document_uuid="00000000-0000-8a8b-b97f-9bc9dc02c83c" row_is_document=1 row_provider="markdown" row_source_label="Markdown"
+uuid="00000000-0000-8c2f-977d-1f597f4f6212" source_id="tng_notes" kind="Folder" name="Data" parent_uuid="00000000-0000-85a2-98dc-b938c6cb6d80" sort_key="" is_place=1 place_uuid="00000000-0000-85a2-98dc-b938c6cb6d80" upstream_entity_kind="folder" upstream_id="Crew/Data" row_is_document=0 row_provider="markdown" row_source_label="Markdown"
+uuid="00000000-0000-8ca4-9bae-01a6b1db131e" source_id="tng_notes" kind="Note" name="Warp core" parent_uuid="00000000-0000-80f9-bba5-2bea6d9fbd03" sort_key="" is_place=0 place_uuid="00000000-0000-80f9-bba5-2bea6d9fbd03" upstream_entity_kind="note" upstream_id="Bridge/Warp core.md" row_document_uuid="00000000-0000-8ca4-9bae-01a6b1db131e" row_is_document=1 row_provider="markdown" row_source_label="Markdown"
+uuid="00000000-0000-8dad-bb1a-9a453be51063" source_id="tng_notes" kind="Folder" name="Ready room" sort_key="" is_place=1 upstream_entity_kind="folder" upstream_id="Ready room" row_is_document=0 row_provider="markdown" row_source_label="Markdown"
+uuid="00000000-0000-8fdd-b15a-8ac24f5013ea" source_id="tng_notes" kind="Folder" name="Sickbay" sort_key="" is_place=1 upstream_entity_kind="folder" upstream_id="Sickbay" row_is_document=0 row_provider="markdown" row_source_label="Markdown"
 
 # The Library tree's places, level by level
 source:tng_notes
+  00000000-0000-80f9-bba5-2bea6d9fbd03 Some("Bridge") Folder sort_key="" document_uuid=None places_below=true
+  00000000-0000-85a2-98dc-b938c6cb6d80 Some("Crew") Folder sort_key="" document_uuid=None places_below=true
+  00000000-0000-8dad-bb1a-9a453be51063 Some("Ready room") Folder sort_key="" document_uuid=None places_below=false
+  00000000-0000-8fdd-b15a-8ac24f5013ea Some("Sickbay") Folder sort_key="" document_uuid=None places_below=false
+00000000-0000-80f9-bba5-2bea6d9fbd03
+  00000000-0000-89a9-9db5-66504c800430 Some("Away teams") Folder sort_key="" document_uuid=None places_below=false
+00000000-0000-85a2-98dc-b938c6cb6d80
+  00000000-0000-8c2f-977d-1f597f4f6212 Some("Data") Folder sort_key="" document_uuid=None places_below=false
 
 # at:<place>
+at:00000000-0000-80f9-bba5-2bea6d9fbd03 -> 00000000-0000-89a9-9db5-66504c800430 00000000-0000-8ca4-9bae-01a6b1db131e
+at:00000000-0000-85a2-98dc-b938c6cb6d80 -> 00000000-0000-8c2f-977d-1f597f4f6212
+at:00000000-0000-89a9-9db5-66504c800430 -> 00000000-0000-830f-b1bb-611641484238
+at:00000000-0000-8c2f-977d-1f597f4f6212 -> 00000000-0000-848e-824e-8be851f24e1a
+at:00000000-0000-8dad-bb1a-9a453be51063 -> 00000000-0000-8070-a9de-01e39618f484
+at:00000000-0000-8fdd-b15a-8ac24f5013ea -> 00000000-0000-8a8b-b97f-9bc9dc02c83c
