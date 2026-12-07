@@ -584,6 +584,14 @@
   font-size: 0.8rem;
   line-height: 1.6;
 }
+/* A workspace's own emoji, drawn as its image: the height of the line
+   it sits in, as Slack draws it. */
+.chat-body img.emoji {
+  height: 1.375em;
+  width: auto;
+  vertical-align: -0.3em;
+  margin: 0;
+}
 .chat-body .msg-reactors {
   display: none;
   color: var(--datalib-muted, #94a3b8);

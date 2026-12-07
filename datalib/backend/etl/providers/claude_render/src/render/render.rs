@@ -78,7 +78,8 @@ use datalib_schema::providers::Provider;
 ///     their headings name no one.
 /// v19: an image on another host a message loads is named by its key.
 /// v20: each chat's render unit is its raw key, not its document uuid.
-pub const RENDER_VERSION: u32 = 20;
+/// v21: an organization no project is in is named, not called by its uuid.
+pub const RENDER_VERSION: u32 = 21;
 
 pub const SOURCE_LABEL: &str = "Claude";
 
