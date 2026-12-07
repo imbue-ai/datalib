@@ -377,3 +377,114 @@ async fn a_walk_a_listing_interrupted_is_walked_again_not_searched() {
         vec![BRIDGE, SICKBAY, READY_ROOM]
     );
 }
+
+const LOGS: &str = "1701d000-0000-4000-8000-000000000040";
+const LOGS_DS: &str = "1701d000-0000-4000-8000-000000000041";
+const STARDATE: &str = "1701d000-0000-4000-8000-000000000042";
+const PICARD: &str = "1701d000-0000-4000-8000-000000000033";
+
+/// The ids `tree`, `listed_pages` and `tree_bookkeeping` hold, each sorted.
+async fn tree_ids(store: &std::path::Path) -> [Vec<String>; 3] {
+    let db = RawDb::open(store).await.unwrap();
+    let tree = test_sql!("SELECT id FROM tree ORDER BY id")
+        .query_scalar()
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+    let listed = test_sql!("SELECT id FROM listed_pages ORDER BY id")
+        .query_scalar()
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+    let kept = test_sql!("SELECT id FROM tree_bookkeeping ORDER BY id")
+        .query_scalar()
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+    db.close().await;
+    [tree, listed, kept]
+}
+
+fn ids(of: &[&str]) -> Vec<String> {
+    let mut v: Vec<String> = of.iter().map(|s| s.to_string()).collect();
+    v.sort();
+    v
+}
+
+/// A roots source kept a `tree` row and a listed stamp for every page the
+/// search listed anywhere in the workspace, so a source limited to one
+/// page gathered the titles of every page edited since its first sync. A
+/// row of a database outside the roots now leaves nothing, the database
+/// included; a page whose parent would not fetch stays until it is
+/// placed, since it may be under a root.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_page_outside_the_roots_leaves_no_row() {
+    let d = tempdir().unwrap();
+    let (tape, store) = (d.path().join("tape"), d.path().join("s.doltlite_db"));
+    serve_page(&tape, BRIDGE, EDITED, "");
+    let mut picard = hanging_off(
+        PICARD,
+        json!({"type": "data_source_id", "data_source_id": CREW_DS, "database_id": CREW}),
+    );
+    picard["last_edited_time"] = json!(LATER);
+    let mut stardate = hanging_off(
+        STARDATE,
+        json!({"type": "data_source_id", "data_source_id": LOGS_DS, "database_id": LOGS}),
+    );
+    stardate["last_edited_time"] = json!(LATER);
+    serve_search(
+        &tape,
+        None,
+        json!([picard, stardate.clone(), page(BRIDGE, EDITED)]),
+        None,
+    );
+    serve(
+        &tape,
+        &format!("{BASE}/databases/{CREW}"),
+        json!({"object": "database", "id": CREW, "title": [{"plain_text": "Crew"}],
+               "parent": {"type": "workspace", "workspace": true}}),
+    );
+    serve_status(&tape, &format!("{BASE}/databases/{LOGS}"), 500);
+
+    run(&tape, &store, &[BRIDGE]).await.unwrap();
+    assert_eq!(
+        tree_ids(&store).await,
+        [
+            ids(&[BRIDGE, STARDATE]),
+            ids(&[BRIDGE, STARDATE]),
+            ids(&[BRIDGE, LOGS, STARDATE]),
+        ],
+        "the crew row and its database go; the log entry, whose database \
+         would not fetch, stays, and so does the database's owed attempt"
+    );
+    assert_eq!(
+        problems(&store).await,
+        vec![row(&format!("tree:{LOGS}"), "error")]
+    );
+
+    serve(
+        &tape,
+        &format!("{BASE}/databases/{LOGS}"),
+        json!({"object": "database", "id": LOGS, "title": [{"plain_text": "Captain's log"}],
+               "parent": {"type": "page_id", "page_id": BRIDGE}}),
+    );
+    serve_page_object(&tape, stardate);
+    serve_body(&tape, STARDATE, "", false);
+    serve_comments(&tape, STARDATE);
+    run(&tape, &store, &[BRIDGE]).await.unwrap();
+    assert!(
+        problems(&store).await.is_empty(),
+        "{:?}",
+        problems(&store).await
+    );
+    assert_eq!(stored_pages(&store).await, ids(&[BRIDGE, STARDATE]));
+    assert_eq!(
+        tree_ids(&store).await,
+        [
+            ids(&[BRIDGE, LOGS, STARDATE]),
+            ids(&[BRIDGE, STARDATE]),
+            ids(&[BRIDGE, LOGS, STARDATE]),
+        ],
+        "the crew row, listed again in the same minute, goes again"
+    );
+}

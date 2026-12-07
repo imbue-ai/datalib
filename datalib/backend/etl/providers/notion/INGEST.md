@@ -125,7 +125,8 @@ sync, little more than the one page of results it began with. From
 then on a run is that search alone: it places every page it lists in
 `tree` and lists its stamp, wherever in the workspace it sits, since
 whether a page is under a root is known only once its parents are
-placed. A walk that a listing interrupted — one that would not come, or
+placed, and at the end of the run deletes what turned out to sit
+elsewhere (below, "What a roots run keeps"). A walk that a listing interrupted — one that would not come, or
 a stopped run — covers nothing, leaves a `listing:roots` row for the
 first, and the next run walks down again; the search is not walked in
 its place. The one thing the walk cannot list is a database past
@@ -142,8 +143,9 @@ the root (`ingest::scope`): a child page at any depth, whether or not
 the root's body links it; a database's rows and what hangs off them; a
 database inside a page, and its rows; a page inside a toggle or a
 column. A page the search lists from outside the roots sends that loop
-up its own chain of parents, once each, to the top of the workspace —
-the cost of placing it, which the steady state pays per page edited.
+up its own chain of parents to the top of the workspace — the cost of
+placing it, which the steady state pays each time such a page is
+listed, since the run deletes the chain again once it is placed.
 
 One hop more: every page a root's body links, as a child (`<page>`) or
 a mention (`<mention-page>`), is mirrored too, but not what sits under
@@ -168,8 +170,41 @@ is never asked for as a page, and a `pages:<root>` error an earlier
 build left from asking is cleared.
 
 A store an earlier build filled already covers the beginning, so it
-never walks down: the workspace-sized `tree` that build's first search
-left stays, and the search keeps adding to it.
+never walks down. The workspace-sized `tree` that build's first search
+left goes, all but what a roots run keeps, at the end of the next run;
+the raw shape does not change, so no rung of the ladder does it.
+
+**What a roots run keeps.** At the end of a roots run, once the tree
+loop has placed what it can, the `tree` rows that sit elsewhere in the
+workspace go, with their stamps in `listed_pages` and their `tree`
+sidecar rows (`scope::kept`). A row stays when:
+
+1. it is under a root;
+2. the chain of parents above it stops at a parent not placed yet,
+   because the run stopped or the parent would not fetch: it may yet
+   turn out to be under a root, and the search would not list it again;
+3. it is a page the store holds (one that left the roots, or a root's
+   link), or something a root's body links, so none is asked for again;
+4. it is a parent above any of those, placed or still owed.
+
+A row whose chain reaches the top of the workspace, a parent Notion
+would not show, or a loop, without passing a root, goes. Nobody asked
+to mirror it, and keeping it gathered the title of every page edited
+anywhere in the workspace since the source's first sync.
+
+**A page moved under a root** is listed by the search, since moving it
+edits it, and the next run mirrors it. What sits under it is found only
+through its own `tree` row: the walk down does not run again, and the
+search lists only what was edited. Whether Notion moves a child's
+`last_edited_time` when its parent moves has not been measured, since
+that takes a write to a real workspace. If it does, the children are
+listed with the move and nothing is missed. If it does not, a child is
+mirrored only once it is edited after the move. Before the rows outside
+the roots were deleted, a child edited between the source's first sync
+and the move had kept its row, and was mirrored with the move too; that
+child is what deleting them loses. A child not edited since the first
+sync was missed either way. Walking down from a page as it comes under
+a root would find them all.
 
 **Trash pass.** After the listing, in either mode, the run reads Notion's
 whole trash with the same `POST /v1/search`, `filter: {in_trash: true}`,
@@ -393,8 +428,8 @@ one as the end of a listing would silently truncate.
 | `users` | display names: from a people property, `GET /v1/users/{id}`, or a comment's name for its author | read once |
 | `self_identity` | one row, `me`: `GET /v1/users/me` as the last run heard it | every run |
 | `notion_attachments` | CAS edge, `ref_id` = the slot, written with the body | its bytes, once |
-| `tree` | each page, database and block a page sits under: kind, title, parent; in roots mode every page the walk down or the search lists | read once; a page's with the page, a database's again when search lists it |
-| `listed_pages` | roots mode only: each page the walk down or the search listed, at its `last_edited_time` | — |
+| `tree` | each page, database and block a page sits under: kind, title, parent; in roots mode each page under a root and what sits above it (§"What a roots run keeps") | read once; a page's with the page, a database's again when search lists it |
+| `listed_pages` | roots mode only: each page under a root, or held, at the `last_edited_time` the walk down or the search listed it at | — |
 | `coverage` | the stretch of edit times the search has read, scope `search` (`roots` in roots mode) | — |
 
 The render links each upload by its key,
@@ -468,8 +503,9 @@ is a node of its own (`render/tree.rs`, `containers`). Each one a
 mirrored page is under, at any depth, is emitted once, under one render
 unit that reads `tree` whole, so a rename, a move or a new page emits
 them again. One
-with no mirrored page under it is left out, since roots mode's `tree`
-names pages all over the workspace. `tree` keeps no position among
+with no mirrored page under it is left out: roots mode's `tree` also
+holds pages under a root not fetched yet, and pages whose parents are
+still being placed. `tree` keeps no position among
 siblings, so a level of the Library tree reads A to Z rather than in
 Notion's sidebar order.
 

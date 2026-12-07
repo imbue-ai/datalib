@@ -738,6 +738,16 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
+statement = "/* sql:notion.list_ids_of_tree_and_listed_pages */ SELECT id FROM tree UNION SELECT id FROM listed_pages UNION SELECT id FROM tree_bookkeeping"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per roots run, by design: the run deletes every row the roots do not reach, so it reads every id to find them; in roots mode these tables stay the size of what is under the roots."
+
+[[scan]]
+statement = "/* sql:notion.list_page_ids */ SELECT id FROM pages"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per roots run, by design: every page the store holds keeps its place in the tree, so the run reads every page id."
+
+[[scan]]
 statement = "/* sql:garmin_render.list_items */ SELECT id, kind, upstream_id, json(payload) AS payload FROM garmin_items ORDER BY kind, id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
