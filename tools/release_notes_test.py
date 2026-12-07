@@ -4,7 +4,14 @@ from __future__ import annotations
 
 import unittest
 
-from release_notes import Table, render, rungs_in, store_changes, tables_in
+from release_notes import (
+    Table,
+    pull_requests,
+    render,
+    rungs_in,
+    store_changes,
+    tables_in,
+)
 
 LADDER_RS = """
 pub const LADDER: &[Migration] = &[
@@ -157,6 +164,16 @@ class ReleaseNotesTest(unittest.TestCase):
         same = shape(2, "CREATE TABLE t( id TEXT)")
         self.assertEqual(store_changes({"x": same}, {"x": same}, lambda _: {}), [])
         self.assertIn("No raw store changed", render("v1", [], [], ["A PR (#1)"]))
+
+    def test_the_version_bump_is_not_listed_as_a_pull_request(self) -> None:
+        subjects = [
+            "Release v0.60.0 (#2320)",
+            "Release workflow: sign the dmg (#2319)",
+            "chore(release): bump version 0.58.0 → 0.59.0 (#2310)",
+        ]
+        self.assertEqual(
+            pull_requests(subjects), ["Release workflow: sign the dmg (#2319)"]
+        )
 
 
 if __name__ == "__main__":

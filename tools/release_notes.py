@@ -186,8 +186,13 @@ def shared_rungs(
     return climbed(shared_ladder, top(old_shapes), top(new_shapes), "the shared")
 
 
+# The version bump's own PR. Tags up to v0.59.0 sit on bumps titled
+# `chore(release): bump version …`; later ones on `Release vX.Y.Z`.
+_BUMP = re.compile(r"Release v\d|chore\(release\)")
+
+
 def pull_requests(subjects: list[str]) -> list[str]:
-    return [s for s in subjects if not s.startswith("chore(release)")]
+    return [s for s in subjects if not _BUMP.match(s)]
 
 
 def render(
