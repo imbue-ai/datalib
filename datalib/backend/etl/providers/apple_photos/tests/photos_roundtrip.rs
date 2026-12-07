@@ -217,10 +217,10 @@ async fn default_run_keeps_the_photos_and_drops_the_bookkeeping() -> Result<()> 
     assert!(!columns(&pool, "ZASSET")
         .await
         .contains(&"Z_OPT".to_string()));
-    assert_eq!(scalar_i64(&pool, "SELECT COUNT(*) FROM ZASSET").await, 6);
+    assert_eq!(scalar_i64(&pool, "SELECT COUNT(*) FROM ZASSET").await, 8);
     assert_eq!(
         scalar_i64(&pool, "SELECT COUNT(*) FROM Z_RT_Asset_boundedByRect").await,
-        2,
+        4,
         "the R-tree's rows come through the virtual table"
     );
     pool.close().await;
@@ -264,7 +264,7 @@ async fn a_z_pk_renumbering_is_a_modification_not_a_churn() -> Result<()> {
     let pool = f.mirror_pool().await?;
     assert_eq!(
         diff_types(&pool, "ZASSET", &commit).await,
-        vec!["modified"; 6]
+        vec!["modified"; 8]
     );
     pool.close().await;
     Ok(())

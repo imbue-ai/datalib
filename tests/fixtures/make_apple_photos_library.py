@@ -229,6 +229,22 @@ SCHEMA = [
 CORE_DATA_EPOCH = 978307200
 T0 = 12_439_270_500 - CORE_DATA_EPOCH
 
+# Two photos older than standard time, scanned from prints whose EXIF has
+# a date and no offset. Photos then takes the zone from the GPS position
+# and that zone's offset on that date from the tz database (#2346):
+# San Francisco in August 1893 was on -08:00, not today's summer -07:00;
+# Paris, and so La Barre, kept its mean solar time, +00:09:21, until 1911.
+# Each was taken at noon on its own clock.
+TIMES_ARROW = -3_388_536_000  # 1893-08-15T20:00:00Z
+CHATEAU_PICARD = -3_489_739_761  # 1890-06-01T11:50:39Z
+
+# Asset Z_PK → (ZTIMEZONENAME, ZTIMEZONEOFFSET); every other asset was
+# taken on the clock in America/Los_Angeles, in summer.
+ZONES = {
+    7: ("America/Los_Angeles", -28_800),
+    8: ("Europe/Paris", 561),
+}
+
 # (Z_PK, ZUUID, ZFAVORITE, w, h, created, lat, lon, filename, title);
 # then the video and the trashed photo, in VIDEOS and TRASHED.
 ASSETS = [
@@ -291,6 +307,30 @@ ASSETS = [
         -180.0,
         "MOV_0015.mov",
         "Holodeck, Dixon Hill",
+    ),
+    (
+        7,
+        "1A2B3C4D-0007-4000-8000-000000000007",
+        0,
+        3000,
+        2000,
+        TIMES_ARROW,
+        37.8,
+        -122.4,
+        "IMG_0017.jpeg",
+        "Data, San Francisco, 1893",
+    ),
+    (
+        8,
+        "1A2B3C4D-0008-4000-8000-000000000008",
+        0,
+        3000,
+        2000,
+        CHATEAU_PICARD,
+        47.18,
+        5.53,
+        "IMG_0018.jpeg",
+        "Château Picard, La Barre, 1890",
     ),
     (
         6,
@@ -410,8 +450,17 @@ def main(out_path: str) -> None:
                 "INSERT INTO ZADDITIONALASSETATTRIBUTES (Z_PK, Z_ENT, Z_OPT, ZASSET, "
                 " ZASSETDESCRIPTION, ZORIGINALWIDTH, ZORIGINALHEIGHT, ZORIGINALFILENAME, "
                 " ZTITLE, ZTIMEZONENAME, ZTIMEZONEOFFSET) "
-                "VALUES (?,1,1,?,?,?,?,?,?,'America/Los_Angeles',-25200)",
-                (pk + 100, pk, description, w, h, filename, title),
+                "VALUES (?,1,1,?,?,?,?,?,?,?,?)",
+                (
+                    pk + 100,
+                    pk,
+                    description,
+                    w,
+                    h,
+                    filename,
+                    title,
+                    *ZONES.get(pk, ("America/Los_Angeles", -25_200)),
+                ),
             )
             if lat > -180.0:
                 con.execute(

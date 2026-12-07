@@ -94,6 +94,8 @@ async fn every_photo_not_in_the_trash_is_shown() {
             "IMG_0012.jpeg",
             "IMG_0013.heic",
             "IMG_0014.jpeg",
+            "IMG_0017.jpeg",
+            "IMG_0018.jpeg",
             "MOV_0015.mov"
         ]
     );
@@ -102,6 +104,26 @@ async fn every_photo_not_in_the_trash_is_shown() {
     assert_eq!(video.kind, MediaKind::Video);
     assert_eq!(video.duration_seconds, Some(42.5));
     assert_eq!(photos["MOV_0015.mov"].row.as_ref().unwrap().kind, "Video");
+}
+
+/// A photo from before standard time is on the clock Photos recorded for
+/// it, not its zone's clock today (#2346): Data's, in San Francisco in
+/// August 1893, on -08:00 where the zone is on -07:00 in summer now; and
+/// one at La Barre in 1890, on Paris mean time, +00:09:21, which has
+/// seconds. Each was taken at noon. RFC 3339 has no seconds in an offset,
+/// so the stamp rounds Paris's to +00:09: noon on its own clock is kept,
+/// and the instant it names is 21 seconds after Photos' (11:50:39 UTC).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_photo_older_than_standard_time_is_on_the_clock_photos_recorded() {
+    let lib = load().await;
+    let photos = photos(&lib);
+    let taken = |file: &str| {
+        let p = &photos[file].photo;
+        assert_eq!(p.offset_from, Some(OffsetFrom::Library), "{file}");
+        p.captured_at.clone().unwrap()
+    };
+    assert_eq!(taken("IMG_0017.jpeg"), "1893-08-15T12:00:00-08:00");
+    assert_eq!(taken("IMG_0018.jpeg"), "1890-06-01T12:00:00+00:09");
 }
 
 /// Picard's photo: its title, caption, camera, keyword, album, the person
