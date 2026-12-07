@@ -154,8 +154,10 @@ words its reader used for the picture it read (for Lightroom, the
 render, its size and its turn), and either that hash or why the model
 did not take it. A photo whose words have not changed is not read again;
 the same bytes in two photos are embedded once. A picture is not cut
-into chunks: one picture, one vector. Search does not read these
-vectors yet.
+into chunks: one picture, one vector. A search reads the pictures as
+one more `Held` (`Reader::held_images`): each document with a picture,
+each picture a chunk covering its photo's own row, so it is scored as
+a chunk is.
 
 **The sweep keeps a short list of models** (`kept_models`): the pinned
 one, its image key, and any listed in
@@ -283,8 +285,12 @@ the `unified_grid_and_search_index` applet:
   cut. Writing the filter's SQL into each words statement instead was
   measured slower: a person filter can take a second to evaluate, and it
   was evaluated in every statement.
-- **Words and meaning are fused by reciprocal rank**, one entry a
-  document, then cut once (`RANK_DEPTH`).
+- **Words, meaning and pictures are fused by reciprocal rank**, one
+  entry a document, then cut once (`RANK_DEPTH`). A picture is held to
+  the text's cutoff: on the three made-up images the embedder is tested
+  on, a caption is about 0.73 from its own picture and 0.57 from the
+  others, either side of the default 0.65. No real library has been
+  measured.
 - **Bare words are all required** of the words ranker, as in Gmail, Slack
   and FTS5's own default. They are not a filter: meaning still finds a
   document holding none of them. There is no prefix matching: a search

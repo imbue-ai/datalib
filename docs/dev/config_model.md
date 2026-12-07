@@ -221,8 +221,8 @@ package's programs by its path under the data root, in its `command`;
 - A `lightroom` source may have an `embed_images` step, reading
   `unified_grid_and_search_index`: it embeds one preview of each of the
   source's photos, the smallest Lightroom drew at least 1,024 px long,
-  turned as Lightroom shows it; search does not read those vectors
-  yet. It takes no parameters and runs on this machine
+  turned as Lightroom shows it, so a search by meaning finds a photo by
+  what is in it. It takes no parameters and runs on this machine
   only, at about 10 s a picture on four CPU cores
   (`datalib_step/lib/src/embed_images.rs`). A photo with no preview, or
   one the model cannot read, is a problem on its document.
@@ -681,8 +681,10 @@ nothing where a pattern already names its step), unwires one it
 deletes, and offers two tickboxes under Rendering in Advanced options:
 "Keyword-index the markdown" (in or out of `not_searched`) and "Embed
 it for search by meaning" (adds or removes its `embed`; needs the
-first). Taking a source out of search takes its `embed_images` with
-it; the wizard offers no tickbox for one, so it is written by hand. Removing any step takes every step that reads it (a fan-in
+first). A Lightroom source has a third, off for a new one, "Embed its
+pictures for search by meaning", which adds or removes its
+`embed_images` and also needs the first; taking a source out of search
+takes its `embed_images` with it. Removing any step takes every step that reads it (a fan-in
 loses the input instead). A fan-in that names its inputs one by one has
 to be edited by hand, and the Manage screen flags a render step nothing
 reads.

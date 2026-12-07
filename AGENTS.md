@@ -558,8 +558,9 @@ chunks and fills their vectors in
 `unified_grid_and_search_index/search_index/inference_cache.sqlite`, so
 the slow embedding can be turned off or run by hand per source. A
 Lightroom source may also have `embed_images`, which embeds a preview of
-each of its photos into the same cache; search does not read those
-vectors yet. Nothing else loads the embedding model.
+each of its photos into the same cache, and a search by meaning ranks
+its documents by their pictures too. Nothing else loads the embedding
+model.
 `unified_grid_and_search_index` also
 sweeps the vectors no chunk or picture names and reports what search holds of each
 source. `embedding_map` reads every `embed` and lays the embeddings out

@@ -502,6 +502,27 @@ impl Reader {
         }
     }
 
+    /// Every picture `model` has a vector for, as [`Held`]: each document
+    /// with a picture embedded, one chunk a picture, the chunk covering
+    /// the picture's own row. A search scores them as it scores chunks.
+    pub async fn held_images(&self, model: &str) -> Result<Held> {
+        let Some((cache, cache_path)) = &self.cache else {
+            return Ok(Held::default());
+        };
+        let mut tries = 0;
+        loop {
+            let mut tx = cache.begin().await?;
+            let held = held_images_in(&mut tx, cache_path, model).await;
+            tx.rollback().await.ok();
+            match held {
+                Err(e) if e.downcast_ref::<GenerationGone>().is_some() && tries + 1 < TRIES => {
+                    tries += 1;
+                }
+                held => return held,
+            }
+        }
+    }
+
     async fn held_in(
         &self,
         conn: &mut SqliteConnection,
@@ -718,6 +739,63 @@ impl Reader {
         }
         Ok(out)
     }
+}
+
+/// [`Reader::held_images`] in one snapshot of the cache.
+async fn held_images_in(
+    conn: &mut SqliteConnection,
+    cache_path: &Path,
+    model: &str,
+) -> Result<Held> {
+    let Some(at) = vector_file::read(&mut *conn, model).await? else {
+        return Ok(Held::default());
+    };
+    let rows: Vec<(String, String, String, i64)> = sql!(
+        "search_index.read.list_embedded_images",
+        "SELECT i.document_uuid, i.source_id, i.node_uuid, v.slot \
+           FROM search_images i JOIN vectors v ON v.model = i.model AND v.hash = i.hash \
+          WHERE i.model = ? AND v.slot IS NOT NULL \
+          ORDER BY i.document_uuid, i.node_uuid"
+    )
+    .query_as()
+    .bind(model)
+    .fetch_all(&mut *conn)
+    .await
+    .context("read the embedded images")?;
+    let committed = at.slots;
+    let mut docs: BTreeMap<String, HeldDoc> = BTreeMap::new();
+    for (document_uuid, source_id, node_uuid, slot) in rows {
+        let slot = match u32::try_from(slot) {
+            Ok(s) if u64::from(s) < committed => s,
+            _ => bail!("the inference cache names slot {slot}, past the {committed} committed"),
+        };
+        let doc = docs
+            .entry(document_uuid.clone())
+            .or_insert_with(|| HeldDoc {
+                document_uuid,
+                source_id,
+                sections: Vec::new(),
+                chunks: Vec::new(),
+                slots: Vec::new(),
+                key: IndexKey::default(),
+                missing: Vec::new(),
+            });
+        let at = doc.sections.len() as i64;
+        doc.sections.push(Some(node_uuid));
+        doc.chunks.push(HeldChunk {
+            start: 0,
+            end: 0,
+            first_section: at,
+            last_section: at,
+        });
+        doc.slots.push(slot);
+    }
+    if docs.is_empty() {
+        return Ok(Held::default());
+    }
+    let mapped = Arc::new(Mapped::open(cache_path, model, &at)?);
+    let docs = docs.into_iter().map(|(k, d)| (k, Arc::new(d))).collect();
+    Ok(Held::new(at.dim, docs, mapped))
 }
 
 /// Whether a chunk's vector was found, and where: a vector of zeros is

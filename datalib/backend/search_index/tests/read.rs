@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use datalib_search_index::{
     chunk::{chunk_hash, four_bytes_a_token},
-    ChunkedDoc, Index, IndexDoc, IndexSection, InferenceCache, KeptRows, Reader,
+    ChunkedDoc, FiledImage, Index, IndexDoc, IndexSection, InferenceCache, KeptRows, Reader,
 };
 use datalib_sql::{test_sql_id, Sql};
 
@@ -931,5 +931,65 @@ async fn a_compaction_moves_every_held_vector_to_the_new_file() {
         before.vector(&before.docs["d4"], 0)
     );
     assert_eq!(after.chunks(), 2);
+    f.reader.close().await;
+}
+
+/// Each embedded picture is held as a chunk of its photo's document,
+/// covering the photo's own row, in the image model's file; a picture the
+/// model did not take, or one under another model, is not held.
+#[tokio::test]
+async fn held_images_are_each_picture_at_its_document() {
+    let f = fixture(&[], &[]).await;
+    let images = datalib_search_index::image_key();
+    let cache_path = f.dir.path().join("cache.sqlite");
+    let cache = InferenceCache::open(&cache_path).await.unwrap();
+    let picture = |node: &str, document: &str, embedded: Result<&str, &str>| FiledImage {
+        node_uuid: node.into(),
+        document_uuid: document.into(),
+        render: format!("render of {node}"),
+        embedded: embedded.map(str::to_string).map_err(str::to_string),
+    };
+    cache
+        .put(
+            &images,
+            &[("ha".into(), vec![3.0, 4.0]), ("hb".into(), vec![0.0, 2.0])],
+        )
+        .await
+        .unwrap();
+    cache
+        .file_images(
+            &images,
+            "lr",
+            &[
+                picture("p1", "roll", Ok("ha")),
+                picture("p2", "roll", Ok("hb")),
+                picture("p3", "single", Err("a WebP")),
+            ],
+        )
+        .await
+        .unwrap();
+    cache.close().await;
+
+    let held = f.reader.held_images(&images).await.unwrap();
+    assert_eq!(held.dim, 2);
+    assert_eq!(held.chunks(), 2);
+    let embedded: Vec<_> = held.embedded().collect();
+    assert_eq!(embedded.len(), 1, "a picture not embedded is not held");
+    let roll = embedded[0];
+    assert_eq!(
+        (roll.document_uuid.as_str(), roll.source_id.as_str()),
+        ("roll", "lr")
+    );
+    assert_eq!(roll.covered(0).collect::<Vec<_>>(), ["p1"]);
+    assert_eq!(roll.covered(1).collect::<Vec<_>>(), ["p2"]);
+    assert_eq!(held.vector(roll, 0), half(&[0.6, 0.8]));
+    assert_eq!(held.vector(roll, 1), half(&[0.0, 1.0]));
+    assert!(f
+        .reader
+        .held_images(&datalib_search_index::model_key())
+        .await
+        .unwrap()
+        .docs
+        .is_empty());
     f.reader.close().await;
 }

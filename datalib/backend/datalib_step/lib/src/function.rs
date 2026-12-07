@@ -87,7 +87,7 @@ impl Function {
                  Lightroom drew of it. Slower than `embed`, about ten seconds a picture on \
                  four CPU cores. One per source whose pictures are searched by meaning; \
                  inputs = [\"unified_grid_and_search_index/unified_grid_and_search_index\"]. \
-                 Nothing leaves the machine. Search does not read these vectors yet."
+                 Nothing leaves the machine."
             }
             Function::EmbeddingMap => {
                 "Lay the search index's embeddings out on a plane, for the map card. Goes \

@@ -89,17 +89,22 @@ by uuid.
    parts of one thing, may hold the words between its pieces; a
    conversation's message must hold them itself.
 3. **Meaning ranks documents** (`meaning_ranking`), unless `semantic:off`:
-   the query is embedded and scored by cosine against every chunk vector
-   of the kept documents, down to the cutoff.
-4. **The two are fused** by reciprocal rank (`fuse`), one entry a document,
-   and cut at `RANK_DEPTH`.
+   the query is embedded once and scored by cosine against every chunk
+   vector of the kept documents, and separately against every picture
+   vector, each down to the one cutoff: two rankings, the text's and the
+   pictures'. A document with pictures is placed at its nearest
+   picture's row.
+4. **The three are fused** by reciprocal rank (`fuse`), words first, one
+   entry a document, and cut at `RANK_DEPTH`.
 5. **Each document shown opens on one of its rows** (`land`): the
    message its hit named where the terms keep it, and it is quoted from
    that row's text.
 
 A part that fails costs that part and says so. The list and what the terms
-keep are cached under the query and the index's generation, so the next
-page slices what the first one ranked.
+keep are cached under the query and the grid index's commit, so the next
+page slices what the first one ranked; a list ranked by free text also
+under the inference cache's file as it was, so an `embed` or
+`embed_images` that files new vectors is read by the next search.
 
 ## The statements, and what each reads
 

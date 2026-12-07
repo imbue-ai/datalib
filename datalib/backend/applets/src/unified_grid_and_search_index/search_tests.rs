@@ -216,7 +216,7 @@ async fn a_search_reads_only_the_sources_the_grid_holds() {
     );
 
     let fresh = index_over(root.path()).await;
-    let near = meaning_ranking(&fresh, &plain).await.unwrap();
+    let near = meaning_ranking(&fresh, &plain).await.unwrap().text;
     assert!(!near.is_empty(), "the other sources answer by meaning");
 }
 
@@ -755,4 +755,73 @@ async fn an_excluded_word_keeps_out_a_document_that_says_it_everywhere() {
         "{} documents that say `enterprise` in every piece came back: {leaked:?}",
         leaked.len()
     );
+}
+
+/// A document is found by its picture: a picture whose vector is the
+/// query's own is the first the pictures' ranking finds, at the picture's
+/// row, and the whole search finds its document; `semantic:off` reads no
+/// picture. The picture is filed after the index first held its vectors,
+/// so it is also read again when the cache moves.
+#[tokio::test]
+async fn a_document_is_found_at_its_picture() {
+    const SEEN: &str = "a lighthouse on a cliff at dusk";
+    let root = fixture_root();
+    let s = index_over(root.path()).await;
+    let before = search_part(&s, SEEN, Part::Pictures, 0, 10).await;
+    assert_eq!(search_error(&before), None);
+    assert!(before.rows.is_empty(), "the fixture holds no picture");
+
+    let words = search_part(&s, QUERY, Part::Words, 0, 1).await;
+    let row = words.rows.first().expect("a row to give a picture");
+    let document = row.document_uuid.clone().expect("a row in a document");
+    let finds_it = |r: &SearchResponse| {
+        r.rows
+            .iter()
+            .any(|r| r.document_uuid.as_deref() == Some(document.as_str()))
+    };
+    assert!(
+        !finds_it(&search(&s, SEEN, None, 50, None).await),
+        "the search finds the document without its picture"
+    );
+    let vector = s.local_embedder.embed(SEEN).unwrap();
+    let images = datalib_search_index::image_key();
+    let cache = datalib_search_index::InferenceCache::open(
+        &datalib_runtime::layout::inference_cache_db(root.path()),
+    )
+    .await
+    .unwrap();
+    cache
+        .put(&images, &[("seen".into(), vector)])
+        .await
+        .unwrap();
+    cache
+        .file_images(
+            &images,
+            &row.source_id,
+            &[datalib_search_index::FiledImage {
+                node_uuid: row.uuid.clone(),
+                document_uuid: document.clone(),
+                render: "a picture".into(),
+                embedded: Ok("seen".into()),
+            }],
+        )
+        .await
+        .unwrap();
+    cache.close().await;
+
+    let pictures = search_part(&s, SEEN, Part::Pictures, 0, 10).await;
+    assert_eq!(search_error(&pictures), None);
+    let found: Vec<(&str, Option<&str>)> = pictures
+        .rows
+        .iter()
+        .map(|r| (r.uuid.as_str(), r.document_uuid.as_deref()))
+        .collect();
+    assert_eq!(found, [(row.uuid.as_str(), Some(document.as_str()))]);
+
+    assert!(
+        finds_it(&search(&s, SEEN, None, 50, None).await),
+        "the fused search lost the picture's document"
+    );
+    let off = search_part(&s, &format!("{SEEN} semantic:off"), Part::Pictures, 0, 10).await;
+    assert!(off.rows.is_empty());
 }

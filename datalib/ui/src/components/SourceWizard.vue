@@ -238,11 +238,10 @@ const embedWanted = ref(
   props.editing ? props.editing.searchIndexing === "keyword_and_embed" : true,
 );
 
-/// Whether this source's pictures are embedded too: as it was when the
-/// form opened, and off for a new source, since search does not read
-/// them yet and a picture costs about ten seconds on four CPU cores. Only
-/// while the source is searched, since the index's sweep drops what is
-/// filed for one it does not search.
+/// Whether this source's pictures are embedded too. Off by default for a
+/// new source: a picture costs about ten seconds on four CPU cores, so a
+/// large catalog takes days. Only while the source is searched, since
+/// the index's sweep drops what is filed for one it does not search.
 const picturesWanted = ref(props.editing ? props.editing.embedsPictures : false);
 const pictures = computed(() => picturesAllowed(chosen.value?.type));
 const embedPictures = computed(
@@ -2586,6 +2585,22 @@ function submit() {
                         >
                           It reads the keyword index, so it needs that on.</template
                         >
+                      </small>
+                    </span>
+                  </label>
+                  <label v-if="pictures" class="wiz-choice">
+                    <input
+                      v-model="picturesWanted"
+                      type="checkbox"
+                      class="wiz-bool"
+                      :disabled="!renderWanted || !keywordWanted"
+                    />
+                    <span>
+                      Embed its pictures for search by meaning
+                      <small class="wiz-help">
+                        Step <code>{{ `${groupId || "…"}/embed_images` }}</code>. Reads the preview
+                        Lightroom drew of each photo; nothing leaves this computer. About ten
+                        seconds a picture on four CPU cores, so a large catalog takes days.
                       </small>
                     </span>
                   </label>

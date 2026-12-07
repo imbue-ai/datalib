@@ -7,7 +7,7 @@ the reference implementation, the cutoff), then image input in the
 embedder (the projector's pin, `Embedder::embed_image`, a golden of the
 reference's image vectors); comparing the two models on a real library
 is not. Of step 4 the previews crate and `embed_images` are built, as
-§5.3 and §5.4 note; search does not read image vectors yet. Steps 5
+§5.3 and §5.4 note, and search reads the image vectors (§5.7). Steps 5
 and 6 are not built.** §2 and §3 are reads of
 the tree and of the published models on that day. §9 lists what was
 taken from third parties and not checked.
@@ -260,6 +260,15 @@ through that table.
 - A text-to-image cosine runs lower than a text-to-text one, so images
   get a cutoff of their own, chosen in the spike.
 - `embedding_map` keeps reading text vectors only.
+
+**As built:** one cutoff for both. The three made-up images the
+embedder is tested on put a caption at about 0.73 from its own picture
+and 0.57 from the others, which the text's default of 0.65 already
+separates, and a second knob in the search bar is not worth it on that
+evidence. A real library's figures may say otherwise. The applet's
+cached result lists were keyed on the grid index's commit alone, so a
+list ranked before an `embed` or `embed_images` outlived the vectors
+they filed; the key now also holds the inference cache's file.
 
 ## 6. Existing data
 
