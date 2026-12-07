@@ -8,7 +8,7 @@ use anyhow::Result;
 use datalib_etl_render::inputs::{Inputs, Lookup};
 use datalib_etl_render::title::first_line_name;
 use datalib_handle::Handle;
-use datalib_schema::data_nodes::{DataNodeRow, Lineage};
+use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::grid_rows::GridRow;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
@@ -137,7 +137,7 @@ fn page_row(
     page: &Value,
     title: &str,
     stanza: &str,
-    at: &Lineage,
+    node: &DataNodeRow,
     users: Lookup<'_, HashMap<String, String>>,
     emails: Lookup<'_, HashMap<String, String>>,
     problems: &mut Vec<ProblemRow>,
@@ -158,9 +158,8 @@ fn page_row(
         .unwrap_or("");
     let id = ids::page(stanza, &pid, created_at.as_deref());
     GridRow::builder()
-        .uuid(id.uuid.clone())
+        .node(node)
         .provider(Provider::Notion)
-        .kind(crate::kinds::NOTION_PAGE)
         .source_label("Notion")
         .is_document(true)
         .item_count(Some(1))
@@ -168,14 +167,10 @@ fn page_row(
         .modified_at(modified_at)
         .author(resolved_author(author_id, users))
         .author_handle(handle_str(user_handle(author_id, emails)))
-        .name(Some(title.to_string()))
         .body(title.to_string())
         .source_url(Some(notion_url(&pid)))
-        .upstream_id(Some(id.natural_key))
-        .upstream_entity_kind(Some(id.entity_kind.to_string()))
         .notion_page_uuid(Some(id.uuid.clone()))
         .document_uuid(Some(id.uuid))
-        .lineage(at)
         .build_or_record(stanza, &pid, RENDER_VERSION, problems)
 }
 
@@ -185,7 +180,6 @@ fn thread_rows(
     members_sorted: &[Value],
     page_id: &str,
     page_uuid: &str,
-    name: &str,
     stanza: &str,
     at: &Placed,
     thread_node: &DataNodeRow,
@@ -216,9 +210,8 @@ fn thread_rows(
     }
     rows.extend(
         GridRow::builder()
-            .uuid(thread.uuid.clone())
+            .node(thread_node)
             .provider(Provider::Notion)
-            .kind(crate::kinds::NOTION_COMMENT_THREAD)
             .source_label("Notion")
             .is_document(true)
             .item_count(Some(members_sorted.len() as i64))
@@ -243,15 +236,11 @@ fn thread_rows(
             )
             .author(comment_author(first))
             .author_handle(handle_str(comment_author_handle(first, emails)))
-            .name(Some(name.to_string()))
             .body(aggregated_text)
             .source_url(Some(thread_url.clone()))
-            .upstream_id(Some(thread.natural_key.clone()))
-            .upstream_entity_kind(Some(thread.entity_kind.to_string()))
             .notion_page_uuid(Some(page_uuid.to_string()))
             .notion_block_uuid(parent_block_id.map(String::from))
             .document_uuid(Some(thread.uuid.clone()))
-            .lineage(&at.inside)
             .build_or_record(stanza, disc_id, RENDER_VERSION, problems),
     );
     for (idx, c) in members_sorted.iter().enumerate() {
@@ -309,9 +298,8 @@ pub struct PageDocument {
     /// Every raw row this document read; render adds its own reads and
     /// declares the render unit with the total.
     pub inputs: Inputs,
+    /// Its row is the page's node.
     pub rows: Vec<GridRow>,
-    /// The page and the pages and databases above it.
-    pub data_nodes: Vec<DataNodeRow>,
     /// What this document lost on the way here; travels with the rows
     /// so both commit together.
     pub problems: Vec<ProblemRow>,
@@ -330,9 +318,8 @@ pub struct ThreadDocument {
     pub anchor_block_uuid: Option<String>,
     /// See [`PageDocument::inputs`].
     pub inputs: Inputs,
+    /// Its first row is the thread's node.
     pub rows: Vec<GridRow>,
-    /// The thread, its page and what is above that.
-    pub data_nodes: Vec<DataNodeRow>,
     /// See [`PageDocument::problems`].
     pub problems: Vec<ProblemRow>,
 }
@@ -394,7 +381,7 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
             },
             inputs.lookup("tree", &parsed.tree),
         );
-        if let Some(r) = page_row(page, &title, stanza, &at.page, users, emails, &mut problems) {
+        if let Some(r) = page_row(page, &title, stanza, &at.own, users, emails, &mut problems) {
             rows.push(r);
         }
         pages.push(PageDocument {
@@ -403,7 +390,6 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
             page_title: title,
             inputs,
             rows,
-            data_nodes: vec![at.own],
             problems,
         });
     }
@@ -474,7 +460,6 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
             &owned,
             &page_id,
             &page_uuid,
-            &name,
             stanza,
             &at,
             &thread_node,
@@ -491,7 +476,6 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
             anchor_block_uuid: parent_block_id.clone(),
             inputs,
             rows,
-            data_nodes: vec![thread_node],
             problems,
         });
     }
@@ -610,14 +594,12 @@ mod tests {
         let docs = gather_documents(&parsed, "notion").unwrap();
         let page_doc = &docs.pages[0];
         let page_uuid = page_doc.document_uuid.as_str();
-        assert_eq!(page_doc.data_nodes.len(), 1);
-        assert_eq!(page_doc.data_nodes[0].uuid, page_uuid);
+        assert_eq!(page_doc.rows[0].owner_uuid.as_deref(), Some(page_uuid));
         assert_eq!(page_doc.rows[0].parent_uuid, None, "a top page");
         let t = &docs.threads[0];
-        let [thread_node] = &t.data_nodes[..] else {
-            panic!("a thread carries its own node alone: {:?}", t.data_nodes)
-        };
+        let thread_node = &t.rows[0];
         assert_eq!(thread_node.uuid, t.document_uuid);
+        assert_eq!(thread_node.owner_uuid.as_ref(), Some(&t.document_uuid));
         assert_eq!(thread_node.parent_uuid.as_deref(), Some(page_uuid));
         assert_eq!(t.rows[0].parent_uuid.as_deref(), Some(page_uuid));
         assert_eq!(t.rows[0].read_uuid.as_deref(), Some(page_uuid));

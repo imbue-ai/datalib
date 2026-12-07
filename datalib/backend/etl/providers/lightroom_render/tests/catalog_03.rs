@@ -292,7 +292,7 @@ async fn every_folder_is_keyed_by_its_catalog_id() {
         );
     }
     for image in catalog.images.values() {
-        let at = tree::of("lr", image, None).photo.parent_uuid;
+        let at = tree::of("lr", image, None).own.parent_uuid;
         assert!(
             folders.iter().any(|f| Some(&f.uuid) == at.as_ref()),
             "{} sits in no listed folder",

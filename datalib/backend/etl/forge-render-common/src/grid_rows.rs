@@ -24,9 +24,8 @@ pub(crate) fn rows_for(
     let mut rows: Vec<GridRow> = Vec::new();
     rows.extend(
         GridRow::builder()
-            .uuid(cr.uuid.clone())
+            .node(&tree.own)
             .provider(profile.provider)
-            .kind(profile.doc_kind)
             .source_label(profile.source_label)
             .is_document(true)
             .item_count(Some(1 + comments.len() as i64))
@@ -34,7 +33,6 @@ pub(crate) fn rows_for(
             .modified_at(cr.updated_at.clone())
             .author(cr.author.clone())
             .author_handle(cr.author_handle.as_ref().map(|h| h.as_str().to_string()))
-            .name(Some(cr.title.clone()))
             .body(if cr.body.is_empty() {
                 cr.title.clone()
             } else {
@@ -42,13 +40,7 @@ pub(crate) fn rows_for(
             })
             .source_url(cr.url.clone())
             .git_sha(cr.head_sha.clone())
-            .upstream_id(Some(composite_key(&[
-                &cr.container,
-                &cr.number.to_string(),
-            ])))
-            .upstream_entity_kind(Some(profile.doc_entity_kind.to_string()))
             .document_uuid(Some(cr.uuid.clone()))
-            .lineage(&tree.change_request)
             .build_or_record(stanza, &cr.uuid, version, problems),
     );
 

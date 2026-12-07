@@ -261,9 +261,10 @@ async fn the_tng_fixture_ingests_and_renders() {
     ] {
         assert!(kinds.contains(k), "missing {k} in {kinds:?}");
     }
+    let nodes = s1.nodes();
     assert!(
-        s1.data_nodes.iter().all(|n| n.parent_uuid.is_some()),
-        "the session sits under its project"
+        !nodes.is_empty() && nodes.iter().all(|n| n.parent_uuid.is_some()),
+        "the session sits under its project: {nodes:?}"
     );
     assert!(
         s1.rows

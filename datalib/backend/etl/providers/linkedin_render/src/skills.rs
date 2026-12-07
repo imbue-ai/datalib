@@ -174,7 +174,7 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
             text_hash_blake3: None,
             edges: Vec::new(),
             contact: None,
-            data_nodes: vec![node],
+            data_nodes: Vec::new(),
             filings: Vec::new(),
             photos: Vec::new(),
             problems,
@@ -261,9 +261,9 @@ mod tests {
             "{diplomacy}"
         );
         assert_eq!(inputs.len(), 2, "both rows declared: {inputs:?}");
-        assert_eq!(doc.data_nodes.len(), 1);
-        assert!(doc.data_nodes[0].read_together);
-        assert_eq!(doc.data_nodes[0].uuid, doc.rows[0].uuid);
+        assert_eq!(doc.data_nodes, []);
+        assert!(doc.rows[0].read_together);
+        assert_eq!(doc.rows[0].owner_uuid.as_ref(), Some(&doc.rows[0].uuid));
         assert_eq!(doc.rows[0].parent_uuid, None);
         for skill in &doc.rows[1..] {
             assert_eq!(
