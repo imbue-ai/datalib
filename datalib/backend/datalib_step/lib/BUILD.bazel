@@ -1,4 +1,4 @@
-load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 # The part of `datalib-step` that names no provider crate (src/lib.rs).
@@ -12,7 +12,10 @@ rust_library(
     compile_data = ["src/modal/embed_on_modal.mjs"],
     crate_name = "datalib_step_lib",
     edition = "2021",
-    visibility = ["//datalib/backend/datalib_step:__pkg__"],
+    visibility = [
+        "//datalib/backend/datalib_step:__pkg__",
+        "//datalib/backend/datalib_step/lib:__pkg__",
+    ],
     deps = [
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/blob_store:datalib_blob_store",
@@ -45,6 +48,7 @@ rust_library(
         "@datalib_crates//:chrono",
         "@datalib_crates//:clap",
         "@datalib_crates//:futures",
+        "@datalib_crates//:imagesize",
         "@datalib_crates//:kamadak-exif",
         "@datalib_crates//:rustix",
         "@datalib_crates//:serde",
@@ -76,6 +80,24 @@ rust_test(
         "//datalib/backend/sqlite_open:datalib_sqlite_open",
         "@datalib_crates//:runfiles",
         "@datalib_crates//:tempfile",
+    ],
+)
+
+# The TNG fixture's picture vectors: embeds them, or files the checked-in
+# ones, through the step's own code (tools/fixture_pictures.rs).
+rust_binary(
+    name = "fixture_pictures",
+    srcs = ["tools/fixture_pictures.rs"],
+    edition = "2021",
+    visibility = ["//tests/fixtures:__pkg__"],
+    deps = [
+        ":datalib_step_lib",
+        "//datalib/backend/embedder:datalib_embedder",
+        "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/search_index:datalib_search_index",
+        "@datalib_crates//:anyhow",
+        "@datalib_crates//:serde_json",
+        "@datalib_crates//:tokio",
     ],
 )
 

@@ -231,8 +231,9 @@ package's programs by its path under the data root, in its `command`;
      `signal`, `slack`, `sms_backup_restore`, `whatsapp`): each image a
      note, an email or a message carries, from the source's blob store,
      turned as its EXIF says. An email's image, attached or in its body,
-     is read out of the stored message it is a part of. One under 4 KiB
-     (an icon, a tracking pixel) is left out.
+     is read out of the stored message it is a part of. One no longer
+     than 128 pixels on its long side (an icon, a custom emoji, a
+     tracking pixel) is left out.
   A photo with no preview, an image the blob store does not hold, and
   one the model cannot read are each a problem on its document.
 - The search is the exception to "a step writes its own tree": each

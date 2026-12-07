@@ -51,10 +51,11 @@ pub const PREVIEW_LONG_EDGE: i64 = 1024;
 /// finds then is another.
 const NO_PICTURE: &str = "none";
 
-/// A blob smaller than this is not embedded, nor filed: a tracking pixel,
-/// an icon, a custom emoji. Its pixels are not known until it is decoded,
-/// so its size in bytes stands in for them.
-pub const MIN_BLOB_BYTES: usize = 4096;
+/// A blob no longer than this on its long side is not embedded, nor filed:
+/// an icon, a custom emoji (Slack's and Discord's are at most 128), a
+/// tracking pixel. Its header says its size; one whose header does not is
+/// handed the model, which says whether it decodes.
+pub const ICON_SIDE: usize = 128;
 
 /// What the step embeds an image with: the embedder, or a test's stand-in.
 pub trait EmbedImage: Send + 'static {
@@ -105,22 +106,22 @@ struct Kept {
 
 /// What the run found and did.
 #[derive(Debug, Default)]
-pub(crate) struct Done {
-    pub(crate) pictures: usize,
+pub struct Done {
+    pub pictures: usize,
     /// Read and handed the model.
-    pub(crate) embedded: usize,
+    pub embedded: usize,
     /// Read, and its vector was already held.
-    pub(crate) already_held: usize,
+    pub already_held: usize,
     /// Filed as not embedded this run.
-    pub(crate) not_embedded: usize,
-    /// Blobs under [`MIN_BLOB_BYTES`], left unfiled.
-    pub(crate) too_small: usize,
+    pub not_embedded: usize,
+    /// Blobs no larger than an icon ([`ICON_SIDE`]), left unfiled.
+    pub too_small: usize,
     /// Pictures the source no longer has, whose filing went.
-    pub(crate) gone: usize,
+    pub gone: usize,
     /// Catalogs whose previews are not on this computer; their photos'
     /// filings are left as they were.
-    pub(crate) unreachable: Vec<String>,
-    pub(crate) embed_time: Duration,
+    pub unreachable: Vec<String>,
+    pub embed_time: Duration,
 }
 
 /// `<group>/embed_images`.
@@ -150,10 +151,7 @@ async fn run_unboxed(
             &dir,
             std::slice::from_ref(&datalib_runtime::models::IMAGE_PROJECTOR),
         )?;
-        let mut embedder = Embedder::open(&model[0], Device::Best, 0)?;
-        embedder.open_images(&projector[0], datalib_runtime::models::IMAGE_TOKENS)?;
-        tracing::info!(device = %embedder.device(), "loaded the search model and its image projector");
-        Ok(embedder)
+        open_embedder(&model[0], &projector[0])
     };
     let done = embed_images_with(data_root, &env.group, open, &progress, stop).await?;
     if !stop.requested() {
@@ -183,10 +181,18 @@ async fn run_unboxed(
     Ok(crate::index_steps::claim_reads(env))
 }
 
+/// The text model with its image projector, as the step embeds with them.
+pub fn open_embedder(model: &Path, projector: &Path) -> Result<Embedder> {
+    let mut embedder = Embedder::open(model, Device::Best, 0)?;
+    embedder.open_images(projector, datalib_runtime::models::IMAGE_TOKENS)?;
+    tracing::info!(device = %embedder.device(), "loaded the search model and its image projector");
+    Ok(embedder)
+}
+
 /// Every picture of `group` the model has not embedded at its current
 /// render, embedded with what `open` loads, which is called only when one
 /// needs it.
-pub(crate) async fn embed_images_with<E: EmbedImage>(
+pub async fn embed_images_with<E: EmbedImage>(
     root: &Path,
     group: &str,
     open: impl FnOnce() -> Result<E> + Send + 'static,
@@ -492,7 +498,7 @@ enum Read {
         why: String,
         render: String,
     },
-    /// A blob under [`MIN_BLOB_BYTES`].
+    /// A blob no larger than an icon ([`ICON_SIDE`]).
     TooSmall,
 }
 
@@ -558,7 +564,7 @@ fn exif_orientation(bytes: &[u8]) -> u16 {
 
 /// The hash a picture's vector is kept under: BLAKE3 over its bytes and
 /// its turn, since the same bytes shown another way are another image.
-fn picture_hash(bytes: &[u8], orientation: u16) -> String {
+pub fn picture_hash(bytes: &[u8], orientation: u16) -> String {
     let mut hasher = blake3::Hasher::new();
     hasher.update(bytes);
     hasher.update(&orientation.to_be_bytes());
@@ -652,12 +658,16 @@ fn blob_read(render: String, kept: &Kept, bytes: Option<Vec<u8>>) -> Read {
             },
             render: NO_PICTURE.into(),
         },
-        Some(bytes) if bytes.len() < MIN_BLOB_BYTES => Read::TooSmall,
+        Some(bytes) if is_icon(&bytes) => Read::TooSmall,
         Some(bytes) => {
             let orientation = exif_orientation(&bytes);
             Read::Bytes(Bytes::new(render, bytes, orientation))
         }
     }
+}
+
+fn is_icon(bytes: &[u8]) -> bool {
+    imagesize::blob_size(bytes).is_ok_and(|s| s.width.max(s.height) <= ICON_SIDE)
 }
 
 /// A listed picture as it is now, or `None` when its catalog's previews

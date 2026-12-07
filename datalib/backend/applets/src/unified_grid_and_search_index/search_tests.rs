@@ -550,6 +550,29 @@ async fn a_hit_lands_on_the_message_that_says_it() {
     );
 }
 
+/// Guards the fixture's pictures reaching search: a cat is found among the
+/// pictures first at the two rows that carry spot.png, the TNG cat (the
+/// Discord message that posts it, and the note about Spot), not at the
+/// rows carrying the fixture's other pictures.
+#[tokio::test]
+async fn a_picture_is_found_by_what_it_shows() {
+    const SPOT: [&str; 2] = [
+        "018f343d-8c80-80a0-8cba-2322c2061911",
+        "00000000-0000-848e-824e-8be851f24e1a",
+    ];
+    let root = fixture_root();
+    let s = index_over(root.path()).await;
+    let found = search_part(&s, "a cat", Part::Pictures, 0, 10).await;
+    assert_eq!(search_error(&found), None);
+    let first: HashSet<&str> = found.rows.iter().take(2).map(|r| r.uuid.as_str()).collect();
+    assert_eq!(
+        first,
+        HashSet::from(SPOT),
+        "{:?}",
+        found.rows.iter().map(|r| &r.uuid).collect::<Vec<_>>()
+    );
+}
+
 /// With meaning left out, a search is scoped by `source:` like any other,
 /// and its groups count the same rows its pages list.
 #[tokio::test]
