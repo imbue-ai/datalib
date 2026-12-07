@@ -146,6 +146,7 @@ fn photo(n: u8, catalog: &Path) -> NormalizedPhoto {
         exposure: Exposure::default(),
         rating: None,
         pick: None,
+        favorite: false,
         color_label: None,
         keywords: Vec::new(),
         people: Vec::new(),

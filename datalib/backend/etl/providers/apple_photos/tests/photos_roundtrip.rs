@@ -174,8 +174,13 @@ async fn diff_types(pool: &SqlitePool, table: &str, commit: &str) -> Vec<String>
 const MIRRORED_TABLES: &[&str] = &[
     "ZADDITIONALASSETATTRIBUTES",
     "ZASSET",
+    "ZASSETDESCRIPTION",
     "ZDETECTEDFACE",
+    "ZEXTENDEDATTRIBUTES",
     "ZGENERICALBUM",
+    "ZKEYWORD",
+    "ZPERSON",
+    "Z_1KEYWORDS",
     "Z_33ASSETS",
     "Z_RT_Asset_boundedByRect",
 ];
@@ -204,15 +209,15 @@ async fn default_run_keeps_the_photos_and_drops_the_bookkeeping() -> Result<()> 
     assert_eq!(stats.tables, MIRRORED_TABLES.len());
     assert_eq!(stats.shadow_tables_skipped, 3);
     assert_eq!(stats.virtual_tables_skipped, 0);
-    // Z_OPT on each of the four entity tables that survive the table filter.
-    assert_eq!(stats.columns_dropped, 4);
+    // Z_OPT on each of the eight entity tables that survive the table filter.
+    assert_eq!(stats.columns_dropped, 8);
 
     let pool = f.mirror_pool().await?;
     assert_eq!(table_names(&pool).await, MIRRORED_TABLES);
     assert!(!columns(&pool, "ZASSET")
         .await
         .contains(&"Z_OPT".to_string()));
-    assert_eq!(scalar_i64(&pool, "SELECT COUNT(*) FROM ZASSET").await, 4);
+    assert_eq!(scalar_i64(&pool, "SELECT COUNT(*) FROM ZASSET").await, 6);
     assert_eq!(
         scalar_i64(&pool, "SELECT COUNT(*) FROM Z_RT_Asset_boundedByRect").await,
         2,
@@ -223,17 +228,18 @@ async fn default_run_keeps_the_photos_and_drops_the_bookkeeping() -> Result<()> 
 }
 
 /// `ZUUID` is never declared UNIQUE, so the run checks it table by
-/// table: the two tables where every row has one are keyed on it, and
+/// table: the three tables where every row has one are keyed on it, and
 /// the one with a NULL keeps `Z_PK` rather than failing the run.
 #[tokio::test]
 async fn zuuid_is_the_key_wherever_it_holds() -> Result<()> {
     let f = Fixture::new();
     let (stats, _) = f.ingest().await?;
-    assert_eq!(stats.tables_restably_keyed, 2);
+    assert_eq!(stats.tables_restably_keyed, 3);
 
     let pool = f.mirror_pool().await?;
     assert_eq!(primary_key(&pool, "ZASSET").await, vec!["ZUUID"]);
     assert_eq!(primary_key(&pool, "ZGENERICALBUM").await, vec!["ZUUID"]);
+    assert_eq!(primary_key(&pool, "ZKEYWORD").await, vec!["ZUUID"]);
     assert_eq!(primary_key(&pool, "ZDETECTEDFACE").await, vec!["Z_PK"]);
     assert_eq!(
         primary_key(&pool, "Z_33ASSETS").await,
@@ -244,8 +250,8 @@ async fn zuuid_is_the_key_wherever_it_holds() -> Result<()> {
 }
 
 /// The reason for keying on `ZUUID`: Photos renumbering `Z_PK` on a
-/// library repair reads as four modified rows, not four removed and
-/// four added.
+/// library repair reads as six modified rows, not six removed and six
+/// added.
 #[tokio::test]
 async fn a_z_pk_renumbering_is_a_modification_not_a_churn() -> Result<()> {
     let f = Fixture::new();
@@ -258,7 +264,7 @@ async fn a_z_pk_renumbering_is_a_modification_not_a_churn() -> Result<()> {
     let pool = f.mirror_pool().await?;
     assert_eq!(
         diff_types(&pool, "ZASSET", &commit).await,
-        vec!["modified"; 4]
+        vec!["modified"; 6]
     );
     pool.close().await;
     Ok(())
@@ -320,7 +326,7 @@ async fn keep_history_mirrors_everything_but_the_shadow_tables() -> Result<()> {
         ..f.config()
     };
     let (stats, _) = f.ingest_with(mirror_options(&cfg)?).await?;
-    assert_eq!(stats.tables, 12);
+    assert_eq!(stats.tables, 17);
     assert_eq!(stats.columns_dropped, 0);
     assert_eq!(stats.shadow_tables_skipped, 3);
 
