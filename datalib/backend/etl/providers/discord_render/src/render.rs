@@ -431,6 +431,7 @@ impl Building<'_> {
                     reactor_kind: kind,
                     count: u32::try_from(count).unwrap_or(u32::MAX),
                     emoji: shown.clone(),
+                    image: None,
                     date_ms: ids::ms(&m.id),
                     source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
                 });

@@ -15,3 +15,6 @@ pub const M_BOOKMARKS: &str = "bookmarks.list";
 pub const M_SAVED: &str = "saved.list";
 /// Answers only a token that may search, which a browser session's is.
 pub const M_SEARCH: &str = "search.messages";
+/// The workspace's own emoji, by name: an image's address or an alias.
+/// Needs the `emoji:read` scope; a browser session's token may call it.
+pub const M_EMOJI: &str = "emoji.list";

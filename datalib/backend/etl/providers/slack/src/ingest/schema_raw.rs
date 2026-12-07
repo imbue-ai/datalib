@@ -21,6 +21,8 @@ pub const DATA_TABLES: &[&str] = &[
     "bookmarks",
     "saved_items",
     "involving",
+    CUSTOM_EMOJI,
+    CUSTOM_EMOJI_IMAGES,
 ];
 
 /// `workspaces` — one row per Slack team (workspace).
@@ -249,6 +251,46 @@ pub struct SlackAttachmentRow {
     pub blake3: Option<String>,
 }
 
+/// `custom_emoji` — the workspace's own emoji, one row per name
+/// `emoji.list` has ever answered, keyed by the name. `url` is the
+/// image Slack hosts for it; an alias (`alias:other_name`) has none and
+/// names what it stands for in `alias_for`, which may be one of Slack's
+/// standard emoji. A name a later listing leaves out keeps its row, so a
+/// message reacted with an emoji since deleted still draws it.
+#[derive(Debug, Clone, WirePayloadRow)]
+#[wire_payload_row(table = "custom_emoji")]
+pub struct CustomEmojiRow {
+    pub id_and_payload: WirePayload,
+    pub url: Option<String>,
+    pub alias_for: Option<String>,
+}
+
+pub const CUSTOM_EMOJI: &str = "custom_emoji";
+
+/// How `emoji.list` writes an alias's value: `alias:<name>`.
+pub const ALIAS_PREFIX: &str = "alias:";
+
+/// What `emoji.list` answers for one name: an image's address, or
+/// `alias:<name>`.
+pub fn custom_emoji_payload(name: &str, value: &str) -> serde_json::Value {
+    serde_json::json!({ "name": name, "value": value })
+}
+
+/// The image of a `custom_emoji` row with a `url`: an edge from the
+/// emoji's name to the bytes at that address, fetched by
+/// `datalib_etl_web::remote_media::fetch_own`. A page names the image by
+/// its key, the URL, held or not.
+#[derive(Debug, Clone, CasEdgeRow)]
+#[cas_edge_row(table = "custom_emoji_images")]
+pub struct CustomEmojiImageRow {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub blake3: Option<String>,
+}
+
+pub const CUSTOM_EMOJI_IMAGES: &str = "custom_emoji_images";
+
 /// `channel_read_states` — the account's state in each mirrored
 /// conversation, one row per conversation, from `client.counts`.
 ///
@@ -385,6 +427,11 @@ pub const LADDER: &[Migration] = &[
         version: 3,
         name: "a bots row for each bot the stored messages name",
         apply: |conn| Box::pin(bots_from_messages(conn)),
+    },
+    Migration {
+        version: 4,
+        name: "custom_emoji and the edges to their images",
+        apply: |conn| Box::pin(custom_emoji_tables(conn)),
     },
 ];
 
@@ -545,6 +592,23 @@ async fn bots_from_messages(conn: &mut sqlx::SqliteConnection) -> anyhow::Result
     Ok(())
 }
 
+/// Rung 4. The workspace's custom emoji, listed by `emoji.list`. The
+/// tables are made here, empty, so the store-wide cursors stay: the
+/// next run lists the emoji whatever they say.
+async fn custom_emoji_tables(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
+    for ddl in [CustomEmojiRow::ddl(), dr::bookkeeping_ddl_for(CUSTOM_EMOJI)] {
+        // Audited: this module's own DDL.
+        Sql::dynamic(
+            sql_id!("slack.migrate_custom_emoji.create_custom_emoji"),
+            ddl,
+        )
+        .query()
+        .execute(&mut *conn)
+        .await?;
+    }
+    datalib_etl::remote_media::add_tables::<CustomEmojiImageRow>(conn).await
+}
+
 pub fn full_ddl() -> Vec<String> {
     let mut out: Vec<String> = vec![
         WorkspaceRow::ddl(),
@@ -563,8 +627,10 @@ pub fn full_ddl() -> Vec<String> {
         SavedItemRow::ddl(),
         SAVED_ITEMS_BY_ITEM_INDEX_DDL.to_string(),
         InvolvingRow::ddl(),
+        CustomEmojiRow::ddl(),
     ];
     out.extend(SlackAttachmentRow::all_ddl());
+    out.extend(CustomEmojiImageRow::all_ddl());
     out.extend(datalib_etl::read_marks::ReadMarkRow::all_ddl());
     for table in DATA_TABLES {
         out.push(dr::bookkeeping_ddl_for(table));

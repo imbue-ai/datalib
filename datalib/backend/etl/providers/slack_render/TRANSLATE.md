@@ -166,9 +166,14 @@ banner.
 - `:shortcode:` → unicode by Slack's own names (`:thinking_face:`,
   `:flag-ca:`), from the table in `third-party/emoji-data`, and so is a
   reaction's name; a skin tone, `:+1::skin-tone-2:`, joins its emoji.
-  Code keeps its shortcodes as typed. A workspace's custom emoji are
-  images Slack hosts, which nothing downloads yet, so they stay
-  `:name:`;
+  Code keeps its shortcodes as typed. A workspace's custom emoji
+  (`custom_emoji`), an alias followed once, is its image,
+  `<img class="emoji" src="<key address>" alt=":name:" title=":name:">`,
+  where the source holds that image (`custom_emoji_images`), in a
+  message's text, a card's text and on a reaction; a skin tone after one
+  keeps its swatch. A name in neither table, or whose image is not held
+  yet, stays `:name:`, and the thread renders again when it arrives. A
+  thread's title and a person's name keep `:name:`, being plain text;
 - the three entities Slack escapes (`&amp;`, `&lt;`, `&gt;`) stay
   entities in running text, so a `<b>` someone typed shows as typed;
   they are decoded inside code, which markdown shows literally, and in

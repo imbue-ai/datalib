@@ -343,3 +343,25 @@ async fn projects_can_be_disabled() {
         Some(PROJECT)
     );
 }
+
+/// An organization no stored project is in is named from its
+/// conversations. Its name was read from a `_source` no stored payload
+/// carries, so the Library tree called it by its uuid.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_org_with_no_stored_project_is_named() {
+    let d = tempdir().unwrap();
+    let api = d.path().join("input_snapshot");
+    let playback = d.path().join("playback");
+    let raw = d.path().join("raw");
+    fs::create_dir_all(&raw).unwrap();
+    seed(&api, &playback, "2025-01-03T00:00:00Z");
+
+    run(&playback, &raw, &api, |o| o.projects = false).await;
+
+    let parsed = parse(&raw, RawRange::cold()).expect("parse the raw store");
+    assert!(parsed.projects.is_empty(), "no project names the org");
+    assert_eq!(
+        parsed.orgs.get(ORG),
+        Some(&Some("USS Enterprise".to_string()))
+    );
+}
