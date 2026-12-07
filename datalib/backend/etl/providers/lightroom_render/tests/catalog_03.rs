@@ -174,6 +174,7 @@ async fn the_golden_gate_photo_says_what_the_catalog_holds() {
         Pictures::Lightroom { file_uuid, .. } => {
             assert_eq!(file_uuid, "90A53874-ACC1-45EE-A843-81BFFE893F0A")
         }
+        other => panic!("a Lightroom photo's pictures are Lightroom's: {other:?}"),
     }
     assert!(p
         .original
@@ -256,7 +257,7 @@ async fn a_photo_with_no_recorded_offset_uses_the_configured_zone() {
     assert!(hesse.problems.is_empty(), "{:?}", hesse.problems);
     assert_eq!(
         terms(hesse, SearchTermKind::TimeZone),
-        [photo::UNKNOWN_TIME_ZONE]
+        [datalib_etl_photo_common::problems::UNKNOWN_TIME_ZONE]
     );
 
     let configured = photos(Some("Europe/Berlin")).await;

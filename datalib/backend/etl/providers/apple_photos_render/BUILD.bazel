@@ -1,0 +1,64 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# Render half of the `apple_photos` provider: a library's assets as the
+# `NormalizedPhoto`s `photo-common` makes each a document from, and its
+# albums, keywords and people as places. The side that knows
+# `datalib_schema`; //datalib/backend/etl/providers/apple_photos is the
+# download half and does not.
+rust_library(
+    name = "datalib_etl_apple_photos_render",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "datalib_etl_apple_photos_render",
+    edition = "2021",
+    proc_macro_deps = [
+        "@datalib_crates//:async-trait",
+    ],
+    visibility = ["//datalib:__subpackages__"],
+    deps = [
+        "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/etl/photo-common:datalib_etl_photo_common",
+        "//datalib/backend/etl/providers/apple_photos_config:datalib_etl_apple_photos_config",
+        "//datalib/backend/etl/render:datalib_etl_render",
+        "//datalib/backend/id:datalib_id",
+        "//datalib/backend/photo_schema:datalib_photo_schema",
+        "//datalib/backend/schema:datalib_schema",
+        "//datalib/backend/sql:datalib_sql",
+        "@datalib_crates//:anyhow",
+        "@datalib_crates//:regex",
+        "@datalib_crates//:serde_json",
+        "@datalib_crates//:sqlx",
+        "@datalib_crates//:tokio",
+    ],
+)
+
+rust_test(
+    name = "apple_photos_render_unittests",
+    size = "small",
+    crate = ":datalib_etl_apple_photos_render",
+    edition = "2021",
+)
+
+# The TNG library fixture, mirrored the way the ingest step mirrors it and
+# read back as photos.
+rust_test(
+    name = "tng_library",
+    size = "small",
+    srcs = ["tests/tng_library.rs"],
+    crate_name = "tng_library",
+    data = ["//datalib/backend/etl/providers/apple_photos:tng_library"],
+    edition = "2021",
+    env = {
+        "APPLE_PHOTOS_TNG_DB": "$(rootpath //datalib/backend/etl/providers/apple_photos:tng_library)",
+    },
+    deps = [
+        ":datalib_etl_apple_photos_render",
+        "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/etl/providers/apple_photos:datalib_etl_apple_photos",
+        "//datalib/backend/etl/providers/apple_photos_config:datalib_etl_apple_photos_config",
+        "//datalib/backend/photo_schema:datalib_photo_schema",
+        "//datalib/backend/schema:datalib_schema",
+        "//datalib/backend/source_common:datalib_source_common",
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+    ],
+)

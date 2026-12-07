@@ -9,20 +9,19 @@ use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_lightroom_config::LightroomRenderConfig;
-use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
+use datalib_etl_render::grid_index::RenderedNode;
 use datalib_etl_render::inputs::Input;
 use datalib_etl_render::processor::{
     plan_source_render, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
 use datalib_photo_schema::OffsetFrom;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Scope, Severity, Stage};
+use datalib_schema::problems::{Outcome, Problem, ProblemRow, Scope, Stage};
 use datalib_schema::providers::Provider;
 use datalib_time::NamedZone;
 
-use crate::photo::{self, Context as PhotoContext, RENDER_VERSION, SOURCE_LABEL};
+use crate::photo::{self, Context as PhotoContext, RENDER_VERSION, SOURCE};
 use crate::read::{self, Catalog};
 use crate::tree;
-use datalib_schema::data_nodes::DataNodeRow;
 
 /// Every photo and every container is filed under one render unit, read
 /// from whole tables: a sync where the catalog did not change costs one
@@ -86,7 +85,7 @@ impl SourceRender for LightroomRender {
             ctx.emit_node(RenderedNode::new(
                 node,
                 Provider::Lightroom,
-                SOURCE_LABEL,
+                SOURCE.label,
                 RENDER_UNIT,
                 RENDER_VERSION,
             ))?;
@@ -106,35 +105,13 @@ impl SourceRender for LightroomRender {
                 read_as_utc += 1;
             }
             let tree = tree::of(ctx.name, image, name);
-            // The photo's node is its row: of the row's kind, by its name.
-            let (row, data_nodes) = match built.row {
-                Some(mut row) => {
-                    row.set_node(&DataNodeRow {
-                        kind: row.kind.clone(),
-                        name: row.name.clone(),
-                        ..tree.own
-                    });
-                    (Some(row), Vec::new())
-                }
-                None => (None, vec![tree.own]),
-            };
-            ctx.emit_doc(RenderedDocument {
-                text_hash_blake3: None,
-                document_uuid: built.photo.uuid.clone(),
-                source_id: ctx.name.to_string(),
-                upstream_cursor: None,
-                render_unit_key: Some(RENDER_UNIT.to_string()),
-                render_version: RENDER_VERSION,
-                rows: row.into_iter().collect(),
-                sections: vec![built.section],
-                front: built.front,
-                edges: Vec::new(),
-                contact: None,
-                data_nodes,
-                filings: tree.filings,
-                photos: vec![built.photo],
-                problems: built.problems,
-            })?;
+            ctx.emit_doc(datalib_etl_photo_common::document(
+                built,
+                tree.own,
+                tree.filings,
+                RENDER_UNIT,
+                RENDER_VERSION,
+            ))?;
             emitted += 1;
             ctx.progress.inc(1);
         }
@@ -217,33 +194,16 @@ fn xmp_problems(source_id: &str, catalog: &Catalog) -> Vec<ProblemRow> {
 }
 
 /// Photos whose metadata records no time zone, in a source that names
-/// none, have their times read as UTC. One setting fixes all of them, so
-/// it is said once, on the source, with how many there are; the run that
-/// finds none clears it.
+/// none, have their times read as UTC: one warning, which the
+/// `capture_time_zone` setting clears.
 fn assumed_utc_problems(source_id: &str, photos: usize) -> Vec<ProblemRow> {
-    let counted = match photos {
-        0 => return Vec::new(),
-        1 => "1 photo records".to_string(),
-        n => format!("{n} photos record"),
-    };
-    vec![ProblemRow::new(
+    datalib_etl_photo_common::problems::assumed_utc(
         source_id,
-        Stage::Render,
-        Scope::Entity("Adobe_images:captureTime"),
-        None,
-        Outcome::Nulled,
-        Problem::lossy_explained(
-            "capture_time_assumed_utc",
-            Some("created_at".to_string()),
-            &format!(
-                "{counted} no time zone and the source names none \
-                 (`capture_time_zone`), so their times are read as UTC; \
-                 `time_zone:unknown` lists them"
-            ),
-        )
-        .severity(Severity::Warning),
-        Some(RENDER_VERSION),
-    )]
+        "Adobe_images:captureTime",
+        " and the source names none (`capture_time_zone`)",
+        photos,
+        RENDER_VERSION,
+    )
 }
 
 #[cfg(test)]
@@ -277,7 +237,10 @@ mod tests {
             many[0].sample
         );
         assert_eq!(many[0].rule.as_deref(), Some("capture_time_assumed_utc"));
-        assert_eq!(many[0].severity, Severity::Warning);
+        assert_eq!(
+            many[0].severity,
+            datalib_schema::problems::Severity::Warning
+        );
         assert_eq!(
             one[0].problem_uuid, many[0].problem_uuid,
             "a mute outlives the count"

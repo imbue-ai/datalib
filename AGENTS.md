@@ -348,8 +348,9 @@ datalib/
                    file through etl/sqlite_mirror/; three render time
                    series (airvisual, yolink, garmin); lightroom renders
                    a row per photo and a short summary of it for
-                   search to read. file_inventory,
-                   media, apple_photos and linear have no <p>_render.
+                   search to read, and so does apple_photos, both
+                   through etl/photo-common/. file_inventory, media
+                   and linear have no <p>_render.
     etl/sqlite_mirror/ the table-for-table SQLite→doltlite mirror engine.
     table/         `BulkUpsertable`, alone.
     sqlite_open/   the options that open one file by its literal path;
@@ -436,8 +437,8 @@ datalib/
     contact_schema/ `NormalizedContact`: a person as one source describes
                    them. Only the shape; contact-common renders it.
     photo_schema/  `NormalizedPhoto`: a photo or video as one source
-                   describes it. Only the shape; the photos applet
-                   reads nothing else.
+                   describes it. Only the shape; photo-common renders
+                   it, and the photos applet reads nothing else.
     time_series_schema/ a time series, its tables, `TimeKind`,
                    `ValueType` and `Unit` (UCUM codes).
                    Only the shape.

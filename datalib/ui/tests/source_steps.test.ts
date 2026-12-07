@@ -45,6 +45,7 @@ const CLAUDE = catalogFor("claude")!;
 const CHATGPT = catalogFor("chatgpt")!;
 const LIGHTROOM = catalogFor("lightroom")!;
 const APPLE_PHOTOS = catalogFor("apple_photos")!;
+const LINEAR = catalogFor("linear")!;
 const BEEPER = catalogFor("beeper")!;
 
 /** One source's group and two steps plus the index group and its steps. */
@@ -250,36 +251,39 @@ describe("buildSource", () => {
   // is what carries the download's problems into the index; without it
   // the Manage row counts problems the Problems card cannot show.
   it("writes no group when editing, and a render step for a download-only provider even when asked not to", () => {
+    expect(LINEAR.rendersDocuments).toBe(false);
     const out = buildSource({
-      entry: APPLE_PHOTOS,
-      group: "photos",
+      entry: LINEAR,
+      group: "work",
       name: "",
-      values: { "library.path": "~/Pictures/Photos Library.photoslibrary" },
+      values: {},
       withGroup: false,
       renders: false,
     });
     expect(out.groupBody).toBeNull();
     expect(out.stepsBody).toContain(
-      'id = "photos/render_markdown"\ncommand = "datalib-step run render_markdown apple_photos"\n' +
-        'network = "none"\ninputs = ["photos/ingest"]\nreads = "pinned"',
+      'id = "work/render_markdown"\ncommand = "datalib-step run render_markdown linear"\n' +
+        'network = "none"\ninputs = ["work/ingest"]\nreads = "pinned"',
     );
-    expect(out.renderId).toBe("photos/render_markdown");
+    expect(out.renderId).toBe("work/render_markdown");
   });
 
-  // A Lightroom photo is a document, so its render step is a choice, as
-  // any rendering source's is.
-  it("writes a Lightroom render step only when asked for one", () => {
-    const build = (renders: boolean) =>
-      buildSource({
-        entry: LIGHTROOM,
-        group: "photos",
-        name: "",
-        values: { "catalog.path": "~/cat.lrcat" },
-        withGroup: false,
-        renders,
-      });
-    expect(build(true).renderId).toBe("photos/render_markdown");
-    expect(build(false).stepsBody).not.toContain("photos/render_markdown");
+  // A photo is a document, from Lightroom or Apple Photos, so its render
+  // step is a choice, as any rendering source's is.
+  it("writes a photo source's render step only when asked for one", () => {
+    const sources = [
+      { entry: LIGHTROOM, values: { "catalog.path": "~/cat.lrcat" } },
+      {
+        entry: APPLE_PHOTOS,
+        values: { "library.path": "~/Pictures/Photos Library.photoslibrary" },
+      },
+    ];
+    for (const { entry, values } of sources) {
+      const build = (renders: boolean) =>
+        buildSource({ entry, group: "photos", name: "", values, withGroup: false, renders });
+      expect(build(true).renderId, entry.type).toBe("photos/render_markdown");
+      expect(build(false).stepsBody, entry.type).not.toContain("photos/render_markdown");
+    }
   });
 
   // Each phase's fields land on its own step and nowhere else — a
@@ -396,7 +400,7 @@ describe("buildStep", () => {
   });
 
   // The Photos form is the Lightroom form with a different method table
-  // and preset: one bundle path, download-only, and the same shape on
+  // and preset: one bundle path, and the same shape on
   // disk that `apple_photos_config`'s `deny_unknown_fields` accepts.
   it("writes an Apple Photos source as an ingest step under its library table, and its render step", () => {
     const out = buildSource({
