@@ -447,6 +447,7 @@ pub(crate) fn store_tables() -> impl Iterator<Item = (&'static str, &'static str
         .chain(datalib_schema::document_sizes::DDL.iter())
         .chain(CONTACT_RECORDS_DDL.iter())
         .chain(SOURCE_PHOTOS_DDL.iter())
+        .chain(datalib_schema::row_images::DDL.iter())
         .chain(PROBLEMS_DDL.iter())
         .chain(ENTITY_ITEMS_DDL.iter())
         .chain(RENDER_CURSOR_DDL.iter())
@@ -2457,6 +2458,19 @@ impl IndexedMarkdownStore {
                 )
                 .await
                 .context("read source photos")?;
+            let mut images_by_doc = group_by_document::<datalib_schema::row_images::RowImageRow>(
+                &self.pool,
+                sql!(
+                    "etl.render.store.read_back_row_images",
+                    "SELECT * FROM row_images \
+                      WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
+                      ORDER BY document_uuid, row_uuid, blake3"
+                ),
+                "document_uuid",
+                &wanted,
+            )
+            .await
+            .context("read the images rows carry")?;
             let mut out = Vec::with_capacity(mds.len());
             for md in mds {
                 let rows = rows_by_doc.remove(&md.document_uuid).unwrap_or_default();
@@ -2479,6 +2493,12 @@ impl IndexedMarkdownStore {
                         })
                     })
                     .collect::<Result<Vec<_>>>()?;
+                let images = images_by_doc
+                    .remove(&md.document_uuid)
+                    .unwrap_or_default()
+                    .iter()
+                    .map(datalib_schema::row_images::RowImageRow::image)
+                    .collect();
                 // `renderer_version` is `"<index>.<render>"`; the render
                 // half is what the renderer declared.
                 let render_version = md
@@ -2506,6 +2526,7 @@ impl IndexedMarkdownStore {
                     data_nodes,
                     filings,
                     photos,
+                    images,
                     problems: Vec::new(),
                 });
             }
@@ -2825,6 +2846,7 @@ mod tests {
             data_nodes: Vec::new(),
             filings: Vec::new(),
             photos: Vec::new(),
+            images: Vec::new(),
             problems,
         }
     }

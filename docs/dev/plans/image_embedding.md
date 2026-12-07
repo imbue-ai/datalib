@@ -7,8 +7,9 @@ the reference implementation, the cutoff), then image input in the
 embedder (the projector's pin, `Embedder::embed_image`, a golden of the
 reference's image vectors); comparing the two models on a real library
 is not. Of step 4 the previews crate and `embed_images` are built, as
-§5.3 and §5.4 note, and search reads the image vectors (§5.7). Steps 5
-and 6 are not built.** §2 and §3 are reads of
+§5.3 and §5.4 note, and search reads the image vectors (§5.7). Of step
+5 the blob images are built, without the blob nodes, as §5.5 notes.
+Step 6 is not built.** §2 and §3 are reads of
 the tree and of the published models on that day. §9 lists what was
 taken from third parties and not checked.
 
@@ -199,6 +200,15 @@ the model was handed, or why it was not. A photo whose words have not
 moved is not read again. No minimum size: a Lightroom preview is never
 an icon.
 
+**As built for blobs**: the enum is `Where`, with two kinds, a
+Lightroom photo's previews and a blob row. A `search_images` row is
+keyed by its node and which of the node's pictures it is (`picture`),
+since a message can carry several. The minimum size is 4 KiB of bytes,
+not pixels: no code of ours knows an image's pixels before the model's
+decoder has read it. A blob under it is not filed, so each run reads
+its few bytes again. A blob's turn is its EXIF orientation, read with
+`kamadak-exif`.
+
 ### 5.4 Lightroom
 
 - **The preview readers move to a crate of their own**, say
@@ -241,6 +251,27 @@ read yet.
   function that is in practice always `ingest`. Whether to serve
   `<source-id>/BLOB/<blake3>` as the one address, with the old one kept
   for links already written into rendered documents, is open (§8).
+
+**As built: no blob node, no edge, no grid row for a blob.** A node has
+one owner (`docs/dev/datalib_nodes.md` §"`parent_uuid`, `sort_key`,
+`read_uuid`, `place_uuid`": a store refuses a second), and a blob in
+three messages would have three documents telling of it. A node that
+owns itself would need one render unit to emit every blob of a source.
+So a picture is filed at the row that carries it instead, as a chunk of
+text is: a document lists the images its rows carry in `row_images`
+(the row, the blob's BLAKE3, the step whose blob store keeps it), the
+index copies it, `embed_images` reads it, and search finds the message
+or the note. The same bytes in two messages are two filings and one
+vector. A list of the messages one image is in is a query over
+`row_images` by `blake3`. Which renders fill it:
+1. chat-common, for each attachment whose bytes the blob store holds as
+   a row of their own: every chat source that stores files. An email's
+   attachments are parts of its `.eml` and wait for §5.6.
+2. Markdown, for each image a note's links name.
+Notion, GitHub, GitLab and Google Drive keep images in their blob
+stores too but render them outside chat-common, and do not fill it
+yet. Whether a blob still wants a node of its own, for the Library
+tree, is §8's question 2.
 
 ### 5.6 Email parts
 

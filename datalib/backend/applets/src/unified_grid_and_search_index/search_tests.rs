@@ -800,6 +800,7 @@ async fn a_document_is_found_at_its_picture() {
             &row.source_id,
             &[datalib_search_index::FiledImage {
                 node_uuid: row.uuid.clone(),
+                picture: "the blob's blake3".into(),
                 document_uuid: document.clone(),
                 render: "a picture".into(),
                 embedded: Ok("seen".into()),

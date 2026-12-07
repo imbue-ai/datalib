@@ -84,7 +84,9 @@ impl Function {
             Function::EmbedImages => {
                 "Embed a source's pictures for search by meaning, in the space its text is \
                  embedded in: a Lightroom source's photos, each read from the preview \
-                 Lightroom drew of it. Slower than `embed`, about ten seconds a picture on \
+                 Lightroom drew of it, and the images its messages or notes carry, each read \
+                 from its blob store, those under 4 KiB left out. Slower than `embed`, about \
+                 ten seconds a picture on \
                  four CPU cores. One per source whose pictures are searched by meaning; \
                  inputs = [\"unified_grid_and_search_index/unified_grid_and_search_index\"]. \
                  Nothing leaves the machine."

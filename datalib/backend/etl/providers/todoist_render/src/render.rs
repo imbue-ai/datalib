@@ -389,6 +389,7 @@ pub fn build(
         data_nodes,
         filings: Vec::new(),
         photos: Vec::new(),
+        images: Vec::new(),
         problems,
         front: front(&facts, project),
     }

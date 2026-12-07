@@ -84,6 +84,9 @@ since deleted from the folder.
 - It does not read attachments other than images (PDFs, audio) beside
   the notes; point a `pdf` source at the same folder for those. A
   `media` source over the same folder keeps a second copy of the images.
+- It does not store an image outside the folder (`../elsewhere.png`, an
+  absolute path) or on the web (`https:`): a note's link to one is left
+  as written, the app does not show it, and search does not see it.
 - A folder is not yet a container a person can browse by; where a note
   is filed is its `source_path`.
 
