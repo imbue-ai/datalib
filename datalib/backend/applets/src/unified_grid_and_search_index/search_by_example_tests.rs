@@ -200,6 +200,7 @@ fn worf_slack() -> NormalizedChat {
         reactor_kind: AuthorKind::Named,
         reactor_display: "Q".into(),
         emoji: "🫡".into(),
+        image: None,
         date_ms: Some(T0 + 2 * HOUR),
         source_ref: None,
     }];

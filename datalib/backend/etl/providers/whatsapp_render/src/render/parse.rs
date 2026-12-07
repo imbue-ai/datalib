@@ -434,6 +434,7 @@ async fn parse_async(
                 reactor_display,
                 source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
                 emoji: emoji.unwrap_or_else(|| "?".to_string()),
+                image: None,
                 date_ms: timestamp,
             });
     }

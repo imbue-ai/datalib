@@ -13,8 +13,8 @@
 //! rather than a subject, so it is a place under the catalog's People, and
 //! a photo of that person is filed under it, as Lightroom's People view
 //! shows. A smart collection sits among the collections and holds nothing
-//! here: the catalog keeps its rules, not its members. A photo's document
-//! carries its own node alone ([`of`]).
+//! here: the catalog keeps its rules, not its members. A photo's row is
+//! its own node ([`of`]).
 
 use std::collections::BTreeMap;
 
@@ -138,11 +138,9 @@ fn root_name(root: &str) -> &str {
 }
 
 pub struct Tree {
-    /// The photo's own node, the one its document carries.
+    /// The photo's own node, which its row is.
     pub own: DataNodeRow,
     pub filings: Vec<FilingRow>,
-    /// Where the photo's own row sits.
-    pub photo: Lineage,
 }
 
 /// The containers of a catalog, each once, by uuid. Every one is a place,
@@ -368,11 +366,7 @@ pub fn of(source_id: &str, image: &ImageRow, catalog_name: Option<&str>) -> Tree
             filed_uuid(source_id, KEYWORD_TABLE, *id),
         ));
     }
-    Tree {
-        own,
-        filings,
-        photo,
-    }
+    Tree { own, filings }
 }
 
 #[cfg(test)]
@@ -506,7 +500,7 @@ mod tests {
         );
     }
 
-    /// A photo's document carries its own node alone, and every container
+    /// A photo's row is its own node, and every container
     /// it sits in or is filed under is one [`containers`] lists, under the
     /// same uuid: in its folder, and filed under its keyword, its
     /// collection and the person in it.
@@ -539,7 +533,7 @@ mod tests {
             (&photo, &photo, true)
         );
         assert_eq!(t.own.parent_uuid.as_deref(), Some(bridge.as_str()));
-        assert_eq!(t.photo.place_uuid.as_deref(), Some(bridge.as_str()));
+        assert_eq!(t.own.place_uuid.as_deref(), Some(bridge.as_str()));
         let unders: Vec<&str> = t.filings.iter().map(|f| f.under_uuid.as_str()).collect();
         let kw = filed_uuid("lr", "AgLibraryKeyword", 2);
         let col = filed_uuid("lr", "AgLibraryCollection", 12);
@@ -560,7 +554,7 @@ mod tests {
     #[test]
     fn a_photo_with_no_folder_sits_in_the_catalog() {
         let t = of("lr", &ImageRow::default(), None);
-        assert_eq!(t.photo.place_uuid, Some(catalog_uuid("lr")));
+        assert_eq!(t.own.place_uuid, Some(catalog_uuid("lr")));
         assert!(t.filings.is_empty());
     }
 

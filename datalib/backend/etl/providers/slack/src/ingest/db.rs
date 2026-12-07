@@ -26,9 +26,9 @@ pub use datalib_etl::doltlite_raw::db_path_for;
 use super::schema_raw::{
     full_ddl, join_dm_user_ids, parse_dm_user_ids, saved_item_key, slack_message_key,
     slack_thread_key, split_read_mark, BookmarkRow, BotRow, ChannelReadStateRow, ChannelRow,
-    InvolvingRow, MessageRow, SavedItemRow, SlackAttachmentRow, UserRow, WorkspaceRow,
-    BOT_VOLATILE_PATHS, CHANNEL_VOLATILE_PATHS, LADDER, MESSAGE_VOLATILE_PATHS,
-    READ_STATE_VOLATILE_PATHS, THREADS, USER_VOLATILE_PATHS,
+    CustomEmojiImageRow, CustomEmojiRow, InvolvingRow, MessageRow, SavedItemRow,
+    SlackAttachmentRow, UserRow, WorkspaceRow, BOT_VOLATILE_PATHS, CHANNEL_VOLATILE_PATHS, LADDER,
+    MESSAGE_VOLATILE_PATHS, READ_STATE_VOLATILE_PATHS, THREADS, USER_VOLATILE_PATHS,
 };
 use datalib_etl::doltlite_raw::WirePayload;
 use datalib_sql::{sql, sql_id, Sql};
@@ -788,6 +788,77 @@ impl RawDb {
             }
         }
         Ok(())
+    }
+
+    /// What `emoji.list` answered, `name → value`: a row per name, and for
+    /// a name with an image, an edge to it, owed until its bytes land. A
+    /// name the answer leaves out keeps its row and its image. In one
+    /// transaction, so no row stands without the edge it owes. How many
+    /// rows were written.
+    pub async fn store_custom_emoji(
+        &self,
+        listed: &serde_json::Map<String, Value>,
+        now: &IsoOffsetTimestamp,
+    ) -> Result<usize> {
+        let entries: Vec<(&str, &str, Value)> = listed
+            .iter()
+            .filter_map(|(name, value)| {
+                let value = value.as_str()?;
+                Some((
+                    name.as_str(),
+                    value,
+                    super::schema_raw::custom_emoji_payload(name, value),
+                ))
+            })
+            .collect();
+        let mut rows: Vec<CustomEmojiRow> = Vec::with_capacity(entries.len());
+        for (name, value, payload) in &entries {
+            let alias_for = value.strip_prefix(super::schema_raw::ALIAS_PREFIX);
+            rows.push(CustomEmojiRow {
+                id_and_payload: WirePayload {
+                    id: name.to_string(),
+                    payload: serde_json::to_string(payload).context("serialize an emoji")?,
+                },
+                url: alias_for.is_none().then(|| value.to_string()),
+                alias_for: alias_for.map(String::from),
+            });
+        }
+        if rows.is_empty() {
+            return Ok(0);
+        }
+        let mut tx = self.pool().begin().await.context("begin custom emoji")?;
+        bulk_upsert_in_tx(&mut tx, &rows, now).await?;
+        for row in &rows {
+            let urls: Vec<String> = row.url.iter().cloned().collect();
+            datalib_etl::remote_media::list::<CustomEmojiImageRow>(
+                &mut tx,
+                &row.id_and_payload.id,
+                &urls,
+                true,
+            )
+            .await?;
+        }
+        tx.commit().await.context("commit custom emoji")?;
+        if let Some(tape) = self.tape_ref() {
+            let tape_pairs: Vec<(&str, &Value)> = entries
+                .iter()
+                .map(|(name, _, payload)| (*name, payload))
+                .collect();
+            let batch = EventBatch {
+                table: CustomEmojiRow::TABLE,
+                rows: &tape_pairs,
+            };
+            if let Err(e) = tape.append_batch(&batch) {
+                tracing::error!(
+                    event = "event_tape_append_failed",
+                    table = CustomEmojiRow::TABLE,
+                    count = tape_pairs.len(),
+                    error = %format!("{e:#}"),
+                    "the custom emoji are stored, but the event tape is missing their lines"
+                );
+            }
+        }
+        Ok(rows.len())
     }
 
     /// Each conversation's read state with its volatile half and its read

@@ -121,4 +121,29 @@ async fn both_captures_answer_every_request_the_pipelines_syncs_make() {
         .await,
         ["F_DELTA_SHIELD no bytes"]
     );
+    // The workspace's custom emoji, each image an edge the step fetches
+    // after the walk, an alias none.
+    assert_eq!(
+        column(
+            &out,
+            test_sql!(
+                "SELECT id || ' ' || COALESCE(alias_for, 'image') FROM custom_emoji ORDER BY id"
+            )
+        )
+        .await,
+        [
+            "gold-pressed-latinum latinum",
+            "latinum image",
+            "qapla muscle",
+            "tribble image",
+        ]
+    );
+    assert_eq!(
+        column(
+            &out,
+            test_sql!("SELECT name FROM custom_emoji_images ORDER BY name")
+        )
+        .await,
+        ["latinum", "tribble"]
+    );
 }
