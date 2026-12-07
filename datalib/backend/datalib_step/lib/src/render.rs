@@ -1570,6 +1570,7 @@ mod plan_tests {
                 data_nodes: Vec::new(),
                 filings: Vec::new(),
                 photos: Vec::new(),
+                images: Vec::new(),
                 problems: Vec::new(),
             })
             .unwrap();
@@ -1911,6 +1912,7 @@ mod stale_tree_tests {
                 data_nodes: Vec::new(),
                 filings: Vec::new(),
                 photos: Vec::new(),
+                images: Vec::new(),
                 problems: Vec::new(),
             })
             .unwrap();

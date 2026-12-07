@@ -93,6 +93,10 @@ pub mod source_photos {
     include!("source_photos.rs");
 }
 
+pub mod row_images {
+    include!("row_images.rs");
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

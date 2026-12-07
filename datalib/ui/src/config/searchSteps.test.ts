@@ -97,6 +97,15 @@ describe("setPictureSteps", () => {
     expect(setPictureSteps(unsearched, "away-team", true)).toBe(unsearched);
   });
 
+  /// The images a chat's messages or a folder's notes carry are its
+  /// pictures too.
+  it("embeds the images a Markdown or a Slack source carries", () => {
+    for (const type of ["markdown", "slack"]) {
+      const out = setPictureSteps(config(type), "away-team", true);
+      expect(out).toContain(`command = "datalib-step run embed_images ${type}"`);
+    }
+  });
+
   it("gives a source of any other type no picture step", () => {
     const text = config("email");
     expect(setPictureSteps(text, "away-team", true)).toBe(text);

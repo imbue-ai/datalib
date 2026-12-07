@@ -344,6 +344,7 @@ pub fn render_diff_source(
                 data_nodes: carried,
                 filings: Vec::new(),
                 photos: Vec::new(),
+                images: Vec::new(),
                 problems: base.md.problems.clone(),
             };
             store
@@ -802,6 +803,7 @@ mod tests {
                         data_nodes: Vec::new(),
                         filings: Vec::new(),
                         photos: Vec::new(),
+                        images: Vec::new(),
                         problems: vec![],
                     });
                     // `true`: swallow the sink's answer, as a provider that
@@ -983,6 +985,7 @@ mod tests {
                 data_nodes: nodes,
                 filings: Vec::new(),
                 photos: Vec::new(),
+                images: Vec::new(),
                 problems: vec![],
             },
             sections: vec![],

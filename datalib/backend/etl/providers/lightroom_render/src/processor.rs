@@ -133,6 +133,7 @@ impl SourceRender for LightroomRender {
                 data_nodes,
                 filings: tree.filings,
                 photos: vec![built.photo],
+                images: Vec::new(),
                 problems: built.problems,
             })?;
             emitted += 1;

@@ -40,6 +40,7 @@ const AS_THEY_STAND: &[&str] = &[
     "grid_rows",
     "names",
     "problems",
+    "row_images",
     "source_photos",
     "step_problems",
     "term_kinds",

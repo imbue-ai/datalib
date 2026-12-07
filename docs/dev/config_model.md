@@ -218,14 +218,23 @@ package's programs by its path under the data root, in its `command`;
   such step shares is in `[env]`: `DATALIB_STEP_MODAL_MAX_SANDBOXES`,
   how many Modal Sandboxes one step runs at once (100 when omitted). A step spreads what it owes over that many, at least
   256 chunks each.
-- A `lightroom` source may have an `embed_images` step, reading
-  `unified_grid_and_search_index`: it embeds one preview of each of the
-  source's photos, the smallest Lightroom drew at least 1,024 px long,
-  turned as Lightroom shows it, so a search by meaning finds a photo by
-  what is in it. It takes no parameters and runs on this machine
-  only, at about 10 s a picture on four CPU cores
-  (`datalib_step/lib/src/embed_images.rs`). A photo with no preview, or
-  one the model cannot read, is a problem on its document.
+- A source whose documents have pictures may have an `embed_images`
+  step, reading `unified_grid_and_search_index`, so a search by meaning
+  finds a document by what its pictures show. It takes no parameters
+  and runs on this machine only, at about 10 s a picture on four CPU
+  cores (`datalib_step/lib/src/embed_images.rs`). What it reads:
+  1. **A `lightroom` source:** one preview of each photo, the smallest
+     Lightroom drew at least 1,024 px long, turned as Lightroom shows it.
+  2. **A `markdown` source, or a chat source whose messages carry
+     files** (`beeper`, `chatgpt`, `claude`, `claude_code`, `codex`,
+     `discord`, `facebook`, `google_takeout`, `signal`, `slack`,
+     `sms_backup_restore`, `whatsapp`): each image a note or a message
+     carries, from the source's blob store, turned as its EXIF says.
+     One under 4 KiB (an icon, a tracking pixel) is left out. An
+     email's attachments are parts of its stored message and are not
+     read yet.
+  A photo with no preview, an image the blob store does not hold, and
+  one the model cannot read are each a problem on its document.
 - The search is the exception to "a step writes its own tree": each
   source's `embed` writes its chunks and their vectors, and each
   `embed_images` its pictures' vectors, to the one inference cache,

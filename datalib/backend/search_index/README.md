@@ -144,20 +144,25 @@ again only when the page's own row changes, so a folder renamed above a
 page reaches its `In:` line when the page itself next changes.
 
 **A picture is embedded as an image, by the node it is of.** A
-source's `embed_images` step (Lightroom's, so far) reads one picture of
-each photo, hands the model its bytes and how to turn them, and keeps
-the vector under the blake3 of those bytes and that turn, in the same
-`vectors` table and vectors files as text, under a model of its own
-(`image_key`: the text model, its image projector and the tokens an
-image is scaled to). `search_images` files each photo's node, and the document it is in, with the
-words its reader used for the picture it read (for Lightroom, the
-render, its size and its turn), and either that hash or why the model
-did not take it. A photo whose words have not changed is not read again;
-the same bytes in two photos are embedded once. A picture is not cut
-into chunks: one picture, one vector. A search reads the pictures as
-one more `Held` (`Reader::held_images`): each document with a picture,
-each picture a chunk covering its photo's own row, so it is scored as
-a chunk is.
+source's `embed_images` step reads the pictures the grid index lists
+for it: a Lightroom photo's preview (`source_photos`), or an image a
+message or a note carries (`row_images`, read from the source's blob
+store). It hands the model each one's bytes and how to turn them, and
+keeps the vector under the blake3 of those bytes and that turn, in the
+same `vectors` table and vectors files as text, under a model of its
+own (`image_key`: the text model, its image projector and the tokens an
+image is scaled to). `search_images` files each picture by its node and
+which of the node's pictures it is (`picture`: `""` for a photo, which
+is its own one picture, else the blob's blake3), with the document it
+is in, the words its reader used for what it read (for Lightroom, the
+render, its size and its turn; for a blob, its hash), and either that
+hash or why the model did not take it. A picture whose words have not
+changed is not read again; the same bytes under two nodes are embedded
+once. A picture is not cut into chunks: one picture, one vector. A
+search reads the pictures as one more `Held` (`Reader::held_images`):
+each document with a picture, each picture a chunk covering its node's
+row (the photo, the message, the note), so it is scored as a chunk
+is.
 
 **The sweep keeps a short list of models** (`kept_models`): the pinned
 one, its image key, and any listed in

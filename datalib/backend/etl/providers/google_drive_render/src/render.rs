@@ -188,6 +188,7 @@ pub fn render_doc(
         data_nodes,
         filings: tree.filings,
         photos: Vec::new(),
+        images: Vec::new(),
         problems,
     };
     Ok(doc)

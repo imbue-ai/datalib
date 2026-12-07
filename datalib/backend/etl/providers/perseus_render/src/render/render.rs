@@ -165,6 +165,7 @@ fn render_book(
         data_nodes: Vec::new(),
         filings: Vec::new(),
         photos: Vec::new(),
+        images: Vec::new(),
         problems,
     })
     .with_context(|| format!("on_doc_complete book {}", book.n))?;
@@ -241,6 +242,7 @@ fn render_chapter(
         data_nodes: Vec::new(),
         filings: Vec::new(),
         photos: Vec::new(),
+        images: Vec::new(),
         problems,
     })
     .with_context(|| {

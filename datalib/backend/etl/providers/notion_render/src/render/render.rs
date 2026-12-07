@@ -455,6 +455,7 @@ pub fn render_notion(
             data_nodes: Vec::new(),
             filings: Vec::new(),
             photos: Vec::new(),
+            images: Vec::new(),
             problems: doc.problems.clone(),
         })?;
         summary.render_units.push(RenderUnit {
@@ -509,6 +510,7 @@ pub fn render_notion(
             data_nodes: Vec::new(),
             filings: Vec::new(),
             photos: Vec::new(),
+            images: Vec::new(),
             problems: doc.problems.clone(),
         })?;
         summary.render_units.push(RenderUnit {

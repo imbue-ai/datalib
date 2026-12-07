@@ -94,7 +94,7 @@ pub fn layout_params_with(own: serde_json::Value) -> serde_json::Value {
 }
 
 use anyhow::{Context, Result};
-use datalib_etl::blob_cas::BlobBundle;
+use datalib_etl::blob_cas::{BlobBundle, Held};
 use datalib_etl::progress::Progress;
 use datalib_etl::remote_media::Text;
 use datalib_etl_render::grid_index::RenderedDocument;
@@ -105,6 +105,7 @@ use datalib_etl_render::title::{first_line, first_line_name, Title};
 use datalib_schema::grid_rows::GridRow;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
+use datalib_schema::row_images::RowImage;
 use datalib_schema::row_people::{PersonRole, RowPerson};
 use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
 
@@ -439,6 +440,7 @@ fn render_one(
     let tree = tree_of(profile, chat, doc, source_id);
     place_rows(&mut rows, &doc.document_uuid, &tree);
     let edges = reply_edges(doc);
+    let images = carried_images(doc, files.bundle, &rows);
 
     let items_rendered = doc
         .items
@@ -462,6 +464,7 @@ fn render_one(
         data_nodes: tree.data_nodes,
         filings: tree.filings,
         photos: Vec::new(),
+        images,
         problems,
     })
     .with_context(|| format!("on_doc_complete {}", doc.document_uuid))?;
@@ -499,6 +502,39 @@ fn link_attachments(doc: &NormalizedDoc, files: &Files<'_>) -> NormalizedDoc {
             }
         }
     }
+    out
+}
+
+/// The images the document's messages carry whose bytes a blob store
+/// holds, by the type the store gives them, each under the message's row.
+/// A part of a stored message (an email's attachment) is not one yet.
+fn carried_images(doc: &NormalizedDoc, blobs: &BlobBundle, rows: &[GridRow]) -> Vec<RowImage> {
+    let row_uuids: std::collections::HashSet<&str> = rows.iter().map(|r| r.uuid.as_str()).collect();
+    let mut out: Vec<RowImage> = doc
+        .items
+        .iter()
+        .filter(|item| row_uuids.contains(item.message_uuid.as_str()))
+        .flat_map(|item| {
+            item.attachments
+                .iter()
+                .filter_map(|att| blobs.get(att.ref_id.as_deref()?))
+                .filter(|blob| {
+                    blob.content_type
+                        .as_deref()
+                        .is_some_and(|t| t.starts_with("image/"))
+                })
+                .filter_map(move |blob| match &blob.held {
+                    Held::InStore { step } => Some(RowImage {
+                        row_uuid: item.message_uuid.clone(),
+                        blake3: blob.blake3.clone(),
+                        blob_step: step.clone(),
+                    }),
+                    Held::InMessage { .. } => None,
+                })
+        })
+        .collect();
+    out.sort();
+    out.dedup();
     out
 }
 
@@ -3173,6 +3209,78 @@ mod tests {
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert_eq!(problems[0].reason, Reason::BlobMissing);
         assert_eq!(problems[0].sample, "away-team-scan.png");
+    }
+
+    /// The images a message carries are its document's, under the
+    /// message's row, by the type the blob store gives them: a file that
+    /// is no image, one whose bytes are not held, and a part of a stored
+    /// message are not.
+    #[test]
+    fn a_message_carries_its_held_images() {
+        let mut chat = mk_chat();
+        let attachment = |name: &str, ref_id: &str| NormalizedAttachment {
+            href: None,
+            file_name: Some(name.to_string()),
+            mime_type: None,
+            byte_len: None,
+            source_url: None,
+            ref_id: Some(ref_id.to_string()),
+            key: None,
+        };
+        chat.render_units[0].items[0].attachments = vec![
+            attachment("nebula.png", "nebula"),
+            attachment("nebula-again.png", "nebula-again"),
+            attachment("orders.pdf", "orders"),
+            attachment("not-yet.png", "not-yet"),
+            attachment("in-a-message.png", "part"),
+        ];
+        let step = "enterprise/ingest";
+        let mut blobs = BlobBundle::default();
+        let png = b"\x89PNG\r\n\x1a\n nebula".to_vec();
+        blobs.add_stored_with_bytes("nebula", step, png.clone(), Some("image/png".into()));
+        blobs.add_stored_with_bytes("nebula-again", step, png.clone(), Some("image/png".into()));
+        blobs.add_stored_with_bytes(
+            "orders",
+            step,
+            b"%PDF-".to_vec(),
+            Some("application/pdf".into()),
+        );
+        blobs.add_stored_with_bytes(
+            "eml",
+            step,
+            b"Subject: x".to_vec(),
+            Some("message/rfc822".into()),
+        );
+        let message = blobs.get("eml").unwrap().clone();
+        let nebula = blobs.get("nebula").unwrap().blake3.clone();
+        let part = datalib_etl::blob_cas::Described {
+            blake3: "f".repeat(64),
+            byte_len: 9,
+            content_type: Some("image/png".into()),
+        };
+        assert!(blobs.add_part("part", &message, ("email_blobs", "eml"), part, None));
+        let mut docs = Vec::new();
+        render_all(
+            &test_profile(),
+            &[chat],
+            "test",
+            step,
+            &HashMap::from([("100".to_string(), blobs)]),
+            &Progress::noop(),
+            &mut |doc| {
+                docs.push(doc);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            docs[0].images,
+            [RowImage {
+                row_uuid: "33333333-3333-3333-3333-333333333333".to_string(),
+                blake3: nebula,
+                blob_step: step.to_string(),
+            }]
+        );
     }
 
     /// A version of the conversation the account left is kept, folded

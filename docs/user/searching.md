@@ -48,10 +48,12 @@ first:
   your words in them. With a filter that keeps only some of a document's
   messages (`from:riker`, a day, `-breach`), the document is judged by
   those messages alone.
-- **By their pictures:** a photo whose picture is closest to your words,
-  for a source whose pictures are embedded (a Lightroom catalog's, with
-  its `embed_images` step). It opens at the photo. The same cutoff as
-  meaning applies.
+- **By their pictures:** a photo, or a message or a note carrying an
+  image, whose picture is closest to your words, for a source whose
+  pictures are embedded (its `embed_images` step: a Lightroom catalog's
+  photos, the images a Markdown folder's notes show, the files a chat's
+  messages carry). It opens at the photo or the message. The same cutoff
+  as meaning applies.
 
 There is no `OR`: typed between two words it is searched as the word
 "or", so `sam OR samuel` asks for documents holding both names. Search

@@ -209,7 +209,7 @@ async fn run(root: &Path, fake: &Fake) -> Done {
     .unwrap()
 }
 
-async fn filed(root: &Path) -> HashMap<String, FiledImage> {
+async fn filed(root: &Path) -> HashMap<PictureKey, FiledImage> {
     let cache = InferenceCache::open(&layout::inference_cache_db(root))
         .await
         .unwrap();
@@ -260,7 +260,7 @@ async fn each_photo_is_embedded_once_per_render() {
     );
     assert_eq!(
         (
-            done.photos,
+            done.pictures,
             done.embedded,
             done.already_held,
             done.not_embedded
@@ -270,10 +270,13 @@ async fn each_photo_is_embedded_once_per_render() {
     assert_eq!(done.unreachable, [gone.display().to_string()]);
     let held = filed(root.path()).await;
     assert_eq!(held.len(), 5, "nothing filed for the unreachable catalog");
-    assert_eq!(held["photo-1"].embedded, held["photo-6"].embedded);
-    assert!(held["photo-2"].embedded.is_ok());
-    assert_eq!(held["photo-3"].render, NO_PICTURE);
-    assert_eq!(held["photo-4"].embedded, Err("a WebP".into()));
+    assert_eq!(
+        held[&own("photo-1")].embedded,
+        held[&own("photo-6")].embedded
+    );
+    assert!(held[&own("photo-2")].embedded.is_ok());
+    assert_eq!(held[&own("photo-3")].render, NO_PICTURE);
+    assert_eq!(held[&own("photo-4")].embedded, Err("a WebP".into()));
 
     let reported = problems(&held, &done.unreachable);
     let reasons: Vec<(String, Reason)> = reported
@@ -310,5 +313,136 @@ async fn each_photo_is_embedded_once_per_render() {
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].1, 6);
     assert_eq!((edited.embedded, edited.gone), (1, 1));
-    assert!(!filed(root.path()).await.contains_key("photo-1"));
+    assert!(!filed(root.path()).await.contains_key(&own("photo-1")));
+}
+
+fn own(node: &str) -> PictureKey {
+    (node.to_string(), OWN_PICTURE.to_string())
+}
+
+/// A JPEG whose EXIF says to turn it by `orientation`, padded to `len`
+/// bytes with a comment.
+fn turned_jpeg(orientation: u16, len: usize) -> Vec<u8> {
+    let mut tiff = b"MM\0\x2a\0\0\0\x08\0\x01".to_vec();
+    tiff.extend([0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01]);
+    tiff.extend(orientation.to_be_bytes());
+    tiff.extend([0, 0, 0, 0, 0, 0]);
+    let mut app1 = b"Exif\0\0".to_vec();
+    app1.extend(tiff);
+    let mut out = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    out.extend(u16::try_from(app1.len() + 2).unwrap().to_be_bytes());
+    out.extend(app1);
+    let comment = len - out.len() - 6;
+    out.extend([0xFF, 0xFE]);
+    out.extend(u16::try_from(comment + 2).unwrap().to_be_bytes());
+    out.extend(vec![b'.'; comment]);
+    out.extend([0xFF, 0xD9]);
+    out
+}
+
+/// The grid index holding `carried`: (document, row, blake3) rows of the
+/// images rows carry, kept by `step`'s blob store.
+async fn carry(root: &Path, step: &str, carried: &[(&str, &str, &str)]) {
+    let pool = datalib_etl_render::grid_index::open_index(&layout::grid_index_db(root))
+        .await
+        .unwrap();
+    test_sql!("DELETE FROM row_images")
+        .query()
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (document, row, blake3) in carried {
+        test_sql!("INSERT INTO row_images VALUES (?, ?, ?, ?, ?)")
+            .query()
+            .bind(document)
+            .bind(row)
+            .bind(blake3)
+            .bind(GROUP)
+            .bind(step)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    datalib_etl_render::grid_index::close_index(pool)
+        .await
+        .unwrap();
+}
+
+/// An image a message carries is read from its blob store and handed the
+/// model turned as its EXIF says; the same bytes in a second message are
+/// embedded once; a blob under the minimum size is neither read by the
+/// model nor filed; one the store does not hold is filed with why. A
+/// message that no longer carries an image loses its filing.
+#[tokio::test]
+async fn an_image_a_message_carries_is_read_from_its_blob_store() {
+    let root = tempfile::tempdir().unwrap();
+    let step = "chat/ingest";
+    std::fs::create_dir_all(root.path().join(step)).unwrap();
+    let cas = datalib_etl::blob_cas::BlobCas::open(
+        &root.path().join(step).join(datalib_blob_store::BLOBS_DB),
+    )
+    .await
+    .unwrap();
+    let sideways = turned_jpeg(6, MIN_BLOB_BYTES + 100);
+    let upright = turned_jpeg(1, MIN_BLOB_BYTES);
+    let icon = turned_jpeg(1, MIN_BLOB_BYTES - 1);
+    let mut hashes = Vec::new();
+    for bytes in [&sideways, &upright, &icon] {
+        hashes.push(cas.put(bytes, Some("image/jpeg")).await.unwrap());
+    }
+    cas.close().await;
+    let [sideways_at, upright_at, icon_at] = [&hashes[0], &hashes[1], &hashes[2]];
+    let lost = "f".repeat(64);
+    carry(
+        root.path(),
+        step,
+        &[
+            ("away", "m1", sideways_at),
+            ("away", "m1", upright_at),
+            ("bridge", "m2", sideways_at),
+            ("bridge", "m3", icon_at),
+            ("bridge", "m4", &lost),
+        ],
+    )
+    .await;
+    let fake = Fake::default();
+
+    let done = run(root.path(), &fake).await;
+    let mut handed: Vec<(usize, u16)> = fake.taken().iter().map(|(b, o)| (b.len(), *o)).collect();
+    handed.sort();
+    assert_eq!(handed, [(MIN_BLOB_BYTES, 1), (MIN_BLOB_BYTES + 100, 6)]);
+    assert_eq!(
+        (
+            done.pictures,
+            done.embedded,
+            done.already_held,
+            done.too_small,
+            done.not_embedded
+        ),
+        (5, 2, 1, 1, 1)
+    );
+    let held = filed(root.path()).await;
+    let key = |row: &str, blake3: &str| (row.to_string(), blake3.to_string());
+    assert_eq!(held.len(), 4, "{:?}", held.keys());
+    assert_eq!(
+        held[&key("m1", sideways_at)].embedded,
+        held[&key("m2", sideways_at)].embedded
+    );
+    assert_eq!(held[&key("m2", sideways_at)].document_uuid, "bridge");
+    assert_eq!(held[&key("m4", &lost)].render, NO_PICTURE);
+    let reasons: Vec<(String, Reason)> = problems(&held, &[])
+        .iter()
+        .map(|p| (p.scope_key.clone(), p.reason))
+        .collect();
+    assert_eq!(reasons, [("bridge".to_string(), Reason::NoPicture)]);
+
+    let again = run(root.path(), &fake).await;
+    assert!(fake.taken().is_empty(), "nothing changed, nothing embedded");
+    assert_eq!(again.embedded, 0);
+
+    carry(root.path(), step, &[("away", "m1", sideways_at)]).await;
+    let fewer = run(root.path(), &fake).await;
+    assert_eq!(fewer.gone, 3);
+    let left: Vec<PictureKey> = filed(root.path()).await.into_keys().collect();
+    assert_eq!(left, [key("m1", sideways_at)]);
 }

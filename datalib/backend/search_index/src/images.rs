@@ -1,5 +1,7 @@
 //! The embedded images: for each image model, every picture of a source
-//! an `embed_images` step has read, by the node it is of. A row names the
+//! an `embed_images` step has read, by the node it is of and which of the
+//! node's pictures it is: a photo is its own one picture, and a message
+//! carries each of its images by its BLAKE3. A row names the
 //! render it read, so a picture whose render has not changed is not read
 //! again, and the hash of what it handed the model, which keys its vector
 //! as a chunk's hash keys a text's. A picture the model could not take
@@ -23,11 +25,12 @@ pub(crate) const DDL: [&str; 2] = [
         model TEXT NOT NULL,
         source_id TEXT NOT NULL,
         node_uuid TEXT NOT NULL,
+        picture TEXT NOT NULL,
         document_uuid TEXT NOT NULL,
         render TEXT NOT NULL,
         hash TEXT,
         not_embedded TEXT,
-        PRIMARY KEY (model, node_uuid)
+        PRIMARY KEY (model, node_uuid, picture)
     ) WITHOUT ROWID",
     "CREATE INDEX IF NOT EXISTS search_images_by_source ON search_images (model, source_id)",
 ];
@@ -35,14 +38,31 @@ pub(crate) const DDL: [&str; 2] = [
 /// How many pictures one bound JSON array names.
 const BATCH: usize = 5_000;
 
-/// `search_images`' node, document, render, hash and reason.
-type FiledRow = (String, String, String, Option<String>, Option<String>);
+/// `search_images`' node, picture, document, render, hash and reason.
+type FiledRow = (
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+);
+
+/// The `picture` of a node that is its own one picture: a photo.
+pub const OWN_PICTURE: &str = "";
+
+/// A node and which of its pictures: what a filing is kept under.
+pub type PictureKey = (String, String);
 
 /// One picture as an `embed_images` step filed it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FiledImage {
-    /// The node the picture is of: a photo's grid row.
+    /// The node the picture is of: a photo's grid row, or the row of a
+    /// message or a note that carries it.
     pub node_uuid: String,
+    /// Which of the node's pictures: [`OWN_PICTURE`] for a photo, the
+    /// BLAKE3 of the blob for an image a row carries.
+    pub picture: String,
     /// The document that node is in, which a search finds.
     pub document_uuid: String,
     /// What the step read, in its reader's own words: which picture, at
@@ -53,17 +73,23 @@ pub struct FiledImage {
     pub embedded: Result<String, String>,
 }
 
+impl FiledImage {
+    pub fn key(&self) -> PictureKey {
+        (self.node_uuid.clone(), self.picture.clone())
+    }
+}
+
 impl InferenceCache {
-    /// Every picture of `source_id` filed for `model`, by node.
+    /// Every picture of `source_id` filed for `model`, by node and picture.
     pub async fn images(
         &self,
         model: &str,
         source_id: &str,
-    ) -> Result<HashMap<String, FiledImage>> {
+    ) -> Result<HashMap<PictureKey, FiledImage>> {
         let rows: Vec<FiledRow> = sql!(
             "search_index.images.list_filed_of_source",
-            "SELECT node_uuid, document_uuid, render, hash, not_embedded FROM search_images \
-              WHERE model = ? AND source_id = ?"
+            "SELECT node_uuid, picture, document_uuid, render, hash, not_embedded \
+               FROM search_images WHERE model = ? AND source_id = ?"
         )
         .query_as()
         .bind(model)
@@ -72,30 +98,31 @@ impl InferenceCache {
         .await
         .context("read the filed images")?;
         rows.into_iter()
-            .map(|(node_uuid, document_uuid, render, hash, not_embedded)| {
-                let embedded = match (hash, not_embedded) {
-                    (Some(hash), None) => Ok(hash),
-                    (None, Some(why)) => Err(why),
-                    (hash, why) => anyhow::bail!(
-                        "image {node_uuid} has a hash ({hash:?}) and a reason it was not \
+            .map(
+                |(node_uuid, picture, document_uuid, render, hash, not_embedded)| {
+                    let embedded = match (hash, not_embedded) {
+                        (Some(hash), None) => Ok(hash),
+                        (None, Some(why)) => Err(why),
+                        (hash, why) => anyhow::bail!(
+                            "image {node_uuid} has a hash ({hash:?}) and a reason it was not \
                          embedded ({why:?}): exactly one of them is filed"
-                    ),
-                };
-                Ok((
-                    node_uuid.clone(),
-                    FiledImage {
+                        ),
+                    };
+                    let filed = FiledImage {
                         node_uuid,
+                        picture,
                         document_uuid,
                         render,
                         embedded,
-                    },
-                ))
-            })
+                    };
+                    Ok((filed.key(), filed))
+                },
+            )
             .collect()
     }
 
     /// Files `images` of `source_id` for `model`, each replacing what was
-    /// filed for its node, in one transaction. Put an image's vector
+    /// filed for its node and picture, in one transaction. Put an image's vector
     /// first ([`InferenceCache::put`]): filed first, a run stopped between
     /// the two would leave a hash no vector answers, which the next run
     /// takes as done.
@@ -112,7 +139,7 @@ impl InferenceCache {
                     Ok(hash) => (Some(hash), None),
                     Err(why) => (None, Some(why)),
                 };
-                serde_json::json!([i.node_uuid, i.document_uuid, i.render, hash, why])
+                serde_json::json!([i.node_uuid, i.picture, i.document_uuid, i.render, hash, why])
             })
             .collect();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -120,9 +147,10 @@ impl InferenceCache {
             sql!(
                 "search_index.images.upsert_filed",
                 "INSERT OR REPLACE INTO search_images \
-                   (model, source_id, node_uuid, document_uuid, render, hash, not_embedded) \
-                 SELECT ?, ?, value ->> 0, value ->> 1, value ->> 2, value ->> 3, value ->> 4 \
-                   FROM json_each(?)"
+                   (model, source_id, node_uuid, picture, document_uuid, render, hash, \
+                    not_embedded) \
+                 SELECT ?, ?, value ->> 0, value ->> 1, value ->> 2, value ->> 3, value ->> 4, \
+                   value ->> 5 FROM json_each(?)"
             )
             .query()
             .bind(model)
@@ -135,15 +163,16 @@ impl InferenceCache {
         tx.commit().await.context("commit the filed images")
     }
 
-    /// Deletes what every model filed for these nodes of `source_id`: a
-    /// picture the source no longer has.
-    pub async fn delete_images(&self, source_id: &str, node_uuids: &[String]) -> Result<()> {
+    /// Deletes what every model filed for these pictures of `source_id`:
+    /// ones the source no longer has.
+    pub async fn delete_images(&self, source_id: &str, pictures: &[PictureKey]) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        for batch in node_uuids.chunks(BATCH) {
+        for batch in pictures.chunks(BATCH) {
             sql!(
-                "search_index.images.delete_filed_of_nodes",
+                "search_index.images.delete_filed_of_pictures",
                 "DELETE FROM search_images WHERE source_id = ? \
-                   AND node_uuid IN (SELECT value FROM json_each(?))"
+                   AND (node_uuid, picture) IN \
+                     (SELECT value ->> 0, value ->> 1 FROM json_each(?))"
             )
             .query()
             .bind(source_id)
@@ -188,6 +217,7 @@ mod tests {
     fn embedded(node: &str, hash: &str) -> FiledImage {
         FiledImage {
             node_uuid: node.into(),
+            picture: OWN_PICTURE.into(),
             document_uuid: format!("doc-of-{node}"),
             render: format!("render of {node}"),
             embedded: Ok(hash.into()),
@@ -197,6 +227,7 @@ mod tests {
     fn not_embedded(node: &str, why: &str) -> FiledImage {
         FiledImage {
             node_uuid: node.into(),
+            picture: OWN_PICTURE.into(),
             document_uuid: format!("doc-of-{node}"),
             render: format!("render of {node}"),
             embedded: Err(why.into()),
@@ -220,8 +251,8 @@ mod tests {
             .unwrap();
         let filed = cache.images(IMAGES, "lr").await.unwrap();
         assert_eq!(filed.len(), 2);
-        assert_eq!(filed["a"], a);
-        assert_eq!(filed["b"], b);
+        assert_eq!(filed[&a.key()], a);
+        assert_eq!(filed[&b.key()], b);
         assert!(cache.images(TEXT, "lr").await.unwrap().is_empty());
 
         let a_again = embedded("a", "ha2");
@@ -229,18 +260,45 @@ mod tests {
             .file_images(IMAGES, "lr", std::slice::from_ref(&a_again))
             .await
             .unwrap();
-        assert_eq!(cache.images(IMAGES, "lr").await.unwrap()["a"], a_again);
+        assert_eq!(cache.images(IMAGES, "lr").await.unwrap()[&a.key()], a_again);
 
-        cache.delete_images("lr", &["a".to_string()]).await.unwrap();
-        let left: Vec<String> = cache
+        cache.delete_images("lr", &[a.key()]).await.unwrap();
+        let left: Vec<PictureKey> = cache
             .images(IMAGES, "lr")
             .await
             .unwrap()
             .into_keys()
             .collect();
-        assert_eq!(left, ["b"]);
+        assert_eq!(left, [b.key()]);
         assert_eq!(cache.keep_image_sources(&["lr".into()]).await.unwrap(), 1);
         assert!(cache.images(IMAGES, "other").await.unwrap().is_empty());
+    }
+
+    /// A message that carries two images files each under its own
+    /// picture, and deleting one leaves the other.
+    #[tokio::test]
+    async fn a_node_files_each_of_its_pictures_apart() {
+        let (_dir, cache) = open().await;
+        let picture = |blake3: &str| FiledImage {
+            picture: blake3.into(),
+            render: format!("blob:{blake3}"),
+            ..embedded("message", blake3)
+        };
+        let (one, two) = (picture("b1"), picture("b2"));
+        cache
+            .file_images(IMAGES, "chat", &[one.clone(), two.clone()])
+            .await
+            .unwrap();
+        let filed = cache.images(IMAGES, "chat").await.unwrap();
+        assert_eq!((filed.len(), &filed[&one.key()]), (2, &one));
+        cache.delete_images("chat", &[one.key()]).await.unwrap();
+        let left: Vec<FiledImage> = cache
+            .images(IMAGES, "chat")
+            .await
+            .unwrap()
+            .into_values()
+            .collect();
+        assert_eq!(left, [two]);
     }
 
     /// A sweep keeps each model's vectors by what is filed for that model:

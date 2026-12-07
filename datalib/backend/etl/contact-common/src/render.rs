@@ -176,6 +176,7 @@ fn render_one(
         data_nodes,
         filings,
         photos: Vec::new(),
+        images: Vec::new(),
         problems,
         front: front(profile, doc),
     })
