@@ -384,7 +384,12 @@ cc_library(
         "tools/mtmd/mtmd.h",
         "tools/mtmd/mtmd-helper.h",
     ],
-    copts = COMMON_COPTS + ["-D_USE_MATH_DEFINES"],
+    # Apple's toolchain defines DEBUG outside -c opt, and mtmd-audio.cpp
+    # declares a constant of that name.
+    copts = COMMON_COPTS + [
+        "-D_USE_MATH_DEFINES",
+        "-UDEBUG",
+    ],
     cxxopts = CXXOPTS,
     includes = ["tools/mtmd"],
     visibility = ["//visibility:public"],
