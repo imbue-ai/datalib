@@ -6418,9 +6418,10 @@ Nothing is set aside in `volatile_payload` for this source.
     WHERE b.fetched_at_utc IS NULL OR b.held_version IS NOT l.last_edited_time;
    ```
 
-   A page under a root not yet mirrored at all cannot be told apart in
-   SQL from a page outside the roots, since `listed_pages` holds both;
-   whether a page is under a root takes walking `tree` up to a root.
+   A page under a root not yet mirrored at all is in `listed_pages`
+   with no object held. So, until a run has placed its parents, is a
+   page the search listed from elsewhere in the workspace; telling the
+   two apart takes walking `tree` up to a root.
 
 4. **The last run.** The newest `sync_runs` row's `status`: `ok` when it
    ran to its end (what failed along the way is in `problems`);
@@ -6536,9 +6537,12 @@ and databases are built from.
 
 ### `listed_pages`
 
-Roots mode only: every page the walk down from the roots or the search
-listed, wherever it sits, at the edit time it was listed at. A page
-under a root is owed its object when it is not held at this stamp.
+Roots mode only: each page under a root, each page the store holds,
+and each page whose parents a run has not finished placing, at the edit
+time the walk down or the search listed it at. A page under a root is
+owed its object when it is not held at this stamp. A page the search
+listed from elsewhere in the workspace is deleted at the end of the run,
+with its `tree` row.
 
 | column | what it holds |
 |---|---|
