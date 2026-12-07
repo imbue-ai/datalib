@@ -587,7 +587,6 @@ fn forge() -> Result<Vec<Document>> {
         url: Some("https://x.test/c".into()),
         path: Some(f.hostile("comment path")),
         line: Some(3),
-        commit_sha: None,
         created_at: Some(f.hostile("comment created at")),
         updated_at: None,
         state: Some(f.hostile("comment state")),
