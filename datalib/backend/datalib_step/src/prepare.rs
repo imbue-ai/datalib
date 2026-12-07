@@ -2109,7 +2109,7 @@ mod tests {
             "unified_grid_and_search_index/db.sqlite",
             "unified_grid_and_search_index/db.sqlite-wal",
             "search_index/inference_cache.sqlite",
-            "search_index/vectors.1.f16",
+            "search_index/vectors.embeddinggemma-300M-Q8_0.7a3d42ec.1.f16",
         ] {
             touch(&group, kept, 1);
         }
@@ -2136,7 +2136,7 @@ mod tests {
             [
                 "search_index",
                 "search_index/inference_cache.sqlite",
-                "search_index/vectors.1.f16",
+                "search_index/vectors.embeddinggemma-300M-Q8_0.7a3d42ec.1.f16",
                 "unified_grid_and_search_index",
                 "unified_grid_and_search_index/db.sqlite",
                 "unified_grid_and_search_index/db.sqlite-wal",

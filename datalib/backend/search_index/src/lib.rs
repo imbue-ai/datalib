@@ -38,8 +38,25 @@ pub const TABLE_PREFIX: &str = "search_";
 /// model's file and its sha256, so another model's vectors are never read
 /// as this one's.
 pub fn model_key() -> String {
-    let model = &datalib_runtime::models::EMBED_MODELS[0];
+    key_of(&datalib_runtime::models::EMBED_MODELS[0])
+}
+
+fn key_of(model: &datalib_runtime::models::PinnedModel) -> String {
     format!("{}@{}", model.file, model.sha256)
+}
+
+/// The models whose vectors, chunks and vectors files the sweep keeps: the
+/// pinned one, and any kept beside it to compare with
+/// (`datalib_runtime::models::KEPT_EMBED_MODELS`), which nothing embeds
+/// with any more.
+pub fn kept_models() -> Vec<String> {
+    std::iter::once(model_key())
+        .chain(
+            datalib_runtime::models::KEPT_EMBED_MODELS
+                .iter()
+                .map(key_of),
+        )
+        .collect()
 }
 
 /// The rendering of a document the search index filed, and the drawing it

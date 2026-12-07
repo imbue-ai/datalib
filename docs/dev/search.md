@@ -55,12 +55,13 @@ the `unified_grid_and_search_index` step alone:
 **The inference cache**, `search_index/inference_cache.sqlite`, written by
 each source's `embed` step, one at a time: where each chunk of a document
 falls, and the slot of each chunk's vector under the hash of the prompt
-the model was shown. The vectors are in `search_index/vectors.<n>.f16`
-beside it, unit length and in half precision. The applet maps that file
+the model was shown. The vectors are in a file per model beside it,
+`search_index/vectors.<model>.<n>.f16`, unit length and in half
+precision. The applet maps the pinned model's file
 read-only and holds only each chunk's slot, and a search reads the
 vectors it compares in the order they lie in the file
 ([`search_index/README.md`](../../datalib/backend/search_index/README.md)
-§"The vectors file").
+§"The vectors files").
 
 A reader requires the shape this build writes, checked inside each read
 ([`store_meta/README.md`](../../datalib/backend/store_meta/README.md)),

@@ -7,8 +7,8 @@ document comes in as a value (`IndexDoc`, drawn from the source's render
 store by `text.rs`), so nothing here reads a file. Everything here is
 derived: lost or in an old shape, it is rebuilt from the render stores,
 never migrated, with one exception: the vectors cost hours of embedding,
-so the one change of their shape so far, into the vectors file, is a
-migration (§"Meaning").
+so each change of their shape, into the vectors file and then into a
+file per model, is a migration (§"Meaning").
 
 ## Two files, two writers
 
@@ -16,7 +16,7 @@ migration (§"Meaning").
 |---|---|---|
 | the grid index's file, `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite` (plain SQLite, WAL) | `search_documents`, `search_sections`, `search_fts`, `search_state`, `search_sources` (`store.rs`) | the `unified_grid_and_search_index` step's keyword pass |
 | the inference cache, `unified_grid_and_search_index/search_index/inference_cache.sqlite` | `vectors`, `vector_file` (`cache.rs`, `vector_file.rs`); `search_chunked`, `search_chunks` (`chunked.rs`) | each source's `embed`, one at a time under the `embedder` lock; the index step's sweep, which never runs beside one |
-| the vectors file beside it, `search_index/vectors.<generation>.f16` | the vectors themselves, no tables (`vector_file.rs`) | the inference cache's writers, in the same transactions |
+| a vectors file per model beside it, `search_index/vectors.<model>.<generation>.f16` | the vectors themselves, no tables (`vector_file.rs`) | the inference cache's writers, in the same transactions |
 
 **The keyword tables sit beside `grid_rows`** so that one query can narrow
 by the grid's filters through `grid_rows`' own indexes and rank what is
@@ -72,6 +72,12 @@ read the second from the first:
    rebuilt from nothing would make every source cut every document
    again.
 3. **A chunk names its document by `doc_id`**, a row in its own file.
+4. **Each text model has its own chunks.** A model counts the chunk
+   budget in its own tokens and frames its own prompts, so the hashes
+   one model's chunks are filed under name none of another's vectors.
+   `search_chunked` names the model each document was cut for
+   (`UNIQUE (document_uuid, model)`), and an `embed` cuts, files and
+   owes only the pinned model's.
    The `embed` steps that write the cache open the grid index's file
    read-only, and SQLite keys no row across two files.
 
@@ -135,40 +141,65 @@ of a page's chunks opens with them (`text.rs`), `Source:` first, then an
 under, both read off its render store's tree, then what its front
 matter says (`Kind:`, `Author:`, …). The search index draws a page's text
 again only when the page's own row changes, so a folder renamed above a
-page reaches its `In:` line when the page itself next changes. The sweep deletes the vectors no chunk
-names and every other model's. The cache is a file of its own so that
-rebuilding the keyword index, or the grid index, never throws embedding
-work away.
+page reaches its `In:` line when the page itself next changes.
+
+**The sweep keeps a short list of models** (`kept_models`): the pinned
+one, and any listed in `datalib_runtime::models::KEPT_EMBED_MODELS`,
+which nothing embeds with any more but whose vectors are kept so the two
+can be compared on one library. It deletes every vector, chunk and
+vectors file of a model off the list, and every vector of a listed model
+that none of that model's chunks names. A model leaves the list when its
+comparison is done, and the next sweep deletes what it held. The cache
+is a file of its own so that rebuilding the keyword index, or the grid
+index, never throws embedding work away.
 
 **A cache in another shape is emptied; one a newer line wrote is
 refused.** Opening the cache as its writer (`InferenceCache::open`)
 drops every table when the tables `_datalib_meta` records are not this
-build's, and makes them again. The one shape it moves instead is the one
-from before the vectors file, whose `vectors` table held each model's
-32-bit vector: the open (and the `unified_grid_and_search_index` step's
-`--prepare`, which says so on its progress line) reads every row in key
-order, writes it to `vectors.1.f16` scaled to unit length and in half
-precision, gives it a slot, and drops the table, all in one
-transaction (`cache::convert`). A reader refuses the old shape until
-then. A cache whose `datalib_version` is a
+build's, and makes them again. Two shapes it moves instead, one after
+the other, the open (and the `unified_grid_and_search_index` step's
+`--prepare`, which says so on its progress line) doing each in one
+transaction; a reader refuses either until then:
+
+1. **Before the vectors file**, the `vectors` table held each model's
+   32-bit vector. Every row is read in key order, written to
+   `vectors.1.f16` scaled to unit length and in half precision, and
+   given a slot, and the table is dropped (`cache::convert`).
+2. **One vectors file for every model**, `vectors.<generation>.f16`,
+   named by a `vector_file` table of one row, and chunks that name no
+   model. Every build that wrote it embedded with one model,
+   EmbeddingGemma 300M (`cache::MODEL_BEFORE_KEYS`), so the file and
+   every chunk are named for it; another model's vector, which those
+   builds' sweep deleted, is deleted. The file is hard-linked under its
+   new name before the commit and its old name removed after it, so
+   neither an interrupted move nor a failed commit loses it
+   (`cache::key_by_model`).
+
+A cache whose `datalib_version` is a
 newer `major.minor` than this build's is refused before that, with the
 `NewerBuild` error naming the build that wrote it, and keeps every
 vector (`a_cache_a_newer_line_reshaped_is_refused_and_kept`): those
 vectors cost hours of embedding.
 
-## The vectors file
+## The vectors files
 
-**The vectors are in a file of their own, not in SQLite.**
-`vectors.<generation>.f16` beside the cache holds every embedded chunk's
-vector as a unit vector in half precision (`half.rs`), `dim` values
-each, little-endian, end to end, with no header: slot `n` is at byte
-`n × dim × 2`. A row of `vectors` names its slot; a vector of zeros,
-which no query is near, has no slot. The 32-bit vector the model returns
-is not kept: something that needs more precision embeds again.
+**The vectors are in files of their own, not in SQLite, one per
+model.** `vectors.<model>.<generation>.f16` beside the cache holds every
+vector one model made as a unit vector in half precision (`half.rs`),
+`dim` values each, little-endian, end to end, with no header: slot `n`
+is at byte `n × dim × 2`. `<model>` is the stem of the model's file and
+the first 8 hex digits of the BLAKE3 of its key
+(`vector_file::name_of`), so a person sees which model a file holds, and
+two pins of one model file are two files. A row of `vectors` names its
+slot in its model's file; a vector of zeros, which no query is near, has
+no slot. The 32-bit vector the model returns is not kept: something that
+needs more precision embeds again. Each model's file has its own
+generation and its own `dim`, so a search reads only the file of the
+model it embedded its query with.
 
-The cache's `vector_file` row names the current generation, `dim`, and
-how many slots are committed. Its rules, which are what make mapping the
-file safe:
+The cache's `vector_file` row of each model names its current
+generation, `dim`, and how many slots are committed. Its rules, which
+are what make mapping a file safe:
 
 1. **An append** (`InferenceCache::put`), under the write lock, cuts the
    file to its committed length (dropping what an interrupted writer
@@ -180,19 +211,22 @@ file safe:
    sees a byte move and never reads past the end of the file, which
    would end the process with `SIGBUS`.
 3. **The sweep deletes rows and leaves their slots unused.** When fewer
-   than half the slots are named, it compacts (`InferenceCache::compact`):
-   it writes `vectors.<generation + 1>.f16` holding the named vectors,
+   than half of a model's slots are named, it compacts that model's file
+   (`InferenceCache::compact`): it writes the file of `generation + 1`
+   holding the named vectors,
    ordered by source and document so each document's chunks sit
    together, then commits every row's new slot and the new generation in
    one transaction, and deletes the old file. A reader that has the old
    one mapped keeps reading it (a deleted file stays readable while it
    is mapped); one that read the old generation but had not opened it
    yet finds it gone and reads again. After its commit it deletes only
-   the generations below its own.
+   that model's generations below its own.
 4. **A file the cache does not name is deleted only under the write
-   lock.** Opening the cache deletes every other generation lying beside
-   it, one a writer that stopped left, but reads which generation is
-   committed and deletes inside one `BEGIN IMMEDIATE` transaction. A
+   lock.** Opening the cache, and the sweep, delete every vectors file
+   lying beside it that is not a model's committed generation: one a
+   writer that stopped left, a model's the sweep forgot, or one an
+   earlier build named. They read which generations are
+   committed and delete inside one `BEGIN IMMEDIATE` transaction. A
    compaction holds that lock from before it writes the next generation
    until it commits it, so the file it is writing is never one found
    unnamed; read without the lock, it was, and the compaction committed

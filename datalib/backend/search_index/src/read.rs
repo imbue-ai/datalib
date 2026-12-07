@@ -438,7 +438,7 @@ impl Reader {
         let (filed, have) = match &self.cache {
             Some((cache, _)) => {
                 let mut conn = cache.acquire().await?;
-                let filed = crate::chunked::read_filed(&mut conn, asked).await?;
+                let filed = crate::chunked::read_filed(&mut conn, model, asked).await?;
                 let mut hashes: Vec<&str> = filed
                     .values()
                     .flat_map(|(_, chunks)| chunks.iter().map(|c| c.hash.as_str()))
@@ -521,7 +521,7 @@ impl Reader {
         .fetch_optional(&mut *conn)
         .await
         .context("look for a cached vector")?;
-        let at = vector_file::read(&mut *conn).await?;
+        let at = vector_file::read(&mut *conn, model).await?;
         let (Some(_), Some(at)) = (any, at) else {
             return Ok(Held::default());
         };
@@ -534,7 +534,7 @@ impl Reader {
         }
         // A document's slots are in its generation of the file alone.
         let before = before.filter(|b| b.generation() == Some(at.generation));
-        let mapped = Arc::new(Mapped::open(cache_path, &at)?);
+        let mapped = Arc::new(Mapped::open(cache_path, model, &at)?);
         let docs: Vec<DocRow> = sql!(
             "search_index.read.list_documents_with_ids",
             "SELECT doc_id, document_uuid, source_id, text_hash_blake3, text_version \
@@ -544,7 +544,7 @@ impl Reader {
         .fetch_all(&self.index)
         .await
         .context("read the indexed documents")?;
-        let cut = crate::chunked::read_cut(&mut *conn).await?;
+        let cut = crate::chunked::read_cut(&mut *conn, model).await?;
         let unmoved = |row: &DocRow| {
             let d = before?.docs.get(&row.document_uuid)?;
             (d.source_id == row.source_id && d.key == row.key()).then_some(d)
@@ -615,10 +615,10 @@ impl Reader {
         let refs: Vec<&DocRow> = rows.iter().collect();
         let mut sections_of = self.sections_of(&refs, whole).await?;
         let mut filed = if whole {
-            crate::chunked::read_filed(&mut *conn, None).await?
+            crate::chunked::read_filed(&mut *conn, model, None).await?
         } else {
             let uuids: Vec<String> = rows.iter().map(|r| r.document_uuid.clone()).collect();
-            crate::chunked::read_filed(&mut *conn, Some(&uuids)).await?
+            crate::chunked::read_filed(&mut *conn, model, Some(&uuids)).await?
         };
         let mut building: Vec<Building> = Vec::with_capacity(rows.len());
         let mut filed_of: Vec<Vec<crate::FiledChunk>> = Vec::with_capacity(rows.len());

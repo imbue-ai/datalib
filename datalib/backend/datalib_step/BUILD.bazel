@@ -243,7 +243,7 @@ rust_test(
         "//tests/fixtures:ingested/rendered.tar",
         "//tests/fixtures:ingested/search_index.sqlite",
         "//tests/fixtures:ingested/search_prompts.tsv",
-        "//tests/fixtures:ingested/vectors.1.f16",
+        "//tests/fixtures:ingested/vectors.embeddinggemma-300M-Q8_0.7a3d42ec.1.f16",
         "//third-party/doltlite:doltlite",
         "//third-party/embedding_models:embeddinggemma",
     ],

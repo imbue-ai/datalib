@@ -1,6 +1,7 @@
 # Searching images by meaning
 
-**Status: proposed 2026-12-07, nothing built.** §2 and §3 are reads of
+**Status: proposed 2026-12-07. Step 2 of §7 (a vectors file per model,
+chunks per model) is built; the rest is not.** §2 and §3 are reads of
 the tree and of the published models on that day. §9 lists what was
 taken from third parties and not checked.
 
@@ -136,9 +137,12 @@ again.
   3. A text vector's hash is of its prompt. If the new model's prompt
      format differs, the new chunks' hashes name no old vector, and the
      old vectors cannot be joined to documents through
-     `search_chunks`. To settle in step 2: hash the chunk's text
-     without the prompt's framing, or keep the old model's chunk rows
-     beside the new.
+     `search_chunks`. **Settled in step 2: each model keeps its own
+     chunk rows** (`search_chunked` names the model). A model counts
+     the chunk budget in its own tokens, so its chunks can fall
+     elsewhere whatever its prompt says, and hashing the text without
+     the framing would have needed every existing chunk's text again
+     to rehash it, which the cache does not hold.
 - **The text key** is the text model's file and SHA-256, as now.
 - **The image key** adds the vision file's SHA-256 and the image token
   budget, since either changes the vector. The whole library uses one

@@ -37,13 +37,15 @@
                                                   each embedded document's chunks, their
                                                   places and prompt hashes, which the
                                                   sources' `embed` steps cut, and each
-                                                  chunk's slot in the vectors file under its
-                                                  model and prompt hash (plain SQLite); a file
+                                                  chunk's slot in its model's vectors file under
+                                                  its model and prompt hash (plain SQLite); a file
                                                   of its own so a reset of the grid index keeps it
-<data_root>/unified_grid_and_search_index/search_index/vectors.<n>.f16
-                                                  every embedded chunk's unit vector in half
-                                                  precision, end to end; `<n>` the generation
-                                                  the cache names. Written by the cache's
+<data_root>/unified_grid_and_search_index/search_index/vectors.<model>.<n>.f16
+                                                  every chunk one model embedded, as a unit
+                                                  vector in half precision, end to end;
+                                                  `<model>` the model's file and a hash of its
+                                                  pin, `<n>` the generation the cache names for
+                                                  it. Written by the cache's
                                                   writers, mapped read-only by search
 <data_root>/unified_grid_and_search_index/embedding_map/embedding_map.json
                                                   every embedded document's place on

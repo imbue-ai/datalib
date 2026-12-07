@@ -101,7 +101,7 @@ async fn a_vector_of_zeros_is_held_in_no_slot() {
     let got = cache.get("gemma", &[h("z"), h("a")]).await.unwrap();
     assert_eq!(got[&h("z")], [0.0, 0.0]);
     assert_eq!(got[&h("a")], [1.0, 0.0]);
-    let file = vector_file::path(&dir.path().join("cache.sqlite"), 1);
+    let file = vector_file::path(&dir.path().join("cache.sqlite"), "gemma", 1);
     assert_eq!(std::fs::metadata(file).unwrap().len(), 4, "one slot");
 }
 
@@ -159,12 +159,12 @@ async fn an_append_never_committed_is_cut_off_by_the_next() {
         .put("gemma", &[(h("a"), vec![1.0, 0.0])])
         .await
         .unwrap();
-    let at = vector_file::read(&mut cache.pool.acquire().await.unwrap())
+    let at = vector_file::read(&mut cache.pool.acquire().await.unwrap(), "gemma")
         .await
         .unwrap()
         .unwrap();
-    vector_file::append(&path, &at, &[7, 7, 7, 7]).unwrap();
-    let file = vector_file::path(&path, 1);
+    vector_file::append(&path, "gemma", &at, &[7, 7, 7, 7]).unwrap();
+    let file = vector_file::path(&path, "gemma", 1);
     assert_eq!(std::fs::metadata(&file).unwrap().len(), 12, "set up");
     cache
         .put("gemma", &[(h("b"), vec![0.0, 1.0])])
@@ -197,10 +197,10 @@ async fn an_open_deletes_the_vectors_files_the_cache_does_not_name() {
     let cache = InferenceCache::open(&path).await.unwrap();
     cache.put("gemma", &[(h("a"), vec![0.5])]).await.unwrap();
     cache.close().await;
-    std::fs::write(vector_file::path(&path, 2), b"half written").unwrap();
+    std::fs::write(vector_file::path(&path, "gemma", 2), b"half written").unwrap();
     let cache = InferenceCache::open(&path).await.unwrap();
-    assert!(!vector_file::path(&path, 2).exists());
-    assert!(vector_file::path(&path, 1).exists());
+    assert!(!vector_file::path(&path, "gemma", 2).exists());
+    assert!(vector_file::path(&path, "gemma", 1).exists());
     cache.close().await;
 }
 
@@ -359,7 +359,7 @@ async fn before_the_vectors_file(path: &Path, rows: &[(&str, &str, Vec<f32>)]) {
     let ddl: Vec<&str> = DDL_BEFORE_THE_FILE
         .iter()
         .copied()
-        .chain(crate::chunked::DDL)
+        .chain(crate::chunked::DDL_BEFORE_KEYS)
         .chain([KEYS_BEFORE_THE_FILE])
         .collect();
     crate::file::keep_in_shape(
@@ -422,7 +422,7 @@ async fn a_cache_from_before_the_file_moves_every_vector_into_it() {
             .path()
             .join(format!("{opened_as_its_owner}"))
             .join("cache.sqlite");
-        let model = crate::model_key();
+        let model = MODEL_BEFORE_KEYS.to_string();
         let vectors: Vec<(String, Vec<f32>)> = (0..CONVERT_PAGE as usize + 3)
             .map(|i| {
                 let v: Vec<f32> = (0..4)
@@ -459,7 +459,11 @@ async fn a_cache_from_before_the_file_moves_every_vector_into_it() {
         }
         assert!(!needs_rewrite(&path).await.unwrap());
         let cache = InferenceCache::open(&path).await.unwrap();
-        assert_eq!(cache.chunked("mail").await.unwrap().len(), 1, "chunks kept");
+        assert_eq!(
+            cache.chunked(&model, "mail").await.unwrap().len(),
+            1,
+            "chunks kept"
+        );
         let mut hashes: Vec<String> = vectors.iter().map(|(h, _)| h.clone()).collect();
         hashes.push(h("zeros"));
         let got = cache.get(&model, &hashes).await.unwrap();
@@ -472,7 +476,7 @@ async fn a_cache_from_before_the_file_moves_every_vector_into_it() {
             [h("wider")],
             "another length is left behind"
         );
-        let file = vector_file::path(&path, 1);
+        let file = vector_file::path(&path, &model, 1);
         let want = vectors.len() as u64 * 4 * 2;
         assert_eq!(std::fs::metadata(file).unwrap().len(), want);
         let columns: Vec<String> = test_sql!("SELECT name FROM pragma_table_info('vectors')")
@@ -488,6 +492,129 @@ async fn a_cache_from_before_the_file_moves_every_vector_into_it() {
                 .await
                 .unwrap();
         assert!(indexes.is_empty(), "{indexes:?}");
+        cache.close().await;
+        crate::Reader::open(&index, &path)
+            .await
+            .unwrap()
+            .unwrap()
+            .close()
+            .await;
+    }
+}
+
+/// The shapes this file says a cache with one vectors file was in are the
+/// ones those builds recorded: were either to drift, the cache would be
+/// emptied, or its chunks cut again, instead of named for their model.
+#[test]
+fn the_shape_before_keys_is_the_one_libraries_hold() {
+    let before = before_keys();
+    assert_eq!(
+        before.tables,
+        "e0b868ef2cfff1ca443975a59d03022ef485f9eb27d0f4575c7957bd224cf977"
+    );
+    assert_eq!(
+        before.indexes.as_deref(),
+        Some("a5f73c54f7fe968230289e832a534f47aafaacec54e1c43233bac46266d631cf")
+    );
+}
+
+/// A cache at `path` as a build with one vectors file for every model left
+/// it, made the way those builds made it from a cache before the file:
+/// `rows`' vectors in `vectors.1.f16`, and document `d` of `mail` cut
+/// into one chunk, named by `rows`' first hash.
+async fn with_one_file(path: &Path, rows: &[(&str, &str, Vec<f32>)]) {
+    before_the_vectors_file(path, rows).await;
+    let pool = crate::file::open(path, &[], WAIT).await.unwrap();
+    assert!(convert(&pool, path).await.unwrap(), "set up");
+    test_sql!(
+        "INSERT INTO search_chunks \
+         (doc_id, seq, start_byte, end_byte, first_section, last_section, hash) \
+         SELECT doc_id, 0, 0, 5, 0, 0, ? FROM search_chunked WHERE document_uuid = 'd'"
+    )
+    .query()
+    .bind(rows[0].1)
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    assert!(vector_file::path_before_keys(path, 1).exists(), "set up");
+}
+
+/// A cache with one vectors file names it, and every chunk, for the one
+/// model those builds embedded with: every vector reads back as it was,
+/// from a file named for its model, the old name gone; the chunks are
+/// kept with their `doc_id`s; and another model's vector, which their
+/// sweep deleted, is gone. A file left at the new name by an
+/// interruption is replaced.
+#[tokio::test]
+async fn a_cache_with_one_file_names_it_for_its_model() {
+    let dir = tempfile::tempdir().unwrap();
+    for opened_as_its_owner in [false, true] {
+        let path = dir
+            .path()
+            .join(format!("{opened_as_its_owner}"))
+            .join("cache.sqlite");
+        let model = MODEL_BEFORE_KEYS;
+        let vectors: Vec<(String, Vec<f32>)> = (0..5)
+            .map(|i| (format!("h{i}"), vec![i as f32 + 1.0, -1.0, 2.0, 0.5]))
+            .collect();
+        let mut rows: Vec<(&str, &str, Vec<f32>)> = vectors
+            .iter()
+            .map(|(hash, v)| (model, hash.as_str(), v.clone()))
+            .collect();
+        rows.push(("another", "same length", vec![1.0; 4]));
+        with_one_file(&path, &rows).await;
+        std::fs::write(
+            vector_file::path(&path, model, 1),
+            b"left by an interruption",
+        )
+        .unwrap();
+        assert!(needs_rewrite(&path).await.unwrap(), "set up");
+
+        let index = dir.path().join(format!("{opened_as_its_owner}.db.sqlite"));
+        crate::store::Index::open(&index)
+            .await
+            .unwrap()
+            .close()
+            .await;
+        let e = crate::Reader::open(&index, &path).await.err().unwrap();
+        assert!(
+            datalib_store_meta::other_shape(&e).is_some(),
+            "refused, not read"
+        );
+
+        if opened_as_its_owner {
+            InferenceCache::open(&path).await.unwrap().close().await;
+        } else {
+            rewrite(&path).await.unwrap();
+        }
+        assert!(!needs_rewrite(&path).await.unwrap());
+        assert!(!vector_file::path_before_keys(&path, 1).exists());
+        // Another model's vector keeps its bytes in an unnamed slot
+        // until the file is compacted.
+        assert_eq!(
+            std::fs::metadata(vector_file::path(&path, model, 1))
+                .unwrap()
+                .len(),
+            (vectors.len() as u64 + 1) * 4 * 2
+        );
+        let cache = InferenceCache::open(&path).await.unwrap();
+        let hashes: Vec<String> = vectors.iter().map(|(h, _)| h.clone()).collect();
+        let got = cache.get(model, &hashes).await.unwrap();
+        for (hash, v) in &vectors {
+            assert_eq!(got[hash], kept(v), "{hash}");
+        }
+        assert_eq!(
+            cache.missing("another", &[h("same length")]).await.unwrap(),
+            [h("same length")]
+        );
+        let filed =
+            crate::chunked::read_filed(&mut cache.pool.acquire().await.unwrap(), model, None)
+                .await
+                .unwrap();
+        assert_eq!(filed["d"].1.len(), 1, "{filed:?}");
+        assert_eq!(filed["d"].1[0].hash, "h0");
+        assert!(cache.owed_chunks(model, "mail").await.unwrap().is_empty());
         cache.close().await;
         crate::Reader::open(&index, &path)
             .await
@@ -547,7 +674,7 @@ async fn a_cache_a_newer_line_reshaped_is_refused_and_kept() {
         .unwrap_or_else(|| panic!("not refused as newer: {err:#}"));
     assert_eq!(newer.wrote, "99.0.0");
     assert_eq!(vectors_held(&path).await, 1);
-    assert!(vector_file::path(&path, 1).exists());
+    assert!(vector_file::path(&path, "gemma", 1).exists());
 }
 
 /// A cache an older line wrote in another shape is still emptied and
@@ -557,7 +684,7 @@ async fn a_cache_an_older_line_wrote_in_another_shape_is_emptied() {
     let (_dir, path) = reshaped_by("0.0.1").await;
     let cache = InferenceCache::open(&path).await.unwrap();
     assert_eq!(cache.missing("gemma", &[h("a")]).await.unwrap(), [h("a")]);
-    assert!(!vector_file::path(&path, 1).exists());
+    assert!(!vector_file::path(&path, "gemma", 1).exists());
     cache.close().await;
 }
 
@@ -568,7 +695,7 @@ async fn a_cache_an_older_line_wrote_in_another_shape_is_emptied() {
 fn the_vectors_shape_is_the_one_libraries_hold() {
     assert_eq!(
         datalib_store_meta::schema_hash(DDL),
-        "e0b868ef2cfff1ca443975a59d03022ef485f9eb27d0f4575c7957bd224cf977"
+        "ca47549be34e7e444458cef73af0da25a7722ce5ecda9f8fbfe43d5445e31b0f"
     );
 }
 
@@ -586,19 +713,23 @@ async fn an_open_beside_a_compaction_keeps_its_uncommitted_file() {
         .put("gemma", &[(h("a"), vec![1.0, 0.0])])
         .await
         .unwrap();
-    let at = vector_file::read(&mut cache.pool.acquire().await.unwrap())
+    let at = vector_file::read(&mut cache.pool.acquire().await.unwrap(), "gemma")
         .await
         .unwrap()
         .unwrap();
 
     let compaction = crate::file::open(&path, &[], WAIT).await.unwrap();
     let mut tx = compaction.begin_with("BEGIN IMMEDIATE").await.unwrap();
-    std::fs::copy(vector_file::path(&path, 1), vector_file::path(&path, 2)).unwrap();
+    std::fs::copy(
+        vector_file::path(&path, "gemma", 1),
+        vector_file::path(&path, "gemma", 2),
+    )
+    .unwrap();
     let next = Committed {
         generation: 2,
         ..at
     };
-    vector_file::write(&mut tx, &next).await.unwrap();
+    vector_file::write(&mut tx, "gemma", &next).await.unwrap();
 
     // Refused the write lock at once rather than waiting for it.
     let impatient = sqlx::sqlite::SqlitePoolOptions::new()
@@ -615,7 +746,7 @@ async fn an_open_beside_a_compaction_keeps_its_uncommitted_file() {
     let e = remove_unnamed_files(&impatient, &path).await.unwrap_err();
     assert!(format!("{e:#}").contains("locked"), "{e:#}");
     assert!(
-        vector_file::path(&path, 2).exists(),
+        vector_file::path(&path, "gemma", 2).exists(),
         "the file being written"
     );
 
@@ -624,7 +755,7 @@ async fn an_open_beside_a_compaction_keeps_its_uncommitted_file() {
     remove_unnamed_files(&impatient, &path).await.unwrap();
     impatient.close().await;
     assert!(
-        !vector_file::path(&path, 1).exists(),
+        !vector_file::path(&path, "gemma", 1).exists(),
         "the generation replaced"
     );
     assert_eq!(

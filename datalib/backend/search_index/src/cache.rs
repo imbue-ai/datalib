@@ -5,7 +5,8 @@
 //! join, never throws a day of embedding away. The `vectors` table knows
 //! no document: the chunks filed beside it (`chunked.rs`) name the
 //! hashes, and search joins from them to here. The vectors themselves are
-//! in the vectors file beside it (`vector_file.rs`); a row names its slot.
+//! in their model's vectors file beside it (`vector_file.rs`); a row names
+//! its slot there.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -18,17 +19,26 @@ use sqlx::sqlite::{SqliteConnection, SqlitePool};
 
 use crate::vector_file::{self, Committed, Mapped};
 
-/// `slot` is the vector's place in the vectors file; NULL for a vector of
-/// zeros, which no query is near and which no slot holds.
-const DDL: [&str; 2] = [
-    "CREATE TABLE IF NOT EXISTS vectors (
+/// `slot` is the vector's place in its model's vectors file; NULL for a
+/// vector of zeros, which no query is near and which no slot holds.
+const DDL: [&str; 2] = [VECTORS_DDL, vector_file::DDL];
+
+/// The tables as builds with one vectors file for every model made them
+/// ([`key_by_model`]).
+pub(crate) const DDL_BEFORE_KEYS: [&str; 2] = [VECTORS_DDL, vector_file::DDL_BEFORE_KEYS];
+
+const VECTORS_DDL: &str = "CREATE TABLE IF NOT EXISTS vectors (
         model TEXT NOT NULL,
         hash TEXT NOT NULL,
         slot INTEGER,
         PRIMARY KEY (model, hash)
-    ) WITHOUT ROWID",
-    vector_file::DDL,
-];
+    ) WITHOUT ROWID";
+
+/// The one model any build before [`key_by_model`] embedded with, which
+/// that build's one vectors file and its chunks are therefore of:
+/// EmbeddingGemma 300M as `search_index::model_key` names it.
+pub(crate) const MODEL_BEFORE_KEYS: &str =
+    "embeddinggemma-300M-Q8_0.gguf@b5ce9d77a3fc4b3b39ccb5643c36777911cc4eb46a66962eadfa3f5f60490d63";
 
 /// The `vectors` table as every build before the vectors file made it,
 /// each row holding the model's 32-bit vector, and the index of its keys
@@ -86,13 +96,25 @@ pub fn shape() -> Shape {
 
 /// The shape of a cache from before the vectors file.
 pub(crate) fn before_the_file() -> Shape {
-    let remade = crate::chunked::DDL
+    let remade = crate::chunked::DDL_BEFORE_KEYS
         .iter()
         .copied()
         .chain([KEYS_BEFORE_THE_FILE]);
     Shape {
         tables: datalib_store_meta::schema_hash(DDL_BEFORE_THE_FILE),
         indexes: Some(datalib_store_meta::schema_hash(remade)),
+        versions: datalib_store_meta::Versions::default(),
+    }
+}
+
+/// The shape of a cache with one vectors file for every model, its chunks
+/// naming no model.
+pub(crate) fn before_keys() -> Shape {
+    Shape {
+        tables: datalib_store_meta::schema_hash(DDL_BEFORE_KEYS),
+        indexes: Some(datalib_store_meta::schema_hash(
+            crate::chunked::DDL_BEFORE_KEYS,
+        )),
         versions: datalib_store_meta::Versions::default(),
     }
 }
@@ -115,14 +137,16 @@ pub(crate) async fn require(path: &Path, pool: &SqlitePool) -> Result<()> {
 }
 
 /// Whether the cache at `path` is one [`rewrite`] has work on: its vectors
-/// still in its table, from before the vectors file, or its pages of
-/// another size than this build writes.
+/// still in its table, from before the vectors file, or in one file that
+/// names no model, or its pages of another size than this build writes.
 pub async fn needs_rewrite(path: &Path) -> Result<bool> {
     let pool = crate::read::connect(path).await?;
     let asked = async {
         let mut conn = pool.acquire().await?;
         let meta = datalib_store_meta::read_in(&mut conn).await?;
-        let before = meta.is_some_and(|m| m.schema_hash == before_the_file().tables);
+        let before = meta.is_some_and(|m| {
+            m.schema_hash == before_the_file().tables || m.schema_hash == before_keys().tables
+        });
         anyhow::Ok(before || page_size(&mut conn).await? != PAGE_SIZE)
     }
     .await;
@@ -131,8 +155,9 @@ pub async fn needs_rewrite(path: &Path) -> Result<bool> {
 }
 
 /// Moves the vectors of a cache from before the vectors file into one,
-/// and rewrites the cache in [`PAGE_SIZE`] pages, keeping every vector.
-/// The caller is the cache's one writer.
+/// names that file and the chunks for their model, and rewrites the cache
+/// in [`PAGE_SIZE`] pages, keeping every vector. The caller is the
+/// cache's one writer.
 pub async fn rewrite(path: &Path) -> Result<()> {
     rewrite_within(path, WAIT).await
 }
@@ -143,6 +168,7 @@ async fn rewrite_within(path: &Path, wait: Duration) -> Result<()> {
         .with_context(|| format!("open the inference cache at {}", path.display()))?;
     let rewritten = async {
         convert(&pool, path).await?;
+        key_by_model(&pool, path).await?;
         to_page_size(&pool, wait).await
     }
     .await;
@@ -154,7 +180,8 @@ async fn rewrite_within(path: &Path, wait: Duration) -> Result<()> {
 /// moves every vector into the file in one transaction: read in key
 /// order, scaled to unit length and halved as search compares them, given
 /// a slot each. The other model's vectors of another length, which the
-/// sweep would delete, are left behind. Returns whether it moved any.
+/// sweep would delete, are left behind. Returns whether it moved any. It
+/// leaves the cache in the shape [`key_by_model`] moves next.
 async fn convert(pool: &SqlitePool, path: &Path) -> Result<bool> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let before = before_the_file();
@@ -168,12 +195,12 @@ async fn convert(pool: &SqlitePool, path: &Path) -> Result<bool> {
     // The chunk tables did not move with the vectors: only the keys'
     // index left the recorded indexes.
     let indexes = if meta.index_hash == before.indexes {
-        shape().indexes
+        before_keys().indexes
     } else {
         meta.index_hash.clone()
     };
     let now = Shape {
-        tables: shape().tables,
+        tables: before_keys().tables,
         indexes,
         versions: datalib_store_meta::Versions::default(),
     };
@@ -209,7 +236,7 @@ async fn move_into_file(conn: &mut SqliteConnection, path: &Path) -> Result<(u64
     .query()
     .execute(&mut *conn)
     .await?;
-    for stmt in DDL {
+    for stmt in DDL_BEFORE_KEYS {
         // Audited: one of this file's constants.
         Sql::dynamic(
             sql_id!("search_index.cache.create_table_for_the_file"),
@@ -236,7 +263,7 @@ async fn move_into_file(conn: &mut SqliteConnection, path: &Path) -> Result<(u64
             dim,
             slots: 0,
         };
-        let file_path = vector_file::path(path, at.generation);
+        let file_path = vector_file::path_before_keys(path, at.generation);
         let file = std::fs::File::create(&file_path)
             .with_context(|| format!("create {}", file_path.display()))?;
         let mut out = std::io::BufWriter::new(&file);
@@ -291,7 +318,16 @@ async fn move_into_file(conn: &mut SqliteConnection, path: &Path) -> Result<(u64
         drop(out);
         file.sync_data()
             .with_context(|| format!("sync {}", file_path.display()))?;
-        vector_file::write(&mut *conn, &Committed { slots: moved, ..at }).await?;
+        sql!(
+            "search_index.cache.write_the_one_file_before_keys",
+            "INSERT INTO vector_file (id, generation, dim, committed_slots) VALUES (1, ?, ?, ?)"
+        )
+        .query()
+        .bind(at.generation)
+        .bind(i64::try_from(dim)?)
+        .bind(i64::try_from(moved)?)
+        .execute(&mut *conn)
+        .await?;
     }
     sql!(
         "search_index.cache.drop_vectors_before_the_file",
@@ -301,6 +337,149 @@ async fn move_into_file(conn: &mut SqliteConnection, path: &Path) -> Result<(u64
     .execute(&mut *conn)
     .await?;
     Ok((moved, left))
+}
+
+/// When the cache at `path` is in the shape with one vectors file for every
+/// model, names that file and every chunk for [`MODEL_BEFORE_KEYS`], the
+/// one model those builds embedded with, in one transaction: the file is
+/// linked under its model's name before the commit and its old name
+/// removed after it, so neither an interruption nor a failed commit loses
+/// it. A vector of another model, which the sweep of every such build
+/// deleted, is deleted. Chunk tables in another shape than those builds
+/// wrote are left for [`crate::file::keep_in_shape`] to make again.
+/// Returns whether it moved the cache.
+pub(crate) async fn key_by_model(pool: &SqlitePool, path: &Path) -> Result<bool> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let before = before_keys();
+    let meta = datalib_store_meta::read_in(&mut tx).await?;
+    let Some(meta) = meta.filter(|m| m.schema_hash == before.tables) else {
+        tx.rollback().await?;
+        return Ok(false);
+    };
+    let one: Option<(i64, i64, i64)> = sql!(
+        "search_index.cache.read_the_one_file_before_keys",
+        "SELECT generation, dim, committed_slots FROM vector_file WHERE id = 1"
+    )
+    .query_as()
+    .fetch_optional(&mut *tx)
+    .await
+    .context("read the one vectors file")?;
+    for sql in [
+        sql!(
+            "search_index.cache.drop_the_one_file_before_keys",
+            "DROP TABLE vector_file"
+        ),
+        // Audited: the statement is `vector_file::DDL`; `sql!` takes a literal.
+        Sql::dynamic(
+            sql_id!("search_index.cache.create_files_by_model"),
+            vector_file::DDL,
+        ),
+    ] {
+        sql.query().execute(&mut *tx).await?;
+    }
+    let others = sql!(
+        "search_index.cache.delete_vectors_of_other_models_before_keys",
+        "DELETE FROM vectors WHERE model <> ?"
+    )
+    .query()
+    .bind(MODEL_BEFORE_KEYS)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    let mut linked = None;
+    if let Some((generation, dim, slots)) = one {
+        let at = Committed {
+            generation,
+            dim: usize::try_from(dim)?,
+            slots: u64::try_from(slots)?,
+        };
+        vector_file::write(&mut tx, MODEL_BEFORE_KEYS, &at).await?;
+        let (from, to) = (
+            vector_file::path_before_keys(path, generation),
+            vector_file::path(path, MODEL_BEFORE_KEYS, generation),
+        );
+        match std::fs::remove_file(&to) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).with_context(|| format!("remove {}", to.display())),
+        }
+        match std::fs::hard_link(&from, &to) {
+            Ok(()) => linked = Some(from),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && at.slots == 0 => {}
+            Err(e) => {
+                return Err(e)
+                    .with_context(|| format!("link {} as {}", from.display(), to.display()))
+            }
+        }
+    }
+    let indexes = if meta.index_hash == before.indexes {
+        key_chunks(&mut tx).await?;
+        shape().indexes
+    } else {
+        meta.index_hash.clone()
+    };
+    let now = Shape {
+        tables: shape().tables,
+        indexes,
+        versions: datalib_store_meta::Versions::default(),
+    };
+    datalib_store_meta::write_in(&mut tx, StoreKind::InferenceCache, &now).await?;
+    tx.commit()
+        .await
+        .context("commit the vectors file and chunks named for their model")?;
+    if let Some(from) = linked {
+        std::fs::remove_file(&from).with_context(|| format!("remove {}", from.display()))?;
+    }
+    tracing::info!(
+        model = MODEL_BEFORE_KEYS,
+        deleted_of_other_models = others,
+        "named the inference cache's vectors file and chunks for their model"
+    );
+    Ok(true)
+}
+
+/// Remakes `search_chunked` with each row's model, [`MODEL_BEFORE_KEYS`],
+/// keeping every `doc_id`, so `search_chunks` keeps naming its rows.
+async fn key_chunks(conn: &mut SqliteConnection) -> Result<()> {
+    for sql in [
+        sql!(
+            "search_index.cache.drop_chunked_by_source_before_keys",
+            "DROP INDEX IF EXISTS search_chunked_by_source"
+        ),
+        sql!(
+            "search_index.cache.set_aside_chunked_before_keys",
+            "ALTER TABLE search_chunked RENAME TO search_chunked_before_keys"
+        ),
+    ] {
+        sql.query().execute(&mut *conn).await?;
+    }
+    for stmt in crate::chunked::DDL {
+        // Audited: one of `chunked.rs`'s constants.
+        Sql::dynamic(sql_id!("search_index.cache.create_chunks_by_model"), stmt)
+            .query()
+            .execute(&mut *conn)
+            .await?;
+    }
+    sql!(
+        "search_index.cache.copy_chunked_with_model",
+        "INSERT INTO search_chunked \
+         (doc_id, model, source_id, document_uuid, text_hash_blake3, text_version) \
+         SELECT doc_id, ?, source_id, document_uuid, text_hash_blake3, text_version \
+           FROM search_chunked_before_keys"
+    )
+    .query()
+    .bind(MODEL_BEFORE_KEYS)
+    .execute(&mut *conn)
+    .await
+    .context("name every cut document's model")?;
+    sql!(
+        "search_index.cache.drop_chunked_before_keys",
+        "DROP TABLE search_chunked_before_keys"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 async fn page_size(conn: &mut SqliteConnection) -> Result<i64> {
@@ -405,11 +584,16 @@ fn is_busy(e: &sqlx::Error) -> bool {
 /// Deletes every vectors file the cache at `path` does not name, under
 /// the write lock, which a compaction holds from before it writes the
 /// next generation until it commits it: a file found unnamed under the
-/// lock is one a writer that stopped left, never one being written.
-async fn remove_unnamed_files(pool: &SqlitePool, path: &Path) -> Result<()> {
+/// lock is one a writer that stopped left, or a model's the sweep forgot,
+/// never one being written.
+pub(crate) async fn remove_unnamed_files(pool: &SqlitePool, path: &Path) -> Result<()> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let at = vector_file::read(&mut tx).await?;
-    vector_file::remove_others(path, at.map(|a| a.generation));
+    let named: Vec<(String, i64)> = vector_file::read_all(&mut tx)
+        .await?
+        .into_iter()
+        .map(|(model, at)| (model, at.generation))
+        .collect();
+    vector_file::remove_others(path, &named);
     tx.rollback().await?;
     Ok(())
 }
@@ -431,6 +615,7 @@ impl InferenceCache {
             .collect();
         let set_up = async {
             convert(&pool, path).await?;
+            key_by_model(&pool, path).await?;
             crate::file::keep_in_shape(
                 &pool,
                 path,
@@ -480,8 +665,9 @@ impl InferenceCache {
     }
 
     /// Caches `vectors` under `model`, each scaled to unit length and in
-    /// half precision: appended to the vectors file and synced, then their
-    /// rows and the file's new length committed in one transaction. A
+    /// half precision: appended to the model's vectors file and synced,
+    /// then their rows and the file's new length committed in one
+    /// transaction. A
     /// hash given twice keeps its last vector; a hash cached before gets a
     /// new slot, and its old one goes unused.
     pub async fn put(&self, model: &str, vectors: &[(String, Vec<f32>)]) -> Result<()> {
@@ -500,7 +686,7 @@ impl InferenceCache {
             last.insert(hash, i);
         }
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let at = match vector_file::read(&mut tx).await? {
+        let at = match vector_file::read(&mut tx, model).await? {
             Some(at) if at.dim == dim || at.slots == 0 => Committed { dim, ..at },
             Some(at) => bail!("vectors of {dim} values for a vectors file of {}", at.dim),
             None => Committed {
@@ -523,8 +709,8 @@ impl InferenceCache {
             });
             named.push(serde_json::json!([hash, placed]));
         }
-        let (path, cut_to) = (self.path.clone(), at);
-        tokio::task::spawn_blocking(move || vector_file::append(&path, &cut_to, &values))
+        let (path, of, cut_to) = (self.path.clone(), model.to_string(), at);
+        tokio::task::spawn_blocking(move || vector_file::append(&path, &of, &cut_to, &values))
             .await
             .context("the append to the vectors file panicked")??;
         sql!(
@@ -537,7 +723,7 @@ impl InferenceCache {
         .bind(serde_json::Value::Array(named).to_string())
         .execute(&mut *tx)
         .await?;
-        vector_file::write(&mut tx, &Committed { slots: slot, ..at }).await?;
+        vector_file::write(&mut tx, model, &Committed { slots: slot, ..at }).await?;
         tx.commit().await.context("commit the vectors")
     }
 
@@ -546,10 +732,10 @@ impl InferenceCache {
     /// zeros reads back as zeros.
     pub async fn get(&self, model: &str, hashes: &[String]) -> Result<HashMap<String, Vec<f32>>> {
         let mut tx = self.pool.begin().await?;
-        let Some(at) = vector_file::read(&mut tx).await? else {
+        let Some(at) = vector_file::read(&mut tx, model).await? else {
             return Ok(HashMap::new());
         };
-        let mapped = Mapped::open(&self.path, &at)?;
+        let mapped = Mapped::open(&self.path, model, &at)?;
         let mut out = HashMap::new();
         for batch in hashes.chunks(BATCH) {
             let rows: Vec<(String, Option<i64>)> = sql!(
@@ -579,22 +765,23 @@ impl InferenceCache {
         Ok(out)
     }
 
-    /// When fewer than half the vectors file's slots are named, writes the
-    /// next generation of it with only the named ones, ordered by source
-    /// and document so that each document's chunks sit together, then
-    /// commits every row's new slot and the new file in one transaction,
-    /// and deletes the old file. A reader that still has it mapped keeps
-    /// reading it. Returns the generation written, if any.
-    pub(crate) async fn compact(&self) -> Result<Option<i64>> {
+    /// When fewer than half the slots of `model`'s vectors file are named,
+    /// writes the next generation of it with only the named ones, ordered
+    /// by source and document so that each document's chunks sit
+    /// together, then commits every row's new slot and the new file in one
+    /// transaction, and deletes the old file. A reader that still has it
+    /// mapped keeps reading it. Returns the generation written, if any.
+    pub(crate) async fn compact(&self, model: &str) -> Result<Option<i64>> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let Some(at) = vector_file::read(&mut tx).await? else {
+        let Some(at) = vector_file::read(&mut tx, model).await? else {
             return Ok(None);
         };
         let named: i64 = sql!(
             "search_index.cache.count_named_slots",
-            "SELECT count(*) FROM vectors WHERE slot IS NOT NULL"
+            "SELECT count(*) FROM vectors WHERE model = ? AND slot IS NOT NULL"
         )
         .query_scalar()
+        .bind(model)
         .fetch_one(&mut *tx)
         .await?;
         let named = u64::try_from(named)?;
@@ -608,11 +795,13 @@ impl InferenceCache {
                                  MIN(d.doc_id * 4294967296 + c.seq) AS k \
                             FROM search_chunks c \
                             JOIN search_chunked d ON d.doc_id = c.doc_id \
+                           WHERE d.model = ?1 \
                            GROUP BY c.hash) f ON f.hash = v.hash \
-              WHERE v.slot IS NOT NULL \
+              WHERE v.model = ?1 AND v.slot IS NOT NULL \
               ORDER BY f.source_id IS NULL, f.source_id, f.k, v.slot"
         )
         .query_scalar()
+        .bind(model)
         .fetch_all(&mut *tx)
         .await
         .context("order the named slots")?;
@@ -621,10 +810,10 @@ impl InferenceCache {
             .map(u32::try_from)
             .collect::<Result<_, _>>()?;
         let next = at.generation + 1;
-        let (path, slots) = (self.path.clone(), order.clone());
+        let (path, of, slots) = (self.path.clone(), model.to_string(), order.clone());
         tokio::task::spawn_blocking(move || {
-            let from = Mapped::open(&path, &at)?;
-            vector_file::copy_slots(&from, &path, next, &slots)
+            let from = Mapped::open(&path, &of, &at)?;
+            vector_file::copy_slots(&from, &path, &of, next, &slots)
         })
         .await
         .context("the copy into the next vectors file panicked")??;
@@ -660,9 +849,10 @@ impl InferenceCache {
         sql!(
             "search_index.cache.move_every_slot",
             "UPDATE vectors SET slot = (SELECT new FROM temp.moved m WHERE m.old = vectors.slot) \
-              WHERE slot IS NOT NULL"
+              WHERE model = ? AND slot IS NOT NULL"
         )
         .query()
+        .bind(model)
         .execute(&mut *tx)
         .await
         .context("move every vector to its new slot")?;
@@ -678,12 +868,13 @@ impl InferenceCache {
             dim: at.dim,
             slots: named,
         };
-        vector_file::write(&mut tx, &now).await?;
+        vector_file::write(&mut tx, model, &now).await?;
         tx.commit()
             .await
             .context("commit the compacted vectors file")?;
-        vector_file::remove_older(&self.path, next);
+        vector_file::remove_older(&self.path, model, next);
         tracing::info!(
+            model,
             generation = next,
             kept = named,
             dropped = at.slots - named,

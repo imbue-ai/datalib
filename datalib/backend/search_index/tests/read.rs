@@ -60,7 +60,10 @@ impl Fixture {
         index.put(docs).await.unwrap();
         index.close().await;
         let cache = InferenceCache::open(&self.cache_path()).await.unwrap();
-        cache.file_chunks(&cut(docs)).await.unwrap();
+        cache
+            .file_chunks(&datalib_search_index::model_key(), &cut(docs))
+            .await
+            .unwrap();
         cache
             .put(&datalib_search_index::model_key(), vectors)
             .await
@@ -102,7 +105,10 @@ async fn fixture_cut(
     index.put(docs).await.unwrap();
     index.close().await;
     let cache = InferenceCache::open(&cache_path).await.unwrap();
-    cache.file_chunks(&self::cut(cut)).await.unwrap();
+    cache
+        .file_chunks(&datalib_search_index::model_key(), &self::cut(cut))
+        .await
+        .unwrap();
     cache
         .put(&datalib_search_index::model_key(), vectors)
         .await
@@ -356,7 +362,7 @@ async fn a_reload_holds_what_a_full_read_holds() {
     index.close().await;
     let cache = InferenceCache::open(&f.cache_path()).await.unwrap();
     cache.delete_chunked(&["gone".to_string()]).await.unwrap();
-    assert_eq!(cache.sweep(&model).await.unwrap(), 1);
+    assert_eq!(cache.sweep(std::slice::from_ref(&model)).await.unwrap(), 1);
     cache.close().await;
     let mut redrawn = chat.clone();
     redrawn.key = datalib_search_index::IndexKey::drawn_now("a later rendering");
@@ -902,9 +908,9 @@ async fn a_compaction_moves_every_held_vector_to_the_new_file() {
     index.close().await;
     let cache = InferenceCache::open(&f.cache_path()).await.unwrap();
     cache.delete_chunked(&gone).await.unwrap();
-    assert_eq!(cache.sweep(&model).await.unwrap(), 4);
+    assert_eq!(cache.sweep(std::slice::from_ref(&model)).await.unwrap(), 4);
     cache.close().await;
-    let file = |g: i64| datalib_search_index::vector_file::path(&f.cache_path(), g);
+    let file = |g: i64| datalib_search_index::vector_file::path(&f.cache_path(), &model, g);
     assert!(!file(1).exists() && file(2).exists(), "compacted");
 
     let d5 = &before.docs["d5"];

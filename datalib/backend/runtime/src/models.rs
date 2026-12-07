@@ -58,6 +58,12 @@ pub const PINNED_MODELS: &[PinnedModel] = &[
 /// a query loads.
 pub const EMBED_MODELS: &[PinnedModel] = PINNED_MODELS.split_at(1).0;
 
+/// Models nothing embeds with any more whose vectors the inference cache
+/// keeps beside the pinned one's, so the two can be compared on one
+/// library; neither fetched nor shipped. A model leaves this list when
+/// the comparison is done, and the next sweep deletes its vectors.
+pub const KEPT_EMBED_MODELS: &[PinnedModel] = &[];
+
 #[cfg(test)]
 mod tests {
     use super::*;
