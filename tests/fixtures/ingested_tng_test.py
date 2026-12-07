@@ -1081,6 +1081,33 @@ class IngestedTngPipelineTest(unittest.TestCase):
             out[source] = self._count(store, "grid_rows")
         return out
 
+    def _nodes_not_one_row(self) -> list[str]:
+        """Each node of a render store that is not exactly one row of it,
+        as `source|what|uuid`: a node that owns itself with no row, a node
+        row whose owner the store does not hold, a parent no node row is,
+        or a `data_nodes` table left beside the rows."""
+        out: list[str] = []
+        for store in sorted(
+            self.workspace.glob("*/render_markdown/indexed_markdown.doltlite_db")
+        ):
+            source = store.parent.parent.name
+            checks = {
+                "rowless": "SELECT n.uuid FROM rendered_nodes n WHERE NOT EXISTS "
+                "(SELECT 1 FROM grid_rows g WHERE g.uuid = n.uuid AND g.owner_uuid = n.uuid)",
+                "ownerless": "SELECT g.uuid FROM grid_rows g WHERE g.owner_uuid IS NOT NULL "
+                "AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.document_uuid = g.owner_uuid) "
+                "AND NOT EXISTS (SELECT 1 FROM rendered_nodes n WHERE n.uuid = g.owner_uuid)",
+                "no node": "SELECT DISTINCT c.parent_uuid FROM grid_rows c "
+                "WHERE c.parent_uuid IS NOT NULL AND NOT EXISTS (SELECT 1 FROM grid_rows n "
+                "WHERE n.uuid = c.parent_uuid AND n.owner_uuid IS NOT NULL)",
+                "copy": "SELECT name FROM sqlite_master WHERE name = 'data_nodes'",
+            }
+            for what, sql in checks.items():
+                out.extend(
+                    f"{source}|{what}|{u}" for u in self._query(store, sql + ";")
+                )
+        return sorted(out)
+
     def _render_units_never_emitting(self) -> list[str]:
         """Each render unit that recorded what it read but emitted no
         document and no node in any source of its type, as `type|unit`.
@@ -2125,18 +2152,20 @@ class IngestedTngPipelineTest(unittest.TestCase):
             [],
             "render units that emitted nothing in any source of their type",
         )
-        # A data node no document holds a row for has a row of its own in
-        # the index alone (`document_uuid` null), so it is left out here.
+        # A data node no document holds a row for has a row of its own
+        # (`document_uuid` null) in its render store as in the index.
         self.assertEqual(
             sum(stores.values()),
-            int(
-                self._scalar(
-                    self._index_db,
-                    "SELECT COUNT(*) FROM grid_rows WHERE document_uuid IS NOT NULL;",
-                )
-            ),
+            int(self._scalar(self._index_db, "SELECT COUNT(*) FROM grid_rows;")),
             "the stores and the index must hold the same number of rows — "
             f"per-source: {stores}",
+        )
+        # Every node is exactly one row of its render store: its
+        # document's own row, or a row of its own.
+        self.assertEqual(
+            self._nodes_not_one_row(),
+            [],
+            "render-store nodes that are not exactly one row",
         )
         # A row no document carries is a node.
         self.assertEqual(

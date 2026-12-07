@@ -319,7 +319,7 @@ pub fn render_all(
             sections,
             edges: tree::reply_edges(&cr.uuid, &comments),
             contact: None,
-            data_nodes: tree.data_nodes,
+            data_nodes: Vec::new(),
             filings: Vec::new(),
             photos: Vec::new(),
             problems,
@@ -534,9 +534,11 @@ mod tests {
         )
         .unwrap();
         let doc = &docs[0];
+        assert_eq!(doc.data_nodes, []);
         let data_nodes: Vec<(&str, Option<&str>, bool, bool)> = doc
-            .data_nodes
+            .rows
             .iter()
+            .filter(|r| r.owner_uuid.is_some())
             .map(|n| {
                 (
                     n.uuid.as_str(),

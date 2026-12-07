@@ -215,7 +215,7 @@ pub fn render_all(
         front,
         sections,
         profile.render_version,
-        vec![node],
+        node,
         |problems| build_grid_rows(profile, page, source_id, &m_uuid, problems),
         on_doc_complete,
     )?;
@@ -239,12 +239,19 @@ pub fn write_page(
     front: Front,
     sections: Vec<Section>,
     render_version: u32,
-    data_nodes: Vec<DataNodeRow>,
+    own: DataNodeRow,
     build_rows: impl FnOnce(&mut Vec<ProblemRow>) -> Vec<GridRow>,
     on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<()> {
     let mut problems: Vec<ProblemRow> = Vec::new();
-    let rows = build_rows(&mut problems);
+    let mut rows = build_rows(&mut problems);
+    let data_nodes = match rows.iter_mut().find(|r| r.uuid == m_uuid) {
+        Some(row) => {
+            row.set_node(&own);
+            Vec::new()
+        }
+        None => vec![own],
+    };
 
     on_doc_complete(RenderedDocument {
         text_hash_blake3: None,

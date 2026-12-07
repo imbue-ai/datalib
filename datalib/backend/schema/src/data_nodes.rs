@@ -1,62 +1,21 @@
-// Every data node, one row each, under its one owner: a document's own
-// node under the document, a node a render emits on its own (a folder, a
-// label) under itself, and a node a document holds that is no document of
-// its own (a Google Doc's comment) under that document. A node has one
-// owner, so its uuid is the key: a store refuses a second owner of a node
-// whoever writes it. A render store keeps its source's in `data_nodes`.
-// The grid index keeps no such table: there a node is its `grid_rows` row,
-// with the [`NODE_COLUMNS`] the index adds to that table, and every reader
-// of the tree reads it there.
+// A data node: a container other rows sit under (a channel, a thread, a
+// folder, a label), as a renderer describes it before it becomes a row.
+// Every store keeps a node as its `grid_rows` row, with the columns that
+// say what a node is (`owner_uuid`, `search_key`, `read_together`,
+// `is_place`). A node that is a row of a document (a thread, a chat) is
+// that row, built with `GridRowBuilder::node`; a node that is none (a
+// channel, a folder) gets a row of its own when it is written
+// (`etl/render/src/grid_index/nodes.rs`). A node has one owner: the
+// document that holds it, or itself when a render emits it on its own.
 
-use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
 
 use crate::grid_rows::GridRow;
 
-/// The nodes each owner holds, which a document's rewrite deletes and a
-/// render store reads back by. In a render store alone.
-pub const BY_OWNER_INDEX: &str =
-    "CREATE INDEX IF NOT EXISTS data_nodes_by_owner ON data_nodes (owner_uuid)";
-
-/// What the grid index's `grid_rows` holds beside a `GridRow`'s columns:
-/// what a node is beyond its row. `owner_uuid` is null on a row that is no
-/// node, and is what tells the two apart; the flags are 0 there.
-pub const NODE_COLUMNS: &[(&str, &str)] = &[
-    ("owner_uuid", "VARCHAR(96)"),
-    ("search_key", "VARCHAR(32)"),
-    ("read_together", "INTEGER NOT NULL DEFAULT 0"),
-    ("is_place", "INTEGER NOT NULL DEFAULT 0"),
-];
-
-/// What the grid index writes in [`NODE_COLUMNS`] for one row: the default
-/// for a row that is no node.
-#[derive(Debug, Clone, Default, PartialEq, Eq, sqlx::FromRow)]
-pub struct NodeFacts {
-    pub owner_uuid: Option<String>,
-    pub search_key: Option<String>,
-    pub read_together: bool,
-    pub is_place: bool,
-}
-
-/// The grid index's `grid_rows`: `grid_rows_ddl`, the table a render store
-/// has too, with [`NODE_COLUMNS`] before its key.
-pub fn with_node_columns(grid_rows_ddl: &str) -> String {
-    const KEY: &str = "    PRIMARY KEY (uuid)";
-    assert!(
-        grid_rows_ddl.contains(KEY),
-        "grid_rows' DDL has no `{KEY}` line to put the node columns before"
-    );
-    let columns: String = NODE_COLUMNS
-        .iter()
-        .map(|(name, sql)| format!("    {name} {sql},\n"))
-        .collect();
-    grid_rows_ddl.replacen(KEY, &format!("{columns}{KEY}"), 1)
-}
-
-/// The rows the grid index writes for nodes that are no row of a document
-/// (a channel, a folder, a label), by owner: what a document's rewrite or
-/// removal deletes them by, and how a pass lists the nodes that own
-/// themselves. Only such rows have no document. Kept up on every write.
+/// The rows of nodes that are no row of a document (a channel, a folder, a
+/// label), by owner: what a document's rewrite or removal deletes them by,
+/// and how a pass lists the nodes that own themselves. Only such rows have
+/// no document. In every store that holds documents.
 pub const NODE_ROWS_INDEX: &str = "CREATE INDEX IF NOT EXISTS grid_rows_node_rows \
      ON grid_rows (owner_uuid) WHERE document_uuid IS NULL";
 
@@ -94,52 +53,36 @@ pub const PLACE_INDEX: &str = "CREATE INDEX IF NOT EXISTS grid_rows_by_place \
 pub const IN_DOCUMENT_INDEX: &str = "CREATE INDEX IF NOT EXISTS grid_rows_in_document \
      ON grid_rows (document_uuid, touched_at_utc, is_document, uuid, source_id)";
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
-#[portable_table(table = "data_nodes", primary_key = "uuid")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DataNodeRow {
-    /// The data node that owns this row: the document that carries it, or
-    /// the node itself when it owns itself (`rendered_nodes`).
-    #[col(sql = "VARCHAR(96)")]
+    /// The data node that owns this node: the document that carries it,
+    /// or the node itself when it owns itself (`rendered_nodes`).
     pub owner_uuid: String,
-    #[col(sql = "VARCHAR(96)")]
     pub uuid: String,
-    #[col(sql = "VARCHAR(128)")]
     pub source_id: String,
     /// What it is, for a person: "Slack Channel", "Label", "Chat".
-    #[col(sql = "VARCHAR(64)")]
     pub kind: String,
-    #[col(sql = "TEXT")]
     pub name: Option<String>,
     /// The key that finds it by its name, from its kind
     /// (`crate::kinds::NodeKey`): `channel`. Null for most.
-    #[col(sql = "VARCHAR(32)")]
     pub search_key: Option<String>,
     /// The container this one lives in; null at the top of its source.
-    #[col(sql = "VARCHAR(96)")]
     pub parent_uuid: Option<String>,
     /// As `grid_rows.sort_key`: how it sorts among its siblings, `""`
     /// for no order, never null.
-    #[col(sql = "VARCHAR(40)")]
     pub sort_key: String,
     /// Its children are read together: what a search groups by and the
     /// viewer opens.
-    #[col(sql = "INTEGER")]
     pub read_together: bool,
     /// A person browses or filters by it.
-    #[col(sql = "INTEGER")]
     pub is_place: bool,
     /// As on `grid_rows`: the nearest containers above this one of each
     /// role.
-    #[col(sql = "VARCHAR(96)")]
     pub read_uuid: Option<String>,
-    #[col(sql = "VARCHAR(96)")]
     pub place_uuid: Option<String>,
     /// The upstream record it is, as on `grid_rows`.
-    #[col(sql = "VARCHAR(128)")]
     pub upstream_entity_kind: Option<String>,
-    #[col(sql = "VARCHAR(128)")]
     pub upstream_id: Option<String>,
-    #[col(sql = "VARCHAR(256)")]
     pub upstream_account: Option<String>,
 }
 
@@ -254,82 +197,26 @@ impl DataNodeRow {
         self
     }
 
-    /// What the grid index writes for it beside its row.
-    pub fn facts(&self) -> NodeFacts {
-        NodeFacts {
-            owner_uuid: Some(self.owner_uuid.clone()),
-            search_key: self.search_key.clone(),
-            read_together: self.read_together,
-            is_place: self.is_place,
-        }
-    }
-
-    /// The first column that this node and `row`, the row of its uuid in
-    /// its document, give different values: its name, the node's value and
-    /// the row's. The grid index keeps one row for both, so a store refuses
-    /// a document where they differ. `None` when they agree.
-    pub fn differs_from(&self, row: &GridRow) -> Option<Disagreement> {
-        let pairs: [(&'static str, Option<&str>, Option<&str>); 9] = [
-            ("kind", Some(&self.kind), Some(&row.kind)),
-            ("name", self.name.as_deref(), row.name.as_deref()),
-            (
-                "parent_uuid",
-                self.parent_uuid.as_deref(),
-                row.parent_uuid.as_deref(),
-            ),
-            ("sort_key", Some(&self.sort_key), Some(&row.sort_key)),
-            (
-                "read_uuid",
-                self.read_uuid.as_deref(),
-                row.read_uuid.as_deref(),
-            ),
-            (
-                "place_uuid",
-                self.place_uuid.as_deref(),
-                row.place_uuid.as_deref(),
-            ),
-            (
-                "upstream_entity_kind",
-                self.upstream_entity_kind.as_deref(),
-                row.upstream_entity_kind.as_deref(),
-            ),
-            (
-                "upstream_id",
-                self.upstream_id.as_deref(),
-                row.upstream_id.as_deref(),
-            ),
-            (
-                "upstream_account",
-                self.upstream_account.as_deref(),
-                row.upstream_account.as_deref(),
-            ),
-        ];
-        pairs
-            .into_iter()
-            .find(|(_, node, row)| node != row)
-            .map(|(column, node, row)| Disagreement {
-                column,
-                node: node.map(str::to_string),
-                row: row.map(str::to_string),
-            })
-    }
-}
-
-/// A column a node and its row give different values ([`DataNodeRow::differs_from`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Disagreement {
-    pub column: &'static str,
-    pub node: Option<String>,
-    pub row: Option<String>,
-}
-
-impl std::fmt::Display for Disagreement {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "its node says {} = {:?} and its row {:?}",
-            self.column, self.node, self.row
-        )
+    /// The node `row` is, as its store holds it; `None` for a row that is
+    /// no node.
+    pub fn of_row(row: &GridRow) -> Option<Self> {
+        Some(DataNodeRow {
+            owner_uuid: row.owner_uuid.clone()?,
+            uuid: row.uuid.clone(),
+            source_id: row.source_id.clone().unwrap_or_default(),
+            kind: row.kind.clone(),
+            name: row.name.clone(),
+            search_key: row.search_key.clone(),
+            parent_uuid: row.parent_uuid.clone(),
+            sort_key: row.sort_key.clone(),
+            read_together: row.read_together,
+            is_place: row.is_place,
+            read_uuid: row.read_uuid.clone(),
+            place_uuid: row.place_uuid.clone(),
+            upstream_entity_kind: row.upstream_entity_kind.clone(),
+            upstream_id: row.upstream_id.clone(),
+            upstream_account: row.upstream_account.clone(),
+        })
     }
 }
 

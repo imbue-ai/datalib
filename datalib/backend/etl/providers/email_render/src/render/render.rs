@@ -1955,11 +1955,9 @@ mod tree_tests {
             of_kind(&listed, "Email Account"),
             [(account.as_str(), None, Some(ACCT))]
         );
-        let [chat] = doc.data_nodes.as_slice() else {
-            panic!(
-                "the thread carries its own node alone: {:?}",
-                doc.data_nodes
-            )
+        let nodes = doc.nodes();
+        let [chat] = nodes.as_slice() else {
+            panic!("the thread's row is its one node: {nodes:?}")
         };
         assert_eq!(chat.uuid, thread);
         assert_eq!(chat.parent_uuid.as_deref(), Some(account.as_str()));

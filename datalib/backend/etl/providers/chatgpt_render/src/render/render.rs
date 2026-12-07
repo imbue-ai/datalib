@@ -674,8 +674,8 @@ mod tree_tests {
                 .iter()
                 .find(|d| d.document_uuid == ids::conversation("gpt", c).uuid)
                 .unwrap();
-            doc.data_nodes
-                .iter()
+            doc.nodes()
+                .into_iter()
                 .map(|n| {
                     (
                         n.kind.clone(),
