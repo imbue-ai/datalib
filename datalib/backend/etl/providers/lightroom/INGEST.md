@@ -925,7 +925,6 @@ each person keyword (a place under People rather than Keywords, as
 Lightroom's People view shows them), and each collection and set — an
 empty one too. A smart collection sits among them and holds nothing: the
 catalog keeps its rules (`AgLibraryCollectionContent`), not its members.
-A photo's document carries its own node alone.
 
 A photo's keywords are `keyword:` terms, the people tagged on its faces
 or by person keywords `pictured:` terms (which `with:` reads too), its

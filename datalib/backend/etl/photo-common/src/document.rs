@@ -68,7 +68,7 @@ pub fn build(source: &PhotoSource, mut doc: PhotoDoc) -> Built {
 
 /// The photo's document: its row, its text, its photo, and where it sits.
 /// `own` is the photo's own node, which its row is, of the row's kind and
-/// named as the row is; a photo with no row carries the node alone.
+/// named as the row is.
 pub fn document(
     built: Built,
     own: DataNodeRow,
@@ -76,17 +76,14 @@ pub fn document(
     render_unit: &str,
     render_version: u32,
 ) -> RenderedDocument {
-    let (row, data_nodes) = match built.row {
-        Some(mut row) => {
-            row.set_node(&DataNodeRow {
-                kind: row.kind.clone(),
-                name: row.name.clone(),
-                ..own
-            });
-            (Some(row), Vec::new())
-        }
-        None => (None, vec![own]),
-    };
+    let row = built.row.map(|mut row| {
+        row.set_node(&DataNodeRow {
+            kind: row.kind.clone(),
+            name: row.name.clone(),
+            ..own
+        });
+        row
+    });
     RenderedDocument {
         text_hash_blake3: None,
         document_uuid: built.photo.uuid.clone(),
@@ -99,7 +96,6 @@ pub fn document(
         front: built.front,
         edges: Vec::new(),
         contact: None,
-        data_nodes,
         filings,
         photos: vec![built.photo],
         images: Vec::new(),
@@ -468,14 +464,8 @@ pub(crate) mod tests {
             ),
         );
         let uuid = built.photo.uuid.clone();
-        let own = DataNodeRow::new(
-            &uuid,
-            &uuid,
-            "photos",
-            datalib_schema::kinds::Kind::new("X"),
-        );
+        let own = DataNodeRow::new(&uuid, "photos", datalib_schema::kinds::Kind::new("X"));
         let rendered = document(built, own, Vec::new(), "library", 1);
-        assert!(rendered.data_nodes.is_empty());
         assert_eq!(rendered.rows.len(), 1);
         assert_eq!(rendered.rows[0].kind, "Photo");
         assert_eq!(rendered.rows[0].name.as_deref(), Some("Ten Forward"));

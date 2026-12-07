@@ -192,10 +192,9 @@ pub fn render_note(
         .collect();
 
     let mut problems: Vec<ProblemRow> = Vec::new();
-    let node = DataNodeRow::new(&id.uuid, &id.uuid, source_id, crate::kinds::NOTE)
+    let node = DataNodeRow::new(&id.uuid, source_id, crate::kinds::NOTE)
         .named(Some(title.clone()))
         .upstream(id.entity_kind, id.natural_key.clone(), None)
-        .read_together()
         .under(&datalib_etl_render::folders::of_file(&note.id, &|p| {
             folder_id(source_id, p)
         }));
@@ -223,7 +222,6 @@ pub fn render_note(
         front,
         edges: Vec::new(),
         contact: None,
-        data_nodes: Vec::new(),
         filings: Vec::new(),
         photos: Vec::new(),
         images,
@@ -344,7 +342,6 @@ mod tests {
         let row = &data.rows[0];
         assert_eq!(row.parent_uuid, id("Crew/Away team"));
         assert_eq!(row.place_uuid, id("Crew/Away team"));
-        assert_eq!(row.read_uuid, None, "a folder is not read together");
         let log = render_note("notes", &note(&paths[0], "x"), None, &Vault::default());
         assert_eq!(log.rows[0].parent_uuid, None);
     }

@@ -39,8 +39,7 @@ a channel only when a stored message is in it, found by a seek per
 channel on `messages_by_channel_ts`. The `channels` listing names every
 channel of the workspace, archived and unjoined ones too (850 on one
 real workspace), and the download walks only the ones its config asks
-for. A thread's document carries its own node alone, pointing at its
-channel.
+for. A thread's own row names its channel as its parent.
 
 ## People
 

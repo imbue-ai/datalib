@@ -91,6 +91,50 @@ async fn search_places_a_row_under_its_database_and_the_pages_above() {
             ),
         ]
     );
+
+    // The page above, which this credential cannot list, is a document
+    // that says its content is not here; the database is a node; and the
+    // row's own document sits under both.
+    use datalib_etl_notion_render::render::render::{
+        render_notion, unmirrored_pages, NOT_MIRRORED,
+    };
+    use datalib_etl_notion_render::render::tree::containers;
+    let parsed = datalib_etl_notion_render::render::parse_api_dir(
+        &store,
+        datalib_etl_render::inputs::RawRange::cold(),
+    )
+    .unwrap();
+    let [bridge] = &unmirrored_pages("notion", &parsed.tree)[..] else {
+        panic!("one document, the page above")
+    };
+    let [database] = &containers("notion", &parsed.tree)[..] else {
+        panic!("one node, the database")
+    };
+    let text: String = bridge.sections.iter().map(|s| s.md.as_str()).collect();
+    assert!(
+        text.contains("Bridge") && text.contains(NOT_MIRRORED),
+        "{text}"
+    );
+    let own = bridge.own_node().expect("the page's own row");
+    assert_eq!(
+        bridge.rows[0].document_uuid.as_deref(),
+        Some(own.uuid.as_str())
+    );
+    assert_eq!(database.parent_uuid.as_deref(), Some(own.uuid.as_str()));
+    let mut docs = Vec::new();
+    render_notion(
+        &parsed,
+        "notion",
+        "notion/ingest",
+        &datalib_etl::progress::Progress::noop(),
+        &mut |d| {
+            docs.push(d);
+            Ok(())
+        },
+    )
+    .unwrap();
+    let sickbay = docs[0].own_node().expect("the row's own row");
+    assert_eq!(sickbay.parent_uuid.as_deref(), Some(database.uuid.as_str()));
 }
 
 /// Outside search, a database is asked for by id; a parent Notion will

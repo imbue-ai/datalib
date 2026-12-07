@@ -12,13 +12,12 @@ fn in_folder(dir: Option<&str>, id: &impl Fn(&str) -> Identity) -> Lineage {
     let uuid = dir.map(|d| id(d).uuid);
     Lineage {
         parent_uuid: uuid.clone(),
-        read_uuid: None,
         place_uuid: uuid,
     }
 }
 
 /// Where the file at `path` sits: in its folder, or at the top when it
-/// is at the root. Nothing above a file is read together.
+/// is at the root.
 pub fn of_file(path: &str, id: &impl Fn(&str) -> Identity) -> Lineage {
     in_folder(path.rsplit_once('/').map(|(dir, _file)| dir), id)
 }
@@ -38,7 +37,7 @@ pub fn nodes(
                 Some((parent, name)) => (Some(parent), name),
                 None => (None, path.as_str()),
             };
-            DataNodeRow::new("", own.uuid, source_id, crate::kinds::FOLDER)
+            DataNodeRow::new(own.uuid, source_id, crate::kinds::FOLDER)
                 .named(Some(name.to_string()))
                 .upstream(own.entity_kind, own.natural_key, None)
                 .place()

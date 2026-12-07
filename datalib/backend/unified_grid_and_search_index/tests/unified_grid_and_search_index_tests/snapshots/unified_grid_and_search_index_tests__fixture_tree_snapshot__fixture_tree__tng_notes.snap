@@ -2,15 +2,9 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_tree_snapshot.rs
 expression: text
 ---
-Folder "Bridge"  00000000-0000-80f9-bba5-2bea6d9fbd03 [place]
-  Folder "Away teams"  00000000-0000-89a9-9db5-66504c800430 [place]
-    Note "Roster"  00000000-0000-830f-b1bb-611641484238 [read]
-  Note "Warp core"  00000000-0000-8ca4-9bae-01a6b1db131e [read]
-Note "Captain's log"  00000000-0000-83f0-84ba-2866ffc5ea2b [read]
-Folder "Crew"  00000000-0000-85a2-98dc-b938c6cb6d80 [place]
-  Folder "Data"  00000000-0000-8c2f-977d-1f597f4f6212 [place]
-    Note "Spot"  00000000-0000-848e-824e-8be851f24e1a [read]
-Folder "Ready room"  00000000-0000-8dad-bb1a-9a453be51063 [place]
-  Note "Captain's log"  00000000-0000-8070-a9de-01e39618f484 [read]
-Folder "Sickbay"  00000000-0000-8fdd-b15a-8ac24f5013ea [place]
-  Note "Medical log"  00000000-0000-8a8b-b97f-9bc9dc02c83c [read]
+Note "Captain's log"  00000000-0000-8070-a9de-01e39618f484 [document]
+Note "Roster"  00000000-0000-830f-b1bb-611641484238 [document]
+Note "Captain's log"  00000000-0000-83f0-84ba-2866ffc5ea2b [document]
+Note "Spot"  00000000-0000-848e-824e-8be851f24e1a [document]
+Note "Medical log"  00000000-0000-8a8b-b97f-9bc9dc02c83c [document]
+Note "Warp core"  00000000-0000-8ca4-9bae-01a6b1db131e [document]

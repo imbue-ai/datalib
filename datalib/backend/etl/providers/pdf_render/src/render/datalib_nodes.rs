@@ -166,10 +166,9 @@ pub fn display_author(author: Option<&str>) -> Option<String> {
 pub fn document_node(source_id: &str, meta: &DocumentMeta<'_>, at: &Lineage) -> DataNodeRow {
     let when = document_stamp(meta.created_at, meta.modified_at);
     let doc = document(source_id, meta.blake3, when);
-    DataNodeRow::new(&doc.uuid, &doc.uuid, source_id, crate::kinds::PDF_DOCUMENT)
+    DataNodeRow::new(&doc.uuid, source_id, crate::kinds::PDF_DOCUMENT)
         .named(Some(display_title(meta.title, meta.rel_path)))
         .upstream(doc.entity_kind, doc.natural_key, None)
-        .read_together()
         .under(at)
 }
 
@@ -216,7 +215,6 @@ pub fn rows_for_document(
         sort_key: when
             .and_then(datalib_time::record_stamp_utc)
             .unwrap_or_default(),
-        read_uuid: at.read_uuid.clone(),
         place_uuid: at.place_uuid.clone(),
         message_index: None,
         preview: preview(&doc_body),
@@ -237,9 +235,7 @@ pub fn rows_for_document(
         people: None,
         image: None,
         h3: None,
-        owner_uuid: None,
         search_key: None,
-        read_together: false,
         is_place: false,
     });
 
@@ -267,7 +263,6 @@ pub fn rows_for_document(
             // A page is read with its document, in the PDF's order.
             parent_uuid: Some(doc_uuid.clone()),
             sort_key: format!("{number:010}"),
-            read_uuid: Some(doc_uuid.clone()),
             place_uuid: at.place_uuid.clone(),
             message_index: Some(i64::from(*number)),
             preview: preview(text),
@@ -286,9 +281,7 @@ pub fn rows_for_document(
             people: None,
             image: None,
             h3: None,
-            owner_uuid: None,
             search_key: None,
-            read_together: false,
             is_place: false,
         });
     }
@@ -396,12 +389,12 @@ mod tests {
         let rows = rows_for_document("pdf", &m, &pages, &Lineage::top());
         let node = document_node("pdf", &m, &Lineage::top());
         assert_eq!(node.uuid, rows[0].uuid);
-        assert!(node.read_together && !node.is_place);
+        assert!(!node.is_place);
         assert_eq!(node.parent_uuid, None);
         assert_eq!(rows[0].parent_uuid, None);
         for page in &rows[1..] {
             assert_eq!(page.parent_uuid.as_deref(), Some(node.uuid.as_str()));
-            assert_eq!(page.read_uuid.as_deref(), Some(node.uuid.as_str()));
+            assert_eq!(page.document_uuid.as_deref(), Some(node.uuid.as_str()));
         }
         assert!(rows[1].sort_key < rows[2].sort_key, "page 2 before page 10");
     }

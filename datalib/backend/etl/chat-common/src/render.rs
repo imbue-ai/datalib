@@ -473,7 +473,6 @@ fn render_one(
         front: front(profile, chat, doc),
         edges,
         contact: None,
-        data_nodes: tree.data_nodes,
         filings: tree.filings,
         photos: Vec::new(),
         images,
@@ -1040,21 +1039,18 @@ fn render_attachment(s: &mut String, att: &crate::types::NormalizedAttachment) {
 // Grid rows
 
 #[allow(clippy::too_many_arguments)]
-/// The containers one document of a chat carries, and where its rows sit.
+/// Where one document of a chat sits, and where its rows sit.
 struct Tree {
     /// The node the document's own row is: the chat, or the part of it.
     own: DataNodeRow,
-    /// The containers above it, which are none of its rows.
-    data_nodes: Vec<DataNodeRow>,
     filings: Vec<FilingRow>,
     /// Where its messages and reactions sit.
     inside: Lineage,
 }
 
-/// The chat's containers, then the chat, read together and its own place
-/// when nothing above it is one. A document that is part of a chat rather
-/// than all of it, as a sub-agent's transcript is of a session, is a
-/// container inside the chat, read on its own.
+/// The chat under its containers, its own place when nothing above it is
+/// one. A document that is part of a chat rather than all of it, as a
+/// sub-agent's transcript is of a session, sits inside the chat.
 fn tree_of(
     profile: &RenderProfile,
     chat: &NormalizedChat,
@@ -1062,22 +1058,9 @@ fn tree_of(
     source_id: &str,
 ) -> Tree {
     let md = &doc.document_uuid;
-    let mut data_nodes = Vec::with_capacity(chat.containers.len() + 2);
-    let mut at = Lineage::top();
-    for container in &chat.containers {
-        let node = DataNodeRow {
-            owner_uuid: md.clone(),
-            ..container.clone()
-        }
-        .under(&at);
-        at = at.below(&node);
-        if !container.owns_itself() {
-            data_nodes.push(node);
-        }
-    }
-    let mut chat_node = DataNodeRow::new(md, &chat.chat_uuid, source_id, profile.chat_kind)
-        .named(Some(chat_name(chat)))
-        .read_together();
+    let at = below_all(&chat.containers);
+    let mut chat_node = DataNodeRow::new(&chat.chat_uuid, source_id, profile.chat_kind)
+        .named(Some(chat_name(chat)));
     // A chat is a place when nothing above it is one, and when a key finds
     // its kind by name: a Claude project's page, in its organization.
     if profile.chat_kind.key().is_some() || !chat.containers.iter().any(|c| c.is_place) {
@@ -1097,19 +1080,13 @@ fn tree_of(
     let chat_node = chat_node.under(&at);
     let in_chat = at.below(&chat_node);
     if *md == chat.chat_uuid {
-        let filings = filed(chat, md, &mut data_nodes);
         return Tree {
             own: chat_node,
-            data_nodes,
-            filings,
+            filings: filed(chat, md),
             inside: in_chat,
         };
     }
-    data_nodes.push(chat_node);
-    let filings = filed(chat, md, &mut data_nodes);
-    let mut part = DataNodeRow::new(md, md, source_id, profile.chat_kind)
-        .named(Some(chat_name(chat)))
-        .read_together();
+    let mut part = DataNodeRow::new(md, source_id, profile.chat_kind).named(Some(chat_name(chat)));
     let (kind, id) = upstream_of(profile, chat, doc);
     part.upstream_entity_kind = Some(kind);
     part.upstream_id = id;
@@ -1118,10 +1095,17 @@ fn tree_of(
     let inside = in_chat.below(&part);
     Tree {
         own: part,
-        data_nodes,
-        filings,
+        filings: filed(chat, md),
         inside,
     }
+}
+
+/// Where a node under the last of `path` sits, each of the path under the
+/// one before it.
+fn below_all(path: &[DataNodeRow]) -> Lineage {
+    path.iter().fold(Lineage::top(), |at, node| {
+        at.below(&node.clone().under(&at))
+    })
 }
 
 /// What a document's own row and its node say it is upstream: the part of
@@ -1141,28 +1125,13 @@ fn upstream_of(
 }
 
 /// The chat filed under the last container of each path in
-/// `chat.filed_under`, and each container of every path added to `data_nodes`
-/// once, in its place, but one that owns itself.
-fn filed(chat: &NormalizedChat, md: &str, data_nodes: &mut Vec<DataNodeRow>) -> Vec<FilingRow> {
-    let mut filings = Vec::with_capacity(chat.filed_under.len());
-    for path in &chat.filed_under {
-        let mut at = Lineage::top();
-        for container in path {
-            let node = DataNodeRow {
-                owner_uuid: md.to_string(),
-                ..container.clone()
-            }
-            .under(&at);
-            at = at.below(&node);
-            if !container.owns_itself() && !data_nodes.iter().any(|n| n.uuid == node.uuid) {
-                data_nodes.push(node);
-            }
-        }
-        if let Some(under) = &at.parent_uuid {
-            filings.push(FilingRow::new(md, &chat.chat_uuid, under));
-        }
-    }
-    filings
+/// `chat.filed_under`.
+fn filed(chat: &NormalizedChat, md: &str) -> Vec<FilingRow> {
+    chat.filed_under
+        .iter()
+        .filter_map(|path| below_all(path).parent_uuid)
+        .map(|under| FilingRow::new(md, &chat.chat_uuid, under))
+        .collect()
 }
 
 /// The document's own row where the document sits; every other row, a
@@ -1174,7 +1143,6 @@ fn place_rows(rows: &mut [DatalibNode], document_uuid: &str, tree: &Tree) {
             continue;
         }
         row.parent_uuid = tree.inside.parent_uuid.clone();
-        row.read_uuid = tree.inside.read_uuid.clone();
         row.place_uuid = tree.inside.place_uuid.clone();
     }
 }
@@ -1728,18 +1696,16 @@ mod tests {
         chat
     }
 
-    /// A chat with nothing above it is read together and is its own place;
-    /// its messages and reactions sit in it, and its own row at the top.
+    /// A chat with nothing above it is its own place; its messages and
+    /// reactions sit in it, and its own row at the top.
     #[test]
-    fn a_chat_alone_is_read_together_and_its_own_place() {
+    fn a_chat_alone_is_its_own_place() {
         let chat = whole(mk_chat());
         let doc = &chat.render_units[0];
         let tree = tree_of(&test_profile(), &chat, doc, "src");
-        assert_eq!(tree.data_nodes, []);
         let node = &tree.own;
         assert_eq!(node.uuid, chat.chat_uuid);
-        assert_eq!(node.owner_uuid, doc.document_uuid);
-        assert!(node.read_together && node.is_place, "{node:?}");
+        assert!(node.is_place, "{node:?}");
         assert_eq!(node.parent_uuid, None);
         assert_eq!(node.upstream_id.as_deref(), Some("bridge-crew@g.us"));
 
@@ -1749,11 +1715,11 @@ mod tests {
         for row in &rows {
             if row.uuid == chat.chat_uuid {
                 assert_eq!(row.parent_uuid, None, "{row:?}");
-                assert!(row.read_together && row.is_place, "{row:?}");
+                assert!(row.is_place, "{row:?}");
             } else {
                 assert_eq!(
-                    (&row.parent_uuid, &row.read_uuid, &row.place_uuid),
-                    (&chat_id, &chat_id, &chat_id),
+                    (&row.parent_uuid, &row.place_uuid),
+                    (&chat_id, &chat_id),
                     "{}",
                     row.uuid
                 );
@@ -1762,20 +1728,18 @@ mod tests {
     }
 
     /// A Slack thread sits in its channel: the channel is the place, so the
-    /// thread is not one, and each container carries the document's id.
+    /// thread is not one.
     #[test]
     fn a_chat_under_a_place_sits_in_it() {
         let mut chat = whole(mk_chat());
         chat.containers = vec![
             DataNodeRow::new(
-                "",
                 "workspace",
                 "src",
                 datalib_schema::kinds::Kind::new("Slack Workspace"),
             )
             .place(),
             DataNodeRow::new(
-                "",
                 "channel",
                 "src",
                 datalib_schema::kinds::Kind::new("Slack Channel"),
@@ -1784,48 +1748,30 @@ mod tests {
         ];
         let doc = &chat.render_units[0];
         let tree = tree_of(&test_profile(), &chat, doc, "src");
-        let parents: Vec<_> = tree
-            .data_nodes
-            .iter()
-            .chain([&tree.own])
-            .map(|n| (n.uuid.as_str(), n.parent_uuid.as_deref(), n.is_place))
-            .collect();
+        let own = &tree.own;
         assert_eq!(
-            parents,
-            [
-                ("workspace", None, true),
-                ("channel", Some("workspace"), true),
-                (chat.chat_uuid.as_str(), Some("channel"), false),
-            ]
+            (own.parent_uuid.as_deref(), own.is_place),
+            (Some("channel"), false)
         );
-        assert!(tree
-            .data_nodes
-            .iter()
-            .all(|n| n.owner_uuid == doc.document_uuid));
         assert_eq!(tree.inside.place_uuid.as_deref(), Some("channel"));
         assert_eq!(
-            tree.inside.read_uuid.as_deref(),
+            tree.inside.parent_uuid.as_deref(),
             Some(chat.chat_uuid.as_str())
         );
     }
 
     /// A document that is part of a chat, as a sub-agent's transcript is of
-    /// its session, is a container inside the chat, read on its own.
+    /// its session, sits inside the chat and holds its own rows.
     #[test]
-    fn a_document_that_is_part_of_a_chat_is_read_on_its_own() {
+    fn a_document_that_is_part_of_a_chat_sits_inside_it() {
         let chat = mk_chat();
         let doc = &chat.render_units[0];
         let tree = tree_of(&test_profile(), &chat, doc, "src");
         let part = &tree.own;
         assert_eq!(part.uuid, doc.document_uuid);
         assert_eq!(part.parent_uuid.as_deref(), Some(chat.chat_uuid.as_str()));
-        assert!(part.read_together);
         assert_eq!(
-            tree.data_nodes.last().map(|n| n.uuid.as_str()),
-            Some(chat.chat_uuid.as_str())
-        );
-        assert_eq!(
-            tree.inside.read_uuid.as_deref(),
+            tree.inside.parent_uuid.as_deref(),
             Some(doc.document_uuid.as_str())
         );
         assert_eq!(
@@ -1834,23 +1780,21 @@ mod tests {
         );
     }
 
-    /// An email thread is filed under each of its labels; a nested label
-    /// brings its parents, and two labels under one parent carry it once.
+    /// An email thread is filed under each of its labels, a nested label
+    /// by the label itself and not its parents.
     #[test]
     fn a_chat_is_filed_under_the_last_container_of_each_path() {
         let mut chat = whole(mk_chat());
         let work =
-            DataNodeRow::new("", "work", "src", datalib_schema::kinds::Kind::new("Label")).place();
+            DataNodeRow::new("work", "src", datalib_schema::kinds::Kind::new("Label")).place();
         chat.filed_under = vec![
             vec![
                 work.clone(),
-                DataNodeRow::new("", "acme", "src", datalib_schema::kinds::Kind::new("Label"))
-                    .place(),
+                DataNodeRow::new("acme", "src", datalib_schema::kinds::Kind::new("Label")).place(),
             ],
             vec![
                 work,
-                DataNodeRow::new("", "zeta", "src", datalib_schema::kinds::Kind::new("Label"))
-                    .place(),
+                DataNodeRow::new("zeta", "src", datalib_schema::kinds::Kind::new("Label")).place(),
             ],
         ];
         let doc = &chat.render_units[0];
@@ -1858,86 +1802,22 @@ mod tests {
         let under: Vec<_> = tree.filings.iter().map(|f| f.under_uuid.as_str()).collect();
         assert_eq!(under, ["acme", "zeta"]);
         assert!(tree.filings.iter().all(|f| f.node_uuid == chat.chat_uuid));
-        let labels: Vec<_> = tree
-            .data_nodes
-            .iter()
-            .filter(|n| n.kind == "Label")
-            .map(|n| (n.uuid.as_str(), n.parent_uuid.as_deref()))
-            .collect();
-        assert_eq!(
-            labels,
-            [
-                ("work", None),
-                ("acme", Some("work")),
-                ("zeta", Some("work"))
-            ]
-        );
     }
 
-    /// The containers and filings a provider names reach the document
-    /// `render_all` hands on: a copy of the chat made on the way, to clean
-    /// its names, once dropped them both.
+    /// Where a provider says a chat sits and what it is filed under reach
+    /// the document `render_all` hands on: a copy of the chat made on the
+    /// way, to clean its names, once dropped them both.
     #[test]
-    fn a_rendered_document_carries_the_containers_its_chat_names() {
-        let mut chat = whole(mk_chat());
-        chat.containers = vec![DataNodeRow::new(
-            "",
-            "channel",
-            "src",
-            datalib_schema::kinds::Kind::new("Slack Channel"),
-        )
-        .place()];
-        chat.filed_under = vec![vec![DataNodeRow::new(
-            "",
-            "label",
-            "src",
-            datalib_schema::kinds::Kind::new("Label"),
-        )
-        .place()]];
-        let mut docs = Vec::new();
-        render_all(
-            &test_profile(),
-            &[chat],
-            "test",
-            "test/ingest",
-            &HashMap::new(),
-            &Progress::noop(),
-            &mut |doc| {
-                docs.push(doc);
-                Ok(())
-            },
-        )
-        .unwrap();
-        let uuids: Vec<_> = docs[0].data_nodes.iter().map(|n| n.uuid.as_str()).collect();
-        assert!(
-            uuids.contains(&"channel") && uuids.contains(&"label"),
-            "{uuids:?}"
-        );
-        assert_eq!(docs[0].filings.len(), 1);
-    }
-
-    /// A container that owns itself is one its source emits on its own:
-    /// the document carries none of it, and still sits in it and is filed
-    /// under it.
-    #[test]
-    fn a_document_carries_no_container_that_owns_itself() {
+    fn a_rendered_document_sits_and_is_filed_where_its_chat_says() {
         let mut chat = whole(mk_chat());
         let account = DataNodeRow::new(
-            "",
             "account",
             "src",
             datalib_schema::kinds::Kind::new("Account"),
         )
-        .place()
-        .owning_itself();
-        let label = DataNodeRow::new(
-            "",
-            "label",
-            "src",
-            datalib_schema::kinds::Kind::new("Label"),
-        )
-        .place()
-        .owning_itself();
+        .place();
+        let label =
+            DataNodeRow::new("label", "src", datalib_schema::kinds::Kind::new("Label")).place();
         chat.containers = vec![account.clone()];
         chat.filed_under = vec![vec![account, label]];
         let mut docs = Vec::new();
@@ -1955,13 +1835,11 @@ mod tests {
         )
         .unwrap();
         let doc = &docs[0];
-        assert_eq!(doc.data_nodes, [], "its own node is its row");
         let own = doc
             .rows
             .iter()
             .find(|r| r.uuid == doc.document_uuid)
             .unwrap();
-        assert_eq!(own.owner_uuid.as_deref(), Some(doc.document_uuid.as_str()));
         assert_eq!(own.parent_uuid.as_deref(), Some("account"));
         assert_eq!(own.place_uuid.as_deref(), Some("account"));
         let unders: Vec<_> = doc.filings.iter().map(|f| f.under_uuid.as_str()).collect();

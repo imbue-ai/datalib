@@ -221,28 +221,25 @@ pub fn project_of(cwd: &str) -> String {
 /// project moved or renamed on disk is a new node.
 pub fn project_node(source_id: &str, kind: Kind, id: Identity) -> DataNodeRow {
     let name = project_of(&id.natural_key);
-    DataNodeRow::new("", id.uuid, source_id, kind)
+    DataNodeRow::new(id.uuid, source_id, kind)
         .named(Some(name))
         .upstream(id.entity_kind, id.natural_key, None)
         .place()
-        .owning_itself()
 }
 
 /// The session a sub-agent's transcript ran in, as that session's own
-/// document describes itself: read together, under the same project. It
-/// owns itself: the session is its own document, or, with no transcript
-/// of its own, emitted once ([`containers`]).
+/// document describes itself, under the same project. The session is its
+/// own document, or, with no transcript of its own, a node emitted once
+/// ([`containers`]).
 pub fn parent_session_node(
     source_id: &str,
     kind: Kind,
     id: Identity,
     name: Option<&str>,
 ) -> DataNodeRow {
-    DataNodeRow::new("", id.uuid, source_id, kind)
+    DataNodeRow::new(id.uuid, source_id, kind)
         .named(name.map(str::to_string))
         .upstream(id.entity_kind, id.natural_key, None)
-        .read_together()
-        .owning_itself()
 }
 
 /// The render unit every project, and every parent session with no
@@ -272,7 +269,7 @@ pub fn emit_containers(
 /// Each container a transcript's chat names (`chains`, each top first: its
 /// project, then for a sub-agent its session), once, under the one above
 /// it; less a session that is a document of its own (`documents`, by
-/// uuid), which owns its node there.
+/// uuid).
 pub fn containers(
     chains: impl IntoIterator<Item = Vec<DataNodeRow>>,
     documents: &HashSet<String>,

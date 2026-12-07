@@ -159,8 +159,8 @@ pub struct Containers<'a> {
     pub render_version: u32,
 }
 
-/// What a render emits: a document, or a data node that is no document
-/// and owns itself (a folder, a label). Both belong to the render unit
+/// What a render emits: a document, or a node in no document
+/// (a folder, a label). Both belong to the render unit
 /// they name.
 #[derive(Debug, Clone)]
 pub enum Emitted {

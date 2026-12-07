@@ -1082,10 +1082,13 @@ class IngestedTngPipelineTest(unittest.TestCase):
         return out
 
     def _nodes_not_one_row(self) -> list[str]:
-        """Each node of a render store that is not exactly one row of it,
-        as `source|what|uuid`: a node that owns itself with no row, a node
-        row whose owner the store does not hold, a parent no node row is,
-        or a `data_nodes` table left beside the rows."""
+        """Each row of a render store that breaks what `document_uuid` and
+        `is_document` promise, as `source|what|uuid`: a node emitted on its
+        own with no row in no document, a row in no document that no
+        emitted node is, a row of a document the store does not hold, a
+        parent that is no row, a document that does not name itself, a row
+        that names a document that is none, or a `data_nodes` table left
+        beside the rows."""
         out: list[str] = []
         for store in sorted(
             self.workspace.glob("*/render_markdown/indexed_markdown.doltlite_db")
@@ -1093,13 +1096,23 @@ class IngestedTngPipelineTest(unittest.TestCase):
             source = store.parent.parent.name
             checks = {
                 "rowless": "SELECT n.uuid FROM node_renders n WHERE NOT EXISTS "
-                "(SELECT 1 FROM datalib_nodes g WHERE g.uuid = n.uuid AND g.owner_uuid = n.uuid)",
-                "ownerless": "SELECT g.uuid FROM datalib_nodes g WHERE g.owner_uuid IS NOT NULL "
-                "AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.document_uuid = g.owner_uuid) "
-                "AND NOT EXISTS (SELECT 1 FROM node_renders n WHERE n.uuid = g.owner_uuid)",
+                "(SELECT 1 FROM datalib_nodes g WHERE g.uuid = n.uuid "
+                "AND g.document_uuid IS NULL)",
+                "not emitted": "SELECT g.uuid FROM datalib_nodes g "
+                "WHERE g.document_uuid IS NULL "
+                "AND NOT EXISTS (SELECT 1 FROM node_renders n WHERE n.uuid = g.uuid)",
+                "no document": "SELECT g.uuid FROM datalib_nodes g "
+                "WHERE g.document_uuid IS NOT NULL AND NOT EXISTS "
+                "(SELECT 1 FROM documents d WHERE d.document_uuid = g.document_uuid)",
                 "no node": "SELECT DISTINCT c.parent_uuid FROM datalib_nodes c "
                 "WHERE c.parent_uuid IS NOT NULL AND NOT EXISTS (SELECT 1 FROM datalib_nodes n "
-                "WHERE n.uuid = c.parent_uuid AND n.owner_uuid IS NOT NULL)",
+                "WHERE n.uuid = c.parent_uuid)",
+                "not itself": "SELECT g.uuid FROM datalib_nodes g WHERE (g.is_document = 1) "
+                "!= (g.document_uuid IS NOT NULL AND g.document_uuid = g.uuid)",
+                "names no document": "SELECT g.uuid FROM datalib_nodes g "
+                "WHERE g.document_uuid IS NOT NULL AND NOT EXISTS "
+                "(SELECT 1 FROM datalib_nodes d WHERE d.uuid = g.document_uuid "
+                "AND d.is_document = 1)",
                 "copy": "SELECT name FROM sqlite_master WHERE name = 'data_nodes'",
             }
             for what, sql in checks.items():
@@ -1927,7 +1940,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 self._index_db,
                 "SELECT g.name || '|' || b.name FROM datalib_nodes g "
                 "JOIN contact_records c ON c.document_uuid = g.uuid "
-                "JOIN datalib_nodes b ON b.uuid = g.parent_uuid AND b.owner_uuid IS NOT NULL "
+                "JOIN datalib_nodes b ON b.uuid = g.parent_uuid "
                 "WHERE c.source_id = 'tng_contacts' "
                 "AND b.name IN ('Borg', 'Maquis') ORDER BY g.name;",
             ),
@@ -2064,7 +2077,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                     "SELECT c.kind || '|' || c.uuid || '|' || c.parent_uuid FROM datalib_nodes c "
                     f"WHERE c.source_id = '{group}' AND c.parent_uuid IS NOT NULL "
                     "AND NOT EXISTS (SELECT 1 FROM datalib_nodes n "
-                    "WHERE n.uuid = c.parent_uuid AND n.owner_uuid IS NOT NULL "
+                    "WHERE n.uuid = c.parent_uuid "
                     "AND n.source_id = c.source_id) "
                     "ORDER BY 1;",
                 ),
@@ -2160,22 +2173,12 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "the stores and the index must hold the same number of rows — "
             f"per-source: {stores}",
         )
-        # Every node is exactly one row of its render store: its
-        # document's own row, or a row of its own.
+        # A document names itself in `document_uuid`, a row inside one
+        # names it, and a row in no document is a node emitted on its own.
         self.assertEqual(
             self._nodes_not_one_row(),
             [],
-            "render-store nodes that are not exactly one row",
-        )
-        # A row no document carries is a node.
-        self.assertEqual(
-            self._scalar(
-                self._index_db,
-                "SELECT COUNT(*) FROM datalib_nodes "
-                "WHERE document_uuid IS NULL AND owner_uuid IS NULL;",
-            ),
-            "0",
-            "a grid row no document carries must be a node",
+            "render-store rows that break what document_uuid promises",
         )
         self.assertGreater(
             int(

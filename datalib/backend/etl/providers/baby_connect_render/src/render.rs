@@ -129,11 +129,10 @@ pub fn build(
     entries.sort_by_key(|(id, e)| (wall_clock(e), id.to_string()));
 
     // The child is both the place and what is read together, as a chat is.
-    let kid_node = DataNodeRow::new(&id.uuid, id.uuid.clone(), source_id, crate::kinds::CHILD)
+    let kid_node = DataNodeRow::new(id.uuid.clone(), source_id, crate::kinds::CHILD)
         .named(Some(kid_name.clone()))
         .upstream(ids::KIND_KID, kid, None)
         .place()
-        .read_together()
         .under(&Lineage::top());
     let in_kid = Lineage::top().below(&kid_node);
 
@@ -204,7 +203,6 @@ pub fn build(
         front,
         edges: Vec::new(),
         contact: None,
-        data_nodes: Vec::new(),
         filings: Vec::new(),
         photos: Vec::new(),
         images: Vec::new(),
@@ -426,9 +424,8 @@ mod tests {
             md.find("grabbed").unwrap() < md.find("First word").unwrap(),
             "{md}"
         );
-        assert_eq!(doc.data_nodes, []);
         let node = doc.rows.iter().find(|r| r.is_document).unwrap();
-        assert!(node.is_place && node.read_together, "{node:?}");
+        assert!(node.is_place, "{node:?}");
         assert_eq!(node.uuid, doc.document_uuid);
         assert_eq!(doc.render_unit_key.as_deref(), Some("11"));
         assert!(doc

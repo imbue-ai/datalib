@@ -176,15 +176,13 @@ pub const PRODUCTS_READ: &[&str] = &[
 ];
 
 /// One of Google's products, as the export's folders are: a place a
-/// person opens. It owns itself, and is emitted once
-/// ([`RenderOutcome::products`]).
+/// person opens, emitted once ([`RenderOutcome::products`]).
 pub fn product_node(source_id: &str, name: &str) -> DataNodeRow {
     let id = ids::product(source_id, name);
-    DataNodeRow::new("", id.uuid, source_id, crate::kinds::GOOGLE_PRODUCT)
+    DataNodeRow::new(id.uuid, source_id, crate::kinds::GOOGLE_PRODUCT)
         .named(Some(name.to_string()))
         .upstream(id.entity_kind, id.natural_key, None)
         .place()
-        .owning_itself()
 }
 
 /// Renders the store under `raw_dir`, its attachment bytes read a batch
