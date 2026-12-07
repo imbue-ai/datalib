@@ -47,7 +47,7 @@ impl SourceRender for BeeperRender {
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
-        use crate::render::{parse::parse, people, render::render_all};
+        use crate::render::{accounts, parse::parse, people, render::render_all};
         let parsed = parse(
             raw_path,
             self.networks.as_deref(),
@@ -67,6 +67,19 @@ impl SourceRender for BeeperRender {
             },
             &people::people_profile(),
             || people::directory(ctx.name, &parsed.directory, &raw_db_path),
+        )?;
+        ctx.emit_containers(
+            &Containers {
+                render_unit_key: accounts::ACCOUNTS_RENDER_UNIT,
+                reads: accounts::ACCOUNTS_READ,
+                provider: Provider::Beeper,
+                source_label: people::SOURCE_LABEL,
+                render_version: self.render_version(),
+            },
+            || {
+                let names = accounts::names(parsed.rooms.values());
+                Ok(accounts::nodes(ctx.name, &names))
+            },
         )?;
         let mut on_doc = |md| ctx.emit_doc(md);
         let summary = render_all(

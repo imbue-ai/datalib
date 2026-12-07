@@ -4,9 +4,12 @@
 //! own source writes it. They are composed here from the network and the
 //! event type, which upstream names.
 
-use datalib_schema::kinds::Kind;
+use datalib_schema::kinds::{Kind, NodeKey};
 
 use crate::render::normalize::network_label;
+
+/// An account Beeper bridges: the place its chats sit in.
+pub const ACCOUNT: Kind = Kind::new("Beeper Account").found_by(NodeKey::Account);
 
 /// A chat on `network`: `Signal Chat`, and `Google Chat` for Google
 /// Chat's, as Takeout's own Google Chat source names it.
