@@ -32,6 +32,8 @@ pub enum Provider {
     /// Apple's Messages app. The vendor stays for the reason it does on
     /// `apple_photos`: "messages" alone names nothing.
     AppleMessages,
+    /// An Apple Photos library: its photos and videos.
+    ApplePhotos,
     /// Baby Connect: a child's month of logged entries.
     BabyConnect,
     Beeper,
@@ -102,6 +104,7 @@ impl Provider {
         match self {
             Provider::Airvisual => "AirVisual",
             Provider::AppleMessages => "Apple Messages",
+            Provider::ApplePhotos => "Apple Photos",
             Provider::BabyConnect => "Baby Connect",
             Provider::Beeper => "Beeper",
             Provider::Calendar => "Calendar",

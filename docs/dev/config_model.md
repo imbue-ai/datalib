@@ -728,11 +728,13 @@ The wizard edits a source as one thing: the group plus its `ingest` and
 Render fields and everything no section of the form names go under
 Advanced options. Editing renames the group in place and rewrites both
 steps where the first of them stood; a source missing one of its two
-steps gets it back on save. A download-only source (Linear, media,
-Lightroom, Apple Photos) still gets its render step: it renders no documents, and
-counts the source's items for the Manage screen and carries the
-download's problems into the index.
-Its form offers no Rendering section.
+steps gets it back on save. A source with no text to search (Linear,
+media, Lightroom, Apple Photos; `rendersDocuments: false`) always gets
+its render step, and its form offers no Rendering section and writes
+no search step. Linear's and media's render step writes no documents:
+it counts the source's items for the Manage screen and carries the
+download's problems into the index. Lightroom's and Apple Photos' puts
+a row per photo in the grid for the photos applet.
 
 The screen lists groups, and the steps under each, in file order. So
 the app keeps the file in the order data flows: a new source goes after
