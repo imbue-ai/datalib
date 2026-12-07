@@ -72,7 +72,7 @@ the store holds at that thing in the library (`src/render/links.rs`):
   text. `![[Note]]` (a note shown inside another) becomes a link to it.
   The note's document carries each image its links name, by the BLAKE3
   its bytes are kept under, in `row_images`, for its source's
-  `embed_images` (`docs/dev/grid_rows.md`); an image whose bytes are not
+  `embed_images` (`docs/dev/datalib_nodes.md`); an image whose bytes are not
   stored is not carried.
 
 Both are made from paths under the folder, so a page does not change
