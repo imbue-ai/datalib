@@ -1508,7 +1508,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "What is walked is the recursion's own rows, one per project; each is found by a seek past the one before it in an expression index, which reads no payload (doltlite_facts plans::an_expression_index_lists_a_payload_fields_values_by_seeks)."
 
 [[scan]]
-statement = "/* sql:claude_render.list_conversation_orgs */ WITH RECURSIVE o(id) AS ( SELECT min(org_uuid) FROM conversations INDEXED BY conversations_org UNION ALL SELECT (SELECT min(org_uuid) FROM conversations INDEXED BY conversations_org WHERE org_uuid > o.id) FROM o WHERE o.id IS NOT NULL) SELECT id, (SELECT json_extract(payload, '$._source.org_name') FROM conversations INDEXED BY conversations_org WHERE org_uuid = o.id LIMIT 1) FROM o WHERE id IS NOT NULL"
+statement = "/* sql:claude_render.list_conversation_orgs */ WITH RECURSIVE o(id) AS ( SELECT min(org_uuid) FROM conversations INDEXED BY conversations_org UNION ALL SELECT (SELECT min(org_uuid) FROM conversations INDEXED BY conversations_org WHERE org_uuid > o.id) FROM o WHERE o.id IS NOT NULL) SELECT id, (SELECT org_name FROM conversations INDEXED BY conversations_org WHERE org_uuid = o.id LIMIT 1) FROM o WHERE id IS NOT NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "What is walked is the recursion's own rows, one per organization; each is found by a seek past the one before it in `conversations_org`, and its name is read off one of its conversations."
 
