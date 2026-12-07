@@ -139,8 +139,21 @@ def main() -> None:
         "images": [picture(path) for path in images()],
     }
     with open(out_path, "w", encoding="utf-8") as out:
-        json.dump(golden, out, ensure_ascii=False, indent=1)
-        out.write("\n")
+        out.write(lines(golden))
+
+
+# One answer a line, so the file diffs a line per input, not per number.
+def lines(golden: dict) -> str:
+    parts = []
+    for key, value in golden.items():
+        if isinstance(value, list):
+            rows = ",\n".join("    " + json.dumps(v, ensure_ascii=False) for v in value)
+            parts.append(f"  {json.dumps(key)}: [\n{rows}\n  ]")
+        else:
+            parts.append(
+                f"  {json.dumps(key)}: {json.dumps(value, ensure_ascii=False)}"
+            )
+    return "{\n" + ",\n".join(parts) + "\n}\n"
 
 
 if __name__ == "__main__":
