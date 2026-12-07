@@ -135,7 +135,7 @@ source by its id in the config; also `source_id:`), `kind:` (`Email`,
 repository, a folder a source files its conversations in), `id:` (a row
 by the id its source gave it),
 `datalib_node_id:` (anything in the Library by Datalib's id for it, and
-everything under it; also `datalib_document_id:`), `at:` (what is
+everything under it; also `datalib_document_id:` and `notion_page:`), `at:` (what is
 directly in a place, below), `org:` (an organization: a Claude org, a
 Slack workspace, a Discord server; also `org_name:`), and the id of any
 other column the grid shows (`created_at:`, …) but a contact card's name, email
@@ -146,9 +146,9 @@ old ones: `kind:"Address book"` finds what is now `Address Book`. A
 uuid is the one exception: 32 hex digits, with or without the four
 dashes, match the same uuid however it is written and however its
 source stored it, dashed or not, in capitals or not.
-`datalib_node_id:` and `notion_page:` also take their uuid at the end of
-a slug or a link, so a Notion page's link can follow `notion_page:` as
-it is.
+`datalib_node_id:` also takes its uuid at the end of a slug or a link,
+such as the one a chip copies. A link to a Notion page carries Notion's
+id for the page, not Datalib's, so it goes after `id:` instead.
 
 `channel:` and `subject:` find things by name and keep everything under
 them, however deep. `channel:bridge` keeps every Slack or Discord

@@ -423,7 +423,6 @@ const SEARCH_ROW_COLUMNS: &[GridRowColumn] = {
         G::MessageIndex,
         G::Preview,
         G::SourceUrl,
-        G::NotionPageUuid,
         G::UpstreamId,
         G::UpstreamEntityKind,
         G::SourceId,
@@ -537,7 +536,6 @@ fn search_row_from(r: &sqlx::sqlite::SqliteRow) -> SearchRow {
         name_ref: Vec::new(),
         author_term: None,
         source_url: r.try_get(G::SourceUrl.as_str()).unwrap_or_default(),
-        notion_page_uuid: r.try_get(G::NotionPageUuid.as_str()).unwrap_or_default(),
         upstream_id: r.try_get(G::UpstreamId.as_str()).unwrap_or_default(),
         upstream_entity_kind: r
             .try_get(G::UpstreamEntityKind.as_str())

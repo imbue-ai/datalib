@@ -14,7 +14,6 @@ pub struct ColSearch {
     /// `search` (the key is the column's name) or `search = "key"`.
     key: Option<Option<String>>,
     aliases: Vec<String>,
-    uuid: bool,
     sort_by: Option<String>,
     is: Option<String>,
     like: bool,
@@ -34,8 +33,6 @@ impl ColSearch {
             });
         } else if meta.path.is_ident("alias") {
             self.aliases.push(text(meta)?);
-        } else if meta.path.is_ident("uuid") {
-            self.uuid = true;
         } else if meta.path.is_ident("sort_by") {
             self.sort_by = Some(text(meta)?);
         } else if meta.path.is_ident("is") {
@@ -51,14 +48,13 @@ impl ColSearch {
     fn any(&self) -> bool {
         self.key.is_some()
             || !self.aliases.is_empty()
-            || self.uuid
             || self.sort_by.is_some()
             || self.is.is_some()
             || self.like
     }
 }
 
-pub const COL_KEYS: &str = "`search`, `alias`, `uuid`, `sort_by`, `is`, `like`";
+pub const COL_KEYS: &str = "`search`, `alias`, `sort_by`, `is`, `like`";
 
 /// `#[portable_table(search(order = "…", range = "…", ranked))]`.
 pub struct TableSearch {
@@ -279,7 +275,6 @@ fn expand_search(
                 spelled.push(word.clone());
             }
             let aliases = &s.aliases;
-            let uuid = s.uuid;
             let vocabulary = match c.variants {
                 Some(variants) => quote! {
                     ::std::option::Option::Some(|| #variants.iter().map(|v| v.as_str()).collect())
@@ -291,14 +286,13 @@ fn expand_search(
                     key: #key,
                     aliases: &[#(#aliases),*],
                     column: #enum_name::#v,
-                    uuid: #uuid,
                     vocabulary: #vocabulary,
                 }
             });
-        } else if !s.aliases.is_empty() || s.uuid {
+        } else if !s.aliases.is_empty() {
             return Err(syn::Error::new(
                 c.span,
-                "`alias` and `uuid` describe a key: add `search`",
+                "`alias` describes a key: add `search`",
             ));
         }
         if let Some(word) = &s.is {

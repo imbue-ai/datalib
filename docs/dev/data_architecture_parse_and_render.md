@@ -471,9 +471,11 @@ Backpointers and outlinks are first-class in the projection schema.
   is kept in its source's render store under that id, and nowhere
   else. `source_id` is filled when the row is written, not by the
   renderer ([`grid_rows.md`](grid_rows.md) §"`source_id`").
-- Provider-specific cross-references (`notion_page_uuid`,
-  `notion_block_uuid`, `git_sha`, …) so the UI can link sideways as well
-  as out.
+
+A fact only one provider has, or that is only ever matched, goes in a
+search term the render supplies or a typed table beside the row, not a
+column ([`grid_rows.md`](grid_rows.md) §"Why each column is on the
+row").
 
 The `uuid` recipe is [`entity_ids.md`](entity_ids.md) and it is not
 optional: anything durably keyed on a row — a link handed out today,
@@ -522,7 +524,7 @@ Examples where schema and data handling should be unified:
      `Tool Call`, …).
   3. **Code review threads** — GitHub PR discussions, GitLab MR
      discussions. Threaded inline comments on diffs, rendered through
-     `forge-render-common`; `git_sha` is there to serve this family.
+     `forge-render-common`.
   4. **Document-comment threads** — Notion. Very similar in shape to
      (3), and shares only the `GridRow` projection with it.
   5. **Time-series sensor data** — yolink, airvisual, garmin.

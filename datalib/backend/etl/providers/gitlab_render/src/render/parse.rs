@@ -200,7 +200,6 @@ pub fn parse_loaded(source_id: &str, raw: LoadedRaw) -> Parsed {
                 url: mr_web_url.as_ref().map(|u| format!("{u}#note_{id}")),
                 path,
                 line,
-                commit_sha: opt_str(&position, "head_sha"),
                 created_at,
                 updated_at: opt_str(n, "updated_at"),
                 state: None,

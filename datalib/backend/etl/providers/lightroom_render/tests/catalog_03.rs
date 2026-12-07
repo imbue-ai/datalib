@@ -153,7 +153,10 @@ async fn the_golden_gate_photo_says_what_the_catalog_holds() {
         .modified_at
         .as_deref()
         .is_some_and(|m| m.starts_with("2026-11-02")));
-    assert_eq!(row.latitude, Some(geo.latitude));
+    assert_eq!(
+        row.h3,
+        datalib_h3::locate(geo.latitude, geo.longitude).map(datalib_h3::stored)
+    );
     let places = terms(b, SearchTermKind::Place);
     assert!(places.contains(&"San Francisco".to_string()), "{places:?}");
     let located = row.h3.expect("a location");

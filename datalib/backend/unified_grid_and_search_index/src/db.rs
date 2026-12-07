@@ -120,13 +120,8 @@ pub fn build_where<C: Column>(q: &ParsedQuery<C>) -> (String, Vec<String>) {
             continue;
         }
         // A uuid is stored one way (`grid_index::uuids_one_way`), so it is
-        // typed that way too; a uuid key takes it at the end of a slug or a
-        // link as well.
-        let uuid = key
-            .uuid
-            .then(|| datalib_uuid_text::at_end(&term.value))
-            .flatten()
-            .or_else(|| datalib_uuid_text::canonical(&term.value));
+        // typed that way too.
+        let uuid = datalib_uuid_text::canonical(&term.value);
         // `upstream_id` is as the source wrote it, which a uuid's term is
         // not.
         if let (Some(uuid), true) = (&uuid, col == GridRowColumn::UpstreamId.as_str()) {
@@ -747,10 +742,6 @@ mod tests {
     /// since the column keeps the source's spelling. Any other id as typed.
     #[test]
     fn a_uuid_value_is_compared_as_it_is_stored() {
-        let (sql, params) =
-            build_where(&parse_query("notion_page:1701D000abcd4e00A0000000000000ef"));
-        assert_eq!(sql, " WHERE notion_page_uuid = ?");
-        assert_eq!(params, ["1701d000-abcd-4e00-a000-0000000000ef"]);
         let (sql, params) = build_where(&parse_query("id:1701D000abcd4e00A0000000000000ef"));
         assert_eq!(
             sql,
@@ -765,15 +756,20 @@ mod tests {
         assert_eq!(params, ["M-ncc1701-0042"]);
     }
 
-    /// A key that holds a uuid takes it at the end of a page's link, as
-    /// Notion writes it, without dashes.
+    /// `notion_page:` is `datalib_node_id:`: it takes the page's id at the
+    /// end of a slug or a link, without dashes, and keeps the page and every
+    /// row under it, a sub-page's and a comment's included.
     #[test]
-    fn a_uuid_key_reads_its_uuid_off_a_link() {
+    fn notion_page_keeps_everything_under_the_page() {
         let (sql, params) = build_where(&parse_query(
-            "notion_page:https://www.notion.so/Away-Team-1701d000abcd4e00a0000000000000ef?pvs=4",
+            "notion_page:Away-Team-1701d000abcd4e00a0000000000000ef",
         ));
-        assert_eq!(sql, " WHERE notion_page_uuid = ?");
-        assert_eq!(params, ["1701d000-abcd-4e00-a000-0000000000ef"]);
+        let (by_id, by_id_params) = build_where(&parse_query(
+            "datalib_node_id:1701d000-abcd-4e00-a000-0000000000ef",
+        ));
+        assert_eq!((&sql, &params), (&by_id, &by_id_params));
+        assert!(sql.contains("WITH RECURSIVE below"), "{sql}");
+        assert_eq!(params, ["1701d000-abcd-4e00-a000-0000000000ef"; 2]);
     }
 
     /// A pasted id reaches a document's rows through the document's own

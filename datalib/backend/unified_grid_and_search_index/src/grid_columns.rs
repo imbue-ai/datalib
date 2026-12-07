@@ -122,25 +122,24 @@ mod tests {
     #[test]
     fn the_grid_keeps_the_keys_people_type() {
         use datalib_query::table::SearchTable;
-        let keys: Vec<(&str, &[&str], &str, bool)> = GridRow::KEYS
+        let keys: Vec<(&str, &[&str], &str)> = GridRow::KEYS
             .iter()
-            .map(|k| (k.key, k.aliases, k.column.as_str(), k.uuid))
+            .map(|k| (k.key, k.aliases, k.column.as_str()))
             .collect();
         let none: &[&str] = &[];
         assert_eq!(
             keys,
             [
-                ("kind", none, "kind", false),
-                ("created_at", none, "created_at", false),
-                ("modified_at", none, "modified_at", false),
-                ("touched_at", none, "touched_at", false),
-                ("source", &["source_id"], "source_id", false),
-                ("id", none, "upstream_id", false),
-                ("notion_page", none, "notion_page_uuid", true),
-                ("byte_size", none, "byte_size", false),
-                ("item_count", none, "item_count", false),
-                ("change", none, "diff_status", false),
-                ("diff_changed_columns", none, "diff_changed_columns", false),
+                ("kind", none, "kind"),
+                ("created_at", none, "created_at"),
+                ("modified_at", none, "modified_at"),
+                ("touched_at", none, "touched_at"),
+                ("source", &["source_id"], "source_id"),
+                ("id", none, "upstream_id"),
+                ("byte_size", none, "byte_size"),
+                ("item_count", none, "item_count"),
+                ("change", none, "diff_status"),
+                ("diff_changed_columns", none, "diff_changed_columns"),
             ]
         );
     }

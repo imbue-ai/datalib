@@ -39,7 +39,6 @@ pub(crate) fn rows_for(
                 format!("{}\n\n{}", cr.title, cr.body)
             })
             .source_url(cr.url.clone())
-            .git_sha(cr.head_sha.clone())
             .document_uuid(Some(cr.uuid.clone()))
             .build_or_record(stanza, &cr.uuid, version, problems),
     );
@@ -66,7 +65,6 @@ pub(crate) fn rows_for(
                 .message_index(Some(idx as i64))
                 .body(c.body.clone())
                 .source_url(c.url.clone())
-                .git_sha(c.commit_sha.clone())
                 .upstream_id(Some(composite_key(&[
                     &cr.container,
                     &c.external_id.to_string(),

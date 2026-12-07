@@ -2190,12 +2190,9 @@ grid_rows
     body_hash_blake3
     source_id
     source_url
-    git_sha
     upstream_id
     upstream_entity_kind
     upstream_account
-    notion_page_uuid
-    notion_block_uuid
     document_uuid
     byte_size
     item_count
@@ -2204,8 +2201,6 @@ grid_rows
     supplied_terms
     people
     image
-    latitude
-    longitude
     h3
     owner_uuid
     search_key

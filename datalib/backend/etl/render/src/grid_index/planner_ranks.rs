@@ -57,7 +57,6 @@ const RANKS: &[(&str, Rank)] = &[
     ("grid_rows_node_rows", Rank::Few),
     ("grid_rows_nodes_by_name", Rank::Few),
     ("grid_rows_nodes_by_parent", Rank::Few),
-    ("grid_rows_by_notion_page", Rank::Few),
     ("grid_rows_by_h3", Rank::Few),
     // Read by no search, only by name: said to hold more than
     // `grid_rows_in_document`, whose order a search of a document's rows

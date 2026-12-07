@@ -557,12 +557,9 @@ async fn every_wire_field_survives_the_round_trip() {
         .message_index(Some(0))
         .body("Stardate 47988.1")
         .source_url(Some("https://claude.ai/chat/row-1".to_string()))
-        .git_sha(Some("abc123".to_string()))
         .upstream_id(Some("row-1".to_string()))
         .upstream_entity_kind(Some("conversation".to_string()))
         .upstream_account(Some("org-1701".to_string()))
-        .notion_page_uuid(Some("page-1".to_string()))
-        .notion_block_uuid(Some("block-1".to_string()))
         .document_uuid(Some("row-1".to_string()))
         .byte_size(Some(4096))
         .item_count(Some(7))
@@ -817,7 +814,7 @@ async fn every_filter_key_is_served_by_an_index() {
 
 /// Keys whose one value names one thing, so few rows: their index needs no
 /// `source_id`, because the rows read for it are few.
-const NAMES_ONE_THING: &[&str] = &["id", "notion_page"];
+const NAMES_ONE_THING: &[&str] = &["id"];
 
 /// What may stand beside a source and one other key.
 const BESIDE: &[&str] = &[

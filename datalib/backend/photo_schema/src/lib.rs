@@ -3,7 +3,7 @@
 //! crate (its `INGEST.md` §"What render would need"). Only the shape:
 //! a render crate fills it from raw rows, the render store keeps it with
 //! the photo's document, and the `photos` applet reads nothing else
-//! (`docs/dev/grid_rows.md` § "`image`, `latitude`, `longitude`").
+//! (`docs/dev/grid_rows.md` § "`h3`").
 
 use serde::{Deserialize, Serialize};
 use strum::{EnumString, IntoStaticStr, VariantArray};

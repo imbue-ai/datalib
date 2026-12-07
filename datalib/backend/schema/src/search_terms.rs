@@ -20,9 +20,10 @@
 pub enum SearchTermKind {
     /// The row's own uuid.
     Id = 1,
-    /// The uuid of something the row is in other than its document: its
-    /// Notion page. A row inside a document answers to the document's own
-    /// `Id` through the document's row.
+    /// The uuid of something the row is in other than its document, which
+    /// its render supplies: a Notion comment's page. A row inside a
+    /// document answers to the document's own `Id` through the document's
+    /// row.
     Container = 2,
     /// The handle of the row's author.
     From = 3,
@@ -188,7 +189,6 @@ pub struct SearchTermSource {
     pub row_id: i64,
     pub uuid: String,
     pub document_uuid: Option<String>,
-    pub notion_page_uuid: Option<String>,
     pub upstream_id: Option<String>,
     pub author_handle: Option<String>,
     pub name: Option<String>,
@@ -200,7 +200,7 @@ pub struct SearchTermSource {
 impl SearchTermSource {
     /// The `SELECT` list that reads one from `grid_rows`.
     pub const COLUMNS: &'static str = "rowid AS row_id, uuid, document_uuid, \
-         notion_page_uuid, upstream_id, author_handle, name, author, supplied_terms, people";
+         upstream_id, author_handle, name, author, supplied_terms, people";
 
     /// The document the row is inside, when it is not the document's own
     /// row.
@@ -265,13 +265,10 @@ pub fn decode_supplied(json: &str) -> Result<Vec<SearchTerm>, String> {
 }
 
 /// Every term `row` answers to, each `(kind, value)` once and in kind
-/// order, ids as [`stored_value`] writes them. An id is a `Container` only
-/// when it is neither the row's own nor its document's, a row inside a
-/// document has no `Title` ([`FROM_THE_DOCUMENT`]), and an empty value is
-/// no term.
+/// order, ids as [`stored_value`] writes them. A row inside a document
+/// has no `Title` ([`FROM_THE_DOCUMENT`]), and an empty value is no term.
 pub fn search_terms_of(row: &SearchTermSource) -> Vec<SearchTerm> {
     let inside = row.inside();
-    let containers = [row.notion_page_uuid.as_deref()];
     // Only an upstream id that is a uuid is a term: a pasted id is read as
     // a uuid or a handle (`query::identifier`), and `id:` reads the column.
     let upstream_id = row
@@ -281,12 +278,6 @@ pub fn search_terms_of(row: &SearchTermSource) -> Vec<SearchTerm> {
     let title = row.name.as_deref().filter(|_| inside.is_none());
     let candidates = std::iter::once((SearchTermKind::Id, Some(row.uuid.as_str())))
         .chain(std::iter::once((SearchTermKind::UpstreamId, upstream_id)))
-        .chain(
-            containers
-                .into_iter()
-                .filter(|id| *id != Some(row.uuid.as_str()) && *id != inside)
-                .map(|id| (SearchTermKind::Container, id)),
-        )
         .chain(std::iter::once((
             SearchTermKind::From,
             row.author_handle.as_deref(),
@@ -313,7 +304,7 @@ pub fn search_terms_of(row: &SearchTermSource) -> Vec<SearchTerm> {
 /// is part of the shape of the grid's tables in the grid index, which a
 /// build that moves it fills again, so change it whenever either changes. A kind a render
 /// starts to supply needs no change: it arrives as its rows are written.
-pub const TERMS_SHAPE: &str = "14";
+pub const TERMS_SHAPE: &str = "15";
 
 /// The search terms' tables in the grid index, dictionary-encoded: each grid row once in
 /// `rows`, each distinct value once in `vals`, and a term is three
@@ -376,9 +367,9 @@ mod tests {
     }
 
     /// A message's document and title are its document's, stored once on
-    /// the document's row; a container other than its document is its own.
+    /// the document's row.
     #[test]
-    fn a_message_answers_to_its_id_its_author_and_any_other_container() {
+    fn a_message_answers_to_its_id_and_its_author() {
         assert_eq!(
             pairs(&search_terms_of(&row())),
             [
@@ -386,14 +377,6 @@ mod tests {
                 ("from", "email:ann@example.com"),
                 ("author", "Ann"),
             ]
-        );
-        let in_a_page = SearchTermSource {
-            notion_page_uuid: Some("p-1".into()),
-            ..row()
-        };
-        assert_eq!(
-            pairs(&search_terms_of(&in_a_page))[..2],
-            [("id", "m-1"), ("container", "p-1")]
         );
         let document = SearchTermSource {
             uuid: "c-1".into(),

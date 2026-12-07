@@ -246,13 +246,6 @@ fn push_children(
                         .or_else(|| p.get("original_line").and_then(|v| v.as_i64()))
                 })
                 .flatten(),
-            commit_sha: match child.section {
-                Section::Inline => {
-                    opt_str(p, "commit_id").or_else(|| opt_str(p, "original_commit_id"))
-                }
-                Section::Review => opt_str(p, "commit_id"),
-                Section::General => None,
-            },
             created_at,
             // A review has no `updated_at` of its own.
             updated_at: (!review).then(|| opt_str(p, "updated_at")).flatten(),

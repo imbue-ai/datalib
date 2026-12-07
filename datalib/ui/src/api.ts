@@ -106,8 +106,6 @@ export type SearchRow = {
   // Public URL for the row's source artifact (Slack permalink, LinkedIn
   // post, …); empty when none.
   source_url: string;
-  // For Notion rows: the page-level UUID the row belongs to. Empty otherwise.
-  notion_page_uuid: string;
   // The upstream's own id for this entity (the grid_rows
   // `upstream_id` column); empty when the provider hasn't been
   // ported onto `datalib_id` yet. This is what "Copy source ID(s)"

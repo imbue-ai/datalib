@@ -12,6 +12,7 @@ use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::grid_rows::GridRow;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
+use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
 use serde_json::Value;
 
 use super::parse::{parent_block_of, ParsedNotion};
@@ -169,7 +170,6 @@ fn page_row(
         .author_handle(handle_str(user_handle(author_id, emails)))
         .body(title.to_string())
         .source_url(Some(notion_url(&pid)))
-        .notion_page_uuid(Some(id.uuid.clone()))
         .document_uuid(Some(id.uuid))
         .build_or_record(stanza, &pid, RENDER_VERSION, problems)
 }
@@ -238,8 +238,6 @@ fn thread_rows(
             .author_handle(handle_str(comment_author_handle(first, emails)))
             .body(aggregated_text)
             .source_url(Some(thread_url.clone()))
-            .notion_page_uuid(Some(page_uuid.to_string()))
-            .notion_block_uuid(parent_block_id.map(String::from))
             .document_uuid(Some(thread.uuid.clone()))
             .build_or_record(stanza, disc_id, RENDER_VERSION, problems),
     );
@@ -271,12 +269,15 @@ fn thread_rows(
                 .source_url(Some(thread_url.clone()))
                 .upstream_id(Some(id.natural_key))
                 .upstream_entity_kind(Some(id.entity_kind.to_string()))
-                .notion_page_uuid(Some(page_uuid.to_string()))
-                .notion_block_uuid(parent_block_id.map(String::from))
                 .document_uuid(Some(thread.uuid.clone()))
                 .lineage(&in_thread)
                 .build_or_record(stanza, disc_id, RENDER_VERSION, problems),
         );
+    }
+    // A pasted page id finds its discussions too, which are documents of
+    // their own and so do not answer to the page's id through it.
+    for row in &mut rows {
+        row.set_supplied_terms([SearchTerm::new(SearchTermKind::Container, page_uuid)]);
     }
     rows
 }
@@ -564,12 +565,14 @@ mod tests {
             datalib_id::stamp_of(&t.rows[1].uuid),
             datalib_time::record_stamp_ms("2026-01-01T00:00:00.000Z")
         );
-        // The page's document row and its thread's rows agree on the
-        // page's datalib id.
-        assert_eq!(
-            t.rows[1].notion_page_uuid.as_deref(),
-            Some(docs.pages[0].document_uuid.as_str())
-        );
+        // A thread's rows answer to the page's datalib id.
+        let page = docs.pages[0].document_uuid.as_str();
+        for row in &t.rows {
+            assert_eq!(
+                row.supplied_terms().unwrap(),
+                [SearchTerm::new(SearchTermKind::Container, page)]
+            );
+        }
     }
 
     /// A thread is read on its own inside its page, and each comment
@@ -611,7 +614,6 @@ mod tests {
             t.rows[1].read_uuid.as_deref(),
             Some(t.document_uuid.as_str())
         );
-        assert_eq!(t.rows[1].notion_page_uuid.as_deref(), Some(page_uuid));
     }
 
     /// A page object carries only `created_by.id`, so a page author

@@ -143,8 +143,10 @@ From a checkout:
 
 1. Add the field to the `GridRow` struct in
    `datalib/backend/schema/src/grid_rows.rs`, with a `#[col(sql = "…")]`
-   portable type and a doc comment saying what it means, and a setter
-   on `GridRowBuilder` (`schema/src/grid_rows_builder.rs`).
+   portable type and a doc comment saying what it means, give it its
+   reason in `COLUMN_REASONS` beside it (§"Why each column is on the
+   row"), and add a setter on `GridRowBuilder`
+   (`schema/src/grid_rows_builder.rs`).
 2. Fill it where rows are built: the shared layers named under
    "Producer side", and the render crates that build rows themselves
    (baby_connect, garmin, google_drive, lightroom, linkedin, markdown,
@@ -207,6 +209,35 @@ From a checkout:
    their `inputs`").
 3. Give it an icon and a catalog entry (`datalib/ui/src/assets/README.md`)
    — the query path itself does not change.
+
+## Why each column is on the row
+
+A fact about a row lives on the row only when a statement needs it
+there; otherwise it is a search term the render supplies
+(`supplied_terms`), a typed table keyed by the row's uuid
+(`source_photos`), or text in the row's document. `COLUMN_REASONS` in
+`schema/src/grid_rows.rs` gives every column one reason from a closed
+set, `ColumnReason`:
+
+1. **Identity**: names the row, or is part of the recipe its `uuid` is
+   minted from (§"`uuid` and the backpointer").
+2. **Order**: a statement sorts by it.
+3. **Range**: a search key reads a range of it off an index.
+4. **Tree**: where the row sits, which a statement walks.
+5. **Node**: what the row is as a node, which a statement finds it by.
+6. **Drawn**: the grid draws or filters on it for any kind of row that
+   has one.
+7. **Diff**: tells whether the row changed.
+8. **Terms**: the search terms the row supplies, kept so the index can
+   tell whether they changed.
+
+`every_column_gives_its_reason` fails when the list and the table
+differ. It cannot show that a statement really sorts or walks by the
+column; the reviewer checks that. A value that is only ever matched,
+never shown or sorted, is a search term, not a column: a Notion
+comment's page is a `Container` term its render supplies, and
+`notion_page:` finds the page's rows by walking down from the page's
+node.
 
 ## Column conventions
 
@@ -603,21 +634,21 @@ and a diff group's Browse opens on `source:<group> -change:unchanged`
 (`ui/src/config/browsePresets.ts`). How the rows are made:
 [parse and render § "Rendering the delta itself"](data_architecture_parse_and_render.md#rendering-the-delta-itself).
 
-### `image`, `latitude`, `longitude`
+### `image`
 
 `image` names the picture a row shows, as a `datalib:` name
 (`datalib:photo/<uuid>`), never an address: the UI asks which applet
 serves the name's kind and draws the thumbnail from it, so moving the
 bytes moves no row. The search grid's Picture column (column type
-`image`) is hidden until a row in the results has one. `latitude` and
-`longitude` are where the thing was, in degrees. All three are null on
+`image`) is hidden until a row in the results has one. It is null on
 every row but a Lightroom photo's.
 
 ### `h3`
 
-The finest [H3](https://h3geo.org) cell holding `latitude` and
-`longitude`, as an integer, which the builder sets from `.geo(…)`: a
-render gives a row a location and nothing else. `place:<cell>` and
+The finest [H3](https://h3geo.org) cell holding where the thing was, as
+an integer, which the builder sets from the latitude and longitude a
+render hands `.geo(…)`; the row keeps no other copy of them, and a
+photo's own coordinates are in its `NormalizedPhoto` (`source_photos`). `place:<cell>` and
 `near:<cell>` are ranges of this one indexed column, at any resolution
 (`datalib-step help search`).
 

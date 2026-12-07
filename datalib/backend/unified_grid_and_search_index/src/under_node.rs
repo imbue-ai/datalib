@@ -1,5 +1,6 @@
 //! The keys that keep a node of the tree and every row under it, however
-//! deep: `datalib_node_id:<uuid>` names the node, `subject:<name>` a
+//! deep: `datalib_node_id:<uuid>` names the node (`notion_page:` is the
+//! same key, kept because people type it on a page), `subject:<name>` a
 //! document by its name, and `channel:`, `project:`, `org:`,
 //! `account:` and `calendar:` a node of a kind that key finds (`datalib_schema::kinds::NodeKey`). Every node is a grid row and
 //! every other row's parent is a node, so the rows under the nodes a key
@@ -25,7 +26,7 @@ pub enum Under {
 /// The key `key` is, when it is one of these.
 pub fn key(key: &str) -> Option<Under> {
     match key {
-        "datalib_node_id" | "datalib_document_id" => Some(Under::Id),
+        "datalib_node_id" | "datalib_document_id" | "notion_page" => Some(Under::Id),
         "subject" | "conversation" => Some(Under::Subject),
         "org_name" => Some(Under::Key(NodeKey::Org)),
         _ => NodeKey::parse(key).map(Under::Key),
@@ -34,11 +35,13 @@ pub fn key(key: &str) -> Option<Under> {
 
 /// The keys, as the search bar names them.
 pub fn names() -> impl Iterator<Item = &'static str> {
-    ["datalib_node_id", "subject"].into_iter().chain(
-        <NodeKey as strum::VariantArray>::VARIANTS
-            .iter()
-            .map(|k| k.as_str()),
-    )
+    ["datalib_node_id", "notion_page", "subject"]
+        .into_iter()
+        .chain(
+            <NodeKey as strum::VariantArray>::VARIANTS
+                .iter()
+                .map(|k| k.as_str()),
+        )
 }
 
 /// The names of the nodes `under` starts from that hold the `LIKE`
@@ -133,6 +136,7 @@ mod tests {
         );
         assert_eq!(key("channel"), Some(Under::Key(NodeKey::Channel)));
         assert_eq!(key("datalib_document_id"), Some(Under::Id));
+        assert_eq!(key("notion_page"), Some(Under::Id));
         assert_eq!(key("project"), Some(Under::Key(NodeKey::Project)));
         assert_eq!(key("org_name"), Some(Under::Key(NodeKey::Org)));
         assert_eq!(key("calendar"), Some(Under::Key(NodeKey::Calendar)));

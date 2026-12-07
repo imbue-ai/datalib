@@ -32,7 +32,6 @@ use serde::{Deserialize, Serialize};
     index = "grid_rows_by_touched:touched_at_utc,is_document,uuid",
     index = "grid_rows_by_source_id:source_id,touched_at_utc,is_document,uuid",
     index = "grid_rows_by_kind:kind,touched_at_utc,is_document,uuid,source_id",
-    index = "grid_rows_by_notion_page:notion_page_uuid,touched_at_utc,is_document,uuid",
     index = "grid_rows_by_diff_status:diff_status,touched_at_utc,is_document,uuid,source_id",
     index = "grid_rows_by_upstream_id:upstream_id,touched_at_utc,is_document,uuid",
     // Its last two columns are what a search narrowed to documents reads,
@@ -195,10 +194,6 @@ pub struct GridRow {
     /// with no stable public link.
     #[col(sql = "VARCHAR(1024)")]
     pub source_url: Option<String>,
-    /// The commit this row is anchored to — head SHA at ingest for a PR/MR,
-    /// the reviewed commit for a diff comment.
-    #[col(sql = "VARCHAR(64)")]
-    pub git_sha: Option<String>,
     /// The key `uuid` was minted from: the upstream's own id for the
     /// record, verbatim, where it has one (a Slack `ts`, a Message-ID, a
     /// CTS URN); the key datalib chose where it composes the row (a period
@@ -237,14 +232,6 @@ pub struct GridRow {
     /// This is data, and must not be prettified.
     #[col(sql = "VARCHAR(96)")]
     pub upstream_account: Option<String>,
-    /// Notion only. The datalib id of the page this row lives in, so the
-    /// grid can filter every row in a document. Equals `uuid` for page rows.
-    #[col(sql = "VARCHAR(96)", search = "notion_page", uuid)]
-    pub notion_page_uuid: Option<String>,
-    /// Notion only. The block this row is anchored to — the heading block,
-    /// or the block a discussion hangs off. Null for page-level rows.
-    #[col(sql = "VARCHAR(96)")]
-    pub notion_block_uuid: Option<String>,
     /// FK into `documents`: every rendered document gets a row there, and
     /// every grid row inside that document points at it. Many-to-one,
     /// because a provider may shard one conversation across documents
@@ -312,15 +299,11 @@ pub struct GridRow {
     /// Null on a row with no picture of its own.
     #[col(sql = "VARCHAR(160)")]
     pub image: Option<String>,
-    /// Where the thing the row describes was, in degrees (WGS 84): a
-    /// photo's GPS fix. Null when the source does not say.
-    #[col(sql = "REAL")]
-    pub latitude: Option<f64>,
-    #[col(sql = "REAL")]
-    pub longitude: Option<f64>,
-    /// The finest H3 cell holding (`latitude`, `longitude`), as an
-    /// integer: a cell at any resolution is a range of this column
-    /// (`datalib_h3`). Set by the builder from those two, never by hand.
+    /// The finest H3 cell holding where the thing the row describes was (a
+    /// photo's GPS fix), as an integer: a cell at any resolution is a range
+    /// of this column (`datalib_h3`). Set by the builder from the latitude
+    /// and longitude it is given (`GridRowBuilder::geo`), never by hand;
+    /// the row keeps no other copy of them.
     #[col(sql = "INTEGER")]
     pub h3: Option<i64>,
     /// Set where the row is a data node, a container other rows sit under
@@ -342,4 +325,100 @@ pub struct GridRow {
     /// A person browses or filters by the node.
     #[col(sql = "INTEGER DEFAULT 0")]
     pub is_place: bool,
+}
+
+/// Why a column is on the row rather than in a search term, a typed table
+/// beside it or the row's document (`docs/dev/grid_rows.md` §"Why each
+/// column is on the row"). A column that has none of these reasons does
+/// not belong on the row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnReason {
+    /// Names the row, or is part of the recipe its `uuid` is minted from,
+    /// so the row can be taken back to its source.
+    Identity,
+    /// A statement sorts the rows by it.
+    Order,
+    /// A search key reads a range of it off an index.
+    Range,
+    /// Where the row sits: what a statement walks the tree by.
+    Tree,
+    /// What the row is as a node of the tree: a statement finds the node
+    /// by it, or reads how the node's children are read.
+    Node,
+    /// The grid draws it, or filters on it, for any kind of row that has
+    /// one.
+    Drawn,
+    /// Tells whether the row changed: a diff group's, or the hash the
+    /// index and doltlite compare.
+    Diff,
+    /// The search terms the row supplies, kept on it so the index can tell
+    /// whether they changed and read them back.
+    Terms,
+}
+
+/// Every column of `grid_rows` with its reason; `every_column_gives_its_reason`
+/// fails when this and the table differ. The test cannot show that a
+/// statement sorts or walks by a column: a reviewer checks that.
+pub const COLUMN_REASONS: &[(&str, ColumnReason)] = {
+    use ColumnReason::*;
+    &[
+        ("uuid", Identity),
+        ("provider", Identity),
+        ("kind", Drawn),
+        ("source_label", Drawn),
+        ("created_at", Order),
+        ("created_at_utc", Order),
+        ("modified_at", Order),
+        ("modified_at_utc", Order),
+        ("touched_at", Range),
+        ("touched_at_utc", Range),
+        ("is_document", Tree),
+        ("author", Drawn),
+        ("author_handle", Drawn),
+        ("email", Drawn),
+        ("phone", Drawn),
+        ("name", Node),
+        ("parent_uuid", Tree),
+        ("sort_key", Order),
+        ("read_uuid", Tree),
+        ("place_uuid", Tree),
+        ("message_index", Order),
+        ("preview", Drawn),
+        ("body_hash_blake3", Diff),
+        ("source_id", Identity),
+        ("source_url", Drawn),
+        ("upstream_id", Identity),
+        ("upstream_entity_kind", Identity),
+        ("upstream_account", Identity),
+        ("document_uuid", Tree),
+        ("byte_size", Drawn),
+        ("item_count", Drawn),
+        ("diff_status", Diff),
+        ("diff_changed_columns", Diff),
+        ("supplied_terms", Terms),
+        ("people", Terms),
+        ("image", Drawn),
+        ("h3", Range),
+        ("owner_uuid", Node),
+        ("search_key", Node),
+        ("read_together", Node),
+        ("is_place", Node),
+    ]
+};
+
+#[cfg(test)]
+mod column_reason_tests {
+    use super::*;
+
+    /// A column added to `GridRow` fails here until it gives its reason,
+    /// and a column dropped fails until its reason goes with it.
+    #[test]
+    fn every_column_gives_its_reason() {
+        let mut listed: Vec<&str> = COLUMN_REASONS.iter().map(|(c, _)| *c).collect();
+        let (_, columns) = COLUMNS[0];
+        let mut columns = columns.to_vec();
+        listed.sort_unstable();
+        columns.sort_unstable();
+        assert_eq!(listed, columns);
+    }
 }

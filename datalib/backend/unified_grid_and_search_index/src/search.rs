@@ -143,9 +143,6 @@ pub struct SearchRow {
     /// LinkedIn post, …); empty when the producer set none. The grid's
     /// "Open source" action follows it.
     pub source_url: String,
-    /// For Notion rows: the page-level UUID the row belongs to. Empty
-    /// otherwise. Used by right-click "Filter by Notion Page".
-    pub notion_page_uuid: String,
     /// The upstream's own id for this entity, verbatim from the
     /// `upstream_id` grid_rows column. Empty when the producer
     /// didn't set one (a provider not yet ported onto `datalib_id`).

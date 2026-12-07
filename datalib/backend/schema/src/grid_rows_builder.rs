@@ -182,12 +182,9 @@ pub struct GridRowBuilder {
     message_index: Option<i64>,
     body: String,
     source_url: Option<String>,
-    git_sha: Option<String>,
     upstream_id: Option<String>,
     upstream_entity_kind: Option<String>,
     upstream_account: Option<String>,
-    notion_page_uuid: Option<String>,
-    notion_block_uuid: Option<String>,
     document_uuid: Option<String>,
     parent_uuid: Option<String>,
     sort_key: Option<String>,
@@ -265,12 +262,9 @@ impl GridRowBuilder {
     opt_setter!(phone);
     opt_setter!(name);
     opt_setter!(source_url);
-    opt_setter!(git_sha);
     opt_setter!(upstream_id);
     opt_setter!(upstream_entity_kind);
     opt_setter!(upstream_account);
-    opt_setter!(notion_page_uuid);
-    opt_setter!(notion_block_uuid);
     opt_setter!(document_uuid);
     opt_setter!(parent_uuid);
     opt_setter!(read_uuid);
@@ -316,7 +310,8 @@ impl GridRowBuilder {
     }
     opt_setter!(image);
 
-    /// Where the thing was: latitude and longitude, in degrees.
+    /// Where the thing was, as latitude and longitude in degrees: the row
+    /// keeps the finest H3 cell holding it (`h3`), not the two numbers.
     pub fn geo(mut self, v: impl Into<Option<(f64, f64)>>) -> Self {
         self.geo = v.into();
         self
@@ -465,12 +460,9 @@ impl GridRowBuilder {
             body_hash_blake3: body_hash_blake3(&self.body),
             source_id: None,
             source_url: self.source_url,
-            git_sha: self.git_sha,
             upstream_id: self.upstream_id,
             upstream_entity_kind: self.upstream_entity_kind,
             upstream_account: self.upstream_account,
-            notion_page_uuid: self.notion_page_uuid,
-            notion_block_uuid: self.notion_block_uuid,
             document_uuid: self.document_uuid,
             byte_size: self.byte_size,
             item_count: self.item_count,
@@ -480,8 +472,6 @@ impl GridRowBuilder {
             supplied_terms: None,
             people: None,
             image: self.image,
-            latitude: self.geo.map(|(lat, _)| lat),
-            longitude: self.geo.map(|(_, lng)| lng),
             h3: self
                 .geo
                 .and_then(|(lat, lng)| datalib_h3::locate(lat, lng))
