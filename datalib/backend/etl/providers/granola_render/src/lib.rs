@@ -1,5 +1,5 @@
 //! The render half of the `granola` provider: one document per meeting,
-//! its summary, your notes and its transcript, and their `grid_rows`.
+//! its summary, your notes and its transcript, and their `datalib_nodes`.
 //! The download half is [`datalib_etl_granola`]; what becomes what is
 //! TRANSLATE.md.
 

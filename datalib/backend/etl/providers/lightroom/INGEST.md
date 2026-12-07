@@ -19,7 +19,8 @@ there.
 The result is an incremental, versioned backup that costs one pass over
 the catalog per run and stores only what actually changed, with every
 prior state still queryable. Its `render_markdown` step makes a grid
-row per photo and video, and no markdown; see [Rendering](#rendering).
+row per photo and video, and a document summarizing it that search
+reads; see [Rendering](#rendering).
 
 [`CASE_STUDY.md`](CASE_STUDY.md) tells the story of this provider with
 measurements, from first principles: what Lightroom and doltlite are,
@@ -902,8 +903,10 @@ range; a Lightroom catalog (tens of MB) is nowhere near that.
 
 ## Rendering
 
-`lightroom_render` makes one grid row per image and writes no markdown;
-the `photos` applet draws the picture. How a photo's time gets its
+`lightroom_render` makes one grid row per image, and one document whose
+one section lists its title, caption, file, time taken, keywords,
+people, albums, place and rating; the keyword index and the embeddings
+read that section, and the `photos` applet draws the picture. How a photo's time gets its
 offset: [How Lightroom keeps a capture
 time](#how-lightroom-keeps-a-capture-time). What it reads: [Where a
 photo's facts are](#where-a-photos-facts-are) below, and the crate's

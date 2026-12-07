@@ -112,7 +112,7 @@ def main() -> int:
     args.index_out.unlink(missing_ok=True)
     with sqlite3.connect(f"file:{index}?mode=ro", uri=True) as src:
         (rows,) = src.execute(
-            "SELECT COUNT(*) FROM grid_rows WHERE source_id = ?", (args.id,)
+            "SELECT COUNT(*) FROM datalib_nodes WHERE source_id = ?", (args.id,)
         ).fetchone()
         if rows == 0:
             print(f"[sync_one_source] {args.id} left no rows in the index", flush=True)

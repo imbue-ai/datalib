@@ -3,8 +3,8 @@
 //! node for each database and page this source does not mirror that a
 //! mirrored page is under.
 
+pub mod datalib_nodes;
 mod enhanced;
-pub mod grid_rows;
 pub mod parse;
 pub mod people;
 // `render/render.rs` inside `render/` is the repo-wide stage layout, not

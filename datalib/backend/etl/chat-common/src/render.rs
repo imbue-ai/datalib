@@ -6,8 +6,8 @@ use std::collections::HashMap;
 
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::edges::{EdgeKind, EdgeRow};
-use datalib_schema::filings::FilingRow;
 use datalib_schema::kinds::Kind;
+use datalib_schema::node_filings::FilingRow;
 use datalib_schema::sections::{AddressRole, Addressee, ItemForm, Reaction};
 
 /// Default `upstream_entity_kind` for a chat/thread-level row — the
@@ -102,7 +102,7 @@ use datalib_etl_render::item::{self, Item};
 use datalib_etl_render::message::{chip_link, timestamp_html};
 use datalib_etl_render::section::{msg_class, Section};
 use datalib_etl_render::title::{first_line, first_line_name, Title};
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
 use datalib_schema::row_images::RowImage;
@@ -140,19 +140,19 @@ pub enum TextFormat {
 pub struct RenderProfile {
     /// The value of the markdown's `provider:` frontmatter key.
     pub provider: Provider,
-    /// The `source_label` column on every grid_row this provider
+    /// The `source_label` column on every datalib_node this provider
     /// emits. Beeper sets this to a composite like `"Beeper:Signal"`;
     /// Signal/WhatsApp set it to plain `"Signal"` / `"WhatsApp"`.
     pub source_label: String,
-    /// Discriminator for chat-level grid_rows (e.g. `"Signal Chat"`,
+    /// Discriminator for chat-level datalib_nodes (e.g. `"Signal Chat"`,
     /// `"WhatsApp Chat"`, `"Beeper Signal Chat"`).
     pub chat_kind: Kind,
-    /// Discriminator for message-level grid_rows.
+    /// Discriminator for message-level datalib_nodes.
     pub message_kind: Kind,
-    /// Discriminator for reaction-level grid_rows. Reactions get their
+    /// Discriminator for reaction-level datalib_nodes. Reactions get their
     /// own rows so search can find them by emoji content.
     pub reaction_kind: Kind,
-    /// `grid_rows.upstream_entity_kind` for this profile's chat-level
+    /// `datalib_nodes.upstream_entity_kind` for this profile's chat-level
     /// rows — the `entity_kind` component of the `datalib_id` recipe
     /// that minted their `uuid`.
     pub chat_entity_kind: &'static str,
@@ -163,7 +163,7 @@ pub struct RenderProfile {
     pub stamp_precision: RecordStampPrecision,
     /// Each provider bumps its own render version when its render
     /// layer changes meaningfully (column changes, item-shape changes,
-    /// new field on grid_rows). The chat-common renderer stamps this
+    /// new field on datalib_nodes). The chat-common renderer stamps this
     /// into the store so a re-run knows to invalidate stale docs.
     pub render_version: u32,
     /// What every item's `text` is.
@@ -435,7 +435,7 @@ fn render_one(
     };
 
     let mut problems: Vec<ProblemRow> = Vec::new();
-    let mut rows = build_grid_rows(profile, chat, doc, &chat_title, source_id, &mut problems);
+    let mut rows = build_datalib_nodes(profile, chat, doc, &chat_title, source_id, &mut problems);
     put_people_and_terms(chat, doc, &mut rows);
     let tree = tree_of(profile, chat, doc, source_id);
     place_rows(&mut rows, &doc.document_uuid, &tree);
@@ -508,7 +508,7 @@ fn link_attachments(doc: &NormalizedDoc, files: &Files<'_>) -> NormalizedDoc {
 /// The images the document's messages carry whose bytes a blob store
 /// holds, by the type the store gives them, each under the message's row.
 /// A part of a stored message (an email's attachment) is not one yet.
-fn carried_images(doc: &NormalizedDoc, blobs: &BlobBundle, rows: &[GridRow]) -> Vec<RowImage> {
+fn carried_images(doc: &NormalizedDoc, blobs: &BlobBundle, rows: &[DatalibNode]) -> Vec<RowImage> {
     let row_uuids: std::collections::HashSet<&str> = rows.iter().map(|r| r.uuid.as_str()).collect();
     let mut out: Vec<RowImage> = doc
         .items
@@ -802,7 +802,7 @@ fn render_item(
 
     if item.kind == ItemKind::System {
         // Kept visible as one small line, without dominating the
-        // transcript; left out of the grid row's text (build_grid_rows).
+        // transcript; left out of the grid row's text (build_datalib_nodes).
         let summary = item
             .system_note
             .as_deref()
@@ -1124,7 +1124,7 @@ fn filed(chat: &NormalizedChat, md: &str, data_nodes: &mut Vec<DataNodeRow>) -> 
 
 /// The document's own row where the document sits; every other row, a
 /// message or a reaction, inside it.
-fn place_rows(rows: &mut [GridRow], document_uuid: &str, tree: &Tree) {
+fn place_rows(rows: &mut [DatalibNode], document_uuid: &str, tree: &Tree) {
     for row in rows {
         if row.uuid == document_uuid {
             row.set_node(&tree.own);
@@ -1159,15 +1159,15 @@ fn reply_edges(doc: &NormalizedDoc) -> Vec<EdgeRow> {
         .collect()
 }
 
-fn build_grid_rows(
+fn build_datalib_nodes(
     profile: &RenderProfile,
     chat: &NormalizedChat,
     doc: &NormalizedDoc,
     chat_title: &str,
     source_id: &str,
     problems: &mut Vec<ProblemRow>,
-) -> Vec<GridRow> {
-    let mut rows: Vec<GridRow> = Vec::with_capacity(1 + doc.items.len());
+) -> Vec<DatalibNode> {
+    let mut rows: Vec<DatalibNode> = Vec::with_capacity(1 + doc.items.len());
 
     // The document row brackets the render unit: created at the earliest
     // *real* stamp in it, modified at the latest — a reaction counts, it
@@ -1202,7 +1202,7 @@ fn build_grid_rows(
     let bodies: Vec<String> = doc.items.iter().map(message_body).collect();
 
     rows.extend(
-        GridRow::builder()
+        DatalibNode::builder()
             .uuid(doc.document_uuid.clone())
             .provider(profile.provider)
             .kind(profile.chat_kind)
@@ -1260,7 +1260,7 @@ fn build_grid_rows(
             )
         }));
         rows.extend(
-            GridRow::builder()
+            DatalibNode::builder()
                 .uuid(item.message_uuid.clone())
                 .provider(profile.provider)
                 // Per-item role override (ChatGPT/Claude) or the profile default.
@@ -1313,7 +1313,7 @@ fn build_grid_rows(
 /// it showed beside each, as its row's `people`, and where it is filed as
 /// its search terms. The document's own row names who the conversation is
 /// with as its people, and who took part as its terms.
-fn put_people_and_terms(chat: &NormalizedChat, doc: &NormalizedDoc, rows: &mut [GridRow]) {
+fn put_people_and_terms(chat: &NormalizedChat, doc: &NormalizedDoc, rows: &mut [DatalibNode]) {
     let participants = {
         let kept: std::collections::HashSet<&str> = rows.iter().map(|r| r.uuid.as_str()).collect();
         participants(doc, &kept)
@@ -1475,8 +1475,8 @@ fn reaction_row(
     r: &crate::types::NormalizedReaction,
     source_id: &str,
     problems: &mut Vec<ProblemRow>,
-) -> Option<GridRow> {
-    GridRow::builder()
+) -> Option<DatalibNode> {
+    DatalibNode::builder()
         .uuid(r.reaction_uuid.clone())
         .provider(profile.provider)
         .kind(profile.reaction_kind)
@@ -1606,9 +1606,9 @@ mod tests {
             .collect()
     }
 
-    fn rows_of(profile: &RenderProfile, chat: &NormalizedChat) -> Vec<GridRow> {
+    fn rows_of(profile: &RenderProfile, chat: &NormalizedChat) -> Vec<DatalibNode> {
         let mut problems = Vec::new();
-        let rows = build_grid_rows(
+        let rows = build_datalib_nodes(
             profile,
             chat,
             &chat.render_units[0],
@@ -2309,7 +2309,7 @@ mod tests {
         chat.render_units[0].items[0].message_uuid = String::new();
 
         let mut problems = Vec::new();
-        let rows = build_grid_rows(
+        let rows = build_datalib_nodes(
             &profile,
             &chat,
             &chat.render_units[0],
@@ -2337,7 +2337,7 @@ mod tests {
         let p = &problems[0];
         assert_eq!(p.outcome, Outcome::Dropped);
         assert_eq!(p.severity, Severity::Error);
-        assert_eq!(p.stage, Stage::GridRow);
+        assert_eq!(p.stage, Stage::DatalibNode);
         assert_eq!(p.source_id, "test_source");
         assert_eq!(
             p.scope_key, chat.render_units[0].document_uuid,
@@ -2375,7 +2375,7 @@ mod tests {
         assert_eq!(ms, None);
         assert_eq!(item.problems.len(), 1);
         let mut problems = Vec::new();
-        build_grid_rows(
+        build_datalib_nodes(
             &profile,
             &chat,
             &chat.render_units[0],
@@ -2417,7 +2417,7 @@ mod tests {
         chat.render_units[0].items[0].message_uuid = String::new();
         let mut a = Vec::new();
         let mut b = Vec::new();
-        build_grid_rows(
+        build_datalib_nodes(
             &profile,
             &chat,
             &chat.render_units[0],
@@ -2425,7 +2425,7 @@ mod tests {
             "test_source",
             &mut a,
         );
-        build_grid_rows(
+        build_datalib_nodes(
             &profile,
             &chat,
             &chat.render_units[0],
@@ -2712,7 +2712,8 @@ mod tests {
         let rows = rows_of(&profile, &chat);
         assert!(
             rows.iter()
-                .any(|r| r.body_hash_blake3 == datalib_schema::grid_rows::body_hash_blake3(&typed)),
+                .any(|r| r.body_hash_blake3
+                    == datalib_schema::datalib_nodes::body_hash_blake3(&typed)),
             "the grid's text is the text as typed"
         );
     }
@@ -2774,7 +2775,8 @@ mod tests {
             docs[0]
                 .rows
                 .iter()
-                .any(|r| r.body_hash_blake3 == datalib_schema::grid_rows::body_hash_blake3(typed)),
+                .any(|r| r.body_hash_blake3
+                    == datalib_schema::datalib_nodes::body_hash_blake3(typed)),
             "the grid's text is the text as typed"
         );
     }
@@ -3412,7 +3414,7 @@ mod tests {
     }
 
     #[test]
-    fn chat_source_url_surfaces_in_title_and_chat_grid_row() {
+    fn chat_source_url_surfaces_in_title_and_chat_datalib_node() {
         let profile = RenderProfile {
             provider: Provider::Test,
             source_label: "Test".to_string(),
@@ -3561,7 +3563,7 @@ mod tests {
     }
 
     #[test]
-    fn per_message_source_url_surfaces_in_header_and_grid_row() {
+    fn per_message_source_url_surfaces_in_header_and_datalib_node() {
         let profile = RenderProfile {
             provider: Provider::Test,
             source_label: "Test".to_string(),
@@ -3603,7 +3605,7 @@ mod tests {
     }
 
     #[test]
-    fn kind_label_overrides_message_kind_in_grid_row() {
+    fn kind_label_overrides_message_kind_in_datalib_node() {
         let profile = RenderProfile {
             provider: Provider::Test,
             source_label: "Test".to_string(),
@@ -3675,7 +3677,7 @@ mod tests {
     fn chat_row_is_the_document_and_brackets_the_render_unit() {
         let profile = test_profile();
         let rows = rows_of(&profile, &mk_chat());
-        let docs: Vec<&GridRow> = rows.iter().filter(|r| r.is_document).collect();
+        let docs: Vec<&DatalibNode> = rows.iter().filter(|r| r.is_document).collect();
         assert_eq!(docs.len(), 1, "{rows:?}");
         let chat = docs[0];
         assert_eq!(chat.kind, profile.chat_kind);

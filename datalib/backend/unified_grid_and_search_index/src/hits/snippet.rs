@@ -12,7 +12,7 @@ pub fn display_snippet(raw: &str) -> String {
         .filter(|line| !line.starts_with("@@ "))
         .filter_map(readable)
         .collect();
-    datalib_schema::grid_rows::preview(&kept.join("\n"))
+    datalib_schema::datalib_nodes::preview(&kept.join("\n"))
 }
 
 /// A front-matter field says only its title; any other line is the

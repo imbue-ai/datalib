@@ -1,9 +1,9 @@
-# `grid_rows` — the union table behind the grid
+# `datalib_nodes` — the union table behind the grid
 
 The grid shows one row per displayable thing in the mirror: a
 conversation, a message, a content block, a PR, a page, a channel.
 Every source's render writes a denormalized
-projection of its records into one table, **`grid_rows`**, and the
+projection of its records into one table, **`datalib_nodes`**, and the
 `unified_grid_and_search_index` applet reads it with one query and no
 per-provider branches.
 
@@ -34,8 +34,8 @@ rows are built in Rust with the rest of the render code.
 
 ## Source of truth
 
-The hand-written `GridRow` struct in
-`datalib/backend/schema/src/grid_rows.rs` defines the row shape; there
+The hand-written `DatalibNode` struct in
+`datalib/backend/schema/src/datalib_nodes.rs` defines the row shape; there
 is no codegen step. Each field carries:
 
 - `#[col(sql = "…")]` — the portable DDL type. Nullability is inferred
@@ -57,7 +57,7 @@ side (`SearchRow` in `datalib/ui/src/api.ts`) is kept by hand.
 ## Producer side
 
 A source's render crate (`datalib/backend/etl/providers/<p>_render/`)
-builds its rows with `GridRow::builder()`, most of them through a
+builds its rows with `DatalibNode::builder()`, most of them through a
 shared layer: `chat-common` for every chat-shaped source,
 `contact-common`, `calendar-common`, `forge-render-common` (GitHub,
 GitLab) and `timeseries_render`. It writes them into the source's own
@@ -113,13 +113,13 @@ into `SearchRow`s, with `preview` as the Contents cell. The order is
 newest first: `touched_at_utc` descending, a document row ahead of the
 rows inside it at the same moment.
 
-The keys the search bar takes are declared on `GridRow`'s own columns
+The keys the search bar takes are declared on `DatalibNode`'s own columns
 (`#[col(…, search = "source", alias = "source_id")]`, and `search(order =
 …, range = …, ranked)` on the struct; `datalib/backend/etl/macros/README.md`
 §"Searched tables" in the repo). The derive turns them into a
 `SearchTable` (`datalib_query::table`) that the `WHERE`, the order and
 the grouping are all built from. The grid's own column ids
-(`source_ref`, `snippet`) map onto `grid_rows` columns in
+(`source_ref`, `snippet`) map onto `datalib_nodes` columns in
 `unified_grid_and_search_index/src/grid_columns.rs`.
 
 Every request reads inside one read transaction on a read-only
@@ -127,8 +127,8 @@ connection (`DoltRepo::pinned`), so it sees one state of the index.
 Which index answers which key, and how SQLite is made to use it, is in
 [`search.md`](search.md) §"The indexes".
 
-Free text never reaches `grid_rows`' SQL: the applet works out what the
-query's filters keep first, as `grid_rows` row ids read from the
+Free text never reaches `datalib_nodes`' SQL: the applet works out what the
+query's filters keep first, as `datalib_nodes` row ids read from the
 indexes alone (`db::matching_sql`), ranks the words among those in the
 search index, by their words and by their meaning, maps the hits to rows
 by their document's id (`document_uuid`), and shows each hit's own
@@ -141,10 +141,12 @@ which the grid shows as a note rather than an error.
 
 From a checkout:
 
-1. Add the field to the `GridRow` struct in
-   `datalib/backend/schema/src/grid_rows.rs`, with a `#[col(sql = "…")]`
-   portable type and a doc comment saying what it means, and a setter
-   on `GridRowBuilder` (`schema/src/grid_rows_builder.rs`).
+1. Add the field to the `DatalibNode` struct in
+   `datalib/backend/schema/src/datalib_nodes.rs`, with a `#[col(sql = "…")]`
+   portable type and a doc comment saying what it means, give it its
+   reason in `COLUMN_REASONS` beside it (§"Why each column is on the
+   row"), and add a setter on `DatalibNodeBuilder`
+   (`schema/src/datalib_nodes_builder.rs`).
 2. Fill it where rows are built: the shared layers named under
    "Producer side", and the render crates that build rows themselves
    (baby_connect, garmin, google_drive, lightroom, linkedin, markdown,
@@ -152,7 +154,7 @@ From a checkout:
    lightroom fills some of its rows from another).
 3. Update `unified_grid_and_search_index/src/dolt_repo.rs` — both the
    `SEARCH_ROW_COLUMNS` list and `search_row_from`, which name columns
-   by `GridRowColumn` — and `SearchRow` in `unified_grid_and_search_index/src/search.rs`
+   by `DatalibNodeColumn` — and `SearchRow` in `unified_grid_and_search_index/src/search.rs`
    if the column should reach the API.
 4. If it should be a grid column, add it to the `SearchRow` type in
    `datalib/ui/src/api.ts` and declare it in `columns()` in
@@ -161,7 +163,7 @@ From a checkout:
    draws them by type (`cards/typedColumns.ts`, over the renderers in
    `cards/cellRenderers.ts`); a width or a hover the type cannot know
    goes in `GridCard`'s `columnOverrides`. Map its id to the
-   `grid_rows` column it sorts and filters by in `GridColumn::backing`
+   `datalib_nodes` column it sorts and filters by in `GridColumn::backing`
    (`unified_grid_and_search_index/src/grid_columns.rs`), and give that column `search`
    on its `#[col]` so Keep only, Exclude and dropping it on the search
    bar work; `every_filter_key_is_served_by_an_index` then fails until
@@ -170,7 +172,7 @@ From a checkout:
    label: add it to `clean_row` (`etl/render/src/names.rs`), which
    strips its bidi controls as the document is stored, or add it to
    that file's `KEPT` list as an id, a path, a stamp or a body.
-   `every_grid_row_string_is_cleaned_or_kept` fails until it is one or
+   `every_datalib_node_string_is_cleaned_or_kept` fails until it is one or
    the other.
 6. Rebuild the fixture: `bazelisk build //tests/fixtures:ingested_tng`.
 
@@ -193,7 +195,7 @@ From a checkout:
    (`<p>`, `<p>_render`, `<p>_config`; `AGENTS.md` §"Ingest and render
    are separate crates" in the repo), a `Provider` variant
    (`schema/src/providers.rs`) and an `IdNamespace` variant
-   (`datalib/backend/id/src/lib.rs`). The render crate emits `GridRow`s
+   (`datalib/backend/id/src/lib.rs`). The render crate emits `DatalibNode`s
    with the right `provider` / `kind` / `source_label` — through a
    shared layer where one fits — and hands each finished document to
    `ctx.emit_doc`.
@@ -207,6 +209,35 @@ From a checkout:
    their `inputs`").
 3. Give it an icon and a catalog entry (`datalib/ui/src/assets/README.md`)
    — the query path itself does not change.
+
+## Why each column is on the row
+
+A fact about a row lives on the row only when a statement needs it
+there; otherwise it is a search term the render supplies
+(`supplied_terms`), a typed table keyed by the row's uuid
+(`source_photos`), or text in the row's document. `COLUMN_REASONS` in
+`schema/src/datalib_nodes.rs` gives every column one reason from a closed
+set, `ColumnReason`:
+
+1. **Identity**: names the row, or is part of the recipe its `uuid` is
+   minted from (§"`uuid` and the backpointer").
+2. **Order**: a statement sorts by it.
+3. **Range**: a search key reads a range of it off an index.
+4. **Tree**: where the row sits, which a statement walks.
+5. **Node**: what the row is as a node, which a statement finds it by.
+6. **Drawn**: the grid draws or filters on it for any kind of row that
+   has one.
+7. **Diff**: tells whether the row changed.
+8. **Terms**: the search terms the row supplies, kept so the index can
+   tell whether they changed.
+
+`every_column_gives_its_reason` fails when the list and the table
+differ. It cannot show that a statement really sorts or walks by the
+column; the reviewer checks that. A value that is only ever matched,
+never shown or sorted, is a search term, not a column: a Notion
+comment's page is a `Container` term its render supplies, and
+`notion_page:` finds the page's rows by walking down from the page's
+node.
 
 ## Column conventions
 
@@ -233,7 +264,7 @@ stamp, and the account each provider names are in
 writes it: a source's own in its render crate's `kinds.rs`, a kind
 several sources write in the crate they share (AGENTS.md §"Name a closed
 set of strings"). The node of the same thing takes the same constant. A label is changed in its
-one place. `kind:` compares exactly, so that `grid_rows_by_kind`
+one place. `kind:` compares exactly, so that `nodes_by_kind`
 answers it, and a label put in other capitals keeps its old spelling on
 `kinds::RESPELLED`, so a `kind:` a person typed or saved under it finds
 the new one; a label renamed outright gets no such entry. Every kind is
@@ -261,7 +292,7 @@ row inside it. Every row a document carries has a `document_uuid`, so
 this is not "has a document"; it is "opening this row opens a whole
 document rather than a place in one". A container's own row, below, has
 none and is not a document. Each renderer says so through
-`GridRowBuilder::is_document`, and a document with any number of them
+`DatalibNodeBuilder::is_document`, and a document with any number of them
 other than one fails the render (`document_row` in
 `etl/render/src/grid_index.rs`), so the flag is declared, never
 inferred. A Browse of a source opens on these rows (`is:document`).
@@ -374,7 +405,7 @@ Every row sits in a tree of **containers**: the chat, thread, channel,
 page, calendar, folder or label it lives in. A container is a **data
 node**, and a document is one kind of data node: one that has markdown.
 A render store holds its source's nodes and the grid index every
-source's, the same way: a node is a `grid_rows` row, with four columns
+source's, the same way: a node is a `datalib_nodes` row, with four columns
 no other row fills: `owner_uuid`, `search_key`, `read_together` and
 `is_place`. `owner_uuid` is null on a row that is no node, and is what
 tells the two apart. Each node is filed under its **owner**:
@@ -383,7 +414,7 @@ tells the two apart. Each node is filed under its **owner**:
    photo, under its own uuid.
 2. **A node a render emits on its own owns itself**
    (`RenderCtx::emit_containers`, `emit_node`): a folder, a label, an
-   account, a Notion database. Its owner record is its `rendered_nodes`
+   account, a Notion database. Its owner record is its `node_renders`
    row, as a document's is its `documents` row: which source and render
    unit made it, under which version; and the provider, label and, on a
    diff group's container, `diff_status` its grid row takes, which a
@@ -414,8 +445,8 @@ tells the two apart. Each node is filed under its **owner**:
    never held twice.
 5. **A node that is a row of its document is that row.** A document's
    own node, or a comment thread that is its first comment, is written
-   once, as the row: `GridRowBuilder::node` builds a row from its node,
-   and `GridRow::set_node` puts a node on a row already built.
+   once, as the row: `DatalibNodeBuilder::node` builds a row from its node,
+   and `DatalibNode::set_node` puts a node on a row already built.
    `RenderedDocument::data_nodes` holds only the nodes that are none of
    its rows, and a store refuses a document that carries a node there
    beside a row of the same uuid (`grid_index/page.rs`).
@@ -440,11 +471,11 @@ past a `(sort_key, uuid)` pair and a null in that comparison would put
 the place on no page. A container that is also a row of its document (a
 thread, a chat) takes that row's sort key unless its renderer gave it
 one. The Library tree's route lists the places in a place in that
-order ([the route](../user/applets.md#places)), off `grid_rows_places`,
+order ([the route](../user/applets.md#places)), off `nodes_that_are_places`,
 a partial index over the rows with `is_place = 1`, which only the grid
 index has (`data_nodes::TREE_INDEXES`). The keys that walk down the tree
 (`channel:`, `subject:`, `datalib_node_id:`) find the rows whose parent a
-container is off `grid_rows_by_parent` (`data_nodes::UNDER_INDEXES`).
+container is off `nodes_by_parent` (`data_nodes::UNDER_INDEXES`).
 Their clause is an `OR` of the row's own uuid and its parent, which
 SQLite answers from two indexes, so it cannot name one;
 `dolt_backend_integration`'s plan test checks it is served. A container is **read together** (what a
@@ -454,7 +485,7 @@ both; `read_uuid` and `place_uuid` are the nearest container above the
 row of each kind, so grouping by either is one column. A place lives in a
 place, and in one only. Besides its parent, a document or a container
 read together may be filed under others, an email thread under each of
-its labels: those are `filings` rows, and a place has none.
+its labels: those are `node_filings` rows, and a place has none.
 
 A document's items have two orders, and they need not agree:
 
@@ -475,7 +506,7 @@ A document's items have two orders, and they need not agree:
 The search's `at:<node>` (`unified_grid_and_search_index/src/at_node.rs`)
 reads these: the rows whose `place_uuid` the node is, those in what is
 filed under it, and its own document when it is one, off
-`grid_rows_by_place` and `grid_rows_in_document` alone.
+`nodes_by_place` and `nodes_in_document` alone.
 
 **Every container is a row.** Most are already a document's row: a
 thread or a chat is the document that holds its messages, under the
@@ -488,10 +519,10 @@ upstream id, and no author, time or text
 the document that holds the node, or when the node is emitted on its
 own, and the `unified_grid_and_search_index` step copies it into the
 index. A node that owns itself takes the `provider` and `source_label`
-its `rendered_nodes` row gives; a node a document holds takes its owner's
+its `node_renders` row gives; a node a document holds takes its owner's
 document row's. Such a row has no `document_uuid`, because it is no
 document's: it is kept while its node is, and deleted with it, by its
-owner (`grid_rows_node_rows`, in both stores). So a container's uuid
+owner (`nodes_of_no_document`, in both stores). So a container's uuid
 opens a row like any other.
 
 ### `preview`, `body_hash_blake3`
@@ -534,13 +565,13 @@ A row names its document by `document_uuid`. The document's markdown is
 kept in its source's render store under that id, and nowhere else; the
 store refuses a document holding a row of another document (`misfiled`
 in `grid_index.rs`). A search hit names its document by that id and
-finds the document's rows through `grid_rows_by_document`.
+finds the document's rows through `nodes_by_document`.
 
-`grid_rows_by_document` is a prefix of `grid_rows_in_document`, and both
-are kept on purpose. `grid_rows_in_document` is one of the search's read
+`nodes_by_document` is a prefix of `nodes_in_document`, and both
+are kept on purpose. `nodes_in_document` is one of the search's read
 indexes, which a build into an empty index, or one that rewrites a large
 share of it, drops first and makes again at its end
-(`grid_index::drop_search_indexes`). `grid_rows_by_document` stays
+(`grid_index::drop_search_indexes`). `nodes_by_document` stays
 throughout (`grid_index::DOCUMENT_LOOKUP_INDEXES`), since replacing a
 document deletes its old rows by it, and without it each document
 written during such a build would scan the table.
@@ -597,37 +628,41 @@ says a row came from a diff tree; nothing else about the row changes —
 containers carry it too: the row of each container above a change says
 how what lies under it differs, `added` or `removed` when every document
 under it was, `modified` otherwise. The search key
-`change:` reads `diff_status`; its negation keeps NULL, so
+`change:` reads `diff_status`, off `nodes_by_diff_status`, which covers
+only the rows that fill the column (`filled_index`), so a library with no
+diff group pays nothing for it. Its negation keeps NULL, so
 `-change:unchanged` over the whole grid keeps every real source's row,
 and a diff group's Browse opens on `source:<group> -change:unchanged`
 (`ui/src/config/browsePresets.ts`). How the rows are made:
 [parse and render § "Rendering the delta itself"](data_architecture_parse_and_render.md#rendering-the-delta-itself).
 
-### `image`, `latitude`, `longitude`
+### `image`
 
 `image` names the picture a row shows, as a `datalib:` name
 (`datalib:photo/<uuid>`), never an address: the UI asks which applet
 serves the name's kind and draws the thumbnail from it, so moving the
 bytes moves no row. The search grid's Picture column (column type
-`image`) is hidden until a row in the results has one. `latitude` and
-`longitude` are where the thing was, in degrees. All three are null on
+`image`) is hidden until a row in the results has one. It is null on
 every row but a Lightroom photo's.
 
 ### `h3`
 
-The finest [H3](https://h3geo.org) cell holding `latitude` and
-`longitude`, as an integer, which the builder sets from `.geo(…)`: a
-render gives a row a location and nothing else. `place:<cell>` and
+The finest [H3](https://h3geo.org) cell holding where the thing was, as
+an integer, which the builder sets from the latitude and longitude a
+render hands `.geo(…)`; the row keeps no other copy of them, and a
+photo's own coordinates are in its `NormalizedPhoto` (`source_photos`). `place:<cell>` and
 `near:<cell>` are ranges of this one indexed column, at any resolution
 (`datalib-step help search`).
 
-**A photo's document has no text.** Its render store keeps its rows and
-no markdown: the `photos` applet draws the photo from the
-`NormalizedPhoto` its document carries in `source_photos`
+**A photo is drawn by the `photos` applet.** The applet draws the photo
+from the `NormalizedPhoto` its document carries in `source_photos`
 (`datalib_photo_schema`), which the index copies whole. `/doc/<uuid>` answers such a document with its
-`image` and no text, and the document card hands it to the applet's
-card. The search index holds nothing for it, which is why a photo's
-caption is a `caption:` term.
+`image`, and the document card hands it to the applet's card. What
+search reads of it is its one section, a summary listing its title,
+caption, file, time taken, keywords, people, albums, place and rating
+(`lightroom_render/src/photo.rs::summary`): the keyword index and the
+embeddings take it as any document's text, so a caption's words are
+found by free text and no term holds them.
 
 **An image a row carries is a `row_images` row.** A message's attached
 picture or a note's embedded one is no row of its own: its document
@@ -647,8 +682,8 @@ took part in a conversation (on the document's own row), who a
 contact's card is about. A JSON array of `[kind, value]` pairs,
 sorted and each once, so an unchanged row writes the same bytes; NULL
 when there are none. A renderer sets it with
-`GridRow::set_supplied_terms` and reads it back with
-`GridRow::supplied_terms`.
+`DatalibNode::set_supplied_terms` and reads it back with
+`DatalibNode::supplied_terms`.
 
 **Nothing searches this column.** SQLite cannot index the elements of
 a JSON array. The transaction that writes a row to the grid index
@@ -678,7 +713,7 @@ are terms, not people. A JSON array of `{role, handle, name}`
 (`datalib_schema::row_people`), sorted and each once; NULL for nobody.
 Either `handle` or `name` may be missing, not both: a mention carries
 its handle alone, and a subject a source names without a handle carries
-only the name shown. chat-common writes it with `GridRow::set_people`,
+only the name shown. chat-common writes it with `DatalibNode::set_people`,
 from the same list the page's recipients line (`sections.addressed`) is
 drawn from, and the account from `NormalizedChat::account_handles`. A
 render that is not a chat names no account on its rows. Where it knows
@@ -694,13 +729,13 @@ grid index also keeps it as `row_people(row_id, role, handle, name)`,
 one line per person; the transaction that rewrites a row's terms
 rewrites its lines too, so a message added to a long chat writes only
 its own. The row's author is not a line: it is on the row's own
-columns, which `grid_rows_by_author` (and, for a number,
-`grid_rows_by_author_last_digits`) reads. The search's `names` table
+columns, which `nodes_by_author` (and, for a number,
+`nodes_by_author_last_digits`) reads. The search's `names` table
 (every name a handle was seen under), `account_handles`, who `/people`
 says a handle is where no card holds it ([`contacts.md`](contacts.md))
 and a conversation's Name chips read those lines and that index.
 
-The index keeps `people` on `grid_rows` as well as in `row_people`:
+The index keeps `people` on `datalib_nodes` as well as in `row_people`:
 the write that keeps the index current compares each row's columns to
 decide whether the row changed, and the terms writer reads a changed
 row's people back from it at the end of the pass, a part at a time.

@@ -98,7 +98,7 @@ pub enum AuthorKind {
 pub struct NormalizedReaction {
     /// Stable per-reaction UUID minted by the provider. Used as the
     /// anchor on the reaction's rendered span and as the PK of its
-    /// own grid_row.
+    /// own datalib_node.
     pub reaction_uuid: String,
     /// Who reacted, as an identifier a contact can be linked to; `None`
     /// where the provider has none for them, or the reactor is the
@@ -122,7 +122,7 @@ pub struct NormalizedReaction {
     /// upstream gave none. Used for the reaction row's `created_at` — see [`NormalizedChatItem::date_ms`]
     /// for why this is an `Option` and what `None` costs downstream.
     pub date_ms: Option<i64>,
-    /// What this reaction is upstream, for its grid_row's backpointer
+    /// What this reaction is upstream, for its datalib_node's backpointer
     /// columns. Every provider sets it; a `None` row cannot be taken
     /// back upstream and fails the fixture's round-trip check.
     pub source_ref: Option<UpstreamRef>,
@@ -189,7 +189,7 @@ impl RecipientRole {
 #[derive(Debug, Clone, Serialize)]
 pub struct NormalizedChatItem {
     /// Stable per-item UUID minted by the provider. Used as the section
-    /// anchor (`id="m-{uuid}"`) and the message-level grid_row PK.
+    /// anchor (`id="m-{uuid}"`) and the message-level datalib_node PK.
     pub message_uuid: String,
     /// The item this one answers, where the source says (a quote-reply,
     /// an email's `In-Reply-To`): its `message_uuid`. Stored as a reply
@@ -240,18 +240,18 @@ pub struct NormalizedChatItem {
     pub system_note: Option<String>,
     /// Optional public URL for this individual message (Slack message
     /// permalink, …). Surfaced as a `↗` link in the message header and
-    /// as the message-level grid_row's `source_url`. Takes precedence
+    /// as the message-level datalib_node's `source_url`. Takes precedence
     /// over an attachment-derived URL. `None` for providers with no
     /// per-message URL — the default for anything that doesn't set it.
     pub source_url: Option<String>,
-    /// Optional override for this item's grid_row `kind`. Lets a provider
+    /// Optional override for this item's datalib_node `kind`. Lets a provider
     /// distinguish per-message roles ("User Input", "LLM Response",
     /// "LLM Thinking", "Tool Call") instead of the single
     /// `RenderProfile::message_kind`. `None` → use `message_kind` — the
     /// default for anything that doesn't set it. Grid-only; doesn't change
     /// the markdown layout.
     pub kind_label: Option<datalib_schema::kinds::Kind>,
-    /// What this item is upstream, for the message-level grid_row's
+    /// What this item is upstream, for the message-level datalib_node's
     /// backpointer columns. Every provider sets it; a `None` row cannot
     /// be taken back upstream and fails the fixture's round-trip check.
     pub source_ref: Option<UpstreamRef>,
@@ -261,14 +261,14 @@ pub struct NormalizedChatItem {
     /// transcript reads as what was said with the plumbing tucked
     /// away. `false` for anything a person or an assistant actually
     /// said, which is the default for every provider that doesn't set
-    /// it. An aside still gets its own anchor and its own grid_row, but
+    /// it. An aside still gets its own anchor and its own datalib_node, but
     /// is left out of its document row's text.
     pub is_aside: bool,
     /// The branches this item sits in when the conversation was edited
     /// or regenerated, outermost first (`branches::reading_order`):
     /// empty on the branch the account last saw. The renderer folds each
     /// run of items on another branch into a collapsed `<details>`; like
-    /// an aside, such an item keeps its anchor and grid_row and is left
+    /// an aside, such an item keeps its anchor and datalib_node and is left
     /// out of its document row's text.
     pub branch: Vec<String>,
     /// The account has not read this item upstream, by the provider's
@@ -343,7 +343,7 @@ pub fn own_stamp_ms(
 }
 
 /// The upstream's own identity for one chat item, carried through to
-/// the message-level grid_row's `upstream_id` /
+/// the message-level datalib_node's `upstream_id` /
 /// `upstream_entity_kind`.
 #[derive(Debug, Clone, Serialize)]
 pub struct UpstreamRef {
@@ -424,7 +424,7 @@ pub struct NormalizedChat {
     /// Paths may share their top: one container, carried once, or not at
     /// all when it owns itself, as above.
     pub filed_under: Vec<Vec<datalib_schema::data_nodes::DataNodeRow>>,
-    /// Human-readable label that goes into the chat-level grid_row's
+    /// Human-readable label that goes into the chat-level datalib_node's
     /// `name` (and the page title when `title` is unset).
     /// E.g. "Will Riker" or "Bridge Crew".
     pub display: String,
@@ -435,23 +435,23 @@ pub struct NormalizedChat {
     /// heading — the default for anything that doesn't set it.
     pub title: Option<String>,
     /// Who the page is by, where it has a single author (a Claude
-    /// project's creator). Surfaced in the chat-level grid_row's
+    /// project's creator). Surfaced in the chat-level datalib_node's
     /// `author`, which is otherwise null — a chat's authors are on its
     /// items.
     pub author: Option<String>,
     /// Upstream id used by the source app (matrix room id, WhatsApp
     /// JID, Anthropic conversation UUID, Slack
-    /// `{channel_id}:{thread_ts}`). Goes into the chat-level grid_row's
+    /// `{channel_id}:{thread_ts}`). Goes into the chat-level datalib_node's
     /// `upstream_id` column and the .md frontmatter.
     pub external_id: Option<String>,
     /// The upstream account every row in this chat was minted under —
     /// the exact provider-issued string fed to `datalib_id::entity_id`
-    /// as `account`, stamped into `grid_rows.upstream_account`. `None`
+    /// as `account`, stamped into `datalib_nodes.upstream_account`. `None`
     /// when the upstream names no account on the record.
     pub upstream_account: Option<String>,
     /// Optional public URL for the conversation's source artifact (a
     /// LinkedIn post, a Slack thread permalink, …). Surfaced as the `↗`
-    /// link in the page title and the chat-level grid_row's `source_url`.
+    /// link in the page title and the chat-level datalib_node's `source_url`.
     /// `None` for backup-based providers with no public per-chat URL —
     /// the default for anything that doesn't set it.
     pub source_url: Option<String>,

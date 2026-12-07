@@ -5,7 +5,7 @@
 //! schema families (`datalib_schema`'s render tables and `app_schema`'s
 //! server tables) implement it and every provider's *download* side
 //! needs it. In `datalib_schema`, this fifty-line trait would make every
-//! downloader rebuild when a `grid_rows` column moved. Keep the
+//! downloader rebuild when a `datalib_nodes` column moved. Keep the
 //! dependency list empty but for `sqlx`.
 
 use sqlx::query::Query;

@@ -254,8 +254,9 @@ gc = false           # collect unreachable chunks each run: a smaller store,
 [steps.params.library]
 path = "~/Pictures/Photos Library.photoslibrary"
 
-# Apple Photos' render writes no markdown: it puts a grid row per photo
-# and video in the grid, and is what the photos applet draws from. The
+# Apple Photos' render puts a row per photo and video in the
+# grid, with a short document of it for search to read, and is what
+# the photos applet draws from. The
 # applet finds each photo's pictures in the library named here.
 [[steps]]
 id = "apple_photos/render_markdown"
@@ -1990,8 +1991,9 @@ gc = false           # collect unreachable chunks each run: a smaller store,
 [steps.params.catalog]
 path = "~/Pictures/Lightroom/Enterprise.lrcat"
 
-# Lightroom's render writes no markdown: it puts a grid row per photo
-# and video in the grid, and is what the photos applet draws from.
+# Lightroom's render puts a row per photo and video in the
+# grid, with a short document of it for search to read, and is what
+# the photos applet draws from.
 [[steps]]
 id = "lightroom-catalog/render_markdown"
 command = "datalib-step run render_markdown lightroom"
@@ -2040,8 +2042,9 @@ gc = false           # collect unreachable chunks each run: a smaller store,
 [steps.params.backups]
 path = "~/Pictures/Lightroom/Backups"
 
-# Lightroom's render writes no markdown: it puts a grid row per photo
-# and video in the grid, and is what the photos applet draws from.
+# Lightroom's render puts a row per photo and video in the
+# grid, with a short document of it for search to read, and is what
+# the photos applet draws from.
 [[steps]]
 id = "lightroom-backups/render_markdown"
 command = "datalib-step run render_markdown lightroom"

@@ -1,4 +1,4 @@
-//! Perseus TEI XML → grid_rows + rendered markdown.
+//! Perseus TEI XML → datalib_nodes + rendered markdown.
 
 pub mod align;
 pub mod parse;

@@ -194,7 +194,7 @@ const CASES: &[Case] = &[
 async fn uuid_of(pool: &SqlitePool, row: Row) -> String {
     let (source, kind, upstream_id) = row;
     let found: Vec<String> = test_sql!(
-        "SELECT uuid FROM grid_rows WHERE source_id = ? AND kind = ? AND upstream_id = ?"
+        "SELECT uuid FROM datalib_nodes WHERE source_id = ? AND kind = ? AND upstream_id = ?"
     )
     .query_scalar()
     .bind(source)

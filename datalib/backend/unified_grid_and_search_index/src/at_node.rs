@@ -30,19 +30,19 @@ impl Arms {
 pub const FACTS_SQL: Sql = sql!(
     "unified_grid_and_search_index.find_node_arms",
     "SELECT \
-     EXISTS (SELECT 1 FROM grid_rows INDEXED BY grid_rows_by_place WHERE place_uuid = ?1), \
-     EXISTS (SELECT 1 FROM filings INDEXED BY filings_by_under WHERE under_uuid = ?1), \
-     EXISTS (SELECT 1 FROM grid_rows WHERE uuid = ?1 AND is_document = 1)"
+     EXISTS (SELECT 1 FROM datalib_nodes INDEXED BY nodes_by_place WHERE place_uuid = ?1), \
+     EXISTS (SELECT 1 FROM node_filings INDEXED BY node_filings_by_under WHERE under_uuid = ?1), \
+     EXISTS (SELECT 1 FROM datalib_nodes WHERE uuid = ?1 AND is_document = 1)"
 );
 
-/// The rows at `node`, as one clause over `grid_rows` and the values it
+/// The rows at `node`, as one clause over `datalib_nodes` and the values it
 /// binds.
 pub fn clause(node: &str, arms: Arms, negate: bool) -> (String, Vec<String>) {
     let any: Vec<&str> = [
         (arms.held, "place_uuid = ?"),
         (
             arms.filed,
-            "document_uuid IN (SELECT node_uuid FROM filings INDEXED BY filings_by_under \
+            "document_uuid IN (SELECT node_uuid FROM node_filings INDEXED BY node_filings_by_under \
              WHERE under_uuid = ?)",
         ),
         (arms.own, "document_uuid = ?"),

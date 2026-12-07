@@ -15,7 +15,7 @@ confusion:
   the provider's `_render` crate.
 - **render** — turn that representation into what the render store
   keeps: a document's markdown, section by section, for people, and its
-  `grid_rows` for the index. No `.md` file is written.
+  `datalib_nodes` for the index. No `.md` file is written.
 
 Together they are one pipeline stage, the `render_markdown` step of a
 source's group. When this doc needs a word for the whole transform it
@@ -27,7 +27,7 @@ re-render and never a re-fetch.
 A source whose data is numbers over time renders a second format too:
 its `render_time_series` step writes time series, not documents, into a
 store of its own, which the `time_series_index` indexes. That path shares
-none of this doc's machinery (no markdown, no `grid_rows`, no render
+none of this doc's machinery (no markdown, no `datalib_nodes`, no render
 cursor); its writer is `datalib/backend/etl/time_series` and its design
 is [`time_series.md`](time_series.md). A calendar's
 `render_occurrences` step is the same kind of side path: every
@@ -45,7 +45,7 @@ below is about documents.
 | [`data_architecture_ingestion.md`](data_architecture_ingestion.md) | download | principles, at-rest shape, operational properties |
 | [`data_architecture_ingestion_practices.md`](data_architecture_ingestion_practices.md) | download | testing, adding a provider, schema evolution, open questions |
 | **this file** | parse + render | the stage contract, the projection, the parse contract and the unification/fidelity rules, data-quality rules, incrementality and deletion, timestamps |
-| [`grid_rows.md`](grid_rows.md) / [`edges.md`](edges.md) | — | the tables render writes into |
+| [`datalib_nodes.md`](datalib_nodes.md) / [`edges.md`](edges.md) | — | the tables render writes into |
 | [`entity_ids.md`](entity_ids.md) | — | the `uuid` recipe every projection must follow |
 
 The `datalib-time` crate contract stays in the ingestion doc, since
@@ -70,7 +70,7 @@ precisely because being wrong here is cheap to correct.
 
 After download, we run transformations for display and indexing —
 render to markdown with YAML frontmatter, index the documents for
-search, derive `grid_rows` for the UI.
+search, derive `datalib_nodes` for the UI.
 
 The cross-provider contract is the **render store**: one doltlite
 database per source, at
@@ -80,7 +80,7 @@ database per source, at
     knows of it, its `document_uuid`, its `renderer_version` and the
     `render_unit_key` it was rendered from. What the grid shows of a
     document (its kind, title, times, provider, item count) is on its
-    document row in `grid_rows`, not here. Nothing on it
+    document row in `datalib_nodes`, not here. Nothing on it
     is stamped per run — a re-render of an unchanged document writes
     an identical row. Its `front` is the document's front
     matter as its renderer handed it: facts in order
@@ -95,7 +95,7 @@ database per source, at
     below). Every renderer hands its front matter this way and its
     document as sections, and the fixture test refuses a provider that
     does not.
-  - `grid_rows` — the document's projected rows. Each carries, in its
+  - `datalib_nodes` — the document's projected rows. Each carries, in its
     `people` column, who it names besides its author and the name shown
     beside each (an email's To, Cc and Bcc, the people a message
     mentions, a conversation's members), and in its `supplied_terms`
@@ -105,10 +105,10 @@ database per source, at
     term (`etl/render/src/search_terms.rs`).
   - `edges` — its outgoing links: a `Link` the page draws, or a
     `ReplyTo` from an item to the one it answers.
-  - `data_nodes` and `filings` — the nodes it holds that are none of
+  - `data_nodes` and `node_filings` — the nodes it holds that are none of
     its rows (its own node is its row, built with
-    `GridRowBuilder::node`), each pointing at the one above it, and what
-    they are filed under besides (`docs/dev/grid_rows.md` §
+    `DatalibNodeBuilder::node`), each pointing at the one above it, and what
+    they are filed under besides (`docs/dev/datalib_nodes.md` §
     "`parent_uuid`, …"). The store writes each as a row of its own. Like
     edges they belong to the document, and a node has one owner.
   - `sections` — what each piece of the document says, in order, kept
@@ -121,7 +121,7 @@ database per source, at
     file's name), and its reactions in the order they are drawn, each
     as the uuid of its own grid row and its emoji (the row keeps the
     emoji only as a plain-text `preview`). Who wrote the item and when,
-    and who reacted and how many, are read from those rows (`grid_rows`
+    and who reacted and how many, are read from those rows (`datalib_nodes`
     above, in the same store); whatever reads the piece draws the box
     from both with `Item::draw`, as render did. `addressed` and `labels`
     repeat what the row's `people` and `supplied_terms` say, in the
@@ -345,8 +345,8 @@ shared writers apply it for every source:
   headline, copyright, creator, camera, lens, color label, keywords,
   people, albums, place names, file name and folder. A row's preview
   and a photo's caption are prose and keep their controls. A
-  `GridRow` string column either has its bidi controls stripped there
-  or is listed as an id, path, stamp or body in `every_grid_row_string_is_cleaned_or_kept`,
+  `DatalibNode` string column either has its bidi controls stripped there
+  or is listed as an id, path, stamp or body in `every_datalib_node_string_is_cleaned_or_kept`,
   which fails on a new column that is in neither list.
 
 A change to what these write bumps
@@ -447,7 +447,7 @@ Three shapes, in order:
    across providers the canonical type lives in a shared crate:
    `chat-common`'s `Normalized*` types for the two chat families,
    `contact-common`'s for contacts.
-3. **The rows** — `GridRow` + `EdgeRow`, handed back through
+3. **The rows** — `DatalibNode` + `EdgeRow`, handed back through
    `ctx.emit_doc` as a `RenderedDocument` and written into the
    source's render store.
 
@@ -457,7 +457,7 @@ pure given the raw store, and both are the right place for §4's tests.
 ### Identity and backpointers are first-class in the projection
 
 Backpointers and outlinks are first-class in the projection schema.
-`GridRow` carries:
+`DatalibNode` carries:
 
 - `uuid` — the Ship-of-Theseus identity, deterministic from upstream so
   re-rendering is idempotent.
@@ -470,10 +470,12 @@ Backpointers and outlinks are first-class in the projection schema.
 - `document_uuid` — the document the row belongs to, whose markdown
   is kept in its source's render store under that id, and nowhere
   else. `source_id` is filled when the row is written, not by the
-  renderer ([`grid_rows.md`](grid_rows.md) §"`source_id`").
-- Provider-specific cross-references (`notion_page_uuid`,
-  `notion_block_uuid`, `git_sha`, …) so the UI can link sideways as well
-  as out.
+  renderer ([`datalib_nodes.md`](datalib_nodes.md) §"`source_id`").
+
+A fact only one provider has, or that is only ever matched, goes in a
+search term the render supplies or a typed table beside the row, not a
+column ([`datalib_nodes.md`](datalib_nodes.md) §"Why each column is on the
+row").
 
 The `uuid` recipe is [`entity_ids.md`](entity_ids.md) and it is not
 optional: anything durably keyed on a row — a link handed out today,
@@ -489,11 +491,11 @@ into a **shared canonical schema** so the rest of the pipeline (search,
 display, threading, attachments, exports) shares code paths and stays
 consistent.
 
-Where unification happens: the `GridRow` projection
+Where unification happens: the `DatalibNode` projection
 (the hand-written struct at
-[`datalib/backend/schema/src/grid_rows.rs`](../../datalib/backend/schema/src/grid_rows.rs),
+[`datalib/backend/schema/src/datalib_nodes.rs`](../../datalib/backend/schema/src/datalib_nodes.rs),
 whose DDL is derived via `#[derive(PortableTable)]` — see
-[`grid_rows.md`](grid_rows.md)).
+[`datalib_nodes.md`](datalib_nodes.md)).
 Every searchable entity from every provider collapses into rows of one
 schema with `provider` + `kind` discriminators. The grid backend
 reads it with a single query and renders it without knowing which
@@ -522,9 +524,9 @@ Examples where schema and data handling should be unified:
      `Tool Call`, …).
   3. **Code review threads** — GitHub PR discussions, GitLab MR
      discussions. Threaded inline comments on diffs, rendered through
-     `forge-render-common`; `git_sha` is there to serve this family.
+     `forge-render-common`.
   4. **Document-comment threads** — Notion. Very similar in shape to
-     (3), and shares only the `GridRow` projection with it.
+     (3), and shares only the `DatalibNode` projection with it.
   5. **Time-series sensor data** — yolink, airvisual, garmin.
      Per-device samples over time with a small fixed set of value
      channels. Each provider keeps its own raw schema, parse and metric
@@ -537,7 +539,7 @@ Examples where schema and data handling should be unified:
      records (`garmin_render/TRANSLATE.md`).
 
 A new provider that fits a family should at minimum project to the
-family's `GridRow` shape rather than inventing a new `kind` taxonomy.
+family's `DatalibNode` shape rather than inventing a new `kind` taxonomy.
 A provider that doesn't fit may motivate a new family; opening one
 should be deliberate.
 
@@ -602,7 +604,7 @@ why the unification rules below are all about render.
 
 ### Unification and fidelity, and how the tension resolves
 
-Unification is a stated goal of this project: one `grid_rows` schema,
+Unification is a stated goal of this project: one `datalib_nodes` schema,
 one query behind the grid, `before:` and `after:` meaning the same
 thing whether the row came from Slack or GitHub or Notion. Without it
 there is no union grid — only a view per provider.
@@ -714,7 +716,7 @@ and shown on the document. How it is wired at each stage:
 | fetch, one record | `record_object_attempt`'s failure arm (`record_object_error`), in the raw store, `Reason::FetchFailed` | the next attempt on that record, success or failure |
 | fetch, a configured entry upstream does not have | `RunProblems::config`, in the raw store, keyed `config:<setting>:<value>` | the next run that looked every entry up, whose set replaces the last one's whole |
 | fetch, a listing or phase the run could not do | `RunProblems::listing` / `phase`, in the raw store, keyed `listing:<name>` / `phase:<name>` | the next run that reached every listing and phase; one that was stopped or cut short clears none (`data_architecture_ingestion.md` §"Error handling") |
-| grid row | `GridRowBuilder::build_or_record` | the document, when re-rendered |
+| grid row | `DatalibNodeBuilder::build_or_record` | the document, when re-rendered |
 | parse, in a document | `NormalizedChatItem::problems` (`own_stamp_ms` for a stamp) | the document |
 | parse, no document yet | `RenderCtx::report_unparsed` with a `ReadScope` | the tables the parse read whole |
 | render, whole document | `RenderCtx::report_document_failed` | the document, when it next renders |
@@ -740,7 +742,7 @@ second, derived from it unless the writer says otherwise:
 | a field fails its declared coercion | null **that field**, keep the record |
 | a value whose type the contract does not cover | null that field — never pass it through untyped |
 
-`GridRowBuilder::build_or_record` is this sink for the grid-row stage:
+`DatalibNodeBuilder::build_or_record` is this sink for the grid-row stage:
 a `created_at` that will not parse is nulled and the row kept, a row with
 no identity is dropped, and each lands as a `problems` row with a
 deterministic id, swept when its document is next rendered.
@@ -870,7 +872,7 @@ Two tables in the render store, both written by the driver
   each processor declares through `RenderProcessor::render_params`)
   the documents were rendered with. Beside the processors' own, the
   driver adds two of every source's: the render store's DDL hash and
-  `datalib_handle::RULES_VERSION`, so a new `grid_rows` column or a
+  `datalib_handle::RULES_VERSION`, so a new `datalib_nodes` column or a
   change to what a handle normalizes to renders every source again
   without anyone bumping a `RENDER_VERSION`. The driver writes it in the
   same transaction as the run's last work, so it can never claim a range
@@ -1302,7 +1304,7 @@ What a diff therefore cannot show:
 
 If [object identity](data_architecture_ingestion.md#object-identity-ship-of-theseus-on-uuids) is "UUIDs give global object identity," this is its temporal sibling: **timestamps give global temporal ordering** across every provider that has a time-shape to its data. That ordering is what makes the union grid time-sortable and makes `before:` / `after:` mean the same thing across Slack and GitHub and Notion.
 
-The principle: **every event-shaped `GridRow` carries an ISO-8601 timestamp with explicit offset.** What `created_at`, `modified_at` and `touched_at` each mean, for a document row and for a row inside one, is in [`grid_rows.md`](grid_rows.md#created_at-modified_at-and-touched_at). For any of them:
+The principle: **every event-shaped `DatalibNode` carries an ISO-8601 timestamp with explicit offset.** What `created_at`, `modified_at` and `touched_at` each mean, for a document row and for a row inside one, is in [`datalib_nodes.md`](datalib_nodes.md#created_at-modified_at-and-touched_at). For any of them:
 
 - **Real upstream timestamp when one exists**, on the clock it was written on: an email's `Date:` offset, a calendar event's zone.
 - **Microsecond-bump for synthesized timestamps.** Blocks and sub-items that lack their own timestamp (chat blocks within a message, ChatGPT messages within a conversation that only has a create_time) get a synthesized one by bumping microseconds off the parent's stamp. This keeps within-parent order stable across re-runs and guarantees no collision with real stamps (real timestamps don't carry per-row µs precision from upstream).
@@ -1352,7 +1354,7 @@ without an offset. What a viewer may rely on is
 A corollary of "[don't make up data](data_architecture_ingestion.md#wire-fidelity-of-the-raw-store)", called out because timestamps are the easiest place to violate it:
 
 - When upstream gives us no timestamp and we can't pick one up from a parent (no `bump_micros` source), `created_at` is **null**. Not "epoch," not "now," not "midnight UTC of the row's date."
-- When upstream sends a stamp that will not parse, the row's stamp is null and the failure is a `problems` row (`own_stamp_ms` in `chat-common`, `GridRowBuilder::build_or_record`), so an empty time is never mistaken for a record that had none.
+- When upstream sends a stamp that will not parse, the row's stamp is null and the failure is a `problems` row (`own_stamp_ms` in `chat-common`, `DatalibNodeBuilder::build_or_record`), so an empty time is never mistaken for a record that had none.
 - Fallback paths that synthesize a value when upstream is silent are anti-patterns even when they "look plausible." They mask incompleteness in ways the consumer can't tell apart from real data.
 
 Perseus breaks this rule: it stamps each section 2026-01-01 plus an offset derived from its locator (`render_synth_ts` in `perseus_render`), to give the text an order.
@@ -1372,5 +1374,5 @@ For these `created_at` is **null** (Perseus aside), and `before:`/`after:` exclu
   render-side half.
 - [`step_protocol.md`](step_protocol.md) — where R2's third category
   has to be written down to mean anything.
-- [`grid_rows.md`](grid_rows.md), [`edges.md`](edges.md),
+- [`datalib_nodes.md`](datalib_nodes.md), [`edges.md`](edges.md),
   [`entity_ids.md`](entity_ids.md) — the tables and the id recipe.

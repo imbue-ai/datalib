@@ -209,8 +209,11 @@ SELECT h.commit_date, a.ZTITLE FROM dolt_history_Z_33ASSETS h
 
 ## Rendering
 
-`apple_photos_render` makes one grid row per photo or video and writes
-no markdown; the `photos` applet draws the picture. It fills a
+`apple_photos_render` makes one grid row per photo or video, and one
+document whose one section lists its title, caption, file, time taken,
+keywords, people, albums, place and rating; the keyword index and the
+embeddings read that section, and the `photos` applet draws the
+picture. It fills a
 `NormalizedPhoto` (`datalib_photo_schema`) for each asset and hands it
 to [`photo-common`](/datalib/backend/etl/photo-common/README.md), which
 Lightroom's render uses too, so a photo answers to the same search keys

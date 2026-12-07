@@ -57,9 +57,9 @@ _BAZEL_WORKSPACE_DIR = "_main"
 # providers/signal/src/ingest/mod.rs.
 EV_SIGNAL_ALREADY_INGESTED = "signal_snapshot_already_ingested"
 
-# Providers that must appear in `grid_rows` after a full fixture run.
+# Providers that must appear in `datalib_nodes` after a full fixture run.
 #
-# These are `grid_rows.provider` values, which are provider *types* and
+# These are `datalib_nodes.provider` values, which are provider *types* and
 # so don't always match the DAG step names (the carddav source reports
 # `contacts`, and every email mode — JMAP, Gmail API, mbox — reports
 # `email`).
@@ -71,7 +71,7 @@ EV_SIGNAL_ALREADY_INGESTED = "signal_snapshot_already_ingested"
 # moved to `project_full_path`, so it silently produced nothing for
 # three months. A source that stops producing rows should fail here,
 # not disappear quietly.
-# Providers still minting `grid_rows.uuid` values that are not UUIDs.
+# Providers still minting `datalib_nodes.uuid` values that are not UUIDs.
 #
 # Empty, and it must stay that way. It held `claude` and `chatgpt`,
 # the two that passed an upstream id through verbatim (or lightly
@@ -83,7 +83,7 @@ EV_SIGNAL_ALREADY_INGESTED = "signal_snapshot_already_ingested"
 #
 # Kept as an empty allowlist rather than deleted so the assertion below
 # stays an exact-set comparison: a provider that starts leaking an
-# upstream id into `grid_rows.uuid` fails here by name, and adding it
+# upstream id into `datalib_nodes.uuid` fails here by name, and adding it
 # to this set is a deliberate act someone has to justify in review
 # rather than a silent drift.
 NON_UUID_PK_PROVIDERS: frozenset[str] = frozenset()
@@ -447,7 +447,7 @@ def datalib_entity_id(namespace, source_id, account, entity_kind, natural_key, a
     recipe joined with \x1f.
 
     `namespace` is `IdNamespace::as_str`, which for every provider
-    equals its `grid_rows.provider` tag — they are still two
+    equals its `datalib_nodes.provider` tag — they are still two
     vocabularies, and a provider added later may differ. `source_id` is
     the group id the row rendered under, which is why two sources cannot
     share an id; `account` is `upstream_account`, empty when the record
@@ -491,7 +491,7 @@ UUID_SQL_REGEX = (
 # columns, and the rest of its people, in `row_people`.
 ROWS_PEOPLE = (
     "(SELECT g.rowid AS row_id, 'author' AS role, g.author_handle AS handle, "
-    "nullif(trim(g.author), '') AS name FROM grid_rows g "
+    "nullif(trim(g.author), '') AS name FROM datalib_nodes g "
     "WHERE trim(g.author_handle) > '' "
     "UNION ALL SELECT row_id, role, handle, name FROM row_people)"
 )
@@ -582,14 +582,14 @@ def _argv():
 
 # The `*_at_utc` columns a step does not stamp from the run's now: when
 # the build that wrote a store opened it, the grid's UTC twins of a
-# record's own times (docs/dev/grid_rows.md), and the order Signal read
+# record's own times (docs/dev/datalib_nodes.md), and the order Signal read
 # its snapshots in, of which one run reads several.
 STAMPS_NOT_FROM_THE_RUN = frozenset(
     {
         ("_datalib_meta", "written_at_utc"),
-        ("grid_rows", "created_at_utc"),
-        ("grid_rows", "modified_at_utc"),
-        ("grid_rows", "touched_at_utc"),
+        ("datalib_nodes", "created_at_utc"),
+        ("datalib_nodes", "modified_at_utc"),
+        ("datalib_nodes", "touched_at_utc"),
         ("ingested_backups", "ingested_at_utc"),
     }
 )
@@ -735,7 +735,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
     def _index_shape(self) -> dict[str, int]:
         """The index contents that a re-run must leave unchanged."""
         return {
-            "grid_rows": self._count(self._index_db, "grid_rows"),
+            "datalib_nodes": self._count(self._index_db, "datalib_nodes"),
             "documents": self._count(self._index_db, "documents"),
         }
 
@@ -743,7 +743,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         """Every id in the index, so a re-run can be checked id-by-id.
 
         Counts are not enough, and the gap is specific rather than
-        theoretical. `apply_markdown` deletes `grid_rows` by
+        theoretical. `apply_markdown` deletes `datalib_nodes` by
         `document_uuid` and then re-inserts, so within a markdown whose
         id is unchanged, every row id could move and the count would not
         budge — the delete takes the old ones away and the insert puts
@@ -763,8 +763,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         order.
         """
         return {
-            "grid_rows": sorted(
-                self._query(self._index_db, "SELECT uuid FROM grid_rows;")
+            "datalib_nodes": sorted(
+                self._query(self._index_db, "SELECT uuid FROM datalib_nodes;")
             ),
             "documents": sorted(
                 self._query(self._index_db, "SELECT document_uuid FROM documents;")
@@ -773,14 +773,14 @@ class IngestedTngPipelineTest(unittest.TestCase):
 
     def _providers(self) -> frozenset[str]:
         return frozenset(
-            self._query(self._index_db, "SELECT DISTINCT provider FROM grid_rows;")
+            self._query(self._index_db, "SELECT DISTINCT provider FROM datalib_nodes;")
         )
 
     def _diff_shape(self, group: str) -> dict[str, tuple[str, str]]:
         """A contacts diff group's rows: contact → (status, changed columns).
 
         The contacts diff is one add, one delete and one edit, every
-        `diff_status` a changed row can have (docs/dev/grid_rows.md); the
+        `diff_status` a changed row can have (docs/dev/datalib_nodes.md); the
         edit names the columns that moved. A real source's rows carry
         NULL, and the diff's rows carry their own ids — the source's
         Picard and the diff's Picard are two rows, or the index would
@@ -789,7 +789,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         rows = self._query(
             self._index_db,
             "SELECT g.name || '|' || g.diff_status || '|' || coalesce(g.diff_changed_columns, '') "
-            "FROM grid_rows g JOIN documents m ON g.document_uuid = m.document_uuid "
+            "FROM datalib_nodes g JOIN documents m ON g.document_uuid = m.document_uuid "
             f"WHERE m.source_id = '{group}' AND g.is_document = 1 ORDER BY g.name;",
         )
         out: dict[str, tuple[str, str]] = {}
@@ -802,7 +802,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         """A diff group's rows counted by `diff_status`."""
         rows = self._query(
             self._index_db,
-            "SELECT g.diff_status || '|' || COUNT(*) FROM grid_rows g "
+            "SELECT g.diff_status || '|' || COUNT(*) FROM datalib_nodes g "
             "JOIN documents m ON g.document_uuid = m.document_uuid "
             f"WHERE m.source_id = '{group}' GROUP BY g.diff_status ORDER BY g.diff_status;",
         )
@@ -814,7 +814,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         rows = self._query(
             self._index_db,
             "SELECT g.kind || '|' || g.diff_status || '|' || coalesce(g.diff_changed_columns, '') "
-            "FROM grid_rows g JOIN documents m ON g.document_uuid = m.document_uuid "
+            "FROM datalib_nodes g JOIN documents m ON g.document_uuid = m.document_uuid "
             f"WHERE m.source_id = '{group}' AND g.preview LIKE '%{needle}%' ORDER BY g.kind;",
         )
         return [tuple(r.split("|", 2)) for r in rows]  # type: ignore[misc]
@@ -848,7 +848,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         """A group's one document whose rows' preview carries `needle`."""
         uuid = self._scalar(
             self._index_db,
-            "SELECT DISTINCT m.document_uuid FROM grid_rows g JOIN documents m "
+            "SELECT DISTINCT m.document_uuid FROM datalib_nodes g JOIN documents m "
             "ON g.document_uuid = m.document_uuid "
             f"WHERE m.source_id = '{group}' AND g.preview LIKE '%{needle}%';",
         )
@@ -858,7 +858,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         """A contacts group's page for `contact`."""
         uuid = self._scalar(
             self._index_db,
-            "SELECT DISTINCT m.document_uuid FROM grid_rows g JOIN documents m "
+            "SELECT DISTINCT m.document_uuid FROM datalib_nodes g JOIN documents m "
             "ON g.document_uuid = m.document_uuid "
             f"WHERE m.source_id = '{group}' AND g.is_document = 1 "
             f"AND g.name = '{contact}';",
@@ -866,7 +866,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         return self._spelled(group, uuid)
 
     def _pdf_shape(self) -> dict[str, int]:
-        """The `pdf` source's contribution, by grid_rows kind.
+        """The `pdf` source's contribution, by datalib_nodes kind.
 
         Pinned rather than merely non-empty because this source is the
         one whose output feeds the search index by *page*: silent growth
@@ -876,7 +876,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         """
         rows = self._query(
             self._index_db,
-            "SELECT kind, COUNT(*) FROM grid_rows WHERE provider = 'pdf' "
+            "SELECT kind, COUNT(*) FROM datalib_nodes WHERE provider = 'pdf' "
             "GROUP BY kind ORDER BY kind;",
         )
         out: dict[str, int] = {}
@@ -888,7 +888,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
     def _misfiled_rows(self) -> list[str]:
         """Rows filed under a source other than their document's.
 
-        `source:` compares `grid_rows.source_id`, which the writer fills
+        `source:` compares `datalib_nodes.source_id`, which the writer fills
         from the group whose render store holds the document. A row filed
         anywhere else is in the grid, but the source it came from
         does not find it.
@@ -896,15 +896,15 @@ class IngestedTngPipelineTest(unittest.TestCase):
         return self._query(
             self._index_db,
             "SELECT DISTINCT g.provider, g.source_id, m.source_id "
-            "FROM grid_rows g JOIN documents m "
+            "FROM datalib_nodes g JOIN documents m "
             "  ON m.document_uuid = g.document_uuid "
             "WHERE g.source_id IS NOT m.source_id;",
         )
 
     def _duplicate_uuids(self) -> list[str]:
-        """`grid_rows.uuid` values held by more than one row.
+        """`datalib_nodes.uuid` values held by more than one row.
 
-        `grid_rows` declares `PRIMARY KEY (uuid)`, so this can only ever
+        `datalib_nodes` declares `PRIMARY KEY (uuid)`, so this can only ever
         come back empty from a store the index actually wrote — which is
         exactly why it is worth asserting from the outside. A duplicate
         here would mean the PK is not being enforced by doltlite, and
@@ -913,11 +913,11 @@ class IngestedTngPipelineTest(unittest.TestCase):
         """
         return self._query(
             self._index_db,
-            "SELECT uuid, COUNT(*) FROM grid_rows GROUP BY uuid HAVING COUNT(*) > 1;",
+            "SELECT uuid, COUNT(*) FROM datalib_nodes GROUP BY uuid HAVING COUNT(*) > 1;",
         )
 
     def _non_uuid_pk_providers(self) -> frozenset[str]:
-        """Providers whose `grid_rows.uuid` is not UUID-shaped.
+        """Providers whose `datalib_nodes.uuid` is not UUID-shaped.
 
         `uuid` is the primary key of the union table, the `id=` /
         `data-section-uuid` anchor the renderer bakes into the markdown
@@ -935,7 +935,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         return frozenset(
             self._query(
                 self._index_db,
-                "SELECT DISTINCT provider FROM grid_rows "
+                "SELECT DISTINCT provider FROM datalib_nodes "
                 f"WHERE uuid NOT REGEXP '{UUID_SQL_REGEX}';",
             )
         )
@@ -944,7 +944,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         """`document_uuid`s claimed by more than one `source_id`.
 
         The failure this catches is silent by construction:
-        `apply_markdown` DELETEs `grid_rows` by `document_uuid` before
+        `apply_markdown` DELETEs `datalib_nodes` by `document_uuid` before
         inserting, so when two configured sources mint the same id the
         sidecar applied second erases the first one's rows and rewrites
         the `documents` row with its own `source_id`.
@@ -992,7 +992,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "SELECT g.provider, g.uuid, IFNULL(g.upstream_entity_kind, ''), "
             "       IFNULL(g.upstream_id, ''), IFNULL(g.upstream_account, ''), "
             "       IFNULL(g.created_at_utc, ''), m.source_id "
-            "FROM grid_rows g JOIN documents m ON m.document_uuid = g.document_uuid "
+            "FROM datalib_nodes g JOIN documents m ON m.document_uuid = g.document_uuid "
             f"WHERE g.provider IN ({_sql_in(EXPECTED_PROVIDERS)}) "
             "ORDER BY g.uuid;",
         )
@@ -1045,7 +1045,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         out: dict[str, int] = {}
         for line in self._query(
             self._index_db,
-            "SELECT provider, COUNT(*) FROM grid_rows "
+            "SELECT provider, COUNT(*) FROM datalib_nodes "
             f"WHERE provider IN ({_sql_in(EXPECTED_PROVIDERS)}) "
             "GROUP BY provider;",
         ):
@@ -1063,7 +1063,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
     # ── pipeline driver ────────────────────────────────────────────
 
     def _render_stores(self) -> dict[str, int]:
-        """Per-source render stores, as `source -> grid_rows count`.
+        """Per-source render stores, as `source -> datalib_nodes count`.
 
         Each source's render step writes
         `<source>/render_markdown/indexed_markdown.doltlite_db` holding the
@@ -1078,7 +1078,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self.workspace.glob("*/render_markdown/indexed_markdown.doltlite_db")
         ):
             source = store.parent.parent.name
-            out[source] = self._count(store, "grid_rows")
+            out[source] = self._count(store, "datalib_nodes")
         return out
 
     def _nodes_not_one_row(self) -> list[str]:
@@ -1092,13 +1092,13 @@ class IngestedTngPipelineTest(unittest.TestCase):
         ):
             source = store.parent.parent.name
             checks = {
-                "rowless": "SELECT n.uuid FROM rendered_nodes n WHERE NOT EXISTS "
-                "(SELECT 1 FROM grid_rows g WHERE g.uuid = n.uuid AND g.owner_uuid = n.uuid)",
-                "ownerless": "SELECT g.uuid FROM grid_rows g WHERE g.owner_uuid IS NOT NULL "
+                "rowless": "SELECT n.uuid FROM node_renders n WHERE NOT EXISTS "
+                "(SELECT 1 FROM datalib_nodes g WHERE g.uuid = n.uuid AND g.owner_uuid = n.uuid)",
+                "ownerless": "SELECT g.uuid FROM datalib_nodes g WHERE g.owner_uuid IS NOT NULL "
                 "AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.document_uuid = g.owner_uuid) "
-                "AND NOT EXISTS (SELECT 1 FROM rendered_nodes n WHERE n.uuid = g.owner_uuid)",
-                "no node": "SELECT DISTINCT c.parent_uuid FROM grid_rows c "
-                "WHERE c.parent_uuid IS NOT NULL AND NOT EXISTS (SELECT 1 FROM grid_rows n "
+                "AND NOT EXISTS (SELECT 1 FROM node_renders n WHERE n.uuid = g.owner_uuid)",
+                "no node": "SELECT DISTINCT c.parent_uuid FROM datalib_nodes c "
+                "WHERE c.parent_uuid IS NOT NULL AND NOT EXISTS (SELECT 1 FROM datalib_nodes n "
                 "WHERE n.uuid = c.parent_uuid AND n.owner_uuid IS NOT NULL)",
                 "copy": "SELECT name FROM sqlite_master WHERE name = 'data_nodes'",
             }
@@ -1124,7 +1124,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 continue
             for line in self._query(
                 store,
-                "SELECT k || '|' || (EXISTS (SELECT 1 FROM rendered_nodes n "
+                "SELECT k || '|' || (EXISTS (SELECT 1 FROM node_renders n "
                 "WHERE n.render_unit_key = k) OR EXISTS (SELECT 1 FROM documents d "
                 "WHERE d.render_unit_key = k)) "
                 "FROM (SELECT DISTINCT render_unit_key AS k FROM render_inputs);",
@@ -1391,7 +1391,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         shape1 = self._index_shape()
         ids1 = self._index_ids()
         self.assertGreater(
-            shape1["grid_rows"], 0, "run 1 must load grid rows into the index"
+            shape1["datalib_nodes"], 0, "run 1 must load grid rows into the index"
         )
         self.assertGreater(
             shape1["documents"], 0, "run 1 must load documents into the index"
@@ -1403,7 +1403,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._providers(),
             EXPECTED_PROVIDERS,
-            "grid_rows providers after a full run",
+            "datalib_nodes providers after a full run",
         )
         # Who a handle is, as each source that mentions it says: the
         # rows a chip reads. One address, eight sources. Four keep a card
@@ -1432,7 +1432,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._query(
                 self._index_db,
                 f"SELECT DISTINCT g.source_id FROM {ROWS_PEOPLE} p "
-                "JOIN grid_rows g ON g.rowid = p.row_id "
+                "JOIN datalib_nodes g ON g.rowid = p.row_id "
                 "WHERE p.handle = 'email:picard@enterprise.starfleet' "
                 "AND NOT EXISTS (SELECT 1 FROM contact_record_handles h "
                 "JOIN contact_records c ON c.record_id = h.record_id "
@@ -1501,7 +1501,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # it, and none the account sent is. A Granola meeting is to the
         # account when its invitation lists it.
         to_me = (
-            "FROM grid_rows, json_each(grid_rows.people) p "
+            "FROM datalib_nodes, json_each(datalib_nodes.people) p "
             "WHERE json_extract(p.value, '$.role') = 'to' "
             "AND json_extract(p.value, '$.handle') = 'me:self'"
         )
@@ -1542,7 +1542,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._query(
                 self._index_db,
                 f"SELECT DISTINCT g.source_id FROM {ROWS_PEOPLE} p "
-                "JOIN grid_rows g ON g.rowid = p.row_id "
+                "JOIN datalib_nodes g ON g.rowid = p.row_id "
                 "WHERE p.handle = 'tel:+12025550101' ORDER BY 1;",
             ),
             ["google-takeout", "sms-backup-restore"],
@@ -1645,7 +1645,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT kind || '|' || count(*) FROM grid_rows "
+                "SELECT kind || '|' || count(*) FROM datalib_nodes "
                 "WHERE source_id = 'whatsapp' AND author_handle = 'tel:+17015550105' "
                 "GROUP BY kind;",
             ),
@@ -1658,8 +1658,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT DISTINCT g.author_handle || '|' || d.name FROM grid_rows g "
-                "JOIN grid_rows d ON d.uuid = g.document_uuid AND d.is_document = 1 "
+                "SELECT DISTINCT g.author_handle || '|' || d.name FROM datalib_nodes g "
+                "JOIN datalib_nodes d ON d.uuid = g.document_uuid AND d.is_document = 1 "
                 "WHERE g.provider = 'whatsapp' AND g.author_handle LIKE 'whatsapp:%';",
             ),
             ["whatsapp:100000000000108|WhatsApp user …0108"],
@@ -1804,7 +1804,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._query(
                 self._index_db,
                 f"SELECT DISTINCT p.handle || '|' || p.name FROM {ROWS_PEOPLE} p "
-                "JOIN grid_rows g ON g.rowid = p.row_id "
+                "JOIN datalib_nodes g ON g.rowid = p.row_id "
                 "WHERE g.source_id = 'facebook' AND (p.handle LIKE 'facebook:deleted/%' "
                 "OR p.handle = 'facebook:name/William Riker') ORDER BY 1;",
             ),
@@ -1839,7 +1839,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT kind || '|' || preview FROM grid_rows "
+                "SELECT kind || '|' || preview FROM datalib_nodes "
                 "WHERE provider = 'linkedin' AND kind LIKE 'LinkedIn Skill%' ORDER BY 1;",
             ),
             [
@@ -1856,7 +1856,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT DISTINCT author_handle || '|' || trim(author) FROM grid_rows "
+                "SELECT DISTINCT author_handle || '|' || trim(author) FROM datalib_nodes "
                 "WHERE source_id = 'google-drive' AND kind = 'Google Doc Comment' "
                 "AND trim(author_handle) > '' ORDER BY 1;",
             ),
@@ -1874,7 +1874,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT DISTINCT provider || '|' || author_handle FROM grid_rows "
+                "SELECT DISTINCT provider || '|' || author_handle FROM datalib_nodes "
                 "WHERE provider IN ('github', 'gitlab', 'notion') "
                 "AND author_handle IS NOT NULL ORDER BY 1;",
             ),
@@ -1925,9 +1925,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT g.name || '|' || b.name FROM grid_rows g "
+                "SELECT g.name || '|' || b.name FROM datalib_nodes g "
                 "JOIN contact_records c ON c.document_uuid = g.uuid "
-                "JOIN grid_rows b ON b.uuid = g.parent_uuid AND b.owner_uuid IS NOT NULL "
+                "JOIN datalib_nodes b ON b.uuid = g.parent_uuid AND b.owner_uuid IS NOT NULL "
                 "WHERE c.source_id = 'tng_contacts' "
                 "AND b.name IN ('Borg', 'Maquis') ORDER BY g.name;",
             ),
@@ -1942,7 +1942,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._scalar(
                 self._index_db,
-                "SELECT COUNT(*) FROM grid_rows g JOIN documents m "
+                "SELECT COUNT(*) FROM datalib_nodes g JOIN documents m "
                 "ON g.document_uuid = m.document_uuid WHERE g.diff_status IS NOT NULL "
                 f"AND m.source_id NOT IN ({_sql_in(DIFF_GROUPS)});",
             ),
@@ -2051,7 +2051,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 int(
                     self._scalar(
                         self._index_db,
-                        "SELECT COUNT(*) FROM grid_rows "
+                        "SELECT COUNT(*) FROM datalib_nodes "
                         f"WHERE source_id = '{group}' AND parent_uuid IS NOT NULL;",
                     )
                 ),
@@ -2061,9 +2061,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self.assertEqual(
                 self._query(
                     self._index_db,
-                    "SELECT c.kind || '|' || c.uuid || '|' || c.parent_uuid FROM grid_rows c "
+                    "SELECT c.kind || '|' || c.uuid || '|' || c.parent_uuid FROM datalib_nodes c "
                     f"WHERE c.source_id = '{group}' AND c.parent_uuid IS NOT NULL "
-                    "AND NOT EXISTS (SELECT 1 FROM grid_rows n "
+                    "AND NOT EXISTS (SELECT 1 FROM datalib_nodes n "
                     "WHERE n.uuid = c.parent_uuid AND n.owner_uuid IS NOT NULL "
                     "AND n.source_id = c.source_id) "
                     "ORDER BY 1;",
@@ -2078,7 +2078,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._query(
                 self._index_db,
                 "SELECT source_id || '|' || kind || '|' || name || '|' "
-                "|| diff_status FROM grid_rows "
+                "|| diff_status FROM datalib_nodes "
                 f"WHERE source_id IN ({_sql_in(DIFF_GROUPS)}) AND document_uuid IS NULL "
                 "ORDER BY 1;",
             ),
@@ -2102,7 +2102,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._pdf_shape(),
             {"Folder": 5, "PDF Document": 4, "PDF Page": 5},
-            "pdf grid_rows shape",
+            "pdf datalib_nodes shape",
         )
         # Cross-provider: every row is filed under its document's source.
         # Asserted over the whole
@@ -2118,7 +2118,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             int(
                 self._scalar(
                     self._index_db,
-                    "SELECT COUNT(*) FROM grid_rows g JOIN documents m "
+                    "SELECT COUNT(*) FROM datalib_nodes g JOIN documents m "
                     "  ON m.document_uuid = g.document_uuid "
                     "WHERE g.provider = 'pdf' AND g.source_id IS NOT NULL;",
                 )
@@ -2156,7 +2156,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # (`document_uuid` null) in its render store as in the index.
         self.assertEqual(
             sum(stores.values()),
-            int(self._scalar(self._index_db, "SELECT COUNT(*) FROM grid_rows;")),
+            int(self._scalar(self._index_db, "SELECT COUNT(*) FROM datalib_nodes;")),
             "the stores and the index must hold the same number of rows — "
             f"per-source: {stores}",
         )
@@ -2171,7 +2171,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._scalar(
                 self._index_db,
-                "SELECT COUNT(*) FROM grid_rows "
+                "SELECT COUNT(*) FROM datalib_nodes "
                 "WHERE document_uuid IS NULL AND owner_uuid IS NULL;",
             ),
             "0",
@@ -2181,7 +2181,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             int(
                 self._scalar(
                     self._index_db,
-                    "SELECT COUNT(*) FROM grid_rows WHERE document_uuid IS NULL;",
+                    "SELECT COUNT(*) FROM datalib_nodes WHERE document_uuid IS NULL;",
                 )
             ),
             0,
@@ -2298,13 +2298,15 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # construction; asserting it from outside the writer is what
         # confirms the PK is real in doltlite, which is the assumption
         # the whole collision story rests on.
-        self.assertEqual(self._duplicate_uuids(), [], "grid_rows.uuid must be unique")
+        self.assertEqual(
+            self._duplicate_uuids(), [], "datalib_nodes.uuid must be unique"
+        )
         # An item has one place on its document's page: the TNG Doc's
         # comment threads each numbered their first comment 0.
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT document_uuid, message_index FROM grid_rows "
+                "SELECT document_uuid, message_index FROM datalib_nodes "
                 "WHERE message_index IS NOT NULL "
                 "GROUP BY document_uuid, message_index HAVING COUNT(*) > 1;",
             ),
@@ -2319,7 +2321,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._query(
                 self._index_db,
                 "SELECT m.document_uuid, COUNT(g.uuid) FROM documents m "
-                "  LEFT JOIN grid_rows g "
+                "  LEFT JOIN datalib_nodes g "
                 "    ON g.document_uuid = m.document_uuid AND g.is_document = 1 "
                 "GROUP BY m.document_uuid HAVING COUNT(g.uuid) != 1;",
             ),
@@ -2328,7 +2330,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         )
         self.assertEqual(
             self._scalar(
-                self._index_db, "SELECT COUNT(*) FROM grid_rows WHERE is_document = 1;"
+                self._index_db,
+                "SELECT COUNT(*) FROM datalib_nodes WHERE is_document = 1;",
             ),
             self._scalar(self._index_db, "SELECT COUNT(*) FROM documents;"),
             "the document rows and the documents rows are the same set",
@@ -2341,7 +2344,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._query(
                 self._index_db,
                 "SELECT g.provider, COUNT(*) FROM documents m "
-                "JOIN grid_rows g ON g.document_uuid = m.document_uuid AND g.is_document = 1 "
+                "JOIN datalib_nodes g ON g.document_uuid = m.document_uuid AND g.is_document = 1 "
                 "WHERE m.front IS NULL OR m.text_hash_blake3 IS NULL "
                 "GROUP BY g.provider ORDER BY g.provider;",
             ),
@@ -2354,7 +2357,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._query(
                 self._index_db,
                 "SELECT g.provider, g.kind, g.created_at, g.modified_at "
-                "FROM grid_rows g "
+                "FROM datalib_nodes g "
                 "WHERE g.is_document = 1 AND g.created_at_utc > g.modified_at_utc;",
             ),
             [],
@@ -2374,7 +2377,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._non_uuid_pk_providers(),
             NON_UUID_PK_PROVIDERS,
-            "providers minting non-UUID grid_rows.uuid values; shrink "
+            "providers minting non-UUID datalib_nodes.uuid values; shrink "
             "NON_UUID_PK_PROVIDERS as each is ported, and do not grow it",
         )
         # Guard against the regex silently matching nothing — a typo
@@ -2384,10 +2387,10 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._scalar(
                 self._index_db,
-                f"SELECT COUNT(*) FROM grid_rows WHERE uuid REGEXP '{UUID_SQL_REGEX}';",
+                f"SELECT COUNT(*) FROM datalib_nodes WHERE uuid REGEXP '{UUID_SQL_REGEX}';",
             ),
-            str(shape1["grid_rows"]),
-            "every grid_rows.uuid must match the UUID shape — if this "
+            str(shape1["datalib_nodes"]),
+            "every datalib_nodes.uuid must match the UUID shape — if this "
             "equals 0 the regex itself is broken, not the data",
         )
 
@@ -2636,13 +2639,13 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # which half it covers.
         victim = self._scalar(
             self._index_db,
-            "SELECT upstream_id FROM grid_rows "
+            "SELECT upstream_id FROM datalib_nodes "
             "WHERE provider = 'claude' AND upstream_entity_kind = 'conversation' "
             "ORDER BY upstream_id LIMIT 1;",
         )
         doomed_docs = self._query(
             self._index_db,
-            "SELECT DISTINCT document_uuid FROM grid_rows "
+            "SELECT DISTINCT document_uuid FROM datalib_nodes "
             f"WHERE provider = 'claude' AND upstream_id = '{victim}' "
             "AND document_uuid IS NOT NULL;",
         )
@@ -2653,10 +2656,10 @@ class IngestedTngPipelineTest(unittest.TestCase):
         )
         for doc in doomed_docs:
             self._spelled("claude-api", doc)
-        survivors = set(self._index_ids()["grid_rows"]) - set(
+        survivors = set(self._index_ids()["datalib_nodes"]) - set(
             self._query(
                 self._index_db,
-                "SELECT uuid FROM grid_rows "
+                "SELECT uuid FROM datalib_nodes "
                 f"WHERE document_uuid IN ({_sql_in(doomed_docs)});",
             )
         )
@@ -2689,7 +2692,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             self._query(
                 self._index_db,
-                "SELECT uuid FROM grid_rows "
+                "SELECT uuid FROM datalib_nodes "
                 f"WHERE document_uuid IN ({_sql_in(doomed_docs)});",
             ),
             [],
@@ -2714,7 +2717,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # Nothing else moved. A sweep that takes the neighbours with it is
         # worse than one that never fires.
         self.assertEqual(
-            set(self._index_ids()["grid_rows"]),
+            set(self._index_ids()["datalib_nodes"]),
             survivors,
             "removing one conversation must leave every other row alone",
         )

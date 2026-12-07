@@ -325,7 +325,7 @@ fn normalize(
         .and_then(datalib_time::coerce_record_stamp);
     // vCard `REV` is the revision stamp. Fastmail emits *basic* ISO
     // 8601 (`20260605T191839Z`), which isn't RFC 3339 and would be
-    // rejected at `GridRow::build`; coerce it (already-valid values
+    // rejected at `DatalibNode::build`; coerce it (already-valid values
     // pass through).
     person.modified_at = contact
         .revision
@@ -597,8 +597,8 @@ mod tests {
 
     // Fastmail exports the vCard `REV` in *basic* ISO 8601 (no separators,
     // e.g. `20260605T191839Z`). That string is not RFC 3339, so flowing it
-    // straight into `modified_at` makes `GridRow::build` reject the row and drops
-    // the contact's `.grid_rows.json`. Normalize must canonicalize it to an
+    // straight into `modified_at` makes `DatalibNode::build` reject the row and drops
+    // the contact's `.datalib_nodes.json`. Normalize must canonicalize it to an
     // explicit-offset RFC 3339 stamp the grid accepts.
     #[test]
     fn normalize_canonicalizes_basic_iso_rev() {
@@ -617,7 +617,7 @@ mod tests {
         );
         // The grid's own contract must accept it.
         datalib_time::validate_iso_offset(n.contact.modified_at.as_deref().unwrap())
-            .expect("normalized modified_at must satisfy GridRow's RFC 3339 contract");
+            .expect("normalized modified_at must satisfy DatalibNode's RFC 3339 contract");
     }
 
     /// A group card lists its members by name, each with the handle its

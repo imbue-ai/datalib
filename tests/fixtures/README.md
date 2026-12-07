@@ -248,7 +248,7 @@ The render stores in `rendered.tar` are doltlite files, which stock
 ([`doltlite.md`](../../docs/dev/doltlite.md#getting-the-data-out-export-to-plain-sqlite)).
 
 **What is stable from build to build.** The rows are; the files are
-not. Dump `grid_rows`, `documents` and `edges` from two clean builds and
+not. Dump `datalib_nodes`, `documents` and `edges` from two clean builds and
 they match byte for byte. The files differ: the index gives itself a
 random id (`store_generation`) so a reader can tell a rebuilt index
 from the one it read, and doltlite stamps two of its own commits with

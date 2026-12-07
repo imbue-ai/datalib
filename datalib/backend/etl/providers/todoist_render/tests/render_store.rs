@@ -10,7 +10,7 @@ use datalib_etl_todoist::ingest::schema_raw::{self, Kind};
 use datalib_etl_todoist::ingest::RawDb;
 use datalib_etl_todoist_render::render::{self, build};
 use datalib_etl_todoist_render::{ids, store};
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_time::IsoOffsetTimestamp;
 use serde_json::{json, Value};
 
@@ -164,7 +164,7 @@ async fn write(db: &RawDb, records: Vec<(Kind, Vec<Value>)>) {
     tx.commit().await.unwrap();
 }
 
-fn doc_rows(rows: &[GridRow]) -> usize {
+fn doc_rows(rows: &[DatalibNode]) -> usize {
     rows.iter().filter(|r| r.is_document).count()
 }
 
@@ -394,7 +394,7 @@ fn a_task_sits_in_its_section_its_parent_and_its_project() {
         .collect();
     assert_eq!(emitted, [(true, fleet.clone(), None)]);
     let by_kind =
-        |kind: &str| -> Vec<&GridRow> { doc.rows.iter().filter(|r| r.kind == kind).collect() };
+        |kind: &str| -> Vec<&DatalibNode> { doc.rows.iter().filter(|r| r.kind == kind).collect() };
     let project_row = by_kind("Todoist Project")[0];
     assert_eq!(project_row.parent_uuid.as_deref(), Some(fleet.as_str()));
     let tasks = by_kind("Todoist Task");

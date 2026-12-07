@@ -17,7 +17,7 @@ use datalib_etl_render::title::Title;
 use datalib_handle::Handle;
 use datalib_id::Identity;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use datalib_time::{IsoOffsetTimestamp, NamedZone};
@@ -180,7 +180,7 @@ pub fn build(
     let items = rows.len() as i64;
     let created = stamps.iter().min().cloned();
     let modified = stamps.iter().max().cloned();
-    let doc_row = GridRow::builder()
+    let doc_row = DatalibNode::builder()
         .node(&kid_node)
         .provider(Provider::BabyConnect)
         .source_label(SOURCE_LABEL)
@@ -264,7 +264,7 @@ struct Out<'a> {
     doc: &'a Identity,
     in_kid: Lineage,
     sections: Vec<Section>,
-    rows: Vec<GridRow>,
+    rows: Vec<DatalibNode>,
     problems: Vec<ProblemRow>,
     /// Every entry's stamp, for the document row's span.
     stamps: Vec<String>,
@@ -318,7 +318,7 @@ impl Out<'_> {
             .collect::<Vec<_>>()
             .join("\n");
         let index = self.rows.len() as i64;
-        let built = GridRow::builder()
+        let built = DatalibNode::builder()
             .uuid(id.uuid.clone())
             .provider(Provider::BabyConnect)
             .kind(crate::kinds::of_category(cat))
@@ -447,7 +447,7 @@ mod tests {
         assert!(md.contains("2048-10-12T02:10:00-07:00"), "{md}");
 
         assert_eq!(doc.rows.iter().filter(|r| r.is_document).count(), 1);
-        let entry_rows: Vec<&GridRow> = doc.rows.iter().filter(|r| !r.is_document).collect();
+        let entry_rows: Vec<&DatalibNode> = doc.rows.iter().filter(|r| !r.is_document).collect();
         assert_eq!(entry_rows.len(), 3);
         assert_eq!(entry_rows[0].kind, "Nursing");
         assert_eq!(entry_rows[1].kind, "Diary");

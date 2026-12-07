@@ -78,7 +78,6 @@ expression: source.render()
   label: Quick Collection
   author: Data
   upstream_id: IMAGE-0101-PICARD
-  caption: The captain in his ready room, tea in hand.
   keyword: Bridge
   keyword: Crew
   keyword: Places
@@ -89,6 +88,8 @@ expression: source.render()
   collection: Hard Drive › Ship's newsletter
   collection: Quick Collection
   collection: Ship's newsletter
+  camera: Starfleet Holoimager Mk IV
+  lens: Holoimager 50mm
 00000000-0000-8b15-a812-933e52b8f203  Photo
   title: troi_ten_forward.jpg
   label: Away missions › Risa
@@ -99,7 +100,6 @@ expression: source.render()
   place: Risa
   place: Suraya Bay
   place: Temtibi Lagoon
-  caption: Counselor Troi on shore leave.
   keyword: Crew
   pictured: Deanna Troi
   pictured: Guinan
@@ -122,3 +122,5 @@ expression: source.render()
   pictured: Data
   rating: 4
   collection: Crew portraits
+  camera: Starfleet Holoimager Mk IV
+  lens: Holoimager 50mm

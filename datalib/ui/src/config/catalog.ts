@@ -2851,9 +2851,6 @@ export const CATALOG: CatalogEntry[] = [
     nameHint: "Lightroom catalog",
     wizard: true,
     applet: "photos",
-    // A photo is a row the photos applet draws, with no text to search,
-    // so the render step is always written and no search step is.
-    rendersDocuments: false,
     requiresOneOf: ["catalog.path", "backups.path"],
     intro:
       "Copies a Lightroom Classic catalog, with full history. Choose the catalog, the backups " +
@@ -2988,9 +2985,6 @@ export const CATALOG: CatalogEntry[] = [
     nameHint: "Photos library",
     wizard: true,
     applet: "photos",
-    // Like lightroom: a photo is a row the photos applet draws, with no
-    // text to search, so the render step is always written.
-    rendersDocuments: false,
     intro:
       "Copies the database inside your Photos library (database/Photos.sqlite), with full history.",
     sections: [

@@ -280,7 +280,7 @@ root and answers a page of rows as JSON. It is the shell's
 route here: nothing to install, and the same answer from a container or
 another machine that can reach the app. What each store's tables hold is
 in [reading the raw stores](raw_stores.md), [the grid index's
-columns](../dev/grid_rows.md) and [the log store](../dev/logging.md).
+columns](../dev/datalib_nodes.md) and [the log store](../dev/logging.md).
 
 Every example below sends the token and posts JSON, so set them up once:
 

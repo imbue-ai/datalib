@@ -11,7 +11,10 @@ use serde::{Deserialize, Serialize};
 /// an email thread under each of its labels, a photo under a keyword. The
 /// rows under it are those whose `document_uuid` it is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
-#[portable_table(table = "filings", primary_key = "owner_uuid, node_uuid, under_uuid")]
+#[portable_table(
+    table = "node_filings",
+    primary_key = "owner_uuid, node_uuid, under_uuid"
+)]
 pub struct FilingRow {
     /// The data node that owns this row, as on `data_nodes`.
     #[col(sql = "VARCHAR(96)")]

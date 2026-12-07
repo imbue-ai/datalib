@@ -7,8 +7,8 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::diff_status::{DiffStatus, CHANGED_COLUMNS_SEPARATOR};
-use datalib_schema::grid_rows::GridRow;
 use similar::{capture_diff_slices, Algorithm, DiffOp};
 
 use crate::html::{closes_fence, opens_fence};
@@ -19,7 +19,7 @@ use crate::section::Section;
 pub struct DocumentDiff {
     /// The `to` side's rows with `diff_status` set, then the `from`
     /// side's rows that are gone, marked `removed`.
-    pub rows: Vec<GridRow>,
+    pub rows: Vec<DatalibNode>,
     /// The `to` side's document with the changes marked; joined, it is
     /// the `.md` to write.
     pub sections: Vec<Section>,
@@ -44,8 +44,8 @@ impl Counts {
 /// A side that is absent is a document that does not exist at that
 /// commit: everything on the other side is added, or removed.
 pub fn diff_document(
-    from: Option<(&[GridRow], &[Section])>,
-    to: Option<(&[GridRow], &[Section])>,
+    from: Option<(&[DatalibNode], &[Section])>,
+    to: Option<(&[DatalibNode], &[Section])>,
 ) -> DocumentDiff {
     let (from_rows, from_sections) = from.unwrap_or((&[], &[]));
     let (to_rows, to_sections) = to.unwrap_or((&[], &[]));
@@ -61,9 +61,10 @@ pub fn diff_document(
 /// removed, in both with any cell different is modified — the differing
 /// columns named — otherwise unchanged. The result keeps `to`'s order,
 /// then the removed rows in `from`'s.
-pub fn diff_rows(from: &[GridRow], to: &[GridRow]) -> (Vec<GridRow>, Counts) {
+pub fn diff_rows(from: &[DatalibNode], to: &[DatalibNode]) -> (Vec<DatalibNode>, Counts) {
     let mut counts = Counts::default();
-    let from_by_uuid: HashMap<&str, &GridRow> = from.iter().map(|r| (r.uuid.as_str(), r)).collect();
+    let from_by_uuid: HashMap<&str, &DatalibNode> =
+        from.iter().map(|r| (r.uuid.as_str(), r)).collect();
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     let mut out = Vec::with_capacity(from.len() + to.len());
     for row in to {
@@ -100,8 +101,8 @@ pub fn diff_rows(from: &[GridRow], to: &[GridRow]) -> (Vec<GridRow>, Counts) {
     (out, counts)
 }
 
-fn marked(row: &GridRow, status: DiffStatus, changed: Option<String>) -> GridRow {
-    GridRow {
+fn marked(row: &DatalibNode, status: DiffStatus, changed: Option<String>) -> DatalibNode {
+    DatalibNode {
         diff_status: Some(status.as_str().to_string()),
         diff_changed_columns: changed,
         ..row.clone()
@@ -109,12 +110,12 @@ fn marked(row: &GridRow, status: DiffStatus, changed: Option<String>) -> GridRow
 }
 
 /// The columns whose value differs, by name, sorted. Compared through
-/// the row's serialized form so a column added to `GridRow` is compared
+/// the row's serialized form so a column added to `DatalibNode` is compared
 /// without anyone remembering to list it here; the two diff columns
 /// themselves are left out, since they are what this writes.
-fn changed_columns(before: &GridRow, after: &GridRow) -> Vec<String> {
-    let before = serde_json::to_value(before).expect("GridRow serializes");
-    let after = serde_json::to_value(after).expect("GridRow serializes");
+fn changed_columns(before: &DatalibNode, after: &DatalibNode) -> Vec<String> {
+    let before = serde_json::to_value(before).expect("DatalibNode serializes");
+    let after = serde_json::to_value(after).expect("DatalibNode serializes");
     let (Some(before), Some(after)) = (before.as_object(), after.as_object()) else {
         return Vec::new();
     };
@@ -497,8 +498,8 @@ mod tests {
     use crate::section::join;
     use datalib_schema::providers::Provider;
 
-    fn row(uuid: &str, text: &str, author: &str) -> GridRow {
-        GridRow::builder()
+    fn row(uuid: &str, text: &str, author: &str) -> DatalibNode {
+        DatalibNode::builder()
             .uuid(uuid)
             .provider(Provider::Test)
             .kind(datalib_schema::kinds::Kind::new("Message"))
@@ -509,7 +510,7 @@ mod tests {
             .unwrap()
     }
 
-    fn status(r: &GridRow) -> &str {
+    fn status(r: &DatalibNode) -> &str {
         r.diff_status.as_deref().unwrap()
     }
 

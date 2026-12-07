@@ -45,8 +45,11 @@ each such photo answers to `time_zone:unknown`.
 | `label:` | each keyword, person and album path |
 | `rating:`, `pick:` | its stars; `up` or `down` for a Lightroom pick flag |
 | `place:` | its place names, and its location's H3 cells through the row's own column |
-| `caption:`, `title:` | its caption; its title and headline |
+| `title:` | its title and headline |
 | `time_zone:unknown` | a time read as UTC |
+
+Its caption has no key of its own: it is in the photo's one section,
+which free text and the embeddings read.
 
 A favourite in Apple Photos is a heart on the photo's page and no search
 key yet.

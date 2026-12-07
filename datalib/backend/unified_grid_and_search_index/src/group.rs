@@ -4,7 +4,7 @@
 //! and scrolled, the way it reads an ungrouped search.
 
 use datalib_query::table::{Column, SearchTable};
-use datalib_schema::grid_rows::GridRowColumn;
+use datalib_schema::datalib_nodes::DatalibNodeColumn;
 
 use crate::db::build_where;
 use crate::query::ParsedQuery;
@@ -14,7 +14,7 @@ use crate::search::SearchRow;
 /// column's `SearchTable::sorts_by`) and the value its rows share, `None`
 /// for the rows with none.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Within<C = GridRowColumn> {
+pub struct Within<C = DatalibNodeColumn> {
     pub column: C,
     pub value: Option<String>,
 }
@@ -142,11 +142,11 @@ mod tests {
     fn a_group_narrows_the_query_and_a_missing_value_is_null() {
         let within = [
             Within {
-                column: GridRowColumn::Kind,
+                column: DatalibNodeColumn::Kind,
                 value: Some("Chat".into()),
             },
             Within {
-                column: GridRowColumn::Author,
+                column: DatalibNodeColumn::Author,
                 value: None,
             },
         ];
@@ -162,16 +162,19 @@ mod tests {
     #[test]
     fn values_hold_what_was_typed_most_rows_first() {
         assert_eq!(
-            values_sql("grid_rows", " WHERE kind = ?", GridRowColumn::Author),
+            values_sql(
+                "datalib_nodes",
+                " WHERE kind = ?",
+                DatalibNodeColumn::Author
+            ),
             format!(
-                "SELECT CAST(author AS TEXT), count(*) FROM grid_rows WHERE kind = ? AND \
+                "SELECT CAST(author AS TEXT), count(*) FROM datalib_nodes WHERE kind = ? AND \
                  author IS NOT NULL AND author != '' AND LOWER(CAST(author AS TEXT)) LIKE ? \
                  ESCAPE '\\' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT {MAX_VALUES}"
             )
         );
-        assert!(
-            values_sql("grid_rows", "", GridRowColumn::Author).contains("grid_rows WHERE author")
-        );
+        assert!(values_sql("datalib_nodes", "", DatalibNodeColumn::Author)
+            .contains("datalib_nodes WHERE author"));
         assert_eq!(like_pattern("Eng_50%"), "%eng\\_50\\%%");
         assert_eq!(like_pattern(""), "%%");
     }
@@ -180,13 +183,13 @@ mod tests {
     fn the_groups_come_by_position_with_a_sample_and_a_bound() {
         assert_eq!(
             group_sql(
-                "grid_rows",
+                "datalib_nodes",
                 " WHERE x = ?",
-                &[GridRowColumn::Kind, GridRowColumn::Author]
+                &[DatalibNodeColumn::Kind, DatalibNodeColumn::Author]
             ),
             format!(
                 "SELECT CAST(kind AS TEXT), CAST(author AS TEXT), count(*), uuid, max(touched_at_utc) \
-                 FROM grid_rows WHERE x = ? GROUP BY 1, 2 LIMIT {}",
+                 FROM datalib_nodes WHERE x = ? GROUP BY 1, 2 LIMIT {}",
                 MAX_GROUPS + 1
             )
         );

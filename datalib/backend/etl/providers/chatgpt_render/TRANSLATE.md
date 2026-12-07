@@ -3,7 +3,7 @@
 Each conversation in a `chatgpt` group's raw store
 ([`../chatgpt/INGEST.md`](../chatgpt/INGEST.md)) becomes one chat-common
 document, kept by its id in the render store like every document
-([`grid_rows.md`](../../../../../docs/dev/grid_rows.md) §"`source_id`"). The page layout and
+([`datalib_nodes.md`](../../../../../docs/dev/datalib_nodes.md) §"`source_id`"). The page layout and
 `LAYOUT_VERSION` are in [`chat-common/README.md`](../../chat-common/README.md); how render picks the conversations
 that moved is [`data_architecture_parse_and_render.md` §5](../../../../../docs/dev/data_architecture_parse_and_render.md#5-incrementality-and-deletion).
 
@@ -71,7 +71,7 @@ and since every branch is on the page both show those messages: the
 new one on its current branch, the original wherever its shown version
 left them, often a folded branch. A message keyed on its id alone
 would mint one row uuid for both pages, and the index would refuse the
-second ("UNIQUE constraint failed: grid_rows.uuid"), failing every
+second ("UNIQUE constraint failed: datalib_nodes.uuid"), failing every
 render of the source. One real account held 28 such messages across two
 conversations. Within one conversation a message id is unique (it is
 the `mapping` key), so the conversation id is all the key needs.

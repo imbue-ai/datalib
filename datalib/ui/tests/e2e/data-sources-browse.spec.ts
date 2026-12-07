@@ -142,7 +142,7 @@ test("a source's row opens that source, with its type's columns", async ({ page 
   // one value, so it is not on screen; Kind is, with a thread's kind and
   // a card's (`Contact`). The storage rows sit in this source's directory
   // but are filed under datalib, so a browse of the source is the
-  // source's data — see docs/dev/grid_rows.md. A thread in a channel
+  // source's data — see docs/dev/datalib_nodes.md. A thread in a channel
   // reads as its first line, with no #; a thread in a DM, named by its
   // people, and a person's card, as their chips.
   await expect

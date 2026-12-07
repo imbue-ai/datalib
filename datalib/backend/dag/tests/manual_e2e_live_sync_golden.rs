@@ -136,7 +136,7 @@ const ROW_COUNT_ONLY_STEPS: &[(&str, &str)] = &[
 ///   what it made of them.
 /// - `render_inputs`, `sections`, `drawings` and the agent transcripts'
 ///   `records` repeat, row by row, what the documents' `.md` snapshots, the
-///   `index_text` snapshots and `grid_rows` beside them already show.
+///   `index_text` snapshots and `datalib_nodes` beside them already show.
 ///
 /// Notion's `tree` and `listed_pages` are the first kind, and the one
 /// pair here that is also a tripwire. A roots source walks down from its
@@ -510,7 +510,7 @@ fn manual_e2e_live_sync_golden() {
     });
 
     // The search terms: what each row answers to when an id or a handle is
-    // pasted into the search. Derived from `grid_rows`, so a change here
+    // pasted into the search. Derived from `datalib_nodes`, so a change here
     // with no change above is a change in the derivation.
     insta::with_settings!({
         snapshot_path => snap_base().join("unified_grid_and_search_index").display().to_string(),
