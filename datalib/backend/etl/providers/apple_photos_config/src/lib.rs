@@ -168,10 +168,33 @@ pub fn photos_sqlite_path(library: &Path) -> PathBuf {
     }
 }
 
-/// Params for the render step. `apple_photos` is download-only
-/// (`INGEST.md` §"What render would need"), so this is the shared bare
-/// envelope.
-pub type ApplePhotosRenderConfig = datalib_source_common::BareRenderConfig;
+/// The bundle for a configured library path, which may name the bundle or
+/// the database inside it, with `~` expanded.
+pub fn bundle_path(library: &Path) -> PathBuf {
+    let library = datalib_source_common::expand_tilde(library);
+    match library
+        .to_str()
+        .and_then(|s| s.strip_suffix(DATABASE_IN_BUNDLE))
+    {
+        Some(bundle) => PathBuf::from(bundle.trim_end_matches('/')),
+        None => library,
+    }
+}
+
+/// Params for the render step, which makes a grid row per photo and video
+/// (`datalib_etl_apple_photos_render`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApplePhotosRenderConfig {
+    #[serde(default)]
+    pub common: datalib_source_common::RenderCommon,
+    /// The `.photoslibrary` bundle, as the download step's `library.path`
+    /// names it: where the photos applet finds each photo's pictures.
+    /// The database records no path of its own. Unset, the photos are
+    /// listed with nothing to draw them from.
+    #[serde(default)]
+    pub library_path: Option<String>,
+}
 
 impl datalib_source_common::IngestMethods for ApplePhotosConfig {
     const METHODS: &'static [datalib_source_common::IngestMethod] =
@@ -201,6 +224,13 @@ mod tests {
         };
         assert!(c.wants_table("ACHANGE"));
         assert!(c.effective_excluded_columns().is_empty());
+    }
+
+    #[test]
+    fn bundle_or_database_path_both_name_the_bundle() {
+        let bundle = Path::new("/Users/picard/Pictures/Enterprise.photoslibrary");
+        assert_eq!(bundle_path(bundle), bundle);
+        assert_eq!(bundle_path(&bundle.join(DATABASE_IN_BUNDLE)), bundle);
     }
 
     #[test]

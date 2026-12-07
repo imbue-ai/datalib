@@ -1,9 +1,9 @@
 //! `NormalizedPhoto`: a photo or video as one source describes it. Only
-//! `lightroom_render` fills it: `apple_photos` downloads but has no render
-//! crate (its `INGEST.md` §"What render would need"). Only the shape:
-//! a render crate fills it from raw rows, the render store keeps it with
-//! the photo's document, and the `photos` applet reads nothing else
-//! (`docs/dev/grid_rows.md` § "`image`, `latitude`, `longitude`").
+//! the shape: a render crate (`lightroom_render`, `apple_photos_render`)
+//! fills it from raw rows and hands it to `photo-common`, the render store
+//! keeps it with the photo's document, and the `photos` applet reads
+//! nothing else (`docs/dev/grid_rows.md` § "`image`, `latitude`,
+//! `longitude`").
 
 use serde::{Deserialize, Serialize};
 use strum::{EnumString, IntoStaticStr, VariantArray};
@@ -31,13 +31,16 @@ pub struct NormalizedPhoto {
     pub rating: Option<u8>,
     /// 1 picked, -1 rejected, 0 neither.
     pub pick: Option<i8>,
+    /// Marked a favourite in the source's own app: Apple Photos' heart.
+    pub favorite: bool,
     pub color_label: Option<String>,
     /// Each keyword as its path from the top of the keyword tree, the
     /// keyword itself last. People are not here: they are in `people`.
     pub keywords: Vec<Vec<String>>,
     pub people: Vec<Person>,
     /// Each collection or album it is in, named as its source shows it:
-    /// a nested one by its path, joined with ` › `.
+    /// a nested one by its path, joined with ` › `. `photo-common` writes
+    /// it from the paths it is handed.
     pub albums: Vec<String>,
     pub place: Place,
     pub geo: Option<Geo>,
@@ -109,6 +112,9 @@ pub enum OffsetFrom {
     CreateDate,
     /// The source's configured `capture_time_zone`.
     ConfiguredZone,
+    /// The offset the source's own library keeps beside the time: Apple
+    /// Photos' `ZTIMEZONEOFFSET`.
+    Library,
     /// Nothing said: the time is read as UTC, and the source reports it.
     AssumedUtc,
 }
@@ -180,8 +186,8 @@ pub struct H3Cell {
     pub cell: String,
 }
 
-/// The original file. `relative_to_catalog` is for a library that moved
-/// with its catalog, and is tried when `absolute` is not there.
+/// The original file. `relative_to_catalog` is for a Lightroom library
+/// that moved with its catalog, and is tried when `absolute` is not there.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Original {
     pub absolute: Option<String>,
@@ -202,6 +208,17 @@ pub enum Pictures {
         catalog: Option<String>,
         image_id_local: i64,
         file_uuid: String,
+    },
+    /// An Apple Photos library's own derivatives, under
+    /// `resources/derivatives/<directory>/` in the bundle, named for the
+    /// asset's `ZUUID`.
+    ApplePhotos {
+        /// The `.photoslibrary` bundle. `None` when the render step was
+        /// not told where it is (`library_path`).
+        library: Option<String>,
+        /// `ZASSET.ZDIRECTORY`: the one-character folder its files sit in.
+        directory: String,
+        uuid: String,
     },
 }
 

@@ -242,8 +242,9 @@ and `message_attachment_join`, under Apple's own names.
 
 `type = "apple_photos"` — reads an Apple Photos `.photoslibrary`
 bundle (`library.path`). Mirrors the library's database — every asset,
-album, person, face, keyword and edit — as a versioned backup;
-download-only, nothing is rendered.
+album, person, face, keyword and edit — as a versioned backup, and
+puts every photo and video in the grid, where the `photos` applet
+shows it.
 
 On macOS the library is `~/Pictures/Photos Library.photoslibrary` and
 it is a protected location: in the app, choose it with the picker
@@ -266,11 +267,23 @@ at that folder gives you their EXIF and content hashes.
   versions under `resources/renders/` are not in the copy. A
   [local media](#media-local) source pointed at `<library>/originals`
   reads the files' metadata and hashes.
-- **Nothing is rendered: no photo appears in the grid or in search.**
-  Cause: Datalib's implementation; Apple Photos has no render. The
-  Manage screen's Items count for the source is the number of `ZASSET`
-  rows. Every question about the library
-  has to be answered from the raw store with SQL.
+- **A photo shows no picture unless the render step names the
+  library.** Cause: Datalib's implementation. The pictures are read
+  live from the bundle, and the copy of the database does not say where
+  the bundle is, so the render step needs `library_path`. The "Add
+  source" form writes it; a config written by hand, or by an older
+  build, needs the line added to the `render_markdown` step's params.
+- **Faces, place names and edits are not read.** Cause: Datalib's
+  implementation. A person named in Photos is a `pictured:` term, but
+  the card draws no box round their face; Photos' place names are not
+  read, so `place:` finds a photo by an H3 cell and not by a city's
+  name; and a photo's edit shows only where Photos has drawn a picture
+  of it. Photos in Recently Deleted are left out. Nothing changes it.
+- **A favourite is shown on the photo's card and is no search key.**
+  Cause: Datalib's implementation.
+- **Pictures from Apple Photos are not embedded, so a search by meaning
+  does not look at them.** Cause: Datalib's implementation;
+  `embed_images` reads Lightroom's previews only.
 - **A photo deleted from the library leaves the current copy at the next
   sync, and only the store's history keeps it.** Cause: Datalib's
   implementation. Each sync empties the mirror and fills it again from
@@ -324,8 +337,11 @@ at that folder gives you their EXIF and content hashes.
 
 ### Reading the copy
 
-Apple Photos renders nothing: no documents, no grid rows, no time
-series.
+Each photo and video is a grid row with the search keys every photo
+source has (`keyword:`, `pictured:`, `collection:`, `caption:`,
+`title:`, `place:`), filed under the albums, keywords and people it has
+in the Library tree. Its card is the `photos` applet's. There is no
+markdown and no time series.
 
 The raw store, `<data_root>/<source id>/ingest/entities.doltlite_db`, is
 `Photos.sqlite` table for table, under Core Data's own names: `ZASSET`

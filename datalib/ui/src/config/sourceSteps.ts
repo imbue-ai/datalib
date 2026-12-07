@@ -504,6 +504,7 @@ export function paramsAreRepresentable(
   const known = new Set([
     ...fieldsFor(entry, phase).map((f) => f.target),
     ...presetsFor(entry, phase).map((p) => p.target),
+    ...(phase === "render" ? alsoRendered(entry).map((f) => f.alsoRender) : []),
   ]);
   const unknown = leafPaths(step.params).filter((path) => !known.has(path) && !INERT.has(path));
   return unknown.length === 0 ? { ok: true } : { ok: false, unknown };
@@ -518,6 +519,13 @@ const INERT = new Set([
   "export.fetch_photos",
   "period",
 ]);
+
+/// The download fields the render step is written too (`alsoRender`).
+function alsoRendered(entry: CatalogEntry): (Field & { alsoRender: string })[] {
+  return fieldsFor(entry, "download").filter(
+    (f): f is Field & { alsoRender: string } => f.alsoRender !== undefined,
+  );
+}
 
 /// A descriptor's presets for one phase. Same default as a field's:
 /// absent means `download`.
@@ -691,6 +699,14 @@ function paramEntries(
       // The runner hands a step only the variables its params name
       // (docs/dev/step_protocol.md), so the default is written out.
       out.push({ target: field.target, value: field.envVar.default, field });
+    }
+  }
+  if (phase === "render") {
+    for (const field of alsoRendered(entry)) {
+      const value = values[field.target];
+      if (fieldIsActive(field, values) && isSet(field, value)) {
+        out.push({ target: field.alsoRender, value, field });
+      }
     }
   }
   return out;

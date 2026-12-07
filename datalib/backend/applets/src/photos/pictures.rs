@@ -1,8 +1,8 @@
 //! What the photos applet decides about a picture from values: which of
 //! the source's previews answers a size, the EXIF that tells a browser how
 //! to turn one, and what a file's first bytes say it is. No I/O; `mod.rs`
-//! reads what this names, and `datalib_lightroom_previews` where the
-//! previews are.
+//! reads what this names, and `datalib_lightroom_previews` where
+//! Lightroom's previews are.
 
 use std::path::{Path, PathBuf};
 
@@ -37,6 +37,46 @@ pub fn pick(levels: &[Level], size: Size) -> Option<Level> {
         Size::Full => datalib_lightroom_previews::largest(levels),
         Size::Thumb => datalib_lightroom_previews::smallest_at_least(levels, THUMB_LONG_EDGE),
     }
+}
+
+/// One place an Apple Photos picture may be read from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ApplePicture {
+    /// A JPEG Photos drew and keeps in the library.
+    Drawn(PathBuf),
+    /// The original, when a browser draws it.
+    Original,
+}
+
+/// Where to look for an Apple Photos picture of `size`, best first. Photos
+/// keeps a picture of an edit as it shows it (`resources/derivatives/
+/// <dir>/<uuid>_1_105_c.jpeg`, or `_1_102_o.jpeg`) and a small one of
+/// every original, about 360 px on its short side
+/// (`resources/derivatives/masters/<dir>/<uuid>_4_5005_c.jpeg`). A
+/// thumbnail takes the small one before the original; a full-size view
+/// takes the original first.
+pub fn apple_photos_pictures(
+    library: &Path,
+    directory: &str,
+    uuid: &str,
+    size: Size,
+) -> Vec<ApplePicture> {
+    let derivatives = library.join("resources/derivatives");
+    let edited = ["_1_105_c.jpeg", "_1_102_o.jpeg"].map(|suffix| {
+        ApplePicture::Drawn(derivatives.join(directory).join(format!("{uuid}{suffix}")))
+    });
+    let small = ApplePicture::Drawn(
+        derivatives
+            .join("masters")
+            .join(directory)
+            .join(format!("{uuid}_4_5005_c.jpeg")),
+    );
+    let mut out = edited.to_vec();
+    match size {
+        Size::Thumb => out.extend([small, ApplePicture::Original]),
+        Size::Full => out.extend([ApplePicture::Original, small]),
+    }
+    out
 }
 
 /// What a file's first bytes say it is, for the types a photo library
@@ -171,6 +211,25 @@ pub fn byte_range(header: Option<&str>, len: u64) -> Option<(u64, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An edit is shown as Photos draws it at either size; with none, a
+    /// thumbnail is the small picture Photos keeps and a full view is the
+    /// original.
+    #[test]
+    fn an_apple_photos_picture_is_looked_for_in_the_library() {
+        let lib = Path::new("/P/Tng.photoslibrary");
+        let drawn = |p: &str| ApplePicture::Drawn(lib.join("resources/derivatives").join(p));
+        let edited = [drawn("1/1A2B_1_105_c.jpeg"), drawn("1/1A2B_1_102_o.jpeg")];
+        let small = drawn("masters/1/1A2B_4_5005_c.jpeg");
+        assert_eq!(
+            apple_photos_pictures(lib, "1", "1A2B", Size::Thumb),
+            [edited.to_vec(), vec![small.clone(), ApplePicture::Original]].concat()
+        );
+        assert_eq!(
+            apple_photos_pictures(lib, "1", "1A2B", Size::Full),
+            [edited.to_vec(), vec![ApplePicture::Original, small]].concat()
+        );
+    }
 
     #[test]
     fn strum_and_serde_agree() {
