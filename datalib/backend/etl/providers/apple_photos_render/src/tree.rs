@@ -184,9 +184,8 @@ pub fn of(source_id: &str, asset: &AssetRow, lib: &Library) -> Tree {
         kinds::APPLE_PHOTOS_LIBRARY,
         None,
     ));
-    let own = DataNodeRow::new(md, md, source_id, kinds::APPLE_PHOTOS_PHOTO)
+    let own = DataNodeRow::new(md, source_id, kinds::APPLE_PHOTOS_PHOTO)
         .upstream(ENTITY_KIND, asset.uuid.clone(), None)
-        .read_together()
         .under(&in_library);
     let albums = asset
         .albums
@@ -317,7 +316,7 @@ mod tests {
                 row("Apple Photos Smart Album", "Favorites", Some("Albums")),
             ]
         );
-        assert!(nodes.iter().all(|n| n.is_place && !n.read_together));
+        assert!(nodes.iter().all(|n| n.is_place));
     }
 
     /// A photo's row is its own node in the library, filed under each
@@ -335,7 +334,7 @@ mod tests {
         };
         let t = of("ap", &asset, &lib);
         let md = photo::uuid("ap", ENTITY_KIND, "IMG-1");
-        assert_eq!((&t.own.uuid, t.own.read_together), (&md, true));
+        assert_eq!(t.own.uuid, md);
         assert_eq!(t.own.place_uuid, Some(library_uuid("ap")));
         let listed: Vec<String> = containers("ap", &lib, None)
             .into_iter()

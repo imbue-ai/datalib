@@ -318,7 +318,6 @@ pub fn render_all(
             sections,
             edges: tree::reply_edges(&cr.uuid, &comments),
             contact: None,
-            data_nodes: Vec::new(),
             filings: Vec::new(),
             photos: Vec::new(),
             problems,
@@ -532,24 +531,10 @@ mod tests {
         )
         .unwrap();
         let doc = &docs[0];
-        assert_eq!(doc.data_nodes, []);
-        let data_nodes: Vec<(&str, Option<&str>, bool, bool)> = doc
-            .rows
-            .iter()
-            .filter(|r| r.owner_uuid.is_some())
-            .map(|n| {
-                (
-                    n.uuid.as_str(),
-                    n.parent_uuid.as_deref(),
-                    n.is_place,
-                    n.read_together,
-                )
-            })
-            .collect();
+        let own = doc.own_node().unwrap();
         assert_eq!(
-            data_nodes,
-            vec![("pr", Some("repo"), false, true)],
-            "the change request carries its own node alone"
+            (own.uuid.as_str(), own.parent_uuid.as_deref(), own.is_place),
+            ("pr", Some("repo"), false)
         );
         type At<'a> = (&'a str, Option<&'a str>, Option<&'a str>, Option<&'a str>);
         let at: Vec<At<'_>> = doc
@@ -559,7 +544,7 @@ mod tests {
                 (
                     r.uuid.as_str(),
                     r.parent_uuid.as_deref(),
-                    r.read_uuid.as_deref(),
+                    r.document_uuid.as_deref(),
                     r.place_uuid.as_deref(),
                 )
             })
@@ -567,7 +552,7 @@ mod tests {
         assert_eq!(
             at,
             vec![
-                ("pr", Some("repo"), None, Some("repo")),
+                ("pr", Some("repo"), Some("pr"), Some("repo")),
                 ("u1-issue", Some("pr"), Some("pr"), Some("repo")),
                 ("u1", Some("pr"), Some("pr"), Some("repo")),
                 ("u2", Some("pr"), Some("pr"), Some("repo")),

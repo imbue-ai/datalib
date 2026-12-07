@@ -2,9 +2,9 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_tree_snapshot.rs
 expression: text
 ---
-Note "Captain's log"  00000000-0000-8070-a9de-01e39618f484 [read]
-Note "Roster"  00000000-0000-830f-b1bb-611641484238 [read]
-Note "Captain's log"  00000000-0000-83f0-84ba-2866ffc5ea2b [read]
-Note "Spot"  00000000-0000-848e-824e-8be851f24e1a [read]
-Note "Medical log"  00000000-0000-8a8b-b97f-9bc9dc02c83c [read]
-Note "Warp core"  00000000-0000-8ca4-9bae-01a6b1db131e [read]
+Note "Captain's log"  00000000-0000-8070-a9de-01e39618f484 [document]
+Note "Roster"  00000000-0000-830f-b1bb-611641484238 [document]
+Note "Captain's log"  00000000-0000-83f0-84ba-2866ffc5ea2b [document]
+Note "Spot"  00000000-0000-848e-824e-8be851f24e1a [document]
+Note "Medical log"  00000000-0000-8a8b-b97f-9bc9dc02c83c [document]
+Note "Warp core"  00000000-0000-8ca4-9bae-01a6b1db131e [document]

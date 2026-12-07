@@ -1239,22 +1239,21 @@ fn a_node_with_no_name_is_called_by_its_text_alone_too() {
                 .connect()
                 .await
                 .unwrap();
-            datalib_sql::test_sql!(
-                "UPDATE datalib_nodes SET name = NULL \
-                 WHERE source_id = 'google-drive' AND kind = 'Google Doc Comment' \
-                 AND owner_uuid IS NOT NULL"
-            )
-            .query()
-            .execute(&mut grid)
-            .await
-            .unwrap();
             let rows = datalib_sql::test_sql!(
                 "SELECT uuid, kind, preview FROM datalib_nodes \
-                 WHERE source_id = 'google-drive' AND owner_uuid IS NOT NULL \
-                 AND name IS NULL AND preview != ''"
+                 WHERE source_id = 'google-drive' AND kind = 'Google Doc Comment' \
+                 AND name IS NOT NULL AND preview != ''"
             )
             .query_as()
             .fetch_all(&mut grid)
+            .await
+            .unwrap();
+            datalib_sql::test_sql!(
+                "UPDATE datalib_nodes SET name = NULL \
+                 WHERE source_id = 'google-drive' AND kind = 'Google Doc Comment'"
+            )
+            .query()
+            .execute(&mut grid)
             .await
             .unwrap();
             grid.close().await.unwrap();
@@ -1441,7 +1440,7 @@ fn a_drive_opens_onto_its_folders() {
     let place = |kind: &str, name: &str| {
         sql(&format!(
             "SELECT uuid FROM datalib_nodes WHERE source_id = 'google-drive' \
-             AND owner_uuid IS NOT NULL AND kind = '{kind}' AND name = '{}'",
+             AND kind = '{kind}' AND name = '{}'",
             name.replace('\'', "''")
         ))[0][0]
             .as_str()

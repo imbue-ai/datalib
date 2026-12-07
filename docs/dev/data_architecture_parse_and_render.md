@@ -91,8 +91,8 @@ database per source, at
     cut the name to a heading's length, the whole line as `title`, the
     title the search index takes), so an exported file
     stands alone, and never where it sits: the source, an account, a
-    channel, a calendar or an address book are the tree's (`data_nodes`
-    below). Every renderer hands its front matter this way and its
+    channel, a calendar or an address book are the tree's (the nodes
+    emitted on their own, below). Every renderer hands its front matter this way and its
     document as sections, and the fixture test refuses a provider that
     does not.
   - `datalib_nodes` — the document's projected rows. Each carries, in its
@@ -105,12 +105,10 @@ database per source, at
     term (`etl/render/src/search_terms.rs`).
   - `edges` — its outgoing links: a `Link` the page draws, or a
     `ReplyTo` from an item to the one it answers.
-  - `data_nodes` and `node_filings` — the nodes it holds that are none of
-    its rows (its own node is its row, built with
-    `DatalibNodeBuilder::node`), each pointing at the one above it, and what
-    they are filed under besides (`docs/dev/datalib_nodes.md` §
-    "`parent_uuid`, …"). The store writes each as a row of its own. Like
-    edges they belong to the document, and a node has one owner.
+  - `node_filings` — what the document is filed under besides its
+    parent (`docs/dev/datalib_nodes.md` § "`parent_uuid`, …"). Like edges
+    they belong to the document. A node the document holds is one of its
+    rows, built with `DatalibNodeBuilder::node`; it carries no other.
   - `sections` — what each piece of the document says, in order, kept
     apart from how it is drawn. An item a renderer hands over as facts
     (chat-common's, `etl/render/src/item.rs`) keeps its body alone and,

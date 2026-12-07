@@ -45,10 +45,6 @@ pub(crate) fn cleaned(md: &RenderedDocument) -> Cow<'_, RenderedDocument> {
     for photo in &mut photos {
         changed |= clean_photo(photo);
     }
-    let mut data_nodes = md.data_nodes.clone();
-    for node in &mut data_nodes {
-        changed |= clean_node(node);
-    }
     if !changed {
         return Cow::Borrowed(md);
     }
@@ -64,27 +60,16 @@ pub(crate) fn cleaned(md: &RenderedDocument) -> Cow<'_, RenderedDocument> {
         front: md.front.clone(),
         edges,
         contact,
-        data_nodes,
         filings: md.filings.clone(),
         photos,
         problems: md.problems.clone(),
     })
 }
 
-/// A container's kind and name are read by a person; the rest are ids,
-/// keys and stamps.
-fn clean_node(node: &mut datalib_schema::data_nodes::DataNodeRow) -> bool {
-    let mut changed = strip(&mut node.kind);
-    if let Some(name) = node.name.as_mut() {
-        changed |= strip(name);
-    }
-    changed
-}
-
 /// A string column not named here is an id, a path, a stamp or a body;
 /// `every_datalib_node_string_is_cleaned_or_kept` lists those, and fails on
 /// a new column that is in neither list.
-fn clean_row(row: &mut DatalibNode) -> bool {
+pub(crate) fn clean_row(row: &mut DatalibNode) -> bool {
     let mut changed = false;
     for s in [&mut row.kind, &mut row.source_label] {
         changed |= strip(s);
@@ -251,7 +236,6 @@ mod tests {
             text_hash_blake3: None,
             edges: Vec::new(),
             contact: None,
-            data_nodes: Vec::new(),
             filings: Vec::new(),
             photos: Vec::new(),
             problems: Vec::new(),
@@ -505,7 +489,6 @@ mod tests {
             "author_handle",
             "parent_uuid",
             "sort_key",
-            "read_uuid",
             "place_uuid",
             "preview",
             "body_hash_blake3",
@@ -518,7 +501,6 @@ mod tests {
             "diff_status",
             "diff_changed_columns",
             "image",
-            "owner_uuid",
             "search_key",
         ];
         let base = serde_json::to_value(row().build().unwrap()).unwrap();

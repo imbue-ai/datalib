@@ -64,7 +64,7 @@ pub(crate) fn container(
     name: Option<&str>,
     at: &Lineage,
 ) -> DataNodeRow {
-    DataNodeRow::new(uuid, uuid, SOURCE, datalib_schema::kinds::Kind::new(kind))
+    DataNodeRow::new(uuid, SOURCE, datalib_schema::kinds::Kind::new(kind))
         .named(name.map(String::from))
         .place()
         .under(at)
@@ -96,15 +96,9 @@ pub(crate) fn thread_in(ws: &str, channel_uuid: &str, t: &str, minute: u32) -> R
     let in_channel = Lineage::top()
         .below(&workspace(ws))
         .below(&channel(ws, channel_uuid));
-    let thread = DataNodeRow::new(
-        t,
-        t,
-        SOURCE,
-        datalib_schema::kinds::Kind::new("Slack Thread"),
-    )
-    .named(Some(format!("#{t}")))
-    .read_together()
-    .under(&in_channel);
+    let thread = DataNodeRow::new(t, SOURCE, datalib_schema::kinds::Kind::new("Slack Thread"))
+        .named(Some(format!("#{t}")))
+        .under(&in_channel);
     node_document(thread, minute)
 }
 
@@ -136,7 +130,6 @@ pub(crate) fn node_document(node: DataNodeRow, minute: u32) -> RenderedDocument 
         front: Default::default(),
         edges: Vec::new(),
         contact: None,
-        data_nodes: Vec::new(),
         filings: Vec::new(),
         photos: Vec::new(),
         problems: Vec::new(),

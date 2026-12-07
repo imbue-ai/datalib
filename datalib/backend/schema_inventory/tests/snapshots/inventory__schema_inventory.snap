@@ -2195,7 +2195,6 @@ datalib_nodes
     name
     parent_uuid
     sort_key
-    read_uuid
     place_uuid
     message_index
     preview
@@ -2214,9 +2213,7 @@ datalib_nodes
     people
     image
     h3
-    owner_uuid
     search_key
-    read_together
     is_place
 documents
     document_uuid

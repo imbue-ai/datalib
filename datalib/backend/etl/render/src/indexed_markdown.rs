@@ -466,7 +466,6 @@ fn lookup_indexes() -> impl Iterator<Item = &'static str> {
             // The render asks it at every checkpoint (`documents_for_render_units`).
             "CREATE INDEX IF NOT EXISTS documents_by_render_unit ON documents (render_unit_key)",
             datalib_schema::node_renders::BY_RENDER_UNIT_INDEX,
-            datalib_schema::data_nodes::NODE_ROWS_INDEX,
             // Every render pass asks it once per download problem.
             "CREATE INDEX IF NOT EXISTS nodes_by_upstream_key \
              ON datalib_nodes (upstream_entity_kind, upstream_id)",
@@ -1555,7 +1554,7 @@ impl IndexedMarkdownStore {
                  ) \
                  SELECT c.doc, c.first, c.filed, c.depth, n.name, n.kind \
                  FROM chain c JOIN datalib_nodes n ON n.uuid = c.node \
-                 WHERE n.owner_uuid IS NOT NULL \
+                 WHERE (n.document_uuid IS NULL OR n.document_uuid = n.uuid) \
                  ORDER BY c.doc, c.filed, c.first, c.depth DESC"
             )
             .query_as()
@@ -1787,7 +1786,7 @@ impl IndexedMarkdownStore {
             .collect())
     }
 
-    /// Every document and every node that owns itself this store holds,
+    /// Every document and every node in no document this store holds,
     /// and anything else a row is filed under. The other half of a sweep: a
     /// renderer that walked its whole raw store says what should be here,
     /// and whatever else is here is what the store lost. A store an earlier
@@ -1802,7 +1801,7 @@ impl IndexedMarkdownStore {
                 "etl.render.store.list_owners",
                 "SELECT document_uuid FROM documents \
                  UNION SELECT uuid FROM node_renders \
-                 UNION SELECT owner_uuid FROM datalib_nodes INDEXED BY nodes_of_no_document \
+                 UNION SELECT uuid FROM datalib_nodes INDEXED BY nodes_by_document \
                   WHERE document_uuid IS NULL \
                  UNION SELECT owner_uuid FROM node_filings"
             )
@@ -1832,7 +1831,7 @@ impl IndexedMarkdownStore {
         })
     }
 
-    /// The nodes among `uuids` that own themselves, as the store holds
+    /// The nodes among `uuids` that are in no document, as the store holds
     /// them; a uuid with none behind it is absent, as in
     /// [`documents_matching`](Self::documents_matching). Read at the pin
     /// the reader was opened at.
@@ -1857,10 +1856,9 @@ impl IndexedMarkdownStore {
             .context("read rendered nodes")?;
             let mut nodes: HashMap<String, datalib_schema::data_nodes::DataNodeRow> = sql!(
                 "etl.render.store.read_back_rows_of_node_renders",
-                "SELECT * FROM datalib_nodes INDEXED BY nodes_of_no_document \
-                  WHERE document_uuid IS NULL \
-                    AND owner_uuid IN (SELECT value FROM json_each(?1)) \
-                    AND uuid = owner_uuid"
+                "SELECT * FROM datalib_nodes INDEXED BY sqlite_autoindex_datalib_nodes_1 \
+                  WHERE uuid IN (SELECT value FROM json_each(?1)) \
+                    AND document_uuid IS NULL"
             )
             .query_as::<datalib_schema::datalib_nodes::DatalibNode>()
             .bind(&set)
@@ -1868,7 +1866,7 @@ impl IndexedMarkdownStore {
             .await
             .context("read the rows of rendered nodes")?
             .iter()
-            .filter_map(datalib_schema::data_nodes::DataNodeRow::of_row)
+            .map(datalib_schema::data_nodes::DataNodeRow::of_row)
             .map(|n| (n.uuid.clone(), n))
             .collect();
             let mut out = Vec::with_capacity(rows.len());
@@ -2314,7 +2312,7 @@ impl IndexedMarkdownStore {
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                         UNION
                         SELECT coalesce(to_document_uuid, from_document_uuid,
-                                        to_owner_uuid, from_owner_uuid) AS document_uuid
+                                        to_uuid, from_uuid) AS document_uuid
                           FROM dolt_diff_datalib_nodes
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                         UNION
@@ -2415,20 +2413,6 @@ impl IndexedMarkdownStore {
             )
             .await
             .context("read edges")?;
-            let mut nodes_by_doc = group_by_document::<datalib_schema::datalib_nodes::DatalibNode>(
-                &self.pool,
-                sql!(
-                    "etl.render.store.read_back_node_rows",
-                    "SELECT * FROM datalib_nodes INDEXED BY nodes_of_no_document \
-                  WHERE document_uuid IS NULL \
-                    AND owner_uuid IN (SELECT value FROM json_each(?1)) \
-                  ORDER BY owner_uuid, uuid"
-                ),
-                "owner_uuid",
-                &wanted,
-            )
-            .await
-            .context("read the rows of the nodes the documents hold")?;
             let mut filings_by_doc = group_by_document::<datalib_schema::node_filings::FilingRow>(
                 &self.pool,
                 sql!(
@@ -2461,12 +2445,6 @@ impl IndexedMarkdownStore {
             for md in mds {
                 let rows = rows_by_doc.remove(&md.document_uuid).unwrap_or_default();
                 let edges = edges_by_doc.remove(&md.document_uuid).unwrap_or_default();
-                let data_nodes = nodes_by_doc
-                    .remove(&md.document_uuid)
-                    .unwrap_or_default()
-                    .iter()
-                    .filter_map(datalib_schema::data_nodes::DataNodeRow::of_row)
-                    .collect();
                 let filings = filings_by_doc.remove(&md.document_uuid).unwrap_or_default();
                 let contact = contacts_by_doc.remove(&md.document_uuid).map(Box::new);
                 let photos = photos_by_doc
@@ -2503,7 +2481,6 @@ impl IndexedMarkdownStore {
                         .unwrap_or_default(),
                     edges,
                     contact,
-                    data_nodes,
                     filings,
                     photos,
                     problems: Vec::new(),
@@ -2822,7 +2799,6 @@ mod tests {
             front: Default::default(),
             edges: Vec::new(),
             contact: None,
-            data_nodes: Vec::new(),
             filings: Vec::new(),
             photos: Vec::new(),
             problems,
@@ -2921,22 +2897,23 @@ mod tests {
         )
         .unwrap();
         assert!(!left, "data_nodes is dropped");
-        let mut a = doc("a", "fp");
-        a.data_nodes = vec![DataNodeRow::new(
-            "a",
-            "chan",
-            "src",
-            datalib_schema::kinds::Kind::new("Channel"),
-        )
-        .place()];
-        st.put_document(&a).unwrap();
-        let owner: Option<String> = blocking(
-            test_sql!("SELECT owner_uuid FROM datalib_nodes WHERE uuid = 'chan'")
-                .query_scalar()
-                .fetch_one(&st.pool),
+        let chan = crate::grid_index::RenderedNode::new(
+            DataNodeRow::new("chan", "src", datalib_schema::kinds::Kind::new("Channel")).place(),
+            Provider::Slack,
+            "Slack",
+            "channels",
+            1,
+        );
+        st.put_nodes(&[chan]).unwrap();
+        let rows: i64 = blocking(
+            test_sql!(
+                "SELECT count(*) FROM datalib_nodes WHERE uuid = 'chan' AND document_uuid IS NULL"
+            )
+            .query_scalar()
+            .fetch_one(&st.pool),
         )
         .unwrap();
-        assert_eq!(owner.as_deref(), Some("a"));
+        assert_eq!(rows, 1);
         st.close();
     }
 
@@ -2985,80 +2962,7 @@ mod tests {
         st.close();
     }
 
-    /// A node has one owner: a document that tells of a node another
-    /// document holds is refused by name, as is a node emitted on its own
-    /// that a document holds, and a document that tells of one node twice;
-    /// what the store held stays, and the store itself refuses a second row
-    /// of a node, however it is written.
-    #[test]
-    fn a_node_is_refused_a_second_owner() {
-        use crate::grid_index::RenderedNode;
-        use datalib_schema::data_nodes::DataNodeRow;
-        let td = tempfile::tempdir().unwrap();
-        let st = store(td.path());
-        let chan = |by: &str| {
-            DataNodeRow::new(
-                by,
-                "chan",
-                "src",
-                datalib_schema::kinds::Kind::new("Channel"),
-            )
-            .named(Some("bridge".to_string()))
-            .place()
-        };
-        let telling = |uuid: &str, nodes: Vec<DataNodeRow>| {
-            let mut d = doc(uuid, "fp");
-            d.data_nodes = nodes;
-            d
-        };
-        st.put_document(&telling("a", vec![chan("a")])).unwrap();
-
-        let err = st.put_document(&telling("b", vec![chan("b")])).unwrap_err();
-        assert!(
-            format!("{err:#}").contains("node chan is told of by both a and b"),
-            "{err:#}"
-        );
-        let emitted = RenderedNode::new(chan("chan"), Provider::Slack, "Slack", "channels", 1);
-        let err = st.put_nodes(&[emitted]).unwrap_err();
-        assert!(
-            format!("{err:#}").contains("node chan is told of by both a and chan"),
-            "{err:#}"
-        );
-        let err = st
-            .put_document(&telling("c", vec![chan("c"), chan("c")]))
-            .unwrap_err();
-        assert!(
-            format!("{err:#}").contains("c tells of node chan twice"),
-            "{err:#}"
-        );
-
-        let held = || {
-            blocking(
-                test_sql!("SELECT owner_uuid FROM datalib_nodes WHERE uuid = 'chan'")
-                    .query_scalar::<String>()
-                    .fetch_all(&st.pool),
-            )
-            .unwrap()
-        };
-        assert_eq!(held(), ["a"]);
-        let written_around = blocking(
-            test_sql!(
-                "INSERT INTO datalib_nodes (uuid, provider, kind, source_label, is_document, \
-                 sort_key, preview, body_hash_blake3, owner_uuid, is_place) \
-                 VALUES ('chan', 'slack', 'Channel', 'Slack', 0, '', '', '', 'd', 1)"
-            )
-            .query()
-            .execute(&st.pool),
-        );
-        assert!(written_around
-            .unwrap_err()
-            .to_string()
-            .contains("UNIQUE constraint failed: datalib_nodes.uuid"),);
-        assert_eq!(held(), ["a"]);
-        st.close();
-    }
-
-    /// A node that owns itself is one of the store's owners as a document
+    /// A node in no document is one of the store's owners as a document
     /// is: listed under its render unit, by the sweep, by its version and
     /// read back whole; a document that takes its uuid ends it as a node,
     /// and removing it takes its row.
@@ -3070,7 +2974,6 @@ mod tests {
         let st = store(td.path());
         let label = RenderedNode::new(
             DataNodeRow::new(
-                "",
                 "label",
                 "src",
                 datalib_schema::kinds::Kind::new("Email Label"),
@@ -3122,7 +3025,7 @@ mod tests {
         st.remove_documents(&["label".to_string()]).unwrap();
         assert_eq!(st.all_owners().unwrap(), ["a"]);
         let rows: i64 = blocking(
-            test_sql!("SELECT count(*) FROM datalib_nodes WHERE owner_uuid IS NOT NULL")
+            test_sql!("SELECT count(*) FROM datalib_nodes WHERE document_uuid IS NULL")
                 .query_scalar()
                 .fetch_one(&st.pool),
         )
@@ -3131,44 +3034,27 @@ mod tests {
         st.close();
     }
 
-    /// A container and a filing are the document's, like its contacts: read
-    /// back with it, and gone when a re-render no longer names them. A
-    /// container that is the document's own row is read back as that row.
+    /// A filing is the document's, like its contacts: read back with it,
+    /// and gone when a re-render no longer names it. A node that is the
+    /// document's own row is read back as that row.
     #[test]
-    fn containers_and_filings_travel_with_their_document() {
+    fn filings_travel_with_their_document() {
         use datalib_schema::data_nodes::{DataNodeRow, Lineage};
         use datalib_schema::node_filings::FilingRow;
         let td = tempfile::tempdir().unwrap();
         let st = store(td.path());
         let channel = DataNodeRow::new(
-            "a",
             "channel",
             "src",
             datalib_schema::kinds::Kind::new("Slack Channel"),
         )
-        .named(Some("#bridge".to_string()))
-        .upstream("channel", "C01", None)
         .place();
-        let thread = DataNodeRow::new(
-            "a",
-            "a",
-            "src",
-            datalib_schema::kinds::Kind::new("Slack Thread"),
-        )
-        .read_together()
-        .under(&Lineage::top().below(&channel));
-        let label = DataNodeRow::new(
-            "a",
-            "label",
-            "src",
-            datalib_schema::kinds::Kind::new("Label"),
-        )
-        .place();
+        let thread = DataNodeRow::new("a", "src", datalib_schema::kinds::Kind::new("Slack Thread"))
+            .under(&Lineage::top().below(&channel));
         let mut d = node_doc(thread.clone());
-        d.data_nodes = vec![channel.clone(), label.clone()];
         d.filings = vec![FilingRow::new("a", "a", "label")];
         st.put_document(&d).unwrap();
-        st.commit("with containers").unwrap();
+        st.commit("with a filing").unwrap();
         st.close();
 
         let rd = IndexedMarkdownStore::open_for_reading(td.path(), None)
@@ -3176,26 +3062,23 @@ mod tests {
             .expect("a committed store is readable");
         let pin = rd.pin().unwrap().clone();
         let docs = rd.documents_matching(None, &pin).unwrap();
-        assert_eq!(docs[0].data_nodes, vec![channel, label]);
         let own = docs[0].rows.iter().find(|r| r.uuid == "a").unwrap();
         assert_eq!(
             datalib_schema::data_nodes::DataNodeRow::of_row(own),
-            Some(thread.sort_key(Some(own.sort_key.clone())))
+            thread.sort_key(Some(own.sort_key.clone()))
         );
         assert_eq!(docs[0].filings, vec![FilingRow::new("a", "a", "label")]);
         rd.close();
 
         let st = store(td.path());
         st.put_document(&doc("a", "fp")).unwrap();
-        for table in ["datalib_nodes WHERE owner_uuid IS NOT NULL", "node_filings"] {
-            let n: i64 = blocking(
-                Sql::dynamic(test_sql_id!(), format!("SELECT count(*) FROM {table}"))
-                    .query_scalar()
-                    .fetch_one(&st.pool),
-            )
-            .unwrap();
-            assert_eq!(n, 0, "{table}");
-        }
+        let n: i64 = blocking(
+            test_sql!("SELECT count(*) FROM node_filings")
+                .query_scalar()
+                .fetch_one(&st.pool),
+        )
+        .unwrap();
+        assert_eq!(n, 0);
         st.close();
     }
 
@@ -3570,27 +3453,6 @@ mod tests {
         rd.close();
     }
 
-    /// A renderer that hands a container under another document's id has
-    /// a bug: the row would outlive the document that wrote it.
-    #[test]
-    fn a_container_carried_by_another_document_is_refused() {
-        let td = tempfile::tempdir().unwrap();
-        let st = store(td.path());
-        let mut d = doc("a", "fp");
-        d.data_nodes = vec![datalib_schema::data_nodes::DataNodeRow::new(
-            "b",
-            "chat",
-            "src",
-            datalib_schema::kinds::Kind::new("Chat"),
-        )];
-        let err = st.put_document(&d).unwrap_err();
-        assert!(
-            format!("{err:#}").contains("carries container chat"),
-            "{err:#}"
-        );
-        st.close();
-    }
-
     #[test]
     fn a_pinned_read_groups_rows_and_edges_under_their_own_documents() {
         let td = tempfile::tempdir().unwrap();
@@ -3789,19 +3651,16 @@ mod tests {
     }
 
     /// A table whose shape changed is made again empty and the others are
-    /// kept, so an upgrade can leave a document's nodes with no `documents`
-    /// row. Its owner is still listed, or the sweep after the re-render
-    /// could never remove them.
+    /// kept, so an upgrade can leave a document's filings with no
+    /// `documents` row. Its owner is still listed, or the sweep after the
+    /// re-render could never remove them.
     #[tokio::test(flavor = "multi_thread")]
     async fn an_owner_whose_documents_row_went_is_still_listed() {
         let td = tempfile::tempdir().unwrap();
         let s = store(td.path());
         let mut d = doc("md-1", "fp");
-        d.data_nodes = vec![datalib_schema::data_nodes::DataNodeRow::new(
-            "md-1",
-            "channel",
-            "src",
-            datalib_schema::kinds::Kind::new("Channel"),
+        d.filings = vec![datalib_schema::node_filings::FilingRow::new(
+            "md-1", "md-1", "label",
         )];
         s.put_document(&d).unwrap();
         blocking(async {
@@ -3814,7 +3673,7 @@ mod tests {
         assert_eq!(s.all_owners().unwrap(), ["md-1"]);
         s.remove_documents(&["md-1".to_string()]).unwrap();
         let nodes: i64 = blocking(async {
-            test_sql!("SELECT COUNT(*) FROM datalib_nodes WHERE owner_uuid IS NOT NULL")
+            test_sql!("SELECT COUNT(*) FROM node_filings")
                 .query_scalar()
                 .fetch_one(&s.pool)
                 .await

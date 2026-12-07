@@ -159,7 +159,6 @@ impl Out<'_> {
             front,
             edges: Vec::new(),
             contact: None,
-            data_nodes: Vec::new(),
             filings: Vec::new(),
             photos: Vec::new(),
             problems,
@@ -168,18 +167,14 @@ impl Out<'_> {
     }
 }
 
-/// Makes the document a container at the top of the source, marked
-/// read together (`docs/dev/datalib_nodes.md`), and sets the `parent_uuid`
-/// and `read_uuid` of every other row it holds (a device, a day, a
-/// listing) to that container. The container is the document's own row.
+/// Puts the document's own row at the top of the source, and every other
+/// row it holds (a device, a day, a listing) under that row.
 fn place(source_id: &str, kind: Kind, m_uuid: &str, rows: &mut [DatalibNode]) {
     let Some(doc) = rows.iter_mut().find(|r| r.uuid == m_uuid) else {
         return;
     };
     debug_assert_eq!(doc.kind, kind, "a document's node is its own row's kind");
-    let mut node = DataNodeRow::new(m_uuid, m_uuid, source_id, kind)
-        .named(doc.name.clone())
-        .read_together();
+    let mut node = DataNodeRow::new(m_uuid, source_id, kind).named(doc.name.clone());
     if let (Some(kind), Some(id)) = (&doc.upstream_entity_kind, &doc.upstream_id) {
         node = node.upstream(kind.clone(), id.clone(), doc.upstream_account.clone());
     }
@@ -187,7 +182,6 @@ fn place(source_id: &str, kind: Kind, m_uuid: &str, rows: &mut [DatalibNode]) {
     let inside = Lineage::top().below(&node);
     for row in rows.iter_mut().filter(|r| r.uuid != m_uuid) {
         row.parent_uuid = inside.parent_uuid.clone();
-        row.read_uuid = inside.read_uuid.clone();
         row.place_uuid = inside.place_uuid.clone();
     }
 }
@@ -855,12 +849,9 @@ mod tests {
             "page",
             &mut rows,
         );
-        assert_eq!(rows[0].owner_uuid.as_deref(), Some("page"));
-        assert!(rows[0].read_together && rows[0].parent_uuid.is_none());
+        assert!(rows[0].parent_uuid.is_none());
         assert_eq!(rows[0].upstream_id.as_deref(), Some("g"));
-        assert_eq!(rows[1].owner_uuid, None);
         assert_eq!(rows[1].parent_uuid.as_deref(), Some("page"));
-        assert_eq!(rows[1].read_uuid.as_deref(), Some("page"));
     }
 
     #[test]

@@ -328,9 +328,8 @@ pub fn of(source_id: &str, image: &ImageRow, catalog_name: Option<&str>) -> Tree
             levels,
         );
     }
-    let own = DataNodeRow::new(md, md, source_id, crate::kinds::LIGHTROOM_PHOTO)
+    let own = DataNodeRow::new(md, source_id, crate::kinds::LIGHTROOM_PHOTO)
         .upstream(crate::photo::ENTITY_KIND, image.id_global.clone(), None)
-        .read_together()
         .under(&photo);
     let mut filings = Vec::with_capacity(image.filed.len() + image.pictured.len());
     for f in &image.filed {
@@ -468,7 +467,7 @@ mod tests {
                 ),
             ]
         );
-        assert!(nodes.iter().all(|n| n.is_place && !n.read_together));
+        assert!(nodes.iter().all(|n| n.is_place));
         let enterprise = nodes
             .iter()
             .find(|n| n.name.as_deref() == Some("Enterprise"))
@@ -508,10 +507,7 @@ mod tests {
         let t = of("lr", &image, Some("Enterprise-D"));
         let photo = crate::photo::uuid("lr", "IMG-1");
         let bridge = folder_id_uuid("lr", FOLDER_TABLE, "F-BRIDGE");
-        assert_eq!(
-            (&t.own.uuid, &t.own.owner_uuid, t.own.read_together),
-            (&photo, &photo, true)
-        );
+        assert_eq!(t.own.uuid, photo);
         assert_eq!(t.own.parent_uuid.as_deref(), Some(bridge.as_str()));
         assert_eq!(t.own.place_uuid.as_deref(), Some(bridge.as_str()));
         let unders: Vec<&str> = t.filings.iter().map(|f| f.under_uuid.as_str()).collect();

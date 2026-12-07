@@ -1,16 +1,16 @@
 //! Where a page and a comment thread sit: the pages and databases above
-//! a page, each a container. A page is read together, a subpage on its
-//! own, and is a place, as it is in Notion's sidebar, so the pages under
-//! pages are a tree to browse; a database is a place. A column or a toggle is walked
-//! through, as the path above a page walks it. The raw store keeps no
-//! record of the workspace, so the top of what it knows is the top here.
+//! a page. A page is a document and a place, as it is in Notion's
+//! sidebar, so the pages under pages are a tree to browse; a database is
+//! a place. A column or a toggle is walked through, as the path above a
+//! page walks it. The raw store keeps no record of the workspace, so the
+//! top of what it knows is the top here.
 //!
-//! A page this source mirrors is a document, which owns its node, so a
-//! page or a thread below it carries its own node alone and points up. A
-//! database or a page it does not mirror is emitted once, on its own,
-//! when a mirrored page is under it ([`containers`]): in roots mode `tree`
-//! names pages all over the workspace, and only those above what is here
-//! are this source's.
+//! A page this source mirrors is its own document's row. A database or a
+//! page it does not mirror is emitted once, under one render unit, when a
+//! mirrored page is under it: the database as a node ([`containers`]),
+//! the page as a document that says its content is not here
+//! ([`unmirrored_pages`]). In roots mode `tree` names pages all over the
+//! workspace, and only those above what is here are this source's.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -38,8 +38,7 @@ pub(super) fn shown_title(row: &TreeRow) -> Option<&str> {
     }
 }
 
-/// A page as a container: `created_time` is its own, as its uuid is
-/// minted from it.
+/// A page: `created_time` is its own, as its uuid is minted from it.
 pub(super) struct PageNode<'a> {
     pub id: &'a str,
     pub created_time: Option<&'a str>,
@@ -56,7 +55,6 @@ pub(super) struct Placed {
 
 /// The page, under every page and database above it.
 pub(super) fn page(
-    md: &str,
     stanza: &str,
     page: &PageNode<'_>,
     tree: Lookup<'_, HashMap<String, TreeRow>>,
@@ -66,23 +64,35 @@ pub(super) fn page(
         at = at.below(&node.under(&at));
     }
     let own = DataNodeRow::new(
-        md,
         ids::page(stanza, page.id, page.created_time).uuid,
         stanza,
         crate::kinds::NOTION_PAGE,
     )
     .named(Some(page.title.to_string()))
     .upstream(ids::KIND_PAGE, page.id, None)
-    .read_together()
     .place()
     .under(&at);
     let inside = at.below(&own);
     Placed { own, inside }
 }
 
-/// Every database and page this source does not mirror that a mirrored
-/// page is under, each once, under what is above it.
+/// Every database a mirrored page is under, each once, under what is
+/// above it.
 pub fn containers(stanza: &str, tree: &HashMap<String, TreeRow>) -> Vec<DataNodeRow> {
+    above_mirrored(stanza, tree, TreeKind::Database)
+}
+
+/// Every page this source does not mirror that a mirrored page is under,
+/// each once, under what is above it.
+pub(super) fn unmirrored_pages(stanza: &str, tree: &HashMap<String, TreeRow>) -> Vec<DataNodeRow> {
+    above_mirrored(stanza, tree, TreeKind::UnmirroredPage)
+}
+
+fn above_mirrored(
+    stanza: &str,
+    tree: &HashMap<String, TreeRow>,
+    wanted: TreeKind,
+) -> Vec<DataNodeRow> {
     let inputs = Inputs::default();
     let lookup = inputs.lookup("tree", tree);
     let mut out: BTreeMap<String, DataNodeRow> = BTreeMap::new();
@@ -94,7 +104,7 @@ pub fn containers(stanza: &str, tree: &HashMap<String, TreeRow>) -> Vec<DataNode
         for (kind, node) in above(stanza, id, lookup) {
             let node = node.under(&at);
             at = at.below(&node);
-            if kind != TreeKind::Page {
+            if kind == wanted {
                 out.entry(node.uuid.clone()).or_insert(node);
             }
         }
@@ -102,29 +112,24 @@ pub fn containers(stanza: &str, tree: &HashMap<String, TreeRow>) -> Vec<DataNode
     out.into_values().collect()
 }
 
-/// A comment thread as a container of its page, read on its own.
+/// A comment thread, under its page.
 pub(super) fn thread(
-    md: &str,
     stanza: &str,
     discussion_id: &str,
     name: &str,
     in_page: &Placed,
 ) -> DataNodeRow {
     DataNodeRow::new(
-        md,
         ids::discussion(stanza, discussion_id).uuid,
         stanza,
         crate::kinds::NOTION_COMMENT_THREAD,
     )
     .named(Some(name.to_string()))
     .upstream(ids::KIND_DISCUSSION, discussion_id, None)
-    .read_together()
     .under(&in_page.inside)
 }
 
 /// The pages and databases above `page_id`, top first, not yet placed.
-/// Each owns itself: a mirrored page is its document's, and the rest are
-/// [`containers`]'s.
 fn above(
     stanza: &str,
     page_id: &str,
@@ -149,23 +154,20 @@ fn above(
     out
 }
 
-/// A page or a database as a container, with its kind; a column or a
-/// toggle is none.
+/// A page's or a database's node, with its kind; a column or a toggle
+/// has none.
 fn container(stanza: &str, id: &str, row: &TreeRow) -> Option<(TreeKind, DataNodeRow)> {
     let name = shown_title(row).map(String::from);
     let kind = row.kind?;
     let node = match kind {
         TreeKind::Page | TreeKind::UnmirroredPage => DataNodeRow::new(
-            "",
             ids::page(stanza, id, row.created_time.as_deref()).uuid,
             stanza,
             crate::kinds::NOTION_PAGE,
         )
         .upstream(ids::KIND_PAGE, id, None)
-        .read_together()
         .place(),
         TreeKind::Database => DataNodeRow::new(
-            "",
             ids::database(stanza, id).uuid,
             stanza,
             crate::kinds::NOTION_DATABASE,
@@ -174,7 +176,7 @@ fn container(stanza: &str, id: &str, row: &TreeRow) -> Option<(TreeKind, DataNod
         .place(),
         TreeKind::Block => return None,
     };
-    Some((kind, node.named(name).owning_itself()))
+    Some((kind, node.named(name)))
 }
 
 #[cfg(test)]
@@ -192,10 +194,9 @@ mod tests {
     }
 
     /// A page under a database under a page, with a column between: each
-    /// page is read on its own and is a place, so is the database, the
-    /// column is not there, and a thread sits inside its page. The page
-    /// carries its own node alone; the database is listed on its own, and
-    /// the mirrored page above it is its own document's.
+    /// page is a place, so is the database, the column is not there, and
+    /// a thread sits inside its page. The database is listed on its own,
+    /// and the mirrored page above it is its own document's.
     #[test]
     fn a_page_sits_under_its_pages_and_databases_and_a_thread_inside_it() {
         let tree: HashMap<String, TreeRow> = [
@@ -215,7 +216,6 @@ mod tests {
         .collect();
         let inputs = Inputs::default();
         let at = page(
-            "md",
             "notion",
             &PageNode {
                 id: "p",
@@ -230,43 +230,29 @@ mod tests {
         };
         let top = ids::page("notion", "top", tree["top"].created_time.as_deref()).uuid;
         assert_eq!(
-            (
-                db.kind.as_str(),
-                db.name.as_deref(),
-                db.read_together,
-                db.is_place
-            ),
-            ("Notion Database", Some("Logs"), false, true)
+            (db.kind.as_str(), db.name.as_deref(), db.is_place),
+            ("Notion Database", Some("Logs"), true)
         );
-        assert!(db.owns_itself());
         assert_eq!(db.parent_uuid.as_deref(), Some(top.as_str()));
-        assert_eq!(db.read_uuid.as_deref(), Some(top.as_str()));
         let own = &at.own;
         assert_eq!(
-            (
-                own.kind.as_str(),
-                own.name.as_deref(),
-                own.read_together,
-                own.is_place
-            ),
-            ("Notion Page", Some("Stardate 41153"), true, true)
+            (own.kind.as_str(), own.name.as_deref(), own.is_place),
+            ("Notion Page", Some("Stardate 41153"), true)
         );
-        assert_eq!(own.owner_uuid, "md");
         assert_eq!(own.parent_uuid.as_deref(), Some(db.uuid.as_str()));
         assert_eq!(own.place_uuid.as_deref(), Some(db.uuid.as_str()));
         assert_eq!(own.uuid, ids::page("notion", "p", None).uuid);
         assert_eq!(at.own.parent_uuid.as_deref(), Some(db.uuid.as_str()));
-        assert_eq!(at.inside.read_uuid.as_deref(), Some(own.uuid.as_str()));
+        assert_eq!(at.inside.parent_uuid.as_deref(), Some(own.uuid.as_str()));
 
-        let disc = thread("md", "notion", "d1", "Make it so.", &at);
+        let disc = thread("notion", "d1", "Make it so.", &at);
         assert_eq!(disc.parent_uuid.as_deref(), Some(own.uuid.as_str()));
         assert_eq!(disc.place_uuid.as_deref(), Some(own.uuid.as_str()));
-        assert!(disc.read_together);
     }
 
     /// A page this source does not mirror is listed when a mirrored page
-    /// is under it, as is a database; one with nothing mirrored under it,
-    /// which roots mode names all over the workspace, is not.
+    /// is under it; one with nothing mirrored under it, which roots mode
+    /// names all over the workspace, is not, and neither is its database.
     #[test]
     fn only_what_a_mirrored_page_is_under_is_listed() {
         let tree: HashMap<String, TreeRow> = [
@@ -291,8 +277,9 @@ mod tests {
         .into_iter()
         .map(|(k, v)| (k.to_string(), v))
         .collect();
-        let listed = containers("notion", &tree);
+        let listed = unmirrored_pages("notion", &tree);
         let names: Vec<_> = listed.iter().map(|n| n.name.as_deref()).collect();
         assert_eq!(names, [Some("Wiki")]);
+        assert_eq!(containers("notion", &tree), []);
     }
 }

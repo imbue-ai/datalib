@@ -489,13 +489,12 @@ mod tests {
 
         let channel_uuid = format!("channel-{channel}");
         let channel_node = DataNodeRow::new(
-            "",
             channel_uuid.as_str(),
             "slack",
             Kind::new("Slack Channel").found_by(NodeKey::Channel),
         )
         .named(Some(channel.to_string()));
-        let mut thread = DataNodeRow::new(md, md, "slack", Kind::new("Slack Thread"));
+        let mut thread = DataNodeRow::new(md, "slack", Kind::new("Slack Thread"));
         thread.parent_uuid = Some(channel_uuid);
         for row in rows.iter_mut().filter(|row| row.uuid == md) {
             row.set_node(&thread);
@@ -523,7 +522,6 @@ mod tests {
                 front: Default::default(),
                 edges: Vec::new(),
                 contact: None,
-                data_nodes: Vec::new(),
                 filings: Vec::new(),
                 photos: Vec::new(),
                 problems: Vec::new(),

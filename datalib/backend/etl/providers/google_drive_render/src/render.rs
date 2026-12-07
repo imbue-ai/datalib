@@ -36,8 +36,8 @@ use crate::unsupported;
 /// v6: the files that are not Docs are a note, not a warning.
 /// v7: a Doc sits under its folders, named, top first from My Drive or a
 ///     shared drive, and is filed under every other folder that holds it.
-/// v8: every folder and drive a Doc is in is emitted once, and a Doc
-///     carries its own node alone (tree.rs, `Places::containers`).
+/// v8: every folder and drive a Doc is in is emitted once
+///     (tree.rs, `Places::containers`).
 /// v9: a comment thread's node is of the kind its first comment's row is,
 ///     `Google Doc Comment`.
 /// v10: an image is linked by its key, held or not.
@@ -135,7 +135,6 @@ pub fn render_doc(
         .join("\n");
     let tree = file.tree(places, inputs);
     rows.extend(file.row(&text, &tree.file, &mut problems));
-    let mut data_nodes = Vec::new();
     for (t, first) in threads.iter().zip(first_comment_indexes(&threads, &placed)) {
         let thread = file.thread_node(t, &tree.inside);
         rows.extend(comment_rows_of(
@@ -146,9 +145,6 @@ pub fn render_doc(
             &tree.inside.below(&thread),
             &mut problems,
         ));
-        if !rows.iter().any(|r| r.uuid == thread.uuid) {
-            data_nodes.push(thread);
-        }
     }
 
     let problem_row = |item: Option<&str>, outcome, problem| {
@@ -185,7 +181,6 @@ pub fn render_doc(
         sections,
         edges: Vec::new(),
         contact: None,
-        data_nodes,
         filings: tree.filings,
         photos: Vec::new(),
         problems,
@@ -314,15 +309,14 @@ impl FileFacts {
         }
     }
 
-    /// The file, read together, under its folders.
+    /// The file under its folders.
     fn tree(&self, places: &Places, inputs: &Inputs) -> FileTree {
         let md = &self.id.uuid;
         let parents = places.parents_of(&self.file_id, &self.parents, inputs);
         let (filings, at) = places.tree(&self.source_id, md, &parents, inputs);
-        let file = DataNodeRow::new(md, md, &self.source_id, crate::kinds::GOOGLE_DOC)
+        let file = DataNodeRow::new(md, &self.source_id, crate::kinds::GOOGLE_DOC)
             .named(Some(self.title.clone()))
             .upstream(self.id.entity_kind, self.id.natural_key.clone(), None)
-            .read_together()
             .under(&at);
         let inside = at.below(&file);
         FileTree {
@@ -332,12 +326,11 @@ impl FileFacts {
         }
     }
 
-    /// A comment thread inside the file, read together. It is its first
-    /// comment, as a document is its own row, and its replies sit in it.
+    /// A comment thread inside the file. It is its first comment, and its
+    /// replies sit in it.
     fn thread_node(&self, t: &Thread, in_file: &Lineage) -> DataNodeRow {
         let first = &t.messages[0].id;
         DataNodeRow::new(
-            &self.id.uuid,
             &first.uuid,
             &self.source_id,
             crate::kinds::GOOGLE_DOC_COMMENT,
@@ -350,7 +343,6 @@ impl FileFacts {
                 .unwrap_or_else(|| "(empty thread)".to_string()),
         )
         .upstream(first.entity_kind, first.natural_key.clone(), None)
-        .read_together()
         .under(in_file)
     }
 

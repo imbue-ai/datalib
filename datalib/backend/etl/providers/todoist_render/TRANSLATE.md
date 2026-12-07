@@ -97,13 +97,12 @@ id and `added_at`; a comment by its id and `posted_at`, task and
 project comments as two kinds.
 
 **Where a row sits** (`datalib_nodes.md` §"`parent_uuid`…"). A project is
-read together and a place, of kind `Todoist Project`, which `project:`
-finds by name, inside the project above it (`parent_id`);
-a project's document carries its own node alone, since each project
-above it is its own document. One above it that is no document (Todoist
+a document and a place, of kind `Todoist Project`, which `project:`
+finds by name, inside the project above it (`parent_id`), which is its
+own document. One above it that is no document (Todoist
 deleted it, or the store holds no row of it) is emitted on its own,
 under the render unit `projects above a project`. A section is a
-container in its project, of kind `Todoist Section`, keyed by its id. A task sits in its parent
+row of its project's document, of kind `Todoist Section`, keyed by its id. A task sits in its parent
 task where Todoist names one in the project, else in its section, else
 in the project; a comment sits in its task, or in the project. Sections
 and tasks sort among their siblings by Todoist's own order

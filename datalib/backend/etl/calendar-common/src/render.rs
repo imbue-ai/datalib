@@ -95,9 +95,6 @@ fn render_one(
     ));
     let own = own_node(event, source_id).under(&in_calendar);
     let row = build_datalib_node(profile, event, source_id, start, &own, &mut problems);
-    // A row that would not validate is recorded as a problem; the event
-    // still has its place in the calendar.
-    let data_nodes = if row.is_some() { Vec::new() } else { vec![own] };
     Ok(RenderedDocument {
         text_hash_blake3: None,
         document_uuid: uuid.clone(),
@@ -109,7 +106,6 @@ fn render_one(
         sections,
         edges: edges(event),
         contact: None,
-        data_nodes,
         filings: Vec::new(),
         photos: Vec::new(),
         problems,
@@ -521,9 +517,8 @@ fn build_datalib_node(
         )
 }
 
-/// A calendar, a place keyed by upstream's id for it. It owns itself: a
-/// source emits each of its calendars once, and an event only says it
-/// sits there.
+/// A calendar, a place keyed by upstream's id for it. A source emits each
+/// of its calendars once, and an event only says it sits there.
 pub fn calendar_node(
     source_id: &str,
     uuid: &str,
@@ -532,21 +527,19 @@ pub fn calendar_node(
     upstream_id: &str,
     account: Option<String>,
 ) -> DataNodeRow {
-    DataNodeRow::new("", uuid, source_id, crate::kinds::CALENDAR)
+    DataNodeRow::new(uuid, source_id, crate::kinds::CALENDAR)
         .named(Some(label.to_string()))
         .upstream(entity_kind, upstream_id.to_string(), account)
         .place()
-        .owning_itself()
 }
 
-/// The event, read on its own. A changed occurrence sits in the calendar
+/// The event's own node. A changed occurrence sits in the calendar
 /// beside its series, which it links.
 fn own_node(event: &NormalizedEvent, source_id: &str) -> DataNodeRow {
     let md = &event.event_uuid;
-    DataNodeRow::new(md, md, source_id, kind_of(event))
+    DataNodeRow::new(md, source_id, kind_of(event))
         .named(Some(title_of(event).to_string()))
         .upstream(event.upstream_entity_kind, event.upstream_id.clone(), None)
-        .read_together()
 }
 
 /// A series points at each of its changed occurrences, and an occurrence
@@ -767,24 +760,18 @@ mod tests {
         }
     }
 
-    /// An event is read on its own inside its calendar, a place keyed by
+    /// An event is a document inside its calendar, a place keyed by
     /// upstream's id for it; the series link stays a link, not a reply.
     #[test]
     fn an_event_sits_in_its_calendar() {
         let doc = render_one(&profile(), &series(), "tng_calendar").unwrap();
-        assert!(
-            doc.data_nodes.is_empty(),
-            "the event is its row; its calendar is emitted once"
-        );
         let cal = "33333333-3333-8333-8333-333333333333";
         let row = &doc.rows[0];
         assert_eq!(row.uuid, SERIES);
-        assert_eq!(row.owner_uuid.as_deref(), Some(SERIES));
-        assert!(row.read_together && !row.is_place);
+        assert!(!row.is_place);
         assert_eq!(row.upstream_id.as_deref(), Some("bridge#staff"));
         assert_eq!(row.parent_uuid.as_deref(), Some(cal));
         assert_eq!(row.place_uuid.as_deref(), Some(cal));
-        assert_eq!(row.read_uuid, None);
         assert!(doc
             .edges
             .iter()

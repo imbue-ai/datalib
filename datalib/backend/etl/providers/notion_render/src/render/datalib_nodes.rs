@@ -18,6 +18,7 @@ use serde_json::Value;
 use super::parse::{parent_block_of, ParsedNotion};
 use super::render::{notion_thread_url, notion_url, RENDER_VERSION};
 use super::tree::{self, PageNode, Placed};
+use datalib_etl_notion::ingest::db::TreeRow;
 use datalib_etl_notion::ingest::ids;
 
 fn page_title_from(page: &Value) -> String {
@@ -172,6 +173,28 @@ fn page_row(
         .source_url(Some(notion_url(&pid)))
         .document_uuid(Some(id.uuid))
         .build_or_record(stanza, &pid, RENDER_VERSION, problems)
+}
+
+/// The row of a page this source does not mirror: what `tree` says of
+/// it, and nothing of its content.
+pub(super) fn unmirrored_page_row(
+    stanza: &str,
+    row: &TreeRow,
+    node: &DataNodeRow,
+    page_id: &str,
+    problems: &mut Vec<ProblemRow>,
+) -> Option<DatalibNode> {
+    DatalibNode::builder()
+        .node(node)
+        .provider(Provider::Notion)
+        .source_label("Notion")
+        .is_document(true)
+        .item_count(Some(0))
+        .created_at(row.created_time.clone())
+        .body(node.name.clone().unwrap_or_default())
+        .source_url(Some(notion_url(page_id)))
+        .document_uuid(Some(node.uuid.clone()))
+        .build_or_record(stanza, page_id, RENDER_VERSION, problems)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -373,7 +396,6 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
         let created_time = page.get("created_time").and_then(|v| v.as_str());
         let document_uuid = ids::page(stanza, &pid, created_time).uuid;
         let at = tree::page(
-            &document_uuid,
             stanza,
             &PageNode {
                 id: &pid,
@@ -444,7 +466,6 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
         let created_time = page_created.get(page_id.as_str()).copied().flatten();
         let page_uuid = ids::page(stanza, &page_id, created_time).uuid;
         let at = tree::page(
-            &document_uuid,
             stanza,
             &PageNode {
                 id: &page_id,
@@ -455,7 +476,7 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
         );
         let name = first_line_name(&comment_text_plain(first))
             .unwrap_or_else(|| "(empty thread)".to_string());
-        let thread_node = tree::thread(&document_uuid, stanza, disc_id, &name, &at);
+        let thread_node = tree::thread(stanza, disc_id, &name, &at);
         let rows = thread_rows(
             disc_id,
             &owned,
@@ -575,7 +596,7 @@ mod tests {
         }
     }
 
-    /// A thread is read on its own inside its page, and each comment
+    /// A thread is a document inside its page, and each comment
     /// inside the thread. The page's uuid carries its `created_time`, so
     /// a thread must mint it from the page's stamp to name the page's
     /// document rather than an id no document has.
@@ -597,21 +618,20 @@ mod tests {
         let docs = gather_documents(&parsed, "notion").unwrap();
         let page_doc = &docs.pages[0];
         let page_uuid = page_doc.document_uuid.as_str();
-        assert_eq!(page_doc.rows[0].owner_uuid.as_deref(), Some(page_uuid));
+        assert_eq!(page_doc.rows[0].document_uuid.as_deref(), Some(page_uuid));
         assert_eq!(page_doc.rows[0].parent_uuid, None, "a top page");
         let t = &docs.threads[0];
         let thread_node = &t.rows[0];
         assert_eq!(thread_node.uuid, t.document_uuid);
-        assert_eq!(thread_node.owner_uuid.as_ref(), Some(&t.document_uuid));
+        assert_eq!(thread_node.document_uuid.as_ref(), Some(&t.document_uuid));
         assert_eq!(thread_node.parent_uuid.as_deref(), Some(page_uuid));
         assert_eq!(t.rows[0].parent_uuid.as_deref(), Some(page_uuid));
-        assert_eq!(t.rows[0].read_uuid.as_deref(), Some(page_uuid));
         assert_eq!(
             t.rows[1].parent_uuid.as_deref(),
             Some(t.document_uuid.as_str())
         );
         assert_eq!(
-            t.rows[1].read_uuid.as_deref(),
+            t.rows[1].document_uuid.as_deref(),
             Some(t.document_uuid.as_str())
         );
     }

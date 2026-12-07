@@ -245,13 +245,9 @@ pub fn write_page(
 ) -> Result<()> {
     let mut problems: Vec<ProblemRow> = Vec::new();
     let mut rows = build_rows(&mut problems);
-    let data_nodes = match rows.iter_mut().find(|r| r.uuid == m_uuid) {
-        Some(row) => {
-            row.set_node(&own);
-            Vec::new()
-        }
-        None => vec![own],
-    };
+    if let Some(row) = rows.iter_mut().find(|r| r.uuid == m_uuid) {
+        row.set_node(&own);
+    }
 
     on_doc_complete(RenderedDocument {
         text_hash_blake3: None,
@@ -267,7 +263,6 @@ pub fn write_page(
         front,
         edges: Vec::new(),
         contact: None,
-        data_nodes,
         filings: Vec::new(),
         photos: Vec::new(),
         problems,
@@ -544,13 +539,12 @@ fn capitalize(word: &str) -> String {
 /// summary, not an index of every device. A row that will not validate
 /// is dropped and recorded on `problems` rather than failing the
 /// source's render.
-/// The page, read together, at the top of its source: its devices are
+/// The page, at the top of its source: its devices are
 /// rows in it, and it is the source's one document.
 fn page_node(profile: &PageProfile, source_id: &str, m_uuid: &str) -> DataNodeRow {
-    DataNodeRow::new(m_uuid, m_uuid, source_id, crate::kinds::SENSOR_TIMESERIES)
+    DataNodeRow::new(m_uuid, source_id, crate::kinds::SENSOR_TIMESERIES)
         .named(Some(profile.page_title(source_id)))
         .upstream(KIND_PAGE, source_id, None)
-        .read_together()
 }
 
 fn build_datalib_nodes(
@@ -705,10 +699,10 @@ mod tests {
         };
         let m_uuid = PROFILE.document_uuid("s");
         let node = page_node(&PROFILE, "s", &m_uuid);
-        assert!(node.read_together && node.parent_uuid.is_none());
+        assert!(node.parent_uuid.is_none());
         let rows = build_datalib_nodes(&PROFILE, &page, "s", &m_uuid, &mut Vec::new());
         assert_eq!(rows[0].parent_uuid, None);
         assert_eq!(rows[1].parent_uuid.as_deref(), Some(m_uuid.as_str()));
-        assert_eq!(rows[1].read_uuid.as_deref(), Some(m_uuid.as_str()));
+        assert_eq!(rows[1].document_uuid.as_deref(), Some(m_uuid.as_str()));
     }
 }

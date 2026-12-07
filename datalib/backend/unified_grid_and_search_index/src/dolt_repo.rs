@@ -156,14 +156,13 @@ const NODES_ABOVE_SQL: Sql = sql!(
     "WITH RECURSIVE up(start, uuid, depth) AS ( \
          SELECT s.value, n.parent_uuid, 1 FROM json_each(?1) s \
          JOIN datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 ON n.uuid = s.value \
-         WHERE n.owner_uuid IS NOT NULL AND n.parent_uuid IS NOT NULL \
+         WHERE n.parent_uuid IS NOT NULL \
          UNION ALL \
          SELECT up.start, n.parent_uuid, up.depth + 1 FROM up \
          JOIN datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 ON n.uuid = up.uuid \
-         WHERE n.owner_uuid IS NOT NULL AND n.parent_uuid IS NOT NULL AND up.depth < 64) \
+         WHERE n.parent_uuid IS NOT NULL AND up.depth < 64) \
      SELECT up.start, n.uuid, n.name, n.kind, n.search_key FROM up \
      JOIN datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 ON n.uuid = up.uuid \
-     WHERE n.owner_uuid IS NOT NULL \
      ORDER BY up.start, up.depth DESC"
 );
 

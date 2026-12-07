@@ -44,8 +44,7 @@ A conversation held in a project or a custom GPT (its payload's
 `gizmo_id`) sits in it, a place with no name: the store keeps only the
 id. Each is emitted once, under the render unit `projects and custom
 GPTs`, listed by seeks over the raw store's `conversations_by_gizmo`
-index, which reads no payload; a conversation carries its own node
-alone.
+index, which reads no payload.
 
 ChatGPT marks up its text with private-use characters (`U+E200`–`U+E2FF`,
 `src/render/sentinels.rs`): an inline `url` becomes a markdown link, an

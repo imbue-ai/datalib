@@ -386,7 +386,7 @@ pub struct OrphanReactions {
 }
 
 /// One rendered document of a chat: the whole chat, or a part of it
-/// that is read on its own.
+/// that is a document of its own.
 #[derive(Debug, Clone, Serialize)]
 pub struct NormalizedDoc {
     /// The chat's own uuid for the whole chat.
@@ -411,18 +411,15 @@ pub struct NormalizedChat {
     /// Stable per-chat UUID minted by the provider. Same value across
     /// every render unit of this chat.
     pub chat_uuid: String,
-    /// The containers above the chat, top first: a Slack thread's
-    /// workspace and channel. Each document of the chat carries them, with
-    /// the document as its `owner_uuid`, but one that owns itself
-    /// (`DataNodeRow::owns_itself`), which the source emits on its own
-    /// and which only says where the chat sits. Their places in the tree are
-    /// filled from this order. Empty for a chat with nothing above it.
+    /// The nodes above the chat, top first: a Slack thread's workspace and
+    /// channel. They only say where the chat sits; the source emits each
+    /// on its own (`RenderCtx::emit_node`). Empty for a chat with nothing
+    /// above it.
     pub containers: Vec<datalib_schema::data_nodes::DataNodeRow>,
     /// What the chat is filed under besides its containers: an email
     /// thread's labels. Each is a path of containers, top first (a nested
     /// label's parents, then the label); the chat is filed under the last.
-    /// Paths may share their top: one container, carried once, or not at
-    /// all when it owns itself, as above.
+    /// The source emits each on its own, as above.
     pub filed_under: Vec<Vec<datalib_schema::data_nodes::DataNodeRow>>,
     /// Human-readable label that goes into the chat-level datalib_node's
     /// `name` (and the page title when `title` is unset).

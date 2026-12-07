@@ -322,15 +322,14 @@ fn named_after(
 }
 
 /// The Messenger folder a conversation is filed in, as Facebook's own
-/// inboxes: a place a person opens. It owns itself, and is emitted once
+/// inboxes: a place a person opens, emitted once
 /// (`processor::places`).
 fn inbox_node(source_id: &str, folder: &str) -> DataNodeRow {
     let id = ids::inbox(source_id, folder);
-    DataNodeRow::new("", id.uuid, source_id, crate::kinds::FACEBOOK_INBOX)
+    DataNodeRow::new(id.uuid, source_id, crate::kinds::FACEBOOK_INBOX)
         .named(Some(folder_label(folder)))
         .upstream(id.entity_kind, id.natural_key, None)
         .place()
-        .owning_itself()
 }
 
 fn folder_label(folder: &str) -> String {

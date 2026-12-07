@@ -144,14 +144,11 @@ fn render_one(
             )
         })
         .collect();
-    let (mut data_nodes, filings, card) = tree(profile, doc, source_id);
+    let (filings, card) = tree(profile, doc, source_id);
     let mut row = build_datalib_node(profile, doc, source_id, &mut problems);
-    match &mut row {
-        Some(row) => {
-            row.set_supplied_terms(about_terms(contact));
-            row.set_node(&card);
-        }
-        None => data_nodes.push(card),
+    if let Some(row) = &mut row {
+        row.set_supplied_terms(about_terms(contact));
+        row.set_node(&card);
     }
 
     // `row` reaches the index through `on_doc_complete` below; the
@@ -173,7 +170,6 @@ fn render_one(
         // can then say who any of their handles is, and where their
         // photo is served from.
         contact: Some(Box::new(with_photo_url(contact))),
-        data_nodes,
         filings,
         photos: Vec::new(),
         problems,
@@ -184,75 +180,56 @@ fn render_one(
     Ok(())
 }
 
-/// The address book and the groups the card is filed under, each a place
-/// in the book; then the card in it, read on its own, which is the card's
-/// row. A container that owns itself (a group's own card, or one its
-/// source emits once) is pointed at, not carried.
+/// The card in its address book, which is the card's row, and a filing
+/// under each of its groups. The book and the groups are only pointed at:
+/// a group is its own card's row, and a source emits its book once.
 fn tree(
     profile: &ContactRenderProfile,
     doc: &ContactDoc,
     source_id: &str,
-) -> (Vec<DataNodeRow>, Vec<FilingRow>, DataNodeRow) {
+) -> (Vec<FilingRow>, DataNodeRow) {
     let md = &doc.doc_uuid;
-    let mut data_nodes = Vec::with_capacity(2 + doc.groups.len());
-    let mut at = Lineage::top();
-    if let Some(book) = &doc.address_book {
-        let node = DataNodeRow {
-            owner_uuid: md.clone(),
-            ..book.clone()
-        }
-        .under(&at);
-        at = at.below(&node);
-        if !book.owns_itself() {
-            data_nodes.push(node);
-        }
-    }
+    let at = match &doc.address_book {
+        Some(book) => Lineage::top().below(book),
+        None => Lineage::top(),
+    };
     let card = card_node(profile, doc, source_id).under(&at);
-    let mut filings = Vec::with_capacity(doc.groups.len());
-    for group in &doc.groups {
-        let node = DataNodeRow {
-            owner_uuid: md.clone(),
-            ..group.clone()
-        }
-        .under(&at);
-        filings.push(FilingRow::new(md, md, &node.uuid));
-        if !group.owns_itself() {
-            data_nodes.push(node);
-        }
-    }
-    (data_nodes, filings, card)
+    let filings = doc
+        .groups
+        .iter()
+        .map(|group| FilingRow::new(md, md, &group.uuid))
+        .collect();
+    (filings, card)
 }
 
 /// The `People` place a source files its cards under, minted by the
-/// source (`uuid`). It has no record upstream, and owns itself: the
+/// source (`uuid`). It has no record upstream: the
 /// source emits it once (`RenderCtx::emit_containers`, under
 /// [`PEOPLE_RENDER_UNIT`] or with its other containers), and each card
 /// names it as its `address_book`.
 pub fn people_node(source_id: &str, uuid: String) -> DataNodeRow {
-    DataNodeRow::new("", uuid, source_id, crate::kinds::PEOPLE)
+    DataNodeRow::new(uuid, source_id, crate::kinds::PEOPLE)
         .named(Some("People".to_string()))
         .place()
-        .owning_itself()
 }
 
 /// The render unit a source with no other containers emits its `People`
 /// place under.
 pub const PEOPLE_RENDER_UNIT: &str = "people";
 
-/// A card as a container, read on its own, not yet placed. A group's card
+/// A card as a node, not yet placed. A group's card
 /// is a place too: its members are filed under it. A provider describes a
 /// member's group with this, so every document naming the group says the
 /// same of it.
 pub fn card_node(profile: &ContactRenderProfile, doc: &ContactDoc, source_id: &str) -> DataNodeRow {
     let md = &doc.doc_uuid;
-    let mut node = DataNodeRow::new(md, md, source_id, profile.contact_kind)
+    let mut node = DataNodeRow::new(md, source_id, profile.contact_kind)
         .named(Some(display_or_id(doc).to_string()))
         .upstream(
             profile.contact_entity_kind,
             doc.contact.key.clone(),
             doc.upstream_account.clone(),
-        )
-        .read_together();
+        );
     node.upstream_id = upstream_id(&doc.contact);
     if doc.contact.kind == ContactKind::Group {
         node.place()
@@ -752,14 +729,12 @@ mod tests {
         assert_eq!(node.name.as_deref(), Some("picard@enterprise.starfleet"));
     }
 
-    /// A card is read on its own inside its address book, a place, and
-    /// its row sits where the card does.
+    /// A card's row sits in its address book, a place.
     #[test]
     fn a_card_sits_in_its_address_book() {
         let mut doc = mk_contact();
         doc.address_book = Some(
             DataNodeRow::new(
-                "",
                 "book",
                 "linkedin",
                 datalib_schema::kinds::Kind::new("Address Book"),
@@ -780,34 +755,17 @@ mod tests {
         )
         .unwrap();
         let rendered = &docs[0];
-        let md = doc.doc_uuid.as_str();
-        let data_nodes: Vec<(&str, &str, Option<&str>, bool, bool)> = rendered
-            .data_nodes
-            .iter()
-            .map(|n| {
-                (
-                    n.owner_uuid.as_str(),
-                    n.uuid.as_str(),
-                    n.parent_uuid.as_deref(),
-                    n.is_place,
-                    n.read_together,
-                )
-            })
-            .collect();
-        assert_eq!(data_nodes, vec![(md, "book", None, true, false)]);
         let row = &rendered.rows[0];
-        assert_eq!(row.owner_uuid.as_deref(), Some(md));
-        assert!(row.read_together && !row.is_place);
+        assert_eq!(row.uuid, doc.doc_uuid);
+        assert!(!row.is_place);
         assert_eq!(row.parent_uuid.as_deref(), Some("book"));
         assert_eq!(row.place_uuid.as_deref(), Some("book"));
-        assert_eq!(row.read_uuid, None);
     }
 
-    /// A card in its source's `People` sits under that place but does not
-    /// carry it: the source emits it once, so no card can rename it. The
-    /// card itself is its row, so the document carries no node at all.
+    /// A card in its source's `People` sits under that place, which the
+    /// source emits once, so no card can rename it.
     #[test]
-    fn a_card_in_people_points_at_it_and_carries_only_itself() {
+    fn a_card_in_people_points_at_it() {
         let mut doc = mk_contact();
         doc.address_book = Some(people_node("linkedin", "people".to_string()));
         let mut docs = Vec::new();
@@ -823,13 +781,11 @@ mod tests {
         )
         .unwrap();
         let rendered = &docs[0];
-        assert!(rendered.data_nodes.is_empty());
         let row = &rendered.rows[0];
-        assert_eq!(row.owner_uuid.as_deref(), Some(doc.doc_uuid.as_str()));
         assert_eq!(row.parent_uuid.as_deref(), Some("people"));
         assert_eq!(row.place_uuid.as_deref(), Some("people"));
         let people = people_node("linkedin", "people".to_string());
-        assert!(people.is_place && people.owns_itself());
+        assert!(people.is_place);
         assert_eq!(people.kind, crate::kinds::PEOPLE.label());
     }
 
@@ -839,7 +795,6 @@ mod tests {
     #[test]
     fn a_card_is_filed_under_its_groups_and_a_group_is_a_place() {
         let book = DataNodeRow::new(
-            "",
             "book",
             "linkedin",
             datalib_schema::kinds::Kind::new("Address Book"),
@@ -851,7 +806,7 @@ mod tests {
         group.contact.names = vec!["Senior staff".into()];
         group.address_book = Some(book.clone());
         let group_node = card_node(&mk_profile(), &group, "linkedin");
-        assert!(group_node.is_place && group_node.read_together);
+        assert!(group_node.is_place);
 
         let mut member = mk_contact();
         member.address_book = Some(book);
@@ -875,17 +830,12 @@ mod tests {
             .map(|f| (f.node_uuid.as_str(), f.under_uuid.as_str()))
             .collect();
         assert_eq!(filed, vec![(md, "group-doc")]);
-        assert!(
-            !docs[0].data_nodes.iter().any(|n| n.uuid == "group-doc"),
-            "the group's own card owns its node; a member only files under it"
-        );
         let own = docs[1]
             .rows
             .iter()
             .find(|r| r.uuid == "group-doc")
             .expect("the group's own card");
-        assert_eq!(own.owner_uuid.as_deref(), Some("group-doc"));
-        assert!(own.is_place && own.read_together);
+        assert!(own.is_place);
         assert_eq!(own.parent_uuid.as_deref(), Some("book"));
     }
 

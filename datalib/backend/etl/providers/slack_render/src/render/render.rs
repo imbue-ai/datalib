@@ -439,24 +439,22 @@ fn containers_of(
     }
 }
 
-/// Like every channel, it owns itself: each is emitted once
-/// ([`containers`]), and a thread only says where it sits.
+/// Like every channel, it is emitted once ([`containers`]), and a thread
+/// only says where it sits.
 fn workspace_node(source_id: &str, team_id: &str, name: Option<String>) -> DataNodeRow {
     let id = ids::workspace(source_id, team_id);
-    DataNodeRow::new("", id.uuid, source_id, crate::kinds::SLACK_WORKSPACE)
+    DataNodeRow::new(id.uuid, source_id, crate::kinds::SLACK_WORKSPACE)
         .named(name)
         .upstream(id.entity_kind, id.natural_key, team_id.to_string())
         .place()
-        .owning_itself()
 }
 
 /// Slack has no record of its own for it, so it names none upstream.
 fn dms_node(source_id: &str, team_id: &str) -> DataNodeRow {
     let id = ids::dms(source_id, team_id);
-    DataNodeRow::new("", id.uuid, source_id, crate::kinds::SLACK_DMS)
+    DataNodeRow::new(id.uuid, source_id, crate::kinds::SLACK_DMS)
         .named(Some("DMs".to_string()))
         .place()
-        .owning_itself()
 }
 
 fn channel_node(
@@ -472,11 +470,10 @@ fn channel_node(
     } else {
         crate::kinds::SLACK_CHANNEL
     };
-    DataNodeRow::new("", id.uuid, source_id, kind)
+    DataNodeRow::new(id.uuid, source_id, kind)
         .named(Some(name))
         .upstream(id.entity_kind, id.natural_key, team_id.to_string())
         .place()
-        .owning_itself()
 }
 
 /// The render unit every workspace and channel is emitted under. Which
@@ -1242,29 +1239,20 @@ mod tests {
         let workspace = ids::workspace("src", "T1").uuid;
         let channel = ids::channel("src", "T1", "C1").uuid;
         let thread = ids::thread("src", "T1", "C1", "12604000100.000100").uuid;
-        let nodes = doc.nodes();
-        let tree: Vec<_> = nodes
-            .iter()
-            .map(|n| {
-                (
-                    n.uuid.as_str(),
-                    n.parent_uuid.as_deref(),
-                    n.is_place,
-                    n.read_together,
-                    n.upstream_id.as_deref(),
-                )
-            })
-            .collect();
+        let own = doc.own_node().unwrap();
         assert_eq!(
-            tree,
-            [(
+            (
+                own.uuid.as_str(),
+                own.parent_uuid.as_deref(),
+                own.is_place,
+                own.upstream_id.as_deref(),
+            ),
+            (
                 thread.as_str(),
                 Some(channel.as_str()),
                 false,
-                true,
                 Some("C1#12604000100.000100")
-            )],
-            "the thread carries only its own node; its containers are emitted once"
+            )
         );
         let emitted = containers(
             "src",
@@ -1279,17 +1267,15 @@ mod tests {
                     n.parent_uuid.as_deref(),
                     n.name.as_deref(),
                     n.is_place,
-                    n.owns_itself(),
                 )
             })
             .collect();
         let mut want = [
-            (workspace.as_str(), None, Some("Enterprise"), true, true),
+            (workspace.as_str(), None, Some("Enterprise"), true),
             (
                 channel.as_str(),
                 Some(workspace.as_str()),
                 Some("bridge"),
-                true,
                 true,
             ),
         ];
@@ -1299,7 +1285,7 @@ mod tests {
         assert_eq!(messages.len(), 2);
         for row in messages {
             assert_eq!(row.parent_uuid.as_deref(), Some(thread.as_str()));
-            assert_eq!(row.read_uuid.as_deref(), Some(thread.as_str()));
+            assert_eq!(row.document_uuid.as_deref(), Some(thread.as_str()));
             assert_eq!(row.place_uuid.as_deref(), Some(channel.as_str()));
         }
         assert!(doc.edges.is_empty(), "{:?}", doc.edges);
@@ -1366,12 +1352,11 @@ mod tests {
         let c1 = ids::channel("src", "T1", "C1").uuid;
         assert_eq!(docs.len(), 2);
         for (doc, dm) in docs.iter().zip([&d1, &g1]) {
-            let nodes = doc.nodes();
-            let own: Vec<_> = nodes
-                .iter()
-                .map(|n| (n.kind.as_str(), n.parent_uuid.as_deref()))
-                .collect();
-            assert_eq!(own, [("Slack Thread", Some(dm.as_str()))]);
+            let own = doc.own_node().unwrap();
+            assert_eq!(
+                (own.kind.as_str(), own.parent_uuid.as_deref()),
+                ("Slack Thread", Some(dm.as_str()))
+            );
         }
 
         let conversations = [("T1", "D1"), ("T1", "G1"), ("T1", "C1")]
@@ -1385,7 +1370,7 @@ mod tests {
                     n.uuid.as_str(),
                     n.parent_uuid.as_deref(),
                     n.kind.as_str(),
-                    n.is_place && n.owns_itself(),
+                    n.is_place,
                 )
             })
             .collect();

@@ -3,14 +3,14 @@ source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_sea
 expression: text
 ---
 Claude Code Project "enterprise"  00000000-0000-8786-8f6c-275d45dd8d49 [place]
-  Claude Code Session "Deflector dish drift"  00000000-0000-8b27-94b8-759d35b8fe6b [read]
+  Claude Code Session "Deflector dish drift"  00000000-0000-8b27-94b8-759d35b8fe6b [document]
     User Input  0b50ea31-afb0-897e-bd11-b4be3d00e9db
     LLM Thinking  0b50ea31-cb08-8694-a56f-d0d003b9d829
     Tool Call  0b50ea31-cb08-8b2c-b393-74b7dcd791e3
     Tool Result  0b50ea31-e660-8b02-8cc9-4ed6ea66520a
     LLM Response  0b50ea32-01b8-87b2-b2d9-c27377dd8ce9
     Tool Call  0b50ea32-01b8-8e22-9dcc-09459c5635ff
-    Claude Code Session "Scan the emitter logs since stardate 41153.7 for phase… — subagent of Deflector dish drift"  00000000-0000-83df-8efb-7b99abfef902 [read]
+    Claude Code Session "Scan the emitter logs since stardate 41153.7 for phase… — subagent of Deflector dish drift"  00000000-0000-83df-8efb-7b99abfef902 [document]
       Agent Prompt  0b50ea32-0988-8257-ac0d-e1b50fe1120b
       Tool Call  0b50ea32-24e0-82b0-8ce0-a56e2be502e1
       Tool Result  0b50ea32-4038-88b3-97c0-3246946156aa
@@ -26,7 +26,7 @@ Claude Code Project "enterprise"  00000000-0000-8786-8f6c-275d45dd8d49 [place]
     Tool Call  0b50ea33-1328-8eee-8faf-b7bff8c9fe74
     Tool Result  0b50ea33-2e80-8032-a98c-a16fb1f197bf
     LLM Response  0b50ea33-49d8-8c94-b3ca-63a882341c16
-  Claude Code Session "Why does the replicator return cold Earl Grey? Screenshot attached."  00000000-0000-8a77-bcf1-64f2ad0583fa [read]
+  Claude Code Session "Why does the replicator return cold Earl Grey? Screenshot attached."  00000000-0000-8a77-bcf1-64f2ad0583fa [document]
     Harness Message  0b50eb28-c598-8781-b43c-456d6ca61946
     User Input  0b50eb28-e0f0-8b41-90a7-91d651bad773
     Tool Call  0b50eb28-fc48-89c0-becc-25b418307f35

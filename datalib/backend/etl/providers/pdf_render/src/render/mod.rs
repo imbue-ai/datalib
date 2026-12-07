@@ -340,7 +340,6 @@ fn render_one(
         sections,
         edges: Vec::new(),
         contact: None,
-        data_nodes: Vec::new(),
         filings: folders.filings,
         photos: Vec::new(),
         problems,

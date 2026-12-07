@@ -60,13 +60,12 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
     // the channel's name.
     let channel_uuid = format!("channel-{channel}");
     let channel_node = DataNodeRow::new(
-        "",
         channel_uuid.as_str(),
         "slack",
         Kind::new("Slack Channel").found_by(NodeKey::Channel),
     )
     .named(Some(channel.to_string()));
-    let mut thread = DataNodeRow::new(md, md, "slack", Kind::new("Slack Thread"));
+    let mut thread = DataNodeRow::new(md, "slack", Kind::new("Slack Thread"));
     thread.parent_uuid = Some(channel_uuid);
     rows[0].set_node(&thread);
     let store = IndexedMarkdownStore::open(tree).unwrap();
@@ -92,7 +91,6 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
             front: Default::default(),
             edges: Vec::new(),
             contact: None,
-            data_nodes: Vec::new(),
             filings: Vec::new(),
             photos: Vec::new(),
             problems: Vec::new(),
