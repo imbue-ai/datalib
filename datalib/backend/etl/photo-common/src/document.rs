@@ -102,6 +102,7 @@ pub fn document(
         data_nodes,
         filings,
         photos: vec![built.photo],
+        images: Vec::new(),
         problems: built.problems,
     }
 }

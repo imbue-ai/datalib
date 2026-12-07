@@ -343,6 +343,7 @@ fn render_one(
         data_nodes: Vec::new(),
         filings: folders.filings,
         photos: Vec::new(),
+        images: Vec::new(),
         problems,
         front,
     }

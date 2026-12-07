@@ -1583,9 +1583,9 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render pass: every note's path, which a link inside a note is resolved against (markdown_render TRANSLATE.md §\"Links\"). Keys only, no text."
 
 [[scan]]
-statement = "/* sql:markdown.list_image_paths */ SELECT path FROM markdown_attachments INDEXED BY markdown_attachments_by_path ORDER BY path"
+statement = "/* sql:markdown.list_image_paths */ SELECT path, blake3 FROM markdown_attachments INDEXED BY markdown_attachments_by_path ORDER BY path"
 files = ["*/ingest/entities.doltlite_db"]
-why = "Once per render pass: every image's path, which a link inside a note is resolved against, read from the index on `path`."
+why = "Once per render pass: every image's path, which a link inside a note is resolved against, and the hash a note records for each image it names, read in the order of the index on `path`."
 
 [[scan]]
 statement = "/* sql:markdown.read_scan_root */ SELECT id, abs_root FROM markdown_scan_meta ORDER BY id LIMIT 1"

@@ -945,6 +945,7 @@ async fn held_images_are_each_picture_at_its_document() {
     let cache = InferenceCache::open(&cache_path).await.unwrap();
     let picture = |node: &str, document: &str, embedded: Result<&str, &str>| FiledImage {
         node_uuid: node.into(),
+        picture: datalib_search_index::OWN_PICTURE.into(),
         document_uuid: document.into(),
         render: format!("render of {node}"),
         embedded: embedded.map(str::to_string).map_err(str::to_string),

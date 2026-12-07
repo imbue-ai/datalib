@@ -1,6 +1,6 @@
 //! One note as its document and its grid row.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use datalib_etl_markdown::ingest::schema_raw::MarkdownFileRow;
@@ -14,6 +14,7 @@ use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
+use datalib_schema::row_images::RowImage;
 use datalib_uri::file_link;
 
 use super::headings;
@@ -63,17 +64,26 @@ pub fn folder_nodes(source_id: &str, note_paths: &[String]) -> Vec<DataNodeRow> 
 /// The note's text, a section for what comes before its first heading and
 /// one for each heading on, each drawn alone with its links pointed at
 /// what they name. A heading's section is boxed under its uuid
-/// ([`headings::section_id`]), so a link to the heading opens the page there.
-fn body_sections(source_id: &str, rel_path: &str, body: &str, vault: &Vault) -> Vec<Section> {
+/// ([`headings::section_id`]), so a link to the heading opens the page
+/// there. Beside them, the images the links name, by their BLAKE3.
+fn body_sections(
+    source_id: &str,
+    rel_path: &str,
+    body: &str,
+    vault: &Vault,
+) -> (Vec<Section>, BTreeSet<String>) {
     let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut images = BTreeSet::new();
     let pieces = headings::cut(body);
     let last = pieces.len().saturating_sub(1);
-    pieces
+    let sections = pieces
         .into_iter()
         .enumerate()
         .filter(|(_, (_, text))| !text.trim().is_empty())
         .map(|(i, (heading, text))| {
-            let drawn = close_open_blocks(&rewrite(text.trim_end(), rel_path, vault));
+            let drawn = rewrite(text.trim_end(), rel_path, vault);
+            images.extend(drawn.images);
+            let drawn = close_open_blocks(&drawn.text);
             match heading {
                 None if i == last => Section::unkeyed(format!("{drawn}\n")),
                 None => Section::unkeyed(format!("{drawn}\n\n")),
@@ -89,7 +99,8 @@ fn body_sections(source_id: &str, rel_path: &str, body: &str, vault: &Vault) -> 
                 }
             }
         })
-        .collect()
+        .collect();
+    (sections, images)
 }
 
 /// The name a person knows a note by: its file name without `.md`, the
@@ -168,7 +179,17 @@ pub fn render_note(
             md_code_block("yaml", p)
         )));
     }
-    sections.extend(body_sections(source_id, &note.id, body.trim_end(), vault));
+    let (body, images) = body_sections(source_id, &note.id, body.trim_end(), vault);
+    sections.extend(body);
+    let images = images
+        .into_iter()
+        .map(|blake3| RowImage {
+            row_uuid: id.uuid.clone(),
+            blake3,
+            blob_step: vault.blob_step().to_string(),
+            part_of: None,
+        })
+        .collect();
 
     let mut problems: Vec<ProblemRow> = Vec::new();
     let node = DataNodeRow::new(&id.uuid, &id.uuid, source_id, crate::kinds::NOTE)
@@ -205,6 +226,7 @@ pub fn render_note(
         data_nodes: Vec::new(),
         filings: Vec::new(),
         photos: Vec::new(),
+        images,
         problems,
     }
 }
@@ -339,6 +361,41 @@ mod tests {
             a.document_uuid,
             render_note("notes", &note("Log.md", "one"), None, &Vault::default()).document_uuid
         );
+    }
+
+    /// A note carries each image its links name, once, under its own row,
+    /// by the BLAKE3 its bytes are kept under; an image whose bytes are
+    /// not held, and a note it links to, are not carried.
+    #[test]
+    fn a_note_carries_the_images_it_names() {
+        let vault = Vault::new(
+            "notes",
+            "notes/ingest",
+            ["Crew/Data/Spot.md"],
+            [
+                ("Attachments/spot.png", Some("5907")),
+                ("Attachments/lost.png", None),
+            ],
+        );
+        let log = render_note(
+            "notes",
+            &note(
+                "Captain's log.md",
+                "![[spot.png]]\n\n## Away team\n\n![Spot](Attachments/spot.png) ![[lost.png]] [[Spot]]\n",
+            ),
+            None,
+            &vault,
+        );
+        assert_eq!(
+            log.images,
+            [RowImage {
+                row_uuid: log.document_uuid.clone(),
+                blake3: "5907".to_string(),
+                blob_step: "notes/ingest".to_string(),
+                part_of: None,
+            }]
+        );
+        assert_eq!(log.rows[0].uuid, log.document_uuid);
     }
 
     /// A link to a heading must name a section the page it names has:
