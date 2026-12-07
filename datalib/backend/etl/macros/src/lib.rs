@@ -460,6 +460,8 @@ pub fn derive_raw_table(input: TokenStream) -> TokenStream {
 struct IndexSpec {
     name: String,
     columns: Vec<String>,
+    /// Covers only the rows whose first column is not NULL (`filled_index`).
+    only_filled: bool,
 }
 
 fn parse_raw_table_attrs(
@@ -525,7 +527,11 @@ fn parse_index_spec(lit: &LitStr) -> syn::Result<IndexSpec> {
             "index spec must name an index and at least one column",
         ));
     }
-    Ok(IndexSpec { name, columns })
+    Ok(IndexSpec {
+        name,
+        columns,
+        only_filled: false,
+    })
 }
 
 fn expand_raw_table(input: DeriveInput) -> syn::Result<TokenStream2> {
@@ -1031,9 +1037,14 @@ fn expand_portable_table(input: DeriveInput) -> syn::Result<TokenStream2> {
                 ),
             ));
         }
+        let only_filled = if ix.only_filled {
+            format!(" WHERE {} IS NOT NULL", ix.columns[0])
+        } else {
+            String::new()
+        };
         index_ddl_lits.push(LitStr::new(
             &format!(
-                "CREATE INDEX IF NOT EXISTS {name} ON {table}({cols})",
+                "CREATE INDEX IF NOT EXISTS {name} ON {table}({cols}){only_filled}",
                 name = ix.name,
                 cols = ix.columns.join(", "),
             ),
@@ -1182,13 +1193,21 @@ fn parse_portable_table_attr(
                 let spec = parse_index_spec(&lit)?;
                 indexes.push((lit, spec));
                 Ok(())
+            } else if meta.path.is_ident("filled_index") {
+                let lit: LitStr = meta.value()?.parse()?;
+                let spec = IndexSpec {
+                    only_filled: true,
+                    ..parse_index_spec(&lit)?
+                };
+                indexes.push((lit, spec));
+                Ok(())
             } else if meta.path.is_ident("search") {
                 search = Some(portable_search::parse_table_search(&meta)?);
                 Ok(())
             } else {
                 Err(meta.error(
                     "unknown #[portable_table(...)] key; supported keys: `table`, `primary_key`, \
-                     `index`, `search`",
+                     `index`, `filled_index`, `search`",
                 ))
             }
         })?;

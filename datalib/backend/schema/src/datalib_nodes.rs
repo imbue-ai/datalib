@@ -32,7 +32,10 @@ use serde::{Deserialize, Serialize};
     index = "nodes_by_touched:touched_at_utc,is_document,uuid",
     index = "nodes_by_source_id:source_id,touched_at_utc,is_document,uuid",
     index = "nodes_by_kind:kind,touched_at_utc,is_document,uuid,source_id",
-    index = "nodes_by_diff_status:diff_status,touched_at_utc,is_document,uuid,source_id",
+    // Only a diff group's rows fill `diff_status`, so its index covers
+    // only those rows; `change:` still reads it, since SQLite takes an
+    // equality on the column as saying it is filled.
+    filled_index = "nodes_by_diff_status:diff_status,touched_at_utc,is_document,uuid,source_id",
     index = "nodes_by_upstream_id:upstream_id,touched_at_utc,is_document,uuid",
     // Its last two columns are what a search narrowed to documents reads,
     // so it reads no row (`DOCUMENTS_INDEX` in unified_grid_and_search_index).
@@ -420,5 +423,16 @@ mod column_reason_tests {
         listed.sort_unstable();
         columns.sort_unstable();
         assert_eq!(listed, columns);
+    }
+
+    /// Only a diff group fills `diff_status`, so its index must not grow
+    /// with every other row of the library.
+    #[test]
+    fn the_diff_status_index_covers_only_the_rows_that_fill_it() {
+        let (_, ddl) = INDEXES
+            .iter()
+            .find(|(_, ddl)| ddl.contains(" nodes_by_diff_status "))
+            .expect("nodes_by_diff_status is declared");
+        assert!(ddl.ends_with(" WHERE diff_status IS NOT NULL"), "{ddl}");
     }
 }

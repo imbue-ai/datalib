@@ -138,6 +138,11 @@ as the single source of truth the same way `schema_raw.rs` is.
 - `index = "name:col1,col2"` inside it — repeatable; emitted as `INDEXES`,
   separate from `DDL`, so each store decides whether to create them. A
   column the table does not have is a compile error.
+- `filled_index = "name:col1,col2"` — the same, covering only the rows
+  whose first column is not NULL (`WHERE col1 IS NOT NULL`). For a column
+  most rows leave empty: the index then costs nothing for those rows, and
+  the planner still reads it for a statement that compares the column
+  with `=`, `IN` or a range.
 - `#[col(sql = "VARCHAR(96)")]` — required on every field. Nullability is
   inferred from the Rust type: `Option<T>` is nullable, anything else gets
   `NOT NULL`.

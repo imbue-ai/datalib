@@ -628,7 +628,9 @@ says a row came from a diff tree; nothing else about the row changes —
 containers carry it too: the row of each container above a change says
 how what lies under it differs, `added` or `removed` when every document
 under it was, `modified` otherwise. The search key
-`change:` reads `diff_status`; its negation keeps NULL, so
+`change:` reads `diff_status`, off `nodes_by_diff_status`, which covers
+only the rows that fill the column (`filled_index`), so a library with no
+diff group pays nothing for it. Its negation keeps NULL, so
 `-change:unchanged` over the whole grid keeps every real source's row,
 and a diff group's Browse opens on `source:<group> -change:unchanged`
 (`ui/src/config/browsePresets.ts`). How the rows are made:
