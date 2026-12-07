@@ -150,8 +150,9 @@ impl RawDb {
         }))
     }
 
-    /// The path of every note and of every image, each in path order.
-    pub async fn paths(&self) -> Result<(Vec<String>, Vec<String>)> {
+    /// The path of every note, and of every image with the BLAKE3 its
+    /// bytes are kept under, each in path order.
+    pub async fn paths(&self) -> Result<(Vec<String>, Vec<(String, Option<String>)>)> {
         let notes = sql!(
             "markdown.list_note_paths",
             "SELECT id FROM markdown_files ORDER BY id"
@@ -162,10 +163,10 @@ impl RawDb {
         .context("read markdown_files' paths")?;
         let images = sql!(
             "markdown.list_image_paths",
-            "SELECT path FROM markdown_attachments INDEXED BY markdown_attachments_by_path
+            "SELECT path, blake3 FROM markdown_attachments INDEXED BY markdown_attachments_by_path
               ORDER BY path"
         )
-        .query_scalar()
+        .query_as()
         .fetch_all(self.pool())
         .await
         .context("read markdown_attachments' paths")?;

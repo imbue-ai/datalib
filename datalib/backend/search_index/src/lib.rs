@@ -25,7 +25,7 @@ pub mod vector_file;
 pub use cache::InferenceCache;
 pub use chunked::{ChunkedDoc, FiledChunk};
 pub use holdings::{holdings, Holding};
-pub use images::FiledImage;
+pub use images::{FiledImage, PictureKey, OWN_PICTURE};
 pub use owed::{owed, Owed};
 pub use read::{Held, HeldChunk, HeldDoc, KeptRows, MessageHit, Reader};
 pub use store::{Index, ReadAt, DDL as KEYWORD_DDL};

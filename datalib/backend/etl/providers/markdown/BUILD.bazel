@@ -67,6 +67,7 @@ rust_test(
         "//datalib/backend/etl/providers/markdown_render:datalib_etl_markdown_render",
         "//datalib/backend/etl/render:datalib_etl_render",
         "//datalib/backend/sql:datalib_sql",
+        "@datalib_crates//:blake3",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",

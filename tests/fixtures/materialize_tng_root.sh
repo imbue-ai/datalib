@@ -25,7 +25,6 @@ exec "$lay" "$OUT_ROOT" \
   "$(rlocation _main/datalib/backend/applets/datalib_applet)" \
   "$(rlocation _main/tests/fixtures/ingested/search_index.sqlite)" \
   "$(rlocation _main/tests/fixtures/ingested/inference_cache.sqlite)" \
-  "$(rlocation _main/tests/fixtures/ingested/vectors.embeddinggemma-2-Q8_0.7aa6dd56.1.f16)" \
   "$(rlocation _main/tests/fixtures/ingested/rendered.tar)" \
   "$(rlocation _main/tests/fixtures/ingested/time_series.tar)" \
   "$(rlocation _main/tests/fixtures/ingested/config_body.toml)" \
