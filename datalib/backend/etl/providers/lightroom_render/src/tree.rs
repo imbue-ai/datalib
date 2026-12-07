@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use datalib_etl_photo_common::places::{place, Places as Nodes};
 use datalib_id::{IdNamespace, Identity};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::filings::FilingRow;
+use datalib_schema::node_filings::FilingRow;
 
 use crate::read::{folder_levels, Containers, ImageRow};
 

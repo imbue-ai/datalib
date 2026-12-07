@@ -1,6 +1,6 @@
 //! The keyword index: tables in the grid index's file (plain SQLite, WAL)
 //! that the `unified_grid_and_search_index` step writes each searched
-//! source's documents into, and search reads beside `grid_rows`. They
+//! source's documents into, and search reads beside `datalib_nodes`. They
 //! hold where each message falls in its document and the keyword
 //! postings, and never the text. Where each chunk falls, and its vector,
 //! are in the inference cache's file, which each source's `embed` writes

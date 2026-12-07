@@ -47,7 +47,7 @@ async fn answers(index: &Path, prefix: &str) {
     let root = library(index);
     let pool = open_readonly(&datalib_core::layout::grid_index_db(&root)).await;
     let sources: Vec<String> = test_sql!(
-        "SELECT DISTINCT source_id FROM grid_rows WHERE owner_uuid IS NOT NULL \
+        "SELECT DISTINCT source_id FROM datalib_nodes WHERE owner_uuid IS NOT NULL \
              ORDER BY source_id"
     )
     .query_scalar()
@@ -65,7 +65,7 @@ async fn answers(index: &Path, prefix: &str) {
                     upstream_entity_kind, upstream_id, upstream_account, \
                     document_uuid AS row_document_uuid, is_document AS row_is_document, \
                     provider AS row_provider, source_label AS row_source_label \
-               FROM grid_rows WHERE owner_uuid IS NOT NULL AND source_id = ? ORDER BY uuid"
+               FROM datalib_nodes WHERE owner_uuid IS NOT NULL AND source_id = ? ORDER BY uuid"
         )
         .query()
         .bind(&source)

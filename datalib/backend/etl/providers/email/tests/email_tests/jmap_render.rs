@@ -1,7 +1,7 @@
 //! End-to-end render test: build a tiny in-memory `ParsedEmail`
 //! whose per-render-unit `BlobBundle` carries real RFC 5322 `.eml` bytes
 //! for each email, render it through `render_all`, and assert the
-//! page and the grid_rows it emits. Doesn't need a real JMAP server or
+//! page and the datalib_nodes it emits. Doesn't need a real JMAP server or
 //! HTTP playback — exercises the renderer in isolation.
 
 use datalib_etl::blob_cas::{blake3_hex, BlobBundle};
@@ -216,7 +216,7 @@ fn render_smoke_produces_one_page_and_its_rows() {
     );
 
     // The thread (chat) row and the root email row both carry the outlink.
-    // Asserted on the emitted document rather than a `*.grid_rows.json`
+    // Asserted on the emitted document rather than a `*.datalib_nodes.json`
     // file: the renderer writes no such file.
     let doc = &completed[0];
     let rows = &doc.rows;

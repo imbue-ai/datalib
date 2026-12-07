@@ -76,10 +76,10 @@ class TngLibraryTest(unittest.TestCase):
         cls.cache = Path(cls.tmp.name) / "fingerprint_cache"
         cls.config = tomllib.loads((cls.root / "config.toml").read_text())
         cls.stores_before = cls.raw_stores()
-        cls.rows_before = cls.grid_rows()
+        cls.rows_before = cls.datalib_nodes()
         cls.first = cls.sync()
         cls.stores_after_first = cls.raw_stores()
-        cls.rows_after_first = cls.grid_rows()
+        cls.rows_after_first = cls.datalib_nodes()
         cls.second = cls.sync()
         cls.stores_after_second = cls.raw_stores()
 
@@ -125,7 +125,7 @@ class TngLibraryTest(unittest.TestCase):
         }
 
     @classmethod
-    def grid_rows(cls) -> list[tuple[str, int]]:
+    def datalib_nodes(cls) -> list[tuple[str, int]]:
         """How many grid rows each source has. The grid index is plain
         SQLite."""
         db = (
@@ -135,7 +135,7 @@ class TngLibraryTest(unittest.TestCase):
         con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
         try:
             return con.execute(
-                "SELECT source_id, count(*) FROM grid_rows GROUP BY 1 ORDER BY 1"
+                "SELECT source_id, count(*) FROM datalib_nodes GROUP BY 1 ORDER BY 1"
             ).fetchall()
         finally:
             con.close()

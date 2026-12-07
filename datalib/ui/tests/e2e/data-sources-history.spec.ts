@@ -51,7 +51,7 @@ test("a group's commit history opens from the context menu as a card", async ({ 
 
   // Opening a commit shows what it did to each table.
   await commit.locator(".slick-tree-toggle.collapsed").click();
-  const table = rows.filter({ has: page.locator(".hc-table"), hasText: "grid_rows" }).first();
+  const table = rows.filter({ has: page.locator(".hc-table"), hasText: "datalib_nodes" }).first();
   await expect(table).toBeVisible();
 
   // A refresh that fails leaves the log on screen, and the commit

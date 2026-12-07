@@ -55,8 +55,8 @@ class CheckBuildPathsTest(unittest.TestCase):
         tree = self.tmp / "tree" / "root" / "tng_pdfs" / "render_markdown"
         tree.mkdir(parents=True)
         con = sqlite3.connect(tree / "grid.sqlite")
-        con.execute("CREATE TABLE grid_rows (uuid TEXT, source_url TEXT)")
-        con.execute("INSERT INTO grid_rows VALUES ('a', ?)", (url,))
+        con.execute("CREATE TABLE datalib_nodes (uuid TEXT, source_url TEXT)")
+        con.execute("INSERT INTO datalib_nodes VALUES ('a', ?)", (url,))
         con.commit()
         con.close()
         out = self.tmp / "rendered.tar"

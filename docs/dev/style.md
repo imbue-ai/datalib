@@ -192,7 +192,7 @@ A clone is a candidate, not a verdict. For each one, decide:
   reverse, and `chat-common` stays render-only.
 - **Does it only look alike?** Leave it. Examples: code that differs
   only in each provider's types, table code such as `source_catalog.rs`
-  or `grid_rows_builder.rs`, the match arms in `dispatch.rs`, and the
+  or `datalib_nodes_builder.rs`, the match arms in `dispatch.rs`, and the
   strum `as_str`/`parse` pair [`AGENTS.md`](/AGENTS.md) prescribes.
 - **Is it test setup?** Give it a `support.rs` in that test crate.
 

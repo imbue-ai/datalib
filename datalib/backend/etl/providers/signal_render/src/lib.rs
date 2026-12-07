@@ -1,5 +1,5 @@
 //! The render half of the `signal` provider: raw store -> markdown
-//! and `grid_rows`. The download half is [`datalib_etl_signal`].
+//! and `datalib_nodes`. The download half is [`datalib_etl_signal`].
 
 pub mod kinds;
 pub mod processor;

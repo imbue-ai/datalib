@@ -17,7 +17,7 @@ A channel is two things: the place its conversation and its threads are
 in, and that conversation. They have an id each (`ids.rs`).
 
 Each server and channel is emitted once, owning itself
-(`RenderCtx::emit_containers`, [`grid_rows.md`](../../../../../docs/dev/grid_rows.md)
+(`RenderCtx::emit_containers`, [`datalib_nodes.md`](../../../../../docs/dev/datalib_nodes.md)
 §"`parent_uuid`, …"), under the render unit `servers and channels`,
 which reads `channels`, `guilds` and `messages` whole. Only those a
 stored message's conversation is in are emitted: the listing names every

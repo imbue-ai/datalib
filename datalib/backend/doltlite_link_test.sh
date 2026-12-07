@@ -169,7 +169,7 @@ commits() {  # <store> — prints the commit count, or fails loudly
 raw="$root/contacts/ingest/entities.doltlite_db"
 grid="$root/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite"
 n_raw="$(commits "$raw")"
-rows="$("$shell" -readonly "$grid" "SELECT count(*) FROM grid_rows;")"
-echo "raw store commits: $n_raw; grid_rows: $rows"
+rows="$("$shell" -readonly "$grid" "SELECT count(*) FROM datalib_nodes;")"
+echo "raw store commits: $n_raw; datalib_nodes: $rows"
 [[ "$n_raw" -ge 1 ]] || { echo "raw store has no commits" >&2; exit 1; }
-[[ "$rows" -ge 1 ]]  || { echo "grid_rows is empty" >&2; exit 1; }
+[[ "$rows" -ge 1 ]]  || { echo "datalib_nodes is empty" >&2; exit 1; }

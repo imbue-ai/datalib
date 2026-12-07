@@ -18,7 +18,7 @@ use datalib_etl_render::inputs::RawRange;
 use datalib_schema::providers::Provider;
 use datalib_sql::{sql_id, Sql};
 
-/// Bump when the rendered markdown / grid_rows layout changes enough
+/// Bump when the rendered markdown / datalib_nodes layout changes enough
 /// that we need every existing WhatsApp doc rebuilt. v6: the raw store
 /// is msgstore mirrored table for table, and the render cursor of a
 /// store written the old way (`wa_*` tables) names a commit nothing can

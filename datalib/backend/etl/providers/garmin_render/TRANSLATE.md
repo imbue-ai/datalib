@@ -29,7 +29,7 @@ one. A personal record whose `typeId` is not in the table in
 rather than guessed at.
 
 Each document is a container at the top of the source, marked read
-together ([`grid_rows.md`](/docs/dev/grid_rows.md)), and every other
+together ([`datalib_nodes.md`](/docs/dev/datalib_nodes.md)), and every other
 row it holds (a device, a day, a listing) is a child of it.
 
 The minute-by-minute series (heart rate, stress, Body Battery,

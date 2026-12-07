@@ -2,7 +2,7 @@
 
 The render step for a `gitlab` source reads the raw store its `ingest` step
 writes and emits **one markdown document per merge request**, plus that
-document's `grid_rows`. The document and its rows are the shared forge
+document's `datalib_nodes`. The document and its rows are the shared forge
 shape GitHub uses, described in
 [`../github_render/TRANSLATE.md`](../github_render/TRANSLATE.md); this
 crate reads the raw tables into it (`src/render/parse.rs`) and sets the

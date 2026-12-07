@@ -149,7 +149,7 @@ fn xmp_field(xmp: &str, qname: &str) -> Option<String> {
 
 /// `dc:creator` is an ordered array, not a scalar: XMP wraps it as
 /// `<rdf:Seq><rdf:li>Name</rdf:li>…</rdf:Seq>`. Take the first entry —
-/// `grid_rows.author` is one column, and the first listed creator is
+/// `datalib_nodes.author` is one column, and the first listed creator is
 /// the primary one by RDF convention. A bare (non-array) value passes
 /// through unchanged, since some writers emit that instead.
 fn first_rdf_item(inner: &str) -> Option<String> {

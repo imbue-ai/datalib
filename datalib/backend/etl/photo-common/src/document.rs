@@ -9,8 +9,8 @@ use datalib_etl_render::html::{escape_md_block, escape_name_inline};
 use datalib_etl_render::section::Section;
 use datalib_photo_schema::{MediaKind, NormalizedPhoto, OffsetFrom};
 use datalib_schema::data_nodes::DataNodeRow;
-use datalib_schema::filings::FilingRow;
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
+use datalib_schema::node_filings::FilingRow;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
 use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
@@ -44,7 +44,7 @@ pub struct PhotoDoc {
 
 pub struct Built {
     pub photo: NormalizedPhoto,
-    pub row: Option<GridRow>,
+    pub row: Option<DatalibNode>,
     /// What identifies it; drawn nowhere, since it has no file.
     pub front: Front,
     pub section: Section,
@@ -54,7 +54,7 @@ pub struct Built {
 pub fn build(source: &PhotoSource, mut doc: PhotoDoc) -> Built {
     doc.photo.albums = doc.albums.iter().map(|a| a.join(PATH_SEPARATOR)).collect();
     let mut problems = Vec::new();
-    let row = grid_row(source, &doc, &mut problems);
+    let row = datalib_node(source, &doc, &mut problems);
     let front = front(source, &doc);
     let section = Section::keyed(&doc.photo.uuid, summary(&doc.photo));
     Built {
@@ -127,13 +127,13 @@ fn subject(photo: &NormalizedPhoto) -> String {
         .unwrap_or_else(|| photo.file_name.clone())
 }
 
-fn grid_row(
+fn datalib_node(
     source: &PhotoSource,
     doc: &PhotoDoc,
     problems: &mut Vec<ProblemRow>,
-) -> Option<GridRow> {
+) -> Option<DatalibNode> {
     let photo = &doc.photo;
-    let mut row = GridRow::builder()
+    let mut row = DatalibNode::builder()
         .uuid(photo.uuid.clone())
         .provider(source.provider)
         .kind(match photo.kind {
@@ -168,10 +168,11 @@ fn grid_row(
 /// What a photo answers to in search: its keywords and every keyword
 /// above them; the people in it; its rating and its pick flag; its albums,
 /// each by its name, the folders or sets above it and its whole path; its
-/// place names; its caption, title and its source's own id;
-/// `time_zone:unknown` when its time was read as UTC. Its location is the
-/// row's own column, which `place:<cell>` reads. Keywords, people and
-/// albums are labels too, so `label:` finds them.
+/// place names; its title and its source's own id; its camera and lens,
+/// which `source_photos` keeps typed too; `time_zone:unknown` when its
+/// time was read as UTC. Its caption is in its document, for free text to
+/// find. Its location is the row's own column, which `place:<cell>` reads.
+/// Keywords, people and albums are labels too, so `label:` finds them.
 pub fn terms(doc: &PhotoDoc) -> Vec<SearchTerm> {
     let photo = &doc.photo;
     let term = |kind, value: &str| SearchTerm::new(kind, value);
@@ -209,17 +210,13 @@ pub fn terms(doc: &PhotoDoc) -> Vec<SearchTerm> {
     );
     out.extend(photo.place.names().map(place));
     out.extend(
-        photo
-            .caption
-            .iter()
-            .map(|c| term(SearchTermKind::Caption, c)),
-    );
-    out.extend(
         [&photo.title, &photo.headline]
             .into_iter()
             .flatten()
             .map(|t| term(SearchTermKind::Title, t)),
     );
+    out.extend(photo.camera.iter().map(|c| term(SearchTermKind::Camera, c)));
+    out.extend(photo.lens.iter().map(|l| term(SearchTermKind::Lens, l)));
     out.push(term(SearchTermKind::UpstreamId, &doc.upstream_id));
     if photo.offset_from == Some(OffsetFrom::AssumedUtc) {
         out.push(term(SearchTermKind::TimeZone, UNKNOWN_TIME_ZONE));
@@ -381,6 +378,8 @@ pub(crate) mod tests {
                     name: "Deanna Troi".into(),
                     face: None,
                 }],
+                camera: Some("Tricorder TR-590".into()),
+                lens: Some("50.0 mm f/1.8".into()),
                 ..photo("away-team.jpg")
             },
             vec![
@@ -407,6 +406,8 @@ pub(crate) mod tests {
         assert_eq!(of(SearchTermKind::Keyword), ["Places", "Risa"]);
         assert_eq!(of(SearchTermKind::Pictured), ["Deanna Troi"]);
         assert_eq!(of(SearchTermKind::Rating), ["4"]);
+        assert_eq!(of(SearchTermKind::Camera), ["Tricorder TR-590"]);
+        assert_eq!(of(SearchTermKind::Lens), ["50.0 mm f/1.8"]);
         assert_eq!(of(SearchTermKind::UpstreamId), ["G1"]);
         assert_eq!(
             of(SearchTermKind::Collection),

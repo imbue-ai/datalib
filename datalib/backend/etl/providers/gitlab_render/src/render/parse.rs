@@ -1,5 +1,5 @@
 //! Parse the GitLab doltlite database written by [`datalib_etl_gitlab::ingest`] into
-//! in-memory rows for the renderer + grid_rows pass. Each discussion
+//! in-memory rows for the renderer + datalib_nodes pass. Each discussion
 //! (a natively threaded conversation) gets unrolled into one `Comment`
 //! per note. Notes with `position.new_path` populate the inline section;
 //! everything else (including `individual_note: true`) becomes general
@@ -200,7 +200,6 @@ pub fn parse_loaded(source_id: &str, raw: LoadedRaw) -> Parsed {
                 url: mr_web_url.as_ref().map(|u| format!("{u}#note_{id}")),
                 path,
                 line,
-                commit_sha: opt_str(&position, "head_sha"),
                 created_at,
                 updated_at: opt_str(n, "updated_at"),
                 state: None,

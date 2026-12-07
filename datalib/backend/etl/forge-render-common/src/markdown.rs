@@ -326,7 +326,6 @@ pub(crate) mod tests {
             url: Some("https://e.invalid/c (1)".into()),
             path: Some("src/`a`.rs".into()),
             line: Some(3),
-            commit_sha: None,
             created_at: Some("2364-04-11".into()),
             updated_at: None,
             state: Some(MARKUP.into()),

@@ -48,7 +48,7 @@ impl HttpMethod {
 
 /// Which upstream service a request goes to.
 ///
-/// **Not the same vocabulary as `grid_rows.provider`**, and the two must
+/// **Not the same vocabulary as `datalib_nodes.provider`**, and the two must
 /// not be merged. One provider can speak to two services (`email` uses
 /// both [`HttpService::Jmap`] and [`HttpService::Gmail`]; Notion has an
 /// official API and an unofficial one), one service can be reached by

@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run python
 """What keying a render store's rows by their document costs and saves on
 a store larger than the page cache: the same rows under the key
-`grid_rows` has now and under `(document_uuid, uuid)`. The dated results
+`datalib_nodes` has now and under `(document_uuid, uuid)`. The dated results
 are in `hack/doltlite_key_by_document/README.md`; the write-up is
 `docs/dev/doltlite.md` § "What a write costs".
 
@@ -11,7 +11,7 @@ are in `hack/doltlite_key_by_document/README.md`; the write-up is
 The three layouts:
 
 - **by_row**: `PRIMARY KEY (uuid)` and an index on `document_uuid`, as
-  `grid_rows` is today.
+  `datalib_nodes` is today.
 - **by_document**: `PRIMARY KEY (document_uuid, uuid)` and a unique
   index on `uuid`, which the render's `ON CONFLICT (uuid)` upsert needs.
 - **by_document_no_uuid_index**: the same key, no index, and the upsert

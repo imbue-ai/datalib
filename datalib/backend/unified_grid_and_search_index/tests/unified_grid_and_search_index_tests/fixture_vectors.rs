@@ -21,7 +21,7 @@ async fn document_uuids_of(repo: &DoltRepo) -> BTreeSet<String> {
 }
 
 #[tokio::test]
-async fn every_embedded_document_has_one_unit_vector_and_a_grid_row() {
+async fn every_embedded_document_has_one_unit_vector_and_a_datalib_node() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let root = tmp.path();
     datalib_search_fixture::materialize_root(root);

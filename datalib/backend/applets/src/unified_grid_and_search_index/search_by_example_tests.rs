@@ -397,13 +397,15 @@ async fn how_it_is_filed(
         .unwrap();
     let mut columns: BTreeMap<String, Vec<(&str, String)>> = BTreeMap::new();
     for col in COLUMNS {
-        // Audited: `col` is one of the `grid_rows` column names above.
-        let values: Vec<(String, Option<String>)> =
-            Sql::dynamic(test_sql_id!(), format!("SELECT uuid, {col} FROM grid_rows"))
-                .query_as()
-                .fetch_all(&mut grid)
-                .await
-                .unwrap();
+        // Audited: `col` is one of the `datalib_nodes` column names above.
+        let values: Vec<(String, Option<String>)> = Sql::dynamic(
+            test_sql_id!(),
+            format!("SELECT uuid, {col} FROM datalib_nodes"),
+        )
+        .query_as()
+        .fetch_all(&mut grid)
+        .await
+        .unwrap();
         for (uuid, value) in values {
             let shown = columns.entry(uuid).or_default();
             if let Some(v) = value.filter(|v| !v.is_empty()) {

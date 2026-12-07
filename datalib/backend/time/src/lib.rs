@@ -546,7 +546,7 @@ fn ordinal_suffix(day: u32) -> &'static str {
 
 /// A record stamp in ISO 8601's basic form (no separators, such as
 /// Fastmail's vCard REV), which is not RFC 3339, rewritten as RFC 3339:
-/// `GridRow::build` refuses a stamp that is not, and the row loses it.
+/// `DatalibNode::build` refuses a stamp that is not, and the row loses it.
 /// Already-valid values pass through **verbatim** so callers that
 /// persist them don't churn historical strings.
 pub fn coerce_record_stamp(s: &str) -> Option<String> {
@@ -575,7 +575,7 @@ pub fn coerce_record_stamp(s: &str) -> Option<String> {
     None
 }
 
-/// The instant a stored record stamp (`grid_rows.created_at`, as the
+/// The instant a stored record stamp (`datalib_nodes.created_at`, as the
 /// source wrote it) reads back as from `created_at_utc`, in epoch
 /// millis: the value an entity id's stamp must carry to equal the
 /// row's. `None` for anything [`record_stamp_utc`] would not read.

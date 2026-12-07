@@ -12,7 +12,7 @@ pub const ID_NAMESPACE: IdNamespace = IdNamespace::Codex;
 pub const STAMP_PRECISION: RecordStampPrecision = RecordStampPrecision::Seconds;
 
 // Entity kinds — the `entity_kind` recipe component, and the value
-// stamped into `grid_rows.upstream_entity_kind`.
+// stamped into `datalib_nodes.upstream_entity_kind`.
 pub const KIND_PROJECT: &str = "project";
 pub const KIND_THREAD: &str = "thread";
 pub const KIND_RECORD: &str = "record";

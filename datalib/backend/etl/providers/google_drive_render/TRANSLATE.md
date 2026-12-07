@@ -118,14 +118,14 @@ render again. It also declares a read of each `folders` and `drives`
 row above it, including a lookup that found no row, so a rename, a move
 or a folder that arrives later renders it again by the reverse lookup.
 
-**Where a row sits** (`grid_rows.md` §"`parent_uuid`…"; `src/tree.rs`).
+**Where a row sits** (`datalib_nodes.md` §"`parent_uuid`…"; `src/tree.rs`).
 The Doc is read together, inside its folder, under the folders above
 that one, each a place of kind `Folder`, named. A file's folders are its
 `file_parents` row, from the newest listing, else its `files` row's
 `parents`, as of its capture. The row's own `parents` come first, then
 the folders of each shortcut that points at the file, each folder once
 (`tree::places_of`). It sits in the first, in the order the download
-sorted them, and is filed (`filings`) under each of the others: opening
+sorted them, and is filed (`node_filings`) under each of the others: opening
 any of its folders lists it, and the first is the one its row names as
 its parent and place. So a Doc shared with the account, in no folder it
 can see, sits in the folder a person put a shortcut to it in.

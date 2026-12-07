@@ -1,7 +1,7 @@
 // Who a row names besides its author, and the name it showed beside
-// each: `grid_rows.people`, and `row_people` in the grid index, one line
+// each: `datalib_nodes.people`, and `row_people` in the grid index, one line
 // per person, with the handles of the account that holds a document. A
-// row's author is its own columns (`grid_rows.author`, `author_handle`)
+// row's author is its own columns (`datalib_nodes.author`, `author_handle`)
 // and nowhere else. The person search terms (`To`, `Cc`, `Bcc`,
 // `Mention`, `Subject`) are derived from this list, so a handle and the
 // name shown beside it are written once, together.
@@ -114,7 +114,7 @@ impl RowPerson {
     }
 }
 
-/// A row's people as `grid_rows.people` holds them: a JSON array, sorted
+/// A row's people as `datalib_nodes.people` holds them: a JSON array, sorted
 /// and each once, so an unchanged row writes the same bytes. `None` for
 /// nobody.
 pub fn encode_people(people: impl IntoIterator<Item = RowPerson>) -> Option<String> {
@@ -129,7 +129,7 @@ pub fn decode_people(json: &str) -> Result<Vec<RowPerson>, String> {
 }
 
 /// The index's table of every person each row's `people` names, with the
-/// name shown beside them; its author is on the row (`grid_rows_by_author`
+/// name shown beside them; its author is on the row (`nodes_by_author`
 /// reads them). Written and deleted with the row's terms
 /// (`datalib_etl_render::search_terms`), so a row added or removed changes
 /// only its own lines. `role` is a [`PersonRole`] spelling.

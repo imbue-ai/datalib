@@ -71,7 +71,7 @@ does not make, or makes over other columns
 says it is new, so one whose columns change takes a new name.
 
 **No store declares a `FOREIGN KEY`.** A column that names another
-table's row (`messages.channel_id`, `grid_rows.document_uuid`) is a
+table's row (`messages.channel_id`, `datalib_nodes.document_uuid`) is a
 plain column, and nothing in the engine checks it:
 
 - A raw store keeps what upstream listed, in the order it listed it, and

@@ -9,7 +9,7 @@
 
 use datalib_etl_photo_common::places::{place, Places};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::filings::FilingRow;
+use datalib_schema::node_filings::FilingRow;
 
 use crate::kinds;
 use crate::photo::{self, ENTITY_KIND};

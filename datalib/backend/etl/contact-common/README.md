@@ -65,7 +65,7 @@ The look is `documentBody.css` (`.contact-head`, `.contact-fields`,
 (linked) are `chip.css`. A new class or tag has to pass the sanitizer
 (`ui/src/cards/sanitize.ts`).
 
-**Where a row sits** (`docs/dev/grid_rows.md` §"`parent_uuid`…"). A
+**Where a row sits** (`docs/dev/datalib_nodes.md` §"`parent_uuid`…"). A
 card is read together inside its address book, a place, when the
 provider names one in `ContactDoc::address_book`: the `contacts` source
 does, keyed by its `addressbooks` row, which a rename keeps; LinkedIn's

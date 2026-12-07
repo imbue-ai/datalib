@@ -1,4 +1,4 @@
-//! [`IndexRepo`] — the seam to the grid index: `grid_rows`,
+//! [`IndexRepo`] — the seam to the grid index: `datalib_nodes`,
 //! `documents`, `edges`.
 
 use std::sync::Arc;
@@ -7,14 +7,14 @@ use async_trait::async_trait;
 
 use crate::db::ChatMeta;
 use crate::group::{Grouping, Within};
-use crate::hits::GridRowRef;
+use crate::hits::DatalibNodeRef;
 use crate::problems::{Ids, ProblemsQuery};
 use crate::query::ParsedQuery;
 use crate::search::SearchRow;
 use crate::sort::Sort;
 use datalib_core::repo::RepoError;
+use datalib_schema::datalib_nodes::DatalibNodeColumn;
 use datalib_schema::edges::EdgeRow;
-use datalib_schema::grid_rows::GridRowColumn;
 use datalib_schema::problems::{ProblemRow, ProblemRowColumn};
 
 /// Where a document's text is kept: its source's render store, and the
@@ -47,7 +47,7 @@ pub struct LocatedProblem {
     pub document_title: Option<String>,
 }
 
-/// Reads of the grid index: `grid_rows`, `documents`, `edges`.
+/// Reads of the grid index: `datalib_nodes`, `documents`, `edges`.
 #[async_trait]
 pub trait IndexRepo: Send + Sync {
     /// The commit the index is at now, or `None` when it has none yet.
@@ -101,7 +101,7 @@ pub trait IndexRepo: Send + Sync {
         &self,
         query: &ParsedQuery,
         within: &[Within],
-        column: GridRowColumn,
+        column: DatalibNodeColumn,
         utc: &str,
     ) -> Result<usize, RepoError>;
 
@@ -117,12 +117,12 @@ pub trait IndexRepo: Send + Sync {
     ) -> Result<Listing, RepoError>;
 
     /// The groups the rows `query`'s structured terms match fall into, by
-    /// the `grid_rows` columns `by`, and among `among` alone when given
+    /// the `datalib_nodes` columns `by`, and among `among` alone when given
     /// (the search's ranking, for free text).
     async fn group_counts(
         &self,
         query: &ParsedQuery,
-        by: &[datalib_schema::grid_rows::GridRowColumn],
+        by: &[datalib_schema::datalib_nodes::DatalibNodeColumn],
         among: Option<&[String]>,
     ) -> Result<Grouping, RepoError>;
 
@@ -132,7 +132,7 @@ pub trait IndexRepo: Send + Sync {
     async fn value_counts(
         &self,
         query: &ParsedQuery,
-        column: datalib_schema::grid_rows::GridRowColumn,
+        column: datalib_schema::datalib_nodes::DatalibNodeColumn,
         typed: &str,
     ) -> Result<Vec<(String, u64)>, RepoError>;
 
@@ -199,10 +199,10 @@ pub trait IndexRepo: Send + Sync {
     ) -> Result<std::collections::HashMap<String, DocumentStore>, RepoError>;
 
     /// The rows of the documents the search's hits name, by `document_uuid`.
-    async fn grid_row_refs_for_documents(
+    async fn datalib_node_refs_for_documents(
         &self,
         document_uuids: &[String],
-    ) -> Result<Vec<GridRowRef>, RepoError>;
+    ) -> Result<Vec<DatalibNodeRef>, RepoError>;
 
     /// Every row that is a whole document, with just what the embedding
     /// map shows of it. Empty for a root with no index yet.
@@ -260,7 +260,7 @@ pub trait IndexRepo: Send + Sync {
 
     /// List rendered documents (their document rows), newest first,
     /// for the document-picker card. Returns an empty Vec for an empty
-    /// or missing store — like [`grid_row_refs_for_documents`](Self::grid_row_refs_for_documents),
+    /// or missing store — like [`datalib_node_refs_for_documents`](Self::datalib_node_refs_for_documents),
     /// a bare data root just means there's nothing to pick yet.
     async fn list_docs(&self, _limit: usize) -> Result<Vec<DocRow>, RepoError> {
         Ok(Vec::new())

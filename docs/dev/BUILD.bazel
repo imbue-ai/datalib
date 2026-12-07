@@ -8,7 +8,7 @@ exports_files([
     "contacts.md",
     "doltlite.md",
     "edges.md",
-    "grid_rows.md",
+    "datalib_nodes.md",
     "logging.md",
     "step_protocol.md",
 ])
