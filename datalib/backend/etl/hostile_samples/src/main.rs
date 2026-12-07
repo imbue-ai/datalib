@@ -253,6 +253,7 @@ fn chat_common() -> Result<Vec<Document>> {
         reactor_kind: AuthorKind::Named,
         reactor_display: who,
         emoji,
+        image: None,
         date_ms: Some(12_602_794_200_000),
         source_ref: None,
     };

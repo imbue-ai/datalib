@@ -24,6 +24,7 @@ Required Slack OAuth scopes (user token):
   * `channels:read`, `groups:read`, `im:read`, `mpim:read`
   * `users:read`, `auth:test`
   * `bookmarks:read`
+  * `emoji:read`
 
 `client.counts` and `saved.list` are not in Slack's published API; they
 are what Slack's own web client calls, and they answer the browser-session
@@ -55,6 +56,7 @@ a file download is retried, rate-limited and replayed like an API call.
 | `client.counts`             | How far the account has read, and which conversations have something new; not asked for a week after a refusal |
 | `saved.list`                | The account's "Saved for later" items; not asked for a week after a refusal |
 | `bookmarks.list`            | A conversation's header bookmarks        |
+| `emoji.list`                | The workspace's custom emoji, at most once per `list_every_hours`; not asked for a week after a refusal |
 
 `shapes.rs` knows each method's response shape: where its items are and
 what each is keyed by.
@@ -691,7 +693,8 @@ that ends with a message in the store clears it.
 
 ### A call this token may not make
 
-`client.counts` and `saved.list` answer only some tokens. A token
+`client.counts`, `saved.list` and `emoji.list` answer only some
+tokens (`emoji.list` needs `emoji:read`). A token
 Slack refuses them (`unknown_method`, `not_allowed_token_type`,
 `missing_scope`), or a request latchkey's permissions or its gateway
 do not allow (the gateway's own 403), will be refused the same way
@@ -718,7 +721,8 @@ included.
 
 Without `client.counts` a run walks every conversation, as when the
 call fails, and the read marks it carries stay as they were; without
-`saved.list` the saved items stay as they were.
+`saved.list` the saved items stay as they were; without `emoji.list`
+a message shows a custom emoji it has not listed as its `:name:`.
 
 ## Attachments
 
@@ -755,6 +759,33 @@ in it, and the credential signs each request. Checked against the live
 API: files from 2024 still answered 200 by their stored URL. A file that
 is gone, or that the account cannot see, answers 302 (to a 404), which
 is recorded as a failure.
+
+## Custom emoji
+
+A workspace's own emoji are images Slack hosts. `emoji.list`
+(`ingest/emoji.rs`) names each one and the address of its image, or
+`alias:<other name>`; it is asked at most once per `list_every_hours`,
+like the user listing, because a workspace adds an emoji now and then.
+Each name is a `custom_emoji` row, its `url` or its `alias_for`. A name
+the listing no longer gives is kept, so a message that used an emoji
+the workspace has since deleted still shows it.
+
+Each `url` is an edge in `custom_emoji_images`, keyed by the emoji's
+name and the address, written without a `blake3` with the row. After
+the walk the step fetches the edges that hold no bytes yet into the
+blob CAS (`datalib_etl_web::remote_media::fetch_own`), whatever `media`
+says: an emoji is part of how a message reads, and each image is
+fetched once. An alias has no edge; the render follows it to the image
+of the name it names. An image is asked only from Slack's image hosts,
+`https://*.slack-edge.com/`, as plain `curl` through the same HTTP
+layer as the API (`HttpRequest::plain`), so it carries no credential
+and a playback tree answers it. One that fails is a `problems` row and
+is owed again next run. If the address of an emoji changes, the old
+edge goes and the new one is owed.
+
+The TNG capture lists four emoji (`raw_api/emoji.list/`), two of them
+aliases, and keeps the two images under `emoji_images/<name>.<ext>`,
+which `SlackSynth` turns into playback fixtures for their addresses.
 
 ## The account's own state
 

@@ -25,6 +25,7 @@ use datalib_etl_slack::ingest::shapes::{
     M_AUTH_TEST, M_BOT_INFO, M_CHANNELS, M_HISTORY, M_REPLIES, M_USERS,
 };
 
+use super::emoji::Listed;
 use super::{ts_to_iso, Channel, Message, User, Workspace};
 use datalib_sql::{sql, Sql};
 
@@ -125,6 +126,10 @@ pub struct Shared {
     pub bots: BTreeMap<String, String>,
     pub channels: BTreeMap<String, Channel>,
     pub read_marks: ReadMarks,
+    /// The workspace's custom emoji, by name.
+    pub custom_emoji: BTreeMap<String, Listed>,
+    /// Edge id → image hash, for each custom emoji image held.
+    pub emoji_images: BTreeMap<String, String>,
 }
 
 impl Shared {
@@ -327,6 +332,8 @@ async fn open_async(db_path: &Path, range: RawRange<'_>) -> Result<Option<SlackS
     let users = load_users(&pool, &mut unparsed).await?;
     let bots = load_bots(&pool).await?;
     let channels = load_channels(&pool).await?;
+    let custom_emoji = load_custom_emoji(&pool).await?;
+    let emoji_images = load_emoji_images(&pool).await?;
     let threads = match &scan.render {
         None => thread_count(&pool).await?,
         Some(keys) => keys.len(),
@@ -345,6 +352,8 @@ async fn open_async(db_path: &Path, range: RawRange<'_>) -> Result<Option<SlackS
             bots,
             channels,
             read_marks,
+            custom_emoji,
+            emoji_images,
         },
         scan,
         threads,
@@ -557,6 +566,42 @@ async fn load_users(
         );
     }
     Ok(out)
+}
+
+/// Each custom emoji `emoji.list` named, as an image or an alias.
+async fn load_custom_emoji(pool: &SqlitePool) -> Result<BTreeMap<String, Listed>> {
+    let rows: Vec<(String, Option<String>, Option<String>)> = sql!(
+        "slack_render.load_custom_emoji",
+        "SELECT id, url, alias_for FROM custom_emoji"
+    )
+    .query_as()
+    .fetch_all(pool)
+    .await
+    .context("select custom_emoji")?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(name, url, alias_for)| {
+            let listed = match (url, alias_for) {
+                (Some(url), _) => Listed::Image(url),
+                (None, Some(target)) => Listed::Alias(target),
+                (None, None) => return None,
+            };
+            Some((name, listed))
+        })
+        .collect())
+}
+
+/// Each custom emoji image edge that holds its bytes.
+async fn load_emoji_images(pool: &SqlitePool) -> Result<BTreeMap<String, String>> {
+    let rows: Vec<(String, String)> = sql!(
+        "slack_render.load_custom_emoji_images",
+        "SELECT id, blake3 FROM custom_emoji_images WHERE blake3 IS NOT NULL"
+    )
+    .query_as()
+    .fetch_all(pool)
+    .await
+    .context("select custom_emoji_images")?;
+    Ok(rows.into_iter().collect())
 }
 
 /// Each bot's name, as `bots.info` gave it.
@@ -878,7 +923,7 @@ pub fn parse_raw_json_dir(out_dir: &Path) -> Result<ParsedSlack> {
             users,
             bots,
             channels,
-            read_marks: ReadMarks::default(),
+            ..Default::default()
         },
         threads,
     })

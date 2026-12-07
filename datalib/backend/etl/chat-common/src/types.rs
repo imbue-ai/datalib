@@ -114,6 +114,10 @@ pub struct NormalizedReaction {
     pub count: u32,
     /// The emoji or short string (`🫡`, `🔥`, …).
     pub emoji: String,
+    /// The address of the picture the emoji is, in the source's own blob
+    /// store, where it is one (a Slack workspace's own emoji); `emoji`
+    /// then names it (`:party-parrot:`).
+    pub image: Option<String>,
     /// Unix milliseconds when the reaction was sent, or `None` when
     /// upstream gave none. Used for the reaction row's `created_at` — see [`NormalizedChatItem::date_ms`]
     /// for why this is an `Option` and what `None` costs downstream.
