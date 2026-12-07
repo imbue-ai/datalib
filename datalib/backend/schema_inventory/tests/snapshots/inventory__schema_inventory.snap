@@ -1689,6 +1689,34 @@ coverage_checked
     scope
     checked_at_utc
     tz_offset
+custom_emoji
+    id
+    payload
+    url
+    alias_for
+custom_emoji_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
+custom_emoji_images
+    id
+    name
+    url
+    blake3
+custom_emoji_images_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
 involving
     id
     payload

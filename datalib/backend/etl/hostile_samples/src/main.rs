@@ -647,6 +647,7 @@ fn slack() -> Vec<Document> {
         users: inputs.lookup("users", &users),
         channels: inputs.lookup("channels", &channels),
         team_id: "T1",
+        emoji: None,
     };
     let text = format!(
         "{}\nby <@U1> and <@U2|{}> in <#C1>, see <https://x.test/a|{}>",
@@ -732,6 +733,7 @@ fn slack_code() -> Document {
         users: inputs.lookup("users", &none),
         channels: inputs.lookup("channels", &none),
         team_id: "T1",
+        emoji: None,
     };
     Document {
         name: "slack code".into(),

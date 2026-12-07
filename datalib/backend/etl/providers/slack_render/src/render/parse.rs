@@ -332,8 +332,14 @@ async fn open_async(db_path: &Path, range: RawRange<'_>) -> Result<Option<SlackS
     let users = load_users(&pool, &mut unparsed).await?;
     let bots = load_bots(&pool).await?;
     let channels = load_channels(&pool).await?;
-    let custom_emoji = load_custom_emoji(&pool).await?;
-    let emoji_images = load_emoji_images(&pool).await?;
+    let (custom_emoji, emoji_images) = if lists_custom_emoji(&pool).await? {
+        (
+            load_custom_emoji(&pool).await?,
+            load_emoji_images(&pool).await?,
+        )
+    } else {
+        Default::default()
+    };
     let threads = match &scan.render {
         None => thread_count(&pool).await?,
         Some(keys) => keys.len(),
@@ -566,6 +572,23 @@ async fn load_users(
         );
     }
     Ok(out)
+}
+
+/// Whether the commit read has the custom emoji tables. A diff group
+/// renders two fixed commits of the store's history, and one an older
+/// build made predates the rung that added them: no emoji were listed
+/// then. A migration cannot reach a past commit, so this is the one read
+/// that asks.
+async fn lists_custom_emoji(pool: &SqlitePool) -> Result<bool> {
+    sql!(
+        "slack_render.has_custom_emoji_tables",
+        "SELECT count(*) = 2 FROM sqlite_master WHERE type = 'table' \
+         AND name IN ('custom_emoji', 'custom_emoji_images')"
+    )
+    .query_scalar()
+    .fetch_one(pool)
+    .await
+    .context("look for the custom emoji tables")
 }
 
 /// Each custom emoji `emoji.list` named, as an image or an alias.

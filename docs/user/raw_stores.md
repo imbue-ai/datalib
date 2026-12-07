@@ -1033,6 +1033,29 @@ Which files each message carries, and where their bytes are in
 | `file_id` | Slack's file id, `F…` |
 | `blake3` | the `cas_objects.blake3` holding the bytes; NULL until they are stored, or when `media` is off or the file is over the size limit and nobody asked for it |
 
+### `custom_emoji`
+
+One row per custom emoji the workspace has listed (`emoji.list`), kept
+when the workspace later deletes it.
+
+| column | what it holds |
+|---|---|
+| `id` | the emoji's name, without colons |
+| `payload` | `{"name": …, "value": …}`: the name and what `emoji.list` gave for it |
+| `url` | where Slack serves its image; NULL for an alias |
+| `alias_for` | the name it is another name for, custom or standard; NULL for an image |
+
+### `custom_emoji_images`
+
+Each custom emoji's image, and where its bytes are in `blobs.sqlite`.
+
+| column | what it holds |
+|---|---|
+| `id` | `<name>#<url>` |
+| `name` | the `custom_emoji.id` |
+| `url` | the image's address, `custom_emoji.url` |
+| `blake3` | the `cas_objects.blake3` holding the image; NULL until it is fetched |
+
 ### `channel_read_states`
 
 The account's state in each mirrored conversation, from

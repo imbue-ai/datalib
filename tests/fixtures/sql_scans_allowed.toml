@@ -1083,6 +1083,26 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download reads every upload it does not hold, to fetch it (`datalib_etl_web::remote_media::fetch_own`). The table has a row per image in a stored change request's bodies, so it stays small."
 
 [[scan]]
+statement = "/* sql:etl_web.remote_media.list_held */ SELECT url AS url, blake3 FROM custom_emoji_images WHERE blake3 IS NOT NULL"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per run, by design: Slack's emoji download reads the images it already holds, so it fetches none twice (`datalib_etl_web::remote_media::fetch_own`). A row per custom emoji the workspace lists: a few thousand at most."
+
+[[scan]]
+statement = "/* sql:etl_web.remote_media.list_unheld */ SELECT id, name AS owner, url AS url FROM custom_emoji_images WHERE blake3 IS NULL"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per run, by design: Slack's emoji download reads every image it does not hold, to fetch it (`datalib_etl_web::remote_media::fetch_own`). A row per custom emoji the workspace lists: a few thousand at most."
+
+[[scan]]
+statement = "/* sql:slack_render.load_custom_emoji */ SELECT id, url, alias_for FROM custom_emoji"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per render, by design: every thread looks its emoji up in the whole table, held in memory, as it does the users. A row per custom emoji the workspace lists: a few thousand at most."
+
+[[scan]]
+statement = "/* sql:slack_render.load_custom_emoji_images */ SELECT id, blake3 FROM custom_emoji_images WHERE blake3 IS NOT NULL"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per render, by design: which emoji images are held, read whole into memory beside `custom_emoji`. A row per custom emoji the workspace lists: a few thousand at most."
+
+[[scan]]
 statement = "/* sql:etl_web.remote_media.list_unheld */ SELECT id, merge_request_id AS owner, url AS url FROM gitlab_attachments WHERE blake3 IS NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download reads every upload it does not hold, to fetch it (`datalib_etl_web::remote_media::fetch_own`). The table has a row per image in a stored change request's bodies, so it stays small."
