@@ -244,11 +244,6 @@ async fn launcher_create(
     protect: bool,
     encrypt: bool,
 ) -> Result<Option<serde_json::Value>, String> {
-    if protect && encrypt {
-        return Err(
-            "A library is either protected or encrypted, for now; not both. Untick one.".into(),
-        );
-    }
     let home = home_dir(&app).unwrap_or_default();
     let refused = if protect {
         "Type a name for the library. A protected library goes in Datalib's protected folder, \
@@ -1518,7 +1513,7 @@ fn start_backend(app: &AppHandle, library: PathBuf, init: bool) -> anyhow::Resul
     }
     let root = launcher::server_root(&library);
     backend_output::remove_left_behind(&std::env::temp_dir());
-    let protected_env = protected_server_env(app, &root)?;
+    let protected_env = protected_server_env(app, &root, &library)?;
 
     let mut child = Command::new(&http_bin)
         .arg(&root)
@@ -1551,6 +1546,7 @@ fn start_backend(app: &AppHandle, library: PathBuf, init: bool) -> anyhow::Resul
 fn protected_server_env(
     app: &AppHandle,
     root: &Path,
+    library: &Path,
 ) -> anyhow::Result<Vec<(&'static str, std::ffi::OsString)>> {
     let Some(container) = protected_container(app) else {
         return Ok(Vec::new());
@@ -1564,7 +1560,10 @@ fn protected_server_env(
     let temp_dir = protected::temp_dir(&real_root);
     std::fs::create_dir_all(&temp_dir)
         .map_err(|e| anyhow::anyhow!("create {}: {e}", temp_dir.display()))?;
-    Ok(protected::server_env(&real_root))
+    let real_library = library
+        .canonicalize()
+        .map_err(|e| anyhow::anyhow!("follow {}: {e}", library.display()))?;
+    Ok(protected::server_env(&real_root, &real_library))
 }
 
 fn fatal(app: &AppHandle, msg: String) {

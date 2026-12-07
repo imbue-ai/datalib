@@ -19,6 +19,7 @@ use datalib_etl_chat_common::{render_paged, Page, PageEnd, PagedChats, TextForma
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_handle::Handle;
 
+use super::emoji::CustomEmoji;
 use super::mrkdwn::{mentioned_users, resolve_mentions, to_commonmark, Labels};
 use super::parse::{ParsedSlack, Shared, SlackStore, SlackThreadRenderUnit};
 use super::{cards, emoji};
@@ -88,7 +89,9 @@ use datalib_schema::providers::Provider;
 /// v28: a reaction counted without names has no `author`; its count is
 ///     its `item_count`.
 /// v30: each chat's render unit is its raw key, not its document uuid.
-pub const RENDER_VERSION: u32 = 30;
+/// v31: a workspace's own emoji whose image is held is drawn as that
+///     image, in a message's text and on its reaction.
+pub const RENDER_VERSION: u32 = 31;
 
 #[derive(Debug, Default)]
 pub struct RenderSummary {
@@ -210,7 +213,7 @@ impl PagedChats for Chats<'_> {
     }
 
     fn chat(&self, thread: &SlackThreadRenderUnit) -> NormalizedChat {
-        build_chat(&self.lookups, thread, self.source_id)
+        build_chat(&self.lookups, &self.store.blob_step, thread, self.source_id)
     }
 
     fn blobs<'c>(&self, thread: &'c SlackThreadRenderUnit) -> &'c BlobBundle {
@@ -238,7 +241,10 @@ pub fn render_all(
     );
     for thread in &parsed.threads {
         renderer
-            .render_chat(&build_chat(&lookups, thread, source_id), &thread.blobs)
+            .render_chat(
+                &build_chat(&lookups, blob_step, thread, source_id),
+                &thread.blobs,
+            )
             .context("slack chat-common render")?;
     }
     let cc = renderer.finish();
@@ -251,6 +257,7 @@ pub fn render_all(
 
 fn build_chat(
     lookups: &Lookups<'_>,
+    blob_step: &str,
     render_unit: &SlackThreadRenderUnit,
     source_id: &str,
 ) -> NormalizedChat {
@@ -278,6 +285,12 @@ fn build_chat(
             .messages
             .first()
             .map_or("", |m| m.team_id.as_str()),
+        emoji: Some(CustomEmoji::new(
+            &render_unit.inputs,
+            &shared.custom_emoji,
+            &shared.emoji_images,
+            blob_step,
+        )),
     };
     let channels = render_unit.inputs.lookup("channels", &shared.channels);
     let bots = render_unit.inputs.lookup("bots", &shared.bots);
@@ -637,7 +650,7 @@ fn build_item(
     let drawn = cards::draw(&m.raw_json, labels);
     let body = drawn.body(to_commonmark(m.text.trim_end(), labels));
     let attachments = build_attachments(&m.raw_json);
-    let reactions = build_reactions(source_id, &m.raw_json, m, labels.users);
+    let reactions = build_reactions(source_id, &m.raw_json, m, labels.users, labels.emoji);
     let kind = if attachments.is_empty() {
         ItemKind::Text
     } else {
@@ -819,6 +832,7 @@ fn build_reactions(
     raw: &Value,
     m: &Message,
     user_labels: Lookup<'_, BTreeMap<String, String>>,
+    custom: Option<CustomEmoji<'_>>,
 ) -> Vec<NormalizedReaction> {
     let date_ms = ts_to_ms(&m.ts);
     let mut out = Vec::new();
@@ -829,7 +843,7 @@ fn build_reactions(
         let Some(name) = r.get("name").and_then(|v| v.as_str()) else {
             continue;
         };
-        let emoji = emoji::lookup(name).unwrap_or_else(|| format!(":{name}:"));
+        let (emoji, image) = emoji::reaction(name, custom);
         let users: Vec<&str> = r
             .get("users")
             .and_then(|v| v.as_array())
@@ -847,6 +861,7 @@ fn build_reactions(
                 reactor_kind: AuthorKind::NoAuthor,
                 reactor_display: format!("{count}"),
                 emoji,
+                image,
                 date_ms,
                 source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
             });
@@ -860,6 +875,7 @@ fn build_reactions(
                     reactor_kind: AuthorKind::Named,
                     reactor_display: user_labels.get(u).cloned().unwrap_or_else(|| u.to_string()),
                     emoji: emoji.clone(),
+                    image: image.clone(),
                     date_ms,
                     source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
                 });
@@ -903,11 +919,82 @@ mod reaction_tests {
         let inputs = Inputs::default();
         let users = BTreeMap::new();
         let shown: Vec<String> =
-            build_reactions("src", &m.raw_json, &m, inputs.lookup("users", &users))
+            build_reactions("src", &m.raw_json, &m, inputs.lookup("users", &users), None)
                 .into_iter()
                 .map(|r| r.emoji)
                 .collect();
         assert_eq!(shown, ["👍🏻", "🤔", ":ferengi-dance:"]);
+    }
+
+    /// The regression (#2317): a workspace's own emoji showed as its
+    /// `:name:`, in a message's text and on its reaction, where Slack
+    /// shows its image.
+    #[test]
+    fn a_custom_emoji_is_its_image_in_text_and_on_a_reaction() {
+        use datalib_etl::blob_cas::CasEdgeRow;
+        use datalib_etl_slack::ingest::schema_raw::CustomEmojiImageRow;
+        let url = "https://emoji.example.com/ferengi-dance.gif";
+        let mut shared = Shared::default();
+        shared
+            .custom_emoji
+            .insert("ferengi-dance".into(), emoji::Listed::Image(url.into()));
+        shared.custom_emoji.insert(
+            "tribble".into(),
+            emoji::Listed::Image("https://emoji.example.com/tribble.png".into()),
+        );
+        shared.emoji_images.insert(
+            CustomEmojiImageRow::pk_recipe("ferengi-dance", url),
+            "ab".repeat(32),
+        );
+        let m = Message {
+            text: "Profit :ferengi-dance: and :tribble:".into(),
+            ..reacted(json!([
+                { "name": "ferengi-dance", "users": ["U2"], "count": 1 },
+                { "name": "tribble", "users": ["U2"], "count": 1 },
+            ]))
+        };
+        let render_unit = SlackThreadRenderUnit {
+            thread_key: "T1#C1#12604000100.000100".to_string(),
+            messages: vec![m],
+            blobs: Default::default(),
+            inputs: Inputs::default(),
+        };
+        let chat = build_chat(&Lookups::new(&shared), "slack/ingest", &render_unit, "src");
+        let item = &chat.render_units[0].items[0];
+        let address = format!(
+            "/data/slack/ingest/ref/custom_emoji_images/{}",
+            urlencoding::encode(url)
+        );
+        assert_eq!(
+            item.text.as_deref(),
+            Some(
+                format!(
+                    "Profit <img class=\"emoji\" src=\"{address}\" alt=\":ferengi-dance:\" \
+                     title=\":ferengi-dance:\"> and :tribble:"
+                )
+                .as_str()
+            )
+        );
+        let reactions: Vec<(&str, Option<&str>)> = item
+            .reactions
+            .iter()
+            .map(|r| (r.emoji.as_str(), r.image.as_deref()))
+            .collect();
+        assert_eq!(
+            reactions,
+            [
+                (":ferengi-dance:", Some(address.as_str())),
+                (":tribble:", None)
+            ]
+        );
+        let declared = render_unit.inputs.declared();
+        let edge = CustomEmojiImageRow::pk_recipe("ferengi-dance", url);
+        assert!(
+            declared
+                .iter()
+                .any(|i| i.table == "custom_emoji_images" && i.id == edge),
+            "the image's edge is an input, so its arrival renders the thread again"
+        );
     }
 
     /// A document says which parts of its messages nothing draws, once,
@@ -941,7 +1028,7 @@ mod reaction_tests {
             blobs: Default::default(),
             inputs: Inputs::default(),
         };
-        let chat = build_chat(&lookups, &render_unit, "src");
+        let chat = build_chat(&lookups, "slack/ingest", &render_unit, "src");
         let items = &chat.render_units[0].items;
         let rows: Vec<usize> = items.iter().map(|item| item.problems.len()).collect();
         assert_eq!(rows, [0, 1, 0, 0, 0], "one row a document");
@@ -994,7 +1081,7 @@ mod reaction_tests {
             blobs: Default::default(),
             inputs: Inputs::default(),
         };
-        let chat = build_chat(&Lookups::new(&shared), &render_unit, "src");
+        let chat = build_chat(&Lookups::new(&shared), "slack/ingest", &render_unit, "src");
         let offsets: Vec<_> = chat.render_units[0]
             .items
             .iter()
@@ -1326,6 +1413,7 @@ mod tests {
             users: inputs.lookup("users", &none),
             channels: inputs.lookup("channels", &none),
             team_id: "T01",
+            emoji: None,
         };
         assert_eq!(thread_title("```Kitchen\nx = 1```", labels), "Kitchen");
     }

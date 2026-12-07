@@ -164,6 +164,7 @@ fn render(enters: Enters, text: &str) -> Result<Rendered> {
                 users: inputs.lookup("users", &none),
                 channels: inputs.lookup("channels", &none),
                 team_id: "T1701",
+                emoji: None,
             };
             chat(
                 Provider::Slack,

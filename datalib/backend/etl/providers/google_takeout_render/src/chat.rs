@@ -604,6 +604,7 @@ fn message_items(
                 reactor_display: ctx.name_of(email),
                 reactor_kind: AuthorKind::Named,
                 emoji: unicode.to_string(),
+                image: None,
                 date_ms: None,
                 source_ref: Some(UpstreamRef::new(rid.entity_kind, rid.natural_key)),
             });

@@ -13,7 +13,7 @@ use datalib_etl_render::message::chip_link;
 use datalib_handle::Handle;
 use regex::{Captures, Regex};
 
-use super::emoji::emojize;
+use super::emoji::{emojize, emojize_with, CustomEmoji};
 
 static USER_REF: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"<@([UW][A-Z0-9_]+)(?:\|([^>]+))?>").unwrap());
@@ -46,6 +46,9 @@ pub struct Labels<'a> {
     /// The workspace the text is from: a user mention's handle is
     /// scoped to it.
     pub team_id: &'a str,
+    /// The workspace's custom emoji, drawn as images in a message's text;
+    /// `None` draws the standard ones alone.
+    pub emoji: Option<CustomEmoji<'a>>,
 }
 
 /// Mentions and emoji only, as plain text — what a thread title needs,
@@ -225,7 +228,7 @@ pub fn to_commonmark(text: &str, labels: Labels<'_>) -> String {
         .into_owned();
 
     out = terminate_blockquotes(&quote_marks(&out));
-    out = emojize(&out);
+    out = emojize_with(&out, labels.emoji, str::to_string);
     HELD.replace_all(&out, |caps: &Captures<'_>| {
         caps[1]
             .parse::<usize>()
@@ -479,6 +482,7 @@ mod tests {
             users: INPUTS.lookup("users", &USERS),
             channels: INPUTS.lookup("channels", &CHANNELS),
             team_id: "T01",
+            emoji: None,
         }
     }
 
@@ -487,6 +491,7 @@ mod tests {
             users: INPUTS.lookup("users", &NONE),
             channels: INPUTS.lookup("channels", &NONE),
             team_id: "T01",
+            emoji: None,
         }
     }
 
@@ -629,6 +634,7 @@ mod tests {
             users: INPUTS.lookup("users", &ODD),
             channels: INPUTS.lookup("channels", &ODD),
             team_id: "T01",
+            emoji: None,
         };
         assert_eq!(
             to_commonmark("hi <@U_Q> and <@U_X|`b`&lt;i&gt;>", lbl),
@@ -686,6 +692,7 @@ mod tests {
             users: INPUTS.lookup("users", &USERS),
             channels: INPUTS.lookup("channels", &CHANNELS),
             team_id: "",
+            emoji: None,
         };
         assert_eq!(
             to_commonmark("<@U_DATA> there?", no_team),

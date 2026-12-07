@@ -18,8 +18,10 @@ use datalib_etl_web::synthesize::{write_fixture, Synthesizer};
 
 const ROSTER: &str = "cse_01TngRosterReadyRoom1701D";
 const ORG: &str = "0aa00000-1701-4d00-8000-0000000000aa";
-/// A task no org has: the fixture's org answers 404 for it, as claude.ai
-/// does.
+/// The fixture's other org, which has conversations and no task.
+const OTHER_ORG: &str = "0bb00000-1701-4d00-8000-0000000000bb";
+/// A task no org has: each of the fixture's orgs answers 404 for it, as
+/// claude.ai does.
 const MISSING: &str = "cse_01NoSuchTask";
 /// An id claude.ai refuses outright, as it does a `cse_` of all zeros:
 /// 400, with a body that names a request id of its own every time.
@@ -31,14 +33,16 @@ async fn download(raw: &Path, configure: impl FnOnce(&mut FetchOptions)) -> Fetc
     ClaudeSynth::new(fixture.path())
         .synthesize(tape.path())
         .unwrap();
-    let missing = sessions_request(&format!("{SESSIONS_BASE}/{MISSING}"), ORG);
     let not_found = HttpResponse {
         status: 404,
         headers: Default::default(),
         body: br#"{"type":"error","error":{"type":"not_found_error"}}"#.to_vec(),
         duration_ms: 0,
     };
-    write_fixture(tape.path(), &missing, &not_found).unwrap();
+    for org in [ORG, OTHER_ORG] {
+        let missing = sessions_request(&format!("{SESSIONS_BASE}/{MISSING}"), org);
+        write_fixture(tape.path(), &missing, &not_found).unwrap();
+    }
     let refused = sessions_request(&format!("{SESSIONS_BASE}/{REFUSED}"), ORG);
     let bad_request = HttpResponse {
         status: 400,

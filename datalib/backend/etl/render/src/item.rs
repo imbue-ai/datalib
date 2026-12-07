@@ -202,6 +202,7 @@ impl Item {
                         .unwrap_or(1),
                     uuid: r.uuid,
                     shown: r.shown,
+                    image: r.image,
                 })
             })
             .collect();
@@ -295,7 +296,7 @@ fn reactions_list(reactions: &[Reaction]) -> Option<String> {
             format!(
                 "- <span id=\"m-{uuid}\" data-section-uuid=\"{uuid}\">{emoji} {who}</span>",
                 uuid = r.uuid,
-                emoji = escape_md_inline(&r.emoji),
+                emoji = drawn_emoji(r),
                 who = reactor(r),
             )
         })
@@ -317,7 +318,7 @@ fn reaction_pills(reactions: &[Reaction]) -> Option<String> {
     }
     let pills: Vec<String> = emojis
         .into_iter()
-        .map(|(emoji, rs)| {
+        .map(|(_, rs)| {
             let who: Vec<String> = rs
                 .iter()
                 .map(|r| {
@@ -330,13 +331,21 @@ fn reaction_pills(reactions: &[Reaction]) -> Option<String> {
                 .collect();
             format!(
                 "<span class=\"msg-reaction\">{emoji} {n}<span class=\"msg-reactors\"> {who}</span></span>",
-                emoji = escape_md_inline(emoji),
+                emoji = drawn_emoji(rs[0]),
                 n = rs.iter().map(|r| r.count).sum::<u32>(),
                 who = who.join(", "),
             )
         })
         .collect();
     (!pills.is_empty()).then(|| pills.join(" "))
+}
+
+/// A reaction's emoji as text, or the picture it is.
+fn drawn_emoji(r: &Reaction) -> String {
+    match &r.image {
+        Some(address) => crate::html::emoji_image(address, &r.emoji),
+        None => escape_md_inline(&r.emoji),
+    }
 }
 
 fn reactor(r: &Reaction) -> String {
@@ -409,6 +418,7 @@ mod tests {
             name: Some(name.into()),
             handle: None,
             shown: None,
+            image: None,
         }
     }
 
