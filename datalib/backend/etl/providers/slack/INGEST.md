@@ -56,7 +56,7 @@ a file download is retried, rate-limited and replayed like an API call.
 | `client.counts`             | How far the account has read, and which conversations have something new; not asked for a week after a refusal |
 | `saved.list`                | The account's "Saved for later" items; not asked for a week after a refusal |
 | `bookmarks.list`            | A conversation's header bookmarks        |
-| `emoji.list`                | The workspace's custom emoji, at most once per `list_every_hours`; not asked for a week after a refusal |
+| `emoji.list`                | The workspace's custom emoji, at most once per `list_every_hours`, unless `custom_emoji = false`; not asked for a week after a refusal |
 
 `shapes.rs` knows each method's response shape: where its items are and
 what each is keyed by.
@@ -782,6 +782,12 @@ layer as the API (`HttpRequest::plain`), so it carries no credential
 and a playback tree answers it. One that fails is a `problems` row and
 is owed again next run. If the address of an emoji changes, the old
 edge goes and the new one is owed.
+
+`custom_emoji = false` turns both off: the run asks no `emoji.list` and
+fetches no image, and a message shows each custom emoji as its
+`:name:`, except those whose image an earlier run already holds. A
+workspace can have thousands of emoji, so a source that only wants a
+few channels may not want them all.
 
 The TNG capture lists four emoji (`raw_api/emoji.list/`), two of them
 aliases, and keeps the two images under `emoji_images/<name>.<ext>`,

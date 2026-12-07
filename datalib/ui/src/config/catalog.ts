@@ -339,6 +339,7 @@ export const CATALOG: CatalogEntry[] = [
       },
       { heading: "Files people shared", fields: ["api.media", "common.blob_size_limit_bytes"] },
       { heading: "Archived channels", fields: ["api.archived"], advanced: true },
+      { heading: "Custom emoji", fields: ["api.custom_emoji"], advanced: true },
     ],
     fields: [
       {
@@ -397,6 +398,15 @@ export const CATALOG: CatalogEntry[] = [
         label: "Include channels you're not a member of",
         default: false,
         help: "Ignored when Channels is set.",
+      },
+      {
+        kind: "bool",
+        target: "api.custom_emoji",
+        label: "Download the workspace's custom emoji",
+        default: true,
+        help:
+          "Each emoji's picture, so a message shows it. A large workspace can have " +
+          "thousands. Off shows a custom emoji as its :name: and keeps any already downloaded.",
       },
       {
         kind: "bool",

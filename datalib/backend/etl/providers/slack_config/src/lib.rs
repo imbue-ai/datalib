@@ -107,6 +107,12 @@ pub struct SlackApiSync {
     /// Download file attachments into blobs. Off = JSON metadata only.
     #[serde(default = "default_true")]
     pub media: bool,
+    /// Download the workspace's custom emoji: `emoji.list` and each
+    /// emoji's image, so a message draws one as its picture. Off = a
+    /// message shows a custom emoji as its `:name:`, and the emoji an
+    /// earlier run downloaded are kept.
+    #[serde(default = "default_true")]
+    pub custom_emoji: bool,
     /// Mirror direct messages — both 1:1 DMs and group DMs — alongside
     /// channels. **Off unless set**, and deliberately so: DMs are the
     /// most sensitive thing in a workspace, and an upgrade must not
@@ -251,6 +257,7 @@ impl Default for SlackApiSync {
             all_channels: false,
             archived: false,
             media: true,
+            custom_emoji: true,
             dms: false,
             dm_conversations: None,
             scope: Scope::default(),

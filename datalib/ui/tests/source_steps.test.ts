@@ -540,6 +540,7 @@ describe("the Slack pickers", () => {
         media: true,
         all_channels: false,
         archived: false,
+        custom_emoji: true,
         dms: false,
         scope: "every_conversation",
       },
