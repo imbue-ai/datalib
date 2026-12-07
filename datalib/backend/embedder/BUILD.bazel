@@ -111,20 +111,21 @@ rust_test(
     }),
 )
 
-# The embedder against qmd's own answers on the same texts, captured once
-# (tests/qmd_cpu_golden.json), on the pinned model.
+# The embedder against the model's reference implementation on the same
+# texts, captured once (tests/reference_golden.json, by
+# scripts/embeddinggemma2_golden.py), on the pinned model.
 rust_test(
     name = "parity_test",
     size = "medium",
     srcs = ["tests/parity.rs"],
     data = [
-        "tests/qmd_cpu_golden.json",
+        "tests/reference_golden.json",
         "//third-party/embedding_models:embeddinggemma",
     ],
     edition = "2021",
     env = {
         "EMBED_MODEL_RLOC": "$(rlocationpath //third-party/embedding_models:embeddinggemma)",
-        "QMD_GOLDEN_RLOC": "$(rlocationpath tests/qmd_cpu_golden.json)",
+        "REFERENCE_GOLDEN_RLOC": "$(rlocationpath tests/reference_golden.json)",
     },
     tags = ["cpu:2"],
     deps = [

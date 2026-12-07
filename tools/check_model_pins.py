@@ -39,12 +39,20 @@ def _rows(text: str, rx: re.Pattern[str]) -> set[Row]:
     return {(m["repo"], m["rev"], m["file"], m["sha"]) for m in rx.finditer(text)}
 
 
+def _pinned_table(text: str) -> str:
+    """`PINNED_MODELS` alone: `KEPT_EMBED_MODELS` names models the build
+    never fetches."""
+    start = text.find("pub const PINNED_MODELS")
+    end = text.find("];", start)
+    return text[start:end] if start >= 0 and end >= 0 else ""
+
+
 def main() -> int:
     root = Path.cwd()
     if not (root / "MODULE.bazel").is_file():
         root = Path(__file__).resolve().parent.parent
     build = _rows((root / BUILD).read_text(), BUILD_ROW)
-    rust = _rows((root / RUST).read_text(), RUST_ROW)
+    rust = _rows(_pinned_table((root / RUST).read_text()), RUST_ROW)
     if not build or not rust:
         print(
             f"ERROR: parsed {len(build)} rows from {BUILD} and {len(rust)} from {RUST}; "

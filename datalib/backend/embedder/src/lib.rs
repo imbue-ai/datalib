@@ -1,7 +1,7 @@
 //! Text to vectors, in process: llama.cpp (`third-party/llama_cpp`) running
-//! a GGUF embedding model, behind a small C shim (`csrc/embedder.cpp`). Set
-//! up as qmd's node-llama-cpp set it up, so the vectors are the ones qmd
-//! wrote; `tests/parity.rs` holds that against a golden of qmd's answers.
+//! a GGUF embedding model, behind a small C shim (`csrc/embedder.cpp`).
+//! `tests/parity.rs` holds the vectors against a golden of the model's
+//! reference implementation.
 
 use std::ffi::{c_char, CString};
 use std::ops::Range;
@@ -75,7 +75,6 @@ mod ffi {
             e: *mut Embedder,
             tokens: *const i32,
             n: i32,
-            batch: i32,
             out: *mut f32,
             err: *mut c_char,
             err_len: usize,
@@ -92,8 +91,9 @@ mod ffi {
     }
 }
 
-/// qmd's embedding context size (`LlamaCpp.EMBED_CONTEXT_SIZE` in its
-/// `src/llm.ts`), which is also embeddinggemma's training context.
+/// The context the model is opened with: twice the longest chunk, a
+/// quarter of the 8,192 tokens EmbeddingGemma 2 reads (README.md § "The
+/// model").
 pub const CONTEXT_TOKENS: i32 = 2048;
 
 /// Where the model runs.
@@ -433,13 +433,6 @@ impl Embedder {
     }
 
     pub fn embed_tokens(&mut self, tokens: &[i32]) -> Result<Vec<f32>> {
-        self.embed_in_batches(tokens, 0)
-    }
-
-    /// Evaluates `tokens` `batch` at a time (0 is all at once), as
-    /// node-llama-cpp did for qmd. Only for showing what that did: a model
-    /// that attends both ways needs its whole input in one batch.
-    pub fn embed_in_batches(&mut self, tokens: &[i32], batch: usize) -> Result<Vec<f32>> {
         let mut out = vec![0f32; self.dim];
         let mut err = [0 as c_char; 256];
         let rc = unsafe {
@@ -447,7 +440,6 @@ impl Embedder {
                 self.raw.as_ptr(),
                 tokens.as_ptr(),
                 i32::try_from(tokens.len())?,
-                i32::try_from(batch)?,
                 out.as_mut_ptr(),
                 err.as_mut_ptr(),
                 err.len(),

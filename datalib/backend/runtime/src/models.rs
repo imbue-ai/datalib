@@ -30,15 +30,16 @@ impl PinnedModel {
     }
 }
 
-/// Every model qmd 2.8.3 could load: embedding (every embed and every
-/// query), query expansion and reranker (neither loaded). Only
-/// [`EMBED_MODELS`] is ever fetched or shipped.
+/// The embedding model, EmbeddingGemma 2's text model (every embed and
+/// every query), then the two other models qmd 2.8.3 could load, query
+/// expansion and reranker (neither loaded). Only [`EMBED_MODELS`] is ever
+/// fetched or shipped.
 pub const PINNED_MODELS: &[PinnedModel] = &[
     PinnedModel {
-        repo: "ggml-org/embeddinggemma-300M-GGUF",
-        revision: "0f741b5a6585bd53aeb15cd1372c56f2a0f65e12",
-        file: "embeddinggemma-300M-Q8_0.gguf",
-        sha256: "b5ce9d77a3fc4b3b39ccb5643c36777911cc4eb46a66962eadfa3f5f60490d63",
+        repo: "ggml-org/embeddinggemma-2-GGUF",
+        revision: "6ea3e3a309d12a4779cfda98b8c19800d2d5da71",
+        file: "embeddinggemma-2-Q8_0.gguf",
+        sha256: "2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09135",
     },
     PinnedModel {
         repo: "tobil/qmd-query-expansion-1.7B-gguf",
@@ -62,7 +63,12 @@ pub const EMBED_MODELS: &[PinnedModel] = PINNED_MODELS.split_at(1).0;
 /// keeps beside the pinned one's, so the two can be compared on one
 /// library; neither fetched nor shipped. A model leaves this list when
 /// the comparison is done, and the next sweep deletes its vectors.
-pub const KEPT_EMBED_MODELS: &[PinnedModel] = &[];
+pub const KEPT_EMBED_MODELS: &[PinnedModel] = &[PinnedModel {
+    repo: "ggml-org/embeddinggemma-300M-GGUF",
+    revision: "0f741b5a6585bd53aeb15cd1372c56f2a0f65e12",
+    file: "embeddinggemma-300M-Q8_0.gguf",
+    sha256: "b5ce9d77a3fc4b3b39ccb5643c36777911cc4eb46a66962eadfa3f5f60490d63",
+}];
 
 #[cfg(test)]
 mod tests {
@@ -74,14 +80,14 @@ mod tests {
         assert_eq!(
             names,
             [
-                "hf_ggml-org_embeddinggemma-300M-Q8_0.gguf",
+                "hf_ggml-org_embeddinggemma-2-Q8_0.gguf",
                 "hf_tobil_qmd-query-expansion-1.7B-q4_k_m.gguf",
                 "hf_ggml-org_qwen3-reranker-0.6b-q8_0.gguf",
             ]
         );
         assert_eq!(
             PINNED_MODELS[0].url(),
-            "https://huggingface.co/ggml-org/embeddinggemma-300M-GGUF/resolve/0f741b5a6585bd53aeb15cd1372c56f2a0f65e12/embeddinggemma-300M-Q8_0.gguf"
+            "https://huggingface.co/ggml-org/embeddinggemma-2-GGUF/resolve/6ea3e3a309d12a4779cfda98b8c19800d2d5da71/embeddinggemma-2-Q8_0.gguf"
         );
     }
 }

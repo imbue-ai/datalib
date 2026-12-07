@@ -64,8 +64,8 @@ every search would find every document:
 
 | you write | meaning |
 |---|---|
-| nothing | documents at a similarity of at least 0.25 count |
-| `semantic:0.4` | ask for a closer match; from 0 to 1, where 0 keeps every document |
+| nothing | documents at a similarity of at least 0.65 count |
+| `semantic:0.75` | ask for a closer match; from 0 to 1, where 0 keeps every document. Any two texts are at about 0.45 or more |
 | `semantic:off` | leave meaning out. Faster from a shell, which then loads no model |
 
 A document whose words match counts however far off its meaning is.

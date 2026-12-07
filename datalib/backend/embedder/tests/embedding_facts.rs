@@ -2,7 +2,7 @@
 //! order `datalib/backend/embedder/README.md` states them. A llama.cpp or
 //! model bump that moves a fact fails here by name: fix the fact in the
 //! README, then the test, then whatever leaned on it. How ours agrees with
-//! qmd is `tests/parity.rs`; what only a GPU this suite never sees can show
+//! the model's reference implementation is `tests/parity.rs`; what only a GPU this suite never sees can show
 //! is measured by hand with `gpu_check` (README § "Measured by hand").
 
 use std::path::PathBuf;

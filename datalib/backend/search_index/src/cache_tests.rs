@@ -764,3 +764,14 @@ async fn an_open_beside_a_compaction_keeps_its_uncommitted_file() {
     );
     cache.close().await;
 }
+
+/// The vectors every library held before keys, EmbeddingGemma 300M's, are
+/// kept beside the pinned model's until the two are compared: were their
+/// model off the sweep's list, the migration would rename their file only
+/// for the next sweep to delete it.
+#[test]
+fn the_model_before_keys_is_kept_beside_the_pinned_one() {
+    let kept = crate::kept_models();
+    assert_ne!(kept[0], MODEL_BEFORE_KEYS, "the pinned model is a new one");
+    assert!(kept.iter().any(|k| k == MODEL_BEFORE_KEYS), "{kept:?}");
+}

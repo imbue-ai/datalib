@@ -10,14 +10,15 @@
 # e2e test, run on the CI runner itself, so its fixture carries the
 # embedding model alone.
 #
-# The three pins are the models qmd 2.8.3 could load; one is used:
+# Three pins; one is used:
 #
-#   embeddinggemma        every embed and every search by meaning
+#   embeddinggemma        EmbeddingGemma 2's text model: every embed and
+#                         every search by meaning
 #                         (`//datalib/backend/embedder`): the `embed`
 #                         step, the fixture's vectors, the applet
 #                         embedding a query.
-#   query-expansion 1.7B  nothing.
-#   qwen3-reranker        nothing.
+#   query-expansion 1.7B  nothing; a model qmd 2.8.3 could load.
+#   qwen3-reranker        nothing; likewise.
 #
 # The two unused ones stay pinned so turning either on is a code change
 # rather than a surprise download.
@@ -48,19 +49,19 @@
 # place.
 exports_files([
     "BUILD.bazel",  # read by //tools:model_pins_test
-    # The text the Gemma Terms of Use require beside every copy of
-    # embeddinggemma passed on: the docker image puts it beside the
-    # model, and //third-party:bundled_licenses into every `licenses/`.
+    # EmbeddingGemma 2's Apache 2.0 notice: the docker image puts it
+    # beside the model, and //third-party:bundled_licenses into every
+    # `licenses/`.
     "NOTICE",
 ])
 
 MODELS = [
     (
         "embeddinggemma",
-        "ggml-org/embeddinggemma-300M-GGUF",
-        "0f741b5a6585bd53aeb15cd1372c56f2a0f65e12",
-        "embeddinggemma-300M-Q8_0.gguf",
-        "b5ce9d77a3fc4b3b39ccb5643c36777911cc4eb46a66962eadfa3f5f60490d63",
+        "ggml-org/embeddinggemma-2-GGUF",
+        "6ea3e3a309d12a4779cfda98b8c19800d2d5da71",
+        "embeddinggemma-2-Q8_0.gguf",
+        "2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09135",
     ),
     (
         "query_expansion",

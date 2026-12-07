@@ -10,16 +10,13 @@ the binary by [`embed_metal.py`](embed_metal.py), as llama.cpp's own
 opens, so the build needs no Metal compiler. The search index's embedder
 (`datalib/backend/embedder`) is the one thing that links it.
 
-**Why this release.** It is the first that runs EmbeddingGemma 2 (its
-`gemma-embedding2` graph, `src/models/gemma-embedding2.cpp`), the model
-search moves to next (`docs/dev/plans/image_embedding.md`), and its
-multimodal library (`tools/mtmd`, which this file does not build yet)
-reads that model's image projector. Until that move
-the search still runs EmbeddingGemma 300M, and
-`//datalib/backend/embedder:parity_test` still compares its vectors with
-the ones qmd 2.8.3 wrote on `b10361` (node-llama-cpp 3.20.0's release):
-on this release they agree to within the test's thresholds, so what
-moved is the engine, not the vectors a library already holds.
+**Why this release.** It is the first that runs EmbeddingGemma 2, the
+model search runs (its `gemma-embedding2` graph,
+`src/models/gemma-embedding2.cpp`), and its multimodal library
+(`tools/mtmd`, which this file does not build yet) reads that model's
+image projector (`docs/dev/plans/image_embedding.md`).
+`//datalib/backend/embedder:parity_test` compares its tokens and vectors
+with the model's reference implementation.
 
 **One patch.** [`ggml_barrier_sleeps.patch`](ggml_barrier_sleeps.patch)
 changes `ggml_barrier`, where the CPU backend's threads meet hundreds of
@@ -39,9 +36,8 @@ re-read `ggml/src/CMakeLists.txt`, `ggml/src/ggml-cpu/CMakeLists.txt`,
 `ggml/src/ggml-metal/CMakeLists.txt`, `ggml/src/ggml-cuda/CMakeLists.txt`
 (with `ggml/cmake/common.cmake`'s fattn-vec instances) and
 `src/CMakeLists.txt` at the new tag for added or removed sources and
-definitions, and run the embedder's tests. Moving away from qmd's
-release means the parity test compares against a different engine, so
-say in the change what moved.
+definitions, and run the embedder's tests; the parity test's lowest
+cosine is the thing to say in the change.
 
 **The static Linux builds.** The musl toolchain adds no C++ runtime to
 the link rustc drives, so `llama_cpp.BUILD` names `libstdc++.a`, `libc.a`

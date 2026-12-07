@@ -1,16 +1,17 @@
 # `datalib_embedder`: text to vectors
 
-The embedder runs the search model, embeddinggemma 300M (Q8_0, the file
-`datalib-step pull-models` puts in place), through llama.cpp
-(`third-party/llama_cpp`) behind a small C shim (`csrc/embedder.cpp`). It
-is set up as qmd's node-llama-cpp set it up, so the vectors are the ones
-qmd wrote; `tests/parity.rs` holds that against a golden of qmd's answers.
+The embedder runs the search model, EmbeddingGemma 2's text model (Q8_0,
+the file `datalib-step pull-models` puts in place), through llama.cpp
+(`third-party/llama_cpp`) behind a small C shim (`csrc/embedder.cpp`).
+`tests/parity.rs` holds its tokens and vectors against a golden of the
+model's reference implementation, Google's release run in float32
+(`scripts/embeddinggemma2_golden.py`).
 What the search does with the vectors is in
 [`../search_index/README.md`](../search_index/README.md).
 
 llama.cpp rather than a pure-Rust runtime such as `candle` (already a
 dependency, through perseus): llama.cpp is what runs GGUF files, so
-pinning a release of it brings its tokenizer, its `gemma-embedding`
+pinning a release of it brings its tokenizer, its `gemma-embedding2`
 graph and its Q8_0 kernels as they are, where `candle` would mean writing
 the model and the tokenizer ourselves and proving both equal to it.
 
@@ -23,7 +24,10 @@ having no GPU, is in § "Measured by hand".
 ## The model
 
 - **A vector is 768 numbers, and an input up to 2,048 tokens**
-  (`CONTEXT_TOKENS`, the model's training context and qmd's).
+  (`CONTEXT_TOKENS`). The model reads up to 8,192; a chunk is at most
+  about 1,000 (`search_index::chunk`), and a call's scratch memory grows
+  with the square of its tokens (§ "One call"), so the context is kept
+  at 2,048.
 - **Every input starts with BOS and ends with EOS**, which the tokenizer
   adds.
 - **Text that spells a special token is plain text**: `<eos>` written in a
@@ -122,7 +126,9 @@ CI has no GPU, so these were measured with `gpu_check`
 `.github/workflows/cuda.yml`) on Modal's GPUs and on an M-series Mac,
 over the TNG fixture's 484 prompts. The numbers and how they were taken
 are in [`docs/dev/embed_on_modal.md`](../../../docs/dev/embed_on_modal.md)
-§ "Measured on Modal".
+§ "Measured on Modal". **They were taken on EmbeddingGemma 300M**, the
+model search ran before EmbeddingGemma 2, and have not been taken again
+on the new model.
 
 - **CUDA comes as a module.** A gnu Linux build loads `libggml-cuda.so`
   from `lib/` beside the running binary when it is there (the `-cuda`

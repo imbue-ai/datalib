@@ -641,7 +641,7 @@ faster.
   then each source's words into the keyword search beside them.
 - An `embed` step per source: the embeddings of that source's part of
   search, which let a search match on meaning. The first `embed`
-  downloads its model (about 330 MB) once. **The first embed is slow**
+  downloads its model (about 310 MB) once. **The first embed is slow**
   on a CPU, roughly 5–10 minutes per thousand chunks. It is resumable,
   so Ctrl-C and re-run is safe, and one source's `embed` can be turned
   off with the switch on its row of the Manage tab without touching

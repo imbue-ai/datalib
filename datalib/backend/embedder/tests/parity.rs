@@ -1,9 +1,10 @@
-//! The embedder against qmd 2.8.3, whose vectors search was built on, on
+//! The embedder against EmbeddingGemma 2's reference implementation, on
 //! made-up texts: the string each shows the model, the tokens, and the
-//! vector. qmd's answers are `tests/qmd_cpu_golden.json`, captured from
-//! qmd itself on its CPU path before it left the tree; its `made_by` names
-//! the commit whose `tests/qmd_embed.mjs` made it. Never remake it with
-//! this embedder: the test would then check the embedder against itself.
+//! vector. The reference's answers are `tests/reference_golden.json`,
+//! made by `scripts/embeddinggemma2_golden.py` from Google's own release of
+//! the model in float32; its `made_by` names the revision and the library
+//! versions. Never remake it with this embedder: the test would then check
+//! the embedder against itself.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -26,6 +27,7 @@ fn runfile(var: &str) -> PathBuf {
 /// (title, text): the shapes a rendered document has, and the ones a
 /// tokenizer gets wrong: leading and repeated spaces, tabs, newlines,
 /// accents, CJK, emoji, markup, and text that spells a special token.
+/// `scripts/embeddinggemma2_golden.py` writes the same list.
 fn docs() -> Vec<(Option<&'static str>, String)> {
     let long = "The away team beamed down to the surface at dawn. ".repeat(60);
     vec![
@@ -75,12 +77,12 @@ fn parse(v: &Value) -> Vec<Side> {
         .collect()
 }
 
-/// qmd's answers for every text: (docs, queries), in the order of
-/// [`docs`] and [`queries`].
-fn qmd_cpu() -> &'static (Vec<Side>, Vec<Side>) {
+/// The reference's answers for every text: (docs, queries), in the order
+/// of [`docs`] and [`queries`].
+fn reference() -> &'static (Vec<Side>, Vec<Side>) {
     static ONCE: OnceLock<(Vec<Side>, Vec<Side>)> = OnceLock::new();
     ONCE.get_or_init(|| {
-        let golden = std::fs::read(runfile("QMD_GOLDEN_RLOC")).unwrap();
+        let golden = std::fs::read(runfile("REFERENCE_GOLDEN_RLOC")).unwrap();
         let v: Value = serde_json::from_slice(&golden).unwrap();
         let (docs, queries) = (parse(&v["docs"]), parse(&v["queries"]));
         assert_eq!(
@@ -112,9 +114,11 @@ fn cosine(a: &[f32], b: &[f32]) -> f64 {
     dot / (norm(a) * norm(b))
 }
 
+/// The prompts are the model's own (its `config_sentence_transformers.json`
+/// names them), string for string.
 #[test]
-fn the_prompts_are_qmds_string_for_string() {
-    let (docs, queries) = qmd_cpu();
+fn the_prompts_are_the_references_string_for_string() {
+    let (docs, queries) = reference();
     let (our_docs, our_queries) = ours_formatted();
     let theirs: Vec<&str> = docs.iter().map(|d| d.formatted.as_str()).collect();
     assert_eq!(our_docs, theirs);
@@ -122,88 +126,42 @@ fn the_prompts_are_qmds_string_for_string() {
     assert_eq!(our_queries, theirs);
 }
 
-/// qmd's tokenizer call leaves out BOS and EOS, and node-llama-cpp adds
-/// them before it embeds; ours adds them in the tokenizer.
+/// llama.cpp's tokenizer, read from the GGUF, gives the reference's
+/// tokens, BOS and EOS included.
 #[test]
-fn the_tokens_are_qmds_with_bos_and_eos() {
-    let (docs, queries) = qmd_cpu();
+fn the_tokens_are_the_references() {
+    let (docs, queries) = reference();
     let embedder = open(Device::Cpu);
     for side in docs.iter().chain(queries) {
-        let mut expected = vec![2i64];
-        expected.extend(&side.tokens);
-        expected.push(1);
         let got: Vec<i64> = embedder
             .tokenize(&side.formatted)
             .unwrap()
             .into_iter()
             .map(i64::from)
             .collect();
-        assert_eq!(got, expected, "{:?}", side.formatted);
+        assert_eq!(got, side.tokens, "{:?}", side.formatted);
     }
 }
 
-/// node-llama-cpp's default batch for qmd's embedding context
-/// (`getDefaultContextBatchSize`: the context, at most 512 tokens).
-const QMD_BATCH: usize = 512;
+/// How closely the Q8_0 model on llama.cpp's CPU backend agrees with the
+/// reference in float32: 0.9996 or closer on every text, on x86's portable
+/// kernels, when the golden was made.
+const CPU_AGREEMENT: f64 = 0.999;
 
-/// How closely ours and qmd's agree on the CPU. The golden was made on
-/// arm64, and there both run ggml's NEON kernels and agree to rounding.
-/// On x86 our build keeps to ggml's portable kernels so it runs on any
-/// x86, and they round differently (qmd's own AVX2 run agreed to 0.99975
-/// on CI's runner): far closer than anything that would move a ranking.
-const CPU_AGREEMENT: f64 = if cfg!(target_arch = "aarch64") {
-    0.9999
-} else {
-    0.999
-};
-
-/// On the same backend as qmd's CPU path, and evaluated in qmd's batches,
-/// the vectors agree to within `CPU_AGREEMENT`.
 #[test]
-fn the_vectors_match_qmd_on_the_cpu() {
-    let (docs, queries) = qmd_cpu();
+fn the_vectors_match_the_reference_on_the_cpu() {
+    let (docs, queries) = reference();
     let mut embedder = open(Device::Cpu);
     for side in docs.iter().chain(queries) {
         let tokens = embedder.tokenize(&side.formatted).unwrap();
-        let got = embedder.embed_in_batches(&tokens, QMD_BATCH).unwrap();
+        let got = embedder.embed_tokens(&tokens).unwrap();
         assert_eq!(got.len(), side.vector.len());
         let c = cosine(&got, &side.vector);
         assert!(c > CPU_AGREEMENT, "cosine {c} for {:?}", side.formatted);
     }
 }
 
-/// qmd evaluated an input over 512 tokens in pieces, and the pooled vector
-/// it kept is the last piece's: the earlier tokens never saw the later
-/// ones. Every qmd chunk over 512 tokens, most of its 900-token chunks,
-/// was embedded so. Ours takes the whole input at once, so where an input
-/// fits one batch the two agree, and past it they part.
-#[test]
-fn qmd_embedded_an_input_over_512_tokens_from_its_last_batch_only() {
-    let (docs, queries) = qmd_cpu();
-    let mut embedder = open(Device::Cpu);
-    let mut long = 0;
-    for side in docs.iter().chain(queries) {
-        let tokens = embedder.tokenize(&side.formatted).unwrap();
-        let whole = cosine(&embedder.embed_tokens(&tokens).unwrap(), &side.vector);
-        if tokens.len() <= QMD_BATCH {
-            assert!(
-                whole > CPU_AGREEMENT,
-                "cosine {whole} for {:?}",
-                side.formatted
-            );
-        } else {
-            long += 1;
-            assert!(
-                whole < 0.99,
-                "cosine {whole} for a {}-token input",
-                tokens.len()
-            );
-        }
-    }
-    assert!(long > 0, "no test input is over {QMD_BATCH} tokens");
-}
-
-/// The rate on 3,600-byte inputs, qmd's chunk budget, on every core. Not a
+/// The rate on 3,600-byte inputs, the chunk budget, on every core. Not a
 /// check: run it with `--test_arg=--ignored --test_output=all`.
 #[test]
 #[ignore]

@@ -305,8 +305,8 @@ int32_t dl_embedder_tokenize(const dl_embedder *e, const char *text, int32_t tex
     return n < 0 && n != INT32_MIN ? -n : n;
 }
 
-int32_t dl_embedder_embed(dl_embedder *e, const int32_t *tokens, int32_t n, int32_t batch,
-                          float *out, char *err, size_t err_len) {
+int32_t dl_embedder_embed(dl_embedder *e, const int32_t *tokens, int32_t n, float *out,
+                          char *err, size_t err_len) {
     std::lock_guard<std::mutex> one(e->mu);
     if (!e->model) {
         set_err(err, err_len, kFreedAtExit);
@@ -316,26 +316,22 @@ int32_t dl_embedder_embed(dl_embedder *e, const int32_t *tokens, int32_t n, int3
         set_err(err, err_len, "the input is empty or longer than the context");
         return -1;
     }
-    if (batch <= 0 || batch > n) batch = n;
     llama_memory_clear(llama_get_memory(e->ctx), true);
     const bool encoder_only = llama_model_has_encoder(e->model) && !llama_model_has_decoder(e->model);
-    for (int32_t from = 0; from < n; from += batch) {
-        const int32_t len = std::min(batch, n - from);
-        llama_batch b = llama_batch_init(len, 0, 1);
-        for (int32_t i = 0; i < len; i++) {
-            b.token[i] = tokens[from + i];
-            b.pos[i] = from + i;
-            b.n_seq_id[i] = 1;
-            b.seq_id[i][0] = 0;
-            b.logits[i] = 1;
-        }
-        b.n_tokens = len;
-        const int32_t rc = encoder_only ? llama_encode(e->ctx, b) : llama_decode(e->ctx, b);
-        llama_batch_free(b);
-        if (rc != 0) {
-            set_err(err, err_len, "llama.cpp failed to evaluate the input");
-            return -1;
-        }
+    llama_batch b = llama_batch_init(n, 0, 1);
+    for (int32_t i = 0; i < n; i++) {
+        b.token[i] = tokens[i];
+        b.pos[i] = i;
+        b.n_seq_id[i] = 1;
+        b.seq_id[i][0] = 0;
+        b.logits[i] = 1;
+    }
+    b.n_tokens = n;
+    const int32_t rc = encoder_only ? llama_encode(e->ctx, b) : llama_decode(e->ctx, b);
+    llama_batch_free(b);
+    if (rc != 0) {
+        set_err(err, err_len, "llama.cpp failed to evaluate the input");
+        return -1;
     }
     const float *pooled = llama_get_embeddings_seq(e->ctx, 0);
     if (!pooled) {

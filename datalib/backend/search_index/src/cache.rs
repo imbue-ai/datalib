@@ -36,7 +36,7 @@ const VECTORS_DDL: &str = "CREATE TABLE IF NOT EXISTS vectors (
 
 /// The one model any build before [`key_by_model`] embedded with, which
 /// that build's one vectors file and its chunks are therefore of:
-/// EmbeddingGemma 300M as `search_index::model_key` names it.
+/// EmbeddingGemma 300M as `search_index::key_of` names it.
 pub(crate) const MODEL_BEFORE_KEYS: &str =
     "embeddinggemma-300M-Q8_0.gguf@b5ce9d77a3fc4b3b39ccb5643c36777911cc4eb46a66962eadfa3f5f60490d63";
 
@@ -252,7 +252,7 @@ async fn move_into_file(conn: &mut SqliteConnection, path: &Path) -> Result<(u64
           ORDER BY model <> ? LIMIT 1"
     )
     .query_scalar()
-    .bind(crate::model_key())
+    .bind(MODEL_BEFORE_KEYS)
     .fetch_optional(&mut *conn)
     .await?;
     let (mut moved, mut left) = (0u64, 0u64);

@@ -1,7 +1,10 @@
 # Searching images by meaning
 
 **Status: proposed 2026-12-07. Step 2 of §7 (a vectors file per model,
-chunks per model) is built; the rest is not.** §2 and §3 are reads of
+chunks per model) is built, and of step 3 the move of text to
+EmbeddingGemma 2 (llama.cpp b12418, the pins, the notice, a golden from
+the reference implementation, the cutoff); comparing the two models on a
+real library, and image input, are not. Neither are steps 4 to 6.** §2 and §3 are reads of
 the tree and of the published models on that day. §9 lists what was
 taken from third parties and not checked.
 
@@ -297,8 +300,10 @@ through that table.
   No figure was found for a T4.
 - **That version 1 and version 2 vectors are incompatible** is assumed:
   nothing published says they are compatible.
-- **EmbeddingGemma 2's prompt formats and context length** have not
-  been read.
+- **EmbeddingGemma 2's prompt formats and context length**, read since
+  from its `config_sentence_transformers.json` and model card: the same
+  prompts as the old model's, and 8,192 tokens; the embedder keeps its
+  2,048-token context, twice the longest chunk.
 - **That a Lightroom preview has the crop applied**: the ingest notes
   say "edits applied" and do not name the crop.
 - **The published vision GGUF** bundles the audio encoder; no

@@ -378,8 +378,9 @@ datalib/
     embedder/      text to vectors in process: llama.cpp
                    (third-party/llama_cpp) behind a small C shim, on
                    Metal on a mac, CUDA as a module on gnu Linux. Tested
-                   against a golden of qmd's answers; README.md has the
-                   facts, each a test in `embedding_facts`.
+                   against a golden of the model's reference
+                   implementation; README.md has the facts, each a test
+                   in `embedding_facts`.
     store_meta/    `_datalib_meta`, the table every store carries naming
                    the build that wrote it and the shape it is in.
     sql/           `Sql`, `sql!` and `sql_id!`: every statement Datalib
@@ -706,21 +707,19 @@ a release ships the notices of everything it bundles:
 
 - **`scripts/third_party_notices.sh` assembles `licenses/`** for the
   tarball and the .app: the Rust crates, the UI bundle, curl-impersonate,
-  DoltLite, emoji-data, latchkey-garmin, llama.cpp, Node, and the Gemma
-  notice. The .app adds Fluent Emoji's, for its icon
+  DoltLite, emoji-data, latchkey-garmin, llama.cpp, Node, and the
+  embedding model's notice. The .app adds Fluent Emoji's, for its icon
   (`datalib/tauri/stage-runtime.sh`).
 - **The rest travel with what they cover.** The latchkey and modal npm
   trees in the runtime asset keep each package's own license
   (`modal/<version>/LICENSE` for modal itself), and NVIDIA's licenses
   and our CUDA notice are inside the CUDA module's and cuBLAS's archives.
 
-**The one thing shipped that is not under a permissive license is the
-embedding model**, Google's EmbeddingGemma, under the [Gemma Terms of
-Use](https://gemma.ai/resources/terms/) and their use restrictions. The
-binaries fetch it from HuggingFace on first use, and the docker image
-carries it. Those terms require every copy passed on to come with a
-`NOTICE` file; ours is `third-party/embedding_models/NOTICE`, which goes
-beside the model in the image and into `licenses/gemma/`.
+**The embedding model is not code but travels with a notice too**:
+Google's EmbeddingGemma 2, under Apache 2.0. The binaries fetch it from
+HuggingFace on first use, and the docker image carries it. Its notice,
+with the license's text, is `third-party/embedding_models/NOTICE`, which
+goes beside the model in the image and into `licenses/gemma/`.
 
 Two rules for code that is not a dependency:
 

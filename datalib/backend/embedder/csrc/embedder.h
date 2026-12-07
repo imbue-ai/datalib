@@ -70,10 +70,9 @@ void dl_tokenizer_close(dl_tokenizer *t);
 int32_t dl_tokenizer_ends(const dl_tokenizer *t, const char *text, int32_t text_len,
                           int32_t *out, int32_t cap);
 
-// The pooled embedding of n tokens, n_embd floats into out, evaluated
-// `batch` tokens at a time; 0 or n or more is all at once. 0 on success.
-int32_t dl_embedder_embed(dl_embedder *e, const int32_t *tokens, int32_t n, int32_t batch,
-                          float *out, char *err, size_t err_len);
+// The pooled embedding of n tokens, n_embd floats into out. 0 on success.
+int32_t dl_embedder_embed(dl_embedder *e, const int32_t *tokens, int32_t n, float *out,
+                          char *err, size_t err_len);
 
 // The pooled embeddings of n_seqs inputs in one call, n_embd floats each
 // into out, in order. tokens holds the inputs end to end, lens[s] long
