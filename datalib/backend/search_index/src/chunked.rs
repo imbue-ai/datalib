@@ -257,17 +257,18 @@ impl InferenceCache {
             .collect()
     }
 
-    /// Deletes every vector, chunk and vectors file of a model not in
-    /// `models`, and every vector of the others whose hash none of its
-    /// model's filed chunks names, then compacts each kept model's vectors
-    /// file when fewer than half its slots are still named
-    /// ([`InferenceCache::compact`]). Returns how many vectors went. Until
-    /// any document is filed, every vector is kept: a cache this build has
-    /// not filled chunks into yet would otherwise lose all its vectors.
+    /// Deletes every vector, chunk, image and vectors file of a model not
+    /// in `models`, and every vector of the others whose hash none of its
+    /// model's filed chunks or images names, then compacts each kept
+    /// model's vectors file when fewer than half its slots are still named
+    /// ([`InferenceCache::compact`]). Returns how many vectors went. A
+    /// model with nothing filed keeps every vector, and until anything is
+    /// filed, so does every model: a cache this build has not filled
+    /// chunks or images into yet would otherwise lose all its vectors.
     pub async fn sweep(&self, models: &[String]) -> Result<u64> {
         let any: Option<i64> = sql!(
-            "search_index.chunks.find_any_cut_document",
-            "SELECT 1 FROM search_chunked LIMIT 1"
+            "search_index.chunks.find_any_filed",
+            "SELECT 1 FROM search_chunked UNION ALL SELECT 1 FROM search_images LIMIT 1"
         )
         .query_scalar()
         .fetch_optional(&self.pool)
@@ -283,7 +284,8 @@ impl InferenceCache {
             if held > 0 {
                 tracing::warn!(
                     vectors = held,
-                    "no document is cut into chunks yet; the sweep keeps every vector"
+                    "no document is cut into chunks and no image filed yet; \
+                     the sweep keeps every vector"
                 );
             }
             return Ok(0);
@@ -299,6 +301,10 @@ impl InferenceCache {
             sql!(
                 "search_index.chunks.delete_cut_of_unkept_models",
                 "DELETE FROM search_chunked WHERE model NOT IN (SELECT value FROM json_each(?))"
+            ),
+            sql!(
+                "search_index.chunks.delete_images_of_unkept_models",
+                "DELETE FROM search_images WHERE model NOT IN (SELECT value FROM json_each(?))"
             ),
         ] {
             sql.query().bind(&kept).execute(&mut *tx).await?;
@@ -320,14 +326,18 @@ impl InferenceCache {
     }
 }
 
-/// The vectors of a model not kept, and those no filed chunk of their
-/// model names. Their slots in the vectors file go unused until it is
-/// compacted.
+/// The vectors of a model not kept, and of a model with anything filed,
+/// those no filed chunk or image of their model names. Their slots in the
+/// vectors file go unused until it is compacted.
 pub(crate) const SWEEP_SQL: Sql = sql!(
     "search_index.chunks.delete_unnamed_vectors",
     "DELETE FROM vectors WHERE model NOT IN (SELECT value FROM json_each(?1)) \
-        OR (model, hash) NOT IN (SELECT d.model, c.hash FROM search_chunks c \
-                                   JOIN search_chunked d ON d.doc_id = c.doc_id)"
+        OR ((model IN (SELECT model FROM search_chunked) \
+             OR model IN (SELECT model FROM search_images)) \
+            AND (model, hash) NOT IN (SELECT d.model, c.hash FROM search_chunks c \
+                                        JOIN search_chunked d ON d.doc_id = c.doc_id) \
+            AND (model, hash) NOT IN (SELECT model, hash FROM search_images \
+                                       WHERE hash IS NOT NULL))"
 );
 
 pub(crate) fn filed(

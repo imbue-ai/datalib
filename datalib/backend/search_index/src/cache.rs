@@ -82,15 +82,26 @@ pub(crate) const CACHE_STEP: &str = "<source>/embed";
 
 /// The cache's shape. Its tables are the vectors' rows and the vectors
 /// file's: a change to them empties the cache, and every source's `embed`
-/// embeds again. What can be made again without them, the chunks filed
-/// beside the vectors, is its `indexes`: a change to those drops the
-/// chunk tables alone, and each `embed` cuts its documents again and
-/// finds its vectors by their prompts' hashes.
+/// embeds again. What can be made again without them, the chunks and the
+/// images filed beside the vectors, is its `indexes`: a change to those
+/// drops the chunk and image tables alone, and each `embed` cuts its
+/// documents again and each `embed_images` reads its pictures again,
+/// finding their vectors by their hashes.
 pub fn shape() -> Shape {
+    let filed = crate::chunked::DDL.iter().chain(&crate::images::DDL);
     Shape {
         tables: datalib_store_meta::schema_hash(DDL),
-        indexes: Some(datalib_store_meta::schema_hash(crate::chunked::DDL)),
+        indexes: Some(datalib_store_meta::schema_hash(filed.copied())),
         versions: datalib_store_meta::Versions::default(),
+    }
+}
+
+/// The shape of a cache from before images, its chunks named for their
+/// model ([`add_images`]).
+pub(crate) fn before_images() -> Shape {
+    Shape {
+        indexes: Some(datalib_store_meta::schema_hash(crate::chunked::DDL)),
+        ..shape()
     }
 }
 
@@ -414,7 +425,7 @@ pub(crate) async fn key_by_model(pool: &SqlitePool, path: &Path) -> Result<bool>
     }
     let indexes = if meta.index_hash == before.indexes {
         key_chunks(&mut tx).await?;
-        shape().indexes
+        before_images().indexes
     } else {
         meta.index_hash.clone()
     };
@@ -480,6 +491,31 @@ async fn key_chunks(conn: &mut SqliteConnection) -> Result<()> {
     .execute(&mut *conn)
     .await?;
     Ok(())
+}
+
+/// When the cache at `path` is in the shape from before images, makes
+/// the image table beside its chunks and records this build's shape, so
+/// [`crate::file::keep_in_shape`] finds nothing to drop. Returns whether
+/// it moved the cache.
+pub(crate) async fn add_images(pool: &SqlitePool) -> Result<bool> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let before = before_images();
+    let meta = datalib_store_meta::read_in(&mut tx).await?;
+    if !meta.is_some_and(|m| m.shape() == before) {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    for stmt in crate::images::DDL {
+        // Audited: every statement is one of this crate's constants.
+        Sql::dynamic(sql_id!("search_index.cache.create_images_table"), stmt)
+            .query()
+            .execute(&mut *tx)
+            .await?;
+    }
+    datalib_store_meta::write_in(&mut tx, StoreKind::InferenceCache, &shape()).await?;
+    tx.commit().await.context("commit the image table")?;
+    tracing::info!("made the inference cache's image table beside its chunks");
+    Ok(true)
 }
 
 async fn page_size(conn: &mut SqliteConnection) -> Result<i64> {
@@ -610,19 +646,26 @@ impl InferenceCache {
             .with_context(|| format!("open the inference cache at {}", path.display()))?;
         let ddl: Vec<&str> = DDL
             .iter()
-            .chain(crate::chunked::DDL.iter())
+            .chain(&crate::chunked::DDL)
+            .chain(&crate::images::DDL)
+            .copied()
+            .collect();
+        let remade: Vec<&str> = crate::chunked::TABLES
+            .iter()
+            .chain(crate::images::TABLES)
             .copied()
             .collect();
         let set_up = async {
             convert(&pool, path).await?;
             key_by_model(&pool, path).await?;
+            add_images(&pool).await?;
             crate::file::keep_in_shape(
                 &pool,
                 path,
                 StoreKind::InferenceCache,
                 &shape(),
                 &ddl,
-                crate::chunked::TABLES,
+                &remade,
             )
             .await?;
             to_page_size(&pool, WAIT).await?;

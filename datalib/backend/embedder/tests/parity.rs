@@ -10,7 +10,8 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use datalib_embedder::{Device, Embedder, Image, IMAGE_TOKENS};
+use datalib_embedder::{Device, Embedder, Image};
+use datalib_runtime::models::IMAGE_TOKENS;
 use datalib_search_index::prompt as format;
 use serde_json::Value;
 
@@ -255,7 +256,11 @@ fn an_image_is_the_references_tokens_and_vector_on_the_cpu() {
     assert_eq!(paths, images(), "the golden answers every image");
     let mut embedder = open_with_images();
     for picture in reference {
-        let (vector, tokens) = embedded(embedder.embed_image(&image_bytes(&picture.path)).unwrap());
+        let (vector, tokens) = embedded(
+            embedder
+                .embed_image(&image_bytes(&picture.path), 1)
+                .unwrap(),
+        );
         assert_eq!(tokens, picture.tokens, "{}", picture.path);
         let c = cosine(&vector, &picture.vector);
         assert!(c > CPU_IMAGE_AGREEMENT, "cosine {c} for {}", picture.path);
@@ -269,7 +274,7 @@ fn each_caption_is_nearest_its_image() {
     let mut embedder = open_with_images();
     let vectors: Vec<Vec<f32>> = images()
         .iter()
-        .map(|path| embedded(embedder.embed_image(&image_bytes(path)).unwrap()).0)
+        .map(|path| embedded(embedder.embed_image(&image_bytes(path), 1).unwrap()).0)
         .collect();
     for (i, caption) in CAPTIONS.iter().enumerate() {
         let query = embedder.embed(&format::query(caption)).unwrap();
@@ -304,7 +309,7 @@ fn bytes_that_are_no_image_it_decodes_are_not_decoded() {
     ] {
         assert!(
             matches!(
-                embedder.embed_image(bytes).unwrap(),
+                embedder.embed_image(bytes, 1).unwrap(),
                 Image::NotDecoded { .. }
             ),
             "{} bytes starting {:?}",
@@ -312,6 +317,53 @@ fn bytes_that_are_no_image_it_decodes_are_not_decoded() {
             &bytes[..8]
         );
     }
+}
+
+/// A 24-bit BMP of `rgb`, `w` by `h` pixels, top row first: a format the
+/// decoder reads that a test can write without an encoder.
+fn bmp(rgb: &[u8], w: u32, h: u32) -> Vec<u8> {
+    let row = (3 * w as usize).div_ceil(4) * 4;
+    let size = 54 + row * h as usize;
+    let mut out = Vec::with_capacity(size);
+    out.extend(b"BM");
+    out.extend((size as u32).to_le_bytes());
+    out.extend([0u8; 4]);
+    out.extend(54u32.to_le_bytes());
+    out.extend(40u32.to_le_bytes());
+    out.extend((w as i32).to_le_bytes());
+    out.extend((-(h as i32)).to_le_bytes());
+    out.extend(1u16.to_le_bytes());
+    out.extend(24u16.to_le_bytes());
+    out.extend([0u8; 24]);
+    for y in 0..h as usize {
+        let at = out.len();
+        for px in rgb[3 * w as usize * y..3 * w as usize * (y + 1)].chunks(3) {
+            out.extend([px[2], px[1], px[0]]);
+        }
+        out.resize(at + row, 0);
+    }
+    out
+}
+
+/// An image shown turned is embedded as its turned pixels are: a stored
+/// picture with EXIF's 6 gives the vector its pixels turned a quarter
+/// clockwise give as they are, to the bit, and not the vector it gives
+/// unturned.
+#[test]
+fn an_image_is_embedded_as_it_is_shown() {
+    let (w, h) = (96u32, 64u32);
+    let rgb: Vec<u8> = (0..h)
+        .flat_map(|y| (0..w).flat_map(move |x| [(x * 255 / w) as u8, (y * 255 / h) as u8, 40]))
+        .collect();
+    let (turned, tw, th) = datalib_embedder::turn_rgb(&rgb, w, h, 6).unwrap();
+    assert_eq!((tw, th), (h, w));
+    let mut embedder = open_with_images();
+    let as_stored = bmp(&rgb, w, h);
+    let shown = embedded(embedder.embed_image(&as_stored, 6).unwrap()).0;
+    let pre_turned = embedded(embedder.embed_image(&bmp(&turned, tw, th), 1).unwrap()).0;
+    let unturned = embedded(embedder.embed_image(&as_stored, 1).unwrap()).0;
+    assert_eq!(shown, pre_turned);
+    assert_ne!(shown, unturned);
 }
 
 /// The rate on images, the TNG three in turn, on every core. Not a check:
@@ -326,11 +378,11 @@ fn measure_image_rate() {
             .open_images(&runfile("PROJECTOR_RLOC"), IMAGE_TOKENS)
             .unwrap();
         let images: Vec<Vec<u8>> = images().iter().map(|p| image_bytes(p)).collect();
-        embedded(embedder.embed_image(&images[0]).unwrap());
+        embedded(embedder.embed_image(&images[0], 1).unwrap());
         let n = 12;
         let started = std::time::Instant::now();
         for i in 0..n {
-            embedded(embedder.embed_image(&images[i % images.len()]).unwrap());
+            embedded(embedder.embed_image(&images[i % images.len()], 1).unwrap());
         }
         let secs = started.elapsed().as_secs_f64();
         writeln!(

@@ -136,6 +136,7 @@ rust_test(
     tags = ["cpu:2"],
     deps = [
         ":datalib_embedder",
+        "//datalib/backend/runtime:datalib_runtime",
         "//datalib/backend/search_index:datalib_search_index",
         "@datalib_crates//:runfiles",
         "@datalib_crates//:serde_json",

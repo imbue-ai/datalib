@@ -122,12 +122,17 @@ PNG and a GIF), rather than by `embedding_facts`.
   `Image::NotDecoded`, with nothing run to try (llama.cpp would hand
   WebP to ffmpeg, which this build leaves out).
 - **Every image is scaled, up or down, to fill 280 tokens**
-  (`IMAGE_TOKENS`, the reference processor's `max_soft_tokens`), its
+  (`datalib_runtime::models::IMAGE_TOKENS`, the reference processor's
+  `max_soft_tokens`, which a caller passes to `open_images`), its
   sides kept in proportion and cut to multiples of 48 pixels: 480×300
   becomes 273 image tokens, 200×120 becomes 252. With the four that
   frame it (BOS, the image's begin and end, EOS) the input is the
   reference's to the token. Upstream llama.cpp sizes it otherwise;
   `third-party/llama_cpp/README.md` has the patch.
+- **An image is embedded as it is shown**: `embed_image` takes EXIF's
+  orientation, 1 to 8, and turns the decoded pixels so (`turn_rgb`),
+  since the decoder reads no EXIF. The same picture stored on its side
+  and shown upright gives the vector of its upright pixels, to the bit.
 - **The image and its framing are one call**, as a text's tokens are:
   the model attends both ways, so the framing pooled apart from the
   image would give another vector.

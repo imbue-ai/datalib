@@ -445,8 +445,35 @@ int32_t dl_embedder_open_images(dl_embedder *e, const char *mmproj_path, int32_t
     return 0;
 }
 
-int32_t dl_embedder_embed_image(dl_embedder *e, const uint8_t *bytes, size_t len, float *out,
-                                char *err, size_t err_len) {
+int32_t dl_embedder_turn_rgb(const uint8_t *rgb, uint32_t nx, uint32_t ny, int32_t orientation,
+                             uint8_t *out, uint32_t *out_nx, uint32_t *out_ny) {
+    if (orientation < 1 || orientation > 8) return -1;
+    const bool across = orientation >= 5;
+    const uint32_t w = across ? ny : nx, h = across ? nx : ny;
+    for (uint32_t oy = 0; oy < h; oy++) {
+        for (uint32_t ox = 0; ox < w; ox++) {
+            // The stored pixel shown at (ox, oy), for each of EXIF's turns.
+            uint32_t sx = ox, sy = oy;
+            switch (orientation) {
+                case 2: sx = nx - 1 - ox; break;
+                case 3: sx = nx - 1 - ox; sy = ny - 1 - oy; break;
+                case 4: sy = ny - 1 - oy; break;
+                case 5: sx = oy; sy = ox; break;
+                case 6: sx = oy; sy = ny - 1 - ox; break;
+                case 7: sx = nx - 1 - oy; sy = ny - 1 - ox; break;
+                case 8: sx = nx - 1 - oy; sy = ox; break;
+                default: break;
+            }
+            std::memcpy(out + 3 * ((size_t)oy * w + ox), rgb + 3 * ((size_t)sy * nx + sx), 3);
+        }
+    }
+    *out_nx = w;
+    *out_ny = h;
+    return 0;
+}
+
+int32_t dl_embedder_embed_image(dl_embedder *e, const uint8_t *bytes, size_t len, int32_t orientation,
+                                float *out, char *err, size_t err_len) {
     std::lock_guard<std::mutex> one(e->mu);
     if (!e->model) {
         set_err(err, err_len, kFreedAtExit);
@@ -463,6 +490,21 @@ int32_t dl_embedder_embed_image(dl_embedder *e, const uint8_t *bytes, size_t len
         if (decoded.bitmap) mtmd_bitmap_free(decoded.bitmap);
         set_err(err, err_len, "the bytes are not an image llama.cpp decodes (JPEG, PNG, GIF, BMP)");
         return -2;
+    }
+    if (orientation != 1) {
+        // stb_image reads no EXIF, so the pixels come out as stored; the
+        // caller says how they are shown.
+        const uint32_t nx = mtmd_bitmap_get_nx(decoded.bitmap), ny = mtmd_bitmap_get_ny(decoded.bitmap);
+        std::vector<uint8_t> shown((size_t)nx * ny * 3);
+        uint32_t w = 0, h = 0;
+        const int32_t turned = dl_embedder_turn_rgb(mtmd_bitmap_get_data(decoded.bitmap), nx, ny,
+                                                    orientation, shown.data(), &w, &h);
+        mtmd_bitmap_free(decoded.bitmap);
+        if (turned != 0) {
+            set_err(err, err_len, "an orientation that is not one of EXIF's 1 to 8");
+            return -1;
+        }
+        decoded.bitmap = mtmd_bitmap_init(w, h, shown.data());
     }
     // The prompt is the image alone; mtmd frames it with the model's
     // image-begin and image-end tokens, and add_special with BOS and EOS.

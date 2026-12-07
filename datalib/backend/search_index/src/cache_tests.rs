@@ -775,3 +775,72 @@ fn the_model_before_keys_is_kept_beside_the_pinned_one() {
     assert_ne!(kept[0], MODEL_BEFORE_KEYS, "the pinned model is a new one");
     assert!(kept.iter().any(|k| k == MODEL_BEFORE_KEYS), "{kept:?}");
 }
+
+/// The indexes a cache from before images records: were this to drift, a
+/// library's cache would lose its chunks, and every document would be cut
+/// again, instead of gaining the image table beside them.
+#[test]
+fn the_shape_before_images_is_the_one_libraries_hold() {
+    assert_eq!(before_images().tables, shape().tables);
+    assert_eq!(
+        before_images().indexes.as_deref(),
+        Some("ac6867c8def69334aeb8333f38343cc2bbef6dae1459ecbb2e35242fbc9f5b9f")
+    );
+}
+
+/// A cache from before images, made as those builds made it, keeps its
+/// chunks and its vectors and gains the image table.
+#[tokio::test]
+async fn a_cache_from_before_images_keeps_its_chunks_and_gains_the_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cache.sqlite");
+    let pool = crate::file::open(&path, &[], WAIT).await.unwrap();
+    let ddl: Vec<&str> = DDL.iter().chain(&crate::chunked::DDL).copied().collect();
+    crate::file::keep_in_shape(
+        &pool,
+        &path,
+        StoreKind::InferenceCache,
+        &before_images(),
+        &ddl,
+        crate::chunked::TABLES,
+    )
+    .await
+    .unwrap();
+    pool.close().await;
+    let cache = InferenceCache::open(&path).await.unwrap();
+    let model = crate::model_key();
+    cache.put(&model, &[(h("a"), vec![1.0])]).await.unwrap();
+    test_sql!(
+        "INSERT INTO search_chunked (doc_id, model, source_id, document_uuid, \
+         text_hash_blake3, text_version) VALUES (1, ?, 'mail', 'd', 'h', 1)"
+    )
+    .query()
+    .bind(&model)
+    .execute(&cache.pool)
+    .await
+    .unwrap();
+    // Back to the shape before images, its image table gone, as a build
+    // from before images would leave it.
+    test_sql!("DROP TABLE search_images")
+        .query()
+        .execute(&cache.pool)
+        .await
+        .unwrap();
+    let mut conn = cache.pool.acquire().await.unwrap();
+    datalib_store_meta::write_in(&mut conn, StoreKind::InferenceCache, &before_images())
+        .await
+        .unwrap();
+    drop(conn);
+    cache.close().await;
+
+    let cache = InferenceCache::open(&path).await.unwrap();
+    assert_eq!(cache.chunked(&model, "mail").await.unwrap().len(), 1);
+    assert!(cache.missing(&model, &[h("a")]).await.unwrap().is_empty());
+    assert!(cache.images(&model, "mail").await.unwrap().is_empty());
+    let meta = datalib_store_meta::read(&cache.pool)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(meta.shape(), shape());
+    cache.close().await;
+}

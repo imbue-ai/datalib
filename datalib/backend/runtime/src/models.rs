@@ -71,6 +71,13 @@ pub const EMBED_MODELS: &[PinnedModel] = PINNED_MODELS.split_at(1).0;
 /// never load it.
 pub const IMAGE_PROJECTOR: PinnedModel = PINNED_MODELS[1];
 
+/// The tokens an image is scaled to, as near as its shape allows: the
+/// reference processor's `max_soft_tokens`. An image's vector is made at
+/// this budget, and another would be another vector, so it is pinned
+/// with the projector, and the inference cache keys image vectors by it
+/// (`datalib_search_index::image_key`).
+pub const IMAGE_TOKENS: u32 = 280;
+
 /// Models nothing embeds with any more whose vectors the inference cache
 /// keeps beside the pinned one's, so the two can be compared on one
 /// library; neither fetched nor shipped. A model leaves this list when

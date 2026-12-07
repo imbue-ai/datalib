@@ -14,6 +14,7 @@ mod chunked;
 mod file;
 pub mod half;
 pub mod holdings;
+mod images;
 pub mod owed;
 pub mod prompt;
 pub mod read;
@@ -24,6 +25,7 @@ pub mod vector_file;
 pub use cache::InferenceCache;
 pub use chunked::{ChunkedDoc, FiledChunk};
 pub use holdings::{holdings, Holding};
+pub use images::FiledImage;
 pub use owed::{owed, Owed};
 pub use read::{Held, HeldChunk, HeldDoc, KeptRows, MessageHit, Reader};
 pub use store::{Index, ReadAt, DDL as KEYWORD_DDL};
@@ -45,12 +47,26 @@ fn key_of(model: &datalib_runtime::models::PinnedModel) -> String {
     format!("{}@{}", model.file, model.sha256)
 }
 
-/// The models whose vectors, chunks and vectors files the sweep keeps: the
-/// pinned one, and any kept beside it to compare with
-/// (`datalib_runtime::models::KEPT_EMBED_MODELS`), which nothing embeds
-/// with any more.
+/// What the inference cache files an image's vector under: the text model,
+/// its image projector and the tokens an image is scaled to, since a
+/// change to any of them is another vector. Kept apart from
+/// [`model_key`], so an image's vectors are in a file of their own.
+pub fn image_key() -> String {
+    use datalib_runtime::models::{IMAGE_PROJECTOR, IMAGE_TOKENS};
+    format!(
+        "{}+{}+{IMAGE_TOKENS}tokens",
+        model_key(),
+        key_of(&IMAGE_PROJECTOR)
+    )
+}
+
+/// The models whose vectors, chunks, images and vectors files the sweep
+/// keeps: the pinned one, its image key, and any kept beside them to
+/// compare with (`datalib_runtime::models::KEPT_EMBED_MODELS`), which
+/// nothing embeds with any more.
 pub fn kept_models() -> Vec<String> {
-    std::iter::once(model_key())
+    [model_key(), image_key()]
+        .into_iter()
         .chain(
             datalib_runtime::models::KEPT_EMBED_MODELS
                 .iter()
