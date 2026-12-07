@@ -31,8 +31,10 @@
 #   latchkey-garmin/        the MIT license of the Garmin latchkey plugin
 #                           datalib-http embeds (third-party/latchkey-garmin)
 #   llama.cpp/              the MIT licenses of llama.cpp and of llamafile's
-#                           matrix kernels, which datalib-step links to embed
-#                           (third-party/llama_cpp)
+#                           matrix kernels, and the notices of the two hashes
+#                           its multimodal library vendors (xxHash, BSD-2;
+#                           rotate-bits, MIT), which datalib-step links to
+#                           embed (third-party/llama_cpp)
 #   node/LICENSE            the notice of the Node runtime the binaries
 #                           fetch on first use (runtime.manifest)
 #
@@ -123,7 +125,7 @@ the docker image carries (`gemma/NOTICE`).
 | `emoji-data/` | emoji-data (MIT), whose table of Slack's emoji names `datalib-step` embeds |
 | `gemma/NOTICE` | EmbeddingGemma 2 (Apache 2.0), the embedding model search by meaning loads |
 | `latchkey-garmin/` | latchkey-garmin (MIT), the latchkey plugin `datalib-http` embeds and installs for Garmin |
-| `llama.cpp/` | llama.cpp and ggml (MIT), and llamafile's matrix kernels (MIT, Mozilla), which `datalib-step` links to embed text |
+| `llama.cpp/` | llama.cpp and ggml (MIT), llamafile's matrix kernels (MIT, Mozilla), and xxHash (BSD-2) and rotate-bits (MIT) from its multimodal library, which `datalib-step` links to embed text and images |
 | `node/LICENSE` | the Node.js runtime `runtime.manifest` names, fetched on first use |
 
 The runtime asset itself carries the same Node notice beside its
@@ -135,7 +137,7 @@ x86_64 Linux build uses, carry NVIDIA's licenses and Datalib's CUDA
 notice in their own `licenses/`.
 EOF
 
-for f in README.md rust-crates.md ui-bundle.md doltlite/LICENSE.md emoji-data/LICENSE gemma/NOTICE node/LICENSE curl-impersonate/LICENSE-curl latchkey-garmin/LICENSE llama.cpp/LICENSE llama.cpp/LICENSE-llamafile-sgemm; do
+for f in README.md rust-crates.md ui-bundle.md doltlite/LICENSE.md emoji-data/LICENSE gemma/NOTICE node/LICENSE curl-impersonate/LICENSE-curl latchkey-garmin/LICENSE llama.cpp/LICENSE llama.cpp/LICENSE-llamafile-sgemm llama.cpp/LICENSE-rotate-bits llama.cpp/LICENSE-xxhash; do
     [[ -s "$dest/$f" ]] || fail "missing or empty: $dest/$f"
 done
 log "notices assembled at $dest"

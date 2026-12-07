@@ -7,7 +7,8 @@
 # On macOS, Metal too, with its shader source embedded in the binary; on
 # Linux x86_64, CUDA as a module built apart (at the end of this file).
 # Left out: every other GPU backend, OpenMP, Accelerate and KleidiAI (a
-# second download), and the tools under common/ and tools/.
+# second download), and the tools under common/ and tools/ but the
+# multimodal library, tools/mtmd.
 
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_shared_library.bzl", "cc_shared_library")
@@ -298,7 +299,10 @@ cc_library(
         "src/models/*.cpp",
         "src/models/*.h",
     ]),
-    hdrs = ["include/llama.h"],
+    hdrs = [
+        "include/llama.h",
+        "include/llama-cpp.h",
+    ],
     copts = COMMON_COPTS,
     cxxopts = CXXOPTS,
     includes = [
@@ -309,6 +313,85 @@ cc_library(
     deps = [
         ":ggml",
         ":version",
+    ],
+)
+
+# The hashes mtmd names an image by (vendor/hash/CMakeLists.txt). sha1.c is
+# C++, for the namespace it lives in, so it is copied under a `.cpp` name.
+genrule(
+    name = "copy_sha1",
+    srcs = ["vendor/hash/sha1/sha1.c"],
+    outs = ["vendor/hash/sha1/sha1_cxx.cpp"],
+    cmd = "cp $< $@",
+)
+
+cc_library(
+    name = "vendor_hash",
+    srcs = [
+        "vendor/hash/hash.cpp",
+        ":copy_sha1",
+        "vendor/hash/sha256/sha256.c",
+        "vendor/hash/xxhash/xxhash.c",
+        "vendor/hash/rotate-bits/rotate-bits.h",
+        "vendor/hash/sha1/sha1.h",
+        "vendor/hash/sha256/sha256.h",
+        "vendor/hash/xxhash/xxhash.h",
+    ],
+    hdrs = ["vendor/hash/hash.h"],
+    copts = COMMON_COPTS,
+    cxxopts = CXXOPTS,
+    includes = [
+        "vendor",
+        "vendor/hash",
+        # For the copy of sha1.c, which includes "sha1.h" beside it.
+        "vendor/hash/sha1",
+    ],
+)
+
+# The header-only image and audio decoders mtmd's helpers compile in.
+cc_library(
+    name = "vendor_headers",
+    hdrs = [
+        "vendor/miniaudio/miniaudio.h",
+        "vendor/stb/stb_image.h",
+    ],
+    includes = ["vendor"],
+)
+
+# The multimodal library (tools/mtmd/CMakeLists.txt): an image projector's
+# GGUF, an image decoded and cut into the model's tokens, and those tokens
+# evaluated beside text. Its core sources but the ffmpeg video helper,
+# which needs a subprocess and ffmpeg, and every model's graph.
+cc_library(
+    name = "mtmd",
+    srcs = glob(
+        [
+            "tools/mtmd/*.cpp",
+            "tools/mtmd/*.h",
+            "tools/mtmd/models/*.cpp",
+            "tools/mtmd/models/*.h",
+            "tools/mtmd/debug/mtmd-debug.h",
+            # Included as "../src/llama-ext.h".
+            "src/llama-ext.h",
+        ],
+        exclude = [
+            "tools/mtmd/deprecation-warning.cpp",
+            "tools/mtmd/mtmd-cli.cpp",
+            "tools/mtmd/mtmd-helper-video-ffmpeg.cpp",
+        ],
+    ),
+    hdrs = [
+        "tools/mtmd/mtmd.h",
+        "tools/mtmd/mtmd-helper.h",
+    ],
+    copts = COMMON_COPTS + ["-D_USE_MATH_DEFINES"],
+    cxxopts = CXXOPTS,
+    includes = ["tools/mtmd"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":llama",
+        ":vendor_hash",
+        ":vendor_headers",
     ],
 )
 
@@ -463,4 +546,6 @@ cc_shared_library(
 exports_files([
     "LICENSE",
     "ggml/src/ggml-cpu/llamafile/sgemm.cpp",
+    "vendor/hash/rotate-bits/LICENSE.md",
+    "vendor/hash/xxhash/LICENSE",
 ])

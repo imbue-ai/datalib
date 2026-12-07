@@ -4,22 +4,27 @@ Runs Google's release of the model (the safetensors at REVISION, through
 sentence-transformers, in float32 on the CPU, as its model card advises
 where bfloat16 is not native) on the texts `parity.rs` embeds, and writes
 for each the string shown to the model, the token ids the model saw and
-the vector. The result is `datalib/backend/embedder/tests/reference_golden.json`.
+the vector; and the same for the images `parity.rs` embeds, each read as
+the model's own image processor reads it. The result is
+`datalib/backend/embedder/tests/reference_golden.json`.
 It is the reference, not our embedder, so never remake it with the
 embedder.
 
 The texts are `docs()` and `queries()` in
-`datalib/backend/embedder/tests/parity.rs`, written again here; that test
-fails if the two lists part.
+`datalib/backend/embedder/tests/parity.rs`, and the images `images()`,
+written again here; that test fails if the lists part.
 
     uv run --no-project --index https://download.pytorch.org/whl/cpu \\
-        --with torch --with 'transformers>=5.18' --with 'sentence-transformers>=6.1' \\
+        --with torch --with torchvision --with pillow \\
+        --with 'transformers>=5.18' --with 'sentence-transformers>=6.1' \\
         python scripts/embeddinggemma2_golden.py datalib/backend/embedder/tests/reference_golden.json
 """
 
 import json
+import pathlib
 import sys
 
+import PIL.Image  # pyright: ignore[reportMissingImports]
 import sentence_transformers  # pyright: ignore[reportMissingImports]
 import torch  # pyright: ignore[reportMissingImports]
 import transformers  # pyright: ignore[reportMissingImports]
@@ -49,7 +54,25 @@ def docs() -> list[tuple[str | None, str]]:
 
 
 def queries() -> list[str]:
-    return ["warp core breach", "who said today is a good day", "会議"]
+    return [
+        "warp core breach",
+        "who said today is a good day",
+        "会議",
+        "the planet seen from orbit",
+        "a ginger cat's face",
+        "red warning stripes",
+    ]
+
+
+TNG_FILES = "datalib/backend/etl/providers/discord/tests/fixtures/discord_tng/files"
+
+
+def images() -> list[str]:
+    return [
+        f"{TNG_FILES}/earth_from_orbit.jpg",
+        f"{TNG_FILES}/spot.png",
+        f"{TNG_FILES}/red_alert.gif",
+    ]
 
 
 def document(text: str, title: str | None) -> str:
@@ -87,6 +110,24 @@ def main() -> None:
             "vector": [round(float(x), 7) for x in vector],
         }
 
+    repo = pathlib.Path(__file__).resolve().parent.parent
+
+    def picture(path: str) -> dict[str, object]:
+        image = PIL.Image.open(repo / path)
+        # The processor frames an image with special tokens it then reads
+        # back; split, they are text and the image has no place.
+        model.tokenizer.split_special_tokens = False
+        tokens = [int(t) for t in model.preprocess([image])["input_ids"][0]]
+        with torch.no_grad():
+            vector = model.encode(
+                [image], convert_to_numpy=True, normalize_embeddings=False
+            )[0]
+        return {
+            "path": path,
+            "tokens": len(tokens),
+            "vector": [round(float(x), 7) for x in vector],
+        }
+
     golden = {
         "made_by": (
             f"scripts/embeddinggemma2_golden.py: {REPO}@{REVISION}, float32 on the CPU, "
@@ -95,6 +136,7 @@ def main() -> None:
         ),
         "docs": [answer(document(text, title)) for title, text in docs()],
         "queries": [answer(query(q)) for q in queries()],
+        "images": [picture(path) for path in images()],
     }
     with open(out_path, "w", encoding="utf-8") as out:
         json.dump(golden, out, ensure_ascii=False, indent=1)

@@ -3,8 +3,10 @@
 **Status: proposed 2026-12-07. Step 2 of §7 (a vectors file per model,
 chunks per model) is built, and of step 3 the move of text to
 EmbeddingGemma 2 (llama.cpp b12418, the pins, the notice, a golden from
-the reference implementation, the cutoff); comparing the two models on a
-real library, and image input, are not. Neither are steps 4 to 6.** §2 and §3 are reads of
+the reference implementation, the cutoff), then image input in the
+embedder (the projector's pin, `Embedder::embed_image`, a golden of the
+reference's image vectors); comparing the two models on a real library
+is not. Neither are steps 4 to 6.** §2 and §3 are reads of
 the tree and of the published models on that day. §9 lists what was
 taken from third parties and not checked.
 
@@ -297,7 +299,12 @@ through that table.
   table that puts these models side by side is Mistral's.
 - **About 5 images a second** for EmbeddingGemma 2 is a third party's
   figure on other hardware. At that rate 300,000 photos take 17 hours.
-  No figure was found for a T4.
+  No figure was found for a T4. **Measured since, on the CPU only**:
+  about 10 s an image on a 4-vCPU x86 VM at the 280-token budget
+  (`datalib/backend/embedder/README.md` § "Images"), so 300,000 photos
+  would take about 35 days on such a machine. Metal and CUDA are not
+  measured yet; the budget (§8, question 3) is the other lever, since
+  the encoder's cost grows with the patches it reads.
 - **That version 1 and version 2 vectors are incompatible** is assumed:
   nothing published says they are compatible.
 - **EmbeddingGemma 2's prompt formats and context length**, read since

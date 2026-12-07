@@ -31,15 +31,22 @@ impl PinnedModel {
 }
 
 /// The embedding model, EmbeddingGemma 2's text model (every embed and
-/// every query), then the two other models qmd 2.8.3 could load, query
-/// expansion and reranker (neither loaded). Only [`EMBED_MODELS`] is ever
-/// fetched or shipped.
+/// every query); its image projector, which turns an image into input the
+/// text model reads; then the two other models qmd 2.8.3 could load,
+/// query expansion and reranker (neither loaded). Only [`EMBED_MODELS`]
+/// and [`IMAGE_PROJECTOR`] are ever fetched or shipped.
 pub const PINNED_MODELS: &[PinnedModel] = &[
     PinnedModel {
         repo: "ggml-org/embeddinggemma-2-GGUF",
         revision: "6ea3e3a309d12a4779cfda98b8c19800d2d5da71",
         file: "embeddinggemma-2-Q8_0.gguf",
         sha256: "2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09135",
+    },
+    PinnedModel {
+        repo: "ggml-org/embeddinggemma-2-GGUF",
+        revision: "6ea3e3a309d12a4779cfda98b8c19800d2d5da71",
+        file: "mmproj-embeddinggemma-2-Q8_0.gguf",
+        sha256: "0531309472a6bc6f4b146c3736eee7795ec9db1903c25490d3c937490cef6dd8",
     },
     PinnedModel {
         repo: "tobil/qmd-query-expansion-1.7B-gguf",
@@ -58,6 +65,11 @@ pub const PINNED_MODELS: &[PinnedModel] = &[
 /// The embedding model alone, first in [`PINNED_MODELS`]: all an embed or
 /// a query loads.
 pub const EMBED_MODELS: &[PinnedModel] = PINNED_MODELS.split_at(1).0;
+
+/// The text model's image projector, second in [`PINNED_MODELS`]: what an
+/// image embed loads beside [`EMBED_MODELS`]. A text embed and a query
+/// never load it.
+pub const IMAGE_PROJECTOR: PinnedModel = PINNED_MODELS[1];
 
 /// Models nothing embeds with any more whose vectors the inference cache
 /// keeps beside the pinned one's, so the two can be compared on one
@@ -81,6 +93,7 @@ mod tests {
             names,
             [
                 "hf_ggml-org_embeddinggemma-2-Q8_0.gguf",
+                "hf_ggml-org_mmproj-embeddinggemma-2-Q8_0.gguf",
                 "hf_tobil_qmd-query-expansion-1.7B-q4_k_m.gguf",
                 "hf_ggml-org_qwen3-reranker-0.6b-q8_0.gguf",
             ]

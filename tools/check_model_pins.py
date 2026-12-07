@@ -2,7 +2,7 @@
 """The model pins exist twice; make them agree.
 
 `third-party/embedding_models/BUILD.bazel` fetches the build's copies of the
-three GGUFs (repo, revision, file, sha256), and
+GGUFs (repo, revision, file, sha256), and
 `datalib/backend/runtime/src/models.rs` carries the same table for the
 shipped binaries, which provision and verify the files at run time.
 Bazel cannot read a Rust constant and Rust cannot read Starlark, so the

@@ -1,6 +1,6 @@
 //! The embedder against EmbeddingGemma 2's reference implementation, on
-//! made-up texts: the string each shows the model, the tokens, and the
-//! vector. The reference's answers are `tests/reference_golden.json`,
+//! made-up texts and images: the string each text shows the model, the
+//! tokens, and the vector. The reference's answers are `tests/reference_golden.json`,
 //! made by `scripts/embeddinggemma2_golden.py` from Google's own release of
 //! the model in float32; its `made_by` names the revision and the library
 //! versions. Never remake it with this embedder: the test would then check
@@ -10,7 +10,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use datalib_embedder::{Device, Embedder};
+use datalib_embedder::{Device, Embedder, Image, IMAGE_TOKENS};
 use datalib_search_index::prompt as format;
 use serde_json::Value;
 
@@ -46,8 +46,34 @@ fn docs() -> Vec<(Option<&'static str>, String)> {
 }
 
 fn queries() -> Vec<&'static str> {
-    vec!["warp core breach", "who said today is a good day", "会議"]
+    vec![
+        "warp core breach",
+        "who said today is a good day",
+        "会議",
+        "the planet seen from orbit",
+        "a ginger cat's face",
+        "red warning stripes",
+    ]
 }
+
+const TNG_FILES: &str = "datalib/backend/etl/providers/discord/tests/fixtures/discord_tng/files";
+
+/// Made-up TNG images, one of each format llama.cpp decodes that a
+/// person's files hold most: JPEG, PNG (a palette one) and GIF.
+/// `scripts/embeddinggemma2_golden.py` writes the same list.
+fn images() -> Vec<String> {
+    ["earth_from_orbit.jpg", "spot.png", "red_alert.gif"]
+        .iter()
+        .map(|name| format!("{TNG_FILES}/{name}"))
+        .collect()
+}
+
+/// The caption among [`queries`] each of [`images`] answers, in order.
+const CAPTIONS: [&str; 3] = [
+    "the planet seen from orbit",
+    "a ginger cat's face",
+    "red warning stripes",
+];
 
 struct Side {
     formatted: String,
@@ -75,6 +101,59 @@ fn parse(v: &Value) -> Vec<Side> {
                 .collect(),
         })
         .collect()
+}
+
+struct Picture {
+    path: String,
+    tokens: usize,
+    vector: Vec<f32>,
+}
+
+/// The reference's answers for every image, in the order of [`images`].
+fn reference_images() -> &'static Vec<Picture> {
+    static ONCE: OnceLock<Vec<Picture>> = OnceLock::new();
+    ONCE.get_or_init(|| {
+        let golden = std::fs::read(runfile("REFERENCE_GOLDEN_RLOC")).unwrap();
+        let v: Value = serde_json::from_slice(&golden).unwrap();
+        v["images"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| Picture {
+                path: d["path"].as_str().unwrap().to_string(),
+                tokens: d["tokens"].as_u64().unwrap() as usize,
+                vector: d["vector"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|x| x.as_f64().unwrap() as f32)
+                    .collect(),
+            })
+            .collect()
+    })
+}
+
+fn image_bytes(path: &str) -> Vec<u8> {
+    let p = runfiles::Runfiles::create()
+        .expect("runfiles")
+        .rlocation(format!("_main/{path}"))
+        .unwrap_or_else(|| panic!("{path} not in runfiles"));
+    std::fs::read(&p).unwrap_or_else(|e| panic!("read {p:?}: {e}"))
+}
+
+fn open_with_images() -> Embedder {
+    let mut embedder = open(Device::Cpu);
+    embedder
+        .open_images(&runfile("PROJECTOR_RLOC"), IMAGE_TOKENS)
+        .unwrap();
+    embedder
+}
+
+fn embedded(image: Image) -> (Vec<f32>, usize) {
+    match image {
+        Image::Embedded { vector, tokens } => (vector, tokens),
+        Image::NotDecoded { why } => panic!("not decoded: {why}"),
+    }
 }
 
 /// The reference's answers for every text: (docs, queries), in the order
@@ -158,6 +237,108 @@ fn the_vectors_match_the_reference_on_the_cpu() {
         assert_eq!(got.len(), side.vector.len());
         let c = cosine(&got, &side.vector);
         assert!(c > CPU_AGREEMENT, "cosine {c} for {:?}", side.formatted);
+    }
+}
+
+/// How closely the Q8_0 model and projector on llama.cpp's CPU backend
+/// agree with the reference in float32 on an image: 0.9998 or closer on
+/// each of these, scaled up, and 0.9996 on a 2400×1600 photo scaled down,
+/// when the golden was made.
+const CPU_IMAGE_AGREEMENT: f64 = 0.999;
+
+/// An image is cut into as many tokens as the reference cuts it into, its
+/// framing included, and its vector is the reference's.
+#[test]
+fn an_image_is_the_references_tokens_and_vector_on_the_cpu() {
+    let reference = reference_images();
+    let paths: Vec<&str> = reference.iter().map(|p| p.path.as_str()).collect();
+    assert_eq!(paths, images(), "the golden answers every image");
+    let mut embedder = open_with_images();
+    for picture in reference {
+        let (vector, tokens) = embedded(embedder.embed_image(&image_bytes(&picture.path)).unwrap());
+        assert_eq!(tokens, picture.tokens, "{}", picture.path);
+        let c = cosine(&vector, &picture.vector);
+        assert!(c > CPU_IMAGE_AGREEMENT, "cosine {c} for {}", picture.path);
+    }
+}
+
+/// A text and an image share one space: each caption, embedded as a query,
+/// is nearest its own image.
+#[test]
+fn each_caption_is_nearest_its_image() {
+    let mut embedder = open_with_images();
+    let vectors: Vec<Vec<f32>> = images()
+        .iter()
+        .map(|path| embedded(embedder.embed_image(&image_bytes(path)).unwrap()).0)
+        .collect();
+    for (i, caption) in CAPTIONS.iter().enumerate() {
+        let query = embedder.embed(&format::query(caption)).unwrap();
+        let scores: Vec<f64> = vectors.iter().map(|v| cosine(&query, v)).collect();
+        let best = (0..scores.len())
+            .max_by(|&a, &b| scores[a].total_cmp(&scores[b]))
+            .unwrap();
+        assert_eq!(
+            best,
+            i,
+            "{caption:?} scores {scores:?} against {:?}",
+            images()
+        );
+    }
+}
+
+/// An 8×8 lossless WebP. llama.cpp hands WebP to ffmpeg, which this build
+/// leaves out, so it is not decoded, and nothing is run to try.
+const WEBP: &[u8] = &[
+    0x52, 0x49, 0x46, 0x46, 0x1e, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x4c,
+    0x11, 0x00, 0x00, 0x00, 0x2f, 0x07, 0xc0, 0x01, 0x00, 0x07, 0x50, 0x8f, 0x22, 0xd7, 0xa3, 0xff,
+    0x81, 0x88, 0xe8, 0x7f, 0x00, 0x00,
+];
+
+#[test]
+fn bytes_that_are_no_image_it_decodes_are_not_decoded() {
+    let mut embedder = open_with_images();
+    for bytes in [
+        &b"not an image at all"[..],
+        WEBP,
+        &image_bytes(&images()[0])[..200],
+    ] {
+        assert!(
+            matches!(
+                embedder.embed_image(bytes).unwrap(),
+                Image::NotDecoded { .. }
+            ),
+            "{} bytes starting {:?}",
+            bytes.len(),
+            &bytes[..8]
+        );
+    }
+}
+
+/// The rate on images, the TNG three in turn, on every core. Not a check:
+/// run it with `--test_arg=--ignored --test_output=all`.
+#[test]
+#[ignore]
+fn measure_image_rate() {
+    let threads = std::thread::available_parallelism().unwrap().get() as u32;
+    for device in [Device::Cpu, Device::Best] {
+        let mut embedder = Embedder::open(&runfile("EMBED_MODEL_RLOC"), device, threads).unwrap();
+        embedder
+            .open_images(&runfile("PROJECTOR_RLOC"), IMAGE_TOKENS)
+            .unwrap();
+        let images: Vec<Vec<u8>> = images().iter().map(|p| image_bytes(p)).collect();
+        embedded(embedder.embed_image(&images[0]).unwrap());
+        let n = 12;
+        let started = std::time::Instant::now();
+        for i in 0..n {
+            embedded(embedder.embed_image(&images[i % images.len()]).unwrap());
+        }
+        let secs = started.elapsed().as_secs_f64();
+        writeln!(
+            std::io::stderr(),
+            "{device:?}: {threads} threads: {:.2} images/s",
+            n as f64 / secs
+        )
+        .unwrap();
     }
 }
 

@@ -1,5 +1,6 @@
-//! Text to vectors, in process: llama.cpp (`third-party/llama_cpp`) running
-//! a GGUF embedding model, behind a small C shim (`csrc/embedder.cpp`).
+//! Text and images to vectors, in process: llama.cpp (`third-party/llama_cpp`)
+//! running a GGUF embedding model, and its image projector, behind a small C
+//! shim (`csrc/embedder.cpp`).
 //! `tests/parity.rs` holds the vectors against a golden of the model's
 //! reference implementation.
 
@@ -84,6 +85,21 @@ mod ffi {
             tokens: *const i32,
             lens: *const i32,
             n_seqs: i32,
+            out: *mut f32,
+            err: *mut c_char,
+            err_len: usize,
+        ) -> i32;
+        pub fn dl_embedder_open_images(
+            e: *mut Embedder,
+            mmproj_path: *const c_char,
+            image_tokens: i32,
+            err: *mut c_char,
+            err_len: usize,
+        ) -> i32;
+        pub fn dl_embedder_embed_image(
+            e: *mut Embedder,
+            bytes: *const u8,
+            len: usize,
             out: *mut f32,
             err: *mut c_char,
             err_len: usize,
@@ -432,6 +448,52 @@ impl Embedder {
         Ok(out.chunks(self.dim).map(<[f32]>::to_vec).collect())
     }
 
+    /// Reads the image projector made for this model, onto the model's
+    /// device, so [`Self::embed_image`] can run. Each image is scaled to as
+    /// near `image_tokens` tokens as its shape allows ([`IMAGE_TOKENS`]).
+    pub fn open_images(&mut self, projector: &Path, image_tokens: u32) -> Result<()> {
+        let path = CString::new(projector.as_os_str().as_encoded_bytes())
+            .context("a projector path with a NUL in it")?;
+        let mut err = [0 as c_char; 256];
+        let rc = unsafe {
+            ffi::dl_embedder_open_images(
+                self.raw.as_ptr(),
+                path.as_ptr(),
+                i32::try_from(image_tokens)?,
+                err.as_mut_ptr(),
+                err.len(),
+            )
+        };
+        if rc != 0 {
+            bail!("open {}: {}", projector.display(), message(&err));
+        }
+        Ok(())
+    }
+
+    /// The embedding of one encoded image, in the same space as a text's.
+    pub fn embed_image(&mut self, bytes: &[u8]) -> Result<Image> {
+        let mut out = vec![0f32; self.dim];
+        let mut err = [0 as c_char; 256];
+        let rc = unsafe {
+            ffi::dl_embedder_embed_image(
+                self.raw.as_ptr(),
+                bytes.as_ptr(),
+                bytes.len(),
+                out.as_mut_ptr(),
+                err.as_mut_ptr(),
+                err.len(),
+            )
+        };
+        match rc {
+            -2 => Ok(Image::NotDecoded { why: message(&err) }),
+            n if n > 0 => Ok(Image::Embedded {
+                vector: out,
+                tokens: usize::try_from(n)?,
+            }),
+            _ => bail!("embed an image of {} bytes: {}", bytes.len(), message(&err)),
+        }
+    }
+
     pub fn embed_tokens(&mut self, tokens: &[i32]) -> Result<Vec<f32>> {
         let mut out = vec![0f32; self.dim];
         let mut err = [0 as c_char; 256];
@@ -451,6 +513,22 @@ impl Embedder {
         Ok(out)
     }
 }
+
+/// What one image came to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Image {
+    /// Its embedding, as the model's pooling leaves it, and the tokens it
+    /// was evaluated as: the image's own and the five that frame it.
+    Embedded { vector: Vec<f32>, tokens: usize },
+    /// Bytes llama.cpp does not decode as an image (it reads JPEG, PNG, GIF
+    /// and BMP), and its reason.
+    NotDecoded { why: String },
+}
+
+/// The tokens an image is scaled to, as near as its shape allows: the
+/// reference processor's `max_soft_tokens`. Its vectors are made at this
+/// budget, so another would be another vector (README.md § "Images").
+pub const IMAGE_TOKENS: u32 = 280;
 
 /// The model's tokenizer alone, read from the model file without its
 /// weights: what the chunker counts its budget in, where nothing is

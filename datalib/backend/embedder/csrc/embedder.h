@@ -80,6 +80,20 @@ int32_t dl_embedder_embed(dl_embedder *e, const int32_t *tokens, int32_t n, floa
 int32_t dl_embedder_embed_seqs(dl_embedder *e, const int32_t *tokens, const int32_t *lens,
                                int32_t n_seqs, float *out, char *err, size_t err_len);
 
+// Reads the image projector (an mmproj GGUF) made for this embedder's
+// model, onto the embedder's device. Every image is scaled, up or down,
+// to as near image_tokens tokens as its shape allows. 0 on success, -1
+// with the reason in err.
+int32_t dl_embedder_open_images(dl_embedder *e, const char *mmproj_path, int32_t image_tokens,
+                                char *err, size_t err_len);
+
+// The pooled embedding of one encoded image, n_embd floats into out.
+// Returns the count of tokens it was evaluated as (more than 0); -2 when
+// the bytes are not an image this build decodes (it reads JPEG, PNG, GIF
+// and BMP); -1 on any other failure. The reason is in err either way.
+int32_t dl_embedder_embed_image(dl_embedder *e, const uint8_t *bytes, size_t len, float *out,
+                                char *err, size_t err_len);
+
 #ifdef __cplusplus
 }
 #endif

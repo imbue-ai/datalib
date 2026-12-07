@@ -15,7 +15,7 @@ works" and [`index_management.md`](plans/index_management.md).
 | the search box's grammar, with no table in it | `query/` (`datalib_query`) |
 | the keys a grid takes, the SQL they become, the repo that runs it | `unified_grid_and_search_index/` |
 | the keyword index, the chunks and the vectors | `search_index/` |
-| text to vectors | `embedder/` ([README](../../datalib/backend/embedder/README.md)) |
+| text and images to vectors | `embedder/` ([README](../../datalib/backend/embedder/README.md)) |
 | a request, from its query to its answer | `applets/src/unified_grid_and_search_index/` |
 | the writers | `etl/render/src/grid_index.rs` for the grid index, `search_index/src/store.rs` for the words in it, `datalib_step` for each source's `embed` |
 

@@ -1,11 +1,12 @@
-# `datalib_embedder`: text to vectors
+# `datalib_embedder`: text and images to vectors
 
 The embedder runs the search model, EmbeddingGemma 2's text model (Q8_0,
 the file `datalib-step pull-models` puts in place), through llama.cpp
-(`third-party/llama_cpp`) behind a small C shim (`csrc/embedder.cpp`).
-`tests/parity.rs` holds its tokens and vectors against a golden of the
-model's reference implementation, Google's release run in float32
-(`scripts/embeddinggemma2_golden.py`).
+(`third-party/llama_cpp`) behind a small C shim (`csrc/embedder.cpp`),
+and with the model's image projector it puts an image in the same space
+(§ "Images"). `tests/parity.rs` holds its tokens and vectors against a
+golden of the model's reference implementation, Google's release run in
+float32 (`scripts/embeddinggemma2_golden.py`).
 What the search does with the vectors is in
 [`../search_index/README.md`](../search_index/README.md).
 
@@ -105,6 +106,43 @@ having no GPU, is in § "Measured by hand".
   (`.bazelrc`'s `--test_env`), since several of them share CI's four
   cores; the steps and applets a test starts inherit it
   (`datalib_env::hands_down`).
+
+## Images
+
+These are checked by `//datalib/backend/embedder:parity_test`, against
+the reference's answers for three made-up TNG images (a JPEG, a palette
+PNG and a GIF), rather than by `embedding_facts`.
+
+- **An image needs the projector beside the model.** `open_images` reads
+  `mmproj-embeddinggemma-2-Q8_0.gguf` (`datalib_runtime::models::
+  IMAGE_PROJECTOR`, 555 MB) onto the embedder's device; `embed_image`
+  then takes an image's encoded bytes. A text embed never loads it.
+- **JPEG, PNG, GIF and BMP are decoded**, by llama.cpp's bundled
+  stb_image. Anything else, WebP, HEIC and AVIF among it, comes back as
+  `Image::NotDecoded`, with nothing run to try (llama.cpp would hand
+  WebP to ffmpeg, which this build leaves out).
+- **Every image is scaled, up or down, to fill 280 tokens**
+  (`IMAGE_TOKENS`, the reference processor's `max_soft_tokens`), its
+  sides kept in proportion and cut to multiples of 48 pixels: 480×300
+  becomes 273 image tokens, 200×120 becomes 252. With the four that
+  frame it (BOS, the image's begin and end, EOS) the input is the
+  reference's to the token. Upstream llama.cpp sizes it otherwise;
+  `third-party/llama_cpp/README.md` has the patch.
+- **The image and its framing are one call**, as a text's tokens are:
+  the model attends both ways, so the framing pooled apart from the
+  image would give another vector.
+- **An image's vector is the reference's**, to a cosine over 0.9998 on
+  the CPU (0.9996 on a 2400×1600 image scaled down, checked by hand).
+  On Metal and on CUDA it has not been measured: CI has neither, and
+  `gpu_check` compares text alone.
+- **An image costs about 10 s on four CPU cores** (a 4-vCPU x86 VM,
+  `measure_image_rate` in `tests/parity.rs`): the projector's encoder
+  reads 2,520 patches through about 550 million weights. That is about
+  a thousand times a chunk of text's cost there. No GPU figure has been
+  taken.
+- **A text and an image share one space**: a caption embedded as a
+  query is nearest its own image of the three, about 0.73 against
+  about 0.57 for the others.
 
 ## Exit
 

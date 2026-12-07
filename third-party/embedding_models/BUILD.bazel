@@ -10,13 +10,17 @@
 # e2e test, run on the CI runner itself, so its fixture carries the
 # embedding model alone.
 #
-# Three pins; one is used:
+# Four pins; two are used:
 #
 #   embeddinggemma        EmbeddingGemma 2's text model: every embed and
 #                         every search by meaning
 #                         (`//datalib/backend/embedder`): the `embed`
 #                         step, the fixture's vectors, the applet
 #                         embedding a query.
+#   embeddinggemma_vision its image projector: what turns an image into
+#                         input the text model reads, so an image's
+#                         vector is in the same space as a text's
+#                         (`//datalib/backend/embedder:parity_test`).
 #   query-expansion 1.7B  nothing; a model qmd 2.8.3 could load.
 #   qwen3-reranker        nothing; likewise.
 #
@@ -62,6 +66,13 @@ MODELS = [
         "6ea3e3a309d12a4779cfda98b8c19800d2d5da71",
         "embeddinggemma-2-Q8_0.gguf",
         "2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09135",
+    ),
+    (
+        "embeddinggemma_vision",
+        "ggml-org/embeddinggemma-2-GGUF",
+        "6ea3e3a309d12a4779cfda98b8c19800d2d5da71",
+        "mmproj-embeddinggemma-2-Q8_0.gguf",
+        "0531309472a6bc6f4b146c3736eee7795ec9db1903c25490d3c937490cef6dd8",
     ),
     (
         "query_expansion",

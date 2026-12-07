@@ -105,7 +105,10 @@ http_archive(
     strip_prefix = "llama.cpp-b12418",
     build_file = "//third-party/llama_cpp:llama_cpp.BUILD",
     patch_args = ["-p1"],
-    patches = ["//third-party/llama_cpp:ggml_barrier_sleeps.patch"],
+    patches = [
+        "//third-party/llama_cpp:ggml_barrier_sleeps.patch",
+        "//third-party/llama_cpp:mtmd_gemma_image_size.patch",
+    ],
 )
 
 # NVIDIA's CUDA toolkit for llama.cpp's CUDA backend on Linux x86_64

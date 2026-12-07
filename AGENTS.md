@@ -375,7 +375,7 @@ datalib/
                    inference cache: each document's chunks keyed by their
                    prompt's hash, and the vectors, holding no text
                    (search_index/README.md).
-    embedder/      text to vectors in process: llama.cpp
+    embedder/      text and images to vectors in process: llama.cpp
                    (third-party/llama_cpp) behind a small C shim, on
                    Metal on a mac, CUDA as a module on gnu Linux. Tested
                    against a golden of the model's reference
