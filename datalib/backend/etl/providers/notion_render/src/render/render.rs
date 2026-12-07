@@ -430,6 +430,7 @@ pub fn unmirrored_pages(stanza: &str, tree: &HashMap<String, TreeRow>) -> Vec<Re
                 contact: None,
                 filings: Vec::new(),
                 photos: Vec::new(),
+                images: Vec::new(),
                 problems,
             })
         })
@@ -521,6 +522,7 @@ pub fn render_notion(
             contact: None,
             filings: Vec::new(),
             photos: Vec::new(),
+            images: Vec::new(),
             problems: doc.problems.clone(),
         })?;
         summary.render_units.push(RenderUnit {
@@ -574,6 +576,7 @@ pub fn render_notion(
             contact: None,
             filings: Vec::new(),
             photos: Vec::new(),
+            images: Vec::new(),
             problems: doc.problems.clone(),
         })?;
         summary.render_units.push(RenderUnit {

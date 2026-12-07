@@ -70,6 +70,10 @@ the store holds at that thing in the library (`src/render/links.rs`):
   ([`../markdown/INGEST.md`](../markdown/INGEST.md)). `![[picture.png|300]]`
   sizes the picture in Obsidian, so the `300` is not taken for its alt
   text. `![[Note]]` (a note shown inside another) becomes a link to it.
+  The note's document carries each image its links name, by the BLAKE3
+  its bytes are kept under, in `row_images`, for its source's
+  `embed_images` (`docs/dev/datalib_nodes.md`); an image whose bytes are not
+  stored is not carried.
 
 Both are made from paths under the folder, so a page does not change
 when the folder or the library is moved.
@@ -99,14 +103,16 @@ A note's render unit is its path, and it reads two rows: its own
 paths whose rows the diff since the cursor names, and the ones the
 render driver found stale (a new scan root makes every note stale).
 
-Which file a link finds by name depends on which files there are, so a
-note or an image that was added or removed renders again every note
-whose text holds its name without its extension, letters in either
-case, with its spaces written as spaces or as `%20`
-(`markdown.list_notes_mentioning`, a scan of every note's text that runs
-only when a file came or went). A note or an image whose bytes changed
-renders none but itself: a link's address is a path, whatever the file
-holds. Pinned by `a_file_that_comes_or_goes_renders_the_notes_that_name_it`. A
+Which file a link finds by name depends on which files there are, and
+a note carries each image it names by its bytes' hash, so an image that
+was added, removed or changed, or a note that was added or removed,
+renders again every note whose text holds its name without its
+extension, letters in either case, with its spaces written as spaces or
+as `%20` (`markdown.list_notes_mentioning`, a scan of every note's text
+that runs only when a file came, went or, for an image, changed). A
+note whose bytes changed renders none but itself: a link's address is a
+path, whatever the file holds. Pinned by
+`a_file_that_comes_or_goes_renders_the_notes_that_name_it`. A
 path it was asked for that has no row any more is passed to
 `declare_empty`, so its document is deleted. Pinned by
 `an_edit_a_move_and_a_delete_render_only_those_notes` in

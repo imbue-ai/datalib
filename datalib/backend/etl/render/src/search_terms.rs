@@ -594,6 +594,7 @@ mod tests {
             contact: None,
             filings: Vec::new(),
             photos: Vec::new(),
+            images: Vec::new(),
             problems: Vec::new(),
         }
     }

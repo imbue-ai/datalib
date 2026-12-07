@@ -25,6 +25,7 @@ rust_library(
         "src/diff_status.rs",
         "src/contact_records.rs",
         "src/source_photos.rs",
+        "src/row_images.rs",
         "src/plain_text.rs",
     ],
     crate_name = "datalib_schema",

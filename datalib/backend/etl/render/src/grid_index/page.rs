@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use anyhow::{bail, Context, Result};
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_schema::datalib_nodes::DatalibNode;
+use datalib_schema::row_images::RowImage;
 use datalib_sql::values::fetch as values;
 use datalib_sql::{sql, sql_id};
 use sqlx::{Row, SqliteConnection};
@@ -190,6 +191,7 @@ async fn apply_run(write_lock: &WriteLock, run: &[&RenderedDocument]) -> Result<
     put_filings(conn, kept, &documents).await?;
     put_contacts(conn, store, kept, &documents).await?;
     put_photos(conn, kept, &documents).await?;
+    put_images(conn, kept, &documents).await?;
     put_documents(conn, store, kept, &documents).await?;
     for md in kept {
         write_lock.note_written(&md.document_uuid);
@@ -581,6 +583,47 @@ async fn put_photos(
     )
     .await
     .context("insert source photos")?;
+    Ok(())
+}
+
+async fn put_images(
+    conn: &mut SqliteConnection,
+    kept: &[&RenderedDocument],
+    documents: &str,
+) -> Result<()> {
+    sql!(
+        "etl.render.grid.delete_row_images_of_page",
+        "DELETE FROM row_images WHERE document_uuid IN (SELECT value FROM json_each(?))"
+    )
+    .query()
+    .bind(documents)
+    .execute(&mut *conn)
+    .await
+    .context("delete prior row images")?;
+    let images: Vec<(&RenderedDocument, &RowImage)> = kept
+        .iter()
+        .flat_map(|md| md.images.iter().map(move |i| (*md, i)))
+        .collect();
+    values(
+        conn,
+        sql_id!("etl.render.grid.upsert_row_images"),
+        "INSERT OR REPLACE INTO row_images \
+         (document_uuid, row_uuid, blake3, source_id, blob_step, message_edge, message_ref)",
+        7,
+        "",
+        &images,
+        |q, (md, i)| {
+            q.bind(&md.document_uuid)
+                .bind(&i.row_uuid)
+                .bind(&i.blake3)
+                .bind(&md.source_id)
+                .bind(&i.blob_step)
+                .bind(i.part_of.as_ref().map(|p| p.edge.as_str()))
+                .bind(i.part_of.as_ref().map(|p| p.message.as_str()))
+        },
+    )
+    .await
+    .context("insert row images")?;
     Ok(())
 }
 

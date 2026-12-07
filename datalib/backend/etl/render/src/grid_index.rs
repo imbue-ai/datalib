@@ -490,7 +490,7 @@ async fn record_unreadable_store(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::IntoStaticStr, strum::VariantArray)]
 #[strum(serialize_all = "snake_case")]
 pub enum Part {
-    /// The rows, documents, edges, nodes, filings, photos, the index's
+    /// The rows, documents, edges, nodes, filings, photos, images, the index's
     /// own problems, cursors and terms. Emptying it empties [`Part::Contacts`] too: a
     /// card is kept by its document, and a document the refill no longer
     /// finds would leave its card behind.
@@ -628,8 +628,13 @@ fn indexes() -> impl Iterator<Item = &'static str> {
         .chain(DOCUMENT_LOOKUP_INDEXES.iter().copied())
         .chain(contact_records::INDEXES.iter().copied())
         .chain(step_problems::INDEXES.iter().copied())
-        .chain([AUTHORS_INDEX, AUTHOR_NUMBERS_INDEX])
+        .chain([AUTHORS_INDEX, AUTHOR_NUMBERS_INDEX, ROW_IMAGES_BY_SOURCE])
 }
+
+/// A source's `embed_images` lists the images its rows carry; only the
+/// index's.
+pub const ROW_IMAGES_BY_SOURCE: &str =
+    "CREATE INDEX IF NOT EXISTS row_images_by_source ON row_images (source_id, blake3)";
 
 async fn record_shape(pool: &SqlitePool, shape: &datalib_store_meta::Shape) -> Result<()> {
     datalib_store_meta::write(pool, StoreKind::GridIndex, shape)
@@ -694,6 +699,11 @@ fn grid_ddl() -> impl Iterator<Item = &'static str> {
         .chain(std::iter::once(EDGE_KINDS_DDL))
         .chain(FILINGS_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(SOURCE_PHOTOS_DDL.iter().map(|(_table, ddl)| *ddl))
+        .chain(
+            datalib_schema::row_images::DDL
+                .iter()
+                .map(|(_table, ddl)| *ddl),
+        )
         .chain(PROBLEMS_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(SOURCE_CURSORS_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(std::iter::once(datalib_etl::pin::GENERATION_DDL))
@@ -1432,6 +1442,9 @@ pub struct RenderedDocument {
     /// The photos or videos this document is, as its source describes
     /// them; owned by the document like its contacts.
     pub photos: Vec<NormalizedPhoto>,
+    /// The images its rows carry, each kept in a blob store; owned by
+    /// the document like its photos.
+    pub images: Vec<datalib_schema::row_images::RowImage>,
     /// What render could not do while producing this document: records
     /// dropped, fields nulled, lossy rules that fired. Travels with the
     /// document so the rows and the record of what was lost commit together.
@@ -2883,6 +2896,10 @@ pub(crate) const DELETE_DOCUMENTS: &[Sql] = &[
         "DELETE FROM source_photos WHERE document_uuid IN (SELECT value FROM json_each(?))"
     ),
     sql!(
+        "etl.render.grid.delete_row_images_of_documents",
+        "DELETE FROM row_images WHERE document_uuid IN (SELECT value FROM json_each(?))"
+    ),
+    sql!(
         "etl.render.grid.delete_documents_rows",
         "DELETE FROM documents WHERE document_uuid IN (SELECT value FROM json_each(?))"
     ),
@@ -3372,6 +3389,7 @@ mod write_lock_tests {
             contact: None,
             filings: Vec::new(),
             photos: Vec::new(),
+            images: Vec::new(),
             problems: Vec::new(),
         }
     }
@@ -4325,6 +4343,7 @@ mod source_cursor_tests {
             contact: None,
             filings: Vec::new(),
             photos: Vec::new(),
+            images: Vec::new(),
             problems: Vec::new(),
         }
     }

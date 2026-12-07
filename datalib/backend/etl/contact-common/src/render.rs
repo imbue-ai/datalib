@@ -172,6 +172,7 @@ fn render_one(
         contact: Some(Box::new(with_photo_url(contact))),
         filings,
         photos: Vec::new(),
+        images: Vec::new(),
         problems,
         front: front(profile, doc),
     })

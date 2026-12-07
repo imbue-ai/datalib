@@ -228,11 +228,34 @@ it name its index themselves. One source is synced this way:
 | `library.tar` | every source's raw stores, and the copies of the files the synced sources read |
 | `sql_scans.jsonl` | every statement the sync ran, and whether its plan walks a whole table or index, for `sql_scans_test` |
 
-Three more genrules build the search index over it, in steps that Bazel
+Four more genrules build the search index over it, in steps that Bazel
 can cache apart, because embedding is the slow one:
 `:ingested_tng_search_index` (`search_index.sqlite`,
-`search_prompts.tsv`), `:ingested_tng_vectors` (`vectors.tsv`) and
-`:ingested_tng_inference_cache` (`inference_cache.sqlite`).
+`search_prompts.tsv`), `:ingested_tng_vectors` (`vectors.tsv`),
+`:ingested_tng_inference_cache` (the text's vectors, in
+`text/inference_cache.sqlite`) and `:ingested_tng_pictures`
+(`inference_cache.sqlite`, with the pictures' vectors beside the
+text's).
+
+**The pictures' vectors are checked in**, in
+[`picture_vectors.tsv`](picture_vectors.tsv), one per picture of the
+fixture, keyed by the hash the `embed_images` step files it under.
+Embedding a picture takes seconds on a CPU, and `rendered.tar` changes
+on every build of the fixture (its stamps do), so
+`:ingested_tng_pictures` does not embed: it hands the step's own code
+the checked-in vectors in place of the model's
+(`datalib/backend/datalib_step/lib/tools/fixture_pictures.rs`). It
+fails, naming the command below, when a picture of the fixture has no
+vector in the file, when the file holds one for a picture the fixture
+no longer has, or when the file was embedded with another model than
+the one pinned. After changing a picture, or the pin:
+
+```sh
+bazelisk run //tests/fixtures:picture_vectors.update
+```
+
+`bazelisk test //tests/fixtures:picture_vectors_test` (manual) embeds
+them again and checks the file against what the model makes now.
 [`lay_tng_root.sh`](lay_tng_root.sh) puts all of it together into a
 data root. [`materialize_tng_root.sh`](materialize_tng_root.sh) runs it
 on the files in its runfiles, for `dev_tng`, the Playwright suite and

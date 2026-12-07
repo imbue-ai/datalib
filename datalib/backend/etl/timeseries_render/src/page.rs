@@ -265,6 +265,7 @@ pub fn write_page(
         contact: None,
         filings: Vec::new(),
         photos: Vec::new(),
+        images: Vec::new(),
         problems,
     })
     .with_context(|| format!("on_doc_complete {m_uuid}"))

@@ -897,6 +897,7 @@ dependencies = [
  "hmac",
  "htmd",
  "ignore",
+ "imagesize",
  "indicatif",
  "insta",
  "jiff 0.2.46",
@@ -2060,6 +2061,12 @@ dependencies = [
  "walkdir",
  "winapi-util",
 ]
+
+[[package]]
+name = "imagesize"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "09e54e57b4c48b40f7aec75635392b12b3421fa26fe8b4332e63138ed278459c"
 
 [[package]]
 name = "include_dir"

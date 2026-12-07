@@ -67,6 +67,7 @@ indicatif = "0.18"
 # jiff-tzdb` takes a newer IANA release.
 jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
 kamadak-exif = "0.6"
+imagesize = "0.14"
 libc = "0.2"
 # The one set of SQLite C bindings: bindgen's, made from a real
 # `sqlite3.h`, and the crate sqlx already links (so doltlite, by the

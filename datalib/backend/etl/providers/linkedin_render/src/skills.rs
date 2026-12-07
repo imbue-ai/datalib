@@ -170,6 +170,7 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
             contact: None,
             filings: Vec::new(),
             photos: Vec::new(),
+            images: Vec::new(),
             problems,
             front: front(&doc_id),
         },

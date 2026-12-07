@@ -342,6 +342,7 @@ fn render_one(
         contact: None,
         filings: folders.filings,
         photos: Vec::new(),
+        images: Vec::new(),
         problems,
         front,
     }

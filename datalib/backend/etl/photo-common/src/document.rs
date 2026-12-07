@@ -98,6 +98,7 @@ pub fn document(
         contact: None,
         filings,
         photos: vec![built.photo],
+        images: Vec::new(),
         problems: built.problems,
     }
 }

@@ -419,6 +419,7 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedDocument {
         contact: None,
         filings: Vec::new(),
         photos: Vec::new(),
+        images: Vec::new(),
         problems: Vec::new(),
     }
 }

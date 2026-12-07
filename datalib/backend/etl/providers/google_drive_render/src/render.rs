@@ -183,6 +183,7 @@ pub fn render_doc(
         contact: None,
         filings: tree.filings,
         photos: Vec::new(),
+        images: Vec::new(),
         problems,
     };
     Ok(doc)

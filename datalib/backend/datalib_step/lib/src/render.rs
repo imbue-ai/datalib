@@ -1569,6 +1569,7 @@ mod plan_tests {
                 contact: None,
                 filings: Vec::new(),
                 photos: Vec::new(),
+                images: Vec::new(),
                 problems: Vec::new(),
             })
             .unwrap();
@@ -1909,6 +1910,7 @@ mod stale_tree_tests {
                 contact: None,
                 filings: Vec::new(),
                 photos: Vec::new(),
+                images: Vec::new(),
                 problems: Vec::new(),
             })
             .unwrap();

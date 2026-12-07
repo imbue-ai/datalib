@@ -76,7 +76,10 @@ having no GPU, is in § "Measured by hand".
 ## Devices
 
 - **On a mac, the best device is Metal** (`MTL0`).
-- **The best device agrees with the CPU** to a cosine over 0.999.
+- **The best device agrees with the CPU** to a cosine over 0.999 on
+  this test's texts. Over the TNG fixture's 650 prompts, Metal's worst
+  is 0.99893 (mean 0.99978), with flash attention on or off, so a check
+  of one device's vectors against another's holds them to 0.998.
 
 ## Threads
 
