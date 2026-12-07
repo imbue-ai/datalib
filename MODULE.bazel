@@ -307,6 +307,7 @@ LIGHTROOM_DB_DIFF_COMMIT = "733187a5216ccf631a92969a8fc147a4885353df"
 # the first to publish one have none.
 SAMPLE_LIBRARIES = [
     ("0.59.0", "ba864c2c83a54491ab855939f5878bbff1811e87b5f62887c4a788b5e2c2be84"),
+    ("0.60.0", "9464ce305eef91fdcbd609ffa7f18e58bc94eff8921df40e2cb129f8b6bfe7af"),
 ]
 
 [
