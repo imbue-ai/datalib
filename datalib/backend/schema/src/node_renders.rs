@@ -1,9 +1,7 @@
-// The data nodes a render emitted on their own rather than inside a
-// document: a folder, a label, an account, a channel. Each owns itself
-// as a document owns its rows: its one `data_nodes` row is filed under
-// its own uuid, and a render unit that stops emitting it removes it, as a
-// thread deleted upstream goes. A document is a data node too, with its
-// owner facts in `documents`; these are the ones that are no document.
+// The nodes a render emitted on their own, in no document: a folder, a
+// label, an account, a channel. A render unit that stops emitting one
+// removes it, as a thread deleted upstream goes. A document is a node
+// too, with these facts in `documents`.
 // Held by the render store alone: the grid index writes such a node's
 // grid row when it applies the node, and keeps nothing else of it.
 
@@ -15,7 +13,7 @@ use serde::{Deserialize, Serialize};
 pub const BY_RENDER_UNIT_INDEX: &str = "CREATE INDEX IF NOT EXISTS node_renders_by_render_unit \
      ON node_renders (render_unit_key)";
 
-/// One data node that owns itself, and what a document's `documents` row
+/// One node in no document, and what a document's `documents` row
 /// says of its document: which source and render unit made it, under which
 /// version; and the provider, label and, on a diff group's container,
 /// `diff_status` its grid row is written with, which a document takes from
@@ -23,8 +21,7 @@ pub const BY_RENDER_UNIT_INDEX: &str = "CREATE INDEX IF NOT EXISTS node_renders_
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(table = "node_renders", primary_key = "uuid")]
 pub struct RenderedNodeRow {
-    /// The node's uuid, which its `data_nodes` row is filed under as its
-    /// `owner_uuid`.
+    /// The node's uuid, and its `datalib_nodes` row's.
     #[col(sql = "VARCHAR(96)")]
     pub uuid: String,
     #[col(sql = "VARCHAR(64)")]

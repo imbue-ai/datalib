@@ -212,6 +212,8 @@ async fn each_project_renders_its_sections_tasks_and_comments() {
         kinds,
         [
             "Todoist Project",
+            "Todoist Section",
+            "Todoist Section",
             "Todoist Comment",
             "Todoist Task",
             "Todoist Comment",
@@ -221,7 +223,7 @@ async fn each_project_renders_its_sections_tasks_and_comments() {
     );
     assert_eq!(doc_rows(&refit.rows), 1);
     assert_eq!(refit.rows[0].item_count, Some(5));
-    let comment = &refit.rows[3];
+    let comment = &refit.rows[5];
     assert_eq!(comment.author.as_deref(), Some("Geordi La Forge"));
     assert!(refit.problems.is_empty(), "{:?}", refit.problems);
 
@@ -351,34 +353,19 @@ fn a_task_sits_in_its_section_its_parent_and_its_project() {
     let fleet = ids::project("todoist", "6Fleet").uuid;
     let refit = ids::project("todoist", REFIT).uuid;
     let section = ids::section("todoist", "6SecEngineering").uuid;
-    let data_nodes: Vec<(&str, Option<&str>, bool, bool)> = doc
+    let above_the_tasks: Vec<(&str, Option<&str>, bool)> = doc
         .rows
         .iter()
-        .filter(|r| r.owner_uuid.is_some())
-        .map(|n| {
-            (
-                n.uuid.as_str(),
-                n.parent_uuid.as_deref(),
-                n.read_together,
-                n.is_place,
-            )
-        })
-        .chain(doc.data_nodes.iter().map(|n| {
-            (
-                n.uuid.as_str(),
-                n.parent_uuid.as_deref(),
-                n.read_together,
-                n.is_place,
-            )
-        }))
+        .filter(|r| r.kind == "Todoist Project" || r.kind == "Todoist Section")
+        .map(|n| (n.uuid.as_str(), n.parent_uuid.as_deref(), n.is_place))
         .collect();
-    // The project above is its own document, so this one carries only
-    // its own node, pointing at it.
+    // The project above is its own document, so this one's own row
+    // points at it; the section is a row of this document.
     assert_eq!(
-        data_nodes,
+        above_the_tasks,
         vec![
-            (refit.as_str(), Some(fleet.as_str()), true, true),
-            (section.as_str(), Some(refit.as_str()), false, false),
+            (refit.as_str(), Some(fleet.as_str()), true),
+            (section.as_str(), Some(refit.as_str()), false),
         ]
     );
     assert!(
@@ -390,9 +377,9 @@ fn a_task_sits_in_its_section_its_parent_and_its_project() {
     s.projects.get_mut("6Fleet").unwrap()["is_deleted"] = json!(true);
     let emitted: Vec<_> = render::containers(&s, "todoist")
         .into_iter()
-        .map(|n| (n.owns_itself(), n.uuid, n.parent_uuid))
+        .map(|n| (n.uuid, n.parent_uuid))
         .collect();
-    assert_eq!(emitted, [(true, fleet.clone(), None)]);
+    assert_eq!(emitted, [(fleet.clone(), None)]);
     let by_kind =
         |kind: &str| -> Vec<&DatalibNode> { doc.rows.iter().filter(|r| r.kind == kind).collect() };
     let project_row = by_kind("Todoist Project")[0];
@@ -407,7 +394,12 @@ fn a_task_sits_in_its_section_its_parent_and_its_project() {
     let comment = by_kind("Todoist Comment")[0];
     assert_eq!(comment.parent_uuid.as_deref(), Some(tasks[1].uuid.as_str()));
     for r in &doc.rows[1..] {
-        assert_eq!(r.read_uuid.as_deref(), Some(refit.as_str()), "{}", r.kind);
+        assert_eq!(
+            r.document_uuid.as_deref(),
+            Some(refit.as_str()),
+            "{}",
+            r.kind
+        );
         assert_eq!(r.place_uuid.as_deref(), Some(refit.as_str()), "{}", r.kind);
     }
 }

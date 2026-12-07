@@ -198,7 +198,9 @@ the rows whose source id is that value, and nothing else.
 `datalib_node_id:` takes the id Datalib gave anything in the Library (a
 channel, a thread, a conversation, a page) and keeps it and everything
 under it, over every month of a chat; Keep only on a Name cell writes
-it. A message's own id keeps that message alone.
+it. A message's own id keeps that message, and what is under it where
+something is: a Google Doc comment's id keeps the comment and its
+replies.
 
 `at:` takes a **place** (a channel, a label, a folder, a page with pages
 in it) by its id, or the link its chip copies, and keeps what is

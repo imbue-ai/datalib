@@ -54,9 +54,8 @@ const RANKS: &[(&str, Rank)] = &[
     ("nodes_in_document", Rank::Few),
     ("nodes_by_parent", Rank::Few),
     ("nodes_that_are_places", Rank::Few),
-    ("nodes_of_no_document", Rank::Few),
-    ("nodes_containers_by_name", Rank::Few),
-    ("nodes_containers_by_parent", Rank::Few),
+    ("nodes_outside_documents_by_name", Rank::Few),
+    ("nodes_outside_documents_by_parent", Rank::Few),
     ("nodes_by_h3", Rank::Few),
     // Read by no search, only by name: said to hold more than
     // `nodes_in_document`, whose order a search of a document's rows

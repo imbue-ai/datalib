@@ -2,9 +2,9 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_tree_snapshot.rs
 expression: text
 ---
-WhatsApp Chat "WhatsApp user …0108"  00000000-0000-84f0-8faa-a404dacb63b6 [read] [place]
+WhatsApp Chat "WhatsApp user …0108"  00000000-0000-84f0-8faa-a404dacb63b6 [document] [place]
   WhatsApp Message  0b50e81a-ce00-8ae8-9ea3-15b7547cac96
-WhatsApp Chat "Bridge Crew"  00000000-0000-8891-ab80-dd17e867538b [read] [place]
+WhatsApp Chat "Bridge Crew"  00000000-0000-8891-ab80-dd17e867538b [document] [place]
   WhatsApp Message  0b50e80c-2800-80ba-ad92-7dade4f4d7f3
   WhatsApp Message  0b50e80d-1260-8d9f-acd4-f839b7f89b1b
   WhatsApp Message  0b50e80d-fcc0-8005-909f-857e006cd9de
@@ -22,7 +22,7 @@ WhatsApp Chat "Bridge Crew"  00000000-0000-8891-ab80-dd17e867538b [read] [place]
   WhatsApp Message  0b50e818-0ee0-86db-9aed-bf1f41862b26
   WhatsApp Message  0b50e821-36a0-810a-bbfc-a293d82e4eeb
   WhatsApp Message  0b50e822-2100-8dd0-a802-215b9dc1cc81
-WhatsApp Chat "Data"  00000000-0000-8a99-9206-1d7e42e1b482 [read] [place]
+WhatsApp Chat "Data"  00000000-0000-8a99-9206-1d7e42e1b482 [document] [place]
   WhatsApp Message  0b50e818-f940-8338-a476-1e9f46231681
   WhatsApp Message  0b50e819-e3a0-8671-a627-5f3eb75b189a
   WhatsApp Message  0b50e81a-58d0-88ef-81ea-f65ca9d5aac0
@@ -30,18 +30,18 @@ WhatsApp Chat "Data"  00000000-0000-8a99-9206-1d7e42e1b482 [read] [place]
   WhatsApp Message  0b50e824-e020-8ecb-b5a9-35eefbf82bb8
   WhatsApp Message  0b50e825-ca80-8e35-ad72-cbe36618e2a0
   WhatsApp Message  0b50e828-89a0-8a9d-9f3d-a463599514a5
-WhatsApp Chat "Worf"  00000000-0000-8b1c-9241-3a10a9e8b6d0 [read] [place]
+WhatsApp Chat "Worf"  00000000-0000-8b1c-9241-3a10a9e8b6d0 [document] [place]
   WhatsApp Message  0b50e81b-b860-83fd-88c2-2f8ca4d6ba7d
   WhatsApp Message  0b50e820-4c40-8003-9028-7c0d756b4da2
   WhatsApp Message  0b50e826-b4e0-892d-8929-b5f6418571f3
   WhatsApp Message  0b50e827-9f40-836b-8215-f6d133fab696
 People "People"  00000000-0000-8b53-b80c-0df195d664b4 [place]
-  Contact "William Riker"  00000000-0000-83c4-ab92-3f0a7e9fbe71 [read]
-  Contact "Data"  00000000-0000-84b6-89f5-797c4490cbc1 [read]
-  Contact "Geordi La Forge"  00000000-0000-8570-b2d4-01ddb9a0aaad [read]
-  Contact "Deanna Troi"  00000000-0000-8cc8-ac11-3319a56c424a [read]
-  Contact "Worf"  00000000-0000-8fd1-a5d1-576e1cc4df4e [read]
-WhatsApp Chat "William Riker"  00000000-0000-8d08-85b0-d2533cc3a460 [read] [place]
+  Contact "William Riker"  00000000-0000-83c4-ab92-3f0a7e9fbe71 [document]
+  Contact "Data"  00000000-0000-84b6-89f5-797c4490cbc1 [document]
+  Contact "Geordi La Forge"  00000000-0000-8570-b2d4-01ddb9a0aaad [document]
+  Contact "Deanna Troi"  00000000-0000-8cc8-ac11-3319a56c424a [document]
+  Contact "Worf"  00000000-0000-8fd1-a5d1-576e1cc4df4e [document]
+WhatsApp Chat "William Riker"  00000000-0000-8d08-85b0-d2533cc3a460 [document] [place]
   WhatsApp Message  0b50e813-7b00-8228-997a-4b68f85a4eb0
   WhatsApp Message  0b50e814-6560-8132-8c89-474f38b638c6
   WhatsApp Reaction  0b50e814-8c70-8f37-9055-53f77edad01c

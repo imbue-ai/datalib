@@ -592,7 +592,6 @@ mod tests {
             front: Default::default(),
             edges: Vec::new(),
             contact: None,
-            data_nodes: Vec::new(),
             filings: Vec::new(),
             photos: Vec::new(),
             images: Vec::new(),

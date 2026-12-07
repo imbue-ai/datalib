@@ -17,8 +17,7 @@ pub struct DocumentRow {
     /// Stable identifier for one rendered document. For providers
     /// whose native id maps 1:1 to a rendered document (a Claude
     /// conversation's uuid, a Notion page's id) we reuse it verbatim; for
-    /// sharded renders (Beeper per-period documents) or ts-keyed providers
-    /// (Slack threads) we synthesize a UUIDv5 from the canonical tuple
+    /// ts-keyed providers (Slack threads) we synthesize a UUIDv5 from the canonical tuple
     /// `datalib_nodes.uuid` uses. Must be deterministic so re-ingest is
     /// idempotent.
     #[col(sql = "VARCHAR(96)")]

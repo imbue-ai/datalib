@@ -173,10 +173,9 @@ pub fn render_note(
         .collect();
 
     let mut problems: Vec<ProblemRow> = Vec::new();
-    let node = DataNodeRow::new(&id.uuid, &id.uuid, source_id, crate::kinds::NOTE)
+    let node = DataNodeRow::new(&id.uuid, source_id, crate::kinds::NOTE)
         .named(Some(title.clone()))
-        .upstream(id.entity_kind, id.natural_key.clone(), None)
-        .read_together();
+        .upstream(id.entity_kind, id.natural_key.clone(), None);
     let row = DatalibNode::builder()
         .node(&node)
         .provider(PROVIDER)
@@ -201,7 +200,6 @@ pub fn render_note(
         front,
         edges: Vec::new(),
         contact: None,
-        data_nodes: Vec::new(),
         filings: Vec::new(),
         photos: Vec::new(),
         images,

@@ -1,6 +1,6 @@
 //! A library's tree, a level at a time: the places directly in a place, or
 //! at a source's top, in `(sort_key, uuid)` order, a page past a cursor.
-//! A node is its `datalib_nodes` row, with an `owner_uuid`; every level is read
+//! A node is its `datalib_nodes` row; every level is read
 //! off `nodes_that_are_places`. What else is in a place is searched, by
 //! [`crate::at_node`].
 
@@ -144,7 +144,7 @@ pub const NODE_SQL: Sql = sql!(
          EXISTS (SELECT 1 FROM datalib_nodes b INDEXED BY nodes_that_are_places \
                  WHERE b.parent_uuid = n.uuid AND b.is_place = 1) AS places_below \
      FROM datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 \
-     WHERE n.uuid = ?1 AND n.owner_uuid IS NOT NULL"
+     WHERE n.uuid = ?1"
 );
 
 /// One node and every node above it, its own first, then its parent, up to
@@ -155,11 +155,11 @@ pub const ANCESTORS_SQL: Sql = sql!(
     "WITH RECURSIVE up(uuid, parent_uuid, is_place, source_id, depth) AS ( \
          SELECT uuid, parent_uuid, is_place, source_id, 0 \
          FROM datalib_nodes INDEXED BY sqlite_autoindex_datalib_nodes_1 \
-         WHERE uuid = ?1 AND owner_uuid IS NOT NULL \
+         WHERE uuid = ?1 \
          UNION ALL \
          SELECT n.uuid, n.parent_uuid, n.is_place, n.source_id, up.depth + 1 \
          FROM datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 JOIN up ON n.uuid = up.parent_uuid \
-         WHERE n.owner_uuid IS NOT NULL AND up.depth < 64) \
+         WHERE up.depth < 64) \
      SELECT uuid, is_place, source_id FROM up ORDER BY depth"
 );
 

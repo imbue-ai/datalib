@@ -109,9 +109,9 @@ pub struct DatalibNode {
     pub touched_at: Option<String>,
     /// True on the one row per rendered markdown document that *is* that
     /// document — the thread, the conversation, the PR, the page, the PDF
-    /// — and false on every row inside it. Every row carries a
-    /// `document_uuid`, so this is not "has a document": it is "opening
-    /// this row opens a whole document rather than a place in one". A
+    /// — and false on every other row: exactly the rows whose
+    /// `document_uuid` is their own `uuid`. Opening such a row opens a
+    /// whole document rather than a place in one. A
     /// Browse of a source starts on these rows (`is:document` in the
     /// search bar), and the render store refuses a document with any
     /// number of them other than one.
@@ -161,11 +161,7 @@ pub struct DatalibNode {
     /// on no page.
     #[col(sql = "VARCHAR(40)")]
     pub sort_key: String,
-    /// The nearest container above it that is read together (a thread, a
-    /// chat, a page): what a search groups it under and the viewer opens.
-    #[col(sql = "VARCHAR(96)")]
-    pub read_uuid: Option<String>,
-    /// The nearest container above it that is a place (a channel, a
+    /// The nearest node above it that is a place (a channel, a
     /// mailbox, a workspace): what a person browses or filters by.
     #[col(sql = "VARCHAR(96)")]
     pub place_uuid: Option<String>,
@@ -235,17 +231,15 @@ pub struct DatalibNode {
     /// This is data, and must not be prettified.
     #[col(sql = "VARCHAR(96)")]
     pub upstream_account: Option<String>,
-    /// FK into `documents`: every rendered document gets a row there, and
-    /// every grid row inside that document points at it. Many-to-one,
-    /// because a provider may shard one conversation across documents
-    /// (beeper renders one per period). What a document is served by
-    /// (`/applet/unified_grid_and_search_index/doc/{document_uuid}`), and
-    /// what the index replaces and removes a document's rows by.
-    ///
-    /// NULL only on the row of a data node that is no row of a document
-    /// (`etl/render/src/grid_index/nodes.rs`). A
-    /// document's own rows must name it: the index refuses a document
-    /// holding a row that does not (`grid_index::misfiled`).
+    /// The document this node is read in: itself on a document's own
+    /// row, the document on every row inside one, NULL on a node in no
+    /// document (a channel, a label, a folder). FK into `documents`. What
+    /// a document is served by
+    /// (`/applet/unified_grid_and_search_index/doc/{document_uuid}`), what
+    /// a search groups its rows under, and what the index replaces and
+    /// removes a document's rows by. A document's own rows must name it:
+    /// the index refuses a document holding a row that does not
+    /// (`grid_index::misfiled`).
     #[col(sql = "VARCHAR(96)")]
     pub document_uuid: Option<String>,
     /// How many bytes the thing this row describes occupies. A file's
@@ -309,22 +303,10 @@ pub struct DatalibNode {
     /// the row keeps no other copy of them.
     #[col(sql = "INTEGER")]
     pub h3: Option<i64>,
-    /// Set where the row is a data node, a container other rows sit under
-    /// (`data_nodes::DataNodeRow`): the data node that owns it, which is
-    /// the document that holds it, or the node itself when a render emits
-    /// it on its own (a folder, a label). Null on a row that is no node,
-    /// which is what tells the two apart. A node has one owner, so a store
-    /// refuses a second.
-    #[col(sql = "VARCHAR(96)")]
-    pub owner_uuid: Option<String>,
     /// The key that finds the node by its name, from its kind
     /// (`crate::kinds::NodeKey`): `channel`. Null for most.
     #[col(sql = "VARCHAR(32)")]
     pub search_key: Option<String>,
-    /// The node's children are read together: what a search groups by and
-    /// the viewer opens.
-    #[col(sql = "INTEGER DEFAULT 0")]
-    pub read_together: bool,
     /// A person browses or filters by the node.
     #[col(sql = "INTEGER DEFAULT 0")]
     pub is_place: bool,
@@ -383,7 +365,6 @@ pub const COLUMN_REASONS: &[(&str, ColumnReason)] = {
         ("name", Node),
         ("parent_uuid", Tree),
         ("sort_key", Order),
-        ("read_uuid", Tree),
         ("place_uuid", Tree),
         ("message_index", Order),
         ("preview", Drawn),
@@ -402,9 +383,7 @@ pub const COLUMN_REASONS: &[(&str, ColumnReason)] = {
         ("people", Terms),
         ("image", Drawn),
         ("h3", Range),
-        ("owner_uuid", Node),
         ("search_key", Node),
-        ("read_together", Node),
         ("is_place", Node),
     ]
 };

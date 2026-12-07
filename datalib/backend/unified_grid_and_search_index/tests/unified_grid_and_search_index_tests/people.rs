@@ -97,7 +97,6 @@ fn document(uuid: &str, contact: Option<NormalizedContact>) -> RenderedDocument 
         front: Default::default(),
         edges: Vec::new(),
         contact: contact.map(Box::new),
-        data_nodes: Vec::new(),
         filings: Vec::new(),
         photos: Vec::new(),
         images: Vec::new(),

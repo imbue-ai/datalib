@@ -589,7 +589,7 @@ async fn every_wire_field_survives_the_round_trip() {
     insert_rows(&writer, &[row, org]).await;
     // The chat under an organization, so the nodes above it are read too.
     test_sql!(
-        "UPDATE datalib_nodes SET owner_uuid = uuid, \
+        "UPDATE datalib_nodes SET \
          parent_uuid = iif(uuid = 'row-1', 'org-1701', NULL), \
          search_key = iif(uuid = 'org-1701', 'org', NULL), is_place = (uuid = 'org-1701')"
     )
@@ -766,25 +766,28 @@ async fn every_filter_key_is_served_by_an_index() {
             _ => unserved.push(format!("{q:?} (not served by its location): {plan:?}")),
         }
     }
-    // A key that walks the tree reads the rows under each node off their
-    // parent's index; they come out by node and are sorted after. `at:`
-    // reads a node's own rows and what is filed there off the
-    // document's index.
+    // A key that walks the tree finds its nodes by name among the rows
+    // not inside a document, goes down through those rows alone, and from
+    // a row inside a document down every child. The rows come out by node
+    // and are sorted after. `at:` reads a node's own rows and what is
+    // filed there off the document's index.
     let node = "00000000-0000-4000-8000-000000000001";
-    for q in [
-        "channel:x".to_string(),
-        "subject:x".to_string(),
-        format!("datalib_node_id:{node}"),
-        format!("at:{node}"),
+    let by_name = "nodes_outside_documents_by_name";
+    let walk = ["nodes_outside_documents_by_parent", "nodes_by_parent"];
+    for (q, wanted) in [
+        ("channel:x".to_string(), [&[by_name][..], &walk].concat()),
+        ("subject:x".to_string(), [&[by_name][..], &walk].concat()),
+        (format!("datalib_node_id:{node}"), walk.to_vec()),
+        (format!("at:{node}"), vec!["nodes_in_document"]),
     ] {
         let plan = plan_of(&writer, &q).await;
-        let index = if q.starts_with("at:") {
-            "nodes_in_document"
-        } else {
-            "nodes_by_parent"
-        };
-        if !plan.iter().any(|d| d.contains(&format!("INDEX {index} "))) {
-            unserved.push(format!("{q:?} (not served by {index}): {plan:?}"));
+        for index in wanted {
+            if !plan.iter().any(|d| d.contains(&format!("INDEX {index} "))) {
+                unserved.push(format!("{q:?} (not served by {index}): {plan:?}"));
+            }
+        }
+        if plan.iter().any(|d| d.starts_with("SCAN datalib_nodes")) {
+            unserved.push(format!("{q:?} (reads every row): {plan:?}"));
         }
         for detail in &plan {
             if let Some(rest) = detail.split("INDEX ").nth(1) {

@@ -145,7 +145,7 @@ fn render_book(
     let mut rows: Vec<DatalibNode> = book_datalib_node(source_id, book, &m_uuid, &mut problems)
         .into_iter()
         .collect();
-    let chain = tree::book(source_id, &book.n, &m_uuid, &book_title(&book.n));
+    let chain = tree::book(source_id, &book.n, &book_title(&book.n));
     tree::place(&mut rows, &chain);
     let edges: Vec<EdgeRow> = Vec::new();
 
@@ -162,7 +162,6 @@ fn render_book(
         sections: vec![DocSection::unkeyed(md)],
         edges,
         contact: None,
-        data_nodes: Vec::new(),
         filings: Vec::new(),
         photos: Vec::new(),
         images: Vec::new(),
@@ -239,7 +238,6 @@ fn render_chapter(
         sections,
         edges,
         contact: None,
-        data_nodes: Vec::new(),
         filings: Vec::new(),
         photos: Vec::new(),
         images: Vec::new(),
@@ -657,8 +655,6 @@ mod tests {
         let chapter = ids::chapter("perseus", "1", "1", "perseus-grc2").uuid;
         let section = ids::section("perseus", "1", "1", "1", "perseus-grc2").uuid;
         let book_doc = &docs[0];
-        assert_eq!(book_doc.data_nodes, [], "a document's own node is its row");
-        assert!(book_doc.rows[0].owner_uuid.is_some());
         assert_eq!(book_doc.rows[0].parent_uuid.as_deref(), Some(work.as_str()));
         let mut emitted = Vec::new();
         emit_containers(&parsed, "perseus", &mut |n| {
@@ -685,27 +681,18 @@ mod tests {
             "the work and its edition, each once"
         );
         let ch = &docs[1];
-        let data_nodes: Vec<(&str, Option<&str>, bool, bool)> = ch
-            .rows
-            .iter()
-            .filter(|r| r.owner_uuid.is_some())
-            .map(|n| {
-                (
-                    n.uuid.as_str(),
-                    n.parent_uuid.as_deref(),
-                    n.is_place,
-                    n.read_together,
-                )
-            })
-            .collect();
+        let own = ch.own_node().unwrap();
         assert_eq!(
-            data_nodes,
-            vec![(chapter.as_str(), Some(edition.as_str()), false, true)]
+            (own.uuid.as_str(), own.parent_uuid.as_deref(), own.is_place),
+            (chapter.as_str(), Some(edition.as_str()), false)
         );
         let row = |uuid: &str| ch.rows.iter().find(|r| r.uuid == uuid).unwrap();
         assert_eq!(row(&chapter).parent_uuid.as_deref(), Some(edition.as_str()));
         assert_eq!(row(&section).parent_uuid.as_deref(), Some(chapter.as_str()));
-        assert_eq!(row(&section).read_uuid.as_deref(), Some(chapter.as_str()));
+        assert_eq!(
+            row(&section).document_uuid.as_deref(),
+            Some(chapter.as_str())
+        );
         assert_eq!(row(&section).place_uuid.as_deref(), Some(edition.as_str()));
     }
 

@@ -137,7 +137,6 @@ impl DatalibNode {
         self.kind = node.kind.clone();
         self.name = node.name.clone();
         self.parent_uuid = node.parent_uuid.clone();
-        self.read_uuid = node.read_uuid.clone();
         self.place_uuid = node.place_uuid.clone();
         if !node.sort_key.is_empty() {
             self.sort_key = node.sort_key.clone();
@@ -145,9 +144,7 @@ impl DatalibNode {
         self.upstream_entity_kind = node.upstream_entity_kind.clone();
         self.upstream_id = node.upstream_id.clone();
         self.upstream_account = node.upstream_account.clone();
-        self.owner_uuid = Some(node.owner_uuid.clone());
         self.search_key = node.search_key.clone();
-        self.read_together = node.read_together;
         self.is_place = node.is_place;
     }
 }
@@ -188,15 +185,12 @@ pub struct DatalibNodeBuilder {
     document_uuid: Option<String>,
     parent_uuid: Option<String>,
     sort_key: Option<String>,
-    read_uuid: Option<String>,
     place_uuid: Option<String>,
     byte_size: Option<i64>,
     item_count: Option<i64>,
     image: Option<String>,
     geo: Option<(f64, f64)>,
-    owner_uuid: Option<String>,
     search_key: Option<String>,
-    read_together: bool,
     is_place: bool,
 }
 
@@ -267,7 +261,6 @@ impl DatalibNodeBuilder {
     opt_setter!(upstream_account);
     opt_setter!(document_uuid);
     opt_setter!(parent_uuid);
-    opt_setter!(read_uuid);
     opt_setter!(place_uuid);
 
     /// Upstream's own order among siblings that have no time of their
@@ -278,11 +271,10 @@ impl DatalibNodeBuilder {
         self
     }
 
-    /// Where the row sits in the tree: its parent, and the nearest
-    /// containers above it that are read together and that are a place.
+    /// Where the row sits in the tree: its parent, and the nearest place
+    /// above it.
     pub fn lineage(self, at: &crate::data_nodes::Lineage) -> Self {
         self.parent_uuid(at.parent_uuid.clone())
-            .read_uuid(at.read_uuid.clone())
             .place_uuid(at.place_uuid.clone())
     }
     /// The row of `node`: its uuid, kind, name, place in the tree, upstream
@@ -295,15 +287,12 @@ impl DatalibNodeBuilder {
             kind: node.kind.clone(),
             name: node.name.clone(),
             parent_uuid: node.parent_uuid.clone(),
-            read_uuid: node.read_uuid.clone(),
             place_uuid: node.place_uuid.clone(),
             sort_key,
             upstream_entity_kind: node.upstream_entity_kind.clone(),
             upstream_id: node.upstream_id.clone(),
             upstream_account: node.upstream_account.clone(),
-            owner_uuid: Some(node.owner_uuid.clone()),
             search_key: node.search_key.clone(),
-            read_together: node.read_together,
             is_place: node.is_place,
             ..self
         }
@@ -453,7 +442,6 @@ impl DatalibNodeBuilder {
             name: self.name,
             parent_uuid: self.parent_uuid,
             sort_key,
-            read_uuid: self.read_uuid,
             place_uuid: self.place_uuid,
             message_index: self.message_index,
             preview: preview(&self.body),
@@ -476,9 +464,7 @@ impl DatalibNodeBuilder {
                 .geo
                 .and_then(|(lat, lng)| datalib_h3::locate(lat, lng))
                 .map(datalib_h3::stored),
-            owner_uuid: self.owner_uuid,
             search_key: self.search_key,
-            read_together: self.read_together,
             is_place: self.is_place,
         })
     }

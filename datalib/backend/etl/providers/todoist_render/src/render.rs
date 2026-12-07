@@ -36,7 +36,8 @@ use crate::store::{flag, str_of, uid_of, Store};
 ///     it.
 /// v6: a project's own node names no account, as its row names none.
 /// v7: kinds in Title Case (`Todoist Section`).
-pub const RENDER_VERSION: u32 = 7;
+/// v8: a section is a row of its project's document.
+pub const RENDER_VERSION: u32 = 8;
 
 pub const SOURCE_LABEL: &str = "Todoist";
 
@@ -259,11 +260,10 @@ pub fn build(
     }
 
     let (own, in_project) = project_nodes(&facts, store, inputs);
-    let mut data_nodes = Vec::new();
+    let mut section_nodes = Vec::new();
     let mut in_section: HashMap<&str, Lineage> = HashMap::new();
     for (id, s) in &sections {
         let node = DataNodeRow::new(
-            &facts.id.uuid,
             ids::section(source_id, id).uuid,
             source_id,
             crate::kinds::TODOIST_SECTION,
@@ -277,7 +277,7 @@ pub fn build(
         )
         .under(&in_project);
         in_section.insert(id, in_project.below(&node));
-        data_nodes.push(node);
+        section_nodes.push(node);
     }
     let task_uuids: HashMap<&str, String> = tasks
         .iter()
@@ -322,10 +322,10 @@ pub fn build(
             } else {
                 ""
             };
-            out.sections.push(Section::unkeyed(format!(
-                "## {}{archived}\n\n",
-                escape_name_inline(name)
-            )));
+            out.sections.push(Section::keyed(
+                &ids::section(source_id, sections[at - 1].0).uuid,
+                format!("## {}{archived}\n\n", escape_name_inline(name)),
+            ));
         }
         let open: Vec<&Task> = group.iter().copied().filter(|t| !t.done).collect();
         for (t, depth) in tree(&open) {
@@ -374,7 +374,19 @@ pub fn build(
         .source_url(Some(facts.url.clone()))
         .document_uuid(Some(facts.id.uuid.clone()))
         .build_or_record(source_id, project_id, RENDER_VERSION, &mut problems);
-    rows.splice(0..0, doc_row);
+    let section_rows: Vec<DatalibNode> = section_nodes
+        .iter()
+        .filter_map(|node| {
+            DatalibNode::builder()
+                .node(node)
+                .provider(Provider::Todoist)
+                .source_label(SOURCE_LABEL)
+                .body(node.name.clone().unwrap_or_default())
+                .document_uuid(Some(facts.id.uuid.clone()))
+                .build_or_record(source_id, project_id, RENDER_VERSION, &mut problems)
+        })
+        .collect();
+    rows.splice(0..0, doc_row.into_iter().chain(section_rows));
     RenderedDocument {
         text_hash_blake3: None,
         document_uuid: facts.id.uuid.clone(),
@@ -386,7 +398,6 @@ pub fn build(
         sections: md_sections,
         edges: Vec::new(),
         contact: None,
-        data_nodes,
         filings: Vec::new(),
         photos: Vec::new(),
         images: Vec::new(),
@@ -395,21 +406,18 @@ pub fn build(
     }
 }
 
-/// A project: read together and a place. It owns itself, whether as its
-/// own document or, for one no document is rendered for, emitted once
-/// ([`containers`]); a project below it only says it sits there.
+/// A project: a document and a place, or, for one no document is rendered
+/// for, a node emitted once ([`containers`]); a project below it only
+/// says it sits there.
 fn project_node(source_id: &str, id: &str, name: Option<String>) -> DataNodeRow {
     DataNodeRow::new(
-        "",
         ids::project(source_id, id).uuid,
         source_id,
         crate::kinds::TODOIST_PROJECT,
     )
     .named(name)
     .upstream(ids::KIND_PROJECT, id, None)
-    .read_together()
     .place()
-    .owning_itself()
 }
 
 /// The projects above `project_id`, top first, by id and name; a loop in
@@ -464,7 +472,7 @@ pub const CONTAINERS_READ: &[&str] = &["projects", "items", "completed"];
 
 /// Each project above a rendered one that is no document of its own,
 /// once: one Todoist deleted, or one the store holds no row of. Every
-/// other project is its own document, and owns its node there.
+/// other project is its own document.
 pub fn containers(store: &Store, source_id: &str) -> Vec<DataNodeRow> {
     let documents: HashSet<String> = store
         .project_ids()

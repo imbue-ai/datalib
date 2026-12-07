@@ -114,15 +114,9 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
     skills.sort_by_key(|(_, name)| name.to_lowercase());
 
     // The one document is read together, and each skill sits in it.
-    let node = DataNodeRow::new(
-        &doc_id.uuid,
-        &doc_id.uuid,
-        source_id,
-        crate::kinds::LINKEDIN_SKILLS,
-    )
-    .named(Some(TITLE.to_string()))
-    .upstream(doc_id.entity_kind, doc_id.natural_key.clone(), None)
-    .read_together();
+    let node = DataNodeRow::new(&doc_id.uuid, source_id, crate::kinds::LINKEDIN_SKILLS)
+        .named(Some(TITLE.to_string()))
+        .upstream(doc_id.entity_kind, doc_id.natural_key.clone(), None);
     let in_doc = Lineage::top().below(&node);
     let mut sections = vec![Section::unkeyed(head(&doc_id))];
     let mut rows_out: Vec<DatalibNode> = Vec::new();
@@ -174,7 +168,6 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
             text_hash_blake3: None,
             edges: Vec::new(),
             contact: None,
-            data_nodes: Vec::new(),
             filings: Vec::new(),
             photos: Vec::new(),
             images: Vec::new(),
@@ -262,16 +255,16 @@ mod tests {
             "{diplomacy}"
         );
         assert_eq!(inputs.len(), 2, "both rows declared: {inputs:?}");
-        assert_eq!(doc.data_nodes, []);
-        assert!(doc.rows[0].read_together);
-        assert_eq!(doc.rows[0].owner_uuid.as_ref(), Some(&doc.rows[0].uuid));
         assert_eq!(doc.rows[0].parent_uuid, None);
         for skill in &doc.rows[1..] {
             assert_eq!(
                 skill.parent_uuid.as_deref(),
                 Some(doc.rows[0].uuid.as_str())
             );
-            assert_eq!(skill.read_uuid.as_deref(), Some(doc.rows[0].uuid.as_str()));
+            assert_eq!(
+                skill.document_uuid.as_deref(),
+                Some(doc.rows[0].uuid.as_str())
+            );
         }
     }
 

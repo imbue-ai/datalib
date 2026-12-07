@@ -290,7 +290,7 @@ True on exactly one row per rendered document — the row
 whose `uuid` is the document's `document_uuid` — and false on every
 row inside it. Every row a document carries has a `document_uuid`, so
 this is not "has a document"; it is "opening this row opens a whole
-document rather than a place in one". A container's own row, below, has
+document rather than a place in one". A node in no document, below, has
 none and is not a document. Each renderer says so through
 `DatalibNodeBuilder::is_document`, and a document with any number of them
 other than one fails the render (`document_row` in
@@ -399,57 +399,62 @@ the row's own `uuid`; on an In cell, with the nearest node above, which
 for a row inside a document is that document. `id:` is the row's
 `upstream_id`.
 
-### `parent_uuid`, `sort_key`, `read_uuid`, `place_uuid`: where a row sits
+### `parent_uuid`, `sort_key`, `document_uuid`, `place_uuid`: where a row sits
 
-Every row sits in a tree of **containers**: the chat, thread, channel,
-page, calendar, folder or label it lives in. A container is a **data
-node**, and a document is one kind of data node: one that has markdown.
-A render store holds its source's nodes and the grid index every
-source's, the same way: a node is a `datalib_nodes` row, with four columns
-no other row fills: `owner_uuid`, `search_key`, `read_together` and
-`is_place`. `owner_uuid` is null on a row that is no node, and is what
-tells the two apart. Each node is filed under its **owner**:
+**Every row is a node of one tree.** A row names the node it sits under
+in `parent_uuid`, and any row can have rows under it: a workspace holds
+channels, a channel threads, a thread messages, a message its reactions.
+Two things may be true of a node, and neither depends on the other:
 
-1. **A document owns its own node**: a thread, a chat, a page, a PDF, a
-   photo, under its own uuid.
-2. **A node a render emits on its own owns itself**
-   (`RenderCtx::emit_containers`, `emit_node`): a folder, a label, an
-   account, a Notion database. Its owner record is its `node_renders`
-   row, as a document's is its `documents` row: which source and render
-   unit made it, under which version; and the provider, label and, on a
-   diff group's container, `diff_status` its grid row takes, which a
-   document takes from its own row. Only the render
-   store keeps it: the index writes the node's grid row from it when it
-   applies the node, and keeps nothing else of it. Its render unit removes
-   it by not emitting it again, as a thread deleted upstream goes. `DataNodeRow::owns_itself` says which.
-3. **A document carries no copy of a container above it.** A container
-   is emitted on its own, as above, or is a document of its own (a
-   Notion page, a Todoist project, a Claude project, a contact group's
-   card, a sub-agent's session), and a document's own node is its row,
-   pointing at the one above it; chat-common and contact-common
-   carry no container that owns itself. A container known only from the
-   documents under it (a ChatGPT project, a Claude project the store
-   holds no row of) is listed through an expression index on the raw
-   table, which reads no payload.
+- **It is a document** (`is_document`): opening it shows what it holds as
+  one thing. A thread, a chat, a page, a PDF, a photo.
+- **It is a place** (`is_place`): a person browses to it. A channel, a
+  mailbox, a calendar, a folder.
 
-4. **A node has one owner.** A document may also hold a node that is no
-   document of its own (a Google Doc's comment), but no two owners tell
-   of one node: a node is keyed by its uuid alone. Both a render store
-   and the index refuse a second owner, naming the node and both owners
-   (`grid_index/page.rs`); in the index, which holds every source, that
-   is two sources whose uuid recipe left the source out, and it fails
-   the index build. So does a node one document holds whose uuid is
-   another document's row. Writing a document replaces the node that
-   owns itself under its uuid, and emitting a node replaces the document
-   of its uuid, so a container that turns from one into the other is
-   never held twice.
-5. **A node that is a row of its document is that row.** A document's
-   own node, or a comment thread that is its first comment, is written
-   once, as the row: `DatalibNodeBuilder::node` builds a row from its node,
-   and `DatalibNode::set_node` puts a node on a row already built.
-   `RenderedDocument::data_nodes` holds only the nodes that are none of
-   its rows, and a store refuses a document that carries a node there
-   beside a row of the same uuid (`grid_index/page.rs`).
+A Notion page and a Todoist project are both; a message is neither.
+`document_uuid` names the document a row is read in:
+
+| the row | its `document_uuid` |
+|---|---|
+| a document's own row | its own `uuid` |
+| a row inside a document (a message, a comment, a Todoist section) | that document's `uuid` |
+| a node in no document (a channel, a folder, a label, an account) | NULL |
+
+A render hands each node over in one of two ways, and a node goes one
+way only:
+
+1. **As a row of a document** (`RenderedDocument::rows`).
+   `DatalibNodeBuilder::node` builds a row from a node, so where a row
+   sits and what finds it are written once. The document's record is its
+   `documents` row.
+2. **On its own** (`RenderCtx::emit_containers`, `emit_node`), for a node
+   in no document. Its record is its `node_renders` row, as a
+   document's is its `documents` row: which source and render unit made
+   it, under which version; and the provider, label and, on a diff
+   group's node, `diff_status` its row takes, which a document takes
+   from its own row. Only the render store keeps `node_renders`: the
+   index writes the node's row from it when it applies the node. Its
+   render unit removes it by not emitting it again, as a thread deleted
+   upstream goes.
+
+A document carries no copy of what is above it: its own row points at
+its parent, which is emitted on its own or is a document of its own (a
+Notion page, a Todoist project, a Claude project, a contact group's
+card, a sub-agent's session). A node known only from the documents under
+it (a ChatGPT project, a Claude project the store holds no row of) is
+listed through an expression index on the raw table, which reads no
+payload.
+
+A node is keyed by its uuid alone, so both a render store and the index
+refuse a uuid that is a document's row and also a node emitted on its
+own, naming it (`grid_index/page.rs`); in the index, which holds every
+source, that is two sources whose uuid recipe left the source out, and
+it fails the index build. Writing a document replaces the emitted node
+of its uuid, and emitting a node replaces the document of its uuid, so
+a node that turns from one into the other is never held twice.
+
+A Notion page this source does not mirror, above one it does, is still
+a document: its text says its content is not here.
 
 What a source emits is its own to say, and the choice follows what a
 person sees upstream. Email lists every account and mailbox, an empty
@@ -461,31 +466,32 @@ documents are in, at any depth: a PDF source mirrors the PDFs under a
 root, not every directory beside them, Drive keeps a folder deleted
 upstream, and Notion's `tree` names pages all over a workspace.
 
-`parent_uuid` is the container that holds the row. `sort_key` is how
-it sorts among that container's children: its `created_at` in UTC
+`sort_key` is how a row sorts among its parent's children: its `created_at` in UTC
 unless the source orders children without times, as a page orders its
 blocks, never a position counted by us, so a row that arrives late
 moves none of its siblings. A row with neither has `""`, which sorts
 first; the column is never null, because a page of places is read
 past a `(sort_key, uuid)` pair and a null in that comparison would put
-the place on no page. A container that is also a row of its document (a
-thread, a chat) takes that row's sort key unless its renderer gave it
-one. The Library tree's route lists the places in a place in that
+the place on no page. The Library tree's route lists the places in a place in that
 order ([the route](../user/applets.md#places)), off `nodes_that_are_places`,
 a partial index over the rows with `is_place = 1`, which only the grid
 index has (`data_nodes::TREE_INDEXES`). The keys that walk down the tree
-(`channel:`, `subject:`, `datalib_node_id:`) find the rows whose parent a
-container is off `nodes_by_parent` (`data_nodes::UNDER_INDEXES`).
-Their clause is an `OR` of the row's own uuid and its parent, which
-SQLite answers from two indexes, so it cannot name one;
-`dolt_backend_integration`'s plan test checks it is served. A container is **read together** (what a
-search groups by and the viewer opens: a thread, a chat, a page) or a
-**place** (what a person browses: a channel, a mailbox, a calendar), or
-both; `read_uuid` and `place_uuid` are the nearest container above the
-row of each kind, so grouping by either is one column. A place lives in a
-place, and in one only. Besides its parent, a document or a container
-read together may be filed under others, an email thread under each of
-its labels: those are `node_filings` rows, and a place has none.
+(`channel:`, `subject:`, `datalib_node_id:`) take any node: a channel, a
+thread, a Google Doc's comment. From the nodes a key names, the walk
+goes down through the rows that are not inside a document (a document's
+own row, or a node in no document) off `nodes_outside_documents_by_parent`,
+a partial index over those rows alone, so it never visits a document's
+messages one by one; from a row inside a document it goes down every
+child, off `nodes_by_parent`. A row answers when the walk reached it or
+its document (`unified_grid_and_search_index/src/under_node.rs`,
+`data_nodes::UNDER_INDEXES`); `dolt_backend_integration`'s plan test
+names the index each part reads.
+
+`place_uuid` is the nearest place above the row, so grouping by place is
+one column, as grouping by document is. A place lives in a place, and in
+one only. Besides its parent, a document may be filed under other
+nodes, an email thread under each of its labels: those are
+`node_filings` rows, and a place has none.
 
 A document's items have two orders, and they need not agree:
 
@@ -508,22 +514,14 @@ reads these: the rows whose `place_uuid` the node is, those in what is
 filed under it, and its own document when it is one, off
 `nodes_by_place` and `nodes_in_document` alone.
 
-**Every container is a row.** Most are already a document's row: a
-thread or a chat is the document that holds its messages, under the
-same uuid, and that row carries the node's four columns. The rest (a
-Slack channel or workspace, an email label or account, a folder, a
-project, a calendar, an address book) get a row of their own, one per
-container: its `kind`, its `name`, its place in the tree and its
-upstream id, and no author, time or text
-(`etl/render/src/grid_index/nodes.rs`). The render store writes it with
-the document that holds the node, or when the node is emitted on its
-own, and the `unified_grid_and_search_index` step copies it into the
-index. A node that owns itself takes the `provider` and `source_label`
-its `node_renders` row gives; a node a document holds takes its owner's
-document row's. Such a row has no `document_uuid`, because it is no
-document's: it is kept while its node is, and deleted with it, by its
-owner (`nodes_of_no_document`, in both stores). So a container's uuid
-opens a row like any other.
+A node in no document (a Slack channel or workspace, an email label or
+account, a folder, a project, a calendar, an address book) has its
+`kind`, its `name`, its place in the tree and its upstream id, and no
+author, time or text (`etl/render/src/grid_index/nodes.rs`). It takes
+the `provider` and `source_label` its `node_renders` row gives. Both
+stores list such rows as one range of `nodes_by_document`, where
+`document_uuid` is NULL, and the `unified_grid_and_search_index` step
+copies them into the index. Its uuid opens a row like any other.
 
 ### `preview`, `body_hash_blake3`
 
@@ -561,7 +559,8 @@ under the group whose render store holds its document. A document that names no 
 (`RenderedDocument::source_id` empty) is refused, and its render fails
 rather than filing rows under nothing. The `source:` filter compares it.
 
-A row names its document by `document_uuid`. The document's markdown is
+A row names its document by `document_uuid`: a document's own row names
+itself, and a node in no document names none. The document's markdown is
 kept in its source's render store under that id, and nowhere else; the
 store refuses a document holding a row of another document (`misfiled`
 in `grid_index.rs`). A search hit names its document by that id and
@@ -624,8 +623,8 @@ modified row `diff_changed_columns` names the columns that differ,
 sorted and `|`-joined. A non-NULL `diff_status` is the one thing that
 says a row came from a diff tree; nothing else about the row changes —
 `provider` is still the source's, so its icon and CSS apply. A
-`removed` row is the earlier render's row as it was. A diff group's
-containers carry it too: the row of each container above a change says
+`removed` row is the earlier render's row as it was. The nodes above a
+change carry it too: the row of each says
 how what lies under it differs, `added` or `removed` when every document
 under it was, `modified` otherwise. The search key
 `change:` reads `diff_status`, off `nodes_by_diff_status`, which covers
