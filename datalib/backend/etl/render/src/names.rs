@@ -288,6 +288,7 @@ mod tests {
             exposure: Exposure::default(),
             rating: None,
             pick: None,
+            favorite: false,
             color_label: None,
             keywords: Vec::new(),
             people: Vec::new(),
