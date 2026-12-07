@@ -4,8 +4,10 @@
 //
 // Reads `{"hash","prompt"}` lines on stdin and cuts them into slices; runs
 // each slice through `embed-prompts` in a Modal Sandbox of its own, a few
-// at once. On stdout, as each Sandbox returns: the `{"hash","vector","cut"}`
-// lines it brought back; for the prompts of a slice still missing after a
+// at once. On stdout, as each Sandbox returns: the
+// `{"hash","vector","cut","model"}` lines it brought back, `model` as
+// `embed-prompts` named it (null where it named none), for the step to
+// check against its own; for the prompts of a slice still missing after a
 // second Sandbox, one `{"failed":[…],"error":…}`; as each Sandbox ends,
 // `{"sandbox_ms":…,"ok":<bool>}`, its life from when Modal placed it to its
 // end, what Modal bills; or, when nothing could start, one `{"fatal":…,"sign_in":<bool>}`
@@ -298,7 +300,7 @@ async function handle(n, lines) {
     try {
       const { rows, sandboxId, secs } = await runSandbox(n, pending);
       for (const row of rows) {
-        await emit({ hash: row.hash, vector: row.vector, cut: row.cut });
+        await emit({ hash: row.hash, vector: row.vector, cut: row.cut, model: row.model ?? null });
       }
       const came = new Set(rows.map((r) => r.hash));
       const sent = pending.length;

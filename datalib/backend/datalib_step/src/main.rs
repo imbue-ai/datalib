@@ -268,8 +268,9 @@ enum Cmd {
     },
     /// Utility (not a pipeline step): embed prompts read from stdin, one
     /// `{"hash", "prompt"}` JSON object a line, and write one
-    /// `{"hash", "vector", "cut"}` object a line to stdout, in order,
-    /// through the embedder the `embed` step uses. Needs no data root.
+    /// `{"hash", "vector", "cut", "model"}` object a line to stdout, in
+    /// order, through the embedder the `embed` step uses; `model` is the
+    /// key the inference cache files the vector under. Needs no data root.
     EmbedPrompts {
         /// The model's directory, put in place as `pull-models` does;
         /// default is the same shared cache.
@@ -1161,12 +1162,20 @@ fn embed_prompts_cli(
     batching: Option<datalib_embedder::Batching>,
 ) -> anyhow::Result<usize> {
     let open = move || {
-        let model = match model {
-            Some(file) => file,
+        // The pinned model is sha256-verified as it is put in place; a file
+        // named by path is hashed here, so its key says what it is.
+        let (model, key) = match model {
+            Some(file) => {
+                let key = embed_prompts::key_of_file(&file)?;
+                (file, key)
+            }
             None => {
                 let dir = models_dir.unwrap_or_else(datalib_embedding_models::shared_models_dir);
                 index_steps::ensure_embed_model(&dir, datalib_embedding_models::Fetch::from_env())?;
-                search_index::model_file(&dir)
+                (
+                    search_index::model_file(&dir),
+                    datalib_search_index::model_key(),
+                )
             }
         };
         let device = if cpu {
@@ -1186,7 +1195,10 @@ fn embed_prompts_cli(
             b.prompts,
             b.tokens
         );
-        Ok(e)
+        Ok(embed_prompts::Loaded {
+            embedder: e,
+            model: key,
+        })
     };
     let stdin = std::io::stdin().lock();
     let stdout = std::io::stdout().lock();

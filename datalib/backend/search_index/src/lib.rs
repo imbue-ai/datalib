@@ -44,7 +44,13 @@ pub fn model_key() -> String {
 }
 
 fn key_of(model: &datalib_runtime::models::PinnedModel) -> String {
-    format!("{}@{}", model.file, model.sha256)
+    model_key_of(model.file, model.sha256)
+}
+
+/// The key of a model file by its name and sha256, in [`model_key`]'s
+/// shape: what `datalib-step embed-prompts` names on each vector it makes.
+pub fn model_key_of(file: &str, sha256: &str) -> String {
+    format!("{file}@{sha256}")
 }
 
 /// What the inference cache files an image's vector under: the text model,

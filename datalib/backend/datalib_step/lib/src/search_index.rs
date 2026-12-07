@@ -549,6 +549,9 @@ struct FromModal {
     failed: usize,
     first_error: Option<String>,
     fatal: Option<(String, bool)>,
+    /// Why a vector was refused: it came from another model than
+    /// this build's. The first one ends the run.
+    wrong_model: Option<String>,
 }
 
 /// Every owed chunk sent to Modal through the driver (`crate::modal`):
@@ -633,7 +636,18 @@ async fn embed_on_modal(
             match serde_json::from_str::<Reply>(&line)
                 .with_context(|| format!("the Modal driver said {:.200}", line))?
             {
-                Reply::Vector { hash, vector, cut } => {
+                Reply::Vector {
+                    hash,
+                    vector,
+                    cut,
+                    model: made_by,
+                } => {
+                    if let Err(why) = modal::check_model(made_by.as_deref(), &model, &options.image)
+                    {
+                        from.wrong_model = Some(why);
+                        modal::interrupt(&child);
+                        break;
+                    }
                     from.truncated += usize::from(cut);
                     batch.push((hash, vector));
                 }
@@ -696,6 +710,9 @@ async fn embed_on_modal(
             ));
         }
         bail!("the Modal driver could not start: {fatal}");
+    }
+    if let Some(why) = from.wrong_model {
+        bail!(why);
     }
     let done = Done {
         owed,
@@ -1582,11 +1599,17 @@ mod tests {
             options.reach_ms = 40;
             options.offline_ms = 40;
             let root = self.root.clone();
-            let mut env: Vec<(String, String)> = env
-                .iter()
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect();
-            env.push(("FAKE_MODAL_LOG".into(), self.log.display().to_string()));
+            // The model this build files under, unless the test's `env`
+            // names another: a later variable wins.
+            let env: Vec<(String, String)> = [(
+                "FAKE_EMBED_MODEL",
+                datalib_search_index::model_key().as_str(),
+            )]
+            .iter()
+            .chain(env)
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .chain([("FAKE_MODAL_LOG".into(), self.log.display().to_string())])
+            .collect();
             Modal {
                 threshold,
                 sign_in: Box::new(move || SignIn {
@@ -1934,6 +1957,43 @@ mod tests {
             "the error says what the run spent: {err}"
         );
         assert_eq!(unembedded(root, GROUP).await, 2);
+    }
+
+    /// A Sandbox whose `embed-prompts` loaded another model than the one
+    /// this build files vectors under, as the last release's image does for
+    /// a build of main after the pin moved, or that names no model, as an
+    /// image from before replies named one does, is refused: the run fails
+    /// naming both, and not one of its vectors is cached under this build's
+    /// model, where search would read it as this model's.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_sandbox_with_another_model_is_refused_and_caches_nothing() {
+        let old = &datalib_runtime::models::KEPT_EMBED_MODELS[0];
+        let old_key = format!("{}@{}", old.file, old.sha256);
+        let wanted = datalib_search_index::model_key();
+        assert_ne!(old_key, wanted, "the kept model is another model");
+        for (said, says) in [(old_key.as_str(), old_key.as_str()), ("", "named no model")] {
+            let td = tempfile::tempdir().unwrap();
+            let root = td.path();
+            five_docs(root).await;
+            let fake = FakeModal::new();
+            let err = embed_with(
+                root,
+                GROUP,
+                four_bytes,
+                never_opened,
+                Some(fake.modal(0, true, &[("FAKE_EMBED_MODEL", said)])),
+                &Progress::noop(),
+                &StopFlag::new(),
+            )
+            .await
+            .unwrap_err();
+            let err = format!("{err:#}");
+            for want in [says, wanted.as_str(), modal::IMAGE_ENV] {
+                assert!(err.contains(want), "{said:?}: wants {want}: {err}");
+            }
+            assert_eq!(unembedded(root, GROUP).await, 5, "{said:?}");
+            assert!(cached(root).await.is_empty(), "{said:?}");
+        }
     }
 
     /// A Sandbox that hands back only part of a slice, with no error, as a

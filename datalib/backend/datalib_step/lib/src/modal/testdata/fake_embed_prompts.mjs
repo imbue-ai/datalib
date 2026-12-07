@@ -1,10 +1,16 @@
 // A stand-in for `datalib-step embed-prompts` in the fake Modal's
 // Sandboxes: each `{"hash","prompt"}` line gets the vector
-// [prompt length, 1], in order.
+// [prompt length, 1], in order, filed under the model FAKE_EMBED_MODEL
+// names. FAKE_EMBED_MODEL set but empty answers with no model at all, as
+// an `embed-prompts` from before replies named one does.
 import { createInterface } from "node:readline";
+
+const model = process.env.FAKE_EMBED_MODEL;
 
 for await (const line of createInterface({ input: process.stdin })) {
   if (!line) continue;
   const { hash, prompt } = JSON.parse(line);
-  process.stdout.write(JSON.stringify({ hash, vector: [prompt.length, 1], cut: false }) + "\n");
+  const reply = { hash, vector: [prompt.length, 1], cut: false };
+  if (model) reply.model = model;
+  process.stdout.write(JSON.stringify(reply) + "\n");
 }

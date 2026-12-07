@@ -71,11 +71,27 @@ NVIDIA GPU would run themselves ([`docker.md`](docker.md) § "The CUDA
 variant"). It holds `datalib-step`, the pinned embedding model, the CUDA
 module and cuBLAS. Each Sandbox runs `datalib-step embed-prompts`
 (`datalib_step/lib/src/embed_prompts.rs`): one `{"hash", "prompt"}` JSON
-object a line on stdin, one `{"hash", "vector", "cut"}` a line on
-stdout, in order and 64 at a time, through the same `datalib_embedder`
+object a line on stdin, one `{"hash", "vector", "cut", "model"}` a line
+on stdout, in order and 64 at a time, through the same `datalib_embedder`
 the local step uses. So the prompts, the hashing and the model are one
 code path wherever they run, and there is no second embedder to keep in
 line with the first.
+
+**Every vector names the model that made it.** `model` is the key the
+inference cache files vectors under, `<file>@<sha256>` of the model
+`embed-prompts` loaded (`datalib_search_index::model_key`). The step
+caches a vector only when that key is its own, since another model's
+vectors have the same 768 numbers and search would read them as this
+model's without a word. The image is the one this build's *version*
+names, and a build of `main` keeps the last release's version until the
+next release bump, so between a change to the pinned model and that
+release the Sandboxes embed with the old model. Such a run fails at the
+first vector from another model, or from an `embed-prompts` that names
+none (every release before this check), ends its Sandboxes and caches
+nothing from them. Its error names the model that came, the one wanted,
+and the two ways on: set `DATALIB_MODAL_IMAGE` to a `-cuda` image built
+from this tree, or take `embed_on_modal_from_n_chunks` out and embed
+here (`modal::check_model`).
 
 **The CUDA module** is llama.cpp's CUDA backend, `libggml-cuda.so`,
 built by Bazel (`third-party/llama_cpp/llama_cpp.BUILD`, with NVIDIA's
@@ -153,7 +169,9 @@ step's side is `datalib_step/lib/src/modal.rs` and `embed_on_modal` in
   line that answers a prompt of the slice is kept, each prompt once.
   The prompts still missing go to a second Sandbox; what is missing after
   that is reported as failed, and the run fails saying how many, with
-  what came back already cached.
+  what came back already cached. The driver passes each line's `model`
+  through, and the step refuses the run at a vector whose model is not
+  its own (above, § "What runs there").
 - **A Sandbox that does not answer is asked again, not replaced.** The
   SDK retries one call for about ten seconds (ten tries from 10 ms,
   doubling), then throws "The Sandbox is unavailable" for a Sandbox that
@@ -239,6 +257,10 @@ JavaScript SDK cannot reach (#1815).
   sign in or raise the threshold (`modal::not_signed_in`). It does not
   quietly embed here, which would cost the hours the person chose not to
   spend.
+- On a build between releases whose pinned model is not the last
+  release's, a run over the threshold fails, naming both models, and
+  caches nothing from Modal. A release build, whose image is its own,
+  never sees this.
 - A search reads these vectors as any other. Vectors from a GPU and from
   a Mac differ in the last digits, as Metal's and the CPU's do.
 
