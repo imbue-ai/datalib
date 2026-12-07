@@ -73,7 +73,7 @@ pub const ENTITY_KIND_CONVERSATION: &str = "conversation";
 /// v32: kinds in Title Case; a chat's name is kept to one line.
 /// v33: a name the cut shortened keeps its whole line as the front
 /// matter's `title`.
-pub const LAYOUT_VERSION: u32 = 33;
+pub const LAYOUT_VERSION: u32 = 34;
 
 /// What every chat-common provider declares through
 /// `RenderProcessor::render_params`, merged with its own knobs: the
@@ -450,7 +450,7 @@ fn render_one(
     let mut rows = build_datalib_nodes(profile, chat, doc, &chat_title, source_id, &mut problems);
     put_people_and_terms(chat, doc, &mut rows);
     let tree = tree_of(profile, chat, doc, source_id);
-    place_rows(&mut rows, &doc.document_uuid, &tree);
+    place_rows(&mut rows, doc, &tree);
     let edges = reply_edges(doc);
     let images = carried_images(doc, files, &rows);
 
@@ -1134,15 +1134,28 @@ fn filed(chat: &NormalizedChat, md: &str) -> Vec<FilingRow> {
         .collect()
 }
 
-/// The document's own row where the document sits; every other row, a
-/// message or a reaction, inside it.
-fn place_rows(rows: &mut [DatalibNode], document_uuid: &str, tree: &Tree) {
+/// The document's own row where the document sits; every message inside
+/// it, and a reaction under its message. A reaction to a message the
+/// mirror does not hold sits inside the document as a message does.
+fn place_rows(rows: &mut [DatalibNode], doc: &NormalizedDoc, tree: &Tree) {
+    let reacted_to: std::collections::HashMap<&str, &str> = doc
+        .items
+        .iter()
+        .flat_map(|i| {
+            i.reactions
+                .iter()
+                .map(|r| (r.reaction_uuid.as_str(), i.message_uuid.as_str()))
+        })
+        .collect();
     for row in rows {
-        if row.uuid == document_uuid {
+        if row.uuid == doc.document_uuid {
             row.set_node(&tree.own);
             continue;
         }
-        row.parent_uuid = tree.inside.parent_uuid.clone();
+        row.parent_uuid = match reacted_to.get(row.uuid.as_str()) {
+            Some(message) => Some(message.to_string()),
+            None => tree.inside.parent_uuid.clone(),
+        };
         row.place_uuid = tree.inside.place_uuid.clone();
     }
 }
@@ -1696,8 +1709,8 @@ mod tests {
         chat
     }
 
-    /// A chat with nothing above it is its own place; its messages and
-    /// reactions sit in it, and its own row at the top.
+    /// A chat with nothing above it is its own place; its messages sit in
+    /// it, each reaction under its message, and its own row at the top.
     #[test]
     fn a_chat_alone_is_its_own_place() {
         let chat = whole(mk_chat());
@@ -1710,21 +1723,29 @@ mod tests {
         assert_eq!(node.upstream_id.as_deref(), Some("bridge-crew@g.us"));
 
         let mut rows = rows_of(&test_profile(), &chat);
-        place_rows(&mut rows, &doc.document_uuid, &tree);
+        place_rows(&mut rows, doc, &tree);
         let chat_id = Some(chat.chat_uuid.clone());
+        let mut reactions_placed = 0;
         for row in &rows {
             if row.uuid == chat.chat_uuid {
                 assert_eq!(row.parent_uuid, None, "{row:?}");
                 assert!(row.is_place, "{row:?}");
             } else {
+                let reacted_to = doc
+                    .items
+                    .iter()
+                    .find(|i| i.reactions.iter().any(|r| r.reaction_uuid == row.uuid))
+                    .map(|i| i.message_uuid.clone());
                 assert_eq!(
                     (&row.parent_uuid, &row.place_uuid),
-                    (&chat_id, &chat_id),
+                    (&reacted_to.clone().or(chat_id.clone()), &chat_id),
                     "{}",
                     row.uuid
                 );
+                reactions_placed += usize::from(reacted_to.is_some());
             }
         }
+        assert_eq!(reactions_placed, 1);
     }
 
     /// A Slack thread sits in its channel: the channel is the place, so the

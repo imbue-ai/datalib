@@ -515,7 +515,7 @@ mod tests {
         let col = filed_uuid("lr", "AgLibraryCollection", 12);
         let picard = filed_uuid("lr", "AgLibraryKeyword", 4);
         assert_eq!(unders, [kw.as_str(), col.as_str(), picard.as_str()]);
-        assert!(t.filings.iter().all(|f| f.owner_uuid == photo));
+        assert!(t.filings.iter().all(|f| f.document_uuid == photo));
 
         let listed: Vec<String> = containers("lr", &catalog(), Some("Enterprise-D"))
             .into_iter()

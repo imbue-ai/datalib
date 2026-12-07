@@ -1,8 +1,11 @@
 # `datalib_nodes` — the union table behind the grid
 
 The grid shows one row per displayable thing in the mirror: a
-conversation, a message, a content block, a PR, a page, a channel.
-Every source's render writes a denormalized
+conversation, a message, a reaction, a content block, a PR, a page, a
+channel. **Every row is a node**, a message and a reaction as much as a
+channel or a folder: "node" is not a word for the things above the
+messages (§"`parent_uuid`, `sort_key`, `document_uuid`, `place_uuid`:
+where a row sits"). Every source's render writes a denormalized
 projection of its records into one table, **`datalib_nodes`**, and the
 `unified_grid_and_search_index` applet reads it with one query and no
 per-provider branches.
@@ -404,6 +407,8 @@ for a row inside a document is that document. `id:` is the row's
 **Every row is a node of one tree.** A row names the node it sits under
 in `parent_uuid`, and any row can have rows under it: a workspace holds
 channels, a channel threads, a thread messages, a message its reactions.
+A reaction to a message the mirror does not hold (Beeper keeps a
+reaction as its own event) sits under the document, as a message does.
 Two things may be true of a node, and neither depends on the other:
 
 - **It is a document** (`is_document`): opening it shows what it holds as

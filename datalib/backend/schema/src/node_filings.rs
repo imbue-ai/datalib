@@ -12,12 +12,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(
     table = "node_filings",
-    primary_key = "owner_uuid, node_uuid, under_uuid"
+    primary_key = "document_uuid, node_uuid, under_uuid"
 )]
 pub struct FilingRow {
     /// The document that carries this row, and goes with it.
     #[col(sql = "VARCHAR(96)")]
-    pub owner_uuid: String,
+    pub document_uuid: String,
     #[col(sql = "VARCHAR(96)")]
     pub node_uuid: String,
     #[col(sql = "VARCHAR(96)")]
@@ -26,12 +26,12 @@ pub struct FilingRow {
 
 impl FilingRow {
     pub fn new(
-        owner_uuid: impl Into<String>,
+        document_uuid: impl Into<String>,
         node_uuid: impl Into<String>,
         under_uuid: impl Into<String>,
     ) -> Self {
         FilingRow {
-            owner_uuid: owner_uuid.into(),
+            document_uuid: document_uuid.into(),
             node_uuid: node_uuid.into(),
             under_uuid: under_uuid.into(),
         }

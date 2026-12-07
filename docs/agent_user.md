@@ -492,13 +492,16 @@ Pick the surface that fits the question:
   app holds them loaded, so `GET …/search` has no such wait.
 - **SQL over everything** — the `datalib_nodes` union table in
   `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`: one row per
-  message/document/entity across all sources, with `provider`, `kind`,
+  message/document/entity across all sources. Every row is a node of one
+  tree: a message and a reaction are nodes just as a thread, a channel
+  and a folder are. Each has `provider`, `kind`,
   `created_at`, `modified_at`, `touched_at`, `author`, `name` (a
   document's title on its own row, NULL on a row inside it),
   `preview` (the first 240 characters of the row's text; the whole text
   is in the document's markdown), `document_uuid` (the document the row is
-  in), `parent_uuid` (the node it sits in, itself a row; its channel,
-  project or folder is a node further up that chain), etc. `is_document = 1`
+  in), `parent_uuid` (the row it sits under: a reaction's is its message, a
+  message's its thread, a thread's its channel; its project or folder is
+  further up that chain), etc. `is_document = 1`
   picks the one row per rendered document — the thread, the
   conversation, the PR, the page — and leaves out the messages inside
   them, which is usually the row count you meant. Every column:

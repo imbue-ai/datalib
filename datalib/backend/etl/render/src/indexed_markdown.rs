@@ -1544,7 +1544,7 @@ impl IndexedMarkdownStore {
                      WHERE g.parent_uuid IS NOT NULL \
                    UNION ALL \
                    SELECT f.node_uuid, f.under_uuid, 1 FROM json_each(?1) j \
-                     CROSS JOIN node_filings f ON f.owner_uuid = j.value AND f.node_uuid = j.value \
+                     CROSS JOIN node_filings f ON f.document_uuid = j.value AND f.node_uuid = j.value \
                  ), \
                  chain(doc, first, filed, node, depth) AS ( \
                    SELECT doc, first, filed, first, 0 FROM starts \
@@ -1804,7 +1804,7 @@ impl IndexedMarkdownStore {
                  UNION SELECT uuid FROM node_renders \
                  UNION SELECT uuid FROM datalib_nodes INDEXED BY nodes_by_document \
                   WHERE document_uuid IS NULL \
-                 UNION SELECT owner_uuid FROM node_filings"
+                 UNION SELECT document_uuid FROM node_filings"
             )
             .query_scalar()
             .fetch_all(&mut **guard.conn())
@@ -2326,7 +2326,7 @@ impl IndexedMarkdownStore {
                           FROM dolt_diff_contact_records
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                         UNION
-                        SELECT coalesce(to_owner_uuid, from_owner_uuid) AS document_uuid
+                        SELECT coalesce(to_document_uuid, from_document_uuid) AS document_uuid
                           FROM dolt_diff_node_filings
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                         UNION
@@ -2419,10 +2419,10 @@ impl IndexedMarkdownStore {
                 sql!(
                     "etl.render.store.read_back_filings",
                     "SELECT * FROM node_filings \
-                  WHERE owner_uuid IN (SELECT value FROM json_each(?1)) \
-                  ORDER BY owner_uuid, node_uuid, under_uuid"
+                  WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
+                  ORDER BY document_uuid, node_uuid, under_uuid"
                 ),
-                "owner_uuid",
+                "document_uuid",
                 &wanted,
             )
             .await
