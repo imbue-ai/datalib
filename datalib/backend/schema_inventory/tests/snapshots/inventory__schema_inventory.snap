@@ -2148,23 +2148,7 @@ media_blobs_bookkeeping
     held_version
 
 == unified_grid_and_search_index/grid ==
-documents
-    document_uuid
-    source_id
-    upstream_cursor
-    renderer_version
-    render_unit_key
-    text_hash_blake3
-    front
-edges
-    edge_uuid
-    src_document_uuid
-    src_anchor_uuid
-    dst_document_uuid
-    dst_anchor_uuid
-    label
-    kind
-grid_rows
+datalib_nodes
     uuid
     provider
     kind
@@ -2206,6 +2190,22 @@ grid_rows
     search_key
     read_together
     is_place
+documents
+    document_uuid
+    source_id
+    upstream_cursor
+    renderer_version
+    render_unit_key
+    text_hash_blake3
+    front
+edges
+    edge_uuid
+    src_document_uuid
+    src_anchor_uuid
+    dst_document_uuid
+    dst_anchor_uuid
+    label
+    kind
 problems
     problem_uuid
     source_id

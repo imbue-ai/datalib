@@ -1,11 +1,11 @@
-//! `grid_rows` projection for PDF documents.
+//! `datalib_nodes` projection for PDF documents.
 
 use std::path::Path;
 
 use datalib_id::{composite_key, IdNamespace, Identity};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::filings::FilingRow;
-use datalib_schema::grid_rows::{body_hash_blake3, preview, GridRow};
+use datalib_schema::datalib_nodes::{body_hash_blake3, preview, DatalibNode};
+use datalib_schema::node_filings::FilingRow;
 use datalib_schema::providers::Provider;
 use datalib_time::record_stamp_ms;
 use datalib_uri::file_link;
@@ -13,7 +13,7 @@ use datalib_uri::file_link;
 pub const PROVIDER: Provider = Provider::Pdf;
 pub const SOURCE_LABEL: &str = "PDF";
 
-/// `grid_rows.upstream_entity_kind` values — the `entity_kind` component
+/// `datalib_nodes.upstream_entity_kind` values — the `entity_kind` component
 /// of the `datalib_id` recipe, in the provider's own vocabulary.
 /// Distinct from `KIND_*` above, which are display labels for the
 /// grid's Kind column: those may be reworded freely, these may not,
@@ -169,7 +169,7 @@ pub fn display_title(title: Option<&str>, rel_path: &str) -> String {
     }
 }
 
-/// Hard ceiling from `grid_rows.author`'s `VARCHAR(255)`. We stay well
+/// Hard ceiling from `datalib_nodes.author`'s `VARCHAR(255)`. We stay well
 /// under it — see [`display_author`].
 const AUTHOR_MAX: usize = 120;
 
@@ -207,7 +207,7 @@ pub fn rows_for_document(
     meta: &DocumentMeta<'_>,
     pages: &[(u32, String)],
     at: &Lineage,
-) -> Vec<GridRow> {
+) -> Vec<DatalibNode> {
     let when = document_stamp(meta.created_at, meta.modified_at);
     let doc = document(source_id, meta.blake3, when);
     let doc_uuid = doc.uuid.clone();
@@ -224,7 +224,7 @@ pub fn rows_for_document(
     } else {
         title.clone()
     };
-    rows.push(GridRow {
+    rows.push(DatalibNode {
         uuid: doc_uuid.clone(),
         provider: PROVIDER.as_str().into(),
         kind: crate::kinds::PDF_DOCUMENT.into(),
@@ -272,7 +272,7 @@ pub fn rows_for_document(
 
     for (number, text) in pages {
         let page = page(source_id, meta.blake3, *number, when);
-        rows.push(GridRow {
+        rows.push(DatalibNode {
             uuid: page.uuid,
             provider: PROVIDER.as_str().into(),
             kind: crate::kinds::PDF_PAGE.into(),

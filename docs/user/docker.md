@@ -114,7 +114,7 @@ the container or from any other one with the folder mounted:
 ```sh
 docker exec datalib-demo datalib-doltlite -readonly \
   /opt/datalib/demo/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite \
-  "SELECT provider, count(*) FROM grid_rows GROUP BY 1;"
+  "SELECT provider, count(*) FROM datalib_nodes GROUP BY 1;"
 ```
 
 When you're done:
@@ -250,7 +250,7 @@ describes. Query it without the server running at all:
 ```sh
 docker run --rm -v "$DATA_ROOT:/data" "$IMG" datalib-doltlite -readonly \
   /data/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite \
-  "SELECT provider, count(*) FROM grid_rows GROUP BY 1;"
+  "SELECT provider, count(*) FROM datalib_nodes GROUP BY 1;"
 ```
 
 <!-- doc-test: run own-stop -->

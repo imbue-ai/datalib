@@ -20,7 +20,7 @@ use strum::VariantArray;
 
 /// One source type. Named for the product a person recognizes, never
 /// for the vendor behind it — see AGENTS.md's "Claude, not Anthropic".
-/// Where a `grid_rows.provider` tag exists for a type, the two spell it
+/// Where a `datalib_nodes.provider` tag exists for a type, the two spell it
 /// the same way.
 #[derive(
     Debug,
@@ -261,7 +261,7 @@ mod tests {
         assert!(!SourceType::looks_retired("sms_backup_restore"));
     }
 
-    /// Where a `grid_rows.provider` tag exists for a type, the config
+    /// Where a `datalib_nodes.provider` tag exists for a type, the config
     /// word and the tag are the same word; a person reading either
     /// should not have to translate.
     #[test]

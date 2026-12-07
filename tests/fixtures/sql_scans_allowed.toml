@@ -223,7 +223,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render pass: the readings that failed, for the page's banner; it reads every reading's sidecar."
 
 [[scan]]
-statement = "/* sql:etl.render.store.count_documents_and_items */ SELECT COUNT(*), COALESCE(SUM(g.item_count), 0) FROM documents d JOIN grid_rows g INDEXED BY grid_rows_by_document ON g.document_uuid = d.document_uuid AND g.is_document = 1"
+statement = "/* sql:etl.render.store.count_documents_and_items */ SELECT COUNT(*), COALESCE(SUM(g.item_count), 0) FROM documents d JOIN datalib_nodes g INDEXED BY nodes_by_document ON g.document_uuid = d.document_uuid AND g.is_document = 1"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Suspect: every seal of a render counts the whole store (`holdings`), so a full render of a large source reads all of `documents`, and each document's row by its index, once per checkpoint. The totals could be kept as documents are written."
 
@@ -248,9 +248,9 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.render.store.list_renderer_versions */ SELECT DISTINCT renderer_version FROM documents WHERE renderer_version IS NOT NULL AND document_uuid NOT IN ( SELECT scope_key FROM problems WHERE scope_kind = ? AND stage = ? AND reason IN (?…)) UNION SELECT renderer_version FROM rendered_nodes"
+statement = "/* sql:etl.render.store.list_renderer_versions */ SELECT DISTINCT renderer_version FROM documents WHERE renderer_version IS NOT NULL AND document_uuid NOT IN ( SELECT scope_key FROM problems WHERE scope_kind = ? AND stage = ? AND reason IN (?…)) UNION SELECT renderer_version FROM node_renders"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
-why = "Twice per render pass: which versions every document and every node that owns itself carries, so it reads every row of documents and rendered_nodes, which hold no text. The problems it leaves out are read once, as a set."
+why = "Twice per render pass: which versions every document and every node that owns itself carries, so it reads every row of documents and node_renders, which hold no text. The problems it leaves out are read once, as a set."
 
 [[scan]]
 statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT thread_id FROM emails WHERE thread_id IS NOT NULL ORDER BY thread_id LIMIT ?1"
@@ -378,7 +378,7 @@ files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads every row by design: the statement has no WHERE. One row per handle of each distinct record, a few thousand in a large library."
 
 [[scan]]
-statement = "/* sql:etl.render.terms.list_account_lines */ SELECT DISTINCT p.handle, g.source_id FROM row_people p INDEXED BY row_people_accounts JOIN grid_rows g ON g.rowid = p.row_id WHERE p.role = 'account'"
+statement = "/* sql:etl.render.terms.list_account_lines */ SELECT DISTINCT p.handle, g.source_id FROM row_people p INDEXED BY row_people_accounts JOIN datalib_nodes g ON g.rowid = p.row_id WHERE p.role = 'account'"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Reads the partial index `row_people_accounts` whole by design: it holds only the account lines, one or two per document of a source that names its account, and `account_handles` is rewritten whole from them each pass."
 
@@ -908,7 +908,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.render.store.list_owners */ SELECT document_uuid FROM documents UNION SELECT uuid FROM rendered_nodes UNION SELECT owner_uuid FROM grid_rows INDEXED BY grid_rows_node_rows WHERE document_uuid IS NULL UNION SELECT owner_uuid FROM filings"
+statement = "/* sql:etl.render.store.list_owners */ SELECT document_uuid FROM documents UNION SELECT uuid FROM node_renders UNION SELECT owner_uuid FROM datalib_nodes INDEXED BY nodes_of_no_document WHERE document_uuid IS NULL UNION SELECT owner_uuid FROM node_filings"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE. A sweep after a full walk compares every owner the store holds, documents, nodes and whatever a node row or a filing is filed under, with what the walk produced; the node rows are read through their partial index alone."
 
@@ -973,9 +973,9 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Once per render pass: the render store's own problems by severity, a few rows beside the documents."
 
 [[scan]]
-statement = "/* sql:etl.render.grid.list_documents_by_source */ SELECT source_id, document_uuid FROM documents UNION ALL SELECT n.source_id, n.uuid AS document_uuid FROM grid_rows n INDEXED BY grid_rows_node_rows WHERE n.document_uuid IS NULL AND n.owner_uuid = n.uuid"
+statement = "/* sql:etl.render.grid.list_documents_by_source */ SELECT source_id, document_uuid FROM documents UNION ALL SELECT n.source_id, n.uuid AS document_uuid FROM datalib_nodes n INDEXED BY nodes_of_no_document WHERE n.document_uuid IS NULL AND n.owner_uuid = n.uuid"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
-why = "Reads every row by design: the statement has no WHERE that an index answers. Once a pass, every document and every node that owns itself the index holds, by source: all of `documents`, and all of `grid_rows_node_rows`, the partial index of the rows of nodes no document has as a row."
+why = "Reads every row by design: the statement has no WHERE that an index answers. Once a pass, every document and every node that owns itself the index holds, by source: all of `documents`, and all of `nodes_of_no_document`, the partial index of the rows of nodes no document has as a row."
 
 [[scan]]
 statement = "/* sql:etl.time_series.list_sources */ SELECT source_id, store, commit_hash FROM time_series_sources ORDER BY source_id"
@@ -1015,7 +1015,7 @@ why = "Reads every row by design: the statement has no WHERE."
 [[scan]]
 statement = "SELECT tbl,idx,stat FROM 'main'.sqlite_stat1"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
-why = "SQLite's own, as it loads what the planner is told of each of `grid_rows`' indexes: one row an index, written by `planner_ranks.rs`. When the step opens the index, and when it remakes the indexes."
+why = "SQLite's own, as it loads what the planner is told of each of `datalib_nodes`' indexes: one row an index, written by `planner_ranks.rs`. When the step opens the index, and when it remakes the indexes."
 
 [[scan]]
 statement = "/* sql:beeper_render.list_threads */ SELECT threadID, accountID, thread FROM threads"

@@ -61,7 +61,7 @@ async fn rendered(root: &Path) -> (Vec<String>, i64) {
         .unwrap()
         .expect("a render store with a main");
     let titles: Vec<String> =
-        test_sql!("SELECT name FROM grid_rows WHERE is_document = 1 ORDER BY name")
+        test_sql!("SELECT name FROM datalib_nodes WHERE is_document = 1 ORDER BY name")
             .query_scalar()
             .fetch_all(reader.pool())
             .await

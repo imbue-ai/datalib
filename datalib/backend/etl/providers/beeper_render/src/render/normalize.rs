@@ -1,7 +1,7 @@
 //! Beeper's parsed render units, in the shape `chat-common` renders.
 //!
 //! Beeper bridges many upstreams, so its chats are grouped by network:
-//! one `RenderProfile` per network, because the `grid_rows` taxonomy is
+//! one `RenderProfile` per network, because the `datalib_nodes` taxonomy is
 //! per-network too ("Signal Chat", "Google Chat Message") and so is the
 //! composite `source_label`.
 

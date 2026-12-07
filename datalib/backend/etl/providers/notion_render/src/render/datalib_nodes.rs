@@ -1,4 +1,4 @@
-//! `grid_rows` for the notion provider: one row per page, plus one
+//! `datalib_nodes` for the notion provider: one row per page, plus one
 //! thread row and one comment row per discussion.
 
 use std::collections::{BTreeMap, HashMap};
@@ -9,7 +9,7 @@ use datalib_etl_render::inputs::{Inputs, Lookup};
 use datalib_etl_render::title::first_line_name;
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::DataNodeRow;
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
 use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
@@ -142,7 +142,7 @@ fn page_row(
     users: Lookup<'_, HashMap<String, String>>,
     emails: Lookup<'_, HashMap<String, String>>,
     problems: &mut Vec<ProblemRow>,
-) -> Option<GridRow> {
+) -> Option<DatalibNode> {
     let pid = page
         .get("id")
         .and_then(|v| v.as_str())
@@ -158,7 +158,7 @@ fn page_row(
         .and_then(|v| v.as_str())
         .unwrap_or("");
     let id = ids::page(stanza, &pid, created_at.as_deref());
-    GridRow::builder()
+    DatalibNode::builder()
         .node(node)
         .provider(Provider::Notion)
         .source_label("Notion")
@@ -187,14 +187,14 @@ fn thread_rows(
     anchor: Option<&str>,
     emails: Lookup<'_, HashMap<String, String>>,
     problems: &mut Vec<ProblemRow>,
-) -> Vec<GridRow> {
+) -> Vec<DatalibNode> {
     if members_sorted.is_empty() {
         return Vec::new();
     }
     let thread_url = notion_thread_url(page_id, Some(disc_id), parent_block_id);
     let thread = ids::discussion(stanza, disc_id);
     let in_thread = at.inside.below(thread_node);
-    let mut rows: Vec<GridRow> = Vec::new();
+    let mut rows: Vec<DatalibNode> = Vec::new();
     let first = &members_sorted[0];
     let mut aggregated_text: String = members_sorted
         .iter()
@@ -209,7 +209,7 @@ fn thread_rows(
         aggregated_text = format!("{a}\n{aggregated_text}");
     }
     rows.extend(
-        GridRow::builder()
+        DatalibNode::builder()
             .node(thread_node)
             .provider(Provider::Notion)
             .source_label("Notion")
@@ -249,7 +249,7 @@ fn thread_rows(
             created_time,
         );
         rows.extend(
-            GridRow::builder()
+            DatalibNode::builder()
                 .uuid(id.uuid)
                 .provider(Provider::Notion)
                 .kind(crate::kinds::NOTION_COMMENT)
@@ -300,7 +300,7 @@ pub struct PageDocument {
     /// declares the render unit with the total.
     pub inputs: Inputs,
     /// Its row is the page's node.
-    pub rows: Vec<GridRow>,
+    pub rows: Vec<DatalibNode>,
     /// What this document lost on the way here; travels with the rows
     /// so both commit together.
     pub problems: Vec<ProblemRow>,
@@ -320,7 +320,7 @@ pub struct ThreadDocument {
     /// See [`PageDocument::inputs`].
     pub inputs: Inputs,
     /// Its first row is the thread's node.
-    pub rows: Vec<GridRow>,
+    pub rows: Vec<DatalibNode>,
     /// See [`PageDocument::problems`].
     pub problems: Vec<ProblemRow>,
 }
@@ -367,7 +367,7 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
         let inputs = Inputs::default();
         inputs.read("pages", &pid);
         let mut problems: Vec<ProblemRow> = Vec::new();
-        let mut rows: Vec<GridRow> = Vec::new();
+        let mut rows: Vec<DatalibNode> = Vec::new();
         let users = inputs.lookup("users", &parsed.user_names);
         let emails = inputs.lookup("users", &parsed.user_emails);
         let created_time = page.get("created_time").and_then(|v| v.as_str());

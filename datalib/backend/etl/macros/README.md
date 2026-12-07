@@ -133,7 +133,7 @@ shape, this covers flat typed tables whose columns use portable SQL
 types (`VARCHAR(n)`, `TEXT`, `INT`, `BIGINT`), with the struct
 as the single source of truth the same way `schema_raw.rs` is.
 
-- `#[portable_table(table = "grid_rows", primary_key = "uuid")]` — both keys
+- `#[portable_table(table = "datalib_nodes", primary_key = "uuid")]` — both keys
   required; `primary_key` accepts a comma-separated list for composite keys.
 - `index = "name:col1,col2"` inside it — repeatable; emitted as `INDEXES`,
   separate from `DDL`, so each store decides whether to create them. A
@@ -153,8 +153,8 @@ as the single source of truth the same way `schema_raw.rs` is.
   computed at load time and so is absent from the struct.
 
 Emits module-level `TABLES`, `DDL`, `COLUMNS` and `INDEXES`, and an enum
-naming every column, the derived ones included: `GridRow` gets
-`GridRowColumn`, with `as_str`, `parse` and `ALL`. Code that picks a
+naming every column, the derived ones included: `DatalibNode` gets
+`DatalibNodeColumn`, with `as_str`, `parse` and `ALL`. Code that picks a
 column names it by that enum rather than by a string.
 
 ### Searched tables

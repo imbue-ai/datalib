@@ -39,7 +39,7 @@ crate::closed_set! {
         /// Projecting it to markdown.
         Render = "render",
         /// Building the record's row in the grid.
-        GridRow = "grid_row",
+        DatalibNode = "datalib_node",
         /// Reading a source's time series.
         TimeSeries = "time_series",
         /// Listing a calendar's occurrences.

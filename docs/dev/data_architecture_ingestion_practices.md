@@ -243,7 +243,7 @@ references when your provider doesn't look like chat:
   - **perseus** — the corpus (Perseus Digital Library TEI editions) is
     *immutable upstream*, so perseus deliberately doesn't use the
     incremental-fetch / cursor / refresh-window machinery. It uses the
-    framework for the typed `GridRow` schema coupling, the unified
+    framework for the typed `DatalibNode` schema coupling, the unified
     `datalib-pipeline` pipeline UX, the obs/progress contract, and the
     bazel test rig. A useful reminder that the framework is valuable
     for more than just incremental delta-fetching.
@@ -252,7 +252,7 @@ references when your provider doesn't look like chat:
 
 The principle: **our schema is allowed to evolve, and an evolution
 should never strand existing user data.** A new column on a raw entity
-table, a new entity table, a new `GridRow` field, a new
+table, a new entity table, a new `DatalibNode` field, a new
 `RENDER_VERSION` — all of these should be deployable to a user who has
 months of accumulated data, without asking them to refetch from
 upstream.
@@ -261,7 +261,7 @@ Two halves to this:
 
   - **Our internal schema** — the typed columns on raw entity tables,
     the `*_bookkeeping` sidecars, the per-provider CAS edge tables,
-    the render store's tables and `GridRow`. How each kind of change
+    the render store's tables and `DatalibNode`. How each kind of change
     lands is [`etl/README.md`](../../datalib/backend/etl/README.md)
     §"Schema self-healing" and §"The migration ladder": an additive
     change to a raw store lands by `ADD COLUMN` on the next open, with
@@ -292,7 +292,7 @@ Two halves to this:
 
 Both are in
 [`data_architecture_parse_and_render.md`](data_architecture_parse_and_render.md)
-— the render-store contract in its §2, the `GridRow` families in its
+— the render-store contract in its §2, the `DatalibNode` families in its
 §3, incrementality in its §5.
 
 ## Unresolved questions
@@ -314,7 +314,7 @@ re-fetch, re-render, or re-index step needed.
 **Desired principle**: removing a source's group from the config should
 leave the system clean. A single GC pass should reclaim the source's
 raw store, its blob CAS, its `<group>/render_markdown/` tree, and its
-`grid_rows` rows — without disturbing other sources.
+`datalib_nodes` rows — without disturbing other sources.
 
 **Open**: only the index does its part: a source its step no longer
 reads loses its rows, problems and cursor there (`retire_source` in
@@ -329,7 +329,7 @@ points at any more?
 **Desired principle**: the framework supports N instances of the same
 provider type (two Slack workspaces, three GitHub orgs, two ChatGPT
 accounts) by virtue of each being its own group with its own id, and so
-its own `<group>/` tree. `grid_rows.source_id` and `GridRow.account`
+its own `<group>/` tree. `datalib_nodes.source_id` and `DatalibNode.account`
 keep their rows apart in the index.
 
 **Open**: this should be documented as a first-class case, not an

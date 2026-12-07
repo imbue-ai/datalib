@@ -185,7 +185,7 @@ async fn a_search_reads_only_the_sources_the_grid_holds() {
     let pool = datalib_etl_render::grid_index::open_index(&db)
         .await
         .unwrap();
-    test_sql!("DELETE FROM grid_rows WHERE source_id = ?")
+    test_sql!("DELETE FROM datalib_nodes WHERE source_id = ?")
         .query()
         .bind(&gone)
         .execute(&pool)

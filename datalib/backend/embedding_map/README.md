@@ -15,7 +15,7 @@ datalib_embedding_map::layout                 this crate
         │
         ▼
 unified_grid_and_search_index/embedding_map/embedding_map.json   document → (x, y), one file
-        │  applets/src/unified_grid_and_search_index/map.rs — joined to grid_rows by document
+        │  applets/src/unified_grid_and_search_index/map.rs — joined to datalib_nodes by document
         ▼
 the map card                                  datalib/ui/src/cards/UmapCard.ce.vue
 ```

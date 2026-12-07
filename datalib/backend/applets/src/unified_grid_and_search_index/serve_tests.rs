@@ -410,7 +410,7 @@ fn sql_reads_a_store_it_lists() {
         "/sql",
         &serde_json::json!({
             "store": grid,
-            "sql": "SELECT source_id, count(*) AS n FROM grid_rows WHERE source_id = :source GROUP BY 1",
+            "sql": "SELECT source_id, count(*) AS n FROM datalib_nodes WHERE source_id = :source GROUP BY 1",
             "params": {"source": "slack"},
         })
         .to_string(),
@@ -449,7 +449,7 @@ fn an_answer_says_how_many_rows_it_took() {
     let read_for = |limit: usize| {
         let asked = serde_json::json!({
             "store": "unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite",
-            "sql": format!("SELECT uuid FROM grid_rows LIMIT {limit}"),
+            "sql": format!("SELECT uuid FROM datalib_nodes LIMIT {limit}"),
         });
         let (head, body) = post_for_head(&socket, "/sql", &asked.to_string());
         assert_eq!(body["rows"].as_array().map(Vec::len), Some(limit), "{body}");
@@ -1240,7 +1240,7 @@ fn a_node_with_no_name_is_called_by_its_text_alone_too() {
                 .await
                 .unwrap();
             datalib_sql::test_sql!(
-                "UPDATE grid_rows SET name = NULL \
+                "UPDATE datalib_nodes SET name = NULL \
                  WHERE source_id = 'google-drive' AND kind = 'Google Doc Comment' \
                  AND owner_uuid IS NOT NULL"
             )
@@ -1249,7 +1249,7 @@ fn a_node_with_no_name_is_called_by_its_text_alone_too() {
             .await
             .unwrap();
             let rows = datalib_sql::test_sql!(
-                "SELECT uuid, kind, preview FROM grid_rows \
+                "SELECT uuid, kind, preview FROM datalib_nodes \
                  WHERE source_id = 'google-drive' AND owner_uuid IS NOT NULL \
                  AND name IS NULL AND preview != ''"
             )
@@ -1370,7 +1370,7 @@ fn places_list_a_library_a_level_at_a_time() {
         &serde_json::json!({
             "store": "unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite",
             "sql": format!(
-                "SELECT DISTINCT node_uuid FROM filings WHERE under_uuid = '{inbox}' ORDER BY 1"
+                "SELECT DISTINCT node_uuid FROM node_filings WHERE under_uuid = '{inbox}' ORDER BY 1"
             ),
         })
         .to_string(),
@@ -1423,7 +1423,7 @@ fn a_drive_opens_onto_its_folders() {
         assert_eq!(status, 200, "{body}");
         body["rows"].as_array().unwrap().clone()
     };
-    let tops: Vec<(String, String)> = sql("SELECT kind, name FROM grid_rows \
+    let tops: Vec<(String, String)> = sql("SELECT kind, name FROM datalib_nodes \
          WHERE source_id = 'google-drive' AND is_place AND parent_uuid IS NULL ORDER BY name")
     .iter()
     .map(|r| (r[0].as_str().unwrap().into(), r[1].as_str().unwrap().into()))
@@ -1440,7 +1440,7 @@ fn a_drive_opens_onto_its_folders() {
     );
     let place = |kind: &str, name: &str| {
         sql(&format!(
-            "SELECT uuid FROM grid_rows WHERE source_id = 'google-drive' \
+            "SELECT uuid FROM datalib_nodes WHERE source_id = 'google-drive' \
              AND owner_uuid IS NOT NULL AND kind = '{kind}' AND name = '{}'",
             name.replace('\'', "''")
         ))[0][0]
@@ -1450,7 +1450,7 @@ fn a_drive_opens_onto_its_folders() {
     };
     let doc = |title: &str| {
         sql(&format!(
-            "SELECT uuid FROM grid_rows WHERE kind = 'Google Doc' AND name = '{}'",
+            "SELECT uuid FROM datalib_nodes WHERE kind = 'Google Doc' AND name = '{}'",
             title.replace('\'', "''")
         ))[0][0]
             .as_str()
@@ -1526,7 +1526,7 @@ fn a_drive_opens_onto_its_folders() {
             a_doc("Duty roster")
         ])
     );
-    let duty_roster_place = sql("SELECT place_uuid FROM grid_rows \
+    let duty_roster_place = sql("SELECT place_uuid FROM datalib_nodes \
          WHERE kind = 'Google Doc' AND name = 'Duty roster'");
     assert_eq!(
         duty_roster_place[0][0].as_str(),
@@ -1807,7 +1807,7 @@ fn what_the_sources_said_of_a_thing_is_read_off_its_terms() {
         "/sql",
         &serde_json::json!({
             "store": "unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite",
-            "sql": "SELECT g.document_uuid, v.value FROM grid_rows g \
+            "sql": "SELECT g.document_uuid, v.value FROM datalib_nodes g \
                     JOIN terms t ON t.row_id = g.rowid JOIN vals v ON v.val_id = t.val_id \
                     WHERE t.kind = 8 ORDER BY 1, 2 LIMIT 1",
         })

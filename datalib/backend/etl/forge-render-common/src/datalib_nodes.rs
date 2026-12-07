@@ -1,10 +1,10 @@
-//! The `grid_rows` for one change request's document: its own row, then
+//! The `datalib_nodes` for one change request's document: its own row, then
 //! one per comment in the order the document shows them. A row that
 //! will not validate is dropped and recorded on `problems` rather than
-//! failing the source's render — see `GridRowBuilder::build_or_record`.
+//! failing the source's render — see `DatalibNodeBuilder::build_or_record`.
 
 use datalib_id::composite_key;
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::ProblemRow;
 
 use crate::tree::Tree;
@@ -17,13 +17,13 @@ pub(crate) fn rows_for(
     stanza: &str,
     tree: &Tree,
     problems: &mut Vec<ProblemRow>,
-) -> Vec<GridRow> {
+) -> Vec<DatalibNode> {
     let version = profile.render_version;
 
     let comments: Vec<&Comment> = ordered(comments).flat().collect();
-    let mut rows: Vec<GridRow> = Vec::new();
+    let mut rows: Vec<DatalibNode> = Vec::new();
     rows.extend(
-        GridRow::builder()
+        DatalibNode::builder()
             .node(&tree.own)
             .provider(profile.provider)
             .source_label(profile.source_label)
@@ -45,7 +45,7 @@ pub(crate) fn rows_for(
 
     for (idx, c) in comments.into_iter().enumerate() {
         rows.extend(
-            GridRow::builder()
+            DatalibNode::builder()
                 .uuid(c.uuid.clone())
                 .provider(profile.provider)
                 .kind(c.kind)

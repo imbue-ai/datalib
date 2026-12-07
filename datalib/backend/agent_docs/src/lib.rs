@@ -216,10 +216,10 @@ pub const DOCS: &[Doc] = &[
     },
     Doc {
         topic: "grid-rows",
-        path: "docs/dev/grid_rows.md",
+        path: "docs/dev/datalib_nodes.md",
         kind: Kind::Reference,
-        about: "every column of the grid index's `grid_rows` table",
-        text: include_str!("../../../../docs/dev/grid_rows.md"),
+        about: "every column of the grid index's `datalib_nodes` table",
+        text: include_str!("../../../../docs/dev/datalib_nodes.md"),
     },
     Doc {
         topic: "edges",

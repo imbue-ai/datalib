@@ -1,5 +1,5 @@
 //! Parse the GitLab doltlite database written by [`datalib_etl_gitlab::ingest`] into
-//! in-memory rows for the renderer + grid_rows pass. Each discussion
+//! in-memory rows for the renderer + datalib_nodes pass. Each discussion
 //! (a natively threaded conversation) gets unrolled into one `Comment`
 //! per note. Notes with `position.new_path` populate the inline section;
 //! everything else (including `individual_note: true`) becomes general

@@ -8,38 +8,38 @@
 // stay authoritative for raw payloads; this is the denormalized projection.
 //
 // The rules every provider follows in filling a column are in
-// `docs/dev/grid_rows.md` § "Column conventions"; what one provider puts
+// `docs/dev/datalib_nodes.md` § "Column conventions"; what one provider puts
 // there is in the render crate that builds its rows.
 
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
 
-/// One row in the grid_rows table. Provider render steps emit one or more
+/// One row in the datalib_nodes table. Provider render steps emit one or more
 /// per source entity; the grid backend and UI read them as a single union.
 #[derive(Debug, Clone, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(
-    table = "grid_rows",
+    table = "datalib_nodes",
     primary_key = "uuid",
     // Newest first (a document ahead of its rows at the same moment), and
     // the same within each key the search bar filters on. Without its own
     // index a filter reads every row: walking the sort index took 38 s
     // for one provider's single row over 74k rows, 0.08 s with this shape
-    // (docs/dev/grid_rows.md). A key added to the search bar
+    // (docs/dev/datalib_nodes.md). A key added to the search bar
     // wants an index here, and an index no key uses costs every write
     // for nothing: `every_filter_key_is_served_by_an_index` names both.
     // A key whose value many rows share ends in `source_id`, so the same
     // key in one source reads no row of any other.
-    index = "grid_rows_by_touched:touched_at_utc,is_document,uuid",
-    index = "grid_rows_by_source_id:source_id,touched_at_utc,is_document,uuid",
-    index = "grid_rows_by_kind:kind,touched_at_utc,is_document,uuid,source_id",
-    index = "grid_rows_by_diff_status:diff_status,touched_at_utc,is_document,uuid,source_id",
-    index = "grid_rows_by_upstream_id:upstream_id,touched_at_utc,is_document,uuid",
+    index = "nodes_by_touched:touched_at_utc,is_document,uuid",
+    index = "nodes_by_source_id:source_id,touched_at_utc,is_document,uuid",
+    index = "nodes_by_kind:kind,touched_at_utc,is_document,uuid,source_id",
+    index = "nodes_by_diff_status:diff_status,touched_at_utc,is_document,uuid,source_id",
+    index = "nodes_by_upstream_id:upstream_id,touched_at_utc,is_document,uuid",
     // Its last two columns are what a search narrowed to documents reads,
     // so it reads no row (`DOCUMENTS_INDEX` in unified_grid_and_search_index).
-    index = "grid_rows_by_is_document:is_document,touched_at_utc,uuid,source_id,document_uuid",
+    index = "nodes_by_is_document:is_document,touched_at_utc,uuid,source_id,document_uuid",
     // `place:<cell>` and `near:<cell>` are ranges of this column
     // (datalib/backend/h3/README.md).
-    index = "grid_rows_by_h3:h3",
+    index = "nodes_by_h3:h3",
     // The search bar's keys are on the columns they filter.
     search(
         order = "touched_at_utc desc, is_document desc, uuid desc",
@@ -47,7 +47,7 @@ use serde::{Deserialize, Serialize};
         ranked
     )
 )]
-pub struct GridRow {
+pub struct DatalibNode {
     /// Stable and globally unique. Must be deterministic from the source
     /// entity, so re-ingest is idempotent.
     #[col(sql = "VARCHAR(96)")]
@@ -174,7 +174,7 @@ pub struct GridRow {
     pub message_index: Option<i64>,
     /// The start of the row's body as plain text on one line: what the grid's
     /// Contents column shows when there is no search term. Cut from the
-    /// body the producer hands the builder (`GridRowBuilder::body`); the
+    /// body the producer hands the builder (`DatalibNodeBuilder::body`); the
     /// body itself is not stored here — the rendered markdown holds it,
     /// and free-text search goes through the search index of that markdown.
     #[col(sql = "TEXT")]
@@ -251,7 +251,7 @@ pub struct GridRow {
     /// something with no meaningful size.
     ///
     /// Which of those it is depends on `kind`, and the table in
-    /// `docs/dev/grid_rows.md` says which. Never mix them under one
+    /// `docs/dev/datalib_nodes.md` says which. Never mix them under one
     /// kind: a store row measures the file, never a sum of its fields.
     #[col(sql = "BIGINT", search)]
     pub byte_size: Option<i64>,
@@ -269,7 +269,7 @@ pub struct GridRow {
     /// How this row differs between the two commits its diff group
     /// compares — a `DiffStatus` spelling, bound as text. **NULL on
     /// every real source's row**; non-NULL is what marks a row as
-    /// coming from a diff tree. See `docs/dev/grid_rows.md`.
+    /// coming from a diff tree. See `docs/dev/datalib_nodes.md`.
     #[col(sql = "VARCHAR(16)", search = "change")]
     pub diff_status: Option<String>,
     /// For a `modified` row: the names of the columns whose value
@@ -302,7 +302,7 @@ pub struct GridRow {
     /// The finest H3 cell holding where the thing the row describes was (a
     /// photo's GPS fix), as an integer: a cell at any resolution is a range
     /// of this column (`datalib_h3`). Set by the builder from the latitude
-    /// and longitude it is given (`GridRowBuilder::geo`), never by hand;
+    /// and longitude it is given (`DatalibNodeBuilder::geo`), never by hand;
     /// the row keeps no other copy of them.
     #[col(sql = "INTEGER")]
     pub h3: Option<i64>,
@@ -328,7 +328,7 @@ pub struct GridRow {
 }
 
 /// Why a column is on the row rather than in a search term, a typed table
-/// beside it or the row's document (`docs/dev/grid_rows.md` §"Why each
+/// beside it or the row's document (`docs/dev/datalib_nodes.md` §"Why each
 /// column is on the row"). A column that has none of these reasons does
 /// not belong on the row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -356,7 +356,7 @@ pub enum ColumnReason {
     Terms,
 }
 
-/// Every column of `grid_rows` with its reason; `every_column_gives_its_reason`
+/// Every column of `datalib_nodes` with its reason; `every_column_gives_its_reason`
 /// fails when this and the table differ. The test cannot show that a
 /// statement sorts or walks by a column: a reviewer checks that.
 pub const COLUMN_REASONS: &[(&str, ColumnReason)] = {
@@ -410,7 +410,7 @@ pub const COLUMN_REASONS: &[(&str, ColumnReason)] = {
 mod column_reason_tests {
     use super::*;
 
-    /// A column added to `GridRow` fails here until it gives its reason,
+    /// A column added to `DatalibNode` fails here until it gives its reason,
     /// and a column dropped fails until its reason goes with it.
     #[test]
     fn every_column_gives_its_reason() {

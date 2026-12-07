@@ -100,7 +100,7 @@ const SETUP: &[SetupStep] = &[
               after:2026-10-01'` (`''` lists every row; `datalib-applet search --help` has \
               the flags). For SQL, `datalib-doltlite -readonly \
               <data_root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite \"SELECT provider, \
-              count(*) FROM grid_rows GROUP BY 1\"`. Or serve the app with `datalib-http \
+              count(*) FROM datalib_nodes GROUP BY 1\"`. Or serve the app with `datalib-http \
               <data_root>`: then `POST /applet/unified_grid_and_search_index/sql` runs a \
               `SELECT` against any store over HTTP, with nothing else installed \
               (`datalib-step help applets`). `datalib-step help search` has the search's \

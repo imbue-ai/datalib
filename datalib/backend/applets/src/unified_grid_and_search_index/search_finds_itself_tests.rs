@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use datalib_query::table::SearchTable;
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::search_terms::SearchTermKind;
 use datalib_unified_grid_and_search_index::terms_keys::{self, TermsValue, TERMS_KEYS};
 use sqlx::sqlite::SqliteConnectOptions;
@@ -121,7 +121,7 @@ async fn read_rows(
     let read: Vec<Read> = test_sql!(
         "SELECT g.uuid, g.source_id, g.document_uuid, g.is_document, \
                 m.source_id AS group_id \
-           FROM grid_rows g LEFT JOIN documents m ON m.document_uuid = g.document_uuid"
+           FROM datalib_nodes g LEFT JOIN documents m ON m.document_uuid = g.document_uuid"
     )
     .query_as()
     .fetch_all(&mut grid)
@@ -178,11 +178,11 @@ fn drawn_texts(
 /// Each value a key's column holds, with the rows holding it.
 async fn values_of(root: &std::path::Path, column: &str) -> BTreeMap<String, BTreeSet<String>> {
     let mut grid = open_read_only(&datalib_runtime::layout::grid_index_db(root)).await;
-    // Audited: `column` is a `GridRowColumn`'s name.
+    // Audited: `column` is a `DatalibNodeColumn`'s name.
     let pairs: Vec<(String, String)> = Sql::dynamic(
         test_sql_id!(),
         format!(
-            "SELECT uuid, CAST({column} AS TEXT) FROM grid_rows \
+            "SELECT uuid, CAST({column} AS TEXT) FROM datalib_nodes \
          WHERE {column} IS NOT NULL AND CAST({column} AS TEXT) != ''"
         ),
     )
@@ -487,7 +487,7 @@ async fn by_its_own_cell(f: Arc<Fixture>) -> Findings {
 async fn by_each_key(f: Arc<Fixture>) -> Findings {
     let s = index_over(&f.root).await;
     let mut found = Findings::default();
-    for key in GridRow::KEYS {
+    for key in DatalibNode::KEYS {
         for (value, holding) in values_of(&f.root, key.column.as_str()).await {
             let q = datalib_query::term(key.key, &value, false);
             let got: BTreeSet<String> = every_uuid(&s, &q, None)

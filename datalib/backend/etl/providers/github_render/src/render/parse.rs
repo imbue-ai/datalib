@@ -1,5 +1,5 @@
 //! Parse the GitHub doltlite database written by [`datalib_etl_github::ingest`] into
-//! in-memory rows for the renderer + grid_rows pass. Each PR's
+//! in-memory rows for the renderer + datalib_nodes pass. Each PR's
 //! `issue_comments`, `pr_reviews`, and `pr_review_comments` collapse
 //! into one `Comment` stream sorted (per render) by section, then by
 //! file/line, then chronologically within a thread.

@@ -4,7 +4,7 @@
 //! for a table search indexes, `semantic:`, which says how free text is searched.
 
 use datalib_query::table::{self, Column, FreeText, SearchKey, SearchTable};
-use datalib_schema::grid_rows::GridRowColumn;
+use datalib_schema::datalib_nodes::DatalibNodeColumn;
 
 use crate::at_node::Arms;
 use crate::db::ANY_VALUE;
@@ -115,7 +115,7 @@ impl Semantic {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParsedQuery<C: 'static = GridRowColumn> {
+pub struct ParsedQuery<C: 'static = DatalibNodeColumn> {
     /// Each occurrence preserved in order. Same-field repetitions are
     /// AND-ed downstream (tree-zoom).
     pub terms: Vec<FilterTerm<C>>,
@@ -321,11 +321,11 @@ impl<C: Column> ParsedQuery<C> {
     }
 }
 
-impl ParsedQuery<GridRowColumn> {
+impl ParsedQuery<DatalibNodeColumn> {
     /// `is:document` keeps only the document rows, `-is:document` only
     /// the rows inside documents.
     pub fn documents(&self) -> Option<bool> {
-        self.flag(GridRowColumn::IsDocument)
+        self.flag(DatalibNodeColumn::IsDocument)
     }
 }
 
@@ -490,7 +490,7 @@ fn within_vocabulary<C>(typed: &str, key: &SearchKey<C>, value: &str) -> Result<
     ))
 }
 
-/// The grid's query: `grid_rows`, its keys, the search terms' keys, and
+/// The grid's query: `datalib_nodes`, its keys, the search terms' keys, and
 /// the search index for free text.
 pub fn parse_query(s: &str) -> ParsedQuery {
     ParsedQuery::parse_with(s, TERMS_KEYS)
@@ -500,12 +500,12 @@ pub fn parse_query(s: &str) -> ParsedQuery {
 mod tests {
     use super::*;
 
-    fn col(key: &str) -> Field<GridRowColumn> {
-        Field::Column(table::key::<datalib_schema::grid_rows::GridRow>(key).unwrap())
+    fn col(key: &str) -> Field<DatalibNodeColumn> {
+        Field::Column(table::key::<datalib_schema::datalib_nodes::DatalibNode>(key).unwrap())
     }
 
     /// The values the query keeps for a field: its positive terms.
-    fn kept(q: &ParsedQuery, field: Field<GridRowColumn>) -> Vec<&str> {
+    fn kept(q: &ParsedQuery, field: Field<DatalibNodeColumn>) -> Vec<&str> {
         q.terms
             .iter()
             .filter(|t| t.field == field && !t.negate)
@@ -632,7 +632,7 @@ mod tests {
         assert!(parse_query("-custom:foo").refusal().is_some());
         assert_eq!(parse_query("author:picard is:document").refusal(), None);
         assert!(
-            ParsedQuery::<GridRowColumn>::parse("from:picard")
+            ParsedQuery::<DatalibNodeColumn>::parse("from:picard")
                 .refusal()
                 .is_some(),
             "a table read without the search terms has no `from:`"

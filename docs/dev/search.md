@@ -4,7 +4,7 @@ For someone changing search: what a search does from the typed line to
 the rows shown, what it reads, how its SQL is kept fast, and how to
 measure it. The query language is in
 [`searching.md`](../user/searching.md); the columns searched are in
-[`grid_rows.md`](grid_rows.md). Where search is going is in two plans:
+[`datalib_nodes.md`](datalib_nodes.md). Where search is going is in two plans:
 [`documents_to_blocks.md`](plans/documents_to_blocks.md) §"How search
 works" and [`index_management.md`](plans/index_management.md).
 
@@ -31,15 +31,15 @@ source together. Neither is doltlite.
 **The grid index**, `unified_grid_and_search_index/db.sqlite`, written by
 the `unified_grid_and_search_index` step alone:
 
-- `grid_rows`: one wide row per thing the grid can show, each node of the
+- `datalib_nodes`: one wide row per thing the grid can show, each node of the
   tree among them, with its indexes.
 - `rows`: the same rows, narrow: each one's row id, uuid and document.
 - `terms`, `vals`, `names` and their full-text tables: who and what each
   row names, for `from:`, `label:` and an id or address typed as it is.
 - `row_people`: each person a row's `people` names, with the name it
   showed beside them. A row's author is on the row itself
-  (`grid_rows.author`, `author_handle`), read through
-  `grid_rows_by_author`. The two together are what `names` is filled
+  (`datalib_nodes.author`, `author_handle`), read through
+  `nodes_by_author`. The two together are what `names` is filled
   from.
   `term_kinds` gives the word for each number in `terms.kind`
   (`SearchTermKind`), and `edge_kinds` the word for each in
@@ -49,7 +49,7 @@ the `unified_grid_and_search_index` step alone:
 - `search_fts`, `search_sections`, `search_documents`: the keyword index.
   One row per *piece* of a document, a message or a stretch of a page; the
   postings and where each piece falls, never the text.
-- `documents`, `filings`, `contact_records` and the rest of what
+- `documents`, `node_filings`, `contact_records` and the rest of what
   the grid shows.
 
 **The inference cache**, `search_index/inference_cache.sqlite`, written by
@@ -115,7 +115,7 @@ Each takes its `WHERE` from `db::build_where`.
 `at:<node>` is looked at first: one statement asks which ways the node
 holds rows (`at_node::FACTS_SQL`), and the clause asks for those alone.
 
-**A search is fast while it reads index pages alone.** `grid_rows` is wide,
+**A search is fast while it reads index pages alone.** `datalib_nodes` is wide,
 and on a big library most of it is not in memory: fetching a row an index
 named can be a read from disk, and a search that fetches a few hundred
 thousand takes half a minute. Nearly every slow search we have found read
@@ -123,8 +123,8 @@ the table to test a second key.
 
 ### The indexes
 
-Declared on `GridRow` (`#[portable_table(index = …)]`), and made only in
-the grid index, not in the render stores that also hold a `grid_rows`.
+Declared on `DatalibNode` (`#[portable_table(index = …)]`), and made only in
+the grid index, not in the render stores that also hold a `datalib_nodes`.
 One is for the newest-first order, and one for each key the search bar
 filters on:
 
@@ -217,7 +217,7 @@ that changes one says which:
 It measures what a store holds when it runs, so two libraries plan one
 statement two ways ([`etl/README.md`](../../datalib/backend/etl/README.md)
 §"Indexes"), and it was measured to be wrong here. On a library of 1.2M
-rows in 21 sources it took 133 s over `grid_rows`, rated the
+rows in 21 sources it took 133 s over `datalib_nodes`, rated the
 `channel` column it then had at 64,760 rows a value against a source's 58,592, and so started at the
 source. The same plain statements, each given up at 30 s:
 
@@ -241,7 +241,7 @@ source. The same plain statements, each given up at 30 s:
    either order.
 4. Where one index is always right, name it (`INDEXED BY`).
 5. Find rows as a set of row ids first, and fetch last: every index ends in
-   the row id, so `rowid IN (SELECT rowid FROM grid_rows WHERE …)` costs
+   the row id, so `rowid IN (SELECT rowid FROM datalib_nodes WHERE …)` costs
    index pages.
 
 ## Measuring

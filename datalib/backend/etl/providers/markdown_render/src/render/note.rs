@@ -11,7 +11,7 @@ use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
 use datalib_etl_render::title::Title;
 use datalib_id::{IdNamespace, Identity};
 use datalib_schema::data_nodes::DataNodeRow;
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
 use datalib_uri::file_link;
@@ -156,7 +156,7 @@ pub fn render_note(
         .named(Some(title.clone()))
         .upstream(id.entity_kind, id.natural_key.clone(), None)
         .read_together();
-    let row = GridRow::builder()
+    let row = DatalibNode::builder()
         .node(&node)
         .provider(PROVIDER)
         .source_label(SOURCE_LABEL)

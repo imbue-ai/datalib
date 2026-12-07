@@ -1,7 +1,7 @@
 //! Golden of where every TNG row sits: each source's tree of containers
 //! and rows, in `(sort_key, uuid)` order, with what each
 //! container is (read together, a place) and what else each row is filed
-//! under. Before the snapshot, the rules `docs/dev/grid_rows.md` §"Where a
+//! under. Before the snapshot, the rules `docs/dev/datalib_nodes.md` §"Where a
 //! row sits" states: every parent and filing is a row, no row is its own
 //! ancestor, `read_uuid` and `place_uuid` are the nearest container above
 //! of each kind, a place lives in a place, and what is filed is read
@@ -59,25 +59,26 @@ impl Tree {
         let placed: Vec<Placed> = test_sql!(
             "SELECT uuid, source_id, kind, name, document_uuid, \
                     parent_uuid, read_uuid, place_uuid, diff_status \
-               FROM grid_rows ORDER BY parent_uuid, sort_key, uuid"
+               FROM datalib_nodes ORDER BY parent_uuid, sort_key, uuid"
         )
         .query_as()
         .fetch_all(&pool)
         .await
         .expect("read where the rows sit");
         let roles: Vec<(String, bool, bool)> = test_sql!(
-            "SELECT uuid, read_together, is_place FROM grid_rows WHERE owner_uuid IS NOT NULL"
+            "SELECT uuid, read_together, is_place FROM datalib_nodes WHERE owner_uuid IS NOT NULL"
         )
         .query_as()
         .fetch_all(&pool)
         .await
         .expect("read the containers");
-        let filings: Vec<(String, String)> =
-            test_sql!("SELECT node_uuid, under_uuid FROM filings ORDER BY node_uuid, under_uuid")
-                .query_as()
-                .fetch_all(&pool)
-                .await
-                .expect("read the filings");
+        let filings: Vec<(String, String)> = test_sql!(
+            "SELECT node_uuid, under_uuid FROM node_filings ORDER BY node_uuid, under_uuid"
+        )
+        .query_as()
+        .fetch_all(&pool)
+        .await
+        .expect("read the filings");
         pool.close().await;
 
         let mut children: HashMap<String, Vec<String>> = HashMap::new();

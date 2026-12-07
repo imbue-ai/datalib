@@ -44,7 +44,7 @@ use body_pieces::body_pieces;
 use datalib_columns::Identity;
 use datalib_etl_render::indexed_markdown::{DocumentPage, PageAsk};
 use datalib_etl_render::section::Node;
-use datalib_schema::grid_rows::{GridRow, GridRowColumn};
+use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::Within;
 use datalib_unified_grid_and_search_index::hits::index_state::DocReport;
@@ -717,7 +717,7 @@ async fn group_list(
     s: &Index,
     q: &str,
     parsed: &ParsedQuery,
-    by: &[GridRowColumn],
+    by: &[DatalibNodeColumn],
 ) -> Result<datalib_unified_grid_and_search_index::group::Grouping, SearchFailure> {
     let among = if parsed.free_text.is_empty() {
         None
@@ -855,7 +855,7 @@ async fn land(
     let documents: Vec<String> = todo.iter().map(|(e, _)| e.uuid.clone()).collect();
     let refs = s
         .repo
-        .grid_row_refs_for_documents(&documents)
+        .datalib_node_refs_for_documents(&documents)
         .await
         .map_err(index)?;
     let where_kept = s.repo.document_stores(&documents).await.map_err(index)?;
@@ -1893,7 +1893,7 @@ async fn search_values(
                 )
             });
     }
-    let suggested = match columns::value_source::<GridRow>(&p.key) {
+    let suggested = match columns::value_source::<DatalibNode>(&p.key) {
         columns::ValueSource::Words(words) => Ok(columns::words_holding(&words, &p.typed)),
         columns::ValueSource::Column(column) => s
             .repo
@@ -1975,7 +1975,7 @@ async fn document(
         StatusCode::BAD_REQUEST
     })?;
     // The document's markdown as its render store spells it; structured
-    // metadata comes from grid_rows.
+    // metadata comes from datalib_nodes.
     let where_kept = s
         .repo
         .document_stores(std::slice::from_ref(&document_uuid))
@@ -2168,8 +2168,8 @@ mod tests {
         uuid: &str,
         created_at: &str,
         kind: &str,
-    ) -> datalib_schema::grid_rows::GridRowBuilder {
-        datalib_schema::grid_rows::GridRow::builder()
+    ) -> datalib_schema::datalib_nodes::DatalibNodeBuilder {
+        datalib_schema::datalib_nodes::DatalibNode::builder()
             .uuid(uuid)
             .provider(datalib_schema::providers::Provider::Claude)
             .stored_kind(kind)
@@ -2184,7 +2184,7 @@ mod tests {
     /// `row` as a document of its own, under the source it names, else
     /// `enterprise`.
     fn own_document(
-        row: datalib_schema::grid_rows::GridRow,
+        row: datalib_schema::datalib_nodes::DatalibNode,
     ) -> datalib_etl_render::grid_index::RenderedDocument {
         let source = row
             .source_id
@@ -2263,7 +2263,10 @@ mod tests {
     }
 
     /// Commits each row as a document of its own.
-    async fn index_rows(root: &std::path::Path, rows: Vec<datalib_schema::grid_rows::GridRow>) {
+    async fn index_rows(
+        root: &std::path::Path,
+        rows: Vec<datalib_schema::datalib_nodes::DatalibNode>,
+    ) {
         use datalib_etl_render::grid_index::{apply_one, open_index, WriteLock};
 
         let pool = open_index(&datalib_runtime::layout::grid_index_db(root))
@@ -2651,7 +2654,7 @@ mod tests {
         at: &str,
         kind: &str,
         source: &str,
-    ) -> datalib_schema::grid_rows::GridRow {
+    ) -> datalib_schema::datalib_nodes::DatalibNode {
         let mut row = document_row(uuid, at, kind)
             .name(Some("Holodeck safety review".to_string()))
             .build()
@@ -2991,7 +2994,7 @@ mod tests {
     async fn index_rows_with_terms(
         root: &std::path::Path,
         rows: Vec<(
-            datalib_schema::grid_rows::GridRow,
+            datalib_schema::datalib_nodes::DatalibNode,
             Vec<(datalib_schema::search_terms::SearchTermKind, &str)>,
         )>,
     ) {
@@ -3616,8 +3619,8 @@ mod tests {
         .await
         .unwrap();
         for ddl in [
-            test_sql!("DROP TABLE grid_rows"),
-            test_sql!("CREATE TABLE grid_rows (only_column TEXT)"),
+            test_sql!("DROP TABLE datalib_nodes"),
+            test_sql!("CREATE TABLE datalib_nodes (only_column TEXT)"),
         ] {
             ddl.query().execute(&pool).await.unwrap();
         }

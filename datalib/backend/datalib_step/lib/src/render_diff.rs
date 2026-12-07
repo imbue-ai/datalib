@@ -18,8 +18,8 @@ use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
 use datalib_etl_render::processor::{Emitted, Input, RenderCtx, RenderProcessor, RenderUnitEnd};
 use datalib_etl_render::section::Section;
 use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::diff_status::DiffStatus;
-use datalib_schema::grid_rows::GridRow;
 use datalib_schema::providers::Provider;
 use datalib_schema::render_cursor::RenderCursorRow;
 
@@ -616,7 +616,7 @@ fn nodes_inside(
 /// nodes: where it sits, and anywhere a row of it sits outside it.
 fn parents_outside(
     document_uuid: &str,
-    rows: &[GridRow],
+    rows: &[DatalibNode],
     carried: &[DataNodeRow],
 ) -> BTreeSet<String> {
     let own: HashSet<&str> = std::iter::once(document_uuid)
@@ -958,7 +958,7 @@ mod tests {
                 },
             )
         };
-        let own = GridRow::builder()
+        let own = DatalibNode::builder()
             .node(&node("doc", Some("book")))
             .provider(Provider::Test)
             .source_label("S")

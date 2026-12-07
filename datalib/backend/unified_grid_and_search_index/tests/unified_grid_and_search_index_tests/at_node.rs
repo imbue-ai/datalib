@@ -6,7 +6,7 @@
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_schema::data_nodes::PLACE_INDEX;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::filings::FilingRow;
+use datalib_schema::node_filings::FilingRow;
 use datalib_unified_grid_and_search_index::at_node::{Arms, FACTS_SQL};
 use datalib_unified_grid_and_search_index::dolt_repo::{listing_sql, DoltRepo};
 use datalib_unified_grid_and_search_index::query::parse_query;
@@ -203,16 +203,16 @@ async fn at_is_read_off_its_indexes() {
                 filed: true,
                 ..none
             },
-            "grid_rows_in_document",
+            "nodes_in_document",
         ),
-        (Arms { own: true, ..none }, "grid_rows_in_document"),
+        (Arms { own: true, ..none }, "nodes_in_document"),
     ] {
         let q = parse_query(&format!("at:{BRIDGE} is:document")).with_arms(
             &std::collections::HashMap::from([(BRIDGE.to_string(), arms)]),
         );
         let (sql, params) = listing_sql(&q, &[], &[]);
         let plan = plan(&w, &sql, params.len()).await;
-        let covered = format!("SEARCH grid_rows USING COVERING INDEX {index} ");
+        let covered = format!("SEARCH datalib_nodes USING COVERING INDEX {index} ");
         assert!(
             plan.iter().any(|d| d.starts_with(&covered)),
             "{arms:?}: {plan:?}"
@@ -235,7 +235,7 @@ async fn at_is_read_off_its_indexes() {
     assert!(
         facts
             .iter()
-            .all(|d| !d.contains("SCAN grid_rows") && !d.contains("SCAN filings")),
+            .all(|d| !d.contains("SCAN datalib_nodes") && !d.contains("SCAN node_filings")),
         "{facts:?}"
     );
 }

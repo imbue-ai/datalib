@@ -16,7 +16,7 @@ use datalib_etl_render::section::{Section, PAGE_PART};
 use datalib_etl_render::title::Title;
 use datalib_id::{entity_id_str, IdNamespace};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
 
@@ -216,7 +216,7 @@ pub fn render_all(
         sections,
         profile.render_version,
         node,
-        |problems| build_grid_rows(profile, page, source_id, &m_uuid, problems),
+        |problems| build_datalib_nodes(profile, page, source_id, &m_uuid, problems),
         on_doc_complete,
     )?;
     progress.inc(1);
@@ -240,7 +240,7 @@ pub fn write_page(
     sections: Vec<Section>,
     render_version: u32,
     own: DataNodeRow,
-    build_rows: impl FnOnce(&mut Vec<ProblemRow>) -> Vec<GridRow>,
+    build_rows: impl FnOnce(&mut Vec<ProblemRow>) -> Vec<DatalibNode>,
     on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<()> {
     let mut problems: Vec<ProblemRow> = Vec::new();
@@ -553,13 +553,13 @@ fn page_node(profile: &PageProfile, source_id: &str, m_uuid: &str) -> DataNodeRo
         .read_together()
 }
 
-fn build_grid_rows(
+fn build_datalib_nodes(
     profile: &PageProfile,
     page: &Page<'_>,
     source_id: &str,
     m_uuid: &str,
     problems: &mut Vec<ProblemRow>,
-) -> Vec<GridRow> {
+) -> Vec<DatalibNode> {
     let title = profile.page_title(source_id);
     let by_device = by_device(page.series);
     let version = profile.render_version;
@@ -576,7 +576,7 @@ fn build_grid_rows(
         doc_text.push_str(q.title);
     }
 
-    let mut rows: Vec<GridRow> = GridRow::builder()
+    let mut rows: Vec<DatalibNode> = DatalibNode::builder()
         .uuid(m_uuid.to_string())
         .provider(profile.provider)
         .kind(crate::kinds::SENSOR_TIMESERIES)
@@ -610,7 +610,7 @@ fn build_grid_rows(
             .or(dev.last_ts_ms)
             .and_then(iso);
         rows.extend(
-            GridRow::builder()
+            DatalibNode::builder()
                 .uuid(profile.device_uuid(source_id, &dev.key))
                 .provider(profile.provider)
                 .kind(crate::kinds::SENSOR_DEVICE)
@@ -706,7 +706,7 @@ mod tests {
         let m_uuid = PROFILE.document_uuid("s");
         let node = page_node(&PROFILE, "s", &m_uuid);
         assert!(node.read_together && node.parent_uuid.is_none());
-        let rows = build_grid_rows(&PROFILE, &page, "s", &m_uuid, &mut Vec::new());
+        let rows = build_datalib_nodes(&PROFILE, &page, "s", &m_uuid, &mut Vec::new());
         assert_eq!(rows[0].parent_uuid, None);
         assert_eq!(rows[1].parent_uuid.as_deref(), Some(m_uuid.as_str()));
         assert_eq!(rows[1].read_uuid.as_deref(), Some(m_uuid.as_str()));

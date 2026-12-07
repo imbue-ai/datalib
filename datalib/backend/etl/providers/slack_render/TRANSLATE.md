@@ -3,7 +3,7 @@
 Slack threads from the raw store the ingest writes
 ([`../slack/INGEST.md`](../slack/INGEST.md)) render through chat-common,
 one document per thread, kept by its id in the render store like every document
-([`grid_rows.md`](../../../../../docs/dev/grid_rows.md) §"`source_id`"). See
+([`datalib_nodes.md`](../../../../../docs/dev/datalib_nodes.md) §"`source_id`"). See
 [`chat-common/README.md`](../../chat-common/README.md) for the page layout, the unread marker and `LAYOUT_VERSION`,
 and [`data_architecture_parse_and_render.md` §5](../../../../../docs/dev/data_architecture_parse_and_render.md#5-incrementality-and-deletion) for the diff scan this file extends.
 
@@ -31,7 +31,7 @@ has no record of), so the DMs do not bury the channels in the Library
 tree. `DMs` is emitted only for a workspace with a DM that holds a
 stored message. Each workspace, `DMs` and channel is emitted once,
 owning itself
-(`RenderCtx::emit_containers`, [`grid_rows.md`](../../../../../docs/dev/grid_rows.md)
+(`RenderCtx::emit_containers`, [`datalib_nodes.md`](../../../../../docs/dev/datalib_nodes.md)
 §"`parent_uuid`, …"), under the render unit `workspaces and channels`,
 which reads `workspaces`, `channels`, `users` (a DM is named after its
 people) and `messages` whole. The login's workspace is always emitted;

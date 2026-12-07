@@ -519,7 +519,7 @@ render store, written in the same transaction as the last document of
 the run.
 
 What this narrows is the **render** — writing files, building
-`grid_rows`, hashing — which is where the cost is. It does not narrow
+`datalib_nodes`, hashing — which is where the cost is. It does not narrow
 the read: the store's rows are still walked once and filtered in
 memory.
 

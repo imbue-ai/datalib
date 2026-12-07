@@ -19,7 +19,7 @@ few rules Datalib keeps on top of it.
 ## The rule: keep the finest cell, search by range
 
 **A location is stored once, as its resolution-15 cell, in an indexed
-INTEGER column** (`grid_rows.h3`, which the row builder fills from the
+INTEGER column** (`datalib_nodes.h3`, which the row builder fills from the
 latitude and longitude a render hands it; the row keeps no other copy). A cell at any coarser resolution is then one unbroken run of
 those integers, from its first resolution-15 descendant to its last
 (`finest_range`), so "everything inside this cell" is

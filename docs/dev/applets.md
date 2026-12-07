@@ -478,7 +478,7 @@ In the server, the store is `datalib/backend/http/src/frontend.rs`,
 which knows nothing about applets, and the calling side is
 `datalib/backend/http/src/applets.rs`.
 
-The Slack applet reads the cross-provider `grid_rows` table in a
+The Slack applet reads the cross-provider `datalib_nodes` table in a
 source's render store rather than linking the schema or provider
 crates, which keeps an applet a small program. A row's channel is the
 parent (`parent_uuid`) of its thread's row, where that parent's row has

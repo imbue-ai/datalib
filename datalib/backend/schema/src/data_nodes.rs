@@ -1,32 +1,32 @@
 // A data node: a container other rows sit under (a channel, a thread, a
 // folder, a label), as a renderer describes it before it becomes a row.
-// Every store keeps a node as its `grid_rows` row, with the columns that
+// Every store keeps a node as its `datalib_nodes` row, with the columns that
 // say what a node is (`owner_uuid`, `search_key`, `read_together`,
 // `is_place`). A node that is a row of a document (a thread, a chat) is
-// that row, built with `GridRowBuilder::node`; a node that is none (a
+// that row, built with `DatalibNodeBuilder::node`; a node that is none (a
 // channel, a folder) gets a row of its own when it is written
 // (`etl/render/src/grid_index/nodes.rs`). A node has one owner: the
 // document that holds it, or itself when a render emits it on its own.
 
 use serde::{Deserialize, Serialize};
 
-use crate::grid_rows::GridRow;
+use crate::datalib_nodes::DatalibNode;
 
 /// The rows of nodes that are no row of a document (a channel, a folder, a
 /// label), by owner: what a document's rewrite or removal deletes them by,
 /// and how a pass lists the nodes that own themselves. Only such rows have
 /// no document. In every store that holds documents.
-pub const NODE_ROWS_INDEX: &str = "CREATE INDEX IF NOT EXISTS grid_rows_node_rows \
-     ON grid_rows (owner_uuid) WHERE document_uuid IS NULL";
+pub const NODE_ROWS_INDEX: &str = "CREATE INDEX IF NOT EXISTS nodes_of_no_document \
+     ON datalib_nodes (owner_uuid) WHERE document_uuid IS NULL";
 
 /// What the tree is read by, made in the grid index alone: nothing asks a
 /// render store for a place. A page of a level of places is one range of
-/// `grid_rows_places`, read in order.
+/// `nodes_that_are_places`, read in order.
 pub const TREE_INDEXES: &[&str] = &[
     // `source_id` last, so a source's top is read off the index too.
-    "CREATE INDEX IF NOT EXISTS grid_rows_places \
-     ON grid_rows (parent_uuid, sort_key, uuid, source_id) WHERE is_place = 1",
-    "CREATE INDEX IF NOT EXISTS filings_by_under ON filings (under_uuid, node_uuid)",
+    "CREATE INDEX IF NOT EXISTS nodes_that_are_places \
+     ON datalib_nodes (parent_uuid, sort_key, uuid, source_id) WHERE is_place = 1",
+    "CREATE INDEX IF NOT EXISTS node_filings_by_under ON node_filings (under_uuid, node_uuid)",
 ];
 
 /// What a key that walks down the tree (`channel:`, `subject:`,
@@ -34,29 +34,29 @@ pub const TREE_INDEXES: &[&str] = &[
 /// node's children, and the rows whose parent is one of them. In the grid
 /// index alone.
 pub const UNDER_INDEXES: &[&str] = &[
-    "CREATE INDEX IF NOT EXISTS grid_rows_nodes_by_name \
-     ON grid_rows (name, search_key, uuid) WHERE owner_uuid IS NOT NULL",
-    "CREATE INDEX IF NOT EXISTS grid_rows_nodes_by_parent \
-     ON grid_rows (parent_uuid, uuid) WHERE owner_uuid IS NOT NULL",
-    "CREATE INDEX IF NOT EXISTS grid_rows_by_parent \
-     ON grid_rows (parent_uuid, touched_at_utc, is_document, uuid, source_id)",
+    "CREATE INDEX IF NOT EXISTS nodes_containers_by_name \
+     ON datalib_nodes (name, search_key, uuid) WHERE owner_uuid IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS nodes_containers_by_parent \
+     ON datalib_nodes (parent_uuid, uuid) WHERE owner_uuid IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS nodes_by_parent \
+     ON datalib_nodes (parent_uuid, touched_at_utc, is_document, uuid, source_id)",
 ];
 
 /// What `at:<node>` reads a place's rows off, newest first and from the
 /// index alone, as the indexes of the search's own keys are. In the grid
 /// index alone.
-pub const PLACE_INDEX: &str = "CREATE INDEX IF NOT EXISTS grid_rows_by_place \
-     ON grid_rows (place_uuid, touched_at_utc, is_document, uuid, source_id)";
+pub const PLACE_INDEX: &str = "CREATE INDEX IF NOT EXISTS nodes_by_place \
+     ON datalib_nodes (place_uuid, touched_at_utc, is_document, uuid, source_id)";
 
 /// What `at:` reads a document's rows off, and the rows of every document
 /// filed under a label, in the same way. In the grid index alone.
-pub const IN_DOCUMENT_INDEX: &str = "CREATE INDEX IF NOT EXISTS grid_rows_in_document \
-     ON grid_rows (document_uuid, touched_at_utc, is_document, uuid, source_id)";
+pub const IN_DOCUMENT_INDEX: &str = "CREATE INDEX IF NOT EXISTS nodes_in_document \
+     ON datalib_nodes (document_uuid, touched_at_utc, is_document, uuid, source_id)";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DataNodeRow {
     /// The data node that owns this node: the document that carries it,
-    /// or the node itself when it owns itself (`rendered_nodes`).
+    /// or the node itself when it owns itself (`node_renders`).
     pub owner_uuid: String,
     pub uuid: String,
     pub source_id: String,
@@ -68,7 +68,7 @@ pub struct DataNodeRow {
     pub search_key: Option<String>,
     /// The container this one lives in; null at the top of its source.
     pub parent_uuid: Option<String>,
-    /// As `grid_rows.sort_key`: how it sorts among its siblings, `""`
+    /// As `datalib_nodes.sort_key`: how it sorts among its siblings, `""`
     /// for no order, never null.
     pub sort_key: String,
     /// Its children are read together: what a search groups by and the
@@ -76,11 +76,11 @@ pub struct DataNodeRow {
     pub read_together: bool,
     /// A person browses or filters by it.
     pub is_place: bool,
-    /// As on `grid_rows`: the nearest containers above this one of each
+    /// As on `datalib_nodes`: the nearest containers above this one of each
     /// role.
     pub read_uuid: Option<String>,
     pub place_uuid: Option<String>,
-    /// The upstream record it is, as on `grid_rows`.
+    /// The upstream record it is, as on `datalib_nodes`.
     pub upstream_entity_kind: Option<String>,
     pub upstream_id: Option<String>,
     pub upstream_account: Option<String>,
@@ -199,7 +199,7 @@ impl DataNodeRow {
 
     /// The node `row` is, as its store holds it; `None` for a row that is
     /// no node.
-    pub fn of_row(row: &GridRow) -> Option<Self> {
+    pub fn of_row(row: &DatalibNode) -> Option<Self> {
         Some(DataNodeRow {
             owner_uuid: row.owner_uuid.clone()?,
             uuid: row.uuid.clone(),

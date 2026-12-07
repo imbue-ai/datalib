@@ -14,7 +14,7 @@ use datalib_columns::{
 };
 use datalib_handle::{Handle, HandleKind};
 use datalib_query::table::{Column, FreeText, SearchTable};
-use datalib_schema::grid_rows::{GridRow, GridRowColumn};
+use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::search::{AboveNode, SearchRow, SubjectPerson};
 use datalib_unified_grid_and_search_index::terms_keys::TERMS_KEYS;
@@ -129,7 +129,7 @@ pub fn columns() -> Vec<ColumnSpec> {
 /// A search row opens its document at itself; a row with no document
 /// named opens as one.
 pub fn rows_spec() -> RowsSpec {
-    use GridRowColumn as G;
+    use DatalibNodeColumn as G;
     RowsSpec {
         row_key: G::Uuid.as_str(),
         document: DocumentLink {
@@ -137,7 +137,7 @@ pub fn rows_spec() -> RowsSpec {
             anchor: "uuid",
             link: Some("link"),
         },
-        free_text: free_text_of::<GridRow>(),
+        free_text: free_text_of::<DatalibNode>(),
     }
 }
 
@@ -196,7 +196,7 @@ pub fn keys_of<T: SearchTable>() -> Vec<SearchKeySpec> {
 
 /// The grid's keys: its columns' and those that read the search terms.
 pub fn grid_keys() -> Vec<SearchKeySpec> {
-    let mut keys = keys_of::<GridRow>();
+    let mut keys = keys_of::<DatalibNode>();
     keys.extend(TERMS_KEYS.iter().map(|k| SearchKeySpec {
         key: k.key,
         aliases: k.aliases,
@@ -856,23 +856,23 @@ mod tests {
     #[test]
     fn a_key_takes_its_values_from_its_words_or_its_column() {
         assert!(matches!(
-            value_source::<GridRow>("is"),
+            value_source::<DatalibNode>("is"),
             ValueSource::Words(w) if w == ["document"]
         ));
         assert!(matches!(
-            value_source::<GridRow>("kind"),
-            ValueSource::Column(GridRowColumn::Kind)
+            value_source::<DatalibNode>("kind"),
+            ValueSource::Column(DatalibNodeColumn::Kind)
         ));
         assert!(matches!(
-            value_source::<GridRow>("project"),
+            value_source::<DatalibNode>("project"),
             ValueSource::Nothing
         ));
         assert!(matches!(
-            value_source::<GridRow>("before"),
+            value_source::<DatalibNode>("before"),
             ValueSource::Nothing
         ));
         assert!(matches!(
-            value_source::<GridRow>("nope"),
+            value_source::<DatalibNode>("nope"),
             ValueSource::Nothing
         ));
         let held: Vec<String> = words_holding(&["error", "warning", "info"], "R")

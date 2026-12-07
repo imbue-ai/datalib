@@ -182,10 +182,10 @@ impl SearchTermKind {
 /// its title. Every other kind is the row's own.
 pub const FROM_THE_DOCUMENT: &[SearchTermKind] = &[SearchTermKind::Id, SearchTermKind::Title];
 
-/// The columns of a `grid_rows` row its terms come from.
+/// The columns of a `datalib_nodes` row its terms come from.
 #[derive(Debug, Clone, Default, PartialEq, Eq, sqlx::FromRow)]
 pub struct SearchTermSource {
-    /// The row's `rowid` in `grid_rows`, which its terms name it by.
+    /// The row's `rowid` in `datalib_nodes`, which its terms name it by.
     pub row_id: i64,
     pub uuid: String,
     pub document_uuid: Option<String>,
@@ -198,7 +198,7 @@ pub struct SearchTermSource {
 }
 
 impl SearchTermSource {
-    /// The `SELECT` list that reads one from `grid_rows`.
+    /// The `SELECT` list that reads one from `datalib_nodes`.
     pub const COLUMNS: &'static str = "rowid AS row_id, uuid, document_uuid, \
          upstream_id, author_handle, name, author, supplied_terms, people";
 
@@ -239,7 +239,7 @@ impl SearchTerm {
     }
 }
 
-/// A row's supplied terms as `grid_rows.supplied_terms` holds them: a JSON
+/// A row's supplied terms as `datalib_nodes.supplied_terms` holds them: a JSON
 /// array of `[kind, value]` pairs, sorted and each once, so an unchanged
 /// row writes the same bytes. `None` for no terms.
 pub fn encode_supplied(terms: impl IntoIterator<Item = SearchTerm>) -> Option<String> {
@@ -308,8 +308,8 @@ pub const TERMS_SHAPE: &str = "15";
 
 /// The search terms' tables in the grid index, dictionary-encoded: each grid row once in
 /// `rows`, each distinct value once in `vals`, and a term is three
-/// integers. A row's `row_id` is its `rowid` in `grid_rows`, which every
-/// index of `grid_rows` ends in, so a filter on a column and one on the
+/// integers. A row's `row_id` is its `rowid` in `datalib_nodes`, which every
+/// index of `datalib_nodes` ends in, so a filter on a column and one on the
 /// terms both come out as row ids; `doc_row_id` is its document's own
 /// row, through which it answers to [`FROM_THE_DOCUMENT`]. The two FTS5 indexes cover `vals` alone, linked by rowid:
 /// `vals_fts` by word, keeping `@ . - _ + : /` inside a token so an id or

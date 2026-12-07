@@ -1,4 +1,4 @@
-//! What SQLite's planner is told of each of `grid_rows`' indexes: how many
+//! What SQLite's planner is told of each of `datalib_nodes`' indexes: how many
 //! rows one value is taken to have. Written into `sqlite_stat1`, the same in
 //! every library, where `ANALYZE` would write what it measured. Why:
 //! docs/dev/search.md § "How SQLite chooses".
@@ -39,30 +39,30 @@ impl Rank {
     }
 }
 
-/// Every index of `grid_rows`, the primary key's among them; a test holds
+/// Every index of `datalib_nodes`, the primary key's among them; a test holds
 /// the list to the indexes made.
 const RANKS: &[(&str, Rank)] = &[
-    ("sqlite_autoindex_grid_rows_1", Rank::One),
-    ("grid_rows_by_touched", Rank::One),
-    ("grid_rows_by_source_id", Rank::Source),
-    ("grid_rows_by_is_document", Rank::Flag),
-    ("grid_rows_by_kind", Rank::Many),
-    ("grid_rows_by_diff_status", Rank::Many),
-    ("grid_rows_by_place", Rank::Some),
-    ("grid_rows_by_author", Rank::Some),
-    ("grid_rows_by_author_last_digits", Rank::Some),
-    ("grid_rows_in_document", Rank::Few),
-    ("grid_rows_by_parent", Rank::Few),
-    ("grid_rows_places", Rank::Few),
-    ("grid_rows_node_rows", Rank::Few),
-    ("grid_rows_nodes_by_name", Rank::Few),
-    ("grid_rows_nodes_by_parent", Rank::Few),
-    ("grid_rows_by_h3", Rank::Few),
+    ("sqlite_autoindex_datalib_nodes_1", Rank::One),
+    ("nodes_by_touched", Rank::One),
+    ("nodes_by_source_id", Rank::Source),
+    ("nodes_by_is_document", Rank::Flag),
+    ("nodes_by_kind", Rank::Many),
+    ("nodes_by_diff_status", Rank::Many),
+    ("nodes_by_place", Rank::Some),
+    ("nodes_by_author", Rank::Some),
+    ("nodes_by_author_last_digits", Rank::Some),
+    ("nodes_in_document", Rank::Few),
+    ("nodes_by_parent", Rank::Few),
+    ("nodes_that_are_places", Rank::Few),
+    ("nodes_of_no_document", Rank::Few),
+    ("nodes_containers_by_name", Rank::Few),
+    ("nodes_containers_by_parent", Rank::Few),
+    ("nodes_by_h3", Rank::Few),
     // Read by no search, only by name: said to hold more than
-    // `grid_rows_in_document`, whose order a search of a document's rows
+    // `nodes_in_document`, whose order a search of a document's rows
     // wants.
-    ("grid_rows_by_document", Rank::Some),
-    ("grid_rows_by_upstream_id", Rank::One),
+    ("nodes_by_document", Rank::Some),
+    ("nodes_by_upstream_id", Rank::One),
 ];
 
 /// How many columns the index is over: one, for the primary key's.
@@ -91,7 +91,7 @@ pub(super) fn statements() -> &'static [String] {
                     .collect();
                 format!(
                     "INSERT INTO sqlite_stat1 (tbl, idx, stat) \
-                     VALUES ('grid_rows', '{index}', '{}')",
+                     VALUES ('datalib_nodes', '{index}', '{}')",
                     stat.join(" ")
                 )
             })
@@ -152,7 +152,7 @@ mod tests {
             .await
             .unwrap();
         let made: Vec<String> = test_sql!(
-            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'grid_rows'"
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'datalib_nodes'"
         )
         .query_scalar()
         .fetch_all(&pool)
@@ -187,13 +187,13 @@ mod tests {
         // Which, with no ranks, starts at the source.
         let plan = || async {
             // An EXPLAIN reads no page, so it would not see the schema move.
-            test_sql!("SELECT count(*) FROM grid_rows")
+            test_sql!("SELECT count(*) FROM datalib_nodes")
                 .query()
                 .fetch_one(&reader)
                 .await
                 .unwrap();
             let rows = test_sql!(
-                "EXPLAIN QUERY PLAN SELECT author, count(*) FROM grid_rows \
+                "EXPLAIN QUERY PLAN SELECT author, count(*) FROM datalib_nodes \
                  WHERE source_id = 'a' AND kind = 'b' GROUP BY 1"
             )
             .query()
@@ -203,7 +203,7 @@ mod tests {
             .unwrap();
             rows[0].get::<String, _>("detail")
         };
-        let by_kind = "SEARCH grid_rows USING INDEX grid_rows_by_kind (kind=?)";
+        let by_kind = "SEARCH datalib_nodes USING INDEX nodes_by_kind (kind=?)";
         assert_eq!(plan().await, by_kind);
 
         let mut conn = writer.acquire().await.unwrap();

@@ -7,7 +7,7 @@ load("//tools:insta.bzl", "insta_update")
 # subcommand per applet, the same shape as `datalib-step`.
 #
 # Deliberately dependency-light: applets query the cross-provider
-# `grid_rows` table in a source's own render store rather than linking
+# `datalib_nodes` table in a source's own render store rather than linking
 # the provider crates, so writing one stays a small job.
 rust_binary(
     name = "datalib_applet",

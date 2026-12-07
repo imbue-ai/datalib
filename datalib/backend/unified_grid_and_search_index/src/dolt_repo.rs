@@ -1,7 +1,7 @@
 //! `DoltRepo` — production [`IndexRepo`](crate::repo::IndexRepo) backed
 //! by a `sqlx::SqlitePool` against the grid index on disk. Every request
 //! reads inside one read transaction, so it sees one state of the index
-//! (`docs/dev/grid_rows.md` § "Consumer side").
+//! (`docs/dev/datalib_nodes.md` § "Consumer side").
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -16,7 +16,7 @@ use crate::group::{
     group_sql, like_pattern, values_sql, where_within, GroupCount, Grouping, Within, MAX_GROUPS,
     MAX_VALUES,
 };
-use crate::hits::GridRowRef;
+use crate::hits::DatalibNodeRef;
 use crate::places::{self, Key, Parent, Place, PlacesPage};
 use crate::problems::{Ids, ProblemsQuery};
 use crate::query::ParsedQuery;
@@ -30,8 +30,8 @@ use datalib_core::repo::RepoError;
 use datalib_handle::Handle;
 use datalib_pin::open_reader;
 use datalib_query::table::{Column, SearchTable};
+use datalib_schema::datalib_nodes::DatalibNodeColumn;
 use datalib_schema::edges::EdgeRow;
-use datalib_schema::grid_rows::GridRowColumn;
 use datalib_schema::problems::{ProblemRow, ProblemRowColumn, ScopeKind};
 use datalib_sql::{sql, sql_id, Sql};
 
@@ -46,13 +46,13 @@ const MAX_DOCUMENT_PROBLEMS: i64 = 10_000;
 const DOCUMENT_PROBLEMS_SQL: Sql = sql!(
     "unified_grid_and_search_index.list_problems_of_document",
     "WITH source AS ( \
-       SELECT source_id FROM grid_rows INDEXED BY grid_rows_by_document \
+       SELECT source_id FROM datalib_nodes INDEXED BY nodes_by_document \
         WHERE document_uuid = ?1 AND source_id IS NOT NULL LIMIT 1) \
      SELECT p.* FROM step_problems p INDEXED BY step_problems_by_document \
       WHERE p.scope_key = ?1 AND p.scope_kind = ?2 \
         AND p.group_id = (SELECT source_id FROM source) \
      UNION \
-     SELECT p.* FROM grid_rows g INDEXED BY grid_rows_by_document \
+     SELECT p.* FROM datalib_nodes g INDEXED BY nodes_by_document \
        JOIN step_problems p INDEXED BY step_problems_by_item ON p.item_uuid = g.uuid \
       WHERE g.document_uuid = ?1 AND p.scope_kind = ?3 \
         AND p.group_id = (SELECT source_id FROM source) \
@@ -61,7 +61,7 @@ const DOCUMENT_PROBLEMS_SQL: Sql = sql!(
 
 /// SQLite/doltlite-backed implementation of [`IndexRepo`].
 pub struct DoltRepo {
-    /// The grid index: `grid_rows`, `documents`, `edges`. The
+    /// The grid index: `datalib_nodes`, `documents`, `edges`. The
     /// `unified_grid_and_search_index` step is its only writer, and this handle cannot be
     /// a second one: it is opened `read_only`, and only once the file
     /// exists — a root that has never synced has none, and a reader must
@@ -86,7 +86,7 @@ struct Reader {
 struct At {
     tx: sqlx::Transaction<'static, sqlx::Sqlite>,
     commit: String,
-    grid_rows: &'static str,
+    datalib_nodes: &'static str,
     documents: &'static str,
     edges: &'static str,
     problems: &'static str,
@@ -104,7 +104,7 @@ async fn rows_in(at: &mut At, uuids: &[String]) -> Result<Vec<SearchRow>, RepoEr
             format!(
                 "SELECT {} FROM {} WHERE uuid IN ({placeholders})",
                 search_row_select(),
-                at.grid_rows
+                at.datalib_nodes
             ),
         );
         let mut query = sql.query();
@@ -155,14 +155,14 @@ const NODES_ABOVE_SQL: Sql = sql!(
     "unified_grid_and_search_index.read_nodes_above",
     "WITH RECURSIVE up(start, uuid, depth) AS ( \
          SELECT s.value, n.parent_uuid, 1 FROM json_each(?1) s \
-         JOIN grid_rows n INDEXED BY sqlite_autoindex_grid_rows_1 ON n.uuid = s.value \
+         JOIN datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 ON n.uuid = s.value \
          WHERE n.owner_uuid IS NOT NULL AND n.parent_uuid IS NOT NULL \
          UNION ALL \
          SELECT up.start, n.parent_uuid, up.depth + 1 FROM up \
-         JOIN grid_rows n INDEXED BY sqlite_autoindex_grid_rows_1 ON n.uuid = up.uuid \
+         JOIN datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 ON n.uuid = up.uuid \
          WHERE n.owner_uuid IS NOT NULL AND n.parent_uuid IS NOT NULL AND up.depth < 64) \
      SELECT up.start, n.uuid, n.name, n.kind, n.search_key FROM up \
-     JOIN grid_rows n INDEXED BY sqlite_autoindex_grid_rows_1 ON n.uuid = up.uuid \
+     JOIN datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 ON n.uuid = up.uuid \
      WHERE n.owner_uuid IS NOT NULL \
      ORDER BY up.start, up.depth DESC"
 );
@@ -204,7 +204,7 @@ pub const FULL_NUMBERS_SQL: Sql = sql!(
      WHERE substr(handle, 1, 4) = 'tel:' \
        AND substr(handle, -7) IN (SELECT value FROM json_each(?1)) \
     UNION \
-    SELECT author_handle FROM grid_rows INDEXED BY grid_rows_by_author_last_digits \
+    SELECT author_handle FROM datalib_nodes INDEXED BY nodes_by_author_last_digits \
      WHERE substr(author_handle, 1, 4) = 'tel:' \
        AND substr(author_handle, -7) IN (SELECT value FROM json_each(?1)) \
     UNION \
@@ -232,13 +232,13 @@ pub const SHOWN_SQL: Sql = sql!(
     "\
     SELECT author_handle, source_id, nullif(trim(author), '') AS shown_as, 1 AS wrote, \
            count(*) AS n \
-      FROM grid_rows INDEXED BY grid_rows_by_author \
+      FROM datalib_nodes INDEXED BY nodes_by_author \
      WHERE author_handle IN (SELECT value FROM json_each(?1)) \
      GROUP BY author_handle, source_id, shown_as \
     UNION ALL \
     SELECT p.handle, g.source_id, p.name, 0 AS wrote, count(*) AS n \
       FROM row_people p INDEXED BY row_people_by_handle \
-      JOIN grid_rows g ON g.rowid = p.row_id \
+      JOIN datalib_nodes g ON g.rowid = p.row_id \
      WHERE p.handle IN (SELECT value FROM json_each(?1)) \
      GROUP BY p.handle, g.source_id, p.name"
 );
@@ -256,7 +256,7 @@ pub const AUTHORED_SQL: Sql = sql!(
     "unified_grid_and_search_index.count_rows_by_author",
     "\
     SELECT author_handle, source_id, count(*) AS n, MAX(created_at_utc) AS last_at \
-      FROM grid_rows INDEXED BY grid_rows_by_author \
+      FROM datalib_nodes INDEXED BY nodes_by_author \
      WHERE author_handle IN (SELECT value FROM json_each(?1)) \
        AND source_id IN (SELECT value FROM json_each(?2)) \
      GROUP BY author_handle, source_id"
@@ -268,7 +268,7 @@ pub const AUTHORS_SQL: Sql = sql!(
     "unified_grid_and_search_index.count_rows_by_every_author",
     "\
     SELECT author_handle, author, count(*) AS n, MAX(created_at_utc) AS last_at \
-      FROM grid_rows INDEXED BY grid_rows_by_author \
+      FROM datalib_nodes INDEXED BY nodes_by_author \
      WHERE author_handle > '' \
      GROUP BY author_handle, author"
 );
@@ -311,10 +311,10 @@ async fn add_subject_people<'r>(
         // which is then its value rather than a name beside it.
         "SELECT g.uuid, coalesce(p.handle, p.name) AS person, \
                 MAX(p.name) FILTER (WHERE p.handle IS NOT NULL), \
-                (SELECT count(*) FROM grid_rows a INDEXED BY grid_rows_by_author \
+                (SELECT count(*) FROM datalib_nodes a INDEXED BY nodes_by_author \
                   WHERE a.author_handle = p.handle \
                     AND a.source_id = g.source_id AND a.document_uuid = g.uuid) \
-           FROM grid_rows g \
+           FROM datalib_nodes g \
            JOIN row_people p INDEXED BY row_people_by_row ON p.row_id = g.rowid \
           WHERE g.uuid IN (SELECT value FROM json_each(?2)) AND p.role = ?1 \
           GROUP BY g.uuid, person"
@@ -399,12 +399,12 @@ async fn add_contact_handles<'r>(
     Ok(())
 }
 
-/// The `grid_rows` columns every [`SearchRow`] is built from. One
+/// The `datalib_nodes` columns every [`SearchRow`] is built from. One
 /// constant because every read of a search's rows selects exactly the
 /// same set through [`search_row_from`]; two hand-kept lists drifted for
 /// as long as they existed.
-const SEARCH_ROW_COLUMNS: &[GridRowColumn] = {
-    use GridRowColumn as G;
+const SEARCH_ROW_COLUMNS: &[DatalibNodeColumn] = {
+    use DatalibNodeColumn as G;
     &[
         G::Uuid,
         G::Provider,
@@ -441,7 +441,7 @@ fn search_row_select() -> String {
 
 /// What `ordered_uuids` runs, with its parameters.
 pub fn listing_sql(q: &ParsedQuery, sort: &[Sort], within: &[Within]) -> (String, Vec<String>) {
-    ordered_sql("grid_rows", q, sort, within)
+    ordered_sql("datalib_nodes", q, sort, within)
 }
 
 /// The primary keys of the rows `q` keeps in `table` (the pinned name of
@@ -475,7 +475,7 @@ fn ordered_sql_where<C: Column>(
 const LOOKUP_CHUNK: usize = 10_000;
 
 fn search_row_from(r: &sqlx::sqlite::SqliteRow) -> SearchRow {
-    use GridRowColumn as G;
+    use DatalibNodeColumn as G;
     let kind: String = r.try_get(G::Kind.as_str()).unwrap_or_default();
     let author: String = r.try_get(G::Author.as_str()).unwrap_or_default();
     let provider: Option<String> = r.try_get(G::Provider.as_str()).ok().flatten();
@@ -568,7 +568,7 @@ impl DoltRepo {
             return Ok(Vec::new());
         };
         let q = at.read_at(q).await?;
-        let (sql, params) = matching_sql(at.grid_rows, columns, &q);
+        let (sql, params) = matching_sql(at.datalib_nodes, columns, &q);
         // Audited: as `search` — a literal table name, literal columns, a
         // literal index name and `build_where`'s static column names;
         // every value is bound.
@@ -665,7 +665,7 @@ impl DoltRepo {
         Ok(Some(At {
             tx,
             commit,
-            grid_rows: "grid_rows",
+            datalib_nodes: "datalib_nodes",
             documents: "documents",
             edges: "edges",
             problems: datalib_etl_render::grid_index::step_problems::TABLE,
@@ -676,10 +676,10 @@ impl DoltRepo {
 /// The values the search terms of `kinds` hold, holding `held`
 /// ([`vals_holding`]'s clause, its value bound first) or, `by_name`, a
 /// handle seen under a name holding one bound `LIKE` pattern, among the
-/// rows `where_sql` keeps in `grid_rows` (its values bound after those):
+/// rows `where_sql` keeps in `datalib_nodes` (its values bound after those):
 /// each with how many rows hold it, most first.
 pub fn term_values_sql(
-    grid_rows: &str,
+    datalib_nodes: &str,
     where_sql: &str,
     kinds: &[u8],
     held: &str,
@@ -696,7 +696,7 @@ pub fn term_values_sql(
     let among = if where_sql.is_empty() {
         String::new()
     } else {
-        format!(" AND t.row_id IN (SELECT rowid FROM {grid_rows}{where_sql})")
+        format!(" AND t.row_id IN (SELECT rowid FROM {datalib_nodes}{where_sql})")
     };
     format!(
         "SELECT v.value, count(DISTINCT t.row_id) FROM terms t \
@@ -1069,10 +1069,10 @@ impl At {
             format!(
                 "SELECT document_uuid AS uuid, NULLIF(name, '') AS name, kind, \
                         NULL AS search_key FROM {} \
-             INDEXED BY grid_rows_by_document \
+             INDEXED BY nodes_by_document \
              WHERE document_uuid IN (SELECT value FROM json_each(?)) \
                AND is_document = 1",
-                self.grid_rows
+                self.datalib_nodes
             ),
         );
         // Audited: the table name is a literal; the uuids are one bound array.
@@ -1101,7 +1101,7 @@ impl At {
                 format!(
                     "SELECT uuid, document_uuid FROM {} \
                  WHERE uuid IN ({placeholders}) AND document_uuid IS NOT NULL",
-                    self.grid_rows
+                    self.datalib_nodes
                 ),
             );
             // Audited: the table name is a literal; a placeholder run
@@ -1255,10 +1255,10 @@ impl IndexRepo for DoltRepo {
         let Some(mut at) = self.pinned().await? else {
             return Ok(Vec::new());
         };
-        // Audited: `grid_rows` is a literal table name.
+        // Audited: `datalib_nodes` is a literal table name.
         let query = Sql::dynamic(
             sql_id!("unified_grid_and_search_index.list_source_ids"),
-            format!("SELECT DISTINCT source_id FROM {}", at.grid_rows),
+            format!("SELECT DISTINCT source_id FROM {}", at.datalib_nodes),
         );
         match query.query_scalar().fetch_all(&mut *at.tx).await {
             Ok(sources) => Ok(sources),
@@ -1276,7 +1276,7 @@ impl IndexRepo for DoltRepo {
             return Ok(Listing::default());
         };
         let q = at.read_at(q).await?;
-        let uuids = at.ordered_keys("grid_rows", &q, sort, within).await?;
+        let uuids = at.ordered_keys("datalib_nodes", &q, sort, within).await?;
         Ok(Listing {
             uuids,
             at: Some(at.commit),
@@ -1287,7 +1287,7 @@ impl IndexRepo for DoltRepo {
         &self,
         q: &ParsedQuery,
         within: &[Within],
-        column: GridRowColumn,
+        column: DatalibNodeColumn,
         utc: &str,
     ) -> Result<usize, RepoError> {
         let Some(mut at) = self.pinned().await? else {
@@ -1307,7 +1307,7 @@ impl IndexRepo for DoltRepo {
             sql_id!("unified_grid_and_search_index.count_rows_after"),
             format!(
                 "SELECT count(*) FROM {}{where_sql}{joiner} {} > ?",
-                at.grid_rows,
+                at.datalib_nodes,
                 column.as_str()
             ),
         );
@@ -1345,7 +1345,7 @@ impl IndexRepo for DoltRepo {
             sql_id!("unified_grid_and_search_index.filter_uuids"),
             format!(
                 "SELECT uuid FROM {}{where_sql}{joiner} uuid IN (SELECT value FROM json_each(?)){}",
-                at.grid_rows,
+                at.datalib_nodes,
                 order
                     .as_deref()
                     .map(|o| format!(" ORDER BY {o}"))
@@ -1386,7 +1386,7 @@ impl IndexRepo for DoltRepo {
     async fn group_counts(
         &self,
         q: &ParsedQuery,
-        by: &[GridRowColumn],
+        by: &[DatalibNodeColumn],
         among: Option<&[String]>,
     ) -> Result<Grouping, RepoError> {
         let Some(mut at) = self.pinned().await? else {
@@ -1406,7 +1406,9 @@ impl IndexRepo for DoltRepo {
                     .map_err(|e| RepoError::Internal(format!("encode uuids: {e}")))?,
             );
         }
-        let (keys, truncated) = at.group_keys(at.grid_rows, &where_sql, &params, by).await?;
+        let (keys, truncated) = at
+            .group_keys(at.datalib_nodes, &where_sql, &params, by)
+            .await?;
         let sample_uuids: Vec<String> = keys.iter().map(|(_, _, uuid)| uuid.clone()).collect();
         // In the same snapshot as the counts, so every group's newest row
         // is there and the samples line up with the groups one for one.
@@ -1417,7 +1419,7 @@ impl IndexRepo for DoltRepo {
     async fn value_counts(
         &self,
         q: &ParsedQuery,
-        column: GridRowColumn,
+        column: DatalibNodeColumn,
         typed: &str,
     ) -> Result<Vec<(String, u64)>, RepoError> {
         let Some(mut at) = self.pinned().await? else {
@@ -1425,7 +1427,7 @@ impl IndexRepo for DoltRepo {
         };
         let q = at.read_at(q).await?;
         let (where_sql, params) = where_within(&q, &[]);
-        at.value_counts(at.grid_rows, &where_sql, &params, column, typed)
+        at.value_counts(at.datalib_nodes, &where_sql, &params, column, typed)
             .await
     }
 
@@ -1471,7 +1473,7 @@ impl IndexRepo for DoltRepo {
         let (held, needle) = vals_holding("v.val_id", typed);
         let sql = Sql::dynamic(
             sql_id!("unified_grid_and_search_index.count_term_values"),
-            term_values_sql(at.grid_rows, &where_sql, kinds, &held, by_name),
+            term_values_sql(at.datalib_nodes, &where_sql, kinds, &held, by_name),
         );
         // Audited: the kinds are the enum's codes, the table names are
         // `&'static str`, and every value is bound.
@@ -1530,10 +1532,10 @@ impl IndexRepo for DoltRepo {
              WHERE document_uuid = ? \
              ORDER BY is_document DESC \
              LIMIT 1",
-                at.grid_rows
+                at.datalib_nodes
             ),
         );
-        // Audited: `at.grid_rows` is a literal; the uuid is bound.
+        // Audited: `at.datalib_nodes` is a literal; the uuid is bound.
         let row = match sql
             .query()
             .bind(document_uuid)
@@ -1645,10 +1647,10 @@ impl IndexRepo for DoltRepo {
              WHERE is_document = 1 \
              ORDER BY created_at IS NULL, created_at DESC \
              LIMIT ?",
-                at.grid_rows
+                at.datalib_nodes
             ),
         );
-        // Audited: `at.grid_rows` is a literal; the limit is bound.
+        // Audited: `at.datalib_nodes` is a literal; the limit is bound.
         let rows = match sql.query().bind(limit as i64).fetch_all(&mut *at.tx).await {
             Ok(rows) => rows,
             Err(e) => return Err(RepoError::Internal(e.to_string())),
@@ -1669,7 +1671,7 @@ impl IndexRepo for DoltRepo {
         let Some(mut at) = self.pinned().await? else {
             return Ok(Vec::new());
         };
-        // Audited: `at.grid_rows` is a literal; no values.
+        // Audited: `at.datalib_nodes` is a literal; no values.
         let rows = match Sql::dynamic(
             sql_id!("unified_grid_and_search_index.list_document_rows"),
             format!(
@@ -1677,7 +1679,7 @@ impl IndexRepo for DoltRepo {
                     kind, created_at \
                FROM {} \
               WHERE is_document = 1 AND document_uuid IS NOT NULL",
-                at.grid_rows
+                at.datalib_nodes
             ),
         )
         .query()
@@ -1764,7 +1766,7 @@ impl IndexRepo for DoltRepo {
             sql_id!("unified_grid_and_search_index.list_kept_documents"),
             format!(
                 "SELECT DISTINCT document_uuid FROM {}{clause}",
-                at.grid_rows
+                at.datalib_nodes
             ),
         )
         .query_as::<(String,)>();
@@ -1777,16 +1779,16 @@ impl IndexRepo for DoltRepo {
         }
     }
 
-    async fn grid_row_refs_for_documents(
+    async fn datalib_node_refs_for_documents(
         &self,
         document_uuids: &[String],
-    ) -> Result<Vec<GridRowRef>, RepoError> {
+    ) -> Result<Vec<DatalibNodeRef>, RepoError> {
         let Some(mut at) = self.pinned().await? else {
             return Ok(Vec::new());
         };
         let wanted = serde_json::to_string(document_uuids)
             .map_err(|e| RepoError::Internal(format!("encode document ids: {e}")))?;
-        // Audited: `at.grid_rows` is a literal; the ids are bound.
+        // Audited: `at.datalib_nodes` is a literal; the ids are bound.
         let rows = match Sql::dynamic(
             sql_id!("unified_grid_and_search_index.list_rows_of_documents"),
             format!(
@@ -1795,7 +1797,7 @@ impl IndexRepo for DoltRepo {
                 "SELECT uuid, kind, document_uuid, provider, is_document \
              FROM {} WHERE document_uuid IN (SELECT value FROM json_each(?)) \
              ORDER BY uuid",
-                at.grid_rows
+                at.datalib_nodes
             ),
         )
         .query()
@@ -1808,7 +1810,7 @@ impl IndexRepo for DoltRepo {
         };
         Ok(rows
             .iter()
-            .map(|r| GridRowRef {
+            .map(|r| DatalibNodeRef {
                 uuid: r.try_get("uuid").unwrap_or_default(),
                 kind: r.try_get("kind").unwrap_or_default(),
                 document_uuid: r.try_get("document_uuid").unwrap_or_default(),
@@ -1928,13 +1930,13 @@ impl IndexRepo for DoltRepo {
                     e.dst_document_uuid, e.dst_anchor_uuid, e.label, e.kind, \
                     m.name AS dst_title \
              FROM {} e \
-             LEFT JOIN {} m INDEXED BY grid_rows_by_document \
+             LEFT JOIN {} m INDEXED BY nodes_by_document \
                ON m.document_uuid = e.dst_document_uuid AND m.is_document = 1 \
              WHERE e.src_document_uuid = ? AND e.kind = ?",
-                at.edges, at.grid_rows
+                at.edges, at.datalib_nodes
             ),
         );
-        // Audited: `at.edges` and `at.grid_rows` are literals; the uuid
+        // Audited: `at.edges` and `at.datalib_nodes` are literals; the uuid
         // and the kind are bound. The page draws links; a reply is not one.
         let rows = match sql
             .query()

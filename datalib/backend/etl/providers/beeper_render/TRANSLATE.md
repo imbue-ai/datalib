@@ -45,7 +45,7 @@ meaning into it is here (`src/render/parse.rs`):
   messages").
 
 Render groups the rooms by network and calls chat-common once per
-network (`src/render/normalize.rs`), because the `grid_rows` taxonomy is
+network (`src/render/normalize.rs`), because the `datalib_nodes` taxonomy is
 per-network too: the `source_label` is `Beeper:<Network>` (so
 `LIKE 'Beeper:%'` selects everything Beeper delivered and
 `LIKE '%:Signal'` every Signal chat whichever source brought it), and

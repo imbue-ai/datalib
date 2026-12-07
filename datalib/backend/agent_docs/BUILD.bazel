@@ -17,7 +17,7 @@ rust_library(
         "//docs/dev:contacts.md",
         "//docs/dev:doltlite.md",
         "//docs/dev:edges.md",
-        "//docs/dev:grid_rows.md",
+        "//docs/dev:datalib_nodes.md",
         "//docs/dev:logging.md",
         "//docs/dev:step_protocol.md",
         "//docs/user:annotations_app.md",

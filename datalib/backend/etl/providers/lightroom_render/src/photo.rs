@@ -10,7 +10,7 @@ use datalib_id::{IdNamespace, Identity};
 use datalib_photo_schema::{
     Exposure, Geo, H3Cell, MediaKind, NormalizedPhoto, OffsetFrom, Original, Pictures,
 };
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
 use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
@@ -48,7 +48,7 @@ pub const PATH_SEPARATOR: &str = " › ";
 
 /// The H3 cells a photo's card names: about a region, a town, a
 /// neighbourhood and a block. Search does not need them; it reads the
-/// row's location (`grid_rows.h3`).
+/// row's location (`datalib_nodes.h3`).
 pub const H3_RESOLUTIONS: [u8; 4] = [4, 6, 8, 10];
 
 /// Seconds from the unix epoch to 2001-01-01, where Lightroom counts from.
@@ -58,7 +58,7 @@ pub const ENTITY_KIND: &str = "image";
 
 pub struct Built {
     pub photo: NormalizedPhoto,
-    pub row: Option<GridRow>,
+    pub row: Option<DatalibNode>,
     /// What identifies it; drawn nowhere, since it has no file.
     pub front: Front,
     pub section: Section,
@@ -166,7 +166,7 @@ pub fn build(image: &ImageRow, ctx: &Context<'_>) -> Built {
             file_uuid: image.file_uuid.clone(),
         },
     };
-    let row = grid_row(&photo, image, ctx, &mut problems);
+    let row = datalib_node(&photo, image, ctx, &mut problems);
     let front = front(&photo, image);
     let section = Section::keyed(&uuid, summary(&photo));
     Built {
@@ -197,13 +197,13 @@ fn subject(photo: &NormalizedPhoto) -> String {
         .unwrap_or_else(|| photo.file_name.clone())
 }
 
-fn grid_row(
+fn datalib_node(
     photo: &NormalizedPhoto,
     image: &ImageRow,
     ctx: &Context<'_>,
     problems: &mut Vec<ProblemRow>,
-) -> Option<GridRow> {
-    let mut row = GridRow::builder()
+) -> Option<DatalibNode> {
+    let mut row = DatalibNode::builder()
         .uuid(photo.uuid.clone())
         .provider(Provider::Lightroom)
         .kind(match photo.kind {

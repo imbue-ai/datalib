@@ -23,9 +23,9 @@ use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 
 use datalib_schema::contact_records::DDL as CONTACT_RECORDS_DDL;
+use datalib_schema::datalib_nodes::DDL as DATALIB_NODES_DDL;
 use datalib_schema::documents::DDL as DOCUMENTS_DDL;
 use datalib_schema::edges::DDL as EDGES_DDL;
-use datalib_schema::grid_rows::DDL as GRID_ROWS_DDL;
 use datalib_schema::problems::{
     ProblemRow, Reason, ScopeKind, Severity, Stage, DDL as PROBLEMS_DDL,
 };
@@ -352,7 +352,7 @@ async fn pieces_between(
         .collect();
     let rows: Vec<crate::item::RowFacts> = sql!(
         "etl.render.store.read_item_rows",
-        "SELECT uuid, author, author_handle, created_at, item_count FROM grid_rows \
+        "SELECT uuid, author, author_handle, created_at, item_count FROM datalib_nodes \
          WHERE uuid IN (SELECT value FROM json_each(?))"
     )
     .query_as()
@@ -435,12 +435,12 @@ pub const ENTITY_ITEMS_DDL: &[(&str, &str)] = &[(
 /// `(table, CREATE TABLE)` for every table this store holds but
 /// `_datalib_meta`, in creation order.
 pub(crate) fn store_tables() -> impl Iterator<Item = (&'static str, &'static str)> {
-    GRID_ROWS_DDL
+    DATALIB_NODES_DDL
         .iter()
         .chain(DOCUMENTS_DDL.iter())
         .chain(EDGES_DDL.iter())
-        .chain(datalib_schema::filings::DDL.iter())
-        .chain(datalib_schema::rendered_nodes::DDL.iter())
+        .chain(datalib_schema::node_filings::DDL.iter())
+        .chain(datalib_schema::node_renders::DDL.iter())
         .chain(datalib_schema::sections::DDL.iter())
         .chain(datalib_schema::drawings::DDL.iter())
         .chain(datalib_schema::folds::DDL.iter())
@@ -465,11 +465,11 @@ fn lookup_indexes() -> impl Iterator<Item = &'static str> {
             datalib_schema::problems::BY_SCOPE_INDEX_DDL,
             // The render asks it at every checkpoint (`documents_for_render_units`).
             "CREATE INDEX IF NOT EXISTS documents_by_render_unit ON documents (render_unit_key)",
-            datalib_schema::rendered_nodes::BY_RENDER_UNIT_INDEX,
+            datalib_schema::node_renders::BY_RENDER_UNIT_INDEX,
             datalib_schema::data_nodes::NODE_ROWS_INDEX,
             // Every render pass asks it once per download problem.
-            "CREATE INDEX IF NOT EXISTS grid_rows_by_upstream_key \
-             ON grid_rows (upstream_entity_kind, upstream_id)",
+            "CREATE INDEX IF NOT EXISTS nodes_by_upstream_key \
+             ON datalib_nodes (upstream_entity_kind, upstream_id)",
             // A document's banner asks which raw records its rows are.
             "CREATE INDEX IF NOT EXISTS entity_items_by_item ON entity_items (item_uuid)",
         ])
@@ -477,8 +477,8 @@ fn lookup_indexes() -> impl Iterator<Item = &'static str> {
 
 const GRID_ROW_BY_UPSTREAM: Sql = sql!(
     "etl.render.store.find_row_by_upstream_key",
-    "SELECT uuid FROM grid_rows \
-     INDEXED BY grid_rows_by_upstream_key \
+    "SELECT uuid FROM datalib_nodes \
+     INDEXED BY nodes_by_upstream_key \
      WHERE upstream_entity_kind = ? AND upstream_id = ? LIMIT 1"
 );
 
@@ -489,14 +489,14 @@ const DOCUMENTS_FOR_RENDER_UNITS: Sql = sql!(
      WHERE render_unit_key IN (SELECT value FROM json_each(?1)) \
      UNION ALL \
      SELECT render_unit_key, uuid \
-     FROM rendered_nodes INDEXED BY rendered_nodes_by_render_unit \
+     FROM node_renders INDEXED BY node_renders_by_render_unit \
      WHERE render_unit_key IN (SELECT value FROM json_each(?1))"
 );
 
 /// What the render step folds into its params, so a change to any
 /// render-store table re-renders every source: the store's tables less
 /// what its [`LADDER`] adds, which a store reaches in place. Nobody has to
-/// remember a bump, and a column added to `grid_rows` is not `NULL` on
+/// remember a bump, and a column added to `datalib_nodes` is not `NULL` on
 /// every row rendered before it.
 pub fn schema_hash() -> String {
     shape_at(0).tables
@@ -627,6 +627,7 @@ impl IndexedMarkdownStore {
         store.carry_the_markdowns_table()?;
         store.retire_the_storage_report()?;
         store.retire_the_data_nodes_table()?;
+        store.retire_the_grid_rows_tables()?;
         Ok(store)
     }
 
@@ -757,6 +758,52 @@ impl IndexedMarkdownStore {
         Ok(())
     }
 
+    /// A store an earlier build wrote keeps its nodes in `grid_rows`, what
+    /// renders them in `rendered_nodes` and their filings in `filings`,
+    /// which this build calls `datalib_nodes`, `node_renders` and
+    /// `node_filings`. The store's new shape re-renders the source into
+    /// the new tables, so the first open drops the old ones, in one commit.
+    /// It runs after [`Self::retire_the_storage_report`], which reads the
+    /// old `grid_rows`.
+    fn retire_the_grid_rows_tables(&self) -> Result<()> {
+        let held = blocking(async {
+            let mut guard = self.write_lock.acquire().await?;
+            let held: bool = sql!(
+                "etl.render.store.has_grid_rows",
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master \
+                 WHERE type = 'table' AND name = 'grid_rows')"
+            )
+            .query_scalar()
+            .fetch_one(&mut **guard.conn())
+            .await
+            .context("look for an earlier build's grid_rows")?;
+            if held {
+                for statement in [
+                    sql!("etl.render.store.drop_grid_rows", "DROP TABLE grid_rows"),
+                    sql!(
+                        "etl.render.store.drop_rendered_nodes",
+                        "DROP TABLE IF EXISTS rendered_nodes"
+                    ),
+                    sql!(
+                        "etl.render.store.drop_filings",
+                        "DROP TABLE IF EXISTS filings"
+                    ),
+                ] {
+                    statement
+                        .query()
+                        .execute(&mut **guard.conn())
+                        .await
+                        .context("drop an earlier build's grid_rows, rendered_nodes and filings")?;
+                }
+            }
+            anyhow::Ok(held)
+        })?;
+        if held {
+            self.commit("retire grid_rows, rendered_nodes and filings: renamed")?;
+        }
+        Ok(())
+    }
+
     /// Open somebody else's render store to read it.
     ///
     /// The index is not this store's owner — the render step is — so this goes
@@ -861,7 +908,7 @@ impl IndexedMarkdownStore {
                    AND document_uuid NOT IN ( \
                        SELECT scope_key FROM problems \
                         WHERE scope_kind = ? AND stage = ? AND reason IN (?, ?)) \
-                 UNION SELECT renderer_version FROM rendered_nodes"
+                 UNION SELECT renderer_version FROM node_renders"
             )
             .query()
             .bind(ScopeKind::Markdown.as_str())
@@ -1295,18 +1342,18 @@ impl IndexedMarkdownStore {
         })
     }
 
-    /// Which of `uuids` this store holds a `grid_rows` row for.
-    pub fn grid_rows_among(&self, uuids: &[String]) -> Result<HashSet<String>> {
+    /// Which of `uuids` this store holds a `datalib_nodes` row for.
+    pub fn datalib_nodes_among(&self, uuids: &[String]) -> Result<HashSet<String>> {
         blocking(async {
             let mut guard = self.write_lock.acquire().await?;
             let mut out = HashSet::new();
             for chunk in uuids.chunks(datalib_etl::bulk::SQL_CHUNK) {
-                let mut sql = String::from("SELECT uuid FROM grid_rows WHERE uuid IN (");
+                let mut sql = String::from("SELECT uuid FROM datalib_nodes WHERE uuid IN (");
                 datalib_etl::bulk::push_placeholder_list(&mut sql, chunk.len());
                 sql.push(')');
                 // Audited: a placeholder run sized from the chunk; every
                 // uuid is bound.
-                let mut q = Sql::dynamic(sql_id!("etl.render.store.find_grid_rows_among"), sql)
+                let mut q = Sql::dynamic(sql_id!("etl.render.store.find_datalib_nodes_among"), sql)
                     .query_scalar::<String>();
                 for uuid in chunk {
                     q = q.bind(uuid);
@@ -1323,7 +1370,7 @@ impl IndexedMarkdownStore {
 
     /// The grid row minted from each `(upstream_entity_kind, upstream_id)`
     /// key, for the keys the store holds a row for.
-    pub fn grid_rows_by_upstream(
+    pub fn nodes_by_upstream(
         &self,
         keys: &[(&str, String)],
     ) -> Result<HashMap<(String, String), String>> {
@@ -1420,7 +1467,7 @@ impl IndexedMarkdownStore {
             let (documents, items): (i64, i64) = sql!(
                 "etl.render.store.count_documents_and_items",
                 "SELECT COUNT(*), COALESCE(SUM(g.item_count), 0) \
-                 FROM documents d JOIN grid_rows g INDEXED BY grid_rows_by_document \
+                 FROM documents d JOIN datalib_nodes g INDEXED BY nodes_by_document \
                    ON g.document_uuid = d.document_uuid AND g.is_document = 1"
             )
             .query_as()
@@ -1493,21 +1540,21 @@ impl IndexedMarkdownStore {
                 "WITH RECURSIVE \
                  starts(doc, first, filed) AS ( \
                    SELECT g.uuid, g.parent_uuid, 0 FROM json_each(?1) j \
-                     CROSS JOIN grid_rows g ON g.uuid = j.value \
+                     CROSS JOIN datalib_nodes g ON g.uuid = j.value \
                      WHERE g.parent_uuid IS NOT NULL \
                    UNION ALL \
                    SELECT f.node_uuid, f.under_uuid, 1 FROM json_each(?1) j \
-                     CROSS JOIN filings f ON f.owner_uuid = j.value AND f.node_uuid = j.value \
+                     CROSS JOIN node_filings f ON f.owner_uuid = j.value AND f.node_uuid = j.value \
                  ), \
                  chain(doc, first, filed, node, depth) AS ( \
                    SELECT doc, first, filed, first, 0 FROM starts \
                    UNION ALL \
                    SELECT c.doc, c.first, c.filed, n.parent_uuid, c.depth + 1 \
-                     FROM chain c JOIN grid_rows n ON n.uuid = c.node \
+                     FROM chain c JOIN datalib_nodes n ON n.uuid = c.node \
                      WHERE n.parent_uuid IS NOT NULL AND c.depth < 64 \
                  ) \
                  SELECT c.doc, c.first, c.filed, c.depth, n.name, n.kind \
-                 FROM chain c JOIN grid_rows n ON n.uuid = c.node \
+                 FROM chain c JOIN datalib_nodes n ON n.uuid = c.node \
                  WHERE n.owner_uuid IS NOT NULL \
                  ORDER BY c.doc, c.filed, c.first, c.depth DESC"
             )
@@ -1529,7 +1576,7 @@ impl IndexedMarkdownStore {
                 "SELECT d.*, g.name, g.provider \
                  FROM json_each(?) \
                  CROSS JOIN documents d ON d.document_uuid = json_each.value \
-                 JOIN grid_rows g INDEXED BY grid_rows_by_document \
+                 JOIN datalib_nodes g INDEXED BY nodes_by_document \
                    ON g.document_uuid = d.document_uuid AND g.is_document = 1 \
                  ORDER BY d.document_uuid"
             )
@@ -1554,7 +1601,7 @@ impl IndexedMarkdownStore {
                 "SELECT s.document_uuid, s.seq, s.uuid, s.text, s.framed, s.addressed, \
                         s.labels, COALESCE(g.author, s.heading) AS author, \
                         g.author_handle, g.created_at \
-                 FROM sections s LEFT JOIN grid_rows g ON g.uuid = s.uuid \
+                 FROM sections s LEFT JOIN datalib_nodes g ON g.uuid = s.uuid \
                  WHERE s.document_uuid IN (SELECT value FROM json_each(?)) \
                  ORDER BY s.document_uuid, s.seq"
             )
@@ -1754,10 +1801,10 @@ impl IndexedMarkdownStore {
             sql!(
                 "etl.render.store.list_owners",
                 "SELECT document_uuid FROM documents \
-                 UNION SELECT uuid FROM rendered_nodes \
-                 UNION SELECT owner_uuid FROM grid_rows INDEXED BY grid_rows_node_rows \
+                 UNION SELECT uuid FROM node_renders \
+                 UNION SELECT owner_uuid FROM datalib_nodes INDEXED BY nodes_of_no_document \
                   WHERE document_uuid IS NULL \
-                 UNION SELECT owner_uuid FROM filings"
+                 UNION SELECT owner_uuid FROM node_filings"
             )
             .query_scalar()
             .fetch_all(&mut **guard.conn())
@@ -1774,7 +1821,7 @@ impl IndexedMarkdownStore {
                 "SELECT document_uuid FROM documents \
                   WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
                  UNION ALL \
-                 SELECT uuid FROM rendered_nodes \
+                 SELECT uuid FROM node_renders \
                   WHERE uuid IN (SELECT value FROM json_each(?1))"
             )
             .query_scalar()
@@ -1798,9 +1845,9 @@ impl IndexedMarkdownStore {
         }
         blocking(async {
             let set = serde_json::to_string(uuids)?;
-            let rows: Vec<datalib_schema::rendered_nodes::RenderedNodeRow> = sql!(
-                "etl.render.store.read_back_rendered_nodes",
-                "SELECT * FROM rendered_nodes \
+            let rows: Vec<datalib_schema::node_renders::RenderedNodeRow> = sql!(
+                "etl.render.store.read_back_node_renders",
+                "SELECT * FROM node_renders \
                   WHERE uuid IN (SELECT value FROM json_each(?1)) ORDER BY uuid"
             )
             .query_as()
@@ -1809,13 +1856,13 @@ impl IndexedMarkdownStore {
             .await
             .context("read rendered nodes")?;
             let mut nodes: HashMap<String, datalib_schema::data_nodes::DataNodeRow> = sql!(
-                "etl.render.store.read_back_rows_of_rendered_nodes",
-                "SELECT * FROM grid_rows INDEXED BY grid_rows_node_rows \
+                "etl.render.store.read_back_rows_of_node_renders",
+                "SELECT * FROM datalib_nodes INDEXED BY nodes_of_no_document \
                   WHERE document_uuid IS NULL \
                     AND owner_uuid IN (SELECT value FROM json_each(?1)) \
                     AND uuid = owner_uuid"
             )
-            .query_as::<datalib_schema::grid_rows::GridRow>()
+            .query_as::<datalib_schema::datalib_nodes::DatalibNode>()
             .bind(&set)
             .fetch_all(&self.pool)
             .await
@@ -2268,7 +2315,7 @@ impl IndexedMarkdownStore {
                         UNION
                         SELECT coalesce(to_document_uuid, from_document_uuid,
                                         to_owner_uuid, from_owner_uuid) AS document_uuid
-                          FROM dolt_diff_grid_rows
+                          FROM dolt_diff_datalib_nodes
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                         UNION
                         SELECT coalesce(to_src_document_uuid, from_src_document_uuid)
@@ -2281,11 +2328,11 @@ impl IndexedMarkdownStore {
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                         UNION
                         SELECT coalesce(to_owner_uuid, from_owner_uuid) AS document_uuid
-                          FROM dolt_diff_filings
+                          FROM dolt_diff_node_filings
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                         UNION
                         SELECT coalesce(to_uuid, from_uuid) AS document_uuid
-                          FROM dolt_diff_rendered_nodes
+                          FROM dolt_diff_node_renders
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                     )
                     WHERE document_uuid IS NOT NULL
@@ -2342,11 +2389,11 @@ impl IndexedMarkdownStore {
                     .map(|m| m.document_uuid.as_str())
                     .collect::<Vec<_>>(),
             )?;
-            let mut rows_by_doc = group_by_document::<datalib_schema::grid_rows::GridRow>(
+            let mut rows_by_doc = group_by_document::<datalib_schema::datalib_nodes::DatalibNode>(
                 &self.pool,
                 sql!(
-                    "etl.render.store.read_back_grid_rows",
-                    "SELECT * FROM grid_rows \
+                    "etl.render.store.read_back_datalib_nodes",
+                    "SELECT * FROM datalib_nodes \
                   WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
                   ORDER BY document_uuid, uuid"
                 ),
@@ -2368,11 +2415,11 @@ impl IndexedMarkdownStore {
             )
             .await
             .context("read edges")?;
-            let mut nodes_by_doc = group_by_document::<datalib_schema::grid_rows::GridRow>(
+            let mut nodes_by_doc = group_by_document::<datalib_schema::datalib_nodes::DatalibNode>(
                 &self.pool,
                 sql!(
                     "etl.render.store.read_back_node_rows",
-                    "SELECT * FROM grid_rows INDEXED BY grid_rows_node_rows \
+                    "SELECT * FROM datalib_nodes INDEXED BY nodes_of_no_document \
                   WHERE document_uuid IS NULL \
                     AND owner_uuid IN (SELECT value FROM json_each(?1)) \
                   ORDER BY owner_uuid, uuid"
@@ -2382,11 +2429,11 @@ impl IndexedMarkdownStore {
             )
             .await
             .context("read the rows of the nodes the documents hold")?;
-            let mut filings_by_doc = group_by_document::<datalib_schema::filings::FilingRow>(
+            let mut filings_by_doc = group_by_document::<datalib_schema::node_filings::FilingRow>(
                 &self.pool,
                 sql!(
                     "etl.render.store.read_back_filings",
-                    "SELECT * FROM filings \
+                    "SELECT * FROM node_filings \
                   WHERE owner_uuid IN (SELECT value FROM json_each(?1)) \
                   ORDER BY owner_uuid, node_uuid, under_uuid"
                 ),
@@ -2555,7 +2602,7 @@ impl IndexedMarkdownStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_schema::grid_rows::GridRow;
+    use datalib_schema::datalib_nodes::DatalibNode;
     use datalib_schema::problems::{Outcome, Problem, Reason, Scope, Stage};
     use datalib_schema::providers::Provider;
 
@@ -2576,7 +2623,7 @@ mod tests {
         let mut statements = vec![
             DOCUMENTS_FOR_RENDER_UNITS,
             test_sql!("DELETE FROM problems WHERE scope_kind = ? AND scope_key = ?"),
-            crate::grid_index::DELETE_DOCUMENT_GRID_ROWS,
+            crate::grid_index::DELETE_DOCUMENT_DATALIB_NODES,
             REMOVED_PROBLEMS,
             REMOVED_SECTIONS,
             DOCUMENT_SECTIONS,
@@ -2621,10 +2668,11 @@ mod tests {
         .map(|r| r.get::<String, _>("detail"))
         .collect();
         assert!(
-            plan.iter().any(|d| d.starts_with("SEARCH grid_rows USING ")
-                && d.ends_with(
-                    "INDEX grid_rows_by_upstream_key (upstream_entity_kind=? AND upstream_id=?)"
-                )),
+            plan.iter()
+                .any(|d| d.starts_with("SEARCH datalib_nodes USING ")
+                    && d.ends_with(
+                        "INDEX nodes_by_upstream_key (upstream_entity_kind=? AND upstream_id=?)"
+                    )),
             "{plan:?}"
         );
         st.close();
@@ -2661,7 +2709,7 @@ mod tests {
     fn store_holding(dir: &Path, n: usize) -> IndexedMarkdownStore {
         let st = store(dir);
         st.put_document(&doc("seed", "fp")).unwrap();
-        let (_table, columns) = datalib_schema::grid_rows::COLUMNS[0];
+        let (_table, columns) = datalib_schema::datalib_nodes::COLUMNS[0];
         let copied: Vec<String> = columns
             .iter()
             .map(|c| match *c {
@@ -2675,7 +2723,7 @@ mod tests {
             test_sql_id!(),
             format!(
             "WITH RECURSIVE k(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM k WHERE i + 1 < {n}) \
-             INSERT INTO grid_rows ({}) SELECT {} FROM grid_rows, k WHERE uuid = 'seed'",
+             INSERT INTO datalib_nodes ({}) SELECT {} FROM datalib_nodes, k WHERE uuid = 'seed'",
             columns.join(", "),
             copied.join(", "),
         ),
@@ -2699,7 +2747,7 @@ mod tests {
 
     /// Replacing a document costs about the same however many documents
     /// the store holds. Each `put_document` used to scan the whole of
-    /// `grid_rows` for the document's old rows, so a full render was
+    /// `datalib_nodes` for the document's old rows, so a full render was
     /// quadratic: a 20k-thread mailbox spent minutes there. Compared
     /// against a small store in the same process, so a slow machine
     /// slows both sides alike; each side's best of three, taken in turn,
@@ -2728,8 +2776,8 @@ mod tests {
         big.close();
     }
 
-    fn row(uuid: &str, document_uuid: &str) -> GridRow {
-        let row = GridRow::builder()
+    fn row(uuid: &str, document_uuid: &str) -> DatalibNode {
+        let row = DatalibNode::builder()
             .uuid(uuid)
             .kind(datalib_schema::kinds::Kind::new("Test"));
         row_of(row, document_uuid)
@@ -2738,11 +2786,14 @@ mod tests {
     /// A document that is the node it holds, its row built from the node.
     fn node_doc(node: datalib_schema::data_nodes::DataNodeRow) -> RenderedDocument {
         let mut d = doc(&node.uuid, "fp");
-        d.rows = vec![row_of(GridRow::builder().node(&node), &node.uuid)];
+        d.rows = vec![row_of(DatalibNode::builder().node(&node), &node.uuid)];
         d
     }
 
-    fn row_of(row: datalib_schema::grid_rows::GridRowBuilder, document_uuid: &str) -> GridRow {
+    fn row_of(
+        row: datalib_schema::datalib_nodes::DatalibNodeBuilder,
+        document_uuid: &str,
+    ) -> DatalibNode {
         row.provider(Provider::Test)
             .source_label("Test")
             .body("hello")
@@ -2880,12 +2931,57 @@ mod tests {
         .place()];
         st.put_document(&a).unwrap();
         let owner: Option<String> = blocking(
-            test_sql!("SELECT owner_uuid FROM grid_rows WHERE uuid = 'chan'")
+            test_sql!("SELECT owner_uuid FROM datalib_nodes WHERE uuid = 'chan'")
                 .query_scalar()
                 .fetch_one(&st.pool),
         )
         .unwrap();
         assert_eq!(owner.as_deref(), Some("a"));
+        st.close();
+    }
+
+    /// A store from a build that named its tables `grid_rows`,
+    /// `rendered_nodes` and `filings` opens without them, and a re-render
+    /// writes `datalib_nodes`.
+    #[test]
+    fn a_store_that_kept_grid_rows_opens_without_them() {
+        let td = tempfile::tempdir().unwrap();
+        {
+            let st = store(td.path());
+            blocking(async {
+                for statement in [
+                    test_sql!("CREATE TABLE grid_rows (uuid VARCHAR(96) PRIMARY KEY)"),
+                    test_sql!("CREATE TABLE rendered_nodes (uuid VARCHAR(96) PRIMARY KEY)"),
+                    test_sql!("CREATE TABLE filings (owner_uuid VARCHAR(96) PRIMARY KEY)"),
+                    test_sql!("INSERT INTO grid_rows VALUES ('old')"),
+                ] {
+                    statement.query().execute(&st.pool).await?;
+                }
+                anyhow::Ok(())
+            })
+            .unwrap();
+            st.commit("an earlier build").unwrap();
+            st.close();
+        }
+        let st = store(td.path());
+        let left: Vec<String> = blocking(
+            test_sql!(
+                "SELECT name FROM sqlite_master WHERE type = 'table' \
+                 AND name IN ('grid_rows', 'rendered_nodes', 'filings')"
+            )
+            .query_scalar()
+            .fetch_all(&st.pool),
+        )
+        .unwrap();
+        assert!(left.is_empty(), "{left:?}");
+        st.put_document(&doc("a", "fp")).unwrap();
+        let rows: i64 = blocking(
+            test_sql!("SELECT count(*) FROM datalib_nodes")
+                .query_scalar()
+                .fetch_one(&st.pool),
+        )
+        .unwrap();
+        assert!(rows > 0);
         st.close();
     }
 
@@ -2938,7 +3034,7 @@ mod tests {
 
         let held = || {
             blocking(
-                test_sql!("SELECT owner_uuid FROM grid_rows WHERE uuid = 'chan'")
+                test_sql!("SELECT owner_uuid FROM datalib_nodes WHERE uuid = 'chan'")
                     .query_scalar::<String>()
                     .fetch_all(&st.pool),
             )
@@ -2947,7 +3043,7 @@ mod tests {
         assert_eq!(held(), ["a"]);
         let written_around = blocking(
             test_sql!(
-                "INSERT INTO grid_rows (uuid, provider, kind, source_label, is_document, \
+                "INSERT INTO datalib_nodes (uuid, provider, kind, source_label, is_document, \
                  sort_key, preview, body_hash_blake3, owner_uuid, is_place) \
                  VALUES ('chan', 'slack', 'Channel', 'Slack', 0, '', '', '', 'd', 1)"
             )
@@ -2957,7 +3053,7 @@ mod tests {
         assert!(written_around
             .unwrap_err()
             .to_string()
-            .contains("UNIQUE constraint failed: grid_rows.uuid"),);
+            .contains("UNIQUE constraint failed: datalib_nodes.uuid"),);
         assert_eq!(held(), ["a"]);
         st.close();
     }
@@ -3026,7 +3122,7 @@ mod tests {
         st.remove_documents(&["label".to_string()]).unwrap();
         assert_eq!(st.all_owners().unwrap(), ["a"]);
         let rows: i64 = blocking(
-            test_sql!("SELECT count(*) FROM grid_rows WHERE owner_uuid IS NOT NULL")
+            test_sql!("SELECT count(*) FROM datalib_nodes WHERE owner_uuid IS NOT NULL")
                 .query_scalar()
                 .fetch_one(&st.pool),
         )
@@ -3041,7 +3137,7 @@ mod tests {
     #[test]
     fn containers_and_filings_travel_with_their_document() {
         use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-        use datalib_schema::filings::FilingRow;
+        use datalib_schema::node_filings::FilingRow;
         let td = tempfile::tempdir().unwrap();
         let st = store(td.path());
         let channel = DataNodeRow::new(
@@ -3091,7 +3187,7 @@ mod tests {
 
         let st = store(td.path());
         st.put_document(&doc("a", "fp")).unwrap();
-        for table in ["grid_rows WHERE owner_uuid IS NOT NULL", "filings"] {
+        for table in ["datalib_nodes WHERE owner_uuid IS NOT NULL", "node_filings"] {
             let n: i64 = blocking(
                 Sql::dynamic(test_sql_id!(), format!("SELECT count(*) FROM {table}"))
                     .query_scalar()
@@ -3184,7 +3280,7 @@ mod tests {
         let td = tempfile::tempdir().unwrap();
         let st = store(td.path());
         let named = |id: &str, name: &str, front: Front| {
-            let row = GridRow::builder()
+            let row = DatalibNode::builder()
                 .uuid(id)
                 .kind(datalib_schema::kinds::Kind::new("Test"))
                 .name(name.to_string());
@@ -3598,7 +3694,7 @@ mod tests {
     fn problem(uuid: &str, scope: &str) -> ProblemRow {
         ProblemRow::new(
             "src",
-            Stage::GridRow,
+            Stage::DatalibNode,
             Scope::Markdown(scope),
             Some(uuid),
             Outcome::Nulled,
@@ -3646,13 +3742,22 @@ mod tests {
             }
             s.put_document(&report).unwrap();
             blocking(async {
-                test_sql!(
-                    "CREATE TABLE source_measurements (subject TEXT, measured_at_utc TEXT, \
-                     PRIMARY KEY (subject, measured_at_utc))"
-                )
-                .query()
-                .execute(&s.pool)
-                .await
+                for statement in [
+                    test_sql!(
+                        "CREATE TABLE source_measurements (subject TEXT, measured_at_utc TEXT, \
+                         PRIMARY KEY (subject, measured_at_utc))"
+                    ),
+                    test_sql!(
+                        "CREATE TABLE grid_rows (uuid VARCHAR(96) PRIMARY KEY, \
+                         document_uuid VARCHAR(96), is_document INTEGER, kind TEXT)"
+                    ),
+                    test_sql!(
+                        "INSERT INTO grid_rows VALUES ('report', 'report', 1, 'Source Size')"
+                    ),
+                ] {
+                    statement.query().execute(&s.pool).await?;
+                }
+                anyhow::Ok(())
             })
             .unwrap();
             s.commit("an earlier build").unwrap();
@@ -3709,7 +3814,7 @@ mod tests {
         assert_eq!(s.all_owners().unwrap(), ["md-1"]);
         s.remove_documents(&["md-1".to_string()]).unwrap();
         let nodes: i64 = blocking(async {
-            test_sql!("SELECT COUNT(*) FROM grid_rows WHERE owner_uuid IS NOT NULL")
+            test_sql!("SELECT COUNT(*) FROM datalib_nodes WHERE owner_uuid IS NOT NULL")
                 .query_scalar()
                 .fetch_one(&s.pool)
                 .await
@@ -3797,7 +3902,7 @@ mod tests {
         s.put_document(&doc("md-1", "fp-2")).unwrap();
 
         let n: i64 = blocking(async {
-            test_sql!("SELECT COUNT(*) FROM grid_rows")
+            test_sql!("SELECT COUNT(*) FROM datalib_nodes")
                 .query_scalar()
                 .fetch_one(&s.pool)
                 .await
@@ -3817,7 +3922,7 @@ mod tests {
     /// is taken over by the document
     /// that now emits it, whichever of the two renders first. Found by
     /// the provider contract harness on google_takeout: the incoming
-    /// document failed on `UNIQUE constraint failed: grid_rows.uuid`
+    /// document failed on `UNIQUE constraint failed: datalib_nodes.uuid`
     /// while the old owner, rendered by an earlier run, still held it.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_row_that_moved_between_documents_is_taken_over() {
@@ -3835,7 +3940,7 @@ mod tests {
             .put_document(&doc_in("doc-b", "row-1", "fp-b"))
             .expect("the row moves to doc-b");
         let owner: String = blocking(async {
-            test_sql!("SELECT document_uuid FROM grid_rows WHERE uuid = 'row-1'")
+            test_sql!("SELECT document_uuid FROM datalib_nodes WHERE uuid = 'row-1'")
                 .query_scalar()
                 .fetch_one(&later.pool)
                 .await
@@ -3846,7 +3951,7 @@ mod tests {
         // touch what doc-b now holds.
         later.put_document(&doc("doc-a", "fp-a2")).unwrap();
         let n: i64 = blocking(async {
-            test_sql!("SELECT COUNT(*) FROM grid_rows WHERE uuid = 'row-1'")
+            test_sql!("SELECT COUNT(*) FROM datalib_nodes WHERE uuid = 'row-1'")
                 .query_scalar()
                 .fetch_one(&later.pool)
                 .await

@@ -14,7 +14,7 @@ engine does not do here: the attachments.
 It **renders documents**: the render crate
 (`datalib_etl_whatsapp_render`) reads the mirrored tables straight off
 the pinned commit and turns them into the chat-common markdown, so the
-messages reach `grid_rows`.
+messages reach `datalib_nodes`.
 
 ## What a backup looks like
 

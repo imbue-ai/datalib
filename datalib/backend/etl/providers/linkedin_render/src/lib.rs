@@ -1,5 +1,5 @@
 //! The render half of the `linkedin` provider: raw store -> markdown
-//! and `grid_rows`. The download half is [`datalib_etl_linkedin`].
+//! and `datalib_nodes`. The download half is [`datalib_etl_linkedin`].
 
 pub mod account;
 pub mod connections;

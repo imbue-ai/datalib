@@ -88,7 +88,7 @@ async fn snapshot_index(path: &Path, people_snapshot: &str) {
 
     let read: Vec<TermRow> = test_sql!(
         "SELECT g.source_id, g.uuid, g.kind, t.kind AS term_kind, v.value \
-           FROM grid_rows g \
+           FROM datalib_nodes g \
            LEFT JOIN terms t ON t.row_id = g.rowid \
            LEFT JOIN vals v ON v.val_id = t.val_id \
           ORDER BY g.source_id, g.document_uuid, g.is_document DESC, g.message_index, g.uuid, \

@@ -72,7 +72,7 @@ export type SearchRow = {
   // *type*. Two Slack workspaces both say "Slack"; source_id is what
   // separates them.
   source: string;
-  // The `grid_rows.provider` tag behind `source` (`slack`, `claude`).
+  // The `datalib_nodes.provider` tag behind `source` (`slack`, `claude`).
   provider: string;
   // `source_id` resolved for the grid's Source column, by the applet
   // from the config: the group's name, led by the configured source's
@@ -106,7 +106,7 @@ export type SearchRow = {
   // Public URL for the row's source artifact (Slack permalink, LinkedIn
   // post, …); empty when none.
   source_url: string;
-  // The upstream's own id for this entity (the grid_rows
+  // The upstream's own id for this entity (the datalib_nodes
   // `upstream_id` column); empty when the provider hasn't been
   // ported onto `datalib_id` yet. This is what "Copy source ID(s)"
   // copies, as opposed to `uuid` — ours resolves inside datalib, this
@@ -232,7 +232,7 @@ export type EdgeOut = {
 /// `datalib_problems`; change both halves together.
 export type ProblemSeverity = "error" | "warning" | "info";
 export type ProblemStage =
-  "fetch" | "parse" | "render" | "grid_row" | "time_series" | "occurrences" | "run";
+  "fetch" | "parse" | "render" | "datalib_node" | "time_series" | "occurrences" | "run";
 export type ProblemOutcome = "dropped" | "nulled" | "ok";
 export type ProblemReason =
   | "undeserializable"

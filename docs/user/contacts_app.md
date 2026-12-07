@@ -98,7 +98,7 @@ datalib-doltlite -readonly <data_root>/unified_grid_and_search_index/unified_gri
   SELECT h.handle,
          group_concat(DISTINCT r.name) AS names,
          group_concat(DISTINCT r.source_id) AS sources,
-         (SELECT count(*) FROM grid_rows g INDEXED BY grid_rows_by_author
+         (SELECT count(*) FROM datalib_nodes g INDEXED BY nodes_by_author
            WHERE g.author_handle = h.handle) AS items
     FROM contact_record_handles h
     JOIN contact_records r USING (record_id)

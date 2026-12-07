@@ -1,4 +1,4 @@
-// How a `grid_rows` row differs between the two commits a diff group
+// How a `datalib_nodes` row differs between the two commits a diff group
 // compares. NULL on every real source's rows: a value here is what
 // says a row came from a diff tree at all.
 
@@ -42,7 +42,7 @@ impl DiffStatus {
     }
 }
 
-/// The separator between column names in `grid_rows.diff_changed_columns`.
+/// The separator between column names in `datalib_nodes.diff_changed_columns`.
 pub const CHANGED_COLUMNS_SEPARATOR: char = '|';
 
 #[cfg(test)]

@@ -6,15 +6,15 @@ use crate::group::like_pattern;
 use crate::query::{Field, FilterTerm, ParsedQuery, SaidRows};
 use crate::terms_keys::{self, Cells, TermsKey, TermsValue};
 use datalib_query::table::{Column, FreeText, SearchTable};
-use datalib_schema::grid_rows::{GridRowColumn, INDEXES as GRID_ROWS_INDEXES};
+use datalib_schema::datalib_nodes::{DatalibNodeColumn, INDEXES as DATALIB_NODES_INDEXES};
 use datalib_schema::search_terms::{SearchTermKind, FROM_THE_DOCUMENT};
 
-/// Per-conversation header data read from `grid_rows`. The chat preview
+/// Per-conversation header data read from `datalib_nodes`. The chat preview
 /// renders the markdown body verbatim and pulls the page header from here —
 /// no markdown parsing.
 #[derive(Debug, Default, Clone)]
 pub struct ChatMeta {
-    /// The configured source's id (`grid_rows.source_id`); what the
+    /// The configured source's id (`datalib_nodes.source_id`); what the
     /// document view keys its per-source settings on.
     pub source_id: Option<String>,
     pub name: Option<String>,
@@ -58,7 +58,7 @@ fn set_of<C: Column>(q: &ParsedQuery<C>) -> &'static str {
 }
 
 fn starts_an_index<C: Column>(column: C) -> bool {
-    GRID_ROWS_INDEXES.iter().any(|(table, ddl)| {
+    DATALIB_NODES_INDEXES.iter().any(|(table, ddl)| {
         *table == <C::Table as SearchTable>::TABLE
             && ddl
                 .rsplit('(')
@@ -124,7 +124,7 @@ pub fn build_where<C: Column>(q: &ParsedQuery<C>) -> (String, Vec<String>) {
         let uuid = datalib_uuid_text::canonical(&term.value);
         // `upstream_id` is as the source wrote it, which a uuid's term is
         // not.
-        if let (Some(uuid), true) = (&uuid, col == GridRowColumn::UpstreamId.as_str()) {
+        if let (Some(uuid), true) = (&uuid, col == DatalibNodeColumn::UpstreamId.as_str()) {
             let not = if term.negate { "NOT " } else { "" };
             clauses.push(format!(
                 "rowid {not}IN (SELECT t.row_id FROM terms t WHERE t.kind = {} \
@@ -187,7 +187,7 @@ pub fn build_where<C: Column>(q: &ParsedQuery<C>) -> (String, Vec<String>) {
 /// document's id and source beside the flag. Fetching those from the
 /// table instead took seconds a search on a cold disk: one random read
 /// for each of a library's documents.
-pub const DOCUMENTS_INDEX: &str = "grid_rows_by_is_document";
+pub const DOCUMENTS_INDEX: &str = "nodes_by_is_document";
 
 /// What [`matching_sql`] reads of each row kept: the row, its document and
 /// whether it is the document's own; or each document once.
@@ -196,15 +196,15 @@ pub const KEPT_DOCUMENTS: &str = "DISTINCT d.uuid AS document_uuid";
 
 /// The `columns` of every row of a document that `q`'s terms keep, and
 /// the values to bind: what a search narrows by before it ranks. The
-/// filter comes out of `grid_rows`' indexes as row ids, which every one
+/// filter comes out of `datalib_nodes`' indexes as row ids, which every one
 /// of them ends in, and the row and its document are read from `rows`
 /// by those integers, never from the table. Names [`DOCUMENTS_INDEX`]
 /// when the terms are `is:document` and `source:` alone, so the plan
 /// cannot drift back to the table.
 pub fn matching_sql(
-    grid_rows: &str,
+    datalib_nodes: &str,
     columns: &str,
-    q: &ParsedQuery<GridRowColumn>,
+    q: &ParsedQuery<DatalibNodeColumn>,
 ) -> (String, Vec<String>) {
     let (where_sql, params) = build_where(q);
     let indexed = if documents_and_sources_only(q) {
@@ -215,7 +215,7 @@ pub fn matching_sql(
     let kept = if where_sql.is_empty() {
         String::new()
     } else {
-        format!(" WHERE r.row_id IN (SELECT rowid FROM {grid_rows}{indexed}{where_sql})")
+        format!(" WHERE r.row_id IN (SELECT rowid FROM {datalib_nodes}{indexed}{where_sql})")
     };
     (
         format!("SELECT {columns} FROM rows r JOIN rows d ON d.row_id = r.doc_row_id{kept}"),
@@ -223,11 +223,11 @@ pub fn matching_sql(
     )
 }
 
-fn documents_and_sources_only(q: &ParsedQuery<GridRowColumn>) -> bool {
+fn documents_and_sources_only(q: &ParsedQuery<DatalibNodeColumn>) -> bool {
     q.documents() == Some(true)
         && q.terms.iter().all(|t| match t.field {
-            Field::Is(column) => column == GridRowColumn::IsDocument,
-            Field::Column(key) => key.column == GridRowColumn::SourceId,
+            Field::Is(column) => column == DatalibNodeColumn::IsDocument,
+            Field::Column(key) => key.column == DatalibNodeColumn::SourceId,
             Field::Before
             | Field::After
             | Field::Terms(_)
@@ -359,7 +359,7 @@ fn said_clause(set: &str, rows: &SaidRows) -> (String, Vec<String>) {
     if !rows.places.is_empty() {
         arms.push(
             "(place_uuid IN (SELECT value FROM json_each(?)) OR document_uuid IN \
-             (SELECT node_uuid FROM filings INDEXED BY filings_by_under \
+             (SELECT node_uuid FROM node_filings INDEXED BY node_filings_by_under \
               WHERE under_uuid IN (SELECT value FROM json_each(?))))"
                 .to_string(),
         );
@@ -527,7 +527,7 @@ fn cell_clause<C>(key: &TermsKey, term: &FilterTerm<C>) -> Option<String> {
         Cells::Inside => vec![datalib_h3::finest_range(cell)],
         Cells::Near => datalib_h3::neighbourhood_ranges(cell),
     };
-    let col = GridRowColumn::H3.as_str();
+    let col = DatalibNodeColumn::H3.as_str();
     let any = ranges
         .iter()
         .map(|r| format!("{col} BETWEEN {} AND {}", r.start(), r.end()))

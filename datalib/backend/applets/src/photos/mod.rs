@@ -190,7 +190,7 @@ async fn list(
     let rows = sql!(
         "applets.photos.list_photos_by_touched",
         "SELECT sp.photo_uuid, sp.photo_json FROM source_photos sp \
-           JOIN grid_rows g ON g.uuid = sp.photo_uuid \
+           JOIN datalib_nodes g ON g.uuid = sp.photo_uuid \
           WHERE ?1 IS NULL OR sp.source_id = ?1 \
           ORDER BY g.touched_at_utc DESC, sp.photo_uuid \
           LIMIT ?2 OFFSET ?3"
@@ -619,7 +619,7 @@ mod tests {
             .await
             .unwrap();
         test_sql!(
-            "INSERT INTO grid_rows (uuid, provider, kind, source_label, \
+            "INSERT INTO datalib_nodes (uuid, provider, kind, source_label, \
      sort_key, preview, body_hash_blake3, is_document, touched_at_utc) \
      VALUES (?1, 'lightroom', 'Photo', 'Lightroom', ?1, '', '', 0, ?2)"
         )

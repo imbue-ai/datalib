@@ -2075,7 +2075,7 @@ function gridOptions(): GridOption {
 /// A diff group's rows say how they differ from the other commit
 /// (`diff_status`; null on every real source's rows), and a modified
 /// row names the columns that moved (`diff_changed_columns`, the
-/// `grid_rows` names, `|`-joined). The row takes a band for the first
+/// `datalib_nodes` names, `|`-joined). The row takes a band for the first
 /// and the cell a highlight for the second — through the data view's
 /// item metadata, which the grid reads for every row it paints. The
 /// grouping extension installs its own provider for group rows, so
