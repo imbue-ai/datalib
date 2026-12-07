@@ -80,18 +80,21 @@ pub fn web_cache(home: &Path) -> PathBuf {
 }
 
 /// The variables a protected library's server starts with, which every
-/// program it runs inherits. `root` is the library's real path. latchkey
+/// program it runs inherits. `root` is the real path of the folder its
+/// server runs against, and `library` the library's own folder, which is
+/// `root` unless the library is also encrypted. The keychain item is named
+/// for `library`, since every encrypted library's `root` has one name. latchkey
 /// makes the store in the library and its key in the keychain the first
 /// time it needs them, so a library starts signed in to nothing and has
 /// nothing to do with `~/.latchkey`. A temp file holds what the library
 /// holds: a web response, a decrypted database, a browser's sign-in state.
-pub fn server_env(root: &Path) -> Vec<(&'static str, OsString)> {
+pub fn server_env(root: &Path, library: &Path) -> Vec<(&'static str, OsString)> {
     vec![
         (
             "LATCHKEY_DIRECTORY",
             root.join("system").join("latchkey").into_os_string(),
         ),
-        ("LATCHKEY_KEYRING_SERVICE_NAME", keychain_item(root)),
+        ("LATCHKEY_KEYRING_SERVICE_NAME", keychain_item(library)),
         // `datalib_env::DATALIB_PROTECTED_LIBRARY`: this crate links nothing
         // of the backend's.
         ("DATALIB_PROTECTED_LIBRARY", "1".into()),
@@ -99,9 +102,9 @@ pub fn server_env(root: &Path) -> Vec<(&'static str, OsString)> {
     ]
 }
 
-fn keychain_item(root: &Path) -> OsString {
+fn keychain_item(library: &Path) -> OsString {
     let mut name = OsString::from("Datalib Latchkey - ");
-    name.push(root.file_name().unwrap_or_default());
+    name.push(library.file_name().unwrap_or_default());
     name
 }
 
@@ -109,11 +112,11 @@ pub const SECURITY_TOOL: &str = "/usr/bin/security";
 
 /// What `SECURITY_TOOL` is run with to remove a deleted library's item.
 /// `encryption-key` is the account latchkey files every item under.
-pub fn delete_keychain_item_args(root: &Path) -> Vec<OsString> {
+pub fn delete_keychain_item_args(library: &Path) -> Vec<OsString> {
     vec![
         "delete-generic-password".into(),
         "-s".into(),
-        keychain_item(root),
+        keychain_item(library),
         "-a".into(),
         "encryption-key".into(),
     ]
@@ -228,7 +231,8 @@ mod tests {
     /// or latchkey's shared `latchkey` item.
     #[test]
     fn a_protected_library_has_its_own_store_and_keychain_item() {
-        let env = server_env(Path::new("/c/Libraries/Photo archive"));
+        let library = Path::new("/c/Libraries/Photo archive");
+        let env = server_env(library, library);
         assert_eq!(
             env,
             [
@@ -247,7 +251,38 @@ mod tests {
                 ),
             ]
         );
-        assert_ne!(env, server_env(Path::new("/c/Libraries/Mail")));
+        let mail = Path::new("/c/Libraries/Mail");
+        assert_ne!(env, server_env(mail, mail));
+    }
+
+    /// An encrypted library's server runs against the volume attached at
+    /// `<library>/data`. Its sign-ins and temp files go on the volume, and
+    /// its keychain item is still named for the library: named for `data`,
+    /// every such library would share one item.
+    #[test]
+    fn a_protected_encrypted_library_keeps_its_store_on_the_volume() {
+        let library = Path::new("/c/Libraries/Photo archive");
+        let env = server_env(&library.join("data"), library);
+        assert_eq!(
+            env,
+            [
+                (
+                    "LATCHKEY_DIRECTORY",
+                    OsString::from("/c/Libraries/Photo archive/data/system/latchkey")
+                ),
+                (
+                    "LATCHKEY_KEYRING_SERVICE_NAME",
+                    OsString::from("Datalib Latchkey - Photo archive")
+                ),
+                ("DATALIB_PROTECTED_LIBRARY", OsString::from("1")),
+                (
+                    "TMPDIR",
+                    OsString::from("/c/Libraries/Photo archive/data/system/tmp")
+                ),
+            ]
+        );
+        let item = &delete_keychain_item_args(library)[2];
+        assert_eq!(*item, env[1].1);
     }
 
     /// Deleting a library removes the item it was given and no other, so
@@ -255,7 +290,7 @@ mod tests {
     #[test]
     fn a_deleted_library_removes_the_item_its_server_was_given() {
         let root = Path::new("/c/Libraries/Photo archive");
-        let given = server_env(root)
+        let given = server_env(root, root)
             .into_iter()
             .find(|(name, _)| *name == "LATCHKEY_KEYRING_SERVICE_NAME")
             .unwrap()
