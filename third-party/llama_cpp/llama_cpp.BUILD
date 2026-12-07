@@ -14,9 +14,33 @@ load("@rules_cc//cc:cc_shared_library.bzl", "cc_shared_library")
 load("@rules_cuda//cuda:defs.bzl", "cuda_library")
 load("@@//third-party/llama_cpp:shared_libraries.bzl", "shared_libraries")
 
-GGML_VERSION = "0.19.0"
+GGML_VERSION = "1.0.0"
 
-LLAMA_RELEASE = "b10361"
+LLAMA_VERSION = "1.0.0"
+
+LLAMA_RELEASE = "b12418"
+
+# What upstream's CMake writes from ggml-version.h.in and
+# llama-version.h.in.
+genrule(
+    name = "version_headers",
+    outs = [
+        "generated/ggml-version.h",
+        "generated/llama-version.h",
+    ],
+    cmd = " && ".join([
+        "printf '#pragma once\\n#define GGML_VERSION \"%s\"\\n#define GGML_COMMIT \"%s\"\\n' " +
+        GGML_VERSION + " " + LLAMA_RELEASE + " > $(location generated/ggml-version.h)",
+        "printf '#pragma once\\n#define LLAMA_VERSION \"%s\"\\n#define LLAMA_COMMIT \"%s\"\\n' " +
+        LLAMA_VERSION + " " + LLAMA_RELEASE + " > $(location generated/llama-version.h)",
+    ]),
+)
+
+cc_library(
+    name = "version",
+    hdrs = [":version_headers"],
+    includes = ["generated"],
+)
 
 # The fully-static release builds (//platforms:musl).
 config_setting(
@@ -103,15 +127,32 @@ METAL_OBJC = [
     for name in METAL_OBJC
 ]
 
+METAL_KERNELS = glob(
+    ["ggml/src/ggml-metal/kernels/*.metal"],
+    exclude = [
+        "ggml/src/ggml-metal/kernels/fa_common.metal",
+        "ggml/src/ggml-metal/kernels/fa_vec_common.metal",
+    ],
+)
+
 genrule(
     name = "metal_embed",
-    srcs = [
-        "ggml/src/ggml-metal/ggml-metal.metal",
+    srcs = METAL_KERNELS + glob([
+        "ggml/src/ggml-metal/kernels/*.h",
+        "ggml/src/ggml-metal/kernels/fa_common.metal",
+        "ggml/src/ggml-metal/kernels/fa_vec_common.metal",
+    ]) + [
         "ggml/src/ggml-common.h",
         "ggml/src/ggml-metal/ggml-metal-impl.h",
     ],
     outs = ["ggml/src/ggml-metal/ggml-metal-embed.s"],
-    cmd = "python3 $(execpath @@//third-party/llama_cpp:embed_metal.py) $(SRCS) $@",
+    cmd = " ".join([
+        "python3 $(execpath @@//third-party/llama_cpp:embed_metal.py)",
+        "$$(dirname $(execpath ggml/src/ggml-metal/kernels/common.h))",
+        "$(execpath ggml/src/ggml-common.h)",
+        "$(execpath ggml/src/ggml-metal/ggml-metal-impl.h)",
+        "$@",
+    ] + ["$(execpath %s)" % k for k in METAL_KERNELS]),
     tools = ["@@//third-party/llama_cpp:embed_metal.py"],
 )
 
@@ -147,6 +188,8 @@ METAL_SRCS = select({
         "ggml/src/ggml-metal/ggml-metal-device.cpp",
         "ggml/src/ggml-metal/ggml-metal-common.cpp",
         "ggml/src/ggml-metal/ggml-metal-ops.cpp",
+        "ggml/src/ggml-metal/ggml-metal-fusion.cpp",
+        "ggml/src/ggml-metal/ggml-metal-tuning.cpp",
         ":metal_embed",
     ],
     "//conditions:default": [],
@@ -174,6 +217,8 @@ cc_library(
         "ggml/src/ggml-cpu/traits.cpp",
         "ggml/src/ggml-cpu/amx/amx.cpp",
         "ggml/src/ggml-cpu/amx/mmq.cpp",
+        "ggml/src/ggml-cpu/tiled/tiled.cpp",
+        "ggml/src/ggml-cpu/tiled/tiled-kernel.cpp",
         "ggml/src/ggml-cpu/binary-ops.cpp",
         "ggml/src/ggml-cpu/unary-ops.cpp",
         "ggml/src/ggml-cpu/vec.cpp",
@@ -187,8 +232,6 @@ cc_library(
     hdrs = glob(["ggml/include/*.h"]),
     conlyopts = ["-std=gnu11"],
     copts = COMMON_COPTS + [
-        "-DGGML_VERSION=\\\"" + GGML_VERSION + "\\\"",
-        "-DGGML_COMMIT=\\\"" + LLAMA_RELEASE + "\\\"",
         "-DGGML_USE_LLAMAFILE",
         "-DGGML_USE_CPU_REPACK",
     ] + X86_COPTS + select({
@@ -241,7 +284,7 @@ cc_library(
     # Whole, so a part of ggml that only libggml-cuda.so calls is still
     # there to export.
     alwayslink = True,
-    deps = select({
+    deps = [":version"] + select({
         "@platforms//os:macos": [":ggml_metal_objc"],
         "//conditions:default": [],
     }),
@@ -263,7 +306,10 @@ cc_library(
         "src",
     ],
     visibility = ["//visibility:public"],
-    deps = [":ggml"],
+    deps = [
+        ":ggml",
+        ":version",
+    ],
 )
 
 # The CUDA backend as a module, libggml-cuda.so, that a gnu build loads
@@ -281,7 +327,37 @@ LINUX_X86_64 = [
     "@platforms//cpu:x86_64",
 ]
 
-# The four fattn-vec instances upstream builds without GGML_CUDA_FA_ALL_QUANTS.
+# The fattn-vec instances upstream builds by default (GGML_CUDA_FA_QUANTS in
+# ggml/CMakeLists.txt), and the GGML_CUDA_FA_<K>_<V> define for every pair
+# of FA_TYPES that says whether it was built, as ggml/cmake/common.cmake
+# writes them. Upstream's GGML_CUDA_FA_QUANTS string define, which only
+# names the list in the backend's feature report, is left out: nvcc reads
+# a comma in a -D value as a separator.
+FA_TYPES = [
+    "q4_0",
+    "q4_1",
+    "q5_0",
+    "q5_1",
+    "q8_0",
+    "bf16",
+    "f16",
+    "f8_e4m3",
+]
+
+FA_QUANTS = [
+    "q4_0-q4_0",
+    "q8_0-q8_0",
+    "f16-f16",
+    "bf16-bf16",
+    "f8_e4m3-f8_e4m3",
+]
+
+FA_DEFINES = [
+    "GGML_CUDA_FA_%s_%s=%d" % (k.upper(), v.upper(), int(k + "-" + v in FA_QUANTS))
+    for k in FA_TYPES
+    for v in FA_TYPES
+]
+
 GGML_CUDA_SRCS = glob(
     [
         "ggml/src/ggml-cuda/*.cu",
@@ -291,10 +367,8 @@ GGML_CUDA_SRCS = glob(
         "ggml/src/ggml-cuda/template-instances/mmf*.cu",
     ],
 ) + [
-    "ggml/src/ggml-cuda/template-instances/fattn-vec-instance-f16-f16.cu",
-    "ggml/src/ggml-cuda/template-instances/fattn-vec-instance-q4_0-q4_0.cu",
-    "ggml/src/ggml-cuda/template-instances/fattn-vec-instance-q8_0-q8_0.cu",
-    "ggml/src/ggml-cuda/template-instances/fattn-vec-instance-bf16-bf16.cu",
+    "ggml/src/ggml-cuda/template-instances/fattn-vec-instance-%s.cu" % pair
+    for pair in FA_QUANTS
 ]
 
 cuda_library(
@@ -337,7 +411,7 @@ cuda_library(
         "GGML_SHARED",
         "GGML_CUDA_PEER_MAX_BATCH_SIZE=128",
         "GGML_CUDA_USE_GRAPHS",
-    ],
+    ] + FA_DEFINES,
     target_compatible_with = LINUX_X86_64,
     alwayslink = True,
     # cuBLAS is linked as the host's libcublas.so.12: static, it was most of
