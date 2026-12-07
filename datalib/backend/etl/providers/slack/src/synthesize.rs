@@ -6,11 +6,13 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use datalib_etl_web::http::{HttpRequest, HttpService};
+use datalib_etl_web::http::{HttpRequest, HttpResponse, HttpService};
 use datalib_etl_web::synthesize::{json_response, write_fixture, SynthesizeReport, Synthesizer};
 use serde_json::Value;
 
 use crate::ingest::api::build_url;
+use crate::ingest::emoji::image_request;
+use crate::ingest::shapes::M_EMOJI;
 
 pub struct SlackSynth {
     pub api_dir: PathBuf,
@@ -92,9 +94,65 @@ impl Synthesizer for SlackSynth {
             }
         }
 
+        count += self.emoji_images(&raw_root, out_root)?;
         Ok(SynthesizeReport {
             fixtures_written: count,
         })
+    }
+}
+
+impl SlackSynth {
+    /// One fixture for each image a recorded `emoji.list` names that
+    /// `emoji_images/<name>.<ext>` holds, beside `raw_api/`.
+    fn emoji_images(&self, raw_root: &Path, out_root: &Path) -> Result<usize> {
+        let images = self.api_dir.join("emoji_images");
+        let listings = raw_root.join(M_EMOJI);
+        if !images.is_dir() || !listings.is_dir() {
+            return Ok(0);
+        }
+        let mut count = 0;
+        for entry in
+            fs::read_dir(&listings).with_context(|| format!("read {}", listings.display()))?
+        {
+            let path = entry?.path();
+            let text =
+                fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+            for line in text.lines().filter(|l| !l.trim().is_empty()) {
+                let rec: Value = serde_json::from_str(line)
+                    .with_context(|| format!("parse a line of {}", path.display()))?;
+                let Some(listed) = rec.pointer("/response/emoji").and_then(Value::as_object) else {
+                    continue;
+                };
+                for (name, url) in listed {
+                    let Some(url) = url.as_str().filter(|u| !u.starts_with("alias:")) else {
+                        continue;
+                    };
+                    let ext = url.rsplit_once('.').map_or("", |(_, e)| e);
+                    let file = images.join(format!("{name}.{ext}"));
+                    if !file.is_file() {
+                        continue;
+                    }
+                    let req = image_request(url)
+                        .with_context(|| format!("{name}'s image is not on Slack's image hosts"))?;
+                    let content_type = match ext {
+                        "png" => "image/png",
+                        "gif" => "image/gif",
+                        "jpg" | "jpeg" => "image/jpeg",
+                        other => anyhow::bail!("{name}: no image type for .{other}"),
+                    };
+                    let resp = HttpResponse {
+                        status: 200,
+                        headers: [("content-type".to_string(), content_type.to_string())].into(),
+                        body: fs::read(&file)
+                            .with_context(|| format!("read {}", file.display()))?,
+                        duration_ms: 0,
+                    };
+                    write_fixture(out_root, &req, &resp)?;
+                    count += 1;
+                }
+            }
+        }
+        Ok(count)
     }
 }
 

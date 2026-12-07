@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod db;
+pub mod emoji;
 pub mod files;
 mod frontier;
 mod involving;
@@ -1857,8 +1858,9 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
         // A listing that fails leaves the stored one.
         let include_archived = opts.archived || opts.channels.is_some();
         let list_every = chrono::Duration::hours(opts.list_every_hours);
-        let (users, listed) = tokio::join!(
+        let (users, emoji, listed) = tokio::join!(
             fetch_users(&db, &now, list_every, &setup, &opts.latchkey),
+            emoji::list(&db, &now, found.now(), list_every, &setup, &opts.latchkey),
             fetch_channels(
                 &db,
                 opts.members_only,
@@ -1872,6 +1874,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
         if let Err(e) = users {
             found.push(listing_problem(M_USERS, &e));
         }
+        found.extend(emoji?);
         let listed = match listed {
             Ok(listed) => listed,
             // The channels an earlier listing stored are still worth

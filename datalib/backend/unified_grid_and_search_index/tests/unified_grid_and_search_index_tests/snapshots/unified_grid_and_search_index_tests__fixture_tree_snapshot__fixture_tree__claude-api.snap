@@ -34,13 +34,6 @@ Claude Organization "USS Enterprise"  00000000-0000-8614-94ad-3237b89d71eb [plac
   Chat "Tricorder Image Diagnostic"  00000000-0000-89b3-8bed-0eecc97d45ce [read]
     User Input  0b75ba14-bb40-8501-9598-88138f280023
     LLM Response  0b75ba15-6b08-8383-8951-f09944757e19
-  Chat "Borg Encryption Signature Lookup"  00000000-0000-88a2-ab0d-6718dcb64052 [read]
-    User Input  0b75bf56-8e80-86b3-b6bc-65f8d47ee5e9
-    Tool Call  0b75bf56-b590-8fe9-9121-9379373a2571
-    Tool Call  0b75bf57-03b0-8f45-8a72-c3995a07d538
-    Tool Result  0b75bf57-ee10-80b6-b3a5-35a42c423133
-    LLM Response  0b75bf57-ee10-829d-91c5-06f2e0045cbd
-    Tool Result  0b75bf57-ee10-8410-b150-cd2fa6faefec
   Chat "Poisoned: a message with an unreadable stamp"  00000000-0000-8fda-8a1d-506771450366 [read]
     LLM Response  0b75c4b3-d900-82bf-a477-9591b8f289e5
     User Input  0b75c4b3-d900-8b7b-8e0c-d46db3ce97ce
@@ -85,3 +78,11 @@ Claude Organization "USS Enterprise"  00000000-0000-8614-94ad-3237b89d71eb [plac
     Tool Result  0b7611f7-fbd8-862d-87a0-46a8d0c8b3cc
     LLM Response  0b7611f8-4610-8780-a026-e85c5efa46c4
     LLM Response  0b7611f8-bb40-8d20-91aa-089d84a4355c
+Claude Organization "Starfleet Academy"  00000000-0000-8de9-8a9f-1ab861dfff03 [place]
+  Chat "Borg Encryption Signature Lookup"  00000000-0000-88a2-ab0d-6718dcb64052 [read]
+    User Input  0b75bf56-8e80-86b3-b6bc-65f8d47ee5e9
+    Tool Call  0b75bf56-b590-8fe9-9121-9379373a2571
+    Tool Call  0b75bf57-03b0-8f45-8a72-c3995a07d538
+    Tool Result  0b75bf57-ee10-80b6-b3a5-35a42c423133
+    LLM Response  0b75bf57-ee10-829d-91c5-06f2e0045cbd
+    Tool Result  0b75bf57-ee10-8410-b150-cd2fa6faefec

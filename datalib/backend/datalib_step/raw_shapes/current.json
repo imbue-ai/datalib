@@ -781,8 +781,8 @@
     ]
   },
   "slack": {
-    "schema_hash": "3cd9f2c4bcd77fbe7cf8b145776d7ed4b279d78216ae0f6fd6e27677db98e803",
-    "schema_version": 3,
+    "schema_hash": "3c68d7766a24bb03b59e7942abfe06dbf25991578edcbbf43e04ea04124a2d71",
+    "schema_version": 4,
     "shared_schema_version": 3,
     "sql": [
       "CREATE TABLE bookmarks( id TEXT PRIMARY KEY, payload TEXT NULL, channel_id TEXT NOT NULL)",
@@ -796,6 +796,12 @@
       "CREATE TABLE channels_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE coverage(scope TEXT NOT NULL, lo TEXT NOT NULL, hi TEXT NOT NULL, PRIMARY KEY(scope, lo))",
       "CREATE TABLE coverage_checked(scope TEXT NOT NULL PRIMARY KEY, checked_at_utc TEXT NOT NULL, tz_offset TEXT)",
+      "CREATE TABLE custom_emoji( id TEXT PRIMARY KEY, payload TEXT NULL, url TEXT NULL, alias_for TEXT NULL)",
+      "CREATE TABLE custom_emoji_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE TABLE custom_emoji_images( id TEXT PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE TABLE custom_emoji_images_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX custom_emoji_images_by_name ON custom_emoji_images(name)",
+      "CREATE INDEX custom_emoji_images_by_url ON custom_emoji_images(url, blake3)",
       "CREATE TABLE involving( id TEXT PRIMARY KEY, payload TEXT NULL, query TEXT NOT NULL, channel_id TEXT NOT NULL, ts TEXT NOT NULL, thread_ts TEXT NULL)",
       "CREATE TABLE involving_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE messages( id TEXT PRIMARY KEY, payload TEXT NULL, team_id TEXT NOT NULL, channel_id TEXT NOT NULL, ts TEXT NOT NULL, thread_ts TEXT NULL, thread_root_uuid TEXT NOT NULL, is_thread_root INTEGER NOT NULL, user_id TEXT NULL)",
