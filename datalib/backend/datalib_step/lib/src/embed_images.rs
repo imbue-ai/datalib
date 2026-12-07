@@ -8,7 +8,7 @@
 //! whose render has not changed is not read again, and a picture already
 //! embedded under another node is not embedded again.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -182,7 +182,7 @@ async fn embed_into<E: EmbedImage>(
 
     let (renders, unreachable) = current_renders(&photos).await?;
     done.unreachable = unreachable;
-    let mut owed: Vec<(String, Picture)> = Vec::new();
+    let mut owed: Vec<(&Photo, Picture)> = Vec::new();
     let mut nothing_to_read: Vec<FiledImage> = Vec::new();
     for photo in &photos {
         let Some(picture) = picture_of(photo, &renders) else {
@@ -198,10 +198,11 @@ async fn embed_into<E: EmbedImage>(
         match picture {
             Picture::Missing(why) => nothing_to_read.push(FiledImage {
                 node_uuid: photo.node_uuid.clone(),
+                document_uuid: photo.document_uuid.clone(),
                 render: words,
                 embedded: Err(why),
             }),
-            preview => owed.push((photo.node_uuid.clone(), preview)),
+            preview => owed.push((photo, preview)),
         }
     }
     done.not_embedded += nothing_to_read.len();
@@ -217,8 +218,8 @@ async fn embed_into<E: EmbedImage>(
             break;
         }
         let mut read = Vec::with_capacity(batch.len());
-        for (node, picture) in batch {
-            read.push((node.clone(), picture.words(), picture.read().await?));
+        for (photo, picture) in batch {
+            read.push((*photo, picture.words(), picture.read().await?));
         }
         let hashes: Vec<String> = read
             .iter()
@@ -228,7 +229,7 @@ async fn embed_into<E: EmbedImage>(
             cache.missing(&model, &hashes).await?.into_iter().collect();
         let mut vectors: Vec<(String, Vec<f32>)> = Vec::new();
         let mut filing: Vec<FiledImage> = Vec::with_capacity(read.len());
-        for (node, words, read) in read {
+        for (photo, words, read) in read {
             let embedded = match read {
                 Err(why) => Err(why),
                 Ok((_, _, hash)) if !missing.contains(&hash) => {
@@ -269,7 +270,8 @@ async fn embed_into<E: EmbedImage>(
                 done.not_embedded += 1;
             }
             filing.push(FiledImage {
-                node_uuid: node,
+                node_uuid: photo.node_uuid.clone(),
+                document_uuid: photo.document_uuid.clone(),
                 render: words,
                 embedded,
             });
@@ -439,28 +441,19 @@ async fn photos_of(root: &Path, group: &str) -> Result<Vec<Photo>> {
 /// on the run. Each run says them all again, so a problem that went
 /// clears.
 async fn report_problems(root: &Path, group: &str, done: &Done, emitter: &Emitter) -> Result<()> {
-    let photos: BTreeMap<String, String> = photos_of(root, group)
-        .await?
-        .into_iter()
-        .map(|p| (p.node_uuid, p.document_uuid))
-        .collect();
     let cache = InferenceCache::open(&layout::inference_cache_db(root)).await?;
     let filed = cache
         .images(&datalib_search_index::image_key(), group)
         .await;
     cache.close().await;
-    for problem in problems(&filed?, &photos, &done.unreachable) {
+    for problem in problems(&filed?, &done.unreachable) {
         emitter.problem(&problem);
     }
     emitter.covered(&Covered::All);
     Ok(())
 }
 
-fn problems(
-    filed: &HashMap<String, FiledImage>,
-    documents: &BTreeMap<String, String>,
-    unreachable: &[String],
-) -> Vec<Problem> {
+fn problems(filed: &HashMap<String, FiledImage>, unreachable: &[String]) -> Vec<Problem> {
     let mut out: Vec<Problem> = Vec::new();
     let mut not_embedded: Vec<&FiledImage> =
         filed.values().filter(|f| f.embedded.is_err()).collect();
@@ -474,11 +467,10 @@ fn problems(
         } else {
             Reason::NotDecoded
         };
-        let document = documents.get(&image.node_uuid).unwrap_or(&image.node_uuid);
         let mut p = Problem::new(
             Stage::Embed,
             ScopeKind::Markdown,
-            document.clone(),
+            image.document_uuid.clone(),
             Outcome::Dropped,
             reason,
         );

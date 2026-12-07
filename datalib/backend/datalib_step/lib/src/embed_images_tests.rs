@@ -275,7 +275,7 @@ async fn each_photo_is_embedded_once_per_render() {
     assert_eq!(held["photo-3"].render, NO_PICTURE);
     assert_eq!(held["photo-4"].embedded, Err("a WebP".into()));
 
-    let reported = problems(&held, &BTreeMap::new(), &done.unreachable);
+    let reported = problems(&held, &done.unreachable);
     let reasons: Vec<(String, Reason)> = reported
         .iter()
         .map(|p| (p.scope_key.clone(), p.reason))
@@ -283,8 +283,8 @@ async fn each_photo_is_embedded_once_per_render() {
     assert_eq!(
         reasons,
         [
-            ("photo-3".to_string(), Reason::NoPicture),
-            ("photo-4".to_string(), Reason::NotDecoded),
+            ("doc-of-photo-3".to_string(), Reason::NoPicture),
+            ("doc-of-photo-4".to_string(), Reason::NotDecoded),
             (
                 format!("listing:previews of {}", gone.display()),
                 Reason::NoPicture

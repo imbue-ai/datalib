@@ -23,6 +23,7 @@ pub(crate) const DDL: [&str; 2] = [
         model TEXT NOT NULL,
         source_id TEXT NOT NULL,
         node_uuid TEXT NOT NULL,
+        document_uuid TEXT NOT NULL,
         render TEXT NOT NULL,
         hash TEXT,
         not_embedded TEXT,
@@ -34,11 +35,16 @@ pub(crate) const DDL: [&str; 2] = [
 /// How many pictures one bound JSON array names.
 const BATCH: usize = 5_000;
 
+/// `search_images`' node, document, render, hash and reason.
+type FiledRow = (String, String, String, Option<String>, Option<String>);
+
 /// One picture as an `embed_images` step filed it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FiledImage {
     /// The node the picture is of: a photo's grid row.
     pub node_uuid: String,
+    /// The document that node is in, which a search finds.
+    pub document_uuid: String,
     /// What the step read, in its reader's own words: which picture, at
     /// which render, size and turn. The same words mean the same bytes.
     pub render: String,
@@ -54,9 +60,9 @@ impl InferenceCache {
         model: &str,
         source_id: &str,
     ) -> Result<HashMap<String, FiledImage>> {
-        let rows: Vec<(String, String, Option<String>, Option<String>)> = sql!(
+        let rows: Vec<FiledRow> = sql!(
             "search_index.images.list_filed_of_source",
-            "SELECT node_uuid, render, hash, not_embedded FROM search_images \
+            "SELECT node_uuid, document_uuid, render, hash, not_embedded FROM search_images \
               WHERE model = ? AND source_id = ?"
         )
         .query_as()
@@ -66,7 +72,7 @@ impl InferenceCache {
         .await
         .context("read the filed images")?;
         rows.into_iter()
-            .map(|(node_uuid, render, hash, not_embedded)| {
+            .map(|(node_uuid, document_uuid, render, hash, not_embedded)| {
                 let embedded = match (hash, not_embedded) {
                     (Some(hash), None) => Ok(hash),
                     (None, Some(why)) => Err(why),
@@ -79,6 +85,7 @@ impl InferenceCache {
                     node_uuid.clone(),
                     FiledImage {
                         node_uuid,
+                        document_uuid,
                         render,
                         embedded,
                     },
@@ -105,7 +112,7 @@ impl InferenceCache {
                     Ok(hash) => (Some(hash), None),
                     Err(why) => (None, Some(why)),
                 };
-                serde_json::json!([i.node_uuid, i.render, hash, why])
+                serde_json::json!([i.node_uuid, i.document_uuid, i.render, hash, why])
             })
             .collect();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -113,8 +120,8 @@ impl InferenceCache {
             sql!(
                 "search_index.images.upsert_filed",
                 "INSERT OR REPLACE INTO search_images \
-                   (model, source_id, node_uuid, render, hash, not_embedded) \
-                 SELECT ?, ?, value ->> 0, value ->> 1, value ->> 2, value ->> 3 \
+                   (model, source_id, node_uuid, document_uuid, render, hash, not_embedded) \
+                 SELECT ?, ?, value ->> 0, value ->> 1, value ->> 2, value ->> 3, value ->> 4 \
                    FROM json_each(?)"
             )
             .query()
@@ -181,6 +188,7 @@ mod tests {
     fn embedded(node: &str, hash: &str) -> FiledImage {
         FiledImage {
             node_uuid: node.into(),
+            document_uuid: format!("doc-of-{node}"),
             render: format!("render of {node}"),
             embedded: Ok(hash.into()),
         }
@@ -189,6 +197,7 @@ mod tests {
     fn not_embedded(node: &str, why: &str) -> FiledImage {
         FiledImage {
             node_uuid: node.into(),
+            document_uuid: format!("doc-of-{node}"),
             render: format!("render of {node}"),
             embedded: Err(why.into()),
         }
