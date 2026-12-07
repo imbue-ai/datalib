@@ -363,9 +363,11 @@ fn derived_store(env: &StepEnv, data_root: &Path, tree: &Path) -> Option<Derived
             datalib_etl::layout::render_occurrences_db(data_root, &env.group),
             datalib_etl_calendar_render::occurrences::store::shape(),
         ),
-        Function::RenderMarkdown | Function::Ingest | Function::Embed | Function::EmbeddingMap => {
-            return None
-        }
+        Function::RenderMarkdown
+        | Function::Ingest
+        | Function::Embed
+        | Function::EmbedImages
+        | Function::EmbeddingMap => return None,
     };
     Some(Derived {
         path,
@@ -411,7 +413,9 @@ async fn reopen(function: Function, tree: &Path, store: &Path) -> Result<()> {
                 .await;
             Ok(())
         }
-        Function::Ingest | Function::Embed | Function::EmbeddingMap => Ok(()),
+        Function::Ingest | Function::Embed | Function::EmbedImages | Function::EmbeddingMap => {
+            Ok(())
+        }
     }
 }
 
@@ -2109,7 +2113,7 @@ mod tests {
             "unified_grid_and_search_index/db.sqlite",
             "unified_grid_and_search_index/db.sqlite-wal",
             "search_index/inference_cache.sqlite",
-            "search_index/vectors.1.f16",
+            "search_index/vectors.embeddinggemma-2-Q8_0.7aa6dd56.1.f16",
         ] {
             touch(&group, kept, 1);
         }
@@ -2136,7 +2140,7 @@ mod tests {
             [
                 "search_index",
                 "search_index/inference_cache.sqlite",
-                "search_index/vectors.1.f16",
+                "search_index/vectors.embeddinggemma-2-Q8_0.7aa6dd56.1.f16",
                 "unified_grid_and_search_index",
                 "unified_grid_and_search_index/db.sqlite",
                 "unified_grid_and_search_index/db.sqlite-wal",

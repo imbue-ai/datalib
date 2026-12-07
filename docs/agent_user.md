@@ -56,7 +56,7 @@ its vectors to the one cache in
 │   ├── unified_grid_and_search_index/db.sqlite  # the grid_rows SQL index, each row's search terms and the search index (plain SQLite) — query this
 │   └── search_index/               # search by meaning:
 │       ├── inference_cache.sqlite  #   each chunk, by its prompt's hash
-│       └── vectors.<generation>.f16  #   the chunks' vectors
+│       └── vectors.<model>.<generation>.f16  #   the chunks' vectors, a file per model
 ├── datalib_curated/                # what a person curates, one directory per app; nothing rebuilds it
 └── system/                         # the server's own state
     ├── supervisor.sqlite           # sync requests, steps turned off, and the loop's record (plain SQLite)

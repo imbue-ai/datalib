@@ -81,15 +81,16 @@ step outside any group.
 A step of `datalib-step` also writes the `network`, `reads` and `locks`
 it needs, since the runner infers nothing from the program's name:
 
-- **`network`.** `ingest` and `embed` write `network = "any"`, and so
-  does perseus's `render_markdown`: an ingest reaches its service, or
-  the remote media a person let load; an embed fetches its model the
-  first time and may run on Modal; perseus's render fetches its model
-  the first time. Every other step writes `network = "none"`
+- **`network`.** `ingest`, `embed` and `embed_images` write
+  `network = "any"`, and so does perseus's `render_markdown`: an ingest
+  reaches its service, or the remote media a person let load; an embed
+  fetches its model the first time and may run on Modal; an
+  `embed_images` fetches its model and image projector the first time;
+  perseus's render fetches its model the first time. Every other step writes `network = "none"`
   (§"What a step may reach: `network`").
 
 - **`reads`.** `ingest` writes none, since it reads nothing. `embed`,
-  `embedding_map` and perseus's
+  `embed_images`, `embedding_map` and perseus's
   `render_markdown` read their inputs off disk and write
   `reads = "files"`. Every other step writes `reads = "pinned"`, even
   while its `inputs` are empty. A fan-in's are, until a source is
@@ -98,7 +99,8 @@ it needs, since the runner infers nothing from the program's name:
   `unified_grid_and_search_index` (`*/render_markdown`),
   `embedding_map` (`*/embed`) and `time_series_index`
   (`*/render_time_series`).
-- **`locks`.** `embed` writes `locks = ["embedder"]`, and every other
+- **`locks`.** `embed` and `embed_images` write `locks = ["embedder"]`,
+  and every other
   step under a group with no `type` (`unified_grid_and_search_index`,
   `embedding_map`, `time_series_index`) writes `locks = ["index"]`. A
   source's `ingest` and renders write none, and hold the runner's
@@ -185,8 +187,8 @@ package's programs by its path under the data root, in its `command`;
 - `datalib-step`'s functions are the last part of their step's id:
   `ingest`,
   `render_markdown`, `render_time_series`, `render_occurrences`,
-  `embed`, `unified_grid_and_search_index`, `embedding_map`, `time_series_index`
-  (`datalib_step/lib/src/function.rs`, tested against the layout constants
+  `embed`, `embed_images`, `unified_grid_and_search_index`, `embedding_map`,
+  `time_series_index` (`datalib_step/lib/src/function.rs`, tested against the layout constants
   the render and index crates use). `unified_grid_and_search_index` and `embedding_map`
   write `unified_grid_and_search_index/<function>`, and
   `time_series_index` writes `unified_time_series_index/time_series_index`,
@@ -216,14 +218,23 @@ package's programs by its path under the data root, in its `command`;
   such step shares is in `[env]`: `DATALIB_STEP_MODAL_MAX_SANDBOXES`,
   how many Modal Sandboxes one step runs at once (100 when omitted). A step spreads what it owes over that many, at least
   256 chunks each.
+- A `lightroom` source may have an `embed_images` step, reading
+  `unified_grid_and_search_index`: it embeds one preview of each of the
+  source's photos, the smallest Lightroom drew at least 1,024 px long,
+  turned as Lightroom shows it, so a search by meaning finds a photo by
+  what is in it. It takes no parameters and runs on this machine
+  only, at about 10 s a picture on four CPU cores
+  (`datalib_step/lib/src/embed_images.rs`). A photo with no preview, or
+  one the model cannot read, is a problem on its document.
 - The search is the exception to "a step writes its own tree": each
-  source's `embed` writes its chunks and their vectors to the one
-  inference cache,
+  source's `embed` writes its chunks and their vectors, and each
+  `embed_images` its pictures' vectors, to the one inference cache,
   `unified_grid_and_search_index/search_index/inference_cache.sqlite`,
   and `unified_grid_and_search_index` sweeps from it the vectors no
-  chunk names. So every `embed` holds the one-slot `embedder` lock
-  (below), and reads `unified_grid_and_search_index` off disk, so the
-  runner never runs the two at once.
+  chunk or picture names. So every `embed` and `embed_images` holds the
+  one-slot `embedder` lock (below), and reads
+  `unified_grid_and_search_index` off disk, so the runner never runs
+  the two at once.
 - A group's `type` names the thing mirrored, never the way it is
   reached — `claude` over the API or from an export, `contacts` over
   CardDAV or from `.vcf` files — and the product a person recognizes,
@@ -530,7 +541,7 @@ the ones it holds (`["q"]` takes one slot, `{ q = "exclusive" }` all of
 them), and one that names none holds `network` (no inputs declared) or
 `cpu` (inputs declared), the two budgets every config has. A Datalib
 config declares two more for `datalib-step`'s steps (§"The kinds of
-entry"): the one-slot `embedder`, held by every `embed`, so one
+entry"): the one-slot `embedder`, held by every `embed` and `embed_images`, so one
 embedding model is loaded at a time, and `index`, held by the index
 steps.
 `reads = "files"`, the default, says a step reads its inputs off disk,
@@ -670,7 +681,10 @@ nothing where a pattern already names its step), unwires one it
 deletes, and offers two tickboxes under Rendering in Advanced options:
 "Keyword-index the markdown" (in or out of `not_searched`) and "Embed
 it for search by meaning" (adds or removes its `embed`; needs the
-first). Removing any step takes every step that reads it (a fan-in
+first). A Lightroom source has a third, off for a new one, "Embed its
+pictures for search by meaning", which adds or removes its
+`embed_images` and also needs the first; taking a source out of search
+takes its `embed_images` with it. Removing any step takes every step that reads it (a fan-in
 loses the input instead). A fan-in that names its inputs one by one has
 to be edited by hand, and the Manage screen flags a render step nothing
 reads.

@@ -8,7 +8,7 @@
 //! `DATALIB_MODELS_NO_FETCH=1` (`Fetch::from_env`), and an absent
 //! model is then reported rather than downloaded. The e2e fixture is
 //! the case: it stages the embedding model alone, because that is all
-//! the suite loads, and the other two are 1.8 GB.
+//! the suite loads, and the others are over 2 GB.
 
 use std::fs;
 use std::path::{Path, PathBuf};

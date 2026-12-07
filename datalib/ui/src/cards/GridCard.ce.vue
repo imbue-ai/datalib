@@ -252,7 +252,7 @@ searches within it.</p>`
 <p>Type what you are looking for. Plain words find the ids, people, titles and names a row
 answers to, the words anywhere in a document, and documents about the same thing whatever
 words they use, all merged into one list, best match first. Add <code>semantic:off</code> to
-leave out matching by meaning, or <code>semantic:0.4</code> to ask for a closer match; a line
+leave out matching by meaning, or <code>semantic:0.75</code> to ask for a closer match; a line
 above the results says when some documents cannot be matched by meaning yet. Filters narrow the
 search: <code>author:worf</code>, <code>before:2371-01-01</code>, <code>-kind:contact</code>.</p>
 <p><b>Sort</b> orders the results in either view: best match, newest or oldest, largest or

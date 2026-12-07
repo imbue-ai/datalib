@@ -70,16 +70,36 @@ void dl_tokenizer_close(dl_tokenizer *t);
 int32_t dl_tokenizer_ends(const dl_tokenizer *t, const char *text, int32_t text_len,
                           int32_t *out, int32_t cap);
 
-// The pooled embedding of n tokens, n_embd floats into out, evaluated
-// `batch` tokens at a time; 0 or n or more is all at once. 0 on success.
-int32_t dl_embedder_embed(dl_embedder *e, const int32_t *tokens, int32_t n, int32_t batch,
-                          float *out, char *err, size_t err_len);
+// The pooled embedding of n tokens, n_embd floats into out. 0 on success.
+int32_t dl_embedder_embed(dl_embedder *e, const int32_t *tokens, int32_t n, float *out,
+                          char *err, size_t err_len);
 
 // The pooled embeddings of n_seqs inputs in one call, n_embd floats each
 // into out, in order. tokens holds the inputs end to end, lens[s] long
 // each. 0 on success.
 int32_t dl_embedder_embed_seqs(dl_embedder *e, const int32_t *tokens, const int32_t *lens,
                                int32_t n_seqs, float *out, char *err, size_t err_len);
+
+// Reads the image projector (an mmproj GGUF) made for this embedder's
+// model, onto the embedder's device. Every image is scaled, up or down,
+// to as near image_tokens tokens as its shape allows. 0 on success, -1
+// with the reason in err.
+int32_t dl_embedder_open_images(dl_embedder *e, const char *mmproj_path, int32_t image_tokens,
+                                char *err, size_t err_len);
+
+// The pooled embedding of one encoded image, n_embd floats into out,
+// shown turned as EXIF's orientation (1 to 8; 1 as stored) says.
+// Returns the count of tokens it was evaluated as (more than 0); -2 when
+// the bytes are not an image this build decodes (it reads JPEG, PNG, GIF
+// and BMP); -1 on any other failure. The reason is in err either way.
+int32_t dl_embedder_embed_image(dl_embedder *e, const uint8_t *bytes, size_t len, int32_t orientation,
+                                float *out, char *err, size_t err_len);
+
+// rgb, nx by ny pixels of three bytes, as EXIF's orientation (1 to 8)
+// says to show it, into out (as many bytes), its size into out_nx and
+// out_ny. 0 on success, -1 for an orientation outside 1 to 8.
+int32_t dl_embedder_turn_rgb(const uint8_t *rgb, uint32_t nx, uint32_t ny, int32_t orientation,
+                             uint8_t *out, uint32_t *out_nx, uint32_t *out_ny);
 
 #ifdef __cplusplus
 }

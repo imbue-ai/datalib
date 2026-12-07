@@ -28,7 +28,7 @@ already synced by that release.
 
 Search, the documents, the Library tree, the contacts and the
 annotations work at once, with nothing to sync. A search by meaning
-fetches the embedding model the first time (about 330 MB); a search by
+fetches the embedding model the first time (about 310 MB); a search by
 words needs nothing.
 
 ## What is in it
