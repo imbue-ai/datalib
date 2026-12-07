@@ -745,11 +745,10 @@ py_test(
         "//third-party/embedding_models:embeddinggemma_vision",
     ],
     main = "fixture_pictures.py",
-    # Embeds every picture on the CPU, with a model CI does not fetch.
-    tags = [
-        "manual",
-        "no-remote-exec",
-    ],
+    # Embeds every picture on the CPU, about 80 seconds on four cores.
+    # Not `no-remote-exec`: that tag reaches the action compiling
+    # fixture_pictures.py, which `:fixture_pictures` also compiles.
+    tags = ["manual"],
 )
 
 # The inference cache and every vectors file it names, for a test that
