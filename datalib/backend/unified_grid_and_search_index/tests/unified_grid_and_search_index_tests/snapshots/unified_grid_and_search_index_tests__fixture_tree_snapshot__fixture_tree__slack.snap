@@ -4,10 +4,12 @@ expression: text
 ---
 Slack Workspace "USS Enterprise NCC-1701-D"  00000000-0000-8061-863d-6a106f5441b2 [place]
   Slack Channel "ten-forward"  00000000-0000-81e6-aaab-37bb9584a20e [place]
-    Slack Thread "Anyone up for poker tonight?"  00000000-0000-8087-98c3-35796eae6f68 [read]
+    Slack Thread "Anyone up for poker tonight? :latinum:"  00000000-0000-8087-98c3-35796eae6f68 [read]
       Slack Message  0b7698fa-7fc0-89d7-af94-d89a1724367f
+      Slack Reaction  0b7698fc-0660-8489-b299-f1e79ba84c21
       Slack Reaction  0b7698fc-0660-8600-bd5c-0f3bd86e511a
       Slack Message  0b7698fc-0660-889a-8ed4-b5b9b5c39786
+      Slack Reaction  0b7698fc-0660-8a7e-a6fd-47bacebe1d17
   Slack Channel "engineering"  00000000-0000-8560-a345-34ddcbee305d [place]
     Slack Thread "Long-range sensor sweep 🛰\u{fe0f} *complete*"  00000000-0000-84dc-9287-55606902e25c [read]
       Slack Message  0b7698f8-35d0-8d5d-ba67-8fae742572ae

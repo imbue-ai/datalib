@@ -152,25 +152,21 @@ pub fn render_note(
     sections.extend(body_sections(source_id, &note.id, body.trim_end(), vault));
 
     let mut problems: Vec<ProblemRow> = Vec::new();
+    let node = DataNodeRow::new(&id.uuid, &id.uuid, source_id, crate::kinds::NOTE)
+        .named(Some(title.clone()))
+        .upstream(id.entity_kind, id.natural_key.clone(), None)
+        .read_together();
     let row = GridRow::builder()
-        .uuid(id.uuid.clone())
+        .node(&node)
         .provider(PROVIDER)
-        .kind(crate::kinds::NOTE)
         .source_label(SOURCE_LABEL)
         .is_document(true)
         .item_count(Some(1))
         .modified_at(note.modified_at.clone())
-        .name(Some(title.clone()))
         .body(format!("{title}\n{}", note.text))
         .source_url(url)
-        .upstream_id(Some(id.natural_key.clone()))
-        .upstream_entity_kind(Some(id.entity_kind.to_string()))
         .document_uuid(Some(id.uuid.clone()))
         .build_or_record(source_id, &note.id, RENDER_VERSION, &mut problems);
-    let node = DataNodeRow::new(&id.uuid, &id.uuid, source_id, crate::kinds::NOTE)
-        .named(Some(title))
-        .upstream(id.entity_kind, id.natural_key.clone(), None)
-        .read_together();
 
     RenderedDocument {
         text_hash_blake3: None,
@@ -184,7 +180,7 @@ pub fn render_note(
         front,
         edges: Vec::new(),
         contact: None,
-        data_nodes: vec![node],
+        data_nodes: Vec::new(),
         filings: Vec::new(),
         photos: Vec::new(),
         problems,

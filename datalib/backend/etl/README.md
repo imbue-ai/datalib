@@ -814,7 +814,7 @@ So:
   is walked whole, without an error, so the plan test below still
   applies. A named index has to exist wherever the statement runs: make
   it on every open, outside the store's shape hash when it changes no
-  row (`grid_index::AUTHORS_INDEX`, `data_nodes::BY_OWNER_INDEX`,
+  row (`grid_index::AUTHORS_INDEX`, `data_nodes::NODE_ROWS_INDEX`,
   `datalib_problems::BY_SCOPE_INDEX`).
 - **Don't reach for `ANALYZE`.** Its statistics are a guess drawn from
   whatever rows a store held when it ran, so two libraries can plan one

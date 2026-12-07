@@ -811,15 +811,7 @@
 
       $("new").addEventListener("click", () => setPopover($("pop").hidden));
       $("name").addEventListener("input", () => void resolveField());
-      // One or the other, for now: an encrypted volume inside the protected
-      // folder is not measured yet.
-      $("protect").addEventListener("change", () => {
-        if ($("protect").checked) $("encrypt").checked = false;
-        void resolveField();
-      });
-      $("encrypt").addEventListener("change", () => {
-        if ($("encrypt").checked) $("protect").checked = false;
-      });
+      $("protect").addEventListener("change", () => void resolveField());
       $("name").addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !$("create").disabled) $("create").click();
         if (e.key === "Escape") setPopover(false);

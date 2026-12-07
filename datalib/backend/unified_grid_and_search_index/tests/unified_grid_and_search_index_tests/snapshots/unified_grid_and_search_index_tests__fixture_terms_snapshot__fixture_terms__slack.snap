@@ -21,12 +21,20 @@ expression: source.render()
 00000000-0000-8fc7-bae2-ec74d61c9bb8  Slack DM
   title: William T. Riker
 00000000-0000-8087-98c3-35796eae6f68  Slack Thread
-  title: Anyone up for poker tonight?
+  title: Anyone up for poker tonight? :latinum:
+  participant: slack:T_NCC1701D/U_DATA
+  participant: slack:T_NCC1701D/U_PICARD
   participant: slack:T_NCC1701D/U_RIKER
   participant: slack:T_NCC1701D/U_WORF
+0b7698fc-0660-8489-b299-f1e79ba84c21  Slack Reaction
+  from: slack:T_NCC1701D/U_PICARD
+  author: Jean-Luc Picard
 0b7698fc-0660-8600-bd5c-0f3bd86e511a  Slack Reaction
   from: slack:T_NCC1701D/U_RIKER
   author: William T. Riker
+0b7698fc-0660-8a7e-a6fd-47bacebe1d17  Slack Reaction
+  from: slack:T_NCC1701D/U_DATA
+  author: Lt. Cmdr. Data
 0b7698fa-7fc0-89d7-af94-d89a1724367f  Slack Message
   from: slack:T_NCC1701D/U_RIKER
   author: William T. Riker

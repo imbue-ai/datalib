@@ -2,15 +2,15 @@
 source: datalib/backend/datalib_step/tests/step_tests/index_text.rs
 expression: text
 ---
-=== slack 00000000-0000-8087-98c3-35796eae6f68 Anyone up for poker tonight?
+=== slack 00000000-0000-8087-98c3-35796eae6f68 Anyone up for poker tonight? :latinum:
 --- chunk 0
-title: Anyone up for poker tonight? | text: William T. Riker — Wed 28 May 2369 15:16
+title: Anyone up for poker tonight? :latinum: | text: William T. Riker — Wed 28 May 2369 15:16
 
 Anyone up for poker tonight?
 
 
 --- chunk 1
-title: Anyone up for poker tonight? | text: Worf — Wed 28 May 2369 15:18
+title: Anyone up for poker tonight? :latinum: | text: Worf — Wed 28 May 2369 15:18
 
 I do not understand the appeal of this Earth game.
 

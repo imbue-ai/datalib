@@ -147,7 +147,6 @@ fn render_book(
         .collect();
     let chain = tree::book(source_id, &book.n, &m_uuid, &book_title(&book.n));
     tree::place(&mut rows, &chain);
-    let data_nodes = tree::own(chain);
     let edges: Vec<EdgeRow> = Vec::new();
 
     summary.rows_emitted += rows.len();
@@ -163,7 +162,7 @@ fn render_book(
         sections: vec![DocSection::unkeyed(md)],
         edges,
         contact: None,
-        data_nodes,
+        data_nodes: Vec::new(),
         filings: Vec::new(),
         photos: Vec::new(),
         problems,
@@ -224,7 +223,6 @@ fn render_chapter(
         &conversation_name(&book.n, &chapter.n, edition),
     );
     tree::place(&mut rows, &chain);
-    let data_nodes = tree::own(chain);
     let edges = chapter_edges(source_id, book, chapter, edition, &m_uuid, alignments);
 
     summary.rows_emitted += rows.len();
@@ -240,7 +238,7 @@ fn render_chapter(
         sections,
         edges,
         contact: None,
-        data_nodes,
+        data_nodes: Vec::new(),
         filings: Vec::new(),
         photos: Vec::new(),
         problems,
@@ -657,15 +655,8 @@ mod tests {
         let chapter = ids::chapter("perseus", "1", "1", "perseus-grc2").uuid;
         let section = ids::section("perseus", "1", "1", "1", "perseus-grc2").uuid;
         let book_doc = &docs[0];
-        assert_eq!(
-            book_doc.data_nodes.len(),
-            1,
-            "a document carries its own node"
-        );
-        assert_eq!(
-            book_doc.data_nodes[0].parent_uuid.as_deref(),
-            Some(work.as_str())
-        );
+        assert_eq!(book_doc.data_nodes, [], "a document's own node is its row");
+        assert!(book_doc.rows[0].owner_uuid.is_some());
         assert_eq!(book_doc.rows[0].parent_uuid.as_deref(), Some(work.as_str()));
         let mut emitted = Vec::new();
         emit_containers(&parsed, "perseus", &mut |n| {
@@ -693,8 +684,9 @@ mod tests {
         );
         let ch = &docs[1];
         let data_nodes: Vec<(&str, Option<&str>, bool, bool)> = ch
-            .data_nodes
+            .rows
             .iter()
+            .filter(|r| r.owner_uuid.is_some())
             .map(|n| {
                 (
                     n.uuid.as_str(),
