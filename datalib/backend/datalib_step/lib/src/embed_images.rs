@@ -106,22 +106,22 @@ struct Kept {
 
 /// What the run found and did.
 #[derive(Debug, Default)]
-pub(crate) struct Done {
-    pub(crate) pictures: usize,
+pub struct Done {
+    pub pictures: usize,
     /// Read and handed the model.
-    pub(crate) embedded: usize,
+    pub embedded: usize,
     /// Read, and its vector was already held.
-    pub(crate) already_held: usize,
+    pub already_held: usize,
     /// Filed as not embedded this run.
-    pub(crate) not_embedded: usize,
+    pub not_embedded: usize,
     /// Blobs no larger than an icon ([`ICON_SIDE`]), left unfiled.
-    pub(crate) too_small: usize,
+    pub too_small: usize,
     /// Pictures the source no longer has, whose filing went.
-    pub(crate) gone: usize,
+    pub gone: usize,
     /// Catalogs whose previews are not on this computer; their photos'
     /// filings are left as they were.
-    pub(crate) unreachable: Vec<String>,
-    pub(crate) embed_time: Duration,
+    pub unreachable: Vec<String>,
+    pub embed_time: Duration,
 }
 
 /// `<group>/embed_images`.
@@ -151,10 +151,7 @@ async fn run_unboxed(
             &dir,
             std::slice::from_ref(&datalib_runtime::models::IMAGE_PROJECTOR),
         )?;
-        let mut embedder = Embedder::open(&model[0], Device::Best, 0)?;
-        embedder.open_images(&projector[0], datalib_runtime::models::IMAGE_TOKENS)?;
-        tracing::info!(device = %embedder.device(), "loaded the search model and its image projector");
-        Ok(embedder)
+        open_embedder(&model[0], &projector[0])
     };
     let done = embed_images_with(data_root, &env.group, open, &progress, stop).await?;
     if !stop.requested() {
@@ -184,10 +181,18 @@ async fn run_unboxed(
     Ok(crate::index_steps::claim_reads(env))
 }
 
+/// The text model with its image projector, as the step embeds with them.
+pub fn open_embedder(model: &Path, projector: &Path) -> Result<Embedder> {
+    let mut embedder = Embedder::open(model, Device::Best, 0)?;
+    embedder.open_images(projector, datalib_runtime::models::IMAGE_TOKENS)?;
+    tracing::info!(device = %embedder.device(), "loaded the search model and its image projector");
+    Ok(embedder)
+}
+
 /// Every picture of `group` the model has not embedded at its current
 /// render, embedded with what `open` loads, which is called only when one
 /// needs it.
-pub(crate) async fn embed_images_with<E: EmbedImage>(
+pub async fn embed_images_with<E: EmbedImage>(
     root: &Path,
     group: &str,
     open: impl FnOnce() -> Result<E> + Send + 'static,
@@ -559,7 +564,7 @@ fn exif_orientation(bytes: &[u8]) -> u16 {
 
 /// The hash a picture's vector is kept under: BLAKE3 over its bytes and
 /// its turn, since the same bytes shown another way are another image.
-fn picture_hash(bytes: &[u8], orientation: u16) -> String {
+pub fn picture_hash(bytes: &[u8], orientation: u16) -> String {
     let mut hasher = blake3::Hasher::new();
     hasher.update(bytes);
     hasher.update(&orientation.to_be_bytes());
