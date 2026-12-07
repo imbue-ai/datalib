@@ -279,23 +279,6 @@ async fn each_photo_is_embedded_once_per_render() {
     assert_eq!(held[&own("photo-3")].render, NO_PICTURE);
     assert_eq!(held[&own("photo-4")].embedded, Err("a WebP".into()));
 
-    let reported = problems(&held, &done.unreachable);
-    let reasons: Vec<(String, Reason)> = reported
-        .iter()
-        .map(|p| (p.scope_key.clone(), p.reason))
-        .collect();
-    assert_eq!(
-        reasons,
-        [
-            ("doc-of-photo-3".to_string(), Reason::NoPicture),
-            ("doc-of-photo-4".to_string(), Reason::NotDecoded),
-            (
-                format!("listing:previews of {}", gone.display()),
-                Reason::NoPicture
-            ),
-        ]
-    );
-
     let again = run(root.path(), &fake).await;
     assert!(fake.taken().is_empty(), "nothing changed, nothing read");
     assert_eq!((again.embedded, again.not_embedded), (0, 0));
@@ -431,11 +414,6 @@ async fn an_image_a_message_carries_is_read_from_its_blob_store() {
     );
     assert_eq!(held[&key("m2", sideways_at)].document_uuid, "bridge");
     assert_eq!(held[&key("m4", &lost)].render, NO_PICTURE);
-    let reasons: Vec<(String, Reason)> = problems(&held, &[])
-        .iter()
-        .map(|p| (p.scope_key.clone(), p.reason))
-        .collect();
-    assert_eq!(reasons, [("bridge".to_string(), Reason::NoPicture)]);
 
     let again = run(root.path(), &fake).await;
     assert!(fake.taken().is_empty(), "nothing changed, nothing embedded");
@@ -446,4 +424,368 @@ async fn an_image_a_message_carries_is_read_from_its_blob_store() {
     assert_eq!(fewer.gone, 3);
     let left: Vec<PictureKey> = filed(root.path()).await.into_keys().collect();
     assert_eq!(left, [key("m1", sideways_at)]);
+}
+
+// The decisions, each over values.
+
+fn carried(node: &str, blake3: &str) -> Listed {
+    Listed {
+        node_uuid: node.into(),
+        picture: blake3.into(),
+        document_uuid: format!("doc-of-{node}"),
+        at: Where::Blob {
+            step: "chat/ingest".into(),
+            blake3: blake3.into(),
+        },
+    }
+}
+
+fn lightroom(node: &str, catalog: Option<&str>, image: i64) -> Listed {
+    Listed {
+        node_uuid: node.into(),
+        picture: OWN_PICTURE.into(),
+        document_uuid: format!("doc-of-{node}"),
+        at: Where::Lightroom(Pictures::Lightroom {
+            catalog: catalog.map(str::to_string),
+            image_id_local: image,
+            file_uuid: file_uuid(1),
+        }),
+    }
+}
+
+fn render_of(edges: &[i64], orientation: Option<&str>) -> Render {
+    Render {
+        dir: PathBuf::from("/Ship Log Previews.lrdata"),
+        uuid: file_uuid(1),
+        digest: digest(1, 0),
+        levels: edges
+            .iter()
+            .enumerate()
+            .map(|(i, e)| datalib_lightroom_previews::Level {
+                level: i as i64 + 1,
+                long_edge: *e,
+            })
+            .collect(),
+        orientation: orientation.map(str::to_string),
+    }
+}
+
+/// A picture as `picture_of` says it is: its words, or why there is none.
+fn said(picture: Option<Picture>) -> Option<Result<String, String>> {
+    picture.map(|p| match p {
+        Picture::Missing(why) => Err(why),
+        p => Ok(p.words()),
+    })
+}
+
+/// Guards the size read (the smallest preview the model loses nothing
+/// to), Lightroom's turn, and each reason a photo has no picture.
+#[test]
+fn a_listed_picture_is_what_its_reader_finds_now() {
+    let renders: Renders = HashMap::from([(
+        "/Ship Log.lrcat".to_string(),
+        HashMap::from([
+            (1, render_of(&[320, 1512, 2048], Some("BC"))),
+            (2, render_of(&[320], None)),
+            (3, render_of(&[], None)),
+            (4, render_of(&[1512], Some("ZZ"))),
+        ]),
+    )]);
+    let here = Some("/Ship Log.lrcat");
+    let words = |edge: i64, turn: u16| {
+        Ok(format!(
+            "lightroom:{}-{}-{edge}-{turn}",
+            file_uuid(1),
+            digest(1, 0)
+        ))
+    };
+    let cases: [(Listed, Option<Result<String, String>>); 8] = [
+        (lightroom("a", here, 1), Some(words(1512, 6))),
+        (lightroom("b", here, 2), Some(words(320, 1))),
+        (
+            lightroom("c", here, 3),
+            Some(Err("Lightroom's preview of it lists no size".into())),
+        ),
+        (
+            lightroom("d", here, 4),
+            Some(Err(
+                "Lightroom turns it by \"ZZ\", a code this does not know".into(),
+            )),
+        ),
+        (
+            lightroom("e", here, 5),
+            Some(Err("Lightroom has drawn no preview of it".into())),
+        ),
+        (
+            lightroom("f", None, 1),
+            Some(Err("the photo's record names no Lightroom catalog".into())),
+        ),
+        (lightroom("g", Some("/not plugged in.lrcat"), 1), None),
+        (carried("m", "ab"), Some(Ok("blob:ab".into()))),
+    ];
+    for (item, want) in cases {
+        assert_eq!(
+            said(picture_of(&item, &renders)),
+            want,
+            "{}",
+            item.node_uuid
+        );
+    }
+}
+
+fn filed_as(item: &Listed, render: &str) -> (PictureKey, FiledImage) {
+    (item.key(), filing(item, render.into(), Ok("vector".into())))
+}
+
+/// Guards the one rule that keeps a run from reading every picture again:
+/// a picture filed under the words it has now is not read.
+#[test]
+fn a_run_reads_only_what_changed_and_drops_what_went() {
+    let same = carried("m1", "aa");
+    let lost_before = carried("m2", "bb");
+    let new = carried("m3", "cc");
+    let no_catalog = lightroom("p1", None, 1);
+    let no_catalog_filed = lightroom("p2", None, 2);
+    let unplugged = lightroom("p3", Some("/not plugged in.lrcat"), 1);
+    let listed = vec![
+        same.clone(),
+        lost_before.clone(),
+        new.clone(),
+        no_catalog.clone(),
+        no_catalog_filed.clone(),
+        unplugged.clone(),
+    ];
+    let went = carried("m9", "ff");
+    let filed: HashMap<PictureKey, FiledImage> = [
+        filed_as(&same, "blob:aa"),
+        filed_as(&lost_before, NO_PICTURE),
+        filed_as(&no_catalog_filed, NO_PICTURE),
+        filed_as(&unplugged, "lightroom:old"),
+        filed_as(&went, "blob:ff"),
+    ]
+    .into();
+
+    let plan = plan(&listed, &filed, &Renders::new());
+    assert_eq!(plan.gone, [went.key()]);
+    let unreadable: Vec<(PictureKey, String)> = plan
+        .unreadable
+        .iter()
+        .map(|f| (f.key(), f.render.clone()))
+        .collect();
+    assert_eq!(unreadable, [(no_catalog.key(), NO_PICTURE.to_string())]);
+    let owed: Vec<PictureKey> = plan.owed.iter().map(|(i, _)| i.key()).collect();
+    assert_eq!(owed, [lost_before.key(), new.key()]);
+}
+
+/// Guards the size floor and the EXIF turn: a blob's bytes are handed
+/// the model turned as they say, and the same bytes turned another way
+/// are another picture.
+#[test]
+fn a_blob_is_read_by_its_size_and_turn() {
+    let read = |bytes: Option<Vec<u8>>| blob_read("blob:ab".into(), "chat/ingest", "ab", bytes);
+    assert_eq!(
+        read(None),
+        Read::Unread {
+            why: "chat/ingest's blob store holds no bytes under ab".into(),
+            render: NO_PICTURE.into(),
+        }
+    );
+    assert_eq!(
+        read(Some(turned_jpeg(1, MIN_BLOB_BYTES - 1))),
+        Read::TooSmall
+    );
+    let at_floor = turned_jpeg(1, MIN_BLOB_BYTES);
+    let Read::Bytes(upright) = read(Some(at_floor.clone())) else {
+        panic!("a blob at the floor is read");
+    };
+    assert_eq!(
+        (upright.render.as_str(), upright.orientation, upright.bytes),
+        ("blob:ab", 1, at_floor)
+    );
+    let Read::Bytes(sideways) = read(Some(turned_jpeg(6, MIN_BLOB_BYTES))) else {
+        panic!("a turned blob is read");
+    };
+    assert_eq!(sideways.orientation, 6);
+    assert_ne!(
+        picture_hash(&sideways.bytes, 6),
+        picture_hash(&sideways.bytes, 1)
+    );
+    assert_eq!(sideways.hash, picture_hash(&sideways.bytes, 6));
+}
+
+#[test]
+fn a_preview_not_on_disk_is_filed_under_its_render() {
+    assert_eq!(
+        preview_read("lightroom:x".into(), 1512, 6, None),
+        Read::Unread {
+            why: "the preview Lightroom names, 1512 px across, is not on disk".into(),
+            render: "lightroom:x".into(),
+        }
+    );
+}
+
+/// Guards the EXIF read against a tag outside 1..=8, which the model
+/// cannot turn by.
+#[test]
+fn exif_says_the_turn_or_the_picture_is_upright() {
+    let cases: [(Vec<u8>, u16); 4] = [
+        (turned_jpeg(6, 200), 6),
+        (turned_jpeg(8, 200), 8),
+        (turned_jpeg(9, 200), 1),
+        (b"\xFF\xD8\xFF no EXIF".to_vec(), 1),
+    ];
+    for (bytes, want) in cases {
+        assert_eq!(exif_orientation(&bytes), want);
+    }
+}
+
+fn bytes(render: &str, hash: &str) -> Read {
+    Read::Bytes(Bytes {
+        render: render.into(),
+        bytes: hash.as_bytes().to_vec(),
+        orientation: 1,
+        hash: hash.into(),
+    })
+}
+
+/// Guards handing the model each picture once: the same bytes in two
+/// messages of one batch are handed it once, and a vector the cache
+/// holds is not handed it at all.
+#[test]
+fn a_batch_hands_the_model_each_missing_picture_once() {
+    let [m1, m2, m3, m4, m5, m6] =
+        ["m1", "m2", "m3", "m4", "m5", "m6"].map(|m| carried(m, &format!("of-{m}")));
+    let read = vec![
+        (&m1, Read::TooSmall),
+        (
+            &m2,
+            Read::Unread {
+                why: "gone".into(),
+                render: NO_PICTURE.into(),
+            },
+        ),
+        (&m3, bytes("blob:held", "held")),
+        (&m4, bytes("blob:new", "new")),
+        (&m5, bytes("blob:new", "new")),
+        (&m6, bytes("blob:other", "other")),
+    ];
+    let missing: HashSet<String> = ["new", "other"].map(String::from).into();
+
+    let sorted = sort_batch(read, &missing);
+    let filed: Vec<(String, Result<String, String>)> = sorted
+        .filed
+        .iter()
+        .map(|f| (f.node_uuid.clone(), f.embedded.clone()))
+        .collect();
+    assert_eq!(
+        filed,
+        [
+            ("m2".to_string(), Err("gone".to_string())),
+            ("m3".to_string(), Ok("held".to_string())),
+        ]
+    );
+    let handed: Vec<&str> = sorted.to_embed.iter().map(|b| b.hash.as_str()).collect();
+    assert_eq!(handed, ["new", "other"]);
+    let awaiting: Vec<(&str, &str)> = sorted
+        .awaiting
+        .iter()
+        .map(|(i, _, h)| (i.node_uuid.as_str(), h.as_str()))
+        .collect();
+    assert_eq!(awaiting, [("m4", "new"), ("m5", "new"), ("m6", "other")]);
+    assert_eq!(
+        sorted.tally,
+        Tally {
+            embedded: 0,
+            already_held: 1,
+            not_embedded: 1,
+            too_small: 1,
+        }
+    );
+}
+
+/// Guards the count a run reports and the filing of a picture the model
+/// could not decode, and leaves one it was never handed owed.
+#[test]
+fn what_the_model_made_files_each_picture_under_its_hash() {
+    let [m1, m2, m3, m4] = ["m1", "m2", "m3", "m4"].map(|m| carried(m, &format!("of-{m}")));
+    let awaiting = [
+        (&m1, "blob:a".to_string(), "a".to_string()),
+        (&m2, "blob:a".to_string(), "a".to_string()),
+        (&m3, "blob:webp".to_string(), "webp".to_string()),
+        (&m4, "blob:never".to_string(), "never".to_string()),
+    ];
+    let made: HashMap<String, Result<Vec<f32>, String>> = [
+        ("a".to_string(), Ok(vec![1.0])),
+        ("webp".to_string(), Err("a WebP".to_string())),
+    ]
+    .into();
+
+    let (filings, tally) = settle(&awaiting, &made);
+    let filed: Vec<(&str, &str, Result<String, String>)> = filings
+        .iter()
+        .map(|f| (f.node_uuid.as_str(), f.render.as_str(), f.embedded.clone()))
+        .collect();
+    assert_eq!(
+        filed,
+        [
+            ("m1", "blob:a", Ok("a".to_string())),
+            ("m2", "blob:a", Ok("a".to_string())),
+            ("m3", "blob:webp", Err("a WebP".to_string())),
+        ]
+    );
+    assert_eq!(
+        tally,
+        Tally {
+            embedded: 1,
+            already_held: 1,
+            not_embedded: 1,
+            too_small: 0,
+        }
+    );
+}
+
+/// Guards a document's problems' identity: the runner keys a problem by
+/// its scope, item, field and reason, so two pictures of one message
+/// that fail alike must differ in one of them, or one hides the other.
+#[test]
+fn each_picture_not_embedded_is_its_own_problem() {
+    let failed = |item: &Listed, render: &str| FiledImage {
+        embedded: Err("could not".into()),
+        ..filing(item, render.into(), Ok(String::new()))
+    };
+    let mut in_one_message = [carried("m1", "aa"), carried("m1", "bb")];
+    for item in &mut in_one_message {
+        item.document_uuid = "bridge".into();
+    }
+    let photo = lightroom("p1", None, 1);
+    let filed: HashMap<PictureKey, FiledImage> = [
+        failed(&in_one_message[0], NO_PICTURE),
+        failed(&in_one_message[1], NO_PICTURE),
+        failed(&photo, "lightroom:x"),
+        filing(&carried("m2", "cc"), "blob:cc".into(), Ok("cc".into())),
+    ]
+    .into_iter()
+    .map(|f| (f.key(), f))
+    .collect();
+
+    let identity: Vec<(String, Option<String>, Option<String>, Reason)> =
+        problems(&filed, &["/not plugged in.lrcat".to_string()])
+            .into_iter()
+            .map(|p| (p.scope_key, p.item_uuid, p.field, p.reason))
+            .collect();
+    let some = |s: &str| Some(s.to_string());
+    assert_eq!(
+        identity,
+        [
+            ("bridge".into(), some("m1"), some("aa"), Reason::NoPicture),
+            ("bridge".into(), some("m1"), some("bb"), Reason::NoPicture),
+            ("doc-of-p1".into(), None, None, Reason::NotDecoded),
+            (
+                "listing:previews of /not plugged in.lrcat".into(),
+                None,
+                None,
+                Reason::NoPicture
+            ),
+        ]
+    );
 }
