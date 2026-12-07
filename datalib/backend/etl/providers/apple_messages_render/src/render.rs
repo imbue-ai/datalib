@@ -418,6 +418,7 @@ async fn load(
                     reactor_kind: author_kind,
                     reactor_display: author_display,
                     emoji: tapback_emoji(tapback % 1000, r.get("associated_message_emoji")),
+                    image: None,
                     date_ms,
                     source_ref: Some(UpstreamRef::new(KIND_REACTION, guid)),
                 },

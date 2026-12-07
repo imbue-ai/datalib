@@ -326,6 +326,7 @@ fn to_reaction(source_id: &str, r: &Event) -> NormalizedReaction {
         },
         reactor_display: r.sender_label.clone().unwrap_or_else(|| "?".into()),
         emoji: r.reaction_emoji.clone().unwrap_or_else(|| "?".into()),
+        image: None,
         date_ms: Some(r.timestamp_ms),
         source_ref: Some(UpstreamRef::new(ids::KIND_EVENT, r.native_event_id.clone())),
     }

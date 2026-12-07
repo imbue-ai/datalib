@@ -129,6 +129,10 @@ pub struct Reaction {
     /// How many reacted, where the source counts them and names nobody;
     /// one where `name` is who did.
     pub count: u32,
+    /// The address of the picture the emoji is, where it is one the
+    /// source keeps a copy of (a Slack workspace's own emoji); `emoji`
+    /// then names it in text.
+    pub image: Option<String>,
 }
 
 /// A reaction as `sections.reactions` keeps it: its grid row, and what
@@ -141,6 +145,9 @@ pub struct ReactionRef {
     /// [`Reaction::shown`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shown: Option<String>,
+    /// [`Reaction::image`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
 }
 
 /// One person an item was addressed to, as the item names them.
@@ -202,6 +209,7 @@ pub fn reactions_json(reactions: &[Reaction]) -> Option<String> {
             uuid: r.uuid.clone(),
             emoji: r.emoji.clone(),
             shown: r.shown.clone(),
+            image: r.image.clone(),
         })
         .collect();
     (!refs.is_empty()).then(|| serde_json::to_string(&refs).expect("a reaction always serializes"))
@@ -259,6 +267,7 @@ mod tests {
             handle: Some("email:spock@vulcan.test".into()),
             shown: None,
             count: 1,
+            image: None,
         };
         let crowd = Reaction {
             uuid: "r2".into(),
@@ -279,12 +288,14 @@ mod tests {
                 ReactionRef {
                     uuid: "r1".into(),
                     emoji: "🖖".into(),
-                    shown: None
+                    shown: None,
+                    image: None,
                 },
                 ReactionRef {
                     uuid: "r2".into(),
                     emoji: "🖖".into(),
-                    shown: Some("3 people".into())
+                    shown: Some("3 people".into()),
+                    image: None,
                 },
             ])
         );

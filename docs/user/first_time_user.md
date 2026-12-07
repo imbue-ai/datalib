@@ -249,8 +249,10 @@ What that means for Datalib today:
   gets in without asking. It does not stop a program determined to
   steal from you, which can try to steer Datalib itself.
 - **The desktop app can also keep a library encrypted (experimental,
-  macOS).** Tick **Encrypt it** when you make a new library, instead of
-  the protected folder: a library is one or the other. Its folder then
+  macOS).** Tick **Encrypt it** when you make a new library. You can
+  tick it together with the protected folder, but it is not yet known
+  whether macOS then makes other apps ask before they read the library
+  while it is open. Its folder then
   holds an encrypted disk image, and every copy of it, in a backup or a
   cloud folder, is unreadable without its key. You are shown a recovery
   key once; keep it, since it is what opens the library on another Mac

@@ -32,13 +32,26 @@ pub fn record_call(api_dir: &Path, method: &str, params: Value, response: Value)
         .with_context(|| format!("append to {}", path.display()))
 }
 
-/// `auth.test` for user `U1` on team `T1`, "Enterprise".
+/// `auth.test` for user `U1` on team `T1`, "Enterprise", a workspace
+/// with no custom emoji until [`record_emoji`] lists some.
 pub fn record_auth(api_dir: &Path) -> Result<()> {
     record_call(
         api_dir,
         "auth.test",
         json!({}),
         json!({"ok": true, "user_id": "U1", "team": "Enterprise", "team_id": "T1"}),
+    )?;
+    record_emoji(api_dir, json!({}))
+}
+
+/// `emoji.list` answering `emoji`, each name's image address or
+/// `alias:<name>`. The last one recorded is the one played back.
+pub fn record_emoji(api_dir: &Path, emoji: Value) -> Result<()> {
+    record_call(
+        api_dir,
+        crate::ingest::shapes::M_EMOJI,
+        json!({}),
+        json!({"ok": true, "emoji": emoji}),
     )
 }
 
