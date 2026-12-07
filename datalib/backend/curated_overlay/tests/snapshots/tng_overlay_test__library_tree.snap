@@ -78,17 +78,20 @@ Data  [area]
     Starfleet Command  [Notion Page] · document
       Prime Directive Briefing  [Notion Page] · document
   beeper  [data]
+    Google Chat  [Beeper Account]
+      - William T. Riker  (Google Chat)
     People  [People]
       - Dr. Beverly Crusher  (Contact)
       - Jean-Luc Picard  (Contact)
       - Mr. Data  (Contact)
       - William T. Riker  (Contact)
       - Worf  (Contact)
-    Mr. Data  [Signal Chat] · document
-    William T. Riker  [Google Chat] · document
-    bridge  [Slack Chat] · document
-    Dr. Beverly Crusher  [Signal Chat] · document
-    Bridge crew  [Signal Chat] · document
+    Signal  [Beeper Account]
+      - Bridge crew  (Signal Chat)
+      - Dr. Beverly Crusher  (Signal Chat)
+      - Mr. Data  (Signal Chat)
+    Slack  [Beeper Account]
+      - bridge  (Slack Chat)
   tng_contacts  [data]
     Borg  [Address Book]
       - Hugh  (Contact)
@@ -344,6 +347,17 @@ Data  [area]
     Engineering status: warp core  [Granola Meeting] · document
     Senior staff: the Dyson sphere  [Granola Meeting] · document
   tng_notes  [data]
+    Bridge  [Folder]
+      - Warp core  (Note)
+      Away teams  [Folder]
+        - Roster  (Note)
+    Crew  [Folder]
+      Data  [Folder]
+        - Spot  (Note)
+    Ready room  [Folder]
+      - Captain's log  (Note)
+    Sickbay  [Folder]
+      - Medical log  (Note)
   google-calendar  [data]
     People  [People]
       - picard@enterprise.starfleet  (Contact)

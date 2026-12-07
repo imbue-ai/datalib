@@ -44,7 +44,13 @@ pub fn model_key() -> String {
 }
 
 fn key_of(model: &datalib_runtime::models::PinnedModel) -> String {
-    format!("{}@{}", model.file, model.sha256)
+    model_key_of(model.file, model.sha256)
+}
+
+/// The key of a model file by its name and sha256, in [`model_key`]'s
+/// shape: what `datalib-step embed-prompts` names on each vector it makes.
+pub fn model_key_of(file: &str, sha256: &str) -> String {
+    format!("{file}@{sha256}")
 }
 
 /// What the inference cache files an image's vector under: the text model,
@@ -75,12 +81,14 @@ pub fn kept_models() -> Vec<String> {
         .collect()
 }
 
-/// The rendering of a document the search index filed, and the drawing it
-/// was made with. The keyword index and the chunks each file a document
-/// under one, and draw it again when either part moves.
+/// What a document the search index filed was drawn from, and the
+/// drawing it was made with. The keyword index and the chunks each file a
+/// document under one, and draw it again when either part moves.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct IndexKey {
-    /// The rendering: its `documents.text_hash_blake3`.
+    /// What it was drawn from: its rendering's `documents.text_hash_blake3`,
+    /// and where it sits, since a page's text names its places
+    /// ([`IndexKey::drawn_now_at`]).
     pub text_hash_blake3: String,
     /// The drawing: the [`text::INDEX_TEXT_VERSION`] it was drawn with.
     pub text_version: u32,
@@ -93,6 +101,28 @@ impl IndexKey {
             text_hash_blake3: text_hash_blake3.into(),
             text_version: text::INDEX_TEXT_VERSION,
         }
+    }
+
+    /// The rendering `text_hash_blake3` sitting at `places`, drawn by this
+    /// build. A page's text opens with where it sits (`In: Bridge
+    /// (Folder)`), which its rendering does not hold: a document moved, or
+    /// whose place was renamed, is drawn again with the same rendering. One
+    /// that sits nowhere is filed under its rendering's hash alone.
+    pub fn drawn_now_at(text_hash_blake3: &str, places: &[text::Place]) -> Self {
+        if places.is_empty() {
+            return Self::drawn_now(text_hash_blake3);
+        }
+        let mut hash = blake3::Hasher::new();
+        hash.update(text_hash_blake3.as_bytes());
+        for place in places {
+            hash.update(b"\x1e");
+            for name in &place.path {
+                hash.update(name.as_bytes());
+                hash.update(b"\x1f");
+            }
+            hash.update(place.kind.as_bytes());
+        }
+        Self::drawn_now(hash.finalize().to_hex().to_string())
     }
 }
 

@@ -22,6 +22,12 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   config names by its absolute path, and `datalib:file/<path>` for one
   it names relative to the library, which the app joins to the
   library's folder (`datalib_uri::file_link`).
+- **Its place in the Library tree** is the folder it is in. Each
+  folder a note is in, at any depth, is a node (`Folder`, entity kind
+  `folder`, minted from its path under the root), a place under the
+  folder above it, as the PDF source's folders are
+  (`datalib_etl_render::folders`). A folder with no note under it is
+  none of the source's; a note at the root sits at the top.
 - **Properties**: a note that opens with a YAML block (`---` on its
   first line, closed by `---` or `...`) has the block split off and
   shown as a fenced `yaml` code block, so markdown does not read it as
@@ -117,6 +123,10 @@ path it was asked for that has no row any more is passed to
 `declare_empty`, so its document is deleted. Pinned by
 `an_edit_a_move_and_a_delete_render_only_those_notes` in
 `../markdown/tests/markdown_e2e.rs`.
+
+The folders are one render unit, `folders`, that reads `markdown_files`
+whole: a note added, moved or removed anywhere emits them all again, and
+a folder no note is in any more goes.
 
 `RENDER_VERSION` is in `src/render/mod.rs`; bump it for a change to what
 a note renders to.

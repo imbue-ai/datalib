@@ -14,7 +14,7 @@
 //! ([`IndexedMarkdownStore::begin_batch`]): each transaction rewrites every
 //! page it touched (docs/dev/doltlite.md#what-a-write-costs).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
@@ -139,15 +139,17 @@ struct DocumentToIndex {
     provider: String,
 }
 
-/// What the search index files a document under: its render's hash and
-/// the drawing's version, so a change to either draws it again. `None` for
-/// a document its renderer handed without sections, which has no text kept.
-pub fn index_key(
+/// What the search index files a document under: its render's hash, where
+/// it sits and the drawing's version, so a change to any draws it again.
+/// `None` for a document its renderer handed without sections, which has no
+/// text kept.
+fn index_key(
     row: &datalib_schema::documents::DocumentRow,
+    places: &[datalib_search_index::text::Place],
 ) -> Option<datalib_search_index::IndexKey> {
     row.text_hash_blake3
-        .as_ref()
-        .map(datalib_search_index::IndexKey::drawn_now)
+        .as_deref()
+        .map(|hash| datalib_search_index::IndexKey::drawn_now_at(hash, places))
 }
 
 /// Replace what the store keeps of `md`'s sections, and how each is
@@ -1528,6 +1530,22 @@ impl IndexedMarkdownStore {
         })
     }
 
+    /// The key the search index files each document under, by its uuid:
+    /// `None` for one with no text kept (`index_key`).
+    pub fn index_keys(&self) -> Result<BTreeMap<String, Option<datalib_search_index::IndexKey>>> {
+        let rows = self.document_rows()?;
+        let uuids: Vec<String> = rows.iter().map(|r| r.document_uuid.clone()).collect();
+        let mut places = self.places_of(&uuids)?;
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let at = places.remove(&row.document_uuid).unwrap_or_default();
+                let key = index_key(&row, &at);
+                (row.document_uuid, key)
+            })
+            .collect())
+    }
+
     /// Where each of these documents sits, then each place it is filed
     /// under, as the containers above it in this store's tree.
     fn places_of(
@@ -1765,15 +1783,15 @@ impl IndexedMarkdownStore {
                      name,
                      provider,
                  }| {
-                    let key = index_key(&row)?;
+                    let mut facts = index_facts(&row, &provider);
+                    facts.places = places.remove(&row.document_uuid).unwrap_or_default();
+                    let key = index_key(&row, &facts.places)?;
                     let pieces: Vec<_> = kept
                         .remove(&row.document_uuid)
                         .unwrap_or_default()
                         .into_iter()
                         .map(KeptSection::piece)
                         .collect();
-                    let mut facts = index_facts(&row, &provider);
-                    facts.places = places.remove(&row.document_uuid).unwrap_or_default();
                     Some(datalib_search_index::IndexDoc {
                         source_id: source_id.to_string(),
                         document_uuid: row.document_uuid,

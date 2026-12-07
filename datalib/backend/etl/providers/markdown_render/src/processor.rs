@@ -8,7 +8,9 @@ use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_markdown_config::MarkdownRenderConfig;
 use datalib_etl_render::inputs::RenderUnit;
-use datalib_etl_render::processor::{plan_source_render, RenderCtx, RenderProcessor, SourceRender};
+use datalib_etl_render::processor::{
+    plan_source_render, Containers, RenderCtx, RenderProcessor, SourceRender,
+};
 
 use crate::render::{self, note};
 
@@ -53,6 +55,16 @@ impl SourceRender for MarkdownRender {
             return Ok("skipped=store-unreadable".to_string());
         };
         ctx.declare_empty(loaded.gone.iter().map(String::as_str))?;
+        ctx.emit_containers(
+            &Containers {
+                render_unit_key: render::FOLDERS_RENDER_UNIT,
+                reads: render::FOLDERS_READ,
+                provider: note::PROVIDER,
+                source_label: note::SOURCE_LABEL,
+                render_version: render::RENDER_VERSION,
+            },
+            || Ok(note::folder_nodes(ctx.name, &loaded.note_paths)),
+        )?;
         let (scan_id, root) = match &loaded.scan {
             Some((id, root)) => (Some(id.as_str()), Some(root.as_path())),
             None => (None, None),

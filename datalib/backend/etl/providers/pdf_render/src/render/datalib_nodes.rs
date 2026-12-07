@@ -57,28 +57,10 @@ pub fn folder(source_id: &str, path: &str) -> Identity {
     identity(source_id, ENTITY_KIND_FOLDER, path.to_string(), None)
 }
 
-/// A folder's node, under the folder its path is in: every folder is a
-/// place.
-fn folder_node(source_id: &str, path: &str) -> DataNodeRow {
-    let id = folder(source_id, path);
-    let (parent, name) = match path.rsplit_once('/') {
-        Some((parent, name)) => (Some(folder(source_id, parent).uuid), name),
-        None => (None, path),
-    };
-    DataNodeRow::new(id.uuid, source_id, datalib_etl_render::kinds::FOLDER)
-        .named(Some(name.to_string()))
-        .upstream(id.entity_kind, id.natural_key, None)
-        .place()
-        .under(&Lineage {
-            parent_uuid: parent.clone(),
-            place_uuid: parent,
-        })
-}
-
 /// Every folder of the tree, each once: `paths` are root-relative and
 /// hold their parents.
 pub fn folder_nodes(source_id: &str, paths: &[String]) -> Vec<DataNodeRow> {
-    paths.iter().map(|p| folder_node(source_id, p)).collect()
+    datalib_etl_render::folders::nodes(source_id, paths, &|p| folder(source_id, p))
 }
 
 /// Where a PDF sits among the folders under the source's root, which
@@ -93,14 +75,7 @@ pub struct Folders {
 }
 
 pub fn folders(source_id: &str, md: &str, rel_path: &str, paths: &[String]) -> Folders {
-    let chain = |path: &str| {
-        let dir = path.rsplit_once('/').map(|(dir, _file)| dir);
-        let uuid = dir.map(|d| folder(source_id, d).uuid);
-        Lineage {
-            parent_uuid: uuid.clone(),
-            place_uuid: uuid,
-        }
-    };
+    let chain = |path: &str| datalib_etl_render::folders::of_file(path, &|p| folder(source_id, p));
     let at = chain(rel_path);
     let mut filings: Vec<FilingRow> = Vec::new();
     for path in paths.iter().filter(|p| p.as_str() != rel_path) {

@@ -167,14 +167,9 @@ impl RawDb {
             .fetch_all(self.pool())
             .await
             .context("read pdf_paths")?;
-        let mut out = std::collections::BTreeSet::new();
-        for path in &paths {
-            let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
-            for depth in 1..parts.len() {
-                out.insert(parts[..depth].join("/"));
-            }
-        }
-        Ok(out.into_iter().collect())
+        Ok(datalib_etl_files::folders::above(
+            paths.iter().map(String::as_str),
+        ))
     }
 
     pub async fn write_batch(

@@ -4,6 +4,12 @@ expression: source.render()
 ---
 00000000-0000-8179-822e-ee7e07e1c6b8  People
   title: People
+00000000-0000-818d-ace7-7931968bb03e  Beeper Account
+  title: Google Chat
+00000000-0000-859b-9e33-980dc801e697  Beeper Account
+  title: Signal
+00000000-0000-8f40-a2cb-716a90f42099  Beeper Account
+  title: Slack
 00000000-0000-8010-b006-a49061cc4723  Contact
   title: Dr. Beverly Crusher
   about: Dr. Beverly Crusher

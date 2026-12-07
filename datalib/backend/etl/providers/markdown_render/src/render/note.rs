@@ -27,6 +27,7 @@ pub const SOURCE_LABEL: &str = "Markdown";
 /// The `entity_kind` of a note's id. Unlike [`crate::kinds::NOTE`], which is the
 /// grid's label and may be reworded, this is part of the uuid.
 pub const ENTITY_KIND_NOTE: &str = "note";
+pub const ENTITY_KIND_FOLDER: &str = "folder";
 
 /// A note is its path under the scan root, so the id is minted from the
 /// path and carries no stamp: an edit moves the file's mtime, and must
@@ -40,6 +41,24 @@ pub fn note_id(source_id: &str, rel_path: &str) -> Identity {
         rel_path.to_string(),
         None,
     )
+}
+
+/// A folder under the scan root, by its path there (`Bridge/Ops`).
+pub fn folder_id(source_id: &str, rel_path: &str) -> Identity {
+    Identity::mint(
+        IdNamespace::Markdown,
+        source_id,
+        None,
+        ENTITY_KIND_FOLDER,
+        rel_path.to_string(),
+        None,
+    )
+}
+
+/// Every folder a note is in, each a place under the one above it.
+pub fn folder_nodes(source_id: &str, note_paths: &[String]) -> Vec<DataNodeRow> {
+    let folders = datalib_etl_files::folders::above(note_paths.iter().map(String::as_str));
+    datalib_etl_render::folders::nodes(source_id, &folders, &|p| folder_id(source_id, p))
 }
 
 /// The note's text, a section for what comes before its first heading and
@@ -175,7 +194,10 @@ pub fn render_note(
     let mut problems: Vec<ProblemRow> = Vec::new();
     let node = DataNodeRow::new(&id.uuid, source_id, crate::kinds::NOTE)
         .named(Some(title.clone()))
-        .upstream(id.entity_kind, id.natural_key.clone(), None);
+        .upstream(id.entity_kind, id.natural_key.clone(), None)
+        .under(&datalib_etl_render::folders::of_file(&note.id, &|p| {
+            folder_id(source_id, p)
+        }));
     let row = DatalibNode::builder()
         .node(&node)
         .provider(PROVIDER)
@@ -286,6 +308,42 @@ mod tests {
             in_library.rows[0].source_url.as_deref(),
             Some("datalib:file/inputs/vault/Bridge/Warp%20core.md")
         );
+    }
+
+    /// A vault's folders are levels of the Library tree: each folder a
+    /// place under the one above it, and a note in its folder. A note at
+    /// the vault's top sits at the top.
+    #[test]
+    fn a_note_sits_in_its_folder_and_each_folder_in_its_parent() {
+        let paths = [
+            "Captain's log.md",
+            "Crew/Away team/Data.md",
+            "Crew/Riker.md",
+        ]
+        .map(String::from);
+        let folders: Vec<(Option<String>, Option<String>)> = folder_nodes("notes", &paths)
+            .into_iter()
+            .map(|n| {
+                assert!(n.is_place && n.kind == datalib_etl_render::kinds::FOLDER);
+                assert_eq!(n.place_uuid, n.parent_uuid);
+                (n.name, n.parent_uuid)
+            })
+            .collect();
+        let id = |p: &str| Some(folder_id("notes", p).uuid);
+        assert_eq!(
+            folders,
+            [
+                (Some("Crew".to_string()), None),
+                (Some("Away team".to_string()), id("Crew")),
+            ]
+        );
+
+        let data = render_note("notes", &note(&paths[1], "x"), None, &Vault::default());
+        let row = &data.rows[0];
+        assert_eq!(row.parent_uuid, id("Crew/Away team"));
+        assert_eq!(row.place_uuid, id("Crew/Away team"));
+        let log = render_note("notes", &note(&paths[0], "x"), None, &Vault::default());
+        assert_eq!(log.rows[0].parent_uuid, None);
     }
 
     /// An edit moves the mtime; the note's id must not move with it.
