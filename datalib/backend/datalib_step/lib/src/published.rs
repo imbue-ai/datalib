@@ -44,7 +44,10 @@ pub fn store(env: &StepEnv, data_root: &Path) -> Option<PathBuf> {
         Function::RenderOccurrences => {
             datalib_etl::layout::render_occurrences_db(data_root, &env.group)
         }
-        Function::UnifiedGridAndSearchIndex | Function::Embed | Function::EmbeddingMap => {
+        Function::UnifiedGridAndSearchIndex
+        | Function::Embed
+        | Function::EmbedImages
+        | Function::EmbeddingMap => {
             return None;
         }
     })

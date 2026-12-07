@@ -48,6 +48,10 @@ first:
   your words in them. With a filter that keeps only some of a document's
   messages (`from:riker`, a day, `-breach`), the document is judged by
   those messages alone.
+- **By their pictures:** a photo whose picture is closest to your words,
+  for a source whose pictures are embedded (a Lightroom catalog's, with
+  its `embed_images` step). It opens at the photo. The same cutoff as
+  meaning applies.
 
 There is no `OR`: typed between two words it is searched as the word
 "or", so `sam OR samuel` asks for documents holding both names. Search
@@ -64,8 +68,8 @@ every search would find every document:
 
 | you write | meaning |
 |---|---|
-| nothing | documents at a similarity of at least 0.25 count |
-| `semantic:0.4` | ask for a closer match; from 0 to 1, where 0 keeps every document |
+| nothing | documents at a similarity of at least 0.65 count |
+| `semantic:0.75` | ask for a closer match; from 0 to 1, where 0 keeps every document. Any two texts are at about 0.45 or more |
 | `semantic:off` | leave meaning out. Faster from a shell, which then loads no model |
 
 A document whose words match counts however far off its meaning is.
@@ -83,7 +87,8 @@ A source's words are searchable once `unified_grid_and_search_index` has run
 after its render; until then words to rank by, and the quoted, `+` and `-`
 filters, find nothing there, and the answer says why. A source that step's `not_searched` lists is never searched. Meaning covers
 a source only once its own `embed` step has run, so a source with that step
-turned off is found by its words alone. While a sync is writing the index,
+turned off is found by its words alone; its pictures, once its
+`embed_images` step has run. While a sync is writing the index,
 meaning answers from what the search last read, so a search stays quick; what
 the sync added counts once the index has been still for half a minute.
 

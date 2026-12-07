@@ -77,16 +77,18 @@ pub struct SaidRows {
 pub enum Semantic {
     /// `semantic:off`.
     Off,
-    /// `semantic:0.3`: at least this cosine similarity, in thousandths so
+    /// `semantic:0.7`: at least this cosine similarity, in thousandths so
     /// a query stays comparable.
     AtLeast(u16),
 }
 
 impl Semantic {
     /// Set for recall: a straggler at the bottom of a list costs little, and
-    /// a missed document costs the search. One real library found as much at
-    /// 0.30, with far shorter lists, but another may not.
-    pub const DEFAULT: Self = Semantic::AtLeast(250);
+    /// a missed document costs the search. EmbeddingGemma 2 puts any two
+    /// texts at 0.44 or more (the TNG corpus against 30 queries: median
+    /// 0.61, 90th percentile 0.66); 0.65 keeps about the share of pairs the
+    /// old model's default of 0.25 kept there.
+    pub const DEFAULT: Self = Semantic::AtLeast(650);
 
     /// The similarity a document needs, or `None` when meaning is not asked.
     pub fn cutoff(self) -> Option<f64> {
