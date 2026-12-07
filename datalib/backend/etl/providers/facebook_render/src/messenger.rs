@@ -487,6 +487,7 @@ fn reaction(
         reactor_kind,
         reactor_display,
         emoji: emoji.to_string(),
+        image: None,
         date_ms,
         source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
     })

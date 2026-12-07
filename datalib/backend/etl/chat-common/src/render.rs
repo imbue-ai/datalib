@@ -826,6 +826,7 @@ fn render_item(
                 handle: r.reactor_handle.as_ref().map(|h| h.as_str().to_string()),
                 shown: no_author_label(&r.reactor_display, r.reactor_kind),
                 count: r.count,
+                image: r.image.clone(),
             })
             .collect(),
         replies: item.replies.map(|r| item::Replies {
@@ -1622,6 +1623,7 @@ mod tests {
                         reactor_kind: AuthorKind::Named,
                         reactor_display: "Will Riker".to_string(),
                         emoji: "🫡".to_string(),
+                        image: None,
                         date_ms: Some(12442118410000),
                         source_ref: None,
                     }],
@@ -2759,6 +2761,7 @@ mod tests {
                 reactor_kind: AuthorKind::Named,
                 reactor_display: "Will Riker".to_string(),
                 emoji: "\u{1fae1}".to_string(),
+                image: None,
                 // Ten seconds after the message, which only the long
                 // form is precise enough to say.
                 date_ms: Some(12442118410000),
@@ -3665,6 +3668,7 @@ mod tests {
             reactor_display: display.into(),
             reactor_kind: AuthorKind::Named,
             emoji: "🖖".into(),
+            image: None,
             date_ms: None,
             source_ref: None,
         };

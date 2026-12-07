@@ -81,6 +81,17 @@ pub fn escape_attr(s: &str) -> String {
     out
 }
 
+/// An emoji that is a picture the source keeps, at `address`, inline in
+/// text: named by `name` (`:party-parrot:`) where it does not load and
+/// on hover. The viewer sizes `img.emoji` to the line.
+pub fn emoji_image(address: &str, name: &str) -> String {
+    format!(
+        "<img class=\"emoji\" src=\"{a}\" alt=\"{n}\" title=\"{n}\">",
+        a = escape_attr(address),
+        n = escape_attr(name),
+    )
+}
+
 /// Plain text bound for one markdown line, escaped so it reads as typed:
 /// HTML-escaped, every character markdown reads as inline syntax
 /// backslash-escaped, and a leading character that would open a block
