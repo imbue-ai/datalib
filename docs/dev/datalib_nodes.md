@@ -665,13 +665,15 @@ embeddings take it as any document's text, so a caption's words are
 found by free text and no term holds them.
 
 **An image a row carries is a `row_images` row.** A message's attached
-picture or a note's embedded one is no row of its own: its document
-lists it in `row_images`, by the row that carries it, the BLAKE3 its
-bytes are kept under and the step whose blob store keeps them
+picture, an email's image part or a note's embedded one is no row of
+its own: its document lists it in `row_images`, by the row that carries
+it, the BLAKE3 of its bytes and the step whose blob store keeps them
 (`datalib_schema::row_images`, filled from `RenderedDocument::images`).
+For an email's part, `message_edge` and `message_ref` name the key the
+store keeps the `.eml` under; the BLAKE3 is the part's decoded bytes'.
 chat-common fills it for each attachment whose bytes the blob store
-holds as a row of their own (an email's parts are not), and the
-Markdown render for each image a note's links name. The index copies it
+holds, and for each part the email render says an email carries, and
+the Markdown render for each image a note's links name. The index copies it
 whole; a source's `embed_images` reads it.
 
 ### `supplied_terms`

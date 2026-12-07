@@ -168,6 +168,7 @@ pub fn render_note(
             row_uuid: id.uuid.clone(),
             blake3,
             blob_step: vault.blob_step().to_string(),
+            part_of: None,
         })
         .collect();
 
@@ -332,6 +333,7 @@ mod tests {
                 row_uuid: log.document_uuid.clone(),
                 blake3: "5907".to_string(),
                 blob_step: "notes/ingest".to_string(),
+                part_of: None,
             }]
         );
         assert_eq!(log.rows[0].uuid, log.document_uuid);

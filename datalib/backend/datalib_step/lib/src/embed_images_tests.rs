@@ -327,6 +327,15 @@ fn turned_jpeg(orientation: u16, len: usize) -> Vec<u8> {
 /// The grid index holding `carried`: (document, row, blake3) rows of the
 /// images rows carry, kept by `step`'s blob store.
 async fn carry(root: &Path, step: &str, carried: &[(&str, &str, &str)]) {
+    let rows: Vec<Carried> = carried.iter().map(|&(d, r, b)| (d, r, b, None)).collect();
+    carry_parts(root, step, &rows).await;
+}
+
+/// A row of `row_images`: document, row, blake3, and the key of the
+/// message the image is a part of, if it is one.
+type Carried<'a> = (&'a str, &'a str, &'a str, Option<(&'a str, &'a str)>);
+
+async fn carry_parts(root: &Path, step: &str, carried: &[Carried<'_>]) {
     let pool = datalib_etl_render::grid_index::open_index(&layout::grid_index_db(root))
         .await
         .unwrap();
@@ -335,14 +344,16 @@ async fn carry(root: &Path, step: &str, carried: &[(&str, &str, &str)]) {
         .execute(&pool)
         .await
         .unwrap();
-    for (document, row, blake3) in carried {
-        test_sql!("INSERT INTO row_images VALUES (?, ?, ?, ?, ?)")
+    for (document, row, blake3, part_of) in carried {
+        test_sql!("INSERT INTO row_images VALUES (?, ?, ?, ?, ?, ?, ?)")
             .query()
             .bind(document)
             .bind(row)
             .bind(blake3)
             .bind(GROUP)
             .bind(step)
+            .bind(part_of.map(|(edge, _)| edge))
+            .bind(part_of.map(|(_, message)| message))
             .execute(&pool)
             .await
             .unwrap();
@@ -426,6 +437,100 @@ async fn an_image_a_message_carries_is_read_from_its_blob_store() {
     assert_eq!(left, [key("m1", sideways_at)]);
 }
 
+/// `bytes` in base64, as a MIME part carries a binary one.
+fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
+        for i in 0..4 {
+            out.push(if i <= chunk.len() {
+                ABC[(n >> (18 - 6 * i) & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
+/// An email with `image` as an attached JPEG.
+fn email_with(image: &[u8]) -> Vec<u8> {
+    format!(
+        "From: Riker <riker@enterprise.test>\r\n\
+         Subject: Away team\r\n\
+         Content-Type: multipart/mixed; boundary=\"B\"\r\n\
+         \r\n\
+         --B\r\n\
+         Content-Type: text/plain\r\n\
+         \r\n\
+         From the surface.\r\n\
+         --B\r\n\
+         Content-Type: image/jpeg; name=\"surface.jpg\"\r\n\
+         Content-Disposition: attachment; filename=\"surface.jpg\"\r\n\
+         Content-Transfer-Encoding: base64\r\n\
+         \r\n\
+         {}\r\n\
+         --B--\r\n",
+        base64(image)
+    )
+    .into_bytes()
+}
+
+/// An image an email carries is read out of the stored message, by the
+/// message's key, and handed the model turned as its EXIF says; a part
+/// of a message the store does not hold is filed with why.
+#[tokio::test]
+async fn an_image_an_email_carries_is_read_from_its_message() {
+    let root = tempfile::tempdir().unwrap();
+    let step = "mail/ingest";
+    std::fs::create_dir_all(root.path().join(step)).unwrap();
+    let cas = datalib_etl::blob_cas::BlobCas::open(
+        &root.path().join(step).join(datalib_blob_store::BLOBS_DB),
+    )
+    .await
+    .unwrap();
+    let jpeg = turned_jpeg(6, MIN_BLOB_BYTES + 10);
+    let eml = cas
+        .put(&email_with(&jpeg), Some("message/rfc822"))
+        .await
+        .unwrap();
+    test_sql!("INSERT INTO refs (edge, ref, blake3) VALUES ('email_blobs', 'M1', ?)")
+        .query()
+        .bind(&eml)
+        .execute(cas.pool())
+        .await
+        .unwrap();
+    cas.close().await;
+    let part = blake3::hash(&jpeg).to_hex().to_string();
+    carry_parts(
+        root.path(),
+        step,
+        &[
+            ("thread", "e1", &part, Some(("email_blobs", "M1"))),
+            ("thread", "e2", &part, Some(("email_blobs", "M2"))),
+        ],
+    )
+    .await;
+    let fake = Fake::default();
+
+    let done = run(root.path(), &fake).await;
+    assert_eq!(fake.taken(), [(jpeg, 6)]);
+    assert_eq!((done.embedded, done.not_embedded), (1, 1));
+    let held = filed(root.path()).await;
+    let key = |row: &str| (row.to_string(), part.clone());
+    assert!(held[&key("e1")].embedded.is_ok());
+    assert_eq!(
+        held[&key("e2")].embedded,
+        Err(format!(
+            "{step}'s blob store holds no message email_blobs/M2 with a part {part}"
+        ))
+    );
+}
+
 // The decisions, each over values.
 
 fn carried(node: &str, blake3: &str) -> Listed {
@@ -433,10 +538,11 @@ fn carried(node: &str, blake3: &str) -> Listed {
         node_uuid: node.into(),
         picture: blake3.into(),
         document_uuid: format!("doc-of-{node}"),
-        at: Where::Blob {
+        at: Where::Blob(Kept {
             step: "chat/ingest".into(),
             blake3: blake3.into(),
-        },
+            part_of: None,
+        }),
     }
 }
 
@@ -582,11 +688,30 @@ fn a_run_reads_only_what_changed_and_drops_what_went() {
 /// are another picture.
 #[test]
 fn a_blob_is_read_by_its_size_and_turn() {
-    let read = |bytes: Option<Vec<u8>>| blob_read("blob:ab".into(), "chat/ingest", "ab", bytes);
+    let row = Kept {
+        step: "chat/ingest".into(),
+        blake3: "ab".into(),
+        part_of: None,
+    };
+    let read = |bytes: Option<Vec<u8>>| blob_read("blob:ab".into(), &row, bytes);
     assert_eq!(
         read(None),
         Read::Unread {
             why: "chat/ingest's blob store holds no bytes under ab".into(),
+            render: NO_PICTURE.into(),
+        }
+    );
+    let part = Kept {
+        part_of: Some(PartOf {
+            edge: "email_blobs".into(),
+            message: "M1".into(),
+        }),
+        ..row.clone()
+    };
+    assert_eq!(
+        blob_read("blob:ab".into(), &part, None),
+        Read::Unread {
+            why: "chat/ingest's blob store holds no message email_blobs/M1 with a part ab".into(),
             render: NO_PICTURE.into(),
         }
     );

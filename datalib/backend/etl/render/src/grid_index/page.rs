@@ -725,8 +725,9 @@ async fn put_images(
     values(
         conn,
         sql_id!("etl.render.grid.upsert_row_images"),
-        "INSERT OR REPLACE INTO row_images (document_uuid, row_uuid, blake3, source_id, blob_step)",
-        5,
+        "INSERT OR REPLACE INTO row_images \
+         (document_uuid, row_uuid, blake3, source_id, blob_step, message_edge, message_ref)",
+        7,
         "",
         &images,
         |q, (md, i)| {
@@ -735,6 +736,8 @@ async fn put_images(
                 .bind(&i.blake3)
                 .bind(&md.source_id)
                 .bind(&i.blob_step)
+                .bind(i.part_of.as_ref().map(|p| p.edge.as_str()))
+                .bind(i.part_of.as_ref().map(|p| p.message.as_str()))
         },
     )
     .await

@@ -225,14 +225,14 @@ package's programs by its path under the data root, in its `command`;
   cores (`datalib_step/lib/src/embed_images.rs`). What it reads:
   1. **A `lightroom` source:** one preview of each photo, the smallest
      Lightroom drew at least 1,024 px long, turned as Lightroom shows it.
-  2. **A `markdown` source, or a chat source whose messages carry
-     files** (`beeper`, `chatgpt`, `claude`, `claude_code`, `codex`,
-     `discord`, `facebook`, `google_takeout`, `signal`, `slack`,
-     `sms_backup_restore`, `whatsapp`): each image a note or a message
-     carries, from the source's blob store, turned as its EXIF says.
-     One under 4 KiB (an icon, a tracking pixel) is left out. An
-     email's attachments are parts of its stored message and are not
-     read yet.
+  2. **A `markdown` source, an `email` source, or a chat source whose
+     messages carry files** (`beeper`, `chatgpt`, `claude`,
+     `claude_code`, `codex`, `discord`, `facebook`, `google_takeout`,
+     `signal`, `slack`, `sms_backup_restore`, `whatsapp`): each image a
+     note, an email or a message carries, from the source's blob store,
+     turned as its EXIF says. An email's image, attached or in its body,
+     is read out of the stored message it is a part of. One under 4 KiB
+     (an icon, a tracking pixel) is left out.
   A photo with no preview, an image the blob store does not hold, and
   one the model cannot read are each a problem on its document.
 - The search is the exception to "a step writes its own tree": each

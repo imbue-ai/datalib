@@ -2271,6 +2271,8 @@ row_images
     blake3
     source_id
     blob_step
+    message_edge
+    message_ref
 source_cursors
     source_id
     store_commit
