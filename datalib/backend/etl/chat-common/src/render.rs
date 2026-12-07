@@ -508,7 +508,7 @@ fn link_attachments(doc: &NormalizedDoc, files: &Files<'_>) -> NormalizedDoc {
 /// The images the document's messages carry whose bytes a blob store
 /// holds, by the type the store gives them, each under the message's row.
 /// A part of a stored message (an email's attachment) is not one yet.
-fn carried_images(doc: &NormalizedDoc, blobs: &BlobBundle, rows: &[GridRow]) -> Vec<RowImage> {
+fn carried_images(doc: &NormalizedDoc, blobs: &BlobBundle, rows: &[DatalibNode]) -> Vec<RowImage> {
     let row_uuids: std::collections::HashSet<&str> = rows.iter().map(|r| r.uuid.as_str()).collect();
     let mut out: Vec<RowImage> = doc
         .items
