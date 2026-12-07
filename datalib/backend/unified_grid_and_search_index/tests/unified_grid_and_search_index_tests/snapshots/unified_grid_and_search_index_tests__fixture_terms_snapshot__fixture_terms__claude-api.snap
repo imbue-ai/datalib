@@ -5,6 +5,9 @@ expression: source.render()
 00000000-0000-8614-94ad-3237b89d71eb  Claude Organization
   title: USS Enterprise
   upstream_id: 0aa00000-1701-4d00-8000-0000000000aa
+00000000-0000-8de9-8a9f-1ab861dfff03  Claude Organization
+  title: Starfleet Academy
+  upstream_id: 0bb00000-1701-4d00-8000-0000000000bb
 00000000-0000-8184-b70f-0aace9f02d6c  Chat
   title: Klingon Diplomatic Greeting Drafting
   participant: ai_model:claude-opus-4-7

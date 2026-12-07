@@ -9,6 +9,7 @@ filegroup(
     srcs = glob([
         "tests/fixtures/slack_api*/**/*.jsonl",
         "tests/fixtures/slack_api*/media/**/*",
+        "tests/fixtures/slack_api*/emoji_images/*",
     ]),
     visibility = ["//visibility:public"],
 )
@@ -32,6 +33,7 @@ rust_library(
         "//datalib/backend/problems:datalib_problems",
         "//datalib/backend/etl/providers/slack_config:datalib_etl_slack_config",
         "//datalib/backend/probe:datalib_probe",
+        "//datalib/backend/remote_fetch:datalib_remote_fetch",
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
