@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use datalib_runtime::layout;
 use datalib_search_index::{Held, HeldDoc, KeptRows, MessageHit, Reader};
 
@@ -172,10 +172,12 @@ impl HeldVectors {
         };
         let read = async {
             let generation = reader.generation().await?;
-            if let Some(h) = held
-                .as_mut()
-                .filter(|h| h.generation == generation && h.stamps.1 == now.1)
-            {
+            let was = held.as_ref().map(|h| (&h.stamps, h.generation));
+            let reread = reread(was, &now, generation);
+            if reread == Reread::Nothing {
+                let h = held
+                    .as_mut()
+                    .context("nothing to read again of nothing held")?;
                 h.stamps = now;
                 return Ok(current(h));
             }
@@ -185,9 +187,9 @@ impl HeldVectors {
                     .held_after(&datalib_search_index::model_key(), before)
                     .await?,
             );
-            let images = match held.as_ref().filter(|h| h.stamps.1 == now.1) {
-                Some(h) => h.images.clone(),
-                None => Arc::new(
+            let images = match (reread, held.as_ref()) {
+                (Reread::Chunks, Some(h)) => h.images.clone(),
+                _ => Arc::new(
                     reader
                         .held_images(&datalib_search_index::image_key())
                         .await?,
@@ -239,6 +241,30 @@ impl HeldVectors {
             return Ok(None);
         };
         nearest_in(&held, query, sources, among, limit).map(Some)
+    }
+}
+
+/// What a search reads again of what is held, once the index's file has
+/// moved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reread {
+    /// Nothing changed that is held: the grid's own tables moved.
+    Nothing,
+    /// The documents changed: their chunks are read again.
+    Chunks,
+    /// The cache's file moved, which is all that says a picture was
+    /// embedded: the chunks and the pictures.
+    ChunksAndPictures,
+}
+
+/// What to read again, from what is held (its stamps and the index's
+/// generation when it was read), the stamps now and the generation now.
+fn reread<S: PartialEq>(held: Option<(&(S, S), i64)>, now: &(S, S), generation: i64) -> Reread {
+    match held {
+        None => Reread::ChunksAndPictures,
+        Some((stamps, _)) if stamps.1 != now.1 => Reread::ChunksAndPictures,
+        Some((_, was)) if was == generation => Reread::Nothing,
+        Some(_) => Reread::Chunks,
     }
 }
 
@@ -300,4 +326,31 @@ fn nearest_in(
             (doc.document_uuid.clone(), hit(f64::from(score), place))
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Guards the refresh: a write to the grid's own tables reads nothing
+    /// again, a new generation re-reads the chunks and keeps the
+    /// pictures, and only the cache's file moving re-reads the pictures.
+    #[test]
+    fn a_search_reads_again_only_what_moved() {
+        let held = (1, 10);
+        let cases = [
+            (None, (1, 10), 5, Reread::ChunksAndPictures),
+            (Some((&held, 5)), (2, 10), 5, Reread::Nothing),
+            (Some((&held, 5)), (2, 10), 6, Reread::Chunks),
+            (Some((&held, 5)), (2, 11), 5, Reread::ChunksAndPictures),
+            (Some((&held, 5)), (2, 11), 6, Reread::ChunksAndPictures),
+        ];
+        for (was, now, generation, want) in cases {
+            assert_eq!(
+                reread(was, &now, generation),
+                want,
+                "{was:?} {now:?} {generation}"
+            );
+        }
+    }
 }

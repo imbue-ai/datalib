@@ -13,7 +13,7 @@ use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::progress::Progress;
 use datalib_etl::remote_media::{self, Text};
 use datalib_etl_chat_common::normalize::iso_to_ms;
-use datalib_etl_chat_common::render::{ChatRenderer, RenderProfile, RenderUnits};
+use datalib_etl_chat_common::render::{Carried, ChatRenderer, RenderProfile, RenderUnits};
 use datalib_etl_chat_common::types::{
     own_stamp_ms, AuthorKind, ItemKind, NormalizedChat, NormalizedChatItem, NormalizedDoc,
     Recipient, RecipientRole, UpstreamRef,
@@ -85,7 +85,8 @@ use mail_parser::{AddressList, MessageParser, MessagePart, PartKind};
 ///     sender's host; a part is linked inside its `.eml` by the `.eml`'s
 ///     key, not its hash.
 /// v28: each chat's render unit is its raw key, not its document uuid.
-pub const RENDER_VERSION: u32 = 28;
+/// v29: an email carries its image parts (`row_images`).
+pub const RENDER_VERSION: u32 = 29;
 
 /// Which webmail to build each email's `↗` outlink for. Mirrors
 /// `datalib_etl_email_config::EmailOutlink`; `outlink_format` in this
@@ -431,7 +432,7 @@ fn render_page(
             None => batch.to_vec(),
         };
         for render_unit in batch {
-            let (chat, bundle) = build_chat(
+            let (chat, bundle, carried) = build_chat(
                 source_id,
                 renderer.blob_step(),
                 render_unit,
@@ -439,7 +440,7 @@ fn render_page(
                 outlink,
             );
             renderer
-                .render_chat(&chat, &bundle)
+                .render_chat_carrying(&chat, &bundle, &carried)
                 .context("email chat-common render")?;
         }
     }
@@ -468,7 +469,7 @@ fn build_chat(
     render_unit: &EmailThreadRenderUnit,
     lookups: &Lookups,
     outlink: Option<OutlinkFormat>,
-) -> (NormalizedChat, BlobBundle) {
+) -> (NormalizedChat, BlobBundle, Vec<Carried>) {
     let account_id = &render_unit.account_id;
     let thread_id = ids::thread(source_id, account_id, &render_unit.thread_id);
     let tuid = thread_id.uuid.clone();
@@ -490,9 +491,13 @@ fn build_chat(
     // The parts each page links, inside the `.eml` that holds them.
     let mut render_bundle = BlobBundle::new();
     let mut items: Vec<NormalizedChatItem> = Vec::with_capacity(render_unit.emails.len());
+    // The parts each email carries, which its text links and no
+    // attachment of its item lists.
+    let mut carried: Vec<Carried> = Vec::new();
 
     for em in &render_unit.emails {
         let eml = render_unit.blobs.get(&em.blob_id);
+        let mut parts: Vec<String> = Vec::new();
         // A part is linked inside its `.eml`, by the `.eml`'s key.
         let eml_key = (EmlBlobRow::TABLE, em.blob_id.as_str());
         let parsed_eml = eml
@@ -527,7 +532,9 @@ fn build_chat(
                     content_type: a.content_type.clone(),
                 };
                 let name = a.name.as_deref().map(without_bidi_controls);
-                render_bundle.add_part(a.blob_id.clone(), eml, eml_key, part, name);
+                if render_bundle.add_part(a.blob_id.clone(), eml, eml_key, part, name) {
+                    parts.push(a.blob_id.clone());
+                }
             }
         }
 
@@ -548,6 +555,7 @@ fn build_chat(
             {
                 continue;
             }
+            parts.push(ref_id.clone());
             match &inline.cid {
                 Some(cid) => {
                     if let Some(href) = render_bundle.href_for(&ref_id) {
@@ -650,6 +658,10 @@ fn build_chat(
             &mut problems,
         );
         let email_id = ids::email(source_id, &em.account_id, &em.id, date_ms);
+        carried.extend(parts.into_iter().map(|ref_id| Carried {
+            message_uuid: email_id.uuid.clone(),
+            ref_id,
+        }));
         // Every download path keeps a `Read` mark per email. Mail the
         // account sent is not exempted: it is unread only when upstream
         // says so, which a mail server rarely does.
@@ -743,7 +755,7 @@ fn build_chat(
     };
     // After the account lookup above, so it is declared too.
     chat.inputs = render_unit.inputs.declared();
-    (chat, render_bundle)
+    (chat, render_bundle, carried)
 }
 
 /// What each email answers: the email in the thread whose `Message-ID`

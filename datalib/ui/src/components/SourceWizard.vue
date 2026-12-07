@@ -2598,9 +2598,15 @@ function submit() {
                     <span>
                       Embed its pictures for search by meaning
                       <small class="wiz-help">
-                        Step <code>{{ `${groupId || "…"}/embed_images` }}</code>. Reads the preview
-                        Lightroom drew of each photo; nothing leaves this computer. About ten
-                        seconds a picture on four CPU cores, so a large catalog takes days.
+                        Step <code>{{ `${groupId || "…"}/embed_images` }}</code>.
+                        {{
+                          chosen?.type === "lightroom"
+                            ? "Reads the preview Lightroom drew of each photo"
+                            : chosen?.type === "email"
+                              ? "Reads each image an email carries, attached or in its body, but icons and emoji"
+                              : "Reads each image a message or a note carries, but icons and emoji"
+                        }}; nothing leaves this computer. About ten seconds a picture on four CPU
+                        cores, so thousands of pictures take a day or more.
                       </small>
                     </span>
                   </label>

@@ -5,6 +5,12 @@ load("@rules_python//python:defs.bzl", "py_binary", "py_test")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load(":tng_source.bzl", "tng_source")
 
+# The vectors files beside the fixture's inference cache, named for the
+# model key each holds (`vector_file::name_of`).
+TEXT_VECTORS = "vectors.embeddinggemma-2-Q8_0.7aa6dd56.1.f16"
+
+PICTURE_VECTORS = "vectors.embeddinggemma-2-Q8_0.49656034.1.f16"
+
 # `lay_tng_root.sh` and `quiet.sh` are exported for the genrule that
 # makes the curated stores, `//tests/fixtures/curated:tng`.
 exports_files([
@@ -32,6 +38,7 @@ exports_files([
         ("build_search_index", []),
         ("check_build_paths", []),
         ("check_ingested", []),
+        ("fixture_pictures", []),
         ("grid_alone", []),
         ("make_apple_mail_folder", []),
         ("make_apple_messages_db", []),
@@ -70,7 +77,7 @@ sh_binary(
         "lay_tng_root.sh",
         ":ingested_tng",
         ":ingested_tng_search_index",
-        ":ingested_tng_inference_cache",
+        ":ingested_tng_pictures",
         # TNG-themed scan tree dropped into the root as `file_inventory_scan/` — a
         # directory the `file_inventory` (Unison-style) scanner can index. It's not
         # rendered (file_inventory is extract-only), so it just sits in the root.
@@ -644,9 +651,10 @@ genrule(
         "//datalib/backend/search_index:cache_vectors",
     ],
     # The cache writes its vectors file beside itself (`vector_file.rs`).
+    # The text's alone; `:ingested_tng_pictures` adds the pictures'.
     outs = [
-        "ingested/inference_cache.sqlite",
-        "ingested/vectors.embeddinggemma-2-Q8_0.7aa6dd56.1.f16",
+        "ingested/text/inference_cache.sqlite",
+        "ingested/text/" + TEXT_VECTORS,
     ],
     tools = ["quiet.sh"],
     cmd = " ".join([
@@ -654,8 +662,104 @@ genrule(
         "$(execpath //datalib/backend/search_index:cache_vectors)",
         "$(execpath ingested/vectors.tsv)",
         "$(execpath ingested/search_chunks.sqlite)",
-        "$(execpath ingested/inference_cache.sqlite)",
+        "$(execpath ingested/text/inference_cache.sqlite)",
     ]),
+)
+
+# The pictures' vectors, filed in the cache beside the text's. Embedding a
+# picture takes seconds on a CPU, and this action's inputs change on every
+# sync of the fixture, so it does not embed: the vectors are checked in,
+# in picture_vectors.tsv, and this files them through the
+# `embed_images` step's own code, failing on a picture the file does not
+# hold. `bazelisk run :picture_vectors.update` embeds them again with the
+# real model; `:picture_vectors_test` (manual) checks the file against it.
+PICTURES = [
+    "ingested/rendered.tar",
+    "ingested/search_index.sqlite",
+    "ingested/text/inference_cache.sqlite",
+    "ingested/text/" + TEXT_VECTORS,
+    "//datalib/backend/datalib_step/lib:fixture_pictures",
+]
+
+PICTURES_ARGS = [
+    "$(location //datalib/backend/datalib_step/lib:fixture_pictures)",
+    "$(location ingested/rendered.tar)",
+    "$(location ingested/search_index.sqlite)",
+    "$(location ingested/text/inference_cache.sqlite)",
+]
+
+genrule(
+    name = "ingested_tng_pictures",
+    srcs = PICTURES + ["picture_vectors.tsv"],
+    outs = [
+        "ingested/inference_cache.sqlite",
+        "ingested/" + TEXT_VECTORS,
+        "ingested/" + PICTURE_VECTORS,
+    ],
+    tools = [
+        ":fixture_pictures",
+        "quiet.sh",
+    ],
+    cmd = " ".join(
+        [
+            "$(execpath quiet.sh) $(RULEDIR)/pictures.log",
+            "$(execpath :fixture_pictures)",
+        ] + PICTURES_ARGS + [
+            "$(RULEDIR)/ingested",
+            "replay $(execpath picture_vectors.tsv)",
+        ],
+    ),
+    visibility = ["//visibility:public"],
+)
+
+py_binary(
+    name = "picture_vectors.update",
+    srcs = ["fixture_pictures.py"],
+    args = PICTURES_ARGS + [
+        "-",
+        "update",
+        "$(location //third-party/embedding_models:embeddinggemma)",
+        "$(location //third-party/embedding_models:embeddinggemma_vision)",
+        "tests/fixtures/picture_vectors.tsv",
+    ],
+    data = PICTURES + [
+        "//third-party/embedding_models:embeddinggemma",
+        "//third-party/embedding_models:embeddinggemma_vision",
+    ],
+    main = "fixture_pictures.py",
+)
+
+py_test(
+    name = "picture_vectors_test",
+    srcs = ["fixture_pictures.py"],
+    args = PICTURES_ARGS + [
+        "-",
+        "check",
+        "$(location //third-party/embedding_models:embeddinggemma)",
+        "$(location //third-party/embedding_models:embeddinggemma_vision)",
+        "$(location picture_vectors.tsv)",
+    ],
+    data = PICTURES + [
+        "picture_vectors.tsv",
+        "//third-party/embedding_models:embeddinggemma",
+        "//third-party/embedding_models:embeddinggemma_vision",
+    ],
+    main = "fixture_pictures.py",
+    # Embeds every picture on the CPU, about 80 seconds on four cores.
+    # Not `no-remote-exec`: that tag reaches the action compiling
+    # fixture_pictures.py, which `:fixture_pictures` also compiles.
+    tags = ["manual"],
+)
+
+# The inference cache and every vectors file it names, for a test that
+# copies the cache (`vector_file::copy_cache` finds them beside it).
+filegroup(
+    name = "ingested_tng_inference_cache_files",
+    srcs = [
+        "ingested/inference_cache.sqlite",
+        "ingested/" + TEXT_VECTORS,
+        "ingested/" + PICTURE_VECTORS,
+    ],
     visibility = ["//visibility:public"],
 )
 
@@ -669,11 +773,11 @@ genrule(
     srcs = [
         "ingested/config_body.toml",
         "ingested/inference_cache.sqlite",
+        ":ingested_tng_inference_cache_files",
         "ingested/library.tar",
         "ingested/rendered.tar",
         "ingested/search_index.sqlite",
         "ingested/time_series.tar",
-        "ingested/vectors.embeddinggemma-2-Q8_0.7aa6dd56.1.f16",
         "lay_tng_root.sh",
         "//datalib/backend/applets:datalib_applet",
         "//datalib/backend/etl/providers/file_inventory:tng_fixture",
@@ -692,7 +796,6 @@ genrule(
         "$(execpath //datalib/backend/applets:datalib_applet)",
         "$(execpath ingested/search_index.sqlite)",
         "$(execpath ingested/inference_cache.sqlite)",
-        "$(execpath ingested/vectors.embeddinggemma-2-Q8_0.7aa6dd56.1.f16)",
         "$(execpath ingested/rendered.tar)",
         "$(execpath ingested/time_series.tar)",
         "$(execpath ingested/config_body.toml)",
@@ -801,7 +904,10 @@ py_test(
 # it built there, so it cannot rot unnoticed (scripts/lint_repo.py).
 build_test(
     name = "manual_targets_build",
-    targets = [":tng_fuzz_test"],
+    targets = [
+        ":picture_vectors_test",
+        ":tng_fuzz_test",
+    ],
 )
 
 # The TNG library `materialize_tng_root` lays down syncs: twice, with

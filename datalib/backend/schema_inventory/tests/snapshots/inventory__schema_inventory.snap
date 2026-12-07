@@ -2265,6 +2265,14 @@ render_inputs
     render_unit_key
     input_table
     input_id
+row_images
+    document_uuid
+    row_uuid
+    blake3
+    source_id
+    blob_step
+    message_edge
+    message_ref
 source_cursors
     source_id
     store_commit

@@ -38,9 +38,9 @@
                                                   places and prompt hashes, which the
                                                   sources' `embed` steps cut, and each
                                                   chunk's slot in its model's vectors file under
-                                                  its model and prompt hash; each photo an
+                                                  its model and prompt hash; each picture an
                                                   `embed_images` step embedded and the hash of
-                                                  the picture it read (plain SQLite); a file
+                                                  what it read (plain SQLite); a file
                                                   of its own so a reset of the grid index keeps it
 <data_root>/unified_grid_and_search_index/search_index/vectors.<model>.<n>.f16
                                                   every chunk or picture one model embedded, as a unit

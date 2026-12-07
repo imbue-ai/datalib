@@ -6,7 +6,7 @@
 //! when the folder or the library moves. How a link is resolved is in
 //! `TRANSLATE.md` §"Links".
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use datalib_etl_markdown::ingest::schema_raw::MARKDOWN_ATTACHMENTS;
 use datalib_etl_render::html::{closes_fence, code_span_parts, opens_fence};
@@ -23,6 +23,9 @@ pub struct Vault {
     blob_step: String,
     /// Each path, by its ASCII-lowercase form, and whether it is a note.
     by_path: HashMap<String, (String, bool)>,
+    /// Each image's path, and the BLAKE3 its bytes are kept under where
+    /// they are.
+    image_blobs: HashMap<String, Option<String>>,
     /// Each path, by the ASCII-lowercase name of its file, and a note's
     /// by that name without its extension too.
     by_name: HashMap<String, Vec<String>>,
@@ -33,8 +36,12 @@ impl Vault {
         source_id: &str,
         blob_step: &str,
         notes: impl IntoIterator<Item = &'a str>,
-        images: impl IntoIterator<Item = &'a str>,
+        images: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
     ) -> Self {
+        let images: HashMap<String, Option<String>> = images
+            .into_iter()
+            .map(|(path, blake3)| (path.to_string(), blake3.map(str::to_string)))
+            .collect();
         let mut vault = Self {
             source_id: source_id.to_string(),
             blob_step: blob_step.to_string(),
@@ -43,7 +50,7 @@ impl Vault {
         let all = notes
             .into_iter()
             .map(|p| (p, true))
-            .chain(images.into_iter().map(|p| (p, false)));
+            .chain(images.keys().map(|p| (p.as_str(), false)));
         for (path, is_note) in all {
             let lower = path.to_ascii_lowercase();
             let name = file_name(&lower).to_string();
@@ -63,7 +70,12 @@ impl Vault {
                 .push(path.to_string());
             vault.by_path.insert(lower, (path.to_string(), is_note));
         }
+        vault.image_blobs = images;
         vault
+    }
+
+    pub fn blob_step(&self) -> &str {
+        &self.blob_step
     }
 
     /// The path `target` names, written in a note at `from`, and whether
@@ -110,10 +122,10 @@ impl Vault {
     }
 
     /// Where a link to `target` (`Note`, `Note#Heading`, `#Heading`),
-    /// written in the note at `from`, goes, and whether it names a note.
-    /// A heading of a note names its section; `None` when the link names
-    /// nothing the store holds.
-    pub fn link(&self, target: &str, from: &str) -> Option<(String, bool)> {
+    /// written in the note at `from`, goes, and what it names. A heading
+    /// of a note names its section; `None` when the link names nothing
+    /// the store holds.
+    pub fn link(&self, target: &str, from: &str) -> Option<(String, Named<'_>)> {
         let (path_part, heading) = match target.split_once('#') {
             Some((path, heading)) => (path, section_key(heading)),
             None => (target, None),
@@ -129,7 +141,13 @@ impl Vault {
             href.push('#');
             href.push_str(&headings::section_id(&self.source_id, path, &key, 1).uuid);
         }
-        Some((href, is_note))
+        let named = match self.image_blobs.get(path) {
+            Some(blake3) if !is_note => Named::Image {
+                blake3: blake3.as_deref(),
+            },
+            _ => Named::Note,
+        };
+        Some((href, named))
     }
 
     /// Where a link to `path` goes.
@@ -142,11 +160,30 @@ impl Vault {
     }
 }
 
+/// What a link names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Named<'v> {
+    Note,
+    /// An image, by the BLAKE3 its bytes are kept under where they are.
+    Image {
+        blake3: Option<&'v str>,
+    },
+}
+
+/// A note's text as drawn, and the images its links name, by the BLAKE3
+/// each one's bytes are kept under.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Drawn {
+    pub text: String,
+    pub images: BTreeSet<String>,
+}
+
 /// The note's text with every link that names a note or an image the
 /// store holds pointed at it. A link that names neither, or names
 /// something outside the folder, is left as written; nothing inside a
 /// code block or a code span is touched.
-pub fn rewrite(body: &str, from: &str, vault: &Vault) -> String {
+pub fn rewrite(body: &str, from: &str, vault: &Vault) -> Drawn {
+    let mut images = BTreeSet::new();
     let mut out = String::with_capacity(body.len());
     let mut fence: Option<String> = None;
     for (i, line) in body.split('\n').enumerate() {
@@ -171,25 +208,25 @@ pub fn rewrite(body: &str, from: &str, vault: &Vault) -> String {
                     if is_code {
                         out.push_str(part);
                     } else {
-                        out.push_str(&rewrite_text(part, from, vault));
+                        out.push_str(&rewrite_text(part, from, vault, &mut images));
                     }
                 }
             }
         }
     }
-    out
+    Drawn { text: out, images }
 }
 
 /// One run of text with no code in it: `[[…]]` and `![[…]]`, and the
 /// destination of `[…](…)` and `![…](…)`.
-fn rewrite_text(text: &str, from: &str, vault: &Vault) -> String {
+fn rewrite_text(text: &str, from: &str, vault: &Vault, images: &mut BTreeSet<String>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while !rest.is_empty() {
-        if let Some((done, after)) = wiki_link(rest, from, vault) {
+        if let Some((done, after)) = wiki_link(rest, from, vault, images) {
             out.push_str(&done);
             rest = after;
-        } else if let Some((done, after)) = inline_destination(rest, from, vault) {
+        } else if let Some((done, after)) = inline_destination(rest, from, vault, images) {
             out.push_str(&done);
             rest = after;
         } else {
@@ -203,7 +240,12 @@ fn rewrite_text(text: &str, from: &str, vault: &Vault) -> String {
 
 /// `[[target#heading|shown]]` or `![[…]]` at the start of `text`, as a
 /// markdown link or image, and what follows it.
-fn wiki_link<'t>(text: &'t str, from: &str, vault: &Vault) -> Option<(String, &'t str)> {
+fn wiki_link<'t>(
+    text: &'t str,
+    from: &str,
+    vault: &Vault,
+    images: &mut BTreeSet<String>,
+) -> Option<(String, &'t str)> {
     let embed = text.starts_with("![[");
     let inner_at = if embed { 3 } else { 2 };
     if !embed && !text.starts_with("[[") {
@@ -218,7 +260,9 @@ fn wiki_link<'t>(text: &'t str, from: &str, vault: &Vault) -> Option<(String, &'
         Some((t, s)) => (t, Some(s.trim())),
         None => (inner, None),
     };
-    let (href, is_note) = vault.link(target, from)?;
+    let (href, named) = vault.link(target, from)?;
+    note_image(named, images);
+    let is_note = named == Named::Note;
     // `![[picture.png|300]]` sizes the picture; it does not name it.
     let shown = shown.filter(|s| !(embed && !is_note && is_size(s)));
     let label = escape_label(&shown.map_or_else(|| shown_target(target), str::to_string));
@@ -232,7 +276,12 @@ fn wiki_link<'t>(text: &'t str, from: &str, vault: &Vault) -> Option<(String, &'
 
 /// `](destination` at the start of `text`, with the destination pointed
 /// at what it names, and what follows it.
-fn inline_destination<'t>(text: &'t str, from: &str, vault: &Vault) -> Option<(String, &'t str)> {
+fn inline_destination<'t>(
+    text: &'t str,
+    from: &str,
+    vault: &Vault,
+    images: &mut BTreeSet<String>,
+) -> Option<(String, &'t str)> {
     let rest = text.strip_prefix("](")?;
     let (dest, after) = match rest.strip_prefix('<') {
         Some(angled) => {
@@ -248,8 +297,18 @@ fn inline_destination<'t>(text: &'t str, from: &str, vault: &Vault) -> Option<(S
         return None;
     }
     let decoded = urlencoding::decode(dest).ok()?;
-    let (href, _) = vault.link(&decoded, from)?;
+    let (href, named) = vault.link(&decoded, from)?;
+    note_image(named, images);
     Some((format!("](<{href}>"), after))
+}
+
+fn note_image(named: Named<'_>, images: &mut BTreeSet<String>) {
+    if let Named::Image {
+        blake3: Some(blake3),
+    } = named
+    {
+        images.insert(blake3.to_string());
+    }
 }
 
 /// The key of the heading a link's `#…` names: the last of Obsidian's
@@ -376,8 +435,18 @@ mod tests {
                 "Crew/Riker/Log.md",
                 "Crew/Troi/Log.md",
             ],
-            ["Attachments/spot.png", "Attachments/earth from orbit.jpg"],
+            [
+                ("Attachments/spot.png", Some(SPOT)),
+                ("Attachments/earth from orbit.jpg", Some(EARTH)),
+            ],
         )
+    }
+
+    const SPOT: &str = "5907";
+    const EARTH: &str = "e4c7";
+
+    fn images(hashes: &[&str]) -> BTreeSet<String> {
+        hashes.iter().map(|h| h.to_string()).collect()
     }
 
     fn doc(path: &str) -> String {
@@ -442,11 +511,12 @@ mod tests {
             "Captain's log.md",
             &v,
         );
+        assert_eq!(out.images, images(&[SPOT, EARTH]));
         let spot = "/data/notes/ingest/ref/markdown_attachments/Attachments%2Fspot.png";
         let earth =
             "/data/notes/ingest/ref/markdown_attachments/Attachments%2Fearth%20from%20orbit.jpg";
         assert_eq!(
-            out,
+            out.text,
             format!(
                 "See [the core](<{}>) and [Spot](<{}>).\n![spot.png](<{spot}>) ![earth from orbit.jpg](<{earth}>)",
                 doc("Bridge/Warp core.md"),
@@ -463,8 +533,9 @@ mod tests {
             "Crew/Data/Spot.md",
             &v,
         );
+        assert_eq!(out.images, images(&[SPOT]));
         assert_eq!(
-            out,
+            out.text,
             format!(
                 "[core](<{}> \"title\") ![Spot](</data/notes/ingest/ref/markdown_attachments/Attachments%2Fspot.png>)",
                 doc("Bridge/Warp core.md")
@@ -477,7 +548,13 @@ mod tests {
         let v = vault();
         let text = "[[Deneb IV]] [web](https://example.com/Spot.md) [q](?a=1) [here](#) \
                     [gone](Gone.md) [[Gone#Heading]] `[[Spot]]`\n```\n[[Spot]]\n```\n~~~~\n![x](../spot.png)\n~~~~";
-        assert_eq!(rewrite(text, "Captain's log.md", &v), text);
+        assert_eq!(
+            rewrite(text, "Captain's log.md", &v),
+            Drawn {
+                text: text.to_string(),
+                images: BTreeSet::new(),
+            }
+        );
     }
 
     fn section(path: &str, heading: &str) -> String {
@@ -500,7 +577,7 @@ mod tests {
         let breach = section("Bridge/Warp core.md", "containmentbreach");
         let team = section("Crew/Data/Spot.md", "awayteam");
         assert_eq!(
-            out,
+            out.text,
             format!(
                 "[Warp core > Containment breach](<{breach}>) [the breach](<{breach}>) \
                  [Away team](<{team}>) [breach](<{breach}>) [team](<{team}>)"
@@ -513,7 +590,7 @@ mod tests {
         let v = vault();
         let out = rewrite("[[Spot#^b1c2]] ![x](spot.png#top)", "Captain's log.md", &v);
         assert_eq!(
-            out,
+            out.text,
             format!(
                 "[Spot > ^b1c2](<{}>) ![x](</data/notes/ingest/ref/markdown_attachments/Attachments%2Fspot.png>)",
                 doc("Crew/Data/Spot.md")
@@ -524,9 +601,9 @@ mod tests {
     #[test]
     fn a_label_cannot_break_out_of_its_link() {
         let v = vault();
-        let out = rewrite("[[Spot|a ]b[c]]", "Captain's log.md", &v);
+        let out = rewrite("[[Spot|a ]b[c]]", "Captain's log.md", &v).text;
         assert_eq!(out, "[[Spot|a ]b[c]]", "a `[` inside is not a wiki link");
-        let out = rewrite("[[Spot|*bold* ]x]]", "Captain's log.md", &v);
+        let out = rewrite("[[Spot|*bold* ]x]]", "Captain's log.md", &v).text;
         assert!(out.starts_with("[\\*bold\\* \\]x]("), "{out}");
     }
 }
