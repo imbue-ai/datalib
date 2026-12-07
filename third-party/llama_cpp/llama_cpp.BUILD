@@ -384,8 +384,7 @@ cc_library(
         "tools/mtmd/mtmd.h",
         "tools/mtmd/mtmd-helper.h",
     ],
-    # Apple's toolchain defines DEBUG outside -c opt, and mtmd-audio.cpp
-    # declares a constant of that name.
+    # -UDEBUG: Apple's toolchain's -DDEBUG breaks mtmd-audio.cpp's `constexpr bool DEBUG`.
     copts = COMMON_COPTS + [
         "-D_USE_MATH_DEFINES",
         "-UDEBUG",
