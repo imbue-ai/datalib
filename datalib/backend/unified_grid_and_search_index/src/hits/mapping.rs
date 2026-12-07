@@ -28,13 +28,13 @@ pub enum Place {
 /// the hit matched one.
 #[derive(Debug, Clone)]
 pub struct Landed {
-    pub row: GridRowRef,
+    pub row: DatalibNodeRef,
     pub quote: Option<String>,
 }
 
-/// The bits of a `grid_rows` row that the hit↔row mapping needs.
+/// The bits of a `datalib_nodes` row that the hit↔row mapping needs.
 #[derive(Debug, Clone)]
-pub struct GridRowRef {
+pub struct DatalibNodeRef {
     pub uuid: String,
     pub kind: String,
     pub document_uuid: String,
@@ -66,10 +66,10 @@ fn holds(text: &str, term: &str) -> bool {
     })
 }
 
-/// A set of `GridRowRef`s, looked up by row and by document.
+/// A set of `DatalibNodeRef`s, looked up by row and by document.
 pub struct GridIndex {
-    by_uuid: HashMap<String, GridRowRef>,
-    by_document: HashMap<String, Vec<GridRowRef>>,
+    by_uuid: HashMap<String, DatalibNodeRef>,
+    by_document: HashMap<String, Vec<DatalibNodeRef>>,
     /// The search's words, lowercased: a quote starts at the first line of
     /// its message that holds one.
     terms: Vec<String>,
@@ -79,9 +79,9 @@ pub struct GridIndex {
 }
 
 impl GridIndex {
-    pub fn new(rows: impl IntoIterator<Item = GridRowRef>) -> Self {
-        let mut by_uuid: HashMap<String, GridRowRef> = HashMap::new();
-        let mut by_document: HashMap<String, Vec<GridRowRef>> = HashMap::new();
+    pub fn new(rows: impl IntoIterator<Item = DatalibNodeRef>) -> Self {
+        let mut by_uuid: HashMap<String, DatalibNodeRef> = HashMap::new();
+        let mut by_document: HashMap<String, Vec<DatalibNodeRef>> = HashMap::new();
         for r in rows {
             by_uuid.insert(r.uuid.clone(), r.clone());
             by_document
@@ -117,7 +117,7 @@ impl GridIndex {
     /// The rows `hit` on `document` lands on: the item it names when the
     /// search keeps it, else the document's own row, or every row of a
     /// document that has none. Empty for a document the grid does not have.
-    fn rows_for_hit(&self, document: &str, hit: &SearchHit) -> Vec<GridRowRef> {
+    fn rows_for_hit(&self, document: &str, hit: &SearchHit) -> Vec<DatalibNodeRef> {
         let Some(file_rows) = self.by_document.get(document) else {
             return Vec::new();
         };
@@ -126,7 +126,7 @@ impl GridIndex {
                 return vec![row.clone()];
             }
         }
-        let documents: Vec<GridRowRef> = file_rows
+        let documents: Vec<DatalibNodeRef> = file_rows
             .iter()
             .filter(|r| r.is_document)
             .cloned()
@@ -141,7 +141,7 @@ impl GridIndex {
     /// The row that *is* the document `hit` lands in, for an
     /// `is:document` search, whose filter would drop a message row. Empty
     /// when the document has no such row.
-    fn document_for_hit(&self, document: &str, hit: &SearchHit) -> Vec<GridRowRef> {
+    fn document_for_hit(&self, document: &str, hit: &SearchHit) -> Vec<DatalibNodeRef> {
         self.rows_for_hit(document, hit)
             .first()
             .and_then(|r| self.by_document.get(&r.document_uuid))
@@ -178,7 +178,7 @@ impl GridIndex {
         Some(Landed { row, quote })
     }
 
-    fn keeps(&self, row: &GridRowRef) -> bool {
+    fn keeps(&self, row: &DatalibNodeRef) -> bool {
         self.allowed.as_ref().is_none_or(|a| a.contains(&row.uuid))
     }
 
@@ -186,7 +186,7 @@ impl GridIndex {
     /// order the grid lists them, then its own row: where a hit lands when
     /// none of the messages it matched is kept, rather than on one the
     /// search drops.
-    fn first_kept(&self, document: &str) -> Option<GridRowRef> {
+    fn first_kept(&self, document: &str) -> Option<DatalibNodeRef> {
         let rows = self.by_document.get(document)?;
         let (own, messages): (Vec<_>, Vec<_>) = rows.iter().partition(|r| r.is_document);
         messages
@@ -222,8 +222,8 @@ mod tests {
     const CHAT: &str = "00000000-0000-8000-aaaa-0000000000c1";
     const OTHER: &str = "00000000-0000-8000-bbbb-0000000000d2";
 
-    fn row(uuid: &str, kind: &str, document: &str, provider: &str) -> GridRowRef {
-        GridRowRef {
+    fn row(uuid: &str, kind: &str, document: &str, provider: &str) -> DatalibNodeRef {
+        DatalibNodeRef {
             uuid: uuid.to_string(),
             kind: kind.to_string(),
             document_uuid: document.to_string(),
@@ -232,8 +232,8 @@ mod tests {
         }
     }
 
-    fn document(uuid: &str, kind: &str, document: &str, provider: &str) -> GridRowRef {
-        GridRowRef {
+    fn document(uuid: &str, kind: &str, document: &str, provider: &str) -> DatalibNodeRef {
+        DatalibNodeRef {
             is_document: true,
             ..row(uuid, kind, document, provider)
         }
@@ -258,7 +258,7 @@ mod tests {
     }
 
     /// The message rows of `id`'s two-message chat.
-    fn two_messages(id: &str) -> Vec<GridRowRef> {
+    fn two_messages(id: &str) -> Vec<DatalibNodeRef> {
         vec![
             row(FIRST, "User Input", id, "claude"),
             row(SECOND, "LLM Response", id, "claude"),
@@ -285,7 +285,7 @@ mod tests {
         idx: &GridIndex,
         uuid: Option<&str>,
         documents_only: bool,
-    ) -> Option<(GridRowRef, String)> {
+    ) -> Option<(DatalibNodeRef, String)> {
         let hit = on_item(uuid);
         let landed = idx.land(CHAT, &hit, documents_only)?;
         let quoted = landed.quote.as_deref().and_then(says).map(|t| idx.quote(t));

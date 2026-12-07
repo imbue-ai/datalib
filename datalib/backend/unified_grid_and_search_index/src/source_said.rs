@@ -30,7 +30,7 @@ pub struct SourceSaid {
 /// are bound as `?3`.
 pub const SOURCE_SAID_SQL: Sql = sql!(
     "unified_grid_and_search_index.list_said_by_sources",
-    "SELECT DISTINCT t.kind, v.value, g.source_id FROM grid_rows g \
+    "SELECT DISTINCT t.kind, v.value, g.source_id FROM datalib_nodes g \
        JOIN terms t INDEXED BY terms_by_row ON t.row_id = g.rowid \
        JOIN vals v ON v.val_id = t.val_id \
       WHERE (g.document_uuid IN (SELECT value FROM json_each(?1)) \

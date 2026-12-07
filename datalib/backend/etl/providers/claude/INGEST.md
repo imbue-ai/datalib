@@ -440,7 +440,7 @@ of this already works:
     everything that has not changed since the export was taken — the
     first API run fetches only what actually moved, not the whole
     account.
-  * **Identity survives the switch.** `grid_rows.uuid` is minted from
+  * **Identity survives the switch.** `datalib_nodes.uuid` is minted from
     Anthropic's own conversation UUID under the group id
     (`docs/dev/entity_ids.md`), and neither changes when the ingest step
     swaps `export` for `api`, so a conversation keeps the same id, the

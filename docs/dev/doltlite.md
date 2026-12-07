@@ -84,7 +84,7 @@ What crosses and what doesn't:
 
 Two variants worth knowing:
 
-- **One table:** `.dump grid_rows` (the dot-command takes a table name,
+- **One table:** `.dump datalib_nodes` (the dot-command takes a table name,
   or a `LIKE` pattern).
 - **No pipe, one session:** an `ATTACH` of a `file:` URI with
   `doltlite_engine=sqlite` writes a real SQLite file from inside the
@@ -93,7 +93,7 @@ Two variants worth knowing:
   ```sh
   datalib-doltlite copy.doltlite_db \
     "ATTACH 'file:grid.sqlite?doltlite_engine=sqlite' AS out;
-     CREATE TABLE out.grid_rows AS SELECT * FROM main.grid_rows;"
+     CREATE TABLE out.datalib_nodes AS SELECT * FROM main.datalib_nodes;"
   ```
 
   The result is a file `sqlite3` opens directly. Two caveats.

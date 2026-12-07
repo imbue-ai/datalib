@@ -1,4 +1,4 @@
-//! `grid_rows` for the notion provider: one row per page, plus one
+//! `datalib_nodes` for the notion provider: one row per page, plus one
 //! thread row and one comment row per discussion.
 
 use std::collections::{BTreeMap, HashMap};
@@ -9,9 +9,10 @@ use datalib_etl_render::inputs::{Inputs, Lookup};
 use datalib_etl_render::title::first_line_name;
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::DataNodeRow;
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
+use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
 use serde_json::Value;
 
 use super::parse::{parent_block_of, ParsedNotion};
@@ -141,7 +142,7 @@ fn page_row(
     users: Lookup<'_, HashMap<String, String>>,
     emails: Lookup<'_, HashMap<String, String>>,
     problems: &mut Vec<ProblemRow>,
-) -> Option<GridRow> {
+) -> Option<DatalibNode> {
     let pid = page
         .get("id")
         .and_then(|v| v.as_str())
@@ -157,7 +158,7 @@ fn page_row(
         .and_then(|v| v.as_str())
         .unwrap_or("");
     let id = ids::page(stanza, &pid, created_at.as_deref());
-    GridRow::builder()
+    DatalibNode::builder()
         .node(node)
         .provider(Provider::Notion)
         .source_label("Notion")
@@ -169,7 +170,6 @@ fn page_row(
         .author_handle(handle_str(user_handle(author_id, emails)))
         .body(title.to_string())
         .source_url(Some(notion_url(&pid)))
-        .notion_page_uuid(Some(id.uuid.clone()))
         .document_uuid(Some(id.uuid))
         .build_or_record(stanza, &pid, RENDER_VERSION, problems)
 }
@@ -187,14 +187,14 @@ fn thread_rows(
     anchor: Option<&str>,
     emails: Lookup<'_, HashMap<String, String>>,
     problems: &mut Vec<ProblemRow>,
-) -> Vec<GridRow> {
+) -> Vec<DatalibNode> {
     if members_sorted.is_empty() {
         return Vec::new();
     }
     let thread_url = notion_thread_url(page_id, Some(disc_id), parent_block_id);
     let thread = ids::discussion(stanza, disc_id);
     let in_thread = at.inside.below(thread_node);
-    let mut rows: Vec<GridRow> = Vec::new();
+    let mut rows: Vec<DatalibNode> = Vec::new();
     let first = &members_sorted[0];
     let mut aggregated_text: String = members_sorted
         .iter()
@@ -209,7 +209,7 @@ fn thread_rows(
         aggregated_text = format!("{a}\n{aggregated_text}");
     }
     rows.extend(
-        GridRow::builder()
+        DatalibNode::builder()
             .node(thread_node)
             .provider(Provider::Notion)
             .source_label("Notion")
@@ -238,8 +238,6 @@ fn thread_rows(
             .author_handle(handle_str(comment_author_handle(first, emails)))
             .body(aggregated_text)
             .source_url(Some(thread_url.clone()))
-            .notion_page_uuid(Some(page_uuid.to_string()))
-            .notion_block_uuid(parent_block_id.map(String::from))
             .document_uuid(Some(thread.uuid.clone()))
             .build_or_record(stanza, disc_id, RENDER_VERSION, problems),
     );
@@ -251,7 +249,7 @@ fn thread_rows(
             created_time,
         );
         rows.extend(
-            GridRow::builder()
+            DatalibNode::builder()
                 .uuid(id.uuid)
                 .provider(Provider::Notion)
                 .kind(crate::kinds::NOTION_COMMENT)
@@ -271,12 +269,15 @@ fn thread_rows(
                 .source_url(Some(thread_url.clone()))
                 .upstream_id(Some(id.natural_key))
                 .upstream_entity_kind(Some(id.entity_kind.to_string()))
-                .notion_page_uuid(Some(page_uuid.to_string()))
-                .notion_block_uuid(parent_block_id.map(String::from))
                 .document_uuid(Some(thread.uuid.clone()))
                 .lineage(&in_thread)
                 .build_or_record(stanza, disc_id, RENDER_VERSION, problems),
         );
+    }
+    // A pasted page id finds its discussions too, which are documents of
+    // their own and so do not answer to the page's id through it.
+    for row in &mut rows {
+        row.set_supplied_terms([SearchTerm::new(SearchTermKind::Container, page_uuid)]);
     }
     rows
 }
@@ -299,7 +300,7 @@ pub struct PageDocument {
     /// declares the render unit with the total.
     pub inputs: Inputs,
     /// Its row is the page's node.
-    pub rows: Vec<GridRow>,
+    pub rows: Vec<DatalibNode>,
     /// What this document lost on the way here; travels with the rows
     /// so both commit together.
     pub problems: Vec<ProblemRow>,
@@ -319,7 +320,7 @@ pub struct ThreadDocument {
     /// See [`PageDocument::inputs`].
     pub inputs: Inputs,
     /// Its first row is the thread's node.
-    pub rows: Vec<GridRow>,
+    pub rows: Vec<DatalibNode>,
     /// See [`PageDocument::problems`].
     pub problems: Vec<ProblemRow>,
 }
@@ -366,7 +367,7 @@ pub fn gather_documents(parsed: &ParsedNotion, stanza: &str) -> Result<DocumentR
         let inputs = Inputs::default();
         inputs.read("pages", &pid);
         let mut problems: Vec<ProblemRow> = Vec::new();
-        let mut rows: Vec<GridRow> = Vec::new();
+        let mut rows: Vec<DatalibNode> = Vec::new();
         let users = inputs.lookup("users", &parsed.user_names);
         let emails = inputs.lookup("users", &parsed.user_emails);
         let created_time = page.get("created_time").and_then(|v| v.as_str());
@@ -564,12 +565,14 @@ mod tests {
             datalib_id::stamp_of(&t.rows[1].uuid),
             datalib_time::record_stamp_ms("2026-01-01T00:00:00.000Z")
         );
-        // The page's document row and its thread's rows agree on the
-        // page's datalib id.
-        assert_eq!(
-            t.rows[1].notion_page_uuid.as_deref(),
-            Some(docs.pages[0].document_uuid.as_str())
-        );
+        // A thread's rows answer to the page's datalib id.
+        let page = docs.pages[0].document_uuid.as_str();
+        for row in &t.rows {
+            assert_eq!(
+                row.supplied_terms().unwrap(),
+                [SearchTerm::new(SearchTermKind::Container, page)]
+            );
+        }
     }
 
     /// A thread is read on its own inside its page, and each comment
@@ -611,7 +614,6 @@ mod tests {
             t.rows[1].read_uuid.as_deref(),
             Some(t.document_uuid.as_str())
         );
-        assert_eq!(t.rows[1].notion_page_uuid.as_deref(), Some(page_uuid));
     }
 
     /// A page object carries only `created_by.id`, so a page author

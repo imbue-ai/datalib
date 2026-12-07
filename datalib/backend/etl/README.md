@@ -510,7 +510,7 @@ What that means here:
 - **Key for adjacency where the key is ours.** Rows a run writes
   together should sort together: `(device_id, ts_ms)`,
   `"{metric}#{date}"`, and the time-prefixed ids `datalib_id` mints (a
-  message's `grid_rows.uuid` starts with its `created_at`, so a sync's
+  message's `datalib_nodes.uuid` starts with its `created_at`, so a sync's
   new rows land at the tree's right edge). Random keys — uuidv4s,
   uuidv5s, content hashes — touch one page per row, and every run's
   commit keeps those pages. See
@@ -723,7 +723,7 @@ test that reads an unchanged input twice and asserts the second
 
 `insert_sql` exists for the one path where upserting would be wrong. In
 `unified_grid_and_search_index`, a primary-key collision is a *finding* — two sources minting
-the same `grid_rows.uuid` is a correctness emergency — so that path wants the
+the same `datalib_nodes.uuid` is a correctness emergency — so that path wants the
 generated column list and binds without the `ON CONFLICT` clause, and lets
 the error surface so it can name the other document.
 
@@ -783,7 +783,7 @@ under any plan. A real store is not:
 - **A source's data nodes.** The grid index asked, once per source on
   every pass, for that source's nodes that have no row. `data_nodes` had
   no index on `source_id`, so the planner started from every document
-  row in the index (`grid_rows_by_is_document`, an index on a column
+  row in the index (`nodes_by_is_document`, an index on a column
   with two values) and filtered to the source last: 11–20 s per source
   on a 1.2M-row index, whether one document had changed or none. The
   plan held no `SCAN`, so a test that refuses one would have passed it.

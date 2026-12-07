@@ -4,7 +4,7 @@
 // The column answers which *configured source* a row came from, led by
 // the mark of the service it mirrors. Two Slack workspaces share the
 // mark and are two sources. The value on the row is the source's id
-// (`grid_rows.source_id`); the text in the cell is the
+// (`datalib_nodes.source_id`); the text in the cell is the
 // `name` that source's steps declare in config.toml, joined
 // client-side. That join is the thing worth an end-to-end test — it
 // crosses the backend, the config file and the grid, and it is the

@@ -15,8 +15,8 @@ use datalib_etl_render::section::Section;
 use datalib_etl_render::title::Title;
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::edges::EdgeRow;
-use datalib_schema::grid_rows::GridRow;
 use datalib_schema::kinds::Kind;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
@@ -94,7 +94,7 @@ fn render_one(
         profile.account.clone(),
     ));
     let own = own_node(event, source_id).under(&in_calendar);
-    let row = build_grid_row(profile, event, source_id, start, &own, &mut problems);
+    let row = build_datalib_node(profile, event, source_id, start, &own, &mut problems);
     // A row that would not validate is recorded as a problem; the event
     // still has its place in the calendar.
     let data_nodes = if row.is_some() { Vec::new() } else { vec![own] };
@@ -452,14 +452,14 @@ fn render_markdown(
     vec![Section::unkeyed(fm), Section::keyed(uuid, out)]
 }
 
-fn build_grid_row(
+fn build_datalib_node(
     profile: &CalendarRenderProfile,
     event: &NormalizedEvent,
     source_id: &str,
     start: Option<String>,
     own: &DataNodeRow,
     problems: &mut Vec<ProblemRow>,
-) -> Option<GridRow> {
+) -> Option<DatalibNode> {
     // What the event is, when and where, and what it says, before the
     // calendar and the guest list, which fill a cell with addresses.
     let mut text: Vec<String> = vec![title_of(event).to_string()];
@@ -483,7 +483,7 @@ fn build_grid_row(
             .filter_map(|a| person_line(a.person.name.as_deref(), a.person.email.as_deref())),
     );
 
-    GridRow::builder()
+    DatalibNode::builder()
         .node(own)
         .provider(profile.provider)
         .source_label(profile.source_label.clone())
@@ -959,11 +959,11 @@ mod tests {
     }
 
     #[test]
-    fn the_grid_row_sorts_by_when_the_event_happens() {
+    fn the_datalib_node_sorts_by_when_the_event_happens() {
         let mut problems = Vec::new();
         let start = resolve_start(&series(), "tng_calendar", &profile(), &mut problems);
         assert_eq!(start.as_deref(), Some("2026-01-05T09:00:00-08:00"));
-        let row = build_grid_row(
+        let row = build_datalib_node(
             &profile(),
             &series(),
             "tng_calendar",
@@ -1030,7 +1030,7 @@ mod tests {
         event.location = None;
         event.description = None;
         let mut problems = Vec::new();
-        let row = build_grid_row(
+        let row = build_datalib_node(
             &profile(),
             &event,
             "tng_calendar",

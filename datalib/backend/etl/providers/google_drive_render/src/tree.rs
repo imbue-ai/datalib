@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use datalib_etl_google_drive::ingest::schema_raw::{DRIVES, FILE_PARENTS, FOLDERS};
 use datalib_etl_render::inputs::Inputs;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::filings::FilingRow;
+use datalib_schema::node_filings::FilingRow;
 use serde_json::Value;
 
 use crate::ids;

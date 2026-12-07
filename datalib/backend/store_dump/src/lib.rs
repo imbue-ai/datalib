@@ -198,7 +198,7 @@ const SPILL_WIDTH: usize = 64 * 1024;
 /// A store dump as text: a `# <table>: N rows` header, then one row a line.
 ///
 /// Not JSON indented one line per column, which makes the line count the
-/// product of rows and columns: four columns arriving on `grid_rows` once
+/// product of rows and columns: four columns arriving on `datalib_nodes` once
 /// added 13,044 lines to one source's snapshot. A row a line also makes a
 /// changed row read as one changed line.
 ///
@@ -288,7 +288,7 @@ mod tests {
     #[test]
     fn a_table_dumps_one_row_a_line_with_spaced_separators() {
         let dump = serde_json::json!({
-            "grid_rows": [
+            "datalib_nodes": [
                 {"uuid": "a", "h3": null, "kind": "Photo"},
                 {"uuid": "b", "h3": 644, "kind": "Photo"},
             ],
@@ -296,7 +296,7 @@ mod tests {
         });
         assert_eq!(
             store_as_jsonl(&dump),
-            "# grid_rows: 2 rows\n\
+            "# datalib_nodes: 2 rows\n\
              {\"h3\": null, \"kind\": \"Photo\", \"uuid\": \"a\"}\n\
              {\"h3\": 644, \"kind\": \"Photo\", \"uuid\": \"b\"}\n\
              # tree: 53988 rows\n"

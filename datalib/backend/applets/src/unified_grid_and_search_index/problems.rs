@@ -282,7 +282,7 @@ pub fn columns() -> Vec<ColumnSpec> {
         ColumnSpec::new("stage", "Stage", ColumnType::Text)
             .describe(
                 "Which step noticed it: fetch (downloading), parse (reading the stored payload), \
-                 render (projecting it), grid_row (building the index row). The fix is in a \
+                 render (projecting it), datalib_node (building the index row). The fix is in a \
                  different place for each.",
             )
             .hidden(),
@@ -690,7 +690,7 @@ mod tests {
             seen(
                 problem(
                     "enterprise",
-                    Stage::GridRow,
+                    Stage::DatalibNode,
                     "log-1",
                     Outcome::Nulled,
                     Problem::field("created_at", Reason::CoercionFailed, "stardate 41153.7"),
@@ -710,7 +710,7 @@ mod tests {
             seen(
                 problem(
                     "defiant",
-                    Stage::GridRow,
+                    Stage::DatalibNode,
                     "log-3",
                     Outcome::Dropped,
                     Problem::field("author", Reason::CoercionFailed, "Worf"),
@@ -730,7 +730,7 @@ mod tests {
     async fn a_downloads_problem_is_listed_counted_and_linked_from_its_own_store() {
         use datalib_problem_mutes::{counter_of, query};
         use datalib_problems::CountedBy;
-        use datalib_schema::grid_rows::GridRow;
+        use datalib_schema::datalib_nodes::DatalibNode;
         use datalib_schema::providers::Provider;
         use datalib_table::BulkUpsertable;
 
@@ -744,9 +744,9 @@ mod tests {
         )
         .await
         .unwrap();
-        GridRow {
+        DatalibNode {
             source_id: Some("riker".to_string()),
-            ..GridRow::builder()
+            ..DatalibNode::builder()
                 .uuid("msg-1")
                 .provider(Provider::Test)
                 .kind(datalib_schema::kinds::Kind::new("Test"))
@@ -756,7 +756,7 @@ mod tests {
                 .build()
                 .unwrap()
         }
-        .bind_into(Sql::dynamic(test_sql_id!(), datalib_table::insert_sql::<GridRow>()).query())
+        .bind_into(Sql::dynamic(test_sql_id!(), datalib_table::insert_sql::<DatalibNode>()).query())
         .execute(&index)
         .await
         .unwrap();
@@ -1273,7 +1273,7 @@ mod tests {
     fn a_dropped_record_offers_no_section_to_jump_to() {
         let dropped = ProblemRow::new(
             "slack",
-            Stage::GridRow,
+            Stage::DatalibNode,
             Scope::Markdown("md-1"),
             Some("u-1"),
             Outcome::Dropped,
@@ -1283,7 +1283,7 @@ mod tests {
         assert_eq!(DocProblem::of(dropped, false).item_uuid, None);
         let nulled = ProblemRow::new(
             "slack",
-            Stage::GridRow,
+            Stage::DatalibNode,
             Scope::Markdown("md-1"),
             Some("u-1"),
             Outcome::Nulled,
@@ -1300,7 +1300,7 @@ mod tests {
     fn every_column_is_a_row_key_and_back() {
         let row = ProblemRow::new(
             "slack",
-            Stage::GridRow,
+            Stage::DatalibNode,
             Scope::Markdown("md-1"),
             Some("u-1"),
             Outcome::Nulled,

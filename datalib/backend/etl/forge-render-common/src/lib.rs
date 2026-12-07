@@ -5,7 +5,7 @@
 //! store; [`render_all`] writes one document per change request and its
 //! grid rows. What differs between forges is a [`ForgeProfile`].
 
-mod grid_rows;
+mod datalib_nodes;
 mod markdown;
 mod tree;
 
@@ -34,7 +34,7 @@ pub struct ForgeProfile {
     /// The `provider:` line of the front matter.
     pub tag: &'static str,
     pub source_label: &'static str,
-    /// `grid_rows.kind` of the change request's own row.
+    /// `datalib_nodes.kind` of the change request's own row.
     pub doc_kind: Kind,
     /// `upstream_entity_kind` of the change request's own row.
     pub doc_entity_kind: &'static str,
@@ -135,7 +135,6 @@ pub struct Comment {
     pub url: Option<String>,
     pub path: Option<String>,
     pub line: Option<i64>,
-    pub commit_sha: Option<String>,
     /// `None` for a review its author has not submitted.
     pub created_at: Option<String>,
     pub updated_at: Option<String>,
@@ -307,7 +306,7 @@ pub fn render_all(
         let sections = markdown::render(profile, cr, &comments, blob_step);
         let mut problems: Vec<ProblemRow> = Vec::new();
         let tree = tree::of(profile, cr, stanza);
-        let rows = grid_rows::rows_for(profile, cr, &comments, stanza, &tree, &mut problems);
+        let rows = datalib_nodes::rows_for(profile, cr, &comments, stanza, &tree, &mut problems);
         on_doc_complete(RenderedDocument {
             text_hash_blake3: None,
             document_uuid: cr.uuid.clone(),
@@ -449,7 +448,6 @@ mod tests {
             url: None,
             path: Some(format!("f{id}.rs")),
             line: Some(id),
-            commit_sha: None,
             created_at: Some(at.into()),
             updated_at: None,
             state: None,

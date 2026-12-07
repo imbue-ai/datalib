@@ -16,8 +16,8 @@ use std::borrow::Cow;
 
 use datalib_contact_schema::NormalizedContact;
 use datalib_photo_schema::NormalizedPhoto;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::edges::EdgeRow;
-use datalib_schema::grid_rows::GridRow;
 use datalib_schema::row_people::RowPerson;
 use datalib_schema::search_terms::SearchTerm;
 
@@ -83,9 +83,9 @@ fn clean_node(node: &mut datalib_schema::data_nodes::DataNodeRow) -> bool {
 }
 
 /// A string column not named here is an id, a path, a stamp or a body;
-/// `every_grid_row_string_is_cleaned_or_kept` lists those, and fails on
+/// `every_datalib_node_string_is_cleaned_or_kept` lists those, and fails on
 /// a new column that is in neither list.
-fn clean_row(row: &mut GridRow) -> bool {
+fn clean_row(row: &mut DatalibNode) -> bool {
     let mut changed = false;
     for s in [&mut row.kind, &mut row.source_label] {
         changed |= strip(s);
@@ -104,7 +104,7 @@ fn clean_row(row: &mut GridRow) -> bool {
 
 /// A name shown beside a handle is read by a person, and searched; a
 /// handle holds no control to lose.
-fn clean_people(row: &mut GridRow) -> bool {
+fn clean_people(row: &mut DatalibNode) -> bool {
     let Ok(people) = row.people() else {
         return false;
     };
@@ -125,7 +125,7 @@ fn clean_people(row: &mut GridRow) -> bool {
 
 /// A supplied term is searched for and, for a conversation with no
 /// title, drawn as its Subject; a handle holds no control to lose.
-fn clean_supplied_terms(row: &mut GridRow) -> bool {
+fn clean_supplied_terms(row: &mut DatalibNode) -> bool {
     let Ok(terms) = row.supplied_terms() else {
         return false;
     };
@@ -210,7 +210,7 @@ fn strip(s: &mut String) -> bool {
 mod tests {
     use datalib_contact_schema::{ContactHandle, ContactKind};
     use datalib_photo_schema::{Exposure, MediaKind, Original, Person, Pictures, Place};
-    use datalib_schema::grid_rows::GridRowBuilder;
+    use datalib_schema::datalib_nodes::DatalibNodeBuilder;
     use datalib_schema::providers::Provider;
     use datalib_schema::row_people::PersonRole;
     use datalib_schema::search_terms::SearchTermKind;
@@ -239,7 +239,7 @@ mod tests {
         docs.pop().expect("one document")
     }
 
-    fn doc(row: GridRow) -> RenderedDocument {
+    fn doc(row: DatalibNode) -> RenderedDocument {
         RenderedDocument {
             document_uuid: "md-1".into(),
             source_id: "src".into(),
@@ -260,8 +260,8 @@ mod tests {
         }
     }
 
-    fn row() -> GridRowBuilder {
-        GridRow::builder()
+    fn row() -> DatalibNodeBuilder {
+        DatalibNode::builder()
             .uuid("row-1")
             .provider(Provider::Test)
             .kind(datalib_schema::kinds::Kind::new("Event"))
@@ -492,12 +492,12 @@ mod tests {
         assert!(matches!(cleaned(&d), Cow::Borrowed(_)));
     }
 
-    /// Every string column of `GridRow` is either cleaned or listed here
+    /// Every string column of `DatalibNode` is either cleaned or listed here
     /// as one a person does not read as a name: an id, a path, a stamp,
-    /// a body. A column added to `GridRow` fails this until it is put in
+    /// a body. A column added to `DatalibNode` fails this until it is put in
     /// `clean_row` or here.
     #[test]
-    fn every_grid_row_string_is_cleaned_or_kept() {
+    fn every_datalib_node_string_is_cleaned_or_kept() {
         const KEPT: &[&str] = &[
             "uuid",
             "provider",
@@ -513,12 +513,9 @@ mod tests {
             "body_hash_blake3",
             "source_id",
             "source_url",
-            "git_sha",
             "upstream_id",
             "upstream_entity_kind",
             "upstream_account",
-            "notion_page_uuid",
-            "notion_block_uuid",
             "document_uuid",
             "diff_status",
             "diff_changed_columns",
@@ -541,7 +538,7 @@ mod tests {
             } else {
                 format!("a{RLO}b").into()
             };
-            let Ok(mut r) = serde_json::from_value::<GridRow>(v) else {
+            let Ok(mut r) = serde_json::from_value::<DatalibNode>(v) else {
                 continue; // not a string column
             };
             strings.push(column.clone());
@@ -549,7 +546,7 @@ mod tests {
             let kept = KEPT.contains(&column.as_str());
             assert!(
                 was_cleaned != kept,
-                "GridRow.{column}: clean it in `clean_row` if a person reads it \
+                "DatalibNode.{column}: clean it in `clean_row` if a person reads it \
                  as a name or a label, or add it to KEPT if it is an id, a path, \
                  a stamp or a body"
             );

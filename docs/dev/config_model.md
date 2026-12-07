@@ -127,7 +127,7 @@ filed under. Its `network` works as a step's (§"What a step may reach:
 
 **A diff group** is a group of `type = "diff"`: it mirrors nothing
 itself and renders what changed in another source's raw store between
-two commits, as documents with the changes marked and `grid_rows` with
+two commits, as documents with the changes marked and `datalib_nodes` with
 a `diff_status`. Its render step runs
 `datalib-step run render_markdown diff --source-type <type>`, where
 `<type>` is the type of the source it compares, and reads that
@@ -247,7 +247,7 @@ package's programs by its path under the data root, in its `command`;
 - A group's `type` names the thing mirrored, never the way it is
   reached — `claude` over the API or from an export, `contacts` over
   CardDAV or from `.vcf` files — and the product a person recognizes,
-  not the vendor. Where a `grid_rows.provider` tag exists for a type,
+  not the vendor. Where a `datalib_nodes.provider` tag exists for a type,
   the two spell it the same way.
 
 ## Where the data comes from: the method table

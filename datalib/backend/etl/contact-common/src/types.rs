@@ -31,7 +31,7 @@ pub struct ContactDoc {
     /// them as chips. Empty for a person.
     pub member_handles: Vec<Option<Handle>>,
     /// The account the id was minted under, for
-    /// `grid_rows.upstream_account`; `None` when the record names none.
+    /// `datalib_nodes.upstream_account`; `None` when the record names none.
     pub upstream_account: Option<String>,
     /// Every raw row the card was built from, for incrementality.
     pub inputs: Vec<datalib_etl_render::inputs::Input>,

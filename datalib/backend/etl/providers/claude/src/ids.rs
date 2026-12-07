@@ -11,7 +11,7 @@ pub const ID_NAMESPACE: IdNamespace = IdNamespace::Claude;
 pub const STAMP_PRECISION: RecordStampPrecision = RecordStampPrecision::Seconds;
 
 // Entity kinds — the `entity_kind` recipe component, and the value
-// stamped into `grid_rows.upstream_entity_kind`. Distinct from the
+// stamped into `datalib_nodes.upstream_entity_kind`. Distinct from the
 // display `kind_label` ("LLM Thinking", "Tool Call"), which may be
 // reworded without re-keying anything.
 pub const KIND_CONVERSATION: &str = "conversation";

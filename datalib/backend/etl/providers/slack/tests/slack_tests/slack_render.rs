@@ -94,7 +94,7 @@ fn renders_tng_fixture() {
 }
 
 #[test]
-fn renders_tng_fixture_grid_rows() {
+fn renders_tng_fixture_datalib_nodes() {
     let parsed = parse_raw_json_dir(&fixture_root()).expect("parse");
 
     // Capture every grid row the chat-common renderer emits.
@@ -191,5 +191,5 @@ fn renders_tng_fixture_grid_rows() {
             field(v, "uuid").unwrap_or_default(),
         )
     });
-    assert_json_snapshot!("tng_grid_rows", rows);
+    assert_json_snapshot!("tng_datalib_nodes", rows);
 }

@@ -305,7 +305,7 @@ part of any tree-hash; see §"Stamping policy".
 
 ## What `file_inventory` does not do
 
-- No render side. Filesystem entries do not project to `GridRow`.
+- No render side. Filesystem entries do not project to `DatalibNode`.
 - No CAS, no `blobs.sqlite`. We hash bytes; we don't store
   them.
 - No JSONL log of wire events. There is no upstream wire to record;

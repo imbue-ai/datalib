@@ -1,5 +1,5 @@
 //! Parse the GitHub doltlite database written by [`datalib_etl_github::ingest`] into
-//! in-memory rows for the renderer + grid_rows pass. Each PR's
+//! in-memory rows for the renderer + datalib_nodes pass. Each PR's
 //! `issue_comments`, `pr_reviews`, and `pr_review_comments` collapse
 //! into one `Comment` stream sorted (per render) by section, then by
 //! file/line, then chronologically within a thread.
@@ -246,13 +246,6 @@ fn push_children(
                         .or_else(|| p.get("original_line").and_then(|v| v.as_i64()))
                 })
                 .flatten(),
-            commit_sha: match child.section {
-                Section::Inline => {
-                    opt_str(p, "commit_id").or_else(|| opt_str(p, "original_commit_id"))
-                }
-                Section::Review => opt_str(p, "commit_id"),
-                Section::General => None,
-            },
             created_at,
             // A review has no `updated_at` of its own.
             updated_at: (!review).then(|| opt_str(p, "updated_at")).flatten(),

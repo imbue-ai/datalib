@@ -140,7 +140,7 @@ describe("ordering by when, not by how it reads", () => {
     // 04:00-07:00 is 11:00Z — two hours AFTER 09:00Z — but sorts before
     // it as text on the leading hour digits. AGENTS.md §"Timestamp
     // convention" makes this case real: a stamp that belongs to the
-    // record (`grid_rows.created_at`) stays in the offset its source
+    // record (`datalib_nodes.created_at`) stays in the offset its source
     // wrote, so one column holds several offsets. A lexicographic sort
     // gets it backwards.
     const nineUtc = "2026-09-01T09:00:00+00:00";

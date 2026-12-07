@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 
 /// What a render unit's sweep and the index ask a node by, as they ask a
 /// document by `documents_by_render_unit`.
-pub const BY_RENDER_UNIT_INDEX: &str = "CREATE INDEX IF NOT EXISTS rendered_nodes_by_render_unit \
-     ON rendered_nodes (render_unit_key)";
+pub const BY_RENDER_UNIT_INDEX: &str = "CREATE INDEX IF NOT EXISTS node_renders_by_render_unit \
+     ON node_renders (render_unit_key)";
 
 /// One data node that owns itself, and what a document's `documents` row
 /// says of its document: which source and render unit made it, under which
@@ -21,7 +21,7 @@ pub const BY_RENDER_UNIT_INDEX: &str = "CREATE INDEX IF NOT EXISTS rendered_node
 /// `diff_status` its grid row is written with, which a document takes from
 /// its own row.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
-#[portable_table(table = "rendered_nodes", primary_key = "uuid")]
+#[portable_table(table = "node_renders", primary_key = "uuid")]
 pub struct RenderedNodeRow {
     /// The node's uuid, which its `data_nodes` row is filed under as its
     /// `owner_uuid`.
@@ -29,10 +29,10 @@ pub struct RenderedNodeRow {
     pub uuid: String,
     #[col(sql = "VARCHAR(64)")]
     pub source_id: String,
-    /// As `grid_rows.provider`.
+    /// As `datalib_nodes.provider`.
     #[col(sql = "VARCHAR(32)")]
     pub provider: String,
-    /// As `grid_rows.source_label`.
+    /// As `datalib_nodes.source_label`.
     #[col(sql = "VARCHAR(128)")]
     pub source_label: String,
     /// As `documents.renderer_version`: `"<index>.<render>"`.
@@ -40,7 +40,7 @@ pub struct RenderedNodeRow {
     pub renderer_version: String,
     #[col(sql = "VARCHAR(256)")]
     pub render_unit_key: String,
-    /// As `grid_rows.diff_status`, for what lies under the node: a diff
+    /// As `datalib_nodes.diff_status`, for what lies under the node: a diff
     /// group's container says how the documents below it differ. NULL on
     /// every real source's node.
     #[col(sql = "VARCHAR(16)")]

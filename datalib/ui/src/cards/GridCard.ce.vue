@@ -1734,6 +1734,12 @@ type MenuScope = {
 
 const linkOf = (r: Row): string => r.source_url || "";
 
+function nearestNotionPage(row: Row): { uuid: string; name: string | null } | null {
+  if (row.kind === NOTION_PAGE && row.uuid) return { uuid: row.uuid, name: row.name ?? null };
+  return [...(row.above ?? [])].reverse().find((node) => node.kind === NOTION_PAGE) ?? null;
+}
+const NOTION_PAGE = "Notion Page";
+
 function menuScope(args: MenuFromCellCallbackArgs): MenuScope {
   const anchor = args.row != null ? rowData(args.row) : null;
   // `onBeforeMenuShow`, where the scope is worked out, is handed the
@@ -1749,23 +1755,16 @@ function menuScope(args: MenuFromCellCallbackArgs): MenuScope {
   const copy = copied ? { header: String(column!.name ?? colId), text: copied } : null;
   const targets = resolveTargetRows(anchor);
   const filterCtx = anchor ? buildFilterCtx(colId, anchor) : null;
-  // Optional "Filter by Notion Page" entries, populated when the right-
-  // clicked row has a non-empty `notion_page_uuid`. Lets users zoom into
-  // all rows on a single Notion page from any cell of any row on that
-  // page — useful because the page UUID isn't always the row's
-  // document's (e.g. comment threads use the discussion UUID).
-  const page = anchor?.notion_page_uuid;
+  // "Filter by Notion Page": the nearest Notion page at or above the
+  // right-clicked row, which `notion_page:` keeps with everything under
+  // it, its discussions and its sub-pages included. A discussion is a
+  // document of its own, so the page is not the row's document.
+  const page = anchor ? nearestNotionPage(anchor) : null;
   const notionCtx: FilterCtx | null = page
     ? {
         key: "notion_page",
         header: "Notion Page",
-        value: formatSlugUuid(
-          anchor?.document_uuid === page
-            ? ((anchor.document_uuid === anchor.uuid ? anchor.name : anchor.above?.at(-1)?.name) ??
-                "")
-            : "",
-          page,
-        ),
+        value: formatSlugUuid(page.name ?? "", page.uuid),
       }
     : null;
   // A row's outbound linkout is source_url (Slack permalink, LinkedIn
@@ -2076,7 +2075,7 @@ function gridOptions(): GridOption {
 /// A diff group's rows say how they differ from the other commit
 /// (`diff_status`; null on every real source's rows), and a modified
 /// row names the columns that moved (`diff_changed_columns`, the
-/// `grid_rows` names, `|`-joined). The row takes a band for the first
+/// `datalib_nodes` names, `|`-joined). The row takes a band for the first
 /// and the cell a highlight for the second — through the data view's
 /// item metadata, which the grid reads for every row it paints. The
 /// grouping extension installs its own provider for group rows, so
