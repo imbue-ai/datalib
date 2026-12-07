@@ -35,7 +35,8 @@ use crate::xmp::{self, XmpFields};
 ///      in one warning on the source instead of carrying one of its own.
 /// v11: a photo's node is of its row's kind and named as its row is.
 /// v12: kinds in Title Case (`Lightroom Photo`).
-pub const RENDER_VERSION: u32 = 12;
+/// v13: camera and lens terms, for `camera:` and `lens:`.
+pub const RENDER_VERSION: u32 = 13;
 
 /// The `time_zone:` term of a photo whose time was read as UTC for want
 /// of a zone.
@@ -234,7 +235,8 @@ fn datalib_node(
 /// above them; the people in it; its rating and its pick flag; its
 /// collections, each by
 /// its name, the sets above it and its whole path; its place names; its
-/// caption, title and Lightroom's own id; `time_zone:unknown` when its
+/// caption, title and Lightroom's own id; its camera and lens, which
+/// `source_photos` keeps typed too; `time_zone:unknown` when its
 /// time was read as UTC. Its location is the row's own
 /// column, which `place:<cell>` reads. Keywords, people and albums are
 /// labels too, so `label:` finds them.
@@ -283,6 +285,8 @@ pub fn terms(photo: &NormalizedPhoto, image: &ImageRow) -> Vec<SearchTerm> {
             .flatten()
             .map(|t| SearchTerm::new(SearchTermKind::Title, t)),
     );
+    out.extend(photo.camera.iter().map(|c| term(SearchTermKind::Camera, c)));
+    out.extend(photo.lens.iter().map(|l| term(SearchTermKind::Lens, l)));
     out.push(SearchTerm::new(
         SearchTermKind::UpstreamId,
         &image.id_global,
@@ -503,6 +507,8 @@ mod tests {
                 vec!["Shore leave".into(), "Risa".into()],
                 vec!["Quick Collection".into()],
             ],
+            camera: Some("Tricorder TR-590".into()),
+            lens: Some("50.0 mm f/1.8".into()),
             ..ImageRow::default()
         };
         let built = build(
@@ -531,6 +537,8 @@ mod tests {
         assert_eq!(of(SearchTermKind::Keyword), ["Places", "Risa"]);
         assert_eq!(of(SearchTermKind::Pictured), ["Deanna Troi"]);
         assert_eq!(of(SearchTermKind::Rating), ["4"]);
+        assert_eq!(of(SearchTermKind::Camera), ["Tricorder TR-590"]);
+        assert_eq!(of(SearchTermKind::Lens), ["50.0 mm f/1.8"]);
         assert_eq!(
             of(SearchTermKind::Collection),
             [

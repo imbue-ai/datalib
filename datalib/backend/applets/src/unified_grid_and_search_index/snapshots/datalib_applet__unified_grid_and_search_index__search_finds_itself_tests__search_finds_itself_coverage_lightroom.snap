@@ -22,6 +22,8 @@ place: its own cell
   checked: tng_lightroom 1
 source:
   checked: tng_lightroom 33
+terms: camera:
+  checked: tng_lightroom 2
 terms: caption:
   checked: tng_lightroom 2
 terms: collection:
@@ -32,6 +34,8 @@ terms: keyword:
   checked: tng_lightroom 7
 terms: label:
   checked: tng_lightroom 18
+terms: lens:
+  checked: tng_lightroom 2
 terms: near:
   checked: tng_lightroom 3
 terms: pictured:

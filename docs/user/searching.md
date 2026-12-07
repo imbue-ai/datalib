@@ -252,6 +252,8 @@ A person is found by the part they played:
 | `comment:` | (not a person) what you wrote a comment on whose words hold the value: `comment:"warp nine"` |
 | `time_zone:` | (not a person) `time_zone:unknown`: a photo whose camera recorded no time zone, in a source that names none (Lightroom's `capture_time_zone`), so its time was read as UTC. The one value it takes |
 | `collection:` (also `album:`) | (not a person) the collections a photo is in: in Lightroom its collections, the Quick Collection, a saved book, slideshow, print or web gallery, and a publish service's collections (Flickr, Hard Drive, …). A collection inside a set answers to its own name, each set's name above it, and its whole path, `"Trips › Japan"`. A smart collection is a saved search, not a list of photos, and is not one |
+| `camera:` | (not a person) the camera model a photo was taken with, as the camera named it: `camera:"Canon EOS R5"` |
+| `lens:` | (not a person) the lens a photo was taken with, as the camera named it: `lens:"50.0 mm f/1.8"` |
 
 The value can be:
 

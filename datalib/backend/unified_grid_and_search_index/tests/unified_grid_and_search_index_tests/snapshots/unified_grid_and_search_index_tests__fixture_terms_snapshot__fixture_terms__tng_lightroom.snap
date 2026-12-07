@@ -89,6 +89,8 @@ expression: source.render()
   collection: Hard Drive › Ship's newsletter
   collection: Quick Collection
   collection: Ship's newsletter
+  camera: Starfleet Holoimager Mk IV
+  lens: Holoimager 50mm
 00000000-0000-8b15-a812-933e52b8f203  Photo
   title: troi_ten_forward.jpg
   label: Away missions › Risa
@@ -122,3 +124,5 @@ expression: source.render()
   pictured: Data
   rating: 4
   collection: Crew portraits
+  camera: Starfleet Holoimager Mk IV
+  lens: Holoimager 50mm

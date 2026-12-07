@@ -92,6 +92,13 @@ pub enum SearchTermKind {
     /// record nor its source's config names a time zone: a Lightroom photo
     /// whose camera recorded none. What `time_zone:unknown` finds it by.
     TimeZone = 23,
+    /// The model of camera that took the row, as its source names it: a
+    /// photo's. What `camera:` finds it by; the photo's typed fields keep
+    /// it too.
+    Camera = 24,
+    /// The lens that took the row, as its source names it: a photo's. What
+    /// `lens:` finds it by.
+    Lens = 25,
 }
 
 impl SearchTermKind {
@@ -137,7 +144,9 @@ impl SearchTermKind {
             | SearchTermKind::Caption
             | SearchTermKind::Keyword
             | SearchTermKind::Pictured
-            | SearchTermKind::Collection => 2,
+            | SearchTermKind::Collection
+            | SearchTermKind::Camera
+            | SearchTermKind::Lens => 2,
             SearchTermKind::Author
             | SearchTermKind::Participant
             | SearchTermKind::Rating
@@ -169,7 +178,9 @@ impl SearchTermKind {
             | SearchTermKind::Rating
             | SearchTermKind::Pick
             | SearchTermKind::TimeZone
-            | SearchTermKind::Collection => false,
+            | SearchTermKind::Collection
+            | SearchTermKind::Camera
+            | SearchTermKind::Lens => false,
         }
     }
 }
@@ -477,6 +488,8 @@ mod tests {
             SearchTermKind::UpstreamId,
             SearchTermKind::Place,
             SearchTermKind::Caption,
+            SearchTermKind::Camera,
+            SearchTermKind::Lens,
         ]
         .into_iter()
         .map(|k| (k, k.code()))
@@ -496,6 +509,8 @@ mod tests {
                 (SearchTermKind::UpstreamId, 15),
                 (SearchTermKind::Place, 16),
                 (SearchTermKind::Caption, 17),
+                (SearchTermKind::Camera, 24),
+                (SearchTermKind::Lens, 25),
             ]
         );
     }

@@ -168,6 +168,8 @@ pub const TERMS_KEYS: &[TermsKey] = &[
         ..plain("comment", &[], &[])
     },
     plain("collection", &["album"], &[Kind::Collection]),
+    plain("camera", &[], &[Kind::Camera]),
+    plain("lens", &[], &[Kind::Lens]),
     // `time_zone:unknown`: a photo read as UTC for want of a zone.
     plain("time_zone", &[], &[Kind::TimeZone]),
 ];
