@@ -719,7 +719,8 @@ mod tests {
             g.matching("email:ann@example.com").await,
             [hit("c-a", "from")]
         );
-        assert_eq!(g.matching("c-b").await, [hit("c-b", "id")]);
+        assert_eq!(g.matching("Bridge").await, [hit("c-b", "title")]);
+        assert_eq!(g.matching("c-b").await, [], "a row's own uuid is no term");
     }
 
     /// A write rewrites the terms of the rows it changed: a value no row

@@ -14,10 +14,10 @@ modified_at:
   checked: tng_lightroom 4
 near: its own cell
   checked: tng_lightroom 1
-pasted: id
-  checked: tng_lightroom 33
 pasted: its document
   checked: tng_lightroom 4
+pasted: its own uuid
+  checked: tng_lightroom 33
 place: its own cell
   checked: tng_lightroom 1
 source:

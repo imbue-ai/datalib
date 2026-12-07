@@ -18,12 +18,10 @@
 #[strum(serialize_all = "snake_case")]
 #[repr(u8)]
 pub enum SearchTermKind {
-    /// The row's own uuid.
-    Id = 1,
+    // 1 was the row's own uuid, which search now finds in `rows` by its
+    // unique index; a code is never given again.
     /// The uuid of something the row is in other than its document, which
-    /// its render supplies: a Notion comment's page. A row inside a
-    /// document answers to the document's own `Id` through the document's
-    /// row.
+    /// its render supplies: a Notion comment's page.
     Container = 2,
     /// The handle of the row's author.
     From = 3,
@@ -121,12 +119,12 @@ impl SearchTermKind {
     }
 
     /// How strongly a match in this kind says the row is the one meant:
-    /// its own id beats its author or addressee, which beat someone
+    /// its upstream id beats its author or addressee, which beat someone
     /// copied or named in it and what contains it, then its title and
     /// labels, and last who wrote or rated it.
     pub fn affinity(self) -> u8 {
         match self {
-            SearchTermKind::Id | SearchTermKind::UpstreamId => 5,
+            SearchTermKind::UpstreamId => 5,
             SearchTermKind::From | SearchTermKind::To | SearchTermKind::About => 4,
             SearchTermKind::Cc
             | SearchTermKind::Bcc
@@ -156,8 +154,7 @@ impl SearchTermKind {
             | SearchTermKind::Cc
             | SearchTermKind::Bcc
             | SearchTermKind::Mention => true,
-            SearchTermKind::Id
-            | SearchTermKind::UpstreamId
+            SearchTermKind::UpstreamId
             | SearchTermKind::Container
             | SearchTermKind::Title
             | SearchTermKind::Author
@@ -178,9 +175,9 @@ impl SearchTermKind {
 }
 
 /// The kinds of term a row inside a document answers to through the
-/// document's own row, where they are stored once: the document's id and
-/// its title. Every other kind is the row's own.
-pub const FROM_THE_DOCUMENT: &[SearchTermKind] = &[SearchTermKind::Id, SearchTermKind::Title];
+/// document's own row, where they are stored once: its title. Every other
+/// kind is the row's own.
+pub const FROM_THE_DOCUMENT: &[SearchTermKind] = &[SearchTermKind::Title];
 
 /// The columns of a `datalib_nodes` row its terms come from.
 #[derive(Debug, Clone, Default, PartialEq, Eq, sqlx::FromRow)]
@@ -215,10 +212,7 @@ impl SearchTermSource {
 /// with dashes, so a lookup is one comparison however it was typed or
 /// written; anything else as it is.
 pub fn stored_value(kind: SearchTermKind, value: &str) -> String {
-    let id = matches!(
-        kind,
-        SearchTermKind::Id | SearchTermKind::UpstreamId | SearchTermKind::Container
-    );
+    let id = matches!(kind, SearchTermKind::UpstreamId | SearchTermKind::Container);
     id.then(|| datalib_uuid_text::canonical(value))
         .flatten()
         .unwrap_or_else(|| value.to_string())
@@ -276,8 +270,7 @@ pub fn search_terms_of(row: &SearchTermSource) -> Vec<SearchTerm> {
         .as_deref()
         .filter(|id| datalib_uuid_text::canonical(id).is_some());
     let title = row.name.as_deref().filter(|_| inside.is_none());
-    let candidates = std::iter::once((SearchTermKind::Id, Some(row.uuid.as_str())))
-        .chain(std::iter::once((SearchTermKind::UpstreamId, upstream_id)))
+    let candidates = std::iter::once((SearchTermKind::UpstreamId, upstream_id))
         .chain(std::iter::once((
             SearchTermKind::From,
             row.author_handle.as_deref(),
@@ -304,7 +297,7 @@ pub fn search_terms_of(row: &SearchTermSource) -> Vec<SearchTerm> {
 /// is part of the shape of the grid's tables in the grid index, which a
 /// build that moves it fills again, so change it whenever either changes. A kind a render
 /// starts to supply needs no change: it arrives as its rows are written.
-pub const TERMS_SHAPE: &str = "15";
+pub const TERMS_SHAPE: &str = "16";
 
 /// The search terms' tables in the grid index, dictionary-encoded: each grid row once in
 /// `rows`, each distinct value once in `vals`, and a term is three
@@ -366,17 +359,13 @@ mod tests {
             .collect()
     }
 
-    /// A message's document and title are its document's, stored once on
-    /// the document's row.
+    /// A message's title is its document's, stored once on the document's
+    /// row.
     #[test]
-    fn a_message_answers_to_its_id_and_its_author() {
+    fn a_message_answers_to_its_author() {
         assert_eq!(
             pairs(&search_terms_of(&row())),
-            [
-                ("id", "m-1"),
-                ("from", "email:ann@example.com"),
-                ("author", "Ann"),
-            ]
+            [("from", "email:ann@example.com"), ("author", "Ann")]
         );
         let document = SearchTermSource {
             uuid: "c-1".into(),
@@ -428,11 +417,8 @@ mod tests {
                 ..row()
             };
             assert_eq!(
-                pairs(&search_terms_of(&page))[..2],
-                [
-                    ("id", "m-1"),
-                    ("upstream_id", "b1d6e000-1701-4d00-8000-000000000001")
-                ],
+                pairs(&search_terms_of(&page))[..1],
+                [("upstream_id", "b1d6e000-1701-4d00-8000-000000000001")],
                 "{written}"
             );
         }
@@ -443,21 +429,21 @@ mod tests {
         assert_eq!(search_terms_of(&period), search_terms_of(&row()));
     }
 
-    /// A conversation's own row is its conversation and its document: one
-    /// id, not three.
+    /// Text unique to one row is no term: a row's own uuid and its
+    /// document's are found by the `rows` table's indexes instead.
     #[test]
-    fn a_document_row_is_not_its_own_container() {
-        let doc = SearchTermSource {
+    fn no_term_holds_a_rows_own_uuid_or_its_documents() {
+        let document = SearchTermSource {
             uuid: "c-1".into(),
             ..row()
         };
-        let terms = search_terms_of(&doc);
-        assert_eq!(
-            terms.iter().filter(|t| t.value == "c-1").count(),
-            1,
-            "{terms:?}"
-        );
-        assert_eq!(terms[0].kind, SearchTermKind::Id);
+        for source in [row(), document] {
+            let terms = search_terms_of(&source);
+            assert!(
+                !terms.iter().any(|t| t.value == "m-1" || t.value == "c-1"),
+                "{terms:?}"
+            );
+        }
     }
 
     #[test]
@@ -479,7 +465,6 @@ mod tests {
     #[test]
     fn the_codes_are_the_ones_files_hold() {
         let codes: Vec<(SearchTermKind, u8)> = [
-            SearchTermKind::Id,
             SearchTermKind::Container,
             SearchTermKind::From,
             SearchTermKind::Title,
@@ -499,7 +484,6 @@ mod tests {
         assert_eq!(
             codes,
             [
-                (SearchTermKind::Id, 1),
                 (SearchTermKind::Container, 2),
                 (SearchTermKind::From, 3),
                 (SearchTermKind::Title, 4),

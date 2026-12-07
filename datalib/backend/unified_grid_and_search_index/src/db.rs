@@ -266,7 +266,8 @@ fn text_clause<C>(set: &str, pk: &str, term: &FilterTerm<C>) -> (String, Vec<Str
 
 /// The rows that name `term`'s id or handle, whole and case-blind, in any
 /// of their terms or, as one of [`FROM_THE_DOCUMENT`], in their
-/// document's; or with `-`, do not.
+/// document's; and for a uuid, the row it is and every row of the document
+/// it is, read off `rows`' own indexes; or with `-`, none of these.
 /// Both spellings are asked for, as a person key asks: the handle, and the
 /// address as typed, which an author with no handle is filed under. A
 /// number is asked for without its country code too, as a card may have it.
@@ -279,14 +280,24 @@ fn names_clause<C>(set: &str, term: &FilterTerm<C>) -> (String, Vec<String>) {
     }
     let any = vec!["value = ? COLLATE NOCASE"; values.len()].join(" OR ");
     let named = format!("t.val_id IN (SELECT val_id FROM vals WHERE {any})");
+    let mut bound: Vec<String> = values.iter().chain(&values).cloned().collect();
+    let by_uuid = match datalib_uuid_text::at_end(&term.value) {
+        Some(uuid) => {
+            bound.extend([uuid.clone(), uuid]);
+            " UNION SELECT row_id FROM rows WHERE uuid = ? \
+             UNION SELECT r.row_id FROM rows d JOIN rows r ON r.doc_row_id = d.row_id \
+             WHERE d.uuid = ?"
+        }
+        None => "",
+    };
     (
         format!(
             "{set}rowid {not}IN (SELECT t.row_id FROM terms t WHERE {named} \
              UNION SELECT r.row_id FROM terms t JOIN rows r ON r.doc_row_id = t.row_id \
-             WHERE t.kind IN ({}) AND {named})",
+             WHERE t.kind IN ({}) AND {named}{by_uuid})",
             codes(FROM_THE_DOCUMENT)
         ),
-        values.iter().chain(&values).cloned().collect(),
+        bound,
     )
 }
 
@@ -772,20 +783,26 @@ mod tests {
         assert_eq!(params, ["1701d000-abcd-4e00-a000-0000000000ef"; 2]);
     }
 
-    /// A pasted id reaches a document's rows through the document's own
-    /// row, which alone holds its id and title; every other kind only
-    /// names the row that holds it.
+    /// A pasted uuid keeps its row and its document's rows through `rows`,
+    /// which no term repeats; a value in a term keeps the row that holds
+    /// it, and a document's title the document's rows.
     #[test]
-    fn a_pasted_id_reaches_a_documents_rows_through_its_row() {
-        let (sql, params) = build_where(&parse_query("00000000-0000-4000-8000-0000000000e0"));
+    fn a_pasted_id_reaches_its_row_and_its_documents_rows_through_rows() {
+        let uuid = "00000000-0000-4000-8000-0000000000e0";
+        let (sql, params) = build_where(&parse_query(uuid));
         assert_eq!(
             sql,
             " WHERE rowid IN (SELECT t.row_id FROM terms t WHERE t.val_id IN \
              (SELECT val_id FROM vals WHERE value = ? COLLATE NOCASE) \
              UNION SELECT r.row_id FROM terms t JOIN rows r ON r.doc_row_id = t.row_id \
-             WHERE t.kind IN (1, 4) AND t.val_id IN \
-             (SELECT val_id FROM vals WHERE value = ? COLLATE NOCASE))"
+             WHERE t.kind IN (4) AND t.val_id IN \
+             (SELECT val_id FROM vals WHERE value = ? COLLATE NOCASE) \
+             UNION SELECT row_id FROM rows WHERE uuid = ? \
+             UNION SELECT r.row_id FROM rows d JOIN rows r ON r.doc_row_id = d.row_id \
+             WHERE d.uuid = ?)"
         );
-        assert_eq!(params.len(), 2);
+        assert_eq!(params, [uuid; 4]);
+        let (handle, _) = build_where(&parse_query("ann@example.com"));
+        assert!(!handle.contains("FROM rows WHERE uuid"), "{handle}");
     }
 }

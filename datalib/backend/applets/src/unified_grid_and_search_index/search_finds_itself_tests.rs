@@ -725,6 +725,22 @@ async fn by_each_id_pasted(f: Arc<Fixture>) -> Findings {
                 .checked("pasted: its document", &f.source_of(uuid));
         }
     }
+    // A row answers to its own uuid, which no term holds: read from the
+    // column too.
+    for uuid in values_of(&f.root, "uuid").await.into_keys() {
+        if datalib_unified_grid_and_search_index::query::identifier(&uuid).is_none() {
+            continue;
+        }
+        let got = every_uuid(&s, &uuid, None).await;
+        if !got.iter().any(|r| r.uuid == uuid) {
+            found
+                .failures
+                .push(format!("`{uuid}` pasted (its own row) missed it"));
+        }
+        found
+            .coverage
+            .checked("pasted: its own uuid", &f.source_of(&uuid));
+    }
     found
 }
 

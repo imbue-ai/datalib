@@ -6131,16 +6131,18 @@ mod source_cursor_tests {
         let td = tempdir().unwrap();
         let root = td.path();
         let pool = index_pool(root).await;
-        render(
-            root,
-            "src",
-            &[doc("src", "md-1", "a"), doc("src", "md-2", "b")],
-        );
+        // A title is a term, so each document has one to write.
+        let titled = |uuid: &str, text: &str| {
+            let mut d = doc("src", uuid, text);
+            d.rows[0].name = Some(format!("Log {uuid}"));
+            d
+        };
+        render(root, "src", &[titled("md-1", "a"), titled("md-2", "b")]);
         let first = build_grid_index(&pool, root, |_: &str| {}, None)
             .await
             .unwrap();
 
-        render(root, "src", &[doc("src", "md-2", "b, changed")]);
+        render(root, "src", &[titled("md-2", "b, changed")]);
         test_sql!("DELETE FROM source_cursors")
             .query()
             .execute(&pool)

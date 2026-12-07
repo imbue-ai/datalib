@@ -45,10 +45,6 @@ impl Source {
         for FiledRow { uuid, kind, terms } in &self.rows {
             writeln!(out, "{uuid}  {kind}").unwrap();
             for (term_kind, value) in terms {
-                // The row's own id is the line above.
-                if *term_kind == SearchTermKind::Id && value == uuid {
-                    continue;
-                }
                 writeln!(out, "  {}: {value}", term_kind.as_str()).unwrap();
             }
         }

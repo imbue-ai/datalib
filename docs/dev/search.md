@@ -34,8 +34,12 @@ the `unified_grid_and_search_index` step alone:
 - `datalib_nodes`: one wide row per thing the grid can show, each node of the
   tree among them, with its indexes.
 - `rows`: the same rows, narrow: each one's row id, uuid and document.
+  A uuid typed as it is keeps its row and its document's rows off
+  `rows`' own indexes, its unique `uuid` and `rows_by_doc`: no term
+  holds a row's own uuid, which is text no other row shares.
 - `terms`, `vals`, `names` and their full-text tables: who and what each
-  row names, for `from:`, `label:` and an id or address typed as it is.
+  row names, for `from:`, `label:` and an address or an upstream id
+  typed as it is.
 - `row_people`: each person a row's `people` names, with the name it
   showed beside them. A row's author is on the row itself
   (`datalib_nodes.author`, `author_handle`), read through
@@ -44,8 +48,9 @@ the `unified_grid_and_search_index` step alone:
   `term_kinds` gives the word for each number in `terms.kind`
   (`SearchTermKind`), and `edge_kinds` the word for each in
   `edges.kind`. A number missing from `term_kinds` was given once and
-  retired, and is never given again: 5 was a name the row showed (its
-  channel, its account), which the nodes above the row now hold.
+  retired, and is never given again: 1 was the row's own uuid, which
+  `rows` holds, and 5 a name the row showed (its channel, its account),
+  which the nodes above the row now hold.
 - `search_fts`, `search_sections`, `search_documents`: the keyword index.
   One row per *piece* of a document, a message or a stretch of a page; the
   postings and where each piece falls, never the text.
