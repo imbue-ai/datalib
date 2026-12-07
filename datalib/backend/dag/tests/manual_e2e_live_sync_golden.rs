@@ -129,7 +129,10 @@ const ROW_COUNT_ONLY_STEPS: &[(&str, &str)] = &[
 ///   Linear's lists of people, teams, states, labels, statuses and
 ///   initiatives are the same: read whole whatever projects are chosen.
 ///   So are Discord's channels, threads and roles of a server, whatever
-///   channels are chosen.
+///   channels are chosen, and Slack's custom emoji: every emoji the
+///   workspace has, and in its blob store every emoji's image beside the
+///   few files the test channel's messages carry. `slack_attachments`
+///   still names each of those files' blob by its hash.
 /// - A sensor series (`airvisual_samples`, `garmin_daily`) is thousands
 ///   of rows whose values the provider's own fixtures pin; here the
 ///   count says the step read the files, and the rendered plots say
@@ -152,6 +155,12 @@ const ROW_COUNT_ONLY_TABLES: &[(&str, &str)] = &[
     ("tiny-slack", "channels_bookkeeping"),
     ("tiny-slack", "users"),
     ("tiny-slack", "users_bookkeeping"),
+    ("tiny-slack", "custom_emoji"),
+    ("tiny-slack", "custom_emoji_bookkeeping"),
+    ("tiny-slack", "custom_emoji_images"),
+    ("tiny-slack", "custom_emoji_images_bookkeeping"),
+    ("tiny-slack", "cas_objects"),
+    ("tiny-slack", "refs"),
     ("linear", "users"),
     ("linear", "users_bookkeeping"),
     ("linear", "teams"),
