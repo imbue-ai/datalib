@@ -254,14 +254,17 @@ gc = false           # collect unreachable chunks each run: a smaller store,
 [steps.params.library]
 path = "~/Pictures/Photos Library.photoslibrary"
 
-# Apple Photos renders no documents: query the raw store with
-# `datalib-doltlite`. This step counts its photos for the Manage screen.
+# Apple Photos' render writes no markdown: it puts a grid row per photo
+# and video in the grid, and is what the photos applet draws from. The
+# applet finds each photo's pictures in the library named here.
 [[steps]]
 id = "apple_photos/render_markdown"
 command = "datalib-step run render_markdown apple_photos"
 network = "none"
 inputs = ["apple_photos/ingest"]
 reads = "pinned"
+[steps.params]
+library_path = "~/Pictures/Photos Library.photoslibrary"
 
 # --- baby_connect by `api` ----------------------------------------------
 

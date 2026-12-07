@@ -4,7 +4,8 @@
 //! own previews, looked up when asked, else the original when a browser
 //! can draw it, and the answer says which. It never reads a source's raw
 //! store. Where Lightroom keeps its previews:
-//! `etl/providers/lightroom/INGEST.md` § "The previews".
+//! `etl/providers/lightroom/INGEST.md` § "The previews"; where Photos
+//! keeps its own: [`pictures::apple_photos_pictures`].
 
 mod pictures;
 
@@ -245,15 +246,31 @@ async fn one(
         .await
         .map_err(ours)?
         .ok_or_else(|| not_found(format!("no photo {uuid}")))?;
-    let render = datalib_lightroom_previews::current_render(&photo.pictures)
-        .await
-        .map_err(ours)?;
+    let previews = match &photo.pictures {
+        Pictures::Lightroom { .. } => datalib_lightroom_previews::current_render(&photo.pictures)
+            .await
+            .map_err(ours)?
+            .map(|r| {
+                json!({
+                    "long_edges": r.levels.iter().map(|l| l.long_edge).collect::<Vec<_>>(),
+                })
+            }),
+        Pictures::ApplePhotos { .. } => {
+            let mut drawn = None;
+            for path in apple_photos_drawn(&photo, Size::Thumb) {
+                if tokio::fs::try_exists(&path).await.unwrap_or(false) {
+                    drawn = Some(json!({}));
+                    break;
+                }
+            }
+            drawn
+        }
+    };
     let original = original_file(&photo).await;
     Ok(Json(json!({
         "photo": photo,
-        "previews": render.as_ref().map(|r| json!({
-            "long_edges": r.levels.iter().map(|l| l.long_edge).collect::<Vec<_>>(),
-        })),
+        "previews_by": previews_by(&photo.pictures),
+        "previews": previews,
         "original": original.as_ref().map(|(path, content_type)| json!({
             "path": path,
             "content_type": content_type,
@@ -264,13 +281,44 @@ async fn one(
 
 // ── The pictures ─────────────────────────────────────────────────────────
 
+/// The program whose previews a photo's pictures are, as a person knows it.
+fn previews_by(pictures: &Pictures) -> &'static str {
+    match pictures {
+        Pictures::Lightroom { .. } => "Lightroom",
+        Pictures::ApplePhotos { .. } => "Photos",
+    }
+}
+
+/// The pictures Photos drew of an Apple Photos photo, best first for
+/// `size`; none for another source's, or with no library configured.
+fn apple_photos_drawn(photo: &NormalizedPhoto, size: Size) -> Vec<PathBuf> {
+    let Pictures::ApplePhotos {
+        library: Some(library),
+        directory,
+        uuid,
+    } = &photo.pictures
+    else {
+        return Vec::new();
+    };
+    pictures::apple_photos_pictures(Path::new(library), directory, uuid, size)
+        .into_iter()
+        .filter_map(|p| match p {
+            pictures::ApplePicture::Drawn(path) => Some(path),
+            pictures::ApplePicture::Original => None,
+        })
+        .collect()
+}
+
 /// The original that is on disk, with the type its bytes say.
 async fn original_file(photo: &NormalizedPhoto) -> Option<(PathBuf, Option<&'static str>)> {
-    let Pictures::Lightroom { catalog, .. } = &photo.pictures;
+    let catalog = match &photo.pictures {
+        Pictures::Lightroom { catalog, .. } => catalog.as_deref(),
+        Pictures::ApplePhotos { .. } => None,
+    };
     let candidates = pictures::original_candidates(
         photo.original.absolute.as_deref(),
         photo.original.relative_to_catalog.as_deref(),
-        catalog.as_deref().map(Path::new),
+        catalog.map(Path::new),
     );
     for path in candidates {
         if let Ok(mut file) = tokio::fs::File::open(&path).await {
@@ -298,6 +346,31 @@ async fn image(
         .await
         .map_err(ours)?
         .ok_or_else(|| not_found(format!("no photo {uuid}")))?;
+    if let Pictures::ApplePhotos {
+        library: Some(library),
+        directory,
+        uuid: zuuid,
+    } = &photo.pictures
+    {
+        let order = pictures::apple_photos_pictures(Path::new(library), directory, zuuid, q.size);
+        for at in order {
+            match at {
+                pictures::ApplePicture::Drawn(path) => {
+                    if let Ok(bytes) = tokio::fs::read(&path).await {
+                        let etag = format!("\"{}\"", blake3_hex(&bytes));
+                        return Ok(picture(bytes, "preview", &etag, &headers));
+                    }
+                }
+                pictures::ApplePicture::Original => {
+                    if let Some((path, Some(ct))) = original_file(&photo).await {
+                        if ct.starts_with("image/") && pictures::drawable(ct) {
+                            return whole_original(&path, &headers).await;
+                        }
+                    }
+                }
+            }
+        }
+    }
     let render = datalib_lightroom_previews::current_render(&photo.pictures)
         .await
         .map_err(ours)?;
@@ -314,16 +387,11 @@ async fn image(
             }
         }
     }
-    let why_no_preview = "Lightroom has no preview of it";
+    let why_no_preview = format!("{} has no preview of it", previews_by(&photo.pictures));
     match original_file(&photo).await {
         Some((path, Some(ct))) if ct.starts_with("image/") && pictures::drawable(ct) => {
             tracing::warn!(photo = %uuid, path = %path.display(), "no preview; serving the original");
-            let bytes = tokio::fs::read(&path)
-                .await
-                .with_context(|| format!("read {}", path.display()))
-                .map_err(ours)?;
-            let etag = format!("\"{}\"", blake3_hex(&bytes));
-            Ok(picture(bytes, "original", &etag, &headers))
+            whole_original(&path, &headers).await
         }
         Some((path, ct)) => Err(not_found(format!(
             "{why_no_preview}, and its original {} is {}, which a browser does not draw",
@@ -334,6 +402,16 @@ async fn image(
             "{why_no_preview}, and its original is not on this computer"
         ))),
     }
+}
+
+/// An original drawn whole, as a picture.
+async fn whole_original(path: &Path, headers: &HeaderMap) -> Result<Response, ApiError> {
+    let bytes = tokio::fs::read(path)
+        .await
+        .with_context(|| format!("read {}", path.display()))
+        .map_err(ours)?;
+    let etag = format!("\"{}\"", blake3_hex(&bytes));
+    Ok(picture(bytes, "original", &etag, headers))
 }
 
 /// A preview as Lightroom shows it: its stored pixels, told how to turn.
@@ -485,6 +563,7 @@ mod tests {
             exposure: Exposure::default(),
             rating: None,
             pick: None,
+            favorite: false,
             color_label: None,
             keywords: Vec::new(),
             people: Vec::new(),
@@ -567,5 +646,77 @@ mod tests {
                 assert!(msg.contains("holodeck-3"), "{msg}");
             }
         }
+    }
+
+    /// An Apple Photos photo is drawn from the pictures Photos keeps in
+    /// its library: a thumbnail from the small one, a full view from the
+    /// original, and either from Photos' drawing of an edit once there is
+    /// one.
+    #[tokio::test]
+    async fn an_apple_photos_photo_is_drawn_from_its_library() {
+        let root = tempfile::tempdir().unwrap();
+        let library = root.path().join("Tng.photoslibrary");
+        let file = |rel: &str, bytes: &[u8]| {
+            let path = library.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, bytes).unwrap();
+        };
+        let jpeg = |what: &str| [&[0xFF, 0xD8, 0xFF][..], what.as_bytes()].concat();
+        file("originals/1/1A2B.jpeg", &jpeg("original"));
+        file(
+            "resources/derivatives/masters/1/1A2B_4_5005_c.jpeg",
+            &jpeg("small"),
+        );
+        let photo = NormalizedPhoto {
+            source_id: "ap".into(),
+            original: datalib_photo_schema::Original {
+                absolute: Some(library.join("originals/1/1A2B.jpeg").display().to_string()),
+                relative_to_catalog: None,
+            },
+            pictures: Pictures::ApplePhotos {
+                library: Some(library.display().to_string()),
+                directory: "1".into(),
+                uuid: "1A2B".into(),
+            },
+            ..ten_forward()
+        };
+        let json = serde_json::to_string(&photo).unwrap();
+        index_photo(root.path(), "ten-forward", &json, "2369-04-01T00:00:00Z").await;
+
+        let state = || State(Arc::new(root.path().to_path_buf()));
+        let drawn = |size: Size| async move {
+            let Ok(response) = image(
+                state(),
+                UrlPath("ten-forward".to_string()),
+                Query(ImageQuery { size }),
+                HeaderMap::new(),
+            )
+            .await
+            else {
+                panic!("no picture at {size:?}");
+            };
+            let from = response.headers()[IMAGE_FROM].to_str().unwrap().to_string();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            (from, String::from_utf8_lossy(&body[3..]).into_owned())
+        };
+        assert_eq!(drawn(Size::Thumb).await, ("preview".into(), "small".into()));
+        assert_eq!(
+            drawn(Size::Full).await,
+            ("original".into(), "original".into())
+        );
+        let Ok(Json(one_body)) = one(state(), UrlPath("ten-forward".to_string())).await else {
+            panic!("no photo");
+        };
+        assert_eq!(one_body["previews_by"], "Photos");
+        assert!(!one_body["previews"].is_null(), "{one_body}");
+
+        file("resources/derivatives/1/1A2B_1_105_c.jpeg", &jpeg("edited"));
+        assert_eq!(
+            drawn(Size::Thumb).await,
+            ("preview".into(), "edited".into())
+        );
+        assert_eq!(drawn(Size::Full).await, ("preview".into(), "edited".into()));
     }
 }

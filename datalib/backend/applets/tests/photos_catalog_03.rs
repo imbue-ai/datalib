@@ -47,6 +47,7 @@ fn photo(uuid: &str, id_local: i64, original: &str) -> NormalizedPhoto {
         exposure: Exposure::default(),
         rating: None,
         pick: None,
+        favorite: false,
         color_label: None,
         keywords: Vec::new(),
         people: Vec::new(),
