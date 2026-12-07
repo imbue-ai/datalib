@@ -16,7 +16,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use datalib_embedder::{Device, Embedder};
 use datalib_etl::progress::Progress;
 use datalib_etl::stop::StopFlag;
-use datalib_etl_render::indexed_markdown::{self, index_key, IndexedMarkdownStore};
+use datalib_etl_render::indexed_markdown::{self, IndexedMarkdownStore};
 use datalib_runtime::layout;
 #[cfg(test)]
 use datalib_search_index::text::{self, Piece, INDEX_TEXT_VERSION};
@@ -178,16 +178,13 @@ async fn keyword_pass(
     if reading.is_some() && index.read_at(group).await? == reading {
         return Ok(done);
     }
-    let rows = match &store {
+    let keys = match &store {
         None => BTreeMap::new(),
         Some(store) => {
             let store = Arc::clone(store);
-            let rows = tokio::task::spawn_blocking(move || store.document_rows())
+            tokio::task::spawn_blocking(move || store.index_keys())
                 .await
-                .context("render store read panicked")??;
-            rows.into_iter()
-                .map(|r| (r.document_uuid.clone(), r))
-                .collect()
+                .context("render store read panicked")??
         }
     };
     // The commit the last pass read is cleared first, so a pass cut short
@@ -195,10 +192,10 @@ async fn keyword_pass(
     index.set_read_at(group, None).await?;
     let indexed = index.indexed(group).await?;
     let mut current: BTreeMap<String, IndexKey> = BTreeMap::new();
-    for (uuid, row) in &rows {
-        match index_key(row) {
+    for (uuid, key) in keys {
+        match key {
             Some(key) => {
-                current.insert(uuid.clone(), key);
+                current.insert(uuid, key);
             }
             None => done.left_for_next_pass += 1,
         }
@@ -1347,6 +1344,65 @@ mod tests {
             }
         );
         assert_eq!(indexed(root).await.keys().collect::<Vec<_>>(), ["d-tea"]);
+    }
+
+    /// A document's indexed text names the places it sits in, so a
+    /// document moved into a folder, or whose folder is renamed, is put
+    /// again though its rendering did not change.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_document_that_moves_is_put_again() {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        let put_place = |name: &str| {
+            let store = IndexedMarkdownStore::open(&render_root_of(root, GROUP)).unwrap();
+            store
+                .put_nodes(&[datalib_etl_render::grid_index::RenderedNode::new(
+                    datalib_schema::data_nodes::DataNodeRow::new(
+                        "bridge",
+                        GROUP,
+                        datalib_schema::kinds::Kind::new("Folder"),
+                    )
+                    .named(Some(name.to_string()))
+                    .place(),
+                    Provider::Test,
+                    "Test",
+                    "folders",
+                    1,
+                )])
+                .unwrap();
+            store.commit("test").unwrap();
+            store.close();
+        };
+        let tea = rendered_doc("d-tea", thread("Tea, Earl Grey"));
+        commit(root, std::slice::from_ref(&tea), &[]);
+        put_place("Bridge");
+        update(root).await;
+        let at_top = indexed(root).await["d-tea"].clone();
+
+        let mut moved = tea.clone();
+        moved.rows[0].parent_uuid = Some("bridge".into());
+        moved.rows[0].place_uuid = Some("bridge".into());
+        commit(root, std::slice::from_ref(&moved), &[]);
+        assert_eq!(
+            update(root).await,
+            Done {
+                put: 1,
+                ..Done::default()
+            }
+        );
+        let on_bridge = indexed(root).await["d-tea"].clone();
+        assert_ne!(on_bridge, at_top);
+
+        put_place("Main bridge");
+        assert_eq!(
+            update(root).await,
+            Done {
+                put: 1,
+                ..Done::default()
+            }
+        );
+        assert_ne!(indexed(root).await["d-tea"], on_bridge);
+        assert_eq!(update(root).await, Done::default(), "nothing changed");
     }
 
     /// A render store an older build wrote has neither a document's hash
