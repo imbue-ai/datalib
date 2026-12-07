@@ -9,6 +9,13 @@ meaning into it is here (`src/render/parse.rs`):
   Google Chat); a thread on no known network, such as a Beeper `$space`,
   is no room. The render step's `networks` param keeps only the rooms of
   the networks it names, and every network when unset.
+- **An account** is a room's `accountID`, and a place in the Library
+  tree under the source (`Beeper Account`, found by `account:`); each of
+  its chats sits in it. It is named for its network, and where the
+  source holds two accounts on one network, for the login after the
+  bridge's name too (`Slack T1701D-U0PICARD`). The accounts are one
+  render unit, `accounts`, that reads `threads` whole
+  (`src/render/accounts.rs`).
 - **A message** is an `mx_room_messages` row. Its type is Beeper's own
   (`TEXT`, `IMAGE`, `FILE`, `HIDDEN`, …); its text is `text_content`, or
   the `text` in its `message` JSON.
