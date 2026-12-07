@@ -5,7 +5,7 @@
 //! 1. a Lightroom photo's own preview (`source_photos`), read through
 //!    `datalib_lightroom_previews`;
 //! 2. an image a message or a note carries (`row_images`), read from the
-//!    blob store that keeps it.
+//!    blob store that keeps it, or from the stored email it is a part of.
 //!
 //! Each one's render, size and turn are filed in the inference cache with
 //! the hash of what was handed the model
@@ -24,6 +24,7 @@ use datalib_etl::stop::StopFlag;
 use datalib_lightroom_previews::{Previews, Render};
 use datalib_photo_schema::Pictures;
 use datalib_runtime::layout;
+use datalib_schema::row_images::PartOf;
 use datalib_search_index::{FiledImage, InferenceCache, PictureKey, OWN_PICTURE};
 use datalib_sql::sql;
 use datalib_step_protocol::problems::{Outcome, Reason, ScopeKind, Stage};
@@ -87,8 +88,19 @@ impl Listed {
 enum Where {
     /// A Lightroom photo's own previews.
     Lightroom(Pictures),
-    /// A row of the blob store of `step` (`<group>/<function>`).
-    Blob { step: String, blake3: String },
+    /// A blob store's.
+    Blob(Kept),
+}
+
+/// A picture a blob store keeps: a row of its own, or a part of a message
+/// it keeps (an email's).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Kept {
+    /// The step whose store it is: `<group>/<function>`.
+    step: String,
+    /// The BLAKE3 of its bytes.
+    blake3: String,
+    part_of: Option<PartOf>,
 }
 
 /// What the run found and did.
@@ -498,13 +510,10 @@ impl BlobStores {
         }
     }
 
-    /// The bytes `step`'s store keeps under `blake3`, `None` when it keeps
-    /// none or there is no store.
-    async fn get(
-        &mut self,
-        step: &str,
-        blake3: &str,
-    ) -> Result<Option<datalib_blob_store::Stored>> {
+    /// The bytes `kept` names, `None` when its store keeps none, or no
+    /// message with that part, or there is no store.
+    async fn bytes(&mut self, kept: &Kept) -> Result<Option<Vec<u8>>> {
+        let step = kept.step.as_str();
         if !self.open.contains_key(step) {
             let path = self.root.join(step).join(datalib_blob_store::BLOBS_DB);
             if !path.exists() {
@@ -513,7 +522,14 @@ impl BlobStores {
             let pool = datalib_blob_store::open_reader(&path).await?;
             self.open.insert(step.to_string(), pool);
         }
-        datalib_blob_store::get(&self.open[step], blake3).await
+        let pool = &self.open[step];
+        let stored = match &kept.part_of {
+            None => datalib_blob_store::get(pool, &kept.blake3).await?,
+            Some(p) => datalib_blob_store::get_ref(pool, &p.edge, &p.message)
+                .await?
+                .and_then(|message| datalib_blob_store::part_of(&message, &kept.blake3)),
+        };
+        Ok(stored.map(|s| s.bytes))
     }
 
     async fn close(self) {
@@ -559,8 +575,8 @@ enum Picture {
         level: datalib_lightroom_previews::Level,
         orientation: u16,
     },
-    /// A row of a blob store.
-    Blob { step: String, blake3: String },
+    /// A blob store's.
+    Blob(Kept),
     /// There is none to read, and why.
     Missing(String),
 }
@@ -578,7 +594,7 @@ impl Picture {
                 "lightroom:{}-{}-{}-{orientation}",
                 render.uuid, render.digest, level.long_edge
             ),
-            Picture::Blob { blake3, .. } => format!("blob:{blake3}"),
+            Picture::Blob(kept) => format!("blob:{}", kept.blake3),
             Picture::Missing(_) => NO_PICTURE.to_string(),
         }
     }
@@ -596,12 +612,7 @@ impl Picture {
                 *orientation,
                 datalib_lightroom_previews::bytes(render, *level).await?,
             ),
-            Picture::Blob { step, blake3 } => blob_read(
-                self.words(),
-                step,
-                blake3,
-                blobs.get(step, blake3).await?.map(|s| s.bytes),
-            ),
+            Picture::Blob(kept) => blob_read(self.words(), kept, blobs.bytes(kept).await?),
             Picture::Missing(why) => Read::Unread {
                 why: why.clone(),
                 render: NO_PICTURE.into(),
@@ -625,10 +636,20 @@ fn preview_read(render: String, long_edge: i64, orientation: u16, bytes: Option<
 
 /// A blob's bytes, `None` when its store holds none. A blob it does not
 /// hold is filed as [`NO_PICTURE`], so the next run looks for it again.
-fn blob_read(render: String, step: &str, blake3: &str, bytes: Option<Vec<u8>>) -> Read {
+fn blob_read(render: String, kept: &Kept, bytes: Option<Vec<u8>>) -> Read {
+    let Kept {
+        step,
+        blake3,
+        part_of,
+    } = kept;
     match bytes {
         None => Read::Unread {
-            why: format!("{step}'s blob store holds no bytes under {blake3}"),
+            why: match part_of {
+                None => format!("{step}'s blob store holds no bytes under {blake3}"),
+                Some(PartOf { edge, message }) => format!(
+                    "{step}'s blob store holds no message {edge}/{message} with a part {blake3}"
+                ),
+            },
             render: NO_PICTURE.into(),
         },
         Some(bytes) if bytes.len() < MIN_BLOB_BYTES => Read::TooSmall,
@@ -644,12 +665,7 @@ fn blob_read(render: String, step: &str, blake3: &str, bytes: Option<Vec<u8>>) -
 fn picture_of(item: &Listed, renders: &Renders) -> Option<Picture> {
     let pictures = match &item.at {
         Where::Lightroom(pictures) => pictures,
-        Where::Blob { step, blake3 } => {
-            return Some(Picture::Blob {
-                step: step.clone(),
-                blake3: blake3.clone(),
-            })
-        }
+        Where::Blob(kept) => return Some(Picture::Blob(kept.clone())),
     };
     let Pictures::Lightroom {
         catalog,
@@ -697,7 +713,7 @@ async fn current_renders(listed: &[Listed]) -> Result<(Renders, Vec<String>)> {
         .iter()
         .filter_map(|p| match &p.at {
             Where::Lightroom(Pictures::Lightroom { catalog, .. }) => catalog.as_deref(),
-            Where::Blob { .. } => None,
+            Where::Blob(_) => None,
         })
         .collect();
     let mut renders = Renders::new();
@@ -763,7 +779,7 @@ async fn photos_of(pool: &sqlx::SqlitePool, group: &str) -> Result<Vec<Listed>> 
 async fn carried_by_rows(pool: &sqlx::SqlitePool, group: &str) -> Result<Vec<Listed>> {
     let rows = sql!(
         "step.embed_images.list_row_images_of_source",
-        "SELECT row_uuid, blake3, document_uuid, blob_step \
+        "SELECT row_uuid, blake3, document_uuid, blob_step, message_edge, message_ref \
            FROM row_images INDEXED BY row_images_by_source WHERE source_id = ? \
           ORDER BY blake3, row_uuid"
     )
@@ -780,10 +796,14 @@ async fn carried_by_rows(pool: &sqlx::SqlitePool, group: &str) -> Result<Vec<Lis
                 node_uuid: r.get("row_uuid"),
                 picture: blake3.clone(),
                 document_uuid: r.get("document_uuid"),
-                at: Where::Blob {
+                at: Where::Blob(Kept {
                     step: r.get("blob_step"),
+                    part_of: match (r.get("message_edge"), r.get("message_ref")) {
+                        (Some(edge), Some(message)) => Some(PartOf { edge, message }),
+                        _ => None,
+                    },
                     blake3,
-                },
+                }),
             }
         })
         .collect())

@@ -97,17 +97,17 @@ describe("setPictureSteps", () => {
     expect(setPictureSteps(unsearched, "away-team", true)).toBe(unsearched);
   });
 
-  /// The images a chat's messages or a folder's notes carry are its
-  /// pictures too.
-  it("embeds the images a Markdown or a Slack source carries", () => {
-    for (const type of ["markdown", "slack"]) {
+  /// The images a chat's messages, a folder's notes or a mailbox's
+  /// emails carry are its pictures too.
+  it("embeds the images a Markdown, a Slack or a mail source carries", () => {
+    for (const type of ["markdown", "slack", "email"]) {
       const out = setPictureSteps(config(type), "away-team", true);
       expect(out).toContain(`command = "datalib-step run embed_images ${type}"`);
     }
   });
 
   it("gives a source of any other type no picture step", () => {
-    const text = config("email");
+    const text = config("garmin");
     expect(setPictureSteps(text, "away-team", true)).toBe(text);
   });
 });

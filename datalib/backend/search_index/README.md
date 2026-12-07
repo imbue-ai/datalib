@@ -146,8 +146,8 @@ page reaches its `In:` line when the page itself next changes.
 **A picture is embedded as an image, by the node it is of.** A
 source's `embed_images` step reads the pictures the grid index lists
 for it: a Lightroom photo's preview (`source_photos`), or an image a
-message or a note carries (`row_images`, read from the source's blob
-store). It hands the model each one's bytes and how to turn them, and
+message, an email or a note carries (`row_images`, read from the
+source's blob store, an email's out of the stored message). It hands the model each one's bytes and how to turn them, and
 keeps the vector under the blake3 of those bytes and that turn, in the
 same `vectors` table and vectors files as text, under a model of its
 own (`image_key`: the text model, its image projector and the tokens an

@@ -2602,7 +2602,9 @@ function submit() {
                         {{
                           chosen?.type === "lightroom"
                             ? "Reads the preview Lightroom drew of each photo"
-                            : "Reads each image a message or a note carries, but those under 4 KB"
+                            : chosen?.type === "email"
+                              ? "Reads each image an email carries, attached or in its body, but those under 4 KB"
+                              : "Reads each image a message or a note carries, but those under 4 KB"
                         }}; nothing leaves this computer. About ten seconds a picture on four CPU
                         cores, so thousands of pictures take a day or more.
                       </small>

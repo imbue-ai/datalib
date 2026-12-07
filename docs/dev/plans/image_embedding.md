@@ -8,8 +8,8 @@ embedder (the projector's pin, `Embedder::embed_image`, a golden of the
 reference's image vectors); comparing the two models on a real library
 is not. Of step 4 the previews crate and `embed_images` are built, as
 §5.3 and §5.4 note, and search reads the image vectors (§5.7). Of step
-5 the blob images are built, without the blob nodes, as §5.5 notes.
-Step 6 is not built.** §2 and §3 are reads of
+5 the blob images are built, without the blob nodes, as §5.5 notes,
+and step 6 without a table of its own, as §5.6 notes.** §2 and §3 are reads of
 the tree and of the published models on that day. §9 lists what was
 taken from third parties and not checked.
 
@@ -264,9 +264,8 @@ index copies it, `embed_images` reads it, and search finds the message
 or the note. The same bytes in two messages are two filings and one
 vector. A list of the messages one image is in is a query over
 `row_images` by `blake3`. Which renders fill it:
-1. chat-common, for each attachment whose bytes the blob store holds as
-   a row of their own: every chat source that stores files. An email's
-   attachments are parts of its `.eml` and wait for §5.6.
+1. chat-common, for each attachment whose bytes the blob store holds:
+   every chat source that stores files, and email (§5.6).
 2. Markdown, for each image a note's links name.
 Notion, GitHub, GitLab and Google Drive keep images in their blob
 stores too but render them outside chat-common, and do not fill it
@@ -281,6 +280,16 @@ identity whether it arrived as a blob of its own or inside an `.eml`.
 Render, which walks each message, writes a table from a part's hash to
 the `.eml` that holds it. Serving and `embed_images` read a part
 through that table.
+
+**As built: no table of its own, and no part node** (§5.5 says why
+there is no blob node). The email render tells chat-common which parts
+each email carries, attached or inline, since no attachment of the
+email's item lists them; chat-common writes each image part to
+`row_images` with the key the `.eml` is kept under (`message_edge`,
+`message_ref`). `embed_images` reads that key's message from the blob
+store and takes the part whose decoded bytes hash to the row's BLAKE3,
+the way serving already reads a part. An image sent once in Slack and
+once in an email is one vector.
 
 ### 5.7 Search
 
