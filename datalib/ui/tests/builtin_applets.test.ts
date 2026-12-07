@@ -66,7 +66,7 @@ describe("the apps", () => {
 
   it("are what every catalog entry's `applet` names", () => {
     const offered = CATALOG.filter((e) => e.applet);
-    expect(offered.map((e) => e.type)).toEqual(["lightroom"]);
+    expect(offered.map((e) => e.type)).toEqual(["lightroom", "apple_photos"]);
     for (const e of offered) expect(builtinApplet(e.applet!)).toBeDefined();
   });
 });
