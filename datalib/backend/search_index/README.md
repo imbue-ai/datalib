@@ -149,7 +149,7 @@ each photo, hands the model its bytes and how to turn them, and keeps
 the vector under the blake3 of those bytes and that turn, in the same
 `vectors` table and vectors files as text, under a model of its own
 (`image_key`: the text model, its image projector and the tokens an
-image is scaled to). `search_images` files each photo's node with the
+image is scaled to). `search_images` files each photo's node, and the document it is in, with the
 words its reader used for the picture it read (for Lightroom, the
 render, its size and its turn), and either that hash or why the model
 did not take it. A photo whose words have not changed is not read again;
