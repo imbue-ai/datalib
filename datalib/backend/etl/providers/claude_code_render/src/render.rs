@@ -1201,7 +1201,7 @@ mod tree_tests {
 
     const SRC: &str = "cc";
 
-    /// What chat-common makes of `chats`: each document's data_nodes and rows.
+    /// What chat-common makes of `chats`: each document's rows.
     fn rendered(chats: &[NormalizedChat]) -> Vec<RenderedDocument> {
         let mut docs = Vec::new();
         datalib_etl_chat_common::render::render_all(
@@ -1220,23 +1220,16 @@ mod tree_tests {
         docs
     }
 
-    /// Each node's (uuid, parent, read together, place).
-    fn tree(doc: &RenderedDocument) -> Vec<(String, Option<String>, bool, bool)> {
-        doc.nodes()
+    /// The document's own node: (uuid, parent, place).
+    fn tree(doc: &RenderedDocument) -> Vec<(String, Option<String>, bool)> {
+        doc.own_node()
             .into_iter()
-            .map(|n| {
-                (
-                    n.uuid.clone(),
-                    n.parent_uuid.clone(),
-                    n.read_together,
-                    n.is_place,
-                )
-            })
+            .map(|n| (n.uuid.clone(), n.parent_uuid.clone(), n.is_place))
             .collect()
     }
 
-    /// The project, a place keyed on the working directory; the session,
-    /// read together inside it; a sub-agent's transcript, read on its own
+    /// The project, a place keyed on the working directory; the session
+    /// inside it; a sub-agent's transcript
     /// inside the session, its messages in it. The session's document and
     /// the sub-agent's agree on the session.
     fn assert_project_session_subagent(
@@ -1247,22 +1240,18 @@ mod tree_tests {
     ) {
         let doc = |uuid: &str| docs.iter().find(|d| d.document_uuid == uuid).unwrap();
         let s = |x: &str| x.to_string();
-        // Each document carries its own node alone; the project is emitted
-        // once, and the session is its own document.
-        assert_eq!(
-            tree(doc(session)),
-            [(s(session), Some(s(project)), true, false)]
-        );
+        // The project is emitted once, and the session is its own document.
+        assert_eq!(tree(doc(session)), [(s(session), Some(s(project)), false)]);
         assert_eq!(
             tree(doc(subagent)),
-            [(s(subagent), Some(s(session)), true, false)]
+            [(s(subagent), Some(s(session)), false)]
         );
         let sub = doc(subagent);
         let messages: Vec<_> = sub.rows.iter().filter(|r| r.uuid != subagent).collect();
         assert!(!messages.is_empty());
         for row in messages {
             assert_eq!(row.parent_uuid.as_deref(), Some(subagent));
-            assert_eq!(row.read_uuid.as_deref(), Some(subagent));
+            assert_eq!(row.document_uuid.as_deref(), Some(subagent));
             assert_eq!(row.place_uuid.as_deref(), Some(project));
         }
     }

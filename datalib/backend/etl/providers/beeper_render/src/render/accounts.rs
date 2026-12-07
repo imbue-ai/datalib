@@ -50,15 +50,14 @@ fn login_of(account_id: &str) -> &str {
         .map_or(account_id, |(_bridge, login)| login)
 }
 
-/// The account's node. Like Slack's workspaces it owns itself: each is
-/// emitted once ([`nodes`]), and a chat only says where it sits.
+/// The account's node. Like Slack's workspaces, each is emitted once
+/// ([`nodes`]), and a chat only says where it sits.
 pub fn node(source_id: &str, account_id: &str, name: &str) -> DataNodeRow {
     let id = ids::account(source_id, account_id);
-    DataNodeRow::new("", id.uuid, source_id, crate::kinds::ACCOUNT)
+    DataNodeRow::new(id.uuid, source_id, crate::kinds::ACCOUNT)
         .named(Some(name.to_string()))
         .upstream(id.entity_kind, id.natural_key, account_id.to_string())
         .place()
-        .owning_itself()
 }
 
 /// Every account a room this source renders is on, each once.

@@ -460,13 +460,14 @@ its data source too; the path names the database.
 
 ## The tree of pages
 
-A page this source mirrors is a document, which owns its node in the
-Library tree, so a page, a database row or a comment thread carries its
-own node alone and names its parent. A database, or a page roots mode
-places and does not mirror, has no document: each one a mirrored page is
-under, at any depth, is emitted once as a node of its own
-(`render/tree.rs`, `containers`), under one render unit that reads
-`tree` whole, so a rename, a move or a new page emits them again. One
+A page is a document, and a page, a database row or a comment thread
+names its parent. A page roots mode places and does not mirror is a
+document too, whose text says its content is not here
+(`render/render.rs`, `unmirrored_pages`); a database has no document and
+is a node of its own (`render/tree.rs`, `containers`). Each one a
+mirrored page is under, at any depth, is emitted once, under one render
+unit that reads `tree` whole, so a rename, a move or a new page emits
+them again. One
 with no mirrored page under it is left out, since roots mode's `tree`
 names pages all over the workspace. `tree` keeps no position among
 siblings, so a level of the Library tree reads A to Z rather than in

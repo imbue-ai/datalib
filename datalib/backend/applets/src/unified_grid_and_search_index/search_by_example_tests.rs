@@ -128,10 +128,9 @@ const RIKER_THREAD_ID: &str = "1701D000ABCD4E00A0000000000000EF";
 /// finds it.
 fn mailbox() -> DataNodeRow {
     let account = Kind::new("Email Account").found_by(NodeKey::Account);
-    DataNodeRow::new("", "picard-mailbox", "mail", account)
+    DataNodeRow::new("picard-mailbox", "mail", account)
         .named(Some("picard@enterprise.org".to_string()))
         .place()
-        .owning_itself()
 }
 
 /// Riker writes to Picard, copying Troi, in Picard's mailbox.

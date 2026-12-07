@@ -15,7 +15,7 @@ pub struct Kind {
 
 /// The search key that finds a node of a kind by its name, and every row
 /// under it: `channel:bridge`, `project:"Bridge Operations"`. Written on
-/// the node as `data_nodes.search_key`.
+/// the node as `datalib_nodes.search_key`.
 #[derive(
     Debug,
     Clone,

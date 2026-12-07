@@ -51,7 +51,12 @@ impl SourceRender for NotionRender {
                 source_label: tree::SOURCE_LABEL,
                 render_version: self.render_version(),
             },
-            || Ok(tree::containers(ctx.name, &parsed.tree)),
+            || {
+                for doc in crate::render::render::unmirrored_pages(ctx.name, &parsed.tree) {
+                    ctx.emit_doc(doc)?;
+                }
+                Ok(tree::containers(ctx.name, &parsed.tree))
+            },
         )?;
         crate::render::people::emit_people(ctx, parsed.me.as_ref())?;
         let mut on_doc = |md| ctx.emit_doc(md);

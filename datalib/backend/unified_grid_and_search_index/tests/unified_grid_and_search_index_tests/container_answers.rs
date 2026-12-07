@@ -47,8 +47,8 @@ async fn answers(index: &Path, prefix: &str) {
     let root = library(index);
     let pool = open_readonly(&datalib_core::layout::grid_index_db(&root)).await;
     let sources: Vec<String> = test_sql!(
-        "SELECT DISTINCT source_id FROM datalib_nodes WHERE owner_uuid IS NOT NULL \
-             ORDER BY source_id"
+        "SELECT DISTINCT source_id FROM datalib_nodes \
+          WHERE document_uuid IS NULL OR document_uuid = uuid ORDER BY source_id"
     )
     .query_scalar()
     .fetch_all(&pool)
@@ -58,14 +58,16 @@ async fn answers(index: &Path, prefix: &str) {
     let repo = DoltRepo::open(root.clone()).await.expect("open the repo");
     for source in sources {
         let mut out = String::new();
-        writeln!(out, "# nodes, each a grid row").unwrap();
+        writeln!(out, "# the nodes that are not inside a document").unwrap();
         let nodes = test_sql!(
-            "SELECT owner_uuid, uuid, source_id, kind, name, search_key, parent_uuid, \
-                    sort_key, read_together, is_place, read_uuid, place_uuid, \
+            "SELECT uuid, source_id, kind, name, search_key, parent_uuid, \
+                    sort_key, is_place, place_uuid, \
                     upstream_entity_kind, upstream_id, upstream_account, \
                     document_uuid AS row_document_uuid, is_document AS row_is_document, \
                     provider AS row_provider, source_label AS row_source_label \
-               FROM datalib_nodes WHERE owner_uuid IS NOT NULL AND source_id = ? ORDER BY uuid"
+               FROM datalib_nodes \
+              WHERE (document_uuid IS NULL OR document_uuid = uuid) AND source_id = ? \
+              ORDER BY uuid"
         )
         .query()
         .bind(&source)
@@ -133,4 +135,64 @@ async fn every_sources_containers_answer_as_recorded() {
 #[tokio::test(flavor = "multi_thread")]
 async fn lightroom_containers_answer_as_recorded() {
     answers(&lightroom_index_path(), "lightroom_containers").await;
+}
+
+/// A row inside a document is named like any node: `datalib_node_id:`
+/// with a Google Doc comment's uuid finds the comment and its replies,
+/// and with the Doc's uuid finds them among the Doc's rows. So for every
+/// row inside a document that has rows under it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_inside_a_document_is_named_like_any_node() {
+    let root = library(&fixture_db_path());
+    let pool = open_readonly(&datalib_core::layout::grid_index_db(&root)).await;
+    let parents = test_sql!(
+        "SELECT DISTINCT p.uuid, p.document_uuid, p.kind FROM datalib_nodes p \
+           JOIN datalib_nodes c ON c.parent_uuid = p.uuid \
+          WHERE p.document_uuid IS NOT NULL AND p.document_uuid != p.uuid ORDER BY p.uuid"
+    )
+    .query()
+    .fetch_all(&pool)
+    .await
+    .expect("list the rows inside a document that hold rows");
+    assert!(
+        parents
+            .iter()
+            .any(|p| p.get::<String, _>("kind") == "Google Doc Comment"),
+        "the fixture holds a Google Doc comment with a reply"
+    );
+    let repo = DoltRepo::open(root.clone()).await.expect("open the repo");
+    let found = |q: String| {
+        let repo = &repo;
+        async move {
+            let parsed = parse_query(&q);
+            assert_eq!(parsed.refusal(), None, "{q}");
+            let mut uuids = repo
+                .ordered_uuids(&parsed, &[], &[])
+                .await
+                .unwrap_or_else(|e| panic!("{q}: {e}"))
+                .uuids;
+            uuids.sort();
+            uuids
+        }
+    };
+    for parent in &parents {
+        let uuid: String = parent.get("uuid");
+        let document: String = parent.get("document_uuid");
+        let below: Vec<String> = test_sql!(
+            "WITH RECURSIVE below(uuid) AS (SELECT ? UNION \
+             SELECT c.uuid FROM datalib_nodes c JOIN below ON c.parent_uuid = below.uuid) \
+             SELECT uuid FROM below ORDER BY uuid"
+        )
+        .query_scalar()
+        .bind(&uuid)
+        .fetch_all(&pool)
+        .await
+        .expect("walk down from the row");
+        assert!(below.len() > 1, "{uuid} holds a row");
+        assert_eq!(found(format!("datalib_node_id:{uuid}")).await, below);
+        let in_document = found(format!("datalib_node_id:{document}")).await;
+        let missing: Vec<&String> = below.iter().filter(|u| !in_document.contains(u)).collect();
+        assert!(missing.is_empty(), "{document} lacks {missing:?}");
+    }
+    pool.close().await;
 }

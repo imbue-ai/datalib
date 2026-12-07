@@ -1,6 +1,7 @@
-//! Emit one document per Notion page and one per comment thread. The
-//! databases and pages this source does not mirror are nodes of their own
-//! (`tree::containers`).
+//! Emit one document per Notion page and one per comment thread. A page
+//! this source does not mirror, above one it does, is a document that
+//! says its content is not here ([`unmirrored_pages`]); a database is a
+//! node of its own (`tree::containers`).
 //!
 //! Notion returns a page body already rendered as its enhanced markdown,
 //! and the download step stores it whole. This resolves each attachment
@@ -23,7 +24,9 @@ use datalib_handle::Handle;
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
-use super::datalib_nodes::{comment_author_handle, gather_documents, PageDocument, ThreadDocument};
+use super::datalib_nodes::{
+    comment_author_handle, gather_documents, unmirrored_page_row, PageDocument, ThreadDocument,
+};
 use super::enhanced;
 use super::parse::{in_trash, ParsedNotion};
 use super::tree;
@@ -65,7 +68,9 @@ use datalib_etl_notion::ingest::schema_raw::TreeKind;
 ///      node its `datalib:node/…` name, not a `/chat/` or `/name/` path.
 /// v24: a remote image or video the body loads is linked by its key.
 /// v26: the account is one card under the source's `People`.
-pub const RENDER_VERSION: u32 = 27;
+/// v28: a page this source does not mirror, above one it does, is a
+///      document that says its content is not here.
+pub const RENDER_VERSION: u32 = 28;
 pub fn notion_url(page_id: &str) -> String {
     format!("https://www.notion.so/{}", page_id.replace('-', ""))
 }
@@ -120,9 +125,9 @@ fn title_line(title: &str, document_uuid: &str, page: &Value) -> String {
 
 /// The line above a page naming where it sits, top first: each page,
 /// database and titled block above it, up to the top of what the store
-/// knows. A page this source renders links its document, and a database
-/// or a page it does not mirror links its node in the Library tree
-/// (`tree::containers`); a titled block is named and links nothing. A
+/// knows. A page links its document, mirrored or not, and a database
+/// links its node in the Library tree (`tree::containers`); a titled
+/// block is named and links nothing. A
 /// column or a toggle is walked through and not shown. Empty for a page at
 /// the top of the workspace.
 fn breadcrumb(page_id: &str, tree: Lookup<'_, HashMap<String, TreeRow>>, stanza: &str) -> String {
@@ -141,8 +146,9 @@ fn breadcrumb(page_id: &str, tree: Lookup<'_, HashMap<String, TreeRow>>, stanza:
                 datalib_etl_notion::ingest::ids::page(stanza, &id, row.created_time.as_deref()).uuid
             };
             let href = match row.kind {
-                Some(TreeKind::Page) => Some(datalib_uri::Name::doc(&page(), None).write()),
-                Some(TreeKind::UnmirroredPage) => Some(datalib_uri::Name::node(&page()).write()),
+                Some(TreeKind::Page | TreeKind::UnmirroredPage) => {
+                    Some(datalib_uri::Name::doc(&page(), None).write())
+                }
                 Some(TreeKind::Database) => Some(
                     datalib_uri::Name::node(
                         &datalib_etl_notion::ingest::ids::database(stanza, &id).uuid,
@@ -369,6 +375,68 @@ fn thread_sections(
     (front, sections)
 }
 
+pub const NOT_MIRRORED: &str =
+    "*This page is outside what this source mirrors, so its content is not here.*\n";
+
+/// A document for each page this source does not mirror that a mirrored
+/// page is under: its title, where it sits, and that its content is not
+/// here. All of them are one render unit's, `tree::RENDER_UNIT`.
+pub fn unmirrored_pages(stanza: &str, tree: &HashMap<String, TreeRow>) -> Vec<RenderedDocument> {
+    let inputs = datalib_etl_render::inputs::Inputs::default();
+    let lookup = inputs.lookup("tree", tree);
+    tree::unmirrored_pages(stanza, tree)
+        .into_iter()
+        .filter_map(|node| {
+            let page_id = node.upstream_id.clone()?;
+            let row = tree.get(&page_id)?;
+            let title = node.name.clone().unwrap_or_default();
+            let url = notion_url(&page_id);
+            let mut problems = Vec::new();
+            let rows: Vec<_> = unmirrored_page_row(stanza, row, &node, &page_id, &mut problems)
+                .into_iter()
+                .collect();
+            let front = Front::new()
+                .name("name", &title)
+                .plain("provider", Provider::Notion)
+                .plain("document_uuid", &node.uuid)
+                .text("page_id", &page_id)
+                .text_if("created_at", row.created_time.as_deref())
+                .text("source_url", &url)
+                .plain("source_label", "Notion");
+            let mut out = Title {
+                text: &title,
+                document_uuid: Some(&node.uuid),
+                suffix: None,
+                source_url: Some(&url),
+            }
+            .render();
+            out.push_str(&breadcrumb(&page_id, lookup, stanza));
+            out.push_str(NOT_MIRRORED);
+            let sections = vec![
+                Section::frame(front.draw()),
+                Section::keyed(&node.uuid, out),
+            ];
+            Some(RenderedDocument {
+                text_hash_blake3: None,
+                document_uuid: node.uuid.clone(),
+                source_id: stanza.to_string(),
+                upstream_cursor: None,
+                render_unit_key: Some(tree::RENDER_UNIT.to_string()),
+                render_version: RENDER_VERSION,
+                rows,
+                front,
+                sections,
+                edges: Vec::new(),
+                contact: None,
+                filings: Vec::new(),
+                photos: Vec::new(),
+                images: Vec::new(),
+                problems,
+            })
+        })
+        .collect()
+}
+
 /// Renders `parsed`. `blob_step` is the step whose blob store holds the
 /// pages' uploads, the one whose raw store they were read from
 /// ([`datalib_etl::blob_cas::step_of_tree`]).
@@ -452,7 +520,6 @@ pub fn render_notion(
             sections,
             edges: Vec::new(),
             contact: None,
-            data_nodes: Vec::new(),
             filings: Vec::new(),
             photos: Vec::new(),
             images: Vec::new(),
@@ -507,7 +574,6 @@ pub fn render_notion(
             sections,
             edges: Vec::new(),
             contact: None,
-            data_nodes: Vec::new(),
             filings: Vec::new(),
             photos: Vec::new(),
             images: Vec::new(),
@@ -707,11 +773,11 @@ mod tests {
         assert_eq!(read, ["bridge", "col", "db", "row"]);
     }
 
-    /// A page above a root that roots mode placed but does not mirror
-    /// has no document here, so its crumb links its node, which
-    /// `tree::containers` lists; a titled block is named and links nothing.
+    /// A page above a root that roots mode placed but does not mirror is
+    /// a document that says its content is not here, and its crumb links
+    /// it; a titled block is named and links nothing.
     #[test]
-    fn a_page_this_source_does_not_mirror_links_its_node() {
+    fn a_page_this_source_does_not_mirror_is_a_document_that_says_so() {
         let tree: HashMap<String, TreeRow> = [
             (
                 "debrief",
@@ -737,13 +803,26 @@ mod tests {
         let wiki = datalib_etl_notion::ingest::ids::page("notion", "wiki", None).uuid;
         assert_eq!(
             breadcrumb("debrief", inputs.lookup("tree", &tree), "notion"),
-            format!("[Wiki](datalib:node/{wiki}) › Agenda\n\n")
+            format!("[Wiki](datalib:doc/{wiki}) › Agenda\n\n")
         );
-        let listed: Vec<String> = tree::containers("notion", &tree)
-            .into_iter()
-            .map(|n| n.uuid)
-            .collect();
-        assert_eq!(listed, [wiki]);
+        assert_eq!(tree::containers("notion", &tree), []);
+        let [doc] = &unmirrored_pages("notion", &tree)[..] else {
+            panic!("one document, the wiki's")
+        };
+        assert_eq!(doc.document_uuid, wiki);
+        assert_eq!(doc.render_unit_key.as_deref(), Some(tree::RENDER_UNIT));
+        let [row] = &doc.rows[..] else {
+            panic!("its own row alone: {:?}", doc.rows)
+        };
+        assert_eq!(
+            (row.uuid.as_str(), row.is_document, row.is_place),
+            (wiki.as_str(), true, true)
+        );
+        assert_eq!(row.document_uuid.as_deref(), Some(wiki.as_str()));
+        assert_eq!(row.name.as_deref(), Some("Wiki"));
+        let md: String = doc.sections.iter().map(|s| s.md.as_str()).collect();
+        assert!(md.contains(NOT_MIRRORED), "{md}");
+        assert!(doc.problems.is_empty(), "{:?}", doc.problems);
     }
 
     fn top_page(title: &str) -> Value {

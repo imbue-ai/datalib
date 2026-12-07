@@ -23,8 +23,7 @@ pub use datalib_etl_photo_common::Built;
 ///     inside Lightroom keeps, not by its path.
 /// v8: every container is emitted once from the catalog's tables, empty
 ///     ones too, a person keyword under People and a smart collection
-///     among the collections; a photo is filed under each person in it,
-///     and its document carries its own node alone.
+///     among the collections; a photo is filed under each person in it.
 /// v9: a pick term, `up` for a picked photo and `down` for a rejected one.
 /// v10: a photo read as UTC answers to `time_zone:unknown`, and is counted
 ///      in one warning on the source instead of carrying one of its own.

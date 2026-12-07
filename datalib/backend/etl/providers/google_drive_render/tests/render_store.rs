@@ -199,9 +199,9 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
     db.close().await;
 
     assert!(
-        md.data_nodes.is_empty() && md.rows.iter().all(|r| !r.is_place),
-        "a Doc carries no folder: {:?}",
-        md.data_nodes
+        md.rows.iter().all(|r| !r.is_place),
+        "a Doc holds no folder: {:?}",
+        md.rows
     );
     let listed = listing.places.containers("drive", &listing.rendered_docs);
     let mut places: Vec<(&str, Option<&str>)> = listed
@@ -384,10 +384,9 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
         &Inputs::default(),
     )
     .unwrap();
-    // kind, name, is a place, read together, parent
-    type Role<'a> = (&'a str, Option<&'a str>, bool, bool, Option<&'a str>);
-    assert_eq!(md.data_nodes, [], "each node is a row");
-    let nodes: Vec<_> = md.rows.iter().filter(|r| r.owner_uuid.is_some()).collect();
+    // kind, name, is a place, parent
+    type Role<'a> = (&'a str, Option<&'a str>, bool, Option<&'a str>);
+    let nodes: Vec<_> = md.rows.iter().take(2).collect();
     let roles: Vec<Role> = nodes
         .iter()
         .map(|n| {
@@ -395,7 +394,6 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
                 n.kind.as_str(),
                 n.name.as_deref(),
                 n.is_place,
-                n.read_together,
                 n.parent_uuid.as_deref(),
             )
         })
@@ -410,16 +408,9 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
                 "Google Doc",
                 Some("Captain's log, supplemental"),
                 false,
-                true,
                 Some(folder.as_str())
             ),
-            (
-                "Google Doc Comment",
-                Some("Warp core?"),
-                false,
-                true,
-                Some(file)
-            ),
+            ("Google Doc Comment", Some("Warp core?"), false, Some(file)),
         ]
     );
     assert_eq!(nodes[1].uuid, thread);
@@ -429,7 +420,7 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
         .map(|r| {
             (
                 r.parent_uuid.as_deref(),
-                r.read_uuid.as_deref(),
+                r.document_uuid.as_deref(),
                 r.place_uuid.as_deref(),
             )
         })
@@ -438,9 +429,9 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
     assert_eq!(
         at,
         vec![
-            (folder, None, folder),
+            (folder, Some(file), folder),
             (Some(file), Some(file), folder),
-            (Some(thread), Some(thread), folder),
+            (Some(thread), Some(file), folder),
         ]
     );
 }

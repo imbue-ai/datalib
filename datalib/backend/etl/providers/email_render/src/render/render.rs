@@ -785,16 +785,15 @@ fn message_id_key(header: &str) -> Option<&str> {
     (!id.is_empty()).then_some(id)
 }
 
-/// The account a thread is in, and the place its labels hang from. It
-/// owns itself, as every label does: each is emitted once
-/// ([`containers`]), and a thread only says where it sits.
+/// The account a thread is in, and the place its labels hang from. Like
+/// every label, it is emitted once ([`containers`]), and a thread only
+/// says where it sits.
 fn account_node(source_id: &str, account_id: &str, label: Option<String>) -> DataNodeRow {
     let id = ids::account(source_id, account_id);
-    DataNodeRow::new("", id.uuid, source_id, crate::kinds::EMAIL_ACCOUNT)
+    DataNodeRow::new(id.uuid, source_id, crate::kinds::EMAIL_ACCOUNT)
         .named(label)
         .upstream(id.entity_kind, id.natural_key, account_id.to_string())
         .place()
-        .owning_itself()
 }
 
 /// The render unit every account and label is emitted under. It reads both
@@ -890,11 +889,10 @@ fn label_path(
 ) -> Vec<DataNodeRow> {
     let node = |id: &str, name: &str| {
         let i = ids::mailbox(source_id, account_id, id);
-        DataNodeRow::new("", i.uuid, source_id, crate::kinds::EMAIL_LABEL)
+        DataNodeRow::new(i.uuid, source_id, crate::kinds::EMAIL_LABEL)
             .named((!name.is_empty()).then(|| name.to_string()))
             .upstream(i.entity_kind, i.natural_key, account_id.to_string())
             .place()
-            .owning_itself()
     };
     let Some(leaf) = mailboxes.get(mailbox_id) else {
         return vec![node(mailbox_id, "")];
@@ -912,10 +910,9 @@ fn label_path(
                 }
                 None => {
                     let i = ids::label_path(source_id, account_id, &prefix);
-                    DataNodeRow::new("", i.uuid, source_id, crate::kinds::EMAIL_LABEL)
+                    DataNodeRow::new(i.uuid, source_id, crate::kinds::EMAIL_LABEL)
                         .named(Some(name.to_string()))
                         .place()
-                        .owning_itself()
                 }
             });
         }
@@ -1940,7 +1937,7 @@ mod tree_tests {
     /// Every account and label is listed once, an empty one too, and a
     /// Gmail label nests by the `/` in its name: `Work/Clients` has no
     /// label of its own, so it is a node keyed by its path; `Work` is
-    /// Google's label. A thread carries its own node alone: it sits in its
+    /// Google's label. A thread sits in its
     /// account, the place, and is filed under every label any of its
     /// emails carries.
     #[test]
@@ -1967,13 +1964,10 @@ mod tree_tests {
             of_kind(&listed, "Email Account"),
             [(account.as_str(), None, Some(ACCT))]
         );
-        let nodes = doc.nodes();
-        let [chat] = nodes.as_slice() else {
-            panic!("the thread's row is its one node: {nodes:?}")
-        };
+        let chat = doc.own_node().unwrap();
         assert_eq!(chat.uuid, thread);
         assert_eq!(chat.parent_uuid.as_deref(), Some(account.as_str()));
-        assert!(chat.read_together && !chat.is_place, "{chat:?}");
+        assert!(!chat.is_place, "{chat:?}");
         let implied = ids::label_path("mail", ACCT, "Work/Clients").uuid;
         let (inbox, work, acme, shore) = (
             mailbox(&gmail("INBOX")),
@@ -1992,7 +1986,7 @@ mod tree_tests {
         ];
         want.sort();
         assert_eq!(labels, want);
-        assert!(listed.iter().all(|n| n.is_place && n.owns_itself()));
+        assert!(listed.iter().all(|n| n.is_place));
         let mut filed: Vec<(&str, &str)> = doc
             .filings
             .iter()
@@ -2007,7 +2001,7 @@ mod tree_tests {
         assert_eq!(filed, want);
         for row in doc.rows.iter().filter(|r| r.uuid != thread) {
             assert_eq!(row.parent_uuid.as_deref(), Some(thread.as_str()));
-            assert_eq!(row.read_uuid.as_deref(), Some(thread.as_str()));
+            assert_eq!(row.document_uuid.as_deref(), Some(thread.as_str()));
             assert_eq!(row.place_uuid.as_deref(), Some(account.as_str()));
         }
     }

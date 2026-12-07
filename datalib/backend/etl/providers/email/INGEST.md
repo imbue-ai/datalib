@@ -548,8 +548,7 @@ label, and an mbox's or Apple Mail's mailbox, by the `/` in its name,
 with a level no mailbox is named for keyed by its path. Every account and
 every mailbox the store holds is emitted once, an empty one too, as the
 mail client lists it (`email_render/src/render/render.rs`, `containers`),
-under one render unit that reads `accounts` and `mailboxes` whole; a
-thread carries its own node alone. An mbox has no mailbox list of its
+under one render unit that reads `accounts` and `mailboxes` whole. An mbox has no mailbox list of its
 own, so its mailboxes are the labels its messages carry. The label
 filter below chooses which threads render, not which mailboxes are
 listed.

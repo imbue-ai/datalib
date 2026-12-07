@@ -149,8 +149,8 @@ A folder's own chain follows its first parent up to the top:
 Each folder and shared drive a rendered Doc is in, at any depth, is
 emitted once on its own (`Places::containers`), under a `folders` render
 unit that reads `folders`, `drives`, `file_parents`, `files` and
-`captures` whole, so any change to which Docs sit where emits them again;
-a Doc's document carries its own node alone. A folder no rendered Doc is
+`captures` whole, so any change to which Docs sit where emits them again.
+A folder no rendered Doc is
 under is not shown: the download keeps a folder Drive deleted, so every
 folder it holds would keep that one in the tree for good. A place row
 carries no account and no sort key.

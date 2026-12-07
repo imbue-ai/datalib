@@ -2,11 +2,13 @@
 //! deep: `datalib_node_id:<uuid>` names the node (`notion_page:` is the
 //! same key, kept because people type it on a page), `subject:<name>` a
 //! document by its name, and `channel:`, `project:`, `org:`,
-//! `account:` and `calendar:` a node of a kind that key finds (`datalib_schema::kinds::NodeKey`). Every node is a grid row and
-//! every other row's parent is a node, so the rows under the nodes a key
-//! starts from are those nodes' own rows and every row whose parent is one
-//! of them or a node below them.
+//! `account:` and `calendar:` a node of a kind that key finds
+//! (`datalib_schema::kinds::NodeKey`). Every row is a node, so
+//! `datalib_node_id:` takes the uuid of any row; the rows under a node are
+//! the node itself, the nodes below it and every row of a document among
+//! them ([`walk`]).
 
+use datalib_schema::data_nodes::NOT_INSIDE_A_DOCUMENT;
 use datalib_schema::kinds::NodeKey;
 use datalib_sql::{sql, Sql};
 
@@ -53,17 +55,21 @@ pub fn names_sql(under: Under) -> Option<Sql> {
         Under::Subject => Some(sql!(
             "unified_grid_and_search_index.count_document_names",
             "SELECT name, count(*) FROM datalib_nodes \
-             WHERE owner_uuid IS NOT NULL AND is_document = 1 \
+             WHERE is_document = 1 \
              AND LOWER(name) LIKE ? ESCAPE '\\' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 20"
         )),
         Under::Key(_) => Some(sql!(
             "unified_grid_and_search_index.count_node_names",
-            "SELECT name, count(*) FROM datalib_nodes WHERE owner_uuid IS NOT NULL \
-             AND search_key = ? AND LOWER(name) LIKE ? ESCAPE '\\' \
+            "SELECT name, count(*) FROM datalib_nodes \
+             WHERE search_key = ? AND LOWER(name) LIKE ? ESCAPE '\\' \
              GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 20"
         )),
     }
 }
+
+/// Whether a row is inside a document, as a column of a start: a walk
+/// goes on through the rows inside a document only from such a start.
+const INSIDE: &str = "document_uuid IS NOT NULL AND document_uuid != uuid";
 
 /// The rows under the nodes `under` and `value` name, as one clause over
 /// `datalib_nodes` and the values it binds.
@@ -73,44 +79,64 @@ pub fn names_sql(under: Under) -> Option<Sql> {
 pub fn clause(under: Under, value: &str, negate: bool) -> (String, Vec<String>) {
     if value == ANY_VALUE {
         let start = match under {
-            Under::Id => "SELECT uuid FROM datalib_nodes WHERE owner_uuid IS NOT NULL".to_string(),
-            Under::Subject => "SELECT uuid FROM datalib_nodes WHERE is_document = 1".to_string(),
+            Under::Id => {
+                format!("SELECT uuid, 0 FROM datalib_nodes WHERE {NOT_INSIDE_A_DOCUMENT}")
+            }
+            Under::Subject => "SELECT uuid, 0 FROM datalib_nodes WHERE is_document = 1".to_string(),
             Under::Key(key) => format!(
-                "SELECT uuid FROM datalib_nodes WHERE owner_uuid IS NOT NULL AND search_key = '{}'",
+                "SELECT uuid, 0 FROM datalib_nodes \
+                 WHERE {NOT_INSIDE_A_DOCUMENT} AND search_key = '{}'",
                 key.as_str()
             ),
         };
         return (walk(&start, "+", negate), Vec::new());
     }
     let (start, bound) = match under {
-        Under::Id => ("SELECT ?".to_string(), vec![value.to_string()]),
+        Under::Id => (
+            format!(
+                "SELECT uuid, {INSIDE} FROM datalib_nodes \
+                 INDEXED BY sqlite_autoindex_datalib_nodes_1 WHERE uuid = ?"
+            ),
+            vec![value.to_string()],
+        ),
         Under::Subject => (
-            "SELECT uuid FROM datalib_nodes INDEXED BY nodes_containers_by_name \
-             WHERE name = ? AND owner_uuid IS NOT NULL AND is_document = 1"
-                .to_string(),
+            format!(
+                "SELECT uuid, 0 FROM datalib_nodes INDEXED BY nodes_outside_documents_by_name \
+                 WHERE name = ? AND {NOT_INSIDE_A_DOCUMENT} AND is_document = 1"
+            ),
             vec![value.to_string()],
         ),
         Under::Key(key) => (
-            "SELECT uuid FROM datalib_nodes INDEXED BY nodes_containers_by_name \
-             WHERE name = ? AND search_key = ? AND owner_uuid IS NOT NULL"
-                .to_string(),
+            format!(
+                "SELECT uuid, 0 FROM datalib_nodes INDEXED BY nodes_outside_documents_by_name \
+                 WHERE name = ? AND search_key = ? AND {NOT_INSIDE_A_DOCUMENT}"
+            ),
             vec![value.to_string(), key.as_str().to_string()],
         ),
     };
     (walk(&start, "", negate), [bound.clone(), bound].concat())
 }
 
+/// The rows at or under the nodes `start` lists, each with whether it is
+/// inside a document. Below a node the walk takes its children that are
+/// not inside a document, so it reaches every document under a channel
+/// without visiting one message; every row of a document it reached is
+/// then kept by its `document_uuid`. From a start inside a document (a
+/// comment, a section) it takes every child, since those are the rows
+/// under it.
 fn walk(start: &str, set: &str, negate: bool) -> String {
-    let nodes = format!(
-        "WITH RECURSIVE below(uuid) AS ({start} UNION SELECT c.uuid FROM datalib_nodes c \
-         INDEXED BY nodes_containers_by_parent JOIN below ON c.parent_uuid = below.uuid \
-         WHERE c.owner_uuid IS NOT NULL) \
+    let below = format!(
+        "WITH RECURSIVE below(uuid, inside) AS ({start} \
+         UNION SELECT c.uuid, 0 FROM datalib_nodes c \
+         INDEXED BY nodes_outside_documents_by_parent JOIN below ON c.parent_uuid = below.uuid \
+         WHERE (c.document_uuid IS NULL OR c.document_uuid = c.uuid) \
+         UNION SELECT c.uuid, c.document_uuid IS NOT NULL AND c.document_uuid != c.uuid \
+         FROM datalib_nodes c INDEXED BY nodes_by_parent \
+         JOIN below ON c.parent_uuid = below.uuid WHERE below.inside) \
          SELECT uuid FROM below"
     );
-    // A node below the start is a row whose parent is one of the nodes,
-    // so only the start is looked up by its own uuid.
-    let clause = format!("({set}uuid IN ({start}) OR {set}parent_uuid IN ({nodes}))");
-    // A row with no parent compares as null, which is not under the node.
+    let clause = format!("({set}uuid IN ({below}) OR {set}document_uuid IN ({below}))");
+    // A row in no document compares as null, which is not under the node.
     if negate {
         format!("NOT COALESCE({clause}, 0)")
     } else {
@@ -122,7 +148,7 @@ fn walk(start: &str, set: &str, negate: bool) -> String {
 mod tests {
     use super::*;
 
-    /// Every placeholder has its value, the node set read twice.
+    /// Every placeholder has its value, the walk read twice.
     #[test]
     fn a_clause_binds_each_placeholder() {
         for under in [Under::Id, Under::Subject, Under::Key(NodeKey::Channel)] {

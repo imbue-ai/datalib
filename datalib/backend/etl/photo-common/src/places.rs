@@ -38,11 +38,9 @@ impl Places {
     }
 }
 
-/// A container: a place of `kind`, named, owning nothing.
+/// A place of `kind`, named.
 pub fn place(uuid: String, source_id: &str, kind: Kind, name: Option<String>) -> DataNodeRow {
-    DataNodeRow::new("", uuid, source_id, kind)
-        .named(name)
-        .place()
+    DataNodeRow::new(uuid, source_id, kind).named(name).place()
 }
 
 #[cfg(test)]
@@ -86,6 +84,6 @@ mod tests {
         };
         assert_eq!(parent("b").as_deref(), Some("a"));
         assert_eq!(parent("a").as_deref(), Some("lib"));
-        assert!(nodes.iter().all(|n| n.is_place && !n.read_together));
+        assert!(nodes.iter().all(|n| n.is_place));
     }
 }

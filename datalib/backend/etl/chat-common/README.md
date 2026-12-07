@@ -302,7 +302,7 @@ worth knowing about before you invent a third:
 
 A chat is one document whose id is the chat's own. A document that is
 part of a chat rather than all of it, as a sub-agent's transcript is of
-a session, is a container inside the chat, read on its own;
+a session, is a document of its own inside the chat;
 `render.rs`'s `tree_of` places it, and every row, in the chat's tree.
 
 ## `LAYOUT_VERSION`

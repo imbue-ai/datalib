@@ -1,7 +1,7 @@
 //! Where a change request's rows sit in the grid's tree: its repository
-//! or project is a **place**, and the change request is **read together**
-//! (`docs/dev/datalib_nodes.md` §"`parent_uuid`, `sort_key`, `read_uuid`,
-//! `place_uuid`: where a row sits"). The repository or project is emitted
+//! or project is a **place**, and the change request is a **document**
+//! (`docs/dev/datalib_nodes.md` §"`parent_uuid`, `sort_key`,
+//! `document_uuid`, `place_uuid`: where a row sits"). The repository or project is emitted
 //! once, and the change request's own row is its node: the row is the
 //! description, as a Notion page's is. Its
 //! comments sit inside it, and a reply is an edge to what it answers.
@@ -28,27 +28,25 @@ pub(crate) fn of(profile: &ForgeProfile, cr: &ChangeRequest, stanza: &str) -> Tr
     if let Some(c) = &cr.container_node {
         at = at.below(&container(c, &cr.container, stanza));
     }
-    let own = DataNodeRow::new(md, md, stanza, profile.doc_kind)
+    let own = DataNodeRow::new(md, stanza, profile.doc_kind)
         .named(Some(cr.title.clone()))
         .upstream(
             profile.doc_entity_kind,
             datalib_id::composite_key(&[&cr.container, &cr.number.to_string()]),
             None,
         )
-        .read_together()
         .under(&at);
     let inside = at.below(&own);
     Tree { own, inside }
 }
 
-/// A repository or project, a place. It owns itself: each is emitted once
+/// A repository or project, a place. Each is emitted once
 /// ([`crate::containers`]), and a change request only says it sits there.
 pub(crate) fn container(c: &Container, name: &str, stanza: &str) -> DataNodeRow {
-    DataNodeRow::new("", &c.uuid, stanza, c.kind)
+    DataNodeRow::new(&c.uuid, stanza, c.kind)
         .named(Some(name.to_string()))
         .upstream(c.entity_kind, c.upstream_id.clone(), None)
         .place()
-        .owning_itself()
 }
 
 /// An edge from each comment to the one it replies to, when that one is

@@ -32,8 +32,8 @@ const PAGE: &str = "00000000-0000-8000-a000-000000000031";
 const SUB: &str = "00000000-0000-8000-a000-000000000032";
 const SUBSUB: &str = "00000000-0000-8000-a000-000000000033";
 
-/// The workspace, its two channels, and a label in an account, each
-/// emitted on its own.
+/// The workspace, its two channels, a label in an account and a keyword,
+/// each emitted on its own.
 fn containers() -> Vec<DataNodeRow> {
     let account = container(ACCT, "Account", None, &Lineage::top());
     let label = container(LBL, "Label", None, &Lineage::top().below(&account));
@@ -43,13 +43,13 @@ fn containers() -> Vec<DataNodeRow> {
         channel(WS, OPS),
         account,
         label,
+        container(KEYWORD, "Keyword", None, &Lineage::top()),
     ]
 }
 
 /// `t1` (with a message) and `t2` in the bridge, `t3` in ops; `t2` and `t3`
 /// filed under the label; a page holding a page holding a page; and a
-/// photo, in no place and no container itself, filed under a keyword it
-/// holds.
+/// photo, in no place and no container itself, filed under the keyword.
 fn documents() -> Vec<RenderedDocument> {
     let mut t1 = thread_in(WS, BRIDGE, T1, 1);
     let mut m1 = row(M1, T1, T1, &stamp(20));
@@ -62,13 +62,6 @@ fn documents() -> Vec<RenderedDocument> {
         t.filings.push(FilingRow::new(&md, &md, LBL));
     }
     let mut photo = page_under(PHOTO, None, 6);
-    photo.data_nodes = vec![DataNodeRow::new(
-        PHOTO,
-        KEYWORD,
-        SOURCE,
-        datalib_schema::kinds::Kind::new("Keyword"),
-    )
-    .place()];
     photo.filings.push(FilingRow::new(PHOTO, PHOTO, KEYWORD));
     vec![
         t1,
@@ -83,9 +76,7 @@ fn documents() -> Vec<RenderedDocument> {
 
 /// A page is a document, read together and a place.
 fn page_under(uuid: &str, parent: Option<&str>, minute: u32) -> RenderedDocument {
-    let mut page = DataNodeRow::new(uuid, uuid, SOURCE, datalib_schema::kinds::Kind::new("Page"))
-        .place()
-        .read_together();
+    let mut page = DataNodeRow::new(uuid, SOURCE, datalib_schema::kinds::Kind::new("Page")).place();
     page.parent_uuid = parent.map(String::from);
     page.place_uuid = parent.map(String::from);
     node_document(page, minute)

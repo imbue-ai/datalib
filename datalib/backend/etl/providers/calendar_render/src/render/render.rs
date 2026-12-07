@@ -325,13 +325,13 @@ mod tests {
         let events = normalize_all(&parsed, "tng_calendar");
         let mut got: Vec<_> = containers(&parsed, &events, "tng_calendar", None)
             .into_iter()
-            .map(|n| (n.name.clone(), n.parent_uuid.clone(), n.owns_itself()))
+            .map(|n| (n.name.clone(), n.parent_uuid.clone()))
             .collect();
         got.sort();
         let names: Vec<_> = parsed
             .calendars
             .iter()
-            .map(|c| (c.display_name.clone(), None, true))
+            .map(|c| (c.display_name.clone(), None))
             .collect();
         let mut want = names;
         want.sort();
