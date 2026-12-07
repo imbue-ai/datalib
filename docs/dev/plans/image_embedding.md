@@ -253,7 +253,7 @@ read yet.
   for links already written into rendered documents, is open (§8).
 
 **As built: no blob node, no edge, no grid row for a blob.** A node has
-one owner (`docs/dev/grid_rows.md` §"`parent_uuid`, `sort_key`,
+one owner (`docs/dev/datalib_nodes.md` §"`parent_uuid`, `sort_key`,
 `read_uuid`, `place_uuid`": a store refuses a second), and a blob in
 three messages would have three documents telling of it. A node that
 owns itself would need one render unit to emit every blob of a source.
