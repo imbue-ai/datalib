@@ -5,7 +5,7 @@ expression: text
 Discord Chat "William T. Riker"  00000000-0000-82dc-95aa-b8d918b45636 [document] [place]
   Discord Message  018f332a-e400-8572-846f-003fe4ba7fc8
   Discord Message  018f332b-ce60-85cf-83b8-864bb6e5c0fa
-  Discord Reaction  018f332b-ce60-8e3d-b81b-3300f76d2461
+    Discord Reaction  018f332b-ce60-8e3d-b81b-3300f76d2461
   Discord Message  018f332c-b8c0-8a39-8a2f-f3bd211107fb
   Discord Message  018f3346-5b40-8af7-ae8b-49a22312338f
 Discord Chat "Deanna Troi, Beverly Crusher"  00000000-0000-841f-941a-22c8572d7a71 [document] [place]
@@ -18,8 +18,8 @@ Discord Server "Starfleet Academy"  00000000-0000-87c1-930b-35556fa77550 [place]
   Discord Channel "grounds"  00000000-0000-81e0-b4bc-5a3a38b5927f [place]
     Discord Chat "grounds"  00000000-0000-8ab9-aecb-bacd8a8fb87a [document]
       Discord Message  018ecbf4-c580-8b62-8d38-29d59ed6abfa
-      Discord Reaction  018ecc10-3cc0-80be-b345-4901f67a361e
       Discord Message  018ecc10-3cc0-8bc0-b11f-10bd5989ce35
+        Discord Reaction  018ecc10-3cc0-80be-b345-4901f67a361e
   Discord Channel "bridge"  00000000-0000-848a-a7cf-75ddb7c55e78 [place]
     Discord Chat "bridge"  00000000-0000-8907-97e7-9af627f4eb3d [document]
       Discord Message  018ec73c-4680-8e8f-9a22-e606dbb53e32
@@ -73,21 +73,21 @@ Discord Server "USS Enterprise"  00000000-0000-8f36-b9e1-cbb51e2df421 [place]
       Discord Message  018f23b7-d000-806b-aa07-7d5ca3d66a24
       Discord Message  018f23b8-ba60-8893-aa09-de79d6b1c7c6
       Discord Message  018f23b9-a4c0-8dd6-bcc3-6f2aa9779f46
-      Discord Reaction  018f3361-d280-836d-bbd8-d46708eeefa9
-      Discord Reaction  018f3361-d280-8851-a833-8aea8c14a65b
-      Discord Reaction  018f3361-d280-8e40-8aee-c0c535a5081f
       Discord Message  018f3361-d280-8fd8-9086-c073f277c79d
+        Discord Reaction  018f3361-d280-836d-bbd8-d46708eeefa9
+        Discord Reaction  018f3361-d280-8851-a833-8aea8c14a65b
+        Discord Reaction  018f3361-d280-8e40-8aee-c0c535a5081f
       Discord Message  018f3362-bce0-81d0-8568-d8e715691d33
       Discord Message  018f3363-a740-8bb4-949c-5cd32b062d9e
       Discord Message  018f3366-6660-8829-8f94-cd3fd5554940
       Discord Message  018f3367-50c0-85d7-a819-f8b49bbd3313
       Discord Message  018f3368-3b20-80cb-afbe-391b9695c303
       Discord Message  018f3369-2580-8e58-9ac8-e1409aa7a672
-      Discord Reaction  018f3369-2580-8e5f-86b5-9d1ff59bdedb
-      Discord Reaction  018f336a-fa40-84f4-9465-285aaa8a4c69
-      Discord Reaction  018f336a-fa40-8bcf-83a3-f7b96962b149
+        Discord Reaction  018f3369-2580-8e5f-86b5-9d1ff59bdedb
       Discord Message  018f336a-fa40-8f64-88f9-8c438d0a0224
-      Discord Reaction  018f336a-fa40-8fe0-b34e-b17629b407d7
+        Discord Reaction  018f336a-fa40-84f4-9465-285aaa8a4c69
+        Discord Reaction  018f336a-fa40-8bcf-83a3-f7b96962b149
+        Discord Reaction  018f336a-fa40-8fe0-b34e-b17629b407d7
       Discord Message  018f3375-f6c0-8d2a-ab1c-6b4896f778d9
       Discord Message  018f337d-49c0-82aa-880c-c0a11c9faca3
       Discord Message  018f38a3-a5c0-8534-9d29-c2536a2e2338
@@ -98,8 +98,8 @@ Discord Server "USS Enterprise"  00000000-0000-8f36-b9e1-cbb51e2df421 [place]
       Discord Message  018f38cc-d8a0-8889-8588-42db69bca8c2
       Discord Message  018f38d1-6c80-89bb-90a9-99a018bde118
       Discord Message  018f38d6-0060-8338-8244-9ad5500c249e
-      Discord Reaction  018f38d6-0060-8383-aad8-44ec952984b7
-      Discord Reaction  018f38d6-0060-88b4-9239-02ea7374944c
+        Discord Reaction  018f38d6-0060-8383-aad8-44ec952984b7
+        Discord Reaction  018f38d6-0060-88b4-9239-02ea7374944c
       Discord Message  018f38d6-eac0-8bbe-8261-cb05b68e8f33
     Discord Chat "The temporal rift"  00000000-0000-819f-bfc9-e60c29ea0b58 [document]
       Discord Message  018f336f-8e20-889b-8f6b-4d02b0694980
@@ -118,13 +118,13 @@ Discord Server "USS Enterprise"  00000000-0000-8f36-b9e1-cbb51e2df421 [place]
       Discord Message  018f400b-b460-86f9-b012-8dbc6dff9b35
   Discord Channel "ten-forward"  00000000-0000-8500-9f37-600f9b8de27d [place]
     Discord Chat "ten-forward"  00000000-0000-870e-abe4-247f6190bf94 [document]
-      Discord Reaction  018f3587-2380-8255-bbb3-fb2d4034fdf7
-      Discord Reaction  018f3587-2380-8904-876e-a584c78ed79c
       Discord Message  018f3587-2380-8b7b-96a3-52dacd22bbfe
+        Discord Reaction  018f3587-2380-8255-bbb3-fb2d4034fdf7
+        Discord Reaction  018f3587-2380-8904-876e-a584c78ed79c
       Discord Message  018f3687-7c80-8ec6-9c9c-8787d9940ede
       Discord Message  018f3688-66e0-8adf-b88d-b5d73962508a
       Discord Message  018f3a76-9100-81a0-9d40-35b317a5af31
-      Discord Reaction  018f3a76-9100-82c1-a8a4-2fd78df06400
+        Discord Reaction  018f3a76-9100-82c1-a8a4-2fd78df06400
       Discord Message  018f3a7b-24e0-8762-9c23-734b725074dc
       Discord Message  018f3a7c-0f40-8e11-890d-34f070fbe182
       Discord Message  018f3a7c-f9a0-80cd-8b55-59520d766eb1
@@ -140,15 +140,15 @@ Discord Server "USS Enterprise"  00000000-0000-8f36-b9e1-cbb51e2df421 [place]
   Discord Channel "captains-log"  00000000-0000-8509-8206-12be4a449ee7 [place]
     Discord Chat "captains-log"  00000000-0000-899d-bf1b-325112d123ec [document]
       Discord Message  018f35f5-0080-8136-8af4-bf4c2607cd57
-      Discord Reaction  018f35f5-0080-8869-b3b9-22def8a5f73b
+        Discord Reaction  018f35f5-0080-8869-b3b9-22def8a5f73b
       Discord Message  018f3b1b-5c80-89b9-a4df-ae6e6f985283
     Discord Chat "Log: discussion"  00000000-0000-8db4-be4b-b499290baa11 [document]
       Discord Message  018f35f9-9460-8d8e-b7b0-7522ae0cf6c0
       Discord Message  018f35fa-7ec0-8d89-a063-3c146e06bf8b
   Discord Channel "senior-staff"  00000000-0000-8970-b283-84a8b5db3092 [place]
     Discord Chat "senior-staff"  00000000-0000-8bba-b3b7-86f74408e81f [document]
-      Discord Reaction  018f362b-ef00-8d75-882d-d35ac272c59c
       Discord Message  018f362b-ef00-8e8c-82be-c8a2a10c7282
+        Discord Reaction  018f362b-ef00-8d75-882d-d35ac272c59c
       Discord Message  018f362d-c3c0-801c-a85b-d0565f8948da
       Discord Message  018f362e-ae20-80fb-bd0e-25061deb5b56
       Discord Message  018f3635-16c0-8e47-9814-f48d143e0a5d
@@ -156,13 +156,13 @@ Discord Server "USS Enterprise"  00000000-0000-8f36-b9e1-cbb51e2df421 [place]
   Discord Channel "proposals"  00000000-0000-8be3-bd27-d8ce5e3dfc58 [place]
     Discord Chat "Let me fly the ship"  00000000-0000-8411-8428-07abf21ffdd3 [document]
       Discord Message  018ee133-0100-885f-a443-398bb7a63a1b
-      Discord Reaction  018ee137-94e0-8862-a953-cefaa0f06aa6
       Discord Message  018ee137-94e0-89bd-a21e-a8889702d651
+        Discord Reaction  018ee137-94e0-8862-a953-cefaa0f06aa6
     Discord Chat "A second litter box for Spot"  00000000-0000-83b3-8b09-3604c54dd3b3 [document]
       Discord Message  018f343d-8c80-80a0-8cba-2322c2061911
-      Discord Reaction  018f343d-8c80-8353-989f-eec719469b40
-      Discord Reaction  018f343d-8c80-87c0-82e9-e761bc9b22a9
-      Discord Reaction  018f343d-8c80-8acf-aac3-6c13ad299bdf
+        Discord Reaction  018f343d-8c80-8353-989f-eec719469b40
+        Discord Reaction  018f343d-8c80-87c0-82e9-e761bc9b22a9
+        Discord Reaction  018f343d-8c80-8acf-aac3-6c13ad299bdf
       Discord Message  018f3446-b440-89da-a9e9-b287edce559f
       Discord Message  018f3448-8900-89ee-8cce-f14c653ee6fa
     Discord Chat "Three Musketeers, with fewer Musketeers"  00000000-0000-8dd8-a539-f770864341aa [document]

@@ -142,12 +142,16 @@ fn check<'a>(run: &[&'a RenderedDocument]) -> Result<Checked<'a>> {
                 );
             }
         }
-        if let Some(f) = md.filings.iter().find(|f| f.owner_uuid != md.document_uuid) {
+        if let Some(f) = md
+            .filings
+            .iter()
+            .find(|f| f.document_uuid != md.document_uuid)
+        {
             bail!(
                 "document {} carries a filing of {} under document {}",
                 md.document_uuid,
                 f.node_uuid,
-                f.owner_uuid
+                f.document_uuid
             );
         }
         checked.kept.push(md);
@@ -456,7 +460,7 @@ async fn put_filings(
 ) -> Result<()> {
     sql!(
         "etl.render.grid.delete_filings_of_page",
-        "DELETE FROM node_filings WHERE owner_uuid IN (SELECT value FROM json_each(?))"
+        "DELETE FROM node_filings WHERE document_uuid IN (SELECT value FROM json_each(?))"
     )
     .query()
     .bind(documents)
@@ -467,11 +471,15 @@ async fn put_filings(
     values(
         conn,
         sql_id!("etl.render.grid.insert_filings"),
-        "INSERT OR IGNORE INTO node_filings (owner_uuid, node_uuid, under_uuid)",
+        "INSERT OR IGNORE INTO node_filings (document_uuid, node_uuid, under_uuid)",
         3,
         "",
         &filings,
-        |q, f| q.bind(&f.owner_uuid).bind(&f.node_uuid).bind(&f.under_uuid),
+        |q, f| {
+            q.bind(&f.document_uuid)
+                .bind(&f.node_uuid)
+                .bind(&f.under_uuid)
+        },
     )
     .await
     .context("insert filings")?;

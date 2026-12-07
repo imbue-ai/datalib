@@ -342,7 +342,7 @@ mod tests {
             .collect();
         assert_eq!(t.filings.len(), 4);
         for f in &t.filings {
-            assert_eq!(f.owner_uuid, md);
+            assert_eq!(f.document_uuid, md);
             assert!(listed.contains(&f.under_uuid), "{} is listed", f.under_uuid);
         }
     }

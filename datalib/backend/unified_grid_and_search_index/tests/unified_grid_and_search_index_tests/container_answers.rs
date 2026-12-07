@@ -140,7 +140,8 @@ async fn lightroom_containers_answer_as_recorded() {
 /// A row inside a document is named like any node: `datalib_node_id:`
 /// with a Google Doc comment's uuid finds the comment and its replies,
 /// and with the Doc's uuid finds them among the Doc's rows. So for every
-/// row inside a document that has rows under it.
+/// row inside a document that has rows under it, a Slack message with
+/// its reactions among them.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_row_inside_a_document_is_named_like_any_node() {
     let root = library(&fixture_db_path());
@@ -159,6 +160,20 @@ async fn a_row_inside_a_document_is_named_like_any_node() {
             .iter()
             .any(|p| p.get::<String, _>("kind") == "Google Doc Comment"),
         "the fixture holds a Google Doc comment with a reply"
+    );
+    let reacted_to: Vec<String> =
+        test_sql!("SELECT DISTINCT parent_uuid FROM datalib_nodes WHERE kind = 'Slack Reaction'")
+            .query_scalar()
+            .fetch_all(&pool)
+            .await
+            .expect("list what the Slack reactions are under");
+    assert!(
+        !reacted_to.is_empty()
+            && reacted_to
+                .iter()
+                .all(|m| parents.iter().any(|p| p.get::<String, _>("uuid") == *m
+                    && p.get::<String, _>("kind") == "Slack Message")),
+        "every Slack reaction in the fixture is under its message: {reacted_to:?}"
     );
     let repo = DoltRepo::open(root.clone()).await.expect("open the repo");
     let found = |q: String| {

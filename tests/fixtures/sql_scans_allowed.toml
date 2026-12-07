@@ -908,7 +908,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.render.store.list_owners */ SELECT document_uuid FROM documents UNION SELECT uuid FROM node_renders UNION SELECT uuid FROM datalib_nodes INDEXED BY nodes_by_document WHERE document_uuid IS NULL UNION SELECT owner_uuid FROM node_filings"
+statement = "/* sql:etl.render.store.list_owners */ SELECT document_uuid FROM documents UNION SELECT uuid FROM node_renders UNION SELECT uuid FROM datalib_nodes INDEXED BY nodes_by_document WHERE document_uuid IS NULL UNION SELECT document_uuid FROM node_filings"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE. A sweep after a full walk compares everything the store holds a record of, documents, nodes in no document and whatever carries a filing, with what the walk produced; the node rows are one range of `nodes_by_document`."
 
