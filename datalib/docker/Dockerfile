@@ -223,10 +223,9 @@ USER datalib
 # meaning works with nothing fetched.
 RUN datalib-step pull-models && ls -lh /root/.cache/qmd/models
 
-# The model is Google's EmbeddingGemma, under the Gemma Terms of Use,
-# which require every copy passed on to come with this NOTICE file
-# (third-party/embedding_models/NOTICE; the tarball's `licenses/gemma/`
-# holds the same text).
+# The model is Google's EmbeddingGemma 2, under Apache 2.0, whose text
+# travels with it in this NOTICE file (third-party/embedding_models/NOTICE;
+# the tarball's `licenses/gemma/` holds the same text).
 COPY --chmod=0644 gemma-NOTICE /root/.cache/qmd/models/NOTICE
 
 # Nothing is fetched at run time: what the image ships is all it runs.

@@ -24,11 +24,11 @@ use axum::{
 use datalib_photo_schema::{NormalizedPhoto, Pictures};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
+use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 
 use datalib_sql::sql;
-use pictures::{Level, Size};
+use pictures::Size;
 
 const DATA_ROOT_ENV: &str = datalib_step_protocol::env::DATALIB_DAG_DATA_ROOT;
 const COMPONENT_JS: &str = include_str!("component.js");
@@ -245,7 +245,9 @@ async fn one(
         .await
         .map_err(ours)?
         .ok_or_else(|| not_found(format!("no photo {uuid}")))?;
-    let render = current_render(&photo).await.map_err(ours)?;
+    let render = datalib_lightroom_previews::current_render(&photo.pictures)
+        .await
+        .map_err(ours)?;
     let original = original_file(&photo).await;
     Ok(Json(json!({
         "photo": photo,
@@ -261,112 +263,6 @@ async fn one(
 }
 
 // ── The pictures ─────────────────────────────────────────────────────────
-
-struct Render {
-    dir: PathBuf,
-    uuid: String,
-    digest: String,
-    levels: Vec<Level>,
-    /// How to turn the stored pixels to show them, Lightroom's code.
-    orientation: Option<String>,
-}
-
-/// The render Lightroom's `previews.db` says is current for this photo,
-/// or `None` when there are no previews to read.
-async fn current_render(photo: &NormalizedPhoto) -> Result<Option<Render>> {
-    let Pictures::Lightroom {
-        catalog: Some(catalog),
-        image_id_local,
-        ..
-    } = &photo.pictures
-    else {
-        return Ok(None);
-    };
-    let Some(dir) = pictures::previews_dir(Path::new(catalog)) else {
-        return Ok(None);
-    };
-    let db = dir.join("previews.db");
-    if !db.exists() {
-        return Ok(None);
-    }
-    let opts = datalib_sqlite_open::file(&db)
-        .read_only(true)
-        .create_if_missing(false)
-        .busy_timeout(std::time::Duration::from_secs(2));
-    let pool = SqlitePoolOptions::new()
-        .max_connections(1)
-        .idle_timeout(None)
-        .max_lifetime(None)
-        .connect_with(opts)
-        .await
-        .with_context(|| format!("open {}", db.display()))?;
-    let read = async {
-        let entry = sql!(
-            "applets.photos.find_lightroom_cache_entry",
-            "SELECT CAST(uuid AS TEXT) AS uuid, CAST(digest AS TEXT) AS digest, \
-                    CAST(orientation AS TEXT) AS orientation \
-               FROM ImageCacheEntry WHERE CAST(imageId AS INTEGER) = ?"
-        )
-        .query()
-        .bind(image_id_local)
-        .fetch_optional(&pool)
-        .await
-        .context("read ImageCacheEntry")?;
-        let Some(entry) = entry else {
-            return Ok(None);
-        };
-        let (uuid, digest): (String, String) = (entry.get("uuid"), entry.get("digest"));
-        let orientation: Option<String> = entry.get("orientation");
-        let levels = sql!(
-            "applets.photos.list_lightroom_pyramid_levels",
-            "SELECT CAST(level AS INTEGER) AS level, \
-                    CAST(longDimension AS INTEGER) AS long_edge \
-               FROM PyramidLevel WHERE uuid = ? AND digest = ? ORDER BY level"
-        )
-        .query()
-        .bind(&uuid)
-        .bind(&digest)
-        .fetch_all(&pool)
-        .await
-        .context("read PyramidLevel")?
-        .into_iter()
-        .map(|r| Level {
-            level: r.get("level"),
-            long_edge: r.get("long_edge"),
-        })
-        .collect();
-        Ok::<_, anyhow::Error>(Some(Render {
-            dir: dir.clone(),
-            uuid,
-            digest,
-            levels,
-            orientation,
-        }))
-    }
-    .await;
-    pool.close().await;
-    read
-}
-
-/// One size of a render: the loose JPEG of a newer catalog, else the
-/// level inside an older catalog's `.lrprev`.
-async fn preview_bytes(render: &Render, level: Level) -> Result<Option<Vec<u8>>> {
-    if let Some(path) =
-        pictures::loose_file(&render.dir, &render.uuid, &render.digest, level.long_edge)
-    {
-        if let Ok(bytes) = tokio::fs::read(&path).await {
-            return Ok(Some(bytes));
-        }
-    }
-    let Some(path) = pictures::lrprev_file(&render.dir, &render.uuid, &render.digest) else {
-        return Ok(None);
-    };
-    match tokio::fs::read(&path).await {
-        Ok(bytes) => Ok(pictures::lrprev_level(&bytes, level.level).map(<[u8]>::to_vec)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e).with_context(|| format!("read {}", path.display())),
-    }
-}
 
 /// The original that is on disk, with the type its bytes say.
 async fn original_file(photo: &NormalizedPhoto) -> Option<(PathBuf, Option<&'static str>)> {
@@ -402,9 +298,15 @@ async fn image(
         .await
         .map_err(ours)?
         .ok_or_else(|| not_found(format!("no photo {uuid}")))?;
-    if let Some(render) = current_render(&photo).await.map_err(ours)? {
+    let render = datalib_lightroom_previews::current_render(&photo.pictures)
+        .await
+        .map_err(ours)?;
+    if let Some(render) = render {
         if let Some(level) = pictures::pick(&render.levels, q.size) {
-            if let Some(bytes) = preview_bytes(&render, level).await.map_err(ours)? {
+            if let Some(bytes) = datalib_lightroom_previews::bytes(&render, level)
+                .await
+                .map_err(ours)?
+            {
                 let code = render.orientation.as_deref().unwrap_or("AB");
                 let etag = format!("\"{}-{}-{code}\"", render.digest, level.long_edge);
                 let bytes = turned(bytes, code, &uuid);
@@ -436,7 +338,7 @@ async fn image(
 
 /// A preview as Lightroom shows it: its stored pixels, told how to turn.
 fn turned(bytes: Vec<u8>, code: &str, uuid: &str) -> Vec<u8> {
-    let Some(orientation) = pictures::exif_orientation(code) else {
+    let Some(orientation) = datalib_lightroom_previews::exif_orientation(code) else {
         tracing::warn!(photo = %uuid, code, "unknown Lightroom orientation; serving the preview unturned");
         return bytes;
     };

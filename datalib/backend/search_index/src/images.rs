@@ -1,0 +1,288 @@
+//! The embedded images: for each image model, every picture of a source
+//! an `embed_images` step has read, by the node it is of. A row names the
+//! render it read, so a picture whose render has not changed is not read
+//! again, and the hash of what it handed the model, which keys its vector
+//! as a chunk's hash keys a text's. A picture the model could not take
+//! has no hash and says why. In the inference cache's file, beside the
+//! vectors; its writers are the `embed_images` steps, one at a time under
+//! the `embedder` lock, and the `unified_grid_and_search_index` step's
+//! sweep, which never runs beside one.
+
+use std::collections::HashMap;
+
+use anyhow::{Context, Result};
+use datalib_sql::sql;
+
+use crate::InferenceCache;
+
+/// The tables [`DDL`] makes.
+pub(crate) const TABLES: &[&str] = &["search_images"];
+
+pub(crate) const DDL: [&str; 2] = [
+    "CREATE TABLE IF NOT EXISTS search_images (
+        model TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        node_uuid TEXT NOT NULL,
+        document_uuid TEXT NOT NULL,
+        render TEXT NOT NULL,
+        hash TEXT,
+        not_embedded TEXT,
+        PRIMARY KEY (model, node_uuid)
+    ) WITHOUT ROWID",
+    "CREATE INDEX IF NOT EXISTS search_images_by_source ON search_images (model, source_id)",
+];
+
+/// How many pictures one bound JSON array names.
+const BATCH: usize = 5_000;
+
+/// `search_images`' node, document, render, hash and reason.
+type FiledRow = (String, String, String, Option<String>, Option<String>);
+
+/// One picture as an `embed_images` step filed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FiledImage {
+    /// The node the picture is of: a photo's grid row.
+    pub node_uuid: String,
+    /// The document that node is in, which a search finds.
+    pub document_uuid: String,
+    /// What the step read, in its reader's own words: which picture, at
+    /// which render, size and turn. The same words mean the same bytes.
+    pub render: String,
+    /// What it handed the model, when the model took it: the key of its
+    /// vector.
+    pub embedded: Result<String, String>,
+}
+
+impl InferenceCache {
+    /// Every picture of `source_id` filed for `model`, by node.
+    pub async fn images(
+        &self,
+        model: &str,
+        source_id: &str,
+    ) -> Result<HashMap<String, FiledImage>> {
+        let rows: Vec<FiledRow> = sql!(
+            "search_index.images.list_filed_of_source",
+            "SELECT node_uuid, document_uuid, render, hash, not_embedded FROM search_images \
+              WHERE model = ? AND source_id = ?"
+        )
+        .query_as()
+        .bind(model)
+        .bind(source_id)
+        .fetch_all(&self.pool)
+        .await
+        .context("read the filed images")?;
+        rows.into_iter()
+            .map(|(node_uuid, document_uuid, render, hash, not_embedded)| {
+                let embedded = match (hash, not_embedded) {
+                    (Some(hash), None) => Ok(hash),
+                    (None, Some(why)) => Err(why),
+                    (hash, why) => anyhow::bail!(
+                        "image {node_uuid} has a hash ({hash:?}) and a reason it was not \
+                         embedded ({why:?}): exactly one of them is filed"
+                    ),
+                };
+                Ok((
+                    node_uuid.clone(),
+                    FiledImage {
+                        node_uuid,
+                        document_uuid,
+                        render,
+                        embedded,
+                    },
+                ))
+            })
+            .collect()
+    }
+
+    /// Files `images` of `source_id` for `model`, each replacing what was
+    /// filed for its node, in one transaction. Put an image's vector
+    /// first ([`InferenceCache::put`]): filed first, a run stopped between
+    /// the two would leave a hash no vector answers, which the next run
+    /// takes as done.
+    pub async fn file_images(
+        &self,
+        model: &str,
+        source_id: &str,
+        images: &[FiledImage],
+    ) -> Result<()> {
+        let rows: Vec<serde_json::Value> = images
+            .iter()
+            .map(|i| {
+                let (hash, why) = match &i.embedded {
+                    Ok(hash) => (Some(hash), None),
+                    Err(why) => (None, Some(why)),
+                };
+                serde_json::json!([i.node_uuid, i.document_uuid, i.render, hash, why])
+            })
+            .collect();
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        for batch in rows.chunks(BATCH) {
+            sql!(
+                "search_index.images.upsert_filed",
+                "INSERT OR REPLACE INTO search_images \
+                   (model, source_id, node_uuid, document_uuid, render, hash, not_embedded) \
+                 SELECT ?, ?, value ->> 0, value ->> 1, value ->> 2, value ->> 3, value ->> 4 \
+                   FROM json_each(?)"
+            )
+            .query()
+            .bind(model)
+            .bind(source_id)
+            .bind(serde_json::to_string(batch)?)
+            .execute(&mut *tx)
+            .await
+            .context("file the images")?;
+        }
+        tx.commit().await.context("commit the filed images")
+    }
+
+    /// Deletes what every model filed for these nodes of `source_id`: a
+    /// picture the source no longer has.
+    pub async fn delete_images(&self, source_id: &str, node_uuids: &[String]) -> Result<()> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        for batch in node_uuids.chunks(BATCH) {
+            sql!(
+                "search_index.images.delete_filed_of_nodes",
+                "DELETE FROM search_images WHERE source_id = ? \
+                   AND node_uuid IN (SELECT value FROM json_each(?))"
+            )
+            .query()
+            .bind(source_id)
+            .bind(serde_json::to_string(batch)?)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await.context("commit the deleted images")
+    }
+
+    /// Deletes the filed images of every source but `sources`: one taken
+    /// out of the config or out of search. Returns how many went.
+    pub async fn keep_image_sources(&self, sources: &[String]) -> Result<u64> {
+        Ok(sql!(
+            "search_index.images.delete_filed_of_dropped_sources",
+            "DELETE FROM search_images WHERE source_id NOT IN (SELECT value FROM json_each(?))"
+        )
+        .query()
+        .bind(serde_json::to_string(sources)?)
+        .execute(&self.pool)
+        .await
+        .context("delete the images of sources not searched")?
+        .rows_affected())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const IMAGES: &str = "images-model";
+    const TEXT: &str = "text-model";
+
+    async fn open() -> (tempfile::TempDir, InferenceCache) {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = InferenceCache::open(&dir.path().join("cache.sqlite"))
+            .await
+            .unwrap();
+        (dir, cache)
+    }
+
+    fn embedded(node: &str, hash: &str) -> FiledImage {
+        FiledImage {
+            node_uuid: node.into(),
+            document_uuid: format!("doc-of-{node}"),
+            render: format!("render of {node}"),
+            embedded: Ok(hash.into()),
+        }
+    }
+
+    fn not_embedded(node: &str, why: &str) -> FiledImage {
+        FiledImage {
+            node_uuid: node.into(),
+            document_uuid: format!("doc-of-{node}"),
+            render: format!("render of {node}"),
+            embedded: Err(why.into()),
+        }
+    }
+
+    /// What is filed reads back by node, under its model and source alone,
+    /// a later filing of a node replacing the earlier.
+    #[tokio::test]
+    async fn an_image_reads_back_as_it_was_filed() {
+        let (_dir, cache) = open().await;
+        let a = embedded("a", "ha");
+        let b = not_embedded("b", "a WebP");
+        cache
+            .file_images(IMAGES, "lr", &[a.clone(), b.clone()])
+            .await
+            .unwrap();
+        cache
+            .file_images(IMAGES, "other", &[embedded("c", "hc")])
+            .await
+            .unwrap();
+        let filed = cache.images(IMAGES, "lr").await.unwrap();
+        assert_eq!(filed.len(), 2);
+        assert_eq!(filed["a"], a);
+        assert_eq!(filed["b"], b);
+        assert!(cache.images(TEXT, "lr").await.unwrap().is_empty());
+
+        let a_again = embedded("a", "ha2");
+        cache
+            .file_images(IMAGES, "lr", std::slice::from_ref(&a_again))
+            .await
+            .unwrap();
+        assert_eq!(cache.images(IMAGES, "lr").await.unwrap()["a"], a_again);
+
+        cache.delete_images("lr", &["a".to_string()]).await.unwrap();
+        let left: Vec<String> = cache
+            .images(IMAGES, "lr")
+            .await
+            .unwrap()
+            .into_keys()
+            .collect();
+        assert_eq!(left, ["b"]);
+        assert_eq!(cache.keep_image_sources(&["lr".into()]).await.unwrap(), 1);
+        assert!(cache.images(IMAGES, "other").await.unwrap().is_empty());
+    }
+
+    /// A sweep keeps each model's vectors by what is filed for that model:
+    /// an image model's by its images, a text model's by its chunks, and a
+    /// model with nothing filed all of its own. An image filed as not
+    /// embedded names no vector.
+    #[tokio::test]
+    async fn a_sweep_keeps_an_image_models_vectors_by_its_images() {
+        let (_dir, cache) = open().await;
+        cache
+            .file_images(
+                IMAGES,
+                "lr",
+                &[embedded("a", "ha"), not_embedded("b", "a WebP")],
+            )
+            .await
+            .unwrap();
+        cache
+            .put(
+                IMAGES,
+                &[("ha".into(), vec![1.0]), ("stale".into(), vec![2.0])],
+            )
+            .await
+            .unwrap();
+        cache.put(TEXT, &[("t".into(), vec![3.0])]).await.unwrap();
+        let kept = [IMAGES.to_string(), TEXT.to_string()];
+        assert_eq!(cache.sweep(&kept).await.unwrap(), 1);
+        assert!(cache
+            .missing(IMAGES, &["ha".into()])
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            cache.missing(IMAGES, &["stale".into()]).await.unwrap(),
+            ["stale"]
+        );
+        assert!(
+            cache.missing(TEXT, &["t".into()]).await.unwrap().is_empty(),
+            "a model with nothing filed keeps its vectors"
+        );
+
+        assert_eq!(cache.sweep(&[TEXT.to_string()]).await.unwrap(), 1);
+        assert!(cache.images(IMAGES, "lr").await.unwrap().is_empty());
+    }
+}
