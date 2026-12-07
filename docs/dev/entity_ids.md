@@ -288,6 +288,7 @@ back by render as the natural key.
 |---|---|---|
 | airvisual | none — the page keyed on the source id, a device on its serial | none — a device's stamp is its latest reading |
 | apple_messages | none — `message.guid` is a UUID Messages mints | messages, tapbacks |
+| apple_photos | none — an asset, album or keyword on the `ZUUID` Photos mints for it, a person on its `ZPERSONUUID` | none — a photo's time can be edited, and must not move its id |
 | beeper | none — `threads.accountID` is nullable; keys are Matrix ids | events, at millisecond precision |
 | calendar | none — keyed on `{calendar}#{UID}` (iCalendar) or `{calendar}#{event id}` (Google); a changed iCalendar occurrence adds its `RECURRENCE-ID` as a UTC instant | none — an event's start moves when it is rescheduled |
 | chatgpt | none — keys are OpenAI's conversation id, and a message's `{conversation}#{message}`, since a conversation branched into a new chat repeats the original's message ids | messages |

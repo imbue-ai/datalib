@@ -384,7 +384,11 @@ cc_library(
         "tools/mtmd/mtmd.h",
         "tools/mtmd/mtmd-helper.h",
     ],
-    copts = COMMON_COPTS + ["-D_USE_MATH_DEFINES"],
+    # -UDEBUG: Apple's toolchain's -DDEBUG breaks mtmd-audio.cpp's `constexpr bool DEBUG`.
+    copts = COMMON_COPTS + [
+        "-D_USE_MATH_DEFINES",
+        "-UDEBUG",
+    ],
     cxxopts = CXXOPTS,
     includes = ["tools/mtmd"],
     visibility = ["//visibility:public"],
