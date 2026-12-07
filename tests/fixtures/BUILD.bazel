@@ -772,6 +772,7 @@ genrule(
     name = "sample_library",
     srcs = [
         "ingested/config_body.toml",
+        "ingested/inference_cache.sqlite",
         ":ingested_tng_inference_cache_files",
         "ingested/library.tar",
         "ingested/rendered.tar",

@@ -39,6 +39,7 @@ genrule(
         "//datalib/backend/applets:datalib_applet",
         "//datalib/backend/etl/providers/file_inventory:tng_fixture",
         "//tests/fixtures:ingested/config_body.toml",
+        "//tests/fixtures:ingested/inference_cache.sqlite",
         "//tests/fixtures:ingested_tng_inference_cache_files",
         "//tests/fixtures:ingested/library.tar",
         "//tests/fixtures:ingested/rendered.tar",

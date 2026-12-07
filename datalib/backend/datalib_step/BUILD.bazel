@@ -240,6 +240,7 @@ rust_test(
         "//datalib/backend/etl/providers/calendar:split_fixture",
         "//datalib/backend/etl/providers/sms_backup_restore:tng_fixture",
         "//datalib/backend/etl/sqlite_mirror:tng_catalog",
+        "//tests/fixtures:ingested/inference_cache.sqlite",
         "//tests/fixtures:ingested_tng_inference_cache_files",
         "//tests/fixtures:ingested/rendered.tar",
         "//tests/fixtures:ingested/search_index.sqlite",
