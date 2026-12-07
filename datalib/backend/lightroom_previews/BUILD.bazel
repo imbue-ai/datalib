@@ -1,0 +1,53 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# A Lightroom catalog's own previews: the current render of a photo, its
+# sizes, its turn and the JPEG of one size. Linked by the photos applet
+# and by `datalib-step`'s `embed_images`; it takes `Pictures` from
+# photo_schema, so neither links the lightroom provider.
+rust_library(
+    name = "datalib_lightroom_previews",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "datalib_lightroom_previews",
+    edition = "2021",
+    visibility = ["//datalib:__subpackages__"],
+    deps = [
+        "//datalib/backend/photo_schema:datalib_photo_schema",
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/sqlite_open:datalib_sqlite_open",
+        "@datalib_crates//:anyhow",
+        "@datalib_crates//:sqlx",
+        "@datalib_crates//:tokio",
+    ],
+)
+
+rust_test(
+    name = "lightroom_previews_unittests",
+    size = "small",
+    crate = ":datalib_lightroom_previews",
+    edition = "2021",
+)
+
+# Over catalog 03 of github.com/thadd3us/lightroom_db_diff and its
+# previews (the `lightroom_catalog_03_previews` archive in MODULE.bazel).
+# `requires-network` for a cold cache, as the lightroom tests.
+rust_test(
+    name = "catalog_03",
+    size = "small",
+    srcs = ["tests/catalog_03.rs"],
+    data = [
+        "@lightroom_catalog_03_previews//:catalog_03",
+        "@lightroom_catalog_03_previews//:lrcat",
+    ],
+    edition = "2021",
+    env = {
+        "LIGHTROOM_CATALOG_03": "$(rootpath @lightroom_catalog_03_previews//:lrcat)",
+    },
+    tags = [
+        "no-remote-exec",
+        "requires-network",
+    ],
+    deps = [
+        ":datalib_lightroom_previews",
+        "@datalib_crates//:tokio",
+    ],
+)

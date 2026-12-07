@@ -646,7 +646,7 @@ genrule(
     # The cache writes its vectors file beside itself (`vector_file.rs`).
     outs = [
         "ingested/inference_cache.sqlite",
-        "ingested/vectors.1.f16",
+        "ingested/vectors.embeddinggemma-2-Q8_0.7aa6dd56.1.f16",
     ],
     tools = ["quiet.sh"],
     cmd = " ".join([
@@ -673,7 +673,7 @@ genrule(
         "ingested/rendered.tar",
         "ingested/search_index.sqlite",
         "ingested/time_series.tar",
-        "ingested/vectors.1.f16",
+        "ingested/vectors.embeddinggemma-2-Q8_0.7aa6dd56.1.f16",
         "lay_tng_root.sh",
         "//datalib/backend/applets:datalib_applet",
         "//datalib/backend/etl/providers/file_inventory:tng_fixture",
@@ -692,7 +692,7 @@ genrule(
         "$(execpath //datalib/backend/applets:datalib_applet)",
         "$(execpath ingested/search_index.sqlite)",
         "$(execpath ingested/inference_cache.sqlite)",
-        "$(execpath ingested/vectors.1.f16)",
+        "$(execpath ingested/vectors.embeddinggemma-2-Q8_0.7aa6dd56.1.f16)",
         "$(execpath ingested/rendered.tar)",
         "$(execpath ingested/time_series.tar)",
         "$(execpath ingested/config_body.toml)",

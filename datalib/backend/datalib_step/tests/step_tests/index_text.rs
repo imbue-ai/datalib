@@ -25,7 +25,7 @@ fn every_sources_index_text_is_this() {
     std::fs::create_dir_all(&models).unwrap();
     std::os::unix::fs::symlink(
         &model,
-        models.join("hf_ggml-org_embeddinggemma-300M-Q8_0.gguf"),
+        models.join("hf_ggml-org_embeddinggemma-2-Q8_0.gguf"),
     )
     .unwrap();
     let out = Command::new(std::env::var_os("DATALIB_STEP_BIN").expect("DATALIB_STEP_BIN"))

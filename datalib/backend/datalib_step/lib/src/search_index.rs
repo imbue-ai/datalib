@@ -357,7 +357,8 @@ async fn cut_owed(
     stop: &StopFlag,
 ) -> Result<Done> {
     let mut done = Done::default();
-    let owed = datalib_search_index::owed(indexed, &cache.chunked(group).await?);
+    let model = datalib_search_index::model_key();
+    let owed = datalib_search_index::owed(indexed, &cache.chunked(&model, group).await?);
     if finished {
         cache.delete_chunked(&owed.remove).await?;
         done.removed = owed.remove.len();
@@ -391,7 +392,7 @@ async fn cut_owed(
             .collect();
         done.left_for_next_pass += batch.len() - in_indexed_rendering.len();
         let cut = cut_batch(Arc::clone(&cutter), in_indexed_rendering).await?;
-        cache.file_chunks(&cut).await?;
+        cache.file_chunks(&model, &cut).await?;
         done.cut += cut.len();
         progress.inc(batch.len() as u64);
     }
@@ -786,9 +787,10 @@ async fn embed_batch<E: EmbedPrompt>(
 }
 
 /// The `unified_grid_and_search_index` step's sweep, after its keyword
-/// passes: deletes the filed chunks of every source it does not search,
-/// then every vector of another model than the pinned one and every
-/// vector no filed chunk names. Returns how many vectors went.
+/// passes: deletes the filed chunks and images of every source it does
+/// not search, then every vector, chunk, image and vectors file of a
+/// model not kept (`datalib_search_index::kept_models`) and every vector
+/// nothing filed for its model names. Returns how many vectors went.
 /// Touches nothing that does not exist yet.
 pub(crate) async fn sweep(root: &Path, searched: &[String]) -> Result<u64> {
     let cache_path = layout::inference_cache_db(root);
@@ -798,7 +800,8 @@ pub(crate) async fn sweep(root: &Path, searched: &[String]) -> Result<u64> {
     let cache = InferenceCache::open(&cache_path).await?;
     let gone = async {
         cache.keep_chunked_sources(searched).await?;
-        cache.sweep(&datalib_search_index::model_key()).await
+        cache.keep_image_sources(searched).await?;
+        cache.sweep(&datalib_search_index::kept_models()).await
     }
     .await;
     cache.close().await;
@@ -1174,7 +1177,10 @@ mod tests {
             let cache = InferenceCache::open(&layout::inference_cache_db(root))
                 .await
                 .unwrap();
-            let out = cache.chunked(GROUP).await.unwrap();
+            let out = cache
+                .chunked(&datalib_search_index::model_key(), GROUP)
+                .await
+                .unwrap();
             cache.close().await;
             out
         };
