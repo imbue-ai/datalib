@@ -143,7 +143,7 @@ source by its id in the config; also `source_id:`), `kind:` (`Email`,
 repository, a folder a source files its conversations in), `id:` (a row
 by the id its source gave it),
 `datalib_node_id:` (anything in the Library by Datalib's id for it, and
-everything under it; also `datalib_document_id:`), `at:` (what is
+everything under it; also `datalib_document_id:` and `notion_page:`), `at:` (what is
 directly in a place, below), `org:` (an organization: a Claude org, a
 Slack workspace, a Discord server; also `org_name:`), and the id of any
 other column the grid shows (`created_at:`, …) but a contact card's name, email
@@ -154,9 +154,9 @@ old ones: `kind:"Address book"` finds what is now `Address Book`. A
 uuid is the one exception: 32 hex digits, with or without the four
 dashes, match the same uuid however it is written and however its
 source stored it, dashed or not, in capitals or not.
-`datalib_node_id:` and `notion_page:` also take their uuid at the end of
-a slug or a link, so a Notion page's link can follow `notion_page:` as
-it is.
+`datalib_node_id:` also takes its uuid at the end of a slug or a link,
+such as the one a chip copies. A link to a Notion page carries Notion's
+id for the page, not Datalib's, so it goes after `id:` instead.
 
 `channel:` and `subject:` find things by name and keep everything under
 them, however deep. `channel:bridge` keeps every Slack or Discord
@@ -253,13 +253,15 @@ A person is found by the part they played:
 | `label:` (also `in:`, as Gmail writes `in:sent`) | (not a person) an email's labels and mailboxes; a photo's keywords (and the keywords above them), the people tagged in it and its albums; and what you filed under a label of your own, or a label inside it, in the Annotations app (below) |
 | `place:` | (not a person) where a photo was taken: a city or a landmark; or, given an [H3](https://h3geo.org) cell at any resolution (`place:86283082fffffff`), every row whose location falls in it |
 | `near:` | (not a person) given an H3 cell, every row in it or in one of its six neighbours: what the photo card's "photos in this area" writes. `place:` with a cell can miss a row just inside the cell's edge, because H3's coarse cells do not exactly hold their finer ones; `near:` never does, and also finds some rows just outside |
-| `caption:` | (not a person) a photo's caption. Free text finds it too, on the photo's page, unless the photo's source is in `not_searched` |
+| `caption:` | a phrase in the text, as if quoted: `caption:"shore leave"` finds what `"shore leave"` finds. A photo's caption is in its document, so free text finds it; the key is kept for searches saved with it |
 | `keyword:` (also `tag:`) | (not a person) a photo's keywords, and the keywords above them in the keyword tree |
 | `rating:` | (not a person) a photo's stars, and the stars you gave anything, `1` to `5`: `rating:4` exactly, or compared, `rating:>=3`, `rating:<2` (`>`, `>=`, `<`, `<=`). `-rating:*` is the unrated ones |
 | `pick:` | (not a person) `pick:up` or `pick:down`: a Lightroom photo picked or rejected, and what you gave a thumbs up or down |
 | `comment:` | (not a person) what you wrote a comment on whose words hold the value: `comment:"warp nine"` |
 | `time_zone:` | (not a person) `time_zone:unknown`: a photo whose camera recorded no time zone, in a source that names none (Lightroom's `capture_time_zone`), so its time was read as UTC. The one value it takes |
 | `collection:` (also `album:`) | (not a person) the collections a photo is in: in Lightroom its collections, the Quick Collection, a saved book, slideshow, print or web gallery, and a publish service's collections (Flickr, Hard Drive, …). A collection inside a set answers to its own name, each set's name above it, and its whole path, `"Trips › Japan"`. A smart collection is a saved search, not a list of photos, and is not one |
+| `camera:` | (not a person) the camera model a photo was taken with, as the camera named it: `camera:"Canon EOS R5"` |
+| `lens:` | (not a person) the lens a photo was taken with, as the camera named it: `lens:"50.0 mm f/1.8"` |
 
 The value can be:
 

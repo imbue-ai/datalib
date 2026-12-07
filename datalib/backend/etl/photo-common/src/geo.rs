@@ -5,7 +5,7 @@ use datalib_photo_schema::{Geo, H3Cell};
 
 /// The H3 cells a photo's card names: about a region, a town, a
 /// neighbourhood and a block. Search does not need them; it reads the
-/// row's location (`grid_rows.h3`).
+/// row's location (`datalib_nodes.h3`).
 pub const H3_RESOLUTIONS: [u8; 4] = [4, 6, 8, 10];
 
 /// A fix H3 can place; `None` for one off the globe, which is how sources

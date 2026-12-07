@@ -4,7 +4,7 @@
 A sync can end without error and still leave a source out of the index,
 and a bad fixture, once cached, fails every test downstream of it for a
 reason unrelated to them. So before the genrule succeeds, every source
-the fixture declares must have rows in `grid_rows` and a row in
+the fixture declares must have rows in `datalib_nodes` and a row in
 `source_cursors`, and every source with a `render_time_series` step
 must have time series in the time-series index.
 
@@ -45,7 +45,7 @@ def missing(declared: list[str], rows: dict[str, int], cursors: set[str]) -> lis
     for source in declared:
         lacks = []
         if not rows.get(source):
-            lacks.append("no grid_rows")
+            lacks.append("no datalib_nodes")
         if source not in cursors:
             lacks.append("no source_cursors row")
         if lacks:
@@ -69,7 +69,7 @@ def main(argv: list[str]) -> int:
     rows = {
         source: int(n)
         for source, n in _query(
-            doltlite, store, "SELECT source_id, count(*) FROM grid_rows GROUP BY 1"
+            doltlite, store, "SELECT source_id, count(*) FROM datalib_nodes GROUP BY 1"
         )
     }
     cursors = {

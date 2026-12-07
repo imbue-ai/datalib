@@ -195,7 +195,7 @@ A device's **identity is its serial number** — IQAir issues one per
 unit, the device reports it in `latest_config_measurements.json`
 (`serial_number`), and it is the `device_id` in every sample's
 `(device_id, ts_ms)` key, the name of its file cursor, and the seed of
-the device's `grid_rows` uuid. Its **name** is what a
+the device's `datalib_nodes` uuid. Its **name** is what a
 person calls it: `settings.node_name` from the same file, the name on
 the device's screen and in the app. The two are the id/name split
 `AGENTS.md` makes for sources, for the same reason — the name can change

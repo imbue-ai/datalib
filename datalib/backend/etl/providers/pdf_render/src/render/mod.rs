@@ -1,8 +1,8 @@
 //! The `pdf` render side: convert each identified document to markdown
-//! and emit it with its `grid_rows`.
+//! and emit it with its `datalib_nodes`.
 
 pub mod convert;
-pub mod grid_rows;
+pub mod datalib_nodes;
 
 use std::fs;
 use std::path::Path;
@@ -153,10 +153,13 @@ pub fn render_targets(
 
     for t in targets {
         progress.inc(1);
-        let doc_uuid = grid_rows::document(
+        let doc_uuid = datalib_nodes::document(
             source_id,
             &t.blake3,
-            grid_rows::document_stamp(t.doc_created_at.as_deref(), t.doc_modified_at.as_deref()),
+            datalib_nodes::document_stamp(
+                t.doc_created_at.as_deref(),
+                t.doc_modified_at.as_deref(),
+            ),
         )
         .uuid;
         let content = match read_document(t) {
@@ -232,7 +235,7 @@ const FILE_CHANGED: &str = "This file has changed since the last sync read it, s
 /// The document's front matter.
 fn front(t: &RenderTarget, title: &str) -> Front {
     let mut front = Front::new()
-        .plain("provider", grid_rows::PROVIDER)
+        .plain("provider", datalib_nodes::PROVIDER)
         .text("blake3", &t.blake3)
         .name("name", title)
         .text_if("author", t.author.as_deref())
@@ -253,13 +256,13 @@ fn render_one(
     source_id: &str,
     doc_uuid: &str,
 ) -> RenderedDocument {
-    let title = grid_rows::display_title(t.title.as_deref(), &t.rel_path);
+    let title = datalib_nodes::display_title(t.title.as_deref(), &t.rel_path);
 
     let front = front(t, &title);
     let mut body = front.draw();
     let doc_stamp =
-        grid_rows::document_stamp(t.doc_created_at.as_deref(), t.doc_modified_at.as_deref());
-    let page_uuid = |number| grid_rows::page(source_id, &t.blake3, number, doc_stamp).uuid;
+        datalib_nodes::document_stamp(t.doc_created_at.as_deref(), t.doc_modified_at.as_deref());
+    let page_uuid = |number| datalib_nodes::page(source_id, &t.blake3, number, doc_stamp).uuid;
     let mut sections = Vec::new();
     let (page_rows, problems) = match content {
         Content::Pages(converted) => {
@@ -309,7 +312,7 @@ fn render_one(
         }
     };
 
-    let meta = grid_rows::DocumentMeta {
+    let meta = datalib_nodes::DocumentMeta {
         blake3: &t.blake3,
         abs_path: &t.abs_path,
         title: t.title.as_deref(),
@@ -319,9 +322,9 @@ fn render_one(
         created_at: t.doc_created_at.as_deref(),
         modified_at: t.doc_modified_at.as_deref(),
     };
-    let folders = grid_rows::folders(source_id, doc_uuid, &t.rel_path, &t.path_ids);
-    let mut rows = grid_rows::rows_for_document(source_id, &meta, &page_rows, &folders.at);
-    let node = grid_rows::document_node(source_id, &meta, &folders.at);
+    let folders = datalib_nodes::folders(source_id, doc_uuid, &t.rel_path, &t.path_ids);
+    let mut rows = datalib_nodes::rows_for_document(source_id, &meta, &page_rows, &folders.at);
+    let node = datalib_nodes::document_node(source_id, &meta, &folders.at);
     rows[0].set_node(&node);
 
     RenderedDocument {
@@ -383,7 +386,7 @@ fn pages_markdown(
         let page = format!("{}\n", close_open_blocks(&p.text));
         sections.push(Section::boxed(
             &uuid,
-            msg_class(grid_rows::PROVIDER, &[PAGE_PART]),
+            msg_class(datalib_nodes::PROVIDER, &[PAGE_PART]),
             &page,
         ));
         page_rows.push((p.number, p.text.clone()));

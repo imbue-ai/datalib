@@ -28,7 +28,7 @@ They are separate **sources** because they answer different questions:
 | Keyed on | path | content hash | content hash |
 | Second identity | — | `content_blake3` | `payload_blake3` + scheme |
 | Per-item cost | one `stat`, sometimes one `read` | a parse and a conversion | a sniff, a container walk, a second hash |
-| Render side | none | markdown + `grid_rows` | **none** |
+| Render side | none | markdown + `datalib_nodes` | **none** |
 
 ## No render side
 
@@ -41,7 +41,7 @@ search answer "photos from the Yosemite trip", but it is not built, for
 two reasons: the search index's cost at 10⁵–10⁶ items is unmeasured, and a grid of text rows is the wrong surface for this data,
 which wants thumbnails, a map, a time scrubber and an album view.
 
-Nothing here reaches `grid_rows`. Query the store directly; see
+Nothing here reaches `datalib_nodes`. Query the store directly; see
 §"Inspecting a scan".
 
 ## The payload hash

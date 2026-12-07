@@ -2,8 +2,7 @@
 //! the shape: a render crate (`lightroom_render`, `apple_photos_render`)
 //! fills it from raw rows and hands it to `photo-common`, the render store
 //! keeps it with the photo's document, and the `photos` applet reads
-//! nothing else (`docs/dev/grid_rows.md` § "`image`, `latitude`,
-//! `longitude`").
+//! nothing else (`docs/dev/datalib_nodes.md` § "`h3`").
 
 use serde::{Deserialize, Serialize};
 use strum::{EnumString, IntoStaticStr, VariantArray};

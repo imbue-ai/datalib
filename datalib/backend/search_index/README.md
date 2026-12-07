@@ -18,8 +18,8 @@ file per model, is a migration (§"Meaning").
 | the inference cache, `unified_grid_and_search_index/search_index/inference_cache.sqlite` | `vectors`, `vector_file` (`cache.rs`, `vector_file.rs`); `search_chunked`, `search_chunks` (`chunked.rs`); `search_images` (`images.rs`) | each source's `embed` and `embed_images`, one at a time under the `embedder` lock; the index step's sweep, which never runs beside one |
 | a vectors file per model beside it, `search_index/vectors.<model>.<generation>.f16` | the vectors themselves, no tables (`vector_file.rs`) | the inference cache's writers, in the same transactions |
 
-**The keyword tables sit beside `grid_rows`** so that one query can narrow
-by the grid's filters through `grid_rows`' own indexes and rank what is
+**The keyword tables sit beside `datalib_nodes`** so that one query can narrow
+by the grid's filters through `datalib_nodes`' own indexes and rank what is
 left. They are a *part* of that file (`grid_index::Part::Keywords`): the
 file records each part's shape under its own key, and a change of shape
 empties only that part's tables, so a new grid column does not cost every
@@ -46,7 +46,7 @@ the generation. A new index starts the generation at a random number,
 so tables emptied and made again never count up to the number a reader
 last saw.
 
-**Rows are named by uuid**, the message's `grid_rows.uuid`, not by the
+**Rows are named by uuid**, the message's `datalib_nodes.uuid`, not by the
 grid's integer row id. A row removed and written again (a source reset,
 then rendered anew) gets a new row id, and the keyword tables are
 rewritten only when a document's text changes, so a row id stored here
@@ -312,7 +312,7 @@ the `unified_grid_and_search_index` applet:
   after it reads the row's `UpstreamId` term, and anything else compares
   the `upstream_id` column as the source wrote it.
 - **The column keys stay columns.** `source:`, `kind:` and the other
-  keys on `grid_rows` columns are filtered through their own indexes,
+  keys on `datalib_nodes` columns are filtered through their own indexes,
   not as terms. Moving them into the terms table was measured on a real
   library: it saved about 0.6 GB of a 5.4 GB file but made a listing with
   no words, grouping and sorting by such a column slower. Leaving empty

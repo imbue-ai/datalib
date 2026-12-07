@@ -133,11 +133,16 @@ shape, this covers flat typed tables whose columns use portable SQL
 types (`VARCHAR(n)`, `TEXT`, `INT`, `BIGINT`), with the struct
 as the single source of truth the same way `schema_raw.rs` is.
 
-- `#[portable_table(table = "grid_rows", primary_key = "uuid")]` — both keys
+- `#[portable_table(table = "datalib_nodes", primary_key = "uuid")]` — both keys
   required; `primary_key` accepts a comma-separated list for composite keys.
 - `index = "name:col1,col2"` inside it — repeatable; emitted as `INDEXES`,
   separate from `DDL`, so each store decides whether to create them. A
   column the table does not have is a compile error.
+- `filled_index = "name:col1,col2"` — the same, covering only the rows
+  whose first column is not NULL (`WHERE col1 IS NOT NULL`). For a column
+  most rows leave empty: the index then costs nothing for those rows, and
+  the planner still reads it for a statement that compares the column
+  with `=`, `IN` or a range.
 - `#[col(sql = "VARCHAR(96)")]` — required on every field. Nullability is
   inferred from the Rust type: `Option<T>` is nullable, anything else gets
   `NOT NULL`.
@@ -153,8 +158,8 @@ as the single source of truth the same way `schema_raw.rs` is.
   computed at load time and so is absent from the struct.
 
 Emits module-level `TABLES`, `DDL`, `COLUMNS` and `INDEXES`, and an enum
-naming every column, the derived ones included: `GridRow` gets
-`GridRowColumn`, with `as_str`, `parse` and `ALL`. Code that picks a
+naming every column, the derived ones included: `DatalibNode` gets
+`DatalibNodeColumn`, with `as_str`, `parse` and `ALL`. Code that picks a
 column names it by that enum rather than by a string.
 
 ### Searched tables

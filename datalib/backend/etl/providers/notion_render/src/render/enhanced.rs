@@ -29,7 +29,7 @@ use datalib_etl_render::inputs::Lookup;
 use datalib_etl_render::message::{chip_link, stamp_text_html};
 use regex::{Captures, Regex};
 
-use super::grid_rows::user_handle;
+use super::datalib_nodes::user_handle;
 
 /// What a body's mentions and links are resolved against.
 #[derive(Clone, Copy)]

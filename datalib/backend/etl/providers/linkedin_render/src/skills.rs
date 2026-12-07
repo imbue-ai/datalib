@@ -11,7 +11,7 @@ use datalib_etl_render::inputs::{changed_rows, Input, Inputs, RenderUnit};
 use datalib_etl_render::section::{msg_class, Section};
 use datalib_etl_render::title::Title;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
 use serde_json::Value;
@@ -125,7 +125,7 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
     .read_together();
     let in_doc = Lineage::top().below(&node);
     let mut sections = vec![Section::unkeyed(head(&doc_id))];
-    let mut rows_out: Vec<GridRow> = Vec::new();
+    let mut rows_out: Vec<DatalibNode> = Vec::new();
     // The body is the escaped name, as on the page: the preview reads the
     // escapes back, so a name in markup shows as typed.
     let escaped: Vec<String> = skills.iter().map(|(_, n)| escape_name_inline(n)).collect();
@@ -136,7 +136,7 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
             msg_class(Provider::Linkedin, &["linkedin-skill"]),
             &format!("{name}\n\n"),
         ));
-        let row = GridRow::builder()
+        let row = DatalibNode::builder()
             .uuid(id.uuid.clone())
             .provider(Provider::Linkedin)
             .kind(crate::kinds::LINKEDIN_SKILL)
@@ -151,7 +151,7 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
             .build_or_record(source_id, row_id, RENDER_VERSION, &mut problems);
         rows_out.extend(row);
     }
-    let doc_row = GridRow::builder()
+    let doc_row = DatalibNode::builder()
         .node(&node)
         .provider(Provider::Linkedin)
         .source_label(SOURCE_LABEL)

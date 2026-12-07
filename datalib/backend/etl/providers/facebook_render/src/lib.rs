@@ -1,5 +1,5 @@
 //! The render half of the `facebook` provider: raw store -> markdown
-//! and `grid_rows`. The ingest half is [`datalib_etl_facebook`].
+//! and `datalib_nodes`. The ingest half is [`datalib_etl_facebook`].
 
 pub mod activity;
 pub mod albums;

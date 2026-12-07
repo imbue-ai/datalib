@@ -4,7 +4,7 @@
 //! applet's `/chat` serves it verbatim, sans frontmatter, as the render store
 //! spells it, and the UI renders it. We
 //! never parse rendered markdown back into structured data — structured fields come from
-//! `grid_rows`.
+//! `datalib_nodes`.
 //!
 //! `config.toml` is the only config this side reads, in the shape the
 //! loader in `datalib_config` accepts today; a root written in an

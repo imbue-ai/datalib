@@ -244,7 +244,7 @@ ready-made steps:
   turn it off per source.
 
 Across all the sources, `unified_grid_and_search_index` builds one SQL table of every
-message and document (`grid_rows`) and puts their words in a keyword
+message and document (`datalib_nodes`) and puts their words in a keyword
 search index beside it, and a single search box reads both. A local web UI, also shipped as a desktop
 app (Tauri), manages your sources and syncs, searches, and browses the
 results.

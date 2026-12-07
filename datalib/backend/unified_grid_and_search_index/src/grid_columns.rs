@@ -1,7 +1,7 @@
 //! The search grid's columns, by the ids the grid names them with, and the
-//! `grid_rows` column behind each (`crate::view`).
+//! `datalib_nodes` column behind each (`crate::view`).
 
-use datalib_schema::grid_rows::GridRowColumn;
+use datalib_schema::datalib_nodes::DatalibNodeColumn;
 use strum::{EnumString, IntoStaticStr, VariantArray};
 
 use crate::sort::SortBy;
@@ -40,14 +40,14 @@ impl GridColumn {
 }
 
 impl View for GridColumn {
-    type Column = GridRowColumn;
+    type Column = DatalibNodeColumn;
 
     fn parse(id: &str) -> Option<Self> {
         id.parse().ok()
     }
 
-    fn backing(self) -> (SortBy<GridRowColumn>, Option<GridRowColumn>) {
-        use GridRowColumn as G;
+    fn backing(self) -> (SortBy<DatalibNodeColumn>, Option<DatalibNodeColumn>) {
+        use DatalibNodeColumn as G;
         let same = |c| (SortBy::Column(c), Some(c));
         match self {
             GridColumn::Score => (SortBy::Rank, None),
@@ -102,7 +102,7 @@ mod tests {
     use super::*;
     use crate::view::{for_column, unkeyed};
     use datalib_query::table;
-    use datalib_schema::grid_rows::GridRow;
+    use datalib_schema::datalib_nodes::DatalibNode;
 
     #[test]
     fn every_column_spells_as_it_parses() {
@@ -117,37 +117,36 @@ mod tests {
     }
 
     /// The keys people type, and how each reads its value. They are
-    /// declared on `GridRow`'s columns; one lost there would turn every
+    /// declared on `DatalibNode`'s columns; one lost there would turn every
     /// saved search that names it into a refusal.
     #[test]
     fn the_grid_keeps_the_keys_people_type() {
         use datalib_query::table::SearchTable;
-        let keys: Vec<(&str, &[&str], &str, bool)> = GridRow::KEYS
+        let keys: Vec<(&str, &[&str], &str)> = DatalibNode::KEYS
             .iter()
-            .map(|k| (k.key, k.aliases, k.column.as_str(), k.uuid))
+            .map(|k| (k.key, k.aliases, k.column.as_str()))
             .collect();
         let none: &[&str] = &[];
         assert_eq!(
             keys,
             [
-                ("kind", none, "kind", false),
-                ("created_at", none, "created_at", false),
-                ("modified_at", none, "modified_at", false),
-                ("touched_at", none, "touched_at", false),
-                ("source", &["source_id"], "source_id", false),
-                ("id", none, "upstream_id", false),
-                ("notion_page", none, "notion_page_uuid", true),
-                ("byte_size", none, "byte_size", false),
-                ("item_count", none, "item_count", false),
-                ("change", none, "diff_status", false),
-                ("diff_changed_columns", none, "diff_changed_columns", false),
+                ("kind", none, "kind"),
+                ("created_at", none, "created_at"),
+                ("modified_at", none, "modified_at"),
+                ("touched_at", none, "touched_at"),
+                ("source", &["source_id"], "source_id"),
+                ("id", none, "upstream_id"),
+                ("byte_size", none, "byte_size"),
+                ("item_count", none, "item_count"),
+                ("change", none, "diff_status"),
+                ("diff_changed_columns", none, "diff_changed_columns"),
             ]
         );
     }
 
     #[test]
     fn a_key_is_found_by_its_name_or_its_column() {
-        let key = |typed| table::key::<GridRow>(typed).map(|k| k.column);
+        let key = |typed| table::key::<DatalibNode>(typed).map(|k| k.column);
         for walks in ["channel", "project", "org", "account", "calendar"] {
             assert_eq!(key(walks), None, "`{walks}:` walks the tree");
         }

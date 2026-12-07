@@ -9,8 +9,8 @@ use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
 use datalib_etl_render::html::{escape_md_block, escape_md_inline};
 use datalib_etl_render::section::Section as DocSection;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::edges::EdgeRow;
-use datalib_schema::grid_rows::GridRow;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
 
@@ -142,7 +142,7 @@ fn render_book(
     let (front, md) = render_book_md(book);
 
     let mut problems: Vec<ProblemRow> = Vec::new();
-    let mut rows: Vec<GridRow> = book_grid_row(source_id, book, &m_uuid, &mut problems)
+    let mut rows: Vec<DatalibNode> = book_datalib_node(source_id, book, &m_uuid, &mut problems)
         .into_iter()
         .collect();
     let chain = tree::book(source_id, &book.n, &m_uuid, &book_title(&book.n));
@@ -187,8 +187,8 @@ fn render_chapter(
     let (front, sections) = render_chapter_sections(source_id, chapter, edition, alignments);
 
     let mut problems: Vec<ProblemRow> = Vec::new();
-    let mut rows: Vec<GridRow> = Vec::with_capacity(1 + chapter.sections.len());
-    rows.extend(chapter_grid_row(
+    let mut rows: Vec<DatalibNode> = Vec::with_capacity(1 + chapter.sections.len());
+    rows.extend(chapter_datalib_node(
         book,
         chapter,
         edition,
@@ -203,7 +203,7 @@ fn render_chapter(
             continue;
         }
         let s_uuid = ids::section(source_id, &book.n, &chapter.n, &sec.n, &edition.id).uuid;
-        rows.extend(section_grid_row(
+        rows.extend(section_datalib_node(
             book,
             chapter,
             sec,
@@ -396,14 +396,14 @@ fn synth_stamp(book_n: &str, ch_n: i64) -> String {
 }
 
 /// `None`, with the reason recorded on `problems`, when the row will
-/// not validate — see `GridRowBuilder::build_or_record`.
-fn book_grid_row(
+/// not validate — see `DatalibNodeBuilder::build_or_record`.
+fn book_datalib_node(
     stanza: &str,
     book: &Book,
     bk_uuid: &str,
     problems: &mut Vec<ProblemRow>,
-) -> Option<GridRow> {
-    GridRow::builder()
+) -> Option<DatalibNode> {
+    DatalibNode::builder()
         .uuid(bk_uuid.to_string())
         .provider(Provider::Perseus)
         .kind(crate::kinds::BOOK)
@@ -425,20 +425,20 @@ fn book_grid_row(
 }
 
 /// `None`, with the reason recorded on `problems`, when the row will
-/// not validate — see `GridRowBuilder::build_or_record`.
+/// not validate — see `DatalibNodeBuilder::build_or_record`.
 #[allow(clippy::too_many_arguments)]
-fn chapter_grid_row(
+fn chapter_datalib_node(
     book: &Book,
     chapter: &Chapter,
     edition: &Edition,
     ch_uuid: &str,
     stanza: &str,
     problems: &mut Vec<ProblemRow>,
-) -> Option<GridRow> {
+) -> Option<DatalibNode> {
     let ci: i64 = chapter.n.parse().unwrap_or(0);
     let bi: u32 = book.n.parse().unwrap_or(0);
     let ci_u: u32 = ci as u32;
-    GridRow::builder()
+    DatalibNode::builder()
         .uuid(ch_uuid.to_string())
         .provider(Provider::Perseus)
         .kind(crate::kinds::CHAPTER)
@@ -463,8 +463,8 @@ fn chapter_grid_row(
 
 #[allow(clippy::too_many_arguments)]
 /// `None`, with the reason recorded on `problems`, when the row will
-/// not validate — see `GridRowBuilder::build_or_record`.
-fn section_grid_row(
+/// not validate — see `DatalibNodeBuilder::build_or_record`.
+fn section_datalib_node(
     book: &Book,
     chapter: &Chapter,
     sec: &Section,
@@ -475,7 +475,7 @@ fn section_grid_row(
     idx: i64,
     stanza: &str,
     problems: &mut Vec<ProblemRow>,
-) -> Option<GridRow> {
+) -> Option<DatalibNode> {
     let bi: u32 = book.n.parse().unwrap_or(0);
     let ci: u32 = chapter.n.parse().unwrap_or(0);
     let si: u32 = sec.n.parse().unwrap_or(0);
@@ -485,7 +485,7 @@ fn section_grid_row(
         let ts = ts_base() + Duration::seconds(chapter_secs) + Duration::milliseconds(idx + 1);
         render_synth_ts(ts)
     };
-    GridRow::builder()
+    DatalibNode::builder()
         .uuid(sec_uuid.to_string())
         .provider(Provider::Perseus)
         .kind(crate::kinds::SECTION)

@@ -215,7 +215,7 @@ async fn write_page(upsert: &Sql, pool: &sqlx::SqlitePool) -> usize {
     q.fetch_all(pool).await.unwrap().len()
 }
 
-/// Guards the grid index's `upsert_grid_rows`, logged as heavy whenever a
+/// Guards the grid index's `upsert_datalib_nodes`, logged as heavy whenever a
 /// page of 500 came out unchanged: some 121k steps for no row answered,
 /// 5,056 lines and a gigabyte of one library's log in a month. It was
 /// handed some 25,000 values and spent a few steps on each.

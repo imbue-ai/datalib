@@ -1192,14 +1192,14 @@ fn entity_items(
         })
         .collect();
     let keys: Vec<(&str, String)> = upstream.iter().flatten().cloned().collect();
-    let found = store.grid_rows_by_upstream(&keys)?;
+    let found = store.nodes_by_upstream(&keys)?;
     for (item, key) in items.iter_mut().zip(upstream) {
         if let Some((kind, id)) = key {
             *item = found.get(&(kind.to_string(), id)).cloned();
         }
     }
     let wanted: Vec<String> = items.iter().flatten().cloned().collect();
-    let held = store.grid_rows_among(&wanted)?;
+    let held = store.datalib_nodes_among(&wanted)?;
     Ok(entities
         .iter()
         .zip(items)
@@ -1543,7 +1543,7 @@ mod plan_tests {
 
     fn write_doc_in(root: &Path, uuid: &str, render_unit_key: Option<&str>) {
         let store = IndexedMarkdownStore::open(root).unwrap();
-        let row = datalib_schema::grid_rows::GridRow::builder()
+        let row = datalib_schema::datalib_nodes::DatalibNode::builder()
             .uuid(uuid)
             .provider(datalib_schema::providers::Provider::Test)
             .kind(datalib_schema::kinds::Kind::new("Test"))
@@ -1874,7 +1874,7 @@ mod stale_tree_tests {
     use datalib_etl_render::grid_index::RenderedDocument;
     use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
     use datalib_etl_render::processor::{RenderCtx, RenderProcessor};
-    use datalib_schema::grid_rows::GridRow;
+    use datalib_schema::datalib_nodes::DatalibNode;
 
     use super::{
         declared_render_params, declared_render_versions, every_stored_version_must_be_declared,
@@ -1885,7 +1885,7 @@ mod stale_tree_tests {
 
     fn write_doc(root: &Path, chat_uuid: &str, version: u32) {
         let store = IndexedMarkdownStore::open(root).unwrap();
-        let row = GridRow::builder()
+        let row = DatalibNode::builder()
             .uuid(chat_uuid)
             .provider(Provider::Test)
             .kind(datalib_schema::kinds::Kind::new("Test"))
@@ -2095,7 +2095,7 @@ mod stale_tree_tests {
     }
 
     /// The render store's own DDL hash rides in the params under a key
-    /// no processor can claim, so a column added to `grid_rows` is a
+    /// no processor can claim, so a column added to `datalib_nodes` is a
     /// param change — every source re-renders, and nobody has to bump
     /// anything.
     #[test]

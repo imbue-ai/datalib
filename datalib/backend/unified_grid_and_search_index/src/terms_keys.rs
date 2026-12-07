@@ -1,5 +1,5 @@
 //! The search bar's keys that read the search terms rather than a
-//! `grid_rows` column: a person in one role or in any, and a label
+//! `datalib_nodes` column: a person in one role or in any, and a label
 //! (docs/user/searching.md § "Keys"). The terms are
 //! tables of the grid index, so a term on one of these keys is one more
 //! clause of the grid's own query. A key that also finds what a person
@@ -146,7 +146,6 @@ pub const TERMS_KEYS: &[TermsKey] = &[
         cells: Cells::Near,
         ..plain("near", &[], &[Kind::Place])
     },
-    plain("caption", &[], &[Kind::Caption]),
     plain("keyword", &["tag"], &[Kind::Keyword]),
     // A face is not a handle: `pictured:` matches it by name, and so does
     // `with:`, which reads every person kind.
@@ -168,6 +167,8 @@ pub const TERMS_KEYS: &[TermsKey] = &[
         ..plain("comment", &[], &[])
     },
     plain("collection", &["album"], &[Kind::Collection]),
+    plain("camera", &[], &[Kind::Camera]),
+    plain("lens", &[], &[Kind::Lens]),
     // `time_zone:unknown`: a photo read as UTC for want of a zone.
     plain("time_zone", &[], &[Kind::TimeZone]),
 ];

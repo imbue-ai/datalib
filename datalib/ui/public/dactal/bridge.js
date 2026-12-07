@@ -1,4 +1,4 @@
-// Bridge: Datalib `grid_rows` (the denormalized union table served by
+// Bridge: Datalib `datalib_nodes` (the denormalized union table served by
 // `/applet/unified_grid_and_search_index/search`) -> DACTAL datasets, and the one channel
 // this page has to the outside world.
 //

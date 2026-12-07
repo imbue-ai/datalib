@@ -1,4 +1,4 @@
-//! A stored card, vCard or Google's, → grid_rows + rendered markdown.
+//! A stored card, vCard or Google's, → datalib_nodes + rendered markdown.
 
 pub mod google;
 pub mod parse;

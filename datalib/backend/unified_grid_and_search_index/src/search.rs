@@ -1,6 +1,6 @@
-//! The row shape a search returns, built from `grid_rows` by
+//! The row shape a search returns, built from `datalib_nodes` by
 //! `dolt_repo::search_row_from`. Rendered markdown is never parsed back:
-//! a search reads the grid index's `grid_rows` table, which is plain SQLite.
+//! a search reads the grid index's `datalib_nodes` table, which is plain SQLite.
 
 use serde::Serialize;
 
@@ -26,7 +26,7 @@ pub struct AboveNode {
 
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct SearchRow {
-    /// Stable per-row identifier; equals the `uuid` column of `grid_rows`.
+    /// Stable per-row identifier; equals the `uuid` column of `datalib_nodes`.
     pub uuid: String,
     /// FK into the `documents` table: the document this row is in. The UI
     /// opens it by this when the row is clicked
@@ -72,7 +72,7 @@ pub struct SearchRow {
     /// workspaces both say "Slack" here; `source_id` is what tells them
     /// apart.
     pub source: String,
-    /// The `grid_rows.provider` tag behind `source` (`slack`, `claude`).
+    /// The `datalib_nodes.provider` tag behind `source` (`slack`, `claude`).
     pub provider: String,
     /// `source_id`, resolved for the grid's Source column: the group's
     /// name rather than its id, led by the configured source's own mark
@@ -81,7 +81,7 @@ pub struct SearchRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_ref: Option<datalib_columns::Identity>,
     /// The **id** of the configured source this row is filed under: the
-    /// group's directory under the data root (`grid_rows.source_id`).
+    /// group's directory under the data root (`datalib_nodes.source_id`).
     /// Empty when the row carries none.
     ///
     /// Never the group's display name. The grid's "Source" column shows
@@ -143,11 +143,8 @@ pub struct SearchRow {
     /// LinkedIn post, …); empty when the producer set none. The grid's
     /// "Open source" action follows it.
     pub source_url: String,
-    /// For Notion rows: the page-level UUID the row belongs to. Empty
-    /// otherwise. Used by right-click "Filter by Notion Page".
-    pub notion_page_uuid: String,
     /// The upstream's own id for this entity, verbatim from the
-    /// `upstream_id` grid_rows column. Empty when the producer
+    /// `upstream_id` datalib_nodes column. Empty when the producer
     /// didn't set one (a provider not yet ported onto `datalib_id`).
     pub upstream_id: String,
     /// What sort of upstream thing the row is, in the provider's own

@@ -6,7 +6,7 @@ import { EVERY_ROW, openRowByUuid, docBody } from "./grid-helpers";
 // than the one the row pointed at. Repro fixture is "Sonnet on a Cat
 // Named Spot", where the underlying ChatGPT payload has a leading
 // system / model_editable_context message that the renderer filters
-// out — but grid_rows used to count it, so the rendered index and
+// out — but datalib_nodes used to count it, so the rendered index and
 // `message_index` were off by one.
 //
 // Selection is keyed off `data-section-uuid` (== the row's `uuid`):
