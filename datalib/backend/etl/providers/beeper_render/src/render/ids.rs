@@ -13,11 +13,17 @@ pub const KIND_ROOM: &str = "room";
 pub const KIND_USER: &str = "user";
 pub const KIND_EVENT: &str = "event";
 pub const KIND_PEOPLE: &str = "people";
+pub const KIND_ACCOUNT: &str = "account";
 
 const IDS: Minter = Minter::new(ID_NAMESPACE, STAMP_PRECISION);
 
 pub fn room(source_id: &str, native_room_id: &str) -> Identity {
     IDS.mint(source_id, KIND_ROOM, native_room_id.to_string(), None)
+}
+
+/// A bridged account, by its `index.db` id (`local-signal_ba_TNG`).
+pub fn account(source_id: &str, account_id: &str) -> Identity {
+    IDS.mint(source_id, KIND_ACCOUNT, account_id.to_string(), None)
 }
 
 /// A person's card, by the key it records: their first handle.

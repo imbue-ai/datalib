@@ -46,7 +46,8 @@ use super::parse::{DocRenderUnit, ParsedBeeper};
 ///      `People`, with their avatar, and a chat carries no copy of who
 ///      is in it.
 /// v14: each chat's render unit is its raw key, not its document uuid.
-pub const RENDER_VERSION: u32 = 14;
+/// v15: each bridged account is a place, and a chat sits in its account.
+pub const RENDER_VERSION: u32 = 15;
 
 #[derive(Debug, Default, Clone)]
 pub struct RenderSummary {
