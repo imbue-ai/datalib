@@ -1502,9 +1502,28 @@ export function setSearchSteps(text: string, group: string, asked: SearchIndexin
 }
 
 /// The source types whose pictures an `embed_images` step reads: a
-/// Lightroom catalog's previews. Mirrors `datalib_step_lib::embed_images`;
-/// hand-kept in step with it.
-export const PICTURE_TYPES = ["lightroom"];
+/// Lightroom catalog's previews, and the images a chat source's messages,
+/// a Markdown folder's notes or a mailbox's emails carry in their blob
+/// store. Mirrors
+/// `datalib_step_lib::embed_images` and the renders that fill
+/// `row_images`; hand-kept in step with them.
+export const PICTURE_TYPES = [
+  "lightroom",
+  "markdown",
+  "beeper",
+  "chatgpt",
+  "claude",
+  "claude_code",
+  "codex",
+  "discord",
+  "email",
+  "facebook",
+  "google_takeout",
+  "signal",
+  "slack",
+  "sms_backup_restore",
+  "whatsapp",
+];
 
 /// Whether a source of `type` may have an `embed_images` step.
 export function picturesAllowed(type: string | null | undefined): boolean {

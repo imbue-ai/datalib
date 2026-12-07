@@ -67,6 +67,7 @@ pub(crate) fn cleaned(md: &RenderedDocument) -> Cow<'_, RenderedDocument> {
         data_nodes,
         filings: md.filings.clone(),
         photos,
+        images: md.images.clone(),
         problems: md.problems.clone(),
     })
 }
@@ -254,6 +255,7 @@ mod tests {
             data_nodes: Vec::new(),
             filings: Vec::new(),
             photos: Vec::new(),
+            images: Vec::new(),
             problems: Vec::new(),
         }
     }
