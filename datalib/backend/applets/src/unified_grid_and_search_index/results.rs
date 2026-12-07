@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use datalib_unified_grid_and_search_index::group::Within;
+use datalib_unified_grid_and_search_index::hits::index_state::IndexStamp;
 use datalib_unified_grid_and_search_index::hits::SearchHit;
 use datalib_unified_grid_and_search_index::sort::Sort;
 
@@ -23,6 +24,10 @@ pub struct Key {
     /// A search after the index moves is a different key, so a list never
     /// outlives the rows it names.
     pub at: Option<String>,
+    /// For a search by free text, the inference cache's file as it was:
+    /// an `embed` or `embed_images` that files new vectors moves it and
+    /// not the index, and a list ranked before must not outlive them.
+    pub vectors: Option<IndexStamp>,
 }
 
 /// One row of a search's result, in order: a row, or a document a
@@ -219,6 +224,7 @@ mod tests {
             sort: Vec::new(),
             within: Vec::new(),
             at: Some(at.into()),
+            vectors: None,
         }
     }
 

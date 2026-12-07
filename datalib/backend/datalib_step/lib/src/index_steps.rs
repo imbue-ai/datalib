@@ -47,7 +47,23 @@ fn provision_embed_model(
 
 /// [`provision_embed_model`] into exactly `dir`.
 pub fn ensure_embed_model(dir: &Path, fetch: datalib_embedding_models::Fetch) -> Result<()> {
-    let models = datalib_runtime::models::EMBED_MODELS;
+    ensure_fetching(dir, datalib_runtime::models::EMBED_MODELS, fetch).map(|_| ())
+}
+
+/// `models` put in place in `dir`, sha256-verified, fetched where
+/// `DATALIB_MODELS_NO_FETCH` allows; their paths.
+pub(crate) fn ensure_in(
+    dir: &Path,
+    models: &[datalib_runtime::models::PinnedModel],
+) -> Result<Vec<PathBuf>> {
+    ensure_fetching(dir, models, datalib_embedding_models::Fetch::from_env())
+}
+
+fn ensure_fetching(
+    dir: &Path,
+    models: &[datalib_runtime::models::PinnedModel],
+    fetch: datalib_embedding_models::Fetch,
+) -> Result<Vec<PathBuf>> {
     let outcomes = datalib_embedding_models::ensure_models(dir, models, fetch)
         .with_context(|| format!("provision the embedding model in {}", dir.display()))?;
     let missing = datalib_embedding_models::missing(models, &outcomes);
@@ -59,7 +75,7 @@ pub fn ensure_embed_model(dir: &Path, fetch: datalib_embedding_models::Fetch) ->
             missing.join(", ")
         );
     }
-    Ok(())
+    Ok(models.iter().map(|m| dir.join(m.cache_name())).collect())
 }
 
 /// The pinned model's file, put in place, sha256-verified, the first time
@@ -180,7 +196,7 @@ fn report_left_for_next_pass(progress: &Progress, group: &str, left_for_next_pas
 /// itself, so the runner only has to know when to run it again. Run by
 /// hand, with nothing from the runner, it claims nothing, and a runner,
 /// if any, takes every success as new.
-fn claim_reads(env: &StepEnv) -> Vec<OutputClaim> {
+pub(crate) fn claim_reads(env: &StepEnv) -> Vec<OutputClaim> {
     let reads = std::env::var(datalib_step_protocol::env::DATALIB_READS).unwrap_or_default();
     version_of_reads(&reads)
         .map(|version| OutputClaim {

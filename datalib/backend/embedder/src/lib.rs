@@ -1,7 +1,8 @@
-//! Text to vectors, in process: llama.cpp (`third-party/llama_cpp`) running
-//! a GGUF embedding model, behind a small C shim (`csrc/embedder.cpp`). Set
-//! up as qmd's node-llama-cpp set it up, so the vectors are the ones qmd
-//! wrote; `tests/parity.rs` holds that against a golden of qmd's answers.
+//! Text and images to vectors, in process: llama.cpp (`third-party/llama_cpp`)
+//! running a GGUF embedding model, and its image projector, behind a small C
+//! shim (`csrc/embedder.cpp`).
+//! `tests/parity.rs` holds the vectors against a golden of the model's
+//! reference implementation.
 
 use std::ffi::{c_char, CString};
 use std::ops::Range;
@@ -75,7 +76,6 @@ mod ffi {
             e: *mut Embedder,
             tokens: *const i32,
             n: i32,
-            batch: i32,
             out: *mut f32,
             err: *mut c_char,
             err_len: usize,
@@ -89,11 +89,37 @@ mod ffi {
             err: *mut c_char,
             err_len: usize,
         ) -> i32;
+        pub fn dl_embedder_open_images(
+            e: *mut Embedder,
+            mmproj_path: *const c_char,
+            image_tokens: i32,
+            err: *mut c_char,
+            err_len: usize,
+        ) -> i32;
+        pub fn dl_embedder_embed_image(
+            e: *mut Embedder,
+            bytes: *const u8,
+            len: usize,
+            orientation: i32,
+            out: *mut f32,
+            err: *mut c_char,
+            err_len: usize,
+        ) -> i32;
+        pub fn dl_embedder_turn_rgb(
+            rgb: *const u8,
+            nx: u32,
+            ny: u32,
+            orientation: i32,
+            out: *mut u8,
+            out_nx: *mut u32,
+            out_ny: *mut u32,
+        ) -> i32;
     }
 }
 
-/// qmd's embedding context size (`LlamaCpp.EMBED_CONTEXT_SIZE` in its
-/// `src/llm.ts`), which is also embeddinggemma's training context.
+/// The context the model is opened with: twice the longest chunk, a
+/// quarter of the 8,192 tokens EmbeddingGemma 2 reads (README.md § "The
+/// model").
 pub const CONTEXT_TOKENS: i32 = 2048;
 
 /// Where the model runs.
@@ -432,14 +458,57 @@ impl Embedder {
         Ok(out.chunks(self.dim).map(<[f32]>::to_vec).collect())
     }
 
-    pub fn embed_tokens(&mut self, tokens: &[i32]) -> Result<Vec<f32>> {
-        self.embed_in_batches(tokens, 0)
+    /// Reads the image projector made for this model, onto the model's
+    /// device, so [`Self::embed_image`] can run. Each image is scaled to as
+    /// near `image_tokens` tokens as its shape allows
+    /// (`datalib_runtime::models::IMAGE_TOKENS`, the one budget a library uses).
+    pub fn open_images(&mut self, projector: &Path, image_tokens: u32) -> Result<()> {
+        let path = CString::new(projector.as_os_str().as_encoded_bytes())
+            .context("a projector path with a NUL in it")?;
+        let mut err = [0 as c_char; 256];
+        let rc = unsafe {
+            ffi::dl_embedder_open_images(
+                self.raw.as_ptr(),
+                path.as_ptr(),
+                i32::try_from(image_tokens)?,
+                err.as_mut_ptr(),
+                err.len(),
+            )
+        };
+        if rc != 0 {
+            bail!("open {}: {}", projector.display(), message(&err));
+        }
+        Ok(())
     }
 
-    /// Evaluates `tokens` `batch` at a time (0 is all at once), as
-    /// node-llama-cpp did for qmd. Only for showing what that did: a model
-    /// that attends both ways needs its whole input in one batch.
-    pub fn embed_in_batches(&mut self, tokens: &[i32], batch: usize) -> Result<Vec<f32>> {
+    /// The embedding of one encoded image, in the same space as a text's,
+    /// shown turned as EXIF's `orientation` says ([`turn_rgb`]).
+    pub fn embed_image(&mut self, bytes: &[u8], orientation: u16) -> Result<Image> {
+        check_orientation(orientation)?;
+        let mut out = vec![0f32; self.dim];
+        let mut err = [0 as c_char; 256];
+        let rc = unsafe {
+            ffi::dl_embedder_embed_image(
+                self.raw.as_ptr(),
+                bytes.as_ptr(),
+                bytes.len(),
+                i32::from(orientation),
+                out.as_mut_ptr(),
+                err.as_mut_ptr(),
+                err.len(),
+            )
+        };
+        match rc {
+            -2 => Ok(Image::NotDecoded { why: message(&err) }),
+            n if n > 0 => Ok(Image::Embedded {
+                vector: out,
+                tokens: usize::try_from(n)?,
+            }),
+            _ => bail!("embed an image of {} bytes: {}", bytes.len(), message(&err)),
+        }
+    }
+
+    pub fn embed_tokens(&mut self, tokens: &[i32]) -> Result<Vec<f32>> {
         let mut out = vec![0f32; self.dim];
         let mut err = [0 as c_char; 256];
         let rc = unsafe {
@@ -447,7 +516,6 @@ impl Embedder {
                 self.raw.as_ptr(),
                 tokens.as_ptr(),
                 i32::try_from(tokens.len())?,
-                i32::try_from(batch)?,
                 out.as_mut_ptr(),
                 err.as_mut_ptr(),
                 err.len(),
@@ -458,6 +526,54 @@ impl Embedder {
         }
         Ok(out)
     }
+}
+
+fn check_orientation(orientation: u16) -> Result<()> {
+    if !(1..=8).contains(&orientation) {
+        bail!("EXIF's orientation is 1 to 8, not {orientation}");
+    }
+    Ok(())
+}
+
+/// `rgb`, `nx` by `ny` pixels of three bytes each, as EXIF's `orientation`
+/// says to show it: 1 as stored, 6 turned a quarter clockwise, and the
+/// rest of the eight. Returns the pixels and their width and height. A
+/// decoder reads no EXIF, so [`Embedder::embed_image`] turns an image
+/// this way after decoding it.
+pub fn turn_rgb(rgb: &[u8], nx: u32, ny: u32, orientation: u16) -> Result<(Vec<u8>, u32, u32)> {
+    check_orientation(orientation)?;
+    let len = 3 * nx as usize * ny as usize;
+    if rgb.len() != len {
+        bail!("{} bytes for {nx}x{ny} pixels of three bytes", rgb.len());
+    }
+    let mut out = vec![0u8; len];
+    let (mut w, mut h) = (0u32, 0u32);
+    let rc = unsafe {
+        ffi::dl_embedder_turn_rgb(
+            rgb.as_ptr(),
+            nx,
+            ny,
+            i32::from(orientation),
+            out.as_mut_ptr(),
+            &mut w,
+            &mut h,
+        )
+    };
+    if rc != 0 {
+        bail!("turn {nx}x{ny} pixels to orientation {orientation}");
+    }
+    Ok((out, w, h))
+}
+
+/// What one image came to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Image {
+    /// Its embedding, as the model's pooling leaves it, and the tokens it
+    /// was evaluated as: the image's own and the five that frame it.
+    Embedded { vector: Vec<f32>, tokens: usize },
+    /// Bytes llama.cpp does not decode as an image (it reads JPEG, PNG, GIF
+    /// and BMP), and its reason.
+    NotDecoded { why: String },
 }
 
 /// The model's tokenizer alone, read from the model file without its
@@ -578,7 +694,39 @@ pub fn fit(mut tokens: Vec<i32>, context: usize) -> (Vec<i32>, bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{can_load, fit, load_gpu_module, pack, threads_to_use, Batching};
+    use super::{can_load, fit, load_gpu_module, pack, threads_to_use, turn_rgb, Batching};
+
+    /// Each of EXIF's eight turns of a 3×2 picture whose pixels are the
+    /// letters `abc` over `def`, as the EXIF specification draws them.
+    #[test]
+    fn every_exif_turn_shows_the_picture_as_the_specification_draws_it() {
+        let rgb: Vec<u8> = b"abcdef".iter().flat_map(|&c| [c, c, c]).collect();
+        let shown = |orientation| {
+            let (out, w, h) = turn_rgb(&rgb, 3, 2, orientation).unwrap();
+            let letters: Vec<u8> = out.chunks(3).map(|px| px[0]).collect();
+            let rows: Vec<String> = letters
+                .chunks(w as usize)
+                .map(|r| String::from_utf8(r.to_vec()).unwrap())
+                .collect();
+            assert_eq!(rows.len(), h as usize);
+            rows.join("/")
+        };
+        for (orientation, want) in [
+            (1, "abc/def"),
+            (2, "cba/fed"),
+            (3, "fed/cba"),
+            (4, "def/abc"),
+            (5, "ad/be/cf"),
+            (6, "da/eb/fc"),
+            (7, "fc/eb/da"),
+            (8, "cf/be/ad"),
+        ] {
+            assert_eq!(shown(orientation), want, "orientation {orientation}");
+        }
+        assert!(turn_rgb(&rgb, 3, 2, 0).is_err());
+        assert!(turn_rgb(&rgb, 3, 2, 9).is_err());
+        assert!(turn_rgb(&rgb[1..], 3, 2, 1).is_err());
+    }
 
     /// The tests' cap reaches an embedder whose caller left the count to
     /// llama.cpp, never one that asked for its own, and a typo fails.

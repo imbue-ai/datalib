@@ -267,7 +267,7 @@ as close as Metal is to the Mac's CPU (0.99936). CUDA against either CPU:
 on all three GPUs. `gpu_check` fails when CUDA's worst cosine against
 the CPU is under 0.998.
 
-**Several prompts per call.** embeddinggemma keeps no cache in
+**Several prompts per call.** EmbeddingGemma keeps no cache in
 llama.cpp, so one call attends over every token in it, each prompt
 masked from the others, and a call's time and scratch memory grow with
 the square of its tokens. The embedder packs prompts in order into calls

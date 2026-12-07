@@ -104,6 +104,7 @@ function groupedName(
   if (fn === "render_occurrences") return `${group.name} (render occurrences)`;
   if (phase === "render") return `${group.name} (render markdown)`;
   if (fn === "embed") return `${group.name} (Semantic indexing)`;
+  if (fn === "embed_images") return `${group.name} (Semantic indexing of pictures)`;
   return defaultName(id);
 }
 
@@ -118,6 +119,7 @@ const PHASE_BY_FUNCTION: Record<string, StepPhase> = {
   unified_grid_and_search_index: "index",
   time_series_index: "index",
   embed: "index",
+  embed_images: "index",
   embedding_map: "index",
 };
 
@@ -982,12 +984,14 @@ export function buildStep(opts: {
 
 /// The functions whose `datalib-step` reads its inputs' files as they
 /// are, so no producer of an input may run beside it.
-const READS_FILES = new Set(["embed", "embedding_map"]);
+const READS_FILES = new Set(["embed", "embed_images", "embedding_map"]);
 
-/// The lock a `datalib-step` function holds: every embed loads the model
-/// and writes the search index's vectors, so one runs at a time.
+/// The lock a `datalib-step` function holds: every embed, of text or of
+/// pictures, loads the model and writes the search index's vectors, so one
+/// runs at a time.
 const LOCK_OF_FUNCTION: Record<string, string> = {
   embed: "embedder",
+  embed_images: "embedder",
 };
 
 /// The locks a step the wizard writes may hold, and the slots each
@@ -1033,7 +1037,8 @@ function schedulingLines(opts: {
 /// its manifest's command says, `"none"` where it says nothing. A
 /// `datalib-step` ingest reaches its service or the remote media a person
 /// let load, an embed fetches its model the first time and may run on
-/// Modal, and perseus's render fetches its model the first time; every
+/// Modal, an `embed_images` fetches its model and projector the first
+/// time, and perseus's render fetches its model the first time; every
 /// other step reaches nothing (`step_entry::network`, the same rule).
 function networkOf(opts: {
   fn: string;
@@ -1045,7 +1050,10 @@ function networkOf(opts: {
   if (scheduling) return scheduling.network ?? "none";
   if (!builtin) return "none";
   const fetches =
-    fn === "ingest" || fn === "embed" || (fn === "render_markdown" && type === "perseus");
+    fn === "ingest" ||
+    fn === "embed" ||
+    fn === "embed_images" ||
+    (fn === "render_markdown" && type === "perseus");
   return fetches ? "any" : "none";
 }
 
@@ -1474,12 +1482,60 @@ export function setSearchSteps(text: string, group: string, asked: SearchIndexin
     const gone = [...steps.filter((s) => s.id === embed.id), ...readersOf([embed.id], steps)];
     next = unwireFromFanIns(removeSteps(next, gone), embed.id, "embedding_map");
   }
-  return next;
+  return indexing === "none" ? setPictureSteps(next, group, false) : next;
+}
+
+/// The source types whose pictures an `embed_images` step reads: a
+/// Lightroom catalog's previews. Mirrors `datalib_step_lib::embed_images`;
+/// hand-kept in step with it.
+export const PICTURE_TYPES = ["lightroom"];
+
+/// Whether a source of `type` may have an `embed_images` step.
+export function picturesAllowed(type: string | null | undefined): boolean {
+  return !!type && PICTURE_TYPES.includes(type);
+}
+
+/// A source's step that embeds its pictures, as a `[[steps]]` block. It
+/// reads the photos the `unified_grid_and_search_index` step lists.
+export function buildEmbedImagesStep(group: string, type: string): { id: string; body: string } {
+  return {
+    id: `${group}/embed_images`,
+    body: stepToml({
+      group,
+      fn: "embed_images",
+      type,
+      inputs: [UNIFIED_GRID_AND_SEARCH_INDEX_STEP],
+    }),
+  };
+}
+
+/// Whether the config embeds `group`'s pictures.
+export function embedsPicturesOf(steps: ConfiguredStep[], group: string): boolean {
+  return steps.some((s) => s.kind === "step" && s.id === `${group}/embed_images`);
+}
+
+/// Give `group` an `embed_images` step, or take it away with every step
+/// that reads it. Only for a type whose pictures it reads
+/// (`picturesAllowed`), and only while the source is searched: the index's
+/// sweep drops what is filed for a source it does not search.
+export function setPictureSteps(text: string, group: string, on: boolean): string {
+  const type = listGroups(text).find((g) => g.id === group)?.type;
+  const steps = listSteps(text);
+  const step = picturesAllowed(type) ? buildEmbedImagesStep(group, type!) : null;
+  const has = embedsPicturesOf(steps, group);
+  const searched = searchIndexingOf(steps, group) !== "none";
+  if (on && step && searched && !has) return insertEntries(text, step.body);
+  if ((!on || !step || !searched) && has) {
+    const id = `${group}/embed_images`;
+    return removeSteps(text, [...steps.filter((s) => s.id === id), ...readersOf([id], steps)]);
+  }
+  return text;
 }
 
 /// What has to leave the config with `ids`: every step that reads one of
-/// them ([`readersOf`]), and a source's `embed` when its render goes: it
-/// embeds that render's documents, though it reads the `unified_grid_and_search_index` step.
+/// them ([`readersOf`]), and a source's `embed` or `embed_images` when its
+/// render goes: it embeds that render's documents or pictures, though it
+/// reads the `unified_grid_and_search_index` step.
 /// Each `embed` reads the `unified_grid_and_search_index` step, so that step takes them all
 /// with it.
 export function removedWith(ids: string[], all: ConfiguredStep[]): ConfiguredStep[] {
@@ -1488,7 +1544,7 @@ export function removedWith(ids: string[], all: ConfiguredStep[]): ConfiguredSte
   const unrendered = all.filter(
     (s) =>
       s.kind === "step" &&
-      s.function === "embed" &&
+      (s.function === "embed" || s.function === "embed_images") &&
       !going.has(s.id) &&
       going.has(`${s.group}/render_markdown`),
   );
