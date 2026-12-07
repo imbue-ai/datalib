@@ -186,22 +186,24 @@ export default function photos(appletId, uuid) {
       if (p.camera || p.lens) row("Camera", [p.camera, p.lens].filter(Boolean).join(" · "));
       if (exposure.length) row("Exposure", exposure.join(", "));
       if (p.rating) row("Rating", chip("★".repeat(p.rating), `rating:>=${p.rating}`));
+      if (p.favorite) row("Favorite", "♥");
       if (p.color_label) row("Label", p.color_label);
       if (p.creator) row("By", p.creator);
       if (p.copyright) row("Copyright", p.copyright);
       row("File", [p.folder, p.file_name].filter(Boolean).join(""));
 
       const notes = [];
+      const by = data.previews_by;
       if (!data.previews) {
         notes.push(
           data.original && data.original.drawable
-            ? "No Lightroom preview of this photo; showing the original, without your edits."
-            : "No Lightroom preview of this photo, and its original cannot be shown here.",
+            ? `No ${by} preview of this photo; showing the original, without your edits.`
+            : `No ${by} preview of this photo, and its original cannot be shown here.`,
         );
-      } else {
+      } else if (data.previews.long_edges) {
         const largest = Math.max(...data.previews.long_edges);
         const long = Math.max(p.width || 0, p.height || 0);
-        if (long > largest) notes.push(`Lightroom's preview is ${largest} px across, of a ${long} px original.`);
+        if (long > largest) notes.push(`${by}'s preview is ${largest} px across, of a ${long} px original.`);
       }
       if (p.kind === "video" && data.original && data.original.drawable) {
         const video = el("video");

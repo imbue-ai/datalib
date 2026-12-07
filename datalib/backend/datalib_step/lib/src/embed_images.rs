@@ -677,11 +677,18 @@ fn picture_of(item: &Listed, renders: &Renders) -> Option<Picture> {
         Where::Lightroom(pictures) => pictures,
         Where::Blob(kept) => return Some(Picture::Blob(kept.clone())),
     };
-    let Pictures::Lightroom {
-        catalog,
-        image_id_local,
-        ..
-    } = pictures;
+    let (catalog, image_id_local) = match pictures {
+        Pictures::Lightroom {
+            catalog,
+            image_id_local,
+            ..
+        } => (catalog, image_id_local),
+        Pictures::ApplePhotos { .. } => {
+            return Some(Picture::Missing(
+                "pictures from Apple Photos are not embedded yet".into(),
+            ))
+        }
+    };
     let Some(catalog) = catalog else {
         return Some(Picture::Missing(
             "the photo's record names no Lightroom catalog".into(),
@@ -723,7 +730,7 @@ async fn current_renders(listed: &[Listed]) -> Result<(Renders, Vec<String>)> {
         .iter()
         .filter_map(|p| match &p.at {
             Where::Lightroom(Pictures::Lightroom { catalog, .. }) => catalog.as_deref(),
-            Where::Blob(_) => None,
+            Where::Lightroom(Pictures::ApplePhotos { .. }) | Where::Blob(_) => None,
         })
         .collect();
     let mut renders = Renders::new();

@@ -20,6 +20,10 @@ type FieldBase = {
   /// Only shown, and only written, while the `bool` field at this
   /// target is on.
   requires?: string;
+  /// A download field whose value the render step needs too, written
+  /// into the render step's params at this target as well: Apple Photos'
+  /// library, where the photos applet finds the pictures.
+  alsoRender?: string;
 };
 
 export type Field =
@@ -2847,8 +2851,8 @@ export const CATALOG: CatalogEntry[] = [
     nameHint: "Lightroom catalog",
     wizard: true,
     applet: "photos",
-    // Download-only: a photo catalog isn't chat-shaped, so nothing is
-    // rendered and no render step is declared.
+    // A photo is a row the photos applet draws, with no text to search,
+    // so the render step is always written and no search step is.
     rendersDocuments: false,
     requiresOneOf: ["catalog.path", "backups.path"],
     intro:
@@ -2983,7 +2987,9 @@ export const CATALOG: CatalogEntry[] = [
     defaultName: "apple_photos",
     nameHint: "Photos library",
     wizard: true,
-    // Download-only, like lightroom: nothing is rendered.
+    applet: "photos",
+    // Like lightroom: a photo is a row the photos applet draws, with no
+    // text to search, so the render step is always written.
     rendersDocuments: false,
     intro:
       "Copies the database inside your Photos library (database/Photos.sqlite), with full history.",
@@ -3003,6 +3009,7 @@ export const CATALOG: CatalogEntry[] = [
         startIn: "~/Pictures",
         required: true,
         target: "library.path",
+        alsoRender: "library_path",
         label: "Photos library",
         guarded: "Let Datalib read your Photos library",
         help:
