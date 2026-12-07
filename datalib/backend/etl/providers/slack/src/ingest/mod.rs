@@ -1713,6 +1713,10 @@ pub struct FetchOptions {
     /// is mirrored archived or not.
     pub archived: bool,
     pub media: bool,
+    /// List the workspace's custom emoji (`emoji.list`). Off lists
+    /// none and keeps what an earlier run listed; see
+    /// `SlackApiSync::custom_emoji`.
+    pub custom_emoji: bool,
     /// Mirror direct messages (1:1 and group). Off by default — see
     /// `SlackApiSync::dms`.
     pub dms: bool,
@@ -1752,6 +1756,7 @@ impl FetchOptions {
             members_only: true,
             archived: false,
             media: true,
+            custom_emoji: true,
             dms: false,
             dm_conversations: None,
             size_limit: SizeLimit::default(),
@@ -1823,6 +1828,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
         "members_only": opts.members_only,
         "archived": opts.archived,
         "media": opts.media,
+        "custom_emoji": opts.custom_emoji,
         "dms": opts.dms,
         "dm_conversations": opts.dm_conversations,
         "blob_size_limit_bytes": opts.size_limit.bytes,
@@ -1860,7 +1866,12 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
         let list_every = chrono::Duration::hours(opts.list_every_hours);
         let (users, emoji, listed) = tokio::join!(
             fetch_users(&db, &now, list_every, &setup, &opts.latchkey),
-            emoji::list(&db, &now, found.now(), list_every, &setup, &opts.latchkey),
+            async {
+                if !opts.custom_emoji {
+                    return Ok(None);
+                }
+                emoji::list(&db, &now, found.now(), list_every, &setup, &opts.latchkey).await
+            },
             fetch_channels(
                 &db,
                 opts.members_only,

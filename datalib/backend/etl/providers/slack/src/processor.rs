@@ -112,6 +112,7 @@ impl DataProcessor for SlackIngest {
                 members_only: !self.sync.all_channels && self.sync.channels.is_none(),
                 archived: self.sync.archived,
                 media: self.sync.media,
+                custom_emoji: self.sync.custom_emoji,
                 dms: self.sync.dms,
                 dm_conversations: self.sync.dm_conversations.clone(),
                 size_limit: SizeLimit {
@@ -136,11 +137,16 @@ impl DataProcessor for SlackIngest {
             // The images of the custom emoji the listing named. Not held
             // to `media`: an emoji is part of how a message reads, and
             // each image is fetched once.
-            let emoji = remote_media::fetch_own::<CustomEmojiImageRow>(
-                Options::of_run(store.pool(), store.cas(), ctx, &[], Some(&sealer))?,
-                &ingest::emoji::Images,
-            )
-            .await?;
+            let emoji = if self.sync.custom_emoji {
+                remote_media::fetch_own::<CustomEmojiImageRow>(
+                    Options::of_run(store.pool(), store.cas(), ctx, &[], Some(&sealer))?,
+                    &ingest::emoji::Images,
+                )
+                .await?
+                .line_of("emoji")
+            } else {
+                "emoji(off)".to_string()
+            };
             let media = s
                 .media
                 .iter()
@@ -149,11 +155,7 @@ impl DataProcessor for SlackIngest {
                 .join(" ");
             Ok(format!(
                 "msgs={} replies={} pruned={} media[{}] {}",
-                s.messages,
-                s.replies,
-                s.pruned,
-                media,
-                emoji.line_of("emoji")
+                s.messages, s.replies, s.pruned, media, emoji
             ))
         })
         .await
