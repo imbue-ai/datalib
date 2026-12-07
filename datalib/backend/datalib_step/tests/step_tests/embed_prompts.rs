@@ -14,6 +14,13 @@ use serde_json::Value;
 /// and no more: each one is embedded on the CPU.
 const PROMPTS: usize = 65;
 
+/// Two devices round differently. On a mac, the fixture's prompts come out
+/// of Metal and the CPU as close as 0.99893 at worst, with flash attention
+/// on or off. The same prompt with one space doubled comes out under
+/// 0.9977, and another prompt's vector under 0.9967. `gpu_check` holds
+/// two devices to the same bar.
+const DEVICES_AGREE: f64 = 0.998;
+
 fn runfile(var: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(var).unwrap_or_else(|| panic!("{var} is set")))
 }
@@ -95,7 +102,7 @@ async fn embed_prompts_gives_the_vectors_the_embed_step_cached() {
             .get(hash)
             .unwrap_or_else(|| panic!("no cached vector for {hash}"));
         let c = cosine(&vector, held);
-        assert!(c > 0.999, "cosine {c} for {hash}");
+        assert!(c > DEVICES_AGREE, "cosine {c} for {hash}");
     }
 }
 
