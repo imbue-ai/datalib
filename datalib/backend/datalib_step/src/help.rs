@@ -642,6 +642,7 @@ fn example_step_id(f: Function) -> String {
         Function::Ingest | Function::RenderMarkdown | Function::Embed => "slack",
         Function::RenderTimeSeries => "garmin",
         Function::RenderOccurrences => "calendar",
+        Function::EmbedImages => "lightroom",
         Function::UnifiedGridAndSearchIndex | Function::EmbeddingMap => {
             datalib_runtime::layout::UNIFIED_GRID_AND_SEARCH_INDEX_DIR
         }

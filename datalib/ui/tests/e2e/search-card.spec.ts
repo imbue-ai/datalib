@@ -151,15 +151,15 @@ test("the panel writes the query a person could have typed", async ({ page }) =>
 
   await meaning.click();
   await expect(input(page)).toHaveAttribute("data-query", "warp core");
-  await page.getByTestId("search-cutoff").fill("0.4");
-  await expect(input(page)).toHaveAttribute("data-query", "warp core semantic:0.4");
-  await expect(page.getByTestId("search-cutoff")).toHaveValue("0.4");
+  await page.getByTestId("search-cutoff").fill("0.75");
+  await expect(input(page)).toHaveAttribute("data-query", "warp core semantic:0.75");
+  await expect(page.getByTestId("search-cutoff")).toHaveValue("0.75");
 
   const perDocument = page.getByTestId("search-per-document");
   await perDocument.click();
-  await expect(input(page)).toHaveAttribute("data-query", "warp core semantic:0.4 is:document");
+  await expect(input(page)).toHaveAttribute("data-query", "warp core semantic:0.75 is:document");
   await perDocument.click();
-  await expect(tableShows(page)).toHaveAttribute("data-shown-query", "warp core semantic:0.4", {
+  await expect(tableShows(page)).toHaveAttribute("data-shown-query", "warp core semantic:0.75", {
     timeout: SEARCH_TIMEOUT,
   });
 

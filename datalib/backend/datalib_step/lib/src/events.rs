@@ -68,6 +68,17 @@ impl Emitter {
         let _ = self.out.hint(msg);
     }
 
+    /// One thing this step could not fully do; the runner keeps it in the
+    /// step's `problems.sqlite`.
+    pub fn problem(&self, problem: &datalib_step_protocol::Problem) {
+        let _ = self.out.problem(problem);
+    }
+
+    /// What this run checked again, so a problem it did not find again goes.
+    pub fn covered(&self, covered: &datalib_step_protocol::Covered) {
+        let _ = self.out.covered(covered);
+    }
+
     /// The final stdout line. `failure` classifies a non-zero exit.
     pub fn outcome(&self, outputs: &[OutputClaim], failure: Option<FailureKind>) {
         let outcome = Outcome {

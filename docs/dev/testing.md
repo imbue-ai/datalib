@@ -850,8 +850,9 @@ A root last synced by an older build may have no index this build can
 read; `run` refuses a root with no rows rather than score an empty one.
 
 **Across languages.** Measured 2026-11-04 on a real library of 450,000 rows,
-with the embedding model pinned in `runtime/src/models.rs` (EmbeddingGemma,
-which is multilingual). German and Italian wordings of English
+with the embedding model then pinned in `runtime/src/models.rs`
+(EmbeddingGemma 300M, which is multilingual; search has run EmbeddingGemma
+2 since). German and Italian wordings of English
 descriptions the Meaning tab already found: 28 of 28 in its top 10 and 27
 in its top 3, against 14 of 14 at top 3 for the English. Two-to-four-word
 fragments: 16 of 16 in the top 10, 15 in the top 3. A German or Italian

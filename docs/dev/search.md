@@ -15,7 +15,7 @@ works" and [`index_management.md`](plans/index_management.md).
 | the search box's grammar, with no table in it | `query/` (`datalib_query`) |
 | the keys a grid takes, the SQL they become, the repo that runs it | `unified_grid_and_search_index/` |
 | the keyword index, the chunks and the vectors | `search_index/` |
-| text to vectors | `embedder/` ([README](../../datalib/backend/embedder/README.md)) |
+| text and images to vectors | `embedder/` ([README](../../datalib/backend/embedder/README.md)) |
 | a request, from its query to its answer | `applets/src/unified_grid_and_search_index/` |
 | the writers | `etl/render/src/grid_index.rs` for the grid index, `search_index/src/store.rs` for the words in it, `datalib_step` for each source's `embed` |
 
@@ -60,12 +60,13 @@ the `unified_grid_and_search_index` step alone:
 **The inference cache**, `search_index/inference_cache.sqlite`, written by
 each source's `embed` step, one at a time: where each chunk of a document
 falls, and the slot of each chunk's vector under the hash of the prompt
-the model was shown. The vectors are in `search_index/vectors.<n>.f16`
-beside it, unit length and in half precision. The applet maps that file
+the model was shown. The vectors are in a file per model beside it,
+`search_index/vectors.<model>.<n>.f16`, unit length and in half
+precision. The applet maps the pinned model's file
 read-only and holds only each chunk's slot, and a search reads the
 vectors it compares in the order they lie in the file
 ([`search_index/README.md`](../../datalib/backend/search_index/README.md)
-§"The vectors file").
+§"The vectors files").
 
 A reader requires the shape this build writes, checked inside each read
 ([`store_meta/README.md`](../../datalib/backend/store_meta/README.md)),
@@ -93,17 +94,22 @@ by uuid.
    parts of one thing, may hold the words between its pieces; a
    conversation's message must hold them itself.
 3. **Meaning ranks documents** (`meaning_ranking`), unless `semantic:off`:
-   the query is embedded and scored by cosine against every chunk vector
-   of the kept documents, down to the cutoff.
-4. **The two are fused** by reciprocal rank (`fuse`), one entry a document,
-   and cut at `RANK_DEPTH`.
+   the query is embedded once and scored by cosine against every chunk
+   vector of the kept documents, and separately against every picture
+   vector, each down to the one cutoff: two rankings, the text's and the
+   pictures'. A document with pictures is placed at its nearest
+   picture's row.
+4. **The three are fused** by reciprocal rank (`fuse`), words first, one
+   entry a document, and cut at `RANK_DEPTH`.
 5. **Each document shown opens on one of its rows** (`land`): the
    message its hit named where the terms keep it, and it is quoted from
    that row's text.
 
 A part that fails costs that part and says so. The list and what the terms
-keep are cached under the query and the index's generation, so the next
-page slices what the first one ranked.
+keep are cached under the query and the grid index's commit, so the next
+page slices what the first one ranked; a list ranked by free text also
+under the inference cache's file as it was, so an `embed` or
+`embed_images` that files new vectors is read by the next search.
 
 ## The statements, and what each reads
 

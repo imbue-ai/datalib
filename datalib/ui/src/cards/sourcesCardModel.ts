@@ -41,6 +41,8 @@ import {
   sourceStepsOf,
   removedWith,
   setSearchSteps,
+  setPictureSteps,
+  embedsPicturesOf,
   setTimeSeriesStep,
   setOccurrencesStep,
   searchIndexingOf,
@@ -280,6 +282,7 @@ export function useSourcesCard(ctx: CardCtx) {
     entry: CatalogEntry;
     steps: SourceSteps;
     searchIndexing: SearchIndexing;
+    embedsPictures: boolean;
     /// The config as it was when the form opened, for the form to show
     /// what saving would change and what it would keep.
     text: string;
@@ -804,7 +807,15 @@ export function useSourcesCard(ctx: CardCtx) {
     const searchIndexing = steps.render
       ? searchIndexingOf(sources.value, group.id)
       : "keyword_and_embed";
-    editing.value = { group, entry, steps, searchIndexing, text: configText.value };
+    const embedsPictures = embedsPicturesOf(sources.value, group.id);
+    editing.value = {
+      group,
+      entry,
+      steps,
+      searchIndexing,
+      embedsPictures,
+      text: configText.value,
+    };
     wizardKey.value++;
     wizardOpen.value = true;
   }
@@ -819,6 +830,7 @@ export function useSourcesCard(ctx: CardCtx) {
     stepsBody: string;
     renderId: string | null;
     searchIndexing: SearchIndexing;
+    embedPictures: boolean;
     applet: { id: string; on: boolean } | null;
   }) {
     const text = await configToEdit();
@@ -864,6 +876,7 @@ export function useSourcesCard(ctx: CardCtx) {
     if (payload.renderId) {
       next = wireIntoFanIns(next, payload.renderId);
       next = setSearchSteps(next, payload.id, payload.searchIndexing);
+      next = setPictureSteps(next, payload.id, payload.embedPictures);
     } else {
       next = setSearchSteps(next, payload.id, "none");
     }

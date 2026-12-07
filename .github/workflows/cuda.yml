@@ -203,8 +203,8 @@ jobs:
           docker pull localhost:5000/datalib:cuda-first
           docker run --rm --entrypoint sh localhost:5000/datalib:cuda-first -c \
               'ls -la /opt/datalib/lib /usr/local/lib/datalib-cuda/cublas; ldd /opt/datalib/lib/libggml-cuda.so | grep -E "cublas|cuda"'
-          # The Gemma Terms of Use's notice, beside the model it covers.
+          # The embedding model's notice, beside the model it covers.
           docker run --rm --entrypoint grep localhost:5000/datalib:cuda-first -qx \
-              'Gemma is provided under and subject to the Gemma Terms of Use found at gemma.ai/resources/terms' \
+              'EmbeddingGemma 2 is licensed under the Apache License, Version 2.0.' \
               /root/.cache/qmd/models/NOTICE
           docker history --no-trunc --format '{{.Size}}\t{{.CreatedBy}}' localhost:5000/datalib:cuda-first | cut -c1-160

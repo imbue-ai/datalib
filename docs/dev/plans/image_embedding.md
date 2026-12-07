@@ -1,6 +1,14 @@
 # Searching images by meaning
 
-**Status: proposed 2026-12-07, nothing built.** §2 and §3 are reads of
+**Status: proposed 2026-12-07. Step 2 of §7 (a vectors file per model,
+chunks per model) is built, and of step 3 the move of text to
+EmbeddingGemma 2 (llama.cpp b12418, the pins, the notice, a golden from
+the reference implementation, the cutoff), then image input in the
+embedder (the projector's pin, `Embedder::embed_image`, a golden of the
+reference's image vectors); comparing the two models on a real library
+is not. Of step 4 the previews crate and `embed_images` are built, as
+§5.3 and §5.4 note, and search reads the image vectors (§5.7). Steps 5
+and 6 are not built.** §2 and §3 are reads of
 the tree and of the published models on that day. §9 lists what was
 taken from third parties and not checked.
 
@@ -136,9 +144,12 @@ again.
   3. A text vector's hash is of its prompt. If the new model's prompt
      format differs, the new chunks' hashes name no old vector, and the
      old vectors cannot be joined to documents through
-     `search_chunks`. To settle in step 2: hash the chunk's text
-     without the prompt's framing, or keep the old model's chunk rows
-     beside the new.
+     `search_chunks`. **Settled in step 2: each model keeps its own
+     chunk rows** (`search_chunked` names the model). A model counts
+     the chunk budget in its own tokens, so its chunks can fall
+     elsewhere whatever its prompt says, and hashing the text without
+     the framing would have needed every existing chunk's text again
+     to rehash it, which the cache does not hold.
 - **The text key** is the text model's file and SHA-256, as now.
 - **The image key** adds the vision file's SHA-256 and the image token
   budget, since either changes the vector. The whole library uses one
@@ -179,6 +190,15 @@ grid index as `embed` does.
 - It skips images under a minimum size (tracking pixels, icons). The
   size is to be chosen in the spike.
 
+**As built for Lightroom** (`datalib_step/lib/src/embed_images.rs`):
+there is one kind of bytes so far, so no enum yet. The step reads the
+source's photos from the grid index's `source_photos`, and files each
+in a `search_images` table of the inference cache with the words its
+reader used for the picture (render, size, turn) and the hash of what
+the model was handed, or why it was not. A photo whose words have not
+moved is not read again. No minimum size: a Lightroom preview is never
+an icon.
+
 ### 5.4 Lightroom
 
 - **The preview readers move to a crate of their own**, say
@@ -198,6 +218,14 @@ grid index as `embed` does.
   has been viewed or previews were asked for. The step reads the
   original when it is a format it decodes, and otherwise records a
   `problems` row.
+
+**As built:** the step reads `previews.db` once a run, one query for
+every photo's render, rather than asking `file_changes_scan` first; it
+then reads only the JPEGs whose render, size or turn moved. The
+embedder's shim turns the decoded pixels by the EXIF orientation the
+step passes, so the same code serves any image with an orientation. A
+photo with no preview is a `no_picture` problem; the original is not
+read yet.
 
 ### 5.5 Blobs
 
@@ -232,6 +260,15 @@ through that table.
 - A text-to-image cosine runs lower than a text-to-text one, so images
   get a cutoff of their own, chosen in the spike.
 - `embedding_map` keeps reading text vectors only.
+
+**As built:** one cutoff for both. The three made-up images the
+embedder is tested on put a caption at about 0.73 from its own picture
+and 0.57 from the others, which the text's default of 0.65 already
+separates, and a second knob in the search bar is not worth it on that
+evidence. A real library's figures may say otherwise. The applet's
+cached result lists were keyed on the grid index's commit alone, so a
+list ranked before an `embed` or `embed_images` outlived the vectors
+they filed; the key now also holds the inference cache's file.
 
 ## 6. Existing data
 
@@ -290,11 +327,18 @@ through that table.
   table that puts these models side by side is Mistral's.
 - **About 5 images a second** for EmbeddingGemma 2 is a third party's
   figure on other hardware. At that rate 300,000 photos take 17 hours.
-  No figure was found for a T4.
+  No figure was found for a T4. **Measured since, on the CPU only**:
+  about 10 s an image on a 4-vCPU x86 VM at the 280-token budget
+  (`datalib/backend/embedder/README.md` § "Images"), so 300,000 photos
+  would take about 35 days on such a machine. Metal and CUDA are not
+  measured yet; the budget (§8, question 3) is the other lever, since
+  the encoder's cost grows with the patches it reads.
 - **That version 1 and version 2 vectors are incompatible** is assumed:
   nothing published says they are compatible.
-- **EmbeddingGemma 2's prompt formats and context length** have not
-  been read.
+- **EmbeddingGemma 2's prompt formats and context length**, read since
+  from its `config_sentence_transformers.json` and model card: the same
+  prompts as the old model's, and 8,192 tokens; the embedder keeps its
+  2,048-token context, twice the longest chunk.
 - **That a Lightroom preview has the crop applied**: the ingest notes
   say "edits applied" and do not name the crop.
 - **The published vision GGUF** bundles the audio encoder; no

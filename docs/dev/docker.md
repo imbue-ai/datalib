@@ -28,15 +28,13 @@ security model the walkthrough's bind-mount rules rest on.
   time: a missing piece is a failed step naming it
   ([`runtime_fetch.md`](runtime_fetch.md) § "When anything may be
   fetched");
-- the embedding model (about 330 MB), the one model search loads,
+- the embedding model (about 310 MB), the one model search loads,
   put in `/root/.cache/qmd/models` by `datalib-step pull-models` at
   build time from its pinned HuggingFace revision and sha256-verified,
   so search by meaning works with nothing fetched. The query-expansion
   and reranker models are pinned too but nothing loads them, so nothing
-  fetches or ships them. The model is Google's EmbeddingGemma, under
-  the [Gemma Terms of Use](https://gemma.ai/resources/terms/), not a
-  permissive license, and those terms require every copy passed on to
-  come with a `NOTICE` file: the image has one beside the model,
+  fetches or ships them. The model is Google's EmbeddingGemma 2, under
+  Apache 2.0, and its notice, with the license's text, is beside it,
   `/root/.cache/qmd/models/NOTICE`
   ([`third-party/embedding_models/NOTICE`](../../third-party/embedding_models/NOTICE)),
   and the same text in the tarball's `licenses/gemma/NOTICE`;
