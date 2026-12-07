@@ -55,7 +55,11 @@ would then name the wrong row.
 **`search_chunked` looks like `search_documents`, and is kept apart from
 it on purpose.** Each has one row per document, with its source, text
 hash and text version, and while every source's `embed` is current the
-two agree row for row. They record different things: `search_documents`
+two agree row for row. The text hash is the rendering's
+`documents.text_hash_blake3` hashed with the names of the places the
+document sits in (`IndexKey::drawn_now_at`), since its text's `In:` line
+names them: a document moved or whose folder is renamed is drawn again
+though its rendering did not change. They record different things: `search_documents`
 is the rendering the keyword index holds, and `search_chunked` is the
 rendering an `embed` cut the chunks beside it from. The cache cannot
 read the second from the first:
