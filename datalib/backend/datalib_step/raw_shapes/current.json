@@ -289,7 +289,7 @@
   },
   "email": {
     "schema_hash": "5357d9c114c5ffc108723f5fe585d0e5d079c540a1bca84d04d5ef5aee33c395",
-    "schema_version": 13,
+    "schema_version": 14,
     "shared_schema_version": 3,
     "sql": [
       "CREATE TABLE accounts( id TEXT PRIMARY KEY, payload TEXT NULL, name TEXT NULL, email_address TEXT NULL, is_personal INTEGER NULL, is_read_only INTEGER NULL)",

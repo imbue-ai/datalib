@@ -1234,12 +1234,17 @@ impl Accumulator {
             .parse(raw)
             .ok_or_else(|| anyhow!("mail-parser returned None"))?;
 
-        // One hash per .eml: blake3 over the raw bytes is both the
+        // The labels Gmail wrote into the message stay out of the stored
+        // `.eml`, so a relabel leaves its bytes and hash alone; the row
+        // keeps the header ([`envelope::LabelsHeader`]).
+        let (eml, labels_header) = envelope::without_labels_header(raw);
+
+        // One hash per .eml: blake3 over the stored bytes is both the
         // CAS key and (for ref-id / fallback email-id purposes) the
         // content-addressed identifier. A second hash would cost as much
         // again; sha256 is slow on Apple Silicon (no ARMv8 hardware
         // acceleration in the `sha2` crate).
-        let eml_blake3 = blake3_hex(raw);
+        let eml_blake3 = blake3_hex(&eml);
         let eml_blob_id = eml_blake3.clone();
         let email_id = envelope::email_id(gmail_id, &msg, &eml_blob_id);
         let readmitted = match &mut self.readmit {
@@ -1308,7 +1313,7 @@ impl Accumulator {
             pending.cas.add_fetched(
                 &email_id,
                 &eml_blob_id,
-                raw.to_vec(),
+                eml.to_vec(),
                 Some("message/rfc822".to_string()),
             );
             summary.blobs_stored += 1;
@@ -1326,8 +1331,8 @@ impl Accumulator {
         // through the exact same `FetchedEmail::from_jmap_envelope` path as
         // the JMAP source. Shared with every other non-JMAP mode — see
         // `super::envelope`.
-        let envelope = envelope::synthesize(
-            raw,
+        let mut envelope = envelope::synthesize(
+            &eml,
             &msg,
             &envelope::TransportFacts {
                 email_id: email_id.clone(),
@@ -1338,6 +1343,11 @@ impl Accumulator {
                 preview: None,
             },
         );
+        if let Some(h) = labels_header {
+            envelope["_source"] = serde_json::json!({
+                "xGmailLabels": {"at": h.at, "header": h.header},
+            });
+        }
 
         if let Some(email) = FetchedEmail::from_jmap_envelope(&self.account_id, &envelope) {
             pending.marks.push(email.mark());

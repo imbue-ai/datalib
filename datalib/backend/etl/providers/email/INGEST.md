@@ -395,6 +395,17 @@ every MIME part, attachments included. It is stored in the shared per-source
 CAS, its edge in `email_blobs` named by the `blobId` in the email's
 payload, and everything else is metadata around it.
 
+One header is kept out of it. A Takeout writes each message's Gmail labels
+into its bytes, as `X-Gmail-Labels:`, so a relabel in Gmail would make the
+next export of the same message a different file. The mbox download cuts
+that header out before it hashes and stores the bytes, and keeps it in the
+payload as `_source.xGmailLabels`: `header`, its lines exactly, and `at`,
+the byte offset it came from. `envelope::with_labels_header` puts the
+message back together as exported. The labels themselves are read from
+the header into `mailboxIds` and `keywords`, as before. Rung 14 forgot
+every mbox's read stamp, so a store from before is read again once and
+its messages stored without the header.
+
 Concretely, there is no `email_attachments` table. The parts inside an `.eml`
 are reachable by mail-parsing the bytes at render time, so we don't download
 them into separate CAS entries during ingest. Both mbox and JMAP store *only
@@ -542,9 +553,9 @@ re-upserting a changed envelope (flag or move churn) never clobbers a stored
 hash.
 
 An email has one edge, for the `blobId` its payload names. Its bytes can
-change under the same id: an mbox or Takeout message relabeled in Gmail
-comes back with another `X-Gmail-Labels:` header, so another blake3, and
-an Apple Mail message whose file Mail rewrote does too. The transaction
+still change under the same id: an mbox message whose body was edited,
+an Apple Mail message whose file Mail rewrote, or every Gmail mbox
+message once, when rung 14 has it read again without its labels header. The transaction
 that writes the new edge deletes the email's other edges, with their
 sidecar rows and their `email_blobs:` problems
 (`db::drop_superseded_eml_edges_in_tx`). Rung 13 did the same to a store

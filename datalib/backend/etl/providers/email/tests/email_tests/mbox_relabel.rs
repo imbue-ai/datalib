@@ -1,5 +1,6 @@
-//! A relabeled mbox message: Gmail writes its labels into the `.eml`
-//! (`X-Gmail-Labels`), so the same email comes back with other bytes. The
+//! An mbox message read again. Gmail writes its labels into the message
+//! (`X-Gmail-Labels`); the download keeps them out of the stored `.eml`,
+//! so a relabel leaves the bytes alone. When the bytes do change, the
 //! email keeps one `.eml` edge, the new one, and its remote images are
 //! read once more and then left alone.
 
@@ -14,7 +15,7 @@ use datalib_sql::test_sql;
 
 const EMAIL_ID: &str = "19b8d627a801a2b0";
 
-fn one_message(labels: &str) -> String {
+fn one_message(labels: &str, says: &str) -> String {
     format!(
         "From 1853466712473707184@xxx Mon Jan 05 09:00:00 +0000 2026\n\
          X-GM-THRID: 1853466712473707184\n\
@@ -26,7 +27,7 @@ fn one_message(labels: &str) -> String {
          Date: Mon, 5 Jan 2026 09:00:00 +0000\n\
          Content-Type: text/html; charset=utf-8\n\
          \n\
-         <p>Make it so.</p><img src=\"https://starfleet.example/shield.png\">\n"
+         <p>{says}</p><img src=\"https://starfleet.example/shield.png\">\n"
     )
 }
 
@@ -76,21 +77,21 @@ async fn edges_of_the_email(db_path: &Path) -> (Vec<(String, Option<String>)>, i
     (edges, stamps)
 }
 
-/// Guards the second `.eml` edge a relabel left behind: every reader that
+/// Guards the second `.eml` edge new bytes left behind: every reader that
 /// did not join `emails` saw both, and the remote-image listing read the
 /// old `.eml` and the new one in turn without end.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_relabeled_mbox_message_keeps_one_eml_edge() {
+async fn an_mbox_message_with_new_bytes_keeps_one_eml_edge() {
     let dir = tempfile::tempdir().unwrap();
     let mbox_path = dir.path().join("one.mbox");
     let db_path = dir.path().join("e.doltlite_db");
 
-    std::fs::write(&mbox_path, one_message("Inbox")).unwrap();
+    std::fs::write(&mbox_path, one_message("Inbox", "Make it so.")).unwrap();
     assert_eq!(sync(&db_path, &mbox_path).await, 1);
     let (before, _) = edges_of_the_email(&db_path).await;
     assert_eq!(before.len(), 1, "{before:?}");
 
-    std::fs::write(&mbox_path, one_message("Inbox,Starred")).unwrap();
+    std::fs::write(&mbox_path, one_message("Inbox", "Engage.")).unwrap();
     assert_eq!(
         sync(&db_path, &mbox_path).await,
         1,
@@ -107,4 +108,42 @@ async fn a_relabeled_mbox_message_keeps_one_eml_edge() {
         0,
         "an unchanged mbox reads nothing again"
     );
+}
+
+/// A relabel in Gmail leaves the stored `.eml` as it was: its edge, its
+/// hash and so its attachment addresses stay, and the email row keeps the
+/// header Gmail wrote, so the message as exported can be put back together.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relabeled_mbox_message_keeps_its_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mbox_path = dir.path().join("one.mbox");
+    let db_path = dir.path().join("e.doltlite_db");
+
+    std::fs::write(&mbox_path, one_message("Inbox", "Make it so.")).unwrap();
+    assert_eq!(sync(&db_path, &mbox_path).await, 1);
+    let (before, _) = edges_of_the_email(&db_path).await;
+
+    std::fs::write(&mbox_path, one_message("Inbox,Starred", "Make it so.")).unwrap();
+    assert_eq!(
+        sync(&db_path, &mbox_path).await,
+        0,
+        "the .eml is the one already read"
+    );
+    let (after, _) = edges_of_the_email(&db_path).await;
+    assert_eq!(after, before, "the same edge and bytes");
+
+    let db = RawDb::open(&db_path).await.unwrap();
+    let blake3 = after[0].1.clone().expect("held");
+    let eml = db.cas().get(&blake3).await.unwrap().expect("in the CAS");
+    let header: String =
+        test_sql!("SELECT payload ->> '$._source.xGmailLabels.header' FROM emails WHERE id = ?")
+            .query_scalar()
+            .bind(EMAIL_ID)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    db.close().await;
+    let text = String::from_utf8(eml.bytes).unwrap();
+    assert!(!text.contains("X-Gmail-Labels"), "{text}");
+    assert_eq!(header, "X-Gmail-Labels: Inbox,Starred\n");
 }
