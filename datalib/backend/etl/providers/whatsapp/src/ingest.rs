@@ -33,7 +33,9 @@ use datalib_etl_files::fswalk::Links;
 use datalib_etl_sqlite_mirror::{mirror, MirrorOptions, MirrorStats};
 use datalib_whatsapp_backup::decrypt_file;
 
-use crate::schema_raw::{full_ddl, WaMediaFileRow, LADDER, WA_DB_CONTACTS, WA_MEDIA_FILES};
+use crate::schema_raw::{
+    full_ddl, WaMediaFileRow, LADDER, MSGSTORE_INDEXES, WA_DB_CONTACTS, WA_MEDIA_FILES,
+};
 use datalib_sql::{sql, sql_id, Sql};
 use datalib_time::IsoOffsetTimestamp;
 
@@ -174,6 +176,7 @@ async fn read_backup(
         exclude_columns: knobs.exclude_columns.clone(),
         gc: knobs.gc,
         sidecar_tables: vec![WA_MEDIA_FILES.to_string(), WA_DB_CONTACTS.to_string()],
+        indexes: MSGSTORE_INDEXES,
         ..MirrorOptions::new(tmp.path())
     };
     let mut summary = IngestSummary {
@@ -593,7 +596,8 @@ fn mime_from_ext(path: &Path) -> Option<String> {
 mod tests {
     use super::*;
 
-    use datalib_sql::test_sql;
+    use datalib_sql::{test_sql, test_sql_id};
+
     /// The media registry and msgstore have to spell an attachment's path
     /// the same way, because render's only link between a message and its
     /// bytes is `message_media.file_path = wa_media_files.relative_path`.
@@ -752,6 +756,50 @@ mod tests {
             rows[0].0,
             "Media/WhatsApp Images#Media/WhatsApp Images/IMG-1701.jpg"
         );
+    }
+
+    /// A store a build before rung 3 mirrored msgstore into holds no index
+    /// on `message.chat_row_id`, and the render reads a chat's messages by
+    /// it; the rung makes it, and the store's shape records the rung.
+    #[tokio::test]
+    async fn the_third_rung_makes_the_renders_indexes() {
+        let tmp = tempfile::tempdir().expect("tmpdir");
+        let path = tmp.path().join("wa.doltlite_db");
+        {
+            let ddl = full_ddl();
+            let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
+            let pool = doltlite_raw::open_migrating(&path, &ddl, &LADDER[..2])
+                .await
+                .expect("open at rung 2");
+            for statement in [
+                "CREATE TABLE message (_id INTEGER PRIMARY KEY, chat_row_id INTEGER)",
+                "CREATE TABLE message_add_on (_id INTEGER PRIMARY KEY,
+                                              parent_message_row_id INTEGER)",
+                "INSERT INTO message (_id, chat_row_id) VALUES (1, 7)",
+            ] {
+                Sql::dynamic(test_sql_id!(), statement)
+                    .query()
+                    .execute(&pool)
+                    .await
+                    .expect(statement);
+            }
+            doltlite_raw::commit_run(&pool, "msgstore at rung 2")
+                .await
+                .expect("commit");
+            pool.close().await;
+        }
+
+        let db = RawDb::open(&path).await.expect("rung 3 carries it");
+        let held: Vec<String> = test_sql!(
+            "SELECT name FROM sqlite_master WHERE type = 'index'
+               AND tbl_name IN ('message', 'message_add_on') ORDER BY name"
+        )
+        .query_scalar()
+        .fetch_all(db.pool())
+        .await
+        .expect("read the indexes");
+        db.close().await;
+        assert_eq!(held, ["message_add_on_by_parent", "message_by_chat_row_id"]);
     }
 
     /// The half of a fetch after msgstore, its problems written as a

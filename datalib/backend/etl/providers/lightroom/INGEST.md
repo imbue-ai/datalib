@@ -113,7 +113,7 @@ Tables and their rows. Deliberately not mirrored:
 
 | Dropped | Why |
 | --- | --- |
-| Indexes | A secondary index costs space in every commit and buys a backup nothing. |
+| The source's indexes | A secondary index costs space in every commit and buys a backup nothing. A provider whose render reads a table by a column that is not its key names that one index itself (`MirrorOptions::indexes`), and the mirror makes it each time it fills the table: WhatsApp's render reads a chat's messages by `message.chat_row_id`. |
 | Shadow tables | The backing storage of a virtual table (`<name>_node`, `_content`, …): an index's pages as blobs. The virtual table itself is mirrored, as rows, when the engine has its module (rtree does); one it lacks is skipped with a warning. `PRAGMA table_list` is what tells a shadow table from a real one — `sqlite_master` calls both `table`. A Lightroom catalog has none; a Photos library has an R-tree. |
 | Triggers, views | Behavior, not data. The mirror is never written to by an application. |
 | CHECK / FOREIGN KEY, collations | `PRAGMA table_info` doesn't surface them, and enforcing the source's integrity rules on a copy of already-valid data buys nothing. |
