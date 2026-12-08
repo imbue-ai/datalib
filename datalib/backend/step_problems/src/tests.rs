@@ -362,6 +362,44 @@ async fn a_render_store_without_the_table_this_build_reads_is_in_another_shape()
     assert_eq!(keys(&read.rows), ["messages:1"]);
 }
 
+/// The grid index an older build left, as an upgrade finds it before the
+/// index step builds it again: its meta says it holds problems and it has
+/// no `problems` table. The Manage counts logged that as an error on the
+/// first refresh of every upgrade.
+#[tokio::test]
+async fn a_store_without_a_problems_table_is_in_another_shape() {
+    let dir = tempfile::tempdir().unwrap();
+    let step = "unified_grid_and_search_index/unified_grid_and_search_index";
+    let path = dir.path().join(step).join("db.sqlite");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .idle_timeout(None)
+        .max_lifetime(None)
+        .connect_with(datalib_sqlite_open::file(&path).create_if_missing(true))
+        .await
+        .unwrap();
+    let shape = datalib_store_meta::Shape {
+        versions: StepFile::shape().versions,
+        ..datalib_store_meta::Shape::of_tables("an older build's".into())
+    };
+    datalib_store_meta::write(&pool, datalib_store_meta::StoreKind::GridIndex, &shape)
+        .await
+        .unwrap();
+    pool.close().await;
+
+    let read = of_step(dir.path(), step).await;
+    assert!(read.unread.is_empty(), "{:?}", read.unread);
+    assert_eq!(read.other_shape, std::slice::from_ref(&path));
+    let counts =
+        counts_of_steps_but_writing(dir.path(), &Default::default(), &Default::default()).await;
+    let [count] = &counts[..] else {
+        panic!("one step: {counts:?}");
+    };
+    assert!(count.unread.is_empty(), "{:?}", count.unread);
+    assert_eq!(count.other_shape, [path]);
+}
+
 /// A step's own file from before it recorded its shape is in another
 /// shape, said so rather than read as holding nothing.
 #[tokio::test]

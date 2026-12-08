@@ -403,7 +403,12 @@ async fn holds(pool: &SqlitePool, path: &Path) -> Result<Holds> {
     let Some(kind) = meta.store_kind.filter(|k| k.holds_problems()) else {
         return Ok(Holds::Nothing);
     };
-    if meta.shared_schema_version < datalib_problems::SHAPE_VERSION {
+    // A store that says it holds problems and has no `problems` table is
+    // in another shape: an older build's grid index is one until the index
+    // step an upgrade runs builds it again.
+    if meta.shared_schema_version < datalib_problems::SHAPE_VERSION
+        || !has_schema_object(pool, "table", "problems").await?
+    {
         return Ok(Holds::OtherShape);
     }
     // The render store's own tables have no version of their own to read

@@ -528,7 +528,14 @@ fn node_of(spelled: Option<&str>) -> Result<Node, Refusal> {
     })
 }
 
+/// A store in another shape is refused until the step named in the
+/// refusal rewrites it, which an upgrade does: 503, the answer to ask
+/// again later, at `info`. Anything else is a failure.
 fn failed(e: anyhow::Error) -> Refusal {
+    if datalib_store_meta::other_shape(&e).is_some() {
+        tracing::info!(error = %format!("{e:#}"), "refused a read of a store in another shape");
+        return refuse(StatusCode::SERVICE_UNAVAILABLE, format!("{e:#}"));
+    }
     refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}"))
 }
 
@@ -618,7 +625,7 @@ async fn kept(s: &Index, uuid: &str) -> anyhow::Result<Option<Kept>> {
         .repo
         .node(uuid)
         .await
-        .map_err(|e| anyhow::anyhow!("look up the node {uuid}: {e}"))?;
+        .map_err(|e| e.into_anyhow().context(format!("look up the node {uuid}")))?;
     if let Some(n) = indexed {
         return Ok(Some(Kept::Indexed(n)));
     }
@@ -753,11 +760,10 @@ async fn canonical(
                 .concat(),
             ),
             Some(Kept::Indexed(_)) => {
-                let ancestors = s
-                    .repo
-                    .ancestors(&uuid)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("read the nodes above {uuid}: {e}"))?;
+                let ancestors = s.repo.ancestors(&uuid).await.map_err(|e| {
+                    e.into_anyhow()
+                        .context(format!("read the nodes above {uuid}"))
+                })?;
                 match ancestors.first() {
                     None => None,
                     Some(own) => places_root_path(config, &own.source_id)
@@ -949,7 +955,7 @@ async fn entries<'a>(
         .repo
         .sources_with_places()
         .await
-        .map_err(|e| anyhow::anyhow!("list the sources that hold places: {e}"))?
+        .map_err(|e| e.into_anyhow().context("list the sources that hold places"))?
         .into_iter()
         .collect();
     Ok(group_entries(config, ids, &holding))
@@ -1000,11 +1006,10 @@ async fn level(s: &Index, parent: &Parent) -> anyhow::Result<Vec<Place>> {
     let mut out = Vec::new();
     let mut after = Key::default();
     loop {
-        let page = s
-            .repo
-            .places(parent, &after, PAGE)
-            .await
-            .map_err(|e| anyhow::anyhow!("list the places in {}: {e}", parent.bound()))?;
+        let page = s.repo.places(parent, &after, PAGE).await.map_err(|e| {
+            e.into_anyhow()
+                .context(format!("list the places in {}", parent.bound()))
+        })?;
         out.extend(page.places);
         match page.after {
             Some(next) => after = next,
