@@ -189,9 +189,10 @@ pub struct ApplePhotosRenderConfig {
     #[serde(default)]
     pub common: datalib_source_common::RenderCommon,
     /// The `.photoslibrary` bundle, as the download step's `library.path`
-    /// names it: where the photos applet finds each photo's pictures.
-    /// The database records no path of its own. Unset, the photos are
-    /// listed with nothing to draw them from.
+    /// names it: where the photos applet finds each photo's pictures,
+    /// and `embed_images` the ones it embeds. The database records no
+    /// path of its own. Unset, the photos are listed with nothing to draw
+    /// them from, and none is searched by its picture.
     #[serde(default)]
     pub library_path: Option<String>,
 }

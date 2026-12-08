@@ -106,6 +106,13 @@ describe("setPictureSteps", () => {
     }
   });
 
+  /// Photos keeps a JPEG of each photo in its library, which the step
+  /// reads as it reads a Lightroom preview.
+  it("embeds an Apple Photos library's pictures", () => {
+    const out = setPictureSteps(config("apple_photos"), "away-team", true);
+    expect(out).toContain('command = "datalib-step run embed_images apple_photos"');
+  });
+
   it("gives a source of any other type no picture step", () => {
     const text = config("garmin");
     expect(setPictureSteps(text, "away-team", true)).toBe(text);

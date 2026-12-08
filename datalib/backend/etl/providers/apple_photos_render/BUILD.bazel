@@ -45,10 +45,10 @@ rust_test(
     size = "small",
     srcs = ["tests/tng_library.rs"],
     crate_name = "tng_library",
-    data = ["//datalib/backend/etl/providers/apple_photos:tng_library"],
+    data = ["//datalib/backend/etl/providers/apple_photos:tng_library/Tng.photoslibrary/database/Photos.sqlite"],
     edition = "2021",
     env = {
-        "APPLE_PHOTOS_TNG_DB": "$(rootpath //datalib/backend/etl/providers/apple_photos:tng_library)",
+        "APPLE_PHOTOS_TNG_DB": "$(rootpath //datalib/backend/etl/providers/apple_photos:tng_library/Tng.photoslibrary/database/Photos.sqlite)",
     },
     deps = [
         ":datalib_etl_apple_photos_render",
