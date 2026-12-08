@@ -149,15 +149,3 @@ test("a photo has the document card's title bar and scrolls, from search and fro
   await openRowByUuid(page, photo.uuid);
   await expectDrawnAsADocument(page, cardOf(page, "documentView(").locator(".chat-preview"), photo);
 });
-
-test("the photos applet's card for one photo becomes that photo's document card", async ({
-  page,
-  request,
-}) => {
-  test.setTimeout(SYNC_DONE + 60_000);
-  await syncPhotos(request);
-  await page.goto("/");
-  const photo = await aPhotoWithATallPicture(page);
-  await page.goto(cardAt(`comp.photos.photos("photos", ${JSON.stringify(photo.uuid)})`));
-  await expectDrawnAsADocument(page, cardOf(page, "documentView(").locator(".chat-preview"), photo);
-});

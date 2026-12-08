@@ -144,8 +144,6 @@ describe("the photos applet's card", () => {
   async function photos(): Promise<(appletId: unknown, uuid?: unknown) => CardRender> {
     return (await import(/* @vite-ignore */ COMPONENT)).default;
   }
-  /// One photo is drawn as the body of its document card.
-  const inDocument = { ...ctx, cardType: "documentView" } as CardCtx;
 
   /// Both arguments land in a path: the applet's id under `/applet/`,
   /// the photo's under `/photo/`. Neither may climb out of its segment.
@@ -156,7 +154,7 @@ describe("the photos applet's card", () => {
       for (const uuid of [undefined, "abc", ...hostile]) {
         const seen = await requestsDuring(async () => {
           try {
-            factory(id, uuid)(shadow(), inDocument);
+            factory(id, uuid)(shadow(), ctx);
           } catch {
             // Refusing the argument is one right answer.
           }
@@ -168,7 +166,7 @@ describe("the photos applet's card", () => {
     for (const uuid of hostile) {
       const seen = await requestsDuring(async () => {
         try {
-          factory("photos", uuid)(shadow(), inDocument);
+          factory("photos", uuid)(shadow(), ctx);
         } catch {
           // Refusing the argument is one right answer.
         }
@@ -185,26 +183,9 @@ describe("the photos applet's card", () => {
     });
     expect(sheet).toEqual(["/applet/photos/photos?offset=0"]);
     const one = await requestsDuring(async () => {
-      factory("photos", "abc-1")(shadow(), inDocument);
+      factory("photos", "abc-1")(shadow(), ctx);
     });
     expect(one).toEqual(["/applet/photos/photo/abc-1"]);
-  });
-
-  /// A photo opened as a card of its own had no title bar: no way to copy
-  /// its link, and nothing to scroll it. It becomes its document card.
-  it("turns a photo opened as a card of its own into its document card", async () => {
-    const factory = await photos();
-    const sources: string[] = [];
-    const own = {
-      ...ctx,
-      cardType: "comp.photos.photos",
-      host: { ...ctx.host, setSource: (s: string) => void sources.push(s) },
-    } as CardCtx;
-    const seen = await requestsDuring(async () => {
-      factory("photos", "abc-1")(shadow(), own);
-    });
-    expect(seen).toEqual([]);
-    expect(sources).toEqual(['documentView("abc-1")']);
   });
 });
 

@@ -23,12 +23,6 @@ export default function photos(appletId, uuid) {
   const quoted = (v) => `"${String(v).replace(/"/g, "")}"`;
 
   return (root, ctx) => {
-    // A photo opened as a card of its own, from a link or a layout saved
-    // before the document card drew photos, becomes its document card.
-    if (uuid !== undefined && ctx.cardType !== "documentView") {
-      ctx.host.setSource(documentOf(uuid));
-      return () => {};
-    }
     let cancelled = false;
     const style = document.createElement("style");
     style.textContent = `
