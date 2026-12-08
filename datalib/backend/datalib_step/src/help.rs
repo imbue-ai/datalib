@@ -43,8 +43,11 @@ const SETUP: &[SetupStep] = &[
               page says what it mirrors, how it signs in and which ingest methods it has. \
               `examples --append` adds its least config, which the index steps read by \
               pattern; name the method with `--method` when it has more than one, \
-              and give it an id of its own with `--id` to add a second account. Then set \
-              its options in the config; `examples` without `--append` shows every one.",
+              and give it an id of its own with `--id` to add a second account. \
+              `--ingest-only` adds its download alone, with no render step and no index: \
+              the copy is read from its raw store, and the grid and search do not show it. \
+              Then set its options in the config; `examples` without `--append` shows \
+              every one.",
         commands: &[
             Example {
                 what: "what the Slack source needs",
@@ -323,7 +326,8 @@ fn examples_intro(t: SourceType) -> Vec<String> {
         format!(
             "`datalib-step examples {t} --append <config>` appends the minimal stanza for \
              you, with `--method` to pick one and `--id` to rename its group, and does the \
-             wiring below; it refuses an id the config already has, and a result \
+             wiring below; `--ingest-only` appends its group and `ingest` step alone, with \
+             nothing to wire. It refuses an id the config already has, and a result \
              `datalib-pipeline check` would refuse."
         ),
         format!(

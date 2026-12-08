@@ -64,6 +64,15 @@ pub const DATALIB_PROTECTED_LIBRARY: &str = "DATALIB_PROTECTED_LIBRARY";
 /// only, and only by the runner.
 pub const DATALIB_OUTER_SANDBOX: &str = "DATALIB_OUTER_SANDBOX";
 
+/// Set to `off` to start every step and applet as it is, whatever its
+/// `network`: nothing is held and no refused attempt is reported
+/// (`datalib_step_sandbox::Holds`). For a kernel that refuses the hold,
+/// such as gVisor, where a step with no network cannot otherwise start.
+/// Unset or `on` holds; any other value is refused. Read by the runner
+/// and by the server's applet gateway, each of which logs a warning once
+/// when it is `off`.
+pub const DATALIB_STEP_SANDBOX: &str = "DATALIB_STEP_SANDBOX";
+
 /// Names of more variables every child is handed, comma-separated: for a
 /// custom step or applet that reads one of its own, or a test harness.
 pub const DATALIB_CHILD_ENV: &str = "DATALIB_CHILD_ENV";
