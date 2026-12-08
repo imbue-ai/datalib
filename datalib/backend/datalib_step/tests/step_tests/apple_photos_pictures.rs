@@ -123,20 +123,25 @@ async fn a_photos_picture_is_embedded_from_the_jpeg_photos_drew() {
     .unwrap();
 
     let derivatives = library.join("resources/derivatives");
-    let shown =
-        std::fs::read(derivatives.join("1/1A2B3C4D-0001-4000-8000-000000000001_1_105_c.jpeg"))
-            .unwrap();
-    let small = std::fs::read(
-        derivatives.join("masters/1/1A2B3C4D-0002-4000-8000-000000000002_4_5005_c.jpeg"),
-    )
-    .unwrap();
+    let shown = std::fs::read_dir(derivatives.join("1")).unwrap();
+    let mut want: Vec<Vec<u8>> = shown
+        .map(|e| std::fs::read(e.unwrap().path()).unwrap())
+        .collect();
+    want.push(
+        std::fs::read(
+            derivatives.join("masters/1/1A2B3C4D-0002-4000-8000-000000000002_4_5005_c.jpeg"),
+        )
+        .unwrap(),
+    );
+    want.sort();
     let mut handed = fake.handed.lock().unwrap().clone();
     handed.sort();
-    let mut want = vec![shown, small];
-    want.sort();
-    assert_eq!(handed, want, "Picard's photo as shown, Data's small one");
-    assert_eq!(done.embedded, 2);
-    assert_eq!(done.not_embedded, done.pictures - 2);
+    assert_eq!(
+        handed, want,
+        "each photo as Photos shows it, and Data's at ops as its small one"
+    );
+    assert_eq!(done.embedded, want.len());
+    assert_eq!(done.not_embedded, done.pictures - want.len());
     assert!(done.not_embedded > 0, "the fixture has photos with no JPEG");
 
     let cache = InferenceCache::open(&datalib_runtime::layout::inference_cache_db(&root))

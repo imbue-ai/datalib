@@ -42,7 +42,6 @@ exports_files([
         ("grid_alone", []),
         ("make_apple_mail_folder", []),
         ("make_apple_messages_db", []),
-        ("make_apple_photos_library", []),
         ("make_beeper_texts", []),
         ("make_lightroom_catalog", []),
         ("make_sample_library", []),
@@ -55,6 +54,16 @@ exports_files([
         ("tar_rendered", []),
     ]
 ]
+
+# The Photos library's generator copies the Library of Congress pictures
+# beside it in as the JPEGs Photos draws (loc_photos/README.md).
+py_binary(
+    name = "make_apple_photos_library",
+    srcs = ["make_apple_photos_library.py"],
+    data = glob(["loc_photos/*.jpg"]),
+    main = "make_apple_photos_library.py",
+    visibility = ["//visibility:public"],
+)
 
 # This package's contribution to `//:python_sources` — glob can't cross a
 # package boundary, so the root filegroup can't reach these itself. See
@@ -143,6 +152,7 @@ filegroup(
         "//datalib/backend/etl/providers/discord:tng_fixture",
         "//datalib/backend/etl/providers/granola:tng_fixture",
         "//datalib/backend/etl/providers/markdown:tng_fixture",
+        "//datalib/backend/etl/providers/apple_photos:tng_library",
     ],
     visibility = ["//visibility:public"],
 )
@@ -171,6 +181,7 @@ genrule(
     name = "ingested_tng",
     srcs = [
         ":source_json",
+        "//datalib/backend/etl/providers/apple_photos:tng_library/Tng.photoslibrary/database/Photos.sqlite",
         "//datalib/backend/dag:datalib_pipeline_bin",
         "//datalib/backend/datalib_step:datalib_step",
         "//datalib/backend/http:datalib_http_bin",
@@ -294,7 +305,10 @@ genrule(
             "datalib/backend/etl/providers/granola/tests/fixtures/granola_tng",
             # Markdown: a notes folder, whose links the driver makes (arg 33).
             "datalib/backend/etl/providers/markdown/tests/fixtures/markdown_tng",
-            # The server every sync goes through (arg 34).
+            # Apple Photos: a library's database, its bundle two folders
+            # up with the pictures Photos draws (arg 34).
+            "$(execpath //datalib/backend/etl/providers/apple_photos:tng_library/Tng.photoslibrary/database/Photos.sqlite)",
+            # The server every sync goes through (arg 35).
             "$(execpath //datalib/backend/http:datalib_http_bin)",
         ]),
         # Copy the grid index store out of the workspace.
@@ -353,7 +367,7 @@ genrule(
     visibility = ["//visibility:public"],
 )
 
-# `run_sync_pipeline.py`'s arguments 7–33, as a test passes them: the
+# `run_sync_pipeline.py`'s arguments 7–34, as a test passes them: the
 # fixture trees, and the YoLink maker among them (see its docstring for
 # why the numbering runs as it does).
 _TNG_FIXTURE_ARGS = [
@@ -397,6 +411,8 @@ _TNG_FIXTURE_ARGS = [
     "datalib/backend/etl/providers/granola/tests/fixtures/granola_tng",
     # Markdown: a notes folder, whose links the driver makes (arg 33).
     "datalib/backend/etl/providers/markdown/tests/fixtures/markdown_tng",
+    # Apple Photos: a library's database, its bundle two folders up (arg 34).
+    "$(rootpath //datalib/backend/etl/providers/apple_photos:tng_library/Tng.photoslibrary/database/Photos.sqlite)",
 ]
 
 # Sources synced on their own rather than in `:ingested_tng`
@@ -527,6 +543,7 @@ py_test(
         "run_sync_pipeline.py",
         "sync_drivers.py",
         ":source_json",
+        "//datalib/backend/etl/providers/apple_photos:tng_library/Tng.photoslibrary/database/Photos.sqlite",
         "//datalib/backend/dag:datalib_pipeline_bin",
         "//datalib/backend/datalib_step:datalib_step",
         "//datalib/backend/signal-backup:signal_make_fixture",
@@ -566,6 +583,7 @@ py_test(
         "run_sync_pipeline.py",
         "sync_drivers.py",
         ":source_json",
+        "//datalib/backend/etl/providers/apple_photos:tng_library/Tng.photoslibrary/database/Photos.sqlite",
         "//datalib/backend/dag:datalib_pipeline_bin",
         "//datalib/backend/datalib_step:datalib_step",
         "//datalib/backend/signal-backup:signal_make_fixture",
@@ -675,6 +693,7 @@ genrule(
 # real model; `:picture_vectors_test` (manual) checks the file against it.
 PICTURES = [
     "ingested/rendered.tar",
+    "ingested/library.tar",
     "ingested/search_index.sqlite",
     "ingested/text/inference_cache.sqlite",
     "ingested/text/" + TEXT_VECTORS,
@@ -684,6 +703,7 @@ PICTURES = [
 PICTURES_ARGS = [
     "$(location //datalib/backend/datalib_step/lib:fixture_pictures)",
     "$(location ingested/rendered.tar)",
+    "$(location ingested/library.tar)",
     "$(location ingested/search_index.sqlite)",
     "$(location ingested/text/inference_cache.sqlite)",
 ]
@@ -887,6 +907,7 @@ py_test(
         "run_sync_pipeline.py",
         "sync_drivers.py",
         ":source_json",
+        "//datalib/backend/etl/providers/apple_photos:tng_library/Tng.photoslibrary/database/Photos.sqlite",
         "//datalib/backend/dag:datalib_pipeline_bin",
         "//datalib/backend/datalib_step:datalib_step",
         "//datalib/backend/http:datalib_http_bin",

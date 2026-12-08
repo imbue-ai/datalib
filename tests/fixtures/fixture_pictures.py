@@ -1,8 +1,9 @@
 """The fixture's pictures, through `fixture_pictures`
 (datalib/backend/datalib_step/lib/tools/fixture_pictures.rs): lays a root
 from `:ingested_tng`'s rendered tree (the blob stores the pictures are in),
-the grid index (which pictures each source has) and the text-only inference
-cache, then runs the tool over every source with a picture.
+its library (the Photos library's pictures, under `inputs/`), the grid
+index (which pictures each source has) and the text-only inference cache,
+then runs the tool over every source with a picture.
 
 `replay` files the checked-in vectors (picture_vectors.tsv) in the cache
 and copies the cache and its vectors files to <out dir>; it is the
@@ -10,7 +11,7 @@ fixture's genrule, and needs no model. `update` embeds every picture with
 the real model and rewrites picture_vectors.tsv in the checkout, so it is
 run with `bazelisk run`; `check` embeds them again and compares.
 
-Usage: fixture_pictures.py <tool> <rendered.tar> <grid.sqlite>
+Usage: fixture_pictures.py <tool> <rendered.tar> <library.tar> <grid.sqlite>
        <inference_cache.sqlite> <out dir>
        replay <picture_vectors.tsv>
      | update <model> <projector> <picture_vectors.tsv in the checkout>
@@ -26,11 +27,14 @@ import tempfile
 from pathlib import Path
 
 
-def lay_root(root: Path, rendered_tar: str, grid: str, cache: str) -> list[str]:
-    subprocess.run(
-        ["tar", "-xf", rendered_tar, "-C", str(root), "--strip-components=1"],
-        check=True,
-    )
+def lay_root(
+    root: Path, rendered_tar: str, library_tar: str, grid: str, cache: str
+) -> list[str]:
+    for tar in (rendered_tar, library_tar):
+        subprocess.run(
+            ["tar", "-xf", tar, "-C", str(root), "--strip-components=1"],
+            check=True,
+        )
     index = root / "unified_grid_and_search_index"
     (index / "unified_grid_and_search_index").mkdir(parents=True)
     (index / "search_index").mkdir()
@@ -47,7 +51,7 @@ def lay_root(root: Path, rendered_tar: str, grid: str, cache: str) -> list[str]:
 
 
 def main() -> int:
-    tool, rendered_tar, grid, cache, out_dir, mode, *rest = sys.argv[1:]
+    tool, rendered_tar, library_tar, grid, cache, out_dir, mode, *rest = sys.argv[1:]
     if mode == "update":
         workspace = os.environ.get("BUILD_WORKSPACE_DIRECTORY")
         if not workspace:
@@ -56,8 +60,15 @@ def main() -> int:
         rest[-1] = str(Path(workspace) / rest[-1])
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        groups = lay_root(root, rendered_tar, grid, cache)
-        subprocess.run([tool, mode, str(root), *rest, *groups], check=True)
+        groups = lay_root(root, rendered_tar, library_tar, grid, cache)
+        # From inside the root, as a step runs: a Photos library's path is
+        # relative to it.
+        rest = [os.path.abspath(a) if os.path.exists(a) else a for a in rest]
+        subprocess.run(
+            [os.path.abspath(tool), mode, str(root), *rest, *groups],
+            check=True,
+            cwd=root,
+        )
         if mode != "replay":
             return 0
         made = root / "unified_grid_and_search_index" / "search_index"

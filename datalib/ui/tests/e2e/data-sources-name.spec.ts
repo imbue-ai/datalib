@@ -441,7 +441,8 @@ test("a Lightroom source is searched by words and meaning, and offers the Photos
   // Each photo is a document listing its title, caption, people, keywords
   // and places, so a new Lightroom source gets its search steps as any
   // other source does, embedding included. It also offers the Photos
-  // card, on for a new source.
+  // card, on for a new source; the TNG library has it on already, so the
+  // entry it has stays the one.
   const editor = page.locator(".m2-editor");
   await page.getByRole("button", { name: "Add source" }).click();
   await wizard(page).locator(".wiz-tile", { hasText: "Copy a Lightroom Classic catalog" }).click();
@@ -458,7 +459,7 @@ test("a Lightroom source is searched by words and meaning, and offers the Photos
   const text = await editor.inputValue();
   expect(text).toContain('id = "photos/ingest"');
   expect(text).toContain('id = "photos/embed"');
-  expect(text).toContain('[[applets]]\nid = "photos"\ncommand = "datalib-applet photos"');
+  expect(text.match(/\[\[applets\]\]\nid = "photos"\n/g)).toHaveLength(1);
   await expandGroup(page, "photos");
   await expect(row(page, "photos/render_markdown")).toBeVisible();
 });
