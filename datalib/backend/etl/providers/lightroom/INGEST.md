@@ -980,7 +980,8 @@ A **preview** is a JPEG Lightroom rendered from the original with the
 person's edits applied. It is kept in the `<name> Previews.lrdata`
 folder beside `<name>.lrcat`, which is how the photos applet and the
 `embed_images` step find it from the catalog's path. Both read it
-through one crate, `datalib/backend/lightroom_previews`. A **smart preview** is something else, a small DNG for
+through one crate, `datalib/backend/photo_pictures`, which reads
+Lightroom's layout through `datalib/backend/lightroom_previews`. A **smart preview** is something else, a small DNG for
 editing offline that a browser cannot show, and nothing here reads it.
 
 **The file names.** A newer catalog (test catalog 03, version 1504001)

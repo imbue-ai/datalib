@@ -1,7 +1,7 @@
 //! The JPEGs an Apple Photos library draws of a photo and keeps in its
 //! bundle, under `resources/derivatives/`, named for the asset's `ZUUID`
 //! in the one-character folder `ZASSET.ZDIRECTORY` names. Nothing here
-//! reads a file; each caller looks for them in the order given.
+//! reads a file; `datalib_photo_pictures` looks for them.
 
 use std::path::{Path, PathBuf};
 
@@ -16,15 +16,6 @@ pub struct Drawn {
     /// (`masters/<dir>/<uuid>_4_5005_c.jpeg`). Photos draws one for every
     /// photo.
     pub small: PathBuf,
-}
-
-impl Drawn {
-    /// Every one, largest first.
-    pub fn largest_first(&self) -> Vec<&Path> {
-        let mut out: Vec<&Path> = self.shown.iter().map(PathBuf::as_path).collect();
-        out.push(&self.small);
-        out
-    }
 }
 
 /// Where the library at `library` keeps its pictures of the asset `uuid`
@@ -52,12 +43,11 @@ mod tests {
         let d = drawn(lib, "1", "1A2B");
         let at = |p: &str| lib.join("resources/derivatives").join(p);
         assert_eq!(
-            d.largest_first(),
-            [
-                at("1/1A2B_1_105_c.jpeg"),
-                at("1/1A2B_1_102_o.jpeg"),
-                at("masters/1/1A2B_4_5005_c.jpeg"),
-            ]
+            d,
+            Drawn {
+                shown: [at("1/1A2B_1_105_c.jpeg"), at("1/1A2B_1_102_o.jpeg")],
+                small: at("masters/1/1A2B_4_5005_c.jpeg"),
+            }
         );
     }
 }

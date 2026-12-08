@@ -267,7 +267,7 @@ Without `library_path` the photos are
 still listed and searched, with no picture.
 
 The `embed_images` step reads the same files, through the same crate
-(`datalib/backend/apple_photos_derivatives`): the drawing of an edit,
+(`datalib/backend/photo_pictures`): the drawing of an edit,
 else the small picture, never the original, which may be a HEIC and is
 far larger than the model reads. It files each under the file's name,
 size and modification time, so an edit Photos draws again is embedded

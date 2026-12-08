@@ -4,6 +4,9 @@ use datalib_photo_schema::{Exposure, MediaKind, NormalizedPhoto, Original, Place
 use datalib_sql::test_sql;
 use sqlx::sqlite::SqlitePoolOptions;
 
+use datalib_lightroom_previews::{Level, Render};
+use datalib_photo_pictures::OnDisk;
+
 use super::*;
 
 const GROUP: &str = "lr";
@@ -577,7 +580,7 @@ fn render_of(edges: &[i64], orientation: Option<&str>) -> Render {
         levels: edges
             .iter()
             .enumerate()
-            .map(|(i, e)| datalib_lightroom_previews::Level {
+            .map(|(i, e)| Level {
                 level: i as i64 + 1,
                 long_edge: *e,
             })
@@ -617,14 +620,17 @@ fn a_listed_picture_is_what_its_reader_finds_now() {
         "/P/Tng.photoslibrary".to_string(),
         HashMap::from([(
             "A1".to_string(),
-            OnDisk {
-                path: shown,
-                len: 5000,
-                modified_ns: 7,
-            },
+            vec![Drawn::ApplePhotos {
+                file: OnDisk {
+                    path: shown,
+                    len: 5000,
+                    modified_ns: 7,
+                },
+                as_shown: true,
+            }],
         )]),
     )]);
-    let renders: Renders = HashMap::from([(
+    let renders = HashMap::from([(
         "/Ship Log.lrcat".to_string(),
         HashMap::from([
             (1, render_of(&[320, 1512, 2048], Some("BC"))),
@@ -814,10 +820,19 @@ fn a_blob_is_read_by_its_size_and_turn() {
     assert_eq!(sideways.hash, picture_hash(&sideways.bytes, 6));
 }
 
+/// A preview Lightroom names that is not on disk is filed under its
+/// render, so it is not looked for again until Lightroom draws another.
 #[test]
 fn a_preview_not_on_disk_is_filed_under_its_render() {
+    let preview = Drawn::Lightroom {
+        render: render_of(&[1512], Some("BC")),
+        level: Level {
+            level: 1,
+            long_edge: 1512,
+        },
+    };
     assert_eq!(
-        preview_read("lightroom:x".into(), 1512, 6, None),
+        drawn_read("lightroom:x".into(), &preview, Ok(None)),
         Read::Unread {
             why: "the preview Lightroom names, 1512 px across, is not on disk".into(),
             render: "lightroom:x".into(),
@@ -825,22 +840,44 @@ fn a_preview_not_on_disk_is_filed_under_its_render() {
     );
 }
 
-/// A picture Photos drew is turned as its EXIF says; one gone since it
-/// was found is filed as no picture, so the next run looks again.
+/// A picture is turned as Lightroom says, else as its EXIF says; one that
+/// cannot be read is filed as no picture, so the next run reads it again.
 #[test]
-fn a_picture_photos_drew_is_read_turned_or_looked_for_again() {
+fn a_drawn_picture_is_read_turned_or_looked_for_again() {
     let jpeg = turned_jpeg(6, 600);
-    let path = Path::new("/P/1/A1_1_105_c.jpeg");
-    assert_eq!(
-        drawn_read("apple_photos:x".into(), path, Ok(jpeg.clone())),
-        Read::Bytes(Bytes::new("apple_photos:x".into(), jpeg, 6))
-    );
-    let gone = std::io::Error::from(std::io::ErrorKind::NotFound);
-    let Read::Unread { why, render } = drawn_read("apple_photos:x".into(), path, Err(gone)) else {
-        panic!("a file that is gone is not read");
+    let photos = Drawn::ApplePhotos {
+        file: OnDisk {
+            path: PathBuf::from("/P/1/A1_1_105_c.jpeg"),
+            len: 1,
+            modified_ns: 1,
+        },
+        as_shown: true,
     };
-    assert_eq!(render, NO_PICTURE);
-    assert!(why.starts_with("read /P/1/A1_1_105_c.jpeg: "), "{why}");
+    assert_eq!(
+        drawn_read("apple_photos:x".into(), &photos, Ok(Some(jpeg.clone()))),
+        Read::Bytes(Bytes::new("apple_photos:x".into(), jpeg.clone(), 6))
+    );
+    let preview = Drawn::Lightroom {
+        render: render_of(&[1512], Some("DA")),
+        level: Level {
+            level: 1,
+            long_edge: 1512,
+        },
+    };
+    assert_eq!(
+        drawn_read("lightroom:x".into(), &preview, Ok(Some(jpeg.clone()))),
+        Read::Bytes(Bytes::new("lightroom:x".into(), jpeg, 8)),
+        "Lightroom's turn, not the bytes' own"
+    );
+    let unreadable = Err(anyhow::anyhow!("read /P/1/A1_1_105_c.jpeg: denied"));
+    let Read::Unread { why, render } = drawn_read("apple_photos:x".into(), &photos, unreadable)
+    else {
+        panic!("a file that cannot be read is not read");
+    };
+    assert_eq!(
+        (why.as_str(), render.as_str()),
+        ("read /P/1/A1_1_105_c.jpeg: denied", NO_PICTURE)
+    );
 }
 
 /// Guards the EXIF read against a tag outside 1..=8, which the model
