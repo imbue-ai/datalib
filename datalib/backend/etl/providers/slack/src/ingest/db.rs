@@ -15,6 +15,7 @@ use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::bulk::{bulk_upsert_in_tx, BulkUpsertable, EventBatch};
 use datalib_etl::doltlite_raw::{self as dr, bulk_upsert_with_tape, bulk_upsert_with_tape_split};
 use datalib_etl::event_tape::EventTape;
+use datalib_etl::prune::Scope;
 use datalib_etl::read_marks::{self, ReadMarkRow};
 use datalib_etl::sweep::Sweeps;
 use datalib_etl_web::coverage::{self, Span};
@@ -27,8 +28,9 @@ use super::schema_raw::{
     full_ddl, join_dm_user_ids, parse_dm_user_ids, saved_item_key, slack_message_key,
     slack_thread_key, split_read_mark, BookmarkRow, BotRow, ChannelReadStateRow, ChannelRow,
     CustomEmojiImageRow, CustomEmojiRow, InvolvingRow, MessageRow, SavedItemRow,
-    SlackAttachmentRow, UserRow, WorkspaceRow, BOT_VOLATILE_PATHS, CHANNEL_VOLATILE_PATHS, LADDER,
-    MESSAGE_VOLATILE_PATHS, READ_STATE_VOLATILE_PATHS, THREADS, USER_VOLATILE_PATHS,
+    SlackAttachmentRow, UserRow, WorkspaceRow, BOOKMARKS_BY_CHANNEL, BOT_VOLATILE_PATHS,
+    CHANNEL_VOLATILE_PATHS, LADDER, MESSAGES_BY_THREAD, MESSAGE_VOLATILE_PATHS,
+    READ_STATE_VOLATILE_PATHS, THREADS, USER_VOLATILE_PATHS,
 };
 use datalib_etl::doltlite_raw::WirePayload;
 use datalib_sql::{sql, sql_id, Sql};
@@ -642,7 +644,10 @@ impl RawDb {
             let gone = datalib_etl::prune::prune_scope_in_tx(
                 tx,
                 MessageRow::TABLE,
-                &[("thread_root_uuid", f.listed.key.as_str())],
+                Scope::by(
+                    MESSAGES_BY_THREAD,
+                    &[("thread_root_uuid", f.listed.key.as_str())],
+                ),
                 &returned,
             )
             .await?;
@@ -933,7 +938,7 @@ impl RawDb {
         let gone = datalib_etl::prune::prune_scope(
             self.pool(),
             "bookmarks",
-            &[("channel_id", channel_id)],
+            Scope::by(BOOKMARKS_BY_CHANNEL, &[("channel_id", channel_id)]),
             &keep,
         )
         .await?;
@@ -1013,7 +1018,8 @@ impl RawDb {
                 .filter(|(_, item_id)| !in_scope.contains(item_id))
                 .map(|(id, _)| id.clone()),
         );
-        let gone = datalib_etl::prune::prune_scope(self.pool(), "saved_items", &[], &keep).await?;
+        let gone =
+            datalib_etl::prune::prune_scope(self.pool(), "saved_items", Scope::All, &keep).await?;
         datalib_etl::prune::record("slack saved items", stored.len(), gone.len());
         Ok(gone.len())
     }
@@ -1445,17 +1451,21 @@ async fn prune_enumerated(
     let none = HashSet::new();
     for thread in &gone_threads {
         let scope = [("thread_root_uuid", thread.as_str())];
-        let messages =
-            datalib_etl::prune::prune_scope_in_tx(tx, MessageRow::TABLE, &scope, &none).await?;
+        let messages = datalib_etl::prune::prune_scope_in_tx(
+            tx,
+            MessageRow::TABLE,
+            Scope::by(MESSAGES_BY_THREAD, &scope),
+            &none,
+        )
+        .await?;
         datalib_etl::prune::delete_owned_in_tx(
             tx,
             SlackAttachmentRow::TABLE,
-            "message_uuid",
+            SlackAttachmentRow::OWNED_BY,
             &messages,
         )
         .await?;
-        let own = [("id", thread.as_str())];
-        datalib_etl::prune::prune_scope_in_tx(tx, THREADS, &own, &none).await?;
+        datalib_etl::prune::delete_ids_in_tx(tx, THREADS, &[thread.to_string()]).await?;
         gone += messages.len();
     }
     let gone_marks: Vec<String> = gone_threads.iter().map(|t| t.to_string()).collect();

@@ -34,7 +34,7 @@ use datalib_sql::{sql, Sql};
 const ATTACHMENTS_PROJECTION_SQL: &str = "
     SELECT file_id AS ref_id, MAX(blake3) AS blake3,
            NULL AS content_type, NULL AS upstream_name
-      FROM slack_attachments
+      FROM slack_attachments INDEXED BY slack_attachments_by_file_id
      WHERE file_id IN ({placeholders}) AND blake3 IS NOT NULL
      GROUP BY file_id";
 

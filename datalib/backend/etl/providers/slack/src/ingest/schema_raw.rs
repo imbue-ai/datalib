@@ -219,7 +219,9 @@ pub const MESSAGES_BY_CHANNEL_TS_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS messages_by_channel_ts ON messages(channel_id, ts)";
 
 /// Index on `messages(thread_root_uuid)` — supports per-thread loads
-/// on the render side.
+/// on the render side, and a thread's prune.
+pub const MESSAGES_BY_THREAD: &str = "messages_by_thread";
+
 pub const MESSAGES_BY_THREAD_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS messages_by_thread ON messages(thread_root_uuid)";
 
@@ -347,6 +349,9 @@ pub struct BookmarkRow {
     pub id_and_payload: WirePayload,
     pub channel_id: String,
 }
+
+/// A channel's bookmarks, which a complete listing of them prunes.
+pub const BOOKMARKS_BY_CHANNEL: &str = "bookmarks_by_channel";
 
 pub const BOOKMARKS_BY_CHANNEL_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS bookmarks_by_channel ON bookmarks(channel_id)";

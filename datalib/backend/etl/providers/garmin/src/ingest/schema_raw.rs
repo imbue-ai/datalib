@@ -120,8 +120,7 @@ pub struct ActivityDetailRow {
 #[derive(Debug, Clone, RawTable)]
 #[raw_table(
     table = "garmin_activity_files",
-    index = "garmin_activity_files_by_activity_id:activity_id",
-    index = "garmin_activity_files_by_file_kind:file_kind,blake3"
+    index = "garmin_activity_files_by_activity_id:activity_id"
 )]
 pub struct ActivityFileRow {
     pub id: String,
@@ -136,8 +135,7 @@ pub struct ActivityFileRow {
 #[derive(Debug, Clone, RawTable)]
 #[raw_table(
     table = "garmin_wellness_files",
-    index = "garmin_wellness_files_by_calendar_date:calendar_date",
-    index = "garmin_wellness_files_by_file_kind:file_kind,blake3"
+    index = "garmin_wellness_files_by_calendar_date:calendar_date"
 )]
 pub struct WellnessFileRow {
     pub id: String,
@@ -180,11 +178,30 @@ impl ItemRow {
 
 /// The raw store's migration ladder (etl/README.md §"The migration
 /// ladder").
-pub const LADDER: &[Migration] = &[Migration {
-    version: 1,
-    name: "what a row is held for moves to its bookkeeping sidecar",
-    apply: |conn| Box::pin(held_versions_to_the_sidecar(conn)),
-}];
+pub const LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "what a row is held for moves to its bookkeeping sidecar",
+        apply: |conn| Box::pin(held_versions_to_the_sidecar(conn)),
+    },
+    Migration {
+        version: 2,
+        name: "the indexes no statement reads are dropped",
+        apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
+    },
+];
+
+/// Rung 2.
+const UNREAD_INDEXES: [dr::Statement; 2] = [
+    dr::Statement {
+        what: "dropping garmin_activity_files_by_file_kind",
+        sql: "DROP INDEX IF EXISTS garmin_activity_files_by_file_kind",
+    },
+    dr::Statement {
+        what: "dropping garmin_wellness_files_by_file_kind",
+        sql: "DROP INDEX IF EXISTS garmin_wellness_files_by_file_kind",
+    },
+];
 
 /// The columns an earlier build kept the held version in, by table.
 const HELD_COLUMNS: &[(&str, &str)] = &[

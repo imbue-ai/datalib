@@ -259,28 +259,26 @@ impl GeminiAttachmentRow {
 /// group's messages (`google_chat`). Without them each file or group
 /// read walks its whole table.
 pub const SCOPE_INDEXES: &[(&str, &str, &str)] = &[
-    (
-        "chat_messages",
-        "group_id",
-        "CREATE INDEX IF NOT EXISTS chat_messages_by_group ON chat_messages(group_id)",
-    ),
-    (
-        "maps_saved_lists",
-        "file",
-        "CREATE INDEX IF NOT EXISTS maps_saved_lists_by_file ON maps_saved_lists(file)",
-    ),
-    (
-        "my_maps_placemarks",
-        "file",
-        "CREATE INDEX IF NOT EXISTS my_maps_placemarks_by_file ON my_maps_placemarks(file)",
-    ),
+    ("chat_messages", "group_id", CHAT_MESSAGES_BY_GROUP),
+    ("maps_saved_lists", "file", MAPS_SAVED_LISTS_BY_FILE),
+    ("my_maps_placemarks", "file", MY_MAPS_PLACEMARKS_BY_FILE),
     (
         "play_books_annotations",
         "file",
-        "CREATE INDEX IF NOT EXISTS play_books_annotations_by_file \
-         ON play_books_annotations(file)",
+        PLAY_BOOKS_ANNOTATIONS_BY_FILE,
     ),
+    ("voice_messages", "folder", VOICE_MESSAGES_BY_FOLDER),
 ];
+
+pub const CHAT_MESSAGES_BY_GROUP: &str = "chat_messages_by_group";
+pub const MAPS_SAVED_LISTS_BY_FILE: &str = "maps_saved_lists_by_file";
+pub const MY_MAPS_PLACEMARKS_BY_FILE: &str = "my_maps_placemarks_by_file";
+pub const PLAY_BOOKS_ANNOTATIONS_BY_FILE: &str = "play_books_annotations_by_file";
+pub const VOICE_MESSAGES_BY_FOLDER: &str = "voice_messages_by_folder";
+
+fn scope_index_ddl((table, column, index): &(&str, &str, &str)) -> String {
+    format!("CREATE INDEX IF NOT EXISTS {index} ON {table}({column})")
+}
 
 pub fn full_ddl() -> Vec<String> {
     use datalib_etl::blob_cas::CasEdgeRow as _;
@@ -301,7 +299,7 @@ pub fn full_ddl() -> Vec<String> {
         // `google_takeout/<feed>` scopes inside it.
         datalib_etl_files::file_checkpoint::INGESTED_FILES_DDL.to_string(),
     ];
-    out.extend(SCOPE_INDEXES.iter().map(|(_, _, ddl)| ddl.to_string()));
+    out.extend(SCOPE_INDEXES.iter().map(scope_index_ddl));
     out.extend(ChatAttachmentRow::all_ddl());
     out.extend(GeminiAttachmentRow::all_ddl());
     out.extend(MapsPhotoFileRow::all_ddl());
@@ -576,9 +574,10 @@ mod tests {
         );
     }
 
-    /// Every file read again prunes its table by `file`, and every chat
-    /// group's messages by `group_id`: a lookup per file or group, which
-    /// walked the whole table before these indexes.
+    /// Every file read again prunes its table by `file`, every chat
+    /// group's messages by `group_id` and every Voice folder's messages
+    /// by `folder`: each prune names its index, which must fit the
+    /// column it searches, or `INDEXED BY` walks the index whole.
     #[tokio::test]
     async fn a_read_prunes_its_file_or_group_by_index() {
         use sqlx::Row;
@@ -596,12 +595,11 @@ mod tests {
                 .await
                 .unwrap();
         }
-        for (table, column, ddl) in SCOPE_INDEXES {
-            let index = ddl
-                .split_whitespace()
-                .nth(5)
-                .expect("CREATE INDEX IF NOT EXISTS <name>");
-            let sql = datalib_etl::prune::scope_ids_sql(table, &[column]);
+        for (table, column, index) in SCOPE_INDEXES {
+            let sql = datalib_etl::prune::scope_ids_sql(
+                table,
+                datalib_etl::prune::Scope::by(index, &[(column, "x")]),
+            );
             // Audited: a table and column of this module's constants.
             let plan: Vec<String> =
                 Sql::dynamic(test_sql_id!(), format!("EXPLAIN QUERY PLAN {sql}"))

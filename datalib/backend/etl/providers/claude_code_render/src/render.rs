@@ -128,6 +128,11 @@ impl SessionRender for ClaudeCode<'_> {
         chat_uuid_of(self.source_id, transcript_id)
     }
 
+    /// The key `(transcript_id, id)`.
+    fn records_by_transcript(&self) -> &'static str {
+        "sqlite_autoindex_records_1"
+    }
+
     fn blob_projection(&self) -> Option<&'static str> {
         Some(RECORD_BLOBS_PROJECTION)
     }

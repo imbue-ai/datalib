@@ -27,6 +27,7 @@ pub const FEED: Feed = Feed {
 };
 
 impl FromFile for MyMapsPlacemarkRow {
+    const BY_FILE_INDEX: &'static str = super::schema_raw::MY_MAPS_PLACEMARKS_BY_FILE;
     fn file(&self) -> &str {
         &self.file
     }

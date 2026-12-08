@@ -815,7 +815,17 @@ So:
   applies. A named index has to exist wherever the statement runs: make
   it on every open, outside the store's shape hash when it changes no
   row (`grid_index::AUTHORS_INDEX`, `data_nodes::NODE_ROWS_INDEX`,
-  `datalib_problems::BY_SCOPE_INDEX`).
+  `datalib_problems::BY_SCOPE_INDEX`). A statement shared by many
+  tables takes the index from its caller: a prune's
+  `prune::Scope::By` and `prune::OwnedBy` (an edge table's is its
+  `CasEdgeRow::OWNED_BY`), the projection a source hands
+  `BlobBundle::load_many`, `SessionRender::records_by_transcript`. A
+  table's own key is named the way SQLite names it,
+  `sqlite_autoindex_<table>_1`.
+- **Drop an index nothing reads.** Every index costs a write on every
+  row it covers, and one that no statement names is easy to forget
+  is there. Dropping it changes the store's shape, so it takes a
+  `DROP INDEX IF EXISTS` rung on the provider's ladder (below).
 - **Don't reach for `ANALYZE`.** Its statistics are a guess drawn from
   whatever rows a store held when it ran, so two libraries can plan one
   statement two ways, and a plan can change as the rows do. Which index

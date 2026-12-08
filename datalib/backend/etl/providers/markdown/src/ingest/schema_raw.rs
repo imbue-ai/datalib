@@ -1,6 +1,7 @@
 //! Raw-store schema for the `markdown` provider.
 
 use datalib_etl::blob_cas::CasEdgeRow as _;
+use datalib_etl::doltlite_raw::{self as dr, Migration};
 use datalib_etl_macros::{CasEdgeRow, RawTable};
 
 /// The tables a row of which a scan writes, each with a `_bookkeeping`
@@ -47,10 +48,11 @@ pub struct MarkdownScanMetaRow {
 /// `/data/<group>/ingest/ref/markdown_attachments/<path>`, which names the
 /// path, not where the folder is.
 #[derive(Debug, Clone, PartialEq, Eq, CasEdgeRow)]
-#[cas_edge_row(table = "markdown_attachments")]
+#[cas_edge_row(table = "markdown_attachments", owning_index = false)]
 pub struct MarkdownAttachmentRow {
     pub id: String,
-    /// The folder the image is in, `""` at the top.
+    /// The folder the image is in, `""` at the top. Nothing looks an
+    /// image up by it, so it has no index.
     pub folder: String,
     pub path: String,
     pub blake3: Option<String>,
@@ -67,6 +69,20 @@ impl MarkdownAttachmentRow {
         }
     }
 }
+
+/// The raw store's migration ladder (etl/README.md §"The migration
+/// ladder").
+pub const LADDER: &[Migration] = &[Migration {
+    version: 1,
+    name: "the indexes no statement reads are dropped",
+    apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
+}];
+
+/// Rung 1.
+const UNREAD_INDEXES: [dr::Statement; 1] = [dr::Statement {
+    what: "dropping markdown_attachments_by_folder",
+    sql: "DROP INDEX IF EXISTS markdown_attachments_by_folder",
+}];
 
 pub fn full_ddl() -> Vec<String> {
     let mut out = vec![

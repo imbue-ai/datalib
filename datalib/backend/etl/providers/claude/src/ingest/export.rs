@@ -403,7 +403,7 @@ async fn prune_to(
         tx,
         opts.when_deleted_upstream,
         table,
-        &[],
+        datalib_etl::prune::Scope::All,
         keep,
     )
     .await?;

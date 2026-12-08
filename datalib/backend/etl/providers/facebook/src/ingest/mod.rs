@@ -319,7 +319,7 @@ async fn prune_media_edges(
         })
         .map(|(id, _)| id)
         .collect();
-    let gone = prune::prune_scope_in_tx(tx, MediaBlobRow::TABLE, &[], &keep).await?;
+    let gone = prune::prune_scope_in_tx(tx, MediaBlobRow::TABLE, prune::Scope::All, &keep).await?;
     prune::record(MediaBlobRow::TABLE, held, gone.len());
     Ok(gone.len())
 }

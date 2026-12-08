@@ -931,13 +931,16 @@ async fn retire_account(
     .await
     .context("count what still names the old account")?;
     if still_named == 0 {
-        datalib_etl::prune::prune_scope(
-            db.pool(),
-            "accounts",
-            &[("id", account_id)],
-            &HashSet::new(),
-        )
-        .await?;
+        let mut tx = db
+            .pool()
+            .begin()
+            .await
+            .context("begin deleting the old account")?;
+        datalib_etl::prune::delete_ids_in_tx(&mut tx, "accounts", &[account_id.to_string()])
+            .await?;
+        tx.commit()
+            .await
+            .context("commit deleting the old account")?;
     }
     Ok(removed)
 }
