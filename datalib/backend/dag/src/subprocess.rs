@@ -155,6 +155,22 @@ pub fn env_vars_named_in(params_json: &str) -> Vec<String> {
     out
 }
 
+/// `DATALIB_STEP_SANDBOX`, read once per process; the first read logs a
+/// warning when it turns the holds off.
+fn holds() -> Result<datalib_step_sandbox::Holds, String> {
+    static HOLDS: std::sync::OnceLock<Result<datalib_step_sandbox::Holds, String>> =
+        std::sync::OnceLock::new();
+    HOLDS
+        .get_or_init(|| {
+            let holds = datalib_step_sandbox::Holds::from_env();
+            if holds == Ok(datalib_step_sandbox::Holds::Off) {
+                tracing::warn!("{}", datalib_step_sandbox::Holds::OFF_NOTE);
+            }
+            holds
+        })
+        .clone()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_subprocess(
     argv: &[String],
@@ -183,11 +199,13 @@ pub(crate) async fn run_subprocess(
         prog.into()
     };
     let outer = datalib_step_sandbox::Outer::from_env();
-    let hold = tokio::task::spawn_blocking(move || datalib_step_sandbox::Hold::new(network, outer))
-        .await
-        .context("start the step's sandbox")
-        .and_then(|held| held.context("start the step's sandbox"))
-        .map_err(internal)?;
+    let holds = holds().map_err(|e| internal(anyhow::anyhow!(e)))?;
+    let hold =
+        tokio::task::spawn_blocking(move || datalib_step_sandbox::Hold::new(network, outer, holds))
+            .await
+            .context("start the step's sandbox")
+            .and_then(|held| held.context("start the step's sandbox"))
+            .map_err(internal)?;
     let (program, args) = hold.argv(program, args);
     let mut cmd = tokio::process::Command::new(program);
     cmd.args(args);

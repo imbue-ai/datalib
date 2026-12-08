@@ -95,6 +95,22 @@ fn split_command(id: &str, command: &str) -> anyhow::Result<Vec<String>> {
     Ok(argv)
 }
 
+/// `DATALIB_STEP_SANDBOX`, read once per process; the first read logs a
+/// warning when it turns the holds off.
+fn holds() -> Result<datalib_step_sandbox::Holds, String> {
+    static HOLDS: std::sync::OnceLock<Result<datalib_step_sandbox::Holds, String>> =
+        std::sync::OnceLock::new();
+    HOLDS
+        .get_or_init(|| {
+            let holds = datalib_step_sandbox::Holds::from_env();
+            if holds == Ok(datalib_step_sandbox::Holds::Off) {
+                tracing::warn!("{}", datalib_step_sandbox::Holds::OFF_NOTE);
+            }
+            holds
+        })
+        .clone()
+}
+
 /// The applet's command, and the sandbox hold to watch once it runs.
 fn base_command(
     entry: &AppletEntry,
@@ -108,9 +124,13 @@ fn base_command(
         p if argv[0].contains('/') && p.is_relative() => data_root.join(p),
         p => p.to_path_buf(),
     };
-    let hold =
-        datalib_step_sandbox::Hold::new(entry.network, datalib_step_sandbox::Outer::from_env())
-            .map_err(|e| anyhow::anyhow!("start its sandbox: {e}"))?;
+    let holds = holds().map_err(|e| anyhow::anyhow!("start its sandbox: {e}"))?;
+    let hold = datalib_step_sandbox::Hold::new(
+        entry.network,
+        datalib_step_sandbox::Outer::from_env(),
+        holds,
+    )
+    .map_err(|e| anyhow::anyhow!("start its sandbox: {e}"))?;
     let (program, args) = hold.argv(program.into_os_string(), &argv[1..]);
     let mut cmd = Command::new(program);
     cmd.args(args);

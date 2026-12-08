@@ -68,3 +68,17 @@ protocol's variables keep the old prefix too (`DATALIB_DAG_NOW`,
 `DATALIB_DAG_PARAMS`, …), since every custom step reads them. No
 `datalib-dag` alias was shipped: few people ran it on its own. Audits
 and completed plans written before the rename still say `datalib-dag`.
+
+## `DATALIB_STEP_SANDBOX=off` exists for gVisor
+
+The Linux network hold (`datalib_step_sandbox`) installs its seccomp
+filter with `SECCOMP_FILTER_FLAG_NEW_LISTENER`, so the runner can report
+each refused call with the process that made it. gVisor, the kernel
+Modal's sandboxes and Imbue Studio's workspaces run on, accepts no
+seccomp flag but `TSYNC`, so there the `seccomp` call fails with
+`EINVAL` and every step or applet with `network = "none"` failed at its
+start with "start the step's sandbox: Invalid argument (os error 22)"
+while the ingest steps ran (first seen in the minds evals on 2026-12-08,
+with v0.59.0 and v0.60.0). The setting turns the hold off for such a
+machine; it is not a general knob, and a step that runs with it is held
+to nothing.

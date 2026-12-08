@@ -20,6 +20,11 @@
 //!
 //! A refused call fails with `EPERM` ("Operation not permitted"), and the
 //! process carries on however it handles that.
+//!
+//! `DATALIB_STEP_SANDBOX=off` ([`Holds::from_env`]) makes no hold at all,
+//! for a kernel that refuses one: gVisor, which Modal's sandboxes run on,
+//! refuses the seccomp listener with `EINVAL`, and a step with no network
+//! could not start there otherwise.
 
 use std::ffi::OsString;
 use std::sync::Arc;
@@ -53,6 +58,41 @@ impl Outer {
     }
 }
 
+/// Whether a hold is made at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holds {
+    /// A step or an applet whose `network` is `"none"` is held.
+    On,
+    /// Nothing is held, whatever its `network`, and nothing is reported.
+    Off,
+}
+
+impl Holds {
+    /// The line the runner and the server log once when the holds are off.
+    pub const OFF_NOTE: &str = "DATALIB_STEP_SANDBOX=off: every step and applet starts as it is, \
+                                whatever its `network`, and no refused attempt is reported";
+
+    /// What `DATALIB_STEP_SANDBOX` says: unset or `on` holds, `off` does
+    /// not, and anything else is an error naming the value.
+    pub fn from_env() -> Result<Holds, String> {
+        Holds::parse(std::env::var_os(datalib_env::DATALIB_STEP_SANDBOX).as_deref())
+    }
+
+    /// [`Holds::from_env`] over the variable's value.
+    pub fn parse(value: Option<&std::ffi::OsStr>) -> Result<Holds, String> {
+        match value {
+            None => Ok(Holds::On),
+            Some(v) if v == "on" => Ok(Holds::On),
+            Some(v) if v == "off" => Ok(Holds::Off),
+            Some(v) => Err(format!(
+                "{} is {:?}; it is `on`, `off` or unset",
+                datalib_env::DATALIB_STEP_SANDBOX,
+                v.to_string_lossy()
+            )),
+        }
+    }
+}
+
 /// One thing a held process tried and was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attempt {
@@ -78,10 +118,10 @@ impl Hold {
     /// On a mac the first hold of a process starts its `log stream` and
     /// blocks until the stream reads, under a second as measured; an error
     /// when it does not.
-    pub fn new(network: Network, outer: Outer) -> std::io::Result<Hold> {
-        let imp = match network {
-            Network::Any => None,
-            Network::None => imp::Hold::new(outer)?,
+    pub fn new(network: Network, outer: Outer, holds: Holds) -> std::io::Result<Hold> {
+        let imp = match (holds, network) {
+            (Holds::Off, _) | (Holds::On, Network::Any) => None,
+            (Holds::On, Network::None) => imp::Hold::new(outer)?,
         };
         Ok(Hold { imp })
     }
@@ -206,9 +246,9 @@ mod tests {
     /// Run `program` as the runner runs a step: its argv through
     /// [`Hold::argv`], its `Command` through [`Hold::apply`], then
     /// watched.
-    fn run_held(network: Network, program: &Path, args: &[&str]) -> Ran {
+    fn run_held(network: Network, holds: Holds, program: &Path, args: &[&str]) -> Ran {
         let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-        let hold = Hold::new(network, Outer::No).unwrap();
+        let hold = Hold::new(network, Outer::No, holds).unwrap();
         let (program, args) = hold.argv(program.as_os_str().to_owned(), &args);
         let mut cmd = std::process::Command::new(program);
         cmd.args(args)
@@ -234,9 +274,14 @@ mod tests {
 
     /// This binary's `sandbox_child`, held to `network`.
     fn run_child(network: Network) -> Ran {
+        run_child_with(network, Holds::On)
+    }
+
+    fn run_child_with(network: Network, holds: Holds) -> Ran {
         let exe = std::env::current_exe().unwrap();
         let ran = run_held(
             network,
+            holds,
             &exe,
             &[
                 "--exact",
@@ -289,6 +334,7 @@ mod tests {
     fn a_refused_attempt_is_reported_with_its_process() {
         let ran = run_held(
             Network::None,
+            Holds::On,
             Path::new("/usr/bin/nc"),
             &["-z", "127.0.0.1", "9"],
         );
@@ -314,6 +360,37 @@ mod tests {
         assert!(ran.attempts.lock().unwrap().is_empty());
     }
 
+    /// With the holds off, a step with no network runs as one with the
+    /// network does, and nothing is reported.
+    #[test]
+    fn with_the_holds_off_a_step_with_no_network_can() {
+        let ran = run_child_with(Network::None, Holds::Off);
+        for line in [
+            "unix ok",
+            "loopback-bind ok",
+            "loopback-connect ok",
+            "child ok",
+        ] {
+            assert!(ran.out.contains(line), "want {line:?} in:\n{}", ran.out);
+        }
+        assert!(ran.attempts.lock().unwrap().is_empty());
+    }
+
+    /// `DATALIB_STEP_SANDBOX` is read as `on`, `off` or unset; a misspelling
+    /// is an error rather than a silent hold or a silent release.
+    #[test]
+    fn the_holds_setting_is_on_off_or_unset() {
+        let value = |s: &str| Some(std::ffi::OsString::from(s));
+        assert_eq!(Holds::parse(None), Ok(Holds::On));
+        assert_eq!(Holds::parse(value("on").as_deref()), Ok(Holds::On));
+        assert_eq!(Holds::parse(value("off").as_deref()), Ok(Holds::Off));
+        let err = Holds::parse(value("false").as_deref()).unwrap_err();
+        assert!(
+            err.contains("\"false\"") && err.contains(datalib_env::DATALIB_STEP_SANDBOX),
+            "{err}"
+        );
+    }
+
     /// Inside a sandbox the runner was told of, a mac starts the command
     /// as it is, since `sandbox-exec` there fails with "Operation not
     /// permitted" before the step runs.
@@ -321,13 +398,13 @@ mod tests {
     #[test]
     fn inside_an_outer_sandbox_a_mac_starts_the_command_as_it_is() {
         let args = ["run".to_string()];
-        let hold = Hold::new(Network::None, Outer::RefusesNetwork).unwrap();
+        let hold = Hold::new(Network::None, Outer::RefusesNetwork, Holds::On).unwrap();
         let (program, wrapped) = hold.argv("prog".into(), &args);
         assert_eq!(
             (program, wrapped),
             (OsString::from("prog"), vec![OsString::from("run")])
         );
-        let hold = Hold::new(Network::None, Outer::No).unwrap();
+        let hold = Hold::new(Network::None, Outer::No, Holds::On).unwrap();
         let (program, wrapped) = hold.argv("prog".into(), &args);
         assert_eq!(program, OsString::from(macos::SANDBOX_EXEC));
         assert_eq!(
