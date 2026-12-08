@@ -458,11 +458,6 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.prune.list_ids_in_scope */ SELECT id FROM voice_messages WHERE folder = ?"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Once per Voice folder (calls, spam) after a full read of them: the prune keeps or deletes each message of the folder, so it reads them all. folder has two values; an index would not narrow it."
-
-[[scan]]
 statement = "/* sql:facebook.list_table_ids */ SELECT id FROM your_facebook_activity_comments_and_reactions_comments"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
@@ -1073,11 +1068,6 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:claude.count_org_cowork_sessions */ SELECT COUNT(*) FROM cowork_sessions WHERE org_uuid = ?"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Once per organization per run (`prune_org_cowork`): `cowork_sessions` holds one row per Cowork task, and an account has a few organizations."
-
-[[scan]]
 statement = "/* sql:email.list_blobs_with_bytes */ SELECT DISTINCT blob_id, blake3 FROM email_blobs WHERE blake3 IS NOT NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download loads every hash it holds at its start, so asking whether it already has a file's bytes is a lookup in memory, not a statement per file."
@@ -1188,11 +1178,6 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.prune.list_ids_in_scope */ SELECT id FROM cowork_sessions WHERE org_uuid = ?"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Once per organization per run (`prune_org_cowork`): `cowork_sessions` holds one row per Cowork task, and an account has a few organizations."
-
-[[scan]]
 statement = "/* sql:linkedin.list_ids */ SELECT id FROM email_addresses"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
@@ -1203,7 +1188,12 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run: activity files that share a hash, a repair over a table of one row per activity file."
 
 [[scan]]
-statement = "/* sql:garmin.list_ids_for_prune */ SELECT id FROM garmin_devices WHERE 1 = 1"
+statement = "/* sql:claude.load_project_docs */ SELECT id, project_uuid, json(payload) AS payload FROM project_docs WHERE payload IS NOT NULL AND project_uuid IS NOT NULL ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per render: it loads every project doc, so it reads the whole table, in key order."
+
+[[scan]]
+statement = "/* sql:garmin.list_ids_for_prune */ SELECT id FROM garmin_devices"
 files = ["*/ingest/entities.doltlite_db"]
 why = "The table stays small: one row per Garmin device."
 

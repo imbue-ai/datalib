@@ -299,13 +299,13 @@ pub fn full_ddl() -> Vec<String> {
         // `google_takeout/<feed>` scopes inside it.
         datalib_etl_files::file_checkpoint::INGESTED_FILES_DDL.to_string(),
     ];
-    out.extend(SCOPE_INDEXES.iter().map(scope_index_ddl));
     out.extend(ChatAttachmentRow::all_ddl());
     out.extend(GeminiAttachmentRow::all_ddl());
     out.extend(MapsPhotoFileRow::all_ddl());
     // Google Voice feed's own tables (entity + CAS edge DDL); the
     // bookkeeping loop below covers its `_bookkeeping` sidecars.
     out.extend(super::google_voice::schema_raw::voice_table_ddl());
+    out.extend(SCOPE_INDEXES.iter().map(scope_index_ddl));
     for table in DATA_TABLES.iter().chain(EDGE_TABLES.iter()) {
         out.push(dr::bookkeeping_ddl_for(table));
     }
