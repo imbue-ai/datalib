@@ -333,3 +333,89 @@ async fn mail_arriving_after_the_first_sync_is_read_from_the_history_with_its_of
         .count();
     assert_eq!(fetched, 2, "{:#?}", fakes.requests_in_phase("second"));
 }
+
+/// Gmail refuses a caller past its per-user limit with a 403
+/// `userRateLimitExceeded` and a Retry-After, and every refused request is
+/// sent again once that has passed, so its next send is served. The
+/// episode lasts 3 s, longer than the retry loop's first backoff (2 s), so
+/// a send that did not wait the Retry-After out would be refused again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rate_limit_episode_is_waited_out_for_its_retry_after() {
+    let fakes = Fakes::start(&BTreeMap::from([(GOOGLE, seed())])).expect("the fakes serve");
+    fakes
+        .mark_faulted_phase(
+            "faulted",
+            &BTreeMap::from([(
+                GOOGLE,
+                json!({"rate_limit_episode_every": 4, "rate_limit_episode_seconds": 3}),
+            )]),
+        )
+        .unwrap();
+    let root = tempfile::tempdir().unwrap();
+
+    let summary = fetch_into(root.path(), |o| o)
+        .await
+        .expect("the download runs");
+
+    assert_eq!(
+        summary.emails_upserted,
+        4,
+        "{}",
+        serde_json::to_string(&summary).unwrap()
+    );
+    let refused = fakes.assert_each_refusal_waited_out(GOOGLE);
+    assert!(refused >= 1, "{}", fakes.health());
+    for (refusal, _) in fakes.resends("google:rate_limit_episode") {
+        assert_eq!(refusal["status"], 403, "{refusal}");
+    }
+}
+
+/// Google's transient failure, an HTTP 500 `backendError`, and an HTML
+/// error page with a 503, each on every fourth request: each is sent
+/// again and served, and the mailbox is mirrored whole.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_backend_error_and_an_html_error_page_are_sent_again() {
+    let fakes = Fakes::start(&BTreeMap::from([(GOOGLE, seed())])).expect("the fakes serve");
+    fakes
+        .mark_faulted_phase(
+            "faulted",
+            &BTreeMap::from([(
+                GOOGLE,
+                json!({"after_requests": 1, "transient_error_every": 4, "unreadable_every": 6}),
+            )]),
+        )
+        .unwrap();
+    let root = tempfile::tempdir().unwrap();
+
+    let summary = fetch_into(root.path(), |o| o)
+        .await
+        .expect("the download runs");
+
+    assert_eq!(
+        summary.emails_upserted,
+        4,
+        "{}",
+        serde_json::to_string(&summary).unwrap()
+    );
+    let transient = fakes.assert_each_fault_retried("google:transient_error");
+    let unreadable = fakes.assert_each_fault_retried("google:unreadable");
+    assert!(transient >= 1 && unreadable >= 1, "{}", fakes.health());
+}
+
+/// A 4xx is the service's last word: a refused credential is sent once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_credential_is_sent_once() {
+    let fakes = Fakes::start(&BTreeMap::from([(GOOGLE, seed())])).expect("the fakes serve");
+    fakes
+        .sign_in_as("google-gmail", "Authorization: Bearer ya29.revoked")
+        .unwrap();
+    let root = tempfile::tempdir().unwrap();
+
+    let err = fetch_into(root.path(), |o| o)
+        .await
+        .expect_err("the download ends on the refusal");
+
+    let log = fakes.access_log();
+    assert_eq!(log.len(), 1, "{err:#}\n{log:#?}");
+    assert_eq!(log[0]["status"], 401, "{log:#?}");
+}

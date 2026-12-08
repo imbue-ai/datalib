@@ -484,7 +484,7 @@ third-party sites faked. It is `manual`, not part of the merge gate; run it with
 ## The downloaders against fake services
 
 `//datalib/backend/etl/fake_services:fake_services_tests_*` (one crate,
-run as four targets with test-name filters, since its tests run one at a
+run as several targets with test-name filters, since its tests run one at a
 time within a process) run the real
 `slack`, `linear`, `email` (Gmail) and `calendar` (Google) downloads
 against the fake Slack, Linear and Google of
@@ -493,9 +493,16 @@ through the real latchkey. Where a playback test answers each request
 from a tape the test wrote, these tests seed a service with a small
 Starfleet workspace and let the fake answer as the real one would: Linear
 validates every query against Linear's own public schema, each service
-keeps the real one's rate limits and can misbehave on a schedule of
-faults, and an update between two syncs is what a later sync has to
-notice. They are where a downloader's reading of a service's contract
+keeps the real one's rate limits, and an update between two syncs is
+what a later sync has to notice. A test may also mark a phase with a
+fault schedule per service (`Fakes::mark_faulted_phase`): from that mark
+the service answers every Nth request with its own rate limit refusal
+and `Retry-After`, its own transient server error, or an HTML error page
+with a 503. That is how the retries of the shared HTTP loop
+(`datalib/backend/etl/web/src/http.rs`) are tested against each
+service's real error shapes: `Fakes::assert_each_fault_retried` and
+`Fakes::assert_each_refusal_waited_out` read the access log for the
+sends that followed each fault. They are where a downloader's reading of a service's contract
 is checked, and they are what found the reply-edit gap in the Slack
 download (`an_edited_reply_in_a_quiet_thread_is_not_re_read` holds the
 download to what INGEST.md documents, and should turn around when the

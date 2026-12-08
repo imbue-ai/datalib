@@ -463,17 +463,28 @@ async fn a_sync_rate_limited_by_slack_waits_and_completes() {
     assert!(refused >= 1, "{}", fakes.health());
 }
 
+/// Slack's three faults, each sent again until it is served: an
+/// HTTP 200 `internal_error`, which Slack documents as one to retry; an
+/// HTML error page with a 503, as an edge in front of Slack answers; and
+/// a 429 rate limit episode with a Retry-After.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sync_through_slacks_faults_ends_with_a_whole_mirror() {
-    let mut faulted = seed();
-    faulted["faults"] = json!({
-        "after_requests": 2,
-        "rate_limit_episode_every": 9,
-        "rate_limit_episode_seconds": 1,
-        "transient_error_every": 4,
-        "unreadable_every": 6,
-    });
-    let fakes = Fakes::start(&BTreeMap::from([(SLACK, faulted)])).expect("the fakes serve");
+    let fakes = Fakes::start(&BTreeMap::from([(SLACK, seed())])).expect("the fakes serve");
+    fakes
+        .mark_faulted_phase(
+            "faulted",
+            &BTreeMap::from([(
+                SLACK,
+                json!({
+                    "after_requests": 2,
+                    "rate_limit_episode_every": 9,
+                    "rate_limit_episode_seconds": 1,
+                    "transient_error_every": 4,
+                    "unreadable_every": 6,
+                }),
+            )]),
+        )
+        .unwrap();
     let out = tempfile::tempdir().unwrap();
 
     let summary = fetch_into(out.path(), |o| o)
@@ -487,14 +498,53 @@ async fn a_sync_through_slacks_faults_ends_with_a_whole_mirror() {
         serde_json::to_string(&summary).unwrap()
     );
     assert_eq!(load(out.path()).messages.len(), 5);
-    let faults = &fakes.health()["faulted"];
-    let total: u64 = faults
-        .as_object()
-        .unwrap()
-        .values()
-        .filter_map(Value::as_u64)
-        .sum();
-    assert!(total >= 2, "{faults}");
+    let faults: usize = [
+        "slack:transient_error",
+        "slack:unreadable",
+        "slack:rate_limit_episode",
+    ]
+    .iter()
+    .map(|kind| fakes.assert_each_fault_retried(kind))
+    .sum();
+    assert!(faults >= 2, "{}", fakes.health());
+}
+
+/// A 429 from Slack names in its Retry-After how long to wait, and every
+/// refused request is sent again once that has passed, so its next send
+/// is served. The episode lasts 3 s, longer than the retry loop's first
+/// backoff (2 s), so a send that did not wait the Retry-After out would
+/// be refused again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rate_limit_episode_is_waited_out_for_its_retry_after() {
+    let fakes = Fakes::start(&BTreeMap::from([(SLACK, seed())])).expect("the fakes serve");
+    fakes
+        .mark_faulted_phase(
+            "faulted",
+            &BTreeMap::from([(
+                SLACK,
+                json!({
+                    "after_requests": 2,
+                    "rate_limit_episode_every": 8,
+                    "rate_limit_episode_seconds": 3,
+                }),
+            )]),
+        )
+        .unwrap();
+    let out = tempfile::tempdir().unwrap();
+
+    let summary = fetch_into(out.path(), |o| o)
+        .await
+        .expect("the download runs");
+
+    assert_eq!(
+        summary.messages,
+        3,
+        "{}",
+        serde_json::to_string(&summary).unwrap()
+    );
+    assert_eq!(load(out.path()).messages.len(), 5);
+    let refused = fakes.assert_each_refusal_waited_out(SLACK);
+    assert!(refused >= 1, "{}", fakes.health());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

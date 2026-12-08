@@ -78,9 +78,9 @@ http_archive(
 # (third-party/fake-services/README.md).
 http_archive(
     name = "fake_services",
-    urls = ["https://github.com/imbue-ai/fake-services/archive/e60fece72d6605f867374021ca2de81fc8bbc91e.tar.gz"],
-    sha256 = "a06f3913afa2ee85743969417f3e908ef04d567f678826a8d1563b93faacba5d",
-    strip_prefix = "fake-services-e60fece72d6605f867374021ca2de81fc8bbc91e",
+    urls = ["https://github.com/imbue-ai/fake-services/archive/852924b4100c5b22ce4677fa7246e8cc1bad948b.tar.gz"],
+    sha256 = "0c6307d9b1e2186bcf8f7c3214882519da39d65e5d6d1a6c4c6292c90a61e1a8",
+    strip_prefix = "fake-services-852924b4100c5b22ce4677fa7246e8cc1bad948b",
     build_file = "//third-party/fake-services:fake_services.BUILD.bazel",
 )
 
