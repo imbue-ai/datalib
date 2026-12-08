@@ -697,8 +697,9 @@ nothing where a pattern already names its step), unwires one it
 deletes, and offers two tickboxes under Rendering in Advanced options:
 "Keyword-index the markdown" (in or out of `not_searched`) and "Embed
 it for search by meaning" (adds or removes its `embed`; needs the
-first). A Lightroom source has a third, off for a new one, "Embed its
-pictures for search by meaning", which adds or removes its
+first). A source whose pictures `embed_images` reads (`PICTURE_TYPES`
+in `ui/src/config/sourceSteps.ts`) has a third, on for a new one,
+"Embed its pictures for search by meaning", which adds or removes its
 `embed_images` and also needs the first; taking a source out of search
 takes its `embed_images` with it. Removing any step takes every step that reads it (a fan-in
 loses the input instead). A fan-in that names its inputs one by one has
