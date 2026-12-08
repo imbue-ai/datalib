@@ -1591,14 +1591,20 @@ pub async fn apply_one(write_lock: &WriteLock, md: &RenderedDocument) -> Result<
 /// [`apply_one`] for a page of documents, each table's rows in a few
 /// statements: what it writes is what applying them one after another, in
 /// order, would. Returns how many grid rows the page holds.
-pub async fn apply_page(write_lock: &WriteLock, page: &[RenderedDocument]) -> Result<usize> {
+pub async fn apply_page<D: std::borrow::Borrow<RenderedDocument>>(
+    write_lock: &WriteLock,
+    page: &[D],
+) -> Result<usize> {
     page::apply_page(write_lock, page).await
 }
 
 /// Write nodes that own themselves, each replacing what the store held
 /// under its uuid. Every node reaches a render store or the grid index
 /// through here.
-pub async fn apply_nodes(write_lock: &WriteLock, nodes: &[RenderedNode]) -> Result<()> {
+pub async fn apply_nodes<N: std::borrow::Borrow<RenderedNode>>(
+    write_lock: &WriteLock,
+    nodes: &[N],
+) -> Result<()> {
     page::apply_nodes(write_lock, nodes).await
 }
 
@@ -3039,6 +3045,26 @@ fn run_stamp(now_override: Option<&str>) -> datalib_time::StoredStamp {
             }
         }
     }
+}
+
+/// `items` cut, in order, into runs in which no uuid repeats: a run ends
+/// just before the item whose uuid it already holds. Writing the runs one
+/// after another writes what writing the items one at a time does.
+pub(crate) fn runs_named_once<T>(items: &[T], uuid: impl Fn(&T) -> &str) -> Vec<&[T]> {
+    let mut runs = Vec::new();
+    let mut start = 0;
+    let mut in_run: HashSet<&str> = HashSet::new();
+    for (i, item) in items.iter().enumerate() {
+        if !in_run.insert(uuid(item)) {
+            runs.push(&items[start..i]);
+            start = i;
+            in_run = HashSet::from([uuid(item)]);
+        }
+    }
+    if start < items.len() {
+        runs.push(&items[start..]);
+    }
+    runs
 }
 
 fn first_repeated<'a>(uuids: &[&'a str]) -> Option<&'a str> {
@@ -4907,13 +4933,13 @@ mod source_cursor_tests {
             let td = tempdir().unwrap();
             let store = IndexedMarkdownStore::open(&rendered_root(td.path(), "s")).unwrap();
             let err = if node_first {
-                store.put_nodes(std::slice::from_ref(&node)).unwrap();
+                store.put_nodes(&[node.clone().into()]).unwrap();
                 store.commit("first").unwrap();
                 store.put_document(&holding).unwrap_err()
             } else {
                 store.put_document(&holding).unwrap();
                 store.commit("first").unwrap();
-                store.put_nodes(std::slice::from_ref(&node)).unwrap_err()
+                store.put_nodes(&[node.clone().into()]).unwrap_err()
             };
             assert!(
                 format!("{err:#}").contains("datalib_node quiet is document d's row and a node"),
@@ -4957,7 +4983,11 @@ mod source_cursor_tests {
         {
             let store = IndexedMarkdownStore::open(&rendered_root(root, "s")).unwrap();
             store
-                .put_nodes(&[emitted(&workspace), emitted(&channel), emitted(&empty)])
+                .put_nodes(&[
+                    emitted(&workspace).into(),
+                    emitted(&channel).into(),
+                    emitted(&empty).into(),
+                ])
                 .unwrap();
             store.put_document(&thread).unwrap();
             store.commit("test render").unwrap();
@@ -5063,13 +5093,9 @@ mod source_cursor_tests {
         let emit_book = |name: &str| {
             let store = IndexedMarkdownStore::open(&rendered_root(root, "s")).unwrap();
             store
-                .put_nodes(&[RenderedNode::new(
-                    book(name),
-                    Provider::Notion,
-                    "Notion",
-                    "books",
-                    1,
-                )])
+                .put_nodes(&[
+                    RenderedNode::new(book(name), Provider::Notion, "Notion", "books", 1).into(),
+                ])
                 .unwrap();
             store.commit("test emit").unwrap();
             store.close();
@@ -6122,9 +6148,9 @@ mod work_tests {
 
     fn emit_containers_of(root: &Path, source: &str) {
         let store = IndexedMarkdownStore::open(&rendered_root(root, source)).unwrap();
-        let nodes: Vec<RenderedNode> = containers_of(source)
+        let nodes: Vec<crate::processor::Emitted> = containers_of(source)
             .into_iter()
-            .map(|n| RenderedNode::new(n, Provider::Slack, "Slack", "workspace", 1))
+            .map(|n| RenderedNode::new(n, Provider::Slack, "Slack", "workspace", 1).into())
             .collect();
         store.put_nodes(&nodes).unwrap();
         store.commit("test emit").unwrap();

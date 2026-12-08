@@ -70,13 +70,9 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
     rows[0].set_node(&thread);
     let store = IndexedMarkdownStore::open(tree).unwrap();
     store
-        .put_nodes(&[RenderedNode::new(
-            channel_node,
-            Provider::Slack,
-            "Slack",
-            "channels",
-            1,
-        )])
+        .put_nodes(&[
+            RenderedNode::new(channel_node, Provider::Slack, "Slack", "channels", 1).into(),
+        ])
         .unwrap();
     store
         .put_document(&RenderedDocument {

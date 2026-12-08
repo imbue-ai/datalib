@@ -1390,7 +1390,8 @@ mod tests {
                     "Test",
                     "folders",
                     1,
-                )])
+                )
+                .into()])
                 .unwrap();
             store.commit("test").unwrap();
             store.close();

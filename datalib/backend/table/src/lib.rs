@@ -55,15 +55,25 @@ pub trait BulkUpsertable: Sync {
     ) -> Query<'q, Sqlite, SqliteArguments>;
 }
 
-/// `INSERT INTO <table> (<id>, <typed columns>) VALUES (?, …)`, one `?`
-/// per column the row struct declares, for [`BulkUpsertable::bind_into`].
-pub fn insert_sql<T: BulkUpsertable>() -> String {
+/// `INSERT INTO <table> (<id>, <typed columns>)` and how many columns it
+/// names: the head of a multi-row insert of `T`, each row bound by
+/// [`BulkUpsertable::bind_into`].
+pub fn insert_head<T: BulkUpsertable>() -> (String, usize) {
     let mut cols = String::from(T::ID_COLUMN);
     for c in T::TYPED_COLUMNS {
         cols.push_str(", ");
         cols.push_str(c);
     }
-    let n = 1 + T::TYPED_COLUMNS.len();
+    (
+        format!("INSERT INTO {} ({})", T::TABLE, cols),
+        1 + T::TYPED_COLUMNS.len(),
+    )
+}
+
+/// `INSERT INTO <table> (<id>, <typed columns>) VALUES (?, …)`, one `?`
+/// per column the row struct declares, for [`BulkUpsertable::bind_into`].
+pub fn insert_sql<T: BulkUpsertable>() -> String {
+    let (head, n) = insert_head::<T>();
     let mut placeholders = String::with_capacity(n * 3);
     for i in 0..n {
         if i > 0 {
@@ -71,10 +81,5 @@ pub fn insert_sql<T: BulkUpsertable>() -> String {
         }
         placeholders.push('?');
     }
-    format!(
-        "INSERT INTO {} ({}) VALUES ({})",
-        T::TABLE,
-        cols,
-        placeholders
-    )
+    format!("{head} VALUES ({placeholders})")
 }

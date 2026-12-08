@@ -6,7 +6,8 @@
 //! already-loaded bag of bytes. See the crate README.
 //!
 //! One payload can reach a bundle under two refs with different metadata, so
-//! filenames dedupe on the content hash rather than on the derived name.
+//! the name a page shows for it is chosen by the content hash rather than
+//! by the derived name.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;

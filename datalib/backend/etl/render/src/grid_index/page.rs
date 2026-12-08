@@ -4,6 +4,7 @@
 //! written as if its documents were written one after another, in order;
 //! `apply_one` writes a page of one.
 
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{bail, Context, Result};
@@ -24,20 +25,19 @@ use super::{
 /// Write `page`, replacing what the store held for each of its documents.
 /// A document named twice is written twice, the later over the earlier.
 /// Returns how many grid rows the page holds.
-pub(super) async fn apply_page(write_lock: &WriteLock, page: &[RenderedDocument]) -> Result<usize> {
-    let cleaned: Vec<_> = page.iter().map(crate::names::cleaned).collect();
+pub(super) async fn apply_page<D: Borrow<RenderedDocument>>(
+    write_lock: &WriteLock,
+    page: &[D],
+) -> Result<usize> {
+    let cleaned: Vec<_> = page
+        .iter()
+        .map(|md| crate::names::cleaned(md.borrow()))
+        .collect();
     let mut rows = 0;
-    let mut run: Vec<&RenderedDocument> = Vec::new();
-    let mut in_run: HashSet<&str> = HashSet::new();
-    for md in cleaned.iter().map(|md| &**md) {
-        if !in_run.insert(md.document_uuid.as_str()) {
-            rows += apply_run(write_lock, &run).await?;
-            run.clear();
-            in_run = HashSet::from([md.document_uuid.as_str()]);
-        }
-        run.push(md);
+    for run in super::runs_named_once(&cleaned, |md| md.document_uuid.as_str()) {
+        let run: Vec<&RenderedDocument> = run.iter().map(|md| &**md).collect();
+        rows += apply_run(write_lock, &run).await?;
     }
-    rows += apply_run(write_lock, &run).await?;
     Ok(rows)
 }
 
@@ -45,12 +45,16 @@ pub(super) async fn apply_page(write_lock: &WriteLock, page: &[RenderedDocument]
 /// node's earlier self, or the document that uuid was, whose rows go. Each
 /// is written as its row, with the provider and label it was emitted with;
 /// a render store also keeps its `node_renders` row.
-pub(super) async fn apply_nodes(write_lock: &WriteLock, nodes: &[RenderedNode]) -> Result<()> {
+pub(super) async fn apply_nodes<N: Borrow<RenderedNode>>(
+    write_lock: &WriteLock,
+    nodes: &[N],
+) -> Result<()> {
+    let nodes: Vec<&RenderedNode> = nodes.iter().map(Borrow::borrow).collect();
     if nodes.is_empty() {
         return Ok(());
     }
     let mut owners: Vec<String> = Vec::with_capacity(nodes.len());
-    for n in nodes {
+    for n in &nodes {
         if n.node.source_id.is_empty() {
             bail!("node {} names no source", n.uuid());
         }
@@ -78,7 +82,7 @@ pub(super) async fn apply_nodes(write_lock: &WriteLock, nodes: &[RenderedNode]) 
     if store == Store::Index {
         return Ok(());
     }
-    let rows: Vec<RenderedNodeRow> = nodes.iter().map(RenderedNode::row).collect();
+    let rows: Vec<RenderedNodeRow> = nodes.iter().map(|n| n.row()).collect();
     values(
         conn,
         sql_id!("etl.render.grid.insert_node_renders"),

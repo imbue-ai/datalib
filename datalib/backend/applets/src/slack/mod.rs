@@ -501,13 +501,9 @@ mod tests {
         }
         let store = IndexedMarkdownStore::open(dir).unwrap();
         store
-            .put_nodes(&[RenderedNode::new(
-                channel_node,
-                Provider::Slack,
-                "Slack",
-                "channels",
-                1,
-            )])
+            .put_nodes(&[
+                RenderedNode::new(channel_node, Provider::Slack, "Slack", "channels", 1).into(),
+            ])
             .unwrap();
         store
             .put_document(&RenderedDocument {

@@ -168,6 +168,18 @@ pub enum Emitted {
     Node(RenderedNode),
 }
 
+impl From<RenderedDocument> for Emitted {
+    fn from(md: RenderedDocument) -> Self {
+        Emitted::Document(md)
+    }
+}
+
+impl From<RenderedNode> for Emitted {
+    fn from(node: RenderedNode) -> Self {
+        Emitted::Node(node)
+    }
+}
+
 impl Emitted {
     /// The uuid it is stored under, a document's or a node's.
     pub fn owner(&self) -> &str {
