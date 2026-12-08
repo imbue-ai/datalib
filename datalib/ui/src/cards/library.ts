@@ -8,7 +8,6 @@ import {
   isUuid,
   parseApplet,
   parseContact,
-  parseDoc,
   parseGroup,
   parseHandle,
   parseNode,
@@ -62,8 +61,8 @@ export type TreeNode = {
   kind?: string;
   description?: string;
   hasChildren: boolean;
-  /// The document the place is, when it is one: a Notion page, a contact
-  /// group's card.
+  /// The document the place, or what a link of Home names, is, when it is
+  /// one: a Notion page, a contact group's card.
   doc?: string;
   /// A source's mark, by its icon name: what its chip leads with until the
   /// server says what the source is now.
@@ -154,15 +153,14 @@ export function takeLocateAsk(now = Date.now()): string | null {
 }
 
 /// Whether `name` names a node of the tree, as the tree route takes one:
-/// a group, a step, an applet, a node, a document (its page's node), or
-/// one of your contacts.
+/// a group, a step, an applet, a node (a page among them), or one of your
+/// contacts.
 export function isTreeName(name: string): boolean {
   return (
     parseGroup(name) !== null ||
     parseStep(name) !== null ||
     parseApplet(name) !== null ||
     parseNode(name) !== null ||
-    parseDoc(name) !== null ||
     parseContact(name) !== null
   );
 }
@@ -295,7 +293,9 @@ export function treeChip(node: TreeNode): TreeChip | null {
       mark: node.mark ?? null,
     };
   }
-  if (node.home) return node.target ? linkChip(node.target, node.label) : null;
+  if (node.home) {
+    return node.target ? chipOfName(node.target, node.label, null, "", node.doc ?? null) : null;
+  }
   if (node.annotationLabel !== undefined) return null;
   return chipOfName(node.name, node.label, node.mark ?? null, node.kind ?? "", node.doc ?? null);
 }
@@ -313,13 +313,6 @@ function chipOfName(
   const node = parseNode(name);
   if (node && !isArea(name)) return { kind: "node", id: node, name: shown, nodeKind, doc };
   return null;
-}
-
-/// A link of Home drawn as the chip of what it names.
-function linkChip(target: string, shown: string): TreeChip | null {
-  const doc = parseDoc(target);
-  if (doc) return { kind: "node", id: doc.page, name: shown, nodeKind: "", doc: doc.page };
-  return chipOfName(target, shown, null, "", null);
 }
 
 /// The card a node shows beside the tree, and opens as a card of its own:
@@ -400,10 +393,7 @@ export function nodeOpts(node: TreeNode): Shown {
     };
   }
   if (node.home && node.target) {
-    const doc = parseDoc(node.target);
-    return doc
-      ? { node: writeNode(doc.page), name: node.label, doc: doc.page }
-      : { node: node.target, name: node.label };
+    return { node: node.target, name: node.label, ...(node.doc ? { doc: node.doc } : {}) };
   }
   if (node.annotationLabel !== undefined) {
     return { node: node.name, name: node.label, annotationLabel: node.annotationLabel };
@@ -413,12 +403,13 @@ export function nodeOpts(node: TreeNode): Shown {
 
 /// What the pane shows once the tree is opened down to `at`, where
 /// something the tree does not list lives: `open` is its name, as the
-/// path route answers it (a thread at its place, a contact in the
-/// contacts app); with none, `at` itself.
+/// path route answers it (a thread or a page that is no place, shown as
+/// the document at its place; a contact in the contacts app); with none,
+/// `at` itself.
 export function shownAt(at: TreeNode, open: string | undefined): Shown {
   if (open === undefined) return nodeOpts(at);
-  const doc = parseDoc(open);
-  if (doc) return { node: at.name, name: at.label, doc: doc.page };
+  const doc = parseNode(open);
+  if (doc) return { node: at.name, name: at.label, doc };
   return { node: open };
 }
 

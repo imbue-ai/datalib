@@ -77,7 +77,7 @@ describe("isWebUrl", () => {
     for (const url of [
       "file:///corpus/a.pdf",
       "slack://channel?team=T01&id=C03",
-      "datalib:doc/00000000-0000-8000-a000-000000000001",
+      "datalib:node/00000000-0000-8000-a000-000000000001",
       "javascript:alert(1)",
       "mailto:picard@enterprise.example",
       "",

@@ -1,7 +1,7 @@
 //! The links inside a note, pointed at what they name in the library: a
-//! note at its page (`datalib:doc/<uuid>`), an image at its key in the
-//! blob store (`/data/<group>/ingest/ref/markdown_attachments/<path>`).
-//! A link to a heading goes to the heading's section of the page.
+//! note or a heading by its node (`datalib:node/<uuid>`), an image at its
+//! key in the blob store
+//! (`/data/<group>/ingest/ref/markdown_attachments/<path>`).
 //! Both are made from paths under the folder, so a page does not change
 //! when the folder or the library moves. How a link is resolved is in
 //! `TRANSLATE.md` §"Links".
@@ -136,11 +136,13 @@ impl Vault {
         } else {
             self.resolve(path_part, from)?
         };
-        let mut href = self.href(path, is_note);
-        if let Some(key) = heading.filter(|_| is_note) {
-            href.push('#');
-            href.push_str(&headings::section_id(&self.source_id, path, &key, 1).uuid);
-        }
+        let href = match heading.filter(|_| is_note) {
+            Some(key) => {
+                datalib_uri::Name::node(&headings::section_id(&self.source_id, path, &key, 1).uuid)
+                    .write()
+            }
+            None => self.href(path, is_note),
+        };
         let named = match self.image_blobs.get(path) {
             Some(blake3) if !is_note => Named::Image {
                 blake3: blake3.as_deref(),
@@ -153,7 +155,7 @@ impl Vault {
     /// Where a link to `path` goes.
     pub fn href(&self, path: &str, is_note: bool) -> String {
         if is_note {
-            format!("datalib:doc/{}", note_id(&self.source_id, path).uuid)
+            datalib_uri::Name::node(&note_id(&self.source_id, path).uuid).write()
         } else {
             datalib_blob_store::ref_address(&self.blob_step, MARKDOWN_ATTACHMENTS, path)
         }
@@ -449,8 +451,8 @@ mod tests {
         hashes.iter().map(|h| h.to_string()).collect()
     }
 
-    fn doc(path: &str) -> String {
-        format!("datalib:doc/{}", note_id("notes", path).uuid)
+    fn note(path: &str) -> String {
+        format!("datalib:node/{}", note_id("notes", path).uuid)
     }
 
     #[test]
@@ -519,8 +521,8 @@ mod tests {
             out.text,
             format!(
                 "See [the core](<{}>) and [Spot](<{}>).\n![spot.png](<{spot}>) ![earth from orbit.jpg](<{earth}>)",
-                doc("Bridge/Warp core.md"),
-                doc("Crew/Data/Spot.md"),
+                note("Bridge/Warp core.md"),
+                note("Crew/Data/Spot.md"),
             )
         );
     }
@@ -538,7 +540,7 @@ mod tests {
             out.text,
             format!(
                 "[core](<{}> \"title\") ![Spot](</data/notes/ingest/ref/markdown_attachments/Attachments%2Fspot.png>)",
-                doc("Bridge/Warp core.md")
+                note("Bridge/Warp core.md")
             )
         );
     }
@@ -559,8 +561,7 @@ mod tests {
 
     fn section(path: &str, heading: &str) -> String {
         format!(
-            "{}#{}",
-            doc(path),
+            "datalib:node/{}",
             headings::section_id("notes", path, heading, 1).uuid
         )
     }
@@ -593,7 +594,7 @@ mod tests {
             out.text,
             format!(
                 "[Spot > ^b1c2](<{}>) ![x](</data/notes/ingest/ref/markdown_attachments/Attachments%2Fspot.png>)",
-                doc("Crew/Data/Spot.md")
+                note("Crew/Data/Spot.md")
             )
         );
     }

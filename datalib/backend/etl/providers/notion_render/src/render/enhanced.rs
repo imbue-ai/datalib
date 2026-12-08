@@ -63,7 +63,7 @@ impl Context<'_> {
                             row.created_time.as_deref(),
                         )
                         .uuid;
-                        datalib_uri::Name::doc(&uuid, None).write()
+                        datalib_uri::Name::node(&uuid).write()
                     }
                     _ => url.to_string(),
                 };
@@ -470,7 +470,7 @@ fn mention(c: &Captures, cx: &Context<'_>, html: bool) -> String {
     let inner = c.get(3).map_or("", |m| m.as_str()).trim();
     let link = |text: &str, href: &str| {
         if html {
-            match safe_url(href).or_else(|| is_document_link(href).then_some(href)) {
+            match safe_url(href).or_else(|| is_node_link(href).then_some(href)) {
                 Some(href) => format!(
                     "<a href=\"{}\">{}</a>",
                     escape_attr(href),
@@ -525,11 +525,11 @@ fn mention(c: &Captures, cx: &Context<'_>, html: bool) -> String {
     }
 }
 
-/// The `datalib:doc/…` name `Context::target` makes for a mirrored page.
-fn is_document_link(href: &str) -> bool {
+/// The `datalib:node/…` name `Context::target` makes for a mirrored page.
+fn is_node_link(href: &str) -> bool {
     matches!(
         datalib_uri::Name::parse(href),
-        Some(datalib_uri::Name::Doc { .. })
+        Some(datalib_uri::Name::Node { .. })
     )
 }
 
@@ -770,7 +770,7 @@ mod tests {
         .uuid;
         assert!(
             md.contains(&format!(
-                "<a href=\"datalib:doc/{handbook}\">Bridge Operations Handbook</a>"
+                "<a href=\"datalib:node/{handbook}\">Bridge Operations Handbook</a>"
             )),
             "a mirrored page opens its document: {md}"
         );
@@ -829,7 +829,7 @@ mod tests {
         );
         assert!(
             md.contains(&format!(
-                "[Bridge Operations Handbook](datalib:doc/{handbook})"
+                "[Bridge Operations Handbook](datalib:node/{handbook})"
             )),
             "a mirrored page opens its document: {md}"
         );
@@ -955,7 +955,7 @@ mod tests {
         assert_eq!(
             md,
             format!(
-                "📄 [Handbook](datalib:doc/{handbook})\n\n\
+                "📄 [Handbook](datalib:node/{handbook})\n\n\
                  📎 [Attachment](/data/notion/ingest/blob/abc)\n\n\
                  <video controls src=\"/data/notion/ingest/blob/def\"></video>\n"
             )

@@ -4,12 +4,12 @@
 // opens what the name names. This file decides what that is; the router
 // fetches what it needs and opens it.
 
-import { parseContact, parseDoc, parseNode, parsePhoto, splitLibrary } from "@/uri";
+import { parseContact, parseNode, parsePhoto, splitLibrary } from "@/uri";
 
 export const NAME_PATH = "/name/";
 
-/** The `datalib:` link a `/name/…` path spells, its query and fragment
- *  included; null for any other path. */
+/** The `datalib:` link a `/name/…` path spells, its query included; null
+ *  for any other path. */
 export function linkOfPath(fullPath: string): string | null {
   return fullPath.startsWith(NAME_PATH) ? `datalib:${fullPath.slice(NAME_PATH.length)}` : null;
 }
@@ -20,10 +20,7 @@ export function pathOfLink(link: string): string | null {
 }
 
 export type Named =
-  | { kind: "doc"; page: string; section: string | null }
-  | { kind: "node"; id: string }
-  | { kind: "photo"; id: string }
-  | { kind: "contact"; id: string };
+  { kind: "node"; id: string } | { kind: "photo"; id: string } | { kind: "contact"; id: string };
 
 /** What a link opens here, or why it opens nothing. */
 export type NameRoute = { open: Named } | { refused: string };
@@ -40,8 +37,6 @@ export function routeOfLink(link: string, here: string | null): NameRoute {
         "or open that library's own Datalib.",
     };
   }
-  const doc = parseDoc(split.name);
-  if (doc) return { open: { kind: "doc", ...doc } };
   const node = parseNode(split.name);
   if (node) return { open: { kind: "node", id: node } };
   const photo = parsePhoto(split.name);

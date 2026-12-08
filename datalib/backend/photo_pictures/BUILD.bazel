@@ -1,0 +1,29 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# The pictures a photo's own app drew of it, for every source of photos:
+# which are on this computer, which to read for a size, and their bytes.
+# Linked by the photos applet and by `datalib-step`'s `embed_images`;
+# each app's own layout is in `lightroom_previews` and
+# `apple_photos_derivatives`.
+rust_library(
+    name = "datalib_photo_pictures",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "datalib_photo_pictures",
+    edition = "2021",
+    visibility = ["//datalib:__subpackages__"],
+    deps = [
+        "//datalib/backend/apple_photos_derivatives:datalib_apple_photos_derivatives",
+        "//datalib/backend/lightroom_previews:datalib_lightroom_previews",
+        "//datalib/backend/photo_schema:datalib_photo_schema",
+        "@datalib_crates//:anyhow",
+        "@datalib_crates//:tokio",
+    ],
+)
+
+rust_test(
+    name = "photo_pictures_unittests",
+    size = "small",
+    crate = ":datalib_photo_pictures",
+    edition = "2021",
+    deps = ["@datalib_crates//:tempfile"],
+)

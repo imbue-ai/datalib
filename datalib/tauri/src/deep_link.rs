@@ -10,13 +10,12 @@ use std::path::{Path, PathBuf};
 
 /// A link the shell may hand on: the library it names, if any, and the
 /// part of its address after the origin, `/name/<kind>/<id>` with its
-/// query and fragment.
+/// query.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Link {
     pub library: Option<String>,
     pub path: String,
     pub query: Option<String>,
-    pub fragment: Option<String>,
 }
 
 const SCHEME: &str = "datalib:";
@@ -27,10 +26,6 @@ const LIBRARY: &str = "library=";
 /// into an address. What the name means is the page's to read.
 pub fn read(link: &str) -> Option<Link> {
     let rest = link.strip_prefix(SCHEME)?;
-    let (rest, fragment) = match rest.split_once('#') {
-        Some((rest, fragment)) => (rest, Some(fragment)),
-        None => (rest, None),
-    };
     let (name, query) = match rest.split_once('?') {
         Some((name, query)) => (name, Some(query)),
         None => (rest, None),
@@ -44,9 +39,6 @@ pub fn read(link: &str) -> Option<Link> {
     if !plain(kind, &['_']) || !plain(id, &[]) {
         return None;
     }
-    if fragment.is_some_and(|f| !plain(f, &[])) {
-        return None;
-    }
     let library = match query {
         None => None,
         Some(q) => Some(q.strip_prefix(LIBRARY).filter(|id| is_uuid(id))?),
@@ -55,7 +47,6 @@ pub fn read(link: &str) -> Option<Link> {
         library: library.map(str::to_ascii_lowercase),
         path: format!("/name/{kind}/{id}"),
         query: query.map(str::to_string),
-        fragment: fragment.map(str::to_string),
     })
 }
 
@@ -104,7 +95,7 @@ pub fn plan(link: &Link, open: Option<&Path>, known: &[PathBuf]) -> Plan {
 }
 
 /// The address `link` opens at a server whose launch address is
-/// `launch`: its origin, the link's path, query and fragment, and the
+/// `launch`: its origin, the link's path and query, and the
 /// launch address's token, which the server turns into the page's cookie
 /// and takes back out of the address.
 pub fn address(launch: &str, link: &Link) -> Option<String> {
@@ -117,10 +108,6 @@ pub fn address(launch: &str, link: &Link) -> Option<String> {
     if !query.is_empty() {
         out.push('?');
         out.push_str(&query.join("&"));
-    }
-    if let Some(fragment) = &link.fragment {
-        out.push('#');
-        out.push_str(fragment);
     }
     origin.starts_with("http://").then_some(out)
 }
@@ -151,18 +138,13 @@ mod tests {
 
     #[test]
     fn a_link_names_its_library_and_its_address() {
-        let link = read(&format!(
-            "datalib:doc/Ten-Forward-{NODE}?library={LIB}#{NODE}"
-        ))
-        .unwrap();
+        let link = read(&format!("datalib:node/Ten-Forward-{NODE}?library={LIB}")).unwrap();
         assert_eq!(link.library.as_deref(), Some(LIB));
-        assert_eq!(link.path, format!("/name/doc/Ten-Forward-{NODE}"));
+        assert_eq!(link.path, format!("/name/node/Ten-Forward-{NODE}"));
         let at = address("http://127.0.0.1:5123/?token=abc", &link).unwrap();
         assert_eq!(
             at,
-            format!(
-                "http://127.0.0.1:5123/name/doc/Ten-Forward-{NODE}?library={LIB}&token=abc#{NODE}"
-            )
+            format!("http://127.0.0.1:5123/name/node/Ten-Forward-{NODE}?library={LIB}&token=abc")
         );
     }
 
@@ -187,7 +169,8 @@ mod tests {
             format!("datalib:node/{NODE}?x=1"),
             format!("datalib:node/{NODE}?library=Default"),
             format!("datalib:node/{NODE}?library={LIB}&token=x"),
-            format!("datalib:doc/{NODE}#<b>"),
+            format!("datalib:node/{NODE}#<b>"),
+            format!("datalib:node/{NODE}#{NODE}"),
             format!("datalib:no%2Fde/{NODE}"),
             "mailto:riker@enterprise.org".to_string(),
             "datalib:node/".to_string(),

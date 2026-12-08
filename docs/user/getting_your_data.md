@@ -3582,11 +3582,12 @@ file has changed or gone.
   when `fswalk.path` names the folder relative to the library, and its
   `modified_at` is the
   file's mtime; it has no `created_at`. No time series, no occurrences.
-- **Each heading starts a section of the page**, with a 🔗 that copies
-  a link to it. Only `#` headings do; text underlined with `===` or
-  `---` starts none.
-- **A link in a note** to another note is `datalib:doc/<uuid>`, that
-  note's page, with `#<section>` after it for a heading; to an image,
+- **Each heading starts a section of the page and is a row of its
+  own**, kind `Heading`, named by its text, with a 🔗 that copies a
+  link to it. Only `#` headings do; text underlined with `===` or `---`
+  starts none.
+- **A link in a note** to another note is `datalib:node/<uuid>`, that
+  note's page, or for a heading the heading's own row; to an image,
   its key in the blob store,
   `/data/<group>/ingest/ref/markdown_attachments/<path>`. Both name
   paths under the folder, so moving the folder or the library changes

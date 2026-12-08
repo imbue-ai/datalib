@@ -63,9 +63,9 @@ server. The kinds mean what they mean on the contacts app
 ## Naming what an annotation is about
 
 A `target` is any `datalib:` name:
-`datalib:contact/<uuid>`, `datalib:doc/<uuid>` (a document) or
-`datalib:doc/<uuid>#<uuid>` (a message in it), `datalib:photo/<uuid>`,
-`datalib:node/<uuid>` (a place, such as a channel), `datalib:annotation/<uuid>`.
+`datalib:contact/<uuid>`, `datalib:node/<uuid>` (a document, a message
+in one, or a place such as a channel), `datalib:photo/<uuid>`,
+`datalib:annotation/<uuid>`.
 A handle is named by its link (`mailto:riker@enterprise.org`) or as
 Datalib stores it (`email:riker@enterprise.org`); the app keeps the link.
 Every chip's menu has *Copy link*, which gives a thing's name.
@@ -107,7 +107,7 @@ curl -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
        "reason": "one-way offers", "confidence": 0.7},
       {"target": "datalib:contact/4b1d0000-0000-4000-8000-000000000005", "kind": "filing",
        "label": "Bridge crew"},
-      {"target": "datalib:doc/7d000000-0000-4000-8000-000000000001", "kind": "rating", "value": 4}
+      {"target": "datalib:node/7d000000-0000-4000-8000-000000000001", "kind": "rating", "value": 4}
     ]
   }'
 ```

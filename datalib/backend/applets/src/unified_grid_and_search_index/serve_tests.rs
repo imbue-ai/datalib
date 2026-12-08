@@ -1695,14 +1695,14 @@ fn a_search_finds_what_a_person_said_beside_the_sources() {
             label_uuid: Some(uuid.to_string()),
             ..Default::default()
         };
-        let doc = format!("datalib:doc/{page}");
+        let doc = format!("datalib:node/{page}");
         store
             .file(std::slice::from_ref(&doc), &by(&inner), Some(true), None)
             .await
             .unwrap()
             .unwrap();
         store
-            .rate(&[format!("datalib:doc/{other}")], Some(5), None)
+            .rate(&[format!("datalib:node/{other}")], Some(5), None)
             .await
             .unwrap()
             .unwrap();
@@ -1732,7 +1732,7 @@ fn a_search_finds_what_a_person_said_beside_the_sources() {
             .unwrap();
         let suggested: datalib_annotations::Proposals = serde_json::from_value(serde_json::json!({
             "agent": "claude-test",
-            "annotations": [{"target": format!("datalib:doc/{other}"), "kind": "filing",
+            "annotations": [{"target": format!("datalib:node/{other}"), "kind": "filing",
                              "label": "Suggested only"}],
         }))
         .unwrap();
@@ -1818,7 +1818,7 @@ fn what_the_sources_said_of_a_thing_is_read_off_its_terms() {
         .expect("a document a source filed under a label")
         .to_string();
     let label = labelled["rows"][0][1].as_str().unwrap().to_string();
-    let doc = format!("datalib:doc/{thread}");
+    let doc = format!("datalib:node/{thread}");
     let contact = "datalib:contact/4b1d0000-0000-4000-8000-000000000005";
     let (status, said) = post(
         &socket,

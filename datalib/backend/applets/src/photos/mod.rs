@@ -3,9 +3,7 @@
 //! stored in the grid index (`source_photos`); pictures are the source's
 //! own previews, looked up when asked, else the original when a browser
 //! can draw it, and the answer says which. It never reads a source's raw
-//! store. Where Lightroom keeps its previews:
-//! `etl/providers/lightroom/INGEST.md` § "The previews"; where Photos
-//! keeps its own: [`pictures::apple_photos_pictures`].
+//! store. Which previews a photo has, and where: `datalib_photo_pictures`.
 
 mod pictures;
 
@@ -22,6 +20,7 @@ use axum::{
     routing::get,
     Router,
 };
+use datalib_photo_pictures::{best_first, Drawn, Found, Lookup};
 use datalib_photo_schema::{NormalizedPhoto, Pictures};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -246,25 +245,16 @@ async fn one(
         .await
         .map_err(ours)?
         .ok_or_else(|| not_found(format!("no photo {uuid}")))?;
-    let previews = match &photo.pictures {
-        Pictures::Lightroom { .. } => datalib_lightroom_previews::current_render(&photo.pictures)
-            .await
-            .map_err(ours)?
-            .map(|r| {
-                json!({
-                    "long_edges": r.levels.iter().map(|l| l.long_edge).collect::<Vec<_>>(),
-                })
-            }),
-        Pictures::ApplePhotos { .. } => {
-            let mut drawn = None;
-            for path in apple_photos_drawn(&photo, Size::Thumb) {
-                if tokio::fs::try_exists(&path).await.unwrap_or(false) {
-                    drawn = Some(json!({}));
-                    break;
-                }
-            }
-            drawn
+    let previews = match drawn_of(&photo).await.map_err(ours)? {
+        Some(drawn) => {
+            let long_edges: Vec<i64> = drawn.iter().filter_map(Drawn::long_edge).collect();
+            Some(if long_edges.is_empty() {
+                json!({})
+            } else {
+                json!({ "long_edges": long_edges })
+            })
         }
+        None => None,
     };
     let original = original_file(&photo).await;
     Ok(Json(json!({
@@ -289,24 +279,14 @@ fn previews_by(pictures: &Pictures) -> &'static str {
     }
 }
 
-/// The pictures Photos drew of an Apple Photos photo, best first for
-/// `size`; none for another source's, or with no library configured.
-fn apple_photos_drawn(photo: &NormalizedPhoto, size: Size) -> Vec<PathBuf> {
-    let Pictures::ApplePhotos {
-        library: Some(library),
-        directory,
-        uuid,
-    } = &photo.pictures
-    else {
-        return Vec::new();
-    };
-    pictures::apple_photos_pictures(Path::new(library), directory, uuid, size)
-        .into_iter()
-        .filter_map(|p| match p {
-            pictures::ApplePicture::Drawn(path) => Some(path),
-            pictures::ApplePicture::Original => None,
-        })
-        .collect()
+/// The pictures its app drew of `photo` that are on this computer;
+/// `None` for none.
+async fn drawn_of(photo: &NormalizedPhoto) -> Result<Option<Vec<Drawn>>> {
+    let found = Found::of_one(&photo.pictures).await?;
+    Ok(match found.lookup(&photo.pictures) {
+        Lookup::Drawn(drawn) => Some(drawn),
+        Lookup::Missing(_) | Lookup::Unreachable => None,
+    })
 }
 
 /// The original that is on disk, with the type its bytes say.
@@ -346,45 +326,21 @@ async fn image(
         .await
         .map_err(ours)?
         .ok_or_else(|| not_found(format!("no photo {uuid}")))?;
-    if let Pictures::ApplePhotos {
-        library: Some(library),
-        directory,
-        uuid: zuuid,
-    } = &photo.pictures
-    {
-        let order = pictures::apple_photos_pictures(Path::new(library), directory, zuuid, q.size);
-        for at in order {
-            match at {
-                pictures::ApplePicture::Drawn(path) => {
-                    if let Ok(bytes) = tokio::fs::read(&path).await {
-                        let etag = format!("\"{}\"", blake3_hex(&bytes));
-                        return Ok(picture(bytes, "preview", &etag, &headers));
-                    }
-                }
-                pictures::ApplePicture::Original => {
-                    if let Some((path, Some(ct))) = original_file(&photo).await {
-                        if ct.starts_with("image/") && pictures::drawable(ct) {
-                            return whole_original(&path, &headers).await;
-                        }
-                    }
+    let drawn = drawn_of(&photo).await.map_err(ours)?.unwrap_or_default();
+    for at in best_first(&drawn, q.size.long_edge()) {
+        // A full view of an unedited photo is its original, before a
+        // smaller picture of it.
+        if q.size == Size::Full && !at.as_shown() {
+            if let Some((path, Some(ct))) = original_file(&photo).await {
+                if ct.starts_with("image/") && pictures::drawable(ct) {
+                    return whole_original(&path, &headers).await;
                 }
             }
         }
-    }
-    let render = datalib_lightroom_previews::current_render(&photo.pictures)
-        .await
-        .map_err(ours)?;
-    if let Some(render) = render {
-        if let Some(level) = pictures::pick(&render.levels, q.size) {
-            if let Some(bytes) = datalib_lightroom_previews::bytes(&render, level)
-                .await
-                .map_err(ours)?
-            {
-                let code = render.orientation.as_deref().unwrap_or("AB");
-                let etag = format!("\"{}-{}-{code}\"", render.digest, level.long_edge);
-                let bytes = turned(bytes, code, &uuid);
-                return Ok(picture(bytes, "preview", &etag, &headers));
-            }
+        if let Some(bytes) = at.bytes().await.map_err(ours)? {
+            let etag = format!("\"{}\"", at.words());
+            let bytes = turned(bytes, at, &uuid);
+            return Ok(picture(bytes, "preview", &etag, &headers));
         }
     }
     let why_no_preview = format!("{} has no preview of it", previews_by(&photo.pictures));
@@ -414,11 +370,16 @@ async fn whole_original(path: &Path, headers: &HeaderMap) -> Result<Response, Ap
     Ok(picture(bytes, "original", &etag, headers))
 }
 
-/// A preview as Lightroom shows it: its stored pixels, told how to turn.
-fn turned(bytes: Vec<u8>, code: &str, uuid: &str) -> Vec<u8> {
-    let Some(orientation) = datalib_lightroom_previews::exif_orientation(code) else {
-        tracing::warn!(photo = %uuid, code, "unknown Lightroom orientation; serving the preview unturned");
-        return bytes;
+/// A picture as its app shows it: its stored pixels, told how to turn
+/// where the app says so apart from them (Lightroom).
+fn turned(bytes: Vec<u8>, drawn: &Drawn, uuid: &str) -> Vec<u8> {
+    let orientation = match drawn.orientation() {
+        Ok(Some(orientation)) => orientation,
+        Ok(None) => return bytes,
+        Err(why) => {
+            tracing::warn!(photo = %uuid, why, "serving the preview unturned");
+            return bytes;
+        }
     };
     if orientation == 1 {
         return bytes;
@@ -426,7 +387,7 @@ fn turned(bytes: Vec<u8>, code: &str, uuid: &str) -> Vec<u8> {
     match pictures::with_orientation(&bytes, orientation) {
         Some(out) => out,
         None => {
-            tracing::warn!(photo = %uuid, code, "preview is not a JPEG this can turn; serving it unturned");
+            tracing::warn!(photo = %uuid, orientation, "preview is not a JPEG this can turn; serving it unturned");
             bytes
         }
     }

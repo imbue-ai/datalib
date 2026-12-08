@@ -4,7 +4,7 @@
 // copies.
 
 import { outsideLink } from "@/outsideLink";
-import { writeDoc } from "@/uri";
+import { writeNode } from "@/uri";
 
 /**
  * A click the browser should keep: a modifier or a non-primary button
@@ -69,12 +69,10 @@ function samePageTarget(el: Element): Element | null {
   return doc.getElementById(id) ?? doc.getElementsByName(id)[0] ?? null;
 }
 
-/** The link a 🔗 button (`chatSections.js`) copies: the document, or
- *  the message in it the button names, with the document's title. */
-export function linkOfButton(btn: HTMLElement, documentUuid: string, title = ""): string {
-  const uuid = btn.dataset.uuid ?? "";
-  const section = uuid === documentUuid ? null : uuid;
-  return outsideLink(writeDoc({ page: documentUuid, section }, title));
+/** The link a 🔗 button (`chatSections.js`) copies: the node it names,
+ *  the page or a message on it, with the page's title before it. */
+export function linkOfButton(btn: HTMLElement, title = ""): string {
+  return outsideLink(writeNode(btn.dataset.uuid ?? "", title));
 }
 
 /** A 🔗 button inside a copied selection becomes the link it copies,
@@ -82,13 +80,12 @@ export function linkOfButton(btn: HTMLElement, documentUuid: string, title = "")
  *  keeps the id and search still finds it. */
 export function rewriteLinkButtonsForCopy(
   fragment: DocumentFragment | Element,
-  documentUuid: string,
   title = "",
 ): boolean {
   const buttons = Array.from(fragment.querySelectorAll<HTMLElement>("button.copy-link[data-uuid]"));
   for (const btn of buttons) {
     const a = btn.ownerDocument.createElement("a");
-    a.href = linkOfButton(btn, documentUuid, title);
+    a.href = linkOfButton(btn, title);
     a.textContent = `🔗 ${btn.dataset.uuid ?? ""}`;
     btn.replaceWith(a);
   }

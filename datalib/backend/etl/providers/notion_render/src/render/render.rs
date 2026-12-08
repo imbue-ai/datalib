@@ -70,7 +70,9 @@ use datalib_etl_notion::ingest::schema_raw::TreeKind;
 /// v26: the account is one card under the source's `People`.
 /// v28: a page this source does not mirror, above one it does, is a
 ///      document that says its content is not here.
-pub const RENDER_VERSION: u32 = 28;
+/// v29: a link to another page is its `datalib:node/…` name, as a link
+///      to a database is.
+pub const RENDER_VERSION: u32 = 29;
 pub fn notion_url(page_id: &str) -> String {
     format!("https://www.notion.so/{}", page_id.replace('-', ""))
 }
@@ -147,7 +149,7 @@ fn breadcrumb(page_id: &str, tree: Lookup<'_, HashMap<String, TreeRow>>, stanza:
             };
             let href = match row.kind {
                 Some(TreeKind::Page | TreeKind::UnmirroredPage) => {
-                    Some(datalib_uri::Name::doc(&page(), None).write())
+                    Some(datalib_uri::Name::node(&page()).write())
                 }
                 Some(TreeKind::Database) => Some(
                     datalib_uri::Name::node(
@@ -766,7 +768,7 @@ mod tests {
         assert_eq!(
             line,
             format!(
-                "[Bridge](datalib:doc/{bridge}) › [Crew \\[manifest\\]](datalib:node/{db})\n\n"
+                "[Bridge](datalib:node/{bridge}) › [Crew \\[manifest\\]](datalib:node/{db})\n\n"
             )
         );
         let read: Vec<String> = inputs.declared().into_iter().map(|i| i.id).collect();
@@ -803,7 +805,7 @@ mod tests {
         let wiki = datalib_etl_notion::ingest::ids::page("notion", "wiki", None).uuid;
         assert_eq!(
             breadcrumb("debrief", inputs.lookup("tree", &tree), "notion"),
-            format!("[Wiki](datalib:doc/{wiki}) › Agenda\n\n")
+            format!("[Wiki](datalib:node/{wiki}) › Agenda\n\n")
         );
         assert_eq!(tree::containers("notion", &tree), []);
         let [doc] = &unmirrored_pages("notion", &tree)[..] else {

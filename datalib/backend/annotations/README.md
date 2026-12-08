@@ -90,8 +90,9 @@ stars, a pick by `up` or `down`, a comment by its text). The grid applet
 matches them by the same rules as the index's terms
 (`terms_keys::TermsValue::matches`) and gives each term the rows of what
 matched (`query::SaidRows`), one more arm of the term's SQL
-(`db.rs::said_clause`): a document's rows, a row, what is in a place,
-and for a contact or a handle every row it took part in.
+(`db.rs::said_clause`): for a node, the row itself, every row of it
+when it is a document, and what is in it when it is a place; for a
+contact or a handle, every row it took part in.
 
 A source's own labels, keywords, stars and pick stay in the grid index,
 where its render put them; the grid applet's `POST /said_by_sources`
