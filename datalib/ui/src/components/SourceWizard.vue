@@ -238,11 +238,12 @@ const embedWanted = ref(
   props.editing ? props.editing.searchIndexing === "keyword_and_embed" : true,
 );
 
-/// Whether this source's pictures are embedded too. Off by default for a
-/// new source: a picture costs about ten seconds on four CPU cores, so a
-/// large catalog takes days. Only while the source is searched, since
-/// the index's sweep drops what is filed for one it does not search.
-const picturesWanted = ref(props.editing ? props.editing.embedsPictures : false);
+/// Whether this source's pictures are embedded too. On for a new source,
+/// so people find search by pictures; at about ten seconds a picture on
+/// four CPU cores a photo library takes days, and the box or the step's
+/// row turns it off. Only while the source is searched, since the
+/// index's sweep drops what is filed for one it does not search.
+const picturesWanted = ref(props.editing ? props.editing.embedsPictures : true);
 const pictures = computed(() => picturesAllowed(chosen.value?.type));
 const embedPictures = computed(
   () => pictures.value && picturesWanted.value && searchIndexing.value !== "none",

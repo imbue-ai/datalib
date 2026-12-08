@@ -571,15 +571,17 @@ test("deleting the group takes every step under it", async ({ page }) => {
   await expect(groupRow(page, "whole-group")).toBeVisible();
   await expect(editor).toHaveValue(/id = "whole-group\/render_markdown"/);
 
-  // The confirm says what goes: the group and the three steps under it —
-  // ingest, render, and the source's embeddings.
+  // The confirm says what goes: the group and the four steps under it —
+  // ingest, render, and the embeddings of the source's text and of its
+  // pictures.
+  await expect(editor).toHaveValue(/id = "whole-group\/embed_images"/);
   const asked = await pickRowMenuAndConfirm(
     page,
     groupRow(page, "whole-group"),
     "Remove from config, with everything under it",
   );
   expect(asked).toContain("Whole Group");
-  expect(asked).toContain("3 steps");
+  expect(asked).toContain("4 steps");
   await expect(page.getByText("Removed Whole Group.")).toBeVisible({ timeout: SAVE_ANSWERED });
 
   await expect(groupRow(page, "whole-group")).toHaveCount(0);
