@@ -175,7 +175,10 @@ async fn looking_up_a_set_of_keys_by_index_is_not_logged_however_few_it_finds() 
     assert!(found.is_empty());
     let unindexed = lines_about(&path);
     assert_eq!(unindexed.len(), 1, "a scan of the table: {unindexed:#?}");
-    assert_eq!(unindexed[0]["inputs"], "2000", "{unindexed:#?}");
+    assert_eq!(
+        unindexed[0]["inputs"], "2001",
+        "the set's keys and the one value it came in: {unindexed:#?}"
+    );
 
     test_sql!("CREATE INDEX t_by_k ON t (k)")
         .query()
@@ -193,6 +196,82 @@ async fn looking_up_a_set_of_keys_by_index_is_not_logged_however_few_it_finds() 
         assert!(found.is_empty());
     }
     assert_eq!(lines_about(&path).len(), 1, "{:#?}", lines_about(&path));
+    pool.close().await;
+}
+
+const PAGE_ROWS: usize = 500;
+const PAGE_COLUMNS: usize = 48;
+
+/// Writes rows `0..PAGE_ROWS` of a page through `upsert`, every value the
+/// same each time; how many rows it changed.
+async fn write_page(upsert: &Sql, pool: &sqlx::SqlitePool) -> usize {
+    let mut q = upsert.query();
+    for k in 0..PAGE_ROWS {
+        q = q.bind(k as i64);
+        for c in 0..PAGE_COLUMNS {
+            q = q.bind(format!("value {k} {c}"));
+        }
+    }
+    q.fetch_all(pool).await.unwrap().len()
+}
+
+/// Guards the grid index's `upsert_datalib_nodes`, logged as heavy whenever a
+/// page of 500 came out unchanged: some 121k steps for no row answered,
+/// 5,056 lines and a gigabyte of one library's log in a month. It was
+/// handed some 25,000 values and spent a few steps on each.
+#[tokio::test]
+async fn an_upsert_of_a_page_that_changes_nothing_is_not_logged() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, pool) = store(dir.path()).await;
+    let cols: Vec<String> = (0..PAGE_COLUMNS).map(|i| format!("c{i}")).collect();
+    let typed: Vec<String> = cols.iter().map(|c| format!("{c} TEXT")).collect();
+    Sql::dynamic(
+        test_sql_id!(),
+        format!(
+            "CREATE TABLE page (k INTEGER PRIMARY KEY, {})",
+            typed.join(", ")
+        ),
+    )
+    .query()
+    .execute(&pool)
+    .await
+    .unwrap();
+    let row = format!("(?, {})", vec!["?"; PAGE_COLUMNS].join(", "));
+    let sets: Vec<String> = cols.iter().map(|c| format!("{c} = excluded.{c}")).collect();
+    let moved: Vec<String> = cols
+        .iter()
+        .map(|c| format!("{c} IS NOT excluded.{c}"))
+        .collect();
+    let upsert = Sql::dynamic(
+        test_sql_id!(),
+        format!(
+            "INSERT INTO page (k, {}) VALUES {} ON CONFLICT (k) DO UPDATE SET {} WHERE {} RETURNING k",
+            cols.join(", "),
+            vec![row; PAGE_ROWS].join(", "),
+            sets.join(", "),
+            moved.join(" OR "),
+        ),
+    );
+
+    assert_eq!(
+        write_page(&upsert, &pool).await,
+        PAGE_ROWS,
+        "the first write"
+    );
+    let before = datalib_sql_work::totals();
+    assert_eq!(
+        write_page(&upsert, &pool).await,
+        0,
+        "the same page again changes nothing"
+    );
+    let again = datalib_sql_work::since(&datalib_sql_work::totals(), &before);
+    let again = &again[upsert.name()];
+    assert!(
+        again.vm_steps >= datalib_sql_work::judge::HEAVY_VM_STEPS,
+        "work enough to be judged: {again:?}"
+    );
+    let logged = lines_about(&path);
+    assert!(logged.is_empty(), "{logged:#?}");
     pool.close().await;
 }
 

@@ -9,6 +9,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use datalib_etl::progress::Progress;
@@ -100,18 +101,98 @@ pub(crate) fn not_signed_in(group: &str, owed: usize, threshold: u64, detail: &s
 /// own concurrency limit for the account may hold a run to fewer; the
 /// rest wait their turn there.
 pub(crate) const DEFAULT_SANDBOXES: usize = 100;
-/// The most prompts one Sandbox is handed: a minute or two of a T4.
-const MOST_A_SLICE: usize = 4096;
-/// The fewest a Sandbox is started for, so its start-up (the image, the
-/// model's load) stays a small part of what it is paid for.
-const FEWEST_A_SLICE: usize = 256;
+/// What one prompt is expected to cost a T4 Sandbox: 40 ms, and 18.4 µs
+/// for each byte of its chunk. Fitted to every slice of a real library's
+/// upgrade to v0.60.0, ten sources averaging 289 to 2,515 bytes a prompt,
+/// from placement to the answer read back (docs/dev/embed_on_modal.md
+/// § "Through the step, at scale"). The title and lead in front of a
+/// chunk, about the same for every prompt, are in the 40 ms.
+pub(crate) fn expected_work(chunk_bytes: usize) -> Duration {
+    Duration::from_micros(40_000 + chunk_bytes as u64 * 184 / 10)
+}
 
-/// How many prompts each Sandbox gets: `owed` spread over every Sandbox
-/// allowed, but no fewer than [`FEWEST_A_SLICE`] and no more than `most`.
-pub(crate) fn slice_for(owed: usize, sandboxes: usize, most: usize) -> usize {
-    owed.div_ceil(sandboxes.max(1))
-        .max(FEWEST_A_SLICE)
-        .min(most)
+/// How a run's prompts are cut into slices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Slicing {
+    /// The least expected work a Sandbox is started for. A Sandbox spends
+    /// 4 to 7 s between being placed and embedding, so a minute keeps that
+    /// under a tenth of what it is paid for.
+    pub(crate) least: Duration,
+    /// The most. The fit missed one source by a factor of 1.6, so a slice
+    /// expected to take 8 minutes still ends inside a Sandbox's 15.
+    pub(crate) most: Duration,
+    /// The most prompts, whatever their length: a slice's answer, about
+    /// 8 KB a prompt, is read back as one file, 32 MB at this many.
+    pub(crate) most_prompts: usize,
+}
+
+impl Slicing {
+    pub(crate) const T4: Slicing = Slicing {
+        least: Duration::from_secs(60),
+        most: Duration::from_secs(8 * 60),
+        most_prompts: 4096,
+    };
+}
+
+/// What one slice holds: the driver logs it beside how long its Sandbox
+/// took.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Slice {
+    pub(crate) prompts: usize,
+    pub(crate) chunk_bytes: usize,
+    pub(crate) expected: Duration,
+}
+
+/// Cuts a run's prompts, in the order they go to the driver, into slices
+/// of about equal [`expected_work`]: what the run owes spread over every
+/// Sandbox allowed, within the [`Slicing`]'s bounds. Every slice but the
+/// last holds at least `budget`, so a run makes no more slices than it
+/// has Sandboxes unless a bound says otherwise.
+#[derive(Debug)]
+pub(crate) struct Slicer {
+    pub(crate) budget: Duration,
+    most_prompts: usize,
+    filling: Slice,
+}
+
+impl Slicer {
+    pub(crate) fn new(owed: Duration, sandboxes: usize, slicing: Slicing) -> Slicer {
+        let sandboxes = u128::try_from(sandboxes.max(1)).unwrap_or(u128::MAX);
+        let share = u64::try_from(owed.as_nanos().div_ceil(sandboxes)).unwrap_or(u64::MAX);
+        Slicer {
+            budget: Duration::from_nanos(share)
+                .max(slicing.least)
+                .min(slicing.most),
+            most_prompts: slicing.most_prompts.max(1),
+            filling: Slice::default(),
+        }
+    }
+
+    /// Adds a prompt whose chunk is `chunk_bytes` long; the slice it
+    /// completes, if it does.
+    pub(crate) fn push(&mut self, chunk_bytes: usize) -> Option<Slice> {
+        let f = &mut self.filling;
+        f.prompts += 1;
+        f.chunk_bytes += chunk_bytes;
+        f.expected += expected_work(chunk_bytes);
+        (f.expected >= self.budget || f.prompts >= self.most_prompts)
+            .then(|| std::mem::take(&mut self.filling))
+    }
+
+    /// The last slice, unless it is empty.
+    pub(crate) fn finish(&mut self) -> Option<Slice> {
+        (self.filling.prompts > 0).then(|| std::mem::take(&mut self.filling))
+    }
+}
+
+impl Default for Slice {
+    fn default() -> Slice {
+        Slice {
+            prompts: 0,
+            chunk_bytes: 0,
+            expected: Duration::ZERO,
+        }
+    }
 }
 
 fn sandboxes(said: Option<String>) -> usize {
@@ -145,9 +226,10 @@ pub(crate) struct Options {
     pub(crate) command: Vec<String>,
     /// The Modal App the Sandboxes are filed under.
     pub(crate) app: String,
-    /// Prompts per Sandbox: [`slice_for`] what is owed, at most
-    /// [`MOST_A_SLICE`].
-    pub(crate) slice: usize,
+    /// How the step cuts what is owed into slices; the driver cuts where
+    /// the step says.
+    #[serde(skip)]
+    pub(crate) slicing: Slicing,
     /// Sandboxes at once: the config's `DATALIB_STEP_MODAL_MAX_SANDBOXES`, else
     /// [`DEFAULT_SANDBOXES`].
     pub(crate) sandboxes: usize,
@@ -188,7 +270,7 @@ impl Options {
             .map(String::from)
             .to_vec(),
             app: "datalib-embed".to_string(),
-            slice: MOST_A_SLICE,
+            slicing: Slicing::T4,
             sandboxes: sandboxes(
                 var(SANDBOXES_ENV).or_else(|| var(datalib_env::DATALIB_STEP_MODAL_MAX_SANDBOXES)),
             ),
@@ -277,10 +359,13 @@ const OPTIONS_ENV: &str = "DATALIB_MODAL_OPTIONS";
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum Reply {
+    /// `model` is the key of the model the Sandbox's `embed-prompts`
+    /// loaded, `None` from one that names none.
     Vector {
         hash: String,
         vector: Vec<f32>,
         cut: bool,
+        model: Option<String>,
     },
     /// A slice that failed twice: its prompts are still owed.
     Failed { failed: Vec<String>, error: String },
@@ -289,6 +374,30 @@ pub(crate) enum Reply {
     Sandbox { sandbox_ms: u64, ok: bool },
     /// Nothing could start.
     Fatal { fatal: String, sign_in: bool },
+}
+
+/// Whether a vector the driver brought back was made by `wanted`, the model
+/// this build files vectors under; when not, why, naming the model it was
+/// made by and what to do. The Sandboxes run the image this build's version
+/// names, the last release's on a build between releases, which embeds
+/// with that release's model.
+pub(crate) fn check_model(
+    got: Option<&str>,
+    wanted: &str,
+    image: &str,
+) -> std::result::Result<(), String> {
+    let made_by = match got {
+        Some(got) if got == wanted => return Ok(()),
+        Some(got) => format!("embedded with {got}"),
+        None => "named no model it embedded with, as a release before replies named one does"
+            .to_string(),
+    };
+    Err(format!(
+        "a Modal Sandbox on {image} {made_by}, not {wanted}, the model this build files \
+         vectors under, so none of that Sandbox's vectors were cached. A build between \
+         releases runs the last release's image, whose model may be another: set \
+         `{IMAGE_ENV}` to an image of this build, or take out `{PARAM}` to embed here"
+    ))
 }
 
 /// The Sandboxes a run started, as they ended.
@@ -439,6 +548,19 @@ pub(crate) fn request_line(hash: &str, prompt: &str) -> String {
     line
 }
 
+/// The input line that ends a slice: the prompts since the last one go to
+/// a Sandbox of their own.
+pub(crate) fn slice_end_line(slice: &Slice) -> String {
+    let mut line = serde_json::json!({"slice": {
+        "prompts": slice.prompts,
+        "chunk_bytes": slice.chunk_bytes,
+        "expected_ms": slice.expected.as_millis() as u64,
+    }})
+    .to_string();
+    line.push('\n');
+    line
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -476,19 +598,46 @@ mod tests {
 
     #[test]
     fn the_driver_replies_parse_by_shape() {
-        let v: Reply = serde_json::from_str(r#"{"hash":"h","vector":[0.5],"cut":false}"#).unwrap();
+        let v: Reply =
+            serde_json::from_str(r#"{"hash":"h","vector":[0.5],"cut":false,"model":"m@1"}"#)
+                .unwrap();
         assert_eq!(
             v,
             Reply::Vector {
                 hash: "h".into(),
                 vector: vec![0.5],
-                cut: false
+                cut: false,
+                model: Some("m@1".into()),
             }
         );
+        for unnamed in [
+            r#"{"hash":"h","vector":[0.5],"cut":false,"model":null}"#,
+            r#"{"hash":"h","vector":[0.5],"cut":false}"#,
+        ] {
+            let v: Reply = serde_json::from_str(unnamed).unwrap();
+            assert!(matches!(v, Reply::Vector { model: None, .. }), "{unnamed}");
+        }
         let f: Reply = serde_json::from_str(r#"{"failed":["a"],"error":"boom"}"#).unwrap();
         assert!(matches!(f, Reply::Failed { .. }));
         let x: Reply = serde_json::from_str(r#"{"fatal":"no","sign_in":true}"#).unwrap();
         assert!(matches!(x, Reply::Fatal { sign_in: true, .. }));
+    }
+
+    /// Only the model this build files under passes; another, or none,
+    /// is refused, naming what came, what was wanted and both ways out.
+    #[test]
+    fn a_vector_passes_only_from_the_model_this_build_files_under() {
+        let image = "ghcr.io/imbue-ai/datalib:0.59.0-cuda";
+        assert_eq!(check_model(Some("new@2"), "new@2", image), Ok(()));
+        for (got, says) in [
+            (Some("old@1"), "embedded with old@1"),
+            (None, "named no model"),
+        ] {
+            let err = check_model(got, "new@2", image).unwrap_err();
+            for want in [says, "not new@2", image, IMAGE_ENV, PARAM] {
+                assert!(err.contains(want), "{got:?}: wants {want}: {err}");
+            }
+        }
     }
 
     #[test]
@@ -580,16 +729,82 @@ mod tests {
         assert!(summary(1, &usage, &unpriced).ends_with("no price known for a Z9 GPU"));
     }
 
-    /// A step's chunks spread over every Sandbox allowed, none started
-    /// for fewer than 256 or handed more than the most a slice holds.
+    /// The fit's own numbers: a prompt of 289 bytes, the shortest
+    /// source's average, is expected to cost 45 ms; one of 2,515, the
+    /// longest's, 86 ms.
     #[test]
-    fn a_slice_spreads_what_is_owed_over_the_sandboxes() {
-        assert_eq!(slice_for(4429, 100, MOST_A_SLICE), 256);
-        assert_eq!(slice_for(100_000, 100, MOST_A_SLICE), 1000);
-        assert_eq!(slice_for(1_000_000, 100, MOST_A_SLICE), MOST_A_SLICE);
-        assert_eq!(slice_for(4429, 10, MOST_A_SLICE), 443);
-        assert_eq!(slice_for(10, 100, MOST_A_SLICE), 256);
-        assert_eq!(slice_for(5, 100, 2), 2, "a test's tiny slices stand");
+    fn a_prompt_is_expected_to_cost_its_count_and_its_bytes() {
+        assert_eq!(expected_work(0), Duration::from_millis(40));
+        assert_eq!(expected_work(289).as_millis(), 45);
+        assert_eq!(expected_work(2515).as_millis(), 86);
+    }
+
+    fn cut(slicer: &mut Slicer, chunks: impl IntoIterator<Item = usize>) -> Vec<Slice> {
+        let mut out: Vec<Slice> = chunks.into_iter().filter_map(|c| slicer.push(c)).collect();
+        out.extend(slicer.finish());
+        out
+    }
+
+    /// Half the prompts short and half long, the long ones first: each
+    /// slice is about the same work, so the slices of long prompts hold
+    /// fewer of them, and the run makes no more slices than Sandboxes.
+    #[test]
+    fn uneven_prompts_cut_into_slices_of_about_equal_work() {
+        let chunks: Vec<usize> = [3000; 2000].into_iter().chain([100; 2000]).collect();
+        let owed: Duration = chunks.iter().map(|&c| expected_work(c)).sum();
+        let mut slicer = Slicer::new(owed, 4, Slicing::T4);
+        let budget = slicer.budget;
+        let slices = cut(&mut slicer, chunks);
+        assert_eq!(slices.len(), 4, "{slices:?}");
+        assert_eq!(slices.iter().map(|s| s.prompts).sum::<usize>(), 4000);
+        for s in &slices[..3] {
+            assert!(s.expected >= budget, "{s:?}");
+            assert!(s.expected < budget + expected_work(3000), "{s:?}");
+        }
+        assert!(slices[0].prompts < slices[3].prompts, "{slices:?}");
+    }
+
+    /// What is owed spread over the Sandboxes allowed, but no less than a
+    /// minute of work and no more than eight.
+    #[test]
+    fn a_slices_budget_is_a_share_of_the_run_within_bounds() {
+        let budget = |owed_secs: u64, sandboxes| {
+            Slicer::new(Duration::from_secs(owed_secs), sandboxes, Slicing::T4).budget
+        };
+        assert_eq!(budget(200, 100), Duration::from_secs(60));
+        assert_eq!(budget(20_000, 100), Duration::from_secs(200));
+        assert_eq!(budget(38_000, 100), Duration::from_secs(380));
+        assert_eq!(budget(100_000, 100), Duration::from_secs(480));
+        assert_eq!(
+            budget(20_000, 0),
+            Duration::from_secs(480),
+            "0 is taken as 1"
+        );
+    }
+
+    /// Short prompts fill a slice by their count before their work: its
+    /// answer is read back as one file.
+    #[test]
+    fn a_slice_holds_at_most_its_prompts() {
+        let mut slicer = Slicer::new(Duration::from_secs(10_000), 1, Slicing::T4);
+        let slices = cut(&mut slicer, [10; 5000]);
+        let counts: Vec<usize> = slices.iter().map(|s| s.prompts).collect();
+        assert_eq!(counts, [4096, 904]);
+    }
+
+    #[test]
+    fn a_slice_end_line_says_what_the_slice_holds() {
+        let line = slice_end_line(&Slice {
+            prompts: 3,
+            chunk_bytes: 900,
+            expected: Duration::from_micros(136_560),
+        });
+        assert!(line.ends_with('\n') && line.matches('\n').count() == 1);
+        let said: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(
+            said,
+            serde_json::json!({"slice": {"prompts": 3, "chunk_bytes": 900, "expected_ms": 136}})
+        );
     }
 
     #[test]

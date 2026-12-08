@@ -462,6 +462,26 @@ impl Ctx<'_> {
             }
             Roots::Pages(ids) => ids,
         };
+        self.under_roots(ids, s).await?;
+        self.forget_outside_roots(ids).await
+    }
+
+    /// Deletes what the search listed from elsewhere in the workspace and
+    /// placed only to learn whether it sits under a root (`scope::kept`).
+    async fn forget_outside_roots(&self, ids: &[String]) -> Result<()> {
+        let tree = self.db.load_tree().await?;
+        let roots: HashSet<String> = ids.iter().cloned().collect();
+        let mut also = self.db.page_ids().await?;
+        also.extend(self.db.pages_linked_from(ids).await?);
+        let keep = scope::kept(&tree, &roots, &also);
+        let gone = self.db.delete_tree_rows_but(&keep).await?;
+        self.wrote(gone as u64).await;
+        Ok(())
+    }
+
+    /// The pages under `ids` and the pages a root's body links: placed,
+    /// and their objects and bodies fetched.
+    async fn under_roots(&self, ids: &[String], s: &mut FetchSummary) -> Result<()> {
         let held = datalib_etl_web::coverage::held(self.db.pool(), listing::ROOTS_SCOPE).await?;
         if listing::walks_down(&held, self.opts.full_sync) {
             let top = self.newest_edit().await?;
@@ -805,6 +825,9 @@ pub const ENTITY_MARKDOWN: &str = "notion_page_markdown";
 pub const ENTITY_COMMENT: &str = "notion_official_comment";
 pub const ENTITY_USER: &str = "notion_user";
 pub const ENTITY_ANCHOR_BLOCK: &str = "notion_anchor_block";
+/// `GET /v1/databases/{id}`; its rows are the recorded pages whose parent
+/// names one of its data sources.
+pub const ENTITY_DATABASE: &str = "notion_database";
 /// `GET /v1/users/me`, one record.
 pub const ENTITY_SELF: &str = "notion_self";
 

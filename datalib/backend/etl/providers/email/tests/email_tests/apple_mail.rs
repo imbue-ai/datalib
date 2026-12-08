@@ -380,7 +380,9 @@ async fn a_mail_folder_mirrors_and_follows_mails_index() {
     // Mail kept beside the partial file.
     let blobs: Vec<(String,)> = rows(
         work.path(),
-        test_sql!("SELECT blob_id FROM emails WHERE id = 'enterprise:report@enterprise.example'"),
+        test_sql!(
+            "SELECT blake3 FROM email_blobs WHERE email_id = 'enterprise:report@enterprise.example'"
+        ),
     )
     .await;
     let db = RawDb::open(&work.path().join("e.doltlite_db"))
@@ -521,14 +523,9 @@ async fn images_mail_kept_aside_are_stored_and_drawn() {
     assert_eq!(summary.emails_missing_attachments, 0, "{summary:?}");
 
     let db_path = work.path().join("e.doltlite_db");
-    let store = open(
-        &db_path_for(&db_path),
-        "star-trek-mbox",
-        RawRange::cold(),
-        &[],
-    )
-    .expect("open")
-    .expect("a committed store");
+    let store = open(&db_path_for(&db_path), RawRange::cold(), &[])
+        .expect("open")
+        .expect("a committed store");
     let (docs, _) = super::jmap_mbox::render_paged(
         &store,
         PageSize {

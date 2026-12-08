@@ -77,7 +77,9 @@ use datalib_schema::providers::Provider;
 /// v18: a project's description, instructions and files have no `author`:
 ///     their headings name no one.
 /// v19: an image on another host a message loads is named by its key.
-pub const RENDER_VERSION: u32 = 19;
+/// v20: each chat's render unit is its raw key, not its document uuid.
+/// v21: an organization no project is in is named, not called by its uuid.
+pub const RENDER_VERSION: u32 = 21;
 
 pub const SOURCE_LABEL: &str = "Claude";
 
@@ -512,7 +514,7 @@ fn build_chat(
     let containers = org.into_iter().chain(project).collect();
     NormalizedChat {
         named_after: Vec::new(),
-        id: chat_uuid.clone(),
+        id: conv_uuid.clone(),
         containers,
         filed_under: Vec::new(),
         chat_uuid: chat_uuid.clone(),
@@ -553,24 +555,20 @@ fn source_url(raw: &Value, id: &str) -> String {
 /// of is emitted once ([`containers`]).
 fn project_node(source_id: &str, project_uuid: &str, name: Option<String>) -> DataNodeRow {
     let id = ids::project(source_id, project_uuid);
-    DataNodeRow::new("", id.uuid, source_id, project_profile().chat_kind)
+    DataNodeRow::new(id.uuid, source_id, project_profile().chat_kind)
         .named(name)
         .upstream(id.entity_kind, id.natural_key, None)
-        .read_together()
         .place()
-        .owning_itself()
 }
 
 /// The organization a conversation or a project is in: a place a person
-/// switches to on claude.ai. It owns itself and is emitted once
-/// ([`containers`]). An organization no row names is called by its uuid.
+/// switches to on claude.ai, emitted once ([`containers`]). An organization no row names is called by its uuid.
 fn org_node(source_id: &str, org_uuid: &str, name: Option<String>) -> DataNodeRow {
     let id = ids::organization(source_id, org_uuid);
-    DataNodeRow::new("", id.uuid, source_id, crate::kinds::ORGANIZATION)
+    DataNodeRow::new(id.uuid, source_id, crate::kinds::ORGANIZATION)
         .named(Some(name.unwrap_or_else(|| org_uuid.to_string())))
         .upstream(id.entity_kind, id.natural_key, None)
         .place()
-        .owning_itself()
 }
 
 /// The render unit the organizations and the projects with no page are
@@ -710,7 +708,7 @@ fn build_project_page(
     }
     NormalizedChat {
         named_after: Vec::new(),
-        id: page_uuid.clone(),
+        id: project_uuid.clone(),
         containers: project
             .org_uuid
             .as_deref()
@@ -1620,30 +1618,21 @@ mod tree_tests {
         .unwrap();
         let project = ids::project("cl", "p1").uuid;
         let doc = |uuid: &str| docs.iter().find(|d| d.document_uuid == uuid).unwrap();
-        let roles = |n: &DataNodeRow| (n.parent_uuid.clone(), n.read_together, n.is_place);
+        let roles = |n: &DataNodeRow| (n.parent_uuid.clone(), n.is_place);
 
-        let page = doc(&project);
-        let [page_node] = page.data_nodes.as_slice() else {
-            panic!("{:?}", page.data_nodes)
-        };
-        assert_eq!(roles(page_node), (None, true, true));
+        let page_node = &doc(&project).own_node().unwrap();
+        assert_eq!(roles(page_node), (None, true));
 
-        // The page owns the project's node; a conversation in it only
+        // The page's row is the project's node; a conversation in it only
         // points there.
-        let in_project = doc(&ids::conversation("cl", "c1").uuid);
-        let [chat] = in_project.data_nodes.as_slice() else {
-            panic!("{:?}", in_project.data_nodes)
-        };
-        assert_eq!(roles(chat), (Some(project.clone()), true, false));
+        let chat = doc(&ids::conversation("cl", "c1").uuid).own_node().unwrap();
+        assert_eq!(roles(&chat), (Some(project.clone()), false));
 
         // A project the store holds no row of has no page: the conversation
         // only points at it, and it is emitted once, with no name.
-        let in_unstored = doc(&ids::conversation("cl", "c3").uuid);
         let unstored = ids::project("cl", "p2").uuid;
-        let [chat] = in_unstored.data_nodes.as_slice() else {
-            panic!("{:?}", in_unstored.data_nodes)
-        };
-        assert_eq!(roles(chat), (Some(unstored.clone()), true, false));
+        let chat = doc(&ids::conversation("cl", "c3").uuid).own_node().unwrap();
+        assert_eq!(roles(&chat), (Some(unstored.clone()), false));
         let parsed = ParsedExport {
             conversation_projects: vec![("p1".into(), None), ("p2".into(), None)],
             ..parsed
@@ -1653,7 +1642,6 @@ mod tree_tests {
             .unwrap_or_else(|n| panic!("{n:?}"));
         assert_eq!(above.uuid, unstored);
         assert_eq!(roles(&above), roles(page_node));
-        assert!(above.owns_itself());
         assert_eq!(
             (above.kind.as_str(), above.name.as_deref()),
             (page_node.kind.as_str(), None)
@@ -1666,10 +1654,7 @@ mod tree_tests {
             (page_node.upstream_entity_kind.as_deref(), Some("p2"))
         );
 
-        let alone = doc(&ids::conversation("cl", "c2").uuid);
-        let [chat] = alone.data_nodes.as_slice() else {
-            panic!("{:?}", alone.data_nodes)
-        };
-        assert_eq!(roles(chat), (None, true, true));
+        let chat = doc(&ids::conversation("cl", "c2").uuid).own_node().unwrap();
+        assert_eq!(roles(&chat), (None, true));
     }
 }

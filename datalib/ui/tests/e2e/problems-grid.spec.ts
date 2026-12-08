@@ -167,7 +167,7 @@ test("a Document chip names its document and opens it beside the grid", async ({
     problem_uuid,
     async (row) => {
       const chip = row.locator('[col-id="document_ref"] a.chip[data-doc]');
-      await expect(chip).toHaveAttribute("data-doc", `datalib:doc/${document_uuid}`, {
+      await expect(chip).toHaveAttribute("data-doc", `datalib:node/${document_uuid}`, {
         timeout: 3_000,
       });
       await expect(chip).not.toContainText(document_uuid!);

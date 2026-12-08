@@ -460,6 +460,8 @@ pub fn derive_raw_table(input: TokenStream) -> TokenStream {
 struct IndexSpec {
     name: String,
     columns: Vec<String>,
+    /// Covers only the rows whose first column is not NULL (`filled_index`).
+    only_filled: bool,
 }
 
 fn parse_raw_table_attrs(
@@ -525,7 +527,11 @@ fn parse_index_spec(lit: &LitStr) -> syn::Result<IndexSpec> {
             "index spec must name an index and at least one column",
         ));
     }
-    Ok(IndexSpec { name, columns })
+    Ok(IndexSpec {
+        name,
+        columns,
+        only_filled: false,
+    })
 }
 
 fn expand_raw_table(input: DeriveInput) -> syn::Result<TokenStream2> {
@@ -754,7 +760,7 @@ pub fn derive_cas_edge_row(input: TokenStream) -> TokenStream {
 
 fn expand_cas_edge_row(input: DeriveInput) -> syn::Result<TokenStream2> {
     let struct_name = input.ident.clone();
-    let table = parse_cas_edge_table_attr(&input.attrs, &struct_name)?;
+    let (table, owning_index) = parse_cas_edge_table_attr(&input.attrs, &struct_name)?;
     let fields = collect_named_fields(&input)?;
     if fields.len() != 4 {
         return Err(syn::Error::new_spanned(
@@ -816,6 +822,19 @@ fn expand_cas_edge_row(input: DeriveInput) -> syn::Result<TokenStream2> {
     let table_lit = LitStr::new(&table, proc_macro2::Span::call_site());
     let owning_lit = LitStr::new(&owning_name, proc_macro2::Span::call_site());
     let ref_lit = LitStr::new(&ref_name, proc_macro2::Span::call_site());
+    let by_ref_lit = LitStr::new(
+        &format!("{table}_by_{ref_name}"),
+        proc_macro2::Span::call_site(),
+    );
+    let by_owning = if owning_index {
+        let lit = LitStr::new(
+            &format!("{table}_by_{owning_name}"),
+            proc_macro2::Span::call_site(),
+        );
+        quote! { ::std::option::Option::Some(#lit) }
+    } else {
+        quote! { ::std::option::Option::None }
+    };
 
     Ok(quote! {
         impl ::datalib_etl::bulk::BulkUpsertable for #struct_name {
@@ -849,28 +868,42 @@ fn expand_cas_edge_row(input: DeriveInput) -> syn::Result<TokenStream2> {
         impl ::datalib_etl::blob_cas::CasEdgeRow for #struct_name {
             const OWNING_COLUMN: &'static str = #owning_lit;
             const REF_COLUMN: &'static str = #ref_lit;
+            const BY_OWNING_INDEX: ::std::option::Option<&'static str> = #by_owning;
+            const BY_REF_INDEX: &'static str = #by_ref_lit;
         }
     })
 }
 
-fn parse_cas_edge_table_attr(attrs: &[Attribute], struct_name: &Ident) -> syn::Result<String> {
+/// The table, and whether the owning column gets an index.
+fn parse_cas_edge_table_attr(
+    attrs: &[Attribute],
+    struct_name: &Ident,
+) -> syn::Result<(String, bool)> {
     for attr in attrs {
         if !attr.path().is_ident("cas_edge_row") {
             continue;
         }
         let mut table: Option<String> = None;
+        let mut owning_index = true;
         attr.parse_nested_meta(|meta| {
             if meta.path.is_ident("table") {
                 let lit: LitStr = meta.value()?.parse()?;
                 table = Some(lit.value());
                 Ok(())
+            } else if meta.path.is_ident("owning_index") {
+                let lit: syn::LitBool = meta.value()?.parse()?;
+                owning_index = lit.value;
+                Ok(())
             } else {
-                Err(meta.error("unknown #[cas_edge_row(...)] key; supported keys: `table`"))
+                Err(meta.error(
+                    "unknown #[cas_edge_row(...)] key; supported keys: `table`, `owning_index`",
+                ))
             }
         })?;
-        return table.ok_or_else(|| {
+        let table = table.ok_or_else(|| {
             syn::Error::new_spanned(attr, "#[cas_edge_row(table = \"...\")] is required")
-        });
+        })?;
+        return Ok((table, owning_index));
     }
     Err(syn::Error::new_spanned(
         struct_name,
@@ -891,7 +924,7 @@ fn is_option_string(ty: &Type) -> bool {
 /// Derive the portable `CREATE TABLE` surface (`DDL` + `TABLES` +
 /// `COLUMNS` module consts) for a hand-written *presentation* row
 /// struct — the denormalized tables that back the grid / UI
-/// (`grid_rows`, `edges`, `documents`).
+/// (`datalib_nodes`, `edges`, `documents`).
 #[proc_macro_derive(PortableTable, attributes(portable_table, col, derived))]
 pub fn derive_portable_table(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
@@ -1031,9 +1064,14 @@ fn expand_portable_table(input: DeriveInput) -> syn::Result<TokenStream2> {
                 ),
             ));
         }
+        let only_filled = if ix.only_filled {
+            format!(" WHERE {} IS NOT NULL", ix.columns[0])
+        } else {
+            String::new()
+        };
         index_ddl_lits.push(LitStr::new(
             &format!(
-                "CREATE INDEX IF NOT EXISTS {name} ON {table}({cols})",
+                "CREATE INDEX IF NOT EXISTS {name} ON {table}({cols}){only_filled}",
                 name = ix.name,
                 cols = ix.columns.join(", "),
             ),
@@ -1182,13 +1220,21 @@ fn parse_portable_table_attr(
                 let spec = parse_index_spec(&lit)?;
                 indexes.push((lit, spec));
                 Ok(())
+            } else if meta.path.is_ident("filled_index") {
+                let lit: LitStr = meta.value()?.parse()?;
+                let spec = IndexSpec {
+                    only_filled: true,
+                    ..parse_index_spec(&lit)?
+                };
+                indexes.push((lit, spec));
+                Ok(())
             } else if meta.path.is_ident("search") {
                 search = Some(portable_search::parse_table_search(&meta)?);
                 Ok(())
             } else {
                 Err(meta.error(
                     "unknown #[portable_table(...)] key; supported keys: `table`, `primary_key`, \
-                     `index`, `search`",
+                     `index`, `filled_index`, `search`",
                 ))
             }
         })?;

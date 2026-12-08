@@ -15,8 +15,8 @@ use datalib_etl_render::section::Section;
 use datalib_etl_render::title::Title;
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::edges::EdgeRow;
-use datalib_schema::grid_rows::GridRow;
 use datalib_schema::kinds::Kind;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
@@ -93,15 +93,8 @@ fn render_one(
         &event.calendar_upstream_id,
         profile.account.clone(),
     ));
-    let data_nodes = vec![own_node(event, source_id).under(&in_calendar)];
-    let row = build_grid_row(
-        profile,
-        event,
-        source_id,
-        start,
-        &in_calendar,
-        &mut problems,
-    );
+    let own = own_node(event, source_id).under(&in_calendar);
+    let row = build_datalib_node(profile, event, source_id, start, &own, &mut problems);
     Ok(RenderedDocument {
         text_hash_blake3: None,
         document_uuid: uuid.clone(),
@@ -113,9 +106,9 @@ fn render_one(
         sections,
         edges: edges(event),
         contact: None,
-        data_nodes,
         filings: Vec::new(),
         photos: Vec::new(),
+        images: Vec::new(),
         problems,
         front,
     })
@@ -455,18 +448,17 @@ fn render_markdown(
     vec![Section::unkeyed(fm), Section::keyed(uuid, out)]
 }
 
-fn build_grid_row(
+fn build_datalib_node(
     profile: &CalendarRenderProfile,
     event: &NormalizedEvent,
     source_id: &str,
     start: Option<String>,
-    at: &Lineage,
+    own: &DataNodeRow,
     problems: &mut Vec<ProblemRow>,
-) -> Option<GridRow> {
+) -> Option<DatalibNode> {
     // What the event is, when and where, and what it says, before the
     // calendar and the guest list, which fill a cell with addresses.
-    let title = title_of(event).to_string();
-    let mut text: Vec<String> = vec![title.clone()];
+    let mut text: Vec<String> = vec![title_of(event).to_string()];
     text.extend(when_line(event));
     text.extend(repeats_lines(event));
     text.extend(event.location.clone());
@@ -487,10 +479,9 @@ fn build_grid_row(
             .filter_map(|a| person_line(a.person.name.as_deref(), a.person.email.as_deref())),
     );
 
-    GridRow::builder()
-        .uuid(event.event_uuid.clone())
+    DatalibNode::builder()
+        .node(own)
         .provider(profile.provider)
-        .kind(kind_of(event))
         .source_label(profile.source_label.clone())
         .is_document(true)
         .item_count(Some(1))
@@ -516,13 +507,9 @@ fn build_grid_row(
                 .and_then(Handle::email)
                 .map(|h| h.as_str().to_string()),
         )
-        .name(Some(title))
         .body(text.join("\n"))
         .source_url(event.source_url.clone())
-        .upstream_id(Some(event.upstream_id.clone()))
-        .upstream_entity_kind(Some(event.upstream_entity_kind.to_string()))
         .document_uuid(Some(event.event_uuid.clone()))
-        .lineage(at)
         .build_or_record(
             source_id,
             &event.event_uuid,
@@ -531,9 +518,8 @@ fn build_grid_row(
         )
 }
 
-/// A calendar, a place keyed by upstream's id for it. It owns itself: a
-/// source emits each of its calendars once, and an event only says it
-/// sits there.
+/// A calendar, a place keyed by upstream's id for it. A source emits each
+/// of its calendars once, and an event only says it sits there.
 pub fn calendar_node(
     source_id: &str,
     uuid: &str,
@@ -542,21 +528,19 @@ pub fn calendar_node(
     upstream_id: &str,
     account: Option<String>,
 ) -> DataNodeRow {
-    DataNodeRow::new("", uuid, source_id, crate::kinds::CALENDAR)
+    DataNodeRow::new(uuid, source_id, crate::kinds::CALENDAR)
         .named(Some(label.to_string()))
         .upstream(entity_kind, upstream_id.to_string(), account)
         .place()
-        .owning_itself()
 }
 
-/// The event, read on its own. A changed occurrence sits in the calendar
+/// The event's own node. A changed occurrence sits in the calendar
 /// beside its series, which it links.
 fn own_node(event: &NormalizedEvent, source_id: &str) -> DataNodeRow {
     let md = &event.event_uuid;
-    DataNodeRow::new(md, md, source_id, kind_of(event))
+    DataNodeRow::new(md, source_id, kind_of(event))
         .named(Some(title_of(event).to_string()))
         .upstream(event.upstream_entity_kind, event.upstream_id.clone(), None)
-        .read_together()
 }
 
 /// A series points at each of its changed occurrences, and an occurrence
@@ -777,35 +761,18 @@ mod tests {
         }
     }
 
-    /// An event is read on its own inside its calendar, a place keyed by
+    /// An event is a document inside its calendar, a place keyed by
     /// upstream's id for it; the series link stays a link, not a reply.
     #[test]
     fn an_event_sits_in_its_calendar() {
         let doc = render_one(&profile(), &series(), "tng_calendar").unwrap();
-        type Node<'a> = (&'a str, Option<&'a str>, bool, bool, Option<&'a str>);
-        let data_nodes: Vec<Node<'_>> = doc
-            .data_nodes
-            .iter()
-            .map(|n| {
-                (
-                    n.uuid.as_str(),
-                    n.parent_uuid.as_deref(),
-                    n.is_place,
-                    n.read_together,
-                    n.upstream_id.as_deref(),
-                )
-            })
-            .collect();
         let cal = "33333333-3333-8333-8333-333333333333";
-        assert_eq!(
-            data_nodes,
-            vec![(SERIES, Some(cal), false, true, Some("bridge#staff"))],
-            "the event carries its own node alone; its calendar is emitted once"
-        );
         let row = &doc.rows[0];
+        assert_eq!(row.uuid, SERIES);
+        assert!(!row.is_place);
+        assert_eq!(row.upstream_id.as_deref(), Some("bridge#staff"));
         assert_eq!(row.parent_uuid.as_deref(), Some(cal));
         assert_eq!(row.place_uuid.as_deref(), Some(cal));
-        assert_eq!(row.read_uuid, None);
         assert!(doc
             .edges
             .iter()
@@ -979,16 +946,16 @@ mod tests {
     }
 
     #[test]
-    fn the_grid_row_sorts_by_when_the_event_happens() {
+    fn the_datalib_node_sorts_by_when_the_event_happens() {
         let mut problems = Vec::new();
         let start = resolve_start(&series(), "tng_calendar", &profile(), &mut problems);
         assert_eq!(start.as_deref(), Some("2026-01-05T09:00:00-08:00"));
-        let row = build_grid_row(
+        let row = build_datalib_node(
             &profile(),
             &series(),
             "tng_calendar",
             start,
-            &Lineage::top(),
+            &own_node(&series(), "tng_calendar"),
             &mut problems,
         )
         .expect("valid row");
@@ -1050,12 +1017,12 @@ mod tests {
         event.location = None;
         event.description = None;
         let mut problems = Vec::new();
-        let row = build_grid_row(
+        let row = build_datalib_node(
             &profile(),
             &event,
             "tng_calendar",
             None,
-            &Lineage::top(),
+            &own_node(&event, "tng_calendar"),
             &mut problems,
         )
         .expect("valid row");

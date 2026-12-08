@@ -129,14 +129,16 @@ const ROW_COUNT_ONLY_STEPS: &[(&str, &str)] = &[
 ///   Linear's lists of people, teams, states, labels, statuses and
 ///   initiatives are the same: read whole whatever projects are chosen.
 ///   So are Discord's channels, threads and roles of a server, whatever
-///   channels are chosen.
+///   channels are chosen, and Slack's custom emoji, every one the
+///   workspace has. The bake's config sets `custom_emoji = false`; the
+///   counts keep the emoji out of the golden should it come back on.
 /// - A sensor series (`airvisual_samples`, `garmin_daily`) is thousands
 ///   of rows whose values the provider's own fixtures pin; here the
 ///   count says the step read the files, and the rendered plots say
 ///   what it made of them.
 /// - `render_inputs`, `sections`, `drawings` and the agent transcripts'
 ///   `records` repeat, row by row, what the documents' `.md` snapshots, the
-///   `index_text` snapshots and `grid_rows` beside them already show.
+///   `index_text` snapshots and `datalib_nodes` beside them already show.
 ///
 /// Notion's `tree` and `listed_pages` are the first kind, and the one
 /// pair here that is also a tripwire. A roots source walks down from its
@@ -152,6 +154,10 @@ const ROW_COUNT_ONLY_TABLES: &[(&str, &str)] = &[
     ("tiny-slack", "channels_bookkeeping"),
     ("tiny-slack", "users"),
     ("tiny-slack", "users_bookkeeping"),
+    ("tiny-slack", "custom_emoji"),
+    ("tiny-slack", "custom_emoji_bookkeeping"),
+    ("tiny-slack", "custom_emoji_images"),
+    ("tiny-slack", "custom_emoji_images_bookkeeping"),
     ("linear", "users"),
     ("linear", "users_bookkeeping"),
     ("linear", "teams"),
@@ -389,6 +395,7 @@ fn manual_e2e_live_sync_golden() {
     // upgrade: the stores the last bake left, laid over this one's data.
     let curated_src = src_config.with_file_name(datalib_contacts::CURATED_DIR);
     datalib_curated_overlay::copy_in(&curated_src, &data_root);
+    copy_sources_in(&src_config.with_file_name(SOURCES_DIR), &data_root);
 
     let now = "2026-05-21T18:00:00Z";
     let run1 = run_pipeline(&bin, &cfg_path, &run_root, now, &["sync"]);
@@ -421,8 +428,8 @@ fn manual_e2e_live_sync_golden() {
         assert_snapshot!("run_summary_steps", step_id_list(&summary1));
     });
 
-    // Layout invariant: data_root is a flat set of group dirs plus the one
-    // reserved `system/` dir — never the old top-level `raw/` or
+    // Layout invariant: data_root is a flat set of group dirs plus
+    // `system/`, `datalib_curated/` and `sources/` — never the old top-level `raw/` or
     // `rendered_md/`, and the aggregate index DB lives under the
     // `unified_grid_and_search_index` group. Guards against a regression to the
     // pre-grouping layout.
@@ -451,13 +458,16 @@ fn manual_e2e_live_sync_golden() {
     // `ingest/`, `render_markdown/`, a time-series source's
     // `render_time_series/` and the time-series index's `time_series_index/`.
     // `system/` and the grid and search index are skipped, and so is
-    // `datalib_curated/`, which is no group: it is checked below.
+    // `datalib_curated/`, which is no group: it is checked below, and
+    // `sources/`, the files the root reads.
     let mut stanzas: Vec<String> = std::fs::read_dir(&data_root)
         .expect("read data_root")
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|name| name != "system" && name != datalib_contacts::CURATED_DIR)
+        .filter(|name| {
+            name != "system" && name != datalib_contacts::CURATED_DIR && name != SOURCES_DIR
+        })
         .collect();
     stanzas.sort();
 
@@ -506,7 +516,7 @@ fn manual_e2e_live_sync_golden() {
     });
 
     // The search terms: what each row answers to when an id or a handle is
-    // pasted into the search. Derived from `grid_rows`, so a change here
+    // pasted into the search. Derived from `datalib_nodes`, so a change here
     // with no change above is a change in the derivation.
     insta::with_settings!({
         snapshot_path => snap_base().join("unified_grid_and_search_index").display().to_string(),
@@ -1415,9 +1425,62 @@ fn upgraded_config(path: &Path, text: String, write_back: bool) -> String {
     up.text
 }
 
+/// The data dir's folder of the files the file-based sources read, which
+/// `dag.toml` names relative to the library (`sources/takeout`), as a
+/// person's config would (docs/dev/config_model.md §"Paths: relative to the
+/// library").
+const SOURCES_DIR: &str = "sources";
+
+/// Every `path` the config names that does not resolve under the root: an
+/// absolute one, or one under `~`.
+fn paths_outside_the_root(v: &toml::Value) -> Vec<String> {
+    match v {
+        toml::Value::Table(t) => t
+            .iter()
+            .flat_map(|(k, v)| match v.as_str() {
+                Some(p) if k == "path" && (p.starts_with('/') || p.starts_with('~')) => {
+                    vec![p.to_string()]
+                }
+                _ => paths_outside_the_root(v),
+            })
+            .collect(),
+        toml::Value::Array(a) => a.iter().flat_map(paths_outside_the_root).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Copies the data dir's `sources/` into the root, so the bake reads the
+/// files of the checkout `DATALIB_MANUAL_E2E_DIR` names and no other. On a
+/// mac each copy is a clone, which takes no disk.
+fn copy_sources_in(src: &Path, data_root: &Path) {
+    assert!(
+        src.is_dir(),
+        "no {}: the files the config's file-based sources read are kept there",
+        src.display()
+    );
+    let dst = data_root.join(SOURCES_DIR);
+    for entry in WalkDir::new(src) {
+        let entry = entry.expect("walk sources/");
+        let to = dst.join(entry.path().strip_prefix(src).expect("under sources/"));
+        if entry.file_type().is_dir() {
+            std::fs::create_dir_all(&to).expect("make a sources/ folder");
+        } else {
+            std::fs::copy(entry.path(), &to)
+                .unwrap_or_else(|e| panic!("copy {}: {e}", entry.path().display()));
+        }
+    }
+}
+
 fn rewrite_config(text: &str) -> String {
     let mut doc: toml::Table = toml::from_str(text).expect("parse config toml");
     doc.remove("data_root");
+    let outside = paths_outside_the_root(&toml::Value::Table(doc.clone()));
+    assert!(
+        outside.is_empty(),
+        "the config names files outside the library, so the bake would read \
+         whatever is there rather than this data dir's {SOURCES_DIR}/: {outside:?}. \
+         Name them relative to the library ({SOURCES_DIR}/…)."
+    );
 
     // A step's id is `<group>/<function>`; its provider is the group's `type`.
     let slack_groups: Vec<String> = doc

@@ -1,20 +1,21 @@
 //! One note as its document and its grid row.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use datalib_etl_markdown::ingest::schema_raw::MarkdownFileRow;
-use datalib_etl_render::file_link::file_link;
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{close_open_blocks, md_code_block};
 use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
 use datalib_etl_render::title::Title;
 use datalib_id::{IdNamespace, Identity};
-use datalib_schema::data_nodes::DataNodeRow;
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::data_nodes::{DataNodeRow, Lineage};
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
+use datalib_schema::row_images::RowImage;
+use datalib_uri::file_link;
 
 use super::headings;
 use super::links::{rewrite, Vault};
@@ -26,6 +27,7 @@ pub const SOURCE_LABEL: &str = "Markdown";
 /// The `entity_kind` of a note's id. Unlike [`crate::kinds::NOTE`], which is the
 /// grid's label and may be reworded, this is part of the uuid.
 pub const ENTITY_KIND_NOTE: &str = "note";
+pub const ENTITY_KIND_FOLDER: &str = "folder";
 
 /// A note is its path under the scan root, so the id is minted from the
 /// path and carries no stamp: an edit moves the file's mtime, and must
@@ -41,36 +43,91 @@ pub fn note_id(source_id: &str, rel_path: &str) -> Identity {
     )
 }
 
-/// The note's text, a section for what comes before its first heading and
-/// one for each heading on, each drawn alone with its links pointed at
-/// what they name. A heading's section is boxed under its uuid
-/// ([`headings::section_id`]), so a link to the heading opens the page there.
-fn body_sections(source_id: &str, rel_path: &str, body: &str, vault: &Vault) -> Vec<Section> {
+/// A folder under the scan root, by its path there (`Bridge/Ops`).
+pub fn folder_id(source_id: &str, rel_path: &str) -> Identity {
+    Identity::mint(
+        IdNamespace::Markdown,
+        source_id,
+        None,
+        ENTITY_KIND_FOLDER,
+        rel_path.to_string(),
+        None,
+    )
+}
+
+/// Every folder a note is in, each a place under the one above it.
+pub fn folder_nodes(source_id: &str, note_paths: &[String]) -> Vec<DataNodeRow> {
+    let folders = datalib_etl_files::folders::above(note_paths.iter().map(String::as_str));
+    datalib_etl_render::folders::nodes(source_id, &folders, &|p| folder_id(source_id, p))
+}
+
+/// A note's text cut at its headings: a section for what comes before
+/// its first heading and one for each heading on, each drawn alone with
+/// its links pointed at what they name; a row for each heading, in the
+/// note; and the images the links name, by their BLAKE3.
+#[derive(Default)]
+struct Body {
+    sections: Vec<Section>,
+    headings: Vec<DatalibNode>,
+    images: BTreeSet<String>,
+}
+
+/// The note's [`Body`]. A heading's section is boxed under its row's
+/// uuid ([`headings::section_id`]), so a link to the heading opens the
+/// note there.
+fn cut_body(
+    source_id: &str,
+    note: &MarkdownFileRow,
+    body: &str,
+    in_note: &Lineage,
+    vault: &Vault,
+    problems: &mut Vec<ProblemRow>,
+) -> Body {
     let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut out = Body::default();
     let pieces = headings::cut(body);
     let last = pieces.len().saturating_sub(1);
-    pieces
-        .into_iter()
-        .enumerate()
-        .filter(|(_, (_, text))| !text.trim().is_empty())
-        .map(|(i, (heading, text))| {
-            let drawn = close_open_blocks(&rewrite(text.trim_end(), rel_path, vault));
-            match heading {
-                None if i == last => Section::unkeyed(format!("{drawn}\n")),
-                None => Section::unkeyed(format!("{drawn}\n\n")),
-                Some(key) => {
-                    let nth = seen.entry(key.clone()).or_default();
-                    *nth += 1;
-                    let id = headings::section_id(source_id, rel_path, &key, *nth);
-                    Section::boxed(
-                        &id.uuid,
-                        msg_class(PROVIDER, &[PAGE_PART]),
-                        &format!("{drawn}\n"),
-                    )
-                }
+    for (i, (heading, text)) in pieces.into_iter().enumerate() {
+        if text.trim().is_empty() {
+            continue;
+        }
+        let drawn = rewrite(text.trim_end(), &note.id, vault);
+        out.images.extend(drawn.images);
+        let drawn = close_open_blocks(&drawn.text);
+        let section = match heading {
+            None if i == last => Section::unkeyed(format!("{drawn}\n")),
+            None => Section::unkeyed(format!("{drawn}\n\n")),
+            Some(key) => {
+                let nth = seen.entry(key.clone()).or_default();
+                *nth += 1;
+                let id = headings::section_id(source_id, &note.id, &key, *nth);
+                let index = out.headings.len() + 1;
+                let node = DataNodeRow::new(&id.uuid, source_id, crate::kinds::HEADING)
+                    .named(headings::title(text).map(str::to_string))
+                    .upstream(id.entity_kind, id.natural_key.clone(), None)
+                    .sort_key(format!("{index:010}"))
+                    .under(in_note);
+                out.headings.extend(
+                    DatalibNode::builder()
+                        .node(&node)
+                        .provider(PROVIDER)
+                        .source_label(SOURCE_LABEL)
+                        .modified_at(note.modified_at.clone())
+                        .message_index(Some(index as i64))
+                        .body(text.trim_end().to_string())
+                        .document_uuid(in_note.parent_uuid.clone())
+                        .build_or_record(source_id, &note.id, RENDER_VERSION, problems),
+                );
+                Section::boxed(
+                    &id.uuid,
+                    msg_class(PROVIDER, &[PAGE_PART]),
+                    &format!("{drawn}\n"),
+                )
             }
-        })
-        .collect()
+        };
+        out.sections.push(section);
+    }
+    out
 }
 
 /// The name a person knows a note by: its file name without `.md`, the
@@ -149,28 +206,43 @@ pub fn render_note(
             md_code_block("yaml", p)
         )));
     }
-    sections.extend(body_sections(source_id, &note.id, body.trim_end(), vault));
-
     let mut problems: Vec<ProblemRow> = Vec::new();
-    let row = GridRow::builder()
-        .uuid(id.uuid.clone())
+    let at = datalib_etl_render::folders::of_file(&note.id, &|p| folder_id(source_id, p));
+    let node = DataNodeRow::new(&id.uuid, source_id, crate::kinds::NOTE)
+        .named(Some(title.clone()))
+        .upstream(id.entity_kind, id.natural_key.clone(), None)
+        .under(&at);
+    let body = cut_body(
+        source_id,
+        note,
+        body.trim_end(),
+        &at.below(&node),
+        vault,
+        &mut problems,
+    );
+    sections.extend(body.sections);
+    let images = body
+        .images
+        .into_iter()
+        .map(|blake3| RowImage {
+            row_uuid: id.uuid.clone(),
+            blake3,
+            blob_step: vault.blob_step().to_string(),
+            part_of: None,
+        })
+        .collect();
+
+    let row = DatalibNode::builder()
+        .node(&node)
         .provider(PROVIDER)
-        .kind(crate::kinds::NOTE)
         .source_label(SOURCE_LABEL)
         .is_document(true)
         .item_count(Some(1))
         .modified_at(note.modified_at.clone())
-        .name(Some(title.clone()))
         .body(format!("{title}\n{}", note.text))
         .source_url(url)
-        .upstream_id(Some(id.natural_key.clone()))
-        .upstream_entity_kind(Some(id.entity_kind.to_string()))
         .document_uuid(Some(id.uuid.clone()))
         .build_or_record(source_id, &note.id, RENDER_VERSION, &mut problems);
-    let node = DataNodeRow::new(&id.uuid, &id.uuid, source_id, crate::kinds::NOTE)
-        .named(Some(title))
-        .upstream(id.entity_kind, id.natural_key.clone(), None)
-        .read_together();
 
     RenderedDocument {
         text_hash_blake3: None,
@@ -179,14 +251,14 @@ pub fn render_note(
         upstream_cursor: None,
         render_unit_key: Some(note.id.clone()),
         render_version: RENDER_VERSION,
-        rows: row.into_iter().collect(),
+        rows: row.into_iter().chain(body.headings).collect(),
         sections,
         front,
         edges: Vec::new(),
         contact: None,
-        data_nodes: vec![node],
         filings: Vec::new(),
         photos: Vec::new(),
+        images,
         problems,
     }
 }
@@ -272,6 +344,42 @@ mod tests {
         );
     }
 
+    /// A vault's folders are levels of the Library tree: each folder a
+    /// place under the one above it, and a note in its folder. A note at
+    /// the vault's top sits at the top.
+    #[test]
+    fn a_note_sits_in_its_folder_and_each_folder_in_its_parent() {
+        let paths = [
+            "Captain's log.md",
+            "Crew/Away team/Data.md",
+            "Crew/Riker.md",
+        ]
+        .map(String::from);
+        let folders: Vec<(Option<String>, Option<String>)> = folder_nodes("notes", &paths)
+            .into_iter()
+            .map(|n| {
+                assert!(n.is_place && n.kind == datalib_etl_render::kinds::FOLDER);
+                assert_eq!(n.place_uuid, n.parent_uuid);
+                (n.name, n.parent_uuid)
+            })
+            .collect();
+        let id = |p: &str| Some(folder_id("notes", p).uuid);
+        assert_eq!(
+            folders,
+            [
+                (Some("Crew".to_string()), None),
+                (Some("Away team".to_string()), id("Crew")),
+            ]
+        );
+
+        let data = render_note("notes", &note(&paths[1], "x"), None, &Vault::default());
+        let row = &data.rows[0];
+        assert_eq!(row.parent_uuid, id("Crew/Away team"));
+        assert_eq!(row.place_uuid, id("Crew/Away team"));
+        let log = render_note("notes", &note(&paths[0], "x"), None, &Vault::default());
+        assert_eq!(log.rows[0].parent_uuid, None);
+    }
+
     /// An edit moves the mtime; the note's id must not move with it.
     #[test]
     fn a_note_is_its_path_whatever_it_says_or_when() {
@@ -284,6 +392,41 @@ mod tests {
             a.document_uuid,
             render_note("notes", &note("Log.md", "one"), None, &Vault::default()).document_uuid
         );
+    }
+
+    /// A note carries each image its links name, once, under its own row,
+    /// by the BLAKE3 its bytes are kept under; an image whose bytes are
+    /// not held, and a note it links to, are not carried.
+    #[test]
+    fn a_note_carries_the_images_it_names() {
+        let vault = Vault::new(
+            "notes",
+            "notes/ingest",
+            ["Crew/Data/Spot.md"],
+            [
+                ("Attachments/spot.png", Some("5907")),
+                ("Attachments/lost.png", None),
+            ],
+        );
+        let log = render_note(
+            "notes",
+            &note(
+                "Captain's log.md",
+                "![[spot.png]]\n\n## Away team\n\n![Spot](Attachments/spot.png) ![[lost.png]] [[Spot]]\n",
+            ),
+            None,
+            &vault,
+        );
+        assert_eq!(
+            log.images,
+            [RowImage {
+                row_uuid: log.document_uuid.clone(),
+                blake3: "5907".to_string(),
+                blob_step: "notes/ingest".to_string(),
+                part_of: None,
+            }]
+        );
+        assert_eq!(log.rows[0].uuid, log.document_uuid);
     }
 
     /// A link to a heading must name a section the page it names has:
@@ -327,8 +470,68 @@ mod tests {
             &vault,
         );
         let link = join(&log.sections);
-        let target = format!("datalib:doc/{}#{}", core.document_uuid, keyed[0]);
+        let target = format!("datalib:node/{}", keyed[0]);
         assert!(link.contains(&format!("(<{target}>)")), "{link}");
+    }
+
+    /// A heading is a row in its note, named for its text, so the uuid a
+    /// link to it names is a node; text before the first heading is none.
+    #[test]
+    fn each_heading_is_a_row_in_its_note() {
+        let vault = Vault::new("notes", "notes/ingest", ["Bridge/Warp core.md"], []);
+        let core = render_note(
+            "notes",
+            &note(
+                "Bridge/Warp core.md",
+                "Holding at 98%.\n\n## Diagnostics\n\nAligned.\n\n# Repairs ##\n\nNone.\n",
+            ),
+            None,
+            &vault,
+        );
+        let keyed: Vec<&str> = core
+            .sections
+            .iter()
+            .filter_map(|s| s.uuid.as_deref())
+            .collect();
+        let headings: Vec<_> = core.rows[1..]
+            .iter()
+            .map(|r| {
+                (
+                    r.uuid.as_str(),
+                    r.kind.as_str(),
+                    r.name.as_deref(),
+                    r.message_index,
+                    r.parent_uuid.as_deref(),
+                    r.document_uuid.as_deref(),
+                    r.is_document,
+                )
+            })
+            .collect();
+        let doc = Some(core.document_uuid.as_str());
+        assert_eq!(
+            headings,
+            vec![
+                (
+                    keyed[0],
+                    "Heading",
+                    Some("Diagnostics"),
+                    Some(1),
+                    doc,
+                    doc,
+                    false
+                ),
+                (
+                    keyed[1],
+                    "Heading",
+                    Some("Repairs"),
+                    Some(2),
+                    doc,
+                    doc,
+                    false
+                ),
+            ]
+        );
+        assert!(core.problems.is_empty(), "{:?}", core.problems);
     }
 
     /// A tag the note leaves open is closed at the note's end, and the

@@ -9,10 +9,10 @@ pub mod kinds {
     include!("kinds.rs");
 }
 
-pub mod grid_rows {
-    include!("grid_rows.rs");
-    // Hand-written validating builder for the `GridRow` struct above.
-    include!("grid_rows_builder.rs");
+pub mod datalib_nodes {
+    include!("datalib_nodes.rs");
+    // Hand-written validating builder for the `DatalibNode` struct above.
+    include!("datalib_nodes_builder.rs");
 }
 
 pub mod plain_text {
@@ -27,12 +27,12 @@ pub mod data_nodes {
     include!("data_nodes.rs");
 }
 
-pub mod filings {
-    include!("filings.rs");
+pub mod node_filings {
+    include!("node_filings.rs");
 }
 
-pub mod rendered_nodes {
-    include!("rendered_nodes.rs");
+pub mod node_renders {
+    include!("node_renders.rs");
 }
 
 pub mod sections {
@@ -93,13 +93,17 @@ pub mod source_photos {
     include!("source_photos.rs");
 }
 
+pub mod row_images {
+    include!("row_images.rs");
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
-    fn grid_rows_table_present() {
-        assert_eq!(super::grid_rows::TABLES.len(), 1);
-        assert_eq!(super::grid_rows::DDL.len(), 1);
-        let (_, cols) = super::grid_rows::COLUMNS[0];
+    fn datalib_nodes_table_present() {
+        assert_eq!(super::datalib_nodes::TABLES.len(), 1);
+        assert_eq!(super::datalib_nodes::DDL.len(), 1);
+        let (_, cols) = super::datalib_nodes::COLUMNS[0];
         assert!(cols.contains(&"uuid"));
         assert!(cols.contains(&"document_uuid"));
         assert!(!cols.contains(&"channel"));

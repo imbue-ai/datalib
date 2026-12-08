@@ -299,7 +299,7 @@ pub struct ProblemRow {
         alias = "scope_key"
     )]
     pub scope_key: String,
-    /// The `grid_rows.uuid` the record has, or would have had; `None`
+    /// The `datalib_nodes.uuid` the record has, or would have had; `None`
     /// for a problem about the whole document or entity. With a
     /// markdown scope this is the section the document view can scroll
     /// to. On a fetch-stage row it is the row the raw entity is or
@@ -579,7 +579,7 @@ mod tests {
         let row = |field: &str, sample: &str| {
             ProblemRow::new(
                 "slack",
-                Stage::GridRow,
+                Stage::DatalibNode,
                 Scope::Markdown("md-1"),
                 Some("u-1"),
                 Outcome::Nulled,
@@ -632,7 +632,7 @@ mod tests {
             CountedBy::Download
         );
         assert_eq!(
-            CountedBy::of(Stage::GridRow, ScopeKind::Markdown, "md-1"),
+            CountedBy::of(Stage::DatalibNode, ScopeKind::Markdown, "md-1"),
             CountedBy::Render
         );
         assert_eq!(

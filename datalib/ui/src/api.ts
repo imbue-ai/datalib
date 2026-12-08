@@ -12,7 +12,7 @@ import type {
   JobKind,
   Network,
 } from "./generated/enums";
-import { ApiError, errorDetail, FailureError } from "./apiError";
+import { ApiError, errorDetail, FailureError, isNotNow } from "./apiError";
 import { pushToast } from "./toasts";
 
 // The closed vocabularies the server serializes are generated from the
@@ -72,7 +72,7 @@ export type SearchRow = {
   // *type*. Two Slack workspaces both say "Slack"; source_id is what
   // separates them.
   source: string;
-  // The `grid_rows.provider` tag behind `source` (`slack`, `claude`).
+  // The `datalib_nodes.provider` tag behind `source` (`slack`, `claude`).
   provider: string;
   // `source_id` resolved for the grid's Source column, by the applet
   // from the config: the group's name, led by the configured source's
@@ -106,9 +106,7 @@ export type SearchRow = {
   // Public URL for the row's source artifact (Slack permalink, LinkedIn
   // post, …); empty when none.
   source_url: string;
-  // For Notion rows: the page-level UUID the row belongs to. Empty otherwise.
-  notion_page_uuid: string;
-  // The upstream's own id for this entity (the grid_rows
+  // The upstream's own id for this entity (the datalib_nodes
   // `upstream_id` column); empty when the provider hasn't been
   // ported onto `datalib_id` yet. This is what "Copy source ID(s)"
   // copies, as opposed to `uuid` — ours resolves inside datalib, this
@@ -137,8 +135,8 @@ export type SearchRow = {
   // Rank score. Present when the row came from a ranked free-text
   // search; omitted for a query of structured terms alone.
   score?: number;
-  // Where opening the row goes: `datalib:doc/<page>#<section>` (`uri.ts`).
-  // Absent on a row with no rendered page.
+  // The row's own name, `datalib:node/<uuid>` (`uri.ts`), for an agent
+  // reading the rows; the grid opens a row by `RowsSpec.document`.
   link?: string;
 };
 
@@ -162,10 +160,9 @@ export type QueryEcho = {
 export type RowsSpec = {
   // The field that names a row.
   row_key: string;
-  // The document a selected row opens: the `datalib:doc` name in its
-  // `link` field where it has one (`uri.ts`), else the first of `fields`
-  // the row has a value in, at the section its `anchor` field names.
-  document: { fields: string[]; anchor: string; link?: string };
+  // The document a selected row opens: the first of `fields` the row has
+  // a value in, at the section its `anchor` field names.
+  document: { fields: string[]; anchor: string };
   // The search index ranks free text, best first; `like` matches a substring and keeps
   // the rows' order.
   free_text: "ranked" | "like";
@@ -234,7 +231,7 @@ export type EdgeOut = {
 /// `datalib_problems`; change both halves together.
 export type ProblemSeverity = "error" | "warning" | "info";
 export type ProblemStage =
-  "fetch" | "parse" | "render" | "grid_row" | "time_series" | "occurrences" | "run";
+  "fetch" | "parse" | "render" | "datalib_node" | "time_series" | "occurrences" | "embed" | "run";
 export type ProblemOutcome = "dropped" | "nulled" | "ok";
 export type ProblemReason =
   | "undeserializable"
@@ -253,7 +250,9 @@ export type ProblemReason =
   | "no_document"
   | "silent"
   | "network_refused"
-  | "noted";
+  | "noted"
+  | "no_picture"
+  | "not_decoded";
 
 /// One problem on a document, as the document view lists it above the
 /// body. Mirrors the applet's `DocProblem`.
@@ -434,7 +433,8 @@ export type TreeNodeAbout = {
   source_id: string;
   kind: string;
   name: string | null;
-  /// The document it is, or null for a node that is none.
+  /// The document it is or is in: its own uuid for a page, its page's
+  /// for a message; null for a node that is neither.
   document_uuid: string | null;
 };
 
@@ -726,7 +726,7 @@ async function getJson<T>(
     }
     if (!a.ok) {
       const err = new ApiError(url, a.status, errorDetail(a.body));
-      if (toast) pushToast(err.message);
+      if (toast) toastFailure(err);
       throw err;
     }
     return jsonBody<T>(url, a.type, a.body, toast);
@@ -750,10 +750,14 @@ async function getJson<T>(
       // ignore
     }
     const err = new ApiError(url, r.status, errorDetail(body));
-    if (toast) pushToast(err.message);
+    if (toast) toastFailure(err);
     throw err;
   }
   return jsonBody<T>(url, r.headers.get("Content-Type"), await r.text(), toast);
+}
+
+function toastFailure(err: ApiError): void {
+  pushToast(err.message, "error", null, isNotNow(err) ? "info" : "error");
 }
 
 // Only a body that says it is JSON is read as JSON: some same-origin
@@ -1476,8 +1480,8 @@ export type Identity = {
   label: string;
   icon?: string | null;
   detail?: string | null;
-  /// The group, step or document this names, as a chip's URI
-  /// (`datalib:group/slack`, `datalib:doc/<uuid>`), when the viewer should
+  /// The group, step or node this names, as a chip's URI
+  /// (`datalib:group/slack`, `datalib:node/<uuid>`), when the viewer should
   /// draw it as a chip it can open.
   entity?: string | null;
 };

@@ -99,6 +99,7 @@ has the parameters.
 | `GET /search/keys`, `GET /search/values?key=&typed=&q=` | every key the search takes, and the values one takes |
 | `GET /docs` | the documents |
 | `GET /doc/{document_uuid}` | one document (`/chat/{document_uuid}`, its first name, answers the same): its markdown as `body`, or with `?pieces=true` as `pieces`, each message its own, and what the index knows of it; with `&limit=N` too, a page of it, as [rendered documents](rendered_documents.md) says |
+| `GET /node/{uuid}` | one node of a source's tree, what a `/name/node/<uuid>` address opens: `{uuid, source_id, kind, name, preview, document_uuid, places_below}`; 404 for one the index does not hold |
 | `GET /library/children?node=` | what lies directly under one node of the Library tree, whatever kind it is ([below](#the-library-tree)) |
 | `GET /library/node?node=` | one node of the Library tree itself, as its parent's level lists it; 404 for one the library does not have |
 | `GET /library/path?node=` | where a node lives, its canonical path: `{"path": […], "open"?}`, the nodes to open from the top down to it ([below](#the-library-tree)) |
@@ -117,6 +118,26 @@ has the parameters.
 How a document names people, times and attachments, for an app that
 shows one: [showing a rendered document](rendered_documents.md).
 
+### How often it reads the index ahead of a search
+
+Before anyone searches, the applet loads the search model and every
+stored vector, so the first search by meaning does not wait for them.
+While a sync writes the index, it reads what changed again, at most once
+every `warm_every_minutes` (5 if left out), counted from the start of the
+last read that finished. A search in between reads what it needs itself.
+`0` reads it again at every change, checked every ten seconds. Any other
+key in its `params` stops the applet, naming the key.
+
+```toml fragment
+[[applets]]
+group = "unified_grid_and_search_index"
+id = "unified_grid_and_search_index"
+command = "datalib-applet unified_grid_and_search_index"
+network = "any"
+[applets.params]
+warm_every_minutes = 5
+```
+
 ### What `/search` answers
 
 A page of `rows`: `limit=` rows from `offset=`, with `total` and the
@@ -124,8 +145,9 @@ A page of `rows`: `limit=` rows from `offset=`, with `total` and the
 `within=` sort and narrow it as [the query
 language](searching.md#sorting-and-grouping) says. Each row carries:
 
-- **`link`**, where opening it goes, `datalib:doc/<page>#<section>`: its
-  document, at the row when it is one message of it.
+- **`link`**, where opening it goes, `datalib:node/<uuid>`: the row's
+  own node, which opens its document, at the row when it is one message
+  of it. A row in no document has none.
 - **`snippet`**, the row's preview, or for free text the words it
   matched.
 - **`score`**, when the query has free text. Free text made only of ids
@@ -139,6 +161,14 @@ language](searching.md#sorting-and-grouping) says. Each row carries:
 `query_echo` says how the query was read; `refused`, `query_echo.partial`
 and `errors` say what it could not do ([when the search says
 no](searching.md#when-the-search-says-no)).
+
+`rankings=N`, for measuring the search, also answers each ranking a
+free-text search merged, before merging: `rankings.words`, `.text` and
+`.pictures`, each its first N documents as `document_uuid`, `rank` (1 is
+first) and the `score` that ranking gave it, and for words, `words`:
+whether the words were found as typed (`phrase`), all in one message
+(`message`), or spread over a page (`page`). Meaning's lists stop at the
+search's cutoff, so ask with `semantic:0` to see all of them.
 
 ### The Library tree
 
@@ -159,13 +189,12 @@ A node is named one of these ways:
   whose uuids are minted from their names
   (`datalib_uri::library::Area`); a source's data, whose uuid is minted
   from the source's id (`datalib_uri::library::source_data_uuid`); a
-  place of a source; a folder or a link of *Home*; a label you gave
-  contacts;
+  place of a source; a folder or a link of *Home*; a label you made in
+  the Annotations app;
 - `datalib:group/<id>`: a source's group, which is its config and its
   state; a comparison; or an index;
 - `datalib:step/<id>`: one of a group's steps;
 - `datalib:applet/<id>`: an applet;
-- `datalib:doc/<page>`: a document, read as its page's node.
 
 No `node` asks for the top. What each level holds:
 
@@ -221,7 +250,7 @@ above it. A link of *Home* answers where what it names lives, as
 `realpath` follows a symlink, and a link to a link lives nowhere. What
 the tree does not list answers the path of where it lives and its own
 name as `open`, for the app to show there: a thread or a page that is
-no place, the nearest place above it and `datalib:doc/<uuid>`; one of
+no place, the nearest place above it and `datalib:node/<uuid>`; one of
 your contacts (`datalib:contact/<uuid>`), *Contacts* and the contact,
 the one it was merged into for one merged away. A handle (`mailto:…`)
 can be on several contacts, so it lives nowhere: `node` refuses it.
@@ -243,7 +272,7 @@ a change that cannot be made is a 400 saying why.
 | Route | Body | |
 | --- | --- | --- |
 | `POST /library/folder` | `{"parent": <folder uuid or null>, "name": "Away missions"}` | makes a folder; null is *Home* itself. Answers `{"uuid"}` |
-| `POST /library/link` | `{"parent": …, "target": "datalib:node/<uuid>", "name": "bridge"}` | puts a link in a folder. `target` is `datalib:group/<id>`, `datalib:step/<id>`, `datalib:applet/<id>`, a `doc`, `node`, `photo` or `contact` name, or a handle's link (`mailto:<address>`); `name` is what it shows once its target is gone. Answers `{"uuid"}` |
+| `POST /library/link` | `{"parent": …, "target": "datalib:node/<uuid>", "name": "bridge"}` | puts a link in a folder. `target` is `datalib:group/<id>`, `datalib:step/<id>`, `datalib:applet/<id>`, a `doc`, `node`, `photo`, `contact`, `annotation` or `file` name, or a handle's link (`mailto:<address>`); `name` is what it shows once its target is gone. Answers `{"uuid"}` |
 | `POST /library/rename` | `{"uuid", "name"}` | renames a folder or a link |
 | `POST /library/move` | `{"uuid", "parent": …}` | moves a folder or a link into another folder, or to *Home*; never a folder into itself |
 | `POST /library/remove` | `{"uuid"}` | removes a link, or a folder and everything in it, never what a link names. Answers `{"removed": n}` |
@@ -279,7 +308,7 @@ root and answers a page of rows as JSON. It is the shell's
 route here: nothing to install, and the same answer from a container or
 another machine that can reach the app. What each store's tables hold is
 in [reading the raw stores](raw_stores.md), [the grid index's
-columns](../dev/grid_rows.md) and [the log store](../dev/logging.md).
+columns](../dev/datalib_nodes.md) and [the log store](../dev/logging.md).
 
 Every example below sends the token and posts JSON, so set them up once:
 

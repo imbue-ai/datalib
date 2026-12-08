@@ -4,8 +4,9 @@ expression: named.text(&tree)
 ---
 Data  [area]
   claude-api  [data]
-    USS Enterprise  [Claude Organization]
+    Starfleet Academy  [Claude Organization]
       - Borg Encryption Signature Lookup  (Chat)
+    USS Enterprise  [Claude Organization]
       - Holodeck Malfunction Report  (Chat)
       - Poisoned: a message with an unreadable stamp  (Chat)
       - Senior staff roster  (Chat)
@@ -15,6 +16,10 @@ Data  [area]
       Bridge Operations  [Project] · document
         - Klingon Diplomatic Greeting Drafting  (Chat)
   chatgpt-api  [data]
+    ChatGPT Project  [ChatGPT Project]
+      - Away Team Roster for the Risa Survey  (Chat)
+    Custom GPT  [Custom GPT]
+      - Locate Commander Riker  (Chat)
     Sonnet on a Cat Named Spot  [Chat] · document
     Polynomial Fit for Sensor Calibration  [Chat] · document
     I have been reviewing the Daystrom Institute archives on subspace harmonic stabilization,…  [Chat] · document
@@ -47,7 +52,7 @@ Data  [area]
         - William T. Riker  (Contact)
         - Worf  (Contact)
       ten-forward  [Slack Channel]
-        - Anyone up for poker tonight?  (Slack Thread)
+        - Anyone up for poker tonight? :latinum:  (Slack Thread)
   github  [data]
     enterprise-d/replicator-firmware  [GitHub Repository]
       - Add holodeck safety interlock for live phaser fire  (GitHub PR)
@@ -66,20 +71,27 @@ Data  [area]
     Bridge Operations Handbook  [Notion Page] · document
       - Make it so.  (Notion Comment Thread)
       - Recommend we lower sensor gain to avoid tipping off the Romulans.  (Notion Comment Thread)
+      Crew Manifest  [Notion Database]
+        Data  [Notion Page] · document
       Incident Log: Stardate 47988.1  [Notion Page] · document
       Shift Roster  [Notion Page] · document
+    Starfleet Command  [Notion Page] · document
+      Prime Directive Briefing  [Notion Page] · document
   beeper  [data]
+    Google Chat  [Beeper Account]
+      - William T. Riker  (Google Chat)
     People  [People]
       - Dr. Beverly Crusher  (Contact)
       - Jean-Luc Picard  (Contact)
       - Mr. Data  (Contact)
       - William T. Riker  (Contact)
       - Worf  (Contact)
-    Mr. Data  [Signal Chat] · document
-    William T. Riker  [Google Chat] · document
-    bridge  [Slack Chat] · document
-    Dr. Beverly Crusher  [Signal Chat] · document
-    Bridge crew  [Signal Chat] · document
+    Signal  [Beeper Account]
+      - Bridge crew  (Signal Chat)
+      - Dr. Beverly Crusher  (Signal Chat)
+      - Mr. Data  (Signal Chat)
+    Slack  [Beeper Account]
+      - bridge  (Slack Chat)
   tng_contacts  [data]
     Borg  [Address Book]
       - Hugh  (Contact)
@@ -335,6 +347,54 @@ Data  [area]
     Engineering status: warp core  [Granola Meeting] · document
     Senior staff: the Dyson sphere  [Granola Meeting] · document
   tng_notes  [data]
+    Bridge  [Folder]
+      - Warp core  (Note)
+      Away teams  [Folder]
+        - Roster  (Note)
+    Crew  [Folder]
+      Data  [Folder]
+        - Spot  (Note)
+    Ready room  [Folder]
+      - Captain's log  (Note)
+    Sickbay  [Folder]
+      - Medical log  (Note)
+  google-calendar  [data]
+    People  [People]
+      - picard@enterprise.starfleet  (Contact)
+    picard@enterprise.starfleet  [Calendar]
+      - Captain's holiday  (Event)
+      - Senior staff briefing: the Risa survey  (Event)
+  tng_photos  [data]
+    Tng  [Apple Photos Library]
+      - Château Picard, La Barre, 1890  (Photo)
+      - Data at ops  (Photo)
+      - Data, San Francisco, 1893  (Photo)
+      - Picard, ready room  (Photo)
+      - Troi, Ten Forward  (Photo)
+      - Worf, tactical  (Photo)
+      - Holodeck, Dixon Hill  (Video)
+      Albums  [Apple Photos Section]
+        Away missions  [Apple Photos Folder]
+        Bridge crew  [Apple Photos Album]
+          - Data at ops  (Photo)
+          - Picard, ready room  (Photo)
+          - Worf, tactical  (Photo)
+        Off duty  [Apple Photos Folder]
+          Ten Forward  [Apple Photos Album]
+            - Troi, Ten Forward  (Photo)
+            - Holodeck, Dixon Hill  (Video)
+      Keywords  [Apple Photos Section]
+        Bridge  [Apple Photos Keyword]
+          - Data at ops  (Photo)
+          - Picard, ready room  (Photo)
+          - Worf, tactical  (Photo)
+        Red alert  [Apple Photos Keyword]
+          - Worf, tactical  (Photo)
+      People  [Apple Photos Section]
+        Data  [Apple Photos Person]
+          - Data at ops  (Photo)
+        Jean-Luc Picard  [Apple Photos Person]
+          - Picard, ready room  (Photo)
 Applets  [area]
   Contacts  [applet]
   Annotations  [applet]
@@ -349,7 +409,7 @@ Home  [area]
   Away missions  [folder]
     Senior staff folder  [folder]
     bridge  [link] → datalib:node/00000000-0000-8f60-ba32-16c7cfd5d914
-    Bridge Operations Handbook  [link] → datalib:node/0b75b842-ba60-8131-881b-f4b981d5c44a
+    Bridge Operations Handbook  [link] · document → datalib:node/0b75b842-ba60-8131-881b-f4b981d5c44a
     Missions  [link] → datalib:node/00000000-0000-8395-83d6-5ff519acb829
     tng_email  [link] → datalib:group/tng_email
   Contacts  [link] → datalib:applet/datalib_contacts
@@ -464,6 +524,14 @@ Manage  [area]
       ingest  [step]
       render_markdown  [step]
       embed  [step]
+    google-calendar  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    tng_photos  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
   Comparisons  [area]
     tng_contacts-diff  [group]
       render_markdown  [step]
@@ -491,6 +559,7 @@ Manage  [area]
   Applets  [area]
     unified_grid_and_search_index  [applet]
     Time series  [applet]
+    photos  [applet]
     Contacts  [applet]
     Annotations  [applet]
       Bookmarks  [Label] · 3 filed

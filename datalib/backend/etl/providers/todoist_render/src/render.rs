@@ -16,7 +16,7 @@ use datalib_etl_render::title::Title;
 use datalib_handle::Handle;
 use datalib_id::Identity;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
 use serde_json::Value;
@@ -36,7 +36,8 @@ use crate::store::{flag, str_of, uid_of, Store};
 ///     it.
 /// v6: a project's own node names no account, as its row names none.
 /// v7: kinds in Title Case (`Todoist Section`).
-pub const RENDER_VERSION: u32 = 7;
+/// v8: a section is a row of its project's document.
+pub const RENDER_VERSION: u32 = 8;
 
 pub const SOURCE_LABEL: &str = "Todoist";
 
@@ -258,11 +259,11 @@ pub fn build(
         grouped.entry(at).or_default().push(t);
     }
 
-    let (mut data_nodes, above, in_project) = project_nodes(&facts, store, inputs);
+    let (own, in_project) = project_nodes(&facts, store, inputs);
+    let mut section_nodes = Vec::new();
     let mut in_section: HashMap<&str, Lineage> = HashMap::new();
     for (id, s) in &sections {
         let node = DataNodeRow::new(
-            &facts.id.uuid,
             ids::section(source_id, id).uuid,
             source_id,
             crate::kinds::TODOIST_SECTION,
@@ -276,7 +277,7 @@ pub fn build(
         )
         .under(&in_project);
         in_section.insert(id, in_project.below(&node));
-        data_nodes.push(node);
+        section_nodes.push(node);
     }
     let task_uuids: HashMap<&str, String> = tasks
         .iter()
@@ -321,10 +322,10 @@ pub fn build(
             } else {
                 ""
             };
-            out.sections.push(Section::unkeyed(format!(
-                "## {}{archived}\n\n",
-                escape_name_inline(name)
-            )));
+            out.sections.push(Section::keyed(
+                &ids::section(source_id, sections[at - 1].0).uuid,
+                format!("## {}{archived}\n\n", escape_name_inline(name)),
+            ));
         }
         let open: Vec<&Task> = group.iter().copied().filter(|t| !t.done).collect();
         for (t, depth) in tree(&open) {
@@ -361,24 +362,31 @@ pub fn build(
         Some(d) => format!("{}\n{d}", facts.name),
         None => facts.name.clone(),
     };
-    let doc_row = GridRow::builder()
-        .uuid(facts.id.uuid.clone())
+    let doc_row = DatalibNode::builder()
+        .node(&own)
         .provider(Provider::Todoist)
-        .kind(crate::kinds::TODOIST_PROJECT)
         .source_label(SOURCE_LABEL)
         .is_document(true)
         .item_count(Some(items))
         .created_at(created)
         .modified_at(modified)
-        .name(Some(facts.name.clone()))
         .body(body)
         .source_url(Some(facts.url.clone()))
-        .upstream_id(Some(facts.id.natural_key.clone()))
-        .upstream_entity_kind(Some(facts.id.entity_kind.to_string()))
         .document_uuid(Some(facts.id.uuid.clone()))
-        .lineage(&above)
         .build_or_record(source_id, project_id, RENDER_VERSION, &mut problems);
-    rows.splice(0..0, doc_row);
+    let section_rows: Vec<DatalibNode> = section_nodes
+        .iter()
+        .filter_map(|node| {
+            DatalibNode::builder()
+                .node(node)
+                .provider(Provider::Todoist)
+                .source_label(SOURCE_LABEL)
+                .body(node.name.clone().unwrap_or_default())
+                .document_uuid(Some(facts.id.uuid.clone()))
+                .build_or_record(source_id, project_id, RENDER_VERSION, &mut problems)
+        })
+        .collect();
+    rows.splice(0..0, doc_row.into_iter().chain(section_rows));
     RenderedDocument {
         text_hash_blake3: None,
         document_uuid: facts.id.uuid.clone(),
@@ -390,29 +398,26 @@ pub fn build(
         sections: md_sections,
         edges: Vec::new(),
         contact: None,
-        data_nodes,
         filings: Vec::new(),
         photos: Vec::new(),
+        images: Vec::new(),
         problems,
         front: front(&facts, project),
     }
 }
 
-/// A project: read together and a place. It owns itself, whether as its
-/// own document or, for one no document is rendered for, emitted once
-/// ([`containers`]); a project below it only says it sits there.
+/// A project: a document and a place, or, for one no document is rendered
+/// for, a node emitted once ([`containers`]); a project below it only
+/// says it sits there.
 fn project_node(source_id: &str, id: &str, name: Option<String>) -> DataNodeRow {
     DataNodeRow::new(
-        "",
         ids::project(source_id, id).uuid,
         source_id,
         crate::kinds::TODOIST_PROJECT,
     )
     .named(name)
     .upstream(ids::KIND_PROJECT, id, None)
-    .read_together()
     .place()
-    .owning_itself()
 }
 
 /// The projects above `project_id`, top first, by id and name; a loop in
@@ -444,11 +449,7 @@ fn lineage_of(source_id: &str, chain: &[(&str, Option<&str>)]) -> Lineage {
 
 /// This project's own node, under the projects above it. Returns where
 /// the project's own row sits and where what is in it sits.
-fn project_nodes(
-    facts: &ProjectFacts,
-    store: &Store,
-    inputs: &Inputs,
-) -> (Vec<DataNodeRow>, Lineage, Lineage) {
+fn project_nodes(facts: &ProjectFacts, store: &Store, inputs: &Inputs) -> (DataNodeRow, Lineage) {
     let chain = ancestors(store, &facts.project_id);
     for (id, _) in &chain {
         inputs.read("projects", id);
@@ -461,7 +462,7 @@ fn project_nodes(
     )
     .under(&at);
     let inside = at.below(&own);
-    (vec![own], at, inside)
+    (own, inside)
 }
 
 /// The render unit the projects no document is rendered for are emitted
@@ -471,7 +472,7 @@ pub const CONTAINERS_READ: &[&str] = &["projects", "items", "completed"];
 
 /// Each project above a rendered one that is no document of its own,
 /// once: one Todoist deleted, or one the store holds no row of. Every
-/// other project is its own document, and owns its node there.
+/// other project is its own document.
 pub fn containers(store: &Store, source_id: &str) -> Vec<DataNodeRow> {
     let documents: HashSet<String> = store
         .project_ids()
@@ -584,7 +585,7 @@ struct Out<'f, 'p, 'a> {
     /// parent, a comment in its task.
     task_uuids: HashMap<&'a str, String>,
     sections: Vec<Section>,
-    rows: Vec<GridRow>,
+    rows: Vec<DatalibNode>,
     problems: Vec<ProblemRow>,
     /// Every stamp in the document, as `(ms, as written)`, for the
     /// document row's span.
@@ -656,7 +657,7 @@ impl Out<'_, '_, '_> {
         }
         let modified = updated.filter(|u| Some(*u) != added).map(String::from);
         let index = self.rows.len() as i64;
-        let built = GridRow::builder()
+        let built = DatalibNode::builder()
             .uuid(id.uuid.clone())
             .provider(Provider::Todoist)
             .kind(crate::kinds::TODOIST_TASK)
@@ -824,7 +825,7 @@ impl Out<'_, '_, '_> {
             body.push_str(name);
         }
         let index = self.rows.len() as i64;
-        let built = GridRow::builder()
+        let built = DatalibNode::builder()
             .uuid(id.uuid.clone())
             .provider(Provider::Todoist)
             .kind(crate::kinds::TODOIST_COMMENT)

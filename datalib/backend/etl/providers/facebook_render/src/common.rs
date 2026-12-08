@@ -41,7 +41,8 @@ use serde_json::Value;
 ///     one document each, under the chat's own uuid, not one per year.
 /// v15: the tables no feed reads are a note, not a warning.
 /// v16: a post's "Edited", which names no clock, is written `Z`.
-pub const RENDER_VERSION: u32 = 17;
+/// v18: each chat's render unit is its raw key, not its document uuid.
+pub const RENDER_VERSION: u32 = 18;
 
 pub const SOURCE_LABEL: &str = "Facebook";
 

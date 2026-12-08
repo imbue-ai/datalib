@@ -1,5 +1,27 @@
 [
   {
+    "id": "68fa0006-fake-7000-8000-positronic0006",
+    "title": "Away Team Roster for the Risa Survey",
+    "create_time": 12648211200.0,
+    "update_time": 12648211260.0,
+    "is_archived": false,
+    "is_starred": false,
+    "default_model_slug": "gpt-5",
+    "gizmo_id": "g-p-fake1701awayteamprep",
+    "conversation_template_id": "g-p-fake1701awayteamprep"
+  },
+  {
+    "id": "68fa0007-fake-7000-8000-positronic0007",
+    "title": "Locate Commander Riker",
+    "create_time": 12648297600.0,
+    "update_time": 12648297660.0,
+    "is_archived": false,
+    "is_starred": false,
+    "default_model_slug": "gpt-5",
+    "gizmo_id": "g-fake1701shipscomputer",
+    "conversation_template_id": "g-fake1701shipscomputer"
+  },
+  {
     "id": "68fa0001-fake-7000-8000-positronic0001",
     "title": "Sonnet on a Cat Named Spot",
     "create_time": 12648384000.0,

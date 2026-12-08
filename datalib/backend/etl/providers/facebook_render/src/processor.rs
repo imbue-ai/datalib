@@ -145,7 +145,7 @@ pub struct Outcome {
 /// The bundle key a chat's media is looked up under.
 const MEDIA_PROJECTION: &str = "SELECT DISTINCT uri AS ref_id, blake3, \
             NULL AS content_type, uri AS upstream_name \
-     FROM media_blobs \
+     FROM media_blobs INDEXED BY media_blobs_by_uri \
      WHERE uri IN ({placeholders}) AND blake3 IS NOT NULL";
 
 /// What a render reads besides [`ALL_TABLES`], and what the download keeps
@@ -385,12 +385,12 @@ fn narrow_chats(
         chats
             .iter()
             .filter(|c| all || touched(&c.inputs, changed))
-            .map(|c| c.chat_uuid.clone())
+            .map(|c| c.id.clone())
             .collect::<HashSet<String>>()
     });
     let render = range.narrow(forward.as_ref());
     if let Some(render) = &render {
-        chats.retain(|c| render.contains(&c.chat_uuid));
+        chats.retain(|c| render.contains(&c.id));
     }
     empty_render_units(render)
 }

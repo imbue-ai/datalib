@@ -947,15 +947,23 @@ pub async fn walk_children(
 
 /// Delete `table`'s rows under one change request that its fresh,
 /// complete listing did not name, in the transaction that stores the
-/// listing. Scoped to that change request: the endpoint enumerated its
-/// children and nothing else.
+/// listing. Scoped to that change request, the `scope` columns read
+/// through `index`: the endpoint enumerated its children and nothing
+/// else.
 pub async fn prune_children(
     tx: &mut Transaction<'_, Sqlite>,
     table: &'static str,
+    index: &'static str,
     scope: &[(&str, &str)],
     keep: &HashSet<String>,
 ) -> Result<usize> {
-    let gone = datalib_etl::prune::prune_scope_in_tx(tx, table, scope, keep).await?;
+    let gone = datalib_etl::prune::prune_scope_in_tx(
+        tx,
+        table,
+        datalib_etl::prune::Scope::by(index, scope),
+        keep,
+    )
+    .await?;
     if !gone.is_empty() {
         tracing::info!(
             event = "forge_children_pruned",

@@ -96,17 +96,19 @@ http_archive(
     build_file = "//third-party/doltlite:blake3.BUILD",
 )
 
-# llama.cpp at the release node-llama-cpp 3.20.0 (qmd 2.8.3's) is built on,
-# so the search index's embedder runs the model the way qmd did:
+# llama.cpp at a release that runs EmbeddingGemma 2, text and images:
 # third-party/llama_cpp/README.md.
 http_archive(
     name = "llama_cpp",
-    urls = ["https://github.com/ggml-org/llama.cpp/archive/refs/tags/b10361.tar.gz"],
-    sha256 = "56d729e7820da0f23d1ad2b2198884150f35363bbc531e5cc2ce13ab31e870d3",
-    strip_prefix = "llama.cpp-b10361",
+    urls = ["https://github.com/ggml-org/llama.cpp/archive/refs/tags/b12418.tar.gz"],
+    sha256 = "84d6e541da49589d99086e8e590844de3e37b99369cbc9250948dfedd00b2cff",
+    strip_prefix = "llama.cpp-b12418",
     build_file = "//third-party/llama_cpp:llama_cpp.BUILD",
     patch_args = ["-p1"],
-    patches = ["//third-party/llama_cpp:ggml_barrier_sleeps.patch"],
+    patches = [
+        "//third-party/llama_cpp:ggml_barrier_sleeps.patch",
+        "//third-party/llama_cpp:mtmd_gemma_image_size.patch",
+    ],
 )
 
 # NVIDIA's CUDA toolkit for llama.cpp's CUDA backend on Linux x86_64
@@ -303,7 +305,10 @@ LIGHTROOM_DB_DIFF_COMMIT = "733187a5216ccf631a92969a8fc147a4885353df"
 # 12). //datalib/backend/dag:sample_upgrade_test upgrades each, and its
 # `SAMPLES` names each `@sample_library_<X_Y_Z>//file`. Releases before
 # the first to publish one have none.
-SAMPLE_LIBRARIES = []
+SAMPLE_LIBRARIES = [
+    ("0.59.0", "ba864c2c83a54491ab855939f5878bbff1811e87b5f62887c4a788b5e2c2be84"),
+    ("0.60.0", "9464ce305eef91fdcbd609ffa7f18e58bc94eff8921df40e2cb129f8b6bfe7af"),
+]
 
 [
     http_file(

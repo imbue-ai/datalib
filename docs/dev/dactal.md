@@ -1,6 +1,6 @@
 # DACTAL view
 
-`dactalView()` is a card view that queries your `grid_rows` with
+`dactalView()` is a card view that queries your `datalib_nodes` with
 [DACTAL](https://dactal.org)'s query language and renders the results in
 DACTAL's tabular UI. It sits in the card registry alongside
 `gridView`/`documentView` and does **not** replace the grid — open it

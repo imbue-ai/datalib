@@ -38,6 +38,15 @@ pub fn shapes(sql: &str, expanded: &str) -> Option<Vec<String>> {
     (j == expanded.len()).then_some(out)
 }
 
+/// The first `most` shapes, joined, and how many more there were.
+pub fn listed(shapes: &[String], most: usize) -> String {
+    let shown = shapes[..shapes.len().min(most)].join(", ");
+    match shapes.len().saturating_sub(most) {
+        0 => shown,
+        more => format!("{shown}, … {more} more ({} in all)", shapes.len()),
+    }
+}
+
 /// A quoted string, quoted name or comment at the start of `s`, which
 /// SQLite copies whole and in which a `?` is no parameter.
 fn verbatim_len(s: &[u8]) -> usize {
@@ -143,6 +152,19 @@ mod tests {
         let sql = "SELECT 1 WHERE a = ?1 OR b = ?1";
         let expanded = "SELECT 1 WHERE a = -1.5 OR b = -1.5";
         assert_eq!(shapes(sql, expanded).unwrap(), ["real", "real"]);
+    }
+
+    /// A 500-row insert bound some 25,000 values, and each heavy-statement
+    /// line named every one: 174 KB of `text(36), int, null, …` a line.
+    #[test]
+    fn a_long_list_of_shapes_names_the_first_and_counts_the_rest() {
+        let shapes: Vec<String> = (0..25_000).map(|i| format!("text({i})")).collect();
+        assert_eq!(
+            listed(&shapes, 3),
+            "text(0), text(1), text(2), … 24997 more (25000 in all)"
+        );
+        assert_eq!(listed(&shapes[..3], 3), "text(0), text(1), text(2)");
+        assert_eq!(listed(&[], 3), "");
     }
 
     #[test]

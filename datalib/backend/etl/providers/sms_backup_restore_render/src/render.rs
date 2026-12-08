@@ -44,14 +44,15 @@ use datalib_schema::providers::Provider;
 ///     `me`.
 /// v10: a conversation is one document, keyed on the conversation's own
 ///     uuid, rather than one per month.
-pub const RENDER_VERSION: u32 = 10;
+/// v11: each chat's render unit is its raw key, not its document uuid.
+pub const RENDER_VERSION: u32 = 11;
 
 /// Projection for `BlobBundle::load_many` over the SMS CAS edge: the
 /// `ref_name` ({message_id}/{partname}) is the bundle key; `content_type`
 /// falls back to `cas_objects`.
 const SMS_BLOB_PROJECTION: &str = "SELECT ref_name AS ref_id, blake3, \
             NULL AS content_type, NULL AS upstream_name \
-     FROM sms_attachments \
+     FROM sms_attachments INDEXED BY sms_attachments_by_ref_name \
      WHERE ref_name IN ({placeholders}) AND blake3 IS NOT NULL";
 
 fn profile() -> RenderProfile {
@@ -141,7 +142,6 @@ fn render_open(
         all_chats,
         scan,
         range,
-        |id| ids::conversation(source_id, id).uuid,
         &blobs,
         blob_bytes,
         target,

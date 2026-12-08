@@ -20,7 +20,7 @@ describe("what a cell copies as", () => {
 
   it("copies a resolved value as its label", () => {
     expect(copyText("identity", { id: "g1", label: "Slack", icon: "slack" })).toBe("Slack");
-    const doc = { id: "u1", label: "Standup notes", entity: "datalib:doc/u1" };
+    const doc = { id: "u1", label: "Standup notes", entity: "datalib:node/u1" };
     expect(copyText("identity", doc)).toBe("Standup notes");
   });
 
@@ -91,6 +91,24 @@ describe("an identity cell that names a person", () => {
     const cell = draw({ who: () => undefined }, group);
     expect(cell.classList.contains("tg-identity")).toBe(true);
     expect(cell.querySelector("a.chip")).toBeNull();
+  });
+
+  /** A page and a place above a row are both named by their node, and
+   *  both draw as a document chip, whose double-click asks the index what
+   *  the node is. */
+  it("draws a node, a page or a place, as a document chip", () => {
+    const id = "0b75b842-ba60-88dd-b090-baf44d88db59";
+    const place: Identity = {
+      id,
+      label: "#bridge",
+      icon: "slack",
+      detail: "Slack Channel",
+      entity: `datalib:node/${id}`,
+    };
+    const cell = draw(undefined, place);
+    expect(cell.matches("a.chip.doc-chip")).toBe(true);
+    expect(cell.dataset.doc).toBe(`datalib:node/${id}`);
+    expect(cell.getAttribute("aria-label")).toBe("#bridge, Slack Channel");
   });
 });
 

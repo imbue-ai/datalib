@@ -128,10 +128,9 @@ const RIKER_THREAD_ID: &str = "1701D000ABCD4E00A0000000000000EF";
 /// finds it.
 fn mailbox() -> DataNodeRow {
     let account = Kind::new("Email Account").found_by(NodeKey::Account);
-    DataNodeRow::new("", "picard-mailbox", "mail", account)
+    DataNodeRow::new("picard-mailbox", "mail", account)
         .named(Some("picard@enterprise.org".to_string()))
         .place()
-        .owning_itself()
 }
 
 /// Riker writes to Picard, copying Troi, in Picard's mailbox.
@@ -200,6 +199,7 @@ fn worf_slack() -> NormalizedChat {
         reactor_kind: AuthorKind::Named,
         reactor_display: "Q".into(),
         emoji: "🫡".into(),
+        image: None,
         date_ms: Some(T0 + 2 * HOUR),
         source_ref: None,
     }];
@@ -396,13 +396,15 @@ async fn how_it_is_filed(
         .unwrap();
     let mut columns: BTreeMap<String, Vec<(&str, String)>> = BTreeMap::new();
     for col in COLUMNS {
-        // Audited: `col` is one of the `grid_rows` column names above.
-        let values: Vec<(String, Option<String>)> =
-            Sql::dynamic(test_sql_id!(), format!("SELECT uuid, {col} FROM grid_rows"))
-                .query_as()
-                .fetch_all(&mut grid)
-                .await
-                .unwrap();
+        // Audited: `col` is one of the `datalib_nodes` column names above.
+        let values: Vec<(String, Option<String>)> = Sql::dynamic(
+            test_sql_id!(),
+            format!("SELECT uuid, {col} FROM datalib_nodes"),
+        )
+        .query_as()
+        .fetch_all(&mut grid)
+        .await
+        .unwrap();
         for (uuid, value) in values {
             let shown = columns.entry(uuid).or_default();
             if let Some(v) = value.filter(|v| !v.is_empty()) {
@@ -743,10 +745,9 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
     }
 }
 
-/// A result opens through its link: a message links to its page at itself,
-/// the page's own row to the page alone.
+/// A result's link is its own node's name, a message's as a page's.
 #[tokio::test]
-async fn a_row_links_to_its_page_at_the_row() {
+async fn a_row_links_to_its_own_node() {
     let tmp = tempfile::tempdir().unwrap();
     render_cast(tmp.path()).await;
     let s = index_over(tmp.path()).await;
@@ -756,10 +757,11 @@ async fn a_row_links_to_its_page_at_the_row() {
         (row.document_uuid.clone().unwrap(), row.link.clone())
     };
     let (page, link) = link_of("riker-email");
-    assert_eq!(link, Some(format!("datalib:doc/{page}#riker-email")));
+    assert_eq!(page, "riker-thread", "the email is in its thread's page");
+    assert_eq!(link, Some("datalib:node/riker-email".to_string()));
     let (page, link) = link_of("riker-thread");
     assert_eq!(page, "riker-thread", "the thread is its own page");
-    assert_eq!(link, Some(format!("datalib:doc/{page}")));
+    assert_eq!(link, Some("datalib:node/riker-thread".to_string()));
 }
 
 /// Picard's number as each kind of source hands it over, each in its own

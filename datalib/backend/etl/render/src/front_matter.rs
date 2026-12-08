@@ -65,6 +65,14 @@ impl Front {
     }
 
     /// The key only when there is a value.
+    pub fn name_if(self, key: impl Into<String>, value: Option<&str>) -> Self {
+        match value {
+            Some(v) => self.name(key, v),
+            None => self,
+        }
+    }
+
+    /// The key only when there is a value.
     pub fn text_if(self, key: impl Into<String>, value: Option<&str>) -> Self {
         match value {
             Some(v) => self.text(key, v),

@@ -21,10 +21,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(table = "edges", primary_key = "edge_uuid")]
 pub struct EdgeRow {
-    /// Stable identifier for one edge. Producers SHOULD derive it as a
-    /// UUIDv5 over the canonical tuple (src_document_uuid,
-    /// src_anchor_uuid, dst_document_uuid, dst_anchor_uuid, label) so
-    /// a re-render writes the same edge. The document card stamps it, as
+    /// Stable identifier for one edge: `datalib_id::edge_id` over
+    /// (src_document_uuid, src_anchor_uuid, dst_document_uuid,
+    /// dst_anchor_uuid, label), so a re-render writes the same edge. The document card stamps it, as
     /// `data-edge-id`, on the element its source anchor names (when
     /// src_anchor_uuid is set), so a click resolves back to the edge.
     #[col(sql = "VARCHAR(96)")]
@@ -37,7 +36,7 @@ pub struct EdgeRow {
     /// Identifies the source anchor inside `src_document_uuid`. NULL
     /// means the source is the whole document. Otherwise this value MUST
     /// match a `data-section-uuid` attribute the renderer emits in the
-    /// markdown body (either an existing grid_row section anchor, or a
+    /// markdown body (either an existing datalib_node section anchor, or a
     /// sub-section span the renderer wraps specifically for this edge).
     #[col(sql = "VARCHAR(96)")]
     pub src_anchor_uuid: Option<String>,
@@ -50,7 +49,7 @@ pub struct EdgeRow {
     /// means the destination is the whole document and the UI just opens
     /// it. When set, the UI passes this value as `selectedSectionUuid` so
     /// ChatBody.vue scrolls to and highlights `[data-section-uuid=...]` —
-    /// the same mechanism grid_row clicks already use.
+    /// the same mechanism datalib_node clicks already use.
     #[col(sql = "VARCHAR(96)")]
     pub dst_anchor_uuid: Option<String>,
     /// Optional free-form label describing the edge's semantics (e.g.

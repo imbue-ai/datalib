@@ -24,7 +24,7 @@ use datalib_etl_claude::ingest::schema_raw::ConversationAttachmentRow;
 pub(crate) const ATTACHMENTS_PROJECTION_SQL: &str = "
     SELECT file_uuid AS ref_id, blake3,
            NULL AS content_type, NULL AS upstream_name
-      FROM claude_attachments
+      FROM claude_attachments INDEXED BY claude_attachments_by_file_uuid
      WHERE file_uuid IN ({placeholders}) AND blake3 IS NOT NULL";
 
 #[derive(Debug, Clone)]
@@ -167,9 +167,6 @@ pub struct ScanResult {
     /// they are drawn from disjoint upstream id spaces, so a membership
     /// test can't confuse them.
     pub render: Option<HashSet<String>>,
-    /// Render unit keys the driver found stale whose row is gone from both
-    /// entity tables — declared with nothing so their pages go.
-    pub gone: Vec<String>,
     pub new_head: Option<String>,
     pub scan_elapsed: Option<Duration>,
 }
@@ -195,6 +192,8 @@ const CONVERSATION_PROJECTS_SQL: datalib_sql::Sql = datalib_sql::sql!(
 
 /// Each organization a conversation is in, by a seek past the one before
 /// it in `conversations_org`, and its name off one of its conversations.
+/// The name is the `org_name` column's: a stored payload carries no
+/// `_source`, which render adds as it loads each conversation.
 const CONVERSATION_ORGS_SQL: datalib_sql::Sql = datalib_sql::sql!(
     "claude_render.list_conversation_orgs",
     "WITH RECURSIVE o(id) AS (
@@ -204,7 +203,7 @@ const CONVERSATION_ORGS_SQL: datalib_sql::Sql = datalib_sql::sql!(
                  WHERE org_uuid > o.id)
           FROM o WHERE o.id IS NOT NULL)
      SELECT id,
-            (SELECT json_extract(payload, '$._source.org_name')
+            (SELECT org_name
                FROM conversations INDEXED BY conversations_org
               WHERE org_uuid = o.id LIMIT 1)
        FROM o WHERE id IS NOT NULL"
@@ -262,10 +261,10 @@ fn str_field(v: &Map<String, Value>, k: &str) -> Option<String> {
     v.get(k).and_then(Value::as_str).map(String::from)
 }
 
-pub fn parse(path: &Path, source_id: &str, range: RawRange<'_>) -> Result<ParsedExport> {
+pub fn parse(path: &Path, range: RawRange<'_>) -> Result<ParsedExport> {
     let db_path = db_path_for(path);
     if db_path.exists() {
-        return parse_doltlite(&db_path, source_id, range);
+        return parse_doltlite(&db_path, range);
     }
     // No store: this source has never been downloaded. That is the
     // normal state of every source in a freshly scaffolded config, not
@@ -275,18 +274,14 @@ pub fn parse(path: &Path, source_id: &str, range: RawRange<'_>) -> Result<Parsed
     Ok(ParsedExport::default())
 }
 
-fn parse_doltlite(db_path: &Path, source_id: &str, range: RawRange<'_>) -> Result<ParsedExport> {
+fn parse_doltlite(db_path: &Path, range: RawRange<'_>) -> Result<ParsedExport> {
     tokio::task::block_in_place(|| {
         tokio::runtime::Handle::current()
-            .block_on(async move { parse_doltlite_async(db_path, source_id, range).await })
+            .block_on(async move { parse_doltlite_async(db_path, range).await })
     })
 }
 
-async fn parse_doltlite_async(
-    db_path: &Path,
-    source_id: &str,
-    range: RawRange<'_>,
-) -> Result<ParsedExport> {
+async fn parse_doltlite_async(db_path: &Path, range: RawRange<'_>) -> Result<ParsedExport> {
     // Opened at the driver's commit, else HEAD. No commit means nothing
     // has been committed here to render: emptiness, not a reason to read
     // the working set.
@@ -297,7 +292,7 @@ async fn parse_doltlite_async(
         return Ok(ParsedExport::default());
     };
     let commit = reader.pin().commit().to_string();
-    let parsed = parse_open(&reader, source_id, range).await;
+    let parsed = parse_open(&reader, range).await;
     // Closed, not dropped: render opens this store again for the bytes.
     reader.close().await;
     let mut parsed = parsed?;
@@ -310,7 +305,6 @@ async fn parse_doltlite_async(
 
 async fn parse_open(
     reader: &datalib_etl::doltlite_raw::Reader,
-    source_id: &str,
     range: RawRange<'_>,
 ) -> Result<ParsedExport> {
     let pool = reader.pool().clone();
@@ -333,16 +327,7 @@ async fn parse_open(
     let all_cowork = db::load_cowork_sessions_from(&pool).await?;
     let all_projects = load_project_rows(&pool).await?;
 
-    let scan = scan_diff(
-        &pool,
-        source_id,
-        range,
-        &pin,
-        &all_convs,
-        &all_cowork,
-        &all_projects,
-    )
-    .await?;
+    let scan = scan_diff(&pool, range, &pin).await?;
 
     let (filtered, cowork) = match &scan.render {
         None => (all_convs, all_cowork),
@@ -574,12 +559,8 @@ pub fn parse_cowork(parsed: &mut ParsedExport, sessions: Vec<LoadedCoworkSession
 /// so nothing fans out.
 async fn scan_diff(
     pool: &SqlitePool,
-    source_id: &str,
     range: RawRange<'_>,
     pin: &datalib_etl::pin::Pin,
-    conversations: &[LoadedConversation],
-    cowork: &[LoadedCoworkSession],
-    projects: &[ProjectRow],
 ) -> Result<ScanResult> {
     let scan = datalib_etl::doltlite_raw::scan_render_units(
         pool,
@@ -618,35 +599,8 @@ async fn scan_diff(
         },
     )
     .await?;
-    // The driver names render units by the minted page uuid; the load wants
-    // the upstream uuid.
-    let by_key: std::collections::HashMap<String, &str> = conversations
-        .iter()
-        .map(|c| {
-            (
-                datalib_etl_claude::ids::conversation(source_id, &c.id).uuid,
-                c.id.as_str(),
-            )
-        })
-        .chain(cowork.iter().map(|s| {
-            (
-                datalib_etl_claude::ids::conversation(source_id, &s.id).uuid,
-                s.id.as_str(),
-            )
-        }))
-        .chain(projects.iter().map(|p| {
-            (
-                datalib_etl_claude::ids::project(source_id, &p.project_uuid).uuid,
-                p.project_uuid.as_str(),
-            )
-        }))
-        .collect();
-    let narrowed = range.narrow_by(scan.render.as_ref(), |key| {
-        by_key.get(key).map(|id| id.to_string())
-    });
     Ok(ScanResult {
-        render: narrowed.render,
-        gone: narrowed.gone,
+        render: range.narrow(scan.render.as_ref()),
         new_head: scan.new_head,
         scan_elapsed: scan.scan_elapsed,
     })
@@ -891,7 +845,7 @@ mod no_data_tests {
     /// "Rendering a source with no data".
     #[test]
     fn parse_missing_source_returns_empty_silently() {
-        let parsed = parse(Path::new("/this/does/not/exist"), "src", RawRange::cold()).unwrap();
+        let parsed = parse(Path::new("/this/does/not/exist"), RawRange::cold()).unwrap();
         assert!(parsed.conversations.is_empty());
         assert!(parsed.accounts.is_empty());
         assert!(parsed.projects.is_empty());

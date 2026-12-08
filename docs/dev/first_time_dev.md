@@ -340,11 +340,12 @@ Design notes:
   model file without its weights, and only when a document needs cutting;
   a chunk filed earlier is shown to the model from its span, with no
   tokenizer (`search_index/src/chunk.rs`).
-- **Models cache**: the embedding model (~300 MB) is shared across data
-  roots in `~/.cache/qmd/models` (`$XDG_CACHE_HOME/qmd/models` when that
-  is set), unless a root has its own `unified_grid_and_search_index/models`.
+- **Models cache**: the embedding model (~310 MB) and its image
+  projector (~555 MB) are shared across data roots in
+  `~/.cache/qmd/models` (`$XDG_CACHE_HOME/qmd/models` when that is set),
+  unless a root has its own `unified_grid_and_search_index/models`.
   Override with `datalib-step --models-dir`; `datalib-step pull-models`
-  fetches it ahead of time.
+  fetches both ahead of time.
 
 ### Manual integration tests (live provider APIs)
 
@@ -383,7 +384,7 @@ goldens").
 Row shapes are plain Rust structs — no codegen. To add or change a column,
 edit the struct directly:
 
-- render-schema tables (`grid_rows` / `edges` / `documents`) in
+- render-schema tables (`datalib_nodes` / `edges` / `documents`) in
   `datalib/backend/schema/src/`,
 - app-state tables (`disk_usage` / `disk_free` / `remote_media` and the
   run store's) in `datalib/backend/app_schema/src/`.
@@ -392,14 +393,14 @@ Give each field a `#[col(sql = "…")]` portable type;
 `#[derive(PortableTable)]` (in `datalib/backend/etl/macros`) produces
 the matching `CREATE TABLE` DDL (and `COLUMNS` / `TABLES` metadata) at
 compile time. Columns computed at load time (e.g.
-`grid_rows.created_at_utc`) are declared with
+`datalib_nodes.created_at_utc`) are declared with
 `#[derived(name = "…", sql = "…")]` on the field they trail.
 
 What a shape change does to a store that already exists, and how to
 migrate one, is in
 [`datalib/backend/etl/README.md`](../../datalib/backend/etl/README.md)
-§ "Schema self-healing" and § "The migration ladder"; a new `grid_rows`
-column has its own checklist in [`grid_rows.md`](grid_rows.md).
+§ "Schema self-healing" and § "The migration ladder"; a new `datalib_nodes`
+column has its own checklist in [`datalib_nodes.md`](datalib_nodes.md).
 
 ## Version policy: 7-day burn-in
 

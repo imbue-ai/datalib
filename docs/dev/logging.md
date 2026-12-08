@@ -18,7 +18,7 @@ loop; `datalib-http` writes it for the life of the server. The tables:
 | `invocations` | an invocation: one process the loop started for one step: one attempt, a retry being the next invocation. What it was started with (`fingerprint`, `reads`, `now`, `verb` for one a job started), its state (`running`, then how it ended), attempt, error, message, exit, start and end. One whose loop died is closed as `stopped` by the next loop |
 | `invocation_requests` | an invocation and a request it served: each open request whose scope wanted the step, or the job (a reset, a compaction, the prepare pass) that started it. Request and job rows themselves are in `system/supervisor.sqlite` |
 | `log` | a line |
-| `invocation_metrics`, `invocation_metric_samples` | an invocation's numbers — the newest value of each series, and a sparse time series. A value the runner keeps for a step it is not running (a consumer's `queued{from=…}`) goes under the step's latest invocation, or under an empty id before it has one |
+| `invocation_metrics`, `invocation_metric_samples` | an invocation's numbers — the newest value of each series, and a sparse time series of each but the five a step reports once as it ends (`datalib_metrics::REPORTED_AT_END`, what its statements did), whose newest value is all there is. A value the runner keeps for a step it is not running (a consumer's `queued{from=…}`) goes under the step's latest invocation, or under an empty id before it has one |
 | `runs`, `step_runs`, `metrics`, `metric_samples` | what builds before invocations recorded, a row per busy period of the loop (a run) and its steps' rows and numbers. Nothing writes them now; readers read them beside the invocations until retention ages them out |
 | `store_changes` | a part of the store a reader can depend on (`invocations`, `metrics`, `processes`, an invocation's lines, the runner's and the server's own lines), with a counter each write bumps |
 
@@ -138,7 +138,7 @@ has none. A page has the server's.
 | Rust in `datalib-step`'s steps | the same `tracing` call | a JSON envelope on the step's stderr, which the runner unwraps into the same columns; the line's own timestamp wins |
 | Rust in an applet (`datalib-applet`) | the same `tracing` call | a JSON envelope on the applet's stderr, which the gateway logs again as the server's line at the envelope's level: `target:datalib_http::applets`, with `applet` naming it and the applet's own target and fields in `applet_target` and `applet_fields`. The row's `filename` / `line_number` are the gateway's; the applet's are inside `applet_fields` ([`applets.md`](applets.md)) |
 | a custom step, any language | print a line on stderr (or a non-event line on stdout) | an `info` row with `stream` set; the last lines before a non-zero exit also become the step's error |
-| the server, per request | nothing — the server logs every request | `target:http.request`: method, path, query, status, `ms`, `rows_read` and `bytes` (below), the `page` that asked, and the `card` and `card_type` when a card asked (`ui.card_open` says what source that card ran). These are pages asking this server, not traffic off the machine. `debug` when it succeeded and only read (below), `info` for what changes something or was refused, `warn` for a 5xx |
+| the server, per request | nothing — the server logs every request | `target:http.request`: method, path, query, status, `ms`, `rows_read` and `bytes` (below), the `page` that asked, and the `card` and `card_type` when a card asked (`ui.card_open` says what source that card ran). These are pages asking this server, not traffic off the machine. `debug` when it succeeded and only read (below), `info` for what changes something or was refused, a 503 among them (an applet's "not now" while an upgrade rebuilds the store it reads), `warn` for any other 5xx |
 | Rust that reaches a web service | nothing: every request goes through `datalib_etl_web::http`, which says so | `target:http.outbound`, whose lines start `outbound:`. One `debug` line per request, with its `url` (no query), `status` and `duration_ms`; and at `info`, per host, a line at the first request, one a minute while it goes on, and the whole at the step's end. A remote image a download fetches through `datalib_remote_fetch` is an `info` line naming its host alone. A request played back from a test's tape is not outbound |
 | the UI | `track("name", { …fields }, { level, msg })` from `ui/src/telemetry.ts` | `target:ui.name` under the page's own process, with the page's clock; batched, `keepalive`, never throws |
 
@@ -170,7 +170,9 @@ sqlite3 -readonly <root>/system/runs/runs.sqlite \
 Adding a UI event is one word in the `PageEventName` union and the
 call; the server files any word. Uncaught exceptions, route changes
 and every toast shown (`target:ui.toast`, its text as the line, at its
-level) are already tracked.
+level) are already tracked. A toast or an uncaught exception that a 503
+answer raised is an `info` line, though it shows as an error: the
+server said "not now" (`isNotNow` in `ui/src/apiError.ts`).
 
 So are the two waits a person sits through most. `ui.search_answered`
 is a search card's rows reaching the screen; `ui.doc_shown` is a
@@ -219,11 +221,13 @@ own `warn`.
 each SQLite statement did (`datalib_sql_work`): the steps SQLite's engine
 ran, about three for each row it walks, and the rows the statement
 answered with. One that ran 100,000 steps or more, and 100 or more for
-each row it answered or each key it was handed as a set (`inputs`, the
-values a `json_each(?)` gave it, which an index looks up one by one
-whether it finds them or not), writes a `warn` line under the target
+each row it answered or each value it was handed (`inputs`: every bound
+parameter, and every key of a set bound as one, which a `json_each(?)`
+gives it and an index looks up one by one whether it finds it or not;
+a 500-row upsert that changes nothing answers no row but was handed
+every value of every row), writes a `warn` line under the target
 `datalib::sql_work`: the `statement`, the `file` it ran on, its
-`params` by shape (`text(12)`, `json[9577]`, `int`), SQLite's
+`params` by shape (`text(12)`, `json[9577]`, `int`), the first 64 and how many more, SQLite's
 counters, `fullscan_steps` among them, and in `loops` each loop with
 the rows it visited, which says which one did the walking. Work, unlike time, does not
 change with a cold disk, a lock or a busy machine, so such a line is a
@@ -244,7 +248,7 @@ and `datalib_sql_work` adds up each run of it, by that name: how often
 it ran (`runs`), the rows it returned or changed (`rows`), the rows its
 loops visited to find them (`rows_scanned`), its time (`micros`, and the
 slowest run's), and per loop, as SQLite explains it, the rows that loop
-visited: `SEARCH grid_rows USING INDEX grid_rows_by_document
+visited: `SEARCH datalib_nodes USING INDEX nodes_by_document
 (document_uuid=?)`, which names the index it read, or `SCAN t`, which
 read the whole table. A statement SQLite or doltlite runs on its own
 inside one of ours (FTS5 keeping its tables, doltlite reading its
@@ -258,7 +262,7 @@ goes:
 | a step | its metrics, as it ends: `sql_runs_total`, `sql_rows_total`, `sql_rows_scanned_total` and `sql_microseconds_total`, each labelled `sql=<name>`, and `sql_loop_rows_scanned_total{sql, loop}` (`datalib_metrics`) |
 | the server, per request | the request line's `sql_ms`, its statements' time in all; and on a line at `info` or above, or a request that took a second or more, its `sql` field: the request's own statements, or what its applet sent in `X-Datalib-Sql-Work`, as JSON by name, the loops left off a large one. A page's polls are `debug` lines about once a second, and their statements would be most of the log |
 | the server and its applets | `GET /metrics`, as `datalib_sql_*{process, sql}`: the server's own since it started, and each applet's summed from the answers it sent through the gateway (below) |
-| the runner | one `debug` line under `datalib::sql_work` as each sync ends, its statements during that sync in `statements` |
+| the runner | one `debug` line under `datalib::sql_work` each time the loop has nothing left open or running, its own statements since it last had none in `statements` |
 
 The rows a loop visited are SQLite's scan statistics
 (`SQLITE_ENABLE_STMT_SCANSTATUS`, in `third-party/doltlite/BUILD.bazel`),
@@ -273,7 +277,7 @@ sync is over:
 ```sh
 sqlite3 -readonly <root>/system/runs/runs.sqlite \
   "SELECT step, substr(labels, length('sql=') + 1) AS statement, value AS microseconds
-     FROM metrics WHERE name = 'sql_microseconds_total'
+     FROM invocation_metrics WHERE name = 'sql_microseconds_total'
     ORDER BY value DESC LIMIT 20"
 ```
 
@@ -312,7 +316,7 @@ says `where the render's time went`, in `load_ms` (the store's answer),
 - **A number** — rows written, requests made, queue depth — is a
   `metric` event, not a sentence with a number in it. The Manage
   screen's queue and ETA and the sync dashboard's charts come from
-  `metric_samples`.
+  `invocation_metric_samples`.
 
 ## What a line may carry
 

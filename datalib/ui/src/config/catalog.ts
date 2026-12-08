@@ -20,6 +20,10 @@ type FieldBase = {
   /// Only shown, and only written, while the `bool` field at this
   /// target is on.
   requires?: string;
+  /// A download field whose value the render step needs too, written
+  /// into the render step's params at this target as well: Apple Photos'
+  /// library, where the photos applet finds the pictures.
+  alsoRender?: string;
 };
 
 export type Field =
@@ -335,6 +339,7 @@ export const CATALOG: CatalogEntry[] = [
       },
       { heading: "Files people shared", fields: ["api.media", "common.blob_size_limit_bytes"] },
       { heading: "Archived channels", fields: ["api.archived"], advanced: true },
+      { heading: "Custom emoji", fields: ["api.custom_emoji"], advanced: true },
     ],
     fields: [
       {
@@ -393,6 +398,15 @@ export const CATALOG: CatalogEntry[] = [
         label: "Include channels you're not a member of",
         default: false,
         help: "Ignored when Channels is set.",
+      },
+      {
+        kind: "bool",
+        target: "api.custom_emoji",
+        label: "Download the workspace's custom emoji",
+        default: true,
+        help:
+          "Each emoji's picture, so a message shows it. A large workspace can have " +
+          "thousands. Off shows a custom emoji as its :name: and keeps any already downloaded.",
       },
       {
         kind: "bool",
@@ -2847,9 +2861,6 @@ export const CATALOG: CatalogEntry[] = [
     nameHint: "Lightroom catalog",
     wizard: true,
     applet: "photos",
-    // Download-only: a photo catalog isn't chat-shaped, so nothing is
-    // rendered and no render step is declared.
-    rendersDocuments: false,
     requiresOneOf: ["catalog.path", "backups.path"],
     intro:
       "Copies a Lightroom Classic catalog, with full history. Choose the catalog, the backups " +
@@ -2983,8 +2994,7 @@ export const CATALOG: CatalogEntry[] = [
     defaultName: "apple_photos",
     nameHint: "Photos library",
     wizard: true,
-    // Download-only, like lightroom: nothing is rendered.
-    rendersDocuments: false,
+    applet: "photos",
     intro:
       "Copies the database inside your Photos library (database/Photos.sqlite), with full history.",
     sections: [
@@ -3003,6 +3013,7 @@ export const CATALOG: CatalogEntry[] = [
         startIn: "~/Pictures",
         required: true,
         target: "library.path",
+        alsoRender: "library_path",
         label: "Photos library",
         guarded: "Let Datalib read your Photos library",
         help:

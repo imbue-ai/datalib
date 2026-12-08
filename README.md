@@ -34,7 +34,7 @@ Three ways in, from least to most hands-on:
 1. **The desktop app** (macOS, Apple Silicon). Download the `.dmg` from
    the [latest release](https://github.com/imbue-ai/datalib/releases/latest).
    It asks which folder to keep your data in, then opens the app; you
-   add your first source from the **Data sources** card.
+   add your first source with **Add source** on the **Manage** tab.
 2. **The command-line tools** (macOS or Linux). One `curl | sh` installs
    them. The [**first-time user guide**](docs/user/first_time_user.md)
    walks through install, credentials, the config file, and your first
@@ -244,7 +244,7 @@ ready-made steps:
   turn it off per source.
 
 Across all the sources, `unified_grid_and_search_index` builds one SQL table of every
-message and document (`grid_rows`) and puts their words in a keyword
+message and document (`datalib_nodes`) and puts their words in a keyword
 search index beside it, and a single search box reads both. A local web UI, also shipped as a desktop
 app (Tauri), manages your sources and syncs, searches, and browses the
 results.

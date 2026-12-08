@@ -18,7 +18,9 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
-use datalib_etl::blob_cas::{blake3_hex, CasEdgeAccumulator, CasEdgeRow as _};
+use datalib_etl::blob_cas::{
+    blake3_hex, flush_cas_edges_in_tx, CasEdgeAccumulator, CasEdgeRow as _, StoredEdges, Unneeded,
+};
 use datalib_etl::bulk::{bulk_upsert_entity_in_tx, push_placeholder_list, SQL_CHUNK};
 use datalib_etl::control::DownloadControl;
 use datalib_etl::download_problems::{self, RunProblem, SkippedRecord};
@@ -34,7 +36,7 @@ use serde::Serialize;
 use sqlx::{Sqlite, Transaction};
 use tokio::sync::mpsc;
 
-use super::db::{EmailRow, RawDb};
+use super::db::{drop_superseded_eml_edges_in_tx, EmailRow, RawDb};
 use super::envelope::{self, header_text, GmailId};
 use super::labels::{self, mailbox_id, map_label, split_gmail_labels, LabelMap};
 use super::schema_raw::{AccountRow, EmailKeywordRow, EmailMailboxRow, EmlBlobRow, FetchedEmail};
@@ -82,6 +84,9 @@ pub struct FetchOptions {
     pub control: DownloadControl,
     /// The run's now, which every stamp this download writes says.
     pub now: datalib_time::IsoOffsetTimestamp,
+    /// The session that seals the run, which deletes from the blob store
+    /// the `.eml` copies this run made unneeded. `None` keeps them.
+    pub sealer: Option<datalib_etl::raw_store::Sealer>,
 }
 
 impl FetchOptions {
@@ -98,6 +103,7 @@ impl FetchOptions {
             progress: Progress::noop(),
             control: DownloadControl::default(),
             now: datalib_time::IsoOffsetTimestamp::now_local(),
+            sealer: None,
         }
     }
 }
@@ -286,6 +292,9 @@ async fn read_files(opts: FetchOptions, found: RunProblems) -> Result<FetchSumma
         .await?;
     }
     flush_batch(&db, &mut batch, &mut summary, found.now()).await?;
+    if let Some(sealer) = &opts.sealer {
+        sealer.forget_once_sealed(std::mem::take(&mut batch.unneeded));
+    }
     flush_account_and_lookups(
         &db,
         &account_id,
@@ -566,6 +575,9 @@ pub async fn seed(s: Seed<'_>, found: &RunProblems) -> Result<SeedSummary> {
     }
     let parts_read = reading.finish(&s.input_path, found).await;
     summary.seeded += flush_seed(s.db, &mut batch, &now).await?;
+    if let Some(sealer) = s.sealer {
+        sealer.forget_once_sealed(std::mem::take(&mut batch.unneeded));
+    }
     found.skipped("takeout", skipped);
     let clean = walk_errors.is_empty() && parts_read && summary.parse_errors == 0;
     if let Some(stamp) = stamp.filter(|_| clean && !s.stop.requested()) {
@@ -931,13 +943,16 @@ async fn retire_account(
     .await
     .context("count what still names the old account")?;
     if still_named == 0 {
-        datalib_etl::prune::prune_scope(
-            db.pool(),
-            "accounts",
-            &[("id", account_id)],
-            &HashSet::new(),
-        )
-        .await?;
+        let mut tx = db
+            .pool()
+            .begin()
+            .await
+            .context("begin deleting the old account")?;
+        datalib_etl::prune::delete_ids_in_tx(&mut tx, "accounts", &[account_id.to_string()])
+            .await?;
+        tx.commit()
+            .await
+            .context("commit deleting the old account")?;
     }
     Ok(removed)
 }
@@ -1232,12 +1247,17 @@ impl Accumulator {
             .parse(raw)
             .ok_or_else(|| anyhow!("mail-parser returned None"))?;
 
-        // One hash per .eml: blake3 over the raw bytes is both the
+        // The labels Gmail wrote into the message stay out of the stored
+        // `.eml`, so a relabel leaves its bytes and hash alone; the row
+        // keeps the header ([`envelope::LabelsHeader`]).
+        let (eml, labels_header) = envelope::without_labels_header(raw);
+
+        // One hash per .eml: blake3 over the stored bytes is both the
         // CAS key and (for ref-id / fallback email-id purposes) the
         // content-addressed identifier. A second hash would cost as much
         // again; sha256 is slow on Apple Silicon (no ARMv8 hardware
         // acceleration in the `sha2` crate).
-        let eml_blake3 = blake3_hex(raw);
+        let eml_blake3 = blake3_hex(&eml);
         let eml_blob_id = eml_blake3.clone();
         let email_id = envelope::email_id(gmail_id, &msg, &eml_blob_id);
         let readmitted = match &mut self.readmit {
@@ -1299,6 +1319,9 @@ impl Accumulator {
         // accumulator. It carries the bytes through to the
         // end-of-batch `put_many` + `email_blobs` edge upsert; the
         // edge's `blake3` comes straight off the accumulated bytes.
+        if labels_header.is_some() {
+            pending.as_read.insert(email_id.clone(), blake3_hex(raw));
+        }
         if known_blobs.contains_key(&eml_blob_id) || pending.seen_blob_ids.contains(&eml_blob_id) {
             summary.blobs_skipped += 1;
         } else {
@@ -1306,7 +1329,7 @@ impl Accumulator {
             pending.cas.add_fetched(
                 &email_id,
                 &eml_blob_id,
-                raw.to_vec(),
+                eml.to_vec(),
                 Some("message/rfc822".to_string()),
             );
             summary.blobs_stored += 1;
@@ -1324,8 +1347,8 @@ impl Accumulator {
         // through the exact same `FetchedEmail::from_jmap_envelope` path as
         // the JMAP source. Shared with every other non-JMAP mode — see
         // `super::envelope`.
-        let envelope = envelope::synthesize(
-            raw,
+        let mut envelope = envelope::synthesize(
+            &eml,
             &msg,
             &envelope::TransportFacts {
                 email_id: email_id.clone(),
@@ -1336,6 +1359,11 @@ impl Accumulator {
                 preview: None,
             },
         );
+        if let Some(h) = labels_header {
+            envelope["_source"] = serde_json::json!({
+                "xGmailLabels": {"at": h.at, "header": h.header},
+            });
+        }
 
         if let Some(email) = FetchedEmail::from_jmap_envelope(&self.account_id, &envelope) {
             pending.marks.push(email.mark());
@@ -1419,12 +1447,20 @@ pub(super) struct PendingBatch {
     /// doltlite never sees a conflicting bind pair inside one multi-row
     /// statement.
     pub(super) seen_blob_ids: std::collections::HashSet<String>,
+    /// Email id → the blake3 of the message as read, labels header and
+    /// all, for each email in `emails` whose header was cut from its `.eml`.
+    pub(super) as_read: HashMap<String, String>,
+    /// The `.eml` copies this run's edges replaced that the stored `.eml`
+    /// and the header kept on its email make again. Kept across flushes,
+    /// for the session to delete once the run is sealed.
+    pub(super) unneeded: Vec<Unneeded>,
 }
 
 impl PendingBatch {
     fn clear(&mut self) {
         self.emails.clear();
         self.marks.clear();
+        self.as_read.clear();
         self.cas = CasEdgeAccumulator::new();
         // `seen_blob_ids` deliberately persists across flushes: an
         // identical attachment landing in a later batch should still
@@ -1432,10 +1468,9 @@ impl PendingBatch {
     }
 }
 
-/// Flush one accumulated `PendingBatch` to disk: one entity-pool
-/// transaction (emails + join tables + read marks + emails bookkeeping), then the
-/// shared CAS-edge flush ([`CasEdgeAccumulator::flush`]) which does
-/// the CAS `put_many` + `email_blobs` edge upsert + edge bookkeeping.
+/// Flush one accumulated `PendingBatch` to disk: its `.eml` bytes into the
+/// blob store, then one transaction for the emails, their joins, read
+/// marks and `email_blobs` edges.
 async fn flush_batch(
     db: &RawDb,
     batch: &mut PendingBatch,
@@ -1456,30 +1491,88 @@ pub(super) async fn write_batch(
         return Ok(0);
     }
 
-    let mut etx = db.pool().begin().await.context("begin entity tx")?;
-    bulk_insert_emails(&mut etx, &batch.emails, now).await?;
-    bulk_insert_email_mailboxes(&mut etx, &batch.emails).await?;
-    bulk_insert_email_keywords(&mut etx, &batch.emails).await?;
-    read_marks::write(&mut etx, &batch.marks).await?;
-    etx.commit().await.context("commit entity tx")?;
-
-    // CAS bytes + `email_blobs` edges (each carrying the bundle-derived
-    // blake3) + edge bookkeeping, all via the shared primitive.
-    batch
-        .cas
-        .flush(db.pool(), db.cas(), now, |email_id, blob_id, blake3| {
-            EmlBlobRow {
-                id: EmlBlobRow::pk_recipe(email_id, blob_id),
-                email_id: email_id.to_string(),
-                blob_id: blob_id.to_string(),
-                blake3: blake3.map(str::to_string),
-            }
-        })
-        .await?;
+    let edges = store_emls(db, batch).await?;
+    let mut tx = db.pool().begin().await.context("begin entity tx")?;
+    bulk_insert_emails(&mut tx, &batch.emails, now).await?;
+    bulk_insert_email_mailboxes(&mut tx, &batch.emails).await?;
+    bulk_insert_email_keywords(&mut tx, &batch.emails).await?;
+    read_marks::write(&mut tx, &batch.marks).await?;
+    let unneeded = write_eml_edges(&mut tx, edges, &batch.as_read, now).await?;
+    tx.commit().await.context("commit entity tx")?;
+    batch.unneeded.extend(unneeded);
 
     let n = batch.emails.len();
     batch.clear();
     Ok(n)
+}
+
+/// The batch's `.eml` bytes into the blob store, and their edges, each
+/// carrying the hash the bytes were stored under.
+async fn store_emls(db: &RawDb, batch: &PendingBatch) -> Result<StoredEdges<EmlBlobRow>> {
+    batch
+        .cas
+        .store(db.cas(), |email_id, blob_id, blake3| EmlBlobRow {
+            id: EmlBlobRow::pk_recipe(email_id, blob_id),
+            email_id: email_id.to_string(),
+            blob_id: blob_id.to_string(),
+            blake3: blake3.map(str::to_string),
+        })
+        .await
+}
+
+/// The edges [`store_emls`] made, each its email's one edge, with their
+/// sidecar rows. The edges they replaced whose bytes are the message as
+/// read, labels header and all, come back as no longer needed: the new
+/// edge's bytes and the header the email keeps make them again.
+async fn write_eml_edges(
+    tx: &mut Transaction<'_, Sqlite>,
+    edges: StoredEdges<EmlBlobRow>,
+    as_read: &HashMap<String, String>,
+    now: &datalib_time::IsoOffsetTimestamp,
+) -> Result<Vec<Unneeded>> {
+    let rows = edges.rows.clone();
+    flush_cas_edges_in_tx(tx, edges.rows, &edges.errors, now).await?;
+    let mut copies = Vec::new();
+    for row in &rows {
+        let Some(read) = as_read.get(&row.email_id) else {
+            continue;
+        };
+        let replaced: Vec<String> = sql!(
+            "email.list_replaced_eml_edges_holding",
+            "SELECT blob_id FROM email_blobs INDEXED BY email_blobs_by_email_id
+              WHERE email_id = ? AND id != ? AND blake3 = ?"
+        )
+        .query_scalar()
+        .bind(&row.email_id)
+        .bind(&row.id)
+        .bind(read)
+        .fetch_all(&mut **tx)
+        .await
+        .with_context(|| format!("list the .eml edges {} replaces", row.id))?;
+        copies.extend(replaced.into_iter().map(|key| (key, read.clone())));
+    }
+    drop_superseded_eml_edges_in_tx(tx, &rows).await?;
+    let mut unneeded = Vec::new();
+    for (key, blake3) in copies {
+        let named: bool = sql!(
+            "email.is_eml_key_named",
+            "SELECT EXISTS (SELECT 1 FROM email_blobs INDEXED BY email_blobs_by_blob_id
+                             WHERE blob_id = ?)"
+        )
+        .query_scalar()
+        .bind(&key)
+        .fetch_one(&mut **tx)
+        .await
+        .with_context(|| format!("check whether an edge still names {key}"))?;
+        if !named {
+            unneeded.push(Unneeded {
+                edge: <EmlBlobRow as datalib_etl::bulk::BulkUpsertable>::TABLE.to_string(),
+                key,
+                blake3,
+            });
+        }
+    }
+    Ok(unneeded)
 }
 
 /// [`flush_batch`] for a seed: the email rows and their joins, and the
@@ -1498,24 +1591,16 @@ async fn flush_seed(
         .iter()
         .map(|r| (r.account_id.clone(), r.thread_id.clone()))
         .collect();
+    let edges = store_emls(db, batch).await?;
     let mut tx = db.pool().begin().await.context("begin seed tx")?;
     bulk_insert_emails(&mut tx, &batch.emails, now).await?;
     bulk_insert_email_mailboxes(&mut tx, &batch.emails).await?;
     bulk_insert_email_keywords(&mut tx, &batch.emails).await?;
     read_marks::write(&mut tx, &batch.marks).await?;
     super::listed::rebuild_threads_in_tx(&mut tx, now, &threads).await?;
+    let unneeded = write_eml_edges(&mut tx, edges, &batch.as_read, now).await?;
     tx.commit().await.context("commit seed tx")?;
-    batch
-        .cas
-        .flush(db.pool(), db.cas(), now, |email_id, blob_id, blake3| {
-            EmlBlobRow {
-                id: EmlBlobRow::pk_recipe(email_id, blob_id),
-                email_id: email_id.to_string(),
-                blob_id: blob_id.to_string(),
-                blake3: blake3.map(str::to_string),
-            }
-        })
-        .await?;
+    batch.unneeded.extend(unneeded);
     let n = batch.emails.len();
     batch.clear();
     Ok(n)
@@ -1947,8 +2032,8 @@ mod tests {
         // Gmail's id from the `From ` line (1111 = 0x457), not the Message-Id.
         assert_eq!(picard.id, "0000000000000457");
         assert_eq!(picard.thread_id, "0000000000000457");
-        // .eml is in CAS keyed by emails.blob_id. The path goes
-        // emails.blob_id → email_blobs.blake3 → cas_objects.bytes.
+        // The path to the .eml goes emails.id → email_blobs.blake3 →
+        // cas_objects.bytes.
         let blake3: Option<String> = test_sql!("SELECT blake3 FROM email_blobs WHERE email_id = ?")
             .query_scalar()
             .bind(&picard.id)

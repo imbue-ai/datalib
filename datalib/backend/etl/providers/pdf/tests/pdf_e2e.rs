@@ -280,7 +280,7 @@ async fn a_mixed_document_renders_its_readable_pages() -> Result<()> {
     assert!(
         !body.contains(&format!(
             r#"data-section-uuid="{}""#,
-            datalib_etl_pdf_render::render::grid_rows::page(
+            datalib_etl_pdf_render::render::datalib_nodes::page(
                 STANZA,
                 &survey.rows[0].upstream_id.clone().unwrap(),
                 2,
@@ -511,7 +511,7 @@ async fn rescan_reuses_hashes_and_is_idempotent() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn render_emits_markdown_with_page_anchors_matching_grid_rows() -> Result<()> {
+async fn render_emits_markdown_with_page_anchors_matching_datalib_nodes() -> Result<()> {
     let h = Harness::new();
     h.scan().await?;
     let (s, emitted) = h.render().await?;

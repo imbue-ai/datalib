@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use datalib_etl::doltlite_raw;
 use datalib_sql::sql;
-use datalib_store_meta::StoreKind;
+use datalib_store_meta::{Migration, StoreKind};
 use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 
@@ -52,6 +52,42 @@ pub use schema::EntryRow;
 /// The table, then its index: what the store is opened with.
 pub const DDL: &[&str] = &[schema::DDL[0].1, schema::INDEXES[0].1];
 
+pub const LADDER: &[Migration] = &[Migration {
+    version: 1,
+    name: "every datalib:doc link names its node",
+    apply: |conn| Box::pin(doc_links_become_nodes(conn)),
+}];
+
+/// Rung 1: a document and each part of it are nodes, named
+/// `datalib:node/<uuid>` like any other, so a link to a part of a
+/// document now names the part.
+async fn doc_links_become_nodes(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    let links: Vec<(String, String)> = sql!(
+        "home.migrate.list_doc_links",
+        "SELECT uuid, target FROM entries WHERE target LIKE 'datalib:doc/%'"
+    )
+    .query_as()
+    .fetch_all(&mut *conn)
+    .await
+    .context("read Home's links to documents")?;
+    for (uuid, target) in links {
+        let Some(node) = datalib_uri::retired_doc_as_node(&target) else {
+            continue;
+        };
+        sql!(
+            "home.migrate.set_link_target",
+            "UPDATE entries SET target = ? WHERE uuid = ?"
+        )
+        .query()
+        .bind(node.map_err(anyhow::Error::msg)?)
+        .bind(&uuid)
+        .execute(&mut *conn)
+        .await
+        .context("name a link's node")?;
+    }
+    Ok(())
+}
+
 /// One entry as a folder lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -84,7 +120,7 @@ pub const MAX_NAME: usize = 200;
 
 impl Store {
     pub async fn open(path: &Path) -> Result<Self> {
-        let pool = doltlite_raw::open_curated(path, DDL, StoreKind::Home, &[]).await?;
+        let pool = doltlite_raw::open_curated(path, DDL, StoreKind::Home, LADDER).await?;
         Ok(Self { pool })
     }
 
@@ -486,5 +522,57 @@ mod tests {
 
     fn names_of(level: &[Entry]) -> Vec<String> {
         level.iter().map(|e| e.name.clone()).collect()
+    }
+
+    /// Rung 1: a Home kept before documents were nodes opens with each
+    /// `datalib:doc` link naming its node, a part's when it named one.
+    #[test]
+    fn doc_links_become_their_nodes() {
+        const PART: &str = "0b9f5a52-3e0f-4c5e-9d3a-1f6c1f6a7b11";
+        let tmp = tempfile::tempdir().unwrap();
+        let path = store_path(tmp.path());
+        rt().block_on(async {
+            let pool = doltlite_raw::open_curated(&path, DDL, StoreKind::Home, &LADDER[..0])
+                .await
+                .unwrap();
+            for (uuid, target) in [
+                ("page", format!("datalib:doc/{PLACE}")),
+                ("part", format!("datalib:doc/{PLACE}#{PART}")),
+                ("group", "datalib:group/slack".to_string()),
+            ] {
+                datalib_sql::test_sql!(
+                    "INSERT INTO entries (uuid, parent_uuid, name, target) VALUES (?, NULL, ?, ?)"
+                )
+                .query()
+                .bind(uuid)
+                .bind(uuid)
+                .bind(target)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            doltlite_raw::commit_run(&pool, "home before rung 1")
+                .await
+                .unwrap();
+            pool.close().await;
+
+            let store = Store::open(&path).await.unwrap();
+            let targets: Vec<(String, Option<String>)> = store
+                .children(None)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|e| (e.uuid, e.target))
+                .collect();
+            store.close().await;
+            assert_eq!(
+                targets,
+                [
+                    ("group".to_string(), Some("datalib:group/slack".to_string())),
+                    ("page".to_string(), Some(format!("datalib:node/{PLACE}"))),
+                    ("part".to_string(), Some(format!("datalib:node/{PART}"))),
+                ]
+            );
+        });
     }
 }

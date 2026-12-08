@@ -1,7 +1,7 @@
 //! WhatsApp render — thin adapter over
 //! [`datalib_etl_chat_common::render::render_all`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -18,7 +18,7 @@ use datalib_etl_render::inputs::RawRange;
 use datalib_schema::providers::Provider;
 use datalib_sql::{sql_id, Sql};
 
-/// Bump when the rendered markdown / grid_rows layout changes enough
+/// Bump when the rendered markdown / datalib_nodes layout changes enough
 /// that we need every existing WhatsApp doc rebuilt. v6: the raw store
 /// is msgstore mirrored table for table, and the render cursor of a
 /// store written the old way (`wa_*` tables) names a commit nothing can
@@ -45,7 +45,8 @@ use datalib_sql::{sql_id, Sql};
 /// v21: a call, a deleted message and a location draw as what they are,
 ///      and a type render does not know is a system line and a problem,
 ///      never an empty message.
-pub const RENDER_VERSION: u32 = 21;
+/// v22: each chat's render unit is its raw key, not its document uuid.
+pub const RENDER_VERSION: u32 = 22;
 
 pub(crate) const SOURCE_LABEL: &str = "WhatsApp";
 
@@ -108,15 +109,8 @@ pub fn render_all(
         cold_start = scan.changed.is_none(),
         "[render] whatsapp dolt_diff scan"
     );
-    // The driver names stale render units by chat uuid; the chats are by JID.
-    let by_uuid: HashMap<String, &str> = chats
-        .iter()
-        .map(|c| (c.chat_uuid.clone(), c.id.as_str()))
-        .collect();
-    let narrowed = range.narrow_by(scan.changed.as_ref().map(|c| &c.live), |key| {
-        by_uuid.get(key).map(|jid| jid.to_string())
-    });
-    let filtered = narrowed.render.as_ref().map(|live| {
+    let render = range.narrow(scan.changed.as_ref().map(|c| &c.live));
+    let filtered = render.as_ref().map(|live| {
         chats
             .iter()
             .filter(|chat| live.contains(&chat.id))
@@ -126,16 +120,13 @@ pub fn render_all(
     // Every named JID, live or gone: every backup is a full snapshot
     // (the mirror drops and refills), so a chat the diff named that
     // HEAD no longer carries is one the phone deleted, and declaring
-    // it with nothing is what removes its documents. A stale render unit
-    // whose chat is gone is already a key.
-    let mut named: Vec<String> = narrowed
-        .render
+    // it with nothing is what removes its documents.
+    let named: Vec<String> = render
         .iter()
         .flatten()
         .chain(scan.changed.iter().flat_map(|c| c.gone.iter()))
-        .map(|jid| super::ids::chat(source_id, jid).uuid)
+        .cloned()
         .collect();
-    named.extend(narrowed.gone);
     let to_render: &[NormalizedChat] = filtered.as_deref().unwrap_or(chats);
     let profile = profile();
     let blob_step = datalib_etl::blob_cas::step_of_tree(raw_dir);
@@ -625,10 +616,7 @@ mod tests {
             docs4.is_empty(),
             "a deletion re-renders nothing, got {docs4:?}"
         );
-        assert_eq!(
-            gone4,
-            vec![super::super::ids::chat("test", "bob@s.whatsapp.net").uuid]
-        );
+        assert_eq!(gone4, vec!["bob@s.whatsapp.net".to_string()]);
     }
 
     /// A store no download has filled — opened by the prepare pass, or by

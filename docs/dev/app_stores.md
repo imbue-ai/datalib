@@ -14,17 +14,17 @@
                                                   a calendar's occurrences in a window of
                                                   days, one row each, replaced whole by each
                                                   run (`calendar_render/src/occurrences/`)
-<data_root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite   grid_rows / documents / edges / problems /
+<data_root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite   datalib_nodes / documents / edges / problems /
                                                   step_problems (every step's problems, copied) /
                                                   filings, and each node of the tree the rows sit
-                                                  in, as its own grid_rows row /
+                                                  in, as its own datalib_nodes row /
                                                   contact_records (one per card, by its
                                                   document), their handles and numbers
                                                   (who each handle is, per source, and how much
                                                   they wrote in each document);
                                                   the search terms: every id, handle, title,
                                                   label and name each row answers to, each
-                                                  row named by its `grid_rows` rowid, indexed
+                                                  row named by its `datalib_nodes` rowid, indexed
                                                   by word and by every three characters (so
                                                   `from:ike` is a lookup), and the names each
                                                   handle went by (`etl/render/src/search_terms.rs`); plain
@@ -37,13 +37,17 @@
                                                   each embedded document's chunks, their
                                                   places and prompt hashes, which the
                                                   sources' `embed` steps cut, and each
-                                                  chunk's slot in the vectors file under its
-                                                  model and prompt hash (plain SQLite); a file
+                                                  chunk's slot in its model's vectors file under
+                                                  its model and prompt hash; each picture an
+                                                  `embed_images` step embedded and the hash of
+                                                  what it read (plain SQLite); a file
                                                   of its own so a reset of the grid index keeps it
-<data_root>/unified_grid_and_search_index/search_index/vectors.<n>.f16
-                                                  every embedded chunk's unit vector in half
-                                                  precision, end to end; `<n>` the generation
-                                                  the cache names. Written by the cache's
+<data_root>/unified_grid_and_search_index/search_index/vectors.<model>.<n>.f16
+                                                  every chunk or picture one model embedded, as a unit
+                                                  vector in half precision, end to end;
+                                                  `<model>` the model's file and a hash of its
+                                                  pin, `<n>` the generation the cache names for
+                                                  it. Written by the cache's
                                                   writers, mapped read-only by search
 <data_root>/unified_grid_and_search_index/embedding_map/embedding_map.json
                                                   every embedded document's place on

@@ -4,7 +4,7 @@
 //! for a table search indexes, `semantic:`, which says how free text is searched.
 
 use datalib_query::table::{self, Column, FreeText, SearchKey, SearchTable};
-use datalib_schema::grid_rows::GridRowColumn;
+use datalib_schema::datalib_nodes::DatalibNodeColumn;
 
 use crate::at_node::Arms;
 use crate::db::ANY_VALUE;
@@ -58,14 +58,12 @@ pub struct FilterTerm<C: 'static> {
 }
 
 /// The rows of what a person's annotations are about, by how each is
-/// found: a document's rows; a row itself (a message, a photo); what is
-/// directly in or filed under a place; every row with one of a person's
-/// handles in it, in any part.
+/// found: a node (a document, a message, a photo, a place) and what is
+/// in it or filed under it; every row with one of a person's handles in
+/// it, in any part.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SaidRows {
-    pub documents: Vec<String>,
-    pub rows: Vec<String>,
-    pub places: Vec<String>,
+    pub nodes: Vec<String>,
     pub handles: Vec<String>,
 }
 
@@ -77,16 +75,18 @@ pub struct SaidRows {
 pub enum Semantic {
     /// `semantic:off`.
     Off,
-    /// `semantic:0.3`: at least this cosine similarity, in thousandths so
+    /// `semantic:0.7`: at least this cosine similarity, in thousandths so
     /// a query stays comparable.
     AtLeast(u16),
 }
 
 impl Semantic {
     /// Set for recall: a straggler at the bottom of a list costs little, and
-    /// a missed document costs the search. One real library found as much at
-    /// 0.30, with far shorter lists, but another may not.
-    pub const DEFAULT: Self = Semantic::AtLeast(250);
+    /// a missed document costs the search. EmbeddingGemma 2 puts any two
+    /// texts at 0.44 or more (the TNG corpus against 30 queries: median
+    /// 0.61, 90th percentile 0.66); 0.65 keeps about the share of pairs the
+    /// old model's default of 0.25 kept there.
+    pub const DEFAULT: Self = Semantic::AtLeast(650);
 
     /// The similarity a document needs, or `None` when meaning is not asked.
     pub fn cutoff(self) -> Option<f64> {
@@ -115,13 +115,14 @@ impl Semantic {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParsedQuery<C: 'static = GridRowColumn> {
+pub struct ParsedQuery<C: 'static = DatalibNodeColumn> {
     /// Each occurrence preserved in order. Same-field repetitions are
     /// AND-ed downstream (tree-zoom).
     pub terms: Vec<FilterTerm<C>>,
     /// The words to rank by, space-separated, with no quotes: every bare,
     /// quoted and `+` word (`qmd:` and `qmd_vsearch:` being other
-    /// spellings). Empty when nothing is to be ranked: the filters are
+    /// spellings, and `caption:` a phrase). Empty when nothing is to be
+    /// ranked: the filters are
     /// then listed in order.
     pub free_text: String,
     pub semantic: Semantic,
@@ -164,6 +165,14 @@ impl<C: Column> ParsedQuery<C> {
                     } else {
                         t.value
                     };
+                    free_token(&typed, &mut terms, &mut free_terms);
+                }
+                // `caption:` read a photo's caption from the terms; it is
+                // now in the photo's document, so a saved `caption:` search
+                // is that phrase in the text.
+                datalib_query::Token::Term(t) if ranked && t.key == "caption" => {
+                    let not = if t.negate { "-" } else { "" };
+                    let typed = format!("{not}{}", datalib_query::quote(&t.value));
                     free_token(&typed, &mut terms, &mut free_terms);
                 }
                 datalib_query::Token::Term(t) => match field::<C>(&t.key, &t.value, terms_keys) {
@@ -321,11 +330,11 @@ impl<C: Column> ParsedQuery<C> {
     }
 }
 
-impl ParsedQuery<GridRowColumn> {
+impl ParsedQuery<DatalibNodeColumn> {
     /// `is:document` keeps only the document rows, `-is:document` only
     /// the rows inside documents.
     pub fn documents(&self) -> Option<bool> {
-        self.flag(GridRowColumn::IsDocument)
+        self.flag(DatalibNodeColumn::IsDocument)
     }
 }
 
@@ -429,7 +438,8 @@ fn field<C: Column>(
             if !value.is_empty() && datalib_time::normalize_user_time_to_utc(value).is_none() {
                 return Err(format!(
                     "`{key}:{value}` is not a time the search can read; write a day \
-                     (`2026-11-01`, `2026/11/01`, `\"April 3, 2026\"`), a time \
+                     (`2026-11-01`, `2026/11/01`, `\"April 3, 2026\"`), a month or a \
+                     year (`2026-11`, `2026`), a time \
                      (`2026-11-01T09:00`), or an offset from now (`-30d`, `-12h`, `-2w`)"
                 ));
             }
@@ -490,7 +500,7 @@ fn within_vocabulary<C>(typed: &str, key: &SearchKey<C>, value: &str) -> Result<
     ))
 }
 
-/// The grid's query: `grid_rows`, its keys, the search terms' keys, and
+/// The grid's query: `datalib_nodes`, its keys, the search terms' keys, and
 /// the search index for free text.
 pub fn parse_query(s: &str) -> ParsedQuery {
     ParsedQuery::parse_with(s, TERMS_KEYS)
@@ -500,12 +510,12 @@ pub fn parse_query(s: &str) -> ParsedQuery {
 mod tests {
     use super::*;
 
-    fn col(key: &str) -> Field<GridRowColumn> {
-        Field::Column(table::key::<datalib_schema::grid_rows::GridRow>(key).unwrap())
+    fn col(key: &str) -> Field<DatalibNodeColumn> {
+        Field::Column(table::key::<datalib_schema::datalib_nodes::DatalibNode>(key).unwrap())
     }
 
     /// The values the query keeps for a field: its positive terms.
-    fn kept(q: &ParsedQuery, field: Field<GridRowColumn>) -> Vec<&str> {
+    fn kept(q: &ParsedQuery, field: Field<DatalibNodeColumn>) -> Vec<&str> {
         q.terms
             .iter()
             .filter(|t| t.field == field && !t.negate)
@@ -632,7 +642,7 @@ mod tests {
         assert!(parse_query("-custom:foo").refusal().is_some());
         assert_eq!(parse_query("author:picard is:document").refusal(), None);
         assert!(
-            ParsedQuery::<GridRowColumn>::parse("from:picard")
+            ParsedQuery::<DatalibNodeColumn>::parse("from:picard")
                 .refusal()
                 .is_some(),
             "a table read without the search terms has no `from:`"
@@ -779,6 +789,22 @@ mod tests {
         assert_eq!(q.free_text, "earl grey");
         assert_eq!(q.terms[0].field, Field::Text);
         assert_eq!(parse_query("qmd_vsearch:tea").free_text, "tea");
+    }
+
+    /// A saved `caption:` search is its value as a phrase in the text,
+    /// where a photo's caption now is.
+    #[test]
+    fn a_caption_is_a_phrase_in_the_text() {
+        let q = parse_query("caption:\"shore leave\" -caption:Risa");
+        assert_eq!(q.refusal(), None);
+        let text: Vec<(&str, bool)> = q
+            .terms
+            .iter()
+            .filter(|t| t.field == Field::Text)
+            .map(|t| (t.value.as_str(), t.negate))
+            .collect();
+        assert_eq!(text, [("shore leave", false), ("Risa", true)]);
+        assert_eq!(q.free_text, "shore leave");
     }
 
     /// An id or an address typed as free text is a filter on what a row

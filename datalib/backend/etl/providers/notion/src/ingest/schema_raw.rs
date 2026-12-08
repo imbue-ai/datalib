@@ -65,12 +65,6 @@ pub const PAGES_DDL: &str = "CREATE TABLE IF NOT EXISTS pages (
     payload TEXT NULL
 )";
 
-pub const PAGES_LAST_EDITED_INDEX_DDL: &str =
-    "CREATE INDEX IF NOT EXISTS pages_last_edited ON pages(last_edited_time)";
-
-pub const PAGES_PARENT_INDEX_DDL: &str =
-    "CREATE INDEX IF NOT EXISTS pages_parent ON pages(parent_id)";
-
 /// `page_markdown` — the page body, as Notion's own enhanced markdown.
 ///
 /// Its own table rather than a column on `pages` for two reasons:
@@ -121,11 +115,11 @@ pub const COMMENTS_DDL: &str = "CREATE TABLE IF NOT EXISTS comments (
     payload TEXT NULL
 )";
 
+/// A page's comments, which a complete listing of the page prunes.
+pub const COMMENTS_BY_PAGE: &str = "comments_page";
+
 pub const COMMENTS_PAGE_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS comments_page ON comments(page_id)";
-
-pub const COMMENTS_DISCUSSION_INDEX_DDL: &str =
-    "CREATE INDEX IF NOT EXISTS comments_discussion ON comments(discussion_id)";
 
 /// `users` — one row per Notion user a page or a comment names.
 ///
@@ -359,6 +353,27 @@ pub const LADDER: &[Migration] = &[
         version: 4,
         name: "the remote media each held body loads",
         apply: |conn| Box::pin(list_remote_media(conn)),
+    },
+    Migration {
+        version: 5,
+        name: "the indexes no statement reads are dropped",
+        apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
+    },
+];
+
+/// Rung 5.
+const UNREAD_INDEXES: [dr::Statement; 3] = [
+    dr::Statement {
+        what: "dropping pages_parent",
+        sql: "DROP INDEX IF EXISTS pages_parent",
+    },
+    dr::Statement {
+        what: "dropping pages_last_edited",
+        sql: "DROP INDEX IF EXISTS pages_last_edited",
+    },
+    dr::Statement {
+        what: "dropping comments_discussion",
+        sql: "DROP INDEX IF EXISTS comments_discussion",
     },
 ];
 
@@ -625,13 +640,10 @@ async fn held_into_the_sidecar(conn: &mut sqlx::SqliteConnection) -> anyhow::Res
 pub fn full_ddl() -> Vec<String> {
     let mut out: Vec<String> = vec![
         PAGES_DDL.to_string(),
-        PAGES_LAST_EDITED_INDEX_DDL.to_string(),
-        PAGES_PARENT_INDEX_DDL.to_string(),
         PAGE_MARKDOWN_DDL.to_string(),
         PAGE_COMMENTS_DDL.to_string(),
         COMMENTS_DDL.to_string(),
         COMMENTS_PAGE_INDEX_DDL.to_string(),
-        COMMENTS_DISCUSSION_INDEX_DDL.to_string(),
         COMMENT_ANCHORS_DDL.to_string(),
         USERS_DDL.to_string(),
         SELF_IDENTITY_DDL.to_string(),

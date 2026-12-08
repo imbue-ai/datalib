@@ -347,7 +347,8 @@ async fn an_edit_a_move_and_a_delete_render_only_those_notes() {
 /// it by name: a note named `Deneb IV` makes `[[Deneb IV]]` in the
 /// captain's log (and the link to it in the ready room) a link, and a
 /// deleted picture renders the note that showed it. A picture with new
-/// bytes renders no note, since its address is its path.
+/// bytes renders the notes that name it too, since a note carries each
+/// picture it shows by its bytes' BLAKE3.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_that_comes_or_goes_renders_the_notes_that_name_it() {
     let h = Harness::new();
@@ -373,8 +374,10 @@ async fn a_file_that_comes_or_goes_renders_the_notes_that_name_it() {
     assert_eq!(
         ids(&loaded),
         [
+            "Bridge/Away teams/Roster.markdown",
             "Bridge/Warp core.md",
             "Captain's log.md",
+            "Crew/Data/Spot.md",
             "Planets/Deneb IV.md",
             "Ready room/Captain's log.md",
         ]
@@ -385,5 +388,20 @@ async fn a_file_that_comes_or_goes_renders_the_notes_that_name_it() {
         .find(|n| n.id == "Captain's log.md")
         .unwrap();
     let page = join(&note::render_note(SOURCE, log, None, &loaded.vault).sections);
-    assert!(page.contains("planet [Deneb IV](<datalib:doc/"), "{page}");
+    assert!(page.contains("planet [Deneb IV](<datalib:node/"), "{page}");
+
+    let spot = loaded
+        .notes
+        .iter()
+        .find(|n| n.id == "Crew/Data/Spot.md")
+        .unwrap();
+    let carried = note::render_note(SOURCE, spot, None, &loaded.vault).images;
+    let new_picture = blake3::hash(b"a new picture").to_hex().to_string();
+    assert_eq!(
+        carried
+            .iter()
+            .map(|i| i.blake3.as_str())
+            .collect::<Vec<_>>(),
+        [new_picture.as_str()]
+    );
 }

@@ -35,7 +35,7 @@ about one person, in terms no source owns. `contact-common` is
 chat-common's counterpart for the sources that are *about* people: it
 turns a `NormalizedContact` into a document, the person's card. A chat
 describes nobody: it shows a handle and a name beside it, and its rows
-say so (`grid_rows.people`).
+say so (`datalib_nodes.people`).
 
 On top of that sit three layers, each of which works without the one
 above it:
@@ -337,7 +337,7 @@ Two producers write them:
 A chat writes none. Each of its rows names who wrote it (`author`,
 `author_handle`), and its `people` who it went to, who it mentions and
 who reacted, each with the name shown beside them
-([`grid_rows.md`](grid_rows.md) §"`people`"). A document's own row also
+([`datalib_nodes.md`](datalib_nodes.md) §"`people`"). A document's own row also
 names who the conversation is named after (role `subject`), and the
 handles of the account that holds it (role `account`; §"Searching for
 a person"). The index keeps these lines in `row_people`, beside each
@@ -394,7 +394,7 @@ at all.
 
 **One count: the grid's rows a person wrote, which is what `from:`
 finds.** A row's author is its `author_handle`, and
-`grid_rows_by_author` (`author_handle`, `source_id`, `document_uuid`,
+`nodes_by_author` (`author_handle`, `source_id`, `document_uuid`,
 `created_at_utc`, `author`) answers how many rows a handle wrote in a
 source or a document, and the newest, from the index alone. Every
 place that says how much someone wrote reads it: a source contact's
@@ -490,7 +490,7 @@ Two rules the tables encode: **a handle is linked to a contact by a
 person's say-so**, so one another contact has is refused until the
 person says whether both have it (an address two people share is
 linked to each) or it moves, which takes it off the others as not
-theirs; and **keys are handles, never `grid_rows.uuid`**, which moves
+theirs; and **keys are handles, never `datalib_nodes.uuid`**, which moves
 when a recipe changes. Rung 3 of `datalib_contacts::LADDER` rekeyed
 `handles` from the handle alone to the handle and the contact. Rung 4
 made a group an ordinary contact and what it grouped a label: each
@@ -722,7 +722,7 @@ Everything is in `datalib/ui/src/cards/`:
   is, for the whole app: the resolver ([`chips.md`](chips.md)
   §"Resolving") over `/people` and the contacts app's `/resolve`; an
   edit made in the page drops the resolver's answers for the handles it
-  touched (`forget`). An edit made
+  touched (`dropAnswers`). An edit made
   anywhere else (another window, an agent) reaches every page as the
   live stream's `curated` frame, on which `people` asks again. After
   every write it forwards to an applet, the gateway sends
@@ -850,14 +850,14 @@ contacts store (`ContactsReader::filing`, a detached read):
   aside, are one person. A handle a source ties to nobody else, such as
   a Facebook name, stays unfiled until it is added, even when a contact
   has the same name: the name alone does not say it is theirs.
-- The grid's Author column is a chip too: `grid_rows.author_handle`
+- The grid's Author column is a chip too: `datalib_nodes.author_handle`
   (which `from:` finds through the search terms) comes with each
   message's row and each reaction's, and
   `GridCard.ce.vue` draws each Author cell from `people` and redraws
   them when an answer changes. The applet names the mark for a handle's
   kind in `columns.rs::handle_mark`.
 - A contact's own row is drawn by who it is about, not by where it is
-  filed ([`grid_rows.md`](grid_rows.md) §"`email`, `phone`, and the
+  filed ([`datalib_nodes.md`](datalib_nodes.md) §"`email`, `phone`, and the
   Contact cell" has its columns). The grid's Contact column is a chip
   (`columns.rs::contact_identity`: the address, else the number, by the
   rule `contact-common::chip_handle` writes the members' chips by, else
@@ -900,7 +900,7 @@ A person is searched by the role they had on a row: `from:`, `to:`,
 `mention:`, `with:` and the rest; which key finds which role, and what
 a value matches, is [`searching.md`](../user/searching.md) §"People".
 The keys read the search terms, which hold each row's people by handle
-([`grid_rows.md`](grid_rows.md) §"`people`"). A name also
+([`datalib_nodes.md`](datalib_nodes.md) §"`people`"). A name also
 reaches every handle a source ever showed under it, through the search
 terms' `names` table, filled from the names rows showed beside a handle
 (each row's author, and in `row_people` its recipients, mentions,
@@ -985,7 +985,7 @@ chip in the UI is separate and always uses the latest answer.
 | a new handle kind | nothing stored; the places above |
 | a provider's handles or source contacts | that provider's `RENDER_VERSION` |
 | the header, the recipients line, or what `people.rs` counts | chat-common's `LAYOUT_VERSION`, which renders every chat source again |
-| what contact-common writes | the `RENDER_VERSION` of each source that uses it (contacts, linkedin, facebook) |
+| what contact-common writes | the `RENDER_VERSION` of each source that uses it: contacts, LinkedIn, Facebook, Slack, Discord, Signal, WhatsApp, Beeper, Google Drive, calendar, Notion, and GitHub and GitLab through forge-render-common |
 | a link, an unlink, a handle marked stopped, a label | no document; open chips are drawn again |
 | the contacts store's shape | a rung on `LADDER`; never a reset |
 
@@ -1024,7 +1024,7 @@ chip in the UI is separate and always uses the latest answer.
 - deleting from the person card;
 - undo;
 - the triage grid of unresolved handles;
-- labels in search (`label:` and its negation) and on a chip;
+- a person's labels on their chip;
 - a handle for a text thread known only by a number without its
   country code;
 - a handle that stopped working in some apps but not others;

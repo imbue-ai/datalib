@@ -1,0 +1,19 @@
+---
+source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/container_answers.rs
+expression: out
+---
+# the nodes that are not inside a document
+uuid="00000000-0000-8469-a4a7-5fe4eb1cc14c" source_id="google-calendar" kind="Event" name="Senior staff briefing: the Risa survey" parent_uuid="00000000-0000-8d59-a991-50e0ae07f0cd" sort_key="2026-04-16T16:00:00.000000Z" is_place=0 place_uuid="00000000-0000-8d59-a991-50e0ae07f0cd" upstream_entity_kind="event" upstream_id="picard@enterprise.starfleet#fake1701briefing" row_document_uuid="00000000-0000-8469-a4a7-5fe4eb1cc14c" row_is_document=1 row_provider="calendar" row_source_label="Google Calendar"
+uuid="00000000-0000-8d59-a991-50e0ae07f0cd" source_id="google-calendar" kind="Calendar" name="picard@enterprise.starfleet" search_key="calendar" sort_key="" is_place=1 upstream_entity_kind="calendar" upstream_id="picard@enterprise.starfleet" upstream_account="picard@enterprise.starfleet" row_is_document=0 row_provider="calendar" row_source_label="Google Calendar"
+uuid="00000000-0000-8d5d-b389-62df41fa320d" source_id="google-calendar" kind="People" name="People" sort_key="" is_place=1 row_is_document=0 row_provider="calendar" row_source_label="Google Calendar"
+uuid="00000000-0000-8daa-baaf-c61103cb8308" source_id="google-calendar" kind="Event" name="Captain's holiday" parent_uuid="00000000-0000-8d59-a991-50e0ae07f0cd" sort_key="2026-08-03T00:00:00.000000Z" is_place=0 place_uuid="00000000-0000-8d59-a991-50e0ae07f0cd" upstream_entity_kind="event" upstream_id="picard@enterprise.starfleet#fake1701holiday" row_document_uuid="00000000-0000-8daa-baaf-c61103cb8308" row_is_document=1 row_provider="calendar" row_source_label="Google Calendar"
+uuid="00000000-0000-8e6c-a67c-4a1985efe94f" source_id="google-calendar" kind="Contact" name="picard@enterprise.starfleet" parent_uuid="00000000-0000-8d5d-b389-62df41fa320d" sort_key="" is_place=0 place_uuid="00000000-0000-8d5d-b389-62df41fa320d" upstream_entity_kind="user" upstream_id="email:picard@enterprise.starfleet" row_document_uuid="00000000-0000-8e6c-a67c-4a1985efe94f" row_is_document=1 row_provider="calendar" row_source_label="Google Calendar"
+
+# The Library tree's places, level by level
+source:google-calendar
+  00000000-0000-8d59-a991-50e0ae07f0cd Some("picard@enterprise.starfleet") Calendar sort_key="" document_uuid=None places_below=false
+  00000000-0000-8d5d-b389-62df41fa320d Some("People") People sort_key="" document_uuid=None places_below=false
+
+# at:<place>
+at:00000000-0000-8d59-a991-50e0ae07f0cd -> 00000000-0000-8469-a4a7-5fe4eb1cc14c 00000000-0000-8daa-baaf-c61103cb8308
+at:00000000-0000-8d5d-b389-62df41fa320d -> 00000000-0000-8e6c-a67c-4a1985efe94f

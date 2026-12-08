@@ -16,7 +16,7 @@
 
 [package]
 name = "datalib-crates"
-version = "0.58.0"
+version = "0.60.0"
 edition = "2021"
 rust-version = "1.83"
 publish = false
@@ -61,12 +61,21 @@ hkdf = "0.13"
 hmac = "0.13"
 htmd = "0.5"
 ignore = "0.4"
+# Pictures llama.cpp's own decoder refuses, decoded for the embedder
+# (`datalib/backend/image_decode`): WebP everywhere, and on macOS HEIC and
+# AVIF through Apple's ImageIO, which the objc2 crates bind. Bazel links
+# the objc2 ones on macOS alone.
+image-webp = "0.2"
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFData", "CFCGTypes", "CFString", "CFDictionary", "CFNumber"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGImage", "CGColorSpace", "CGContext", "CGBitmapContext"] }
+objc2-image-io = { version = "0.3", default-features = false, features = ["std", "CGImageSource", "objc2-core-graphics"] }
 indicatif = "0.18"
 # Named zones come only from the tz database bundled in `jiff-tzdb`, never
 # the host's (`datalib/backend/time/src/zone.rs`); `cargo update -p
 # jiff-tzdb` takes a newer IANA release.
 jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
 kamadak-exif = "0.6"
+imagesize = "0.14"
 libc = "0.2"
 # The one set of SQLite C bindings: bindgen's, made from a real
 # `sqlite3.h`, and the crate sqlx already links (so doltlite, by the

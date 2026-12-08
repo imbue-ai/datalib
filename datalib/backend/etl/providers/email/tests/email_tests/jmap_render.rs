@@ -1,7 +1,7 @@
 //! End-to-end render test: build a tiny in-memory `ParsedEmail`
 //! whose per-render-unit `BlobBundle` carries real RFC 5322 `.eml` bytes
 //! for each email, render it through `render_all`, and assert the
-//! page and the grid_rows it emits. Doesn't need a real JMAP server or
+//! page and the datalib_nodes it emits. Doesn't need a real JMAP server or
 //! HTTP playback — exercises the renderer in isolation.
 
 use datalib_etl::blob_cas::{blake3_hex, BlobBundle};
@@ -216,7 +216,7 @@ fn render_smoke_produces_one_page_and_its_rows() {
     );
 
     // The thread (chat) row and the root email row both carry the outlink.
-    // Asserted on the emitted document rather than a `*.grid_rows.json`
+    // Asserted on the emitted document rather than a `*.datalib_nodes.json`
     // file: the renderer writes no such file.
     let doc = &completed[0];
     let rows = &doc.rows;
@@ -238,7 +238,7 @@ fn render_smoke_produces_one_page_and_its_rows() {
     assert_eq!(rows[2].kind, "Email");
     assert_eq!(rows[0].provider, "email");
     assert_eq!(rows[0].source_label, "Mail");
-    let thread = doc.data_nodes.iter().find(|n| n.uuid == tuid).unwrap();
+    let thread = doc.nodes().into_iter().find(|n| n.uuid == tuid).unwrap();
     assert_eq!(
         thread.parent_uuid,
         Some(ids::account("fastmail", "A1").uuid),
@@ -388,6 +388,51 @@ fn inline_image_that_is_also_an_attachment_keeps_its_preview() {
         md.contains(&format!("[shot.png]({address})")),
         "and it is still listed as an attachment: {md}"
     );
+}
+
+/// What a document says one of its images is: its hash, the step whose
+/// store keeps it, and the key of the message it is a part of.
+type CarriedImage<'a> = (&'a str, &'a str, Option<(&'a str, &'a str)>);
+
+/// An email carries each image part once, inline and attached alike,
+/// as a part of its stored `.eml`, under its own row; an invite's
+/// iCalendar part is no image. Guards what `embed_images` reads of mail.
+#[test]
+fn an_email_carries_its_image_parts() {
+    const PNG: &str = "not-really-png-but-bytes-are-bytes";
+    let eml = two_copy_eml("image/png", "image/png", "shot.png", PNG);
+    let docs = render(
+        &make_two_copy(eml, "image/png", "shot.png", PNG),
+        "fastmail",
+        OutlinkFormat::Fastmail,
+    );
+    let [doc] = &docs[..] else {
+        panic!("one document")
+    };
+    let carried: Vec<CarriedImage> = doc
+        .images
+        .iter()
+        .map(|i| {
+            (
+                i.blake3.as_str(),
+                i.blob_step.as_str(),
+                i.part_of
+                    .as_ref()
+                    .map(|p| (p.edge.as_str(), p.message.as_str())),
+            )
+        })
+        .collect();
+    let png = blake3_hex(PNG.as_bytes());
+    assert_eq!(
+        carried,
+        [(png.as_str(), STEP, Some(("email_blobs", "B-eml-9")))]
+    );
+    let row = &doc.images[0].row_uuid;
+    assert_ne!(row, &doc.document_uuid, "the email's row, not the thread's");
+    assert!(doc.rows.iter().any(|r| &r.uuid == row));
+
+    let invite = render(&make_invite(), "gmail", OutlinkFormat::Gmail);
+    assert!(invite[0].images.is_empty());
 }
 
 /// An email marked unread renders unread and opens the "New" line; one

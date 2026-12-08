@@ -1,4 +1,4 @@
-// The `grid_rows.provider` tag, as one enum.
+// The `datalib_nodes.provider` tag, as one enum.
 //
 // The spelling is on disk in three places — the column itself, the
 // `provider:` key in every rendered document's frontmatter, and the
@@ -6,7 +6,7 @@
 // contract, not a label. Changing one would need a re-render and a
 // re-index.
 
-/// Which provider a `grid_rows` row came from, and so which
+/// Which provider a `datalib_nodes` row came from, and so which
 /// per-provider table holds its raw payload.
 ///
 /// Names follow AGENTS.md's "Claude, not Anthropic" rule: the product a
@@ -32,6 +32,8 @@ pub enum Provider {
     /// Apple's Messages app. The vendor stays for the reason it does on
     /// `apple_photos`: "messages" alone names nothing.
     AppleMessages,
+    /// An Apple Photos library: its photos and videos.
+    ApplePhotos,
     /// Baby Connect: a child's month of logged entries.
     BabyConnect,
     Beeper,
@@ -102,6 +104,7 @@ impl Provider {
         match self {
             Provider::Airvisual => "AirVisual",
             Provider::AppleMessages => "Apple Messages",
+            Provider::ApplePhotos => "Apple Photos",
             Provider::BabyConnect => "Baby Connect",
             Provider::Beeper => "Beeper",
             Provider::Calendar => "Calendar",

@@ -30,6 +30,8 @@ impl Feed {
 
 /// A row that names the file it came from, in its `file` column.
 pub trait FromFile: BulkUpsertable {
+    /// The index on the table's `file`, which a re-read file prunes by.
+    const BY_FILE_INDEX: &'static str;
     fn file(&self) -> &str;
 }
 
@@ -99,9 +101,14 @@ pub async fn ingest<T: FromFile>(
             .filter(|r| r.file() == f.rel)
             .map(|r| r.id().to_string())
             .collect();
-        counts.removed += prune::prune_scope_in_tx(&mut tx, T::TABLE, &[("file", &f.rel)], &keep)
-            .await?
-            .len();
+        counts.removed += prune::prune_scope_in_tx(
+            &mut tx,
+            T::TABLE,
+            prune::Scope::by(T::BY_FILE_INDEX, &[("file", &f.rel)]),
+            &keep,
+        )
+        .await?
+        .len();
         file_checkpoint::record_file(&mut tx, &scope, f, now).await?;
     }
     // A file that is gone takes its rows, unless the whole product is
@@ -112,10 +119,14 @@ pub async fn ingest<T: FromFile>(
             if !file_changes_scan::is_under(rel, feed.dir) || !(feed.reads)(rel) {
                 continue;
             }
-            counts.removed +=
-                prune::prune_scope_in_tx(&mut tx, T::TABLE, &[("file", rel)], &HashSet::new())
-                    .await?
-                    .len();
+            counts.removed += prune::prune_scope_in_tx(
+                &mut tx,
+                T::TABLE,
+                prune::Scope::by(T::BY_FILE_INDEX, &[("file", rel)]),
+                &HashSet::new(),
+            )
+            .await?
+            .len();
             file_checkpoint::delete_file_stamp(&mut tx, &scope, rel).await?;
         }
     }

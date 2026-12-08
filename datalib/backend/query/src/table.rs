@@ -48,9 +48,6 @@ pub struct SearchKey<C: 'static> {
     /// hold them.
     pub aliases: &'static [&'static str],
     pub column: C,
-    /// The value is a uuid, which a term may carry as `slug-uuid`, the
-    /// slug only there to be read.
-    pub uuid: bool,
     /// The words the column can hold, when it is a closed set: a word
     /// outside it is refused with these, never matched against nothing
     /// (`severity:eror` would read as "no errors").

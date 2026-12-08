@@ -15,13 +15,19 @@
 #include <vector>
 
 #include "llama.h"
+#include "mtmd-helper.h"
+#include "mtmd.h"
 
 struct dl_embedder {
     // Held by every call that reads the model, and at exit.
     mutable std::mutex mu;
-    // Both NULL once freed at exit.
+    // All three NULL once freed at exit.
     llama_model *model;
     llama_context *ctx;
+    // The image projector, once dl_embedder_open_images has read one.
+    mtmd_context *images;
+    ggml_backend_dev_t dev;
+    int32_t n_threads;
     const char *device;
 };
 
@@ -48,6 +54,7 @@ void init_once() {
     static std::once_flag once;
     std::call_once(once, [] {
         llama_log_set(quiet, nullptr);
+        mtmd_helper_log_set(quiet, nullptr);
         llama_backend_init();
     });
 }
@@ -65,6 +72,8 @@ Open &open_embedders() {
 }
 
 void free_model(dl_embedder *e) {
+    if (e->images) mtmd_free(e->images);
+    e->images = nullptr;
     llama_free(e->ctx);
     llama_model_free(e->model);
     e->ctx = nullptr;
@@ -198,7 +207,8 @@ dl_embedder *dl_embedder_open(const char *model_path, int32_t n_ctx, int32_t n_t
         set_err(err, err_len, "the model pools nothing: not an embedding model");
         return nullptr;
     }
-    auto *e = new dl_embedder{{}, model, ctx, dev ? ggml_backend_dev_name(dev) : "CPU"};
+    auto *e = new dl_embedder{{}, model, ctx, nullptr, dev, n_threads,
+                              dev ? ggml_backend_dev_name(dev) : "CPU"};
     track(e);
     return e;
 }
@@ -305,8 +315,8 @@ int32_t dl_embedder_tokenize(const dl_embedder *e, const char *text, int32_t tex
     return n < 0 && n != INT32_MIN ? -n : n;
 }
 
-int32_t dl_embedder_embed(dl_embedder *e, const int32_t *tokens, int32_t n, int32_t batch,
-                          float *out, char *err, size_t err_len) {
+int32_t dl_embedder_embed(dl_embedder *e, const int32_t *tokens, int32_t n, float *out,
+                          char *err, size_t err_len) {
     std::lock_guard<std::mutex> one(e->mu);
     if (!e->model) {
         set_err(err, err_len, kFreedAtExit);
@@ -316,26 +326,22 @@ int32_t dl_embedder_embed(dl_embedder *e, const int32_t *tokens, int32_t n, int3
         set_err(err, err_len, "the input is empty or longer than the context");
         return -1;
     }
-    if (batch <= 0 || batch > n) batch = n;
     llama_memory_clear(llama_get_memory(e->ctx), true);
     const bool encoder_only = llama_model_has_encoder(e->model) && !llama_model_has_decoder(e->model);
-    for (int32_t from = 0; from < n; from += batch) {
-        const int32_t len = std::min(batch, n - from);
-        llama_batch b = llama_batch_init(len, 0, 1);
-        for (int32_t i = 0; i < len; i++) {
-            b.token[i] = tokens[from + i];
-            b.pos[i] = from + i;
-            b.n_seq_id[i] = 1;
-            b.seq_id[i][0] = 0;
-            b.logits[i] = 1;
-        }
-        b.n_tokens = len;
-        const int32_t rc = encoder_only ? llama_encode(e->ctx, b) : llama_decode(e->ctx, b);
-        llama_batch_free(b);
-        if (rc != 0) {
-            set_err(err, err_len, "llama.cpp failed to evaluate the input");
-            return -1;
-        }
+    llama_batch b = llama_batch_init(n, 0, 1);
+    for (int32_t i = 0; i < n; i++) {
+        b.token[i] = tokens[i];
+        b.pos[i] = i;
+        b.n_seq_id[i] = 1;
+        b.seq_id[i][0] = 0;
+        b.logits[i] = 1;
+    }
+    b.n_tokens = n;
+    const int32_t rc = encoder_only ? llama_encode(e->ctx, b) : llama_decode(e->ctx, b);
+    llama_batch_free(b);
+    if (rc != 0) {
+        set_err(err, err_len, "llama.cpp failed to evaluate the input");
+        return -1;
     }
     const float *pooled = llama_get_embeddings_seq(e->ctx, 0);
     if (!pooled) {
@@ -399,6 +405,215 @@ int32_t dl_embedder_embed_seqs(dl_embedder *e, const int32_t *tokens, const int3
         std::memcpy(out + (size_t)s * n_embd, pooled, sizeof(float) * n_embd);
     }
     return 0;
+}
+
+int32_t dl_embedder_open_images(dl_embedder *e, const char *mmproj_path, int32_t image_tokens,
+                                char *err, size_t err_len) {
+    std::lock_guard<std::mutex> one(e->mu);
+    if (!e->model) {
+        set_err(err, err_len, kFreedAtExit);
+        return -1;
+    }
+    if (e->images) {
+        set_err(err, err_len, "this embedder has read an image projector already");
+        return -1;
+    }
+    mtmd_context_params mp = mtmd_context_params_default();
+    mp.use_gpu = e->dev != nullptr;
+    mp.device = e->dev;
+    mp.print_timings = false;
+    mp.warmup = false;
+    if (e->n_threads > 0) mp.n_threads = e->n_threads;
+    if (image_tokens <= 0) {
+        set_err(err, err_len, "an image must be some tokens");
+        return -1;
+    }
+    // With third-party/llama_cpp's patch, Gemma's projector scales every
+    // image to fill this budget, as the model's reference processor does.
+    mp.image_max_tokens = image_tokens;
+    mtmd_context *images = mtmd_init_from_file(mmproj_path, e->model, mp);
+    if (!images) {
+        set_err(err, err_len, "llama.cpp could not read the image projector for this model");
+        return -1;
+    }
+    if (!mtmd_support_vision(images)) {
+        mtmd_free(images);
+        set_err(err, err_len, "the projector reads no images");
+        return -1;
+    }
+    e->images = images;
+    return 0;
+}
+
+int32_t dl_embedder_turn_rgb(const uint8_t *rgb, uint32_t nx, uint32_t ny, int32_t orientation,
+                             uint8_t *out, uint32_t *out_nx, uint32_t *out_ny) {
+    if (orientation < 1 || orientation > 8) return -1;
+    const bool across = orientation >= 5;
+    const uint32_t w = across ? ny : nx, h = across ? nx : ny;
+    for (uint32_t oy = 0; oy < h; oy++) {
+        for (uint32_t ox = 0; ox < w; ox++) {
+            // The stored pixel shown at (ox, oy), for each of EXIF's turns.
+            uint32_t sx = ox, sy = oy;
+            switch (orientation) {
+                case 2: sx = nx - 1 - ox; break;
+                case 3: sx = nx - 1 - ox; sy = ny - 1 - oy; break;
+                case 4: sy = ny - 1 - oy; break;
+                case 5: sx = oy; sy = ox; break;
+                case 6: sx = oy; sy = ny - 1 - ox; break;
+                case 7: sx = nx - 1 - oy; sy = ny - 1 - ox; break;
+                case 8: sx = nx - 1 - oy; sy = ox; break;
+                default: break;
+            }
+            std::memcpy(out + 3 * ((size_t)oy * w + ox), rgb + 3 * ((size_t)sy * nx + sx), 3);
+        }
+    }
+    *out_nx = w;
+    *out_ny = h;
+    return 0;
+}
+
+static bool ready_for_images(dl_embedder *e, char *err, size_t err_len) {
+    if (!e->model) {
+        set_err(err, err_len, kFreedAtExit);
+        return false;
+    }
+    if (!e->images) {
+        set_err(err, err_len, "no image projector: call dl_embedder_open_images first");
+        return false;
+    }
+    return true;
+}
+
+// Embeds bitmap, as stored, turned as EXIF's orientation says; frees it.
+// The caller holds e->mu.
+static int32_t embed_bitmap(dl_embedder *e, mtmd_bitmap *bitmap, int32_t orientation, float *out, char *err,
+                            size_t err_len) {
+    if (orientation != 1) {
+        const uint32_t nx = mtmd_bitmap_get_nx(bitmap), ny = mtmd_bitmap_get_ny(bitmap);
+        std::vector<uint8_t> shown((size_t)nx * ny * 3);
+        uint32_t w = 0, h = 0;
+        const int32_t turned =
+            dl_embedder_turn_rgb(mtmd_bitmap_get_data(bitmap), nx, ny, orientation, shown.data(), &w, &h);
+        mtmd_bitmap_free(bitmap);
+        if (turned != 0) {
+            set_err(err, err_len, "an orientation that is not one of EXIF's 1 to 8");
+            return -1;
+        }
+        bitmap = mtmd_bitmap_init(w, h, shown.data());
+    }
+    // The prompt is the image alone; mtmd frames it with the model's
+    // image-begin and image-end tokens, and add_special with BOS and EOS.
+    mtmd_input_chunks *chunks = mtmd_input_chunks_init();
+    const char *marker = mtmd_default_marker();
+    mtmd_input_text text{marker, std::strlen(marker), true, true};
+    const mtmd_bitmap *one_image = bitmap;
+    const int32_t tokenized = mtmd_tokenize(e->images, chunks, &text, &one_image, 1);
+    mtmd_bitmap_free(bitmap);
+    if (tokenized != 0) {
+        mtmd_input_chunks_free(chunks);
+        set_err(err, err_len, "llama.cpp could not cut the image into the model's tokens");
+        return -1;
+    }
+    size_t n = 0;
+    for (size_t c = 0; c < mtmd_input_chunks_size(chunks); c++) {
+        n += mtmd_input_chunk_get_n_tokens(mtmd_input_chunks_get(chunks, c));
+    }
+    if (n == 0 || n > llama_n_ctx_seq(e->ctx) || n > llama_n_ubatch(e->ctx)) {
+        mtmd_input_chunks_free(chunks);
+        set_err(err, err_len, "the image is more tokens than the context takes");
+        return -1;
+    }
+    // One batch of text tokens and image rows together: the model attends
+    // both ways, so an image evaluated apart from its framing tokens pools
+    // to another vector.
+    const size_t n_embd_inp = (size_t)llama_model_n_embd_inp(e->model);
+    llama_memory_clear(llama_get_memory(e->ctx), true);
+    llama_batch_ext *b = llama_batch_ext_init(e->ctx);
+    const char *failed = nullptr;
+    llama_pos at = 0;
+    for (size_t c = 0; c < mtmd_input_chunks_size(chunks) && !failed; c++) {
+        const mtmd_input_chunk *chunk = mtmd_input_chunks_get(chunks, c);
+        const mtmd_input_chunk_type type = mtmd_input_chunk_get_type(chunk);
+        if (type == MTMD_INPUT_CHUNK_TYPE_TEXT) {
+            size_t n_text = 0;
+            const llama_token *tokens = mtmd_input_chunk_get_tokens_text(chunk, &n_text);
+            for (size_t i = 0; i < n_text && !failed; i++, at++) {
+                const llama_pos pos[4] = {at, at, at, at};
+                const int32_t idx = llama_batch_ext_add_token(b, 0, tokens[i]);
+                if (idx < 0 || !llama_batch_ext_set_pos(b, idx, pos) ||
+                    !llama_batch_ext_set_output_embd(b, idx, true)) {
+                    failed = "llama.cpp refused a text token of the image's prompt";
+                }
+            }
+        } else if (type == MTMD_INPUT_CHUNK_TYPE_IMAGE) {
+            if (mtmd_encode_chunk(e->images, chunk) != 0) {
+                failed = "llama.cpp failed to encode the image";
+                break;
+            }
+            const float *rows = mtmd_get_output_embd(e->images);
+            const size_t n_rows = mtmd_input_chunk_get_n_tokens(chunk);
+            for (size_t i = 0; i < n_rows && !failed; i++, at++) {
+                const llama_pos pos[4] = {at, at, at, at};
+                const int32_t idx =
+                    llama_batch_ext_add_embd(b, 0, llama_embd{rows + i * n_embd_inp, 1, n_embd_inp});
+                if (idx < 0 || !llama_batch_ext_set_pos(b, idx, pos) ||
+                    !llama_batch_ext_set_output_embd(b, idx, true)) {
+                    failed = "llama.cpp refused a row of the encoded image";
+                }
+            }
+        } else {
+            failed = "the projector made a chunk that is neither text nor image";
+        }
+    }
+    mtmd_input_chunks_free(chunks);
+    if (failed) {
+        llama_batch_ext_free(b);
+        set_err(err, err_len, failed);
+        return -1;
+    }
+    const bool encoder_only = llama_model_has_encoder(e->model) && !llama_model_has_decoder(e->model);
+    const int32_t rc =
+        llama_process(e->ctx, encoder_only ? LLAMA_PROCESS_TYPE_ENCODE : LLAMA_PROCESS_TYPE_DECODE, b);
+    llama_batch_ext_free(b);
+    if (rc != 0) {
+        set_err(err, err_len, "llama.cpp failed to evaluate the image");
+        return -1;
+    }
+    const float *pooled = llama_get_embeddings_seq(e->ctx, 0);
+    if (!pooled) {
+        set_err(err, err_len, "llama.cpp returned no pooled embedding");
+        return -1;
+    }
+    std::memcpy(out, pooled, sizeof(float) * (size_t)llama_model_n_embd_out(e->model));
+    return (int32_t)n;
+}
+
+int32_t dl_embedder_embed_image(dl_embedder *e, const uint8_t *bytes, size_t len, int32_t orientation,
+                                float *out, char *err, size_t err_len) {
+    std::lock_guard<std::mutex> one(e->mu);
+    if (!ready_for_images(e, err, err_len)) return -1;
+    mtmd_helper_bitmap_wrapper decoded =
+        mtmd_helper_bitmap_init_from_buf(e->images, bytes, len, false, mtmd_helper_init_opt_default());
+    if (decoded.video_ctx) mtmd_helper_video_free(decoded.video_ctx);
+    if (!decoded.bitmap || mtmd_bitmap_is_audio(decoded.bitmap)) {
+        if (decoded.bitmap) mtmd_bitmap_free(decoded.bitmap);
+        set_err(err, err_len, "the bytes are not an image llama.cpp decodes (JPEG, PNG, GIF, BMP)");
+        return -2;
+    }
+    // stb_image reads no EXIF, so the pixels come out as stored; the
+    // caller says how they are shown.
+    return embed_bitmap(e, decoded.bitmap, orientation, out, err, err_len);
+}
+
+int32_t dl_embedder_embed_rgb(dl_embedder *e, const uint8_t *rgb, uint32_t nx, uint32_t ny, int32_t orientation,
+                              float *out, char *err, size_t err_len) {
+    std::lock_guard<std::mutex> one(e->mu);
+    if (!ready_for_images(e, err, err_len)) return -1;
+    if (nx == 0 || ny == 0) {
+        set_err(err, err_len, "an image with no pixels");
+        return -1;
+    }
+    return embed_bitmap(e, mtmd_bitmap_init(nx, ny, rgb), orientation, out, err, err_len);
 }
 
 }  // extern "C"

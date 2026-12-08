@@ -17,7 +17,7 @@ use datalib_etl_render::title::Title;
 use datalib_handle::Handle;
 use datalib_id::Identity;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use datalib_time::{IsoOffsetTimestamp, NamedZone};
@@ -129,11 +129,10 @@ pub fn build(
     entries.sort_by_key(|(id, e)| (wall_clock(e), id.to_string()));
 
     // The child is both the place and what is read together, as a chat is.
-    let kid_node = DataNodeRow::new(&id.uuid, id.uuid.clone(), source_id, crate::kinds::CHILD)
+    let kid_node = DataNodeRow::new(id.uuid.clone(), source_id, crate::kinds::CHILD)
         .named(Some(kid_name.clone()))
         .upstream(ids::KIND_KID, kid, None)
         .place()
-        .read_together()
         .under(&Lineage::top());
     let in_kid = Lineage::top().below(&kid_node);
 
@@ -180,21 +179,16 @@ pub fn build(
     let items = rows.len() as i64;
     let created = stamps.iter().min().cloned();
     let modified = stamps.iter().max().cloned();
-    let doc_row = GridRow::builder()
-        .uuid(id.uuid.clone())
+    let doc_row = DatalibNode::builder()
+        .node(&kid_node)
         .provider(Provider::BabyConnect)
-        .kind(crate::kinds::CHILD)
         .source_label(SOURCE_LABEL)
         .is_document(true)
         .item_count(Some(items))
         .created_at(created)
         .modified_at(modified)
-        .name(Some(title.clone()))
         .body(title.clone())
-        .upstream_id(Some(id.natural_key.clone()))
-        .upstream_entity_kind(Some(id.entity_kind.to_string()))
         .document_uuid(Some(id.uuid.clone()))
-        .lineage(&Lineage::top())
         .build_or_record(source_id, &id.natural_key, RENDER_VERSION, &mut problems);
     rows.splice(0..0, doc_row);
     RenderedDocument {
@@ -209,9 +203,9 @@ pub fn build(
         front,
         edges: Vec::new(),
         contact: None,
-        data_nodes: vec![kid_node],
         filings: Vec::new(),
         photos: Vec::new(),
+        images: Vec::new(),
         problems,
     }
 }
@@ -268,7 +262,7 @@ struct Out<'a> {
     doc: &'a Identity,
     in_kid: Lineage,
     sections: Vec<Section>,
-    rows: Vec<GridRow>,
+    rows: Vec<DatalibNode>,
     problems: Vec<ProblemRow>,
     /// Every entry's stamp, for the document row's span.
     stamps: Vec<String>,
@@ -322,7 +316,7 @@ impl Out<'_> {
             .collect::<Vec<_>>()
             .join("\n");
         let index = self.rows.len() as i64;
-        let built = GridRow::builder()
+        let built = DatalibNode::builder()
             .uuid(id.uuid.clone())
             .provider(Provider::BabyConnect)
             .kind(crate::kinds::of_category(cat))
@@ -430,10 +424,8 @@ mod tests {
             md.find("grabbed").unwrap() < md.find("First word").unwrap(),
             "{md}"
         );
-        let [node] = doc.data_nodes.as_slice() else {
-            panic!("{:?}", doc.data_nodes)
-        };
-        assert!(node.is_place && node.read_together, "{node:?}");
+        let node = doc.rows.iter().find(|r| r.is_document).unwrap();
+        assert!(node.is_place, "{node:?}");
         assert_eq!(node.uuid, doc.document_uuid);
         assert_eq!(doc.render_unit_key.as_deref(), Some("11"));
         assert!(doc
@@ -452,7 +444,7 @@ mod tests {
         assert!(md.contains("2048-10-12T02:10:00-07:00"), "{md}");
 
         assert_eq!(doc.rows.iter().filter(|r| r.is_document).count(), 1);
-        let entry_rows: Vec<&GridRow> = doc.rows.iter().filter(|r| !r.is_document).collect();
+        let entry_rows: Vec<&DatalibNode> = doc.rows.iter().filter(|r| !r.is_document).collect();
         assert_eq!(entry_rows.len(), 3);
         assert_eq!(entry_rows[0].kind, "Nursing");
         assert_eq!(entry_rows[1].kind, "Diary");

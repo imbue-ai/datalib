@@ -3,7 +3,9 @@
 //! vector is the one the fixture's embed put in the inference cache for
 //! that hash. The cache may have been made on another device (Metal on a
 //! mac, the CPU on CI), and keeps each vector in half precision, so the
-//! two are held to a cosine, not to the bit.
+//! two are held to a cosine, not to the bit. Each line names the model
+//! under the key the cache files its vector by, though `--model` hands
+//! it the file by a name of its own.
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -13,6 +15,13 @@ use serde_json::Value;
 /// Enough prompts to fill more than one of the command's groups (64),
 /// and no more: each one is embedded on the CPU.
 const PROMPTS: usize = 65;
+
+/// Two devices round differently. On a mac, the fixture's prompts come out
+/// of Metal and the CPU as close as 0.99893 at worst, with flash attention
+/// on or off. The same prompt with one space doubled comes out under
+/// 0.9977, and another prompt's vector under 0.9967. `gpu_check` holds
+/// two devices to the same bar.
+const DEVICES_AGREE: f64 = 0.998;
 
 fn runfile(var: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(var).unwrap_or_else(|| panic!("{var} is set")))
@@ -87,15 +96,17 @@ async fn embed_prompts_gives_the_vectors_the_embed_step_cached() {
         .await
         .unwrap();
     cache.close().await;
+    let model = datalib_search_index::model_key();
     for ((hash, _), line) in prompts.iter().zip(&got) {
         assert_eq!(line["hash"], hash.as_str());
+        assert_eq!(line["model"], model.as_str(), "named by its sha256");
         let vector: Vec<f32> = serde_json::from_value(line["vector"].clone()).unwrap();
         assert_eq!(vector.len(), 768);
         let held = cached
             .get(hash)
             .unwrap_or_else(|| panic!("no cached vector for {hash}"));
         let c = cosine(&vector, held);
-        assert!(c > 0.999, "cosine {c} for {hash}");
+        assert!(c > DEVICES_AGREE, "cosine {c} for {hash}");
     }
 }
 

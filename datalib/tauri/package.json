@@ -5,6 +5,6 @@
   "//": "Pins the Tauri CLI through pnpm-lock.yaml. The compile phase of build-signed-app.sh installs it with pnpm (--frozen-lockfile --ignore-scripts: the CLI's platform binary is an integrity-pinned optional dependency, not an install script). The signing job runs no pnpm: scripts/release/fetch_tauri_cli.py downloads the two tarballs and refuses each unless its hash is the lockfile's. A bare `pnpm dlx @tauri-apps/cli@2` picked whatever 2.x was current that day.",
   "packageManager": "pnpm@11.25.0",
   "devDependencies": {
-    "@tauri-apps/cli": "2.12.6"
+    "@tauri-apps/cli": "2.13.0"
   }
 }

@@ -47,6 +47,7 @@ fn photo(uuid: &str, id_local: i64, original: &str) -> NormalizedPhoto {
         exposure: Exposure::default(),
         rating: None,
         pick: None,
+        favorite: false,
         color_label: None,
         keywords: Vec::new(),
         people: Vec::new(),
@@ -89,7 +90,7 @@ async fn index(root: &Path, photos: &[NormalizedPhoto]) {
             .await
             .unwrap();
         test_sql!(
-            "INSERT INTO grid_rows (uuid, provider, kind, source_label, \
+            "INSERT INTO datalib_nodes (uuid, provider, kind, source_label, \
      sort_key, preview, body_hash_blake3, is_document, touched_at_utc) \
      VALUES (?1, 'lightroom', 'Photo', 'Lightroom', ?1, '', '', 0, ?2)"
         )

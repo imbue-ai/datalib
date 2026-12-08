@@ -36,13 +36,11 @@ carries only what the producer knew when it wrote it:
 
 ```markdown
 ## [Will Riker](mailto:riker@enterprise.org "Will Riker <riker@enterprise.org>") <time …>…</time>
-# [slack](datalib:group/slack "slack") — storage
-| Store | [ingest](datalib:step/slack/ingest "slack/ingest") | …
+# [Beverly Crusher](datalib:contact_page/<page> "No address or full number")
 ```
 
 - **text** — the name to show until the chip resolves: what the
-  source showed for a person, the id for a group, the function for a
-  step.
+  source showed for a person, the card's name for a contact's page.
 - **href** — the entity URI.
 - **title** — the hover any other viewer shows; Datalib shows a live
   tooltip instead.
@@ -53,8 +51,8 @@ backend writes a handle's URI with `Handle::to_uri`, which
 `datalib_uri::Name::Handle` writes too. Every other kind is written by
 `datalib_uri::Name` and `ui/src/uri.ts`: one of your contacts is
 `datalib:contact/<id>`, a group `datalib:group/<id>`, a step
-`datalib:step/<step id>`, a document `datalib:doc/<uuid>` and a node of
-a source's tree `datalib:node/<uuid>`. Whoever a contact's page is about
+`datalib:step/<step id>`, and a node `datalib:node/<uuid>`: a
+document, a message or heading in one, or a place of a source's tree. Whoever a contact's page is about
 is `datalib:contact_page/<page>`
 (`datalib_contact_schema::contact_page_uri`, `contactPageFromUri`).
 `chipLinks.js` is plain JavaScript and reads its kinds itself
@@ -211,7 +209,7 @@ The two instances:
 | keyed by | handle (`email:…`) | entity URI (`datalib:group/…`) |
 | asks | the unified grid and search index's `POST /people` and the contacts app's `POST /resolve` | datalib-http's `POST /api/entities` (`manage::post_entities`, from the rows the Manage table reads) |
 | answer | each source's record of the person, and the contact a person made | label, icon token, detail, status, and its row of the Sources table (`row`), whose actions are its menu |
-| goes stale when | a person edits a contact (create, link, unlink, no longer works): in this page the call drops the answers for the handles it changed (`forget`); from anywhere else — another window, an agent — the contacts app's commit reaches every page as a `curated` frame, on which `people` and `contactsById` revalidate (`movesPeople`), as on a resync | a sync moves a status, or the config changes: `entities` follows the live connection and revalidates on the frames `movesEntities` names — a config change at once, the Manage rows moving at most every 5 s (`REVALIDATE_EVERY_MS`), since each answer counts every step's problems — and on a resync |
+| goes stale when | a person edits a contact (create, link, unlink, no longer works): in this page the call drops the answers for the handles it changed (`dropAnswers`); from anywhere else — another window, an agent — the contacts app's commit reaches every page as a `curated` frame, on which `people` and `contactsById` revalidate (`movesPeople`), as on a resync | a sync moves a status, or the config changes: `entities` follows the live connection and revalidates on the frames `movesEntities` names — a config change at once, the Manage rows moving at most every 5 s (`REVALIDATE_EVERY_MS`), since each answer counts every step's problems — and on a resync |
 
 Why the viewer joins this itself rather than the producer sending
 finished chips: a contact a person linked and a step's status are live
@@ -229,7 +227,7 @@ A grid draws a chip from an `identity` typed cell,
 - **A person**: the cell's `id` is the handle as a URI and its `label`
   the name the source showed. The search grid's Author column is one
   (`author_ref`, built by `columns.rs::author_identity` from
-  `grid_rows.author_handle`), and so is its Contact column on a
+  `datalib_nodes.author_handle`), and so is its Contact column on a
   contact's own row (`contact_ref`, built by
   `columns.rs::contact_identity` from the row's name, `email` and
   `phone`, else any handle `contact_record_handles` holds for the
@@ -261,12 +259,12 @@ A grid draws a chip from an `identity` typed cell,
   the Source cell's id. The search and problems grids' Source column
   is one (`Sources::identity` sets `entity` for every source the
   config declares).
-- **A document**: the cell's `entity` is its `datalib:doc/<uuid>`, its
+- **A node**: the cell's `entity` is its `datalib:node/<uuid>`, its
   `label` the document's name (its document row's, the heading its page
   opens with, or "Untitled document"), its `icon` and `detail` its
   source's mark and name. The search grid's Name cell on a document's
-  row is one, and so is the last chip of the In cell on a row inside a
-  document; so is the problems grid's Document column
+  row is one, and so is every chip of the In cell, the places a row is
+  in and the document it is in; so is the problems grid's Document column
   (`columns.rs::document_identity`, the names read beside the rows by
   `dolt_repo.rs::documents_as_nodes`). It
   is drawn by `documentChip.ts::documentCell` whether or not the grid
@@ -354,8 +352,10 @@ node's; a link under *Home* as the chip of what it names, with ↪ after
 it, or greyed words once that is gone; and its pane's title as the
 shown node's. An area, an entry under *Manage*, *Contacts*, a label, an
 applet and a folder of *Home* are their words. The tree's `menu`
-event and the title's `contextmenu` show `ChipMenu`, with *Home*'s own
-entries after a chip's (`library.ts::homeMenu`), and a double-click
+event and the title's `contextmenu` show `ChipMenu`, with the tree's
+own entries after a chip's (`library.ts::treeMenu`: a new folder,
+renaming or removing one of *Home*'s, a link to it in *Home*, pinning
+it), and a double-click
 on a chip opens its card. The chip menu of a source, a step, a node, a
 document, a contact and a contact's page has *Show in canonical
 location* after its first entry, everywhere: the Library shows the thing
@@ -398,22 +398,26 @@ opens the person's page, and its menu copies the name and adds them.
 
 ## A document
 
-**A rendered document is a chip by its title**, named by its
-`datalib:doc/<uuid>` (`ui/src/cards/documentChip.ts`). Unlike a person,
+**A rendered document, or any node, is a chip by its title**, named by
+its `datalib:node/<uuid>` (`ui/src/cards/documentChip.ts`). A message
+in a document and a place are drawn the same way. Unlike a person,
 a group or a step it has **no resolver**: the producer sends the title,
 and a title changes only when the document is rendered again, which
 changes the index row the producer read it from. So a grid draws it
 from the cell alone, and a new search shows the new title.
 
-- **look**: the title, led by its source's mark; "From Work Slack" and
-  the URI on hover.
-- **double-click**: the document's card. In the search and problems
-  grids it opens beside the grid at the row's own section, as clicking
-  the row does.
+- **look**: the title, led by its source's mark; what the producer
+  says of it ("#bridge, Slack Channel") and the URI on hover.
+- **double-click**: asks the index what the node is
+  (`router/cardOfName.ts`): a page opens as its document's card, a row
+  of a page as the page at that row, anything else as its node card. In
+  the search and problems grids the chip of the row's own document
+  opens beside the grid at the row's own section, as clicking the row
+  does.
 - **right-click**: Open “<title>”; Copy ID (the uuid), the title, or
   Copy title and link, which puts a link on the clipboard —
-  `<a href="datalib:doc/<uuid>?library=<id>">Captain's log</a>` for
-  whatever pastes rich text, `Captain's log (datalib:doc/<uuid>?library=<id>)`
+  `<a href="datalib:node/<uuid>?library=<id>">Captain's log</a>` for
+  whatever pastes rich text, `Captain's log (datalib:node/<uuid>?library=<id>)`
   as plain text. The link carries the library it is in, and the desktop
   app opens it from any other app
   ([`datalib/backend/uri/README.md`](../../datalib/backend/uri/README.md)). The rest of the title
@@ -427,7 +431,7 @@ from the cell alone, and a new search shows the new title.
 **Every node of a source's tree is a chip by its name**, named by its
 `datalib:node/<uuid>` (`ui/src/cards/nodeChip.ts`): a channel, a label,
 a folder, a page, a thread, any node of the tree
-([`grid_rows.md`](grid_rows.md) § "where a row sits"). Like a
+([`datalib_nodes.md`](datalib_nodes.md) § "where a row sits"). Like a
 document's, it has **no resolver**: whoever draws it read the node's
 name and kind from the index, and those change only when its source
 renders again. A node that is also a document (a Notion page, a
@@ -441,8 +445,11 @@ contact group's card) carries the document's uuid beside it, as
   name and link, a link as a document chip's is.
 
 The Library card draws one for every place in its tree, and as its
-pane's title (§"In a card's own template"). Nothing else does yet, and
-no render writes a `datalib:node/` link.
+pane's title (§"In a card's own template"). Nothing else does yet. A
+render may write a `datalib:node/` link (Notion's breadcrumb names a
+database or a page it does not mirror this way), and the viewer leaves
+it a plain link, which the document card opens beside itself on a
+click.
 
 ## A date
 
@@ -617,8 +624,9 @@ A new kind — a channel, a document — is these steps, in this order:
 
 1. **Its URI.** A standard scheme if one exists, else
    `datalib:<kind>/<id>`. Parse and write it on both sides
-   (`datalib_columns::Entity` and `chipLinks.js`), tested over the same
-   cases, and admit a new scheme in `sanitize.ts`.
+   (`datalib_uri::Name` and `ui/src/uri.ts`, and `chipLinks.js`, which
+   reads its kinds itself), tested over the same cases, and admit a new
+   scheme in `sanitize.ts`.
 2. **Its resolver.** An endpoint that answers a batch of URIs, absent
    for one that names nothing, and a `Resolver` instance over it. Say
    what makes its answers go stale: an edit in this page (`dropAnswers`),
@@ -636,9 +644,9 @@ A new kind of *handle* is a person and goes through
 ## Where it is tested
 
 - The URIs: `uri_unittests` and `tests/uri.test.ts` over the same
-  `uri-fixtures.json` (documents, photos and nodes),
-  `handle_unittests` (every handle kind's round trip),
-  `columns_unittests` (groups and steps), `tests/chip_links.test.ts`
+  `uri-fixtures.json` (every `datalib:` kind, groups and steps among
+  them), `handle_unittests` (every handle kind's round trip),
+  `tests/chip_links.test.ts`
   (the TypeScript mirror over the same cases, and the plugin's marking).
 - The resolver: `resolver.test.ts` (one request per pass, kept answers,
   `dropAnswers` and stale answers, revalidating, failures).
@@ -651,8 +659,7 @@ A new kind of *handle* is a person and goes through
   header and reactor tests.
 - End to end: `problems-grid.spec.ts` (a problem's Document chip),
   `chip-menu.spec.ts` (a person in a document),
-  `grid-chips.spec.ts` (the Author and Source cells, the storage
-  report), `contacts.spec.ts` (two handles linked to one contact,
+  `grid-chips.spec.ts` (the Author and Source cells), `contacts.spec.ts` (two handles linked to one contact,
   followed by an open grid), and `data-sources-sync.spec.ts` (a run
   log's chips, and a group chip following a failed sync without a
   reload), and `library.spec.ts` (the Library card's chips).
@@ -664,7 +671,7 @@ provider to carry the handle on its system events; a search for
 everything beneath a node at any depth (a node chip's "Everything in":
 `at:` is what is directly in it); a place's chip in the search field,
 where `at:` shows its id; a node
-chip anywhere but the Library card; a document chip in a rendered page (a `datalib:doc/` link in
+chip anywhere but the Library card; a document chip in a rendered page (a `datalib:node/` link in
 markdown is not marked as one yet, and would need a resolver for its
 title) or in the search field; a search when a document chip is
 dragged (`datalib_document_id:` could name it); and the title bar's

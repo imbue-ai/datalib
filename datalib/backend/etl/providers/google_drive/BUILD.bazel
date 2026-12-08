@@ -62,6 +62,7 @@ rust_test(
     proc_macro_deps = ["@datalib_crates//:async-trait"],
     deps = [
         ":datalib_etl_google_drive",
+        "//datalib/backend/blob_store:datalib_blob_store",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/providers/google_drive_config:datalib_etl_google_drive_config",
         "//datalib/backend/etl/web:datalib_etl_web",

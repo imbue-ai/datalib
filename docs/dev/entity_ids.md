@@ -1,14 +1,14 @@
-# Entity ids: what `grid_rows.uuid` is, and what it is not
+# Entity ids: what `datalib_nodes.uuid` is, and what it is not
 
 Every searchable thing in Datalib carries an id. That one string is
 doing more jobs than it looks like:
 
-- the **primary key** of `grid_rows`;
+- the **primary key** of `datalib_nodes`;
 - for chat/thread/page rows, the **`document_uuid`** of the rendered
   document;
 - the **`data-section-uuid` anchor** the renderer bakes into the
   markdown body, which the UI scrolls to and highlights;
-- half of a **`datalib:doc/…` name** that has been handed out;
+- the **`datalib:node/…` name** that has been handed out;
 - the **primary key the render store and the index sort by**, which
   decides how many leaves a sync rewrites.
 
@@ -32,10 +32,10 @@ let id = Identity::mint(
     composite_key(&[channel_id, ts]),    // the upstream's own key
     Some(date_ms),                       // the row's `created_at`, or None
 );
-// id.uuid          → grid_rows.uuid / document_uuid / the anchor
-// id.natural_key   → grid_rows.upstream_id
-// id.entity_kind   → grid_rows.upstream_entity_kind
-// the account      → grid_rows.upstream_account
+// id.uuid          → datalib_nodes.uuid / document_uuid / the anchor
+// id.natural_key   → datalib_nodes.upstream_id
+// id.entity_kind   → datalib_nodes.upstream_entity_kind
+// the account      → datalib_nodes.upstream_account
 ```
 
 One root namespace, one function, five recipe components joined with
@@ -87,7 +87,7 @@ that is anything else fails there. Two consequences:
 **A document row carries no stamp.** chat-common sets a document's
 `created_at` to its earliest item, so the value is derived and moves
 when an older message arrives; a re-keyed document orphans its
-`datalib:doc/…` name. Documents are also
+`datalib:node/…` name. Documents are also
 rewritten every sync their chat is touched, wherever their first message
 fell, so a time prefix buys them no adjacency — clustering at the left
 edge does. The same goes for a page Datalib composes (a source's
@@ -104,7 +104,7 @@ leaf its row does; a diff row keeps the stamp of the row it is about.
 
 The third component is the upstream account the record belongs to: a
 Slack `team_id`, a JMAP `account_id`. It goes in as data — the account
-is part of what the record *is* — and out to `grid_rows.upstream_account`
+is part of what the record *is* — and out to `datalib_nodes.upstream_account`
 in the clear, so it is never a secret. Two rules decide whether a
 provider has one:
 
@@ -136,8 +136,10 @@ The source id belongs in the *rendered* id and nowhere else. A raw
 store under `<name>/ingest/` keys every row by what the download gave,
 and the render mints the entity id from that raw key;
 [`data_architecture_ingestion.md`](data_architecture_ingestion.md#object-identity-ship-of-theseus-on-uuids)
-has the rule. A render that needs its raw key back (a render unit the
-driver named) keeps a map from id to key, as beeper's parse does.
+has the rule. A render unit is declared under that raw key, not the
+minted id, so a render unit the driver names stale is a key the parse
+can load by directly
+([`data_architecture_parse_and_render.md`](data_architecture_parse_and_render.md#what-is-recorded)).
 
 ### Rows Datalib itself mints
 
@@ -157,7 +159,7 @@ act, not by a record, so there is no upstream data to derive it from,
 and nothing rebuilds it — the store is the only copy
 ([`contacts.md`](contacts.md) §"The contacts app"). What a contact
 holds is keyed by handles, which are the upstream's own identifiers,
-never by a `grid_rows.uuid`, which moves when a recipe changes.
+never by a `datalib_nodes.uuid`, which moves when a recipe changes.
 
 ### Why not opaque random ids
 
@@ -195,7 +197,7 @@ upstream_id, stamp_of(uuid)) == uuid` holds by construction, with
 fixture recomputes it for every row from those columns alone, with no
 per-provider table.
 
-`upstream_entity_kind` is **not** `grid_rows.kind`. `kind` is a display
+`upstream_entity_kind` is **not** `datalib_nodes.kind`. `kind` is a display
 label for the grid's Kind column ("LLM Thinking", "GitHub PR") and may
 be reworded freely; this one may not, because the id depends on it. It
 is also what makes the backpointer usable: GitHub numbers issue
@@ -219,7 +221,7 @@ moved, and the incoming document takes it over.)
 
 1. **`//tests/fixtures:ingested_tng_test`** recomputes every row's uuid
    from its backpointer, its source and its stamp and compares
-   (`_roundtrip_failures`), asserts `grid_rows.uuid` is unique, and
+   (`_roundtrip_failures`), asserts `datalib_nodes.uuid` is unique, and
    that the set of providers minting non-UUID primary keys equals
    `NON_UUID_PK_PROVIDERS` exactly — in both directions, so a provider
    that starts minting UUIDs fails until it is taken off the allowlist.
@@ -272,7 +274,7 @@ anything else a recipe folded in fails there.
 ## Per provider
 
 Every provider that renders mints through `entity_id`: the
-`IdNamespace` variants are exactly the `grid_rows.provider` tags, the
+`IdNamespace` variants are exactly the `datalib_nodes.provider` tags, the
 `NON_UUID_PK_PROVIDERS` allowlist is empty, and
 `//tests/fixtures:ingested_tng_test` round-trips every row of every
 provider in the fixture from the row's own columns. What is left
@@ -286,6 +288,7 @@ back by render as the natural key.
 |---|---|---|
 | airvisual | none — the page keyed on the source id, a device on its serial | none — a device's stamp is its latest reading |
 | apple_messages | none — `message.guid` is a UUID Messages mints | messages, tapbacks |
+| apple_photos | none — an asset, album or keyword on the `ZUUID` Photos mints for it, a person on its `ZPERSONUUID` | none — a photo's time can be edited, and must not move its id |
 | beeper | none — `threads.accountID` is nullable; keys are Matrix ids | events, at millisecond precision |
 | calendar | none — keyed on `{calendar}#{UID}` (iCalendar) or `{calendar}#{event id}` (Google); a changed iCalendar occurrence adds its `RECURRENCE-ID` as a UTC instant | none — an event's start moves when it is rescheduled |
 | chatgpt | none — keys are OpenAI's conversation id, and a message's `{conversation}#{message}`, since a conversation branched into a new chat repeats the original's message ids | messages |
@@ -300,7 +303,7 @@ back by render as the natural key.
 | github, gitlab | none — the repository / project leads the key: `{repo}#{number}` | PRs, MRs, comments, reviews, notes — the record's own `created_at` |
 | google_takeout | none — a Chat message id names its space, a Voice row id is the ingest's | messages, a Chat message's earlier versions |
 | linkedin | none — keyed on the profile URL, the post link, the raw row id; the one skills page on its kind | messages, shares, comments |
-| notion | none — page, discussion and comment ids are Notion UUIDs, the backpointer rather than the key; `notion_page_uuid` holds the page's Datalib id | pages, comments — Notion's `created_time` |
+| notion | none — page, discussion and comment ids are Notion UUIDs, the backpointer rather than the key; a comment's page is a `Container` search term holding the page's Datalib id | pages, comments — Notion's `created_time` |
 | pdf | none — keyed on the blake3, so two copies within a source are one row | documents and pages, when the Info dictionary dates the file |
 | markdown | none — keyed on the note's path under the folder, so a rename is a new note | none — an edit moves the file's mtime, and must not move the note's id |
 | perseus | none — keyed on the CTS locator and edition | none — a classical text has no stamp of its own |
@@ -333,16 +336,15 @@ backup, and expect a re-key when you do:
 2. Populate the backpointer columns. For chat-common providers that
    means `NormalizedChat::upstream_account` (the account, when there is one),
    `RenderProfile::chat_entity_kind`, `source_ref` on every item
-   **and every reaction** (reactions get their own grid_rows and are
+   **and every reaction** (reactions get their own datalib_nodes and are
    easy to miss), and `NormalizedDoc::source_ref`
    on every document whose id is not the chat's own, such as a
    subagent's transcript. For contact-common providers,
    `ContactRenderProfile::contact_entity_kind` and
    `ContactDoc::upstream_account` (the external id is the contact's `key`).
 3. Thread `source_id` — the render's `ctx.name` — to wherever the ids
-   are minted; a render unit key the driver hands back is the raw key, so
-   a parse that narrows by it maps the id back (beeper, chatgpt,
-   claude, email, slack all do).
+   are minted. A render unit key is the raw key, not the minted id, so
+   a re-key of the id leaves the render units alone.
 4. Bump the provider's `RENDER_VERSION`. A re-key moves each
    document's id. The bump makes the next render
    a full walk, whose sweep removes every document the walk did not
@@ -362,7 +364,7 @@ backup, and expect a re-key when you do:
 ### What a re-key costs an existing data root
 
 Ids change, so anything holding one breaks. A link handed out naming
-an old `grid_rows.uuid` does not survive, and that is not recoverable.
+an old `datalib_nodes.uuid` does not survive, and that is not recoverable.
 
 What *is* handled — neither needs a human to delete anything:
 

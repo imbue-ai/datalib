@@ -68,6 +68,10 @@ pub fn run(
         Some(SourceType::GoogleDrive) => Box::new(
             datalib_etl_google_drive::synthesize::GoogleDriveSynth::new(input.clone()),
         ),
+        // A recorded Google Calendar account; an `.ics` folder writes none.
+        Some(SourceType::Calendar) => Box::new(
+            datalib_etl_calendar::synthesize::CalendarSynth::new(input.clone()),
+        ),
         // Everything else is file-backed or otherwise synth-less: no
         // download HTTP to play back. Skip quietly.
         _ => {

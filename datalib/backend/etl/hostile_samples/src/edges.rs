@@ -164,6 +164,7 @@ fn render(enters: Enters, text: &str) -> Result<Rendered> {
                 users: inputs.lookup("users", &none),
                 channels: inputs.lookup("channels", &none),
                 team_id: "T1701",
+                emoji: None,
             };
             chat(
                 Provider::Slack,
@@ -347,7 +348,6 @@ fn forge(text: &str) -> Result<(String, Pieces)> {
         url: None,
         path: None,
         line: None,
-        commit_sha: None,
         created_at: Some("2369-04-15T09:00:00+00:00".into()),
         updated_at: None,
         state: None,

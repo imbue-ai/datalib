@@ -66,7 +66,8 @@ use serde_json::Value;
 /// v19: the project or custom GPT is emitted once, not copied into every
 ///     conversation.
 /// v20: an image on another host a message loads is named by its key.
-pub const RENDER_VERSION: u32 = 20;
+/// v21: each chat's render unit is its raw key, not its document uuid.
+pub const RENDER_VERSION: u32 = 21;
 
 pub const SOURCE_LABEL: &str = "ChatGPT";
 
@@ -275,7 +276,7 @@ fn build_chat(
         named_after: Vec::new(),
         account_handles: stand_in_account(account.as_deref()),
         inputs: Vec::new(),
-        id: chat_uuid.clone(),
+        id: conv_id.clone(),
         containers: conv
             .gizmo_id
             .iter()
@@ -312,10 +313,9 @@ fn gizmo_node(source_id: &str, gizmo_id: &str) -> DataNodeRow {
     } else {
         crate::kinds::CUSTOM_GPT
     };
-    DataNodeRow::new("", id.uuid, source_id, kind)
+    DataNodeRow::new(id.uuid, source_id, kind)
         .upstream(id.entity_kind, id.natural_key, None)
         .place()
-        .owning_itself()
 }
 
 /// The render unit every project and custom GPT is emitted under. Which
@@ -673,14 +673,13 @@ mod tree_tests {
                 .iter()
                 .find(|d| d.document_uuid == ids::conversation("gpt", c).uuid)
                 .unwrap();
-            doc.data_nodes
-                .iter()
+            doc.own_node()
+                .into_iter()
                 .map(|n| {
                     (
                         n.kind.clone(),
                         n.parent_uuid.clone(),
                         n.is_place,
-                        n.read_together,
                         n.upstream_id.clone(),
                     )
                 })
@@ -691,7 +690,6 @@ mod tree_tests {
                 "Chat".to_string(),
                 parent.clone(),
                 parent.is_none(),
-                true,
                 Some(c.to_string()),
             )
         };
@@ -706,13 +704,13 @@ mod tree_tests {
         };
         let emitted: Vec<_> = containers(&parsed, "gpt")
             .into_iter()
-            .map(|n| (n.uuid.clone(), n.kind.clone(), n.is_place, n.owns_itself()))
+            .map(|n| (n.uuid.clone(), n.kind.clone(), n.is_place))
             .collect();
         assert_eq!(
             emitted,
             [
-                (gpt, "Custom GPT".to_string(), true, true),
-                (project, "ChatGPT Project".to_string(), true, true),
+                (gpt, "Custom GPT".to_string(), true),
+                (project, "ChatGPT Project".to_string(), true),
             ]
         );
         assert_eq!(tree("c3"), [chat(None, "c3")]);

@@ -13,8 +13,8 @@ storage keep only what changed, and get `dolt_log` /
 `dolt_history_<table>` / `dolt_diff_<table>` over the result. **Read
 that document first.** This one covers only what is Photos-shaped.
 
-The source is download-only: nothing is rendered (see [What render
-would need](#what-render-would-need)).
+Its render puts each photo and video in the grid for the `photos`
+applet to draw ([Rendering](#rendering)).
 
 ## What a library looks like
 
@@ -160,9 +160,9 @@ measured, and Full Disk Access as the fallback for a terminal:
 Core Data stores dates as REAL seconds since 2001-01-01 00:00:00 UTC
 with no zone. The zone the photo was taken in is beside it in
 `ZADDITIONALASSETATTRIBUTES.ZTIMEZONENAME` / `ZTIMEZONEOFFSET`. The
-mirror stores all three as they are; combining them into [the repo's
-timestamp form](/AGENTS.md#timestamp-convention) is render's job, the
-same caveat `lightroom/INGEST.md` records for `captureTime`.
+mirror stores all three as they are; render combines `ZDATECREATED`
+and `ZTIMEZONEOFFSET` into [the repo's timestamp
+form](/AGENTS.md#timestamp-convention).
 
 ## Running it
 
@@ -207,18 +207,75 @@ SELECT h.commit_date, a.ZTITLE FROM dolt_history_Z_33ASSETS h
  WHERE h.Z_3ASSETS = (SELECT Z_PK FROM ZASSET WHERE ZUUID = '…');
 ```
 
-## What render would need
+## Rendering
 
-A render that fills the same `NormalizedPhoto` Lightroom's does
-(`datalib_photo_schema`;
-[`lightroom/INGEST.md`](../lightroom/INGEST.md#rendering)), so the
-`photos` applet draws it
-unchanged, with the paths already resolved: an asset is `originals/<ZDIRECTORY>/<ZFILENAME>`
-under the bundle, and its edited version is under `resources/renders/`.
-The cheapest way to the pixels is the one already in the tree: a
-`media` source pointed at `<library>/originals`, which yields EXIF,
-dimensions and `payload_blake3` per file, joinable to `ZASSET` on
-`ZFILENAME`.
+`apple_photos_render` makes one grid row per photo or video, and one
+document whose one section lists its title, caption, file, time taken,
+keywords, people, albums, place and rating; the keyword index and the
+embeddings read that section, and the `photos` applet draws the
+picture. It fills a
+`NormalizedPhoto` (`datalib_photo_schema`) for each asset and hands it
+to [`photo-common`](/datalib/backend/etl/photo-common/README.md), which
+Lightroom's render uses too, so a photo answers to the same search keys
+from either source. An asset in Recently Deleted (`ZTRASHEDSTATE = 1`)
+is left out, and the run's summary counts it.
+
+**Where a photo's facts are**, as `src/read.rs` reads them:
+
+| what | where |
+| --- | --- |
+| a photo or video | `ZASSET`, by `Z_PK`; `ZKIND = 1` is a video, `ZDURATION` its length |
+| its time | `ZASSET.ZDATECREATED`, put on the clock of `ZADDITIONALASSETATTRIBUTES.ZTIMEZONEOFFSET` (seconds east of UTC); with no offset, read as UTC |
+| title, size, name at import | `ZADDITIONALASSETATTRIBUTES.ZTITLE`, `ZORIGINALWIDTH`/`ZORIGINALHEIGHT`, `ZORIGINALFILENAME` |
+| caption | `ZASSETDESCRIPTION.ZLONGDESCRIPTION`, through `ZADDITIONALASSETATTRIBUTES.ZASSETDESCRIPTION` |
+| camera, lens, exposure | `ZEXTENDEDATTRIBUTES`, by `ZASSET` |
+| favourite | `ZASSET.ZFAVORITE` |
+| location | `ZASSET.ZLATITUDE`, `ZLONGITUDE`; `-180` in both is none |
+| keywords | `ZKEYWORD`, joined to an asset's `ZADDITIONALASSETATTRIBUTES` row by the `Z_<n>KEYWORDS` table |
+| albums and folders | `ZGENERICALBUM`, a tree by `ZPARENTFOLDER`, joined to assets by the `Z_<n>ASSETS` table that has a `Z_<n>ALBUMS` column |
+| people | `ZPERSON` (`ZFULLNAME`, else `ZDISPLAYNAME`), through `ZDETECTEDFACE.ZPERSONFORFACE`; a person nobody named is left out |
+
+The join tables are found by their columns, since their digits change
+between macOS versions; two tables that both fit one join are refused.
+Of `ZGENERICALBUM` only the albums Photos lists are read: `ZKIND` 2 (an
+album), 1505 (shared), 1507 (smart), 4000 (a folder) and 3999 (the
+untitled folder at the top). An import (1506) and Photos' own system
+albums are not albums a person made, and file nothing.
+
+A photo sits in the library, and is filed under each album (inside its
+folders, under the Albums section), each keyword (under Keywords) and
+each person in it (under People), as `src/tree.rs` lays them out. An
+empty album or folder is listed too.
+
+**The pictures are in the bundle, so the render step needs its path**:
+`library_path` in the render step's params, which the "Add source" form
+writes from the same field as the download's `library.path`. With it,
+each photo's `Pictures::ApplePhotos` names the bundle, its `ZDIRECTORY`
+and its `ZUUID`, and the applet looks, in order, for:
+
+1. Photos' drawing of an edit, `resources/derivatives/<dir>/<uuid>_1_105_c.jpeg` or `_1_102_o.jpeg`;
+2. for a thumbnail, the small picture Photos keeps of every original,
+   `resources/derivatives/masters/<dir>/<uuid>_4_5005_c.jpeg`, about 360
+   px on its short side, then the original;
+3. for the full view, the original, `originals/<dir>/<file>`, when a
+   browser draws it (a HEIC it does not, outside Safari), then that
+   small picture.
+
+Measured on one real library of 1,409 photos: every photo had the small
+picture, 567 a drawing of an edit, and 1,396 their original on disk.
+Without `library_path` the photos are
+still listed and searched, with no picture.
+
+The `embed_images` step reads the same files, through the same crate
+(`datalib/backend/photo_pictures`): the drawing of an edit,
+else the small picture, never the original, which may be a HEIC and is
+far larger than the model reads. It files each under the file's name,
+size and modification time, so an edit Photos draws again is embedded
+again.
+
+Not read yet: a face's rectangle (`ZDETECTEDFACE`'s centre and size)
+and place names (`ZADDITIONALASSETATTRIBUTES.ZREVERSELOCATIONDATA`, a
+binary plist).
 
 ## Apple Music is not the same case
 

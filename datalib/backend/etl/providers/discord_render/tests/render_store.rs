@@ -110,7 +110,7 @@ struct Rendered {
 }
 
 fn render_now(root: &Path, range: RawRange<'_>) -> Rendered {
-    let s = store::open(&root.join("discord/ingest"), "discord", range)
+    let s = store::open(&root.join("discord/ingest"), range)
         .unwrap()
         .expect("a store");
     assert!(s.unparsed.is_empty());
@@ -188,13 +188,10 @@ async fn each_conversation_is_a_document_and_declares_what_it_read() {
     // The thread sits in the channel, which sits in the server. Each is
     // emitted once, and the thread's document carries only its own node.
     let thread = doc(&r, THREAD);
-    let places: Vec<Option<String>> = thread.data_nodes.iter().map(|n| n.name.clone()).collect();
-    assert_eq!(places, [Some("Warp core".to_string())]);
+    let node = thread.own_node().unwrap();
+    assert_eq!(node.name.as_deref(), Some("Warp core"));
     let bridge_uuid = ids::channel("discord", BRIDGE).uuid;
-    assert_eq!(
-        thread.data_nodes[0].parent_uuid.as_deref(),
-        Some(bridge_uuid.as_str())
-    );
+    assert_eq!(node.parent_uuid.as_deref(), Some(bridge_uuid.as_str()));
     let mut containers = r.containers.clone();
     containers.sort();
     assert_eq!(
@@ -209,13 +206,9 @@ async fn each_conversation_is_a_document_and_declares_what_it_read() {
     );
 
     // A row a document reads and does not declare never renders it again.
-    let key = |channel: &str| ids::conversation("discord", channel).uuid;
     let wanted = |channel: &str, rows: &[&str]| {
         for row in rows {
-            assert!(
-                r.inputs[&key(channel)].contains(*row),
-                "{channel}: no {row}"
-            );
+            assert!(r.inputs[channel].contains(*row), "{channel}: no {row}");
         }
     };
     wanted(
@@ -227,7 +220,7 @@ async fn each_conversation_is_a_document_and_declares_what_it_read() {
         &["channels 7001", &format!("channels {THREAD}"), "users 1702"],
     );
     wanted(DM, &["users 1702", "channels 9001"]);
-    assert!(r.inputs[&key(BRIDGE)]
+    assert!(r.inputs[BRIDGE]
         .iter()
         .any(|i| i.starts_with("discord_attachments ")));
 }
@@ -254,7 +247,7 @@ async fn a_rename_reaches_a_page_through_what_it_declared() {
     assert_eq!(r.render, Some(HashSet::new()), "no message changed");
     assert!(r.docs.is_empty());
 
-    let stale = HashSet::from([ids::conversation("discord", BRIDGE).uuid]);
+    let stale = HashSet::from([BRIDGE.to_string()]);
     let range = RawRange {
         cursor: Some(&first),
         pin: None,

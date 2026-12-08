@@ -14,8 +14,10 @@ pub struct Work {
     pub sorts: u64,
     /// Rows returned, or for a write, the rows it changed if more.
     pub rows: u64,
-    /// Values handed in as a set (`json_each(?)`, `json_tree(?)`): each is
-    /// a key the statement was asked to look up, found or not.
+    /// Values handed in: each bound parameter, and each key of a set bound
+    /// as one (`json_each(?)`, `json_tree(?)`), which the statement looks
+    /// up whether it finds it or not. A 500-row upsert is handed every
+    /// value of every row, and answers none when none changed.
     pub inputs: u64,
     pub nanos: u64,
 }

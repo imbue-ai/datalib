@@ -19,6 +19,7 @@ rust_library(
     ],
     deps = [
         "//datalib/backend/html_entities:datalib_html_entities",
+        "//datalib/backend/blob_store:datalib_blob_store",
         "//datalib/backend/contact_schema:datalib_contact_schema",
         "//datalib/backend/handle:datalib_handle",
         "//datalib/backend/etl/chat-common:datalib_etl_chat_common",
@@ -44,4 +45,10 @@ rust_test(
     size = "small",
     crate = ":datalib_etl_slack_render",
     edition = "2021",
+    deps = [
+        "//datalib/backend/sql_work:datalib_sql_work",
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+        "@datalib_crates//:urlencoding",
+    ],
 )

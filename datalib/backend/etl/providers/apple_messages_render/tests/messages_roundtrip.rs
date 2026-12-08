@@ -145,11 +145,10 @@ fn fixture_db() -> PathBuf {
 
 /// Every page rendered for one chat, concatenated.
 fn pages(docs: &[RenderedDocument], chat_guid: &str) -> String {
-    let uuid = chat_uuid("messages", chat_guid);
     let mut out = String::new();
     for doc in docs
         .iter()
-        .filter(|d| d.render_unit_key.as_deref() == Some(&uuid))
+        .filter(|d| d.render_unit_key.as_deref() == Some(chat_guid))
     {
         out.push_str(&join(&doc.sections));
     }
@@ -198,10 +197,9 @@ async fn bodies_tapbacks_and_attachments_render() -> Result<()> {
     assert!(bridge.contains("Named the group “Bridge crew”"), "{bridge}");
     // Troi's tapback is all she sends here: a row of the bridge crew's
     // document names her as a reactor.
-    let bridge_uuid = chat_uuid("messages", BRIDGE);
     assert!(
         docs.iter()
-            .filter(|d| d.render_unit_key.as_deref() == Some(&bridge_uuid))
+            .filter(|d| d.render_unit_key.as_deref() == Some(BRIDGE))
             .flat_map(|d| &d.rows)
             .flat_map(|r| r.people().unwrap())
             .any(
@@ -351,10 +349,7 @@ async fn a_second_run_renders_only_what_moved() -> Result<()> {
         "{:?}",
         docs.iter().map(|d| &d.document_uuid).collect::<Vec<_>>()
     );
-    assert_eq!(
-        docs[0].render_unit_key.as_deref(),
-        Some(chat_uuid("messages", BRIDGE).as_str())
-    );
+    assert_eq!(docs[0].render_unit_key.as_deref(), Some(BRIDGE));
     assert!(pages(&docs, BRIDGE).contains("Recalibrating now."));
     Ok(())
 }
@@ -466,7 +461,7 @@ async fn a_chat_spanning_two_months_is_one_document() -> Result<()> {
     let riker = chat_uuid("messages", RIKER);
     let riker_docs: Vec<_> = docs
         .iter()
-        .filter(|d| d.render_unit_key.as_deref() == Some(riker.as_str()))
+        .filter(|d| d.render_unit_key.as_deref() == Some(RIKER))
         .collect();
     assert_eq!(riker_docs.len(), 1);
     assert_eq!(riker_docs[0].document_uuid, riker);

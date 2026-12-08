@@ -6,7 +6,7 @@ inside documents. A renderer returns a document's outgoing edges on
 beside its rows, and the `unified_grid_and_search_index` step copies
 them into the grid index,
 `<root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`,
-beside `grid_rows` and `documents`. The row is the `EdgeRow` struct in
+beside `datalib_nodes` and `documents`. The row is the `EdgeRow` struct in
 `datalib/backend/schema/src/edges.rs`.
 
 ## Data model
@@ -34,6 +34,10 @@ written from the enum every time the index opens.
 **chat-common** writes a `ReplyTo` edge from each message that answers
 another in the same document (`NormalizedChatItem::reply_to`): a
 quote-reply, an email's `In-Reply-To`. Both anchors are messages.
+
+**forge-render-common** (GitHub, GitLab) writes a `ReplyTo` edge from
+each comment that answers another on the same pull request or merge
+request (`tree::reply_edges`). Both anchors are comments.
 
 **calendar-common** links a recurring series to each changed
 occurrence, and the occurrence back to its series (`Link`, labelled

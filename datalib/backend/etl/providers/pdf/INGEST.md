@@ -210,7 +210,7 @@ WHERE has_encoding_issues = 0 AND page_count > ocr_page_count
 read stay counted in `ocr_page_count`, and the render step writes a
 `*Page N — no extractable text …*` note in their place, so the gap is
 visible to whoever opens the document rather than only to whoever
-queries the store. Those notes get no `grid_rows` row: the sentence is
+queries the store. Those notes get no `datalib_nodes` row: the sentence is
 identical on every unreadable page, so rows would add nothing to the
 grid while costing an embedding each.
 
@@ -270,7 +270,7 @@ name, which is the same trade we declined for print-header stripping.
 Treat the column as a hint, and expect to see noise in the grid.
 
 Multi-author lists are stored in full but collapse to
-`First Author et al.` in `grid_rows.author` — a 14-author paper produced
+`First Author et al.` in `datalib_nodes.author` — a 14-author paper produced
 a 165-character string, which fits `VARCHAR(255)` only by luck and is
 unreadable as a grid cell either way. The full value stays in
 `pdf_documents.author` and in the markdown frontmatter.
@@ -309,16 +309,16 @@ at any depth, worked out from `pdf_paths`: a folder with no PDF anywhere
 under it is not the source's, since the source mirrors the PDFs under a
 root and not every directory beside them. A folder that holds only PDFs
 that never render (scans) is one. Each is emitted once
-(`pdf_render/src/render/grid_rows.rs`, `folder_nodes`), under a `folders`
+(`pdf_render/src/render/datalib_nodes.rs`, `folder_nodes`), under a `folders`
 render unit that reads `pdf_paths` whole, and a document carries its own
 node alone. A folder is keyed by its path, so a rename on disk is a new
 folder.
 
 ## `source_url` names the file, and that has consequences
 
-`grid_rows.source_url` names the document's file, because that is what
+`datalib_nodes.source_url` names the document's file, because that is what
 the UI needs to reveal it in the platform file manager
-(`datalib_etl_render::file_link`): an absolute `file://` URL for a
+(`datalib_uri::file_link`): an absolute `file://` URL for a
 folder the config names by its absolute path, and
 `datalib:file/<path>` for one it names relative to the library. For an
 absolute folder, three things follow, all deliberate:

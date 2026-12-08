@@ -1,6 +1,6 @@
 //! The one place datalib mints an entity id.
 //!
-//! Every `grid_rows.uuid`, `document_uuid` and `data-section-uuid` anchor is
+//! Every `datalib_nodes.uuid`, `document_uuid` and `data-section-uuid` anchor is
 //! minted here from one recipe under one root namespace, so "could these
 //! two ids collide?" has one answer read off one file: the configured
 //! source is a component of every id, so two sources never can. What
@@ -32,7 +32,7 @@ pub const DATALIB_ID_NS: Uuid = Uuid::from_bytes([
 ///
 /// **These values are frozen.** Each one is hashed into every id that
 /// provider has ever minted, so changing one re-keys every
-/// `grid_rows.uuid`, `document_uuid` and `data-section-uuid` it
+/// `datalib_nodes.uuid`, `document_uuid` and `data-section-uuid` it
 /// produced, and orphans every link handed out naming them. The only
 /// supported way to change one is to bump that provider's
 /// `RENDER_VERSION` in the same commit: the next render of each of that
@@ -41,7 +41,7 @@ pub const DATALIB_ID_NS: Uuid = Uuid::from_bytes([
 /// of the index as deletions (`datalib_step::render`, `RenderPlan`).
 ///
 /// One entry per provider that renders anything, spelled as its
-/// `grid_rows.provider` tag; [`IdNamespace::Datalib`] is the one entry
+/// `datalib_nodes.provider` tag; [`IdNamespace::Datalib`] is the one entry
 /// that is not a provider at all.
 #[derive(
     Debug,
@@ -63,6 +63,9 @@ pub enum IdNamespace {
     /// Apple's Messages app: chats and messages by the guids Messages
     /// mints for them.
     AppleMessages,
+    /// An Apple Photos library: assets, albums, keywords and people by the
+    /// `ZUUID` Photos mints for each.
+    ApplePhotos,
     /// Baby Connect's own ids: a child, and every entry logged for one.
     BabyConnect,
     Beeper,
@@ -129,12 +132,12 @@ pub const MAX_STAMP_MS: i64 = (1 << 48) - 1;
 
 /// An entity's identity: the id we mint, and what it was minted from.
 ///
-/// Paired so `grid_rows.uuid` and its backpointer columns cannot drift —
+/// Paired so `datalib_nodes.uuid` and its backpointer columns cannot drift —
 /// build the key once, use it twice. `account` is the upstream account
 /// the record belongs to, when the record names one: a Slack `team_id`,
 /// a JMAP `account_id` — a value that is on every row the provider
 /// writes, never one that is sometimes there, and never a secret, since
-/// it is stored in `grid_rows.upstream_account` in the clear. `at` is
+/// it is stored in `datalib_nodes.upstream_account` in the clear. `at` is
 /// the stamp in the id's leading bits, and the one rule about it is
 /// that **it is the row's `created_at` or nothing**: the fixture's round-trip check reads the
 /// stamp back out of the uuid and compares it to `created_at_utc`, so
@@ -262,7 +265,7 @@ impl Minter {
 /// only in `at` share every hash bit, which is what lets the round-trip
 /// check regenerate the hash from the backpointer alone.
 ///
-/// **Feed the same `natural_key` string to `grid_rows.upstream_id`.** Using
+/// **Feed the same `natural_key` string to `datalib_nodes.upstream_id`.** Using
 /// one spelling to derive the id and storing another produces a backpointer
 /// that looks plausible and regenerates nothing.
 pub fn entity_id(
@@ -312,7 +315,7 @@ pub fn stamp_of(id: &str) -> Option<i64> {
 /// contact's `(addressbook, uid)`.
 ///
 /// Uses `#`, not the `\x1f` that separates recipe *components*, because
-/// this exact string is also what `grid_rows.upstream_id` stores and
+/// this exact string is also what `datalib_nodes.upstream_id` stores and
 /// what the grid's "Copy source ID(s)" action puts on a clipboard.
 ///
 /// **Any string may be a part.** A part's `%` and `#` are
@@ -468,7 +471,7 @@ mod tests {
     fn problem_ids_follow_the_recipe_and_nothing_else() {
         let a = problem_id(
             "slack",
-            "grid_row",
+            "datalib_node",
             "markdown",
             "md-1",
             Some("u-1"),
@@ -478,7 +481,7 @@ mod tests {
         );
         let again = problem_id(
             "slack",
-            "grid_row",
+            "datalib_node",
             "markdown",
             "md-1",
             Some("u-1"),
@@ -488,7 +491,7 @@ mod tests {
         );
         let other_field = problem_id(
             "slack",
-            "grid_row",
+            "datalib_node",
             "markdown",
             "md-1",
             Some("u-1"),

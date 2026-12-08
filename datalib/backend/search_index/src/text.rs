@@ -90,6 +90,19 @@ const PAGE_FACTS: &[(&str, &str)] = &[
     ("source_path", "Path"),
 ];
 
+/// The title a document is indexed under: its front matter's `title`,
+/// which a renderer writes when it cut the name and the cut dropped words
+/// no piece holds (an email's subject), else its row's name.
+pub fn title(name: Option<String>, facts: &Facts) -> String {
+    facts
+        .front
+        .iter()
+        .find(|(key, _)| key == "title")
+        .map(|(_, title)| title.clone())
+        .or(name)
+        .unwrap_or_default()
+}
+
 /// What every chunk of a document repeats: a page's facts line. `None`
 /// for a conversation, whose chunks repeat their item's envelope instead.
 pub fn head(pieces: &[Piece], facts: &Facts) -> Option<String> {

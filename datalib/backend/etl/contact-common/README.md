@@ -65,13 +65,13 @@ The look is `documentBody.css` (`.contact-head`, `.contact-fields`,
 (linked) are `chip.css`. A new class or tag has to pass the sanitizer
 (`ui/src/cards/sanitize.ts`).
 
-**Where a row sits** (`docs/dev/grid_rows.md` §"`parent_uuid`…"). A
-card is read together inside its address book, a place, when the
+**Where a row sits** (`docs/dev/datalib_nodes.md` §"`parent_uuid`…"). A
+card is a document inside its address book, a place, when the
 provider names one in `ContactDoc::address_book`: the `contacts` source
 does, keyed by its `addressbooks` row, which a rename keeps; LinkedIn's
 connections and Facebook's friends keep no list of their own, so their
-cards sit at the top of the source. A container that owns itself is
-pointed at and not carried: the `contacts` source emits every address
+cards sit at the top of the source. A card names its address book and
+carries no copy of it: the `contacts` source emits every address
 book it lists, empty ones too, and each category once, and a group's
 own card is that group's one node.
 

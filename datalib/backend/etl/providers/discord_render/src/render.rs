@@ -36,7 +36,8 @@ use crate::store::{Channel, Conversation, Message, Shared, Store};
 
 /// Bump when the rendered output changes in a way that must invalidate
 /// stale documents.
-pub const RENDER_VERSION: u32 = 4;
+/// v5: each chat's render unit is its raw key, not its document uuid.
+pub const RENDER_VERSION: u32 = 5;
 
 /// Conversations read at once: a busy channel is a great many messages,
 /// so far fewer than the shared page of render units.
@@ -102,13 +103,7 @@ impl PagedChats for Chats<'_> {
     type Conversation = Conversation;
 
     fn next_page(&self, pages: &mut RenderUnitPages) -> Result<Option<Page<Conversation>>> {
-        let page = self.store.next_page(pages)?;
-        Ok(page.map(|mut page| {
-            for id in &mut page.looked_at {
-                *id = ids::conversation(self.source_id, id).uuid;
-            }
-            page
-        }))
+        self.store.next_page(pages)
     }
 
     fn attachment_bytes(&self, c: &Conversation) -> u64 {
@@ -179,7 +174,7 @@ fn build_chat(shared: &Shared, c: &Conversation, source_id: &str) -> NormalizedC
     let conversation = ids::conversation(source_id, &c.channel_id);
     NormalizedChat {
         named_after,
-        id: conversation.uuid.clone(),
+        id: c.channel_id.clone(),
         containers: containers_of(source_id, channels, guilds, &c.channel_id),
         filed_under: Vec::new(),
         chat_uuid: conversation.uuid.clone(),
@@ -203,9 +198,8 @@ fn build_chat(shared: &Shared, c: &Conversation, source_id: &str) -> NormalizedC
 }
 
 /// The server, then the channel: both places a person browses. A thread
-/// is in its channel. A direct message is in neither. Each owns itself:
-/// it is emitted once ([`containers`]), and a conversation only says where
-/// it sits.
+/// is in its channel. A direct message is in neither. Each is emitted
+/// once ([`containers`]), and a conversation only says where it sits.
 fn containers_of(
     source_id: &str,
     channels: Lookup<'_, BTreeMap<String, Channel>>,
@@ -227,16 +221,14 @@ fn containers_of(
     let server = ids::server(source_id, guild_id);
     let place = ids::channel(source_id, &channel.id);
     let name = channel.name.clone();
-    let server = DataNodeRow::new("", server.uuid, source_id, crate::kinds::DISCORD_SERVER)
+    let server = DataNodeRow::new(server.uuid, source_id, crate::kinds::DISCORD_SERVER)
         .named(guilds.get(guild_id).cloned())
         .upstream(server.entity_kind, server.natural_key, None)
-        .place()
-        .owning_itself();
-    let channel = DataNodeRow::new("", place.uuid, source_id, crate::kinds::DISCORD_CHANNEL)
+        .place();
+    let channel = DataNodeRow::new(place.uuid, source_id, crate::kinds::DISCORD_CHANNEL)
         .named(name)
         .upstream(place.entity_kind, place.natural_key, None)
         .place()
-        .owning_itself()
         .under(&Lineage::top().below(&server));
     vec![server, channel]
 }
@@ -436,6 +428,7 @@ impl Building<'_> {
                     reactor_kind: kind,
                     count: u32::try_from(count).unwrap_or(u32::MAX),
                     emoji: shown.clone(),
+                    image: None,
                     date_ms: ids::ms(&m.id),
                     source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
                 });
@@ -710,9 +703,7 @@ mod tests {
             .map(|n| (n.uuid.clone(), n.parent_uuid.clone(), n.name.clone()))
             .collect();
         assert_eq!(got, want);
-        assert!(nodes.iter().all(|n| n.owns_itself() && n.is_place));
-        let thread = chat("73", vec![message("2", RIKER, "Breach.")]);
-        assert!(thread.containers.iter().all(|c| c.owns_itself()));
+        assert!(nodes.iter().all(|n| n.is_place));
     }
 
     #[test]

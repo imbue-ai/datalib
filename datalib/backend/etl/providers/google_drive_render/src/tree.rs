@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use datalib_etl_google_drive::ingest::schema_raw::{DRIVES, FILE_PARENTS, FOLDERS};
 use datalib_etl_render::inputs::Inputs;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::filings::FilingRow;
+use datalib_schema::node_filings::FilingRow;
 use serde_json::Value;
 
 use crate::ids;
@@ -91,7 +91,7 @@ enum Place<'a> {
 }
 
 impl Place<'_> {
-    fn node(&self, md: &str, source_id: &str) -> DataNodeRow {
+    fn node(&self, source_id: &str) -> DataNodeRow {
         let (uuid, kind, entity_kind, id, name) = match *self {
             Place::Folder { id, name } => (
                 ids::folder(source_id, id).uuid,
@@ -108,11 +108,10 @@ impl Place<'_> {
                 Some(name),
             ),
         };
-        DataNodeRow::new(md, uuid, source_id, kind)
+        DataNodeRow::new(uuid, source_id, kind)
             .named(name.map(str::to_string))
             .upstream(entity_kind, id, None)
             .place()
-            .owning_itself()
     }
 }
 
@@ -172,7 +171,7 @@ impl Places {
             .map(|parent| {
                 let mut at = Lineage::top();
                 for place in self.chain(parent, inputs) {
-                    let node = place.node("", source_id).under(&at);
+                    let node = place.node(source_id).under(&at);
                     at = at.below(&node);
                     nodes.entry(node.uuid.clone()).or_insert(node);
                 }
@@ -273,7 +272,7 @@ mod tests {
     /// The download listed no folders, so a Doc sat in a nameless folder
     /// of one level. It sits under its whole chain now, named, top first,
     /// and is filed under its second parent; each folder above either is
-    /// listed once, and owns itself.
+    /// listed once.
     #[test]
     fn a_doc_sits_under_its_first_parent_and_is_filed_under_the_rest() {
         let p = places();
@@ -306,13 +305,11 @@ mod tests {
                 ),
             ])
         );
-        assert!(nodes.iter().all(|n| n.is_place && !n.read_together));
-        assert!(nodes.iter().all(DataNodeRow::owns_itself));
+        assert!(nodes.iter().all(|n| n.is_place));
         assert_eq!(
             file,
             Lineage {
                 parent_uuid: Some(f("41000")),
-                read_uuid: None,
                 place_uuid: Some(f("41000")),
             }
         );

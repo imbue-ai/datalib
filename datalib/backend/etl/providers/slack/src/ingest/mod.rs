@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod db;
+pub mod emoji;
 pub mod files;
 mod frontier;
 mod involving;
@@ -1575,7 +1576,11 @@ type Out<'a> = Pin<Box<dyn Future<Output = (Answered, Instant)> + Send + 'a>>;
 /// listing names none.
 fn thread_reach(listed: &Listed) -> String {
     let root = schema_raw::split_key(&listed.key).map_or("", |(_, _, ts)| ts);
-    ts_key(listed.version.as_deref().unwrap_or(root))
+    let latest_reply = listed
+        .version
+        .as_deref()
+        .and_then(schema_raw::thread_version_latest_reply);
+    ts_key(latest_reply.unwrap_or(root))
 }
 
 /// A file edge's place in the queue: its message.
@@ -1584,25 +1589,39 @@ fn file_reach(edge: &Listed) -> String {
     ts_key(schema_raw::split_key(message).map_or("", |(_, _, ts)| ts))
 }
 
-/// The threads `rows` list, each at the latest reply its root names:
-/// what [`RawDb::threads_listed`] reads back once they are stored.
-fn threads_on(rows: &[MessageInput]) -> Vec<Listed> {
-    rows.iter()
+/// The threads `rows` list, each at the version its root names: what
+/// [`RawDb::threads_listed`] reads back once they are stored. A root with
+/// no replies is listed only when its thread is held.
+async fn threads_on(
+    conn: &mut sqlx::SqliteConnection,
+    rows: &[MessageInput],
+) -> Result<Vec<Listed>> {
+    let listed: Vec<Listed> = rows
+        .iter()
         .filter(|m| m.is_thread_root)
-        .filter(|m| {
-            m.payload
-                .get("reply_count")
-                .and_then(Value::as_i64)
-                .is_some_and(|n| n > 0)
-        })
         .map(|m| {
-            let latest_reply = m.payload.get("latest_reply").and_then(Value::as_str);
             Listed::new(
                 schema_raw::slack_thread_key(&m.team_id, &m.channel_id, &m.ts),
-                latest_reply,
+                schema_raw::thread_version(
+                    m.payload.get("latest_reply").and_then(Value::as_str),
+                    m.payload.get("reply_count").and_then(Value::as_i64),
+                ),
             )
         })
-        .collect()
+        .collect();
+    let held = owed::held_versions_in(
+        conn,
+        THREADS,
+        listed
+            .iter()
+            .filter(|l| l.version.is_none())
+            .map(|l| l.key.as_str()),
+    )
+    .await?;
+    Ok(listed
+        .into_iter()
+        .filter(|l| l.version.is_some() || held.contains_key(&l.key))
+        .collect())
 }
 
 /// Queue what storing `rows` left owed: their threads, and with `media`
@@ -1617,7 +1636,8 @@ async fn queue_owed(
     media: bool,
 ) -> Result<()> {
     let mut new = 0;
-    for thread in owed::owed_in(conn, THREADS, threads_on(rows)).await? {
+    let listed = threads_on(conn, rows).await?;
+    for thread in owed::owed_in(conn, THREADS, listed).await? {
         new += u64::from(frontier.threads.push(thread_reach(&thread), thread));
     }
     if media {
@@ -1712,6 +1732,10 @@ pub struct FetchOptions {
     /// is mirrored archived or not.
     pub archived: bool,
     pub media: bool,
+    /// List the workspace's custom emoji (`emoji.list`). Off lists
+    /// none and keeps what an earlier run listed; see
+    /// `SlackApiSync::custom_emoji`.
+    pub custom_emoji: bool,
     /// Mirror direct messages (1:1 and group). Off by default — see
     /// `SlackApiSync::dms`.
     pub dms: bool,
@@ -1751,6 +1775,7 @@ impl FetchOptions {
             members_only: true,
             archived: false,
             media: true,
+            custom_emoji: true,
             dms: false,
             dm_conversations: None,
             size_limit: SizeLimit::default(),
@@ -1822,6 +1847,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
         "members_only": opts.members_only,
         "archived": opts.archived,
         "media": opts.media,
+        "custom_emoji": opts.custom_emoji,
         "dms": opts.dms,
         "dm_conversations": opts.dm_conversations,
         "blob_size_limit_bytes": opts.size_limit.bytes,
@@ -1857,8 +1883,14 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
         // A listing that fails leaves the stored one.
         let include_archived = opts.archived || opts.channels.is_some();
         let list_every = chrono::Duration::hours(opts.list_every_hours);
-        let (users, listed) = tokio::join!(
+        let (users, emoji, listed) = tokio::join!(
             fetch_users(&db, &now, list_every, &setup, &opts.latchkey),
+            async {
+                if !opts.custom_emoji {
+                    return Ok(None);
+                }
+                emoji::list(&db, &now, found.now(), list_every, &setup, &opts.latchkey).await
+            },
             fetch_channels(
                 &db,
                 opts.members_only,
@@ -1872,6 +1904,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
         if let Err(e) = users {
             found.push(listing_problem(M_USERS, &e));
         }
+        found.extend(emoji?);
         let listed = match listed {
             Ok(listed) => listed,
             // The channels an earlier listing stored are still worth

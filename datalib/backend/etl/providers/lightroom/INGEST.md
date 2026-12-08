@@ -19,7 +19,8 @@ there.
 The result is an incremental, versioned backup that costs one pass over
 the catalog per run and stores only what actually changed, with every
 prior state still queryable. Its `render_markdown` step makes a grid
-row per photo and video, and no markdown; see [Rendering](#rendering).
+row per photo and video, and a document summarizing it that search
+reads; see [Rendering](#rendering).
 
 [`CASE_STUDY.md`](CASE_STUDY.md) tells the story of this provider with
 measurements, from first principles: what Lightroom and doltlite are,
@@ -902,8 +903,10 @@ range; a Lightroom catalog (tens of MB) is nowhere near that.
 
 ## Rendering
 
-`lightroom_render` makes one grid row per image and writes no markdown;
-the `photos` applet draws the picture. How a photo's time gets its
+`lightroom_render` makes one grid row per image, and one document whose
+one section lists its title, caption, file, time taken, keywords,
+people, albums, place and rating; the keyword index and the embeddings
+read that section, and the `photos` applet draws the picture. How a photo's time gets its
 offset: [How Lightroom keeps a capture
 time](#how-lightroom-keeps-a-capture-time). What it reads: [Where a
 photo's facts are](#where-a-photos-facts-are) below, and the crate's
@@ -922,7 +925,6 @@ each person keyword (a place under People rather than Keywords, as
 Lightroom's People view shows them), and each collection and set — an
 empty one too. A smart collection sits among them and holds nothing: the
 catalog keeps its rules (`AgLibraryCollectionContent`), not its members.
-A photo's document carries its own node alone.
 
 A photo's keywords are `keyword:` terms, the people tagged on its faces
 or by person keywords `pictured:` terms (which `with:` reads too), its
@@ -976,8 +978,10 @@ with no preview.
 
 A **preview** is a JPEG Lightroom rendered from the original with the
 person's edits applied. It is kept in the `<name> Previews.lrdata`
-folder beside `<name>.lrcat`, which is how the applet finds it from the
-catalog's path. A **smart preview** is something else, a small DNG for
+folder beside `<name>.lrcat`, which is how the photos applet and the
+`embed_images` step find it from the catalog's path. Both read it
+through one crate, `datalib/backend/photo_pictures`, which reads
+Lightroom's layout through `datalib/backend/lightroom_previews`. A **smart preview** is something else, a small DNG for
 editing offline that a browser cannot show, and nothing here reads it.
 
 **The file names.** A newer catalog (test catalog 03, version 1504001)
@@ -987,7 +991,7 @@ the test repository's history) keeps every size in one `<uuid>-<digest>.lrprev`,
 header naming its level (`level_3`). `<uuid>` is the file's
 `AgLibraryFile.id_global`, not the image's (all seven photos of catalog
 03), and `<a>` and `<abcd>` are its first one and four characters
-(`applets/src/photos/pictures.rs`).
+(`lightroom_previews/src/lib.rs`).
 
 **Which render is current is said by `previews.db`**, in the same
 folder. `ImageCacheEntry(imageId, uuid, digest, orientation)` gives one
@@ -1024,6 +1028,18 @@ it serves the original when a browser draws it, and says which in
 `previews.db` in the test catalog is in rollback-journal mode, not WAL,
 so a read-only open needs no `-shm` file. Whether Lightroom keeps it so
 while it runs, and how long it holds a write lock, has not been tried.
+
+**`embed_images` embeds a preview, not the original.** A source's
+`embed_images` step reads `previews.db` once a run, takes each photo's
+current render at the smallest size at least 1,024 px long (else its
+largest), and hands the model its bytes with the turn
+`ImageCacheEntry.orientation` names, so the vector is of the picture as
+Lightroom shows it, edits and crop included. A photo is read again only
+when its render, size or turn moves. A photo Lightroom has drawn no
+preview of is a `no_picture` problem on its document, and is read again
+once one appears; a catalog whose previews folder is not on this
+computer is one problem for the run, and its photos keep what was filed
+for them (`datalib_step/lib/src/embed_images.rs`).
 
 **`file_inventory` as a companion**, if you want to know whether the files the
 catalog points at are still there.

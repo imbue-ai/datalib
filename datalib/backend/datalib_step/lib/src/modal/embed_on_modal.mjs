@@ -2,10 +2,14 @@
 // (docs/dev/embed_on_modal.md § "How the step drives Modal"). Run by
 // the step on the bundled Node with `--input-type=module --eval`.
 //
-// Reads `{"hash","prompt"}` lines on stdin and cuts them into slices; runs
-// each slice through `embed-prompts` in a Modal Sandbox of its own, a few
-// at once. On stdout, as each Sandbox returns: the `{"hash","vector","cut"}`
-// lines it brought back; for the prompts of a slice still missing after a
+// Reads `{"hash","prompt"}` lines on stdin, cut into slices by
+// `{"slice":{"prompts","chunk_bytes","expected_ms"}}` lines, each ending the
+// slice before it: the step decides where (`modal::Slicer`). Runs each
+// slice through `embed-prompts` in a Modal Sandbox of its own, a few at
+// once. On stdout, as each Sandbox returns: the
+// `{"hash","vector","cut","model"}` lines it brought back, `model` as
+// `embed-prompts` named it (null where it named none), for the step to
+// check against its own; for the prompts of a slice still missing after a
 // second Sandbox, one `{"failed":[…],"error":…}`; as each Sandbox ends,
 // `{"sandbox_ms":…,"ok":<bool>}`, its life from when Modal placed it to its
 // end, what Modal bills; or, when nothing could start, one `{"fatal":…,"sign_in":<bool>}`
@@ -25,13 +29,13 @@
 // A Sandbox that does not answer is not a Sandbox that died: one still
 // starting, and a laptop with no network, look the same to the SDK. So a
 // call that could not reach one asks Modal whether it is still running and
-// calls again if so, and a second Sandbox is made only when the first has
-// ended or stayed silent.
+// calls again if so, on a handle of its own (`reattach`), and a second
+// Sandbox is made only when the first has ended or stayed silent.
 //
 // DATALIB_MODAL_SDK_ENTRY names Modal's SDK (npm `modal`, from the runtime
 // tree) or a test's stand-in; DATALIB_MODAL_OPTIONS holds `image`, `gpu`,
-// `command`, `app`, `slice`, `sandboxes`, `timeoutMs`, `pauseMs`, `reachMs`
-// and `offlineMs`.
+// `command`, `app`, `sandboxes`, `timeoutMs`, `pauseMs`, `reachMs` and
+// `offlineMs`.
 
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
@@ -69,9 +73,10 @@ async function fatal(message, signIn) {
 // Every Sandbox this run asks for carries this tag.
 const TAGS = { datalib_embed_run: randomUUID().replaceAll("-", "") };
 
+/// The boxes of the Sandboxes placed and not yet ended.
 const live = new Set();
 process.on("SIGTERM", async () => {
-  const ending = new Map([...live].map((sb) => [sb.sandboxId, sb]));
+  const ending = new Map([...live].map(({ sb }) => [sb.sandboxId, sb]));
   const placed = ending.size;
   try {
     for await (const sb of client.sandboxes.list({ appId: app.appId, tags: TAGS })) {
@@ -194,17 +199,42 @@ async function withinLife(box, promise) {
   }
 }
 
-/// `call` on a Sandbox, made again for as long as Modal says the Sandbox is
+/// Puts a new handle on the Sandbox in `box.sb`, and lets the old one go.
+/// The SDK keeps one connection per handle, and a connection whose lookup
+/// of the Sandbox's host failed does not look it up again for 30 s
+/// (grpc-js's `grpc.dns_min_time_between_resolutions_ms`), however soon the
+/// name resolves; a new handle looks it up at its first call. On Modal, 69
+/// of 100 Sandboxes made at once found their host's name did not resolve
+/// at the first call, and answered one to two minutes after the rest.
+async function reattach(box) {
+  let fresh;
+  try {
+    fresh = await client.sandboxes.fromId(box.sb.sandboxId);
+  } catch (e) {
+    if (transient(e) || e?.name === "NotFoundError") return;
+    throw e;
+  }
+  const old = box.sb;
+  box.sb = fresh;
+  old.detach();
+}
+
+/// `call(box.sb)`, made again for as long as Modal says the Sandbox is
 /// running or cannot be asked, up to the Sandbox's own limit; `reachMs` of
-/// waiting on one Modal says is running ends it sooner.
-async function reach(n, box, call) {
+/// waiting on one Modal says is running ends it sooner. Each time again
+/// on a new handle, unless `sameHandle`: a call on what an earlier call
+/// returned needs the handle that made it.
+async function reach(n, box, call, { sameHandle = false } = {}) {
   const { sandboxId } = box.sb;
   const pause = pauses();
+  const first = Date.now();
   let silent = 0;
   let said = false;
   for (;;) {
     try {
-      return await withinLife(box, call());
+      const answer = await withinLife(box, call(box.sb));
+      if (said) say(`slice ${n}: ${sandboxId} answered after ${((Date.now() - first) / 1000).toFixed(1)} s`);
+      return answer;
     } catch (e) {
       // The SDK's file calls throw one NotFoundError for every transient
       // code, whether the Sandbox is gone or only not there yet.
@@ -227,6 +257,7 @@ async function reach(n, box, call) {
       }
       const ms = await pause();
       if (known) silent += ms;
+      if (!sameHandle) await withinLife(box, reattach(box));
     }
   }
 }
@@ -249,21 +280,21 @@ async function end(box) {
 /// all; a throw when its `embed-prompts` did not finish.
 async function runSandbox(n, lines) {
   const box = await place(n);
-  const { sb } = box;
-  live.add(sb);
+  const { sandboxId } = box.sb;
+  live.add(box);
   let ok = false;
   try {
     // Until it answers. An `exec` says which code it failed with, which a
     // file call does not.
-    await reach(n, box, () => sb.exec(["true"]));
-    await reach(n, box, () =>
+    await reach(n, box, (sb) => sb.exec(["true"]));
+    await reach(n, box, (sb) =>
       sb.filesystem.writeText(lines.map((l) => l.text).join("\n") + "\n", IN),
     );
     // Each try writes a file of its own: one whose answer was lost may be
     // running.
     let out;
     let tries = 0;
-    const run = await reach(n, box, () => {
+    const run = await reach(n, box, (sb) => {
       out = `${WORK}/out-${++tries}.jsonl`;
       return sb.exec([
         "sh",
@@ -272,38 +303,43 @@ async function runSandbox(n, lines) {
         ...options.command,
       ]);
     });
-    const code = await reach(n, box, () => run.wait());
+    const code = await reach(n, box, () => run.wait(), { sameHandle: true });
     if (code !== 0) {
-      const err = await sb.filesystem.readText(ERR).catch(() => "");
+      const err = await box.sb.filesystem.readText(ERR).catch(() => "");
       const tail = err.trim().split("\n").slice(-3).join(" | ");
-      throw new Error(`${sb.sandboxId} exited ${code}: ${tail}`);
+      throw new Error(`${sandboxId} exited ${code}: ${tail}`);
     }
-    const rows = answers(await reach(n, box, () => sb.filesystem.readText(out)), lines);
+    const rows = answers(await reach(n, box, (sb) => sb.filesystem.readText(out)), lines);
     ok = rows.length === lines.length;
     const secs = ((Date.now() - box.placed) / 1000).toFixed(1);
-    return { rows, sandboxId: sb.sandboxId, secs };
+    return { rows, sandboxId, secs };
   } finally {
     await end(box);
-    live.delete(sb);
+    live.delete(box);
     await emit({ sandbox_ms: Math.min(Date.now(), box.limit) - box.placed, ok });
   }
 }
 
 /// A slice: its vectors out as each Sandbox brings them, what is missing
-/// sent once more, and what is missing after that out as failed.
-async function handle(n, lines) {
+/// sent once more, and what is missing after that out as failed. `planned`
+/// is what the step said of it, logged beside how long it took.
+async function handle(n, lines, planned) {
   let pending = lines;
   let error;
   for (const attempt of [1, 2]) {
     try {
       const { rows, sandboxId, secs } = await runSandbox(n, pending);
       for (const row of rows) {
-        await emit({ hash: row.hash, vector: row.vector, cut: row.cut });
+        await emit({ hash: row.hash, vector: row.vector, cut: row.cut, model: row.model ?? null });
       }
       const came = new Set(rows.map((r) => r.hash));
       const sent = pending.length;
       pending = pending.filter((l) => !came.has(l.hash));
-      say(`slice ${n}: ${rows.length} of ${sent} prompts on ${options.gpu} in ${secs} s (${sandboxId})`);
+      const expected =
+        attempt === 1 && planned
+          ? `, expected ${(planned.expected_ms / 1000).toFixed(1)} s for ${planned.chunk_bytes} bytes`
+          : "";
+      say(`slice ${n}: ${rows.length} of ${sent} prompts on ${options.gpu} in ${secs} s${expected} (${sandboxId})`);
       if (pending.length === 0) return;
       error = `${sandboxId} returned ${rows.length} vectors for ${sent} prompts`;
     } catch (e) {
@@ -316,25 +352,29 @@ async function handle(n, lines) {
 
 const inflight = new Set();
 let slices = 0;
-async function launch(lines) {
+async function launch(lines, planned) {
   while (inflight.size >= options.sandboxes) {
     await Promise.race(inflight);
   }
   const n = ++slices;
-  const p = handle(n, lines).finally(() => inflight.delete(p));
+  const p = handle(n, lines, planned).finally(() => inflight.delete(p));
   inflight.add(p);
 }
 
 let slice = [];
 for await (const text of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
   if (text.length === 0) continue;
-  slice.push({ text, hash: JSON.parse(text).hash });
-  if (slice.length >= options.slice) {
-    await launch(slice);
+  const row = JSON.parse(text);
+  if (row.slice) {
+    if (slice.length > 0) await launch(slice, row.slice);
     slice = [];
+  } else {
+    slice.push({ text, hash: row.hash });
   }
 }
-if (slice.length > 0) await launch(slice);
+// The step ends every slice it sends; prompts after the last end are a
+// slice too.
+if (slice.length > 0) await launch(slice, null);
 await Promise.all(inflight);
 say(`${slices} slice(s) done`);
 // An SDK call given up on may still be trying, which would keep Node alive.

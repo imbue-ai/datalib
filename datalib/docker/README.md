@@ -111,11 +111,13 @@ rm -rf "$tmp"
 
 ## Image size
 
-The embedding model is about 330 MB of it, which `datalib-step
-pull-models` fetches from its pin (`datalib_runtime::models::EMBED_MODELS`;
-the other two pinned models are loaded by nothing and left out). That
-step runs from the unpacked tarball, so it comes after the binaries'
-layer and a new tarball re-runs it.
+The embedding model and its image projector are about 865 MB of it,
+which `datalib-step pull-models` fetches from their pins
+(`datalib_runtime::models::SHIPPED_MODELS`; the other two pinned models
+are loaded by nothing and left out). The `models` stage runs it and the
+image copies the result in with `COPY --link`, below the binaries, with
+every owner, mode and time fixed, so the layer's digest stays the same
+until a pin moves (`docs/dev/docker.md` §"The embedding models").
 
 ## When binaries fail to start with a missing-shared-library error
 

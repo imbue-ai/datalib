@@ -203,11 +203,13 @@ rather than a made-up one.
 
 An attachment, an inline image or a photo is linked at an address on
 Datalib's own server. A chat attachment, an email's attachment or
-image, a Notion upload, an image in a Claude Code or Codex session,
-and an image on another host that an email, a Notion page or a Claude,
-ChatGPT, Claude Code or Codex message loads are linked by their key,
-which names the file the way its source does, whether or not the mirror
-holds it yet:
+image, a Notion upload, an image in a Claude Code or Codex session, an
+image uploaded to a GitHub pull request or a GitLab merge request, an
+image in a Markdown note, and an image on another host that an email, a
+Notion page, a pull request or merge request, or a Claude, ChatGPT,
+Claude Code or Codex message loads are linked by their key, which names
+the file the way its source does, whether or not the mirror holds it
+yet:
 
 ```markdown
 📎 [warp_core.pdf](/data/slack/ingest/ref/slack_attachments/F0123) — 52.0 MiB
@@ -259,12 +261,23 @@ copy.
 ## Other links Datalib writes
 
 A link from one page to another is the other's name,
-`datalib:doc/<document_uuid>`, and one to a node with no page of its own
-(a Notion database, a page this source does not mirror) is
-`datalib:node/<uuid>`. Each has an address on the library's server,
-`/name/doc/<document_uuid>` and `/name/node/<uuid>`, which opens it in
-the app, and `GET /applet/unified_grid_and_search_index/doc/{document_uuid}`
-answers the page as JSON.
+`datalib:node/<document_uuid>`, and so is one to a node with no page of
+its own (a Notion database, a page this source does not mirror). A link
+to a place inside a page, such as a Markdown note's link to a heading of
+another note, names that place's own node, `datalib:node/<uuid>`, whose
+uuid is the section's `data-section-uuid`. Each has an address on the
+library's server, `/name/node/<uuid>`, which opens it in the app: a page
+as its document, a place in a page as the page scrolled to it. `GET
+/applet/unified_grid_and_search_index/doc/{document_uuid}` answers the
+page as JSON.
+
+A document read from a file (a Markdown note, a PDF) gives that file as
+its `source_url`. A folder the config names by its absolute path gives
+a `file://` URL. A folder named from the library's root gives
+`datalib:file/<path>`, the path from the library's folder with each
+segment percent-encoded but for `A-Z a-z 0-9 - . _ ~`; join it to the
+folder `GET /api/health` names as `root` to find the file. Such a link
+opens nothing of its own.
 
 The app's own grids name a source group as `datalib:group/<id>` and a step as
 `datalib:step/<group>/<function>`; the contacts app names one of its

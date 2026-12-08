@@ -1,0 +1,79 @@
+//! The `datalib_nodes` for one change request's document: its own row, then
+//! one per comment in the order the document shows them. A row that
+//! will not validate is dropped and recorded on `problems` rather than
+//! failing the source's render — see `DatalibNodeBuilder::build_or_record`.
+
+use datalib_id::composite_key;
+use datalib_schema::datalib_nodes::DatalibNode;
+use datalib_schema::problems::ProblemRow;
+
+use crate::tree::Tree;
+use crate::{ordered, ChangeRequest, Comment, ForgeProfile};
+
+pub(crate) fn rows_for(
+    profile: &ForgeProfile,
+    cr: &ChangeRequest,
+    comments: &[&Comment],
+    stanza: &str,
+    tree: &Tree,
+    problems: &mut Vec<ProblemRow>,
+) -> Vec<DatalibNode> {
+    let version = profile.render_version;
+
+    let comments: Vec<&Comment> = ordered(comments).flat().collect();
+    let mut rows: Vec<DatalibNode> = Vec::new();
+    rows.extend(
+        DatalibNode::builder()
+            .node(&tree.own)
+            .provider(profile.provider)
+            .source_label(profile.source_label)
+            .is_document(true)
+            .item_count(Some(1 + comments.len() as i64))
+            .created_at(cr.created_at.clone())
+            .modified_at(cr.updated_at.clone())
+            .author(cr.author.clone())
+            .author_handle(cr.author_handle.as_ref().map(|h| h.as_str().to_string()))
+            .body(if cr.body.is_empty() {
+                cr.title.clone()
+            } else {
+                format!("{}\n\n{}", cr.title, cr.body)
+            })
+            .source_url(cr.url.clone())
+            .document_uuid(Some(cr.uuid.clone()))
+            .build_or_record(stanza, &cr.uuid, version, problems),
+    );
+
+    for (idx, c) in comments.into_iter().enumerate() {
+        rows.extend(
+            DatalibNode::builder()
+                .uuid(c.uuid.clone())
+                .provider(profile.provider)
+                .kind(c.kind)
+                .source_label(profile.source_label)
+                .item_count(Some(1))
+                .created_at(c.created_at.clone())
+                // Both forges stamp `updated_at` on every comment, equal
+                // to `created_at` until it is edited; only an edit is a
+                // change.
+                .modified_at(
+                    c.updated_at
+                        .clone()
+                        .filter(|u| c.created_at.as_ref() != Some(u)),
+                )
+                .author(c.author.clone())
+                .author_handle(c.author_handle.as_ref().map(|h| h.as_str().to_string()))
+                .message_index(Some(idx as i64))
+                .body(c.body.clone())
+                .source_url(c.url.clone())
+                .upstream_id(Some(composite_key(&[
+                    &cr.container,
+                    &c.external_id.to_string(),
+                ])))
+                .upstream_entity_kind(Some(c.entity_kind.to_string()))
+                .document_uuid(Some(cr.uuid.clone()))
+                .lineage(&tree.inside)
+                .build_or_record(stanza, &cr.uuid, version, problems),
+        );
+    }
+    rows
+}

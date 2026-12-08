@@ -18,8 +18,8 @@ pub const VERBS: &[&str] = &["reset", "prepare", "compact", "collect", "check"];
 
 /// The locks datalib-step's steps hold beyond the runner's own, with
 /// their slots. `index` bounds how many index steps run at once;
-/// `embedder` keeps one embedding model loaded at a time, and two embeds
-/// off the search index's vectors at once.
+/// `embedder` keeps one embedding model loaded at a time, and two embeds,
+/// of text or of images, off the inference cache at once.
 pub const LOCKS: &[(&str, usize)] = &[("index", 2), ("embedder", 1)];
 
 /// The group the time-series index is filed under, and the tree it writes.
@@ -67,7 +67,7 @@ pub fn command(function: Function, group_type: Option<&str>, source_type: Option
 pub fn reads(function: Function, group_type: Option<&str>) -> Option<&'static str> {
     match function {
         Function::Ingest => None,
-        Function::Embed | Function::EmbeddingMap => Some("files"),
+        Function::Embed | Function::EmbedImages | Function::EmbeddingMap => Some("files"),
         Function::RenderMarkdown if group_type == Some("perseus") => Some("files"),
         _ => Some("pinned"),
     }
@@ -75,11 +75,12 @@ pub fn reads(function: Function, group_type: Option<&str>) -> Option<&'static st
 
 /// What a step of `function` under a group of `group_type` may reach.
 /// An ingest reaches its service, or the remote media a person let load;
-/// an embed fetches its model the first time and may run on Modal; a
+/// an embed fetches its model the first time and may run on Modal; an
+/// `embed_images` fetches its model and projector the first time; a
 /// perseus render fetches its model the first time.
 pub fn network(function: Function, group_type: Option<&str>) -> Network {
     match function {
-        Function::Ingest | Function::Embed => Network::Any,
+        Function::Ingest | Function::Embed | Function::EmbedImages => Network::Any,
         Function::RenderMarkdown if group_type == Some("perseus") => Network::Any,
         _ => Network::None,
     }
@@ -89,7 +90,7 @@ pub fn network(function: Function, group_type: Option<&str>) -> Network {
 /// or `None` for the runner's default.
 pub fn lock(function: Function, group_type: Option<&str>) -> Option<&'static str> {
     match function {
-        Function::Embed => Some("embedder"),
+        Function::Embed | Function::EmbedImages => Some("embedder"),
         Function::Ingest => None,
         _ if group_type.is_none() => Some("index"),
         _ => None,

@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use datalib_etl_contact_common::Account;
 use datalib_etl_google_drive::ingest::api::FOLDER_MIME;
 use datalib_etl_google_drive::ingest::schema_raw::{
-    CAPTURES, CAPTURE_PARTS, COMMENTS, DRIVES, FILES, FILE_PARENTS, FOLDERS, PART_NATIVE,
+    native_part, CAPTURES, CAPTURE_PARTS, COMMENTS, DRIVES, FILES, FILE_PARENTS, FOLDERS,
 };
 use datalib_etl_google_drive::ingest::RawDb;
 use datalib_etl_render::inputs::{changed_rows, RawRange};
@@ -318,12 +318,17 @@ async fn places(db: &RawDb) -> Result<Places> {
 /// read. The outer error is a failed read of the store; the inner one is
 /// a problem to put on the Doc's document (its blob missing or
 /// unreadable).
-pub async fn native(db: &RawDb, capture: &Capture) -> Result<Result<Value, Problem>> {
+pub async fn native(
+    db: &RawDb,
+    file_id: &str,
+    capture: &Capture,
+) -> Result<Result<Value, Problem>> {
     let missing = |why: String| Ok(Err(Problem::field("native", Reason::BlobMissing, &why)));
+    let part_native = native_part(file_id);
     let Some((_, _, blake3)) = capture
         .parts
         .iter()
-        .find(|(_, part, _)| part == PART_NATIVE)
+        .find(|(_, part, _)| *part == part_native)
     else {
         return missing(format!("capture {} has no native part", capture.id));
     };

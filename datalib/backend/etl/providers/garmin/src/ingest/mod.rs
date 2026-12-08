@@ -52,12 +52,8 @@ use datalib_etl_web::owed::{self, BatchError, Fetcher, Listed, Loop, Outcome};
 
 use api::{Fetched, GarminClient, GarminError};
 pub use db::{db_path_for, RawDb};
-use db::{Enumerated, ACTIVITIES_SCOPE};
+use db::{Enumerated, ACTIVITIES_SCOPE, DEFAULT_SINCE};
 use schema_raw::*;
-
-/// Where the window starts when the config names no `since`: a year
-/// before the first run, kept here so later runs start there too.
-const DEFAULT_SINCE_SCOPE: &str = "garmin:default_since";
 
 /// A metric that fails this many days in a row is abandoned for the
 /// run: a dead endpoint should not cost a request per day of history.
@@ -310,10 +306,10 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
 async fn walk_account(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
     let db = opts.db;
     let api = opts.api;
-    let recorded_since = db.marker(DEFAULT_SINCE_SCOPE).await?;
+    let recorded_since = db.kept(DEFAULT_SINCE).await?;
     let since_str = window_start(api.since.as_deref(), recorded_since.as_deref(), opts.today);
     if api.since.is_none() && recorded_since.is_none() {
-        db.set_marker(DEFAULT_SINCE_SCOPE, &since_str).await?;
+        db.keep(DEFAULT_SINCE, &since_str).await?;
     }
     let since = date(&since_str)?;
     let end = walk_end(opts.today, api.until.as_deref())?;

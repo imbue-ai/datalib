@@ -31,8 +31,10 @@ use super::{calendly, google, ics, ids};
 /// emitted once rather than copied into every event; 13 when an "Added"
 /// or "Last changed" the service wrote in `Z` kept it; 14 when the
 /// account became one card under the source's `People`; 15 when an
-/// event's node stopped naming the account its row does not.
-pub const RENDER_VERSION: u32 = 15;
+/// event's node stopped naming the account its row does not; 16 when an
+/// account card with no name was called by its address, not `email:…`;
+/// 17 when a calendar's node became what `calendar:` finds.
+pub const RENDER_VERSION: u32 = 17;
 
 /// A calendar as its events need it.
 #[derive(Debug, Clone)]
@@ -323,13 +325,13 @@ mod tests {
         let events = normalize_all(&parsed, "tng_calendar");
         let mut got: Vec<_> = containers(&parsed, &events, "tng_calendar", None)
             .into_iter()
-            .map(|n| (n.name.clone(), n.parent_uuid.clone(), n.owns_itself()))
+            .map(|n| (n.name.clone(), n.parent_uuid.clone()))
             .collect();
         got.sort();
         let names: Vec<_> = parsed
             .calendars
             .iter()
-            .map(|c| (c.display_name.clone(), None, true))
+            .map(|c| (c.display_name.clone(), None))
             .collect();
         let mut want = names;
         want.sort();

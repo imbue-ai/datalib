@@ -13,6 +13,7 @@
 
 pub mod compact;
 pub mod config_backup;
+pub mod embed_images;
 pub mod embed_prompts;
 pub mod embedding_map;
 pub mod events;

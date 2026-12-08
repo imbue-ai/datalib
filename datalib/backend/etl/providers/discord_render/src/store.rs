@@ -20,14 +20,13 @@ use datalib_etl_render::processor::Unparsed;
 use serde_json::Value;
 use sqlx::SqlitePool;
 
-use crate::ids;
 use datalib_sql::{sql, sql_id, Sql};
 
 /// Maps a file's id to its bytes in the CAS, for a batch of conversations.
 pub const ATTACHMENTS_PROJECTION_SQL: &str = "
     SELECT attachment_id AS ref_id, MAX(blake3) AS blake3,
            NULL AS content_type, NULL AS upstream_name
-      FROM discord_attachments
+      FROM discord_attachments INDEXED BY discord_attachments_by_attachment_id
      WHERE attachment_id IN ({placeholders}) AND blake3 IS NOT NULL
      GROUP BY attachment_id";
 
@@ -111,12 +110,12 @@ pub struct Store {
 
 /// The store under `path`, open at the driver's commit. `None` when there
 /// is none, or nothing is committed in it.
-pub fn open(path: &Path, source_id: &str, range: RawRange<'_>) -> Result<Option<Store>> {
+pub fn open(path: &Path, range: RawRange<'_>) -> Result<Option<Store>> {
     let db_path = db_path_for(path);
     if !db_path.exists() {
         return Ok(None);
     }
-    block_on(open_async(&db_path, source_id, range))
+    block_on(open_async(&db_path, range))
 }
 
 /// The conversations with a message or a file that changed.
@@ -137,7 +136,7 @@ const ACCOUNT_CHANGED_SQL: &str = "
     SELECT 1 FROM dolt_diff_account
      WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged' LIMIT 1";
 
-async fn open_async(db_path: &Path, source_id: &str, range: RawRange<'_>) -> Result<Option<Store>> {
+async fn open_async(db_path: &Path, range: RawRange<'_>) -> Result<Option<Store>> {
     let Some(reader) = datalib_etl::doltlite_raw::open_reader(db_path, range.pin)
         .await
         .with_context(|| format!("open discord doltlite for render {}", db_path.display()))?
@@ -164,27 +163,19 @@ async fn open_async(db_path: &Path, source_id: &str, range: RawRange<'_>) -> Res
         (None, Some(changed)) => Some(all.iter().cloned().chain(changed).collect()),
         (None, None) => None,
     };
-    // The driver names a stale conversation by its document's id.
-    let by_uuid: BTreeMap<String, String> = match (&range.stale, &forward) {
-        (Some(_), Some(_)) => all
-            .iter()
-            .map(|id| (ids::conversation(source_id, id).uuid, id.clone()))
-            .collect(),
-        _ => BTreeMap::new(),
-    };
-    let narrowed = range.narrow_by(forward.as_ref(), |uuid| by_uuid.get(uuid).cloned());
+    let render = range.narrow(forward.as_ref());
     let mut unparsed = Vec::new();
     let shared = shared(&pool, &mut unparsed).await?;
     let cas = blob_cas::open_cas_for_render(db_path)
         .await
         .with_context(|| format!("open the blob store beside {}", db_path.display()))?;
-    let conversations = narrowed.render.as_ref().map_or(all.len(), HashSet::len);
+    let conversations = render.as_ref().map_or(all.len(), HashSet::len);
     Ok(Some(Store {
         reader,
         cas,
         blob_step: blob_cas::step_of_store(db_path),
         shared,
-        render: narrowed.render,
+        render,
         new_head: scan.new_head,
         conversations,
         held: all,

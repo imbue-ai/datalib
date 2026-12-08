@@ -6,7 +6,7 @@ use std::path::Path;
 
 /// Bumped when render output changes in a way that should invalidate
 /// previously-rendered documents — the markdown itself, or the shape of
-/// the `grid_rows` projected from it. v4: `account` stopped carrying
+/// the `datalib_nodes` projected from it. v4: `account` stopped carrying
 /// the source name.
 /// v5: ids are minted through `datalib_id` under `Content`, and carry
 ///     the document's own date in their leading bits (`datalib_id`'s
@@ -14,10 +14,10 @@ use std::path::Path;
 /// v10: each page is a section of its own, its markdown as pdf-inspector
 ///      wrote it, and its first paragraph is read as markdown.
 /// v11: a document sits in the folder of its first path, and is filed
-///      under the folder of each other (grid_rows.rs, `folders`).
+///      under the folder of each other (datalib_nodes.rs, `folders`).
 /// v12: a page's box is a part of the page (`PAGE_PART`), drawn flat.
 /// v13: every folder a PDF is in is emitted once, and a document carries
-///      its own node alone (grid_rows.rs, `folder_nodes`).
+///      its own node alone (datalib_nodes.rs, `folder_nodes`).
 /// v14: a document under a folder named from the library's root links its
 ///      file as `datalib:file/<path>`.
 pub const RENDER_VERSION: u32 = 14;
@@ -30,7 +30,7 @@ pub struct Page {
     /// True when this page produced no text and `text` is the
     /// placeholder note rather than content from the document. Such a
     /// page goes into the markdown so the gap is visible to a reader,
-    /// but gets no `grid_rows` entry — see [`note_for_page`].
+    /// but gets no `datalib_nodes` entry — see [`note_for_page`].
     pub non_textual: bool,
 }
 

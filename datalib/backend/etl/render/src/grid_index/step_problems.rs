@@ -1,7 +1,7 @@
-//! Every step's problems, copied into the grid index beside `grid_rows`,
+//! Every step's problems, copied into the grid index beside `datalib_nodes`,
 //! so the problems grid reads one indexed table and opens no step's store.
 //! The stores still own their rows (`etl/README.md` §"Problems stay in the
-//! step that found them"); this is a derived copy, like `grid_rows` of the
+//! step that found them"); this is a derived copy, like `datalib_nodes` of the
 //! rendered documents, replaced one source (group) at a time, and only for
 //! a group one of whose stores moved since it was copied.
 

@@ -24,6 +24,7 @@ Required Slack OAuth scopes (user token):
   * `channels:read`, `groups:read`, `im:read`, `mpim:read`
   * `users:read`, `auth:test`
   * `bookmarks:read`
+  * `emoji:read`
 
 `client.counts` and `saved.list` are not in Slack's published API; they
 are what Slack's own web client calls, and they answer the browser-session
@@ -55,6 +56,7 @@ a file download is retried, rate-limited and replayed like an API call.
 | `client.counts`             | How far the account has read, and which conversations have something new; not asked for a week after a refusal |
 | `saved.list`                | The account's "Saved for later" items; not asked for a week after a refusal |
 | `bookmarks.list`            | A conversation's header bookmarks        |
+| `emoji.list`                | The workspace's custom emoji, at most once per `list_every_hours`, unless `custom_emoji = false`; not asked for a week after a refusal |
 
 `shapes.rs` knows each method's response shape: where its items are and
 what each is keyed by.
@@ -155,13 +157,31 @@ walk cut off). The marker is dropped the first time a listing shows
 the channel open again; from then on the usual rules walk it, and if
 Slack archives it again, what was posted in between is read once more.
 
-With `archived` off, a channel archived between two syncs is marked
-archived and not walked again, so what was posted in it after the last
-sync and before the archive is never mirrored. The same holds for a
-channel the account leaves between two syncs, under the member filter.
-(`a_channel_archived_between_syncs_is_marked_and_its_last_messages_are_not_read`
+### A channel the config stops covering
+
+A channel the run has been mirroring can stop matching what the config
+walks between two syncs, in two ways:
+
+1. Slack archives it, and `archived` is off.
+2. The account leaves it, and `all_channels` is off, so only channels
+   the account is a member of are walked.
+
+The next run's listing records the change (`is_archived`, `is_member`),
+keeps what the copy holds of the channel, and does not walk it again.
+So what was posted in it after the last sync and before the change is
+never mirrored. For a channel the account left, that includes what was
+posted while the account could still read it.
+`a_channel_archived_between_syncs_is_marked_and_its_last_messages_are_not_read`
 and `a_channel_the_account_left_keeps_its_copy_and_is_no_longer_walked`
-in `datalib/backend/etl/fake_services/`.)
+in `datalib/backend/etl/fake_services/` hold the run to this.
+
+**This is intended.** The config says which channels to read now, and a
+channel that no longer matches it is not read, even to finish what was
+posted before the change. The alternative would be one last walk of
+such a channel, up to the change: the read an archived channel gets
+when `archived` is on (above). For a channel the account left it could
+not always work anyway, since Slack stops serving a private channel's
+history to an account that left it.
 
 ### Which conversations a run walks
 
@@ -349,7 +369,7 @@ nothing to remember in between.
 | Kind | Wanted | Held | Owed |
 |---|---|---|---|
 | a channel's history | everything from `since` on | the `coverage` spans of scope `history:<channel>` | the gaps reaching down to what `client.counts` says is its newest message ([which conversations a run walks](#which-conversations-a-run-walks)) |
-| a thread's replies | each stored root's `latest_reply` | `held_version` in the thread's sidecar | a root with replies whose thread is not held at that version |
+| a thread's replies | each stored root's `latest_reply` and `reply_count` | `held_version` in the thread's sidecar | a root with replies, or a root whose thread is held, that is not held at that version |
 | reply time, searched | everything from `since` to half an hour ago | the `coverage` spans of scope `replies:<channel>` | the gaps |
 | a file's bytes | an edge in `slack_attachments`, written with its message | the edge's `blake3`, and the fetch that landed it | an edge with no `blake3`, when `media` is on |
 
@@ -383,9 +403,12 @@ A span's ends are `ts`es padded to one width (`ts_key`), so they sort as
 instants do. The TNG fixtures' stardate `ts`es have an eleventh digit.
 
 **Threads.** At the start of the walk, `RawDb::threads_listed` lists
-every stored root with replies at the `latest_reply` its payload
-carries, and `datalib_etl_web::owed` subtracts the threads held at that
-version (`held_version` in `threads_bookkeeping`, keyed like the root).
+every stored root with replies, and every stored root whose thread is
+held, at the version its payload carries: its `latest_reply` and
+`reply_count`, or none when it lists no reply
+(`schema_raw::thread_version`). Then `datalib_etl_web::owed` subtracts
+the threads held at that version (`held_version` in
+`threads_bookkeeping`, keyed like the root).
 It is a query over every stored root, not over the roots this run
 happened to list, so a root stored by a run that died before its replies
 is owed. Each history page then adds the threads its own roots owe. A
@@ -583,29 +606,29 @@ from last year stays in our copy indefinitely.
 
 ### Thread replies: when the thread is re-fetched anyway
 
-A thread is read again when its root lists a `latest_reply` other than
-the one it is held at (`owed` compares them for equality).
-`conversations.replies` hands back the whole thread, so
-a reply we hold that is missing from it was deleted, and we drop it in
-the transaction that stores the thread.
+A thread is read again when its root lists a version other than the one
+it is held at (`owed` compares them for equality): its `latest_reply`
+and its `reply_count`. `conversations.replies` hands back the whole
+thread, so a reply we hold that is missing from it was deleted, and we
+drop it in the transaction that stores the thread.
 
-The catch: **deleting a reply other than the newest does not make a
-thread look stale.** The root's `latest_reply` stays where it was. So
-such a deletion is noticed the next time somebody posts in that thread,
-and not before. Deleting the newest reply moves `latest_reply`
-*backwards*, which no longer equals the held version, so the thread is
-read again once history lists the root again: inside the refresh window,
-at its next re-read. Outside the window nothing lists the root, and the
-reply search looks only for replies newer than the stored
-`latest_reply`, so there too it waits for the next post.
+So a deleted reply is noticed once history lists its root again: inside
+the refresh window, at its next re-read. Deleting the newest reply moves
+`latest_reply` backwards; deleting any reply lowers `reply_count`;
+deleting the only one leaves a root that lists neither. The last is why
+a root whose thread is held is listed even when it counts no reply: its
+thread is read once more, loses the reply, and is held at no version,
+which the root then matches. Outside the window nothing lists the root,
+and the reply search looks only for replies newer than the stored
+`latest_reply`, so a deletion there waits for the next post in the
+thread.
 
-Deleting a thread's **only** reply is not noticed at all. The root then
-heads no thread: history lists it with no `reply_count` and no
-`latest_reply`, and only roots that count a reply are owed
-(`threads_listed` in `ingest/db.rs`), so the thread is never read again
-and the deleted reply stays in our copy
-(`a_threads_only_reply_deleted_upstream_stays_in_the_copy` in
-`datalib/backend/etl/fake_services/`).
+The `reply_count` joined the version later than `latest_reply`. A thread
+held by an earlier build is held at a bare `latest_reply`, which no root
+matches, so the first run of this build reads every thread with replies
+once more. Nothing carries the old versions over: that run costs one
+`conversations.replies` call per thread, and leaves every thread held at
+its new version.
 
 ### A page that claims more and gives no cursor
 
@@ -712,7 +735,8 @@ that ends with a message in the store clears it.
 
 ### A call this token may not make
 
-`client.counts` and `saved.list` answer only some tokens. A token
+`client.counts`, `saved.list` and `emoji.list` answer only some
+tokens (`emoji.list` needs `emoji:read`). A token
 Slack refuses them (`unknown_method`, `not_allowed_token_type`,
 `missing_scope`), or a request latchkey's permissions or its gateway
 do not allow (the gateway's own 403), will be refused the same way
@@ -739,7 +763,8 @@ included.
 
 Without `client.counts` a run walks every conversation, as when the
 call fails, and the read marks it carries stay as they were; without
-`saved.list` the saved items stay as they were.
+`saved.list` the saved items stay as they were; without `emoji.list`
+a message shows a custom emoji it has not listed as its `:name:`.
 
 ## Attachments
 
@@ -776,6 +801,39 @@ in it, and the credential signs each request. Checked against the live
 API: files from 2024 still answered 200 by their stored URL. A file that
 is gone, or that the account cannot see, answers 302 (to a 404), which
 is recorded as a failure.
+
+## Custom emoji
+
+A workspace's own emoji are images Slack hosts. `emoji.list`
+(`ingest/emoji.rs`) names each one and the address of its image, or
+`alias:<other name>`; it is asked at most once per `list_every_hours`,
+like the user listing, because a workspace adds an emoji now and then.
+Each name is a `custom_emoji` row, its `url` or its `alias_for`. A name
+the listing no longer gives is kept, so a message that used an emoji
+the workspace has since deleted still shows it.
+
+Each `url` is an edge in `custom_emoji_images`, keyed by the emoji's
+name and the address, written without a `blake3` with the row. After
+the walk the step fetches the edges that hold no bytes yet into the
+blob CAS (`datalib_etl_web::remote_media::fetch_own`), whatever `media`
+says: an emoji is part of how a message reads, and each image is
+fetched once. An alias has no edge; the render follows it to the image
+of the name it names. An image is asked only from Slack's image hosts,
+`https://*.slack-edge.com/`, as plain `curl` through the same HTTP
+layer as the API (`HttpRequest::plain`), so it carries no credential
+and a playback tree answers it. One that fails is a `problems` row and
+is owed again next run. If the address of an emoji changes, the old
+edge goes and the new one is owed.
+
+`custom_emoji = false` turns both off: the run asks no `emoji.list` and
+fetches no image, and a message shows each custom emoji as its
+`:name:`, except those whose image an earlier run already holds. A
+workspace can have thousands of emoji, so a source that only wants a
+few channels may not want them all.
+
+The TNG capture lists four emoji (`raw_api/emoji.list/`), two of them
+aliases, and keeps the two images under `emoji_images/<name>.<ext>`,
+which `SlackSynth` turns into playback fixtures for their addresses.
 
 ## The account's own state
 

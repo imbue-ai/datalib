@@ -35,12 +35,13 @@ async function expectDefaults(page: Page, request: APIRequestContext) {
       .filter((r) => r.is_document !== true),
   );
   expect(notDocuments).toEqual([]);
-  expect((await shownColumns(page)).slice(0, 2)).toEqual(["source_ref", "snippet"]);
+  // The TNG library has photos, so their Picture shows first.
+  expect((await shownColumns(page)).slice(0, 3)).toEqual(["image", "source_ref", "snippet"]);
 }
 
 /// Every message and tool call used to be a row of its own, with the
 /// text past the middle of the screen.
-test("the grid opens one row per document, Contents second", async ({ page, request }) => {
+test("the grid opens one row per document, Contents after Source", async ({ page, request }) => {
   await page.goto(GRID);
   await expectDefaults(page, request);
   // Named after what it is, not after the term it opens with.

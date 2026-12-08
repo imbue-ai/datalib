@@ -47,10 +47,9 @@ impl SourceRender for BeeperRender {
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
-        use crate::render::{parse::parse, people, render::render_all};
+        use crate::render::{accounts, parse::parse, people, render::render_all};
         let parsed = parse(
             raw_path,
-            ctx.name,
             self.networks.as_deref(),
             ctx.raw_range(),
             ctx.raw_range().is_stale(PEOPLE_RENDER_UNIT),
@@ -68,6 +67,19 @@ impl SourceRender for BeeperRender {
             },
             &people::people_profile(),
             || people::directory(ctx.name, &parsed.directory, &raw_db_path),
+        )?;
+        ctx.emit_containers(
+            &Containers {
+                render_unit_key: accounts::ACCOUNTS_RENDER_UNIT,
+                reads: accounts::ACCOUNTS_READ,
+                provider: Provider::Beeper,
+                source_label: people::SOURCE_LABEL,
+                render_version: self.render_version(),
+            },
+            || {
+                let names = accounts::names(parsed.rooms.values());
+                Ok(accounts::nodes(ctx.name, &names))
+            },
         )?;
         let mut on_doc = |md| ctx.emit_doc(md);
         let summary = render_all(
@@ -96,10 +108,7 @@ impl SourceRender for BeeperRender {
         // chat, so chat-common never sees it: it is declared with no
         // inputs, so its documents are deleted. `finish` declares the
         // rooms that did render again, with their inputs, and they stay.
-        for room in parsed.scan.render.iter().flatten() {
-            ctx.declare_render_unit(&crate::render::ids::room(ctx.name, room).uuid, &[])?;
-        }
-        ctx.declare_empty(parsed.scan.gone.iter().map(String::as_str))?;
+        ctx.declare_empty(parsed.scan.render.iter().flatten().map(String::as_str))?;
         ctx.finish(&summary.render_units, parsed.scan.new_head.as_deref())?;
         Ok("rendered".into())
     }

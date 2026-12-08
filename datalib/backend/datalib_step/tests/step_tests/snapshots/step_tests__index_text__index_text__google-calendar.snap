@@ -1,0 +1,63 @@
+---
+source: datalib/backend/datalib_step/tests/step_tests/index_text.rs
+expression: text
+---
+=== google-calendar 00000000-0000-8469-a4a7-5fe4eb1cc14c Senior staff briefing: the Risa survey
+--- chunk 0
+title: Senior staff briefing: the Risa survey | text: Source: Calendar
+In: picard@enterprise.starfleet (Calendar)
+Kind: Event
+
+Senior staff briefing: the Risa survey
+
+| When | Thu Apr 16th, 2026 at 09:00 – Thu Apr 16th, 2026 at 10:00 |
+| Where | Observation lounge |
+| Calendar | picard@enterprise.starfleet |
+| Organizer | picard@enterprise.starfleet |
+| Added | Fri Apr 10th, 2026 at 16:00 |
+| Last changed | Tue Apr 14th, 2026 at 18:00 |
+
+## Attendees
+
+| Who | Response |
+| picard@enterprise.starfleet | Accepted |
+| William Riker <riker@enterprise.starfleet> | Accepted |
+| Data <data@enterprise.starfleet> | No reply |
+| Geordi La Forge <laforge@enterprise.starfleet> (optional) | Maybe |
+
+
+--- chunk 1
+title: Senior staff briefing: the Risa survey | text: Source: Calendar
+In: picard@enterprise.starfleet (Calendar)
+Kind: Event
+
+## Description
+
+Assign the away team and review the survey plan before we reach orbit.
+
+=== google-calendar 00000000-0000-8daa-baaf-c61103cb8308 Captain's holiday
+--- chunk 0
+title: Captain's holiday | text: Source: Calendar
+In: picard@enterprise.starfleet (Calendar)
+Kind: Event
+
+Captain's holiday
+
+| When | Mon Aug 3rd, 2026 – Sun Aug 9th, 2026 (all day) |
+| Where | Risa |
+| Calendar | picard@enterprise.starfleet |
+| Shows as | Free |
+| Organizer | picard@enterprise.starfleet |
+| Added | Sun Apr 12th, 2026 at 20:00 |
+| Last changed | Sun Apr 12th, 2026 at 20:00 |
+
+=== google-calendar 00000000-0000-8e6c-a67c-4a1985efe94f picard@enterprise.starfleet
+--- chunk 0
+title: picard@enterprise.starfleet | text: Source: Calendar
+In: People
+
+# picard@enterprise.starfleet
+
+Email:
+
+picard@enterprise.starfleet

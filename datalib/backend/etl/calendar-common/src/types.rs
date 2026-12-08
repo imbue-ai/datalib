@@ -19,7 +19,7 @@ pub struct NormalizedEvent {
     pub calendar_upstream_id: String,
     /// The zone a floating time on this calendar is in, where known.
     pub calendar_time_zone: Option<String>,
-    /// `grid_rows.upstream_id` / `upstream_entity_kind`: exactly what
+    /// `datalib_nodes.upstream_id` / `upstream_entity_kind`: exactly what
     /// the provider minted `event_uuid` from.
     pub upstream_id: String,
     pub upstream_entity_kind: &'static str,

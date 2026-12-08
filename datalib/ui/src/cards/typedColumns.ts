@@ -330,10 +330,11 @@ function text(value: unknown): string {
 
 const plain: Formatter = (_r, _c, value) => ({ text: text(value), toolTip: text(value) });
 
-/// An identity as the chip it names — a document, a group or step, else
-/// a person by handle — or null for one that names none of them, or, for
-/// any but a document, when the grid draws no chips. A document's chip
-/// needs nothing resolved: its label is its title.
+/// An identity as the chip it names — a node (a page, or a place above a
+/// row) as a document chip, a group or step, else a person by handle — or
+/// null for one that names none of them, or, for any but a node, when the
+/// grid draws no chips. A document chip needs nothing resolved: its label
+/// is its title.
 function identityChip<T>(
   v: Identity,
   chips: SlickColumnOptions<T>["chips"],

@@ -14,6 +14,7 @@ mod chunked;
 mod file;
 pub mod half;
 pub mod holdings;
+mod images;
 pub mod owed;
 pub mod prompt;
 pub mod read;
@@ -24,6 +25,7 @@ pub mod vector_file;
 pub use cache::InferenceCache;
 pub use chunked::{ChunkedDoc, FiledChunk};
 pub use holdings::{holdings, Holding};
+pub use images::{FiledImage, PictureKey, OWN_PICTURE};
 pub use owed::{owed, Owed};
 pub use read::{Held, HeldChunk, HeldDoc, KeptRows, MessageHit, Reader};
 pub use store::{Index, ReadAt, DDL as KEYWORD_DDL};
@@ -38,16 +40,55 @@ pub const TABLE_PREFIX: &str = "search_";
 /// model's file and its sha256, so another model's vectors are never read
 /// as this one's.
 pub fn model_key() -> String {
-    let model = &datalib_runtime::models::EMBED_MODELS[0];
-    format!("{}@{}", model.file, model.sha256)
+    key_of(&datalib_runtime::models::EMBED_MODELS[0])
 }
 
-/// The rendering of a document the search index filed, and the drawing it
-/// was made with. The keyword index and the chunks each file a document
-/// under one, and draw it again when either part moves.
+fn key_of(model: &datalib_runtime::models::PinnedModel) -> String {
+    model_key_of(model.file, model.sha256)
+}
+
+/// The key of a model file by its name and sha256, in [`model_key`]'s
+/// shape: what `datalib-step embed-prompts` names on each vector it makes.
+pub fn model_key_of(file: &str, sha256: &str) -> String {
+    format!("{file}@{sha256}")
+}
+
+/// What the inference cache files an image's vector under: the text model,
+/// its image projector and the tokens an image is scaled to, since a
+/// change to any of them is another vector. Kept apart from
+/// [`model_key`], so an image's vectors are in a file of their own.
+pub fn image_key() -> String {
+    use datalib_runtime::models::{IMAGE_PROJECTOR, IMAGE_TOKENS};
+    format!(
+        "{}+{}+{IMAGE_TOKENS}tokens",
+        model_key(),
+        key_of(&IMAGE_PROJECTOR)
+    )
+}
+
+/// The models whose vectors, chunks, images and vectors files the sweep
+/// keeps: the pinned one, its image key, and any kept beside them to
+/// compare with (`datalib_runtime::models::KEPT_EMBED_MODELS`), which
+/// nothing embeds with any more.
+pub fn kept_models() -> Vec<String> {
+    [model_key(), image_key()]
+        .into_iter()
+        .chain(
+            datalib_runtime::models::KEPT_EMBED_MODELS
+                .iter()
+                .map(key_of),
+        )
+        .collect()
+}
+
+/// What a document the search index filed was drawn from, and the
+/// drawing it was made with. The keyword index and the chunks each file a
+/// document under one, and draw it again when either part moves.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct IndexKey {
-    /// The rendering: its `documents.text_hash_blake3`.
+    /// What it was drawn from: its rendering's `documents.text_hash_blake3`,
+    /// and where it sits, since a page's text names its places
+    /// ([`IndexKey::drawn_now_at`]).
     pub text_hash_blake3: String,
     /// The drawing: the [`text::INDEX_TEXT_VERSION`] it was drawn with.
     pub text_version: u32,
@@ -60,6 +101,28 @@ impl IndexKey {
             text_hash_blake3: text_hash_blake3.into(),
             text_version: text::INDEX_TEXT_VERSION,
         }
+    }
+
+    /// The rendering `text_hash_blake3` sitting at `places`, drawn by this
+    /// build. A page's text opens with where it sits (`In: Bridge
+    /// (Folder)`), which its rendering does not hold: a document moved, or
+    /// whose place was renamed, is drawn again with the same rendering. One
+    /// that sits nowhere is filed under its rendering's hash alone.
+    pub fn drawn_now_at(text_hash_blake3: &str, places: &[text::Place]) -> Self {
+        if places.is_empty() {
+            return Self::drawn_now(text_hash_blake3);
+        }
+        let mut hash = blake3::Hasher::new();
+        hash.update(text_hash_blake3.as_bytes());
+        for place in places {
+            hash.update(b"\x1e");
+            for name in &place.path {
+                hash.update(name.as_bytes());
+                hash.update(b"\x1f");
+            }
+            hash.update(place.kind.as_bytes());
+        }
+        Self::drawn_now(hash.finalize().to_hex().to_string())
     }
 }
 

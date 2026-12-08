@@ -643,7 +643,7 @@ class RenderContractTest(unittest.TestCase):
 
     _DUMPED_TABLES = (
         "documents",
-        "grid_rows",
+        "datalib_nodes",
         "edges",
         "problems",
         "render_cursor",

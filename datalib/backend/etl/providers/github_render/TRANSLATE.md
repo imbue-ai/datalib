@@ -2,7 +2,7 @@
 
 The render step for a `github` source reads the raw store its `ingest` step
 writes and emits **one markdown document per pull request**, plus that
-document's `grid_rows`. The document and its rows are built by
+document's `datalib_nodes`. The document and its rows are built by
 `datalib/backend/etl/forge-render-common/`, which GitLab shares; this
 crate reads the raw tables into it (`src/render/parse.rs`), mints the ids
 (`src/render/ids.rs`) and sets the GitHub `ForgeProfile`
@@ -59,7 +59,7 @@ Every row shares the PR's `document_uuid`. `upstream_id` is (repo, PR
 number) for the PR's row and (repo, comment or review id) for the rest. A row that will not validate
 is dropped and recorded as a problem rather than failing the render.
 
-**Where a row sits** (`grid_rows.md` §"`parent_uuid`…"). The repository
+**Where a row sits** (`datalib_nodes.md` §"`parent_uuid`…"). The repository
 is a place of kind `GitHub Repository`, named by its full name and
 found by `project:`, keyed by the id GitHub gives it on the PR's
 `base.repo`, which a rename keeps (its full name where the payload has no id),

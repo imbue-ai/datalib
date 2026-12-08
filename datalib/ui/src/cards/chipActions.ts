@@ -48,16 +48,11 @@ import {
   entityLogSource,
   entityMenu,
 } from "./entities";
-import {
-  documentCardSource,
-  documentCopyHtml,
-  documentCopyText,
-  documentId,
-  documentMenu,
-} from "./documentChip";
+import { documentCopyHtml, documentCopyText, documentId, documentMenu } from "./documentChip";
 import { nodeCardSource, nodeMenu } from "./nodeChip";
 import { outsideLink } from "@/outsideLink";
-import { parseNode, writeContact, writeDoc, writeHandle } from "@/uri";
+import { parseNode, writeContact, writeHandle, writeNode } from "@/uri";
+import { cardOfName } from "@/router/cardOfName";
 import { annotationsSource } from "./annotations";
 import { CONTACT, type ChipRef } from "@/search/queryText";
 import { dateCopyText, dateMenu, dateWallText, dayQuery, parseStamp, sideQuery } from "./dates";
@@ -276,7 +271,7 @@ export function annotationTarget(ref: AnyChipRef): string | null {
     case "contact":
       return writeContact(ref.id);
     case "page":
-      return writeDoc({ page: ref.page, section: null });
+      return writeNode(ref.page);
     case "entity":
     case "document":
     case "node":
@@ -348,7 +343,7 @@ export function locatedName(ref: AnyChipRef): string | null {
       : ref.kind === "contact"
         ? writeContact(ref.id)
         : ref.kind === "page"
-          ? writeDoc({ page: ref.page, section: null })
+          ? writeNode(ref.page)
           : null;
   return uri !== null && isTreeName(uri) ? uri : null;
 }
@@ -379,9 +374,10 @@ export function chipDragQuery(ref: AnyChipRef): string | null {
 
 /** What double-clicking a chip opens: a person's card, led by the
  *  source the chip was seen in; a group's sync dashboard; a step's log;
- *  a document's card; a date's or a label's search. */
+ *  a node's card; a date's or a label's search. A document chip opens
+ *  what its node is, which only the index knows (`openChip`). */
 export function chipCardSource(
-  ref: AnyChipRef,
+  ref: Exclude<AnyChipRef, { kind: "document" }>,
   seenIn: string | null,
   shownAs = "",
 ): string | null {
@@ -392,8 +388,6 @@ export function chipCardSource(
     case "contact":
     case "page":
       return personSource(subjectOf(ref), { seenIn });
-    case "document":
-      return documentCardSource(ref.uri);
     case "node":
       return nodeCardSource(ref.uri, shownAs, ref.doc);
     case "label":
@@ -423,13 +417,21 @@ function subjectOf(ref: PersonRef): string {
  *  other way leaves it alone. */
 export const justOpened = shallowRef<{ subject: string } | null>(null);
 
-/** Open what a chip names; false for one that names nothing to open. */
+/** Open what a chip names; false for one that names nothing to open. A
+ *  document chip's card opens once the index has said what its node is. */
 export function openChip(
   ref: AnyChipRef,
   seenIn: string | null,
   openCard: (source: string) => void,
   shownAs = "",
 ): boolean {
+  if (ref.kind === "document") {
+    const id = parseNode(ref.uri);
+    if (!id) return false;
+    justOpened.value = null;
+    void cardOfName({ kind: "node", id }).then((source) => source && openCard(source));
+    return true;
+  }
   const source = chipCardSource(ref, seenIn, shownAs);
   if (!source) return false;
   const person = ref.kind === "person" || ref.kind === "contact" || ref.kind === "page";

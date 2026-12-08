@@ -265,14 +265,14 @@ async fn conversations_in_one_tx(
             &mut tx,
             opts.when_deleted_upstream,
             CONVERSATIONS,
-            &[],
+            datalib_etl::prune::Scope::All,
             &keep,
         )
         .await?;
         datalib_etl::prune::delete_owned_in_tx(
             &mut tx,
             ATTACHMENTS,
-            "conversation_id",
+            ConversationAttachmentRow::OWNED_BY,
             &unlisted.deleted,
         )
         .await?;

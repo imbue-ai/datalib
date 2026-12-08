@@ -13,6 +13,7 @@ use datalib_time::IsoOffsetTimestamp;
 
 use super::schema_raw::{
     document_is_renderable, full_ddl, PdfDocumentRow, PdfPathRow, PdfScanMetaRow, DATA_TABLES,
+    LADDER,
 };
 use datalib_sql::{sql, sql_id, Sql};
 
@@ -37,7 +38,7 @@ pub struct PrevCache {
     pub known_docs: HashSet<String>,
 }
 
-datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl());
+datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl(), LADDER);
 
 impl RawDb {
     /// What this source already ingested. Must run **before**
@@ -167,14 +168,9 @@ impl RawDb {
             .fetch_all(self.pool())
             .await
             .context("read pdf_paths")?;
-        let mut out = std::collections::BTreeSet::new();
-        for path in &paths {
-            let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
-            for depth in 1..parts.len() {
-                out.insert(parts[..depth].join("/"));
-            }
-        }
-        Ok(out.into_iter().collect())
+        Ok(datalib_etl_files::folders::above(
+            paths.iter().map(String::as_str),
+        ))
     }
 
     pub async fn write_batch(

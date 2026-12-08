@@ -150,7 +150,7 @@ async fn an_api_run_after_an_export_fetches_only_what_moved() {
 
     let db = RawDb::open(&db_path_for(&raw)).await.unwrap();
     let seeded = ingest_export(&db, &zip, Reading::Snapshot, d.path()).await;
-    assert_eq!(seeded.conversations, 5);
+    assert_eq!(seeded.conversations, 7);
     // The generated image is in the export, but the tool message that
     // showed it is not, so nothing names it.
     assert_eq!((seeded.new_blobs, seeded.not_in_export), (3, 0));
@@ -164,7 +164,7 @@ async fn an_api_run_after_an_export_fetches_only_what_moved() {
         .unwrap();
     db.commit_all("api").await.unwrap();
     db.close().await;
-    assert_eq!((s.fetched, s.skipped, s.pruned), (1, 4, 0));
+    assert_eq!((s.fetched, s.skipped, s.pruned), (1, 6, 0));
     assert_eq!(
         (s.new_blobs, s.failed_blobs),
         (0, 0),
@@ -279,8 +279,8 @@ async fn one_step_seeds_from_the_export_and_fetches_only_what_moved() {
     let db = RawDb::open(&db_path_for(&raw)).await.unwrap();
     let new = || FetchOptions::new(db.clone());
     let (e, a) = both(&db, &zip, &tape, d.path(), new()).await;
-    assert_eq!((e.conversations, e.new_blobs, e.pruned), (5, 3, 0));
-    assert_eq!((a.fetched, a.skipped, a.errors, a.pruned), (1, 4, 0, 0));
+    assert_eq!((e.conversations, e.new_blobs, e.pruned), (7, 3, 0));
+    assert_eq!((a.fetched, a.skipped, a.errors, a.pruned), (1, 6, 0, 0));
     assert_eq!(
         (a.new_blobs, a.failed_blobs),
         (0, 0),
@@ -297,7 +297,7 @@ async fn one_step_seeds_from_the_export_and_fetches_only_what_moved() {
 
     let (e, a) = both(&db, &zip, &tape, d.path(), new()).await;
     assert!(e.export_unchanged);
-    assert_eq!((a.fetched, a.skipped), (0, 5));
+    assert_eq!((a.fetched, a.skipped), (0, 7));
     db.close().await;
 }
 
@@ -323,9 +323,9 @@ async fn since_scopes_the_api_and_the_export_seeds_everything() {
         ..FetchOptions::new(db.clone())
     };
     let (e, a) = both(&db, &zip, &tape, d.path(), api_opts).await;
-    assert_eq!(e.conversations, 5);
-    assert_eq!((a.fetched, a.out_of_scope), (0, 5));
-    assert_eq!(conversation_ids(&db).await.len(), 5);
+    assert_eq!(e.conversations, 7);
+    assert_eq!((a.fetched, a.out_of_scope), (0, 7));
+    assert_eq!(conversation_ids(&db).await.len(), 7);
     db.close().await;
 }
 
@@ -351,8 +351,8 @@ async fn a_conversation_the_listing_drops_stays_gone_though_the_export_has_it() 
     }
     let ids = conversation_ids(&db).await;
     db.close().await;
-    assert_eq!(runs, [(5, 0, 0), (0, 0, 1), (0, 0, 0)]);
-    assert_eq!(ids.len(), 4);
+    assert_eq!(runs, [(7, 0, 0), (0, 0, 1), (0, 0, 0)]);
+    assert_eq!(ids.len(), 6);
     assert!(!ids.iter().any(|id| id == gone), "{ids:?}");
 }
 
@@ -401,7 +401,7 @@ async fn an_export_renders_every_message_but_tool_and_system_ones() {
     db.close().await;
 
     let (api_md, export_md) = (rendered(&from_api), rendered(&from_export));
-    assert_eq!(api_md.len(), 5);
+    assert_eq!(api_md.len(), 7);
     assert_eq!(
         api_md.keys().collect::<Vec<_>>(),
         export_md.keys().collect::<Vec<_>>()

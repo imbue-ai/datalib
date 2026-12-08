@@ -117,7 +117,7 @@ const EXAMPLES: &[Example] = &[
         command: "datalib-step pull-runtime --into /opt/datalib/runtime",
     },
     Example {
-        what: "fetch the search index's embedding models before the first embed",
+        what: "fetch the embedding model and its image projector before the first embed",
         command: "datalib-step pull-models",
     },
     Example {
@@ -256,10 +256,10 @@ enum Cmd {
         #[arg(long)]
         list: Option<String>,
     },
-    /// Utility (not a pipeline step): put the pinned GGUF models in
-    /// place, sha256-verified — what an `embed` step does before
-    /// it embeds, runnable ahead of time (an image build, a first-run
-    /// warmup). Needs no data root.
+    /// Utility (not a pipeline step): put the embedding model and its
+    /// image projector in place, sha256-verified — what an `embed` or
+    /// `embed_images` step does before it embeds, runnable ahead of time
+    /// (an image build, a first-run warmup). Needs no data root.
     PullModels {
         /// Where the models go; default is the shared cache qmd used,
         /// `$XDG_CACHE_HOME/qmd/models` or `~/.cache/qmd/models`.
@@ -268,8 +268,9 @@ enum Cmd {
     },
     /// Utility (not a pipeline step): embed prompts read from stdin, one
     /// `{"hash", "prompt"}` JSON object a line, and write one
-    /// `{"hash", "vector", "cut"}` object a line to stdout, in order,
-    /// through the embedder the `embed` step uses. Needs no data root.
+    /// `{"hash", "vector", "cut", "model"}` object a line to stdout, in
+    /// order, through the embedder the `embed` step uses; `model` is the
+    /// key the inference cache files the vector under. Needs no data root.
     EmbedPrompts {
         /// The model's directory, put in place as `pull-models` does;
         /// default is the same shared cache.
@@ -536,7 +537,7 @@ async fn main() {
             tokio::task::spawn_blocking(move || {
                 datalib_embedding_models::ensure_models(
                     &dir,
-                    datalib_runtime::models::EMBED_MODELS,
+                    datalib_runtime::models::SHIPPED_MODELS,
                     datalib_embedding_models::Fetch::from_env(),
                 )
             })
@@ -545,7 +546,9 @@ async fn main() {
         };
         match ensure {
             Ok(outcomes) => {
-                for (model, outcome) in datalib_runtime::models::EMBED_MODELS.iter().zip(&outcomes)
+                for (model, outcome) in datalib_runtime::models::SHIPPED_MODELS
+                    .iter()
+                    .zip(&outcomes)
                 {
                     datalib_obs::status_line!(
                         "{:?}: {}",
@@ -933,6 +936,10 @@ async fn run_function(
             index_steps::run_embed(data_root, &env, params, models_dir, emitter, &control.stop)
                 .await
         }
+        Function::EmbedImages => {
+            datalib_step_lib::embed_images::run(data_root, &env, models_dir, emitter, &control.stop)
+                .await
+        }
         Function::EmbeddingMap => {
             writes_the_index_tree(&env, &embedding_map::out_rel())?;
             embedding_map::run(data_root, now, emitter).await
@@ -1157,12 +1164,20 @@ fn embed_prompts_cli(
     batching: Option<datalib_embedder::Batching>,
 ) -> anyhow::Result<usize> {
     let open = move || {
-        let model = match model {
-            Some(file) => file,
+        // The pinned model is sha256-verified as it is put in place; a file
+        // named by path is hashed here, so its key says what it is.
+        let (model, key) = match model {
+            Some(file) => {
+                let key = embed_prompts::key_of_file(&file)?;
+                (file, key)
+            }
             None => {
                 let dir = models_dir.unwrap_or_else(datalib_embedding_models::shared_models_dir);
                 index_steps::ensure_embed_model(&dir, datalib_embedding_models::Fetch::from_env())?;
-                search_index::model_file(&dir)
+                (
+                    search_index::model_file(&dir),
+                    datalib_search_index::model_key(),
+                )
             }
         };
         let device = if cpu {
@@ -1182,7 +1197,10 @@ fn embed_prompts_cli(
             b.prompts,
             b.tokens
         );
-        Ok(e)
+        Ok(embed_prompts::Loaded {
+            embedder: e,
+            model: key,
+        })
     };
     let stdin = std::io::stdin().lock();
     let stdout = std::io::stdout().lock();

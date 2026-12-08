@@ -204,23 +204,19 @@ pub fn split_user(user: &Value) -> (Value, Option<Value>) {
     split_by(user, &paths)
 }
 
-/// The account's phone number and how it proves itself are no part of a
-/// copy of its messages.
-const ACCOUNT_NEVER_STORED: &[&str] = &["phone", "authenticator_types", "linked_users"];
-
+/// The account is the person's own, so its email and phone number are
+/// part of their copy.
 pub fn split_account(account: &Value) -> (Value, Option<Value>) {
-    let mut account = account.clone();
-    if let Some(fields) = account.as_object_mut() {
-        for key in ACCOUNT_NEVER_STORED {
-            fields.remove(*key);
-        }
-    }
-    let keep: Vec<&str> = PERSON.iter().copied().chain(["email", "locale"]).collect();
-    let paths: Vec<Vec<&str>> = keys_but(&account, &keep)
+    let keep: Vec<&str> = PERSON
+        .iter()
+        .copied()
+        .chain(["email", "phone", "locale"])
+        .collect();
+    let paths: Vec<Vec<&str>> = keys_but(account, &keep)
         .into_iter()
         .map(|k| vec![k])
         .collect();
-    split_by(&account, &paths)
+    split_by(account, &paths)
 }
 
 /// Discord lists a server's features in another order each time.
@@ -474,18 +470,6 @@ mod tests {
         assert_eq!(a, b);
         assert_eq!(a["thread_metadata"], json!({"locked": false}));
         assert_eq!(av.unwrap()["last_message_id"], "1");
-    }
-
-    #[test]
-    fn the_accounts_phone_is_never_stored() {
-        let (kept, volatile) =
-            split_account(&json!({"id": "1701", "email": "picard@enterprise.org",
-            "phone": "+12025550100", "authenticator_types": [2], "bio": "Captain"}));
-        assert_eq!(
-            kept,
-            json!({"id": "1701", "email": "picard@enterprise.org"})
-        );
-        assert_eq!(volatile, Some(json!({"bio": "Captain"})));
     }
 
     #[test]

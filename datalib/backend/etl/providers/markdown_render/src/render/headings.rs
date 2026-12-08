@@ -1,8 +1,7 @@
-//! A note cut at its headings, one section each, so a link can name a
-//! heading (`datalib:doc/<note>#<section>`) and the page opens there. A
-//! heading's section uuid is minted from the note's path and the heading's
-//! text alone, so a link is pointed at it without reading the note it
-//! names.
+//! A note cut at its headings, one section and one row each, so a link
+//! can name a heading (`datalib:node/<heading>`) and its note opens there.
+//! A heading's uuid is minted from the note's path and the heading's text
+//! alone, so a link is pointed at it without reading the note it names.
 
 use datalib_etl_render::html::{closes_fence, opens_fence};
 use datalib_id::{composite_key, IdNamespace, Identity};
@@ -78,6 +77,11 @@ pub fn cut(body: &str) -> Vec<(Option<String>, &str)> {
         pieces.push((heading, &body[start..]));
     }
     pieces
+}
+
+/// The text of the heading a piece [`cut`] made opens with.
+pub fn title(piece: &str) -> Option<&str> {
+    atx_heading(piece.lines().next()?.trim_start_matches(' '))
 }
 
 /// The text of the ATX heading `line` is, without its marks: `# Text`,

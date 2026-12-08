@@ -11,6 +11,7 @@ import {
   expandGroup,
   groupRow,
   pickRowMenu,
+  pickRowMenuAndConfirm,
   pipelineRow as row,
   MANAGE_WITH_CONFIG,
   TABLE_ROWS,
@@ -434,18 +435,20 @@ test("a provider with render options writes them on the render step, from the on
   expect(text.match(/id = "mac-mail"/g)).toHaveLength(1);
 });
 
-test("a download-only source gets its render step, and no Rendering section", async ({ page }) => {
-  // Lightroom renders no documents, but its render step is what carries
-  // the download's problems into the index, so
-  // the form writes it without asking — and offers none of the render
-  // or search choices. It does offer the Photos card, on for a new source.
+test("a Lightroom source is searched by words and meaning, and offers the Photos card", async ({
+  page,
+}) => {
+  // Each photo is a document listing its title, caption, people, keywords
+  // and places, so a new Lightroom source gets its search steps as any
+  // other source does, embedding included. It also offers the Photos
+  // card, on for a new source; the TNG library has it on already, so the
+  // entry it has stays the one.
   const editor = page.locator(".m2-editor");
   await page.getByRole("button", { name: "Add source" }).click();
   await wizard(page).locator(".wiz-tile", { hasText: "Copy a Lightroom Classic catalog" }).click();
   await nameField(page).fill("Photos");
   // The catalog; the backups folder below it stays empty.
   await wizard(page).locator("input.wiz-path").first().fill("/tmp/cat.lrcat");
-  await expect(wizard(page).locator(".wiz-section-head", { hasText: "Rendering" })).toHaveCount(0);
   await expect(
     wizard(page).getByRole("checkbox", { name: /Turn on the Photos card/ }),
   ).toBeChecked();
@@ -455,8 +458,8 @@ test("a download-only source gets its render step, and no Rendering section", as
   await expect(editor).toHaveValue(/id = "photos\/render_markdown"/);
   const text = await editor.inputValue();
   expect(text).toContain('id = "photos/ingest"');
-  expect(text).not.toContain('id = "photos/embed"');
-  expect(text).toContain('[[applets]]\nid = "photos"\ncommand = "datalib-applet photos"');
+  expect(text).toContain('id = "photos/embed"');
+  expect(text.match(/\[\[applets\]\]\nid = "photos"\n/g)).toHaveLength(1);
   await expandGroup(page, "photos");
   await expect(row(page, "photos/render_markdown")).toBeVisible();
 });
@@ -540,18 +543,14 @@ test("deleting a fetch step takes its render step with it", async ({ page }) => 
   await expect(row(page, "doomed/render_markdown")).toBeVisible();
 
   // A render step whose input is gone is a config datalib refuses to
-  // load, so delete offers both or neither. `on`, not `once`: the click
-  // is retried, and a retry that reaches the confirm needs answering.
-  page.on("dialog", (d) => {
-    expect(d.message()).toContain("Doomed (render markdown)");
-    void d.accept();
-  });
-  await pickRowMenu(
+  // load, so delete offers both or neither.
+  const asked = await pickRowMenuAndConfirm(
     page,
     row(page, "doomed/ingest"),
     /^Remove from config$/,
-    page.getByText("Removed Doomed."),
   );
+  expect(asked).toContain("Doomed (render markdown)");
+  await expect(page.getByText("Removed Doomed.")).toBeVisible({ timeout: SAVE_ANSWERED });
 
   // The group went with its last step, so its row is gone too.
   await expect(page.locator('.tg-grid .slick-row[data-key="doomed/ingest"]')).toHaveCount(0);
@@ -568,22 +567,22 @@ test("deleting the group takes every step under it", async ({ page }) => {
   await pickClaude(page);
   await nameField(page).fill("Whole Group");
   await wizard(page).getByRole("button", { name: "Add source" }).click();
+  await expect(page.getByText("Added Whole Group.")).toBeVisible({ timeout: SAVE_ANSWERED });
   await expect(groupRow(page, "whole-group")).toBeVisible();
   await expect(editor).toHaveValue(/id = "whole-group\/render_markdown"/);
 
-  // The confirm says what goes: the group and the three steps under it —
-  // ingest, render, and the source's embeddings.
-  page.on("dialog", (d) => {
-    expect(d.message()).toContain("Whole Group");
-    expect(d.message()).toContain("3 steps");
-    void d.accept();
-  });
-  await pickRowMenu(
+  // The confirm says what goes: the group and the four steps under it —
+  // ingest, render, and the embeddings of the source's text and of its
+  // pictures.
+  await expect(editor).toHaveValue(/id = "whole-group\/embed_images"/);
+  const asked = await pickRowMenuAndConfirm(
     page,
     groupRow(page, "whole-group"),
     "Remove from config, with everything under it",
-    page.getByText("Removed Whole Group."),
   );
+  expect(asked).toContain("Whole Group");
+  expect(asked).toContain("4 steps");
+  await expect(page.getByText("Removed Whole Group.")).toBeVisible({ timeout: SAVE_ANSWERED });
 
   await expect(groupRow(page, "whole-group")).toHaveCount(0);
   await expect(page.locator('.tg-grid .slick-row[data-key^="whole-group/"]')).toHaveCount(0);

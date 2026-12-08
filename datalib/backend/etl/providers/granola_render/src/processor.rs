@@ -50,7 +50,7 @@ impl SourceRender for GranolaRender {
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
         // No store: this source has never been downloaded.
-        let Some(store) = store::open(raw_path, ctx.name, ctx.raw_range())
+        let Some(store) = store::open(raw_path, ctx.raw_range())
             .with_context(|| format!("granola open {}", raw_path.display()))?
         else {
             return Ok("rendered".into());

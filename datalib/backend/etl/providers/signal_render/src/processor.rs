@@ -45,7 +45,7 @@ impl SourceRender for SignalRender {
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
         use crate::render::{parse, render_all};
 
-        let parsed = parse(raw_path, ctx.name, ctx.raw_range())
+        let parsed = parse(raw_path, ctx.raw_range())
             .with_context(|| format!("signal parse {}", raw_path.display()))?;
         // Every recipient is read every run, so the report is whole for
         // the table: one that reads cleanly now loses its row.
@@ -117,10 +117,7 @@ impl SourceRender for SignalRender {
         // no chat at all, so chat-common never sees it: declared with
         // nothing, its documents go. The rendered ones follow and
         // replace that.
-        for chat_id in parsed.scan.render.iter().flatten() {
-            ctx.declare_render_unit(&crate::render::ids::chat(ctx.name, chat_id).uuid, &[])?;
-        }
-        ctx.declare_empty(parsed.scan.gone.iter().map(String::as_str))?;
+        ctx.declare_empty(parsed.scan.render.iter().flatten().map(String::as_str))?;
         ctx.finish(&summary.render_units, parsed.scan.new_head.as_deref())?;
         Ok("rendered".into())
     }

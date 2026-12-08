@@ -13,13 +13,14 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
 use datalib_etl_render::diff::{diff_document, Counts};
+use datalib_etl_render::emitted_page::EmittedPage;
 use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
 use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
 use datalib_etl_render::processor::{Emitted, Input, RenderCtx, RenderProcessor, RenderUnitEnd};
 use datalib_etl_render::section::Section;
 use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::diff_status::DiffStatus;
-use datalib_schema::grid_rows::GridRow;
 use datalib_schema::providers::Provider;
 use datalib_schema::render_cursor::RenderCursorRow;
 
@@ -298,6 +299,7 @@ pub fn render_diff_source(
     let uuids: BTreeSet<&String> = to_side.docs.keys().chain(from_side.docs.keys()).collect();
     store.begin_batch()?;
     let written = (|| -> Result<()> {
+        let mut page = EmittedPage::default();
         for uuid in uuids {
             let to = to_side.docs.get(uuid);
             let from = from_side.docs.get(uuid);
@@ -317,11 +319,10 @@ pub fn render_diff_source(
             totals.removed += diff.counts.removed;
             totals.modified += diff.counts.modified;
             totals.unchanged += diff.counts.unchanged;
-            let carried = nodes_inside(uuid, to, from);
             changed.push(Changed {
                 document_uuid: uuid.to_string(),
                 status: document_status(from.is_some(), to.is_some()),
-                parents: parents_outside(uuid, &diff.rows, &carried),
+                parents: parents_outside(uuid, &diff.rows),
             });
             // The source's processors ran under the diff group's name, so
             // every id here is already the diff's own — a diff row is
@@ -341,24 +342,23 @@ pub fn render_diff_source(
                 edges: base.md.edges.clone(),
                 // The people are the source's; a diff row only compares.
                 contact: None,
-                data_nodes: carried,
                 filings: Vec::new(),
                 photos: Vec::new(),
+                images: Vec::new(),
                 problems: base.md.problems.clone(),
             };
-            store
-                .put_document(&doc)
-                .with_context(|| format!("store diff document {}", doc.document_uuid))?;
             emitted.insert(doc.document_uuid.clone());
+            page.push(&store, Emitted::Document(doc))?;
             docs += 1;
             progress.metric("documents_rendered_total", &[], docs as i64);
         }
         let known = known_nodes(&to_side, &from_side);
-        let containers = containers_above(&changed, &emitted, &known)?;
-        store
-            .put_nodes(&containers)
-            .context("store the containers above what changed")?;
-        emitted.extend(containers.iter().map(|n| n.uuid().to_string()));
+        for node in containers_above(&changed, &emitted, &known)? {
+            emitted.insert(node.uuid().to_string());
+            page.push(&store, Emitted::Node(node))?;
+        }
+        page.write(&store)
+            .context("store the documents and the containers above what changed")?;
         // Every render unit either side rendered, with what the `to` side
         // read — the declaration a later run's reverse lookup would use,
         // and what the sweep below keys on.
@@ -577,55 +577,14 @@ fn combine(a: DiffStatus, b: DiffStatus) -> DiffStatus {
     }
 }
 
-/// The nodes a diff document carries: its own, and the ones inside it (a
-/// Google Doc's comment), from either side. The containers above it are
-/// emitted on their own instead ([`containers_above`]), each with how
-/// what lies under it differs.
-fn nodes_inside(
-    document_uuid: &str,
-    to: Option<&Collected>,
-    from: Option<&Collected>,
-) -> Vec<DataNodeRow> {
-    let mut out: Vec<DataNodeRow> = Vec::new();
-    for side in [to, from].into_iter().flatten() {
-        let held = &side.md.data_nodes;
-        let by_uuid: HashMap<&str, &DataNodeRow> =
-            held.iter().map(|n| (n.uuid.as_str(), n)).collect();
-        let inside = |node: &DataNodeRow| {
-            let mut at = Some(node.uuid.as_str());
-            for _ in 0..=held.len() {
-                match at {
-                    Some(uuid) if uuid == document_uuid => return true,
-                    Some(uuid) => at = by_uuid.get(uuid).and_then(|n| n.parent_uuid.as_deref()),
-                    None => return false,
-                }
-            }
-            false
-        };
-        for node in held.iter().filter(|n| inside(n)) {
-            if !out.iter().any(|n| n.uuid == node.uuid) {
-                out.push(node.clone());
-            }
-        }
-    }
-    out
-}
-
-/// The parents a diff document names that are none of its own rows or
-/// nodes: where it sits, and anywhere a row of it sits outside it.
-fn parents_outside(
-    document_uuid: &str,
-    rows: &[GridRow],
-    carried: &[DataNodeRow],
-) -> BTreeSet<String> {
+/// The parents a diff document names that are none of its own rows:
+/// where it sits, and anywhere a row of it sits outside it.
+fn parents_outside(document_uuid: &str, rows: &[DatalibNode]) -> BTreeSet<String> {
     let own: HashSet<&str> = std::iter::once(document_uuid)
         .chain(rows.iter().map(|r| r.uuid.as_str()))
-        .chain(carried.iter().map(|n| n.uuid.as_str()))
         .collect();
     rows.iter()
-        .map(|r| &r.parent_uuid)
-        .chain(carried.iter().map(|n| &n.parent_uuid))
-        .flatten()
+        .filter_map(|r| r.parent_uuid.as_ref())
         .filter(|p| !own.contains(p.as_str()))
         .cloned()
         .collect()
@@ -640,9 +599,8 @@ struct Known {
     render_version: u32,
 }
 
-/// Every node either side emitted on its own or a document of it holds,
-/// the `to` side's where both know one. A node a document holds takes its
-/// row's facts from that document's own row.
+/// Every node either side emitted on its own or holds as a row of a
+/// document, the `to` side's where both know one.
 fn known_nodes(to: &Side, from: &Side) -> HashMap<String, Known> {
     let mut known: HashMap<String, Known> = HashMap::new();
     for side in [to, from] {
@@ -663,9 +621,9 @@ fn known_nodes(to: &Side, from: &Side) -> HashMap<String, Known> {
             let Some(provider) = Provider::parse(&row.provider) else {
                 continue;
             };
-            for node in &md.data_nodes {
+            for node in md.nodes() {
                 known.entry(node.uuid.clone()).or_insert_with(|| Known {
-                    node: node.clone(),
+                    node,
                     provider,
                     source_label: row.source_label.clone(),
                     render_unit_key: md
@@ -681,7 +639,7 @@ fn known_nodes(to: &Side, from: &Side) -> HashMap<String, Known> {
 }
 
 /// Each container between a changed document and the top of the source,
-/// once, as the node it is in the source but owning itself, with how what
+/// once, as the node it is in the source, emitted on its own, with how what
 /// lies under it differs: added or removed when everything under it was,
 /// modified otherwise. A container with no change under it is left out.
 /// A parent no side knows fails the diff by name rather than leave a
@@ -798,9 +756,9 @@ mod tests {
                         front: Default::default(),
                         edges: vec![],
                         contact: None,
-                        data_nodes: Vec::new(),
                         filings: Vec::new(),
                         photos: Vec::new(),
+                        images: Vec::new(),
                         problems: vec![],
                     });
                     // `true`: swallow the sink's answer, as a provider that
@@ -847,19 +805,13 @@ mod tests {
     }
 
     fn known(uuid: &str, parent: Option<&str>) -> (String, Known) {
-        let node = DataNodeRow::new(
-            "",
-            uuid,
-            "s-diff",
-            datalib_schema::kinds::Kind::new("Folder"),
-        )
-        .named(Some(uuid.to_string()))
-        .place()
-        .under(&datalib_schema::data_nodes::Lineage {
-            parent_uuid: parent.map(str::to_string),
-            ..Default::default()
-        })
-        .owning_itself();
+        let node = DataNodeRow::new(uuid, "s-diff", datalib_schema::kinds::Kind::new("Folder"))
+            .named(Some(uuid.to_string()))
+            .place()
+            .under(&datalib_schema::data_nodes::Lineage {
+                parent_uuid: parent.map(str::to_string),
+                ..Default::default()
+            });
         let k = Known {
             node,
             provider: Provider::Test,
@@ -899,23 +851,22 @@ mod tests {
         ];
         let documents: BTreeSet<String> = ["a", "b", "c", "d"].map(String::from).into();
         let emitted = containers_above(&docs, &documents, &known).unwrap();
-        let got: Vec<(&str, Option<&str>, DiffStatus, &str)> = emitted
+        let got: Vec<(&str, Option<&str>, DiffStatus)> = emitted
             .iter()
             .map(|n| {
                 (
                     n.uuid(),
                     n.node.parent_uuid.as_deref(),
                     n.diff_status.unwrap(),
-                    n.node.owner_uuid.as_str(),
                 )
             })
             .collect();
         assert_eq!(
             got,
             [
-                ("emptied", Some("top"), DiffStatus::Removed, "emptied"),
-                ("grown", Some("top"), DiffStatus::Modified, "grown"),
-                ("top", None, DiffStatus::Modified, "top"),
+                ("emptied", Some("top"), DiffStatus::Removed),
+                ("grown", Some("top"), DiffStatus::Modified),
+                ("top", None, DiffStatus::Modified),
             ]
         );
 
@@ -942,56 +893,6 @@ mod tests {
             err.contains("diff document a sits under elsewhere"),
             "{err}"
         );
-    }
-
-    /// A document carries its own node and those inside it, from either
-    /// side; the containers above it are left to `containers_above`.
-    #[test]
-    fn a_document_carries_its_own_node_and_what_is_inside_it() {
-        let node = |uuid: &str, parent: Option<&str>| {
-            DataNodeRow::new("doc", uuid, "s", datalib_schema::kinds::Kind::new("Node")).under(
-                &datalib_schema::data_nodes::Lineage {
-                    parent_uuid: parent.map(str::to_string),
-                    ..Default::default()
-                },
-            )
-        };
-        let collected = |nodes: Vec<DataNodeRow>| Collected {
-            md: RenderedDocument {
-                text_hash_blake3: None,
-                document_uuid: "doc".into(),
-                source_id: "s".into(),
-                upstream_cursor: None,
-                render_unit_key: None,
-                render_version: 1,
-                rows: vec![],
-                sections: vec![],
-                front: Default::default(),
-                edges: vec![],
-                contact: None,
-                data_nodes: nodes,
-                filings: Vec::new(),
-                photos: Vec::new(),
-                problems: vec![],
-            },
-            sections: vec![],
-        };
-        let to = collected(vec![
-            node("book", None),
-            node("doc", Some("book")),
-            node("comment", Some("doc")),
-        ]);
-        let from = collected(vec![
-            node("book", None),
-            node("doc", Some("book")),
-            node("gone", Some("comment-gone")),
-            node("comment-gone", Some("doc")),
-        ]);
-        let uuids: Vec<String> = nodes_inside("doc", Some(&to), Some(&from))
-            .into_iter()
-            .map(|n| n.uuid)
-            .collect();
-        assert_eq!(uuids, ["doc", "comment", "gone", "comment-gone"]);
     }
 
     #[test]

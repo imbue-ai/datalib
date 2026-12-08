@@ -15,7 +15,7 @@ pub struct Kind {
 
 /// The search key that finds a node of a kind by its name, and every row
 /// under it: `channel:bridge`, `project:"Bridge Operations"`. Written on
-/// the node as `data_nodes.search_key`.
+/// the node as `datalib_nodes.search_key`.
 #[derive(
     Debug,
     Clone,
@@ -41,6 +41,8 @@ pub enum NodeKey {
     Org,
     /// A login a source holds several of: an email account.
     Account,
+    /// A calendar.
+    Calendar,
 }
 
 impl NodeKey {
@@ -95,7 +97,7 @@ impl Kind {
 }
 
 /// Kinds an earlier build spelled in other capitals, the old spelling
-/// first. `kind:` compares exactly, so that `grid_rows_by_kind` answers it,
+/// first. `kind:` compares exactly, so that `nodes_by_kind` answers it,
 /// and a `kind:` a person typed or saved in the old spelling finds the
 /// kind by its new one ([`current_spelling`]). A kind renamed outright is
 /// not here: its old name finds nothing.

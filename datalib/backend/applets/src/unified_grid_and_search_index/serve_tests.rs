@@ -259,6 +259,7 @@ fn people_by_handle_gives_each_sources_account() {
         [
             "discord",
             "facebook",
+            "google-calendar",
             "google-drive",
             "google-takeout",
             "granola",
@@ -268,11 +269,13 @@ fn people_by_handle_gives_each_sources_account() {
         ],
         "{body}"
     );
-    // Granola names its account by address alone, so it calls him "Me".
+    // Granola names its account by address alone, so it calls him "Me";
+    // a calendar knows its owner only by address, so it gives no name.
     for c in people[picard].as_array().unwrap() {
         let named = match c["source_id"].as_str() {
-            Some("granola") => "Me",
-            _ => "Jean-Luc Picard",
+            Some("granola") => serde_json::json!("Me"),
+            Some("google-calendar") => serde_json::Value::Null,
+            _ => serde_json::json!("Jean-Luc Picard"),
         };
         assert_eq!(c["names"][0], named, "{body}");
     }
@@ -407,7 +410,7 @@ fn sql_reads_a_store_it_lists() {
         "/sql",
         &serde_json::json!({
             "store": grid,
-            "sql": "SELECT source_id, count(*) AS n FROM grid_rows WHERE source_id = :source GROUP BY 1",
+            "sql": "SELECT source_id, count(*) AS n FROM datalib_nodes WHERE source_id = :source GROUP BY 1",
             "params": {"source": "slack"},
         })
         .to_string(),
@@ -446,7 +449,7 @@ fn an_answer_says_how_many_rows_it_took() {
     let read_for = |limit: usize| {
         let asked = serde_json::json!({
             "store": "unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite",
-            "sql": format!("SELECT uuid FROM grid_rows LIMIT {limit}"),
+            "sql": format!("SELECT uuid FROM datalib_nodes LIMIT {limit}"),
         });
         let (head, body) = post_for_head(&socket, "/sql", &asked.to_string());
         assert_eq!(body["rows"].as_array().map(Vec::len), Some(limit), "{body}");
@@ -1236,22 +1239,21 @@ fn a_node_with_no_name_is_called_by_its_text_alone_too() {
                 .connect()
                 .await
                 .unwrap();
-            datalib_sql::test_sql!(
-                "UPDATE grid_rows SET name = NULL \
-                 WHERE source_id = 'google-drive' AND kind = 'Google Doc Comment' \
-                 AND owner_uuid IS NOT NULL"
-            )
-            .query()
-            .execute(&mut grid)
-            .await
-            .unwrap();
             let rows = datalib_sql::test_sql!(
-                "SELECT uuid, kind, preview FROM grid_rows \
-                 WHERE source_id = 'google-drive' AND owner_uuid IS NOT NULL \
-                 AND name IS NULL AND preview != ''"
+                "SELECT uuid, kind, preview FROM datalib_nodes \
+                 WHERE source_id = 'google-drive' AND kind = 'Google Doc Comment' \
+                 AND name IS NOT NULL AND preview != ''"
             )
             .query_as()
             .fetch_all(&mut grid)
+            .await
+            .unwrap();
+            datalib_sql::test_sql!(
+                "UPDATE datalib_nodes SET name = NULL \
+                 WHERE source_id = 'google-drive' AND kind = 'Google Doc Comment'"
+            )
+            .query()
+            .execute(&mut grid)
             .await
             .unwrap();
             grid.close().await.unwrap();
@@ -1367,7 +1369,7 @@ fn places_list_a_library_a_level_at_a_time() {
         &serde_json::json!({
             "store": "unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite",
             "sql": format!(
-                "SELECT DISTINCT node_uuid FROM filings WHERE under_uuid = '{inbox}' ORDER BY 1"
+                "SELECT DISTINCT node_uuid FROM node_filings WHERE under_uuid = '{inbox}' ORDER BY 1"
             ),
         })
         .to_string(),
@@ -1420,7 +1422,7 @@ fn a_drive_opens_onto_its_folders() {
         assert_eq!(status, 200, "{body}");
         body["rows"].as_array().unwrap().clone()
     };
-    let tops: Vec<(String, String)> = sql("SELECT kind, name FROM grid_rows \
+    let tops: Vec<(String, String)> = sql("SELECT kind, name FROM datalib_nodes \
          WHERE source_id = 'google-drive' AND is_place AND parent_uuid IS NULL ORDER BY name")
     .iter()
     .map(|r| (r[0].as_str().unwrap().into(), r[1].as_str().unwrap().into()))
@@ -1437,8 +1439,8 @@ fn a_drive_opens_onto_its_folders() {
     );
     let place = |kind: &str, name: &str| {
         sql(&format!(
-            "SELECT uuid FROM grid_rows WHERE source_id = 'google-drive' \
-             AND owner_uuid IS NOT NULL AND kind = '{kind}' AND name = '{}'",
+            "SELECT uuid FROM datalib_nodes WHERE source_id = 'google-drive' \
+             AND kind = '{kind}' AND name = '{}'",
             name.replace('\'', "''")
         ))[0][0]
             .as_str()
@@ -1447,7 +1449,7 @@ fn a_drive_opens_onto_its_folders() {
     };
     let doc = |title: &str| {
         sql(&format!(
-            "SELECT uuid FROM grid_rows WHERE kind = 'Google Doc' AND name = '{}'",
+            "SELECT uuid FROM datalib_nodes WHERE kind = 'Google Doc' AND name = '{}'",
             title.replace('\'', "''")
         ))[0][0]
             .as_str()
@@ -1523,7 +1525,7 @@ fn a_drive_opens_onto_its_folders() {
             a_doc("Duty roster")
         ])
     );
-    let duty_roster_place = sql("SELECT place_uuid FROM grid_rows \
+    let duty_roster_place = sql("SELECT place_uuid FROM datalib_nodes \
          WHERE kind = 'Google Doc' AND name = 'Duty roster'");
     assert_eq!(
         duty_roster_place[0][0].as_str(),
@@ -1693,14 +1695,14 @@ fn a_search_finds_what_a_person_said_beside_the_sources() {
             label_uuid: Some(uuid.to_string()),
             ..Default::default()
         };
-        let doc = format!("datalib:doc/{page}");
+        let doc = format!("datalib:node/{page}");
         store
             .file(std::slice::from_ref(&doc), &by(&inner), Some(true), None)
             .await
             .unwrap()
             .unwrap();
         store
-            .rate(&[format!("datalib:doc/{other}")], Some(5), None)
+            .rate(&[format!("datalib:node/{other}")], Some(5), None)
             .await
             .unwrap()
             .unwrap();
@@ -1730,7 +1732,7 @@ fn a_search_finds_what_a_person_said_beside_the_sources() {
             .unwrap();
         let suggested: datalib_annotations::Proposals = serde_json::from_value(serde_json::json!({
             "agent": "claude-test",
-            "annotations": [{"target": format!("datalib:doc/{other}"), "kind": "filing",
+            "annotations": [{"target": format!("datalib:node/{other}"), "kind": "filing",
                              "label": "Suggested only"}],
         }))
         .unwrap();
@@ -1804,7 +1806,7 @@ fn what_the_sources_said_of_a_thing_is_read_off_its_terms() {
         "/sql",
         &serde_json::json!({
             "store": "unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite",
-            "sql": "SELECT g.document_uuid, v.value FROM grid_rows g \
+            "sql": "SELECT g.document_uuid, v.value FROM datalib_nodes g \
                     JOIN terms t ON t.row_id = g.rowid JOIN vals v ON v.val_id = t.val_id \
                     WHERE t.kind = 8 ORDER BY 1, 2 LIMIT 1",
         })
@@ -1816,7 +1818,7 @@ fn what_the_sources_said_of_a_thing_is_read_off_its_terms() {
         .expect("a document a source filed under a label")
         .to_string();
     let label = labelled["rows"][0][1].as_str().unwrap().to_string();
-    let doc = format!("datalib:doc/{thread}");
+    let doc = format!("datalib:node/{thread}");
     let contact = "datalib:contact/4b1d0000-0000-4000-8000-000000000005";
     let (status, said) = post(
         &socket,

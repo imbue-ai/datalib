@@ -1,0 +1,34 @@
+---
+source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_tree_snapshot.rs
+expression: text
+---
+Apple Photos Library "Tng"  00000000-0000-8862-8dcc-cb1b90d0b61f [place]
+  Apple Photos Section "People"  00000000-0000-83fe-b6fc-5e35dd8635f9 [place]
+    Apple Photos Person "Jean-Luc Picard"  00000000-0000-8bb4-8f42-f5781725183b [place]
+    Apple Photos Person "Data"  00000000-0000-8cc8-bb43-2d5c478facbc [place]
+  Apple Photos Section "Keywords"  00000000-0000-840e-9d34-77c3952edf51 [place]
+    Apple Photos Keyword "Red alert"  00000000-0000-883e-8df2-58e2a263532d [place]
+    Apple Photos Keyword "Bridge"  00000000-0000-8df9-b641-cd35690a6c21 [place]
+  Apple Photos Section "Albums"  00000000-0000-8d59-aaaf-2db6d9f512ab [place]
+    Apple Photos Folder "Away missions"  00000000-0000-8001-8f70-ccb7d5bf2bde [place]
+    Apple Photos Album "Bridge crew"  00000000-0000-81ec-84c5-a0a7de499829 [place]
+    Apple Photos Folder "Off duty"  00000000-0000-8eda-9d79-3ae51e3223b0 [place]
+      Apple Photos Album "Ten Forward"  00000000-0000-8894-a811-1bf32fc7a4b3 [place]
+  Photo "Château Picard, La Barre, 1890"  00000000-0000-8f65-a774-6fc03b1db40e [document]
+  Photo "Data, San Francisco, 1893"  00000000-0000-8588-92b6-1871555cc94e [document]
+  Photo "Picard, ready room"  00000000-0000-8f8d-a23e-04c449d4c201 [document]
+    also under 00000000-0000-81ec-84c5-a0a7de499829 (Apple Photos Album)
+    also under 00000000-0000-8bb4-8f42-f5781725183b (Apple Photos Person)
+    also under 00000000-0000-8df9-b641-cd35690a6c21 (Apple Photos Keyword)
+  Photo "Data at ops"  00000000-0000-8909-83f3-bbd36dac7253 [document]
+    also under 00000000-0000-81ec-84c5-a0a7de499829 (Apple Photos Album)
+    also under 00000000-0000-8cc8-bb43-2d5c478facbc (Apple Photos Person)
+    also under 00000000-0000-8df9-b641-cd35690a6c21 (Apple Photos Keyword)
+  Photo "Troi, Ten Forward"  00000000-0000-8cfa-a518-01366e7ec9d3 [document]
+    also under 00000000-0000-8894-a811-1bf32fc7a4b3 (Apple Photos Album)
+  Photo "Worf, tactical"  00000000-0000-85b1-8b4c-c89abfeaa791 [document]
+    also under 00000000-0000-81ec-84c5-a0a7de499829 (Apple Photos Album)
+    also under 00000000-0000-883e-8df2-58e2a263532d (Apple Photos Keyword)
+    also under 00000000-0000-8df9-b641-cd35690a6c21 (Apple Photos Keyword)
+  Video "Holodeck, Dixon Hill"  00000000-0000-8c6c-bbd1-d0deaaf15fce [document]
+    also under 00000000-0000-8894-a811-1bf32fc7a4b3 (Apple Photos Album)

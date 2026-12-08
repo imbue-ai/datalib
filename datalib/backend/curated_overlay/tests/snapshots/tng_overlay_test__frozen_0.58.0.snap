@@ -13,6 +13,7 @@ expression: named.apply(&overlay)
       "discord",
       "github",
       "gitlab",
+      "google-calendar",
       "google-drive",
       "google-takeout",
       "granola",
@@ -166,6 +167,7 @@ expression: named.apply(&overlay)
         "discord",
         "github",
         "gitlab",
+        "google-calendar",
         "google-drive",
         "google-takeout",
         "linkedin",
@@ -192,6 +194,7 @@ expression: named.apply(&overlay)
       ],
       "email:picard@enterprise.starfleet": [
         "discord",
+        "google-calendar",
         "google-drive",
         "google-takeout",
         "slack",
@@ -354,6 +357,7 @@ expression: named.apply(&overlay)
     "from:email:jlpicard@enterprise.starfleet": [],
     "from:email:jlpicard@starfleet.gov": [],
     "from:email:picard@enterprise.starfleet": [
+      "google-calendar",
       "google-drive",
       "google-takeout",
       "tng_email"
@@ -377,6 +381,7 @@ expression: named.apply(&overlay)
       "facebook",
       "github",
       "gitlab",
+      "google-calendar",
       "google-drive",
       "google-takeout",
       "granola",

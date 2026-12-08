@@ -8,6 +8,7 @@
 // `/api/config`'s `upgrade` is set to each state in turn.
 
 import { test, expect, type Page } from "@playwright/test";
+import { EVERY_ROW } from "./grid-helpers";
 
 type Upgrade = {
   upgrading: boolean;
@@ -151,4 +152,30 @@ test("a step the pass could not ask turns the pill red, not a dialog, until dism
   await expect(menu.locator(".pass-list li")).toContainText("no datalib-step");
   await menu.getByRole("button", { name: "Dismiss" }).click();
   await expect(pill).toHaveCount(0);
+});
+
+/** An upgrade's rebuild refuses every read of the index, and each refused
+ *  search was a sticky toast of its own, over a library the line under
+ *  the toolbar already said was being updated. */
+test("an error while the upgrade runs turns its line red, not a toast", async ({ page }) => {
+  const refused =
+    "structured search: unified_grid_and_search_index/db.sqlite is in another shape than this build reads";
+  await page.route("**/applet/unified_grid_and_search_index/search?**", async (route) => {
+    const real = await route.fetch();
+    await route.fulfill({ response: real, json: { ...(await real.json()), errors: [refused] } });
+  });
+  await page.route("**/api/config", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const real = await route.fetch();
+    await route.fulfill({ response: real, json: { ...(await real.json()), upgrade: RERUNNING } });
+  });
+  await page.goto(EVERY_ROW);
+
+  const strip = page.getByTestId("upgrade-strip");
+  const errors = strip.getByRole("button", { name: "1 error while it runs" });
+  await expect(errors).toBeVisible();
+  await expect(strip).toHaveClass(/datalib-upgrade-strip--errors/);
+  await expect(page.locator(".datalib-toast")).toHaveCount(0);
+  await errors.click();
+  await expect(strip.getByRole("listitem")).toHaveText([refused]);
 });
