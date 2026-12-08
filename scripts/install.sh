@@ -47,14 +47,14 @@ VERSION="${DATALIB_VERSION:-latest}"
 # their own (docs/dev/security_posture.md). So this is as trusted as a merge to
 # `main`, and nothing later can change what it installs.
 # scripts/release/pin_release.py writes these.
-PINNED_VERSION="v0.59.0"
+PINNED_VERSION="v0.60.0"
 pinned_sha256() {
     case "$1" in
-        aarch64-apple-darwin) echo 2f11b90772079df58a2bc2ffe2331b33934ab4c02367c23cbbdc6a196eee5063 ;;
-        aarch64-unknown-linux-gnu) echo efa6c36002bd0786032c5f246c9bd5a27e2f36b6f70c11af62df66c28a2918ec ;;
-        aarch64-unknown-linux-musl) echo e65f57233db85c72b45131b67e25e3349cf49c8e713a33e9c44efe28f7ed9786 ;;
-        x86_64-unknown-linux-gnu) echo a56fe9824b5157fe00049576cfd3397bb53c305608cb417aaddfdee64abe784f ;;
-        x86_64-unknown-linux-musl) echo 9f3792792155465e18c4d08600f29e0d4f9ace2256af42a6901ec6712c29d8f0 ;;
+        aarch64-apple-darwin) echo 7354bc792c77a28d8b7ff0536acd05d998b5709a405b3b91f08c4ade3f4d7ac4 ;;
+        aarch64-unknown-linux-gnu) echo 729f9c3e16f82ddcca5b09392fcdf8c3e656ade97901f1fcc8dedb32329c0aef ;;
+        aarch64-unknown-linux-musl) echo 751d1f27eb6ab6a47212d2a826748b3468b7b4d85dd8c0de6304ba62b1b347ea ;;
+        x86_64-unknown-linux-gnu) echo 0e63485fdab07b46fc58640c1c88a82655853670c623cb1c9e0f91c24dc1e7df ;;
+        x86_64-unknown-linux-musl) echo 81cb2f523d54bd013f4eedd535877787ae4ae00485b862dae6cdf47656467b8f ;;
         *) echo "" ;;
     esac
 }
