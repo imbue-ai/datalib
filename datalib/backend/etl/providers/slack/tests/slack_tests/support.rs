@@ -4,13 +4,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use datalib_etl::progress::Progress;
 use datalib_etl::stop::StopFlag;
 use datalib_etl::store_handle::RawStoreHandle;
+use datalib_etl_render::grid_index::RenderedDocument;
+use datalib_etl_render::inputs::RawRange;
+use datalib_etl_render::pages::PageSize;
 use datalib_etl_slack::ingest::{
     block_on_load_all, db_path_for, fetch, FetchOptions, FetchSummary, RawDb,
 };
 use datalib_etl_slack::recorded::{record_auth, record_conversations, record_users, CHANNEL_TYPES};
 use datalib_etl_slack::synthesize::SlackSynth;
+use datalib_etl_slack_render::render::render::render_store;
+use datalib_etl_slack_render::render::{open, Shared};
 use datalib_etl_web::download_params::DownloadParams;
 use datalib_etl_web::playback;
 use datalib_etl_web::retry::{self, RetryGuard};
@@ -129,4 +135,49 @@ pub fn stored_ts(out: &Path) -> Vec<String> {
 pub fn channels_with_messages(out: &Path) -> BTreeSet<String> {
     let raw = block_on_load_all(&db_path_for(out)).expect("load db");
     raw.messages.iter().map(|m| m.channel_id.clone()).collect()
+}
+
+/// The checked-in capture, or where `SLACK_FIXTURE_DIR` points.
+pub fn first_capture() -> PathBuf {
+    match std::env::var("SLACK_FIXTURE_DIR") {
+        Ok(d) => PathBuf::from(d),
+        Err(_) => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/slack_api"),
+    }
+}
+
+/// [`first_capture`] downloaded into a store as the repo's fixture
+/// pipeline downloads it, then rendered from that store in one page, as
+/// source `slack_api`: every document, and what every thread looked up.
+pub async fn render_first_capture() -> (Vec<RenderedDocument>, Shared) {
+    let mut tree = Tree::new();
+    // The render names a file by the step whose store holds it, which it
+    // reads from the store's path: `<group>/<step>`.
+    tree.out = tree.out.join("slack_api").join("ingest");
+    serve(&first_capture(), &tree.playback);
+    fetch_into(&tree.playback, &tree.out, |o| FetchOptions {
+        members_only: true,
+        dms: true,
+        ..o
+    })
+    .await
+    .unwrap();
+    let store = open(&tree.out, RawRange::cold())
+        .unwrap()
+        .expect("a committed store");
+    let mut docs = Vec::new();
+    render_store(
+        &store,
+        "slack_api",
+        PageSize::DEFAULT,
+        &Progress::noop(),
+        &mut |doc| {
+            docs.push(doc);
+            Ok(())
+        },
+        &mut |_| Ok(()),
+    )
+    .unwrap();
+    let shared = store.shared.clone();
+    store.close();
+    (docs, shared)
 }

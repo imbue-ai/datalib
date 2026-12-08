@@ -1,40 +1,18 @@
 //! Golden test for `slack::render` against the TNG fixture.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 use datalib_etl_render::section::join;
-use datalib_etl_slack_render::render::{ids, parse_raw_json_dir, render::render_all};
+use datalib_etl_slack_render::render::ids;
 use insta::{assert_json_snapshot, assert_snapshot};
 
-fn fixture_root() -> PathBuf {
-    if let Ok(d) = std::env::var("SLACK_FIXTURE_DIR") {
-        return PathBuf::from(d);
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/slack_api")
-}
+use crate::support::render_first_capture;
 
-#[test]
-fn renders_tng_fixture() {
-    let parsed = parse_raw_json_dir(&fixture_root()).expect("parse");
-    let mut docs: Vec<datalib_etl_render::grid_index::RenderedDocument> = Vec::new();
-    let mut on_done =
-        |doc: datalib_etl_render::grid_index::RenderedDocument| -> anyhow::Result<()> {
-            docs.push(doc);
-            Ok(())
-        };
-    let summary = render_all(
-        &parsed,
-        "slack_api",
-        "slack_api/ingest",
-        &datalib_etl::progress::Progress::noop(),
-        &mut on_done,
-    )
-    .expect("render");
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn renders_tng_fixture() {
+    let (docs, _) = render_first_capture().await;
     // 7 channel threads + 5 DM threads (two 1:1 DMs and a group DM;
     // each standalone message is its own thread render unit).
-    assert_eq!(summary.threads_total, 12);
-    assert_eq!(summary.threads_rendered, 12);
     assert_eq!(docs.len(), 12);
 
     let md_tree: BTreeMap<&str, String> = docs
@@ -93,29 +71,15 @@ fn renders_tng_fixture() {
     assert!(!docs[0].rows.is_empty(), "and the rows it projected");
 }
 
-#[test]
-fn renders_tng_fixture_datalib_nodes() {
-    let parsed = parse_raw_json_dir(&fixture_root()).expect("parse");
-
-    // Capture every grid row the chat-common renderer emits.
-    let mut rows: Vec<serde_json::Value> = Vec::new();
-    {
-        let mut on_done =
-            |doc: datalib_etl_render::grid_index::RenderedDocument| -> anyhow::Result<()> {
-                for r in &doc.rows {
-                    rows.push(serde_json::to_value(r).unwrap());
-                }
-                Ok(())
-            };
-        render_all(
-            &parsed,
-            "slack_api",
-            "slack_api/ingest",
-            &datalib_etl::progress::Progress::noop(),
-            &mut on_done,
-        )
-        .expect("render");
-    }
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn renders_tng_fixture_datalib_nodes() {
+    let (docs, _) = render_first_capture().await;
+    // Every grid row the chat-common renderer emits.
+    let mut rows: Vec<serde_json::Value> = docs
+        .iter()
+        .flat_map(|d| &d.rows)
+        .map(|r| serde_json::to_value(r).unwrap())
+        .collect();
 
     let picard_root_uuid =
         ids::message("slack_api", "T_NCC1701D", "C_BRIDGE", "12604000100.000100").uuid;

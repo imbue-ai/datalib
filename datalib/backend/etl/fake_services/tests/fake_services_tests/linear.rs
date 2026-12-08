@@ -9,7 +9,7 @@ use datalib_etl_linear::probe::probe;
 use datalib_etl_linear_config::{LinearConfig, LinearSync};
 use datalib_fake_services::{Fakes, LINEAR};
 use datalib_probe::{ProbeAsk, ProbeList};
-use datalib_sql::{test_sql_id, Sql};
+use datalib_sql::{test_sql, test_sql_id, Sql};
 use serde_json::{json, Value};
 
 const TOKEN: &str = "lin_api_fakestarfleettoken";
@@ -227,21 +227,47 @@ async fn an_edit_and_a_new_issue_are_what_a_later_sync_writes() {
     db.close().await;
 }
 
-/// Linear refuses a caller past its rate limit with a 429 and a
-/// Retry-After, and the download waits that out and completes. The fake
-/// refuses every fifth request that way, counted rather than timed: its
-/// leaky request bucket drains while a slow runner works, so a sync spread
-/// thinly enough never fills one (it did not on a loaded CI runner).
+/// The workspace the seed holds, whole: what a sync that met faults and
+/// retried through them must still end with.
+async fn assert_whole(db: &RawDb, summary: &FetchSummary) {
+    let shown = serde_json::to_string(summary).unwrap();
+    for (table, n) in [
+        ("issues", 3),
+        ("teams", 2),
+        ("users", 2),
+        ("projects", 1),
+        ("cycles", 1),
+        ("issue_labels", 2),
+        ("comments", 1),
+    ] {
+        assert_eq!(ids(db, table).await.len(), n, "{table}: {shown}");
+    }
+}
+
+/// Every problem the download recorded, as `(scope_key, reason, sample)`.
+async fn problems(db: &RawDb) -> Vec<(String, String, String)> {
+    test_sql!("SELECT scope_key, reason, sample FROM problems ORDER BY scope_key")
+        .query_as()
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+}
+
+/// Linear refuses a caller past its rate limit with a 429, `RATELIMITED`
+/// and a Retry-After, and the download waits exactly that long and
+/// completes. The fake refuses every fifth request that way, counted
+/// rather than timed: its leaky request bucket drains while a slow runner
+/// works, so a sync spread thinly enough never fills one (it did not on a
+/// loaded CI runner). Each episode lasts 3 s, longer than the retry loop's
+/// first backoff (2 s), so a send that did not wait the Retry-After out
+/// would be refused again.
 #[tokio::test]
-async fn a_sync_past_linears_request_limit_waits_and_completes() {
+async fn a_sync_past_linears_request_limit_waits_out_the_retry_after_and_completes() {
     let fakes = Fakes::start(&BTreeMap::from([(LINEAR, seed())])).expect("the fakes serve");
     fakes
         .mark_phase_with_faults(
-            "sync",
-            &json!({"linear": {
-                "rate_limit_episode_every": 5,
-                "rate_limit_episode_seconds": 1,
-            }}),
+            "faulted",
+            &json!({ LINEAR: {"rate_limit_episode_every": 5, "rate_limit_episode_seconds": 3} }),
         )
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
@@ -251,16 +277,147 @@ async fn a_sync_past_linears_request_limit_waits_and_completes() {
         .await
         .expect("the download runs");
 
-    assert_eq!(
-        ids(&db, "issues").await.len(),
-        3,
-        "{}",
-        serde_json::to_string(&summary).unwrap()
-    );
-    let refused = fakes.health()["faulted"]["linear:rate_limit_episode"]
-        .as_u64()
-        .unwrap_or(0);
+    assert_whole(&db, &summary).await;
+    assert_eq!(problems(&db).await, []);
+    let refused = fakes.assert_each_refusal_waited_out(LINEAR);
     assert!(refused >= 1, "{}", fakes.health());
+    db.close().await;
+}
+
+/// One HTTP 500 `INTERNAL_SERVER_ERROR`, Linear's own failure, on every
+/// seventh request: each is sent again once, after a short wait, and
+/// answered, and the run ends whole with no problem recorded.
+#[tokio::test]
+async fn an_internal_server_error_is_sent_again_and_the_sync_completes() {
+    let fakes = Fakes::start(&BTreeMap::from([(LINEAR, seed())])).expect("the fakes serve");
+    fakes
+        .mark_phase_with_faults("faulted", &json!({ LINEAR: {"transient_error_every": 7} }))
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let db = RawDb::open(&ingest::db_path_for(dir.path())).await.unwrap();
+
+    let summary = run(&db, LinearSync::default())
+        .await
+        .expect("the download runs");
+
+    assert_whole(&db, &summary).await;
+    assert_eq!(problems(&db).await, []);
+    let failed = fakes.assert_each_fault_retried("linear:transient_error");
+    assert!(failed >= 2, "{}", fakes.health());
+    // The retry loop sent each again at once: Linear's download makes one
+    // request at a time, so the send after the 500 is the next request.
+    for (failure, later) in fakes.resends("linear:transient_error") {
+        assert_eq!(later[0]["seq"], failure["seq"].as_u64().unwrap() + 1);
+        assert_eq!(later[0]["status"], 200, "{}", later[0]);
+    }
+    db.close().await;
+}
+
+/// An HTML error page with a 503, as an edge in front of Linear answers
+/// when it cannot reach the API, on every seventh request: each is sent
+/// again and answered, and the run ends whole with no problem recorded.
+#[tokio::test]
+async fn an_html_error_page_is_sent_again_and_the_sync_completes() {
+    let fakes = Fakes::start(&BTreeMap::from([(LINEAR, seed())])).expect("the fakes serve");
+    fakes
+        .mark_phase_with_faults("faulted", &json!({ LINEAR: {"unreadable_every": 7} }))
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let db = RawDb::open(&ingest::db_path_for(dir.path())).await.unwrap();
+
+    let summary = run(&db, LinearSync::default())
+        .await
+        .expect("the download runs");
+
+    assert_whole(&db, &summary).await;
+    assert_eq!(problems(&db).await, []);
+    let failed = fakes.assert_each_fault_retried("linear:unreadable");
+    assert!(failed >= 2, "{}", fakes.health());
+    db.close().await;
+}
+
+/// A 500 that every send meets is sent three times in all and then handed
+/// back, and the download records it as it did before 500s were sent
+/// again: one `listing:` row for the walk it cut short, naming Linear's
+/// error, with everything before it kept. The failure is put on the sync's last
+/// request, counted from a clean sync of the same workspace, so no other
+/// request waits on retries.
+#[tokio::test]
+async fn an_internal_server_error_that_persists_is_given_up_after_three_sends() {
+    let fakes = Fakes::start(&BTreeMap::from([(LINEAR, seed())])).expect("the fakes serve");
+    let clean_dir = tempfile::tempdir().unwrap();
+    let clean_db = RawDb::open(&ingest::db_path_for(clean_dir.path()))
+        .await
+        .unwrap();
+    fakes.mark_phase("clean").unwrap();
+    run(&clean_db, LinearSync::default())
+        .await
+        .expect("the clean download runs");
+    clean_db.close().await;
+    let clean = fakes.requests_in_phase("clean");
+    assert!(clean.iter().all(|line| line["status"] == 200));
+    let last = clean.last().expect("the clean sync made requests").clone();
+
+    fakes
+        .mark_phase_with_faults(
+            "failing",
+            &json!({ LINEAR: {"after_requests": clean.len() - 1, "transient_error_every": 1} }),
+        )
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let db = RawDb::open(&ingest::db_path_for(dir.path())).await.unwrap();
+    let summary = run(&db, LinearSync::default())
+        .await
+        .expect("the download runs");
+
+    let failing = fakes.requests_in_phase("failing");
+    assert_eq!(failing.len(), clean.len() + 2, "{failing:#?}");
+    let (served, sent) = failing.split_at(clean.len() - 1);
+    assert!(served.iter().all(|line| line["status"] == 200));
+    for send in sent {
+        assert_eq!(send["status"], 500, "{send}");
+        assert_eq!(
+            (&send["url"], &send["body"]),
+            (&last["url"], &last["body"]),
+            "{send}"
+        );
+    }
+    assert_eq!(
+        problems(&db).await,
+        [(
+            "listing:attachments".to_string(),
+            "fetch_failed".to_string(),
+            "the walk of attachments stopped part-way, so older changes were not looked at; \
+             the next run carries on from there: Internal server error [INTERNAL_SERVER_ERROR]"
+                .to_string()
+        )]
+    );
+    assert_whole(&db, &summary).await;
+    db.close().await;
+}
+
+/// A 4xx is the service's last word: a refused credential is sent once,
+/// and the run ends saying to sign in again.
+#[tokio::test]
+async fn a_refused_credential_is_sent_once() {
+    let fakes = Fakes::start(&BTreeMap::from([(LINEAR, seed())])).expect("the fakes serve");
+    fakes
+        .sign_in_as("linear", "Authorization: lin_api_revoked")
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let db = RawDb::open(&ingest::db_path_for(dir.path())).await.unwrap();
+
+    let err = run(&db, LinearSync::default())
+        .await
+        .expect_err("the download ends on the refusal");
+
+    assert!(
+        format!("{err:#}").contains("Linear refused the credential"),
+        "{err:#}"
+    );
+    let log = fakes.access_log();
+    assert_eq!(log.len(), 1, "{log:#?}");
+    assert_eq!(log[0]["status"], 401, "{log:#?}");
     db.close().await;
 }
 

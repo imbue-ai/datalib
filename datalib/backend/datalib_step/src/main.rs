@@ -235,6 +235,12 @@ enum Cmd {
         /// is the folder under the data root its data goes in.
         #[arg(long, requires = "append")]
         id: Option<String>,
+        /// With --append: add the group and its `ingest` step alone, no
+        /// render step, and no grid and search index when the config has
+        /// none. Nothing renders or indexes the source; it is read from its
+        /// raw store.
+        #[arg(long, requires = "append")]
+        ingest_only: bool,
     },
     /// Utility (not a pipeline step): ask a provider which account
     /// these credentials reach — and, with `--list`, one list a picker
@@ -479,11 +485,13 @@ async fn main() {
             append: Some(config),
             method,
             id,
+            ingest_only,
         } => std::process::exit(append::run_cli(
             source_type,
             config,
             method.as_deref(),
             id.as_deref(),
+            *ingest_only,
         )),
         Cmd::Examples {
             source_type,

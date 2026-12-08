@@ -465,6 +465,58 @@ impl Fakes {
             .collect()
     }
 
+    /// Each request a fault of `kind` (`"<service>:<kind>"`, as the health
+    /// counts it) answered, with every later send of the same request: the
+    /// logged requests after it with its service, method, URL and body.
+    pub fn resends(&self, kind: &str) -> Vec<(Value, Vec<Value>)> {
+        let log = self.access_log();
+        let same = |a: &Value, b: &Value| {
+            ["service", "method", "url", "body"]
+                .iter()
+                .all(|key| a[key] == b[key])
+        };
+        log.iter()
+            .enumerate()
+            .filter(|(_, line)| line["fault"] == kind)
+            .map(|(i, line)| {
+                let later = log[i + 1..].iter().filter(|later| same(line, later));
+                (line.clone(), later.cloned().collect())
+            })
+            .collect()
+    }
+
+    /// Panics unless every request a fault of `kind` answered was sent
+    /// again until a send was answered 200; how many faults there were.
+    pub fn assert_each_fault_retried(&self, kind: &str) -> usize {
+        let faulted = self.resends(kind);
+        for (fault, later) in &faulted {
+            assert!(
+                later.iter().any(|send| send["status"] == 200),
+                "a request answered with {kind} was never answered:\n{fault}\n{later:#?}"
+            );
+        }
+        faulted.len()
+    }
+
+    /// Panics unless the send after each request a rate limit episode of
+    /// `service` refused was answered 200: it waited out the Retry-After
+    /// the refusal named, since a send during the episode is refused
+    /// again. How many refusals there were.
+    pub fn assert_each_refusal_waited_out(&self, service: &str) -> usize {
+        let kind = format!("{service}:rate_limit_episode");
+        let refused = self.resends(&kind);
+        for (refusal, later) in &refused {
+            let next = later.first().unwrap_or_else(|| {
+                panic!("a request {kind} refused was never sent again: {refusal}")
+            });
+            assert_eq!(
+                next["status"], 200,
+                "the send after a {kind} refusal was not answered:\n{refusal}\n{next}"
+            );
+        }
+        refused.len()
+    }
+
     /// The access-log lines of `service` whose URL contains `needle`.
     pub fn requests_matching(&self, service: &str, needle: &str) -> Vec<Value> {
         self.access_log()

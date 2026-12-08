@@ -3,16 +3,9 @@
 //! projection — UUID derivation, thread grouping, dedup, mention
 //! resolution.
 
-use std::path::PathBuf;
+use datalib_etl_slack_render::render::{ids, ts_to_iso, ts_to_ms};
 
-use datalib_etl_slack_render::render::{parse_raw_json_dir, ts_to_iso, ts_to_ms};
-
-fn fixture_root() -> PathBuf {
-    if let Ok(d) = std::env::var("SLACK_FIXTURE_DIR") {
-        return PathBuf::from(d);
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/slack_api")
-}
+use crate::support::render_first_capture;
 
 #[test]
 fn ts_to_iso_round_trips_microseconds() {
@@ -40,39 +33,33 @@ fn unparseable_ts_yields_none_not_the_epoch() {
     assert_eq!(ts_to_ms("12604000100.000100"), Some(12_604_000_100_000));
 }
 
-#[test]
-fn translate_tng_fixture_produces_expected_lookups() {
-    let t = parse_raw_json_dir(&fixture_root()).expect("parse");
-    let ws = t.shared.workspace.as_ref().expect("workspace");
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn translate_tng_fixture_produces_expected_lookups() {
+    let (docs, shared) = render_first_capture().await;
+    let ws = shared.workspace.as_ref().expect("workspace");
     assert_eq!(ws.team_id, "T_NCC1701D");
     assert_eq!(ws.self_user_id.as_deref(), Some("U_PICARD"));
 
-    assert!(t.shared.users.contains_key("U_PICARD"));
-    assert!(t.shared.users.contains_key("U_DATA"));
+    assert!(shared.users.contains_key("U_PICARD"));
+    assert!(shared.users.contains_key("U_DATA"));
     assert_eq!(
-        t.shared
+        shared
             .channels
             .get("C_BRIDGE")
             .and_then(|c| c.name.as_deref()),
         Some("bridge")
     );
 
+    let rows_of = |ts: &str| {
+        let uuid = ids::message("slack_api", "T_NCC1701D", "C_BRIDGE", ts).uuid;
+        docs.iter()
+            .flat_map(|d| &d.rows)
+            .filter(|r| r.uuid == uuid)
+            .count()
+    };
     // Worf's "I recommend raising shields" appears in two run files of
-    // conversations.history — must collapse to one message row.
-    let worf_present = t
-        .threads
-        .iter()
-        .flat_map(|b| b.messages.iter())
-        .any(|m| m.channel_id == "C_BRIDGE" && m.ts == "12604000400.000400");
-    assert!(worf_present, "Worf message must be present");
-
-    // Picard's thread root appears in both history and replies — one row.
-    let picard_root = t
-        .threads
-        .iter()
-        .flat_map(|b| b.messages.iter())
-        .find(|m| m.channel_id == "C_BRIDGE" && m.ts == "12604000100.000100")
-        .expect("Picard root present");
-    assert!(picard_root.is_thread_root);
-    assert_eq!(picard_root.effective_thread_ts, "12604000100.000100");
+    // conversations.history, and Picard's thread root in both history
+    // and replies: each is one row.
+    assert_eq!(rows_of("12604000400.000400"), 1, "Worf's message");
+    assert_eq!(rows_of("12604000100.000100"), 1, "Picard's thread root");
 }

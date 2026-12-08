@@ -48,8 +48,8 @@ FAKE_SERVICES_ENV = {
 # the process in to its own fakes through the environment latchkey reads,
 # which is process-wide, so within one process the tests run one at a
 # time: about 300 s on a CI runner, much of it rate-limit windows and
-# backoffs waited out. So the crate runs as four targets, each with a
-# filter, that bazel runs side by side. (rules_rust has no `shard_count`.)
+# backoffs waited out. So the crate runs as several targets, each with
+# a filter, that bazel runs side by side. (rules_rust has no `shard_count`.)
 FAKE_SERVICES_TEST_DEPS = [
     ":datalib_fake_services",
     "//datalib/backend/etl:datalib_etl",
@@ -72,7 +72,8 @@ FAKE_SERVICES_TEST_DEPS = [
 # A test no filter names runs in `fake_services_tests_rest`, so a new or
 # renamed test is never left out; these lists only balance the targets.
 FAKE_SERVICES_TEST_GROUPS = {
-    "google_linear": ["calendar::", "gmail::", "linear::"],
+    "google": ["calendar::", "gmail::"],
+    "linear": ["linear::"],
     "slack_a": [
         "slack::a_reply_search_over_more_channels_than_one_query_names_finds_every_reply",
         "slack::an_edited_reply_in_a_quiet_thread_is_not_re_read",
@@ -81,6 +82,7 @@ FAKE_SERVICES_TEST_GROUPS = {
     ],
     "slack_b": [
         "slack::a_sync_through_slacks_faults_ends_with_a_whole_mirror",
+        "slack::a_rate_limit_episode_is_waited_out_for_its_retry_after",
         "slack::a_direct_message_opened_after_the_first_sync_is_mirrored_on_the_next",
         "slack::a_second_sync_picks_up_new_roots_replies_and_channels_and_re_reads_only_the_threads_that_moved",
         "slack::every_public_channel_is_mirrored_when_membership_is_not_required",

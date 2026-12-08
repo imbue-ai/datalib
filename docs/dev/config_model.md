@@ -595,6 +595,18 @@ Neither needs a privilege, and a program cannot undo either. The
 `--prepare`, `--check` and other verb runs of a step go through the
 same start, so they are held to the same `network`.
 
+**Where the kernel refuses the hold, turn the holds off.** gVisor, which
+Modal's sandboxes run on, accepts no seccomp flag but `TSYNC`, so the
+Linux hold's listener fails with `EINVAL`, and a step or an applet with
+`"none"` fails at its start with `start the step's sandbox: Invalid
+argument (os error 22)` while one with `"any"` runs. On such a machine
+set `DATALIB_STEP_SANDBOX=off` in the environment of `datalib-http` (the
+runner it starts gets it too): every step and applet then starts as it
+is, whatever its `network`, nothing is held and nothing is reported, and
+the runner and the server each log a warning once. A step with `"none"`
+then reaches whatever the machine reaches. Unset or `on` holds; any
+other value is refused, and the step or applet does not start.
+
 **A refused attempt is reported.** For each one the runner writes an
 error line in the step's log, naming the program, its pid and what it
 tried, and an error row in `sandbox.sqlite` in the step's folder: stage

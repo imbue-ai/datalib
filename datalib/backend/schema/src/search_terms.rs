@@ -123,35 +123,6 @@ impl SearchTermKind {
             .find(|k| i64::from(k.code()) == code)
     }
 
-    /// How strongly a match in this kind says the row is the one meant:
-    /// its upstream id beats its author or addressee, which beat someone
-    /// copied or named in it and what contains it, then its title and
-    /// labels, and last who wrote or rated it.
-    pub fn affinity(self) -> u8 {
-        match self {
-            SearchTermKind::UpstreamId => 5,
-            SearchTermKind::From | SearchTermKind::To | SearchTermKind::About => 4,
-            SearchTermKind::Cc
-            | SearchTermKind::Bcc
-            | SearchTermKind::Mention
-            | SearchTermKind::Container => 3,
-            SearchTermKind::Title
-            | SearchTermKind::Subject
-            | SearchTermKind::Label
-            | SearchTermKind::Place
-            | SearchTermKind::Keyword
-            | SearchTermKind::Pictured
-            | SearchTermKind::Collection
-            | SearchTermKind::Camera
-            | SearchTermKind::Lens => 2,
-            SearchTermKind::Author
-            | SearchTermKind::Participant
-            | SearchTermKind::Rating
-            | SearchTermKind::Pick
-            | SearchTermKind::TimeZone => 1,
-        }
-    }
-
     /// Whether the value is a person's handle, in some role on the row.
     pub fn is_person(self) -> bool {
         match self {

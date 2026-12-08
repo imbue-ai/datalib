@@ -4,12 +4,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::Value;
 
 use datalib_etl::blob_cas::BlobBundle;
 use datalib_etl::progress::Progress;
-use datalib_etl_chat_common::render::{ChatRenderer, RenderProfile, RenderUnits};
+use datalib_etl_chat_common::render::{ChatRenderer, RenderProfile};
 use datalib_etl_chat_common::types::{
     own_stamp_ms, AuthorKind, ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
     NormalizedDoc, NormalizedReaction, Replies, UpstreamRef,
@@ -21,7 +21,7 @@ use datalib_handle::Handle;
 
 use super::emoji::CustomEmoji;
 use super::mrkdwn::{mentioned_users, resolve_mentions, to_commonmark, Labels};
-use super::parse::{ParsedSlack, Shared, SlackStore, SlackThreadRenderUnit};
+use super::parse::{Shared, SlackStore, SlackThreadRenderUnit};
 use super::{cards, emoji};
 use super::{ids, slack_link, ts_to_ms, Channel, Message};
 use datalib_etl_chat_common::FileKey;
@@ -92,15 +92,6 @@ use datalib_schema::providers::Provider;
 /// v31: a workspace's own emoji whose image is held is drawn as that
 ///     image, in a message's text and on its reaction.
 pub const RENDER_VERSION: u32 = 31;
-
-#[derive(Debug, Default)]
-pub struct RenderSummary {
-    pub threads_total: usize,
-    pub threads_rendered: usize,
-    /// Every thread rendered, by uuid — what the processor declares
-    /// through `RenderCtx::declare_render_unit`.
-    pub render_units: RenderUnits,
-}
 
 pub const SOURCE_LABEL: &str = "Slack";
 
@@ -221,38 +212,36 @@ impl PagedChats for Chats<'_> {
     }
 }
 
-/// Renders every thread in `parsed`, its attachments already loaded.
-pub fn render_all(
-    parsed: &ParsedSlack,
-    source_id: &str,
-    blob_step: &str,
-    progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
-) -> Result<RenderSummary> {
-    let lookups = Lookups::new(&parsed.shared);
+/// Renders `threads`, made by hand with their attachments, as source
+/// `src`: what a test of one thread's document calls.
+#[cfg(test)]
+fn render_threads(shared: &Shared, threads: &[SlackThreadRenderUnit]) -> Vec<RenderedDocument> {
+    let lookups = Lookups::new(shared);
     let profile = profile();
+    let mut docs = Vec::new();
+    let mut on_doc = |d| {
+        docs.push(d);
+        Ok(())
+    };
+    let progress = Progress::noop();
     let mut renderer = ChatRenderer::new(
         &profile,
-        source_id,
-        blob_step,
-        parsed.threads.len(),
-        progress,
-        on_doc_complete,
+        "src",
+        "src/ingest",
+        threads.len(),
+        &progress,
+        &mut on_doc,
     );
-    for thread in &parsed.threads {
+    for thread in threads {
         renderer
             .render_chat(
-                &build_chat(&lookups, blob_step, thread, source_id),
+                &build_chat(&lookups, "src/ingest", thread, "src"),
                 &thread.blobs,
             )
-            .context("slack chat-common render")?;
+            .unwrap();
     }
-    let cc = renderer.finish();
-    Ok(RenderSummary {
-        threads_total: parsed.threads.len(),
-        threads_rendered: cc.docs_rendered,
-        render_units: cc.render_units,
-    })
+    renderer.finish();
+    docs
 }
 
 fn build_chat(
@@ -1215,24 +1204,16 @@ mod tests {
                 ..Default::default()
             },
         );
-        let parsed = ParsedSlack {
-            shared,
-            threads: vec![SlackThreadRenderUnit {
-                thread_key: "T1#C1#12604000100.000100".into(),
-                messages: vec![
-                    message("12604000100.000100", true),
-                    message("12604000200.000100", false),
-                ],
-                blobs: Default::default(),
-                inputs: Inputs::default(),
-            }],
-        };
-        let mut docs = Vec::new();
-        render_all(&parsed, "src", "src/ingest", &Progress::noop(), &mut |d| {
-            docs.push(d);
-            Ok(())
-        })
-        .unwrap();
+        let threads = vec![SlackThreadRenderUnit {
+            thread_key: "T1#C1#12604000100.000100".into(),
+            messages: vec![
+                message("12604000100.000100", true),
+                message("12604000200.000100", false),
+            ],
+            blobs: Default::default(),
+            inputs: Inputs::default(),
+        }];
+        let docs = render_threads(&shared, &threads);
         let [doc] = docs.as_slice() else {
             panic!("one thread, one document")
         };
@@ -1256,7 +1237,7 @@ mod tests {
         );
         let emitted = containers(
             "src",
-            &parsed.shared,
+            &shared,
             &[("T1".to_string(), "C1".to_string())].into(),
         );
         let emitted: Vec<_> = emitted
@@ -1328,23 +1309,13 @@ mod tests {
                 },
             );
         }
-        let parsed = ParsedSlack {
-            shared,
-            threads: ["D1", "G1"]
-                .map(|c| SlackThreadRenderUnit {
-                    thread_key: format!("T1#{c}#12604000100.000100"),
-                    messages: vec![root(c)],
-                    blobs: Default::default(),
-                    inputs: Inputs::default(),
-                })
-                .into(),
-        };
-        let mut docs = Vec::new();
-        render_all(&parsed, "src", "src/ingest", &Progress::noop(), &mut |d| {
-            docs.push(d);
-            Ok(())
-        })
-        .unwrap();
+        let threads = ["D1", "G1"].map(|c| SlackThreadRenderUnit {
+            thread_key: format!("T1#{c}#12604000100.000100"),
+            messages: vec![root(c)],
+            blobs: Default::default(),
+            inputs: Inputs::default(),
+        });
+        let docs = render_threads(&shared, &threads);
         let workspace = ids::workspace("src", "T1").uuid;
         let dms = ids::dms("src", "T1").uuid;
         let d1 = ids::channel("src", "T1", "D1").uuid;
@@ -1362,7 +1333,7 @@ mod tests {
         let conversations = [("T1", "D1"), ("T1", "G1"), ("T1", "C1")]
             .map(|(t, c)| (t.to_string(), c.to_string()))
             .into();
-        let emitted = containers("src", &parsed.shared, &conversations);
+        let emitted = containers("src", &shared, &conversations);
         let mut emitted: Vec<_> = emitted
             .iter()
             .map(|n| {

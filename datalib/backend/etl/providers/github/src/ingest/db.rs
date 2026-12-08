@@ -134,9 +134,7 @@ impl RawDb {
             .with_context(|| format!("select {table}"))?;
         let mut out = Vec::with_capacity(rows.len());
         for r in rows {
-            let Some(payload) = row_payload(&r)? else {
-                continue;
-            };
+            let payload = row_payload(&r)?;
             out.push(LoadedChild {
                 id: r.try_get("id").unwrap_or_default(),
                 repo_full_name: r.try_get("repo_full_name").unwrap_or_default(),

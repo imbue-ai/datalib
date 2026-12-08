@@ -18,7 +18,8 @@ Each source has a section here, named for it and its `type`: what its
 tables and columns hold, which upstream id is which, how to tell the
 account's own records from everyone else's, and how to check that the
 copy is complete. `datalib-step help <type>` prints the same section
-after the source's setup and limitations. A test holds every table and
+after the source's setup and limitations, and `datalib-step help <type>
+reading`, `check` and `tables` print its parts. A test holds every table and
 column named here to what the code creates, and every query to the
 tables it names.
 

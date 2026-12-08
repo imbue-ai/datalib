@@ -92,7 +92,7 @@ LCOV_OUT="${LCOV_OUT:-/tmp/datalib_coverage.lcov}"
 # exported against the *test* binary, which for a rust_test that only
 # spawns helpers is uninstrumented: an empty coverage.dat.
 #
-# The profraws are then outputs a remote cache would take — 1.0 GB for
+# The profraws are then outputs a remote cache would take — 3.2 GB for
 # the pipeline test, useful to nobody else — so this invocation uploads
 # nothing; the disk cache still keeps the instrumented build.
 #

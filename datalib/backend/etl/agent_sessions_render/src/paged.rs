@@ -25,6 +25,7 @@ use serde_json::Value;
 use sqlx::SqlitePool;
 
 use crate::TRANSCRIPT_RENDER_UNITS_SQL;
+use datalib_etl_agent_sessions::RECORD_BLOBS_PROJECTION;
 use datalib_sql::{sql_id, Sql};
 
 /// What a record's JSON comes to on average: 4.3 KB across a 2.2 GB
@@ -110,18 +111,6 @@ pub trait SessionRender {
 
     fn profile(&self) -> RenderProfile;
 
-    /// What a chat's attachment refs are read through
-    /// (`BlobBundle::load_many`), when the source keeps bytes.
-    fn blob_projection(&self) -> Option<&'static str> {
-        None
-    }
-
-    /// The diff scan's `render_unit_query`: which transcripts the
-    /// changes since its `?1` touched.
-    fn render_unit_query(&self) -> &'static str {
-        TRANSCRIPT_RENDER_UNITS_SQL
-    }
-
     /// The document id for a raw transcript id, with no row in hand.
     fn chat_uuid(&self, transcript_id: &str) -> String;
 
@@ -199,10 +188,7 @@ pub fn render_paged<S: SessionRender>(
     let Some(reader) = block_on(doltlite_raw::open_reader(db_path, range.pin))? else {
         return Ok(PagedOutcome::default());
     };
-    let cas = match source.blob_projection() {
-        Some(_) => block_on(blob_cas::open_cas_for_render(db_path)),
-        None => Ok(None),
-    };
+    let cas = block_on(blob_cas::open_cas_for_render(db_path));
     let rendered = cas.and_then(|cas| {
         let rendered = render_open(
             source,
@@ -244,7 +230,7 @@ fn render_open<S: SessionRender>(
             pin,
             &DiffScanSpec {
                 fanout_query: None,
-                render_unit_query: source.render_unit_query(),
+                render_unit_query: TRANSCRIPT_RENDER_UNITS_SQL,
             },
         )
         .await?;
@@ -298,9 +284,8 @@ fn render_open<S: SessionRender>(
         .map(|(id, _)| counts.get(id).copied().unwrap_or(0))
         .collect();
     let no_blobs = BlobBundle::default();
-    let projection_sql = source.blob_projection();
-    let projection = move |_: &NormalizedChat| projection_sql.unwrap_or_default();
-    let blobs = projection_sql.map(|_| ChatBlobs::new(pool, cas, &projection));
+    let projection = |_: &NormalizedChat| RECORD_BLOBS_PROJECTION;
+    let blobs = ChatBlobs::new(pool, cas, &projection);
     let reading = ReadClock::default();
     let mut total = PageTimes::default();
     for (n, page) in pages_of_rows(&weights, RECORD_BYTES, size)
@@ -315,10 +300,7 @@ fn render_open<S: SessionRender>(
             (reading.load.get(), reading.parse.get(), writing.get());
         let records = block_on(source.load_records(pool, &ids, &reading))?;
         let chats = source.build_chats(page, &records, &titles);
-        let bundles = match &blobs {
-            Some(blobs) => blobs.load(&chats.iter().collect::<Vec<_>>())?,
-            None => HashMap::new(),
-        };
+        let bundles = blobs.load(&chats.iter().collect::<Vec<_>>())?;
         for chat in &chats {
             renderer.render_chat(chat, bundles.get(&chat.id).unwrap_or(&no_blobs))?;
         }

@@ -164,3 +164,54 @@ async fn a_window_keeps_only_the_events_in_its_days() {
         ["Senior staff briefing"].map(String::from).into()
     );
 }
+
+/// Calendar refuses a caller past its per-user limit with a 403
+/// `userRateLimitExceeded` and a Retry-After; the second request (the
+/// events list) opens a 3 s episode, longer than the retry loop's first
+/// backoff (2 s), and is sent again once its Retry-After has passed, so
+/// that send is served.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rate_limit_episode_is_waited_out_for_its_retry_after() {
+    let fakes = Fakes::start(&BTreeMap::from([(GOOGLE, seed())])).expect("the fakes serve");
+    fakes
+        .mark_phase_with_faults(
+            "faulted",
+            &json!({ GOOGLE: {"rate_limit_episode_every": 2, "rate_limit_episode_seconds": 3} }),
+        )
+        .unwrap();
+    let store = tempfile::tempdir().unwrap();
+
+    let summary = fetch_into(store.path(), None)
+        .await
+        .expect("the download runs");
+
+    assert_eq!(summary.events_new, 2, "{}", summary.line());
+    let refused = fakes.resends("google:rate_limit_episode");
+    assert_eq!(refused.len(), 1, "{:#?}", fakes.access_log());
+    assert_eq!(refused[0].0["status"], 403, "{}", refused[0].0);
+    assert_eq!(fakes.assert_each_refusal_waited_out(GOOGLE), 1);
+}
+
+/// One HTTP 500 `backendError`, on the second request (the events list):
+/// it is sent again after a short wait and answered, and the calendar is
+/// mirrored whole.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_backend_error_is_sent_again_and_the_sync_completes() {
+    let fakes = Fakes::start(&BTreeMap::from([(GOOGLE, seed())])).expect("the fakes serve");
+    fakes
+        .mark_phase_with_faults("faulted", &json!({ GOOGLE: {"transient_error_every": 2} }))
+        .unwrap();
+    let store = tempfile::tempdir().unwrap();
+
+    let summary = fetch_into(store.path(), None)
+        .await
+        .expect("the download runs");
+
+    assert_eq!(summary.events_new, 2, "{}", summary.line());
+    assert_eq!(
+        fakes.assert_each_fault_retried("google:transient_error"),
+        1,
+        "{:#?}",
+        fakes.access_log()
+    );
+}

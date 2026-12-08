@@ -10,7 +10,7 @@ use datalib_etl_web::http::{HttpRequest, HttpResponse, HttpService};
 use datalib_etl_web::synthesize::{json_response, write_fixture, SynthesizeReport, Synthesizer};
 use serde_json::Value;
 
-use crate::ingest::api::build_url;
+use crate::ingest::api::{build_url, served};
 use crate::ingest::emoji::image_request;
 use crate::ingest::shapes::M_EMOJI;
 
@@ -52,6 +52,7 @@ impl Synthesizer for SlackSynth {
             return Ok(SynthesizeReport::default());
         }
         let mut count = 0usize;
+        let mut files_served = BTreeMap::new();
         let mut method_dirs: Vec<PathBuf> = fs::read_dir(&raw_root)
             .with_context(|| format!("read {}", raw_root.display()))?
             .filter_map(|e| e.ok().map(|e| e.path()))
@@ -87,6 +88,7 @@ impl Synthesizer for SlackSynth {
                         .with_context(|| format!("parse {}:{}", path.display(), i + 1))?;
                     let params = parse_params(&rec);
                     let response = rec.get("response").cloned().unwrap_or(Value::Null);
+                    collect_served_files(&response, &mut files_served);
                     let req = req_for(&method, &params);
                     write_fixture(out_root, &req, &json_response(&response))?;
                     count += 1;
@@ -95,13 +97,84 @@ impl Synthesizer for SlackSynth {
         }
 
         count += self.emoji_images(&raw_root, out_root)?;
+        count += self.file_bytes(&files_served, out_root)?;
         Ok(SynthesizeReport {
             fixtures_written: count,
         })
     }
 }
 
+/// Every file object a recorded response holds that the download would
+/// fetch, by its id: the URL it would fetch and the type it names.
+fn collect_served_files(v: &Value, out: &mut BTreeMap<String, (String, String)>) {
+    match v {
+        Value::Object(obj) => {
+            for file in obj
+                .get("files")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if let Some((id, url)) = served(file) {
+                    let mimetype = file.get("mimetype").and_then(Value::as_str).unwrap_or("");
+                    out.insert(id.to_string(), (url.to_string(), mimetype.to_string()));
+                }
+            }
+            obj.values()
+                .for_each(|child| collect_served_files(child, out));
+        }
+        Value::Array(items) => items
+            .iter()
+            .for_each(|child| collect_served_files(child, out)),
+        _ => {}
+    }
+}
+
 impl SlackSynth {
+    /// One fixture for each `media/<file id>/<name>` beside `raw_api/`,
+    /// at the URL the recorded file object with that id is fetched from.
+    fn file_bytes(
+        &self,
+        served: &BTreeMap<String, (String, String)>,
+        out_root: &Path,
+    ) -> Result<usize> {
+        let media = self.api_dir.join("media");
+        if !media.is_dir() {
+            return Ok(0);
+        }
+        let mut count = 0;
+        for entry in fs::read_dir(&media).with_context(|| format!("read {}", media.display()))? {
+            let dir = entry?.path();
+            let id = dir.file_name().and_then(|s| s.to_str()).unwrap_or_default();
+            let (url, mimetype) = served.get(id).with_context(|| {
+                format!(
+                    "{}: no recorded message serves a file with this id",
+                    dir.display()
+                )
+            })?;
+            let files: Vec<PathBuf> = fs::read_dir(&dir)
+                .with_context(|| format!("read {}", dir.display()))?
+                .map(|e| e.map(|e| e.path()))
+                .collect::<std::io::Result<_>>()?;
+            let [file] = files.as_slice() else {
+                anyhow::bail!("{}: holds {} files, not one", dir.display(), files.len());
+            };
+            let resp = HttpResponse {
+                status: 200,
+                headers: [("content-type".to_string(), mimetype.clone())].into(),
+                body: fs::read(file).with_context(|| format!("read {}", file.display()))?,
+                duration_ms: 0,
+            };
+            write_fixture(
+                out_root,
+                &HttpRequest::get(HttpService::Slack, url.as_str()),
+                &resp,
+            )?;
+            count += 1;
+        }
+        Ok(count)
+    }
+
     /// One fixture for each image a recorded `emoji.list` names that
     /// `emoji_images/<name>.<ext>` holds, beside `raw_api/`.
     fn emoji_images(&self, raw_root: &Path, out_root: &Path) -> Result<usize> {
@@ -215,5 +288,52 @@ mod tests {
         let resp: HttpResponse = serde_json::from_slice(&fs::read(p).unwrap()).unwrap();
         let body: Value = serde_json::from_slice(&resp.body).unwrap();
         assert_eq!(body["messages"][0]["ts"], "2.0");
+    }
+
+    /// A file's bytes under `media/` are served at the URL its recorded
+    /// message names, so a sync with media on downloads them; bytes no
+    /// recorded message serves are an error, not a tape nothing asks for.
+    #[test]
+    fn serves_a_files_bytes_at_the_url_its_message_names() {
+        const URL: &str = "https://files.slack.com/files-pri/T1-F1/download/shield.png";
+        let d = tempdir().unwrap();
+        let api = d.path().join("slack_api");
+        let hist_dir = api.join("raw_api/conversations.history");
+        fs::create_dir_all(&hist_dir).unwrap();
+        let message = json!({"ts": "1.0", "files": [
+            {"id": "F1", "mimetype": "image/png", "url_private_download": URL},
+            {"id": "F2", "mimetype": "application/pdf"},
+        ]});
+        fs::write(
+            hist_dir.join("run-1.jsonl"),
+            serde_json::to_string(&json!({
+                "params": {"channel": "C1"},
+                "response": {"ok": true, "messages": [message]}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        fs::create_dir_all(api.join("media/F1")).unwrap();
+        fs::write(api.join("media/F1/shield.png"), b"png bytes").unwrap();
+
+        let out = d.path().join("playback");
+        let report = SlackSynth::new(&api).synthesize(&out).unwrap();
+        assert_eq!(report.fixtures_written, 2);
+        let req = HttpRequest::get(HttpService::Slack, URL);
+        let resp: HttpResponse =
+            serde_json::from_slice(&fs::read(out.join("slack").join(fixture_key(&req))).unwrap())
+                .unwrap();
+        assert_eq!(
+            (resp.status, resp.body.as_slice()),
+            (200, b"png bytes".as_slice())
+        );
+
+        fs::create_dir_all(api.join("media/F2")).unwrap();
+        fs::write(api.join("media/F2/spec.pdf"), b"pdf").unwrap();
+        let err = SlackSynth::new(&api).synthesize(&out).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("no recorded message serves"),
+            "{err:#}"
+        );
     }
 }

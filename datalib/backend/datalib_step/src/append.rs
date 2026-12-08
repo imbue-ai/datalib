@@ -3,9 +3,12 @@
 //! to the `inputs` of the index steps that read them by id. A config
 //! without the grid and search index (`datalib-pipeline init` writes one with
 //! no steps) gets it, and one without the `[[programs]]` and `[[locks]]` entries its
-//! datalib-step steps need gets those. The rest of the file stays as
-//! written, comments included; the result is checked the way
-//! `datalib-pipeline check` checks a config before it is written.
+//! datalib-step steps need gets those. With `--ingest-only` the stanza is
+//! cut to its group and its `ingest` step, and a config with no index is
+//! left without one: nothing renders or indexes the source, and it is read
+//! from its raw store. The rest of the file stays as written, comments
+//! included; the result is checked the way `datalib-pipeline check` checks
+//! a config before it is written.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -151,11 +154,13 @@ pub struct Appended {
 }
 
 /// The minimal stanza for `t` by `method` (needed only when `t` has more
-/// than one), with its group renamed to `id` when one is given.
+/// than one), with its group renamed to `id` when one is given, and cut
+/// to its group and its `ingest` step when `ingest_only`.
 pub fn stanza(
     t: SourceType,
     method: Option<&str>,
     id: Option<&str>,
+    ingest_only: bool,
 ) -> Result<(String, &'static str), String> {
     let methods = ingest_methods(t);
     let names: Vec<&str> = methods.iter().map(|m| m.path).collect();
@@ -187,7 +192,38 @@ pub fn stanza(
         Some(id) => with_group_id(example.toml, &group.id, id),
         None => example.toml.to_string(),
     };
+    let text = if ingest_only {
+        without_steps_but_ingest(&text)?
+    } else {
+        text
+    };
     Ok((text, method))
+}
+
+/// `stanza` with every `[[steps]]` entry but its `ingest` taken out, each
+/// with the comments above it, as the file cuts them.
+fn without_steps_but_ingest(stanza: &str) -> Result<String, String> {
+    let mut kept = String::new();
+    for range in entry_ranges(stanza) {
+        let entry = &stanza[range];
+        let view: View = toml::from_str(entry).map_err(|e| e.message().to_string())?;
+        let is_other_step = view
+            .steps
+            .first()
+            .is_some_and(|s| s.function() != Some(Function::Ingest));
+        if !is_other_step {
+            kept.push_str(entry);
+        }
+    }
+    if !toml::from_str::<View>(&kept)
+        .map_err(|e| e.message().to_string())?
+        .steps
+        .iter()
+        .any(|s| s.function() == Some(Function::Ingest))
+    {
+        return Err("the stanza has no ingest step".to_string());
+    }
+    Ok(kept.trim_end().to_string() + "\n")
 }
 
 /// The grid and search index as datalib's app writes it into a new
@@ -249,8 +285,10 @@ fn with_block_at_end(text: &str, block: &str) -> String {
 
 /// `config` with `stanza` (one `[[groups]]` entry and its steps) added
 /// above the index groups and wired into the index steps that read it.
-/// Refused when the config already has the stanza's group.
-pub fn append(config: &str, stanza: &str) -> Result<Appended, String> {
+/// A config with no grid and search index gets one, unless `ingest_only`,
+/// since nothing in such a stanza feeds it. Refused when the config
+/// already has the stanza's group.
+pub fn append(config: &str, stanza: &str, ingest_only: bool) -> Result<Appended, String> {
     let have: View =
         toml::from_str(config).map_err(|e| format!("the config is not TOML: {}", e.message()))?;
     let adding: View = toml::from_str(stanza).map_err(|e| e.message().to_string())?;
@@ -278,7 +316,7 @@ pub fn append(config: &str, stanza: &str) -> Result<Appended, String> {
             .any(|s| s.group_id().as_deref() == Some(UNIFIED_GRID_AND_SEARCH_INDEX_DIR));
     // Where the index begins when this adds it: the comments above it in
     // the file are not the index's, and stay above the stanza.
-    let (config, added_index_at) = if has_unified_index {
+    let (config, added_index_at) = if has_unified_index || ingest_only {
         (config.to_string(), None)
     } else {
         let block = unified_index_block();
@@ -388,7 +426,7 @@ pub fn append(config: &str, stanza: &str) -> Result<Appended, String> {
         group,
         wired,
         unread,
-        added_unified_index: !has_unified_index,
+        added_unified_index: !has_unified_index && !ingest_only,
         added_time_series_index: needs_time_series_index,
         found_by_words_alone,
     })
@@ -492,13 +530,19 @@ fn params_problems(cfg: &DagConfig, data_root: &Path, group: &str) -> Vec<crate:
 }
 
 /// Exit code: 0 when the source was appended, 1 when nothing was written.
-pub fn run_cli(word: &str, path: &Path, method: Option<&str>, id: Option<&str>) -> i32 {
+pub fn run_cli(
+    word: &str,
+    path: &Path,
+    method: Option<&str>,
+    id: Option<&str>,
+    ingest_only: bool,
+) -> i32 {
     let shown = path.display();
     let Some(t) = SourceType::parse(word) else {
         status_line!("error: no source type {word:?}. `datalib-step help` lists them.");
         return 1;
     };
-    let (stanza, method) = match stanza(t, method, id) {
+    let (stanza, method) = match stanza(t, method, id, ingest_only) {
         Ok(s) => s,
         Err(e) => {
             status_line!("error: {e}");
@@ -515,7 +559,7 @@ pub fn run_cli(word: &str, path: &Path, method: Option<&str>, id: Option<&str>) 
             return 1;
         }
     };
-    let appended = match append(&config, &stanza) {
+    let appended = match append(&config, &stanza, ingest_only) {
         Ok(a) => a,
         Err(e) => {
             status_line!("error: {shown}: {e}");
@@ -544,6 +588,13 @@ pub fn run_cli(word: &str, path: &Path, method: Option<&str>, id: Option<&str>) 
         "Added {t} by `{method}` to {shown} as group {group:?}. The previous file is {}.",
         bak.display()
     );
+    if ingest_only {
+        status_line!(
+            "Added its download alone (--ingest-only): nothing renders or indexes {group}, so the \
+             grid and search do not show it. Its raw store's tables, and the queries to start \
+             from, are at the end of `datalib-step help {t}`."
+        );
+    }
     if appended.added_unified_index {
         status_line!("Added the grid and search index, which the config did not have.");
     }
@@ -589,7 +640,7 @@ mod tests {
         let path = dir.path().join("config.toml");
         std::fs::write(&path, EMPTY).unwrap();
         for id in ["slack_a", "slack_b", "slack_c"] {
-            assert_eq!(run_cli("slack", &path, None, Some(id)), 0, "{id}");
+            assert_eq!(run_cli("slack", &path, None, Some(id), false), 0, "{id}");
         }
         let mut kept: Vec<String> = std::fs::read_dir(dir.path())
             .unwrap()
@@ -638,9 +689,9 @@ mod tests {
     /// `[[programs]]` and `[[locks]]` entries its steps need.
     #[test]
     fn a_source_on_an_empty_config_brings_the_unified_index() {
-        let (stanza, method) = stanza(SourceType::Slack, None, None).unwrap();
+        let (stanza, method) = stanza(SourceType::Slack, None, None, false).unwrap();
         assert_eq!(method, "api");
-        let appended = append(EMPTY, &stanza).unwrap();
+        let appended = append(EMPTY, &stanza, false).unwrap();
         checks_clean(&appended.text);
         assert!(appended.added_unified_index);
         assert_eq!(
@@ -686,8 +737,8 @@ mod tests {
     fn a_source_on_a_config_with_the_index_is_wired_into_the_grid() {
         let config = with_the_index();
         checks_clean(&config);
-        let (stanza, _) = stanza(SourceType::Slack, None, None).unwrap();
-        let appended = append(&config, &stanza).unwrap();
+        let (stanza, _) = stanza(SourceType::Slack, None, None, false).unwrap();
+        let appended = append(&config, &stanza, false).unwrap();
         checks_clean(&appended.text);
         assert!(!appended.added_unified_index);
         let marker = "# ── the unified grid and search index";
@@ -744,8 +795,9 @@ inputs = [
 ]
 ";
         checks_clean(config);
-        let (stanza, _) = stanza(SourceType::Email, Some("gmail"), Some("work-mail")).unwrap();
-        let appended = append(config, &stanza).unwrap();
+        let (stanza, _) =
+            stanza(SourceType::Email, Some("gmail"), Some("work-mail"), false).unwrap();
+        let appended = append(config, &stanza, false).unwrap();
         checks_clean(&appended.text);
         assert!(appended
             .text
@@ -767,12 +819,12 @@ inputs = [
 
     #[test]
     fn a_group_already_in_the_config_is_refused() {
-        let (slack, _) = stanza(SourceType::Slack, None, None).unwrap();
-        let once = append(EMPTY, &slack).unwrap().text;
-        let again = append(&once, &slack).unwrap_err();
+        let (slack, _) = stanza(SourceType::Slack, None, None, false).unwrap();
+        let once = append(EMPTY, &slack, false).unwrap().text;
+        let again = append(&once, &slack, false).unwrap_err();
         assert!(again.contains("already has a group \"slack\""), "{again}");
-        let (renamed, _) = stanza(SourceType::Slack, None, Some("slack-work")).unwrap();
-        let twice = append(&once, &renamed).unwrap().text;
+        let (renamed, _) = stanza(SourceType::Slack, None, Some("slack-work"), false).unwrap();
+        let twice = append(&once, &renamed, false).unwrap().text;
         checks_clean(&twice);
         // One blank line between the two stanzas and above the index
         // block, however many sources are appended.
@@ -785,9 +837,9 @@ inputs = [
 
     #[test]
     fn a_source_reached_several_ways_needs_its_method_named() {
-        let err = stanza(SourceType::Email, None, None).unwrap_err();
+        let err = stanza(SourceType::Email, None, None, false).unwrap_err();
         assert!(err.contains("--method") && err.contains("gmail"), "{err}");
-        let err = stanza(SourceType::Email, Some("imap"), None).unwrap_err();
+        let err = stanza(SourceType::Email, Some("imap"), None, false).unwrap_err();
         assert!(err.contains("no method \"imap\""), "{err}");
     }
 
@@ -796,8 +848,8 @@ inputs = [
     #[test]
     fn a_time_series_source_brings_the_time_series_index() {
         let config = with_the_index();
-        let (garmin, _) = stanza(SourceType::Garmin, None, None).unwrap();
-        let appended = append(&config, &garmin).unwrap();
+        let (garmin, _) = stanza(SourceType::Garmin, None, None, false).unwrap();
+        let appended = append(&config, &garmin, false).unwrap();
         checks_clean(&appended.text);
         assert!(appended.added_time_series_index);
         assert_eq!(
@@ -815,8 +867,8 @@ inputs = [
             1
         );
         // A second one is wired into the index the first brought.
-        let (yolink, _) = stanza(SourceType::Yolink, None, None).unwrap();
-        let both = append(&appended.text, &yolink).unwrap();
+        let (yolink, _) = stanza(SourceType::Yolink, None, None, false).unwrap();
+        let both = append(&appended.text, &yolink, false).unwrap();
         checks_clean(&both.text);
         assert!(!both.added_time_series_index);
         assert_eq!(
@@ -825,9 +877,51 @@ inputs = [
         );
     }
 
+    /// `--ingest-only` on a new root: the group and its ingest step, and
+    /// neither a render step nor the index, since nothing would feed it.
+    #[test]
+    fn an_ingest_only_source_brings_one_step_and_no_index() {
+        let (stanza, _) = stanza(SourceType::Slack, None, None, true).unwrap();
+        assert!(stanza.contains("id = \"slack/ingest\""), "{stanza}");
+        assert!(!stanza.contains("render_markdown"), "{stanza}");
+        let appended = append(EMPTY, &stanza, true).unwrap();
+        checks_clean(&appended.text);
+        assert!(!appended.added_unified_index);
+        assert!(appended.wired.is_empty() && appended.unread.is_empty());
+        assert!(!appended.found_by_words_alone);
+        let cfg = datalib_dag::config_check::check_text(&appended.text).cfg;
+        let steps: Vec<&str> = cfg.steps.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(steps, ["slack/ingest"]);
+        assert!(cfg.applets.is_empty());
+        assert_eq!(cfg.programs.len(), 1);
+    }
+
+    /// On a config that has the index, an ingest-only stanza goes above it
+    /// and the index reads nothing new: there is no render to read.
+    #[test]
+    fn an_ingest_only_source_leaves_the_index_as_it_was() {
+        let config = with_the_index();
+        let (stanza, _) = stanza(SourceType::Slack, None, None, true).unwrap();
+        let appended = append(&config, &stanza, true).unwrap();
+        checks_clean(&appended.text);
+        let marker = "# ── the unified grid and search index";
+        assert_eq!(
+            appended.text[appended.text.find(marker).unwrap()..],
+            config[config.find(marker).unwrap()..]
+        );
+        assert!(appended.wired.is_empty());
+        assert_eq!(
+            inputs_of(
+                &appended.text,
+                "unified_grid_and_search_index/unified_grid_and_search_index"
+            ),
+            Vec::<String>::new()
+        );
+    }
+
     /// Every source's minimal stanza, for every method, appends to an
     /// empty config and to one with the index, and checks clean, params
-    /// included.
+    /// included; cut to its ingest, it appends clean with that one step.
     #[test]
     fn every_minimal_stanza_appends_clean() {
         use strum::VariantArray;
@@ -836,19 +930,36 @@ inputs = [
         let indexed = with_the_index();
         for &t in SourceType::VARIANTS {
             for m in ingest_methods(t) {
-                let (stanza, _) = stanza(t, Some(m.path), Some("added")).unwrap();
+                let (full, _) = stanza(t, Some(m.path), Some("added"), false).unwrap();
                 for config in [EMPTY, indexed.as_str()] {
-                    let appended =
-                        append(config, &stanza).unwrap_or_else(|e| panic!("{t} {}: {e}", m.path));
+                    let appended = append(config, &full, false)
+                        .unwrap_or_else(|e| panic!("{t} {}: {e}", m.path));
                     checks_clean(&appended.text);
                     let problems = new_problems(&path, config, &appended.text, "added");
                     assert!(problems.is_empty(), "{t} {}: {problems:?}", m.path);
-                    let renders = stanza.contains("datalib-step run render_markdown");
+                    let renders = full.contains("datalib-step run render_markdown");
                     let wired = appended
                         .wired
                         .iter()
                         .any(|(s, _)| s == "added/render_markdown");
                     assert_eq!(renders, wired, "{t} {}: {:?}", m.path, appended.wired);
+                }
+                let (ingest, _) = stanza(t, Some(m.path), Some("added"), true).unwrap();
+                for config in [EMPTY, indexed.as_str()] {
+                    let appended = append(config, &ingest, true)
+                        .unwrap_or_else(|e| panic!("{t} {} ingest-only: {e}", m.path));
+                    checks_clean(&appended.text);
+                    let problems = new_problems(&path, config, &appended.text, "added");
+                    assert!(problems.is_empty(), "{t} {}: {problems:?}", m.path);
+                    let cfg = datalib_dag::config_check::check_text(&appended.text).cfg;
+                    let added: Vec<&str> = cfg
+                        .steps
+                        .iter()
+                        .map(|s| s.id.as_str())
+                        .filter(|id| id.starts_with("added/"))
+                        .collect();
+                    assert_eq!(added, ["added/ingest"], "{t} {}", m.path);
+                    assert!(appended.wired.is_empty(), "{t} {}", m.path);
                 }
             }
         }
