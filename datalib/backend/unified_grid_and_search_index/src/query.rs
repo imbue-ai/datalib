@@ -440,7 +440,8 @@ fn field<C: Column>(
             if !value.is_empty() && datalib_time::normalize_user_time_to_utc(value).is_none() {
                 return Err(format!(
                     "`{key}:{value}` is not a time the search can read; write a day \
-                     (`2026-11-01`, `2026/11/01`, `\"April 3, 2026\"`), a time \
+                     (`2026-11-01`, `2026/11/01`, `\"April 3, 2026\"`), a month or a \
+                     year (`2026-11`, `2026`), a time \
                      (`2026-11-01T09:00`), or an offset from now (`-30d`, `-12h`, `-2w`)"
                 ));
             }

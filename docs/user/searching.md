@@ -84,6 +84,15 @@ cutoff if a foreign question finds little. Words match what you typed, so
 across languages they find only what the two spellings share, such as a
 name.
 
+Meaning and pictures are both measured by EmbeddingGemma 2, Google's open
+embedding model, which puts text and pictures in one space, so words can
+find a picture. Your words are embedded on your own machine. Google
+documents the model at
+[ai.google.dev/gemma/docs/embeddinggemma](https://ai.google.dev/gemma/docs/embeddinggemma),
+and its [technical report](https://arxiv.org/abs/2610.37364) gives its
+scores task by task, including that on English text it ranks a little
+below its text-only predecessor.
+
 ### What a search covers
 
 A source's words are searchable once `unified_grid_and_search_index` has run
@@ -219,6 +228,7 @@ is your machine's.
 | you write | it means |
 |---|---|
 | `2026-10-01`, `2026/10/01` | midnight starting that day; the second is how Gmail writes a day |
+| `2026-10`, `2026` | midnight starting that month or year: `before:2026` is everything before 2026, `after:2026` everything from its first day |
 | `2026-10-01T09:00`, `2026-10-01T09:00:00-07:00` | that moment |
 | `-30d`, `-12h`, `-2w` | that long before now: days, hours or weeks, with the sign, as a source's `since` is written |
 | `"Tuesday, April 3, 2029"`, `"3 Apr 2029 at 9pm"`, `"Tue Apr 3rd, 2029 at 08:30"` | a day, or a day and a time, in words: in quotes, with the year. A weekday the date does not fall on is refused |

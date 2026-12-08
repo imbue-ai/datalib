@@ -624,8 +624,8 @@ fn utc_micros_chrono(dt: DateTime<FixedOffset>) -> Option<String> {
 /// **A user-typed time with no offset means local machine time**, since
 /// people type wall-clock times in the zone they are sitting in. An explicit
 /// offset is honored as given. `None` when the input matches no accepted
-/// shape: an RFC 3339 instant, a day (`2026-01-15`, `2026/01/15`), a day and
-/// time with no zone, an offset from now (`-30d`, the grammar a source's
+/// shape: an RFC 3339 instant, a day (`2026-01-15`, `2026/01/15`), a month
+/// or a year (`2026-01`, `2026`, its first day), a day and time with no zone, an offset from now (`-30d`, the grammar a source's
 /// window uses), or a day as a person writes one (`Tuesday, April 3, 2026`).
 /// During a spring-forward gap the wall-clock instant does not exist
 /// locally; we take the earlier candidate.
@@ -656,13 +656,30 @@ pub fn user_time_to_utc(s: &str, now: DateTime<Local>) -> Option<String> {
         .or_else(|| {
             NaiveDate::parse_from_str(s, "%Y-%m-%d")
                 .or_else(|_| NaiveDate::parse_from_str(s, "%Y/%m/%d"))
-                .ok()?
+                .ok()
+                .or_else(|| first_day(s))?
                 .and_hms_opt(0, 0, 0)
         })
         // 5. A day as a person writes or pastes one.
         .or_else(|| spoken::spoken(s))?;
     let local = Local.from_local_datetime(&naive).earliest()?;
     utc_micros_chrono(local.fixed_offset())
+}
+
+/// The day a bare year (`2026`) or month (`2026-10`, `2026/10`) starts on:
+/// what a person means by `before:2026`. chrono reads no date without a
+/// day, so these are read by hand.
+fn first_day(s: &str) -> Option<NaiveDate> {
+    let digits = |p: &str, n: usize| p.len() == n && p.bytes().all(|b| b.is_ascii_digit());
+    let (year, month) = match s.split_once(['-', '/']) {
+        None => (s, "1"),
+        Some((y, m)) if digits(m, 2) => (y, m),
+        Some(_) => return None,
+    };
+    if !digits(year, 4) {
+        return None;
+    }
+    NaiveDate::from_ymd_opt(year.parse().ok()?, month.parse().ok()?, 1)
 }
 
 pub fn validate_iso_offset(s: &str) -> Result<(), TimestampParseError> {
@@ -1171,6 +1188,29 @@ mod tests {
             normalize_user_time_to_utc("2026/01/15").as_deref(),
             Some(expect_local(2026, 1, 15, 0, 0).as_str())
         );
+    }
+
+    /// `before:2026` in a search, refused before: a year or a month
+    /// starts at local midnight on its first day, as a bare day does.
+    #[test]
+    fn user_time_reads_a_bare_year_or_month_as_its_first_day() {
+        let now = Local::now();
+        let midnight = |y, m| {
+            utc_micros_chrono(
+                Local
+                    .with_ymd_and_hms(y, m, 1, 0, 0, 0)
+                    .earliest()
+                    .unwrap()
+                    .fixed_offset(),
+            )
+        };
+        assert_eq!(user_time_to_utc("2026", now), midnight(2026, 1));
+        assert_eq!(user_time_to_utc("1898", now), midnight(1898, 1));
+        assert_eq!(user_time_to_utc("2026-10", now), midnight(2026, 10));
+        assert_eq!(user_time_to_utc("2026/10", now), midnight(2026, 10));
+        for refused in ["26", "20261", "2026-13", "2026-1", "2026-10-", "-2026"] {
+            assert_eq!(user_time_to_utc(refused, now), None, "{refused}");
+        }
     }
 
     /// `since:-30d` in a search: the offset grammar a source's window uses,
