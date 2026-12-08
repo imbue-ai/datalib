@@ -1601,3 +1601,118 @@ why = "Once per render pass: every image's path, which a link inside a note is r
 statement = "/* sql:markdown.read_scan_root */ SELECT id, abs_root FROM markdown_scan_meta ORDER BY id LIMIT 1"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render pass, of a table of one row."
+
+[[scan]]
+statement = "/* sql:apple_photos_render.list_albums */ SELECT CAST(Z_PK AS INTEGER) AS pk, CAST(ZUUID AS TEXT) AS uuid, CAST(ZKIND AS INTEGER) AS kind, CAST(ZTRASHEDSTATE AS INTEGER) AS trashed, CAST(ZPARENTFOLDER AS INTEGER) AS parent, CAST(ZTITLE AS TEXT) AS title FROM ZGENERICALBUM"
+files = ["*/ingest/entities.doltlite_db"]
+why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
+
+[[scan]]
+statement = "/* sql:apple_photos_render.list_asset_attributes */ SELECT CAST(Z_PK AS INTEGER) AS pk, CAST(ZASSET AS INTEGER) AS asset, CAST(ZORIGINALFILENAME AS TEXT) AS original_file_name, CAST(ZTITLE AS TEXT) AS title, CAST(ZTIMEZONEOFFSET AS INTEGER) AS offset, CAST(ZORIGINALWIDTH AS INTEGER) AS width, CAST(ZORIGINALHEIGHT AS INTEGER) AS height FROM ZADDITIONALASSETATTRIBUTES"
+files = ["*/ingest/entities.doltlite_db"]
+why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
+
+[[scan]]
+statement = "/* sql:apple_photos_render.list_assets */ SELECT CAST(Z_PK AS INTEGER) AS pk, CAST(ZUUID AS TEXT) AS uuid, CAST(ZKIND AS INTEGER) AS kind, CAST(ZFAVORITE AS INTEGER) AS favorite, CAST(ZTRASHEDSTATE AS INTEGER) AS trashed, CAST(ZDATECREATED AS REAL) AS created, CAST(ZMODIFICATIONDATE AS REAL) AS modified, CAST(ZDURATION AS REAL) AS duration, CAST(ZLATITUDE AS REAL) AS lat, CAST(ZLONGITUDE AS REAL) AS lng, CAST(ZDIRECTORY AS TEXT) AS directory, CAST(ZFILENAME AS TEXT) AS file_name FROM ZASSET"
+files = ["*/ingest/entities.doltlite_db"]
+why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
+
+[[scan]]
+statement = "/* sql:apple_photos_render.list_captions */ SELECT CAST(ZASSETATTRIBUTES AS INTEGER) AS attributes, CAST(ZLONGDESCRIPTION AS TEXT) AS caption FROM ZASSETDESCRIPTION"
+files = ["*/ingest/entities.doltlite_db"]
+why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
+
+[[scan]]
+statement = "/* sql:apple_photos_render.list_exif */ SELECT CAST(ZASSET AS INTEGER) AS asset, CAST(ZISO AS REAL) AS iso, CAST(ZAPERTURE AS REAL) AS aperture, CAST(ZSHUTTERSPEED AS REAL) AS shutter, CAST(ZFOCALLENGTH AS REAL) AS focal, CAST(ZCAMERAMAKE AS TEXT) AS make, CAST(ZCAMERAMODEL AS TEXT) AS model, CAST(ZLENSMODEL AS TEXT) AS lens FROM ZEXTENDEDATTRIBUTES"
+files = ["*/ingest/entities.doltlite_db"]
+why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
+
+[[scan]]
+statement = "/* sql:apple_photos_render.list_faces */ SELECT CAST(ZASSETFORFACE AS INTEGER) AS asset, CAST(ZPERSONFORFACE AS INTEGER) AS person FROM ZDETECTEDFACE"
+files = ["*/ingest/entities.doltlite_db"]
+why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
+
+[[scan]]
+statement = "/* sql:apple_photos_render.list_join_pairs */ SELECT CAST(\"Z_1ASSETATTRIBUTES\" AS INTEGER) AS l, CAST(\"Z_52KEYWORDS\" AS INTEGER) AS r FROM \"Z_1KEYWORDS\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
+
+[[scan]]
+statement = "/* sql:apple_photos_render.list_join_pairs */ SELECT CAST(\"Z_33ALBUMS\" AS INTEGER) AS l, CAST(\"Z_3ASSETS\" AS INTEGER) AS r FROM \"Z_33ASSETS\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
+
+[[scan]]
+statement = "/* sql:apple_photos_render.list_keywords */ SELECT CAST(Z_PK AS INTEGER) AS pk, CAST(ZUUID AS TEXT) AS uuid, CAST(ZTITLE AS TEXT) AS title FROM ZKEYWORD"
+files = ["*/ingest/entities.doltlite_db"]
+why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
+
+[[scan]]
+statement = "/* sql:apple_photos_render.list_people */ SELECT CAST(Z_PK AS INTEGER) AS pk, CAST(ZPERSONUUID AS TEXT) AS uuid, CAST(ZFULLNAME AS TEXT) AS full_name, CAST(ZDISPLAYNAME AS TEXT) AS display_name FROM ZPERSON"
+files = ["*/ingest/entities.doltlite_db"]
+why = "The Photos render reads each table it projects whole and joins them in memory, once per run that finds the library changed: every photo's document draws on all of them (`apple_photos_render/src/read.rs`)."
+
+[[scan]]
+statement = "/* sql:etl.sqlite_mirror.count_distinct_key_values */ SELECT COUNT(*) AS n, COUNT(DISTINCT \"ZUUID\") AS distinct_n, COUNT(\"ZUUID\") AS non_null FROM \"datalib_mirror_src\".\"ZASSET\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The SQLite mirror checks that a column Photos indexes without declaring UNIQUE (`ZUUID`) holds a distinct value in every row before it keys the table on it, which reads the column whole; once per table on each run that finds the file changed (`etl/sqlite_mirror`)."
+
+[[scan]]
+statement = "/* sql:etl.sqlite_mirror.count_distinct_key_values */ SELECT COUNT(*) AS n, COUNT(DISTINCT \"ZUUID\") AS distinct_n, COUNT(\"ZUUID\") AS non_null FROM \"datalib_mirror_src\".\"ZDETECTEDFACE\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The SQLite mirror checks that a column Photos indexes without declaring UNIQUE (`ZUUID`) holds a distinct value in every row before it keys the table on it, which reads the column whole; once per table on each run that finds the file changed (`etl/sqlite_mirror`)."
+
+[[scan]]
+statement = "/* sql:etl.sqlite_mirror.count_distinct_key_values */ SELECT COUNT(*) AS n, COUNT(DISTINCT \"ZUUID\") AS distinct_n, COUNT(\"ZUUID\") AS non_null FROM \"datalib_mirror_src\".\"ZGENERICALBUM\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The SQLite mirror checks that a column Photos indexes without declaring UNIQUE (`ZUUID`) holds a distinct value in every row before it keys the table on it, which reads the column whole; once per table on each run that finds the file changed (`etl/sqlite_mirror`)."
+
+[[scan]]
+statement = "/* sql:etl.sqlite_mirror.count_distinct_key_values */ SELECT COUNT(*) AS n, COUNT(DISTINCT \"ZUUID\") AS distinct_n, COUNT(\"ZUUID\") AS non_null FROM \"datalib_mirror_src\".\"ZKEYWORD\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The SQLite mirror checks that a column Photos indexes without declaring UNIQUE (`ZUUID`) holds a distinct value in every row before it keys the table on it, which reads the column whole; once per table on each run that finds the file changed (`etl/sqlite_mirror`)."
+
+[[scan]]
+statement = "/* sql:etl.sqlite_mirror.rebuild_copy_rows */ INSERT INTO main.\"ZADDITIONALASSETATTRIBUTES\" (\"Z_PK\", \"Z_ENT\", \"ZASSET\", \"ZASSETDESCRIPTION\", \"ZORIGINALWIDTH\", \"ZORIGINALHEIGHT\", \"ZORIGINALFILENAME\", \"ZTITLE\", \"ZTIMEZONENAME\", \"ZTIMEZONEOFFSET\") SELECT \"Z_PK\", \"Z_ENT\", \"ZASSET\", \"ZASSETDESCRIPTION\", \"ZORIGINALWIDTH\", \"ZORIGINALHEIGHT\", \"ZORIGINALFILENAME\", \"ZTITLE\", \"ZTIMEZONENAME\", \"ZTIMEZONEOFFSET\" FROM \"datalib_mirror_src\".\"ZADDITIONALASSETATTRIBUTES\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The SQLite mirror copies each table of the source file whole on every run that finds the file changed, by design (`etl/sqlite_mirror`)."
+
+[[scan]]
+statement = "/* sql:etl.sqlite_mirror.rebuild_copy_rows */ INSERT INTO main.\"ZASSET\" (\"Z_PK\", \"Z_ENT\", \"ZFAVORITE\", \"ZHIDDEN\", \"ZKIND\", \"ZTRASHEDSTATE\", \"ZWIDTH\", \"ZHEIGHT\", \"ZADDITIONALATTRIBUTES\", \"ZDATECREATED\", \"ZMODIFICATIONDATE\", \"ZDURATION\", \"ZLATITUDE\", \"ZLONGITUDE\", \"ZDIRECTORY\", \"ZFILENAME\", \"ZUNIFORMTYPEIDENTIFIER\", \"ZUUID\") SELECT \"Z_PK\", \"Z_ENT\", \"ZFAVORITE\", \"ZHIDDEN\", \"ZKIND\", \"ZTRASHEDSTATE\", \"ZWIDTH\", \"ZHEIGHT\", \"ZADDITIONALATTRIBUTES\", \"ZDATECREATED\", \"ZMODIFICATIONDATE\", \"ZDURATION\", \"ZLATITUDE\", \"ZLONGITUDE\", \"ZDIRECTORY\", \"ZFILENAME\", \"ZUNIFORMTYPEIDENTIFIER\", \"ZUUID\" FROM \"datalib_mirror_src\".\"ZASSET\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The SQLite mirror copies each table of the source file whole on every run that finds the file changed, by design (`etl/sqlite_mirror`)."
+
+[[scan]]
+statement = "/* sql:etl.sqlite_mirror.rebuild_copy_rows */ INSERT INTO main.\"ZASSETDESCRIPTION\" (\"Z_PK\", \"Z_ENT\", \"ZASSETATTRIBUTES\", \"ZLONGDESCRIPTION\") SELECT \"Z_PK\", \"Z_ENT\", \"ZASSETATTRIBUTES\", \"ZLONGDESCRIPTION\" FROM \"datalib_mirror_src\".\"ZASSETDESCRIPTION\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The SQLite mirror copies each table of the source file whole on every run that finds the file changed, by design (`etl/sqlite_mirror`)."
+
+[[scan]]
+statement = "/* sql:etl.sqlite_mirror.rebuild_copy_rows */ INSERT INTO main.\"ZDETECTEDFACE\" (\"Z_PK\", \"Z_ENT\", \"ZASSETFORFACE\", \"ZPERSONFORFACE\", \"ZCENTERX\", \"ZCENTERY\", \"ZSIZE\", \"ZUUID\") SELECT \"Z_PK\", \"Z_ENT\", \"ZASSETFORFACE\", \"ZPERSONFORFACE\", \"ZCENTERX\", \"ZCENTERY\", \"ZSIZE\", \"ZUUID\" FROM \"datalib_mirror_src\".\"ZDETECTEDFACE\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The SQLite mirror copies each table of the source file whole on every run that finds the file changed, by design (`etl/sqlite_mirror`)."
+
+[[scan]]
+statement = "/* sql:etl.sqlite_mirror.rebuild_copy_rows */ INSERT INTO main.\"ZGENERICALBUM\" (\"Z_PK\", \"Z_ENT\", \"ZKIND\", \"ZTRASHEDSTATE\", \"ZPARENTFOLDER\", \"ZCREATIONDATE\", \"ZTITLE\", \"ZUUID\") SELECT \"Z_PK\", \"Z_ENT\", \"ZKIND\", \"ZTRASHEDSTATE\", \"ZPARENTFOLDER\", \"ZCREATIONDATE\", \"ZTITLE\", \"ZUUID\" FROM \"datalib_mirror_src\".\"ZGENERICALBUM\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The SQLite mirror copies each table of the source file whole on every run that finds the file changed, by design (`etl/sqlite_mirror`)."
+
+[[scan]]
+statement = "/* sql:etl.sqlite_mirror.rebuild_copy_rows */ INSERT INTO main.\"ZKEYWORD\" (\"Z_PK\", \"Z_ENT\", \"ZTITLE\", \"ZUUID\") SELECT \"Z_PK\", \"Z_ENT\", \"ZTITLE\", \"ZUUID\" FROM \"datalib_mirror_src\".\"ZKEYWORD\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The SQLite mirror copies each table of the source file whole on every run that finds the file changed, by design (`etl/sqlite_mirror`)."
+
+[[scan]]
+statement = "/* sql:etl.sqlite_mirror.rebuild_copy_rows */ INSERT INTO main.\"ZPERSON\" (\"Z_PK\", \"Z_ENT\", \"ZDISPLAYNAME\", \"ZFULLNAME\", \"ZPERSONUUID\") SELECT \"Z_PK\", \"Z_ENT\", \"ZDISPLAYNAME\", \"ZFULLNAME\", \"ZPERSONUUID\" FROM \"datalib_mirror_src\".\"ZPERSON\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The SQLite mirror copies each table of the source file whole on every run that finds the file changed, by design (`etl/sqlite_mirror`)."
+
+[[scan]]
+statement = "/* sql:etl.sqlite_mirror.rebuild_copy_rows */ INSERT INTO main.\"Z_1KEYWORDS\" (\"Z_1ASSETATTRIBUTES\", \"Z_52KEYWORDS\") SELECT \"Z_1ASSETATTRIBUTES\", \"Z_52KEYWORDS\" FROM \"datalib_mirror_src\".\"Z_1KEYWORDS\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The SQLite mirror copies each table of the source file whole on every run that finds the file changed, by design (`etl/sqlite_mirror`)."
+
+[[scan]]
+statement = "/* sql:etl.sqlite_mirror.rebuild_copy_rows */ INSERT INTO main.\"Z_33ASSETS\" (\"Z_33ALBUMS\", \"Z_3ASSETS\", \"Z_FOK_3ASSETS\") SELECT \"Z_33ALBUMS\", \"Z_3ASSETS\", \"Z_FOK_3ASSETS\" FROM \"datalib_mirror_src\".\"Z_33ASSETS\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The SQLite mirror copies each table of the source file whole on every run that finds the file changed, by design (`etl/sqlite_mirror`)."

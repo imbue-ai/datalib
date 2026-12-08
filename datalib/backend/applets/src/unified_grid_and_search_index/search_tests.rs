@@ -787,7 +787,7 @@ async fn an_excluded_word_keeps_out_a_document_that_says_it_everywhere() {
 /// so it is also read again when the cache moves.
 #[tokio::test]
 async fn a_document_is_found_at_its_picture() {
-    const SEEN: &str = "a lighthouse on a cliff at dusk";
+    const SEEN: &str = "a bowl of ramen noodles with chopsticks";
     let root = fixture_root();
     let s = index_over(root.path()).await;
     let before = search_part(&s, SEEN, Part::Pictures, 0, 10).await;

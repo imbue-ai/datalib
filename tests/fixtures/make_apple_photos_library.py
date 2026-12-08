@@ -480,7 +480,9 @@ def main(out_path: str) -> None:
                     h,
                     pk + 100,
                     float(created),
-                    float(created),
+                    # Last changed when it was made, or, for a print
+                    # scanned long after, when it came into the library.
+                    float(max(created, T0)),
                     VIDEOS.get(pk, 0.0),
                     lat,
                     lon,

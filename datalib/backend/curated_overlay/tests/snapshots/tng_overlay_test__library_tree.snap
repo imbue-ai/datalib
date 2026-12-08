@@ -364,6 +364,37 @@ Data  [area]
     picard@enterprise.starfleet  [Calendar]
       - Captain's holiday  (Event)
       - Senior staff briefing: the Risa survey  (Event)
+  tng_photos  [data]
+    Tng  [Apple Photos Library]
+      - Château Picard, La Barre, 1890  (Photo)
+      - Data at ops  (Photo)
+      - Data, San Francisco, 1893  (Photo)
+      - Picard, ready room  (Photo)
+      - Troi, Ten Forward  (Photo)
+      - Worf, tactical  (Photo)
+      - Holodeck, Dixon Hill  (Video)
+      Albums  [Apple Photos Section]
+        Away missions  [Apple Photos Folder]
+        Bridge crew  [Apple Photos Album]
+          - Data at ops  (Photo)
+          - Picard, ready room  (Photo)
+          - Worf, tactical  (Photo)
+        Off duty  [Apple Photos Folder]
+          Ten Forward  [Apple Photos Album]
+            - Troi, Ten Forward  (Photo)
+            - Holodeck, Dixon Hill  (Video)
+      Keywords  [Apple Photos Section]
+        Bridge  [Apple Photos Keyword]
+          - Data at ops  (Photo)
+          - Picard, ready room  (Photo)
+          - Worf, tactical  (Photo)
+        Red alert  [Apple Photos Keyword]
+          - Worf, tactical  (Photo)
+      People  [Apple Photos Section]
+        Data  [Apple Photos Person]
+          - Data at ops  (Photo)
+        Jean-Luc Picard  [Apple Photos Person]
+          - Picard, ready room  (Photo)
 Applets  [area]
   Contacts  [applet]
   Annotations  [applet]
@@ -497,6 +528,10 @@ Manage  [area]
       ingest  [step]
       render_markdown  [step]
       embed  [step]
+    tng_photos  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
   Comparisons  [area]
     tng_contacts-diff  [group]
       render_markdown  [step]
@@ -524,6 +559,7 @@ Manage  [area]
   Applets  [area]
     unified_grid_and_search_index  [applet]
     Time series  [applet]
+    photos  [applet]
     Contacts  [applet]
     Annotations  [applet]
       Bookmarks  [Label] · 3 filed
