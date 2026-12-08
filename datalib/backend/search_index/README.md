@@ -162,8 +162,11 @@ is its own one picture, else the blob's blake3), with the document it
 is in, the words its reader used for what it read (for Lightroom, the
 render, its size and its turn; for Apple Photos, the file's name, size
 and modification time; for a blob, its hash), and either that
-hash or why the model did not take it. A picture whose words have not
-changed is not read again; the same bytes under two nodes are embedded
+hash or why the model did not take it. A picture the model could not
+decode is filed under its words and the formats this build decodes
+(`datalib_embedder::DECODES`). A picture whose filing has not changed
+is not read again, so one a build that decoded less could not take is
+read again by a build that decodes more; the same bytes under two nodes are embedded
 once. A picture is not cut into chunks: one picture, one vector. A
 search reads the pictures as one more `Held` (`Reader::held_images`):
 each document with a picture, each picture a chunk covering its node's

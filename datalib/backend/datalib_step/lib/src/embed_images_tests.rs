@@ -697,12 +697,13 @@ fn a_listed_picture_is_what_its_reader_finds_now() {
     }
 }
 
-fn filed_as(item: &Listed, render: &str) -> (PictureKey, FiledImage) {
+fn filed_under(item: &Listed, render: &str) -> (PictureKey, FiledImage) {
     (item.key(), filing(item, render.into(), Ok("vector".into())))
 }
 
 /// Guards the one rule that keeps a run from reading every picture again:
-/// a picture filed under the words it has now is not read.
+/// a picture filed under the words it has now is not read, and one the
+/// model could not decode, only under this build's decoders.
 #[test]
 fn a_run_reads_only_what_changed_and_drops_what_went() {
     let same = carried("m1", "aa");
@@ -711,6 +712,8 @@ fn a_run_reads_only_what_changed_and_drops_what_went() {
     let no_catalog = lightroom("p1", None, 1);
     let no_catalog_filed = lightroom("p2", None, 2);
     let unplugged = lightroom("p3", Some("/not plugged in.lrcat"), 1);
+    let not_decoded_here = carried("m4", "dd");
+    let not_decoded_before = carried("m5", "ee");
     let listed = vec![
         same.clone(),
         lost_before.clone(),
@@ -718,14 +721,21 @@ fn a_run_reads_only_what_changed_and_drops_what_went() {
         no_catalog.clone(),
         no_catalog_filed.clone(),
         unplugged.clone(),
+        not_decoded_here.clone(),
+        not_decoded_before.clone(),
     ];
     let went = carried("m9", "ff");
+    let not_decoded = |item: &Listed, render: String| {
+        (item.key(), filing(item, render, Err("not decoded".into())))
+    };
     let filed: HashMap<PictureKey, FiledImage> = [
-        filed_as(&same, "blob:aa"),
-        filed_as(&lost_before, NO_PICTURE),
-        filed_as(&no_catalog_filed, NO_PICTURE),
-        filed_as(&unplugged, "lightroom:old"),
-        filed_as(&went, "blob:ff"),
+        filed_under(&same, "blob:aa"),
+        filed_under(&lost_before, NO_PICTURE),
+        filed_under(&no_catalog_filed, NO_PICTURE),
+        filed_under(&unplugged, "lightroom:old"),
+        filed_under(&went, "blob:ff"),
+        not_decoded(&not_decoded_here, format!("blob:dd decoders:{DECODES}")),
+        not_decoded(&not_decoded_before, "blob:ee decoders:jpeg".into()),
     ]
     .into();
 
@@ -738,7 +748,11 @@ fn a_run_reads_only_what_changed_and_drops_what_went() {
         .collect();
     assert_eq!(unreadable, [(no_catalog.key(), NO_PICTURE.to_string())]);
     let owed: Vec<PictureKey> = plan.owed.iter().map(|(i, _)| i.key()).collect();
-    assert_eq!(owed, [lost_before.key(), new.key()]);
+    assert_eq!(
+        owed,
+        [lost_before.key(), new.key(), not_decoded_before.key()],
+        "a picture a build that decoded less could not take is read again"
+    );
 }
 
 /// Guards the size floor and the EXIF turn: a blob's bytes are handed
@@ -935,7 +949,11 @@ fn what_the_model_made_files_each_picture_under_its_hash() {
         [
             ("m1", "blob:a", Ok("a".to_string())),
             ("m2", "blob:a", Ok("a".to_string())),
-            ("m3", "blob:webp", Err("a WebP".to_string())),
+            (
+                "m3",
+                &*format!("blob:webp decoders:{DECODES}"),
+                Err("a WebP".to_string())
+            ),
         ]
     );
     assert_eq!(
