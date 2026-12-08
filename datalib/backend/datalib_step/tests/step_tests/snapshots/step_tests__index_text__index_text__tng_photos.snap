@@ -1,0 +1,107 @@
+---
+source: datalib/backend/datalib_step/tests/step_tests/index_text.rs
+expression: text
+---
+=== tng_photos 00000000-0000-8588-92b6-1871555cc94e Data, San Francisco, 1893
+--- chunk 0
+title: Data, San Francisco, 1893 | text: Source: Apple Photos
+In: Tng (Apple Photos Library)
+Kind: photo
+
+# Data, San Francisco, 1893
+
+- File: IMG_0017.jpeg
+- Taken: 1893-08-15T12:00:00-08:00
+
+=== tng_photos 00000000-0000-85b1-8b4c-c89abfeaa791 Worf, tactical
+--- chunk 0
+title: Worf, tactical | text: Source: Apple Photos
+In: Tng (Apple Photos Library)
+In: Tng › Albums › Bridge crew (Apple Photos Album)
+In: Tng › Keywords › Bridge (Apple Photos Keyword)
+In: Tng › Keywords › Red alert (Apple Photos Keyword)
+Kind: photo
+
+# Worf, tactical
+
+Tactical, during the red alert.
+
+- File: IMG_0014.jpeg
+- Taken: 2364-03-10T14:40:00-07:00
+- Keywords: Bridge, Red alert
+- Albums: Bridge crew
+- Favorite: ♥
+
+=== tng_photos 00000000-0000-8909-83f3-bbd36dac7253 Data at ops
+--- chunk 0
+title: Data at ops | text: Source: Apple Photos
+In: Tng (Apple Photos Library)
+In: Tng › Albums › Bridge crew (Apple Photos Album)
+In: Tng › Keywords › Bridge (Apple Photos Keyword)
+In: Tng › People › Data (Apple Photos Person)
+Kind: photo
+
+# Data at ops
+
+- File: IMG_0012.jpeg
+- Taken: 2364-03-08T18:21:30-07:00
+- Keywords: Bridge
+- People: Data
+- Albums: Bridge crew
+
+=== tng_photos 00000000-0000-8c6c-bbd1-d0deaaf15fce Holodeck, Dixon Hill
+--- chunk 0
+title: Holodeck, Dixon Hill | text: Source: Apple Photos
+In: Tng (Apple Photos Library)
+In: Tng › Albums › Off duty › Ten Forward (Apple Photos Album)
+Kind: video
+
+# Holodeck, Dixon Hill
+
+- File: MOV_0015.mov
+- Taken: 2364-03-11T01:28:20-07:00
+- Albums: Off duty › Ten Forward
+
+=== tng_photos 00000000-0000-8cfa-a518-01366e7ec9d3 Troi, Ten Forward
+--- chunk 0
+title: Troi, Ten Forward | text: Source: Apple Photos
+In: Tng (Apple Photos Library)
+In: Tng › Albums › Off duty › Ten Forward (Apple Photos Album)
+Kind: photo
+
+# Troi, Ten Forward
+
+- File: IMG_0013.heic
+- Taken: 2364-03-10T04:42:11-07:00
+- Albums: Off duty › Ten Forward
+
+=== tng_photos 00000000-0000-8f65-a774-6fc03b1db40e Château Picard, La Barre, 1890
+--- chunk 0
+title: Château Picard, La Barre, 1890 | text: Source: Apple Photos
+In: Tng (Apple Photos Library)
+Kind: photo
+
+# Château Picard, La Barre, 1890
+
+- File: IMG_0018.jpeg
+- Taken: 1890-06-01T12:00:00+00:09
+
+=== tng_photos 00000000-0000-8f8d-a23e-04c449d4c201 Picard, ready room
+--- chunk 0
+title: Picard, ready room | text: Source: Apple Photos
+In: Tng (Apple Photos Library)
+In: Tng › Albums › Bridge crew (Apple Photos Album)
+In: Tng › Keywords › Bridge (Apple Photos Keyword)
+In: Tng › People › Jean-Luc Picard (Apple Photos Person)
+Kind: photo
+
+# Picard, ready room
+
+The captain's ready room, before the briefing.
+
+- File: IMG_0011.jpeg
+- Taken: 2364-03-08T17:55:00-07:00
+- Keywords: Bridge
+- People: Jean-Luc Picard
+- Albums: Bridge crew
+- Favorite: ♥
