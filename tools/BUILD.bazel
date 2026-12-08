@@ -381,3 +381,11 @@ py_test(
     ],
     main = "check_license_lists.py",
 )
+
+# The shape of the source-support audit (docs/dev/audits/source_support/).
+py_test(
+    name = "source_support_test",
+    size = "small",
+    srcs = ["source_support_test.py"],
+    data = ["//docs/dev/audits/source_support:source_support.json"],
+)
