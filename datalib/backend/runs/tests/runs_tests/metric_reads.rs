@@ -69,6 +69,24 @@ async fn store(root: &Path, beside: bool) {
         .await
         .unwrap();
     }
+    // An older invocation's samples of a queue the snapshot reads, all
+    // taken before its window.
+    // Safe: the names and stamps are literals, the count a constant.
+    Sql::dynamic(
+        test_sql_id!(),
+        format!(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {OTHER_SERIES}) \
+         INSERT INTO invocation_metric_samples (invocation_id, step, name, labels, value, ts_utc) \
+         SELECT 'r-0/slack/render_markdown', 'slack/render_markdown', '{}', '', i, \
+           strftime('%Y-%m-%dT%H:%M:%S', '2026-09-01', '+' || i || ' seconds') || '.000000+00:00' \
+         FROM n",
+        datalib_metrics::QUEUED
+    ),
+    )
+    .query()
+    .execute(&pool)
+    .await
+    .unwrap();
     pool.close().await;
 }
 
@@ -99,7 +117,9 @@ async fn manage_reads(root: &Path, beside: bool) -> BTreeMap<String, u64> {
 /// Guards the Manage refresh that read every sample of every metric
 /// (143k on one library) to draw the 598 of one, and every sample the
 /// running sync had taken to find its queue's: the metric tables are keyed
-/// by run or invocation first, so a read by name scanned them.
+/// by run or invocation first, so a read by name scanned them. And the one
+/// that read every sample of a queue that earlier invocations took, to
+/// find the last two minutes' and the value before them, on every refresh.
 #[tokio::test(flavor = "multi_thread")]
 async fn manages_metric_reads_cost_the_same_beside_many_samples_of_others() {
     let (alone_dir, beside_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

@@ -26,6 +26,7 @@ rust_binary(
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/handle:datalib_handle",
         "//datalib/backend/obs:datalib_obs",
+        "//datalib/backend/apple_photos_derivatives:datalib_apple_photos_derivatives",
         "//datalib/backend/lightroom_previews:datalib_lightroom_previews",
         "//datalib/backend/parent_watch:datalib_parent_watch",
         "//datalib/backend/photo_schema:datalib_photo_schema",

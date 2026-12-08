@@ -362,6 +362,9 @@ datalib/
                    and answer, alone.
     migrate_config/ `datalib-migrate-config`: rewrites a config in any
                    retired shape into the current one.
+    apple_photos_derivatives/ `datalib_apple_photos_derivatives`: where an
+                   Apple Photos library keeps the JPEGs it draws of a
+                   photo. The photos applet and `embed_images` link it.
     lightroom_previews/ `datalib_lightroom_previews`: a Lightroom catalog's
                    own previews, read-only: which render `previews.db`
                    names current, its sizes, its turn and its JPEG. The
@@ -387,6 +390,10 @@ datalib/
                    against a golden of the model's reference
                    implementation; README.md has the facts, each a test
                    in `embedding_facts`.
+    image_decode/  `datalib_image_decode`: the pictures llama.cpp does
+                   not decode, to pixels for the embedder: WebP
+                   everywhere, HEIC and AVIF by Apple's ImageIO on a
+                   mac only.
     store_meta/    `_datalib_meta`, the table every store carries naming
                    the build that wrote it and the shape it is in.
     sql/           `Sql`, `sql!` and `sql_id!`: every statement Datalib
@@ -559,8 +566,8 @@ reads `unified_grid_and_search_index`, cuts the source's documents into
 chunks and fills their vectors in
 `unified_grid_and_search_index/search_index/inference_cache.sqlite`, so
 the slow embedding can be turned off or run by hand per source. A
-Lightroom source, a Markdown folder or a chat source may also have
-`embed_images`, which embeds a preview of each photo, or each image a
+Lightroom or Apple Photos source, a Markdown folder or a chat source may
+also have `embed_images`, which embeds a preview of each photo, or each image a
 note or a message carries, into the same cache, and a search by meaning
 ranks its documents by their pictures too. Nothing else loads the embedding
 model.

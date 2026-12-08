@@ -266,9 +266,16 @@ picture, 567 a drawing of an edit, and 1,396 their original on disk.
 Without `library_path` the photos are
 still listed and searched, with no picture.
 
-Not read yet: a face's rectangle (`ZDETECTEDFACE`'s centre and size),
-place names (`ZADDITIONALASSETATTRIBUTES.ZREVERSELOCATIONDATA`, a
-binary plist), and the edited picture for `embed_images`.
+The `embed_images` step reads the same files, through the same crate
+(`datalib/backend/apple_photos_derivatives`): the drawing of an edit,
+else the small picture, never the original, which may be a HEIC and is
+far larger than the model reads. It files each under the file's name,
+size and modification time, so an edit Photos draws again is embedded
+again.
+
+Not read yet: a face's rectangle (`ZDETECTEDFACE`'s centre and size)
+and place names (`ZADDITIONALASSETATTRIBUTES.ZREVERSELOCATIONDATA`, a
+binary plist).
 
 ## Apple Music is not the same case
 

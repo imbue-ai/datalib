@@ -616,7 +616,12 @@ besides components:
   `datalib:node/<Title>-<message>`: the title's words are the page's,
   for a person to read, and a reader of the link skips them (`uri.ts`). The
   page title inside the body keeps its text but not its own 🔗 or ↗,
-  which the bar has.
+  which the bar has. A photo or video has no page: the applet that
+  serves `photo` draws it on demand, its picture and details from its
+  own routes, and the card draws that applet's component as the body,
+  in a shadow root of its own under the same title bar, where it
+  scrolls as a page does (`cards/photos.ts`). The search list's preview
+  is this card, so a photo is shown one way wherever it is opened.
 - `documentPickerView()` — parameter-less gallery stand-in for
   `documentView`: lists every rendered document (`/applet/unified_grid_and_search_index/docs`) and
   replaces itself with `documentView("<uuid>")` on pick.

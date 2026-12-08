@@ -10,8 +10,6 @@ import {
   nodeSource,
   personSource,
 } from "@/cards/cardSources";
-import { ensureFrontend } from "@/cards/frontendRegistry";
-import { photoCardSource } from "@/cards/photos";
 import type { Named } from "@/router/names";
 import { pushToast } from "@/toasts";
 import { writeNode } from "@/uri";
@@ -21,7 +19,9 @@ import { writeNode } from "@/uri";
 /// as the page, and one inside a page as the page scrolled to it.
 export async function cardOfName(named: Named): Promise<string | null> {
   switch (named.kind) {
-    case "node": {
+    // A photo's id is its node's: its document card draws its picture.
+    case "node":
+    case "photo": {
       const node = await fetchNode(named.id).catch(() => null);
       if (node?.document_uuid) {
         const at = node.document_uuid === node.uuid ? null : node.uuid;
@@ -38,11 +38,5 @@ export async function cardOfName(named: Named): Promise<string | null> {
     }
     case "contact":
       return personSource(contactSubject(named.id));
-    case "photo": {
-      await ensureFrontend();
-      const source = photoCardSource(named.id);
-      if (!source) pushToast("No applet in this library shows photos");
-      return source;
-    }
   }
 }

@@ -33,6 +33,7 @@ rust_library(
     link_deps = [":embedder_shim"],
     deps = [
         "//datalib/backend/env:datalib_env",
+        "//datalib/backend/image_decode:datalib_image_decode",
         "@datalib_crates//:anyhow",
     ],
 )
@@ -136,6 +137,7 @@ rust_test(
     tags = ["cpu:2"],
     deps = [
         ":datalib_embedder",
+        "//datalib/backend/image_decode:datalib_image_decode",
         "//datalib/backend/runtime:datalib_runtime",
         "//datalib/backend/search_index:datalib_search_index",
         "@datalib_crates//:runfiles",

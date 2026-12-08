@@ -31,11 +31,16 @@ The shapes are Core Data's, trimmed from a real library
   * what a photo's render reads (`apple_photos_render`): a caption, the
     camera, keywords through `Z_1KEYWORDS` (whose digits, like
     `Z_33ASSETS`'s, are Core Data's entity numbers), people through
-    their faces, albums in a folder, a video and a photo in the trash.
+    their faces, albums in a folder, a video and a photo in the trash,
+  * the JPEGs Photos draws of a photo under `resources/derivatives/`
+    (`datalib_apple_photos_derivatives`), which `embed_images` reads:
+    one photo as Photos shows it, one with only the small picture of its
+    original, and the rest with none.
 
 Content is TNG-themed, per this repo's fixture convention.
 """
 
+import base64
 import os
 import sqlite3
 import sys
@@ -408,9 +413,60 @@ FACES = [
     (73, 3, 83, 0.48, 0.29, 0.08, None),
 ]
 
+# Two tiny JPEGs drawn with `sips` and stripped of their EXIF: a night sky
+# over a green horizon, 24x16, and a grey square, 12x12.
+SHOWN_JPEG = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQAASABIAAD/wAARCAAQABgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEA"
+    "AAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1Fh"
+    "ByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVW"
+    "V1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5"
+    "usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEB"
+    "AQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdh"
+    "cRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RV"
+    "VldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3"
+    "uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9sAQwAGBgYGBgYKBgYK"
+    "DgoKCg4SDg4ODhIXEhISEhIXHBcXFxcXFxwcHBwcHBwcIiIiIiIiJycnJycsLCwsLCwsLCws"
+    "/9sAQwEHBwcLCgsTCgoTLh8aHy4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4u"
+    "Li4uLi4uLi4uLi4uLi4u/90ABAAC/9oADAMBAAIRAxEAPwD5o20ba7P+y7D/AJ5/q3+NH9l2"
+    "H/PP9W/xrp/tPD9n+H+ZxfW4nGbaNtdn/Zdh/wA8/wBW/wAaP7LsP+ef6t/jR/aeH7P8P8w+"
+    "txP/2Q=="
+)
+SMALL_JPEG = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQAASABIAAD/wAARCAAMAAwDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEA"
+    "AAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1Fh"
+    "ByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVW"
+    "V1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5"
+    "usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEB"
+    "AQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdh"
+    "cRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RV"
+    "VldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3"
+    "uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9sAQwAGBgYGBgYKBgYK"
+    "DgoKCg4SDg4ODhIXEhISEhIXHBcXFxcXFxwcHBwcHBwcIiIiIiIiJycnJycsLCwsLCwsLCws"
+    "/9sAQwEHBwcLCgsTCgoTLh8aHy4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4u"
+    "Li4uLi4uLi4uLi4uLi4u/90ABAAB/9oADAMBAAIRAxEAPwAooooA/9k="
+)
+
+# What Photos drew, under `resources/derivatives/`, as each file's path
+# there and its bytes: Picard's photo as Photos shows it and the small
+# picture of its original, and only the small one of Data's.
+DERIVATIVES = [
+    ("1/1A2B3C4D-0001-4000-8000-000000000001_1_105_c.jpeg", SHOWN_JPEG),
+    ("masters/1/1A2B3C4D-0001-4000-8000-000000000001_4_5005_c.jpeg", SMALL_JPEG),
+    ("masters/1/1A2B3C4D-0002-4000-8000-000000000002_4_5005_c.jpeg", SMALL_JPEG),
+]
+
+
+def write_derivatives(bundle: str) -> None:
+    for path, data in DERIVATIVES:
+        out = os.path.join(bundle, "resources", "derivatives", path)
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        with open(out, "wb") as f:
+            f.write(data)
+
 
 def main(out_path: str) -> None:
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    write_derivatives(os.path.dirname(os.path.dirname(out_path)))
     con = sqlite3.connect(out_path)
     try:
         for stmt in SCHEMA:

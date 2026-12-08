@@ -204,7 +204,8 @@ fn embeds(parsed: &ParsedQuery) -> bool {
     !parsed.free_text.is_empty() && parsed.semantic != Semantic::Off
 }
 
-pub fn serve(socket: PathBuf) -> Result<()> {
+pub fn serve(socket: PathBuf, params: &serde_json::Value) -> Result<()> {
+    let params = warm::Params::from_json(params)?;
     let root = std::env::var_os(DATA_ROOT_ENV)
         .map(PathBuf::from)
         .with_context(|| {
@@ -223,7 +224,7 @@ pub fn serve(socket: PathBuf) -> Result<()> {
         let models = models::ModelGate::new(&root);
         models.warm();
         let state = Index::open(root, models.clone(), EMBED_DEADLINE).await?;
-        tokio::spawn(warm::keep_warm(state.clone(), models));
+        tokio::spawn(warm::keep_warm(state.clone(), models, params));
         let listener = crate::listen(&socket)?;
         // Outermost, so every route is behind it, `/health` included.
         let gate = Arc::new(crate::gate::Gate::from_env()?);

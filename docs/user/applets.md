@@ -118,6 +118,26 @@ has the parameters.
 How a document names people, times and attachments, for an app that
 shows one: [showing a rendered document](rendered_documents.md).
 
+### How often it reads the index ahead of a search
+
+Before anyone searches, the applet loads the search model and every
+stored vector, so the first search by meaning does not wait for them.
+While a sync writes the index, it reads what changed again, at most once
+every `warm_every_minutes` (5 if left out), counted from the start of the
+last read that finished. A search in between reads what it needs itself.
+`0` reads it again at every change, checked every ten seconds. Any other
+key in its `params` stops the applet, naming the key.
+
+```toml fragment
+[[applets]]
+group = "unified_grid_and_search_index"
+id = "unified_grid_and_search_index"
+command = "datalib-applet unified_grid_and_search_index"
+network = "any"
+[applets.params]
+warm_every_minutes = 5
+```
+
 ### What `/search` answers
 
 A page of `rows`: `limit=` rows from `offset=`, with `total` and the

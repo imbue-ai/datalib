@@ -20,7 +20,8 @@ use datalib_handle::Handle;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Name {
     /// A photo or video, by its grid row's uuid; whichever applet says it
-    /// serves `photo` hands out its pictures (docs/dev/applets.md).
+    /// serves `photo` draws it and hands out its pictures
+    /// (docs/dev/applets.md).
     Photo { id: String },
     /// A node of the Library tree, by its uuid: a channel, a label, a
     /// folder, a page, a message in a page (docs/dev/chips.md § "A

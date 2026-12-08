@@ -1,0 +1,20 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# The JPEGs an Apple Photos library draws of a photo and keeps under
+# `resources/derivatives/`: where each is, best first. Linked by the photos
+# applet and by `datalib-step`'s `embed_images`, so neither links the
+# apple_photos provider.
+rust_library(
+    name = "datalib_apple_photos_derivatives",
+    srcs = ["src/lib.rs"],
+    crate_name = "datalib_apple_photos_derivatives",
+    edition = "2021",
+    visibility = ["//datalib:__subpackages__"],
+)
+
+rust_test(
+    name = "apple_photos_derivatives_unittests",
+    size = "small",
+    crate = ":datalib_apple_photos_derivatives",
+    edition = "2021",
+)
