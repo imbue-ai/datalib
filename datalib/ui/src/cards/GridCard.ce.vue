@@ -83,7 +83,7 @@ import {
   type RowsSpec,
   type SearchRow,
 } from "@/api";
-import { isUuid, parseDoc } from "@/uri";
+import { isUuid, parseNode } from "@/uri";
 import { thumbnailUrl } from "./photos";
 import { ensureFrontend, frontendManifest } from "./frontendRegistry";
 import { useApi } from "@/cards/cardApi";
@@ -252,7 +252,7 @@ searches within it.</p>`
 <p>Type what you are looking for. Plain words find the ids, people, titles and names a row
 answers to, the words anywhere in a document, and documents about the same thing whatever
 words they use, all merged into one list, best match first. Add <code>semantic:off</code> to
-leave out matching by meaning, or <code>semantic:0.4</code> to ask for a closer match; a line
+leave out matching by meaning, or <code>semantic:0.75</code> to ask for a closer match; a line
 above the results says when some documents cannot be matched by meaning yet. Filters narrow the
 search: <code>author:worf</code>, <code>before:2371-01-01</code>, <code>-kind:contact</code>.</p>
 <p><b>Sort</b> orders the results in either view: best match, newest or oldest, largest or
@@ -714,14 +714,9 @@ function rowKeyOf(row: Row | undefined): string | null {
 
 /// The document a row opens, and the section in it, or null for a row
 /// with none.
-/// Where a row opens: the `datalib:doc` name in its link field, read as a
-/// page and a section of it; else the page and section its fields name.
 function documentOf(row: Row): { md: string; anchor: string | null } | null {
   const spec = rowsSpec?.document;
   if (!spec) return null;
-  const linked = spec.link ? row[spec.link] : null;
-  const name = typeof linked === "string" ? parseDoc(linked) : null;
-  if (name) return { md: name.page, anchor: name.section };
   const md = spec.fields.map((f) => row[f]).find((v) => typeof v === "string" && v !== "");
   if (typeof md !== "string") return null;
   const anchor = row[spec.anchor];
@@ -1734,6 +1729,12 @@ type MenuScope = {
 
 const linkOf = (r: Row): string => r.source_url || "";
 
+function nearestNotionPage(row: Row): { uuid: string; name: string | null } | null {
+  if (row.kind === NOTION_PAGE && row.uuid) return { uuid: row.uuid, name: row.name ?? null };
+  return [...(row.above ?? [])].reverse().find((node) => node.kind === NOTION_PAGE) ?? null;
+}
+const NOTION_PAGE = "Notion Page";
+
 function menuScope(args: MenuFromCellCallbackArgs): MenuScope {
   const anchor = args.row != null ? rowData(args.row) : null;
   // `onBeforeMenuShow`, where the scope is worked out, is handed the
@@ -1749,23 +1750,16 @@ function menuScope(args: MenuFromCellCallbackArgs): MenuScope {
   const copy = copied ? { header: String(column!.name ?? colId), text: copied } : null;
   const targets = resolveTargetRows(anchor);
   const filterCtx = anchor ? buildFilterCtx(colId, anchor) : null;
-  // Optional "Filter by Notion Page" entries, populated when the right-
-  // clicked row has a non-empty `notion_page_uuid`. Lets users zoom into
-  // all rows on a single Notion page from any cell of any row on that
-  // page — useful because the page UUID isn't always the row's
-  // document's (e.g. comment threads use the discussion UUID).
-  const page = anchor?.notion_page_uuid;
+  // "Filter by Notion Page": the nearest Notion page at or above the
+  // right-clicked row, which `notion_page:` keeps with everything under
+  // it, its discussions and its sub-pages included. A discussion is a
+  // document of its own, so the page is not the row's document.
+  const page = anchor ? nearestNotionPage(anchor) : null;
   const notionCtx: FilterCtx | null = page
     ? {
         key: "notion_page",
         header: "Notion Page",
-        value: formatSlugUuid(
-          anchor?.document_uuid === page
-            ? ((anchor.document_uuid === anchor.uuid ? anchor.name : anchor.above?.at(-1)?.name) ??
-                "")
-            : "",
-          page,
-        ),
+        value: formatSlugUuid(page.name ?? "", page.uuid),
       }
     : null;
   // A row's outbound linkout is source_url (Slack permalink, LinkedIn
@@ -2076,7 +2070,7 @@ function gridOptions(): GridOption {
 /// A diff group's rows say how they differ from the other commit
 /// (`diff_status`; null on every real source's rows), and a modified
 /// row names the columns that moved (`diff_changed_columns`, the
-/// `grid_rows` names, `|`-joined). The row takes a band for the first
+/// `datalib_nodes` names, `|`-joined). The row takes a band for the first
 /// and the cell a highlight for the second — through the data view's
 /// item metadata, which the grid reads for every row it paints. The
 /// grouping extension installs its own provider for group rows, so
@@ -2360,9 +2354,10 @@ function onSelectedRowsChanged(_e: SlickEventData, args: OnSelectedRowsChangedEv
   saveState();
 }
 
-/// A Document chip's double-click: the row is picked, as a click on the
-/// row picks it, and its document opens beside the grid at the row's
-/// own section — again, too, when it has been closed.
+/// A double-click on the chip of the row's own document: the row is
+/// picked, as a click on the row picks it, and its document opens beside
+/// the grid at the row's own section — again, too, when it has been
+/// closed.
 function pickAndOpen(data: Row) {
   if (!vueGrid) return;
   const selected = selectedRows();
@@ -2371,6 +2366,13 @@ function pickAndOpen(data: Row) {
     vueGrid.slickGrid.setSelectedRows([at]);
   }
   openBeside(data);
+}
+
+/// Whether a document chip names the document `row` opens; a chip of a
+/// place above the row names another node.
+function isRowDocument(uri: string, row: Row): boolean {
+  const node = parseNode(uri);
+  return node !== null && node === documentOf(row)?.md;
 }
 
 /// The chip under a pointer event in a cell, if any.
@@ -2465,14 +2467,14 @@ function onClick(_e: SlickEventData, args: OnClickEventArgs) {
 
 function onDblClick(e: SlickEventData, args: OnDblClickEventArgs) {
   // Double-click on a chip opens its card: a person's, led by this
-  // row's source, a group's dashboard, a step's log, or the row's
-  // document at the row (docs/dev/chips.md § Clicks).
+  // row's source, a group's dashboard, a step's log, the row's document
+  // at the row, or a place above it (docs/dev/chips.md § Clicks).
   const el = chipAt(e);
   const chip = el ? chipOf(el) : null;
   if (!chip) return;
   e.stopImmediatePropagation();
   const data = rowData(args.row);
-  if (chip.ref.kind === "document" && data) {
+  if (chip.ref.kind === "document" && data && isRowDocument(chip.ref.uri, data)) {
     pickAndOpen(data);
     return;
   }

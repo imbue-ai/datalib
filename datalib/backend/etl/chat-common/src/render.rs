@@ -6,8 +6,8 @@ use std::collections::HashMap;
 
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::edges::{EdgeKind, EdgeRow};
-use datalib_schema::filings::FilingRow;
 use datalib_schema::kinds::Kind;
+use datalib_schema::node_filings::FilingRow;
 use datalib_schema::sections::{AddressRole, Addressee, ItemForm, Reaction};
 
 /// Default `upstream_entity_kind` for a chat/thread-level row — the
@@ -73,7 +73,7 @@ pub const ENTITY_KIND_CONVERSATION: &str = "conversation";
 /// v32: kinds in Title Case; a chat's name is kept to one line.
 /// v33: a name the cut shortened keeps its whole line as the front
 /// matter's `title`.
-pub const LAYOUT_VERSION: u32 = 33;
+pub const LAYOUT_VERSION: u32 = 34;
 
 /// What every chat-common provider declares through
 /// `RenderProcessor::render_params`, merged with its own knobs: the
@@ -94,7 +94,7 @@ pub fn layout_params_with(own: serde_json::Value) -> serde_json::Value {
 }
 
 use anyhow::{Context, Result};
-use datalib_etl::blob_cas::BlobBundle;
+use datalib_etl::blob_cas::{BlobBundle, Held};
 use datalib_etl::progress::Progress;
 use datalib_etl::remote_media::Text;
 use datalib_etl_render::grid_index::RenderedDocument;
@@ -102,9 +102,10 @@ use datalib_etl_render::item::{self, Item};
 use datalib_etl_render::message::{chip_link, timestamp_html};
 use datalib_etl_render::section::{msg_class, Section};
 use datalib_etl_render::title::{first_line, first_line_name, Title};
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
+use datalib_schema::row_images::{PartOf, RowImage};
 use datalib_schema::row_people::{PersonRole, RowPerson};
 use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
 
@@ -139,19 +140,19 @@ pub enum TextFormat {
 pub struct RenderProfile {
     /// The value of the markdown's `provider:` frontmatter key.
     pub provider: Provider,
-    /// The `source_label` column on every grid_row this provider
+    /// The `source_label` column on every datalib_node this provider
     /// emits. Beeper sets this to a composite like `"Beeper:Signal"`;
     /// Signal/WhatsApp set it to plain `"Signal"` / `"WhatsApp"`.
     pub source_label: String,
-    /// Discriminator for chat-level grid_rows (e.g. `"Signal Chat"`,
+    /// Discriminator for chat-level datalib_nodes (e.g. `"Signal Chat"`,
     /// `"WhatsApp Chat"`, `"Beeper Signal Chat"`).
     pub chat_kind: Kind,
-    /// Discriminator for message-level grid_rows.
+    /// Discriminator for message-level datalib_nodes.
     pub message_kind: Kind,
-    /// Discriminator for reaction-level grid_rows. Reactions get their
+    /// Discriminator for reaction-level datalib_nodes. Reactions get their
     /// own rows so search can find them by emoji content.
     pub reaction_kind: Kind,
-    /// `grid_rows.upstream_entity_kind` for this profile's chat-level
+    /// `datalib_nodes.upstream_entity_kind` for this profile's chat-level
     /// rows — the `entity_kind` component of the `datalib_id` recipe
     /// that minted their `uuid`.
     pub chat_entity_kind: &'static str,
@@ -162,7 +163,7 @@ pub struct RenderProfile {
     pub stamp_precision: RecordStampPrecision,
     /// Each provider bumps its own render version when its render
     /// layer changes meaningfully (column changes, item-shape changes,
-    /// new field on grid_rows). The chat-common renderer stamps this
+    /// new field on datalib_nodes). The chat-common renderer stamps this
     /// into the store so a re-run knows to invalidate stale docs.
     pub render_version: u32,
     /// What every item's `text` is.
@@ -280,6 +281,17 @@ impl<'a> ChatRenderer<'a> {
     }
 
     pub fn render_chat(&mut self, chat: &NormalizedChat, bundle: &BlobBundle) -> Result<()> {
+        self.render_chat_carrying(chat, bundle, &[])
+    }
+
+    /// [`ChatRenderer::render_chat`], each message carrying the files
+    /// `carried` names besides its attachments.
+    pub fn render_chat_carrying(
+        &mut self,
+        chat: &NormalizedChat,
+        bundle: &BlobBundle,
+        carried: &[Carried],
+    ) -> Result<()> {
         self.summary.render_units.push(RenderUnit {
             key: chat.id.clone(),
             inputs: chat.inputs.clone(),
@@ -294,6 +306,7 @@ impl<'a> ChatRenderer<'a> {
                 &Files {
                     step: self.blob_step,
                     bundle,
+                    carried,
                 },
                 &mut *self.on_doc_complete,
             )?;
@@ -434,11 +447,12 @@ fn render_one(
     };
 
     let mut problems: Vec<ProblemRow> = Vec::new();
-    let mut rows = build_grid_rows(profile, chat, doc, &chat_title, source_id, &mut problems);
+    let mut rows = build_datalib_nodes(profile, chat, doc, &chat_title, source_id, &mut problems);
     put_people_and_terms(chat, doc, &mut rows);
     let tree = tree_of(profile, chat, doc, source_id);
-    place_rows(&mut rows, &doc.document_uuid, &tree);
+    place_rows(&mut rows, doc, &tree);
     let edges = reply_edges(doc);
+    let images = carried_images(doc, files, &rows);
 
     let items_rendered = doc
         .items
@@ -459,9 +473,9 @@ fn render_one(
         front: front(profile, chat, doc),
         edges,
         contact: None,
-        data_nodes: tree.data_nodes,
         filings: tree.filings,
         photos: Vec::new(),
+        images,
         problems,
     })
     .with_context(|| format!("on_doc_complete {}", doc.document_uuid))?;
@@ -474,6 +488,16 @@ fn render_one(
 struct Files<'a> {
     step: &'a str,
     bundle: &'a BlobBundle,
+    carried: &'a [Carried],
+}
+
+/// A file a message carries that its attachments do not list: an email's
+/// parts, which its own text links. Named by the `ref_id` the chat's
+/// bundle holds it under.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Carried {
+    pub message_uuid: String,
+    pub ref_id: String,
 }
 
 /// Set each attachment's `href`: its key address where it has a key,
@@ -499,6 +523,60 @@ fn link_attachments(doc: &NormalizedDoc, files: &Files<'_>) -> NormalizedDoc {
             }
         }
     }
+    out
+}
+
+/// The images the document's messages carry, by their attachments and by
+/// what `files` says each carries besides, whose bytes a blob store holds
+/// as a row or as a part of a message it keeps, by the type the store
+/// gives them, each under the message's row.
+fn carried_images(doc: &NormalizedDoc, files: &Files<'_>, rows: &[DatalibNode]) -> Vec<RowImage> {
+    let row_uuids: std::collections::HashSet<&str> = rows.iter().map(|r| r.uuid.as_str()).collect();
+    let mut out: Vec<RowImage> = doc
+        .items
+        .iter()
+        .filter(|item| row_uuids.contains(item.message_uuid.as_str()))
+        .flat_map(|item| {
+            let attached = item.attachments.iter().filter_map(|a| a.ref_id.as_deref());
+            let linked = files
+                .carried
+                .iter()
+                .filter(|c| c.message_uuid == item.message_uuid)
+                .map(|c| c.ref_id.as_str());
+            attached
+                .chain(linked)
+                .filter_map(|ref_id| files.bundle.get(ref_id))
+                .filter(|blob| {
+                    blob.content_type
+                        .as_deref()
+                        .is_some_and(|t| t.starts_with("image/"))
+                })
+                .map(move |blob| {
+                    let (step, part_of) = match &blob.held {
+                        Held::InStore { step } => (step, None),
+                        Held::InMessage {
+                            step,
+                            edge,
+                            message,
+                        } => (
+                            step,
+                            Some(PartOf {
+                                edge: edge.clone(),
+                                message: message.clone(),
+                            }),
+                        ),
+                    };
+                    RowImage {
+                        row_uuid: item.message_uuid.clone(),
+                        blake3: blob.blake3.clone(),
+                        blob_step: step.clone(),
+                        part_of,
+                    }
+                })
+        })
+        .collect();
+    out.sort();
+    out.dedup();
     out
 }
 
@@ -766,7 +844,7 @@ fn render_item(
 
     if item.kind == ItemKind::System {
         // Kept visible as one small line, without dominating the
-        // transcript; left out of the grid row's text (build_grid_rows).
+        // transcript; left out of the grid row's text (build_datalib_nodes).
         let summary = item
             .system_note
             .as_deref()
@@ -826,6 +904,7 @@ fn render_item(
                 handle: r.reactor_handle.as_ref().map(|h| h.as_str().to_string()),
                 shown: no_author_label(&r.reactor_display, r.reactor_kind),
                 count: r.count,
+                image: r.image.clone(),
             })
             .collect(),
         replies: item.replies.map(|r| item::Replies {
@@ -960,20 +1039,18 @@ fn render_attachment(s: &mut String, att: &crate::types::NormalizedAttachment) {
 // Grid rows
 
 #[allow(clippy::too_many_arguments)]
-/// The containers one document of a chat carries, and where its rows sit.
+/// Where one document of a chat sits, and where its rows sit.
 struct Tree {
-    data_nodes: Vec<DataNodeRow>,
+    /// The node the document's own row is: the chat, or the part of it.
+    own: DataNodeRow,
     filings: Vec<FilingRow>,
-    /// Where the document's own row sits.
-    document: Lineage,
     /// Where its messages and reactions sit.
     inside: Lineage,
 }
 
-/// The chat's containers, then the chat, read together and its own place
-/// when nothing above it is one. A document that is part of a chat rather
-/// than all of it, as a sub-agent's transcript is of a session, is a
-/// container inside the chat, read on its own.
+/// The chat under its containers, its own place when nothing above it is
+/// one. A document that is part of a chat rather than all of it, as a
+/// sub-agent's transcript is of a session, sits inside the chat.
 fn tree_of(
     profile: &RenderProfile,
     chat: &NormalizedChat,
@@ -981,22 +1058,9 @@ fn tree_of(
     source_id: &str,
 ) -> Tree {
     let md = &doc.document_uuid;
-    let mut data_nodes = Vec::with_capacity(chat.containers.len() + 2);
-    let mut at = Lineage::top();
-    for container in &chat.containers {
-        let node = DataNodeRow {
-            owner_uuid: md.clone(),
-            ..container.clone()
-        }
-        .under(&at);
-        at = at.below(&node);
-        if !container.owns_itself() {
-            data_nodes.push(node);
-        }
-    }
-    let mut chat_node = DataNodeRow::new(md, &chat.chat_uuid, source_id, profile.chat_kind)
-        .named(Some(chat_name(chat)))
-        .read_together();
+    let at = below_all(&chat.containers);
+    let mut chat_node = DataNodeRow::new(&chat.chat_uuid, source_id, profile.chat_kind)
+        .named(Some(chat_name(chat)));
     // A chat is a place when nothing above it is one, and when a key finds
     // its kind by name: a Claude project's page, in its organization.
     if profile.chat_kind.key().is_some() || !chat.containers.iter().any(|c| c.is_place) {
@@ -1015,32 +1079,33 @@ fn tree_of(
     chat_node.upstream_account = chat.upstream_account.clone();
     let chat_node = chat_node.under(&at);
     let in_chat = at.below(&chat_node);
-    data_nodes.push(chat_node);
-    let filings = filed(chat, md, &mut data_nodes);
     if *md == chat.chat_uuid {
         return Tree {
-            data_nodes,
-            filings,
-            document: at,
+            own: chat_node,
+            filings: filed(chat, md),
             inside: in_chat,
         };
     }
-    let mut part = DataNodeRow::new(md, md, source_id, profile.chat_kind)
-        .named(Some(chat_name(chat)))
-        .read_together();
+    let mut part = DataNodeRow::new(md, source_id, profile.chat_kind).named(Some(chat_name(chat)));
     let (kind, id) = upstream_of(profile, chat, doc);
     part.upstream_entity_kind = Some(kind);
     part.upstream_id = id;
     part.upstream_account = chat.upstream_account.clone();
     let part = part.under(&in_chat);
     let inside = in_chat.below(&part);
-    data_nodes.push(part);
     Tree {
-        data_nodes,
-        filings,
-        document: in_chat,
+        own: part,
+        filings: filed(chat, md),
         inside,
     }
+}
+
+/// Where a node under the last of `path` sits, each of the path under the
+/// one before it.
+fn below_all(path: &[DataNodeRow]) -> Lineage {
+    path.iter().fold(Lineage::top(), |at, node| {
+        at.below(&node.clone().under(&at))
+    })
 }
 
 /// What a document's own row and its node say it is upstream: the part of
@@ -1060,42 +1125,38 @@ fn upstream_of(
 }
 
 /// The chat filed under the last container of each path in
-/// `chat.filed_under`, and each container of every path added to `data_nodes`
-/// once, in its place, but one that owns itself.
-fn filed(chat: &NormalizedChat, md: &str, data_nodes: &mut Vec<DataNodeRow>) -> Vec<FilingRow> {
-    let mut filings = Vec::with_capacity(chat.filed_under.len());
-    for path in &chat.filed_under {
-        let mut at = Lineage::top();
-        for container in path {
-            let node = DataNodeRow {
-                owner_uuid: md.to_string(),
-                ..container.clone()
-            }
-            .under(&at);
-            at = at.below(&node);
-            if !container.owns_itself() && !data_nodes.iter().any(|n| n.uuid == node.uuid) {
-                data_nodes.push(node);
-            }
-        }
-        if let Some(under) = &at.parent_uuid {
-            filings.push(FilingRow::new(md, &chat.chat_uuid, under));
-        }
-    }
-    filings
+/// `chat.filed_under`.
+fn filed(chat: &NormalizedChat, md: &str) -> Vec<FilingRow> {
+    chat.filed_under
+        .iter()
+        .filter_map(|path| below_all(path).parent_uuid)
+        .map(|under| FilingRow::new(md, &chat.chat_uuid, under))
+        .collect()
 }
 
-/// The document's own row where the document sits; every other row, a
-/// message or a reaction, inside it.
-fn place_rows(rows: &mut [GridRow], document_uuid: &str, tree: &Tree) {
+/// The document's own row where the document sits; every message inside
+/// it, and a reaction under its message. A reaction to a message the
+/// mirror does not hold sits inside the document as a message does.
+fn place_rows(rows: &mut [DatalibNode], doc: &NormalizedDoc, tree: &Tree) {
+    let reacted_to: std::collections::HashMap<&str, &str> = doc
+        .items
+        .iter()
+        .flat_map(|i| {
+            i.reactions
+                .iter()
+                .map(|r| (r.reaction_uuid.as_str(), i.message_uuid.as_str()))
+        })
+        .collect();
     for row in rows {
-        let at = if row.uuid == document_uuid {
-            &tree.document
-        } else {
-            &tree.inside
+        if row.uuid == doc.document_uuid {
+            row.set_node(&tree.own);
+            continue;
+        }
+        row.parent_uuid = match reacted_to.get(row.uuid.as_str()) {
+            Some(message) => Some(message.to_string()),
+            None => tree.inside.parent_uuid.clone(),
         };
-        row.parent_uuid = at.parent_uuid.clone();
-        row.read_uuid = at.read_uuid.clone();
-        row.place_uuid = at.place_uuid.clone();
+        row.place_uuid = tree.inside.place_uuid.clone();
     }
 }
 
@@ -1122,15 +1183,15 @@ fn reply_edges(doc: &NormalizedDoc) -> Vec<EdgeRow> {
         .collect()
 }
 
-fn build_grid_rows(
+fn build_datalib_nodes(
     profile: &RenderProfile,
     chat: &NormalizedChat,
     doc: &NormalizedDoc,
     chat_title: &str,
     source_id: &str,
     problems: &mut Vec<ProblemRow>,
-) -> Vec<GridRow> {
-    let mut rows: Vec<GridRow> = Vec::with_capacity(1 + doc.items.len());
+) -> Vec<DatalibNode> {
+    let mut rows: Vec<DatalibNode> = Vec::with_capacity(1 + doc.items.len());
 
     // The document row brackets the render unit: created at the earliest
     // *real* stamp in it, modified at the latest — a reaction counts, it
@@ -1165,7 +1226,7 @@ fn build_grid_rows(
     let bodies: Vec<String> = doc.items.iter().map(message_body).collect();
 
     rows.extend(
-        GridRow::builder()
+        DatalibNode::builder()
             .uuid(doc.document_uuid.clone())
             .provider(profile.provider)
             .kind(profile.chat_kind)
@@ -1223,7 +1284,7 @@ fn build_grid_rows(
             )
         }));
         rows.extend(
-            GridRow::builder()
+            DatalibNode::builder()
                 .uuid(item.message_uuid.clone())
                 .provider(profile.provider)
                 // Per-item role override (ChatGPT/Claude) or the profile default.
@@ -1276,7 +1337,7 @@ fn build_grid_rows(
 /// it showed beside each, as its row's `people`, and where it is filed as
 /// its search terms. The document's own row names who the conversation is
 /// with as its people, and who took part as its terms.
-fn put_people_and_terms(chat: &NormalizedChat, doc: &NormalizedDoc, rows: &mut [GridRow]) {
+fn put_people_and_terms(chat: &NormalizedChat, doc: &NormalizedDoc, rows: &mut [DatalibNode]) {
     let participants = {
         let kept: std::collections::HashSet<&str> = rows.iter().map(|r| r.uuid.as_str()).collect();
         participants(doc, &kept)
@@ -1438,8 +1499,8 @@ fn reaction_row(
     r: &crate::types::NormalizedReaction,
     source_id: &str,
     problems: &mut Vec<ProblemRow>,
-) -> Option<GridRow> {
-    GridRow::builder()
+) -> Option<DatalibNode> {
+    DatalibNode::builder()
         .uuid(r.reaction_uuid.clone())
         .provider(profile.provider)
         .kind(profile.reaction_kind)
@@ -1569,9 +1630,9 @@ mod tests {
             .collect()
     }
 
-    fn rows_of(profile: &RenderProfile, chat: &NormalizedChat) -> Vec<GridRow> {
+    fn rows_of(profile: &RenderProfile, chat: &NormalizedChat) -> Vec<DatalibNode> {
         let mut problems = Vec::new();
-        let rows = build_grid_rows(
+        let rows = build_datalib_nodes(
             profile,
             chat,
             &chat.render_units[0],
@@ -1622,6 +1683,7 @@ mod tests {
                         reactor_kind: AuthorKind::Named,
                         reactor_display: "Will Riker".to_string(),
                         emoji: "🫡".to_string(),
+                        image: None,
                         date_ms: Some(12442118410000),
                         source_ref: None,
                     }],
@@ -1647,54 +1709,58 @@ mod tests {
         chat
     }
 
-    /// A chat with nothing above it is read together and is its own place;
-    /// its messages and reactions sit in it, and its own row at the top.
+    /// A chat with nothing above it is its own place; its messages sit in
+    /// it, each reaction under its message, and its own row at the top.
     #[test]
-    fn a_chat_alone_is_read_together_and_its_own_place() {
+    fn a_chat_alone_is_its_own_place() {
         let chat = whole(mk_chat());
         let doc = &chat.render_units[0];
         let tree = tree_of(&test_profile(), &chat, doc, "src");
-        let [node] = tree.data_nodes.as_slice() else {
-            panic!("{:?}", tree.data_nodes)
-        };
+        let node = &tree.own;
         assert_eq!(node.uuid, chat.chat_uuid);
-        assert_eq!(node.owner_uuid, doc.document_uuid);
-        assert!(node.read_together && node.is_place, "{node:?}");
+        assert!(node.is_place, "{node:?}");
         assert_eq!(node.parent_uuid, None);
         assert_eq!(node.upstream_id.as_deref(), Some("bridge-crew@g.us"));
 
         let mut rows = rows_of(&test_profile(), &chat);
-        place_rows(&mut rows, &doc.document_uuid, &tree);
+        place_rows(&mut rows, doc, &tree);
         let chat_id = Some(chat.chat_uuid.clone());
+        let mut reactions_placed = 0;
         for row in &rows {
             if row.uuid == chat.chat_uuid {
                 assert_eq!(row.parent_uuid, None, "{row:?}");
+                assert!(row.is_place, "{row:?}");
             } else {
+                let reacted_to = doc
+                    .items
+                    .iter()
+                    .find(|i| i.reactions.iter().any(|r| r.reaction_uuid == row.uuid))
+                    .map(|i| i.message_uuid.clone());
                 assert_eq!(
-                    (&row.parent_uuid, &row.read_uuid, &row.place_uuid),
-                    (&chat_id, &chat_id, &chat_id),
+                    (&row.parent_uuid, &row.place_uuid),
+                    (&reacted_to.clone().or(chat_id.clone()), &chat_id),
                     "{}",
                     row.uuid
                 );
+                reactions_placed += usize::from(reacted_to.is_some());
             }
         }
+        assert_eq!(reactions_placed, 1);
     }
 
     /// A Slack thread sits in its channel: the channel is the place, so the
-    /// thread is not one, and each container carries the document's id.
+    /// thread is not one.
     #[test]
     fn a_chat_under_a_place_sits_in_it() {
         let mut chat = whole(mk_chat());
         chat.containers = vec![
             DataNodeRow::new(
-                "",
                 "workspace",
                 "src",
                 datalib_schema::kinds::Kind::new("Slack Workspace"),
             )
             .place(),
             DataNodeRow::new(
-                "",
                 "channel",
                 "src",
                 datalib_schema::kinds::Kind::new("Slack Channel"),
@@ -1703,47 +1769,30 @@ mod tests {
         ];
         let doc = &chat.render_units[0];
         let tree = tree_of(&test_profile(), &chat, doc, "src");
-        let parents: Vec<_> = tree
-            .data_nodes
-            .iter()
-            .map(|n| (n.uuid.as_str(), n.parent_uuid.as_deref(), n.is_place))
-            .collect();
+        let own = &tree.own;
         assert_eq!(
-            parents,
-            [
-                ("workspace", None, true),
-                ("channel", Some("workspace"), true),
-                (chat.chat_uuid.as_str(), Some("channel"), false),
-            ]
+            (own.parent_uuid.as_deref(), own.is_place),
+            (Some("channel"), false)
         );
-        assert!(tree
-            .data_nodes
-            .iter()
-            .all(|n| n.owner_uuid == doc.document_uuid));
         assert_eq!(tree.inside.place_uuid.as_deref(), Some("channel"));
         assert_eq!(
-            tree.inside.read_uuid.as_deref(),
+            tree.inside.parent_uuid.as_deref(),
             Some(chat.chat_uuid.as_str())
         );
     }
 
     /// A document that is part of a chat, as a sub-agent's transcript is of
-    /// its session, is a container inside the chat, read on its own.
+    /// its session, sits inside the chat and holds its own rows.
     #[test]
-    fn a_document_that_is_part_of_a_chat_is_read_on_its_own() {
+    fn a_document_that_is_part_of_a_chat_sits_inside_it() {
         let chat = mk_chat();
         let doc = &chat.render_units[0];
         let tree = tree_of(&test_profile(), &chat, doc, "src");
-        let part = tree.data_nodes.last().unwrap();
+        let part = &tree.own;
         assert_eq!(part.uuid, doc.document_uuid);
         assert_eq!(part.parent_uuid.as_deref(), Some(chat.chat_uuid.as_str()));
-        assert!(part.read_together);
         assert_eq!(
-            tree.document.parent_uuid.as_deref(),
-            Some(chat.chat_uuid.as_str())
-        );
-        assert_eq!(
-            tree.inside.read_uuid.as_deref(),
+            tree.inside.parent_uuid.as_deref(),
             Some(doc.document_uuid.as_str())
         );
         assert_eq!(
@@ -1752,63 +1801,21 @@ mod tests {
         );
     }
 
-    /// A document's own row and the node of its uuid are one row of the
-    /// grid index, which refuses the document when they differ. A chat with
-    /// no upstream id, and a document that is part of a chat, once gave
-    /// their node no upstream kind and no name.
-    #[test]
-    fn a_documents_own_node_says_what_its_row_says() {
-        let mut chats = vec![mk_chat(), whole(mk_chat())];
-        for at in 0..2 {
-            let mut unnamed = chats[at].clone();
-            unnamed.external_id = None;
-            chats.push(unnamed);
-        }
-        let mut docs = Vec::new();
-        render_all(
-            &test_profile(),
-            &chats,
-            "test",
-            "test/ingest",
-            &HashMap::new(),
-            &Progress::noop(),
-            &mut |doc| {
-                docs.push(doc);
-                Ok(())
-            },
-        )
-        .unwrap();
-        assert_eq!(docs.len(), 4);
-        let differ: Vec<_> = docs
-            .iter()
-            .filter_map(|doc| {
-                let row = doc.rows.iter().find(|r| r.uuid == doc.document_uuid);
-                let node = doc.data_nodes.iter().find(|n| n.uuid == doc.document_uuid);
-                node.unwrap().differs_from(row.unwrap())
-            })
-            // The store gives a node with no order of its own its row's.
-            .filter(|d| d.column != "sort_key")
-            .collect();
-        assert_eq!(differ, Vec::new());
-    }
-
-    /// An email thread is filed under each of its labels; a nested label
-    /// brings its parents, and two labels under one parent carry it once.
+    /// An email thread is filed under each of its labels, a nested label
+    /// by the label itself and not its parents.
     #[test]
     fn a_chat_is_filed_under_the_last_container_of_each_path() {
         let mut chat = whole(mk_chat());
         let work =
-            DataNodeRow::new("", "work", "src", datalib_schema::kinds::Kind::new("Label")).place();
+            DataNodeRow::new("work", "src", datalib_schema::kinds::Kind::new("Label")).place();
         chat.filed_under = vec![
             vec![
                 work.clone(),
-                DataNodeRow::new("", "acme", "src", datalib_schema::kinds::Kind::new("Label"))
-                    .place(),
+                DataNodeRow::new("acme", "src", datalib_schema::kinds::Kind::new("Label")).place(),
             ],
             vec![
                 work,
-                DataNodeRow::new("", "zeta", "src", datalib_schema::kinds::Kind::new("Label"))
-                    .place(),
+                DataNodeRow::new("zeta", "src", datalib_schema::kinds::Kind::new("Label")).place(),
             ],
         ];
         let doc = &chat.render_units[0];
@@ -1816,86 +1823,22 @@ mod tests {
         let under: Vec<_> = tree.filings.iter().map(|f| f.under_uuid.as_str()).collect();
         assert_eq!(under, ["acme", "zeta"]);
         assert!(tree.filings.iter().all(|f| f.node_uuid == chat.chat_uuid));
-        let labels: Vec<_> = tree
-            .data_nodes
-            .iter()
-            .filter(|n| n.kind == "Label")
-            .map(|n| (n.uuid.as_str(), n.parent_uuid.as_deref()))
-            .collect();
-        assert_eq!(
-            labels,
-            [
-                ("work", None),
-                ("acme", Some("work")),
-                ("zeta", Some("work"))
-            ]
-        );
     }
 
-    /// The containers and filings a provider names reach the document
-    /// `render_all` hands on: a copy of the chat made on the way, to clean
-    /// its names, once dropped them both.
+    /// Where a provider says a chat sits and what it is filed under reach
+    /// the document `render_all` hands on: a copy of the chat made on the
+    /// way, to clean its names, once dropped them both.
     #[test]
-    fn a_rendered_document_carries_the_containers_its_chat_names() {
-        let mut chat = whole(mk_chat());
-        chat.containers = vec![DataNodeRow::new(
-            "",
-            "channel",
-            "src",
-            datalib_schema::kinds::Kind::new("Slack Channel"),
-        )
-        .place()];
-        chat.filed_under = vec![vec![DataNodeRow::new(
-            "",
-            "label",
-            "src",
-            datalib_schema::kinds::Kind::new("Label"),
-        )
-        .place()]];
-        let mut docs = Vec::new();
-        render_all(
-            &test_profile(),
-            &[chat],
-            "test",
-            "test/ingest",
-            &HashMap::new(),
-            &Progress::noop(),
-            &mut |doc| {
-                docs.push(doc);
-                Ok(())
-            },
-        )
-        .unwrap();
-        let uuids: Vec<_> = docs[0].data_nodes.iter().map(|n| n.uuid.as_str()).collect();
-        assert!(
-            uuids.contains(&"channel") && uuids.contains(&"label"),
-            "{uuids:?}"
-        );
-        assert_eq!(docs[0].filings.len(), 1);
-    }
-
-    /// A container that owns itself is one its source emits on its own:
-    /// the document carries none of it, and still sits in it and is filed
-    /// under it.
-    #[test]
-    fn a_document_carries_no_container_that_owns_itself() {
+    fn a_rendered_document_sits_and_is_filed_where_its_chat_says() {
         let mut chat = whole(mk_chat());
         let account = DataNodeRow::new(
-            "",
             "account",
             "src",
             datalib_schema::kinds::Kind::new("Account"),
         )
-        .place()
-        .owning_itself();
-        let label = DataNodeRow::new(
-            "",
-            "label",
-            "src",
-            datalib_schema::kinds::Kind::new("Label"),
-        )
-        .place()
-        .owning_itself();
+        .place();
+        let label =
+            DataNodeRow::new("label", "src", datalib_schema::kinds::Kind::new("Label")).place();
         chat.containers = vec![account.clone()];
         chat.filed_under = vec![vec![account, label]];
         let mut docs = Vec::new();
@@ -1913,10 +1856,13 @@ mod tests {
         )
         .unwrap();
         let doc = &docs[0];
-        let uuids: Vec<_> = doc.data_nodes.iter().map(|n| n.uuid.as_str()).collect();
-        assert_eq!(uuids, [doc.document_uuid.as_str()], "its own node alone");
-        assert_eq!(doc.data_nodes[0].parent_uuid.as_deref(), Some("account"));
-        assert_eq!(doc.data_nodes[0].place_uuid.as_deref(), Some("account"));
+        let own = doc
+            .rows
+            .iter()
+            .find(|r| r.uuid == doc.document_uuid)
+            .unwrap();
+        assert_eq!(own.parent_uuid.as_deref(), Some("account"));
+        assert_eq!(own.place_uuid.as_deref(), Some("account"));
         let unders: Vec<_> = doc.filings.iter().map(|f| f.under_uuid.as_str()).collect();
         assert_eq!(unders, ["label"]);
     }
@@ -2305,7 +2251,7 @@ mod tests {
         chat.render_units[0].items[0].message_uuid = String::new();
 
         let mut problems = Vec::new();
-        let rows = build_grid_rows(
+        let rows = build_datalib_nodes(
             &profile,
             &chat,
             &chat.render_units[0],
@@ -2333,7 +2279,7 @@ mod tests {
         let p = &problems[0];
         assert_eq!(p.outcome, Outcome::Dropped);
         assert_eq!(p.severity, Severity::Error);
-        assert_eq!(p.stage, Stage::GridRow);
+        assert_eq!(p.stage, Stage::DatalibNode);
         assert_eq!(p.source_id, "test_source");
         assert_eq!(
             p.scope_key, chat.render_units[0].document_uuid,
@@ -2371,7 +2317,7 @@ mod tests {
         assert_eq!(ms, None);
         assert_eq!(item.problems.len(), 1);
         let mut problems = Vec::new();
-        build_grid_rows(
+        build_datalib_nodes(
             &profile,
             &chat,
             &chat.render_units[0],
@@ -2413,7 +2359,7 @@ mod tests {
         chat.render_units[0].items[0].message_uuid = String::new();
         let mut a = Vec::new();
         let mut b = Vec::new();
-        build_grid_rows(
+        build_datalib_nodes(
             &profile,
             &chat,
             &chat.render_units[0],
@@ -2421,7 +2367,7 @@ mod tests {
             "test_source",
             &mut a,
         );
-        build_grid_rows(
+        build_datalib_nodes(
             &profile,
             &chat,
             &chat.render_units[0],
@@ -2708,7 +2654,8 @@ mod tests {
         let rows = rows_of(&profile, &chat);
         assert!(
             rows.iter()
-                .any(|r| r.body_hash_blake3 == datalib_schema::grid_rows::body_hash_blake3(&typed)),
+                .any(|r| r.body_hash_blake3
+                    == datalib_schema::datalib_nodes::body_hash_blake3(&typed)),
             "the grid's text is the text as typed"
         );
     }
@@ -2770,7 +2717,8 @@ mod tests {
             docs[0]
                 .rows
                 .iter()
-                .any(|r| r.body_hash_blake3 == datalib_schema::grid_rows::body_hash_blake3(typed)),
+                .any(|r| r.body_hash_blake3
+                    == datalib_schema::datalib_nodes::body_hash_blake3(typed)),
             "the grid's text is the text as typed"
         );
     }
@@ -2793,6 +2741,7 @@ mod tests {
                 reactor_kind: AuthorKind::Named,
                 reactor_display: "Will Riker".to_string(),
                 emoji: "\u{1fae1}".to_string(),
+                image: None,
                 // Ten seconds after the message, which only the long
                 // form is precise enough to say.
                 date_ms: Some(12442118410000),
@@ -3153,6 +3102,7 @@ mod tests {
                 &Files {
                     step: "enterprise/ingest",
                     bundle: blobs,
+                    carried: &[],
                 },
             );
             join(&render_markdown(&test_profile(), &chat, &doc, "Test"))
@@ -3197,6 +3147,7 @@ mod tests {
             &Files {
                 step: "enterprise/ingest",
                 bundle: &blobs,
+                carried: &[],
             },
         );
 
@@ -3204,6 +3155,153 @@ mod tests {
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert_eq!(problems[0].reason, Reason::BlobMissing);
         assert_eq!(problems[0].sample, "away-team-scan.png");
+    }
+
+    /// The images a message carries are its document's, under the
+    /// message's row, by the type the blob store gives them, a part of a
+    /// stored message among them: a file that is no image and one whose
+    /// bytes are not held are not.
+    #[test]
+    fn a_message_carries_its_held_images() {
+        let mut chat = mk_chat();
+        let attachment = |name: &str, ref_id: &str| NormalizedAttachment {
+            href: None,
+            file_name: Some(name.to_string()),
+            mime_type: None,
+            byte_len: None,
+            source_url: None,
+            ref_id: Some(ref_id.to_string()),
+            key: None,
+        };
+        chat.render_units[0].items[0].attachments = vec![
+            attachment("nebula.png", "nebula"),
+            attachment("nebula-again.png", "nebula-again"),
+            attachment("orders.pdf", "orders"),
+            attachment("not-yet.png", "not-yet"),
+            attachment("in-a-message.png", "part"),
+        ];
+        let step = "enterprise/ingest";
+        let mut blobs = BlobBundle::default();
+        let png = b"\x89PNG\r\n\x1a\n nebula".to_vec();
+        blobs.add_stored_with_bytes("nebula", step, png.clone(), Some("image/png".into()));
+        blobs.add_stored_with_bytes("nebula-again", step, png.clone(), Some("image/png".into()));
+        blobs.add_stored_with_bytes(
+            "orders",
+            step,
+            b"%PDF-".to_vec(),
+            Some("application/pdf".into()),
+        );
+        blobs.add_stored_with_bytes(
+            "eml",
+            step,
+            b"Subject: x".to_vec(),
+            Some("message/rfc822".into()),
+        );
+        let message = blobs.get("eml").unwrap().clone();
+        let nebula = blobs.get("nebula").unwrap().blake3.clone();
+        let part = datalib_etl::blob_cas::Described {
+            blake3: "f".repeat(64),
+            byte_len: 9,
+            content_type: Some("image/png".into()),
+        };
+        assert!(blobs.add_part("part", &message, ("email_blobs", "eml"), part, None));
+        let mut docs = Vec::new();
+        render_all(
+            &test_profile(),
+            &[chat],
+            "test",
+            step,
+            &HashMap::from([("100".to_string(), blobs)]),
+            &Progress::noop(),
+            &mut |doc| {
+                docs.push(doc);
+                Ok(())
+            },
+        )
+        .unwrap();
+        let row = "33333333-3333-3333-3333-333333333333".to_string();
+        assert_eq!(
+            docs[0].images,
+            [
+                RowImage {
+                    row_uuid: row.clone(),
+                    blake3: nebula,
+                    blob_step: step.to_string(),
+                    part_of: None,
+                },
+                RowImage {
+                    row_uuid: row,
+                    blake3: "f".repeat(64),
+                    blob_step: step.to_string(),
+                    part_of: Some(PartOf {
+                        edge: "email_blobs".into(),
+                        message: "eml".into(),
+                    }),
+                },
+            ]
+        );
+    }
+
+    /// Guards the email's way in: a part its text links, which no
+    /// attachment lists, is carried by the message it is said to be
+    /// carried by, and by no other.
+    #[test]
+    fn a_message_carries_the_parts_it_is_said_to() {
+        let chat = mk_chat();
+        let step = "mail/ingest";
+        let mut blobs = BlobBundle::default();
+        blobs.add_stored_with_bytes(
+            "eml",
+            step,
+            b"Subject: x".to_vec(),
+            Some("message/rfc822".into()),
+        );
+        let message = blobs.get("eml").unwrap().clone();
+        let part = |blake3: &str, content_type: &str| datalib_etl::blob_cas::Described {
+            blake3: blake3.repeat(64),
+            byte_len: 9,
+            content_type: Some(content_type.into()),
+        };
+        let key = ("email_blobs", "eml");
+        assert!(blobs.add_part("inline:a", &message, key, part("a", "image/png"), None));
+        assert!(blobs.add_part("inline:b", &message, key, part("b", "text/html"), None));
+        let row = chat.render_units[0].items[0].message_uuid.clone();
+        let carried = |message_uuid: &str, ref_id: &str| Carried {
+            message_uuid: message_uuid.into(),
+            ref_id: ref_id.into(),
+        };
+        let mut docs = Vec::new();
+        let mut keep = |doc| {
+            docs.push(doc);
+            Ok(())
+        };
+        let progress = Progress::noop();
+        let profile = test_profile();
+        let mut renderer = ChatRenderer::new(&profile, "test", step, 1, &progress, &mut keep);
+        renderer
+            .render_chat_carrying(
+                &chat,
+                &blobs,
+                &[
+                    carried(&row, "inline:a"),
+                    carried(&row, "inline:b"),
+                    carried("no-such-message", "inline:a"),
+                ],
+            )
+            .unwrap();
+        drop(renderer);
+        assert_eq!(
+            docs[0].images,
+            [RowImage {
+                row_uuid: row,
+                blake3: "a".repeat(64),
+                blob_step: step.to_string(),
+                part_of: Some(PartOf {
+                    edge: "email_blobs".into(),
+                    message: "eml".into(),
+                }),
+            }]
+        );
     }
 
     /// A version of the conversation the account left is kept, folded
@@ -3285,6 +3383,7 @@ mod tests {
             &Files {
                 step: "enterprise/ingest",
                 bundle: &blobs,
+                carried: &[],
             },
         );
 
@@ -3323,6 +3422,7 @@ mod tests {
             &Files {
                 step: "enterprise/ingest",
                 bundle: &blobs,
+                carried: &[],
             },
         );
 
@@ -3335,7 +3435,7 @@ mod tests {
     }
 
     #[test]
-    fn chat_source_url_surfaces_in_title_and_chat_grid_row() {
+    fn chat_source_url_surfaces_in_title_and_chat_datalib_node() {
         let profile = RenderProfile {
             provider: Provider::Test,
             source_label: "Test".to_string(),
@@ -3484,7 +3584,7 @@ mod tests {
     }
 
     #[test]
-    fn per_message_source_url_surfaces_in_header_and_grid_row() {
+    fn per_message_source_url_surfaces_in_header_and_datalib_node() {
         let profile = RenderProfile {
             provider: Provider::Test,
             source_label: "Test".to_string(),
@@ -3526,7 +3626,7 @@ mod tests {
     }
 
     #[test]
-    fn kind_label_overrides_message_kind_in_grid_row() {
+    fn kind_label_overrides_message_kind_in_datalib_node() {
         let profile = RenderProfile {
             provider: Provider::Test,
             source_label: "Test".to_string(),
@@ -3598,7 +3698,7 @@ mod tests {
     fn chat_row_is_the_document_and_brackets_the_render_unit() {
         let profile = test_profile();
         let rows = rows_of(&profile, &mk_chat());
-        let docs: Vec<&GridRow> = rows.iter().filter(|r| r.is_document).collect();
+        let docs: Vec<&DatalibNode> = rows.iter().filter(|r| r.is_document).collect();
         assert_eq!(docs.len(), 1, "{rows:?}");
         let chat = docs[0];
         assert_eq!(chat.kind, profile.chat_kind);
@@ -3699,6 +3799,7 @@ mod tests {
             reactor_display: display.into(),
             reactor_kind: AuthorKind::Named,
             emoji: "🖖".into(),
+            image: None,
             date_ms: None,
             source_ref: None,
         };

@@ -15,7 +15,7 @@ Parts of this are not novel — the data pipeline aspect shares shape with Flume
 This document describes the principles for the **ingestion (download) side**: how raw data lands on disk, what shape it has at rest, and the operational properties (monitorable, stoppable, resumable, incrementally cheap, verifiable) the download stage aims for. A new provider, table, or transformation should be judged against it, and divergences should be either justified or fixed.
 
 ## Related documents
-The **parse and render stage** — deserializing a stored payload, projecting it to `GridRow` + markdown, its data-quality rules, its incrementality, and the `GridRow.created_at` policy — is [`data_architecture_parse_and_render.md`](data_architecture_parse_and_render.md). The tables render writes into are covered by [`grid_rows.md`](grid_rows.md) and [`edges.md`](edges.md). The practitioner's companion — testing, adding a provider, schema evolution, open questions — is [`data_architecture_ingestion_practices.md`](/docs/dev/data_architecture_ingestion_practices.md). The shared code and its rules — keys, sidecars, the doltlite pool rules, schema changes — are in [`etl/README.md`](/datalib/backend/etl/README.md).
+The **parse and render stage** — deserializing a stored payload, projecting it to `DatalibNode` + markdown, its data-quality rules, its incrementality, and the `DatalibNode.created_at` policy — is [`data_architecture_parse_and_render.md`](data_architecture_parse_and_render.md). The tables render writes into are covered by [`datalib_nodes.md`](datalib_nodes.md) and [`edges.md`](edges.md). The practitioner's companion — testing, adding a provider, schema evolution, open questions — is [`data_architecture_ingestion_practices.md`](/docs/dev/data_architecture_ingestion_practices.md). The shared code and its rules — keys, sidecars, the doltlite pool rules, schema changes — are in [`etl/README.md`](/datalib/backend/etl/README.md).
 
 # General pipeline structure
 
@@ -23,7 +23,7 @@ The pipeline has three stages, each running as a **subprocess step under the `da
 
 1. **Download** — pull from upstream, UPSERT into `<data_root>/<group>/ingest/entities.doltlite_db` (entities) and `<data_root>/<group>/ingest/blobs.sqlite` (a single `cas_objects` table keyed by blake3 hash).
 2. **Render** — derive that source's render store (`<group>/render_markdown/indexed_markdown.doltlite_db`), every document's markdown and rows, from the raw store, deterministically.
-3. **Index** — `unified_grid_and_search_index` reads every source's render store into the one `grid_rows` table the UI's grid reads, and into the keyword search; a source's `embed` step then fills the vectors for search by meaning.
+3. **Index** — `unified_grid_and_search_index` reads every source's render store into the one `datalib_nodes` table the UI's grid reads, and into the keyword search; a source's `embed` step then fills the vectors for search by meaning.
 
 Each provider (data source) is **three** crates at [`datalib/backend/etl/providers/`](/datalib/backend/etl/providers): `datalib_etl_<name>_config` is the config schema (serde structs, nothing else), `datalib_etl_<name>` downloads, and `datalib_etl_<name>_render` renders. The download crate owns its bins, its integration tests, and the sample fixtures the tests run against — keeping sample data next to the code under test serves as documentation of "what this provider's wire format looks like." The split is what keeps the render schema off the download side; see AGENTS.md §"Ingest and render are separate crates".
 
@@ -34,8 +34,8 @@ The per-stage modules within a provider crate form a strict layer with a single 
 upstream → download → render → unified_grid_and_search_index
 ```
 
-- **`download`** owns the bytes-at-rest. It fetches from upstream and persists into `<data_root>/<group>/ingest/entities.doltlite_db`, and nothing else. It must NOT depend on `render`, `datalib_schema::grid_rows::GridRow`, the render store, or the search index. The per-provider `schema_raw.rs` rustdoc deliberately avoids describing how render consumes the tables.
-- **`render`** depends on `download` (it reads the raw store and projects to the normalized POD + `GridRow` shape). `ingest::schema_raw` is part of the contract render consumes. **Render reads only the raw store, never the original source.** Its sole input is `<data_root>/<group>/ingest/` (`RenderCommon::raw_path`); it must never reach back into upstream (the API) or into a file-backed method's `path` (the `.mbox`, the Takeout export, …). Render shows us **what we have captured and internalized**, not what is currently live at the source.
+- **`download`** owns the bytes-at-rest. It fetches from upstream and persists into `<data_root>/<group>/ingest/entities.doltlite_db`, and nothing else. It must NOT depend on `render`, `datalib_schema::datalib_nodes::DatalibNode`, the render store, or the search index. The per-provider `schema_raw.rs` rustdoc deliberately avoids describing how render consumes the tables.
+- **`render`** depends on `download` (it reads the raw store and projects to the normalized POD + `DatalibNode` shape). `ingest::schema_raw` is part of the contract render consumes. **Render reads only the raw store, never the original source.** Its sole input is `<data_root>/<group>/ingest/` (`RenderCommon::raw_path`); it must never reach back into upstream (the API) or into a file-backed method's `path` (the `.mbox`, the Takeout export, …). Render shows us **what we have captured and internalized**, not what is currently live at the source.
 - **`unified_grid_and_search_index`** is provider-agnostic; it lives at [`render/src/grid_index.rs`](/datalib/backend/etl/render/src/grid_index.rs) (`build_grid_index`) and depends on no provider's download or render. Its input contract is the per-source render store, so a new provider needs no index-side change.
 
 Why the discipline matters: download is its own deliverable — a user can run it, stop, inspect the raw store, and have something useful (a backup, or mirror, at the very least) even if render has bugs or hasn't been written yet. Render can then be re-implemented or extended without touching download, and disabling a render path for one provider doesn't disturb that provider's download.
@@ -79,7 +79,7 @@ We lean **heavily** on upstream-provided UUIDs to establish permanent object ide
 - We do **not** use row autoincrement or hashes-of-content as identity for objects. Both break the Ship-of-Theseus property: autoincrement isn't deterministic across re-ingest; content hashes change every time the content does.
 - **Sanctioned divergence: a content-hash id when the export carries no stable field at all.** Facebook's export gives most records — posts, comments, the profile — no `fbid` or any other id, so `facebook` mints `uuidv5(table, canonical JSON)` for those. The cost is named and accepted: an edit to such a record is a delete plus an add in `dolt_diff`, never a modification. Reach for this only after confirming there is no stable field; a synthesized UUIDv5 over stable fields is always preferred.
 - **A raw key is a function of the download, never of the config.** Nothing under `<group>/ingest/` may embed the source's group id, its display name, or anything else from `config.toml` that says *which configured source* fetched the row: two roots that download the same account under different group ids must produce byte-identical raw stores. The raw store is the backup; the config is how we asked for it. What a raw key may embed is what the upstream gave — its own ids (a Matrix event id, a profile URL), a join of them (`{team}#{channel}#{ts}`), the bytes' hash — and nothing in a raw store mints an entity id; the render mints one from the raw key. The one place a configured source belongs in an id is the *rendered* side, where it is a component of every id precisely so two sources can never overlap — [`entity_ids.md`](entity_ids.md) § "The rule". (yolink's `yolink_devices.id` is the device's config *name*, because the ids YoLink issues are secrets; that is config in a raw key, though not the source's identity, and its config doc says renaming re-keys history.)
-- The **projection** side of identity — `GridRow.uuid`, the `upstream_*` backpointers, `source_url`, and the per-provider cross-references the UI links sideways through — is in [`data_architecture_parse_and_render.md`](data_architecture_parse_and_render.md#identity-and-backpointers-are-first-class-in-the-projection).
+- The **projection** side of identity — `DatalibNode.uuid`, the `upstream_*` backpointers, `source_url`, and the per-provider cross-references the UI links sideways through — is in [`data_architecture_parse_and_render.md`](data_architecture_parse_and_render.md#identity-and-backpointers-are-first-class-in-the-projection).
 
 ### `schema_raw.rs`: Per-provider schema layout
 Within each provider crate the bytes-at-rest schema is its own file, deliberately declarations-only: **`providers/<name>/src/ingest/schema_raw.rs`** holds the raw-store schema — the row structs and their table derives ([`etl/macros/README.md`](/datalib/backend/etl/macros/README.md)) or DDL constants, one per table / index / bookkeeping sidecar; any migration ladder; any synthesized-PK recipe functions; and a small `full_ddl()` composer that splices in `dr::bookkeeping_ddl_for(table)` for each entity. **No manipulation code** — `RawDb`, UPSERTs, SELECTs, and parameter binding stay in `ingest/db.rs` and import from `schema_raw`. Opening the `schema_raw.rs` files at the same fixed path answers "what does the world look like at rest?" without opening anything else.
@@ -257,7 +257,7 @@ Two rules follow:
 
 One upstream field moves out of the payload rather than staying in it: whether the person has read something, and on mail whether its thread is muted. It changes often and on its own, so it lives in the store's narrow `read_marks` table (`datalib_etl::read_marks`), still in the same store, and the payload leaves it out (SMS's `read`, Signal's `IncomingMessageDetails.read`).
 
-Corollary: **the raw store is the source of truth; downstream stages are rebakeable.** Anything we render, project to `grid_rows`, or put in the search index can be recomputed from raw without re-touching the network. A provider's `RENDER_VERSION` is the explicit lever for "force a rebake of every document even when payloads are unchanged."
+Corollary: **the raw store is the source of truth; downstream stages are rebakeable.** Anything we render, project to `datalib_nodes`, or put in the search index can be recomputed from raw without re-touching the network. A provider's `RENDER_VERSION` is the explicit lever for "force a rebake of every document even when payloads are unchanged."
 
 ## Verifiable via a reset
 A long chain of incremental syncs can in principle silently drop data (an upstream that doesn't surface a deletion, a cursor that skipped a page on a 5xx, a bug in our delta logic). One check is to empty the store, refetch from scratch, and **let dolt's diff tell you what was missing**.
@@ -499,7 +499,7 @@ it at the level of the things the rows make up. A **diff group**
 (`type = "diff"`, reading `<source>/ingest`, two raw commits under
 `params.diff`) is the source's own render step run at both commits and
 subtracted, written as an ordinary render tree — documents with the
-changes marked, `grid_rows` with `diff_status` set — so everything that
+changes marked, `datalib_nodes` with `diff_status` set — so everything that
 serves a source serves the difference. "Compare two versions…" on a
 Manage row opens its commit history, where one is written; [`config_model.md`](config_model.md) has the
 shape and [parse and render § "Rendering the delta itself"](data_architecture_parse_and_render.md#rendering-the-delta-itself) how it is computed.
@@ -515,7 +515,7 @@ provider, this is one more reason to prefer the full re-read.
 
 ## Timestamps: one clock, no fabrication
 
-What goes in `GridRow.created_at` — the global-ordering policy, the
+What goes in `DatalibNode.created_at` — the global-ordering policy, the
 microsecond-bump recipe for sub-items, no-fabricated-timestamps, and
 which entity kinds legitimately have none — is a projection concern and
 lives in [`data_architecture_parse_and_render.md`](data_architecture_parse_and_render.md#6-timestamps).

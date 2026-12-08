@@ -185,7 +185,7 @@ async fn a_search_reads_only_the_sources_the_grid_holds() {
     let pool = datalib_etl_render::grid_index::open_index(&db)
         .await
         .unwrap();
-    test_sql!("DELETE FROM grid_rows WHERE source_id = ?")
+    test_sql!("DELETE FROM datalib_nodes WHERE source_id = ?")
         .query()
         .bind(&gone)
         .execute(&pool)
@@ -216,8 +216,62 @@ async fn a_search_reads_only_the_sources_the_grid_holds() {
     );
 
     let fresh = index_over(root.path()).await;
-    let near = meaning_ranking(&fresh, &plain).await.unwrap();
+    let near = meaning_ranking(&fresh, &plain).await.unwrap().text;
     assert!(!near.is_empty(), "the other sources answer by meaning");
+}
+
+/// Which ranked documents a query's terms keep, each asked for one node
+/// it keeps: a term still narrows them to the documents holding such a
+/// node, and none drops them all.
+#[tokio::test]
+async fn the_documents_kept_are_those_holding_a_node_the_terms_keep() {
+    let root = fixture_root();
+    let s = index_over(root.path()).await;
+    let hits = word_hits(&s, &parse_query(QUERY)).await.unwrap();
+    let documents: Vec<String> = hits.iter().map(|(d, _)| d.clone()).collect();
+    let source = search(&s, QUERY, None, 1_000, None).await.rows[0]
+        .source_id
+        .clone();
+
+    let db = datalib_runtime::layout::grid_index_db(root.path());
+    let pool = datalib_etl_render::grid_index::open_for_reading(&db)
+        .await
+        .unwrap()
+        .expect("the fixture has a grid index");
+    let of_source: HashSet<String> =
+        test_sql!("SELECT DISTINCT document_uuid FROM datalib_nodes WHERE source_id = ? AND document_uuid IS NOT NULL")
+            .query_scalar()
+            .bind(&source)
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+            .into_iter()
+            .collect();
+    pool.close().await;
+    let expected: HashSet<String> = documents
+        .iter()
+        .filter(|d| of_source.contains(*d))
+        .cloned()
+        .collect();
+    assert!(
+        !expected.is_empty() && expected.len() < documents.len(),
+        "the hits span {source} and others: {} of {}",
+        expected.len(),
+        documents.len()
+    );
+
+    let all = s
+        .repo
+        .documents_kept(&parse_query(""), &documents)
+        .await
+        .unwrap();
+    assert_eq!(all, documents.iter().cloned().collect());
+    let kept = s
+        .repo
+        .documents_kept(&parse_query(&format!("source:{source}")), &documents)
+        .await
+        .unwrap();
+    assert_eq!(kept, expected);
 }
 
 /// `source:` scopes the ranking, not only the rows the grid keeps: a
@@ -550,6 +604,29 @@ async fn a_hit_lands_on_the_message_that_says_it() {
     );
 }
 
+/// Guards the fixture's pictures reaching search: a cat is found among the
+/// pictures first at the two rows that carry spot.png, the TNG cat (the
+/// Discord message that posts it, and the note about Spot), not at the
+/// rows carrying the fixture's other pictures.
+#[tokio::test]
+async fn a_picture_is_found_by_what_it_shows() {
+    const SPOT: [&str; 2] = [
+        "018f343d-8c80-80a0-8cba-2322c2061911",
+        "00000000-0000-848e-824e-8be851f24e1a",
+    ];
+    let root = fixture_root();
+    let s = index_over(root.path()).await;
+    let found = search_part(&s, "a cat", Part::Pictures, 0, 10).await;
+    assert_eq!(search_error(&found), None);
+    let first: HashSet<&str> = found.rows.iter().take(2).map(|r| r.uuid.as_str()).collect();
+    assert_eq!(
+        first,
+        HashSet::from(SPOT),
+        "{:?}",
+        found.rows.iter().map(|r| &r.uuid).collect::<Vec<_>>()
+    );
+}
+
 /// With meaning left out, a search is scoped by `source:` like any other,
 /// and its groups count the same rows its pages list.
 #[tokio::test]
@@ -755,4 +832,74 @@ async fn an_excluded_word_keeps_out_a_document_that_says_it_everywhere() {
         "{} documents that say `enterprise` in every piece came back: {leaked:?}",
         leaked.len()
     );
+}
+
+/// A document is found by its picture: a picture whose vector is the
+/// query's own is the first the pictures' ranking finds, at the picture's
+/// row, and the whole search finds its document; `semantic:off` reads no
+/// picture. The picture is filed after the index first held its vectors,
+/// so it is also read again when the cache moves.
+#[tokio::test]
+async fn a_document_is_found_at_its_picture() {
+    const SEEN: &str = "a lighthouse on a cliff at dusk";
+    let root = fixture_root();
+    let s = index_over(root.path()).await;
+    let before = search_part(&s, SEEN, Part::Pictures, 0, 10).await;
+    assert_eq!(search_error(&before), None);
+    assert!(before.rows.is_empty(), "the fixture holds no picture");
+
+    let words = search_part(&s, QUERY, Part::Words, 0, 1).await;
+    let row = words.rows.first().expect("a row to give a picture");
+    let document = row.document_uuid.clone().expect("a row in a document");
+    let finds_it = |r: &SearchResponse| {
+        r.rows
+            .iter()
+            .any(|r| r.document_uuid.as_deref() == Some(document.as_str()))
+    };
+    assert!(
+        !finds_it(&search(&s, SEEN, None, 50, None).await),
+        "the search finds the document without its picture"
+    );
+    let vector = s.local_embedder.embed(SEEN).unwrap();
+    let images = datalib_search_index::image_key();
+    let cache = datalib_search_index::InferenceCache::open(
+        &datalib_runtime::layout::inference_cache_db(root.path()),
+    )
+    .await
+    .unwrap();
+    cache
+        .put(&images, &[("seen".into(), vector)])
+        .await
+        .unwrap();
+    cache
+        .file_images(
+            &images,
+            &row.source_id,
+            &[datalib_search_index::FiledImage {
+                node_uuid: row.uuid.clone(),
+                picture: "the blob's blake3".into(),
+                document_uuid: document.clone(),
+                render: "a picture".into(),
+                embedded: Ok("seen".into()),
+            }],
+        )
+        .await
+        .unwrap();
+    cache.close().await;
+
+    let pictures = search_part(&s, SEEN, Part::Pictures, 0, 10).await;
+    assert_eq!(search_error(&pictures), None);
+    let found: Vec<(&str, Option<&str>)> = pictures
+        .rows
+        .iter()
+        .map(|r| (r.uuid.as_str(), r.document_uuid.as_deref()))
+        .collect();
+    assert_eq!(found, [(row.uuid.as_str(), Some(document.as_str()))]);
+
+    assert!(
+        finds_it(&search(&s, SEEN, None, 50, None).await),
+        "the fused search lost the picture's document"
+    );
+    let off = search_part(&s, &format!("{SEEN} semantic:off"), Part::Pictures, 0, 10).await;
+    assert!(off.rows.is_empty());
 }

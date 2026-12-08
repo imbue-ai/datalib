@@ -3,23 +3,23 @@ source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_sea
 expression: text
 ---
 Claude Organization "USS Enterprise"  00000000-0000-8614-94ad-3237b89d71eb [place]
-  Project "Stellar Cartography"  00000000-0000-8a01-8633-71325d50b8d7 [read] [place]
+  Project "Stellar Cartography"  00000000-0000-8a01-8633-71325d50b8d7 [document] [place]
     Project Instructions  00000000-0000-83b6-9f47-1ae3beeb6135
     Project Description  00000000-0000-85bc-9aba-534fad04c8f7
     Project Knowledge  00000000-0000-89e2-993c-540ec98e3d72
-  Project "Bridge Operations"  00000000-0000-8c45-a404-118e0e422b6b [read] [place]
+  Project "Bridge Operations"  00000000-0000-8c45-a404-118e0e422b6b [document] [place]
     Project Instructions  0b5016d5-ce80-8168-b935-ee36c832aec7
     Project Description  0b5016d5-ce80-81dc-9685-d9bd0bb507f9
     Project Knowledge  0b5016da-6260-80b0-8a11-3cac310cd7b1
     Project Knowledge  0b501c85-7ec0-88eb-a10d-e04320252785
-    Chat "Klingon Diplomatic Greeting Drafting"  00000000-0000-8184-b70f-0aace9f02d6c [read]
+    Chat "Klingon Diplomatic Greeting Drafting"  00000000-0000-8184-b70f-0aace9f02d6c [document]
       User Input  0b75b540-c500-86b8-b4d6-30f1d383d742
       LLM Thinking  0b75b541-3a30-885a-9dfd-2041e3c3f6f6
       Tool Call  0b75b541-4200-8e23-b3d9-d60b770534e3
       LLM Response  0b75b541-af60-818f-9082-d636105c4a9c
       Tool Result  0b75b541-af60-85fe-a766-abc7e2f3cee4
       User Input  0b75b542-99c0-8310-bcb9-5ca68ee391c2
-  Chat "Senior staff roster"  00000000-0000-8a0f-a11b-e4b95853f4f0 [read]
+  Chat "Senior staff roster"  00000000-0000-8a0f-a11b-e4b95853f4f0 [document]
     User Input  0b75b509-d680-81c1-8e57-f89e96f6a340
     Tool Call  0b75b509-f5c0-802b-ad27-019d4217da5c
     Tool Call  0b75b509-f5c0-815c-bf79-bdf91c7aaa6a
@@ -31,20 +31,13 @@ Claude Organization "USS Enterprise"  00000000-0000-8614-94ad-3237b89d71eb [plac
     Tool Result  0b75b50c-bcb0-813e-947e-7463155f5a2b
     Tool Call  0b75b50c-bcb0-860c-8a1c-1ac59b44471a
     LLM Response  0b75b50c-bcb0-8a31-ba67-66bd98ccee9e
-  Chat "Tricorder Image Diagnostic"  00000000-0000-89b3-8bed-0eecc97d45ce [read]
+  Chat "Tricorder Image Diagnostic"  00000000-0000-89b3-8bed-0eecc97d45ce [document]
     User Input  0b75ba14-bb40-8501-9598-88138f280023
     LLM Response  0b75ba15-6b08-8383-8951-f09944757e19
-  Chat "Borg Encryption Signature Lookup"  00000000-0000-88a2-ab0d-6718dcb64052 [read]
-    User Input  0b75bf56-8e80-86b3-b6bc-65f8d47ee5e9
-    Tool Call  0b75bf56-b590-8fe9-9121-9379373a2571
-    Tool Call  0b75bf57-03b0-8f45-8a72-c3995a07d538
-    Tool Result  0b75bf57-ee10-80b6-b3a5-35a42c423133
-    LLM Response  0b75bf57-ee10-829d-91c5-06f2e0045cbd
-    Tool Result  0b75bf57-ee10-8410-b150-cd2fa6faefec
-  Chat "Poisoned: a message with an unreadable stamp"  00000000-0000-8fda-8a1d-506771450366 [read]
+  Chat "Poisoned: a message with an unreadable stamp"  00000000-0000-8fda-8a1d-506771450366 [document]
     LLM Response  0b75c4b3-d900-82bf-a477-9591b8f289e5
     User Input  0b75c4b3-d900-8b7b-8e0c-d46db3ce97ce
-  Chat "Warp Field Recalibration"  00000000-0000-81ce-8161-7a771ae8bff5 [read]
+  Chat "Warp Field Recalibration"  00000000-0000-81ce-8161-7a771ae8bff5 [document]
     User Input  0b75c9a3-4680-86b2-82cb-16793b644d6b
     Tool Call  0b75c9a3-5a08-8774-a4f0-88f06b979c64
     Tool Result  0b75c9a3-65c0-8cf3-8faa-bfdbd1d74e36
@@ -59,7 +52,7 @@ Claude Organization "USS Enterprise"  00000000-0000-8614-94ad-3237b89d71eb [plac
     Tool Call  0b75c9a5-6960-81e1-92fe-e8dfd3f8beb6
     Tool Result  0b75c9a5-7ce8-82c7-8676-f3a6b8cb7c22
     LLM Response  0b75c9a5-9070-8f81-b330-d956c36e5e05
-  Chat "Holodeck Malfunction Report"  00000000-0000-8c06-8231-9340b6e3de70 [read]
+  Chat "Holodeck Malfunction Report"  00000000-0000-8c06-8231-9340b6e3de70 [document]
     User Input  0b7611f3-3d00-860c-b617-7d38a26b9806
     LLM Thinking  0b7611f3-6410-8b4c-9b53-1c87201ee777
     Tool Call  0b7611f3-6be0-887a-8afa-fc9700525277
@@ -85,3 +78,11 @@ Claude Organization "USS Enterprise"  00000000-0000-8614-94ad-3237b89d71eb [plac
     Tool Result  0b7611f7-fbd8-862d-87a0-46a8d0c8b3cc
     LLM Response  0b7611f8-4610-8780-a026-e85c5efa46c4
     LLM Response  0b7611f8-bb40-8d20-91aa-089d84a4355c
+Claude Organization "Starfleet Academy"  00000000-0000-8de9-8a9f-1ab861dfff03 [place]
+  Chat "Borg Encryption Signature Lookup"  00000000-0000-88a2-ab0d-6718dcb64052 [document]
+    User Input  0b75bf56-8e80-86b3-b6bc-65f8d47ee5e9
+    Tool Call  0b75bf56-b590-8fe9-9121-9379373a2571
+    Tool Call  0b75bf57-03b0-8f45-8a72-c3995a07d538
+    Tool Result  0b75bf57-ee10-80b6-b3a5-35a42c423133
+    LLM Response  0b75bf57-ee10-829d-91c5-06f2e0045cbd
+    Tool Result  0b75bf57-ee10-8410-b150-cd2fa6faefec

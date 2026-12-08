@@ -21,7 +21,9 @@ The eval set is JSON: {"targets": [{"id", "uuid", "document_uuid", "note",
 add "at" (where it sits in its page, 0 to 1) and "region" (a passage copied
 from its page, for a page that is one long section). A row counts as the target when it is the
 target or another row of the same document (same `document_uuid`), since a
-search answers with the message it landed on. An optional "tz" (an IANA
+search answers with the message it landed on. A target marked "exact": true
+counts only when the hit lands on the target itself, for one message of a
+chat too long for the chat to be an answer. An optional "tz" (an IANA
 zone) is the zone the applet runs in, so a bare date in a query
 (`after:2369-04-15`) names the same day wherever the run is. An eval set
 built from a real library is that library's data: keep it beside the
@@ -400,28 +402,27 @@ def ms_since(started: float) -> int:
     return round((time.perf_counter() - started) * 1000)
 
 
-def rank_of(target: dict[str, Any], rows: list[dict[str, Any]]) -> int | None:
+def on_page(target: dict[str, Any], rows: list[dict[str, Any]]) -> int | None:
+    """The rank of the first row on the target's page."""
     for i, r in enumerate(rows, 1):
-        if r["uuid"] == target["uuid"] or (
-            target.get("document_uuid")
-            and r["document_uuid"] == target["document_uuid"]
-        ):
+        if r["uuid"] == target["uuid"] or r["document_uuid"] == target["document_uuid"]:
             return i
     return None
 
 
-DOC = "datalib:doc/"
+def rank_of(target: dict[str, Any], rows: list[dict[str, Any]]) -> int | None:
+    """Where the target ranked: the first row on its page, or for an `exact`
+    target only a row that is the target itself."""
+    if not target.get("exact"):
+        return on_page(target, rows)
+    for i, r in enumerate(rows, 1):
+        if r["uuid"] == target["uuid"]:
+            return i
+    return None
+
+
 SECTION_RE = re.compile(r'data-section-uuid="([^"]+)"')
 WORD_RE = re.compile(r"[a-z0-9]{4,}")
-
-
-def section_of(row: dict[str, Any]) -> str:
-    """The section a row's link opens at (`datalib:doc/<page>#<section>`),
-    else the row itself, for an answer from a build without links."""
-    link = row.get("link") or ""
-    if link.startswith(DOC):
-        return link.partition("#")[2] or row.get("document_uuid") or row["uuid"]
-    return row["uuid"]
 
 
 TAG_RE = re.compile(r"</?[A-Za-z!][^>]*>")
@@ -505,7 +506,7 @@ def landing(
     shown = set(WORD_RE.findall(row["snippet"].lower()))
     out: dict[str, Any] = {"section": None, "off": None}
     if not whole_page:
-        section = section_of(row)
+        section = row["uuid"]
         out["section"] = section == target["uuid"]
         out["off"] = (
             abs(order.index(section) - order.index(target["uuid"]))
@@ -626,8 +627,11 @@ def run(args: argparse.Namespace) -> None:
                         else search(server.get, q, m, args.depth)
                     )
                     a["rank"] = rank_of(t, a.get("rows", []))
-                    if a["rank"]:
-                        a["landing"] = landing(t, a["rows"][a["rank"] - 1], pages)
+                    # An `exact` target missed by a hit on its page still
+                    # says how far off that hit landed.
+                    page_rank = on_page(t, a.get("rows", []))
+                    if page_rank:
+                        a["landing"] = landing(t, a["rows"][page_rank - 1], pages)
                     by_mode[m] = a
                 results.append(
                     {

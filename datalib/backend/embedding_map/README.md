@@ -8,14 +8,14 @@ computation: the `embedding_map` function in `datalib-step`
 result, and the `unified_grid_and_search_index` applet serves it joined to the grid.
 
 ```
-search_* tables + search_index/inference_cache.sqlite + vectors.<n>.f16   each chunk and its vector
+search_* tables + search_index/inference_cache.sqlite + vectors.<model>.<n>.f16   each chunk and its vector
         │  datalib_search_index::read::Held::document_vectors — one unit vector per document
         ▼
 datalib_embedding_map::layout                 this crate
         │
         ▼
 unified_grid_and_search_index/embedding_map/embedding_map.json   document → (x, y), one file
-        │  applets/src/unified_grid_and_search_index/map.rs — joined to grid_rows by document
+        │  applets/src/unified_grid_and_search_index/map.rs — joined to datalib_nodes by document
         ▼
 the map card                                  datalib/ui/src/cards/UmapCard.ce.vue
 ```

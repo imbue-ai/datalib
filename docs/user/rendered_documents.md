@@ -261,13 +261,13 @@ copy.
 ## Other links Datalib writes
 
 A link from one page to another is the other's name,
-`datalib:doc/<document_uuid>`, and one to a node with no page of its own
-(a Notion database, a page this source does not mirror) is
-`datalib:node/<uuid>`. A link to a place inside a page, such as a
-Markdown note's link to a heading of another note, adds the section's
-`data-section-uuid`: `datalib:doc/<document_uuid>#<section>`. Each has an
-address on the library's server, `/name/doc/<document_uuid>` and
-`/name/node/<uuid>`, which opens it in the app, and `GET
+`datalib:node/<document_uuid>`, and so is one to a node with no page of
+its own (a Notion database, a page this source does not mirror). A link
+to a place inside a page, such as a Markdown note's link to a heading of
+another note, names that place's own node, `datalib:node/<uuid>`, whose
+uuid is the section's `data-section-uuid`. Each has an address on the
+library's server, `/name/node/<uuid>`, which opens it in the app: a page
+as its document, a place in a page as the page scrolled to it. `GET
 /applet/unified_grid_and_search_index/doc/{document_uuid}` answers the
 page as JSON.
 

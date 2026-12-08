@@ -43,8 +43,26 @@ pub fn store_path(data_root: &Path) -> PathBuf {
         .join(STORE_FILE)
 }
 
-/// The store is new: its ladder starts at its first shape.
-pub const LADDER: &[Migration] = &[];
+pub const LADDER: &[Migration] = &[Migration {
+    version: 1,
+    name: "every datalib:doc target names its node",
+    apply: |conn| Box::pin(doc_targets_become_nodes(conn)),
+}];
+
+/// Rung 1: a document and each part of it are nodes, named
+/// `datalib:node/<uuid>` like any other; `rules::retarget_retired_docs`
+/// says what that does to each row.
+async fn doc_targets_become_nodes(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    let rows = all_rows_in(&mut *conn).await?;
+    let plan = rules::retarget_retired_docs(rows).map_err(anyhow::Error::msg)?;
+    for uuid in &plan.drop {
+        delete_row(&mut *conn, uuid).await?;
+    }
+    for row in &plan.write {
+        upsert_row(&mut *conn, row).await?;
+    }
+    Ok(())
+}
 
 /// What an annotation says.
 #[derive(
@@ -1027,7 +1045,7 @@ fn no_annotation(uuid: &str) -> Refused {
 fn not_a_target(raw: &str) -> Refused {
     Refused(format!(
         "{raw:?} names nothing an annotation can be about: give a `datalib:` name \
-         (datalib:contact/<uuid>, datalib:doc/<uuid>, …), a handle's link (mailto:…) or a \
+         (datalib:contact/<uuid>, datalib:node/<uuid>, …), a handle's link (mailto:…) or a \
          handle as Datalib writes it (email:…)"
     ))
 }
@@ -1380,14 +1398,14 @@ pub(crate) async fn upsert_row(
     Ok(())
 }
 
-async fn delete_row(pool: &SqlitePool, uuid: &str) -> Result<()> {
+async fn delete_row(conn: impl sqlx::SqliteExecutor<'_>, uuid: &str) -> Result<()> {
     sql!(
         "annotations.remove_annotation",
         "DELETE FROM annotations WHERE annotation_uuid = ?"
     )
     .query()
     .bind(uuid)
-    .execute(pool)
+    .execute(conn)
     .await
     .context("remove an annotation")?;
     Ok(())
@@ -1487,7 +1505,7 @@ pub(crate) async fn filed_under_in(pool: &SqlitePool, label_uuid: &str) -> Resul
 /// Every row, as stored: what a search reads beside the index, and what
 /// the suggestions and the newest are cut from. A person's annotations
 /// are thousands, not millions.
-pub(crate) async fn all_rows_in(pool: &SqlitePool) -> Result<Vec<AnnotationRow>> {
+pub(crate) async fn all_rows_in(conn: impl sqlx::SqliteExecutor<'_>) -> Result<Vec<AnnotationRow>> {
     let rows = sql!(
         "annotations.list_all_annotations",
         "SELECT annotation_uuid, kind, target, shown_as, label_uuid, value, text, decided_how, agent, \
@@ -1496,7 +1514,7 @@ pub(crate) async fn all_rows_in(pool: &SqlitePool) -> Result<Vec<AnnotationRow>>
            FROM annotations"
     )
     .query()
-    .fetch_all(pool)
+    .fetch_all(conn)
     .await
     .context("read the annotations")?;
     rows_of(rows)

@@ -25,6 +25,7 @@ pub enum Function {
     RenderMarkdown,
     UnifiedGridAndSearchIndex,
     Embed,
+    EmbedImages,
     EmbeddingMap,
     RenderTimeSeries,
     TimeSeriesIndex,
@@ -79,6 +80,19 @@ impl Function {
                  `embed_on_modal_from_n_chunks`: a run that owes at least that many \
                  chunks embeds them on the person's own Modal account; absent, \
                  nothing leaves the machine."
+            }
+            Function::EmbedImages => {
+                "Embed a source's pictures for search by meaning, in the space its text is \
+                 embedded in: a Lightroom source's photos, each read from the preview \
+                 Lightroom drew of it; an Apple Photos source's, each read from the JPEG \
+                 Photos drew of it in the library its render's `library_path` names; and \
+                 the images its messages, notes or emails carry, each \
+                 read from its blob store or the stored email it is a part of, those no longer \
+                 than 128 pixels on their long side left out. Slower than `embed`, about \
+                 ten seconds a picture on \
+                 four CPU cores. One per source whose pictures are searched by meaning; \
+                 inputs = [\"unified_grid_and_search_index/unified_grid_and_search_index\"]. \
+                 Nothing leaves the machine."
             }
             Function::EmbeddingMap => {
                 "Lay the search index's embeddings out on a plane, for the map card. Goes \

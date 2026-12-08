@@ -24,7 +24,8 @@ use datalib_embedder::{cuda_module_report, device_for, Batching, Device, Embedde
 
 /// The GPU and the CPU round differently. Over the TNG fixture's prompts,
 /// CUDA against the CPU is 0.9983 on its worst, a 26-token prompt, and
-/// 0.9993 or better on every other; Metal against the CPU is 0.9993.
+/// 0.9993 or better on every other (EmbeddingGemma 1); Metal against the
+/// CPU is 0.99893 on its worst, a 31-token prompt (EmbeddingGemma 2).
 const AGREEMENT: f64 = 0.998;
 
 struct Args {

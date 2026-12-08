@@ -85,7 +85,7 @@ describe("filePathFromUrl", () => {
   it("puts nothing anywhere it cannot place under the library", () => {
     expect(filePathFromUrl("datalib:file/notes/log.md", null)).toBeNull();
     expect(filePathFromUrl("datalib:file/notes/../../etc/passwd", ROOT)).toBeNull();
-    expect(filePathFromUrl("datalib:doc/00000000-0000-8000-a000-000000000001", ROOT)).toBeNull();
+    expect(filePathFromUrl("datalib:node/00000000-0000-8000-a000-000000000001", ROOT)).toBeNull();
   });
 
   it("decodes a plain file URL", () => {

@@ -22,6 +22,12 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   config names by its absolute path, and `datalib:file/<path>` for one
   it names relative to the library, which the app joins to the
   library's folder (`datalib_uri::file_link`).
+- **Its place in the Library tree** is the folder it is in. Each
+  folder a note is in, at any depth, is a node (`Folder`, entity kind
+  `folder`, minted from its path under the root), a place under the
+  folder above it, as the PDF source's folders are
+  (`datalib_etl_render::folders`). A folder with no note under it is
+  none of the source's; a note at the root sits at the top.
 - **Properties**: a note that opens with a YAML block (`---` on its
   first line, closed by `---` or `...`) has the block split off and
   shown as a fenced `yaml` code block, so markdown does not read it as
@@ -47,7 +53,13 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   key. A heading repeated in a note gets the occurrence after the key,
   from the second on. A link mints the same uuid from the same two
   things, without reading the note it names. Renaming a heading changes
-  its uuid, and a link to the old name then opens the page at its top.
+  its uuid, and a link to the old name then opens nothing.
+- **Each heading is a row** of the note's document, kind `Heading`
+  (`src/kinds.rs`), under that section uuid, named by the heading's
+  text, its parent the note, its `message_index` its place among the
+  note's headings from 1. So a heading is a node like a message is: a
+  link names it, and an annotation can be about it. It has no
+  `item_count`; the note counts 1 whatever it holds.
 
 ## Links
 
@@ -56,12 +68,14 @@ nothing in the app. Render points each one that names a note or an image
 the store holds at that thing in the library (`src/render/links.rs`):
 
 - `[[Name]]`, `[[Name#Heading|shown]]` and `[text](Name.md)` to a note
-  become a markdown link to `datalib:doc/<uuid>`, the note's page. The
+  become a markdown link to `datalib:node/<uuid>`, the note's page. The
   uuid is minted from the source's id and the path, so render needs no
   lookup.
 - A heading in the link, `[[Name#Heading]]`, `[text](Name.md#heading)`,
-  or `[[#Heading]]` and `[text](#heading)` in the same note, adds the
-  heading's section: `datalib:doc/<uuid>#<section>`. Of Obsidian's
+  or `[[#Heading]]` and `[text](#heading)` in the same note, names the
+  heading's own row instead: `datalib:node/<section>`, the uuid of the
+  section the heading starts. A heading the note does not have still
+  gets that name, which then opens nothing. Of Obsidian's
   `[[Name#Heading#Subheading]]` the last heading is the one named. A
   link to a block (`[[Name#^id]]`) goes to the note. A wiki link with
   no `|shown` text reads as Obsidian shows it, `Name > Heading`.
@@ -70,6 +84,10 @@ the store holds at that thing in the library (`src/render/links.rs`):
   ([`../markdown/INGEST.md`](../markdown/INGEST.md)). `![[picture.png|300]]`
   sizes the picture in Obsidian, so the `300` is not taken for its alt
   text. `![[Note]]` (a note shown inside another) becomes a link to it.
+  The note's document carries each image its links name, by the BLAKE3
+  its bytes are kept under, in `row_images`, for its source's
+  `embed_images` (`docs/dev/datalib_nodes.md`); an image whose bytes are not
+  stored is not carried.
 
 Both are made from paths under the folder, so a page does not change
 when the folder or the library is moved.
@@ -99,18 +117,24 @@ A note's render unit is its path, and it reads two rows: its own
 paths whose rows the diff since the cursor names, and the ones the
 render driver found stale (a new scan root makes every note stale).
 
-Which file a link finds by name depends on which files there are, so a
-note or an image that was added or removed renders again every note
-whose text holds its name without its extension, letters in either
-case, with its spaces written as spaces or as `%20`
-(`markdown.list_notes_mentioning`, a scan of every note's text that runs
-only when a file came or went). A note or an image whose bytes changed
-renders none but itself: a link's address is a path, whatever the file
-holds. Pinned by `a_file_that_comes_or_goes_renders_the_notes_that_name_it`. A
+Which file a link finds by name depends on which files there are, and
+a note carries each image it names by its bytes' hash, so an image that
+was added, removed or changed, or a note that was added or removed,
+renders again every note whose text holds its name without its
+extension, letters in either case, with its spaces written as spaces or
+as `%20` (`markdown.list_notes_mentioning`, a scan of every note's text
+that runs only when a file came, went or, for an image, changed). A
+note whose bytes changed renders none but itself: a link's address is a
+path, whatever the file holds. Pinned by
+`a_file_that_comes_or_goes_renders_the_notes_that_name_it`. A
 path it was asked for that has no row any more is passed to
 `declare_empty`, so its document is deleted. Pinned by
 `an_edit_a_move_and_a_delete_render_only_those_notes` in
 `../markdown/tests/markdown_e2e.rs`.
+
+The folders are one render unit, `folders`, that reads `markdown_files`
+whole: a note added, moved or removed anywhere emits them all again, and
+a folder no note is in any more goes.
 
 `RENDER_VERSION` is in `src/render/mod.rs`; bump it for a change to what
 a note renders to.

@@ -21,6 +21,8 @@ pub const DATA_TABLES: &[&str] = &[
     "bookmarks",
     "saved_items",
     "involving",
+    CUSTOM_EMOJI,
+    CUSTOM_EMOJI_IMAGES,
 ];
 
 /// `workspaces` — one row per Slack team (workspace).
@@ -217,7 +219,9 @@ pub const MESSAGES_BY_CHANNEL_TS_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS messages_by_channel_ts ON messages(channel_id, ts)";
 
 /// Index on `messages(thread_root_uuid)` — supports per-thread loads
-/// on the render side.
+/// on the render side, and a thread's prune.
+pub const MESSAGES_BY_THREAD: &str = "messages_by_thread";
+
 pub const MESSAGES_BY_THREAD_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS messages_by_thread ON messages(thread_root_uuid)";
 
@@ -248,6 +252,46 @@ pub struct SlackAttachmentRow {
     pub file_id: String,
     pub blake3: Option<String>,
 }
+
+/// `custom_emoji` — the workspace's own emoji, one row per name
+/// `emoji.list` has ever answered, keyed by the name. `url` is the
+/// image Slack hosts for it; an alias (`alias:other_name`) has none and
+/// names what it stands for in `alias_for`, which may be one of Slack's
+/// standard emoji. A name a later listing leaves out keeps its row, so a
+/// message reacted with an emoji since deleted still draws it.
+#[derive(Debug, Clone, WirePayloadRow)]
+#[wire_payload_row(table = "custom_emoji")]
+pub struct CustomEmojiRow {
+    pub id_and_payload: WirePayload,
+    pub url: Option<String>,
+    pub alias_for: Option<String>,
+}
+
+pub const CUSTOM_EMOJI: &str = "custom_emoji";
+
+/// How `emoji.list` writes an alias's value: `alias:<name>`.
+pub const ALIAS_PREFIX: &str = "alias:";
+
+/// What `emoji.list` answers for one name: an image's address, or
+/// `alias:<name>`.
+pub fn custom_emoji_payload(name: &str, value: &str) -> serde_json::Value {
+    serde_json::json!({ "name": name, "value": value })
+}
+
+/// The image of a `custom_emoji` row with a `url`: an edge from the
+/// emoji's name to the bytes at that address, fetched by
+/// `datalib_etl_web::remote_media::fetch_own`. A page names the image by
+/// its key, the URL, held or not.
+#[derive(Debug, Clone, CasEdgeRow)]
+#[cas_edge_row(table = "custom_emoji_images")]
+pub struct CustomEmojiImageRow {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    pub blake3: Option<String>,
+}
+
+pub const CUSTOM_EMOJI_IMAGES: &str = "custom_emoji_images";
 
 /// `channel_read_states` — the account's state in each mirrored
 /// conversation, one row per conversation, from `client.counts`.
@@ -306,6 +350,9 @@ pub struct BookmarkRow {
     pub channel_id: String,
 }
 
+/// A channel's bookmarks, which a complete listing of them prunes.
+pub const BOOKMARKS_BY_CHANNEL: &str = "bookmarks_by_channel";
+
 pub const BOOKMARKS_BY_CHANNEL_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS bookmarks_by_channel ON bookmarks(channel_id)";
 
@@ -357,6 +404,21 @@ pub fn slack_message_key(team_id: &str, channel_id: &str, ts: &str) -> String {
     format!("{team_id}#{channel_id}#{ts}")
 }
 
+/// The version a thread is held at: its root's `latest_reply` and
+/// `reply_count`, so that deleting a reply moves it as posting one does.
+/// None for a root that heads no thread, which Slack lists with no
+/// `reply_count`, or with 0, once its last reply is deleted.
+pub fn thread_version(latest_reply: Option<&str>, reply_count: Option<i64>) -> Option<String> {
+    let count = reply_count.filter(|n| *n > 0)?;
+    Some(format!("{}/{count}", latest_reply.unwrap_or("")))
+}
+
+/// The `latest_reply` a [`thread_version`] was made from, if it had one.
+pub fn thread_version_latest_reply(version: &str) -> Option<&str> {
+    let (latest_reply, _) = version.rsplit_once('/')?;
+    Some(latest_reply).filter(|l| !l.is_empty())
+}
+
 pub fn slack_thread_key(team_id: &str, channel_id: &str, thread_ts: &str) -> String {
     format!("{team_id}#{channel_id}#{thread_ts}")
 }
@@ -385,6 +447,11 @@ pub const LADDER: &[Migration] = &[
         version: 3,
         name: "a bots row for each bot the stored messages name",
         apply: |conn| Box::pin(bots_from_messages(conn)),
+    },
+    Migration {
+        version: 4,
+        name: "custom_emoji and the edges to their images",
+        apply: |conn| Box::pin(custom_emoji_tables(conn)),
     },
 ];
 
@@ -545,6 +612,23 @@ async fn bots_from_messages(conn: &mut sqlx::SqliteConnection) -> anyhow::Result
     Ok(())
 }
 
+/// Rung 4. The workspace's custom emoji, listed by `emoji.list`. The
+/// tables are made here, empty, so the store-wide cursors stay: the
+/// next run lists the emoji whatever they say.
+async fn custom_emoji_tables(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
+    for ddl in [CustomEmojiRow::ddl(), dr::bookkeeping_ddl_for(CUSTOM_EMOJI)] {
+        // Audited: this module's own DDL.
+        Sql::dynamic(
+            sql_id!("slack.migrate_custom_emoji.create_custom_emoji"),
+            ddl,
+        )
+        .query()
+        .execute(&mut *conn)
+        .await?;
+    }
+    datalib_etl::remote_media::add_tables::<CustomEmojiImageRow>(conn).await
+}
+
 pub fn full_ddl() -> Vec<String> {
     let mut out: Vec<String> = vec![
         WorkspaceRow::ddl(),
@@ -563,8 +647,10 @@ pub fn full_ddl() -> Vec<String> {
         SavedItemRow::ddl(),
         SAVED_ITEMS_BY_ITEM_INDEX_DDL.to_string(),
         InvolvingRow::ddl(),
+        CustomEmojiRow::ddl(),
     ];
     out.extend(SlackAttachmentRow::all_ddl());
+    out.extend(CustomEmojiImageRow::all_ddl());
     out.extend(datalib_etl::read_marks::ReadMarkRow::all_ddl());
     for table in DATA_TABLES {
         out.push(dr::bookkeeping_ddl_for(table));
@@ -577,6 +663,22 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// A thread's version moves when a reply goes as when one comes, a
+    /// root with no replies has none, and its `latest_reply` reads back
+    /// for the queue.
+    #[test]
+    fn a_thread_version_carries_the_reply_count_and_reads_back_its_latest_reply() {
+        let two = thread_version(Some("3.0"), Some(2)).unwrap();
+        assert_ne!(Some(two.clone()), thread_version(Some("3.0"), Some(1)));
+        assert_eq!(thread_version(None, None), None);
+        assert_eq!(thread_version(None, Some(0)), None);
+        assert_eq!(thread_version_latest_reply(&two), Some("3.0"));
+        assert_eq!(
+            thread_version_latest_reply(&thread_version(None, Some(1)).unwrap()),
+            None
+        );
+    }
 
     fn user_with_status(text: &str, emoji: &str, expiration: i64) -> serde_json::Value {
         json!({

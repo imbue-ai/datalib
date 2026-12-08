@@ -35,12 +35,19 @@ _TABLE = re.compile(
     r'CREATE TABLE\s+(?:IF NOT EXISTS\s+)?"?(\w+)"?\s*\((.*)\)\s*$', re.DOTALL
 )
 _CONSTRAINT = ("PRIMARY", "UNIQUE", "FOREIGN", "CHECK", "CONSTRAINT")
+_FIRST_WORD = re.compile(r"\w+")
+# A Rust string's `\` at the end of a line drops the newline and the next
+# line's leading whitespace.
+_CONTINUATION = re.compile(r"\\\n\s*")
 
 
 def rungs_in(source: str) -> dict[int, str]:
     """Every rung a Rust file declares outside its tests, by version."""
     source = source.split("#[cfg(test)]", 1)[0]
-    return {int(v): name.replace('\\"', '"') for v, name in _RUNG.findall(source)}
+    return {
+        int(v): _CONTINUATION.sub("", name).replace('\\"', '"')
+        for v, name in _RUNG.findall(source)
+    }
 
 
 def _split_top_level(body: str) -> list[str]:
@@ -57,21 +64,40 @@ def _split_top_level(body: str) -> list[str]:
     return [p.strip() for p in parts if p.strip()]
 
 
-def tables_in(sql: list[str]) -> dict[str, dict[str, str]]:
-    """Each table's columns, name to definition; indexes are left out."""
+@dataclass(frozen=True)
+class Table:
+    columns: dict[str, str]
+    constraints: frozenset[str]
+
+
+def _is_constraint(part: str) -> bool:
+    first = _FIRST_WORD.match(part)
+    return first is not None and first.group(0).upper() in _CONSTRAINT
+
+
+def tables_in(sql: list[str]) -> dict[str, Table]:
+    """Each table's columns, name to definition, and its table constraints;
+    indexes are left out."""
     tables = {}
     for statement in sql:
         m = _TABLE.match(statement.strip())
         if not m:
             continue
-        columns = {}
+        columns, constraints = {}, set()
         for part in _split_top_level(m.group(2)):
-            if part.split()[0].upper() in _CONSTRAINT:
+            if _is_constraint(part):
+                constraints.add(" ".join(part.split()))
                 continue
             name, _, definition = part.partition(" ")
             columns[name.strip('"')] = definition.strip()
-        tables[m.group(1)] = columns
+        tables[m.group(1)] = Table(columns, frozenset(constraints))
     return tables
+
+
+def _holds(constraint: str) -> str:
+    if constraint.upper().startswith("CHECK"):
+        return f"checks `{constraint[len('CHECK') :].strip()[1:-1]}`"
+    return f"has `{constraint}`"
 
 
 @dataclass
@@ -85,15 +111,16 @@ class StoreChange:
         return not (self.rungs or self.breaking or self.added)
 
 
-def table_changes(old: dict[str, dict[str, str]], new: dict[str, dict[str, str]]):
-    """What a reader sees move between two shapes: (breaking, added)."""
+def table_changes(old: dict[str, Table], new: dict[str, Table]):
+    """What a reader sees move between two shapes: (breaking, added). A
+    constraint that goes is breaking, since a reader may have relied on it."""
     breaking, added = [], []
     for table in sorted(old.keys() - new.keys()):
         breaking.append(f"table `{table}` is gone")
     for table in sorted(new.keys() - old.keys()):
         added.append(f"new table `{table}`")
     for table in sorted(old.keys() & new.keys()):
-        before, after = old[table], new[table]
+        before, after = old[table].columns, new[table].columns
         for col in sorted(before.keys() - after.keys()):
             breaking.append(f"`{table}.{col}` is gone")
         for col in sorted(before.keys() & after.keys()):
@@ -101,8 +128,12 @@ def table_changes(old: dict[str, dict[str, str]], new: dict[str, dict[str, str]]
                 breaking.append(
                     f"`{table}.{col}` was `{before[col]}`, is `{after[col]}`"
                 )
+        for constraint in sorted(old[table].constraints - new[table].constraints):
+            breaking.append(f"`{table}` no longer {_holds(constraint)}")
         for col in sorted(after.keys() - before.keys()):
             added.append(f"new column `{table}.{col}` `{after[col]}`")
+        for constraint in sorted(new[table].constraints - old[table].constraints):
+            added.append(f"`{table}` {_holds(constraint)}")
     return breaking, added
 
 
@@ -155,8 +186,13 @@ def shared_rungs(
     return climbed(shared_ladder, top(old_shapes), top(new_shapes), "the shared")
 
 
+# The version bump's own PR. Tags up to v0.59.0 sit on bumps titled
+# `chore(release): bump version …`; later ones on `Release vX.Y.Z`.
+_BUMP = re.compile(r"Release v\d|chore\(release\)")
+
+
 def pull_requests(subjects: list[str]) -> list[str]:
-    return [s for s in subjects if not s.startswith("chore(release)")]
+    return [s for s in subjects if not _BUMP.match(s)]
 
 
 def render(

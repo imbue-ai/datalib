@@ -1265,6 +1265,20 @@ pub trait CasEdgeRow: crate::bulk::BulkUpsertable {
     /// SQL column name carrying the upstream ref id
     /// (e.g. `file_id`, `file_uuid`, `ref_id`).
     const REF_COLUMN: &'static str;
+    /// `<table>_by_<owning column>`, or `None` for a table nothing looks
+    /// up by owner (`#[cas_edge_row(owning_index = false)]`).
+    const BY_OWNING_INDEX: Option<&'static str>;
+    /// `<table>_by_<ref column>`, which [`edges_of`] finds the table by.
+    const BY_REF_INDEX: &'static str;
+    /// The owning column and its index, for a prune or a delete by
+    /// owner. Naming it on a table with no owner index fails to build.
+    const OWNED_BY: crate::prune::OwnedBy<'static> = match Self::BY_OWNING_INDEX {
+        Some(index) => crate::prune::OwnedBy {
+            index,
+            column: Self::OWNING_COLUMN,
+        },
+        None => panic!("this edge table has no index on its owning column"),
+    };
 
     /// `CREATE TABLE IF NOT EXISTS …` for this edge table. Same shape
     /// for every provider — `id` PK, owning FK NOT NULL, ref NOT
@@ -1284,30 +1298,32 @@ pub trait CasEdgeRow: crate::bulk::BulkUpsertable {
         )
     }
 
-    fn by_owning_index_ddl() -> String {
-        format!(
-            "CREATE INDEX IF NOT EXISTS {table}_by_{owning} ON {table}({owning})",
-            table = Self::TABLE,
-            owning = Self::OWNING_COLUMN,
-        )
+    fn by_owning_index_ddl() -> Option<String> {
+        Self::BY_OWNING_INDEX.map(|index| {
+            format!(
+                "CREATE INDEX IF NOT EXISTS {index} ON {table}({owning})",
+                table = Self::TABLE,
+                owning = Self::OWNING_COLUMN,
+            )
+        })
     }
 
     /// Index on `(ref_column, blake3)` — supports the download's skip-check
     /// "have we ever stored this ref's bytes" without a full scan.
     fn by_ref_index_ddl() -> String {
         format!(
-            "CREATE INDEX IF NOT EXISTS {table}_by_{ref_c} ON {table}({ref_c}, blake3)",
+            "CREATE INDEX IF NOT EXISTS {index} ON {table}({ref_c}, blake3)",
+            index = Self::BY_REF_INDEX,
             table = Self::TABLE,
             ref_c = Self::REF_COLUMN,
         )
     }
 
     fn all_ddl() -> Vec<String> {
-        vec![
-            Self::ddl(),
-            Self::by_owning_index_ddl(),
-            Self::by_ref_index_ddl(),
-        ]
+        let mut out = vec![Self::ddl()];
+        out.extend(Self::by_owning_index_ddl());
+        out.push(Self::by_ref_index_ddl());
+        out
     }
 
     /// Synthesized primary key recipe: `"{owning_id}#{ref_id}"`.
@@ -1500,6 +1516,18 @@ impl CasEdgeAccumulator {
         T: crate::bulk::BulkUpsertable,
         F: Fn(&str, &str, Option<&str>) -> T,
     {
+        let stored = self.store(cas, build_row).await?;
+        flush_cas_edges(pool, stored.rows, &stored.errors, now).await?;
+        Ok(stored.keys)
+    }
+
+    /// Store the fetched bytes and build every edge row, for a caller that
+    /// writes them in its own transaction ([`flush_cas_edges_in_tx`]).
+    pub async fn store<T, F>(&self, cas: &BlobCas, build_row: F) -> Result<StoredEdges<T>>
+    where
+        T: crate::bulk::BulkUpsertable,
+        F: Fn(&str, &str, Option<&str>) -> T,
+    {
         let inserts: Vec<CasInsert<'_, &str>> = self
             .fetched
             .iter()
@@ -1555,12 +1583,25 @@ impl CasEdgeAccumulator {
             }
         }
 
-        flush_cas_edges(pool, rows, &error_stamps, now).await?;
-        Ok(stored
+        let keys = stored
             .into_iter()
             .map(|(ref_id, key)| (ref_id.to_string(), key))
-            .collect())
+            .collect();
+        Ok(StoredEdges {
+            rows,
+            errors: error_stamps,
+            keys,
+        })
     }
+}
+
+/// What [`CasEdgeAccumulator::store`] made: the edge rows, the blobs that
+/// have no bytes keyed by their row, and the key each fetched ref was
+/// stored under.
+pub struct StoredEdges<T> {
+    pub rows: Vec<T>,
+    pub errors: Vec<BlobNotFetched>,
+    pub keys: HashMap<String, String>,
 }
 
 impl Default for CasEdgeAccumulator {
@@ -1592,23 +1633,37 @@ pub async fn flush_cas_edges<T: crate::bulk::BulkUpsertable>(
         .begin()
         .await
         .with_context(|| format!("begin flush_cas_edges {} tx", T::TABLE))?;
+    flush_cas_edges_in_tx(&mut tx, rows, errors, now).await?;
+    tx.commit()
+        .await
+        .with_context(|| format!("commit flush_cas_edges {} tx", T::TABLE))?;
+    Ok(())
+}
+
+/// [`flush_cas_edges`] in the caller's transaction.
+pub async fn flush_cas_edges_in_tx<T: crate::bulk::BulkUpsertable>(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    rows: Vec<T>,
+    errors: &[BlobNotFetched],
+    now: &datalib_time::IsoOffsetTimestamp,
+) -> Result<()> {
     // Every edge gets its row, but only one that landed is stamped
     // fetched: the stamp is how a later failure tells a stale copy from a
     // record that never arrived. An edge that failed this time but already
     // points at bytes keeps them: a failed read is not news that the file
     // changed, and writing it again would leave the bytes unreachable.
     let not_fetched: HashSet<&str> = errors.iter().map(|e| e.ref_id.as_str()).collect();
-    let holding = edges_holding_bytes::<T>(&mut tx, &not_fetched).await?;
+    let holding = edges_holding_bytes::<T>(tx, &not_fetched).await?;
     let rows: Vec<T> = rows
         .into_iter()
         .filter(|r| !holding.contains(r.id()))
         .collect();
-    crate::bulk::bulk_upsert_entity_in_tx(&mut tx, &rows).await?;
+    crate::bulk::bulk_upsert_entity_in_tx(tx, &rows).await?;
     let landed = rows
         .iter()
         .map(|r| r.id())
         .filter(|id| !not_fetched.contains(id));
-    crate::bulk::bulk_stamp_first_seen(&mut tx, T::TABLE, landed, now).await?;
+    crate::bulk::bulk_stamp_first_seen(tx, T::TABLE, landed, now).await?;
     for problem in errors {
         let not_fetched = match problem.reason {
             datalib_problems::Reason::FetchFailed => NotFetched::Failed(&problem.detail),
@@ -1618,7 +1673,7 @@ pub async fn flush_cas_edges<T: crate::bulk::BulkUpsertable>(
             },
         };
         crate::doltlite_raw::record_not_fetched_first_seen(
-            &mut tx,
+            tx,
             T::TABLE,
             &problem.ref_id,
             not_fetched,
@@ -1626,9 +1681,6 @@ pub async fn flush_cas_edges<T: crate::bulk::BulkUpsertable>(
         )
         .await?;
     }
-    tx.commit()
-        .await
-        .with_context(|| format!("commit flush_cas_edges {} tx", T::TABLE))?;
     Ok(())
 }
 

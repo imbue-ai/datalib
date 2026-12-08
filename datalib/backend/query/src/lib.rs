@@ -1,14 +1,14 @@
 //! The search-bar grammar every grid here shares.
 //!
 //! A query is whitespace-separated tokens. `key:value` is a term, and a
-//! leading `-` negates it; a link (`https://…`, `datalib:doc/…`) is not a
+//! leading `-` negates it; a link (`https://…`, `datalib:node/…`) is not a
 //! term. A double-quoted span may hold spaces, colons and quotes (`\"`
 //! and `\\` escape inside it). Anything else is free text, kept exactly
 //! as typed — quotes and leading `-` included — so a consumer that
 //! forwards it to a search engine can keep its meaning.
 //!
 //! What a key names, and what free text matches, belongs to whoever
-//! serves the rows: the unified grid maps keys to `grid_rows` columns and
+//! serves the rows: the unified grid maps keys to `datalib_nodes` columns and
 //! sends free text to the search index; the run log maps them to `log`
 //! columns and reads free text as a substring. A table can say so in its
 //! schema: `table` is the shape of that description.
@@ -285,11 +285,11 @@ mod tests {
         );
     }
 
-    /// A `datalib:doc/…` link a 🔗 copied was read as a key named
+    /// A `datalib:node/…` link a 🔗 copied was read as a key named
     /// `datalib`, so pasting it found nothing.
     #[test]
     fn a_datalib_link_is_free_text() {
-        let link = "datalib:doc/Ten-Forward-00000000-0000-8000-a000-000000000001";
+        let link = "datalib:node/Ten-Forward-00000000-0000-8000-a000-000000000001";
         assert_eq!(parse(link), vec![Token::Free(link.into())]);
         assert_eq!(
             parse(&format!("-{link}")),

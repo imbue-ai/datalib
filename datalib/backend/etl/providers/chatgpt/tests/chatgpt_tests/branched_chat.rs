@@ -48,7 +48,7 @@ fn write_conversation(dir: &Path, id: &str, title: &str, messages: &[Message<'_>
 /// Rendering every branch (#1055) put the original's copy of a branched
 /// prefix on its page beside the branch's own, and a message id keyed
 /// alone minted one row uuid for both: the index load refused the
-/// second with "UNIQUE constraint failed: grid_rows.uuid".
+/// second with "UNIQUE constraint failed: datalib_nodes.uuid".
 #[test]
 fn a_conversation_branched_into_a_new_chat_mints_its_own_row_ids() {
     let tmp = tempfile::tempdir().unwrap();

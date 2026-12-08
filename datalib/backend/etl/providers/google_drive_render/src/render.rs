@@ -13,8 +13,8 @@ use datalib_etl_render::section::Section;
 use datalib_etl_render::title::{first_line_name, Title};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::filings::FilingRow;
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
+use datalib_schema::node_filings::FilingRow;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
 use serde_json::Value;
@@ -36,8 +36,8 @@ use crate::unsupported;
 /// v6: the files that are not Docs are a note, not a warning.
 /// v7: a Doc sits under its folders, named, top first from My Drive or a
 ///     shared drive, and is filed under every other folder that holds it.
-/// v8: every folder and drive a Doc is in is emitted once, and a Doc
-///     carries its own node alone (tree.rs, `Places::containers`).
+/// v8: every folder and drive a Doc is in is emitted once
+///     (tree.rs, `Places::containers`).
 /// v9: a comment thread's node is of the kind its first comment's row is,
 ///     `Google Doc Comment`.
 /// v10: an image is linked by its key, held or not.
@@ -125,7 +125,7 @@ pub fn render_doc(
     sections.extend(interleave(&body.blocks, &threads, &placed));
 
     let mut problems: Vec<ProblemRow> = Vec::new();
-    let mut rows: Vec<GridRow> = Vec::new();
+    let mut rows: Vec<DatalibNode> = Vec::new();
     let text = body
         .blocks
         .iter()
@@ -135,7 +135,6 @@ pub fn render_doc(
         .join("\n");
     let tree = file.tree(places, inputs);
     rows.extend(file.row(&text, &tree.file, &mut problems));
-    let mut data_nodes = tree.data_nodes;
     for (t, first) in threads.iter().zip(first_comment_indexes(&threads, &placed)) {
         let thread = file.thread_node(t, &tree.inside);
         rows.extend(comment_rows_of(
@@ -146,7 +145,6 @@ pub fn render_doc(
             &tree.inside.below(&thread),
             &mut problems,
         ));
-        data_nodes.push(thread);
     }
 
     let problem_row = |item: Option<&str>, outcome, problem| {
@@ -183,9 +181,9 @@ pub fn render_doc(
         sections,
         edges: Vec::new(),
         contact: None,
-        data_nodes,
         filings: tree.filings,
         photos: Vec::new(),
+        images: Vec::new(),
         problems,
     };
     Ok(doc)
@@ -257,12 +255,11 @@ fn interleave(blocks: &[Block], threads: &[Thread], placed: &[Option<usize>]) ->
     out
 }
 
-/// The containers one Doc carries, and where its rows sit.
+/// The node one Doc is, what it is filed under, and where its rows sit.
 struct FileTree {
-    data_nodes: Vec<DataNodeRow>,
+    /// The node the file's own row is.
+    file: DataNodeRow,
     filings: Vec<FilingRow>,
-    /// Where the file's own row sits.
-    file: Lineage,
     /// Inside the file: where a thread's first comment sits.
     inside: Lineage,
 }
@@ -313,31 +310,28 @@ impl FileFacts {
         }
     }
 
-    /// The file, read together, under its folders.
+    /// The file under its folders.
     fn tree(&self, places: &Places, inputs: &Inputs) -> FileTree {
         let md = &self.id.uuid;
         let parents = places.parents_of(&self.file_id, &self.parents, inputs);
         let (filings, at) = places.tree(&self.source_id, md, &parents, inputs);
-        let file = DataNodeRow::new(md, md, &self.source_id, crate::kinds::GOOGLE_DOC)
+        let file = DataNodeRow::new(md, &self.source_id, crate::kinds::GOOGLE_DOC)
             .named(Some(self.title.clone()))
             .upstream(self.id.entity_kind, self.id.natural_key.clone(), None)
-            .read_together()
             .under(&at);
         let inside = at.below(&file);
         FileTree {
-            data_nodes: vec![file],
+            file,
             filings,
-            file: at,
             inside,
         }
     }
 
-    /// A comment thread inside the file, read together. It is its first
-    /// comment, as a document is its own row, and its replies sit in it.
+    /// A comment thread inside the file. It is its first comment, and its
+    /// replies sit in it.
     fn thread_node(&self, t: &Thread, in_file: &Lineage) -> DataNodeRow {
         let first = &t.messages[0].id;
         DataNodeRow::new(
-            &self.id.uuid,
             &first.uuid,
             &self.source_id,
             crate::kinds::GOOGLE_DOC_COMMENT,
@@ -350,7 +344,6 @@ impl FileFacts {
                 .unwrap_or_else(|| "(empty thread)".to_string()),
         )
         .upstream(first.entity_kind, first.natural_key.clone(), None)
-        .read_together()
         .under(in_file)
     }
 
@@ -380,7 +373,12 @@ impl FileFacts {
         s
     }
 
-    fn row(&self, text: &str, at: &Lineage, problems: &mut Vec<ProblemRow>) -> Option<GridRow> {
+    fn row(
+        &self,
+        text: &str,
+        node: &DataNodeRow,
+        problems: &mut Vec<ProblemRow>,
+    ) -> Option<DatalibNode> {
         let (author, handle) = match &self.owner {
             Some((name, handle)) => (
                 Some(name.clone()),
@@ -388,10 +386,9 @@ impl FileFacts {
             ),
             None => (None, None),
         };
-        GridRow::builder()
-            .uuid(self.id.uuid.clone())
+        DatalibNode::builder()
+            .node(node)
             .provider(Provider::GoogleDrive)
-            .kind(crate::kinds::GOOGLE_DOC)
             .source_label(SOURCE_LABEL)
             .is_document(true)
             .item_count(Some(1))
@@ -399,13 +396,9 @@ impl FileFacts {
             .modified_at(self.modified.clone())
             .author(author)
             .author_handle(handle)
-            .name(Some(self.title.clone()))
             .body(format!("{}\n{text}", self.title))
             .source_url(self.url.clone())
-            .upstream_id(Some(self.id.natural_key.clone()))
-            .upstream_entity_kind(Some(self.id.entity_kind.to_string()))
             .document_uuid(Some(self.id.uuid.clone()))
-            .lineage(at)
             .build_or_record(&self.source_id, &self.file_id, RENDER_VERSION, problems)
     }
 }
@@ -419,7 +412,7 @@ fn comment_rows_of(
     thread: &DataNodeRow,
     in_thread: &Lineage,
     problems: &mut Vec<ProblemRow>,
-) -> Vec<GridRow> {
+) -> Vec<DatalibNode> {
     let url = file.url.as_deref().map(|u| {
         format!(
             "{u}{}disco={}",
@@ -436,8 +429,8 @@ fn comment_rows_of(
                 body = format!("{q}\n{body}");
             }
             let row = match i {
-                0 => GridRow::builder().node(thread),
-                _ => GridRow::builder()
+                0 => DatalibNode::builder().node(thread),
+                _ => DatalibNode::builder()
                     .uuid(m.id.uuid.clone())
                     .kind(crate::kinds::GOOGLE_DOC_COMMENT)
                     .upstream_id(Some(m.id.natural_key.clone()))

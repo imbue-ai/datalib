@@ -252,8 +252,9 @@ Not built:
   Secure Enclave key on a new Mac after it. Finder's own password prompt
   for the bundle takes the recovery key meanwhile.
 - **Making an existing library encrypted.**
-- **A library both protected and encrypted**: the screen refuses the pair
-  until the first item of §6 is measured.
+- **A library both protected and encrypted** can be made, by ticking
+  both boxes, but the first item of §6 is still not measured: whether
+  macOS guards the volume attached inside the protected folder is unknown.
 - **A `datalib:` link to a locked library** finds no library: its id is
   inside the volume. Opening the library first, then the link, works.
 - **Two Macs and a cloud folder** (§6): nothing stops a second Mac from

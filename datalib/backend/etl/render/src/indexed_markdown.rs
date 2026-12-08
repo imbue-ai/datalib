@@ -14,7 +14,7 @@
 //! ([`IndexedMarkdownStore::begin_batch`]): each transaction rewrites every
 //! page it touched (docs/dev/doltlite.md#what-a-write-costs).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
@@ -23,9 +23,9 @@ use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 
 use datalib_schema::contact_records::DDL as CONTACT_RECORDS_DDL;
+use datalib_schema::datalib_nodes::DDL as DATALIB_NODES_DDL;
 use datalib_schema::documents::DDL as DOCUMENTS_DDL;
 use datalib_schema::edges::DDL as EDGES_DDL;
-use datalib_schema::grid_rows::DDL as GRID_ROWS_DDL;
 use datalib_schema::problems::{
     ProblemRow, Reason, ScopeKind, Severity, Stage, DDL as PROBLEMS_DDL,
 };
@@ -139,15 +139,17 @@ struct DocumentToIndex {
     provider: String,
 }
 
-/// What the search index files a document under: its render's hash and
-/// the drawing's version, so a change to either draws it again. `None` for
-/// a document its renderer handed without sections, which has no text kept.
-pub fn index_key(
+/// What the search index files a document under: its render's hash, where
+/// it sits and the drawing's version, so a change to any draws it again.
+/// `None` for a document its renderer handed without sections, which has no
+/// text kept.
+fn index_key(
     row: &datalib_schema::documents::DocumentRow,
+    places: &[datalib_search_index::text::Place],
 ) -> Option<datalib_search_index::IndexKey> {
     row.text_hash_blake3
-        .as_ref()
-        .map(datalib_search_index::IndexKey::drawn_now)
+        .as_deref()
+        .map(|hash| datalib_search_index::IndexKey::drawn_now_at(hash, places))
 }
 
 /// Replace what the store keeps of `md`'s sections, and how each is
@@ -352,7 +354,7 @@ async fn pieces_between(
         .collect();
     let rows: Vec<crate::item::RowFacts> = sql!(
         "etl.render.store.read_item_rows",
-        "SELECT uuid, author, author_handle, created_at, item_count FROM grid_rows \
+        "SELECT uuid, author, author_handle, created_at, item_count FROM datalib_nodes \
          WHERE uuid IN (SELECT value FROM json_each(?))"
     )
     .query_as()
@@ -435,19 +437,19 @@ pub const ENTITY_ITEMS_DDL: &[(&str, &str)] = &[(
 /// `(table, CREATE TABLE)` for every table this store holds but
 /// `_datalib_meta`, in creation order.
 pub(crate) fn store_tables() -> impl Iterator<Item = (&'static str, &'static str)> {
-    GRID_ROWS_DDL
+    DATALIB_NODES_DDL
         .iter()
         .chain(DOCUMENTS_DDL.iter())
         .chain(EDGES_DDL.iter())
-        .chain(datalib_schema::data_nodes::DDL.iter())
-        .chain(datalib_schema::filings::DDL.iter())
-        .chain(datalib_schema::rendered_nodes::DDL.iter())
+        .chain(datalib_schema::node_filings::DDL.iter())
+        .chain(datalib_schema::node_renders::DDL.iter())
         .chain(datalib_schema::sections::DDL.iter())
         .chain(datalib_schema::drawings::DDL.iter())
         .chain(datalib_schema::folds::DDL.iter())
         .chain(datalib_schema::document_sizes::DDL.iter())
         .chain(CONTACT_RECORDS_DDL.iter())
         .chain(SOURCE_PHOTOS_DDL.iter())
+        .chain(datalib_schema::row_images::DDL.iter())
         .chain(PROBLEMS_DDL.iter())
         .chain(ENTITY_ITEMS_DDL.iter())
         .chain(RENDER_CURSOR_DDL.iter())
@@ -466,11 +468,10 @@ fn lookup_indexes() -> impl Iterator<Item = &'static str> {
             datalib_schema::problems::BY_SCOPE_INDEX_DDL,
             // The render asks it at every checkpoint (`documents_for_render_units`).
             "CREATE INDEX IF NOT EXISTS documents_by_render_unit ON documents (render_unit_key)",
-            datalib_schema::rendered_nodes::BY_RENDER_UNIT_INDEX,
-            datalib_schema::data_nodes::BY_OWNER_INDEX,
+            datalib_schema::node_renders::BY_RENDER_UNIT_INDEX,
             // Every render pass asks it once per download problem.
-            "CREATE INDEX IF NOT EXISTS grid_rows_by_upstream_key \
-             ON grid_rows (upstream_entity_kind, upstream_id)",
+            "CREATE INDEX IF NOT EXISTS nodes_by_upstream_key \
+             ON datalib_nodes (upstream_entity_kind, upstream_id)",
             // A document's banner asks which raw records its rows are.
             "CREATE INDEX IF NOT EXISTS entity_items_by_item ON entity_items (item_uuid)",
         ])
@@ -478,8 +479,8 @@ fn lookup_indexes() -> impl Iterator<Item = &'static str> {
 
 const GRID_ROW_BY_UPSTREAM: Sql = sql!(
     "etl.render.store.find_row_by_upstream_key",
-    "SELECT uuid FROM grid_rows \
-     INDEXED BY grid_rows_by_upstream_key \
+    "SELECT uuid FROM datalib_nodes \
+     INDEXED BY nodes_by_upstream_key \
      WHERE upstream_entity_kind = ? AND upstream_id = ? LIMIT 1"
 );
 
@@ -490,14 +491,14 @@ const DOCUMENTS_FOR_RENDER_UNITS: Sql = sql!(
      WHERE render_unit_key IN (SELECT value FROM json_each(?1)) \
      UNION ALL \
      SELECT render_unit_key, uuid \
-     FROM rendered_nodes INDEXED BY rendered_nodes_by_render_unit \
+     FROM node_renders INDEXED BY node_renders_by_render_unit \
      WHERE render_unit_key IN (SELECT value FROM json_each(?1))"
 );
 
 /// What the render step folds into its params, so a change to any
 /// render-store table re-renders every source: the store's tables less
 /// what its [`LADDER`] adds, which a store reaches in place. Nobody has to
-/// remember a bump, and a column added to `grid_rows` is not `NULL` on
+/// remember a bump, and a column added to `datalib_nodes` is not `NULL` on
 /// every row rendered before it.
 pub fn schema_hash() -> String {
     shape_at(0).tables
@@ -627,6 +628,8 @@ impl IndexedMarkdownStore {
         };
         store.carry_the_markdowns_table()?;
         store.retire_the_storage_report()?;
+        store.retire_the_data_nodes_table()?;
+        store.retire_the_grid_rows_tables()?;
         Ok(store)
     }
 
@@ -723,6 +726,83 @@ impl IndexedMarkdownStore {
             anyhow::Ok(())
         })?;
         self.commit("retire the storage report")?;
+        Ok(())
+    }
+
+    /// A store an earlier build wrote keeps each node in `data_nodes`
+    /// beside its row; this build keeps a node as its row alone. The
+    /// store's new shape re-renders the source, which writes every node's
+    /// row again, so the first open drops the table, in one commit.
+    fn retire_the_data_nodes_table(&self) -> Result<()> {
+        let held = blocking(async {
+            let mut guard = self.write_lock.acquire().await?;
+            let held: bool = sql!(
+                "etl.render.store.has_data_nodes",
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master \
+                 WHERE type = 'table' AND name = 'data_nodes')"
+            )
+            .query_scalar()
+            .fetch_one(&mut **guard.conn())
+            .await
+            .context("look for an earlier build's data_nodes")?;
+            if held {
+                sql!("etl.render.store.drop_data_nodes", "DROP TABLE data_nodes")
+                    .query()
+                    .execute(&mut **guard.conn())
+                    .await
+                    .context("drop an earlier build's data_nodes")?;
+            }
+            anyhow::Ok(held)
+        })?;
+        if held {
+            self.commit("retire data_nodes: a node is its row")?;
+        }
+        Ok(())
+    }
+
+    /// A store an earlier build wrote keeps its nodes in `grid_rows`, what
+    /// renders them in `rendered_nodes` and their filings in `filings`,
+    /// which this build calls `datalib_nodes`, `node_renders` and
+    /// `node_filings`. The store's new shape re-renders the source into
+    /// the new tables, so the first open drops the old ones, in one commit.
+    /// It runs after [`Self::retire_the_storage_report`], which reads the
+    /// old `grid_rows`.
+    fn retire_the_grid_rows_tables(&self) -> Result<()> {
+        let held = blocking(async {
+            let mut guard = self.write_lock.acquire().await?;
+            let held: bool = sql!(
+                "etl.render.store.has_grid_rows",
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master \
+                 WHERE type = 'table' AND name = 'grid_rows')"
+            )
+            .query_scalar()
+            .fetch_one(&mut **guard.conn())
+            .await
+            .context("look for an earlier build's grid_rows")?;
+            if held {
+                for statement in [
+                    sql!("etl.render.store.drop_grid_rows", "DROP TABLE grid_rows"),
+                    sql!(
+                        "etl.render.store.drop_rendered_nodes",
+                        "DROP TABLE IF EXISTS rendered_nodes"
+                    ),
+                    sql!(
+                        "etl.render.store.drop_filings",
+                        "DROP TABLE IF EXISTS filings"
+                    ),
+                ] {
+                    statement
+                        .query()
+                        .execute(&mut **guard.conn())
+                        .await
+                        .context("drop an earlier build's grid_rows, rendered_nodes and filings")?;
+                }
+            }
+            anyhow::Ok(held)
+        })?;
+        if held {
+            self.commit("retire grid_rows, rendered_nodes and filings: renamed")?;
+        }
         Ok(())
     }
 
@@ -830,7 +910,7 @@ impl IndexedMarkdownStore {
                    AND document_uuid NOT IN ( \
                        SELECT scope_key FROM problems \
                         WHERE scope_kind = ? AND stage = ? AND reason IN (?, ?)) \
-                 UNION SELECT renderer_version FROM rendered_nodes"
+                 UNION SELECT renderer_version FROM node_renders"
             )
             .query()
             .bind(ScopeKind::Markdown.as_str())
@@ -1264,18 +1344,18 @@ impl IndexedMarkdownStore {
         })
     }
 
-    /// Which of `uuids` this store holds a `grid_rows` row for.
-    pub fn grid_rows_among(&self, uuids: &[String]) -> Result<HashSet<String>> {
+    /// Which of `uuids` this store holds a `datalib_nodes` row for.
+    pub fn datalib_nodes_among(&self, uuids: &[String]) -> Result<HashSet<String>> {
         blocking(async {
             let mut guard = self.write_lock.acquire().await?;
             let mut out = HashSet::new();
             for chunk in uuids.chunks(datalib_etl::bulk::SQL_CHUNK) {
-                let mut sql = String::from("SELECT uuid FROM grid_rows WHERE uuid IN (");
+                let mut sql = String::from("SELECT uuid FROM datalib_nodes WHERE uuid IN (");
                 datalib_etl::bulk::push_placeholder_list(&mut sql, chunk.len());
                 sql.push(')');
                 // Audited: a placeholder run sized from the chunk; every
                 // uuid is bound.
-                let mut q = Sql::dynamic(sql_id!("etl.render.store.find_grid_rows_among"), sql)
+                let mut q = Sql::dynamic(sql_id!("etl.render.store.find_datalib_nodes_among"), sql)
                     .query_scalar::<String>();
                 for uuid in chunk {
                     q = q.bind(uuid);
@@ -1292,7 +1372,7 @@ impl IndexedMarkdownStore {
 
     /// The grid row minted from each `(upstream_entity_kind, upstream_id)`
     /// key, for the keys the store holds a row for.
-    pub fn grid_rows_by_upstream(
+    pub fn nodes_by_upstream(
         &self,
         keys: &[(&str, String)],
     ) -> Result<HashMap<(String, String), String>> {
@@ -1389,7 +1469,7 @@ impl IndexedMarkdownStore {
             let (documents, items): (i64, i64) = sql!(
                 "etl.render.store.count_documents_and_items",
                 "SELECT COUNT(*), COALESCE(SUM(g.item_count), 0) \
-                 FROM documents d JOIN grid_rows g INDEXED BY grid_rows_by_document \
+                 FROM documents d JOIN datalib_nodes g INDEXED BY nodes_by_document \
                    ON g.document_uuid = d.document_uuid AND g.is_document = 1"
             )
             .query_as()
@@ -1450,6 +1530,22 @@ impl IndexedMarkdownStore {
         })
     }
 
+    /// The key the search index files each document under, by its uuid:
+    /// `None` for one with no text kept (`index_key`).
+    pub fn index_keys(&self) -> Result<BTreeMap<String, Option<datalib_search_index::IndexKey>>> {
+        let rows = self.document_rows()?;
+        let uuids: Vec<String> = rows.iter().map(|r| r.document_uuid.clone()).collect();
+        let mut places = self.places_of(&uuids)?;
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let at = places.remove(&row.document_uuid).unwrap_or_default();
+                let key = index_key(&row, &at);
+                (row.document_uuid, key)
+            })
+            .collect())
+    }
+
     /// Where each of these documents sits, then each place it is filed
     /// under, as the containers above it in this store's tree.
     fn places_of(
@@ -1462,21 +1558,22 @@ impl IndexedMarkdownStore {
                 "WITH RECURSIVE \
                  starts(doc, first, filed) AS ( \
                    SELECT g.uuid, g.parent_uuid, 0 FROM json_each(?1) j \
-                     CROSS JOIN grid_rows g ON g.uuid = j.value \
+                     CROSS JOIN datalib_nodes g ON g.uuid = j.value \
                      WHERE g.parent_uuid IS NOT NULL \
                    UNION ALL \
                    SELECT f.node_uuid, f.under_uuid, 1 FROM json_each(?1) j \
-                     CROSS JOIN filings f ON f.owner_uuid = j.value AND f.node_uuid = j.value \
+                     CROSS JOIN node_filings f ON f.document_uuid = j.value AND f.node_uuid = j.value \
                  ), \
                  chain(doc, first, filed, node, depth) AS ( \
                    SELECT doc, first, filed, first, 0 FROM starts \
                    UNION ALL \
                    SELECT c.doc, c.first, c.filed, n.parent_uuid, c.depth + 1 \
-                     FROM chain c JOIN data_nodes n ON n.uuid = c.node \
+                     FROM chain c JOIN datalib_nodes n ON n.uuid = c.node \
                      WHERE n.parent_uuid IS NOT NULL AND c.depth < 64 \
                  ) \
                  SELECT c.doc, c.first, c.filed, c.depth, n.name, n.kind \
-                 FROM chain c JOIN data_nodes n ON n.uuid = c.node \
+                 FROM chain c JOIN datalib_nodes n ON n.uuid = c.node \
+                 WHERE (n.document_uuid IS NULL OR n.document_uuid = n.uuid) \
                  ORDER BY c.doc, c.filed, c.first, c.depth DESC"
             )
             .query_as()
@@ -1497,7 +1594,7 @@ impl IndexedMarkdownStore {
                 "SELECT d.*, g.name, g.provider \
                  FROM json_each(?) \
                  CROSS JOIN documents d ON d.document_uuid = json_each.value \
-                 JOIN grid_rows g INDEXED BY grid_rows_by_document \
+                 JOIN datalib_nodes g INDEXED BY nodes_by_document \
                    ON g.document_uuid = d.document_uuid AND g.is_document = 1 \
                  ORDER BY d.document_uuid"
             )
@@ -1522,7 +1619,7 @@ impl IndexedMarkdownStore {
                 "SELECT s.document_uuid, s.seq, s.uuid, s.text, s.framed, s.addressed, \
                         s.labels, COALESCE(g.author, s.heading) AS author, \
                         g.author_handle, g.created_at \
-                 FROM sections s LEFT JOIN grid_rows g ON g.uuid = s.uuid \
+                 FROM sections s LEFT JOIN datalib_nodes g ON g.uuid = s.uuid \
                  WHERE s.document_uuid IN (SELECT value FROM json_each(?)) \
                  ORDER BY s.document_uuid, s.seq"
             )
@@ -1686,15 +1783,15 @@ impl IndexedMarkdownStore {
                      name,
                      provider,
                  }| {
-                    let key = index_key(&row)?;
+                    let mut facts = index_facts(&row, &provider);
+                    facts.places = places.remove(&row.document_uuid).unwrap_or_default();
+                    let key = index_key(&row, &facts.places)?;
                     let pieces: Vec<_> = kept
                         .remove(&row.document_uuid)
                         .unwrap_or_default()
                         .into_iter()
                         .map(KeptSection::piece)
                         .collect();
-                    let mut facts = index_facts(&row, &provider);
-                    facts.places = places.remove(&row.document_uuid).unwrap_or_default();
                     Some(datalib_search_index::IndexDoc {
                         source_id: source_id.to_string(),
                         document_uuid: row.document_uuid,
@@ -1708,7 +1805,7 @@ impl IndexedMarkdownStore {
             .collect())
     }
 
-    /// Every document and every node that owns itself this store holds,
+    /// Every document and every node in no document this store holds,
     /// and anything else a row is filed under. The other half of a sweep: a
     /// renderer that walked its whole raw store says what should be here,
     /// and whatever else is here is what the store lost. A store an earlier
@@ -1722,9 +1819,10 @@ impl IndexedMarkdownStore {
             sql!(
                 "etl.render.store.list_owners",
                 "SELECT document_uuid FROM documents \
-                 UNION SELECT uuid FROM rendered_nodes \
-                 UNION SELECT owner_uuid FROM data_nodes INDEXED BY data_nodes_by_owner \
-                 UNION SELECT owner_uuid FROM filings"
+                 UNION SELECT uuid FROM node_renders \
+                 UNION SELECT uuid FROM datalib_nodes INDEXED BY nodes_by_document \
+                  WHERE document_uuid IS NULL \
+                 UNION SELECT document_uuid FROM node_filings"
             )
             .query_scalar()
             .fetch_all(&mut **guard.conn())
@@ -1741,7 +1839,7 @@ impl IndexedMarkdownStore {
                 "SELECT document_uuid FROM documents \
                   WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
                  UNION ALL \
-                 SELECT uuid FROM rendered_nodes \
+                 SELECT uuid FROM node_renders \
                   WHERE uuid IN (SELECT value FROM json_each(?1))"
             )
             .query_scalar()
@@ -1752,7 +1850,7 @@ impl IndexedMarkdownStore {
         })
     }
 
-    /// The nodes among `uuids` that own themselves, as the store holds
+    /// The nodes among `uuids` that are in no document, as the store holds
     /// them; a uuid with none behind it is absent, as in
     /// [`documents_matching`](Self::documents_matching). Read at the pin
     /// the reader was opened at.
@@ -1765,9 +1863,9 @@ impl IndexedMarkdownStore {
         }
         blocking(async {
             let set = serde_json::to_string(uuids)?;
-            let rows: Vec<datalib_schema::rendered_nodes::RenderedNodeRow> = sql!(
-                "etl.render.store.read_back_rendered_nodes",
-                "SELECT * FROM rendered_nodes \
+            let rows: Vec<datalib_schema::node_renders::RenderedNodeRow> = sql!(
+                "etl.render.store.read_back_node_renders",
+                "SELECT * FROM node_renders \
                   WHERE uuid IN (SELECT value FROM json_each(?1)) ORDER BY uuid"
             )
             .query_as()
@@ -1776,17 +1874,18 @@ impl IndexedMarkdownStore {
             .await
             .context("read rendered nodes")?;
             let mut nodes: HashMap<String, datalib_schema::data_nodes::DataNodeRow> = sql!(
-                "etl.render.store.read_back_nodes_of_rendered_nodes",
-                "SELECT * FROM data_nodes INDEXED BY data_nodes_by_owner \
-                  WHERE owner_uuid IN (SELECT value FROM json_each(?1)) \
-                    AND uuid = owner_uuid"
+                "etl.render.store.read_back_rows_of_node_renders",
+                "SELECT * FROM datalib_nodes INDEXED BY sqlite_autoindex_datalib_nodes_1 \
+                  WHERE uuid IN (SELECT value FROM json_each(?1)) \
+                    AND document_uuid IS NULL"
             )
-            .query_as::<datalib_schema::data_nodes::DataNodeRow>()
+            .query_as::<datalib_schema::datalib_nodes::DatalibNode>()
             .bind(&set)
             .fetch_all(&self.pool)
             .await
-            .context("read the data nodes of rendered nodes")?
-            .into_iter()
+            .context("read the rows of rendered nodes")?
+            .iter()
+            .map(datalib_schema::data_nodes::DataNodeRow::of_row)
             .map(|n| (n.uuid.clone(), n))
             .collect();
             let mut out = Vec::with_capacity(rows.len());
@@ -1794,7 +1893,7 @@ impl IndexedMarkdownStore {
                 let uuid = row.uuid.clone();
                 let node = nodes
                     .remove(&uuid)
-                    .with_context(|| format!("rendered node {uuid} has no data_nodes row"))?;
+                    .with_context(|| format!("rendered node {uuid} has no row"))?;
                 let provider = row.provider.clone();
                 out.push(
                     crate::grid_index::RenderedNode::from_rows(row, node).with_context(|| {
@@ -2231,8 +2330,9 @@ impl IndexedMarkdownStore {
                           FROM dolt_diff_documents
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                         UNION
-                        SELECT coalesce(to_document_uuid, from_document_uuid) AS document_uuid
-                          FROM dolt_diff_grid_rows
+                        SELECT coalesce(to_document_uuid, from_document_uuid,
+                                        to_uuid, from_uuid) AS document_uuid
+                          FROM dolt_diff_datalib_nodes
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                         UNION
                         SELECT coalesce(to_src_document_uuid, from_src_document_uuid)
@@ -2244,16 +2344,12 @@ impl IndexedMarkdownStore {
                           FROM dolt_diff_contact_records
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                         UNION
-                        SELECT coalesce(to_owner_uuid, from_owner_uuid) AS document_uuid
-                          FROM dolt_diff_data_nodes
-                         WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-                        UNION
-                        SELECT coalesce(to_owner_uuid, from_owner_uuid) AS document_uuid
-                          FROM dolt_diff_filings
+                        SELECT coalesce(to_document_uuid, from_document_uuid) AS document_uuid
+                          FROM dolt_diff_node_filings
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                         UNION
                         SELECT coalesce(to_uuid, from_uuid) AS document_uuid
-                          FROM dolt_diff_rendered_nodes
+                          FROM dolt_diff_node_renders
                          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                     )
                     WHERE document_uuid IS NOT NULL
@@ -2310,11 +2406,11 @@ impl IndexedMarkdownStore {
                     .map(|m| m.document_uuid.as_str())
                     .collect::<Vec<_>>(),
             )?;
-            let mut rows_by_doc = group_by_document::<datalib_schema::grid_rows::GridRow>(
+            let mut rows_by_doc = group_by_document::<datalib_schema::datalib_nodes::DatalibNode>(
                 &self.pool,
                 sql!(
-                    "etl.render.store.read_back_grid_rows",
-                    "SELECT * FROM grid_rows \
+                    "etl.render.store.read_back_datalib_nodes",
+                    "SELECT * FROM datalib_nodes \
                   WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
                   ORDER BY document_uuid, uuid"
                 ),
@@ -2336,28 +2432,15 @@ impl IndexedMarkdownStore {
             )
             .await
             .context("read edges")?;
-            let mut nodes_by_doc = group_by_document::<datalib_schema::data_nodes::DataNodeRow>(
-                &self.pool,
-                sql!(
-                    "etl.render.store.read_back_data_nodes",
-                    "SELECT * FROM data_nodes INDEXED BY data_nodes_by_owner \
-                  WHERE owner_uuid IN (SELECT value FROM json_each(?1)) \
-                  ORDER BY owner_uuid, uuid"
-                ),
-                "owner_uuid",
-                &wanted,
-            )
-            .await
-            .context("read containers")?;
-            let mut filings_by_doc = group_by_document::<datalib_schema::filings::FilingRow>(
+            let mut filings_by_doc = group_by_document::<datalib_schema::node_filings::FilingRow>(
                 &self.pool,
                 sql!(
                     "etl.render.store.read_back_filings",
-                    "SELECT * FROM filings \
-                  WHERE owner_uuid IN (SELECT value FROM json_each(?1)) \
-                  ORDER BY owner_uuid, node_uuid, under_uuid"
+                    "SELECT * FROM node_filings \
+                  WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
+                  ORDER BY document_uuid, node_uuid, under_uuid"
                 ),
-                "owner_uuid",
+                "document_uuid",
                 &wanted,
             )
             .await
@@ -2377,11 +2460,23 @@ impl IndexedMarkdownStore {
                 )
                 .await
                 .context("read source photos")?;
+            let mut images_by_doc = group_by_document::<datalib_schema::row_images::RowImageRow>(
+                &self.pool,
+                sql!(
+                    "etl.render.store.read_back_row_images",
+                    "SELECT * FROM row_images \
+                      WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
+                      ORDER BY document_uuid, row_uuid, blake3"
+                ),
+                "document_uuid",
+                &wanted,
+            )
+            .await
+            .context("read the images rows carry")?;
             let mut out = Vec::with_capacity(mds.len());
             for md in mds {
                 let rows = rows_by_doc.remove(&md.document_uuid).unwrap_or_default();
                 let edges = edges_by_doc.remove(&md.document_uuid).unwrap_or_default();
-                let data_nodes = nodes_by_doc.remove(&md.document_uuid).unwrap_or_default();
                 let filings = filings_by_doc.remove(&md.document_uuid).unwrap_or_default();
                 let contact = contacts_by_doc.remove(&md.document_uuid).map(Box::new);
                 let photos = photos_by_doc
@@ -2394,6 +2489,12 @@ impl IndexedMarkdownStore {
                         })
                     })
                     .collect::<Result<Vec<_>>>()?;
+                let images = images_by_doc
+                    .remove(&md.document_uuid)
+                    .unwrap_or_default()
+                    .iter()
+                    .map(datalib_schema::row_images::RowImageRow::image)
+                    .collect();
                 // `renderer_version` is `"<index>.<render>"`; the render
                 // half is what the renderer declared.
                 let render_version = md
@@ -2418,9 +2519,9 @@ impl IndexedMarkdownStore {
                         .unwrap_or_default(),
                     edges,
                     contact,
-                    data_nodes,
                     filings,
                     photos,
+                    images,
                     problems: Vec::new(),
                 });
             }
@@ -2517,7 +2618,7 @@ impl IndexedMarkdownStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_schema::grid_rows::GridRow;
+    use datalib_schema::datalib_nodes::DatalibNode;
     use datalib_schema::problems::{Outcome, Problem, Reason, Scope, Stage};
     use datalib_schema::providers::Provider;
 
@@ -2538,7 +2639,7 @@ mod tests {
         let mut statements = vec![
             DOCUMENTS_FOR_RENDER_UNITS,
             test_sql!("DELETE FROM problems WHERE scope_kind = ? AND scope_key = ?"),
-            crate::grid_index::DELETE_DOCUMENT_GRID_ROWS,
+            crate::grid_index::DELETE_DOCUMENT_DATALIB_NODES,
             REMOVED_PROBLEMS,
             REMOVED_SECTIONS,
             DOCUMENT_SECTIONS,
@@ -2583,10 +2684,11 @@ mod tests {
         .map(|r| r.get::<String, _>("detail"))
         .collect();
         assert!(
-            plan.iter().any(|d| d.starts_with("SEARCH grid_rows USING ")
-                && d.ends_with(
-                    "INDEX grid_rows_by_upstream_key (upstream_entity_kind=? AND upstream_id=?)"
-                )),
+            plan.iter()
+                .any(|d| d.starts_with("SEARCH datalib_nodes USING ")
+                    && d.ends_with(
+                        "INDEX nodes_by_upstream_key (upstream_entity_kind=? AND upstream_id=?)"
+                    )),
             "{plan:?}"
         );
         st.close();
@@ -2623,7 +2725,7 @@ mod tests {
     fn store_holding(dir: &Path, n: usize) -> IndexedMarkdownStore {
         let st = store(dir);
         st.put_document(&doc("seed", "fp")).unwrap();
-        let (_table, columns) = datalib_schema::grid_rows::COLUMNS[0];
+        let (_table, columns) = datalib_schema::datalib_nodes::COLUMNS[0];
         let copied: Vec<String> = columns
             .iter()
             .map(|c| match *c {
@@ -2637,7 +2739,7 @@ mod tests {
             test_sql_id!(),
             format!(
             "WITH RECURSIVE k(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM k WHERE i + 1 < {n}) \
-             INSERT INTO grid_rows ({}) SELECT {} FROM grid_rows, k WHERE uuid = 'seed'",
+             INSERT INTO datalib_nodes ({}) SELECT {} FROM datalib_nodes, k WHERE uuid = 'seed'",
             columns.join(", "),
             copied.join(", "),
         ),
@@ -2661,7 +2763,7 @@ mod tests {
 
     /// Replacing a document costs about the same however many documents
     /// the store holds. Each `put_document` used to scan the whole of
-    /// `grid_rows` for the document's old rows, so a full render was
+    /// `datalib_nodes` for the document's old rows, so a full render was
     /// quadratic: a 20k-thread mailbox spent minutes there. Compared
     /// against a small store in the same process, so a slow machine
     /// slows both sides alike; each side's best of three, taken in turn,
@@ -2690,8 +2792,8 @@ mod tests {
         big.close();
     }
 
-    fn row(uuid: &str, document_uuid: &str) -> GridRow {
-        let row = GridRow::builder()
+    fn row(uuid: &str, document_uuid: &str) -> DatalibNode {
+        let row = DatalibNode::builder()
             .uuid(uuid)
             .kind(datalib_schema::kinds::Kind::new("Test"));
         row_of(row, document_uuid)
@@ -2700,12 +2802,14 @@ mod tests {
     /// A document that is the node it holds, its row built from the node.
     fn node_doc(node: datalib_schema::data_nodes::DataNodeRow) -> RenderedDocument {
         let mut d = doc(&node.uuid, "fp");
-        d.rows = vec![row_of(GridRow::builder().node(&node), &node.uuid)];
-        d.data_nodes = vec![node];
+        d.rows = vec![row_of(DatalibNode::builder().node(&node), &node.uuid)];
         d
     }
 
-    fn row_of(row: datalib_schema::grid_rows::GridRowBuilder, document_uuid: &str) -> GridRow {
+    fn row_of(
+        row: datalib_schema::datalib_nodes::DatalibNodeBuilder,
+        document_uuid: &str,
+    ) -> DatalibNode {
         row.provider(Provider::Test)
             .source_label("Test")
             .body("hello")
@@ -2734,9 +2838,9 @@ mod tests {
             front: Default::default(),
             edges: Vec::new(),
             contact: None,
-            data_nodes: Vec::new(),
             filings: Vec::new(),
             photos: Vec::new(),
+            images: Vec::new(),
             problems,
         }
     }
@@ -2799,146 +2903,106 @@ mod tests {
         st.close();
     }
 
-    /// A store from a build that keyed `data_nodes` by owner and node, in
-    /// which every document told of the containers above it, opens: the
-    /// table is made again, empty, and the store's new shape re-renders the
-    /// source, which tells of each node once.
+    /// A store from a build that kept each node in `data_nodes` beside
+    /// its row opens without that table, and the nodes a re-render writes
+    /// are rows.
     #[test]
-    fn a_store_keyed_by_owner_and_node_opens_with_its_nodes_made_again() {
+    fn a_store_that_kept_data_nodes_opens_without_them() {
         use datalib_schema::data_nodes::DataNodeRow;
         let td = tempfile::tempdir().unwrap();
-        let path = path_for(td.path());
-        let old: Vec<String> = store_tables()
-            .map(|(table, ddl)| match table {
-                "data_nodes" => ddl.replace("PRIMARY KEY (uuid)", "PRIMARY KEY (owner_uuid, uuid)"),
-                _ => ddl.to_string(),
-            })
-            .collect();
-        assert!(
-            old.iter()
-                .any(|d| d.contains("PRIMARY KEY (owner_uuid, uuid)")),
-            "the key is written as this test rewrites it"
-        );
-        let old: Vec<&str> = old.iter().map(String::as_str).collect();
-        blocking(async {
-            let pool = datalib_etl::doltlite_raw::open_derived_indexed(
-                &path,
-                &old,
-                &[],
-                datalib_etl::doltlite_raw::StoreKind::Render,
-            )
-            .await
-            .unwrap();
-            for owner in ["a", "b"] {
+        {
+            let st = store(td.path());
+            blocking(async {
                 test_sql!(
-                    "INSERT INTO data_nodes (owner_uuid, uuid, source_id, kind, sort_key, \
-                     read_together, is_place) VALUES (?, 'chan', 'src', 'Channel', '', 0, 1)"
+                    "CREATE TABLE data_nodes (owner_uuid VARCHAR(96) NOT NULL, \
+                     uuid VARCHAR(96) NOT NULL, PRIMARY KEY (uuid))"
                 )
                 .query()
-                .bind(owner)
-                .execute(&pool)
-                .await
-                .unwrap();
-            }
-            datalib_etl::doltlite_raw::commit_run(&pool, "every thread tells of its channel")
-                .await
-                .unwrap();
-            pool.close().await;
-        });
-
+                .execute(&st.pool)
+                .await?;
+                test_sql!("INSERT INTO data_nodes VALUES ('a', 'chan')")
+                    .query()
+                    .execute(&st.pool)
+                    .await
+            })
+            .unwrap();
+            st.commit("an earlier build").unwrap();
+            st.close();
+        }
         let st = store(td.path());
-        let held = blocking(
-            test_sql!("SELECT count(*) FROM data_nodes")
-                .query_scalar::<i64>()
+        let left: bool = blocking(
+            test_sql!("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'data_nodes')")
+                .query_scalar()
                 .fetch_one(&st.pool),
         )
         .unwrap();
-        assert_eq!(held, 0);
-        let mut a = doc("a", "fp");
-        a.data_nodes = vec![DataNodeRow::new(
-            "a",
-            "chan",
-            "src",
-            datalib_schema::kinds::Kind::new("Channel"),
-        )
-        .place()];
-        st.put_document(&a).unwrap();
-        st.close();
-    }
-
-    /// A node has one owner: a document that tells of a node another
-    /// document holds is refused by name, as is a node emitted on its own
-    /// that a document holds, and a document that tells of one node twice;
-    /// what the store held stays, and the store itself refuses a second row
-    /// of a node, however it is written.
-    #[test]
-    fn a_node_is_refused_a_second_owner() {
-        use crate::grid_index::RenderedNode;
-        use datalib_schema::data_nodes::DataNodeRow;
-        let td = tempfile::tempdir().unwrap();
-        let st = store(td.path());
-        let chan = |by: &str| {
-            DataNodeRow::new(
-                by,
-                "chan",
-                "src",
-                datalib_schema::kinds::Kind::new("Channel"),
-            )
-            .named(Some("bridge".to_string()))
-            .place()
-        };
-        let telling = |uuid: &str, nodes: Vec<DataNodeRow>| {
-            let mut d = doc(uuid, "fp");
-            d.data_nodes = nodes;
-            d
-        };
-        st.put_document(&telling("a", vec![chan("a")])).unwrap();
-
-        let err = st.put_document(&telling("b", vec![chan("b")])).unwrap_err();
-        assert!(
-            format!("{err:#}").contains("node chan is told of by both a and b"),
-            "{err:#}"
+        assert!(!left, "data_nodes is dropped");
+        let chan = crate::grid_index::RenderedNode::new(
+            DataNodeRow::new("chan", "src", datalib_schema::kinds::Kind::new("Channel")).place(),
+            Provider::Slack,
+            "Slack",
+            "channels",
+            1,
         );
-        let emitted = RenderedNode::new(chan("chan"), Provider::Slack, "Slack", "channels", 1);
-        let err = st.put_nodes(&[emitted]).unwrap_err();
-        assert!(
-            format!("{err:#}").contains("node chan is told of by both a and chan"),
-            "{err:#}"
-        );
-        let err = st
-            .put_document(&telling("c", vec![chan("c"), chan("c")]))
-            .unwrap_err();
-        assert!(
-            format!("{err:#}").contains("c tells of node chan twice"),
-            "{err:#}"
-        );
-
-        let held = || {
-            blocking(
-                test_sql!("SELECT owner_uuid FROM data_nodes WHERE uuid = 'chan'")
-                    .query_scalar::<String>()
-                    .fetch_all(&st.pool),
-            )
-            .unwrap()
-        };
-        assert_eq!(held(), ["a"]);
-        let written_around = blocking(
+        st.put_nodes(&[chan]).unwrap();
+        let rows: i64 = blocking(
             test_sql!(
-                "INSERT INTO data_nodes (owner_uuid, uuid, source_id, kind, sort_key, \
-                 read_together, is_place) VALUES ('d', 'chan', 'src', 'Channel', '', 0, 1)"
+                "SELECT count(*) FROM datalib_nodes WHERE uuid = 'chan' AND document_uuid IS NULL"
             )
-            .query()
-            .execute(&st.pool),
-        );
-        assert!(written_around
-            .unwrap_err()
-            .to_string()
-            .contains("UNIQUE constraint failed: data_nodes.uuid"),);
-        assert_eq!(held(), ["a"]);
+            .query_scalar()
+            .fetch_one(&st.pool),
+        )
+        .unwrap();
+        assert_eq!(rows, 1);
         st.close();
     }
 
-    /// A node that owns itself is one of the store's owners as a document
+    /// A store from a build that named its tables `grid_rows`,
+    /// `rendered_nodes` and `filings` opens without them, and a re-render
+    /// writes `datalib_nodes`.
+    #[test]
+    fn a_store_that_kept_grid_rows_opens_without_them() {
+        let td = tempfile::tempdir().unwrap();
+        {
+            let st = store(td.path());
+            blocking(async {
+                for statement in [
+                    test_sql!("CREATE TABLE grid_rows (uuid VARCHAR(96) PRIMARY KEY)"),
+                    test_sql!("CREATE TABLE rendered_nodes (uuid VARCHAR(96) PRIMARY KEY)"),
+                    test_sql!("CREATE TABLE filings (owner_uuid VARCHAR(96) PRIMARY KEY)"),
+                    test_sql!("INSERT INTO grid_rows VALUES ('old')"),
+                ] {
+                    statement.query().execute(&st.pool).await?;
+                }
+                anyhow::Ok(())
+            })
+            .unwrap();
+            st.commit("an earlier build").unwrap();
+            st.close();
+        }
+        let st = store(td.path());
+        let left: Vec<String> = blocking(
+            test_sql!(
+                "SELECT name FROM sqlite_master WHERE type = 'table' \
+                 AND name IN ('grid_rows', 'rendered_nodes', 'filings')"
+            )
+            .query_scalar()
+            .fetch_all(&st.pool),
+        )
+        .unwrap();
+        assert!(left.is_empty(), "{left:?}");
+        st.put_document(&doc("a", "fp")).unwrap();
+        let rows: i64 = blocking(
+            test_sql!("SELECT count(*) FROM datalib_nodes")
+                .query_scalar()
+                .fetch_one(&st.pool),
+        )
+        .unwrap();
+        assert!(rows > 0);
+        st.close();
+    }
+
+    /// A node in no document is one of the store's owners as a document
     /// is: listed under its render unit, by the sweep, by its version and
     /// read back whole; a document that takes its uuid ends it as a node,
     /// and removing it takes its row.
@@ -2950,7 +3014,6 @@ mod tests {
         let st = store(td.path());
         let label = RenderedNode::new(
             DataNodeRow::new(
-                "",
                 "label",
                 "src",
                 datalib_schema::kinds::Kind::new("Email Label"),
@@ -3002,7 +3065,7 @@ mod tests {
         st.remove_documents(&["label".to_string()]).unwrap();
         assert_eq!(st.all_owners().unwrap(), ["a"]);
         let rows: i64 = blocking(
-            test_sql!("SELECT count(*) FROM data_nodes")
+            test_sql!("SELECT count(*) FROM datalib_nodes WHERE document_uuid IS NULL")
                 .query_scalar()
                 .fetch_one(&st.pool),
         )
@@ -3011,43 +3074,27 @@ mod tests {
         st.close();
     }
 
-    /// A container and a filing are the document's, like its contacts: read
-    /// back with it, and gone when a re-render no longer names them.
+    /// A filing is the document's, like its contacts: read back with it,
+    /// and gone when a re-render no longer names it. A node that is the
+    /// document's own row is read back as that row.
     #[test]
-    fn containers_and_filings_travel_with_their_document() {
+    fn filings_travel_with_their_document() {
         use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-        use datalib_schema::filings::FilingRow;
+        use datalib_schema::node_filings::FilingRow;
         let td = tempfile::tempdir().unwrap();
         let st = store(td.path());
         let channel = DataNodeRow::new(
-            "a",
             "channel",
             "src",
             datalib_schema::kinds::Kind::new("Slack Channel"),
         )
-        .named(Some("#bridge".to_string()))
-        .upstream("channel", "C01", None)
         .place();
-        let thread = DataNodeRow::new(
-            "a",
-            "a",
-            "src",
-            datalib_schema::kinds::Kind::new("Slack Thread"),
-        )
-        .read_together()
-        .under(&Lineage::top().below(&channel));
-        let label = DataNodeRow::new(
-            "a",
-            "label",
-            "src",
-            datalib_schema::kinds::Kind::new("Label"),
-        )
-        .place();
+        let thread = DataNodeRow::new("a", "src", datalib_schema::kinds::Kind::new("Slack Thread"))
+            .under(&Lineage::top().below(&channel));
         let mut d = node_doc(thread.clone());
-        d.data_nodes = vec![channel.clone(), thread.clone(), label.clone()];
         d.filings = vec![FilingRow::new("a", "a", "label")];
         st.put_document(&d).unwrap();
-        st.commit("with containers").unwrap();
+        st.commit("with a filing").unwrap();
         st.close();
 
         let rd = IndexedMarkdownStore::open_for_reading(td.path(), None)
@@ -3055,31 +3102,23 @@ mod tests {
             .expect("a committed store is readable");
         let pin = rd.pin().unwrap().clone();
         let docs = rd.documents_matching(None, &pin).unwrap();
-        // The thread is the document's own row, so it sorts as that row.
-        let row_key = d
-            .rows
-            .iter()
-            .find(|r| r.uuid == "a")
-            .unwrap()
-            .sort_key
-            .clone();
-        assert!(!row_key.is_empty());
-        let thread = thread.sort_key(Some(row_key));
-        assert_eq!(docs[0].data_nodes, vec![thread, channel, label]);
+        let own = docs[0].rows.iter().find(|r| r.uuid == "a").unwrap();
+        assert_eq!(
+            datalib_schema::data_nodes::DataNodeRow::of_row(own),
+            thread.sort_key(Some(own.sort_key.clone()))
+        );
         assert_eq!(docs[0].filings, vec![FilingRow::new("a", "a", "label")]);
         rd.close();
 
         let st = store(td.path());
         st.put_document(&doc("a", "fp")).unwrap();
-        for table in ["data_nodes", "filings"] {
-            let n: i64 = blocking(
-                Sql::dynamic(test_sql_id!(), format!("SELECT count(*) FROM {table}"))
-                    .query_scalar()
-                    .fetch_one(&st.pool),
-            )
-            .unwrap();
-            assert_eq!(n, 0, "{table}");
-        }
+        let n: i64 = blocking(
+            test_sql!("SELECT count(*) FROM node_filings")
+                .query_scalar()
+                .fetch_one(&st.pool),
+        )
+        .unwrap();
+        assert_eq!(n, 0);
         st.close();
     }
 
@@ -3164,7 +3203,7 @@ mod tests {
         let td = tempfile::tempdir().unwrap();
         let st = store(td.path());
         let named = |id: &str, name: &str, front: Front| {
-            let row = GridRow::builder()
+            let row = DatalibNode::builder()
                 .uuid(id)
                 .kind(datalib_schema::kinds::Kind::new("Test"))
                 .name(name.to_string());
@@ -3454,27 +3493,6 @@ mod tests {
         rd.close();
     }
 
-    /// A renderer that hands a container under another document's id has
-    /// a bug: the row would outlive the document that wrote it.
-    #[test]
-    fn a_container_carried_by_another_document_is_refused() {
-        let td = tempfile::tempdir().unwrap();
-        let st = store(td.path());
-        let mut d = doc("a", "fp");
-        d.data_nodes = vec![datalib_schema::data_nodes::DataNodeRow::new(
-            "b",
-            "chat",
-            "src",
-            datalib_schema::kinds::Kind::new("Chat"),
-        )];
-        let err = st.put_document(&d).unwrap_err();
-        assert!(
-            format!("{err:#}").contains("carries container chat"),
-            "{err:#}"
-        );
-        st.close();
-    }
-
     #[test]
     fn a_pinned_read_groups_rows_and_edges_under_their_own_documents() {
         let td = tempfile::tempdir().unwrap();
@@ -3578,7 +3596,7 @@ mod tests {
     fn problem(uuid: &str, scope: &str) -> ProblemRow {
         ProblemRow::new(
             "src",
-            Stage::GridRow,
+            Stage::DatalibNode,
             Scope::Markdown(scope),
             Some(uuid),
             Outcome::Nulled,
@@ -3626,13 +3644,22 @@ mod tests {
             }
             s.put_document(&report).unwrap();
             blocking(async {
-                test_sql!(
-                    "CREATE TABLE source_measurements (subject TEXT, measured_at_utc TEXT, \
-                     PRIMARY KEY (subject, measured_at_utc))"
-                )
-                .query()
-                .execute(&s.pool)
-                .await
+                for statement in [
+                    test_sql!(
+                        "CREATE TABLE source_measurements (subject TEXT, measured_at_utc TEXT, \
+                         PRIMARY KEY (subject, measured_at_utc))"
+                    ),
+                    test_sql!(
+                        "CREATE TABLE grid_rows (uuid VARCHAR(96) PRIMARY KEY, \
+                         document_uuid VARCHAR(96), is_document INTEGER, kind TEXT)"
+                    ),
+                    test_sql!(
+                        "INSERT INTO grid_rows VALUES ('report', 'report', 1, 'Source Size')"
+                    ),
+                ] {
+                    statement.query().execute(&s.pool).await?;
+                }
+                anyhow::Ok(())
             })
             .unwrap();
             s.commit("an earlier build").unwrap();
@@ -3664,19 +3691,17 @@ mod tests {
     }
 
     /// A table whose shape changed is made again empty and the others are
-    /// kept, so an upgrade can leave a document's nodes with no `documents`
-    /// row. Its owner is still listed, or the sweep after the re-render
-    /// could never remove them.
+    /// kept, so an upgrade can leave a document's filings with no
+    /// `documents` row. Its owner is still listed, or the sweep after the
+    /// re-render could never remove them.
     #[tokio::test(flavor = "multi_thread")]
     async fn an_owner_whose_documents_row_went_is_still_listed() {
         let td = tempfile::tempdir().unwrap();
         let s = store(td.path());
-        let d = node_doc(datalib_schema::data_nodes::DataNodeRow::new(
-            "md-1",
-            "md-1",
-            "src",
-            datalib_schema::kinds::Kind::new("Chat"),
-        ));
+        let mut d = doc("md-1", "fp");
+        d.filings = vec![datalib_schema::node_filings::FilingRow::new(
+            "md-1", "md-1", "label",
+        )];
         s.put_document(&d).unwrap();
         blocking(async {
             test_sql!("DELETE FROM documents")
@@ -3688,7 +3713,7 @@ mod tests {
         assert_eq!(s.all_owners().unwrap(), ["md-1"]);
         s.remove_documents(&["md-1".to_string()]).unwrap();
         let nodes: i64 = blocking(async {
-            test_sql!("SELECT COUNT(*) FROM data_nodes")
+            test_sql!("SELECT COUNT(*) FROM node_filings")
                 .query_scalar()
                 .fetch_one(&s.pool)
                 .await
@@ -3776,7 +3801,7 @@ mod tests {
         s.put_document(&doc("md-1", "fp-2")).unwrap();
 
         let n: i64 = blocking(async {
-            test_sql!("SELECT COUNT(*) FROM grid_rows")
+            test_sql!("SELECT COUNT(*) FROM datalib_nodes")
                 .query_scalar()
                 .fetch_one(&s.pool)
                 .await
@@ -3796,7 +3821,7 @@ mod tests {
     /// is taken over by the document
     /// that now emits it, whichever of the two renders first. Found by
     /// the provider contract harness on google_takeout: the incoming
-    /// document failed on `UNIQUE constraint failed: grid_rows.uuid`
+    /// document failed on `UNIQUE constraint failed: datalib_nodes.uuid`
     /// while the old owner, rendered by an earlier run, still held it.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_row_that_moved_between_documents_is_taken_over() {
@@ -3814,7 +3839,7 @@ mod tests {
             .put_document(&doc_in("doc-b", "row-1", "fp-b"))
             .expect("the row moves to doc-b");
         let owner: String = blocking(async {
-            test_sql!("SELECT document_uuid FROM grid_rows WHERE uuid = 'row-1'")
+            test_sql!("SELECT document_uuid FROM datalib_nodes WHERE uuid = 'row-1'")
                 .query_scalar()
                 .fetch_one(&later.pool)
                 .await
@@ -3825,7 +3850,7 @@ mod tests {
         // touch what doc-b now holds.
         later.put_document(&doc("doc-a", "fp-a2")).unwrap();
         let n: i64 = blocking(async {
-            test_sql!("SELECT COUNT(*) FROM grid_rows WHERE uuid = 'row-1'")
+            test_sql!("SELECT COUNT(*) FROM datalib_nodes WHERE uuid = 'row-1'")
                 .query_scalar()
                 .fetch_one(&later.pool)
                 .await

@@ -107,8 +107,8 @@ async fn both_captures_answer_every_request_the_pipelines_syncs_make() {
         )
         .await,
         [
-            "T_NCC1701D#C_BRIDGE#12604000100.000100 12604001100.001100",
-            "T_NCC1701D#C_TENFWD#12604000600.000600 12604000700.000700",
+            "T_NCC1701D#C_BRIDGE#12604000100.000100 12604001100.001100/3",
+            "T_NCC1701D#C_TENFWD#12604000600.000600 12604000700.000700/1",
         ]
     );
     assert_eq!(
@@ -120,5 +120,52 @@ async fn both_captures_answer_every_request_the_pipelines_syncs_make() {
         )
         .await,
         ["F_DELTA_SHIELD no bytes"]
+    );
+    // The workspace's custom emoji, each image an edge the step fetches
+    // after the walk, an alias none.
+    assert_eq!(
+        column(
+            &out,
+            test_sql!(
+                "SELECT id || ' ' || COALESCE(alias_for, 'image') FROM custom_emoji ORDER BY id"
+            )
+        )
+        .await,
+        [
+            "gold-pressed-latinum latinum",
+            "latinum image",
+            "qapla muscle",
+            "tribble image",
+        ]
+    );
+    assert_eq!(
+        column(
+            &out,
+            test_sql!("SELECT name FROM custom_emoji_images ORDER BY name")
+        )
+        .await,
+        ["latinum", "tribble"]
+    );
+}
+
+/// `custom_emoji = false` sends no `emoji.list`: the run lists no emoji
+/// and reports nothing missing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn custom_emoji_off_lists_none() {
+    let d = tempfile::tempdir().unwrap();
+    let out = d.path().join("out_raw");
+    let playback = d.path().join("playback");
+    serve(&first_capture(), &playback);
+    fetch_into(&playback, &out, |o| FetchOptions {
+        dms: true,
+        custom_emoji: false,
+        ..o
+    })
+    .await
+    .unwrap();
+    assert_eq!(problems(&out).await, [] as [&str; 0]);
+    assert_eq!(
+        column(&out, test_sql!("SELECT id FROM custom_emoji")).await,
+        [] as [&str; 0]
     );
 }

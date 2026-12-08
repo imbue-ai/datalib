@@ -167,7 +167,7 @@ export type ViewLibs = {
   agentSeedView: (name: string) => CardRender;
   // Live listing of the user-defined component library (/api/lib).
   aliasView: () => CardRender;
-  // DACTAL explorer (https://dactal.org): query grid_rows with DACTAL's
+  // DACTAL explorer (https://dactal.org): query datalib_nodes with DACTAL's
   // query language + table UI, mounted in an iframe (public/dactal/).
   // `load` is a Datalib search that seeds the working set; `q` is the
   // initial DACTAL query.

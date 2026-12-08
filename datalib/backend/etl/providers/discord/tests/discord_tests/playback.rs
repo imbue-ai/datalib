@@ -404,6 +404,21 @@ async fn a_refused_credential_fails_the_run_and_says_how_to_sign_in() {
     assert!(e.contains("latchkey auth browser discord"), "{e}");
 }
 
+/// The account is the person's own: its phone number is in their copy,
+/// beside its email, and how it signs in is kept aside.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_accounts_phone_is_in_the_account_row() {
+    let d = tempfile::tempdir().unwrap();
+    let store = d.path().join("store");
+    let mut w = World::before();
+    w.value["me"]["authenticator_types"] = json!([2]);
+    run(&store, &w.tape(d.path(), "before")).await.unwrap();
+    let account = payload(&store, "account", PICARD).await.unwrap();
+    assert_eq!(account["phone"], "+12025550100");
+    assert_eq!(account["email"], "picard@enterprise.starfleet");
+    assert_eq!(account.get("authenticator_types"), None);
+}
+
 /// A source signed in as someone else is that account's copy from then on.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn signing_in_as_another_account_leaves_one() {

@@ -222,9 +222,9 @@ fn read_rows(
             "applets.slack.list_message_rows",
             "SELECT c.name, g.document_uuid, g.message_index, \
                         IFNULL(g.created_at, ''), IFNULL(g.author, ''), g.preview \
-                 FROM grid_rows g \
-                 JOIN data_nodes d ON d.uuid = g.document_uuid \
-                 JOIN data_nodes c ON c.uuid = d.parent_uuid \
+                 FROM datalib_nodes g \
+                 JOIN datalib_nodes d ON d.uuid = g.document_uuid \
+                 JOIN datalib_nodes c ON c.uuid = d.parent_uuid \
                  WHERE c.search_key = 'channel' AND c.name IS NOT NULL"
         )
         .query()
@@ -480,7 +480,7 @@ mod tests {
         dir: &Path,
         md: &str,
         channel: &str,
-        mut rows: Vec<datalib_schema::grid_rows::GridRow>,
+        mut rows: Vec<datalib_schema::datalib_nodes::DatalibNode>,
     ) {
         use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
         use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
@@ -489,16 +489,15 @@ mod tests {
 
         let channel_uuid = format!("channel-{channel}");
         let channel_node = DataNodeRow::new(
-            "",
             channel_uuid.as_str(),
             "slack",
             Kind::new("Slack Channel").found_by(NodeKey::Channel),
         )
         .named(Some(channel.to_string()));
-        let mut thread = DataNodeRow::new(md, md, "slack", Kind::new("Slack Thread"));
+        let mut thread = DataNodeRow::new(md, "slack", Kind::new("Slack Thread"));
         thread.parent_uuid = Some(channel_uuid);
         for row in rows.iter_mut().filter(|row| row.uuid == md) {
-            row.parent_uuid = thread.parent_uuid.clone();
+            row.set_node(&thread);
         }
         let store = IndexedMarkdownStore::open(dir).unwrap();
         store
@@ -523,9 +522,9 @@ mod tests {
                 front: Default::default(),
                 edges: Vec::new(),
                 contact: None,
-                data_nodes: vec![thread],
                 filings: Vec::new(),
                 photos: Vec::new(),
+                images: Vec::new(),
                 problems: Vec::new(),
             })
             .unwrap();
@@ -535,10 +534,10 @@ mod tests {
     }
 
     fn write_thread(dir: &Path, md: &str, channel: &str, when: &str, msgs: &[(&str, &str)]) {
-        use datalib_schema::grid_rows::GridRow;
+        use datalib_schema::datalib_nodes::DatalibNode;
 
         let row = |uuid: &str, index: Option<i64>, author: &str, text: &str| {
-            GridRow::builder()
+            DatalibNode::builder()
                 .uuid(uuid)
                 .provider(Provider::Slack)
                 .kind(if index.is_some() {
@@ -571,9 +570,9 @@ mod tests {
     /// thread row the store requires is written first, stamped with the
     /// first message's time.
     fn write_thread_rows(dir: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str)]) {
-        use datalib_schema::grid_rows::GridRow;
+        use datalib_schema::datalib_nodes::DatalibNode;
 
-        let thread = GridRow::builder()
+        let thread = DatalibNode::builder()
             .uuid(md)
             .provider(Provider::Slack)
             .kind(datalib_schema::kinds::Kind::new("Slack Thread"))
@@ -585,9 +584,9 @@ mod tests {
             .document_uuid(Some(md.to_string()))
             .build()
             .unwrap();
-        let rows: Vec<GridRow> = std::iter::once(thread)
+        let rows: Vec<DatalibNode> = std::iter::once(thread)
             .chain(msgs.iter().map(|(index, author, text, when)| {
-                GridRow::builder()
+                DatalibNode::builder()
                     .uuid(format!("{md}-m{index}"))
                     .provider(Provider::Slack)
                     .kind(datalib_schema::kinds::Kind::new("Slack Message"))

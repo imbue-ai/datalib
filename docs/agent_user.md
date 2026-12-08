@@ -53,10 +53,10 @@ its vectors to the one cache in
 ├── <group>/render_markdown/        # per-source render store
 │   └── indexed_markdown.doltlite_db  #   its documents, rows, edges + render problems
 ├── unified_grid_and_search_index/                  # derived; a sync rebuilds it
-│   ├── unified_grid_and_search_index/db.sqlite  # the grid_rows SQL index, each row's search terms and the search index (plain SQLite) — query this
+│   ├── unified_grid_and_search_index/db.sqlite  # the datalib_nodes SQL index, each row's search terms and the search index (plain SQLite) — query this
 │   └── search_index/               # search by meaning:
 │       ├── inference_cache.sqlite  #   each chunk, by its prompt's hash
-│       └── vectors.<generation>.f16  #   the chunks' vectors
+│       └── vectors.<model>.<generation>.f16  #   the chunks' vectors, a file per model
 ├── datalib_curated/                # what a person curates, one directory per app; nothing rebuilds it
 └── system/                         # the server's own state
     ├── supervisor.sqlite           # sync requests, steps turned off, and the loop's record (plain SQLite)
@@ -490,19 +490,22 @@ Pick the surface that fits the question:
   model and the vectors first, each command afresh, which on a large root
   takes tens of seconds; `semantic:off` in the query loads neither. A running
   app holds them loaded, so `GET …/search` has no such wait.
-- **SQL over everything** — the `grid_rows` union table in
+- **SQL over everything** — the `datalib_nodes` union table in
   `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`: one row per
-  message/document/entity across all sources, with `provider`, `kind`,
+  message/document/entity across all sources. Every row is a node of one
+  tree: a message and a reaction are nodes just as a thread, a channel
+  and a folder are. Each has `provider`, `kind`,
   `created_at`, `modified_at`, `touched_at`, `author`, `name` (a
   document's title on its own row, NULL on a row inside it),
   `preview` (the first 240 characters of the row's text; the whole text
   is in the document's markdown), `document_uuid` (the document the row is
-  in), `parent_uuid` (the node it sits in, itself a row; its channel,
-  project or folder is a node further up that chain), etc. `is_document = 1`
+  in), `parent_uuid` (the row it sits under: a reaction's is its message, a
+  message's its thread, a thread's its channel; its project or folder is
+  further up that chain), etc. `is_document = 1`
   picks the one row per rendered document — the thread, the
   conversation, the PR, the page — and leaves out the messages inside
   them, which is usually the row count you meant. Every column:
-  [grid rows](dev/grid_rows.md); the links between documents:
+  [grid rows](dev/datalib_nodes.md); the links between documents:
   [edges](dev/edges.md).
 
   Two ways to run SQL, against the grid index or any other store:
@@ -519,7 +522,7 @@ Pick the surface that fits the question:
     curl -s -H "Authorization: Bearer $(cat <data_root>/system/api-token)" \
       -H "Content-Type: application/json" \
       -d '{"store": "unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite",
-           "sql": "SELECT provider, count(*) FROM grid_rows GROUP BY 1"}' \
+           "sql": "SELECT provider, count(*) FROM datalib_nodes GROUP BY 1"}' \
       <origin>/applet/unified_grid_and_search_index/sql
     ```
 
@@ -533,7 +536,7 @@ Pick the surface that fits the question:
 
     ```sh
     datalib-doltlite -readonly unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite \
-      "SELECT provider, count(*) FROM grid_rows GROUP BY 1;"
+      "SELECT provider, count(*) FROM datalib_nodes GROUP BY 1;"
     ```
 
     The grid index is plain SQLite in WAL mode, rebuilt from the sources

@@ -9,8 +9,8 @@ use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
 use datalib_etl_render::html::{escape_md_block, escape_md_inline};
 use datalib_etl_render::section::Section as DocSection;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::edges::EdgeRow;
-use datalib_schema::grid_rows::GridRow;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
 
@@ -142,12 +142,11 @@ fn render_book(
     let (front, md) = render_book_md(book);
 
     let mut problems: Vec<ProblemRow> = Vec::new();
-    let mut rows: Vec<GridRow> = book_grid_row(source_id, book, &m_uuid, &mut problems)
+    let mut rows: Vec<DatalibNode> = book_datalib_node(source_id, book, &m_uuid, &mut problems)
         .into_iter()
         .collect();
-    let chain = tree::book(source_id, &book.n, &m_uuid, &book_title(&book.n));
+    let chain = tree::book(source_id, &book.n, &book_title(&book.n));
     tree::place(&mut rows, &chain);
-    let data_nodes = tree::own(chain);
     let edges: Vec<EdgeRow> = Vec::new();
 
     summary.rows_emitted += rows.len();
@@ -163,9 +162,9 @@ fn render_book(
         sections: vec![DocSection::unkeyed(md)],
         edges,
         contact: None,
-        data_nodes,
         filings: Vec::new(),
         photos: Vec::new(),
+        images: Vec::new(),
         problems,
     })
     .with_context(|| format!("on_doc_complete book {}", book.n))?;
@@ -187,8 +186,8 @@ fn render_chapter(
     let (front, sections) = render_chapter_sections(source_id, chapter, edition, alignments);
 
     let mut problems: Vec<ProblemRow> = Vec::new();
-    let mut rows: Vec<GridRow> = Vec::with_capacity(1 + chapter.sections.len());
-    rows.extend(chapter_grid_row(
+    let mut rows: Vec<DatalibNode> = Vec::with_capacity(1 + chapter.sections.len());
+    rows.extend(chapter_datalib_node(
         book,
         chapter,
         edition,
@@ -203,7 +202,7 @@ fn render_chapter(
             continue;
         }
         let s_uuid = ids::section(source_id, &book.n, &chapter.n, &sec.n, &edition.id).uuid;
-        rows.extend(section_grid_row(
+        rows.extend(section_datalib_node(
             book,
             chapter,
             sec,
@@ -224,7 +223,6 @@ fn render_chapter(
         &conversation_name(&book.n, &chapter.n, edition),
     );
     tree::place(&mut rows, &chain);
-    let data_nodes = tree::own(chain);
     let edges = chapter_edges(source_id, book, chapter, edition, &m_uuid, alignments);
 
     summary.rows_emitted += rows.len();
@@ -240,9 +238,9 @@ fn render_chapter(
         sections,
         edges,
         contact: None,
-        data_nodes,
         filings: Vec::new(),
         photos: Vec::new(),
+        images: Vec::new(),
         problems,
     })
     .with_context(|| {
@@ -396,14 +394,14 @@ fn synth_stamp(book_n: &str, ch_n: i64) -> String {
 }
 
 /// `None`, with the reason recorded on `problems`, when the row will
-/// not validate — see `GridRowBuilder::build_or_record`.
-fn book_grid_row(
+/// not validate — see `DatalibNodeBuilder::build_or_record`.
+fn book_datalib_node(
     stanza: &str,
     book: &Book,
     bk_uuid: &str,
     problems: &mut Vec<ProblemRow>,
-) -> Option<GridRow> {
-    GridRow::builder()
+) -> Option<DatalibNode> {
+    DatalibNode::builder()
         .uuid(bk_uuid.to_string())
         .provider(Provider::Perseus)
         .kind(crate::kinds::BOOK)
@@ -425,20 +423,20 @@ fn book_grid_row(
 }
 
 /// `None`, with the reason recorded on `problems`, when the row will
-/// not validate — see `GridRowBuilder::build_or_record`.
+/// not validate — see `DatalibNodeBuilder::build_or_record`.
 #[allow(clippy::too_many_arguments)]
-fn chapter_grid_row(
+fn chapter_datalib_node(
     book: &Book,
     chapter: &Chapter,
     edition: &Edition,
     ch_uuid: &str,
     stanza: &str,
     problems: &mut Vec<ProblemRow>,
-) -> Option<GridRow> {
+) -> Option<DatalibNode> {
     let ci: i64 = chapter.n.parse().unwrap_or(0);
     let bi: u32 = book.n.parse().unwrap_or(0);
     let ci_u: u32 = ci as u32;
-    GridRow::builder()
+    DatalibNode::builder()
         .uuid(ch_uuid.to_string())
         .provider(Provider::Perseus)
         .kind(crate::kinds::CHAPTER)
@@ -463,8 +461,8 @@ fn chapter_grid_row(
 
 #[allow(clippy::too_many_arguments)]
 /// `None`, with the reason recorded on `problems`, when the row will
-/// not validate — see `GridRowBuilder::build_or_record`.
-fn section_grid_row(
+/// not validate — see `DatalibNodeBuilder::build_or_record`.
+fn section_datalib_node(
     book: &Book,
     chapter: &Chapter,
     sec: &Section,
@@ -475,7 +473,7 @@ fn section_grid_row(
     idx: i64,
     stanza: &str,
     problems: &mut Vec<ProblemRow>,
-) -> Option<GridRow> {
+) -> Option<DatalibNode> {
     let bi: u32 = book.n.parse().unwrap_or(0);
     let ci: u32 = chapter.n.parse().unwrap_or(0);
     let si: u32 = sec.n.parse().unwrap_or(0);
@@ -485,7 +483,7 @@ fn section_grid_row(
         let ts = ts_base() + Duration::seconds(chapter_secs) + Duration::milliseconds(idx + 1);
         render_synth_ts(ts)
     };
-    GridRow::builder()
+    DatalibNode::builder()
         .uuid(sec_uuid.to_string())
         .provider(Provider::Perseus)
         .kind(crate::kinds::SECTION)
@@ -657,15 +655,6 @@ mod tests {
         let chapter = ids::chapter("perseus", "1", "1", "perseus-grc2").uuid;
         let section = ids::section("perseus", "1", "1", "1", "perseus-grc2").uuid;
         let book_doc = &docs[0];
-        assert_eq!(
-            book_doc.data_nodes.len(),
-            1,
-            "a document carries its own node"
-        );
-        assert_eq!(
-            book_doc.data_nodes[0].parent_uuid.as_deref(),
-            Some(work.as_str())
-        );
         assert_eq!(book_doc.rows[0].parent_uuid.as_deref(), Some(work.as_str()));
         let mut emitted = Vec::new();
         emit_containers(&parsed, "perseus", &mut |n| {
@@ -692,26 +681,18 @@ mod tests {
             "the work and its edition, each once"
         );
         let ch = &docs[1];
-        let data_nodes: Vec<(&str, Option<&str>, bool, bool)> = ch
-            .data_nodes
-            .iter()
-            .map(|n| {
-                (
-                    n.uuid.as_str(),
-                    n.parent_uuid.as_deref(),
-                    n.is_place,
-                    n.read_together,
-                )
-            })
-            .collect();
+        let own = ch.own_node().unwrap();
         assert_eq!(
-            data_nodes,
-            vec![(chapter.as_str(), Some(edition.as_str()), false, true)]
+            (own.uuid.as_str(), own.parent_uuid.as_deref(), own.is_place),
+            (chapter.as_str(), Some(edition.as_str()), false)
         );
         let row = |uuid: &str| ch.rows.iter().find(|r| r.uuid == uuid).unwrap();
         assert_eq!(row(&chapter).parent_uuid.as_deref(), Some(edition.as_str()));
         assert_eq!(row(&section).parent_uuid.as_deref(), Some(chapter.as_str()));
-        assert_eq!(row(&section).read_uuid.as_deref(), Some(chapter.as_str()));
+        assert_eq!(
+            row(&section).document_uuid.as_deref(),
+            Some(chapter.as_str())
+        );
         assert_eq!(row(&section).place_uuid.as_deref(), Some(edition.as_str()));
     }
 

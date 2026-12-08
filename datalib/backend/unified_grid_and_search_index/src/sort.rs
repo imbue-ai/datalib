@@ -4,7 +4,7 @@
 //! the search's rank for free text.
 
 use datalib_query::table::{Column, Direction, SearchTable};
-use datalib_schema::grid_rows::{GridRow, GridRowColumn};
+use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
 
 /// What one step of an order sorts by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -16,7 +16,7 @@ pub enum SortBy<C> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Sort<C = GridRowColumn> {
+pub struct Sort<C = DatalibNodeColumn> {
     pub by: SortBy<C>,
     pub descending: bool,
 }
@@ -93,21 +93,23 @@ pub fn order_by<C: Column>(order: &[Sort<C>]) -> Option<String> {
 /// below it at now. `None` for any other order, oldest first included,
 /// whose now lies at the far end of the rows. No order is the grid's
 /// own, newest touched first; the search's rank is no stamp.
-pub fn newest_first_by_date(order: &[Sort]) -> Option<GridRowColumn> {
+pub fn newest_first_by_date(order: &[Sort]) -> Option<DatalibNodeColumn> {
     let column = match order.first() {
         None => {
-            let (column, direction) = GridRow::ORDER[0];
+            let (column, direction) = DatalibNode::ORDER[0];
             (direction == Direction::Desc).then_some(column)?
         }
         Some(Sort {
             by: SortBy::Column(c),
             descending: true,
-        }) => GridRow::sorts_by(*c),
+        }) => DatalibNode::sorts_by(*c),
         Some(_) => return None,
     };
     matches!(
         column,
-        GridRowColumn::CreatedAtUtc | GridRowColumn::ModifiedAtUtc | GridRowColumn::TouchedAtUtc
+        DatalibNodeColumn::CreatedAtUtc
+            | DatalibNodeColumn::ModifiedAtUtc
+            | DatalibNodeColumn::TouchedAtUtc
     )
     .then_some(column)
 }
@@ -130,14 +132,14 @@ mod tests {
     fn grid_order(s: &str) -> Result<Vec<Sort>, String> {
         view::order::<GridColumn>(s)
     }
-    use datalib_schema::grid_rows::GridRow;
+    use datalib_schema::datalib_nodes::DatalibNode;
 
     #[test]
     fn a_sort_reads_as_column_and_direction() {
         assert_eq!(
             grid_order("created_at:desc"),
             Ok(vec![Sort {
-                by: SortBy::Column(GridRowColumn::CreatedAt),
+                by: SortBy::Column(DatalibNodeColumn::CreatedAt),
                 descending: true
             }])
         );
@@ -159,7 +161,7 @@ mod tests {
                  uuid DESC"
             )
         );
-        assert_eq!(order_by::<GridRowColumn>(&[]), None);
+        assert_eq!(order_by::<DatalibNodeColumn>(&[]), None);
         assert_eq!(order_by(&grid_order("score").unwrap()), None);
     }
 
@@ -175,11 +177,14 @@ mod tests {
     /// head, so only that one opens at now.
     #[test]
     fn only_a_newest_first_date_order_names_its_stamp() {
-        assert_eq!(newest_first_by_date(&[]), Some(GridRowColumn::TouchedAtUtc));
+        assert_eq!(
+            newest_first_by_date(&[]),
+            Some(DatalibNodeColumn::TouchedAtUtc)
+        );
         let lead = |s: &str| newest_first_by_date(&grid_order(s).unwrap());
         assert_eq!(
             lead("modified_at:desc,author"),
-            Some(GridRowColumn::ModifiedAtUtc)
+            Some(DatalibNodeColumn::ModifiedAtUtc)
         );
         assert_eq!(lead("created_at"), None);
         assert_eq!(lead("author:desc,created_at:desc"), None);
@@ -189,7 +194,7 @@ mod tests {
     #[test]
     fn the_grids_own_order_is_newest_first() {
         assert_eq!(
-            default_order::<GridRow>(),
+            default_order::<DatalibNode>(),
             "touched_at_utc DESC, is_document DESC, uuid DESC"
         );
     }

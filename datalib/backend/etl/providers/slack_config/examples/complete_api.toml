@@ -41,6 +41,8 @@ archived = false               # also archived channels, each read once; meant w
                                # channel named in `channels` is mirrored either way
 media = true                   # download attachments into blobs; on unless set, so a
                                # first sync fetches every file in range
+custom_emoji = true            # the workspace's custom emoji and their images; on unless
+                               # set. Off shows each as its :name:
 dms = true                     # direct messages, 1:1 and group: off unless set
 dm_conversations = ["D024BE7LH", "https://enterprise.slack.com/archives/G0ABC12DE"]
                                # only these DMs, by id or pasted link; needs `dms = true`.

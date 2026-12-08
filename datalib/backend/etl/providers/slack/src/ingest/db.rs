@@ -15,6 +15,7 @@ use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::bulk::{bulk_upsert_in_tx, BulkUpsertable, EventBatch};
 use datalib_etl::doltlite_raw::{self as dr, bulk_upsert_with_tape, bulk_upsert_with_tape_split};
 use datalib_etl::event_tape::EventTape;
+use datalib_etl::prune::Scope;
 use datalib_etl::read_marks::{self, ReadMarkRow};
 use datalib_etl::sweep::Sweeps;
 use datalib_etl_web::coverage::{self, Span};
@@ -25,9 +26,10 @@ pub use datalib_etl::doltlite_raw::db_path_for;
 
 use super::schema_raw::{
     full_ddl, join_dm_user_ids, parse_dm_user_ids, saved_item_key, slack_message_key,
-    slack_thread_key, split_read_mark, BookmarkRow, BotRow, ChannelReadStateRow, ChannelRow,
-    InvolvingRow, MessageRow, SavedItemRow, SlackAttachmentRow, UserRow, WorkspaceRow,
-    BOT_VOLATILE_PATHS, CHANNEL_VOLATILE_PATHS, LADDER, MESSAGE_VOLATILE_PATHS,
+    slack_thread_key, split_read_mark, thread_version, BookmarkRow, BotRow, ChannelReadStateRow,
+    ChannelRow, CustomEmojiImageRow, CustomEmojiRow, InvolvingRow, MessageRow, SavedItemRow,
+    SlackAttachmentRow, UserRow, WorkspaceRow, BOOKMARKS_BY_CHANNEL, BOT_VOLATILE_PATHS,
+    CHANNEL_VOLATILE_PATHS, LADDER, MESSAGES_BY_THREAD, MESSAGE_VOLATILE_PATHS,
     READ_STATE_VOLATILE_PATHS, THREADS, USER_VOLATILE_PATHS,
 };
 use datalib_etl::doltlite_raw::WirePayload;
@@ -585,17 +587,20 @@ impl RawDb {
         Ok(out)
     }
 
-    /// The threads of `channel_id` with replies, each at the version its
-    /// stored root lists: the root's `latest_reply`, keyed like the root.
-    /// Every stored root is listed, not only the ones this run's walk
-    /// returned, so a root stored by a run that died before its replies
-    /// is owed.
+    /// The threads of `channel_id`, each at the version its stored root
+    /// lists ([`thread_version`]), keyed like the root: every root with
+    /// replies, and every root whose thread is held, so that one whose
+    /// last reply was deleted is read once more and loses it. Every stored
+    /// root is listed, not only the ones this run's walk returned, so a
+    /// root stored by a run that died before its replies is owed.
     pub async fn threads_listed(&self, channel_id: &str) -> Result<Vec<Listed>> {
-        let rows: Vec<(String, Option<String>)> = sql!(
+        let rows: Vec<(String, Option<String>, Option<i64>)> = sql!(
             "slack.list_threads_of_channel",
-            "SELECT id, json_extract(payload, '$.latest_reply') FROM messages \
+            "SELECT id, json_extract(payload, '$.latest_reply'), \
+                    json_extract(payload, '$.reply_count') FROM messages \
              WHERE channel_id = ? AND is_thread_root = 1 \
-               AND json_extract(payload, '$.reply_count') > 0 \
+               AND (json_extract(payload, '$.reply_count') > 0 \
+                    OR EXISTS (SELECT 1 FROM threads_bookkeeping b WHERE b.id = messages.id)) \
              ORDER BY ts"
         )
         .query_as()
@@ -605,7 +610,9 @@ impl RawDb {
         .with_context(|| format!("list the threads of {channel_id}"))?;
         Ok(rows
             .into_iter()
-            .map(|(key, latest_reply)| Listed::new(key, latest_reply))
+            .map(|(key, latest_reply, reply_count)| {
+                Listed::new(key, thread_version(latest_reply.as_deref(), reply_count))
+            })
             .collect())
     }
 
@@ -642,7 +649,10 @@ impl RawDb {
             let gone = datalib_etl::prune::prune_scope_in_tx(
                 tx,
                 MessageRow::TABLE,
-                &[("thread_root_uuid", f.listed.key.as_str())],
+                Scope::by(
+                    MESSAGES_BY_THREAD,
+                    &[("thread_root_uuid", f.listed.key.as_str())],
+                ),
                 &returned,
             )
             .await?;
@@ -790,6 +800,77 @@ impl RawDb {
         Ok(())
     }
 
+    /// What `emoji.list` answered, `name → value`: a row per name, and for
+    /// a name with an image, an edge to it, owed until its bytes land. A
+    /// name the answer leaves out keeps its row and its image. In one
+    /// transaction, so no row stands without the edge it owes. How many
+    /// rows were written.
+    pub async fn store_custom_emoji(
+        &self,
+        listed: &serde_json::Map<String, Value>,
+        now: &IsoOffsetTimestamp,
+    ) -> Result<usize> {
+        let entries: Vec<(&str, &str, Value)> = listed
+            .iter()
+            .filter_map(|(name, value)| {
+                let value = value.as_str()?;
+                Some((
+                    name.as_str(),
+                    value,
+                    super::schema_raw::custom_emoji_payload(name, value),
+                ))
+            })
+            .collect();
+        let mut rows: Vec<CustomEmojiRow> = Vec::with_capacity(entries.len());
+        for (name, value, payload) in &entries {
+            let alias_for = value.strip_prefix(super::schema_raw::ALIAS_PREFIX);
+            rows.push(CustomEmojiRow {
+                id_and_payload: WirePayload {
+                    id: name.to_string(),
+                    payload: serde_json::to_string(payload).context("serialize an emoji")?,
+                },
+                url: alias_for.is_none().then(|| value.to_string()),
+                alias_for: alias_for.map(String::from),
+            });
+        }
+        if rows.is_empty() {
+            return Ok(0);
+        }
+        let mut tx = self.pool().begin().await.context("begin custom emoji")?;
+        bulk_upsert_in_tx(&mut tx, &rows, now).await?;
+        for row in &rows {
+            let urls: Vec<String> = row.url.iter().cloned().collect();
+            datalib_etl::remote_media::list::<CustomEmojiImageRow>(
+                &mut tx,
+                &row.id_and_payload.id,
+                &urls,
+                true,
+            )
+            .await?;
+        }
+        tx.commit().await.context("commit custom emoji")?;
+        if let Some(tape) = self.tape_ref() {
+            let tape_pairs: Vec<(&str, &Value)> = entries
+                .iter()
+                .map(|(name, _, payload)| (*name, payload))
+                .collect();
+            let batch = EventBatch {
+                table: CustomEmojiRow::TABLE,
+                rows: &tape_pairs,
+            };
+            if let Err(e) = tape.append_batch(&batch) {
+                tracing::error!(
+                    event = "event_tape_append_failed",
+                    table = CustomEmojiRow::TABLE,
+                    count = tape_pairs.len(),
+                    error = %format!("{e:#}"),
+                    "the custom emoji are stored, but the event tape is missing their lines"
+                );
+            }
+        }
+        Ok(rows.len())
+    }
+
     /// Each conversation's read state with its volatile half and its read
     /// mark laid back over it: the whole `client.counts` entry, keyed by
     /// conversation id.
@@ -862,7 +943,7 @@ impl RawDb {
         let gone = datalib_etl::prune::prune_scope(
             self.pool(),
             "bookmarks",
-            &[("channel_id", channel_id)],
+            Scope::by(BOOKMARKS_BY_CHANNEL, &[("channel_id", channel_id)]),
             &keep,
         )
         .await?;
@@ -942,7 +1023,8 @@ impl RawDb {
                 .filter(|(_, item_id)| !in_scope.contains(item_id))
                 .map(|(id, _)| id.clone()),
         );
-        let gone = datalib_etl::prune::prune_scope(self.pool(), "saved_items", &[], &keep).await?;
+        let gone =
+            datalib_etl::prune::prune_scope(self.pool(), "saved_items", Scope::All, &keep).await?;
         datalib_etl::prune::record("slack saved items", stored.len(), gone.len());
         Ok(gone.len())
     }
@@ -1374,17 +1456,21 @@ async fn prune_enumerated(
     let none = HashSet::new();
     for thread in &gone_threads {
         let scope = [("thread_root_uuid", thread.as_str())];
-        let messages =
-            datalib_etl::prune::prune_scope_in_tx(tx, MessageRow::TABLE, &scope, &none).await?;
+        let messages = datalib_etl::prune::prune_scope_in_tx(
+            tx,
+            MessageRow::TABLE,
+            Scope::by(MESSAGES_BY_THREAD, &scope),
+            &none,
+        )
+        .await?;
         datalib_etl::prune::delete_owned_in_tx(
             tx,
             SlackAttachmentRow::TABLE,
-            "message_uuid",
+            SlackAttachmentRow::OWNED_BY,
             &messages,
         )
         .await?;
-        let own = [("id", thread.as_str())];
-        datalib_etl::prune::prune_scope_in_tx(tx, THREADS, &own, &none).await?;
+        datalib_etl::prune::delete_ids_in_tx(tx, THREADS, &[thread.to_string()]).await?;
         gone += messages.len();
     }
     let gone_marks: Vec<String> = gone_threads.iter().map(|t| t.to_string()).collect();
@@ -1796,21 +1882,23 @@ mod tests {
     }
 
     /// A read of the thread returning its root copy and no reply, held
-    /// at `latest_reply`: what the loop does for a thread that came
+    /// at the version a root with `replies` replies, the newest at
+    /// `latest_reply`, lists: what the loop does for a thread that came
     /// whole.
-    async fn read_thread(db: &RawDb, ts: &str, latest_reply: &str) {
+    async fn read_thread(db: &RawDb, ts: &str, replies: i64, latest_reply: Option<&str>) {
         let key = slack_message_key("T1", "C1", ts);
+        let version = thread_version(latest_reply, Some(replies));
         let fetched = Fetched {
-            listed: Listed::new(key.clone(), Some(latest_reply)),
+            listed: Listed::new(key.clone(), version.clone()),
             outcome: Outcome::Got(Thread {
-                rows: vec![root(ts, 2, Some(latest_reply))],
+                rows: vec![root(ts, replies as u64, latest_reply)],
             }),
         };
         let mut tx = db.pool().begin().await.unwrap();
         db.store_threads(&mut tx, std::slice::from_ref(&fetched), &now())
             .await
             .unwrap();
-        datalib_etl_web::owed::hold(&mut tx, THREADS, &key, Some(latest_reply), &now())
+        datalib_etl_web::owed::hold(&mut tx, THREADS, &key, version.as_deref(), &now())
             .await
             .unwrap();
         tx.commit().await.unwrap();
@@ -1835,13 +1923,49 @@ mod tests {
         .unwrap();
         assert_eq!(owed_threads(&db).await, ["1.0", "6.0"]);
 
-        read_thread(&db, "1.0", "3.0").await;
+        read_thread(&db, "1.0", 2, Some("3.0")).await;
         assert_eq!(owed_threads(&db).await, ["6.0"]);
 
         db.upsert_messages(&[root("1.0", 3, Some("4.0"))], &now())
             .await
             .unwrap();
         assert_eq!(owed_threads(&db).await, ["1.0", "6.0"]);
+    }
+
+    /// Deleting a reply other than the newest leaves `latest_reply` where
+    /// it was and lowers `reply_count`, and deleting the last one leaves
+    /// the root with neither: each makes the thread owed once more, so its
+    /// read drops the deleted reply. A root that never had replies is
+    /// never owed.
+    #[tokio::test]
+    async fn a_thread_that_lost_a_reply_is_owed_until_it_is_read_again() {
+        let d = tempfile::tempdir().unwrap();
+        let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
+        db.upsert_messages(&[root("1.0", 2, Some("3.0")), root("5.0", 0, None)], &now())
+            .await
+            .unwrap();
+        read_thread(&db, "1.0", 2, Some("3.0")).await;
+        assert!(owed_threads(&db).await.is_empty());
+
+        db.upsert_messages(&[root("1.0", 1, Some("3.0"))], &now())
+            .await
+            .unwrap();
+        assert_eq!(owed_threads(&db).await, ["1.0"]);
+        read_thread(&db, "1.0", 1, Some("3.0")).await;
+        assert!(owed_threads(&db).await.is_empty());
+
+        let mut emptied = root("1.0", 0, None);
+        emptied
+            .payload
+            .as_object_mut()
+            .unwrap()
+            .remove("reply_count");
+        db.upsert_messages(std::slice::from_ref(&emptied), &now())
+            .await
+            .unwrap();
+        assert_eq!(owed_threads(&db).await, ["1.0"]);
+        read_thread(&db, "1.0", 0, None).await;
+        assert!(owed_threads(&db).await.is_empty());
     }
 
     /// A failed read is an attempt on the thread's own row, so storing
@@ -1875,7 +1999,7 @@ mod tests {
         assert_eq!(problems().await, ["threads:T1#C1#1.0"]);
         assert_eq!(owed_threads(&db).await, ["1.0"]);
 
-        read_thread(&db, "1.0", "3.0").await;
+        read_thread(&db, "1.0", 2, Some("3.0")).await;
         assert!(problems().await.is_empty());
         assert!(owed_threads(&db).await.is_empty());
     }

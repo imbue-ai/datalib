@@ -24,7 +24,7 @@ use datalib_etl_claude::ingest::schema_raw::ConversationAttachmentRow;
 pub(crate) const ATTACHMENTS_PROJECTION_SQL: &str = "
     SELECT file_uuid AS ref_id, blake3,
            NULL AS content_type, NULL AS upstream_name
-      FROM claude_attachments
+      FROM claude_attachments INDEXED BY claude_attachments_by_file_uuid
      WHERE file_uuid IN ({placeholders}) AND blake3 IS NOT NULL";
 
 #[derive(Debug, Clone)]
@@ -192,6 +192,8 @@ const CONVERSATION_PROJECTS_SQL: datalib_sql::Sql = datalib_sql::sql!(
 
 /// Each organization a conversation is in, by a seek past the one before
 /// it in `conversations_org`, and its name off one of its conversations.
+/// The name is the `org_name` column's: a stored payload carries no
+/// `_source`, which render adds as it loads each conversation.
 const CONVERSATION_ORGS_SQL: datalib_sql::Sql = datalib_sql::sql!(
     "claude_render.list_conversation_orgs",
     "WITH RECURSIVE o(id) AS (
@@ -201,7 +203,7 @@ const CONVERSATION_ORGS_SQL: datalib_sql::Sql = datalib_sql::sql!(
                  WHERE org_uuid > o.id)
           FROM o WHERE o.id IS NOT NULL)
      SELECT id,
-            (SELECT json_extract(payload, '$._source.org_name')
+            (SELECT org_name
                FROM conversations INDEXED BY conversations_org
               WHERE org_uuid = o.id LIMIT 1)
        FROM o WHERE id IS NOT NULL"

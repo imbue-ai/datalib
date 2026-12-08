@@ -6,15 +6,15 @@ use crate::group::like_pattern;
 use crate::query::{Field, FilterTerm, ParsedQuery, SaidRows};
 use crate::terms_keys::{self, Cells, TermsKey, TermsValue};
 use datalib_query::table::{Column, FreeText, SearchTable};
-use datalib_schema::grid_rows::{GridRowColumn, INDEXES as GRID_ROWS_INDEXES};
+use datalib_schema::datalib_nodes::{DatalibNodeColumn, INDEXES as DATALIB_NODES_INDEXES};
 use datalib_schema::search_terms::{SearchTermKind, FROM_THE_DOCUMENT};
 
-/// Per-conversation header data read from `grid_rows`. The chat preview
+/// Per-conversation header data read from `datalib_nodes`. The chat preview
 /// renders the markdown body verbatim and pulls the page header from here —
 /// no markdown parsing.
 #[derive(Debug, Default, Clone)]
 pub struct ChatMeta {
-    /// The configured source's id (`grid_rows.source_id`); what the
+    /// The configured source's id (`datalib_nodes.source_id`); what the
     /// document view keys its per-source settings on.
     pub source_id: Option<String>,
     pub name: Option<String>,
@@ -58,7 +58,7 @@ fn set_of<C: Column>(q: &ParsedQuery<C>) -> &'static str {
 }
 
 fn starts_an_index<C: Column>(column: C) -> bool {
-    GRID_ROWS_INDEXES.iter().any(|(table, ddl)| {
+    DATALIB_NODES_INDEXES.iter().any(|(table, ddl)| {
         *table == <C::Table as SearchTable>::TABLE
             && ddl
                 .rsplit('(')
@@ -120,16 +120,11 @@ pub fn build_where<C: Column>(q: &ParsedQuery<C>) -> (String, Vec<String>) {
             continue;
         }
         // A uuid is stored one way (`grid_index::uuids_one_way`), so it is
-        // typed that way too; a uuid key takes it at the end of a slug or a
-        // link as well.
-        let uuid = key
-            .uuid
-            .then(|| datalib_uuid_text::at_end(&term.value))
-            .flatten()
-            .or_else(|| datalib_uuid_text::canonical(&term.value));
+        // typed that way too.
+        let uuid = datalib_uuid_text::canonical(&term.value);
         // `upstream_id` is as the source wrote it, which a uuid's term is
         // not.
-        if let (Some(uuid), true) = (&uuid, col == GridRowColumn::UpstreamId.as_str()) {
+        if let (Some(uuid), true) = (&uuid, col == DatalibNodeColumn::UpstreamId.as_str()) {
             let not = if term.negate { "NOT " } else { "" };
             clauses.push(format!(
                 "rowid {not}IN (SELECT t.row_id FROM terms t WHERE t.kind = {} \
@@ -192,7 +187,7 @@ pub fn build_where<C: Column>(q: &ParsedQuery<C>) -> (String, Vec<String>) {
 /// document's id and source beside the flag. Fetching those from the
 /// table instead took seconds a search on a cold disk: one random read
 /// for each of a library's documents.
-pub const DOCUMENTS_INDEX: &str = "grid_rows_by_is_document";
+pub const DOCUMENTS_INDEX: &str = "nodes_by_is_document";
 
 /// What [`matching_sql`] reads of each row kept: the row, its document and
 /// whether it is the document's own; or each document once.
@@ -201,15 +196,15 @@ pub const KEPT_DOCUMENTS: &str = "DISTINCT d.uuid AS document_uuid";
 
 /// The `columns` of every row of a document that `q`'s terms keep, and
 /// the values to bind: what a search narrows by before it ranks. The
-/// filter comes out of `grid_rows`' indexes as row ids, which every one
+/// filter comes out of `datalib_nodes`' indexes as row ids, which every one
 /// of them ends in, and the row and its document are read from `rows`
 /// by those integers, never from the table. Names [`DOCUMENTS_INDEX`]
 /// when the terms are `is:document` and `source:` alone, so the plan
 /// cannot drift back to the table.
 pub fn matching_sql(
-    grid_rows: &str,
+    datalib_nodes: &str,
     columns: &str,
-    q: &ParsedQuery<GridRowColumn>,
+    q: &ParsedQuery<DatalibNodeColumn>,
 ) -> (String, Vec<String>) {
     let (where_sql, params) = build_where(q);
     let indexed = if documents_and_sources_only(q) {
@@ -220,7 +215,7 @@ pub fn matching_sql(
     let kept = if where_sql.is_empty() {
         String::new()
     } else {
-        format!(" WHERE r.row_id IN (SELECT rowid FROM {grid_rows}{indexed}{where_sql})")
+        format!(" WHERE r.row_id IN (SELECT rowid FROM {datalib_nodes}{indexed}{where_sql})")
     };
     (
         format!("SELECT {columns} FROM rows r JOIN rows d ON d.row_id = r.doc_row_id{kept}"),
@@ -228,11 +223,11 @@ pub fn matching_sql(
     )
 }
 
-fn documents_and_sources_only(q: &ParsedQuery<GridRowColumn>) -> bool {
+fn documents_and_sources_only(q: &ParsedQuery<DatalibNodeColumn>) -> bool {
     q.documents() == Some(true)
         && q.terms.iter().all(|t| match t.field {
-            Field::Is(column) => column == GridRowColumn::IsDocument,
-            Field::Column(key) => key.column == GridRowColumn::SourceId,
+            Field::Is(column) => column == DatalibNodeColumn::IsDocument,
+            Field::Column(key) => key.column == DatalibNodeColumn::SourceId,
             Field::Before
             | Field::After
             | Field::Terms(_)
@@ -271,7 +266,8 @@ fn text_clause<C>(set: &str, pk: &str, term: &FilterTerm<C>) -> (String, Vec<Str
 
 /// The rows that name `term`'s id or handle, whole and case-blind, in any
 /// of their terms or, as one of [`FROM_THE_DOCUMENT`], in their
-/// document's; or with `-`, do not.
+/// document's; and for a uuid, the row it is and every row of the document
+/// it is, read off `rows`' own indexes; or with `-`, none of these.
 /// Both spellings are asked for, as a person key asks: the handle, and the
 /// address as typed, which an author with no handle is filed under. A
 /// number is asked for without its country code too, as a card may have it.
@@ -284,14 +280,24 @@ fn names_clause<C>(set: &str, term: &FilterTerm<C>) -> (String, Vec<String>) {
     }
     let any = vec!["value = ? COLLATE NOCASE"; values.len()].join(" OR ");
     let named = format!("t.val_id IN (SELECT val_id FROM vals WHERE {any})");
+    let mut bound: Vec<String> = values.iter().chain(&values).cloned().collect();
+    let by_uuid = match datalib_uuid_text::at_end(&term.value) {
+        Some(uuid) => {
+            bound.extend([uuid.clone(), uuid]);
+            " UNION SELECT row_id FROM rows WHERE uuid = ? \
+             UNION SELECT r.row_id FROM rows d JOIN rows r ON r.doc_row_id = d.row_id \
+             WHERE d.uuid = ?"
+        }
+        None => "",
+    };
     (
         format!(
             "{set}rowid {not}IN (SELECT t.row_id FROM terms t WHERE {named} \
              UNION SELECT r.row_id FROM terms t JOIN rows r ON r.doc_row_id = t.row_id \
-             WHERE t.kind IN ({}) AND {named})",
+             WHERE t.kind IN ({}) AND {named}{by_uuid})",
             codes(FROM_THE_DOCUMENT)
         ),
-        values.iter().chain(&values).cloned().collect(),
+        bound,
     )
 }
 
@@ -345,30 +351,26 @@ fn unnegated(clause: String) -> String {
     clause.replacen("rowid NOT IN ", "rowid IN ", 1)
 }
 
-/// The rows what a person said is about: a document's rows, a row
-/// itself, what is directly in or filed under a place, and every row with
-/// one of a person's handles in any part; each arm only where it has
+/// The rows what a person said is about: a node itself, the rows of a
+/// node that is a document, what is directly in or filed under a node
+/// that is a place, and every row with one of a person's handles in any
+/// part; each arm only where it has
 /// anything, so a search asks only of the indexes it needs.
 fn said_clause(set: &str, rows: &SaidRows) -> (String, Vec<String>) {
     let json = |v: &[String]| serde_json::Value::from(v.to_vec()).to_string();
     let mut arms: Vec<String> = Vec::new();
     let mut bound: Vec<String> = Vec::new();
-    if !rows.documents.is_empty() {
-        arms.push("document_uuid IN (SELECT value FROM json_each(?))".to_string());
-        bound.push(json(&rows.documents));
-    }
-    if !rows.rows.is_empty() {
-        arms.push("uuid IN (SELECT value FROM json_each(?))".to_string());
-        bound.push(json(&rows.rows));
-    }
-    if !rows.places.is_empty() {
+    if !rows.nodes.is_empty() {
         arms.push(
-            "(place_uuid IN (SELECT value FROM json_each(?)) OR document_uuid IN \
-             (SELECT node_uuid FROM filings INDEXED BY filings_by_under \
+            "(uuid IN (SELECT value FROM json_each(?)) \
+              OR document_uuid IN (SELECT value FROM json_each(?)) \
+              OR place_uuid IN (SELECT value FROM json_each(?)) \
+              OR document_uuid IN \
+             (SELECT node_uuid FROM node_filings INDEXED BY node_filings_by_under \
               WHERE under_uuid IN (SELECT value FROM json_each(?))))"
                 .to_string(),
         );
-        bound.extend([json(&rows.places), json(&rows.places)]);
+        bound.extend(std::iter::repeat_n(json(&rows.nodes), 4));
     }
     if !rows.handles.is_empty() {
         let people: Vec<SearchTermKind> =
@@ -532,7 +534,7 @@ fn cell_clause<C>(key: &TermsKey, term: &FilterTerm<C>) -> Option<String> {
         Cells::Inside => vec![datalib_h3::finest_range(cell)],
         Cells::Near => datalib_h3::neighbourhood_ranges(cell),
     };
-    let col = GridRowColumn::H3.as_str();
+    let col = DatalibNodeColumn::H3.as_str();
     let any = ranges
         .iter()
         .map(|r| format!("{col} BETWEEN {} AND {}", r.start(), r.end()))
@@ -747,10 +749,6 @@ mod tests {
     /// since the column keeps the source's spelling. Any other id as typed.
     #[test]
     fn a_uuid_value_is_compared_as_it_is_stored() {
-        let (sql, params) =
-            build_where(&parse_query("notion_page:1701D000abcd4e00A0000000000000ef"));
-        assert_eq!(sql, " WHERE notion_page_uuid = ?");
-        assert_eq!(params, ["1701d000-abcd-4e00-a000-0000000000ef"]);
         let (sql, params) = build_where(&parse_query("id:1701D000abcd4e00A0000000000000ef"));
         assert_eq!(
             sql,
@@ -765,31 +763,42 @@ mod tests {
         assert_eq!(params, ["M-ncc1701-0042"]);
     }
 
-    /// A key that holds a uuid takes it at the end of a page's link, as
-    /// Notion writes it, without dashes.
+    /// `notion_page:` is `datalib_node_id:`: it takes the page's id at the
+    /// end of a slug or a link, without dashes, and keeps the page and every
+    /// row under it, a sub-page's and a comment's included.
     #[test]
-    fn a_uuid_key_reads_its_uuid_off_a_link() {
+    fn notion_page_keeps_everything_under_the_page() {
         let (sql, params) = build_where(&parse_query(
-            "notion_page:https://www.notion.so/Away-Team-1701d000abcd4e00a0000000000000ef?pvs=4",
+            "notion_page:Away-Team-1701d000abcd4e00a0000000000000ef",
         ));
-        assert_eq!(sql, " WHERE notion_page_uuid = ?");
-        assert_eq!(params, ["1701d000-abcd-4e00-a000-0000000000ef"]);
+        let (by_id, by_id_params) = build_where(&parse_query(
+            "datalib_node_id:1701d000-abcd-4e00-a000-0000000000ef",
+        ));
+        assert_eq!((&sql, &params), (&by_id, &by_id_params));
+        assert!(sql.contains("WITH RECURSIVE below"), "{sql}");
+        assert_eq!(params, ["1701d000-abcd-4e00-a000-0000000000ef"; 2]);
     }
 
-    /// A pasted id reaches a document's rows through the document's own
-    /// row, which alone holds its id and title; every other kind only
-    /// names the row that holds it.
+    /// A pasted uuid keeps its row and its document's rows through `rows`,
+    /// which no term repeats; a value in a term keeps the row that holds
+    /// it, and a document's title the document's rows.
     #[test]
-    fn a_pasted_id_reaches_a_documents_rows_through_its_row() {
-        let (sql, params) = build_where(&parse_query("00000000-0000-4000-8000-0000000000e0"));
+    fn a_pasted_id_reaches_its_row_and_its_documents_rows_through_rows() {
+        let uuid = "00000000-0000-4000-8000-0000000000e0";
+        let (sql, params) = build_where(&parse_query(uuid));
         assert_eq!(
             sql,
             " WHERE rowid IN (SELECT t.row_id FROM terms t WHERE t.val_id IN \
              (SELECT val_id FROM vals WHERE value = ? COLLATE NOCASE) \
              UNION SELECT r.row_id FROM terms t JOIN rows r ON r.doc_row_id = t.row_id \
-             WHERE t.kind IN (1, 4) AND t.val_id IN \
-             (SELECT val_id FROM vals WHERE value = ? COLLATE NOCASE))"
+             WHERE t.kind IN (4) AND t.val_id IN \
+             (SELECT val_id FROM vals WHERE value = ? COLLATE NOCASE) \
+             UNION SELECT row_id FROM rows WHERE uuid = ? \
+             UNION SELECT r.row_id FROM rows d JOIN rows r ON r.doc_row_id = d.row_id \
+             WHERE d.uuid = ?)"
         );
-        assert_eq!(params.len(), 2);
+        assert_eq!(params, [uuid; 4]);
+        let (handle, _) = build_where(&parse_query("ann@example.com"));
+        assert!(!handle.contains("FROM rows WHERE uuid"), "{handle}");
     }
 }

@@ -25,4 +25,7 @@ export const CONFIG_MUTATING = [
   "contacts",
   // Mutes problem rows, in a store under the root's `datalib_curated/`.
   "problem-mutes",
+  // Syncs an Apple Photos source on a root that has one and the photos
+  // applet (`photosRoot` in playwright.config.ts).
+  "photo-card",
 ] as const;

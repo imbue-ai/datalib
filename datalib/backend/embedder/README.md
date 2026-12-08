@@ -1,16 +1,18 @@
-# `datalib_embedder`: text to vectors
+# `datalib_embedder`: text and images to vectors
 
-The embedder runs the search model, embeddinggemma 300M (Q8_0, the file
-`datalib-step pull-models` puts in place), through llama.cpp
-(`third-party/llama_cpp`) behind a small C shim (`csrc/embedder.cpp`). It
-is set up as qmd's node-llama-cpp set it up, so the vectors are the ones
-qmd wrote; `tests/parity.rs` holds that against a golden of qmd's answers.
+The embedder runs the search model, EmbeddingGemma 2's text model (Q8_0,
+the file `datalib-step pull-models` puts in place), through llama.cpp
+(`third-party/llama_cpp`) behind a small C shim (`csrc/embedder.cpp`),
+and with the model's image projector it puts an image in the same space
+(§ "Images"). `tests/parity.rs` holds its tokens and vectors against a
+golden of the model's reference implementation, Google's release run in
+float32 (`scripts/embeddinggemma2_golden.py`).
 What the search does with the vectors is in
 [`../search_index/README.md`](../search_index/README.md).
 
 llama.cpp rather than a pure-Rust runtime such as `candle` (already a
 dependency, through perseus): llama.cpp is what runs GGUF files, so
-pinning a release of it brings its tokenizer, its `gemma-embedding`
+pinning a release of it brings its tokenizer, its `gemma-embedding2`
 graph and its Q8_0 kernels as they are, where `candle` would mean writing
 the model and the tokenizer ourselves and proving both equal to it.
 
@@ -23,7 +25,10 @@ having no GPU, is in § "Measured by hand".
 ## The model
 
 - **A vector is 768 numbers, and an input up to 2,048 tokens**
-  (`CONTEXT_TOKENS`, the model's training context and qmd's).
+  (`CONTEXT_TOKENS`). The model reads up to 8,192; a chunk is at most
+  about 1,000 (`search_index::chunk`), and a call's scratch memory grows
+  with the square of its tokens (§ "One call"), so the context is kept
+  at 2,048.
 - **Every input starts with BOS and ends with EOS**, which the tokenizer
   adds.
 - **Text that spells a special token is plain text**: `<eos>` written in a
@@ -71,7 +76,10 @@ having no GPU, is in § "Measured by hand".
 ## Devices
 
 - **On a mac, the best device is Metal** (`MTL0`).
-- **The best device agrees with the CPU** to a cosine over 0.999.
+- **The best device agrees with the CPU** to a cosine over 0.999 on
+  this test's texts. Over the TNG fixture's 650 prompts, Metal's worst
+  is 0.99893 (mean 0.99978), with flash attention on or off, so a check
+  of one device's vectors against another's holds them to 0.998.
 
 ## Threads
 
@@ -102,6 +110,53 @@ having no GPU, is in § "Measured by hand".
   cores; the steps and applets a test starts inherit it
   (`datalib_env::hands_down`).
 
+## Images
+
+These are checked by `//datalib/backend/embedder:parity_test`, against
+the reference's answers for three made-up TNG images (a JPEG, a palette
+PNG and a GIF), rather than by `embedding_facts`.
+
+- **An image needs the projector beside the model.** `open_images` reads
+  `mmproj-embeddinggemma-2-Q8_0.gguf` (`datalib_runtime::models::
+  IMAGE_PROJECTOR`, 555 MB) onto the embedder's device; `embed_image`
+  then takes an image's encoded bytes. A text embed never loads it.
+- **JPEG, PNG, GIF and BMP are decoded by llama.cpp's bundled
+  stb_image; WebP, and on a mac HEIC and AVIF, by
+  `datalib_image_decode`** (`DECODES` names them), whose pixels go to
+  the shim's `dl_embedder_embed_rgb`. A WebP gives the vector of its
+  pixels as a BMP, to the bit. Anything else, HEIC and AVIF on Linux
+  among it, comes back as `Image::NotDecoded`, with nothing run to try
+  (llama.cpp would hand WebP to ffmpeg, which this build leaves out).
+  ImageIO turns a HEIC or an AVIF as it is shown, so its orientation is
+  not applied again.
+- **Every image is scaled, up or down, to fill 280 tokens**
+  (`datalib_runtime::models::IMAGE_TOKENS`, the reference processor's
+  `max_soft_tokens`, which a caller passes to `open_images`), its
+  sides kept in proportion and cut to multiples of 48 pixels: 480×300
+  becomes 273 image tokens, 200×120 becomes 252. With the four that
+  frame it (BOS, the image's begin and end, EOS) the input is the
+  reference's to the token. Upstream llama.cpp sizes it otherwise;
+  `third-party/llama_cpp/README.md` has the patch.
+- **An image is embedded as it is shown**: `embed_image` takes EXIF's
+  orientation, 1 to 8, and turns the decoded pixels so (`turn_rgb`),
+  since the decoder reads no EXIF. The same picture stored on its side
+  and shown upright gives the vector of its upright pixels, to the bit.
+- **The image and its framing are one call**, as a text's tokens are:
+  the model attends both ways, so the framing pooled apart from the
+  image would give another vector.
+- **An image's vector is the reference's**, to a cosine over 0.9998 on
+  the CPU (0.9996 on a 2400×1600 image scaled down, checked by hand).
+  On Metal and on CUDA it has not been measured: CI has neither, and
+  `gpu_check` compares text alone.
+- **An image costs about 10 s on four CPU cores** (a 4-vCPU x86 VM,
+  `measure_image_rate` in `tests/parity.rs`): the projector's encoder
+  reads 2,520 patches through about 550 million weights. That is about
+  a thousand times a chunk of text's cost there. No GPU figure has been
+  taken.
+- **A text and an image share one space**: a caption embedded as a
+  query is nearest its own image of the three, about 0.73 against
+  about 0.57 for the others.
+
 ## Exit
 
 - **A process may exit with a model loaded.** ggml's Metal device is a
@@ -122,7 +177,9 @@ CI has no GPU, so these were measured with `gpu_check`
 `.github/workflows/cuda.yml`) on Modal's GPUs and on an M-series Mac,
 over the TNG fixture's 484 prompts. The numbers and how they were taken
 are in [`docs/dev/embed_on_modal.md`](../../../docs/dev/embed_on_modal.md)
-§ "Measured on Modal".
+§ "Measured on Modal". **They were taken on EmbeddingGemma 300M**, the
+model search ran before EmbeddingGemma 2, and have not been taken again
+on the new model.
 
 - **CUDA comes as a module.** A gnu Linux build loads `libggml-cuda.so`
   from `lib/` beside the running binary when it is there (the `-cuda`

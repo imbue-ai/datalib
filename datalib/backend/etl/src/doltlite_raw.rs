@@ -257,13 +257,19 @@ pub const SYNC_RUNS_DDL: &str = "CREATE TABLE IF NOT EXISTS sync_runs (
     summary TEXT NULL
 )";
 
-/// What a download keeps between runs under one scope key, one of two
-/// kinds and never both:
+/// Where a download resumes from, under one scope key, one of two kinds
+/// and never both:
 /// - `token`: upstream's own value, kept exactly as given — a JMAP state,
-///   a Gmail history id, a Google sync token, a label selection, a
-///   marker such as Garmin's `done` ([`upsert_scope_token`]);
+///   a Gmail history id, a Google sync token — or the labels a Google
+///   sync token was taken under, which goes with it
+///   ([`upsert_scope_token`]);
 /// - `last_seen_at_utc` with `tz_offset`: a time Datalib took, such as
 ///   when a listing was last swept ([`upsert_scope_stamp`]).
+///
+/// Every row is a cursor: [`clear_cursors`] deletes them all when a table
+/// of the store is created or recreated. A value a download works out
+/// once and keeps for good goes in a table of its own (Garmin's
+/// `garmin_kept_values`).
 pub const SYNC_SCOPE_STATE_DDL: &str = "CREATE TABLE IF NOT EXISTS sync_scope_state (
     scope TEXT PRIMARY KEY,
     token TEXT NULL,
@@ -2802,9 +2808,22 @@ pub async fn ensure_object_row(
     Ok(())
 }
 
+/// What an upsert of `bk_table` sets `attempt_count` to: one more for a
+/// sync that has not tried the record yet. Every write a sync makes is
+/// stamped with that sync's one now, so the writes of one fetch (the
+/// content's, then the version it holds, then what of it was lost) are
+/// one attempt.
+pub(crate) fn attempt_count_after(bk_table: &str) -> String {
+    format!(
+        "{bk_table}.attempt_count + CASE WHEN {bk_table}.last_attempt_at_utc \
+         IS excluded.last_attempt_at_utc THEN 0 ELSE 1 END"
+    )
+}
+
 /// `result = None` is success (sets `fetched_at_utc`, clears `last_error`);
-/// `Some(err)` is failure (leaves `fetched_at_utc`, sets `last_error`). Both bump
-/// `attempt_count` and set `last_attempt_at_utc`.
+/// `Some(err)` is failure (leaves `fetched_at_utc`, sets `last_error`). Both
+/// set `last_attempt_at_utc`, and count the attempt once per sync
+/// ([`attempt_count_after`]).
 ///
 /// Upserts, so it is safe even when [`ensure_object_row`] hasn't pre-seeded.
 pub async fn record_object_attempt(
@@ -2876,6 +2895,7 @@ async fn record_object_bookkeeping(
         .await
         .with_context(|| format!("record_object_attempt data stub {table}={id}"))?;
     let (now, tz_offset) = now.to_utc_and_offset();
+    let attempts = attempt_count_after(&format!("{table}_bookkeeping"));
     let sql = Sql::dynamic(sql_id!("etl.doltlite_raw.upsert_object_attempt_bookkeeping"), match result {
         None => format!(
             "INSERT INTO {table}_bookkeeping \
@@ -2883,7 +2903,7 @@ async fn record_object_bookkeeping(
              VALUES (?, ?, 1, ?, NULL, ?)
              ON CONFLICT(id) DO UPDATE SET
                 fetched_at_utc = excluded.fetched_at_utc,
-                attempt_count = {table}_bookkeeping.attempt_count + 1,
+                attempt_count = {attempts},
                 last_attempt_at_utc = excluded.last_attempt_at_utc,
                 last_error = NULL,
                 tz_offset = excluded.tz_offset"
@@ -2892,7 +2912,7 @@ async fn record_object_bookkeeping(
             "INSERT INTO {table}_bookkeeping (id, attempt_count, last_attempt_at_utc, last_error, tz_offset)
              VALUES (?, 1, ?, ?, ?)
              ON CONFLICT(id) DO UPDATE SET
-                attempt_count = {table}_bookkeeping.attempt_count + 1,
+                attempt_count = {attempts},
                 last_attempt_at_utc = excluded.last_attempt_at_utc,
                 last_error = excluded.last_error,
                 tz_offset = excluded.tz_offset{}",
@@ -3822,7 +3842,8 @@ pub async fn upsert_scope_stamp<'e>(
 }
 
 /// Keep upstream's own value under `scope`, exactly as given: a delta
-/// token, a selection, a marker. It is never read as a time.
+/// token, or the selection it was taken under. It is never read as a
+/// time.
 pub async fn upsert_scope_token<'e>(
     db: impl sqlx::SqliteExecutor<'e>,
     scope: &str,
@@ -6243,16 +6264,17 @@ mod tests {
     async fn error_and_retry_flow() {
         let d = tempdir().unwrap();
         let pool = open_test(&d.path().join("z.doltlite_db")).await;
-        // Pre-seed the row + sidecar, then record two failures in their own
-        // transactions.
+        // Pre-seed the row + sidecar, then record a failure in each of two
+        // syncs.
         {
             let mut tx = pool.begin().await.unwrap();
             ensure_object_row(&mut tx, "widgets", "w1").await.unwrap();
             tx.commit().await.unwrap();
         }
-        for err in ["boom", "boom2"] {
+        let later = datalib_time::parse_strict("2369-04-16T09:00:00+02:00").unwrap();
+        for (err, at) in [("boom", now()), ("boom2", later)] {
             let mut tx = pool.begin().await.unwrap();
-            record_object_error(&mut tx, "widgets", "w1", err, &now())
+            record_object_error(&mut tx, "widgets", "w1", err, &at)
                 .await
                 .unwrap();
             tx.commit().await.unwrap();
@@ -6267,6 +6289,48 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(attempts, 2);
+    }
+
+    /// One fetch that a sync writes three times (its content, the version
+    /// it holds, what of it was lost) is one attempt; the next sync's is
+    /// the second.
+    #[tokio::test]
+    async fn a_sync_counts_one_attempt_however_often_it_writes_the_record() {
+        let d = tempdir().unwrap();
+        let pool = open_test(&d.path().join("a.doltlite_db")).await;
+        for (at, expected) in [
+            (now(), 1),
+            (
+                datalib_time::parse_strict("2369-04-16T09:00:00+02:00").unwrap(),
+                2,
+            ),
+        ] {
+            let mut tx = pool.begin().await.unwrap();
+            crate::bulk::bulk_upsert_bookkeeping(&mut tx, "widgets", ["w1"], &at)
+                .await
+                .unwrap();
+            record_object_attempt(&mut tx, "widgets", "w1", None, &at)
+                .await
+                .unwrap();
+            record_object_unusable(
+                &mut tx,
+                "widgets",
+                "w1",
+                datalib_problems::Reason::OverSizeLimit,
+                "cut short",
+                &at,
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            let attempts: i64 =
+                test_sql!("SELECT attempt_count FROM widgets_bookkeeping WHERE id = 'w1'")
+                    .query_scalar()
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(attempts, expected, "after the sync at {at:?}");
+        }
     }
 
     /// Regression guard for "pool size 1 against doltlite" (see the README).

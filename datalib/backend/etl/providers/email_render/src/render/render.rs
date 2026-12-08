@@ -13,7 +13,7 @@ use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::progress::Progress;
 use datalib_etl::remote_media::{self, Text};
 use datalib_etl_chat_common::normalize::iso_to_ms;
-use datalib_etl_chat_common::render::{ChatRenderer, RenderProfile, RenderUnits};
+use datalib_etl_chat_common::render::{Carried, ChatRenderer, RenderProfile, RenderUnits};
 use datalib_etl_chat_common::types::{
     own_stamp_ms, AuthorKind, ItemKind, NormalizedChat, NormalizedChatItem, NormalizedDoc,
     Recipient, RecipientRole, UpstreamRef,
@@ -85,7 +85,8 @@ use mail_parser::{AddressList, MessageParser, MessagePart, PartKind};
 ///     sender's host; a part is linked inside its `.eml` by the `.eml`'s
 ///     key, not its hash.
 /// v28: each chat's render unit is its raw key, not its document uuid.
-pub const RENDER_VERSION: u32 = 28;
+/// v29: an email carries its image parts (`row_images`).
+pub const RENDER_VERSION: u32 = 29;
 
 /// Which webmail to build each email's `↗` outlink for. Mirrors
 /// `datalib_etl_email_config::EmailOutlink`; `outlink_format` in this
@@ -431,7 +432,7 @@ fn render_page(
             None => batch.to_vec(),
         };
         for render_unit in batch {
-            let (chat, bundle) = build_chat(
+            let (chat, bundle, carried) = build_chat(
                 source_id,
                 renderer.blob_step(),
                 render_unit,
@@ -439,7 +440,7 @@ fn render_page(
                 outlink,
             );
             renderer
-                .render_chat(&chat, &bundle)
+                .render_chat_carrying(&chat, &bundle, &carried)
                 .context("email chat-common render")?;
         }
     }
@@ -468,7 +469,7 @@ fn build_chat(
     render_unit: &EmailThreadRenderUnit,
     lookups: &Lookups,
     outlink: Option<OutlinkFormat>,
-) -> (NormalizedChat, BlobBundle) {
+) -> (NormalizedChat, BlobBundle, Vec<Carried>) {
     let account_id = &render_unit.account_id;
     let thread_id = ids::thread(source_id, account_id, &render_unit.thread_id);
     let tuid = thread_id.uuid.clone();
@@ -490,9 +491,13 @@ fn build_chat(
     // The parts each page links, inside the `.eml` that holds them.
     let mut render_bundle = BlobBundle::new();
     let mut items: Vec<NormalizedChatItem> = Vec::with_capacity(render_unit.emails.len());
+    // The parts each email carries, which its text links and no
+    // attachment of its item lists.
+    let mut carried: Vec<Carried> = Vec::new();
 
     for em in &render_unit.emails {
         let eml = render_unit.blobs.get(&em.blob_id);
+        let mut parts: Vec<String> = Vec::new();
         // A part is linked inside its `.eml`, by the `.eml`'s key.
         let eml_key = (EmlBlobRow::TABLE, em.blob_id.as_str());
         let parsed_eml = eml
@@ -527,7 +532,9 @@ fn build_chat(
                     content_type: a.content_type.clone(),
                 };
                 let name = a.name.as_deref().map(without_bidi_controls);
-                render_bundle.add_part(a.blob_id.clone(), eml, eml_key, part, name);
+                if render_bundle.add_part(a.blob_id.clone(), eml, eml_key, part, name) {
+                    parts.push(a.blob_id.clone());
+                }
             }
         }
 
@@ -548,6 +555,7 @@ fn build_chat(
             {
                 continue;
             }
+            parts.push(ref_id.clone());
             match &inline.cid {
                 Some(cid) => {
                     if let Some(href) = render_bundle.href_for(&ref_id) {
@@ -650,6 +658,10 @@ fn build_chat(
             &mut problems,
         );
         let email_id = ids::email(source_id, &em.account_id, &em.id, date_ms);
+        carried.extend(parts.into_iter().map(|ref_id| Carried {
+            message_uuid: email_id.uuid.clone(),
+            ref_id,
+        }));
         // Every download path keeps a `Read` mark per email. Mail the
         // account sent is not exempted: it is unread only when upstream
         // says so, which a mail server rarely does.
@@ -743,7 +755,7 @@ fn build_chat(
     };
     // After the account lookup above, so it is declared too.
     chat.inputs = render_unit.inputs.declared();
-    (chat, render_bundle)
+    (chat, render_bundle, carried)
 }
 
 /// What each email answers: the email in the thread whose `Message-ID`
@@ -773,16 +785,15 @@ fn message_id_key(header: &str) -> Option<&str> {
     (!id.is_empty()).then_some(id)
 }
 
-/// The account a thread is in, and the place its labels hang from. It
-/// owns itself, as every label does: each is emitted once
-/// ([`containers`]), and a thread only says where it sits.
+/// The account a thread is in, and the place its labels hang from. Like
+/// every label, it is emitted once ([`containers`]), and a thread only
+/// says where it sits.
 fn account_node(source_id: &str, account_id: &str, label: Option<String>) -> DataNodeRow {
     let id = ids::account(source_id, account_id);
-    DataNodeRow::new("", id.uuid, source_id, crate::kinds::EMAIL_ACCOUNT)
+    DataNodeRow::new(id.uuid, source_id, crate::kinds::EMAIL_ACCOUNT)
         .named(label)
         .upstream(id.entity_kind, id.natural_key, account_id.to_string())
         .place()
-        .owning_itself()
 }
 
 /// The render unit every account and label is emitted under. It reads both
@@ -878,11 +889,10 @@ fn label_path(
 ) -> Vec<DataNodeRow> {
     let node = |id: &str, name: &str| {
         let i = ids::mailbox(source_id, account_id, id);
-        DataNodeRow::new("", i.uuid, source_id, crate::kinds::EMAIL_LABEL)
+        DataNodeRow::new(i.uuid, source_id, crate::kinds::EMAIL_LABEL)
             .named((!name.is_empty()).then(|| name.to_string()))
             .upstream(i.entity_kind, i.natural_key, account_id.to_string())
             .place()
-            .owning_itself()
     };
     let Some(leaf) = mailboxes.get(mailbox_id) else {
         return vec![node(mailbox_id, "")];
@@ -900,10 +910,9 @@ fn label_path(
                 }
                 None => {
                     let i = ids::label_path(source_id, account_id, &prefix);
-                    DataNodeRow::new("", i.uuid, source_id, crate::kinds::EMAIL_LABEL)
+                    DataNodeRow::new(i.uuid, source_id, crate::kinds::EMAIL_LABEL)
                         .named(Some(name.to_string()))
                         .place()
-                        .owning_itself()
                 }
             });
         }
@@ -1928,7 +1937,7 @@ mod tree_tests {
     /// Every account and label is listed once, an empty one too, and a
     /// Gmail label nests by the `/` in its name: `Work/Clients` has no
     /// label of its own, so it is a node keyed by its path; `Work` is
-    /// Google's label. A thread carries its own node alone: it sits in its
+    /// Google's label. A thread sits in its
     /// account, the place, and is filed under every label any of its
     /// emails carries.
     #[test]
@@ -1955,15 +1964,10 @@ mod tree_tests {
             of_kind(&listed, "Email Account"),
             [(account.as_str(), None, Some(ACCT))]
         );
-        let [chat] = doc.data_nodes.as_slice() else {
-            panic!(
-                "the thread carries its own node alone: {:?}",
-                doc.data_nodes
-            )
-        };
+        let chat = doc.own_node().unwrap();
         assert_eq!(chat.uuid, thread);
         assert_eq!(chat.parent_uuid.as_deref(), Some(account.as_str()));
-        assert!(chat.read_together && !chat.is_place, "{chat:?}");
+        assert!(!chat.is_place, "{chat:?}");
         let implied = ids::label_path("mail", ACCT, "Work/Clients").uuid;
         let (inbox, work, acme, shore) = (
             mailbox(&gmail("INBOX")),
@@ -1982,7 +1986,7 @@ mod tree_tests {
         ];
         want.sort();
         assert_eq!(labels, want);
-        assert!(listed.iter().all(|n| n.is_place && n.owns_itself()));
+        assert!(listed.iter().all(|n| n.is_place));
         let mut filed: Vec<(&str, &str)> = doc
             .filings
             .iter()
@@ -1997,7 +2001,7 @@ mod tree_tests {
         assert_eq!(filed, want);
         for row in doc.rows.iter().filter(|r| r.uuid != thread) {
             assert_eq!(row.parent_uuid.as_deref(), Some(thread.as_str()));
-            assert_eq!(row.read_uuid.as_deref(), Some(thread.as_str()));
+            assert_eq!(row.document_uuid.as_deref(), Some(thread.as_str()));
             assert_eq!(row.place_uuid.as_deref(), Some(account.as_str()));
         }
     }

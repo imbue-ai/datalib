@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, ProblemRowColumn, Reason, Scope};
 use datalib_schema::problems::{Severity, Stage};
 use datalib_schema::providers::Provider;
@@ -54,8 +54,8 @@ fn fetch(source: &str, key: &str) -> ProblemRow {
     )
 }
 
-fn message(uuid: &str, document: &str, source: &str) -> GridRow {
-    let row = GridRow::builder()
+fn message(uuid: &str, document: &str, source: &str) -> DatalibNode {
+    let row = DatalibNode::builder()
         .uuid(uuid)
         .provider(Provider::Test)
         .kind(datalib_schema::kinds::Kind::new("Test"))
@@ -64,7 +64,7 @@ fn message(uuid: &str, document: &str, source: &str) -> GridRow {
         .document_uuid(Some(document.to_string()))
         .build()
         .unwrap();
-    GridRow {
+    DatalibNode {
         source_id: Some(source.to_string()),
         ..row
     }
@@ -103,7 +103,7 @@ fn render_store(
     let store = IndexedMarkdownStore::open(&root.join(step)).unwrap();
     store.put_document_problems(document.0, document.1).unwrap();
     store
-        .replace_stage_problems(Stage::GridRow, others)
+        .replace_stage_problems(Stage::DatalibNode, others)
         .unwrap();
     store.replace_entity_items(linked).unwrap();
     store.commit("render").unwrap();
@@ -183,7 +183,7 @@ async fn library() -> Library {
             &root,
             "enterprise/render_markdown",
             ("log-1", std::slice::from_ref(&own)),
-            &elsewhere("enterprise", Stage::GridRow),
+            &elsewhere("enterprise", Stage::DatalibNode),
             &links,
         ),
         raw_store(&root, "defiant/ingest", &fetched_elsewhere("defiant")).await,
@@ -191,7 +191,7 @@ async fn library() -> Library {
             &root,
             "defiant/render_markdown",
             ("defiant-log", &[]),
-            &elsewhere("defiant", Stage::GridRow),
+            &elsewhere("defiant", Stage::DatalibNode),
             &[],
         ),
     ];

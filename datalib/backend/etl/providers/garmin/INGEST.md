@@ -49,7 +49,8 @@ answers 401, and the run fails with the auth hint; sign in again.
 
 Six phases, in this order. Every date walk is bounded below by
 `api.since` (default: a year before the first run, recorded as
-`garmin:default_since` so later runs start there too) and above by
+`default_since` in `garmin_kept_values` so later runs start there too)
+and above by
 `api.until` or the run's local date, whichever is earlier; a past
 `until` fixes the window, so a mirror of a finished stretch stops
 growing. Either may be an offset (`since = "-90d"`; the grammar is
@@ -190,10 +191,18 @@ every file of a batch under one ref, so each edge of a batch got the
 last file's hash and a failure was stamped on all of them. Once per
 table, on the first run with that table's walk turned on, an edge whose
 hash another record's edge shares loses the hash and holds nothing, so
-the walks above fetch it again; `sync_scope_state` records that it ran
-(`garmin:shared_hash_repair:<table>`). Once only, because two
+the walks above fetch it again; `garmin_kept_values` records that it
+ran (`shared_hash_repair:<table>`). Once only, because two
 activities may share a file for real, and fetching those every run
 would get the same bytes back.
+
+**`garmin_kept_values` is not `sync_scope_state`.** Both values above
+are worked out once and kept for good. `sync_scope_state` holds
+cursors, and every one of its rows is deleted when a table of the
+store is created or recreated (`etl/README.md` §"The migration
+ladder"), so an upgrade that added a table would move the default
+window to a year before that later run and repair the file edges
+again. Garmin keeps no cursor in `sync_scope_state`.
 
 Inside the per-day walk, a metric that fails ten days in a row is
 abandoned for the run rather than paid for once per day of history: a

@@ -87,6 +87,7 @@ impl RawDb {
         &self,
         tx: &mut Transaction<'_, Sqlite>,
         table: &'static str,
+        by_pr: &'static str,
         repo: &str,
         num: u32,
         keep: &HashSet<String>,
@@ -95,6 +96,7 @@ impl RawDb {
         prune_children(
             tx,
             table,
+            by_pr,
             &[("repo_full_name", repo), ("pr_number", &num)],
             keep,
         )

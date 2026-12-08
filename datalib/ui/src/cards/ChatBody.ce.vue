@@ -313,10 +313,9 @@ async function onCopyClick(ev: MouseEvent) {
   if (!btn) return;
   ev.preventDefault();
   ev.stopPropagation();
-  const documentUuid = props.documentUuid;
-  if (!btn.dataset.uuid || !documentUuid) return;
+  if (!btn.dataset.uuid) return;
   try {
-    await navigator.clipboard.writeText(linkOfButton(btn, documentUuid, props.docTitle ?? ""));
+    await navigator.clipboard.writeText(linkOfButton(btn, props.docTitle ?? ""));
     const prev = btn.textContent;
     btn.textContent = "✓";
     btn.classList.add("copied");
@@ -572,11 +571,10 @@ function onFrameLoad() {
   on("mouseout", onBodyMouseOut);
   on("scroll", askNearEnds);
   on("copy", (ev) => {
-    const documentUuid = props.documentUuid;
     const title = props.docTitle ?? "";
     copyWithHandles(ev, doc.body, (f) => {
       const dates = rewriteDatesForCopy(f);
-      const links = documentUuid ? rewriteLinkButtonsForCopy(f, documentUuid, title) : false;
+      const links = rewriteLinkButtonsForCopy(f, title);
       return dates || links;
     });
   });

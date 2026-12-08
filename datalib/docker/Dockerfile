@@ -31,7 +31,7 @@
 # plus `demo/` (the TNG library's archive, its config and the curated
 # stores, which datalib/docker/stage_demo.sh stages), and
 # `gemma-NOTICE`, third-party/embedding_models/NOTICE, which goes beside
-# the embedding model.
+# the embedding models.
 # `scripts/build_docker.sh` stages all of it locally; the docker-image job
 # in `release.yml` stages its architecture's assets and the library from
 # that run's artifacts.
@@ -116,7 +116,53 @@ RUN set -eux; \
     chmod 0755 /root
 ENV HOME=/root
 
-FROM os AS cuda-none
+# The embedding model and its image projector (about 865 MB), fetched by
+# this release's `datalib-step pull-models` from their pinned HuggingFace
+# revisions and sha256-verified into the shared model cache
+# (`/root/.cache/qmd/models`, the path qmd chose), the same table the
+# `embed` and `embed_images` steps and the search applet check. So search
+# by meaning, of text and of pictures, works with nothing fetched, here and
+# in a Modal Sandbox, which has no network.
+#
+# Laid out under /models-root and copied in with `--link`, as the CUDA
+# archives are added below, so that the layer sits under everything a
+# release changes and a pull of the next release reuses it while the pins
+# stay put. Its digest is the hash of every byte of the layer, owners,
+# modes and times included, so every entry gets a fixed owner, mode and
+# time: uid and gid 1000 and 0755, as the `os` stage gives `/root` and
+# `/root/.cache` (this layer's entries for them replace that stage's), and
+# a time in 1970. `pull-models` runs again once the times are set: it
+# hashes each model once more and rewrites the stamp it keeps beside it
+# with the new time, so a container does not hash the models again.
+# `.github/workflows/cuda.yml` holds this layer's digest across two builds,
+# as it does the CUDA layers'.
+FROM os AS models
+ARG TARGETARCH
+COPY dist/${TARGETARCH}/ /tmp/release/
+COPY gemma-NOTICE /tmp/gemma-NOTICE
+RUN set -eux; \
+    tar --no-same-owner -xzf /tmp/release/datalib-*-linux-gnu.tar.gz -C /tmp/release \
+        --wildcards '*/datalib-step'; \
+    step="$(find /tmp/release -mindepth 2 -maxdepth 2 -name datalib-step -print -quit)"; \
+    test -x "$step"; \
+    dir=/models-root/root/.cache/qmd/models; \
+    "$step" pull-models --models-dir "$dir"; \
+    # The model is Google's EmbeddingGemma 2, under Apache 2.0, whose text
+    # travels with it (the tarball's `licenses/gemma/` holds the same).
+    install -m 0644 /tmp/gemma-NOTICE "$dir/NOTICE"; \
+    find /models-root -exec touch -h -d @1 {} +; \
+    "$step" pull-models --models-dir "$dir"; \
+    find /models-root -exec touch -h -d @1 {} +; \
+    chown -R 1000:1000 /models-root/root; \
+    find /models-root -type d -exec chmod 0755 {} +; \
+    find /models-root -type f -exec chmod 0644 {} +; \
+    rm -rf /tmp/release /tmp/gemma-NOTICE; \
+    ls -la --time-style=+%s "$dir"
+
+FROM os AS with-models
+COPY --link --from=models /models-root/ /
+
+FROM with-models AS cuda-none
 
 # cuBLAS and the CUDA module, below everything a release changes, with
 # `--link`, which builds each layer apart from the ones under it, so that a
@@ -128,7 +174,7 @@ FROM os AS cuda-none
 # (docs/dev/docker.md § "The CUDA variant"). NVIDIA's container
 # runtime passes in the driver (libcuda.so.1) and nothing else, so cuBLAS
 # ships here; datalib-step finds the module in /opt/datalib/lib/.
-FROM os AS cuda-12
+FROM with-models AS cuda-12
 ADD --link cuda/rootfs-cuda-libs.tar /
 ADD --link cuda/rootfs-ggml-cuda.tar /
 ENV LD_LIBRARY_PATH=/usr/local/lib/datalib-cuda/cublas
@@ -215,19 +261,12 @@ RUN set -eux; \
 # app; from here on, everything runs as the app's user.
 USER datalib
 
-# The embedding model (about 330 MB), the one model search loads,
-# from its pinned HuggingFace revision and sha256-verified into the
-# shared model cache (`/root/.cache/qmd/models`, the path qmd chose) —
-# the same table the `embed` step and the search applet check, so a
-# rebuilt image with the same pins lands the same bytes, and search by
-# meaning works with nothing fetched.
-RUN datalib-step pull-models && ls -lh /root/.cache/qmd/models
-
-# The model is Google's EmbeddingGemma, under the Gemma Terms of Use,
-# which require every copy passed on to come with this NOTICE file
-# (third-party/embedding_models/NOTICE; the tarball's `licenses/gemma/`
-# holds the same text).
-COPY --chmod=0644 gemma-NOTICE /root/.cache/qmd/models/NOTICE
+# The models the `models` stage put in place are this release's pins, and
+# their stamps still match: a check that fetches nothing, fails on a
+# missing or wrong model, and fails if it had to hash one again, which
+# every container would then do too.
+RUN DATALIB_NO_FETCH=1 datalib-step pull-models \
+    && test -z "$(find /root/.cache/qmd/models -newermt @2)"
 
 # Nothing is fetched at run time: what the image ships is all it runs.
 # Every first-use fetch datalib makes (the embedding model, the Node
@@ -276,7 +315,7 @@ RUN set -eux; \
     datalib-doltlite -readonly /opt/datalib/demo/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite \
         "SELECT count(*) FROM search_documents;" | grep -qv '^0$'; \
     datalib-doltlite -readonly /opt/datalib/demo/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite \
-        "SELECT provider, count(*) FROM grid_rows GROUP BY 1;" \
+        "SELECT provider, count(*) FROM datalib_nodes GROUP BY 1;" \
         | tee /dev/stderr | grep -q .
 
 # LATCHKEY_CURL points latchkey at the router curl (which hands

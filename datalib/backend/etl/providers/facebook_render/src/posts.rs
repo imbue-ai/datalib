@@ -25,16 +25,15 @@ use crate::common::{
 use crate::processor::Owner;
 use datalib_schema::data_nodes::DataNodeRow;
 
-/// A group a post was posted in: a place a person opens. It owns itself,
-/// and is emitted once (`processor::places`). A post whose group the
+/// A group a post was posted in: a place a person opens,
+/// emitted once (`processor::places`). A post whose group the
 /// export does not name is in none.
 fn group_node(source_id: &str, name: &str) -> DataNodeRow {
     let id = ids::group(source_id, name);
-    DataNodeRow::new("", id.uuid, source_id, crate::kinds::FACEBOOK_GROUP)
+    DataNodeRow::new(id.uuid, source_id, crate::kinds::FACEBOOK_GROUP)
         .named(Some(name.to_string()))
         .upstream(id.entity_kind, id.natural_key, None)
         .place()
-        .owning_itself()
 }
 
 pub fn posts_profile() -> RenderProfile {

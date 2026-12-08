@@ -13,14 +13,15 @@
 //! rather than a subject, so it is a place under the catalog's People, and
 //! a photo of that person is filed under it, as Lightroom's People view
 //! shows. A smart collection sits among the collections and holds nothing
-//! here: the catalog keeps its rules, not its members. A photo's document
-//! carries its own node alone ([`of`]).
+//! here: the catalog keeps its rules, not its members. A photo's row is
+//! its own node ([`of`]).
 
 use std::collections::BTreeMap;
 
+use datalib_etl_photo_common::places::{place, Places as Nodes};
 use datalib_id::{IdNamespace, Identity};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::filings::FilingRow;
+use datalib_schema::node_filings::FilingRow;
 
 use crate::read::{folder_levels, Containers, ImageRow};
 
@@ -63,16 +64,18 @@ pub fn folder_id_uuid(source_id: &str, table: &'static str, id_global: &str) -> 
 /// A folder's node: by its catalog id where the catalog has one, which it
 /// names as its upstream record; else by its path, naming none.
 fn folder_node(
-    md: &str,
     source_id: &str,
     name: &str,
     id: Option<(&'static str, &str)>,
     path: (&str, &str),
 ) -> DataNodeRow {
     let node = |uuid: String| {
-        DataNodeRow::new(md, uuid, source_id, crate::kinds::LIGHTROOM_FOLDER)
-            .named(Some(name.to_string()))
-            .place()
+        place(
+            uuid,
+            source_id,
+            crate::kinds::LIGHTROOM_FOLDER,
+            Some(name.to_string()),
+        )
     };
     match id {
         Some((table, id)) => node(folder_id_uuid(source_id, table, id)).upstream(table, id, None),
@@ -138,26 +141,9 @@ fn root_name(root: &str) -> &str {
 }
 
 pub struct Tree {
-    /// The photo's own node, the one its document carries.
+    /// The photo's own node, which its row is.
     pub own: DataNodeRow,
     pub filings: Vec<FilingRow>,
-    /// Where the photo's own row sits.
-    pub photo: Lineage,
-}
-
-/// The containers of a catalog, each once, by uuid. Every one is a place,
-/// so a node's lineage is its parent's place and nothing read together.
-#[derive(Default)]
-struct Nodes(BTreeMap<String, DataNodeRow>);
-
-impl Nodes {
-    /// `node` under `at`, kept if it is new; where its children sit.
-    fn put(&mut self, node: DataNodeRow, at: &Lineage) -> Lineage {
-        let node = node.under(at);
-        let below = at.below(&node);
-        self.0.entry(node.uuid.clone()).or_insert(node);
-        below
-    }
 }
 
 /// The catalog and its sections, and where each section's children sit.
@@ -167,28 +153,24 @@ struct Top {
 
 impl Top {
     fn new(nodes: &mut Nodes, source_id: &str, catalog_name: Option<&str>) -> Self {
-        let catalog = DataNodeRow::new(
-            "",
+        let catalog = place(
             catalog_uuid(source_id),
             source_id,
             crate::kinds::LIGHTROOM_CATALOG,
-        )
-        .named(catalog_name.map(String::from))
-        .place();
+            catalog_name.map(String::from),
+        );
         Top {
             in_catalog: nodes.put(catalog, &Lineage::top()),
         }
     }
 
     fn section(&self, nodes: &mut Nodes, source_id: &str, s: Section) -> Lineage {
-        let node = DataNodeRow::new(
-            "",
+        let node = place(
             section_uuid(source_id, s),
             source_id,
             crate::kinds::LIGHTROOM_SECTION,
-        )
-        .named(Some(s.name().to_string()))
-        .place();
+            Some(s.name().to_string()),
+        );
         nodes.put(node, &self.in_catalog)
     }
 }
@@ -204,11 +186,11 @@ fn folder_chain<'a>(
 ) -> Lineage {
     let (absolute, root_id) = root;
     let root_id = root_id.map(|id| (ROOT_FOLDER_TABLE, id));
-    let root_node = folder_node("", source_id, root_name(absolute), root_id, (absolute, ""));
+    let root_node = folder_node(source_id, root_name(absolute), root_id, (absolute, ""));
     let mut at = nodes.put(root_node, in_folders);
     for (part, from_root, id) in levels {
         let id = id.map(|id| (FOLDER_TABLE, id));
-        let node = folder_node("", source_id, part, id, (absolute, &from_root));
+        let node = folder_node(source_id, part, id, (absolute, &from_root));
         at = nodes.put(node, &at);
     }
     at
@@ -224,15 +206,13 @@ fn filed_chain(
 ) -> Lineage {
     let mut at = top.section(nodes, source_id, section_of(table));
     for (id, name) in path {
-        let node = DataNodeRow::new(
-            "",
+        let node = place(
             filed_uuid(source_id, table, *id),
             source_id,
             kind_of(table),
+            Some(name.clone()),
         )
-        .named(Some(name.clone()))
-        .upstream(table, id.to_string(), None)
-        .place();
+        .upstream(table, id.to_string(), None);
         at = nodes.put(node, &at);
     }
     at
@@ -241,15 +221,13 @@ fn filed_chain(
 /// A person keyword, a place directly under the catalog's People.
 fn person(nodes: &mut Nodes, source_id: &str, top: &Top, id: i64, name: &str) -> String {
     let at = top.section(nodes, source_id, Section::People);
-    let node = DataNodeRow::new(
-        "",
+    let node = place(
         filed_uuid(source_id, KEYWORD_TABLE, id),
         source_id,
         crate::kinds::LIGHTROOM_PERSON,
+        Some(name.to_string()),
     )
-    .named(Some(name.to_string()))
-    .upstream(KEYWORD_TABLE, id.to_string(), None)
-    .place();
+    .upstream(KEYWORD_TABLE, id.to_string(), None);
     let uuid = node.uuid.clone();
     nodes.put(node, &at);
     uuid
@@ -316,13 +294,13 @@ pub fn containers(
             }
             filed_chain(&mut nodes, source_id, &top, table, &path);
             if collection.smart {
-                if let Some(node) = nodes.0.get_mut(&filed_uuid(source_id, table, *id)) {
+                if let Some(node) = nodes.get_mut(&filed_uuid(source_id, table, *id)) {
                     node.kind = crate::kinds::LIGHTROOM_SMART_COLLECTION.into();
                 }
             }
         }
     }
-    nodes.0.into_values().collect()
+    nodes.into_nodes()
 }
 
 /// A photo's own node, where it sits and what it is filed under. The
@@ -350,9 +328,8 @@ pub fn of(source_id: &str, image: &ImageRow, catalog_name: Option<&str>) -> Tree
             levels,
         );
     }
-    let own = DataNodeRow::new(md, md, source_id, crate::kinds::LIGHTROOM_PHOTO)
+    let own = DataNodeRow::new(md, source_id, crate::kinds::LIGHTROOM_PHOTO)
         .upstream(crate::photo::ENTITY_KIND, image.id_global.clone(), None)
-        .read_together()
         .under(&photo);
     let mut filings = Vec::with_capacity(image.filed.len() + image.pictured.len());
     for f in &image.filed {
@@ -368,11 +345,7 @@ pub fn of(source_id: &str, image: &ImageRow, catalog_name: Option<&str>) -> Tree
             filed_uuid(source_id, KEYWORD_TABLE, *id),
         ));
     }
-    Tree {
-        own,
-        filings,
-        photo,
-    }
+    Tree { own, filings }
 }
 
 #[cfg(test)]
@@ -494,7 +467,7 @@ mod tests {
                 ),
             ]
         );
-        assert!(nodes.iter().all(|n| n.is_place && !n.read_together));
+        assert!(nodes.iter().all(|n| n.is_place));
         let enterprise = nodes
             .iter()
             .find(|n| n.name.as_deref() == Some("Enterprise"))
@@ -506,7 +479,7 @@ mod tests {
         );
     }
 
-    /// A photo's document carries its own node alone, and every container
+    /// A photo's row is its own node, and every container
     /// it sits in or is filed under is one [`containers`] lists, under the
     /// same uuid: in its folder, and filed under its keyword, its
     /// collection and the person in it.
@@ -534,18 +507,15 @@ mod tests {
         let t = of("lr", &image, Some("Enterprise-D"));
         let photo = crate::photo::uuid("lr", "IMG-1");
         let bridge = folder_id_uuid("lr", FOLDER_TABLE, "F-BRIDGE");
-        assert_eq!(
-            (&t.own.uuid, &t.own.owner_uuid, t.own.read_together),
-            (&photo, &photo, true)
-        );
+        assert_eq!(t.own.uuid, photo);
         assert_eq!(t.own.parent_uuid.as_deref(), Some(bridge.as_str()));
-        assert_eq!(t.photo.place_uuid.as_deref(), Some(bridge.as_str()));
+        assert_eq!(t.own.place_uuid.as_deref(), Some(bridge.as_str()));
         let unders: Vec<&str> = t.filings.iter().map(|f| f.under_uuid.as_str()).collect();
         let kw = filed_uuid("lr", "AgLibraryKeyword", 2);
         let col = filed_uuid("lr", "AgLibraryCollection", 12);
         let picard = filed_uuid("lr", "AgLibraryKeyword", 4);
         assert_eq!(unders, [kw.as_str(), col.as_str(), picard.as_str()]);
-        assert!(t.filings.iter().all(|f| f.owner_uuid == photo));
+        assert!(t.filings.iter().all(|f| f.document_uuid == photo));
 
         let listed: Vec<String> = containers("lr", &catalog(), Some("Enterprise-D"))
             .into_iter()
@@ -560,7 +530,7 @@ mod tests {
     #[test]
     fn a_photo_with_no_folder_sits_in_the_catalog() {
         let t = of("lr", &ImageRow::default(), None);
-        assert_eq!(t.photo.place_uuid, Some(catalog_uuid("lr")));
+        assert_eq!(t.own.place_uuid, Some(catalog_uuid("lr")));
         assert!(t.filings.is_empty());
     }
 

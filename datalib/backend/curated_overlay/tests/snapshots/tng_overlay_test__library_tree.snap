@@ -4,8 +4,9 @@ expression: named.text(&tree)
 ---
 Data  [area]
   claude-api  [data]
-    USS Enterprise  [Claude Organization]
+    Starfleet Academy  [Claude Organization]
       - Borg Encryption Signature Lookup  (Chat)
+    USS Enterprise  [Claude Organization]
       - Holodeck Malfunction Report  (Chat)
       - Poisoned: a message with an unreadable stamp  (Chat)
       - Senior staff roster  (Chat)
@@ -51,7 +52,7 @@ Data  [area]
         - William T. Riker  (Contact)
         - Worf  (Contact)
       ten-forward  [Slack Channel]
-        - Anyone up for poker tonight?  (Slack Thread)
+        - Anyone up for poker tonight? :latinum:  (Slack Thread)
   github  [data]
     enterprise-d/replicator-firmware  [GitHub Repository]
       - Add holodeck safety interlock for live phaser fire  (GitHub PR)
@@ -67,8 +68,6 @@ Data  [area]
   notion  [data]
     People  [People]
       - Jean-Luc Picard  (Contact)
-    Starfleet Command  [Notion Page]
-      Prime Directive Briefing  [Notion Page] · document
     Bridge Operations Handbook  [Notion Page] · document
       - Make it so.  (Notion Comment Thread)
       - Recommend we lower sensor gain to avoid tipping off the Romulans.  (Notion Comment Thread)
@@ -76,18 +75,23 @@ Data  [area]
         Data  [Notion Page] · document
       Incident Log: Stardate 47988.1  [Notion Page] · document
       Shift Roster  [Notion Page] · document
+    Starfleet Command  [Notion Page] · document
+      Prime Directive Briefing  [Notion Page] · document
   beeper  [data]
+    Google Chat  [Beeper Account]
+      - William T. Riker  (Google Chat)
     People  [People]
       - Dr. Beverly Crusher  (Contact)
       - Jean-Luc Picard  (Contact)
       - Mr. Data  (Contact)
       - William T. Riker  (Contact)
       - Worf  (Contact)
-    Mr. Data  [Signal Chat] · document
-    William T. Riker  [Google Chat] · document
-    bridge  [Slack Chat] · document
-    Dr. Beverly Crusher  [Signal Chat] · document
-    Bridge crew  [Signal Chat] · document
+    Signal  [Beeper Account]
+      - Bridge crew  (Signal Chat)
+      - Dr. Beverly Crusher  (Signal Chat)
+      - Mr. Data  (Signal Chat)
+    Slack  [Beeper Account]
+      - bridge  (Slack Chat)
   tng_contacts  [data]
     Borg  [Address Book]
       - Hugh  (Contact)
@@ -343,6 +347,17 @@ Data  [area]
     Engineering status: warp core  [Granola Meeting] · document
     Senior staff: the Dyson sphere  [Granola Meeting] · document
   tng_notes  [data]
+    Bridge  [Folder]
+      - Warp core  (Note)
+      Away teams  [Folder]
+        - Roster  (Note)
+    Crew  [Folder]
+      Data  [Folder]
+        - Spot  (Note)
+    Ready room  [Folder]
+      - Captain's log  (Note)
+    Sickbay  [Folder]
+      - Medical log  (Note)
   google-calendar  [data]
     People  [People]
       - picard@enterprise.starfleet  (Contact)
@@ -363,7 +378,7 @@ Home  [area]
   Away missions  [folder]
     Senior staff folder  [folder]
     bridge  [link] → datalib:node/00000000-0000-8f60-ba32-16c7cfd5d914
-    Bridge Operations Handbook  [link] → datalib:node/0b75b842-ba60-8131-881b-f4b981d5c44a
+    Bridge Operations Handbook  [link] · document → datalib:node/0b75b842-ba60-8131-881b-f4b981d5c44a
     Missions  [link] → datalib:node/00000000-0000-8395-83d6-5ff519acb829
     tng_email  [link] → datalib:group/tng_email
   Contacts  [link] → datalib:applet/datalib_contacts

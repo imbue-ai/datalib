@@ -1,13 +1,14 @@
 // A `datalib:photo/…` name, drawn by whichever applet says it serves
-// `photo` (its component's `serves`, docs/dev/applets.md):
-// its card for the photo, and the address of its pictures.
+// `photo` (its component's `serves`, docs/dev/applets.md): its view of the
+// photo, which the document card draws under its title bar, and the
+// address of its pictures.
 
 import { parsePhoto } from "@/uri";
 import { frontendManifest, gallerySource } from "./frontendRegistry";
 
 /// The applet namespace and component that serve `kind`, or null when no
 /// configured applet does.
-export function servingComponent(kind: string): { ns: string; name: string } | null {
+function servingComponent(kind: string): { ns: string; name: string } | null {
   for (const [ns, entries] of frontendManifest.value) {
     for (const [name, meta] of entries) {
       if ("serves" in meta && meta.serves?.includes(kind)) return { ns, name };
@@ -16,8 +17,9 @@ export function servingComponent(kind: string): { ns: string; name: string } | n
   return null;
 }
 
-/// The card that shows one photo, by its id.
-export function photoCardSource(photoId: string): string | null {
+/// The applet card that draws one photo, by its id: what the document
+/// card draws as a photo's body.
+export function photoViewSource(photoId: string): string | null {
   const c = servingComponent("photo");
   return c ? gallerySource(c.ns, c.name, [c.ns, photoId]) : null;
 }

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use datalib_etl::blob_cas::{blake3_hex, CasEdgeAccumulator, CasEdgeRow as _};
-use datalib_etl::bulk::bulk_upsert_in_tx;
+use datalib_etl::bulk::{bulk_upsert_in_tx, BulkUpsertable as _};
 use datalib_etl::download_problems::SkippedRecord;
 use datalib_etl::progress::Progress;
 use datalib_etl::run_problems::RunProblems;
@@ -126,8 +126,15 @@ pub async fn ingest(
     let now = found.now();
     let mut tx = db.pool().begin().await.context("begin gemini_apps tx")?;
     bulk_upsert_in_tx(&mut tx, &rows, now).await?;
-    let gone = prune::prune_scope_in_tx(&mut tx, "gemini_activity", &[], &keep).await?;
-    prune::delete_owned_in_tx(&mut tx, "gemini_attachments", "activity_id", &gone).await?;
+    let gone =
+        prune::prune_scope_in_tx(&mut tx, "gemini_activity", prune::Scope::All, &keep).await?;
+    prune::delete_owned_in_tx(
+        &mut tx,
+        GeminiAttachmentRow::TABLE,
+        GeminiAttachmentRow::OWNED_BY,
+        &gone,
+    )
+    .await?;
     file_checkpoint::record_file(&mut tx, SCOPE, &read.file, now).await?;
     tx.commit().await.context("commit gemini_apps tx")?;
     prune::record("gemini_activity", keep.len() + gone.len(), gone.len());

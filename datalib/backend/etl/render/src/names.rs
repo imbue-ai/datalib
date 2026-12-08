@@ -16,8 +16,8 @@ use std::borrow::Cow;
 
 use datalib_contact_schema::NormalizedContact;
 use datalib_photo_schema::NormalizedPhoto;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::edges::EdgeRow;
-use datalib_schema::grid_rows::GridRow;
 use datalib_schema::row_people::RowPerson;
 use datalib_schema::search_terms::SearchTerm;
 
@@ -45,11 +45,6 @@ pub(crate) fn cleaned(md: &RenderedDocument) -> Cow<'_, RenderedDocument> {
     for photo in &mut photos {
         changed |= clean_photo(photo);
     }
-    let mut data_nodes = md.data_nodes.clone();
-    for node in &mut data_nodes {
-        changed |= clean_node(node);
-        changed |= fill_node_sort_key(node, &rows);
-    }
     if !changed {
         return Cow::Borrowed(md);
     }
@@ -65,43 +60,17 @@ pub(crate) fn cleaned(md: &RenderedDocument) -> Cow<'_, RenderedDocument> {
         front: md.front.clone(),
         edges,
         contact,
-        data_nodes,
         filings: md.filings.clone(),
         photos,
+        images: md.images.clone(),
         problems: md.problems.clone(),
     })
 }
 
-/// A container's kind and name are read by a person; the rest are ids,
-/// keys and stamps.
-fn clean_node(node: &mut datalib_schema::data_nodes::DataNodeRow) -> bool {
-    let mut changed = strip(&mut node.kind);
-    if let Some(name) = node.name.as_mut() {
-        changed |= strip(name);
-    }
-    changed
-}
-
-fn fill_node_sort_key(
-    node: &mut datalib_schema::data_nodes::DataNodeRow,
-    rows: &[GridRow],
-) -> bool {
-    if !node.sort_key.is_empty() {
-        return false;
-    }
-    match rows.iter().find(|r| r.uuid == node.uuid) {
-        Some(row) if !row.sort_key.is_empty() => {
-            node.sort_key = row.sort_key.clone();
-            true
-        }
-        _ => false,
-    }
-}
-
 /// A string column not named here is an id, a path, a stamp or a body;
-/// `every_grid_row_string_is_cleaned_or_kept` lists those, and fails on
+/// `every_datalib_node_string_is_cleaned_or_kept` lists those, and fails on
 /// a new column that is in neither list.
-fn clean_row(row: &mut GridRow) -> bool {
+pub(crate) fn clean_row(row: &mut DatalibNode) -> bool {
     let mut changed = false;
     for s in [&mut row.kind, &mut row.source_label] {
         changed |= strip(s);
@@ -120,7 +89,7 @@ fn clean_row(row: &mut GridRow) -> bool {
 
 /// A name shown beside a handle is read by a person, and searched; a
 /// handle holds no control to lose.
-fn clean_people(row: &mut GridRow) -> bool {
+fn clean_people(row: &mut DatalibNode) -> bool {
     let Ok(people) = row.people() else {
         return false;
     };
@@ -141,7 +110,7 @@ fn clean_people(row: &mut GridRow) -> bool {
 
 /// A supplied term is searched for and, for a conversation with no
 /// title, drawn as its Subject; a handle holds no control to lose.
-fn clean_supplied_terms(row: &mut GridRow) -> bool {
+fn clean_supplied_terms(row: &mut DatalibNode) -> bool {
     let Ok(terms) = row.supplied_terms() else {
         return false;
     };
@@ -226,7 +195,7 @@ fn strip(s: &mut String) -> bool {
 mod tests {
     use datalib_contact_schema::{ContactHandle, ContactKind};
     use datalib_photo_schema::{Exposure, MediaKind, Original, Person, Pictures, Place};
-    use datalib_schema::grid_rows::GridRowBuilder;
+    use datalib_schema::datalib_nodes::DatalibNodeBuilder;
     use datalib_schema::providers::Provider;
     use datalib_schema::row_people::PersonRole;
     use datalib_schema::search_terms::SearchTermKind;
@@ -255,7 +224,7 @@ mod tests {
         docs.pop().expect("one document")
     }
 
-    fn doc(row: GridRow) -> RenderedDocument {
+    fn doc(row: DatalibNode) -> RenderedDocument {
         RenderedDocument {
             document_uuid: "md-1".into(),
             source_id: "src".into(),
@@ -268,15 +237,15 @@ mod tests {
             text_hash_blake3: None,
             edges: Vec::new(),
             contact: None,
-            data_nodes: Vec::new(),
             filings: Vec::new(),
             photos: Vec::new(),
+            images: Vec::new(),
             problems: Vec::new(),
         }
     }
 
-    fn row() -> GridRowBuilder {
-        GridRow::builder()
+    fn row() -> DatalibNodeBuilder {
+        DatalibNode::builder()
             .uuid("row-1")
             .provider(Provider::Test)
             .kind(datalib_schema::kinds::Kind::new("Event"))
@@ -285,48 +254,6 @@ mod tests {
             .body("Orders \u{202E}exe.live stays as written in a body")
             .is_document(true)
             .item_count(Some(1))
-    }
-
-    /// A chat's container sorts among a channel's threads by when its
-    /// document row says it started; one its renderer ordered keeps that
-    /// order, and one with no row of its own keeps none.
-    #[test]
-    fn a_container_with_a_row_sorts_as_its_row() {
-        use datalib_schema::data_nodes::DataNodeRow;
-        let mut d = doc(row()
-            .created_at(Some("2026-03-01T09:00:00-05:00".to_string()))
-            .build()
-            .unwrap());
-        d.data_nodes = vec![
-            DataNodeRow::new(
-                "md-1",
-                "row-1",
-                "src",
-                datalib_schema::kinds::Kind::new("Chat"),
-            ),
-            DataNodeRow::new(
-                "md-1",
-                "channel",
-                "src",
-                datalib_schema::kinds::Kind::new("Channel"),
-            ),
-        ];
-        let cleaned_doc = cleaned(&d);
-        let keys: Vec<&str> = cleaned_doc
-            .data_nodes
-            .iter()
-            .map(|n| n.sort_key.as_str())
-            .collect();
-        assert_eq!(keys, ["2026-03-01T14:00:00.000000Z", ""]);
-
-        d.data_nodes = vec![DataNodeRow::new(
-            "md-1",
-            "row-1",
-            "src",
-            datalib_schema::kinds::Kind::new("Chat"),
-        )
-        .sort_key(Some("0007".into()))];
-        assert!(matches!(super::cleaned(&d), Cow::Borrowed(_)));
     }
 
     fn photo() -> NormalizedPhoto {
@@ -347,6 +274,7 @@ mod tests {
             exposure: Exposure::default(),
             rating: None,
             pick: None,
+            favorite: false,
             color_label: None,
             keywords: Vec::new(),
             people: Vec::new(),
@@ -548,12 +476,12 @@ mod tests {
         assert!(matches!(cleaned(&d), Cow::Borrowed(_)));
     }
 
-    /// Every string column of `GridRow` is either cleaned or listed here
+    /// Every string column of `DatalibNode` is either cleaned or listed here
     /// as one a person does not read as a name: an id, a path, a stamp,
-    /// a body. A column added to `GridRow` fails this until it is put in
+    /// a body. A column added to `DatalibNode` fails this until it is put in
     /// `clean_row` or here.
     #[test]
-    fn every_grid_row_string_is_cleaned_or_kept() {
+    fn every_datalib_node_string_is_cleaned_or_kept() {
         const KEPT: &[&str] = &[
             "uuid",
             "provider",
@@ -563,22 +491,19 @@ mod tests {
             "author_handle",
             "parent_uuid",
             "sort_key",
-            "read_uuid",
             "place_uuid",
             "preview",
             "body_hash_blake3",
             "source_id",
             "source_url",
-            "git_sha",
             "upstream_id",
             "upstream_entity_kind",
             "upstream_account",
-            "notion_page_uuid",
-            "notion_block_uuid",
             "document_uuid",
             "diff_status",
             "diff_changed_columns",
             "image",
+            "search_key",
         ];
         let base = serde_json::to_value(row().build().unwrap()).unwrap();
         let columns = base.as_object().unwrap().keys().cloned();
@@ -595,7 +520,7 @@ mod tests {
             } else {
                 format!("a{RLO}b").into()
             };
-            let Ok(mut r) = serde_json::from_value::<GridRow>(v) else {
+            let Ok(mut r) = serde_json::from_value::<DatalibNode>(v) else {
                 continue; // not a string column
             };
             strings.push(column.clone());
@@ -603,7 +528,7 @@ mod tests {
             let kept = KEPT.contains(&column.as_str());
             assert!(
                 was_cleaned != kept,
-                "GridRow.{column}: clean it in `clean_row` if a person reads it \
+                "DatalibNode.{column}: clean it in `clean_row` if a person reads it \
                  as a name or a label, or add it to KEPT if it is an id, a path, \
                  a stamp or a body"
             );

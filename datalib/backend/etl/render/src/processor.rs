@@ -53,7 +53,7 @@ pub trait RenderProcessor: Send + Sync {
         serde_json::json!({})
     }
 
-    /// The `grid_rows.uuid` of the row a raw entity — `id` in raw table
+    /// The `datalib_nodes.uuid` of the row a raw entity — `id` in raw table
     /// `table` — is, or belongs to: how a download's problem, which
     /// knows only the raw key, reaches the row a person can open. `None`
     /// where this processor has no row for it. The driver keeps the
@@ -159,8 +159,8 @@ pub struct Containers<'a> {
     pub render_version: u32,
 }
 
-/// What a render emits: a document, or a data node that is no document
-/// and owns itself (a folder, a label). Both belong to the render unit
+/// What a render emits: a document, or a node in no document
+/// (a folder, a label). Both belong to the render unit
 /// they name.
 #[derive(Debug, Clone)]
 pub enum Emitted {

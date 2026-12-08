@@ -242,6 +242,7 @@ function doing(step: ManageRow): string {
     case "time_series_index":
       return "Indexing";
     case "embed":
+    case "embed_images":
       return "Embedding";
     case "embedding_map":
       return "Mapping";

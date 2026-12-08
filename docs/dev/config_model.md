@@ -81,15 +81,16 @@ step outside any group.
 A step of `datalib-step` also writes the `network`, `reads` and `locks`
 it needs, since the runner infers nothing from the program's name:
 
-- **`network`.** `ingest` and `embed` write `network = "any"`, and so
-  does perseus's `render_markdown`: an ingest reaches its service, or
-  the remote media a person let load; an embed fetches its model the
-  first time and may run on Modal; perseus's render fetches its model
-  the first time. Every other step writes `network = "none"`
+- **`network`.** `ingest`, `embed` and `embed_images` write
+  `network = "any"`, and so does perseus's `render_markdown`: an ingest
+  reaches its service, or the remote media a person let load; an embed
+  fetches its model the first time and may run on Modal; an
+  `embed_images` fetches its model and image projector the first time;
+  perseus's render fetches its model the first time. Every other step writes `network = "none"`
   (§"What a step may reach: `network`").
 
 - **`reads`.** `ingest` writes none, since it reads nothing. `embed`,
-  `embedding_map` and perseus's
+  `embed_images`, `embedding_map` and perseus's
   `render_markdown` read their inputs off disk and write
   `reads = "files"`. Every other step writes `reads = "pinned"`, even
   while its `inputs` are empty. A fan-in's are, until a source is
@@ -98,7 +99,8 @@ it needs, since the runner infers nothing from the program's name:
   `unified_grid_and_search_index` (`*/render_markdown`),
   `embedding_map` (`*/embed`) and `time_series_index`
   (`*/render_time_series`).
-- **`locks`.** `embed` writes `locks = ["embedder"]`, and every other
+- **`locks`.** `embed` and `embed_images` write `locks = ["embedder"]`,
+  and every other
   step under a group with no `type` (`unified_grid_and_search_index`,
   `embedding_map`, `time_series_index`) writes `locks = ["index"]`. A
   source's `ingest` and renders write none, and hold the runner's
@@ -125,7 +127,7 @@ filed under. Its `network` works as a step's (§"What a step may reach:
 
 **A diff group** is a group of `type = "diff"`: it mirrors nothing
 itself and renders what changed in another source's raw store between
-two commits, as documents with the changes marked and `grid_rows` with
+two commits, as documents with the changes marked and `datalib_nodes` with
 a `diff_status`. Its render step runs
 `datalib-step run render_markdown diff --source-type <type>`, where
 `<type>` is the type of the source it compares, and reads that
@@ -185,8 +187,8 @@ package's programs by its path under the data root, in its `command`;
 - `datalib-step`'s functions are the last part of their step's id:
   `ingest`,
   `render_markdown`, `render_time_series`, `render_occurrences`,
-  `embed`, `unified_grid_and_search_index`, `embedding_map`, `time_series_index`
-  (`datalib_step/lib/src/function.rs`, tested against the layout constants
+  `embed`, `embed_images`, `unified_grid_and_search_index`, `embedding_map`,
+  `time_series_index` (`datalib_step/lib/src/function.rs`, tested against the layout constants
   the render and index crates use). `unified_grid_and_search_index` and `embedding_map`
   write `unified_grid_and_search_index/<function>`, and
   `time_series_index` writes `unified_time_series_index/time_series_index`,
@@ -216,18 +218,43 @@ package's programs by its path under the data root, in its `command`;
   such step shares is in `[env]`: `DATALIB_STEP_MODAL_MAX_SANDBOXES`,
   how many Modal Sandboxes one step runs at once (100 when omitted). A step spreads what it owes over that many, at least
   256 chunks each.
+- A source whose documents have pictures may have an `embed_images`
+  step, reading `unified_grid_and_search_index`, so a search by meaning
+  finds a document by what its pictures show. It takes no parameters
+  and runs on this machine only, at about 10 s a picture on four CPU
+  cores (`datalib_step/lib/src/embed_images.rs`). What it reads:
+  1. **A `lightroom` source:** one preview of each photo, the smallest
+     Lightroom drew at least 1,024 px long, turned as Lightroom shows it.
+     **An `apple_photos` source:** the largest JPEG Photos drew of each
+     photo in the library its render's `library_path` names, the photo
+     as Photos shows it (about 1,000 px long) where Photos drew one,
+     else its small picture of the original (about 500 px).
+  2. **A `markdown` source, an `email` source, or a chat source whose
+     messages carry files** (`beeper`, `chatgpt`, `claude`,
+     `claude_code`, `codex`, `discord`, `facebook`, `google_takeout`,
+     `signal`, `slack`, `sms_backup_restore`, `whatsapp`): each image a
+     note, an email or a message carries, from the source's blob store,
+     turned as its EXIF says. An email's image, attached or in its body,
+     is read out of the stored message it is a part of. One no longer
+     than 128 pixels on its long side (an icon, a custom emoji, a
+     tracking pixel) is left out.
+  JPEG, PNG, GIF, BMP and WebP are read everywhere, HEIC and AVIF on a
+  mac only (`datalib/backend/embedder/README.md` §"Images"). A photo
+  with no picture, an image the blob store does not hold, and one the
+  model cannot read are each a problem on its document.
 - The search is the exception to "a step writes its own tree": each
-  source's `embed` writes its chunks and their vectors to the one
-  inference cache,
+  source's `embed` writes its chunks and their vectors, and each
+  `embed_images` its pictures' vectors, to the one inference cache,
   `unified_grid_and_search_index/search_index/inference_cache.sqlite`,
   and `unified_grid_and_search_index` sweeps from it the vectors no
-  chunk names. So every `embed` holds the one-slot `embedder` lock
-  (below), and reads `unified_grid_and_search_index` off disk, so the
-  runner never runs the two at once.
+  chunk or picture names. So every `embed` and `embed_images` holds the
+  one-slot `embedder` lock (below), and reads
+  `unified_grid_and_search_index` off disk, so the runner never runs
+  the two at once.
 - A group's `type` names the thing mirrored, never the way it is
   reached — `claude` over the API or from an export, `contacts` over
   CardDAV or from `.vcf` files — and the product a person recognizes,
-  not the vendor. Where a `grid_rows.provider` tag exists for a type,
+  not the vendor. Where a `datalib_nodes.provider` tag exists for a type,
   the two spell it the same way.
 
 ## Where the data comes from: the method table
@@ -530,7 +557,7 @@ the ones it holds (`["q"]` takes one slot, `{ q = "exclusive" }` all of
 them), and one that names none holds `network` (no inputs declared) or
 `cpu` (inputs declared), the two budgets every config has. A Datalib
 config declares two more for `datalib-step`'s steps (§"The kinds of
-entry"): the one-slot `embedder`, held by every `embed`, so one
+entry"): the one-slot `embedder`, held by every `embed` and `embed_images`, so one
 embedding model is loaded at a time, and `index`, held by the index
 steps.
 `reads = "files"`, the default, says a step reads its inputs off disk,
@@ -670,7 +697,10 @@ nothing where a pattern already names its step), unwires one it
 deletes, and offers two tickboxes under Rendering in Advanced options:
 "Keyword-index the markdown" (in or out of `not_searched`) and "Embed
 it for search by meaning" (adds or removes its `embed`; needs the
-first). Removing any step takes every step that reads it (a fan-in
+first). A Lightroom source has a third, off for a new one, "Embed its
+pictures for search by meaning", which adds or removes its
+`embed_images` and also needs the first; taking a source out of search
+takes its `embed_images` with it. Removing any step takes every step that reads it (a fan-in
 loses the input instead). A fan-in that names its inputs one by one has
 to be edited by hand, and the Manage screen flags a render step nothing
 reads.
@@ -705,11 +735,13 @@ The wizard edits a source as one thing: the group plus its `ingest` and
 Render fields and everything no section of the form names go under
 Advanced options. Editing renames the group in place and rewrites both
 steps where the first of them stood; a source missing one of its two
-steps gets it back on save. A download-only source (Linear, media,
-Lightroom, Apple Photos) still gets its render step: it renders no documents, and
-counts the source's items for the Manage screen and carries the
-download's problems into the index.
-Its form offers no Rendering section.
+steps gets it back on save. A source with no text to search (Linear,
+media, Lightroom, Apple Photos; `rendersDocuments: false`) always gets
+its render step, and its form offers no Rendering section and writes
+no search step. Linear's and media's render step writes no documents:
+it counts the source's items for the Manage screen and carries the
+download's problems into the index. Lightroom's and Apple Photos' puts
+a row per photo in the grid for the photos applet.
 
 The screen lists groups, and the steps under each, in file order. So
 the app keeps the file in the order data flows: a new source goes after

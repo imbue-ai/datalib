@@ -1,11 +1,11 @@
-//! Golden of where every TNG row sits: each source's tree of containers
-//! and rows, in `(sort_key, uuid)` order, with what each
-//! container is (read together, a place) and what else each row is filed
-//! under. Before the snapshot, the rules `docs/dev/grid_rows.md` §"Where a
-//! row sits" states: every parent and filing is a row, no row is its own
-//! ancestor, `read_uuid` and `place_uuid` are the nearest container above
-//! of each kind, a place lives in a place, and what is filed is read
-//! together and no place. Over `:ingested_tng` and over each source synced
+//! Golden of where every TNG row sits: each source's tree of rows, in
+//! `(sort_key, uuid)` order, with what each is (a document, a place) and
+//! what else it is filed under. Before the snapshot, the rules
+//! `docs/dev/datalib_nodes.md` §"Where a row sits" states: every parent and
+//! filing is a row, no row is its own ancestor, a document names itself in
+//! `document_uuid` and any other row names the nearest document above it
+//! or none, `place_uuid` is the nearest place above, a place lives in a
+//! place, and what is filed is inside no document and is no place. Over `:ingested_tng` and over each source synced
 //! on its own.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -26,15 +26,14 @@ struct Placed {
     name: Option<String>,
     document_uuid: Option<String>,
     parent_uuid: Option<String>,
-    read_uuid: Option<String>,
     place_uuid: Option<String>,
     diff_status: Option<String>,
 }
 
-/// A container's roles.
+/// What a row is.
 #[derive(Clone, Copy, Default)]
 struct Roles {
-    read_together: bool,
+    is_document: bool,
     is_place: bool,
 }
 
@@ -58,26 +57,26 @@ impl Tree {
             .unwrap_or_else(|e| panic!("open {}: {e}", path.display()));
         let placed: Vec<Placed> = test_sql!(
             "SELECT uuid, source_id, kind, name, document_uuid, \
-                    parent_uuid, read_uuid, place_uuid, diff_status \
-               FROM grid_rows ORDER BY parent_uuid, sort_key, uuid"
+                    parent_uuid, place_uuid, diff_status \
+               FROM datalib_nodes ORDER BY parent_uuid, sort_key, uuid"
         )
         .query_as()
         .fetch_all(&pool)
         .await
         .expect("read where the rows sit");
-        let roles: Vec<(String, bool, bool)> = test_sql!(
-            "SELECT uuid, read_together, is_place FROM grid_rows WHERE owner_uuid IS NOT NULL"
+        let roles: Vec<(String, bool, bool)> =
+            test_sql!("SELECT uuid, is_document, is_place FROM datalib_nodes")
+                .query_as()
+                .fetch_all(&pool)
+                .await
+                .expect("read what each row is");
+        let filings: Vec<(String, String)> = test_sql!(
+            "SELECT node_uuid, under_uuid FROM node_filings ORDER BY node_uuid, under_uuid"
         )
         .query_as()
         .fetch_all(&pool)
         .await
-        .expect("read the containers");
-        let filings: Vec<(String, String)> =
-            test_sql!("SELECT node_uuid, under_uuid FROM filings ORDER BY node_uuid, under_uuid")
-                .query_as()
-                .fetch_all(&pool)
-                .await
-                .expect("read the filings");
+        .expect("read the filings");
         pool.close().await;
 
         let mut children: HashMap<String, Vec<String>> = HashMap::new();
@@ -97,11 +96,11 @@ impl Tree {
             rows: placed.into_iter().map(|r| (r.uuid.clone(), r)).collect(),
             roles: roles
                 .into_iter()
-                .map(|(uuid, read_together, is_place)| {
+                .map(|(uuid, is_document, is_place)| {
                     (
                         uuid,
                         Roles {
-                            read_together,
+                            is_document,
                             is_place,
                         },
                     )
@@ -122,7 +121,7 @@ impl Tree {
             if row.diff_status.is_some() {
                 continue;
             }
-            let mut read = None;
+            let mut document = None;
             let mut place = None;
             let mut seen = HashSet::from([row.uuid.as_str()]);
             let mut above = row.parent_uuid.as_deref();
@@ -136,8 +135,8 @@ impl Tree {
                     break;
                 };
                 let roles = self.roles.get(uuid).copied().unwrap_or_default();
-                if read.is_none() && roles.read_together {
-                    read = Some(uuid);
+                if document.is_none() && roles.is_document {
+                    document = Some(uuid);
                 }
                 if place.is_none() && roles.is_place {
                     place = Some(uuid);
@@ -151,10 +150,23 @@ impl Tree {
                     row.uuid, row.parent_uuid
                 ));
             }
-            if row.read_uuid.as_deref() != read {
+            let own = self.roles.get(&row.uuid).copied().unwrap_or_default();
+            let named = row.document_uuid.as_deref();
+            let right = if own.is_document {
+                named == Some(row.uuid.as_str())
+            } else {
+                named.is_none() || named == document
+            };
+            if !right {
                 out.push(format!(
-                    "{}: read_uuid {:?}, but the nearest container read together above is {read:?}",
-                    row.uuid, row.read_uuid
+                    "{}: document_uuid {named:?}, but it is {} and the nearest document \
+                     above is {document:?}",
+                    row.uuid,
+                    if own.is_document {
+                        "a document"
+                    } else {
+                        "no document"
+                    },
                 ));
             }
             if row.place_uuid.as_deref() != place {
@@ -172,8 +184,8 @@ impl Tree {
             let is_place = self.roles.get(node).is_some_and(|r| r.is_place);
             if !read_there || is_place {
                 out.push(format!(
-                    "filing {node} under {unders:?}: what is filed is a document or a \
-                     container read together, and no place"
+                    "filing {node} under {unders:?}: what is filed is inside no \
+                     document, and no place"
                 ));
             }
             for uuid in std::iter::once(node).chain(unders) {
@@ -225,8 +237,8 @@ impl Tree {
         }
         write!(out, "  {}", row.uuid).unwrap();
         if let Some(roles) = roles {
-            if roles.read_together {
-                out.push_str(" [read]");
+            if roles.is_document {
+                out.push_str(" [document]");
             }
             if roles.is_place {
                 out.push_str(" [place]");

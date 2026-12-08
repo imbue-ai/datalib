@@ -249,8 +249,10 @@ What that means for Datalib today:
   gets in without asking. It does not stop a program determined to
   steal from you, which can try to steer Datalib itself.
 - **The desktop app can also keep a library encrypted (experimental,
-  macOS).** Tick **Encrypt it** when you make a new library, instead of
-  the protected folder: a library is one or the other. Its folder then
+  macOS).** Tick **Encrypt it** when you make a new library. You can
+  tick it together with the protected folder, but it is not yet known
+  whether macOS then makes other apps ask before they read the library
+  while it is open. Its folder then
   holds an encrypted disk image, and every copy of it, in a backup or a
   cloud folder, is unreadable without its key. You are shown a recovery
   key once; keep it, since it is what opens the library on another Mac
@@ -641,7 +643,7 @@ faster.
   then each source's words into the keyword search beside them.
 - An `embed` step per source: the embeddings of that source's part of
   search, which let a search match on meaning. The first `embed`
-  downloads its model (about 330 MB) once. **The first embed is slow**
+  downloads its model (about 310 MB) once. **The first embed is slow**
   on a CPU, roughly 5–10 minutes per thousand chunks. It is resumable,
   so Ctrl-C and re-run is safe, and one source's `embed` can be turned
   off with the switch on its row of the Manage tab without touching

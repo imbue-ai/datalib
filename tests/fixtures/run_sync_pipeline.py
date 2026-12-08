@@ -493,7 +493,7 @@ def prepare(argv: list[str]) -> Prepared:
         # so point it at the spec.
         "yolink": ("yolink", yolink_spec, yolink_spec),
         # File-backed and rendering: PDFs under this tree become
-        # markdown + grid_rows, so the fan-in steps index them.
+        # markdown + datalib_nodes, so the fan-in steps index them.
         "tng_pdfs": ("pdf", pdf_fx, staged("tng_pdfs", pdf_fx)),
         # The synth input is the spec file; the ingest walk replays the
         # fixtures it wrote. The path is unused (the method is `api`).
@@ -502,7 +502,7 @@ def prepare(argv: list[str]) -> Prepared:
         # `export.devices` entry each; renders one page of plots.
         "ship-air": ("airvisual", airvisual_fx, staged("ship-air", airvisual_fx)),
         # File-backed and rendering: the export's posts, album, comments,
-        # reactions and friends become markdown + grid_rows.
+        # reactions and friends become markdown + datalib_nodes.
         "facebook": ("facebook", facebook_fx, staged("facebook", facebook_fx)),
         # The transcripts root, as Claude Code lays it out.
         "claude-code": (

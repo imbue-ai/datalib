@@ -1,7 +1,7 @@
 //! The render step for the pdf source: its planner and the
 //! [`RenderProcessor`] it plans.
 
-use crate::render::{self, grid_rows};
+use crate::render::{self, datalib_nodes};
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl::processor::PlanContext;
@@ -70,11 +70,11 @@ impl SourceRender for PdfRender {
             &Containers {
                 render_unit_key: render::FOLDERS_RENDER_UNIT,
                 reads: render::FOLDERS_READ,
-                provider: grid_rows::PROVIDER,
-                source_label: grid_rows::SOURCE_LABEL,
+                provider: datalib_nodes::PROVIDER,
+                source_label: datalib_nodes::SOURCE_LABEL,
                 render_version: self.render_version(),
             },
-            || Ok(grid_rows::folder_nodes(ctx.name, &folders)),
+            || Ok(datalib_nodes::folder_nodes(ctx.name, &folders)),
         )?;
         let mut on_doc = |md| ctx.emit_doc(md);
         let s = render::render_targets(&to_render, ctx.name, ctx.progress, &mut on_doc)

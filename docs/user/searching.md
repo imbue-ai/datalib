@@ -48,6 +48,13 @@ first:
   your words in them. With a filter that keeps only some of a document's
   messages (`from:riker`, a day, `-breach`), the document is judged by
   those messages alone.
+- **By their pictures:** a photo, or a message or a note carrying an
+  image, whose picture is closest to your words, for a source whose
+  pictures are embedded (its `embed_images` step: a Lightroom catalog's
+  or an Apple Photos library's photos, the images a Markdown folder's notes show, the files a chat's
+  messages carry, the images an email carries). It opens at the photo,
+  the message or the email. The same cutoff
+  as meaning applies.
 
 There is no `OR`: typed between two words it is searched as the word
 "or", so `sam OR samuel` asks for documents holding both names. Search
@@ -64,8 +71,8 @@ every search would find every document:
 
 | you write | meaning |
 |---|---|
-| nothing | documents at a similarity of at least 0.25 count |
-| `semantic:0.4` | ask for a closer match; from 0 to 1, where 0 keeps every document |
+| nothing | documents at a similarity of at least 0.65 count |
+| `semantic:0.75` | ask for a closer match; from 0 to 1, where 0 keeps every document. Any two texts are at about 0.45 or more |
 | `semantic:off` | leave meaning out. Faster from a shell, which then loads no model |
 
 A document whose words match counts however far off its meaning is.
@@ -77,13 +84,23 @@ cutoff if a foreign question finds little. Words match what you typed, so
 across languages they find only what the two spellings share, such as a
 name.
 
+Meaning and pictures are both measured by EmbeddingGemma 2, Google's open
+embedding model, which puts text and pictures in one space, so words can
+find a picture. Your words are embedded on your own machine. Google
+documents the model at
+[ai.google.dev/gemma/docs/embeddinggemma](https://ai.google.dev/gemma/docs/embeddinggemma),
+and its [technical report](https://arxiv.org/abs/2610.37364) gives its
+scores task by task, including that on English text it ranks a little
+below its text-only predecessor.
+
 ### What a search covers
 
 A source's words are searchable once `unified_grid_and_search_index` has run
 after its render; until then words to rank by, and the quoted, `+` and `-`
 filters, find nothing there, and the answer says why. A source that step's `not_searched` lists is never searched. Meaning covers
 a source only once its own `embed` step has run, so a source with that step
-turned off is found by its words alone. While a sync is writing the index,
+turned off is found by its words alone; its pictures, once its
+`embed_images` step has run. While a sync is writing the index,
 meaning answers from what the search last read, so a search stays quick; what
 the sync added counts once the index has been still for half a minute.
 
@@ -98,7 +115,7 @@ An id, an address or a number with its country code typed as free text
 role, newest first. A source's own id for a record counts too, where it is
 a uuid, dashed or not, and so does a link that ends in one: paste a Notion
 page's link to find the page, or a link a 🔗 in the document viewer
-copied (`datalib:doc/…`) to find that document or message. A source id
+copied (`datalib:node/…`) to find that document or message. A source id
 that is not a uuid, such as a Gmail id, is not read this way; search for
 it with `id:` (below).
 
@@ -135,7 +152,7 @@ source by its id in the config; also `source_id:`), `kind:` (`Email`,
 repository, a folder a source files its conversations in), `id:` (a row
 by the id its source gave it),
 `datalib_node_id:` (anything in the Library by Datalib's id for it, and
-everything under it; also `datalib_document_id:`), `at:` (what is
+everything under it; also `datalib_document_id:` and `notion_page:`), `at:` (what is
 directly in a place, below), `org:` (an organization: a Claude org, a
 Slack workspace, a Discord server; also `org_name:`), and the id of any
 other column the grid shows (`created_at:`, …) but a contact card's name, email
@@ -146,9 +163,9 @@ old ones: `kind:"Address book"` finds what is now `Address Book`. A
 uuid is the one exception: 32 hex digits, with or without the four
 dashes, match the same uuid however it is written and however its
 source stored it, dashed or not, in capitals or not.
-`datalib_node_id:` and `notion_page:` also take their uuid at the end of
-a slug or a link, so a Notion page's link can follow `notion_page:` as
-it is.
+`datalib_node_id:` also takes its uuid at the end of a slug or a link,
+such as the one a chip copies. A link to a Notion page carries Notion's
+id for the page, not Datalib's, so it goes after `id:` instead.
 
 `channel:` and `subject:` find things by name and keep everything under
 them, however deep. `channel:bridge` keeps every Slack or Discord
@@ -190,7 +207,9 @@ the rows whose source id is that value, and nothing else.
 `datalib_node_id:` takes the id Datalib gave anything in the Library (a
 channel, a thread, a conversation, a page) and keeps it and everything
 under it, over every month of a chat; Keep only on a Name cell writes
-it. A message's own id keeps that message alone.
+it. Every row is such a node, a message and a reaction too: a message's
+own id keeps that message and the reactions to it, and a Google Doc
+comment's id keeps the comment and its replies.
 
 `at:` takes a **place** (a channel, a label, a folder, a page with pages
 in it) by its id, or the link its chip copies, and keeps what is
@@ -209,6 +228,7 @@ is your machine's.
 | you write | it means |
 |---|---|
 | `2026-10-01`, `2026/10/01` | midnight starting that day; the second is how Gmail writes a day |
+| `2026-10`, `2026` | midnight starting that month or year: `before:2026` is everything before 2026, `after:2026` everything from its first day |
 | `2026-10-01T09:00`, `2026-10-01T09:00:00-07:00` | that moment |
 | `-30d`, `-12h`, `-2w` | that long before now: days, hours or weeks, with the sign, as a source's `since` is written |
 | `"Tuesday, April 3, 2029"`, `"3 Apr 2029 at 9pm"`, `"Tue Apr 3rd, 2029 at 08:30"` | a day, or a day and a time, in words: in quotes, with the year. A weekday the date does not fall on is refused |
@@ -245,13 +265,15 @@ A person is found by the part they played:
 | `label:` (also `in:`, as Gmail writes `in:sent`) | (not a person) an email's labels and mailboxes; a photo's keywords (and the keywords above them), the people tagged in it and its albums; and what you filed under a label of your own, or a label inside it, in the Annotations app (below) |
 | `place:` | (not a person) where a photo was taken: a city or a landmark; or, given an [H3](https://h3geo.org) cell at any resolution (`place:86283082fffffff`), every row whose location falls in it |
 | `near:` | (not a person) given an H3 cell, every row in it or in one of its six neighbours: what the photo card's "photos in this area" writes. `place:` with a cell can miss a row just inside the cell's edge, because H3's coarse cells do not exactly hold their finer ones; `near:` never does, and also finds some rows just outside |
-| `caption:` | (not a person) a photo's caption. Free text finds it too, on the photo's page, unless the photo's source is in `not_searched` |
+| `caption:` | a phrase in the text, as if quoted: `caption:"shore leave"` finds what `"shore leave"` finds. A photo's caption is in its document, so free text finds it; the key is kept for searches saved with it |
 | `keyword:` (also `tag:`) | (not a person) a photo's keywords, and the keywords above them in the keyword tree |
 | `rating:` | (not a person) a photo's stars, and the stars you gave anything, `1` to `5`: `rating:4` exactly, or compared, `rating:>=3`, `rating:<2` (`>`, `>=`, `<`, `<=`). `-rating:*` is the unrated ones |
 | `pick:` | (not a person) `pick:up` or `pick:down`: a Lightroom photo picked or rejected, and what you gave a thumbs up or down |
 | `comment:` | (not a person) what you wrote a comment on whose words hold the value: `comment:"warp nine"` |
 | `time_zone:` | (not a person) `time_zone:unknown`: a photo whose camera recorded no time zone, in a source that names none (Lightroom's `capture_time_zone`), so its time was read as UTC. The one value it takes |
 | `collection:` (also `album:`) | (not a person) the collections a photo is in: in Lightroom its collections, the Quick Collection, a saved book, slideshow, print or web gallery, and a publish service's collections (Flickr, Hard Drive, …). A collection inside a set answers to its own name, each set's name above it, and its whole path, `"Trips › Japan"`. A smart collection is a saved search, not a list of photos, and is not one |
+| `camera:` | (not a person) the camera model a photo was taken with, as the camera named it: `camera:"Canon EOS R5"` |
+| `lens:` | (not a person) the lens a photo was taken with, as the camera named it: `lens:"50.0 mm f/1.8"` |
 
 The value can be:
 

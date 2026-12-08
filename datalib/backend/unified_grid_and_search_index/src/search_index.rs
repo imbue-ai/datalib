@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use datalib_runtime::layout;
 use datalib_search_index::{Held, HeldDoc, KeptRows, MessageHit, Reader};
 
@@ -114,6 +114,15 @@ struct Holding {
     stamps: Stamps,
     generation: i64,
     vectors: Arc<Held>,
+    /// The embedded pictures, under the image model: read again whenever
+    /// the cache's file moves, since nothing in the index names them.
+    images: Arc<Held>,
+}
+
+/// The two things held: the text's chunks, and the pictures.
+struct Current {
+    vectors: Arc<Held>,
+    images: Arc<Held>,
 }
 
 type Stamps = (IndexStamp, IndexStamp);
@@ -136,13 +145,26 @@ impl HeldVectors {
             .map_or(0, |h| h.vectors.chunks())
     }
 
-    /// What is held, read again first if what it was read from moved.
-    /// `None` when no step has written the index.
+    /// The text's chunks held, read again first if what they were read
+    /// from moved. `None` when no step has written the index.
     pub async fn current(&self, root: &Path) -> Result<Option<Arc<Held>>> {
+        Ok(self.both(root).await?.map(|c| c.vectors))
+    }
+
+    /// The pictures held, as [`HeldVectors::current`].
+    pub async fn current_images(&self, root: &Path) -> Result<Option<Arc<Held>>> {
+        Ok(self.both(root).await?.map(|c| c.images))
+    }
+
+    async fn both(&self, root: &Path) -> Result<Option<Current>> {
         let mut held = self.held.lock().await;
         let now = stamps(root);
+        let current = |h: &Holding| Current {
+            vectors: h.vectors.clone(),
+            images: h.images.clone(),
+        };
         if let Some(h) = held.as_ref().filter(|h| h.stamps == now) {
-            return Ok(Some(h.vectors.clone()));
+            return Ok(Some(current(h)));
         }
         let Some(reader) = open(root).await? else {
             *held = None;
@@ -150,12 +172,14 @@ impl HeldVectors {
         };
         let read = async {
             let generation = reader.generation().await?;
-            if let Some(h) = held
-                .as_mut()
-                .filter(|h| h.generation == generation && h.stamps.1 == now.1)
-            {
+            let was = held.as_ref().map(|h| (&h.stamps, h.generation));
+            let reread = reread(was, &now, generation);
+            if reread == Reread::Nothing {
+                let h = held
+                    .as_mut()
+                    .context("nothing to read again of nothing held")?;
                 h.stamps = now;
-                return Ok(h.vectors.clone());
+                return Ok(current(h));
             }
             let before = held.as_ref().map(|h| h.vectors.as_ref());
             let vectors = Arc::new(
@@ -163,12 +187,23 @@ impl HeldVectors {
                     .held_after(&datalib_search_index::model_key(), before)
                     .await?,
             );
-            *held = Some(Holding {
+            let images = match (reread, held.as_ref()) {
+                (Reread::Chunks, Some(h)) => h.images.clone(),
+                _ => Arc::new(
+                    reader
+                        .held_images(&datalib_search_index::image_key())
+                        .await?,
+                ),
+            };
+            let h = Holding {
                 stamps: now,
                 generation,
-                vectors: vectors.clone(),
-            });
-            anyhow::Ok(vectors)
+                vectors,
+                images,
+            };
+            let out = current(&h);
+            *held = Some(h);
+            anyhow::Ok(out)
         }
         .await;
         reader.close().await;
@@ -189,57 +224,133 @@ impl HeldVectors {
         let Some(held) = self.current(root).await? else {
             return Ok(None);
         };
-        if held.chunks() == 0 {
-            return Ok(Some(Vec::new()));
+        nearest_in(&held, query, sources, among, limit).map(Some)
+    }
+
+    /// [`HeldVectors::nearest`] over the pictures: each document at its
+    /// nearest picture, placed at that picture's row.
+    pub async fn nearest_images(
+        &self,
+        root: &Path,
+        query: &[f32],
+        sources: Option<&[String]>,
+        among: Option<&HashMap<String, Kept>>,
+        limit: usize,
+    ) -> Result<Option<Vec<DocumentHit>>> {
+        let Some(held) = self.current_images(root).await? else {
+            return Ok(None);
+        };
+        nearest_in(&held, query, sources, among, limit).map(Some)
+    }
+}
+
+/// What a search reads again of what is held, once the index's file has
+/// moved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reread {
+    /// Nothing changed that is held: the grid's own tables moved.
+    Nothing,
+    /// The documents changed: their chunks are read again.
+    Chunks,
+    /// The cache's file moved, which is all that says a picture was
+    /// embedded: the chunks and the pictures.
+    ChunksAndPictures,
+}
+
+/// What to read again, from what is held (its stamps and the index's
+/// generation when it was read), the stamps now and the generation now.
+fn reread<S: PartialEq>(held: Option<(&(S, S), i64)>, now: &(S, S), generation: i64) -> Reread {
+    match held {
+        None => Reread::ChunksAndPictures,
+        Some((stamps, _)) if stamps.1 != now.1 => Reread::ChunksAndPictures,
+        Some((_, was)) if was == generation => Reread::Nothing,
+        Some(_) => Reread::Chunks,
+    }
+}
+
+/// The `limit` documents of `held` nearest `query`, as
+/// [`HeldVectors::nearest`] says.
+fn nearest_in(
+    held: &Held,
+    query: &[f32],
+    sources: Option<&[String]>,
+    among: Option<&HashMap<String, Kept>>,
+    limit: usize,
+) -> Result<Vec<DocumentHit>> {
+    if held.chunks() == 0 {
+        return Ok(Vec::new());
+    }
+    if query.len() != held.dim {
+        bail!(
+            "the query's embedding has {} dimensions and the index's {}",
+            query.len(),
+            held.dim
+        );
+    }
+    let (_, norm2) = dot_and_norm(query, query);
+    if norm2 == 0.0 || !norm2.is_finite() {
+        bail!("the query's embedding is all zeros");
+    }
+    let norm = norm2.sqrt();
+    let sources: Option<HashSet<&str>> = sources.map(|s| s.iter().map(String::as_str).collect());
+    let mut ranked: Vec<(&HeldDoc, f32, usize)> = held.best_chunks(query, |d| {
+        if sources
+            .as_ref()
+            .is_some_and(|s| !s.contains(d.source_id.as_str()))
+        {
+            return None;
         }
-        if query.len() != held.dim {
-            bail!(
-                "the query's embedding has {} dimensions and the index's {}",
-                query.len(),
-                held.dim
+        let kept = match among {
+            None => None,
+            Some(a) => match a.get(&d.document_uuid)? {
+                Kept::Whole => None,
+                Kept::Sections(s) => Some(s),
+            },
+        };
+        Some(move |c: usize| kept.is_none_or(|k| d.covered_rows(c).any(|u| k.contains(u))))
+    });
+    for (_, score, _) in &mut ranked {
+        *score /= norm;
+    }
+    ranked.sort_by(|a, b| {
+        b.1.total_cmp(&a.1)
+            .then_with(|| a.0.document_uuid.cmp(&b.0.document_uuid))
+    });
+    ranked.truncate(limit);
+    Ok(ranked
+        .into_iter()
+        .map(|(doc, score, c)| {
+            let place = Place::Item {
+                uuid: doc.covered(c).next().map(str::to_string),
+            };
+            (doc.document_uuid.clone(), hit(f64::from(score), place))
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Guards the refresh: a write to the grid's own tables reads nothing
+    /// again, a new generation re-reads the chunks and keeps the
+    /// pictures, and only the cache's file moving re-reads the pictures.
+    #[test]
+    fn a_search_reads_again_only_what_moved() {
+        let held = (1, 10);
+        let cases = [
+            (None, (1, 10), 5, Reread::ChunksAndPictures),
+            (Some((&held, 5)), (2, 10), 5, Reread::Nothing),
+            (Some((&held, 5)), (2, 10), 6, Reread::Chunks),
+            (Some((&held, 5)), (2, 11), 5, Reread::ChunksAndPictures),
+            (Some((&held, 5)), (2, 11), 6, Reread::ChunksAndPictures),
+        ];
+        for (was, now, generation, want) in cases {
+            assert_eq!(
+                reread(was, &now, generation),
+                want,
+                "{was:?} {now:?} {generation}"
             );
         }
-        let (_, norm2) = dot_and_norm(query, query);
-        if norm2 == 0.0 || !norm2.is_finite() {
-            bail!("the query's embedding is all zeros");
-        }
-        let norm = norm2.sqrt();
-        let sources: Option<HashSet<&str>> =
-            sources.map(|s| s.iter().map(String::as_str).collect());
-        let mut ranked: Vec<(&HeldDoc, f32, usize)> = held.best_chunks(query, |d| {
-            if sources
-                .as_ref()
-                .is_some_and(|s| !s.contains(d.source_id.as_str()))
-            {
-                return None;
-            }
-            let kept = match among {
-                None => None,
-                Some(a) => match a.get(&d.document_uuid)? {
-                    Kept::Whole => None,
-                    Kept::Sections(s) => Some(s),
-                },
-            };
-            Some(move |c: usize| kept.is_none_or(|k| d.covered_rows(c).any(|u| k.contains(u))))
-        });
-        for (_, score, _) in &mut ranked {
-            *score /= norm;
-        }
-        ranked.sort_by(|a, b| {
-            b.1.total_cmp(&a.1)
-                .then_with(|| a.0.document_uuid.cmp(&b.0.document_uuid))
-        });
-        ranked.truncate(limit);
-        Ok(Some(
-            ranked
-                .into_iter()
-                .map(|(doc, score, c)| {
-                    let place = Place::Item {
-                        uuid: doc.covered(c).next().map(str::to_string),
-                    };
-                    (doc.document_uuid.clone(), hit(f64::from(score), place))
-                })
-                .collect(),
-        ))
     }
 }

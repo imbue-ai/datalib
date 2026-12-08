@@ -14,8 +14,7 @@ use anyhow::Result;
 
 use datalib_etl::doltlite_raw::{changed_keys, RowChange};
 use datalib_etl_markdown::ingest::schema_raw::{
-    MarkdownAttachmentRow, MarkdownFileRow, MARKDOWN_ATTACHMENTS, MARKDOWN_FILES,
-    MARKDOWN_SCAN_META,
+    MarkdownFileRow, MARKDOWN_ATTACHMENTS, MARKDOWN_FILES, MARKDOWN_SCAN_META,
 };
 use datalib_etl_markdown::ingest::{db_path_for, RawDb};
 use datalib_etl_render::inputs::{Input, RawRange};
@@ -28,7 +27,16 @@ use links::Vault;
 /// section a link can name.
 /// v3: a note under a folder named from the library's root links its file
 /// as `datalib:file/<path>`.
-pub const RENDER_VERSION: u32 = 3;
+/// v4: a note carries the images its links name (`row_images`).
+/// v5: each folder a note is in is a node, and a note sits in its folder.
+/// v6: each heading's section is a row in its note, and a link names a
+/// note or a heading by its `datalib:node/…` name.
+pub const RENDER_VERSION: u32 = 6;
+
+/// The render unit every folder is emitted under. It reads the notes'
+/// paths whole, so a note added, moved or removed anywhere names it.
+pub const FOLDERS_RENDER_UNIT: &str = "folders";
+pub const FOLDERS_READ: &[&str] = &[MARKDOWN_FILES];
 
 /// The notes at one commit, and which of them this run renders.
 #[derive(Debug, Default)]
@@ -46,6 +54,8 @@ pub struct Loaded {
     /// Every note and image the commit holds, which a link resolves
     /// against.
     pub vault: Vault,
+    /// The path of every note the commit holds, whatever this run renders.
+    pub note_paths: Vec<String>,
 }
 
 /// One open of the store for the whole pass. `None` means the store
@@ -73,7 +83,9 @@ async fn read(db: &RawDb, source_id: &str, blob_step: &str, range: RawRange<'_>)
         source_id,
         blob_step,
         note_paths.iter().map(String::as_str),
-        image_paths.iter().map(String::as_str),
+        image_paths
+            .iter()
+            .map(|(path, blake3)| (path.as_str(), blake3.as_deref())),
     );
     // A render unit is a note's path, which is its row's key: the notes whose
     // rows changed, the notes whose links a file that came or went may now
@@ -103,6 +115,7 @@ async fn read(db: &RawDb, source_id: &str, blob_step: &str, range: RawRange<'_>)
         gone,
         head: Some(pin.commit().to_string()),
         vault,
+        note_paths,
     })
 }
 
@@ -134,10 +147,9 @@ async fn changes(
 }
 
 /// The notes whose rows changed, and every note whose text holds the name
-/// of a note or image that was added or removed, or of an image whose row
-/// now names another path than its key: a link to that name may now
-/// resolve to another file, or to one where it found none. An image whose
-/// bytes alone changed renders no note, since its address is its path.
+/// of a note or image that was added, removed or changed: a link to that
+/// name may now resolve to another file, or to one where it found none,
+/// and a note carries each image it names by its bytes' BLAKE3.
 async fn forward_keys(
     db: &RawDb,
     by_table: HashMap<&'static str, Vec<(String, RowChange)>>,
@@ -159,12 +171,8 @@ async fn forward_keys(
         }
     }
     for row in db.attachments(&modified_images).await? {
-        if MarkdownAttachmentRow::new(&row.path, String::new()).id != row.id
-            || folder_of(&row.path) != row.folder
-        {
-            names.extend(link_spellings(name_in_key(&row.id)));
-            names.extend(link_spellings(name_in_key(&row.path)));
-        }
+        names.extend(link_spellings(name_in_key(&row.id)));
+        names.extend(link_spellings(name_in_key(&row.path)));
     }
     names.sort();
     names.dedup();
@@ -177,10 +185,6 @@ async fn forward_keys(
 fn name_in_key(key: &str) -> &str {
     let last = key.rsplit('/').next().unwrap_or(key);
     last.strip_prefix('#').unwrap_or(last)
-}
-
-fn folder_of(path: &str) -> &str {
-    path.rsplit_once('/').map_or("", |(dir, _)| dir)
 }
 
 /// How a link may spell the file named `name`, ASCII-lowercased: its name

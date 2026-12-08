@@ -61,11 +61,11 @@ merge conflict waiting to happen.
 - [`datalib/backend/store_meta/README.md`](datalib/backend/store_meta/README.md) — the shape every store records and the one check every reader makes before it reads a row. **Start here** before changing a store's tables or indexes, or reading a store.
 - [`datalib/backend/etl/macros/README.md`](datalib/backend/etl/macros/README.md) — the four table derives.
 - [`docs/dev/data_architecture_ingestion.md`](docs/dev/data_architecture_ingestion.md), [`…_practices.md`](docs/dev/data_architecture_ingestion_practices.md) — download: principles, then how to build a provider. A provider's own quirks are in the `INGEST.md` beside its code, where it has one.
-- [`docs/dev/data_architecture_parse_and_render.md`](docs/dev/data_architecture_parse_and_render.md) — render: projection to `GridRow` + markdown, incrementality.
+- [`docs/dev/data_architecture_parse_and_render.md`](docs/dev/data_architecture_parse_and_render.md) — render: projection to `DatalibNode` + markdown, incrementality.
 - [`docs/dev/deleted_upstream.md`](docs/dev/deleted_upstream.md) — `when_deleted_upstream`: keeping your copy of what you deleted upstream for privacy, and how a source offers it.
 - [`docs/dev/latchkey.md`](docs/dev/latchkey.md) — how a web source signs in: the three kinds of latchkey service, who names an account, the keychain, the gateway. Read before touching a sign-in.
 - [`docs/dev/email_download_modes.md`](docs/dev/email_download_modes.md) — JMAP, Gmail API, mbox.
-- [`docs/dev/grid_rows.md`](docs/dev/grid_rows.md) — the `grid_rows` union table and how to add a column.
+- [`docs/dev/datalib_nodes.md`](docs/dev/datalib_nodes.md) — the `datalib_nodes` union table and how to add a column.
 - [`docs/dev/search.md`](docs/dev/search.md) — how search works: what it reads, what it does, its SQL and which index answers it, how to measure it. **Start here** before adding a search key or an index, or chasing a slow search.
 - [`docs/dev/time_series.md`](docs/dev/time_series.md) — numbers over time: a source's time-series store, the chunk encoding, UCUM units, the index that points at the stores. **Start here** for anything about time series.
 - [`docs/dev/contacts.md`](docs/dev/contacts.md) — who a handle is: handles, each source's record of a person (`NormalizedContact`), the contacts app, and the chips that draw them. **Start here** for anything about a person; read before adding a handle kind.
@@ -347,8 +347,10 @@ datalib/
                    over etl/files/src/fswalk.rs); five mirror a SQLite
                    file through etl/sqlite_mirror/; three render time
                    series (airvisual, yolink, garmin); lightroom renders
-                   a row per photo and writes no markdown. file_inventory,
-                   media, apple_photos and linear have no <p>_render.
+                   a row per photo and a short summary of it for
+                   search to read, and so does apple_photos, both
+                   through etl/photo-common/. file_inventory, media
+                   and linear have no <p>_render.
     etl/sqlite_mirror/ the table-for-table SQLite→doltlite mirror engine.
     table/         `BulkUpsertable`, alone.
     sqlite_open/   the options that open one file by its literal path;
@@ -360,6 +362,17 @@ datalib/
                    and answer, alone.
     migrate_config/ `datalib-migrate-config`: rewrites a config in any
                    retired shape into the current one.
+    photo_pictures/ `datalib_photo_pictures`: the pictures a photo's own
+                   app drew of it, for every source of photos: which are
+                   on this computer, which to read for a size, their
+                   bytes. The photos applet and `embed_images` link it.
+    apple_photos_derivatives/ `datalib_apple_photos_derivatives`: where an
+                   Apple Photos library keeps the JPEGs it draws of a
+                   photo. Only `photo_pictures` links it.
+    lightroom_previews/ `datalib_lightroom_previews`: a Lightroom catalog's
+                   own previews, read-only: which render `previews.db`
+                   names current, its sizes, its turn and its JPEG. Only
+                   `photo_pictures` links it.
     lightroom_retime/ `datalib-lightroom-retime`: applies a file of
                    capture-time edits to a Lightroom catalog, the one
                    thing here that writes a catalog. Not shipped.
@@ -375,11 +388,16 @@ datalib/
                    inference cache: each document's chunks keyed by their
                    prompt's hash, and the vectors, holding no text
                    (search_index/README.md).
-    embedder/      text to vectors in process: llama.cpp
+    embedder/      text and images to vectors in process: llama.cpp
                    (third-party/llama_cpp) behind a small C shim, on
                    Metal on a mac, CUDA as a module on gnu Linux. Tested
-                   against a golden of qmd's answers; README.md has the
-                   facts, each a test in `embedding_facts`.
+                   against a golden of the model's reference
+                   implementation; README.md has the facts, each a test
+                   in `embedding_facts`.
+    image_decode/  `datalib_image_decode`: the pictures llama.cpp does
+                   not decode, to pixels for the embedder: WebP
+                   everywhere, HEIC and AVIF by Apple's ImageIO on a
+                   mac only.
     store_meta/    `_datalib_meta`, the table every store carries naming
                    the build that wrote it and the shape it is in.
     sql/           `Sql`, `sql!` and `sql_id!`: every statement Datalib
@@ -430,8 +448,8 @@ datalib/
     contact_schema/ `NormalizedContact`: a person as one source describes
                    them. Only the shape; contact-common renders it.
     photo_schema/  `NormalizedPhoto`: a photo or video as one source
-                   describes it. Only the shape; the photos applet
-                   reads nothing else.
+                   describes it. Only the shape; photo-common renders
+                   it, and the photos applet reads nothing else.
     time_series_schema/ a time series, its tables, `TimeKind`,
                    `ValueType` and `Unit` (UCUM codes).
                    Only the shape.
@@ -469,7 +487,7 @@ datalib/
                    API token (src/auth.rs): read
                    `<root>/system/api-token`, send
                    `Authorization: Bearer <token>`.
-    schema/        `grid_rows`/`edges`/`documents` row structs;
+    schema/        `datalib_nodes`/`edges`/`documents` row structs;
     app_schema/    disk usage, remote media, runs; both derive
                    DDL via `#[derive(PortableTable)]`.
   ui/          Vue frontend; every grid is SlickGrid, kept behind a few
@@ -551,9 +569,14 @@ source searched by meaning has one more step of its own, `embed`, which
 reads `unified_grid_and_search_index`, cuts the source's documents into
 chunks and fills their vectors in
 `unified_grid_and_search_index/search_index/inference_cache.sqlite`, so
-the slow embedding can be turned off or run by hand per source; nothing
-else loads the embedding model. `unified_grid_and_search_index` also
-sweeps the vectors no chunk names and reports what search holds of each
+the slow embedding can be turned off or run by hand per source. A
+Lightroom or Apple Photos source, a Markdown folder or a chat source may
+also have `embed_images`, which embeds a preview of each photo, or each image a
+note or a message carries, into the same cache, and a search by meaning
+ranks its documents by their pictures too. Nothing else loads the embedding
+model.
+`unified_grid_and_search_index` also
+sweeps the vectors no chunk or picture names and reports what search holds of each
 source. `embedding_map` reads every `embed` and lays the embeddings out
 on a plane for the map card
 (`datalib/backend/embedding_map/README.md`).
@@ -590,7 +613,7 @@ first-run screen, which writes Datalib's starter config
 ## Ingest and render are separate crates
 
 A provider is three crates: `datalib_etl_<p>_config`, `datalib_etl_<p>`
-(fetches), and `datalib_etl_<p>_render` (markdown + `grid_rows`). The
+(fetches), and `datalib_etl_<p>_render` (markdown + `datalib_nodes`). The
 framework splits the same way — `datalib_etl` below, `datalib_etl_render`
 above. **The render schema stops at that line:** `datalib_schema` is
 reachable from render crates and from nothing on the ingest side.
@@ -615,13 +638,13 @@ bazelisk query 'kind(".*_test", rdeps(//..., //datalib/backend/schema:datalib_sc
 84 at the last count. If that number climbs, something took a dependency
 it should not have.
 
-## The grid_rows union table
+## The datalib_nodes union table
 
-The grid is one denormalized table, `grid_rows` (the `GridRow` struct in
-`datalib/backend/schema/src/grid_rows.rs`), which `unified_grid_and_search_index` fills
+The grid is one denormalized table, `datalib_nodes` (the `DatalibNode` struct in
+`datalib/backend/schema/src/datalib_nodes.rs`), which `unified_grid_and_search_index` fills
 from every source's render store and the `unified_grid_and_search_index` applet reads
 with one SELECT — no per-provider branches in the query path.
-`docs/dev/grid_rows.md` has the checklist for adding a column.
+`docs/dev/datalib_nodes.md` has the checklist for adding a column.
 
 ## Rendered markdown is never parsed back
 
@@ -629,7 +652,7 @@ The render step hands each document over as markdown, section by
 section, and its render store keeps it; there are no `.md` files. The
 backend serves a document **verbatim**, as the store spells it, and
 never parses it back. Structured fields come from
-`grid_rows`. Per-section anchors come from the
+`datalib_nodes`. Per-section anchors come from the
 `<div id="m-{uuid}" data-section-uuid="{uuid}" class="msg …">` wrappers
 the renderer emits — those two attributes are load-bearing
 (`ui/src/cards/chatSections.js::messageAncestor`). Where each message
@@ -638,7 +661,7 @@ as `RenderedDocument::sections`, and the render store keeps their
 layout
 ([`data_architecture_parse_and_render.md`](docs/dev/data_architecture_parse_and_render.md)
 §"One section cannot reach the next"). If you find yourself writing a
-markdown parser in the backend, stop — add the field to `grid_rows`
+markdown parser in the backend, stop — add the field to `datalib_nodes`
 instead.
 
 ## Doltlite: one writer per file, readers pinned
@@ -706,21 +729,19 @@ a release ships the notices of everything it bundles:
 
 - **`scripts/third_party_notices.sh` assembles `licenses/`** for the
   tarball and the .app: the Rust crates, the UI bundle, curl-impersonate,
-  DoltLite, emoji-data, latchkey-garmin, llama.cpp, Node, and the Gemma
-  notice. The .app adds Fluent Emoji's, for its icon
+  DoltLite, emoji-data, latchkey-garmin, llama.cpp, Node, and the
+  embedding model's notice. The .app adds Fluent Emoji's, for its icon
   (`datalib/tauri/stage-runtime.sh`).
 - **The rest travel with what they cover.** The latchkey and modal npm
   trees in the runtime asset keep each package's own license
   (`modal/<version>/LICENSE` for modal itself), and NVIDIA's licenses
   and our CUDA notice are inside the CUDA module's and cuBLAS's archives.
 
-**The one thing shipped that is not under a permissive license is the
-embedding model**, Google's EmbeddingGemma, under the [Gemma Terms of
-Use](https://gemma.ai/resources/terms/) and their use restrictions. The
-binaries fetch it from HuggingFace on first use, and the docker image
-carries it. Those terms require every copy passed on to come with a
-`NOTICE` file; ours is `third-party/embedding_models/NOTICE`, which goes
-beside the model in the image and into `licenses/gemma/`.
+**The embedding model is not code but travels with a notice too**:
+Google's EmbeddingGemma 2, under Apache 2.0. The binaries fetch it from
+HuggingFace on first use, and the docker image carries it. Its notice,
+with the license's text, is `third-party/embedding_models/NOTICE`, which
+goes beside the model in the image and into `licenses/gemma/`.
 
 Two rules for code that is not a dependency:
 
@@ -994,7 +1015,7 @@ upstream (block types, MIME types) or JSON keys.
 not a string literal: a `datalib_schema::kinds::Kind`, defined once in
 the `kinds.rs` of the crate that writes it, or of the crate that the
 sources sharing it have in common (chat-common's `LLM Response`,
-contact-common's `Contact`). The `GridRow` builder and
+contact-common's `Contact`). The `DatalibNode` builder and
 `DataNodeRow::new` take only a `Kind`, so a row and its node cannot
 spell one kind two ways. A kind composed from what upstream names
 (Beeper's network and event type) is made with `Kind::interned` in its
@@ -1019,7 +1040,7 @@ crate's `kinds.rs`.
 | a probe the wizard polls | `ProbeState` | `http/src/probe.rs` |
 | how a pass (the prepare pass at a start, a wipe that frees disk) stands with one step | `PassState` | `supervisor_store/src/pass.rs` (`datalib_supervisor_store`) |
 | the list a picker loads | `ProbeList` | `probe/src/lib.rs` (`datalib_probe`) |
-| the `grid_rows.provider` tag | `Provider` | `schema/src/providers.rs` |
+| the `datalib_nodes.provider` tag | `Provider` | `schema/src/providers.rs` |
 | what a step could not fully do to a record | `Outcome`, `Reason`, `ScopeKind`, `Severity`, `Stage` | `step_protocol/src/problems.rs` (`datalib_step_protocol`), re-exported by `datalib_problems` |
 | a configured entry upstream does not have; a listing or phase a run could not do | `ProblemReason`, `RunProblemKind` | `etl/src/download_problems.rs` |
 | how a diff group's row differs between two renders | `DiffStatus` | `schema/src/diff_status.rs` |
@@ -1195,12 +1216,12 @@ the write (`to_utc_and_offset()`, `datalib_time::split_stamp`). JSON files
 keep the single string.
 
 **A stamp that belongs to the record stays as the source wrote it**
-(`grid_rows.created_at`, `emails.received_at`): the offset is information.
+(`datalib_nodes.created_at`, `emails.received_at`): the offset is information.
 Where such a column needs to sort it gets a derived UTC twin
 (`created_at_utc`) rather than being rewritten: the twin is what
 compares, and the stamp is what a reader shows, on the clock it was
 written on. No offset is split out of the stamp, since a `Z` would come
-out as `+00:00` (`grid_rows.md` §"`created_at`, `modified_at` and
+out as `+00:00` (`datalib_nodes.md` §"`created_at`, `modified_at` and
 `touched_at`"). If you
 find yourself writing `strftime("%Y-%m-%dT%H:%M:%SZ")`, stop —
 `isoformat()` in Python, `to_rfc3339()` here.

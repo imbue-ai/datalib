@@ -6,12 +6,14 @@ query, or its work added up wrong, would send someone to read the wrong plan."""
 import datetime
 import json
 import unittest
+from typing import ClassVar
 
 from search_eval import (
     add_work,
     attribute,
     left_out,
     out_of_order,
+    rank_of,
     sql_work_of,
     sql_work_table,
     statement_from_log_line,
@@ -90,6 +92,25 @@ class LeftOut(unittest.TestCase):
 
     def test_nothing_left_out_asks_the_query_unchanged(self):
         self.assertEqual(left_out("lunch", {"source_id": "gmail"}, []), "lunch")
+
+
+class RankOf(unittest.TestCase):
+    """A target that is one message of a long chat counts only where the
+    search lands on that message, not on its neighbour."""
+
+    TARGET: ClassVar[dict[str, str]] = {"uuid": "m2", "document_uuid": "chat"}
+    ANSWER: ClassVar[list[dict[str, str]]] = [
+        {"uuid": "elsewhere", "document_uuid": "other"},
+        {"uuid": "m1", "document_uuid": "chat"},
+        {"uuid": "m2", "document_uuid": "chat"},
+    ]
+
+    def test_any_row_of_the_page_counts_for_a_target_that_is_not_exact(self):
+        self.assertEqual(rank_of(self.TARGET, self.ANSWER), 2)
+
+    def test_only_the_target_itself_counts_for_an_exact_one(self):
+        self.assertEqual(rank_of({**self.TARGET, "exact": True}, self.ANSWER), 3)
+        self.assertIsNone(rank_of({**self.TARGET, "exact": True}, self.ANSWER[:2]))
 
 
 if __name__ == "__main__":

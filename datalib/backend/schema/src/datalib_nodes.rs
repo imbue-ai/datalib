@@ -8,39 +8,41 @@
 // stay authoritative for raw payloads; this is the denormalized projection.
 //
 // The rules every provider follows in filling a column are in
-// `docs/dev/grid_rows.md` § "Column conventions"; what one provider puts
+// `docs/dev/datalib_nodes.md` § "Column conventions"; what one provider puts
 // there is in the render crate that builds its rows.
 
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
 
-/// One row in the grid_rows table. Provider render steps emit one or more
+/// One row in the datalib_nodes table. Provider render steps emit one or more
 /// per source entity; the grid backend and UI read them as a single union.
 #[derive(Debug, Clone, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(
-    table = "grid_rows",
+    table = "datalib_nodes",
     primary_key = "uuid",
     // Newest first (a document ahead of its rows at the same moment), and
     // the same within each key the search bar filters on. Without its own
     // index a filter reads every row: walking the sort index took 38 s
     // for one provider's single row over 74k rows, 0.08 s with this shape
-    // (docs/dev/grid_rows.md). A key added to the search bar
+    // (docs/dev/datalib_nodes.md). A key added to the search bar
     // wants an index here, and an index no key uses costs every write
     // for nothing: `every_filter_key_is_served_by_an_index` names both.
     // A key whose value many rows share ends in `source_id`, so the same
     // key in one source reads no row of any other.
-    index = "grid_rows_by_touched:touched_at_utc,is_document,uuid",
-    index = "grid_rows_by_source_id:source_id,touched_at_utc,is_document,uuid",
-    index = "grid_rows_by_kind:kind,touched_at_utc,is_document,uuid,source_id",
-    index = "grid_rows_by_notion_page:notion_page_uuid,touched_at_utc,is_document,uuid",
-    index = "grid_rows_by_diff_status:diff_status,touched_at_utc,is_document,uuid,source_id",
-    index = "grid_rows_by_upstream_id:upstream_id,touched_at_utc,is_document,uuid",
+    index = "nodes_by_touched:touched_at_utc,is_document,uuid",
+    index = "nodes_by_source_id:source_id,touched_at_utc,is_document,uuid",
+    index = "nodes_by_kind:kind,touched_at_utc,is_document,uuid,source_id",
+    // Only a diff group's rows fill `diff_status`, so its index covers
+    // only those rows; `change:` still reads it, since SQLite takes an
+    // equality on the column as saying it is filled.
+    filled_index = "nodes_by_diff_status:diff_status,touched_at_utc,is_document,uuid,source_id",
+    index = "nodes_by_upstream_id:upstream_id,touched_at_utc,is_document,uuid",
     // Its last two columns are what a search narrowed to documents reads,
     // so it reads no row (`DOCUMENTS_INDEX` in unified_grid_and_search_index).
-    index = "grid_rows_by_is_document:is_document,touched_at_utc,uuid,source_id,document_uuid",
+    index = "nodes_by_is_document:is_document,touched_at_utc,uuid,source_id,document_uuid",
     // `place:<cell>` and `near:<cell>` are ranges of this column
     // (datalib/backend/h3/README.md).
-    index = "grid_rows_by_h3:h3",
+    index = "nodes_by_h3:h3",
     // The search bar's keys are on the columns they filter.
     search(
         order = "touched_at_utc desc, is_document desc, uuid desc",
@@ -48,7 +50,7 @@ use serde::{Deserialize, Serialize};
         ranked
     )
 )]
-pub struct GridRow {
+pub struct DatalibNode {
     /// Stable and globally unique. Must be deterministic from the source
     /// entity, so re-ingest is idempotent.
     #[col(sql = "VARCHAR(96)")]
@@ -107,9 +109,9 @@ pub struct GridRow {
     pub touched_at: Option<String>,
     /// True on the one row per rendered markdown document that *is* that
     /// document — the thread, the conversation, the PR, the page, the PDF
-    /// — and false on every row inside it. Every row carries a
-    /// `document_uuid`, so this is not "has a document": it is "opening
-    /// this row opens a whole document rather than a place in one". A
+    /// — and false on every other row: exactly the rows whose
+    /// `document_uuid` is their own `uuid`. Opening such a row opens a
+    /// whole document rather than a place in one. A
     /// Browse of a source starts on these rows (`is:document` in the
     /// search bar), and the render store refuses a document with any
     /// number of them other than one.
@@ -137,16 +139,16 @@ pub struct GridRow {
     #[col(sql = "VARCHAR(64)")]
     pub phone: Option<String>,
     /// The row's own name, where it is a named thing: a document's title,
-    /// a channel's or a folder's name on the row the index writes for its
-    /// node. Null on a row inside a document, whose names are its nodes'
-    /// (`data_nodes.name`), read up `parent_uuid`. `subject:` finds the
+    /// a channel's or a folder's name on its node's row. Null on a row
+    /// inside a document, whose names are its containers', read up
+    /// `parent_uuid`. `subject:` finds the
     /// node of a name instead, and `datalib_node_id:` a node by its id
     /// (`unified_grid_and_search_index::under_node`).
     #[col(sql = "TEXT")]
     pub name: Option<String>,
-    /// The container this row lives in, a `data_nodes.uuid`: the chat, thread,
-    /// page or session that holds it. Null where no container holds it.
-    /// Its siblings are the rows and data_nodes with the same parent.
+    /// The container this row lives in, the uuid of a node's row: the chat,
+    /// thread, page or session that holds it. Null where no container
+    /// holds it. Its siblings are the rows with the same parent.
     #[col(sql = "VARCHAR(96)")]
     pub parent_uuid: Option<String>,
     /// How the row sorts among its parent's children: its
@@ -159,11 +161,7 @@ pub struct GridRow {
     /// on no page.
     #[col(sql = "VARCHAR(40)")]
     pub sort_key: String,
-    /// The nearest container above it that is read together (a thread, a
-    /// chat, a page): what a search groups it under and the viewer opens.
-    #[col(sql = "VARCHAR(96)")]
-    pub read_uuid: Option<String>,
-    /// The nearest container above it that is a place (a channel, a
+    /// The nearest node above it that is a place (a channel, a
     /// mailbox, a workspace): what a person browses or filters by.
     #[col(sql = "VARCHAR(96)")]
     pub place_uuid: Option<String>,
@@ -175,7 +173,7 @@ pub struct GridRow {
     pub message_index: Option<i64>,
     /// The start of the row's body as plain text on one line: what the grid's
     /// Contents column shows when there is no search term. Cut from the
-    /// body the producer hands the builder (`GridRowBuilder::body`); the
+    /// body the producer hands the builder (`DatalibNodeBuilder::body`); the
     /// body itself is not stored here — the rendered markdown holds it,
     /// and free-text search goes through the search index of that markdown.
     #[col(sql = "TEXT")]
@@ -195,10 +193,6 @@ pub struct GridRow {
     /// with no stable public link.
     #[col(sql = "VARCHAR(1024)")]
     pub source_url: Option<String>,
-    /// The commit this row is anchored to — head SHA at ingest for a PR/MR,
-    /// the reviewed commit for a diff comment.
-    #[col(sql = "VARCHAR(64)")]
-    pub git_sha: Option<String>,
     /// The key `uuid` was minted from: the upstream's own id for the
     /// record, verbatim, where it has one (a Slack `ts`, a Message-ID, a
     /// CTS URN); the key datalib chose where it composes the row (a period
@@ -237,25 +231,15 @@ pub struct GridRow {
     /// This is data, and must not be prettified.
     #[col(sql = "VARCHAR(96)")]
     pub upstream_account: Option<String>,
-    /// Notion only. The datalib id of the page this row lives in, so the
-    /// grid can filter every row in a document. Equals `uuid` for page rows.
-    #[col(sql = "VARCHAR(96)", search = "notion_page", uuid)]
-    pub notion_page_uuid: Option<String>,
-    /// Notion only. The block this row is anchored to — the heading block,
-    /// or the block a discussion hangs off. Null for page-level rows.
-    #[col(sql = "VARCHAR(96)")]
-    pub notion_block_uuid: Option<String>,
-    /// FK into `documents`: every rendered document gets a row there, and
-    /// every grid row inside that document points at it. Many-to-one,
-    /// because a provider may shard one conversation across documents
-    /// (beeper renders one per period). What a document is served by
-    /// (`/applet/unified_grid_and_search_index/doc/{document_uuid}`), and
-    /// what the index replaces and removes a document's rows by.
-    ///
-    /// NULL only on a row the grid index writes for a data node that no
-    /// document has a row for (`etl/render/src/grid_index/nodes.rs`). A
-    /// document's own rows must name it: the index refuses a document
-    /// holding a row that does not (`grid_index::misfiled`).
+    /// The document this node is read in: itself on a document's own
+    /// row, the document on every row inside one, NULL on a node in no
+    /// document (a channel, a label, a folder). FK into `documents`. What
+    /// a document is served by
+    /// (`/applet/unified_grid_and_search_index/doc/{document_uuid}`), what
+    /// a search groups its rows under, and what the index replaces and
+    /// removes a document's rows by. A document's own rows must name it:
+    /// the index refuses a document holding a row that does not
+    /// (`grid_index::misfiled`).
     #[col(sql = "VARCHAR(96)")]
     pub document_uuid: Option<String>,
     /// How many bytes the thing this row describes occupies. A file's
@@ -264,7 +248,7 @@ pub struct GridRow {
     /// something with no meaningful size.
     ///
     /// Which of those it is depends on `kind`, and the table in
-    /// `docs/dev/grid_rows.md` says which. Never mix them under one
+    /// `docs/dev/datalib_nodes.md` says which. Never mix them under one
     /// kind: a store row measures the file, never a sum of its fields.
     #[col(sql = "BIGINT", search)]
     pub byte_size: Option<i64>,
@@ -282,7 +266,7 @@ pub struct GridRow {
     /// How this row differs between the two commits its diff group
     /// compares — a `DiffStatus` spelling, bound as text. **NULL on
     /// every real source's row**; non-NULL is what marks a row as
-    /// coming from a diff tree. See `docs/dev/grid_rows.md`.
+    /// coming from a diff tree. See `docs/dev/datalib_nodes.md`.
     #[col(sql = "VARCHAR(16)", search = "change")]
     pub diff_status: Option<String>,
     /// For a `modified` row: the names of the columns whose value
@@ -312,15 +296,122 @@ pub struct GridRow {
     /// Null on a row with no picture of its own.
     #[col(sql = "VARCHAR(160)")]
     pub image: Option<String>,
-    /// Where the thing the row describes was, in degrees (WGS 84): a
-    /// photo's GPS fix. Null when the source does not say.
-    #[col(sql = "REAL")]
-    pub latitude: Option<f64>,
-    #[col(sql = "REAL")]
-    pub longitude: Option<f64>,
-    /// The finest H3 cell holding (`latitude`, `longitude`), as an
-    /// integer: a cell at any resolution is a range of this column
-    /// (`datalib_h3`). Set by the builder from those two, never by hand.
+    /// The finest H3 cell holding where the thing the row describes was (a
+    /// photo's GPS fix), as an integer: a cell at any resolution is a range
+    /// of this column (`datalib_h3`). Set by the builder from the latitude
+    /// and longitude it is given (`DatalibNodeBuilder::geo`), never by hand;
+    /// the row keeps no other copy of them.
     #[col(sql = "INTEGER")]
     pub h3: Option<i64>,
+    /// The key that finds the node by its name, from its kind
+    /// (`crate::kinds::NodeKey`): `channel`. Null for most.
+    #[col(sql = "VARCHAR(32)")]
+    pub search_key: Option<String>,
+    /// A person browses or filters by the node.
+    #[col(sql = "INTEGER DEFAULT 0")]
+    pub is_place: bool,
+}
+
+/// Why a column is on the row rather than in a search term, a typed table
+/// beside it or the row's document (`docs/dev/datalib_nodes.md` §"Why each
+/// column is on the row"). A column that has none of these reasons does
+/// not belong on the row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnReason {
+    /// Names the row, or is part of the recipe its `uuid` is minted from,
+    /// so the row can be taken back to its source.
+    Identity,
+    /// A statement sorts the rows by it.
+    Order,
+    /// A search key reads a range of it off an index.
+    Range,
+    /// Where the row sits: what a statement walks the tree by.
+    Tree,
+    /// What the row is as a node of the tree: a statement finds the node
+    /// by it, or reads how the node's children are read.
+    Node,
+    /// The grid draws it, or filters on it, for any kind of row that has
+    /// one.
+    Drawn,
+    /// Tells whether the row changed: a diff group's, or the hash the
+    /// index and doltlite compare.
+    Diff,
+    /// The search terms the row supplies, kept on it so the index can tell
+    /// whether they changed and read them back.
+    Terms,
+}
+
+/// Every column of `datalib_nodes` with its reason; `every_column_gives_its_reason`
+/// fails when this and the table differ. The test cannot show that a
+/// statement sorts or walks by a column: a reviewer checks that.
+pub const COLUMN_REASONS: &[(&str, ColumnReason)] = {
+    use ColumnReason::*;
+    &[
+        ("uuid", Identity),
+        ("provider", Identity),
+        ("kind", Drawn),
+        ("source_label", Drawn),
+        ("created_at", Order),
+        ("created_at_utc", Order),
+        ("modified_at", Order),
+        ("modified_at_utc", Order),
+        ("touched_at", Range),
+        ("touched_at_utc", Range),
+        ("is_document", Tree),
+        ("author", Drawn),
+        ("author_handle", Drawn),
+        ("email", Drawn),
+        ("phone", Drawn),
+        ("name", Node),
+        ("parent_uuid", Tree),
+        ("sort_key", Order),
+        ("place_uuid", Tree),
+        ("message_index", Order),
+        ("preview", Drawn),
+        ("body_hash_blake3", Diff),
+        ("source_id", Identity),
+        ("source_url", Drawn),
+        ("upstream_id", Identity),
+        ("upstream_entity_kind", Identity),
+        ("upstream_account", Identity),
+        ("document_uuid", Tree),
+        ("byte_size", Drawn),
+        ("item_count", Drawn),
+        ("diff_status", Diff),
+        ("diff_changed_columns", Diff),
+        ("supplied_terms", Terms),
+        ("people", Terms),
+        ("image", Drawn),
+        ("h3", Range),
+        ("search_key", Node),
+        ("is_place", Node),
+    ]
+};
+
+#[cfg(test)]
+mod column_reason_tests {
+    use super::*;
+
+    /// A column added to `DatalibNode` fails here until it gives its reason,
+    /// and a column dropped fails until its reason goes with it.
+    #[test]
+    fn every_column_gives_its_reason() {
+        let mut listed: Vec<&str> = COLUMN_REASONS.iter().map(|(c, _)| *c).collect();
+        let (_, columns) = COLUMNS[0];
+        let mut columns = columns.to_vec();
+        listed.sort_unstable();
+        columns.sort_unstable();
+        assert_eq!(listed, columns);
+    }
+
+    /// Only a diff group fills `diff_status`, so its index must not grow
+    /// with every other row of the library.
+    #[test]
+    fn the_diff_status_index_covers_only_the_rows_that_fill_it() {
+        let (_, ddl) = INDEXES
+            .iter()
+            .find(|(_, ddl)| ddl.contains(" nodes_by_diff_status "))
+            .expect("nodes_by_diff_status is declared");
+        assert!(ddl.ends_with(" WHERE diff_status IS NOT NULL"), "{ddl}");
+    }
 }

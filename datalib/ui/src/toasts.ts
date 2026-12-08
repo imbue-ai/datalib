@@ -2,7 +2,7 @@
 
 import { reactive } from "vue";
 import { onSessionEnded, sessionEnded } from "./session";
-import { track } from "./telemetry";
+import { track, type PageEventLevel } from "./telemetry";
 
 export type ToastLevel = "error" | "warn" | "info";
 
@@ -58,14 +58,17 @@ let nextId = 1;
 const DEDUPE_WINDOW_MS = 5_000;
 const recent = new Map<string, number>();
 
+/// `logged` is the level of the toast's line in the log, when it is not the
+/// toast's own.
 export function pushToast(
   message: string,
   level: ToastLevel = "error",
   timeoutMs: number | null = level === "error" ? null : 4_000,
+  logged: PageEventLevel = level,
 ): number | null {
   if (sessionEnded()) return null;
   if (holding && level === "error") {
-    if (hold(message)) track("toast", undefined, { level, msg: `held: ${message}` });
+    if (hold(message)) track("toast", undefined, { level: logged, msg: `held: ${message}` });
     return null;
   }
   const now = Date.now();
@@ -77,7 +80,7 @@ export function pushToast(
   const id = nextId++;
   toasts.push({ id, level, message, timeoutMs });
   // Gone from the screen in seconds; the log is where it can be read again.
-  track("toast", undefined, { level, msg: message });
+  track("toast", undefined, { level: logged, msg: message });
   if (timeoutMs !== null) {
     window.setTimeout(() => dismissToast(id), timeoutMs);
   }

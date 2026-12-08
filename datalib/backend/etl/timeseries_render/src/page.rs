@@ -16,7 +16,7 @@ use datalib_etl_render::section::{Section, PAGE_PART};
 use datalib_etl_render::title::Title;
 use datalib_id::{entity_id_str, IdNamespace};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
 
@@ -215,8 +215,8 @@ pub fn render_all(
         front,
         sections,
         profile.render_version,
-        vec![node],
-        |problems| build_grid_rows(profile, page, source_id, &m_uuid, problems),
+        node,
+        |problems| build_datalib_nodes(profile, page, source_id, &m_uuid, problems),
         on_doc_complete,
     )?;
     progress.inc(1);
@@ -239,12 +239,15 @@ pub fn write_page(
     front: Front,
     sections: Vec<Section>,
     render_version: u32,
-    data_nodes: Vec<DataNodeRow>,
-    build_rows: impl FnOnce(&mut Vec<ProblemRow>) -> Vec<GridRow>,
+    own: DataNodeRow,
+    build_rows: impl FnOnce(&mut Vec<ProblemRow>) -> Vec<DatalibNode>,
     on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<()> {
     let mut problems: Vec<ProblemRow> = Vec::new();
-    let rows = build_rows(&mut problems);
+    let mut rows = build_rows(&mut problems);
+    if let Some(row) = rows.iter_mut().find(|r| r.uuid == m_uuid) {
+        row.set_node(&own);
+    }
 
     on_doc_complete(RenderedDocument {
         text_hash_blake3: None,
@@ -260,9 +263,9 @@ pub fn write_page(
         front,
         edges: Vec::new(),
         contact: None,
-        data_nodes,
         filings: Vec::new(),
         photos: Vec::new(),
+        images: Vec::new(),
         problems,
     })
     .with_context(|| format!("on_doc_complete {m_uuid}"))
@@ -537,22 +540,21 @@ fn capitalize(word: &str) -> String {
 /// summary, not an index of every device. A row that will not validate
 /// is dropped and recorded on `problems` rather than failing the
 /// source's render.
-/// The page, read together, at the top of its source: its devices are
+/// The page, at the top of its source: its devices are
 /// rows in it, and it is the source's one document.
 fn page_node(profile: &PageProfile, source_id: &str, m_uuid: &str) -> DataNodeRow {
-    DataNodeRow::new(m_uuid, m_uuid, source_id, crate::kinds::SENSOR_TIMESERIES)
+    DataNodeRow::new(m_uuid, source_id, crate::kinds::SENSOR_TIMESERIES)
         .named(Some(profile.page_title(source_id)))
         .upstream(KIND_PAGE, source_id, None)
-        .read_together()
 }
 
-fn build_grid_rows(
+fn build_datalib_nodes(
     profile: &PageProfile,
     page: &Page<'_>,
     source_id: &str,
     m_uuid: &str,
     problems: &mut Vec<ProblemRow>,
-) -> Vec<GridRow> {
+) -> Vec<DatalibNode> {
     let title = profile.page_title(source_id);
     let by_device = by_device(page.series);
     let version = profile.render_version;
@@ -569,7 +571,7 @@ fn build_grid_rows(
         doc_text.push_str(q.title);
     }
 
-    let mut rows: Vec<GridRow> = GridRow::builder()
+    let mut rows: Vec<DatalibNode> = DatalibNode::builder()
         .uuid(m_uuid.to_string())
         .provider(profile.provider)
         .kind(crate::kinds::SENSOR_TIMESERIES)
@@ -603,7 +605,7 @@ fn build_grid_rows(
             .or(dev.last_ts_ms)
             .and_then(iso);
         rows.extend(
-            GridRow::builder()
+            DatalibNode::builder()
                 .uuid(profile.device_uuid(source_id, &dev.key))
                 .provider(profile.provider)
                 .kind(crate::kinds::SENSOR_DEVICE)
@@ -698,10 +700,10 @@ mod tests {
         };
         let m_uuid = PROFILE.document_uuid("s");
         let node = page_node(&PROFILE, "s", &m_uuid);
-        assert!(node.read_together && node.parent_uuid.is_none());
-        let rows = build_grid_rows(&PROFILE, &page, "s", &m_uuid, &mut Vec::new());
+        assert!(node.parent_uuid.is_none());
+        let rows = build_datalib_nodes(&PROFILE, &page, "s", &m_uuid, &mut Vec::new());
         assert_eq!(rows[0].parent_uuid, None);
         assert_eq!(rows[1].parent_uuid.as_deref(), Some(m_uuid.as_str()));
-        assert_eq!(rows[1].read_uuid.as_deref(), Some(m_uuid.as_str()));
+        assert_eq!(rows[1].document_uuid.as_deref(), Some(m_uuid.as_str()));
     }
 }

@@ -138,7 +138,7 @@ has none. A page has the server's.
 | Rust in `datalib-step`'s steps | the same `tracing` call | a JSON envelope on the step's stderr, which the runner unwraps into the same columns; the line's own timestamp wins |
 | Rust in an applet (`datalib-applet`) | the same `tracing` call | a JSON envelope on the applet's stderr, which the gateway logs again as the server's line at the envelope's level: `target:datalib_http::applets`, with `applet` naming it and the applet's own target and fields in `applet_target` and `applet_fields`. The row's `filename` / `line_number` are the gateway's; the applet's are inside `applet_fields` ([`applets.md`](applets.md)) |
 | a custom step, any language | print a line on stderr (or a non-event line on stdout) | an `info` row with `stream` set; the last lines before a non-zero exit also become the step's error |
-| the server, per request | nothing — the server logs every request | `target:http.request`: method, path, query, status, `ms`, `rows_read` and `bytes` (below), the `page` that asked, and the `card` and `card_type` when a card asked (`ui.card_open` says what source that card ran). These are pages asking this server, not traffic off the machine. `debug` when it succeeded and only read (below), `info` for what changes something or was refused, `warn` for a 5xx |
+| the server, per request | nothing — the server logs every request | `target:http.request`: method, path, query, status, `ms`, `rows_read` and `bytes` (below), the `page` that asked, and the `card` and `card_type` when a card asked (`ui.card_open` says what source that card ran). These are pages asking this server, not traffic off the machine. `debug` when it succeeded and only read (below), `info` for what changes something or was refused, a 503 among them (an applet's "not now" while an upgrade rebuilds the store it reads), `warn` for any other 5xx |
 | Rust that reaches a web service | nothing: every request goes through `datalib_etl_web::http`, which says so | `target:http.outbound`, whose lines start `outbound:`. One `debug` line per request, with its `url` (no query), `status` and `duration_ms`; and at `info`, per host, a line at the first request, one a minute while it goes on, and the whole at the step's end. A remote image a download fetches through `datalib_remote_fetch` is an `info` line naming its host alone. A request played back from a test's tape is not outbound |
 | the UI | `track("name", { …fields }, { level, msg })` from `ui/src/telemetry.ts` | `target:ui.name` under the page's own process, with the page's clock; batched, `keepalive`, never throws |
 
@@ -170,7 +170,9 @@ sqlite3 -readonly <root>/system/runs/runs.sqlite \
 Adding a UI event is one word in the `PageEventName` union and the
 call; the server files any word. Uncaught exceptions, route changes
 and every toast shown (`target:ui.toast`, its text as the line, at its
-level) are already tracked.
+level) are already tracked. A toast or an uncaught exception that a 503
+answer raised is an `info` line, though it shows as an error: the
+server said "not now" (`isNotNow` in `ui/src/apiError.ts`).
 
 So are the two waits a person sits through most. `ui.search_answered`
 is a search card's rows reaching the screen; `ui.doc_shown` is a
@@ -246,7 +248,7 @@ and `datalib_sql_work` adds up each run of it, by that name: how often
 it ran (`runs`), the rows it returned or changed (`rows`), the rows its
 loops visited to find them (`rows_scanned`), its time (`micros`, and the
 slowest run's), and per loop, as SQLite explains it, the rows that loop
-visited: `SEARCH grid_rows USING INDEX grid_rows_by_document
+visited: `SEARCH datalib_nodes USING INDEX nodes_by_document
 (document_uuid=?)`, which names the index it read, or `SCAN t`, which
 read the whole table. A statement SQLite or doltlite runs on its own
 inside one of ours (FTS5 keeping its tables, doltlite reading its

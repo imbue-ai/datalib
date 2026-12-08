@@ -7,19 +7,19 @@ document comes in as a value (`IndexDoc`, drawn from the source's render
 store by `text.rs`), so nothing here reads a file. Everything here is
 derived: lost or in an old shape, it is rebuilt from the render stores,
 never migrated, with one exception: the vectors cost hours of embedding,
-so the one change of their shape so far, into the vectors file, is a
-migration (§"Meaning").
+so each change of their shape, into the vectors file and then into a
+file per model, is a migration (§"Meaning").
 
 ## Two files, two writers
 
 | file | tables | written by |
 |---|---|---|
 | the grid index's file, `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite` (plain SQLite, WAL) | `search_documents`, `search_sections`, `search_fts`, `search_state`, `search_sources` (`store.rs`) | the `unified_grid_and_search_index` step's keyword pass |
-| the inference cache, `unified_grid_and_search_index/search_index/inference_cache.sqlite` | `vectors`, `vector_file` (`cache.rs`, `vector_file.rs`); `search_chunked`, `search_chunks` (`chunked.rs`) | each source's `embed`, one at a time under the `embedder` lock; the index step's sweep, which never runs beside one |
-| the vectors file beside it, `search_index/vectors.<generation>.f16` | the vectors themselves, no tables (`vector_file.rs`) | the inference cache's writers, in the same transactions |
+| the inference cache, `unified_grid_and_search_index/search_index/inference_cache.sqlite` | `vectors`, `vector_file` (`cache.rs`, `vector_file.rs`); `search_chunked`, `search_chunks` (`chunked.rs`); `search_images` (`images.rs`) | each source's `embed` and `embed_images`, one at a time under the `embedder` lock; the index step's sweep, which never runs beside one |
+| a vectors file per model beside it, `search_index/vectors.<model>.<generation>.f16` | the vectors themselves, no tables (`vector_file.rs`) | the inference cache's writers, in the same transactions |
 
-**The keyword tables sit beside `grid_rows`** so that one query can narrow
-by the grid's filters through `grid_rows`' own indexes and rank what is
+**The keyword tables sit beside `datalib_nodes`** so that one query can narrow
+by the grid's filters through `datalib_nodes`' own indexes and rank what is
 left. They are a *part* of that file (`grid_index::Part::Keywords`): the
 file records each part's shape under its own key, and a change of shape
 empties only that part's tables, so a new grid column does not cost every
@@ -46,7 +46,7 @@ the generation. A new index starts the generation at a random number,
 so tables emptied and made again never count up to the number a reader
 last saw.
 
-**Rows are named by uuid**, the message's `grid_rows.uuid`, not by the
+**Rows are named by uuid**, the message's `datalib_nodes.uuid`, not by the
 grid's integer row id. A row removed and written again (a source reset,
 then rendered anew) gets a new row id, and the keyword tables are
 rewritten only when a document's text changes, so a row id stored here
@@ -55,7 +55,11 @@ would then name the wrong row.
 **`search_chunked` looks like `search_documents`, and is kept apart from
 it on purpose.** Each has one row per document, with its source, text
 hash and text version, and while every source's `embed` is current the
-two agree row for row. They record different things: `search_documents`
+two agree row for row. The text hash is the rendering's
+`documents.text_hash_blake3` hashed with the names of the places the
+document sits in (`IndexKey::drawn_now_at`), since its text's `In:` line
+names them: a document moved or whose folder is renamed is drawn again
+though its rendering did not change. They record different things: `search_documents`
 is the rendering the keyword index holds, and `search_chunked` is the
 rendering an `embed` cut the chunks beside it from. The cache cannot
 read the second from the first:
@@ -72,6 +76,12 @@ read the second from the first:
    rebuilt from nothing would make every source cut every document
    again.
 3. **A chunk names its document by `doc_id`**, a row in its own file.
+4. **Each text model has its own chunks.** A model counts the chunk
+   budget in its own tokens and frames its own prompts, so the hashes
+   one model's chunks are filed under name none of another's vectors.
+   `search_chunked` names the model each document was cut for
+   (`UNIQUE (document_uuid, model)`), and an `embed` cuts, files and
+   owes only the pinned model's.
    The `embed` steps that write the cache open the grid index's file
    read-only, and SQLite keys no row across two files.
 
@@ -135,40 +145,95 @@ of a page's chunks opens with them (`text.rs`), `Source:` first, then an
 under, both read off its render store's tree, then what its front
 matter says (`Kind:`, `Author:`, …). The search index draws a page's text
 again only when the page's own row changes, so a folder renamed above a
-page reaches its `In:` line when the page itself next changes. The sweep deletes the vectors no chunk
-names and every other model's. The cache is a file of its own so that
-rebuilding the keyword index, or the grid index, never throws embedding
-work away.
+page reaches its `In:` line when the page itself next changes.
+
+**A picture is embedded as an image, by the node it is of.** A
+source's `embed_images` step reads the pictures the grid index lists
+for it: a Lightroom photo's preview or the JPEG an Apple Photos
+library drew of a photo (`source_photos`), or an image a
+message, an email or a note carries (`row_images`, read from the
+source's blob store, an email's out of the stored message). It hands the model each one's bytes and how to turn them, and
+keeps the vector under the blake3 of those bytes and that turn, in the
+same `vectors` table and vectors files as text, under a model of its
+own (`image_key`: the text model, its image projector and the tokens an
+image is scaled to). `search_images` files each picture by its node and
+which of the node's pictures it is (`picture`: `""` for a photo, which
+is its own one picture, else the blob's blake3), with the document it
+is in, the words its reader used for what it read (for Lightroom, the
+render, its size and its turn; for Apple Photos, the file's name, size
+and modification time; for a blob, its hash), and either that
+hash or why the model did not take it. A picture the model could not
+decode is filed under its words and the formats this build decodes
+(`datalib_embedder::DECODES`). A picture whose filing has not changed
+is not read again, so one a build that decoded less could not take is
+read again by a build that decodes more; the same bytes under two nodes are embedded
+once. A picture is not cut into chunks: one picture, one vector. A
+search reads the pictures as one more `Held` (`Reader::held_images`):
+each document with a picture, each picture a chunk covering its node's
+row (the photo, the message, the note), so it is scored as a chunk
+is.
+
+**The sweep keeps a short list of models** (`kept_models`): the pinned
+one, its image key, and any listed in
+`datalib_runtime::models::KEPT_EMBED_MODELS`, which nothing embeds with
+any more but whose vectors are kept so the two can be compared on one
+library. It deletes every vector, chunk, image and vectors file of a
+model off the list, and every vector of a listed model that none of
+that model's chunks or images names; a listed model with nothing filed
+keeps all its vectors. A model leaves the list when its
+comparison is done, and the next sweep deletes what it held. The cache
+is a file of its own so that rebuilding the keyword index, or the grid
+index, never throws embedding work away.
 
 **A cache in another shape is emptied; one a newer line wrote is
 refused.** Opening the cache as its writer (`InferenceCache::open`)
 drops every table when the tables `_datalib_meta` records are not this
-build's, and makes them again. The one shape it moves instead is the one
-from before the vectors file, whose `vectors` table held each model's
-32-bit vector: the open (and the `unified_grid_and_search_index` step's
-`--prepare`, which says so on its progress line) reads every row in key
-order, writes it to `vectors.1.f16` scaled to unit length and in half
-precision, gives it a slot, and drops the table, all in one
-transaction (`cache::convert`). A reader refuses the old shape until
-then. A cache whose `datalib_version` is a
+build's, and makes them again. Three shapes it moves instead, one after
+the other, the open (and the `unified_grid_and_search_index` step's
+`--prepare`, which says so on its progress line) doing each in one
+transaction; a reader refuses either until then:
+
+1. **Before the vectors file**, the `vectors` table held each model's
+   32-bit vector. Every row is read in key order, written to
+   `vectors.1.f16` scaled to unit length and in half precision, and
+   given a slot, and the table is dropped (`cache::convert`).
+2. **One vectors file for every model**, `vectors.<generation>.f16`,
+   named by a `vector_file` table of one row, and chunks that name no
+   model. Every build that wrote it embedded with one model,
+   EmbeddingGemma 300M (`cache::MODEL_BEFORE_KEYS`), so the file and
+   every chunk are named for it; another model's vector, which those
+   builds' sweep deleted, is deleted. The file is hard-linked under its
+   new name before the commit and its old name removed after it, so
+   neither an interrupted move nor a failed commit loses it
+   (`cache::key_by_model`).
+3. **No `search_images` table.** The table and its index are made, and
+   nothing else moves (`cache::add_images`).
+
+A cache whose `datalib_version` is a
 newer `major.minor` than this build's is refused before that, with the
 `NewerBuild` error naming the build that wrote it, and keeps every
 vector (`a_cache_a_newer_line_reshaped_is_refused_and_kept`): those
 vectors cost hours of embedding.
 
-## The vectors file
+## The vectors files
 
-**The vectors are in a file of their own, not in SQLite.**
-`vectors.<generation>.f16` beside the cache holds every embedded chunk's
-vector as a unit vector in half precision (`half.rs`), `dim` values
-each, little-endian, end to end, with no header: slot `n` is at byte
-`n × dim × 2`. A row of `vectors` names its slot; a vector of zeros,
-which no query is near, has no slot. The 32-bit vector the model returns
-is not kept: something that needs more precision embeds again.
+**The vectors are in files of their own, not in SQLite, one per
+model.** `vectors.<model>.<generation>.f16` beside the cache holds every
+vector one model made as a unit vector in half precision (`half.rs`),
+`dim` values each, little-endian, end to end, with no header: slot `n`
+is at byte `n × dim × 2`. `<model>` is the stem of the model's file and
+the first 8 hex digits of the BLAKE3 of its key
+(`vector_file::name_of`), so a person sees which model a file holds, and
+two pins of one model file are two files. A row of `vectors` names its
+slot in its model's file; a vector of zeros, which no query is near, has
+no slot. The 32-bit vector the model returns is not kept: something that
+needs more precision embeds again. Each model's file has its own
+generation and its own `dim`, so a search reads only the file of the
+model it embedded its query with.
 
-The cache's `vector_file` row names the current generation, `dim`, and
-how many slots are committed. Its rules, which are what make mapping the
-file safe:
+The cache's `vector_file` row of each model names its current
+generation, `dim`, and how many slots are committed. Its rules, which
+are what make mapping a file safe:
 
 1. **An append** (`InferenceCache::put`), under the write lock, cuts the
    file to its committed length (dropping what an interrupted writer
@@ -180,19 +245,22 @@ file safe:
    sees a byte move and never reads past the end of the file, which
    would end the process with `SIGBUS`.
 3. **The sweep deletes rows and leaves their slots unused.** When fewer
-   than half the slots are named, it compacts (`InferenceCache::compact`):
-   it writes `vectors.<generation + 1>.f16` holding the named vectors,
+   than half of a model's slots are named, it compacts that model's file
+   (`InferenceCache::compact`): it writes the file of `generation + 1`
+   holding the named vectors,
    ordered by source and document so each document's chunks sit
    together, then commits every row's new slot and the new generation in
    one transaction, and deletes the old file. A reader that has the old
    one mapped keeps reading it (a deleted file stays readable while it
    is mapped); one that read the old generation but had not opened it
    yet finds it gone and reads again. After its commit it deletes only
-   the generations below its own.
+   that model's generations below its own.
 4. **A file the cache does not name is deleted only under the write
-   lock.** Opening the cache deletes every other generation lying beside
-   it, one a writer that stopped left, but reads which generation is
-   committed and deletes inside one `BEGIN IMMEDIATE` transaction. A
+   lock.** Opening the cache, and the sweep, delete every vectors file
+   lying beside it that is not a model's committed generation: one a
+   writer that stopped left, a model's the sweep forgot, or one an
+   earlier build named. They read which generations are
+   committed and delete inside one `BEGIN IMMEDIATE` transaction. A
    compaction holds that lock from before it writes the next generation
    until it commits it, so the file it is writing is never one found
    unnamed; read without the lock, it was, and the compaction committed
@@ -231,8 +299,12 @@ the `unified_grid_and_search_index` applet:
   cut. Writing the filter's SQL into each words statement instead was
   measured slower: a person filter can take a second to evaluate, and it
   was evaluated in every statement.
-- **Words and meaning are fused by reciprocal rank**, one entry a
-  document, then cut once (`RANK_DEPTH`).
+- **Words, meaning and pictures are fused by reciprocal rank**, one
+  entry a document, then cut once (`RANK_DEPTH`). A picture is held to
+  the text's cutoff: on the three made-up images the embedder is tested
+  on, a caption is about 0.73 from its own picture and 0.57 from the
+  others, either side of the default 0.65. No real library has been
+  measured.
 - **Bare words are all required** of the words ranker, as in Gmail, Slack
   and FTS5's own default. They are not a filter: meaning still finds a
   document holding none of them. There is no prefix matching: a search
@@ -249,7 +321,7 @@ the `unified_grid_and_search_index` applet:
   after it reads the row's `UpstreamId` term, and anything else compares
   the `upstream_id` column as the source wrote it.
 - **The column keys stay columns.** `source:`, `kind:` and the other
-  keys on `grid_rows` columns are filtered through their own indexes,
+  keys on `datalib_nodes` columns are filtered through their own indexes,
   not as terms. Moving them into the terms table was measured on a real
   library: it saved about 0.6 GB of a 5.4 GB file but made a listing with
   no words, grouping and sorting by such a column slower. Leaving empty

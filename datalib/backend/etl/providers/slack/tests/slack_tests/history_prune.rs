@@ -68,9 +68,9 @@ fn write_cold_start_with_thread(api: &Path) {
     .unwrap();
 }
 
-/// The version the `TS_A` thread is held at: the newest reply its last
-/// whole read was for, in the thread's sidecar.
-async fn recorded_latest_reply(out: &Path) -> Option<String> {
+/// The version the `TS_A` thread is held at: the newest reply and the
+/// reply count its last whole read was for, in the thread's sidecar.
+async fn recorded_version(out: &Path) -> Option<String> {
     let db = RawDb::open(&db_path_for(out)).await.unwrap();
     let held: Option<Option<String>> =
         test_sql!("SELECT held_version FROM threads_bookkeeping WHERE id = ?")
@@ -256,8 +256,8 @@ async fn a_rewalked_window_keeps_the_replies_of_a_thread_it_lists() {
         "history never lists a reply, so a reply's absence from it says nothing",
     );
     assert_eq!(
-        recorded_latest_reply(&t.out).await.as_deref(),
-        Some(TS_REPLY_2),
+        recorded_version(&t.out).await,
+        Some(format!("{TS_REPLY_2}/2")),
         "the thread is recorded as current through a reply that is still stored",
     );
 }
@@ -286,7 +286,7 @@ async fn a_thread_root_missing_from_a_rewalked_window_takes_its_replies() {
         vec![TS_B.to_string(), TS_C.to_string()],
         "the replies of a deleted root go with it",
     );
-    assert_eq!(recorded_latest_reply(&t.out).await, None);
+    assert_eq!(recorded_version(&t.out).await, None);
 }
 
 /// A window that takes two pages is judged a page at a time: each page

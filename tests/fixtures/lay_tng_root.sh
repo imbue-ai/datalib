@@ -21,8 +21,10 @@
 #                                      backend reads, with the search index's
 #                                      tables (`:ingested_tng_search_index`).
 #   unified_grid_and_search_index/search_index/inference_cache.sqlite  every chunk's
-#                                      slot, and vectors.1.f16 beside it, the
-#                                      vectors (`:ingested_tng_inference_cache`).
+#                                      slot and every picture's, and the
+#                                      vectors files beside it, each under
+#                                      its model's name
+#                                      (`:ingested_tng_pictures`).
 #   unified_grid_and_search_index/models/     the embedding model, linked in from
 #                                      bazel outputs.
 #   <stanza>/render_time_series/...    each time-series source's store, and
@@ -43,7 +45,7 @@
 # recording only the fixture build can replay.
 #
 # Usage: lay_tng_root.sh <out-root> <datalib_applet> <search_index.sqlite>
-#          <inference_cache.sqlite> <vectors.1.f16> <rendered.tar>
+#          <inference_cache.sqlite, its vectors files beside it> <rendered.tar>
 #          <time_series.tar> <config_body.toml> <library.tar>
 #          <embedding model .gguf> <file_inventory_tng/.file_inventory.toml>
 #
@@ -52,22 +54,20 @@
 
 set -euo pipefail
 
-[[ $# -eq 11 ]] || { echo "usage: $0 <out-root> <datalib_applet> <search_index.sqlite> <inference_cache.sqlite> <vectors.1.f16> <rendered.tar> <time_series.tar> <config_body.toml> <library.tar> <model.gguf> <.file_inventory.toml>" >&2; exit 2; }
+[[ $# -eq 10 ]] || { echo "usage: $0 <out-root> <datalib_applet> <search_index.sqlite> <inference_cache.sqlite> <rendered.tar> <time_series.tar> <config_body.toml> <library.tar> <model.gguf> <.file_inventory.toml>" >&2; exit 2; }
 OUT_ROOT="$1"
 APPLET_BIN="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
 DB_FILE="$3"
 VECTORS_FILE="$4"
-VECTORS_F16="$5"
-RENDERED_TAR="$6"
-TIME_SERIES_TAR="$7"
-CONFIG_BODY="$8"
-LIBRARY_TAR="$9"
-EMBED_MODEL="${10}"
-FILE_INVENTORY_BREADCRUMB="${11}"
+RENDERED_TAR="$5"
+TIME_SERIES_TAR="$6"
+CONFIG_BODY="$7"
+LIBRARY_TAR="$8"
+EMBED_MODEL="$9"
+FILE_INVENTORY_BREADCRUMB="${10}"
 [[ -x "$APPLET_BIN" ]]    || { echo "ERROR: datalib_applet not found at $APPLET_BIN" >&2; exit 1; }
 [[ -f "$DB_FILE" ]]       || { echo "ERROR: search_index.sqlite not found at $DB_FILE" >&2; exit 1; }
 [[ -f "$VECTORS_FILE" ]]  || { echo "ERROR: inference_cache.sqlite not found at $VECTORS_FILE" >&2; exit 1; }
-[[ -f "$VECTORS_F16" ]]   || { echo "ERROR: vectors.1.f16 not found at $VECTORS_F16" >&2; exit 1; }
 [[ -f "$RENDERED_TAR" ]]  || { echo "ERROR: rendered.tar not found at $RENDERED_TAR" >&2; exit 1; }
 [[ -f "$TIME_SERIES_TAR" ]] || { echo "ERROR: time_series.tar not found at $TIME_SERIES_TAR" >&2; exit 1; }
 [[ -f "$CONFIG_BODY" ]]   || { echo "ERROR: config_body.toml not found at $CONFIG_BODY" >&2; exit 1; }
@@ -94,8 +94,12 @@ cp "$DB_FILE" "$OUT_ROOT/unified_grid_and_search_index/unified_grid_and_search_i
 chmod u+w "$OUT_ROOT/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite"
 cp "$VECTORS_FILE" "$OUT_ROOT/unified_grid_and_search_index/search_index/inference_cache.sqlite"
 chmod u+w "$OUT_ROOT/unified_grid_and_search_index/search_index/inference_cache.sqlite"
-cp "$VECTORS_F16" "$OUT_ROOT/unified_grid_and_search_index/search_index/vectors.1.f16"
-chmod u+w "$OUT_ROOT/unified_grid_and_search_index/search_index/vectors.1.f16"
+# The cache finds each vectors file by its name, which names its model:
+# the text's and the pictures'.
+for f16 in "$(dirname "$VECTORS_FILE")"/vectors.*.f16; do
+  cp "$f16" "$OUT_ROOT/unified_grid_and_search_index/search_index/$(basename "$f16")"
+  chmod u+w "$OUT_ROOT/unified_grid_and_search_index/search_index/$(basename "$f16")"
+done
 
 # The grid is served by the `unified_grid_and_search_index` applet, so the config has to
 # declare it or the app comes up with no search. An absolute command

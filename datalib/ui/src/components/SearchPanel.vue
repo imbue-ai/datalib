@@ -101,8 +101,8 @@ watch([() => props.lastRun, offersSources], loadSources, { immediate: true });
           Closeness
           <input
             type="range"
-            min="0"
-            max="0.6"
+            min="0.4"
+            max="0.9"
             step="0.05"
             data-testid="search-cutoff"
             :value="semantic"

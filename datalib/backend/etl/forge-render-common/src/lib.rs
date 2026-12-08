@@ -5,7 +5,7 @@
 //! store; [`render_all`] writes one document per change request and its
 //! grid rows. What differs between forges is a [`ForgeProfile`].
 
-mod grid_rows;
+mod datalib_nodes;
 mod markdown;
 mod tree;
 
@@ -34,7 +34,7 @@ pub struct ForgeProfile {
     /// The `provider:` line of the front matter.
     pub tag: &'static str,
     pub source_label: &'static str,
-    /// `grid_rows.kind` of the change request's own row.
+    /// `datalib_nodes.kind` of the change request's own row.
     pub doc_kind: Kind,
     /// `upstream_entity_kind` of the change request's own row.
     pub doc_entity_kind: &'static str,
@@ -135,7 +135,6 @@ pub struct Comment {
     pub url: Option<String>,
     pub path: Option<String>,
     pub line: Option<i64>,
-    pub commit_sha: Option<String>,
     /// `None` for a review its author has not submitted.
     pub created_at: Option<String>,
     pub updated_at: Option<String>,
@@ -307,7 +306,7 @@ pub fn render_all(
         let sections = markdown::render(profile, cr, &comments, blob_step);
         let mut problems: Vec<ProblemRow> = Vec::new();
         let tree = tree::of(profile, cr, stanza);
-        let rows = grid_rows::rows_for(profile, cr, &comments, stanza, &tree, &mut problems);
+        let rows = datalib_nodes::rows_for(profile, cr, &comments, stanza, &tree, &mut problems);
         on_doc_complete(RenderedDocument {
             text_hash_blake3: None,
             document_uuid: cr.uuid.clone(),
@@ -319,9 +318,9 @@ pub fn render_all(
             sections,
             edges: tree::reply_edges(&cr.uuid, &comments),
             contact: None,
-            data_nodes: tree.data_nodes,
             filings: Vec::new(),
             photos: Vec::new(),
+            images: Vec::new(),
             problems,
             front: markdown::front(profile, cr),
         })?;
@@ -448,7 +447,6 @@ mod tests {
             url: None,
             path: Some(format!("f{id}.rs")),
             line: Some(id),
-            commit_sha: None,
             created_at: Some(at.into()),
             updated_at: None,
             state: None,
@@ -534,22 +532,10 @@ mod tests {
         )
         .unwrap();
         let doc = &docs[0];
-        let data_nodes: Vec<(&str, Option<&str>, bool, bool)> = doc
-            .data_nodes
-            .iter()
-            .map(|n| {
-                (
-                    n.uuid.as_str(),
-                    n.parent_uuid.as_deref(),
-                    n.is_place,
-                    n.read_together,
-                )
-            })
-            .collect();
+        let own = doc.own_node().unwrap();
         assert_eq!(
-            data_nodes,
-            vec![("pr", Some("repo"), false, true)],
-            "the change request carries its own node alone"
+            (own.uuid.as_str(), own.parent_uuid.as_deref(), own.is_place),
+            ("pr", Some("repo"), false)
         );
         type At<'a> = (&'a str, Option<&'a str>, Option<&'a str>, Option<&'a str>);
         let at: Vec<At<'_>> = doc
@@ -559,7 +545,7 @@ mod tests {
                 (
                     r.uuid.as_str(),
                     r.parent_uuid.as_deref(),
-                    r.read_uuid.as_deref(),
+                    r.document_uuid.as_deref(),
                     r.place_uuid.as_deref(),
                 )
             })
@@ -567,7 +553,7 @@ mod tests {
         assert_eq!(
             at,
             vec![
-                ("pr", Some("repo"), None, Some("repo")),
+                ("pr", Some("repo"), Some("pr"), Some("repo")),
                 ("u1-issue", Some("pr"), Some("pr"), Some("repo")),
                 ("u1", Some("pr"), Some("pr"), Some("repo")),
                 ("u2", Some("pr"), Some("pr"), Some("repo")),

@@ -11,7 +11,7 @@ use datalib_etl_render::inputs::{changed_rows, Input, Inputs, RenderUnit};
 use datalib_etl_render::section::{msg_class, Section};
 use datalib_etl_render::title::Title;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
 use serde_json::Value;
@@ -114,18 +114,12 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
     skills.sort_by_key(|(_, name)| name.to_lowercase());
 
     // The one document is read together, and each skill sits in it.
-    let node = DataNodeRow::new(
-        &doc_id.uuid,
-        &doc_id.uuid,
-        source_id,
-        crate::kinds::LINKEDIN_SKILLS,
-    )
-    .named(Some(TITLE.to_string()))
-    .upstream(doc_id.entity_kind, doc_id.natural_key.clone(), None)
-    .read_together();
+    let node = DataNodeRow::new(&doc_id.uuid, source_id, crate::kinds::LINKEDIN_SKILLS)
+        .named(Some(TITLE.to_string()))
+        .upstream(doc_id.entity_kind, doc_id.natural_key.clone(), None);
     let in_doc = Lineage::top().below(&node);
     let mut sections = vec![Section::unkeyed(head(&doc_id))];
-    let mut rows_out: Vec<GridRow> = Vec::new();
+    let mut rows_out: Vec<DatalibNode> = Vec::new();
     // The body is the escaped name, as on the page: the preview reads the
     // escapes back, so a name in markup shows as typed.
     let escaped: Vec<String> = skills.iter().map(|(_, n)| escape_name_inline(n)).collect();
@@ -136,7 +130,7 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
             msg_class(Provider::Linkedin, &["linkedin-skill"]),
             &format!("{name}\n\n"),
         ));
-        let row = GridRow::builder()
+        let row = DatalibNode::builder()
             .uuid(id.uuid.clone())
             .provider(Provider::Linkedin)
             .kind(crate::kinds::LINKEDIN_SKILL)
@@ -151,7 +145,7 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
             .build_or_record(source_id, row_id, RENDER_VERSION, &mut problems);
         rows_out.extend(row);
     }
-    let doc_row = GridRow::builder()
+    let doc_row = DatalibNode::builder()
         .node(&node)
         .provider(Provider::Linkedin)
         .source_label(SOURCE_LABEL)
@@ -174,9 +168,9 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
             text_hash_blake3: None,
             edges: Vec::new(),
             contact: None,
-            data_nodes: vec![node],
             filings: Vec::new(),
             photos: Vec::new(),
+            images: Vec::new(),
             problems,
             front: front(&doc_id),
         },
@@ -261,16 +255,16 @@ mod tests {
             "{diplomacy}"
         );
         assert_eq!(inputs.len(), 2, "both rows declared: {inputs:?}");
-        assert_eq!(doc.data_nodes.len(), 1);
-        assert!(doc.data_nodes[0].read_together);
-        assert_eq!(doc.data_nodes[0].uuid, doc.rows[0].uuid);
         assert_eq!(doc.rows[0].parent_uuid, None);
         for skill in &doc.rows[1..] {
             assert_eq!(
                 skill.parent_uuid.as_deref(),
                 Some(doc.rows[0].uuid.as_str())
             );
-            assert_eq!(skill.read_uuid.as_deref(), Some(doc.rows[0].uuid.as_str()));
+            assert_eq!(
+                skill.document_uuid.as_deref(),
+                Some(doc.rows[0].uuid.as_str())
+            );
         }
     }
 

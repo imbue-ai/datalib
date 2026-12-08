@@ -20,11 +20,11 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
     use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
     use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
     use datalib_schema::data_nodes::DataNodeRow;
-    use datalib_schema::grid_rows::GridRow;
+    use datalib_schema::datalib_nodes::DatalibNode;
     use datalib_schema::kinds::{Kind, NodeKey};
 
     let mk = |uuid: String, index: Option<i64>, author: Option<&str>, text: &str, when: &str| {
-        GridRow::builder()
+        DatalibNode::builder()
             .uuid(uuid)
             .provider(Provider::Slack)
             .kind(if index.is_some() {
@@ -60,15 +60,14 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
     // the channel's name.
     let channel_uuid = format!("channel-{channel}");
     let channel_node = DataNodeRow::new(
-        "",
         channel_uuid.as_str(),
         "slack",
         Kind::new("Slack Channel").found_by(NodeKey::Channel),
     )
     .named(Some(channel.to_string()));
-    let mut thread = DataNodeRow::new(md, md, "slack", Kind::new("Slack Thread"));
+    let mut thread = DataNodeRow::new(md, "slack", Kind::new("Slack Thread"));
     thread.parent_uuid = Some(channel_uuid);
-    rows[0].parent_uuid = thread.parent_uuid.clone();
+    rows[0].set_node(&thread);
     let store = IndexedMarkdownStore::open(tree).unwrap();
     store
         .put_nodes(&[RenderedNode::new(
@@ -92,9 +91,9 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
             front: Default::default(),
             edges: Vec::new(),
             contact: None,
-            data_nodes: vec![thread],
             filings: Vec::new(),
             photos: Vec::new(),
+            images: Vec::new(),
             problems: Vec::new(),
         })
         .unwrap();

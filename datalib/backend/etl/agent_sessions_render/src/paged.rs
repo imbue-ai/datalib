@@ -26,7 +26,7 @@ use serde_json::Value;
 use sqlx::SqlitePool;
 
 use crate::TRANSCRIPT_RENDER_UNITS_SQL;
-use datalib_sql::sql;
+use datalib_sql::{sql_id, Sql};
 
 /// What a record's JSON comes to on average: 4.3 KB across a 2.2 GB
 /// Claude Code store, with no session's average over four times that.
@@ -125,6 +125,11 @@ pub trait SessionRender {
 
     /// The document id for a raw transcript id, with no row in hand.
     fn chat_uuid(&self, transcript_id: &str) -> String;
+
+    /// The index on `records` that leads with `transcript_id`: the
+    /// store's `records_transcript`, or its key's when the key leads
+    /// with it.
+    fn records_by_transcript(&self) -> &'static str;
 
     /// The records of the transcripts named in `ids`, a JSON array to
     /// bind as one value, with its parts timed on `clock`.
@@ -263,7 +268,11 @@ fn render_open<S: SessionRender>(
     // documents are deleted.
     let plan = plan(transcripts, range, scan.render.as_ref());
     on_render_units(&plan.gone)?;
-    let counts = block_on(record_counts(pool, &plan.render))?;
+    let counts = block_on(record_counts(
+        pool,
+        source.records_by_transcript(),
+        &plan.render,
+    ))?;
 
     let profile = source.profile();
     // Writing happens inside rendering, in the callback, so its time is
@@ -414,19 +423,23 @@ fn pages(weights: &[u64], size: PageSize) -> Vec<Range<usize>> {
     out
 }
 
-/// How many records each of `transcripts` has, from an index that leads
-/// with `transcript_id` (the key, or `records_transcript`): no record is
-/// read, and no transcript but these is counted.
+/// How many records each of `transcripts` has, from `by_transcript`, an
+/// index that leads with `transcript_id`: no record is read, and no
+/// transcript but these is counted.
 async fn record_counts(
     pool: &SqlitePool,
+    by_transcript: &str,
     transcripts: &[(String, Value)],
 ) -> Result<HashMap<String, u64>> {
     let ids: Vec<&str> = transcripts.iter().map(|(id, _)| id.as_str()).collect();
-    let rows: Vec<(String, i64)> = sql!(
-        "etl.agent_sessions_render.count_records_of_transcripts",
-        "SELECT transcript_id, count(*) FROM records \
-         WHERE transcript_id IN (SELECT value FROM json_each(?1)) \
-         GROUP BY transcript_id"
+    // Audited: the index is a source's `&'static str`; the ids are bound.
+    let rows: Vec<(String, i64)> = Sql::dynamic(
+        sql_id!("etl.agent_sessions_render.count_records_of_transcripts"),
+        format!(
+            "SELECT transcript_id, count(*) FROM records INDEXED BY {by_transcript} \
+             WHERE transcript_id IN (SELECT value FROM json_each(?1)) \
+             GROUP BY transcript_id"
+        ),
     )
     .query_as()
     .bind(serde_json::to_string(&ids)?)
@@ -547,7 +560,11 @@ mod tests {
         let (counts, statements) = datalib_sql_work::Budget::rows_scanned(50)
             .check(
                 "weighing the pages of a narrowed pass",
-                record_counts(&pool, &plan.render),
+                record_counts(
+                    &pool,
+                    datalib_etl_agent_sessions::RECORDS_TRANSCRIPT,
+                    &plan.render,
+                ),
             )
             .await;
 

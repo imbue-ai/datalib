@@ -11,8 +11,7 @@ use datalib_etl::doltlite_raw::{self as dr, WirePayloadRow as _};
 use datalib_etl_github::ingest::schema_raw::{
     full_ddl, pr_pk, IssueCommentRow, PrReviewCommentRow, PrReviewRow, PullRequestRow,
     SelfIdentityRow, ATTACHMENTS, ISSUE_COMMENTS_BY_PR_INDEX_DDL, LADDER,
-    PR_REVIEWS_BY_PR_INDEX_DDL, PR_REVIEW_COMMENTS_BY_PR_INDEX_DDL,
-    PULL_REQUESTS_BY_REPO_INDEX_DDL, REMOTE_MEDIA,
+    PR_REVIEWS_BY_PR_INDEX_DDL, PR_REVIEW_COMMENTS_BY_PR_INDEX_DDL, REMOTE_MEDIA,
 };
 use datalib_etl_github::ingest::{db_path_for, RawDb};
 use datalib_etl_web::owed;
@@ -30,6 +29,10 @@ fn old_bookkeeping_ddl(table: &str) -> String {
          volatile_payload TEXT NULL, tz_offset TEXT NULL)"
     )
 }
+
+/// An index the build before it was dropped made.
+const PULL_REQUESTS_BY_REPO_INDEX_DDL: &str =
+    "CREATE INDEX IF NOT EXISTS pull_requests_by_repo ON pull_requests(repo_full_name, pr_number)";
 
 const T1: &str = "2369-04-10T00:00:00Z";
 const T2: &str = "2369-04-12T00:00:00Z";
