@@ -12,7 +12,7 @@ import type {
   JobKind,
   Network,
 } from "./generated/enums";
-import { ApiError, errorDetail, FailureError } from "./apiError";
+import { ApiError, errorDetail, FailureError, isNotNow } from "./apiError";
 import { pushToast } from "./toasts";
 
 // The closed vocabularies the server serializes are generated from the
@@ -726,7 +726,7 @@ async function getJson<T>(
     }
     if (!a.ok) {
       const err = new ApiError(url, a.status, errorDetail(a.body));
-      if (toast) pushToast(err.message);
+      if (toast) toastFailure(err);
       throw err;
     }
     return jsonBody<T>(url, a.type, a.body, toast);
@@ -750,10 +750,14 @@ async function getJson<T>(
       // ignore
     }
     const err = new ApiError(url, r.status, errorDetail(body));
-    if (toast) pushToast(err.message);
+    if (toast) toastFailure(err);
     throw err;
   }
   return jsonBody<T>(url, r.headers.get("Content-Type"), await r.text(), toast);
+}
+
+function toastFailure(err: ApiError): void {
+  pushToast(err.message, "error", null, isNotNow(err) ? "info" : "error");
 }
 
 // Only a body that says it is JSON is read as JSON: some same-origin
