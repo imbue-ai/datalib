@@ -180,6 +180,17 @@ step's side is `datalib_step/lib/src/modal.rs` and `embed_on_modal` in
   30 s, while Modal says the Sandbox is running (`poll`), for about two
   minutes; one Modal says has ended is replaced at once. The driver's
   first call to a Sandbox is an `exec`, whose error keeps its code.
+- **Each call made again goes through a new handle on the Sandbox**
+  (`sandboxes.fromId`), and the old one is let go (`detach`). The SDK
+  keeps one gRPC connection per handle, and a connection whose lookup
+  of the Sandbox's host failed does not look it up again for 30 s
+  (grpc-js's `grpc.dns_min_time_between_resolutions_ms`), however soon
+  the name resolves. Of 100 Sandboxes made at once on Modal, 69 found
+  their host's name did not resolve at the first call, and on their
+  first handles answered one to two minutes after the rest: about
+  three quarters of that run's Sandbox time. Waiting on a process
+  `exec` started keeps the handle that started it. A Sandbox that
+  answers after waiting says how long it took in the step's log.
 - **A laptop with no network does not use up the waits.** While Modal
   itself cannot be reached, the calls go on until the Sandbox's life is
   over, and a `create` that finds no network is tried for ten minutes of
