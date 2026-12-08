@@ -1076,15 +1076,11 @@ async fn the_newest_reply_deleted_upstream_goes_on_the_next_sync() {
 }
 
 /// Deleting a thread's only reply leaves a root that heads no thread:
-/// Slack lists it with no `reply_count` or `latest_reply`. The download
-/// reads again only the threads whose stored root counts a reply
-/// (`threads_listed` in `ingest/db.rs`), so it never asks for this one,
-/// and the deleted reply stays in the copy, whatever later syncs see.
-/// INGEST.md says deleting the newest reply gets the thread read again;
-/// for a thread's only reply that does not happen. This pins the gap;
-/// invert the assertion when it is closed.
+/// Slack lists it with no `reply_count` or `latest_reply`. The thread is
+/// held, so the download reads it once more and the reply goes; held then
+/// at no reply, it is not read on the sync after.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_threads_only_reply_deleted_upstream_stays_in_the_copy() {
+async fn a_threads_only_reply_deleted_upstream_goes_on_the_next_sync() {
     let fakes = Fakes::start(&BTreeMap::from([(SLACK, seed())])).expect("the fakes serve");
     let out = tempfile::tempdir().unwrap();
 
@@ -1101,20 +1097,26 @@ async fn a_threads_only_reply_deleted_upstream_stays_in_the_copy() {
     let root = text_of(&after, "Status report.");
     assert!(root.get("reply_count").is_none(), "{root}");
     assert!(
-        texts(&after).contains("All systems nominal."),
+        !texts(&after).contains("All systems nominal."),
         "{:?}",
         texts(&after)
     );
-    assert!(calls(&fakes, "second", "conversations.replies").is_empty());
+    assert_eq!(calls(&fakes, "second", "conversations.replies").len(), 1);
+
+    fakes.mark_phase("third").unwrap();
+    fetch_into(out.path(), |o| o)
+        .await
+        .expect("the third download runs");
+    assert!(calls(&fakes, "third", "conversations.replies").is_empty());
 }
 
-/// Deleting a reply other than the newest leaves the root's `latest_reply`
-/// and the thread looks unchanged, so the copy keeps the reply until the
-/// thread gains another (INGEST.md § "Thread replies: when the thread is
-/// re-fetched anyway"). The second sync pins that documented gap; the
-/// third shows the reply going once the thread moves.
+/// Deleting a reply other than the newest leaves the root's
+/// `latest_reply` where it was and lowers its `reply_count`, which is
+/// part of the version the thread is held at, so the thread is read
+/// again and the reply goes (INGEST.md § "Thread replies: when the thread
+/// is re-fetched anyway").
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_older_reply_deleted_upstream_stays_until_its_thread_moves() {
+async fn an_older_reply_deleted_upstream_goes_on_the_next_sync() {
     let fakes =
         Fakes::start(&BTreeMap::from([(SLACK, seed_with_two_replies())])).expect("the fakes serve");
     let out = tempfile::tempdir().unwrap();
@@ -1130,33 +1132,12 @@ async fn an_older_reply_deleted_upstream_stays_until_its_thread_moves() {
     .await;
 
     assert!(
-        texts(&after).contains("All systems nominal."),
+        !texts(&after).contains("All systems nominal."),
         "{:?}",
         texts(&after)
     );
-    assert!(calls(&fakes, "second", "conversations.replies").is_empty());
-
-    fakes
-        .add_records(
-            SLACK,
-            &json!({"messages": [
-                {"channel": "bridge", "user": "riker", "ts": "second+00:00:01", "thread_ts": ts_before(2 * DAY), "text": "Shields up."},
-            ]}),
-            Some("second"),
-        )
-        .expect("the reply lands");
-    fetch_into(out.path(), |o| o)
-        .await
-        .expect("the third download runs");
-
-    let raw = load(out.path());
-    assert!(texts(&raw).contains("Shields up."), "{:?}", texts(&raw));
-    assert!(texts(&raw).contains("Very good."), "{:?}", texts(&raw));
-    assert!(
-        !texts(&raw).contains("All systems nominal."),
-        "{:?}",
-        texts(&raw)
-    );
+    assert!(texts(&after).contains("Very good."), "{:?}", texts(&after));
+    assert_eq!(calls(&fakes, "second", "conversations.replies").len(), 1);
 }
 
 /// A renamed channel keeps its id, so the copy keeps one channel: its row

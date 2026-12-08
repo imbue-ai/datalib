@@ -351,7 +351,7 @@ nothing to remember in between.
 | Kind | Wanted | Held | Owed |
 |---|---|---|---|
 | a channel's history | everything from `since` on | the `coverage` spans of scope `history:<channel>` | the gaps reaching down to what `client.counts` says is its newest message ([which conversations a run walks](#which-conversations-a-run-walks)) |
-| a thread's replies | each stored root's `latest_reply` | `held_version` in the thread's sidecar | a root with replies whose thread is not held at that version |
+| a thread's replies | each stored root's `latest_reply` and `reply_count` | `held_version` in the thread's sidecar | a root with replies, or a root whose thread is held, that is not held at that version |
 | reply time, searched | everything from `since` to half an hour ago | the `coverage` spans of scope `replies:<channel>` | the gaps |
 | a file's bytes | an edge in `slack_attachments`, written with its message | the edge's `blake3`, and the fetch that landed it | an edge with no `blake3`, when `media` is on |
 
@@ -385,9 +385,12 @@ A span's ends are `ts`es padded to one width (`ts_key`), so they sort as
 instants do. The TNG fixtures' stardate `ts`es have an eleventh digit.
 
 **Threads.** At the start of the walk, `RawDb::threads_listed` lists
-every stored root with replies at the `latest_reply` its payload
-carries, and `datalib_etl_web::owed` subtracts the threads held at that
-version (`held_version` in `threads_bookkeeping`, keyed like the root).
+every stored root with replies, and every stored root whose thread is
+held, at the version its payload carries: its `latest_reply` and
+`reply_count`, or none when it lists no reply
+(`schema_raw::thread_version`). Then `datalib_etl_web::owed` subtracts
+the threads held at that version (`held_version` in
+`threads_bookkeeping`, keyed like the root).
 It is a query over every stored root, not over the roots this run
 happened to list, so a root stored by a run that died before its replies
 is owed. Each history page then adds the threads its own roots owe. A
@@ -585,29 +588,29 @@ from last year stays in our copy indefinitely.
 
 ### Thread replies: when the thread is re-fetched anyway
 
-A thread is read again when its root lists a `latest_reply` other than
-the one it is held at (`owed` compares them for equality).
-`conversations.replies` hands back the whole thread, so
-a reply we hold that is missing from it was deleted, and we drop it in
-the transaction that stores the thread.
+A thread is read again when its root lists a version other than the one
+it is held at (`owed` compares them for equality): its `latest_reply`
+and its `reply_count`. `conversations.replies` hands back the whole
+thread, so a reply we hold that is missing from it was deleted, and we
+drop it in the transaction that stores the thread.
 
-The catch: **deleting a reply other than the newest does not make a
-thread look stale.** The root's `latest_reply` stays where it was. So
-such a deletion is noticed the next time somebody posts in that thread,
-and not before. Deleting the newest reply moves `latest_reply`
-*backwards*, which no longer equals the held version, so the thread is
-read again once history lists the root again: inside the refresh window,
-at its next re-read. Outside the window nothing lists the root, and the
-reply search looks only for replies newer than the stored
-`latest_reply`, so there too it waits for the next post.
+So a deleted reply is noticed once history lists its root again: inside
+the refresh window, at its next re-read. Deleting the newest reply moves
+`latest_reply` backwards; deleting any reply lowers `reply_count`;
+deleting the only one leaves a root that lists neither. The last is why
+a root whose thread is held is listed even when it counts no reply: its
+thread is read once more, loses the reply, and is held at no version,
+which the root then matches. Outside the window nothing lists the root,
+and the reply search looks only for replies newer than the stored
+`latest_reply`, so a deletion there waits for the next post in the
+thread.
 
-Deleting a thread's **only** reply is not noticed at all. The root then
-heads no thread: history lists it with no `reply_count` and no
-`latest_reply`, and only roots that count a reply are owed
-(`threads_listed` in `ingest/db.rs`), so the thread is never read again
-and the deleted reply stays in our copy
-(`a_threads_only_reply_deleted_upstream_stays_in_the_copy` in
-`datalib/backend/etl/fake_services/`).
+The `reply_count` joined the version later than `latest_reply`. A thread
+held by an earlier build is held at a bare `latest_reply`, which no root
+matches, so the first run of this build reads every thread with replies
+once more. Nothing carries the old versions over: that run costs one
+`conversations.replies` call per thread, and leaves every thread held at
+its new version.
 
 ### A page that claims more and gives no cursor
 
