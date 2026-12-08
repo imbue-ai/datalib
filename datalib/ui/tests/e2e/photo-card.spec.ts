@@ -1,12 +1,6 @@
 import { test, expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
-import {
-  cardOf,
-  openRowByUuid,
-  shownCards,
-  stubClipboard,
-  untilGridLoaded,
-} from "./grid-helpers";
+import { cardOf, openRowByUuid, shownCards, stubClipboard, untilGridLoaded } from "./grid-helpers";
 
 // A photo is drawn by the document card like any other document: the
 // card's title bar, with its name and the control that copies its link,
@@ -47,11 +41,22 @@ async function syncPhotos(request: APIRequestContext) {
 /// something to scroll. The picture is drawn by the browser, since nothing
 /// in this suite writes an image.
 async function aPhotoWithATallPicture(page: Page): Promise<Listed> {
-  const listed = (await (await page.request.get("/applet/photos/photos")).json()) as {
-    photos: Listed[];
-  };
-  const photo = listed.photos.find((p) => p.kind === "photo");
-  expect(photo, "the TNG Photos library has a photo").toBeTruthy();
+  // The gateway starts the applet on its first request, and answers that
+  // it is starting until it is up.
+  let photo: Listed | undefined;
+  await expect
+    .poll(
+      async () => {
+        const resp = await page.request.get("/applet/photos/photos");
+        if (!resp.ok()) return `${resp.status()}`;
+        photo = ((await resp.json()) as { photos: Listed[] }).photos.find(
+          (p) => p.kind === "photo",
+        );
+        return photo ? "a photo" : "no photo";
+      },
+      { message: "the photos applet lists a photo of the TNG Photos library", timeout: DRAWN },
+    )
+    .toBe("a photo");
   const one = (await (await page.request.get(`/applet/photos/photo/${photo!.uuid}`)).json()) as {
     photo: { pictures: Pictures };
   };
@@ -136,6 +141,10 @@ test("a photo has the document card's title bar and scrolls, from search and fro
   // A row of the grid, opened as a card of its own.
   await page.goto(cardAt(`searchView(${JSON.stringify({ q })})`));
   await view("Table").click();
+  // The grid's API is there once it has shown its first answer.
+  await expect(shownCards(page).locator(".grid-wrap")).toHaveAttribute("data-shown-query", q, {
+    timeout: DRAWN,
+  });
   await untilGridLoaded(page);
   await openRowByUuid(page, photo.uuid);
   await expectDrawnAsADocument(page, cardOf(page, "documentView(").locator(".chat-preview"), photo);
