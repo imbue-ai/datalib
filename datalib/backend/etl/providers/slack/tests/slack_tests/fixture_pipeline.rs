@@ -107,8 +107,8 @@ async fn both_captures_answer_every_request_the_pipelines_syncs_make() {
         )
         .await,
         [
-            "T_NCC1701D#C_BRIDGE#12604000100.000100 12604001100.001100",
-            "T_NCC1701D#C_TENFWD#12604000600.000600 12604000700.000700",
+            "T_NCC1701D#C_BRIDGE#12604000100.000100 12604001100.001100/3",
+            "T_NCC1701D#C_TENFWD#12604000600.000600 12604000700.000700/1",
         ]
     );
     assert_eq!(

@@ -254,3 +254,82 @@ async fn a_sync_past_gmails_per_user_quota_waits_and_completes() {
         .unwrap_or(0);
     assert!(refused >= 1, "{}", fakes.health());
 }
+
+/// Mail that arrives after the first sync, dated a few seconds after it
+/// (the fake's relative date) with its sender's own UTC offset, is found
+/// by the second sync's history read, and its stored send time keeps the
+/// offset its Date header states.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mail_arriving_after_the_first_sync_is_read_from_the_history_with_its_offset() {
+    let fakes = Fakes::start(&BTreeMap::from([(GOOGLE, seed())])).expect("the fakes serve");
+    let root = tempfile::tempdir().unwrap();
+    fakes.mark_phase("first").unwrap();
+    fetch_into(root.path(), |o| o)
+        .await
+        .expect("the first download runs");
+    fakes
+        .add_records(
+            GOOGLE,
+            &json!({"messages": [
+                {"key": "bajor", "mailbox": PICARD, "from": "Kira Nerys <kira@bajor.example>", "to": PICARD, "subject": "Wormhole traffic", "date": "first+00:00:01", "date_offset": "+05:30", "body": "Three ships through today.", "labels": ["UNREAD"]},
+                {"key": "bajor-reply", "mailbox": PICARD, "from": "Jean-Luc Picard <picard@enterprise.example>", "to": "Kira Nerys <kira@bajor.example>", "subject": "Re: Wormhole traffic", "date": "first+00:00:02", "date_offset": "-07:00", "body": "Noted, Major.", "in_reply_to": "bajor"},
+            ]}),
+            Some("first"),
+        )
+        .expect("the update lands");
+
+    fakes.mark_phase("second").unwrap();
+    let second = fetch_into(root.path(), |o| o)
+        .await
+        .expect("the second download runs");
+
+    let shown = serde_json::to_string(&second).unwrap();
+    assert_eq!(second.emails_upserted, 2, "{shown}");
+    let sent = rows(
+        root.path(),
+        test_sql!(
+            "SELECT subject, sent_at FROM emails WHERE subject LIKE '%Wormhole%' ORDER BY subject"
+        ),
+    )
+    .await;
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    let first_end: IsoOffsetTimestamp = fakes.health()["step_ends"]["first"]["last_request_at"]
+        .as_str()
+        .expect("the first step's end")
+        .parse()
+        .unwrap();
+    for ((subject, at), (offset, after_seconds)) in sent.iter().zip([("-07:00", 2), ("+05:30", 1)])
+    {
+        let at = at
+            .as_deref()
+            .unwrap_or_else(|| panic!("{subject} has no sent_at"));
+        assert!(at.ends_with(offset), "{subject}: {at}");
+        let at: IsoOffsetTimestamp = at.parse().unwrap();
+        // The Date header counts whole seconds, so it may fall up to a
+        // second short of the instant the update named.
+        let millis = at.to_unix_millis() - first_end.to_unix_millis();
+        assert!(
+            (after_seconds * 1000 - 1000..=after_seconds * 1000).contains(&millis),
+            "{subject} sent {millis} ms after the first sync's end"
+        );
+    }
+    let threads = rows(
+        root.path(),
+        test_sql!("SELECT subject, thread_id FROM emails WHERE subject LIKE '%Wormhole%'"),
+    )
+    .await;
+    assert_eq!(threads[0].1, threads[1].1, "{threads:?}");
+    let history_calls = fakes
+        .requests_in_phase("second")
+        .iter()
+        .filter(|line| line["url"].as_str().unwrap().contains("/history"))
+        .count();
+    assert!(history_calls >= 1);
+    // The run fetched the two new messages and no other.
+    let fetched = fakes
+        .requests_in_phase("second")
+        .iter()
+        .filter(|line| line["url"].as_str().unwrap().contains("format=RAW"))
+        .count();
+    assert_eq!(fetched, 2, "{:#?}", fakes.requests_in_phase("second"));
+}

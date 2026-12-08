@@ -96,7 +96,7 @@ async function expectDrawnAsADocument(page: Page, card: Locator, photo: Listed) 
 
   const copied = await stubClipboard(page);
   await card.getByRole("button", { name: "Copy link" }).click();
-  await expect.poll(copied).toMatch(new RegExp(`^datalib:doc/.*${photo.uuid}`));
+  await expect.poll(copied).toMatch(new RegExp(`^datalib:node/.*${photo.uuid}`));
 
   const body = card.locator(".doc-scroll");
   await expect

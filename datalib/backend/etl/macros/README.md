@@ -122,9 +122,13 @@ pub struct SlackAttachmentRow {
 ```
 
 emits the `BulkUpsertable` impl and the `blob_cas::CasEdgeRow` impl with
-`OWNING_COLUMN = "message_uuid"` and `REF_COLUMN = "file_id"`. The trait
-supplies the rest from those two names: the table DDL, an index on each of
-the owning and ref columns, and the synth-PK recipe.
+`OWNING_COLUMN = "message_uuid"`, `REF_COLUMN = "file_id"` and the names
+of the two indexes, `slack_attachments_by_message_uuid` and
+`slack_attachments_by_file_id`. The trait supplies the rest from those:
+the table DDL, the indexes and the synth-PK recipe. A table nothing looks
+up by owner leaves the owning column's index out with
+`#[cas_edge_row(table = "…", owning_index = false)]`; naming its
+`OWNED_BY` then fails to build.
 
 ## `PortableTable`
 

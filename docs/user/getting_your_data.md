@@ -2058,7 +2058,7 @@ while; later syncs re-read only the trailing week.
 - **With nothing set, the copy starts a year before the first sync and
   never moves later on its own.** Cause: Datalib's implementation; the
   first run records that start in the store
-  (`garmin:default_since` in `sync_scope_state`) and every later run
+  (`default_since` in `garmin_kept_values`) and every later run
   starts there. Changes it: `since` (a date or an offset such as
   `"-90d"`); moving it earlier backfills once, moving it later keeps
   what is already stored.
@@ -2658,7 +2658,7 @@ file with a long history then fetches every revision.
 - Each Doc sits under its folders, named, from `My Drive` or its shared drive down. A Doc in several folders sits in the one with the lowest folder id and is filed under the others, and under each folder a shortcut to it is in. A Doc in no folder the account can see (most Docs shared with it) sits in the folder its shortcut is in.
 - No time series and no occurrences.
 - The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`, beside `blobs.sqlite`. `files` holds each file's Drive listing entry; `captures` one row per stored version; `capture_parts` points at the bytes (the native JSON, gzipped, the images, the exports) in `blobs.sqlite`; `comments` and `revisions` hang off a file by `file_id`.
-- **Google's own content is not in `entities.doltlite_db`.** It is a gzipped JSON blob in `blobs.sqlite`, found through `capture_parts` with `part = 'native.json.gz'`. The newest version is the capture with the highest `CAST(version AS INTEGER)`.
+- **Google's own content is not in `entities.doltlite_db`.** It is a gzipped JSON blob in `blobs.sqlite`, found through `capture_parts` with `part = 'native:<file id>'`. The newest version is the capture with the highest `CAST(version AS INTEGER)`.
 - "Me": a file's `owners`, `lastModifyingUser` or `sharingUser` entry with `"me": true` is the account; a comment's `author.me` likewise.
 
 ## Google Takeout
@@ -3582,11 +3582,12 @@ file has changed or gone.
   when `fswalk.path` names the folder relative to the library, and its
   `modified_at` is the
   file's mtime; it has no `created_at`. No time series, no occurrences.
-- **Each heading starts a section of the page**, with a 🔗 that copies
-  a link to it. Only `#` headings do; text underlined with `===` or
-  `---` starts none.
-- **A link in a note** to another note is `datalib:doc/<uuid>`, that
-  note's page, with `#<section>` after it for a heading; to an image,
+- **Each heading starts a section of the page and is a row of its
+  own**, kind `Heading`, named by its text, with a 🔗 that copies a
+  link to it. Only `#` headings do; text underlined with `===` or `---`
+  starts none.
+- **A link in a note** to another note is `datalib:node/<uuid>`, that
+  note's page, or for a heading the heading's own row; to an image,
   its key in the blob store,
   `/data/<group>/ingest/ref/markdown_attachments/<path>`. Both name
   paths under the folder, so moving the folder or the library changes

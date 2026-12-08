@@ -29,7 +29,9 @@ use links::Vault;
 /// as `datalib:file/<path>`.
 /// v4: a note carries the images its links name (`row_images`).
 /// v5: each folder a note is in is a node, and a note sits in its folder.
-pub const RENDER_VERSION: u32 = 5;
+/// v6: each heading's section is a row in its note, and a link names a
+/// note or a heading by its `datalib:node/…` name.
+pub const RENDER_VERSION: u32 = 6;
 
 /// The render unit every folder is emitted under. It reads the notes'
 /// paths whole, so a note added, moved or removed anywhere names it.

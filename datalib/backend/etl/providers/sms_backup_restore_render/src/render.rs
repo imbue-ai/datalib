@@ -52,7 +52,7 @@ pub const RENDER_VERSION: u32 = 11;
 /// falls back to `cas_objects`.
 const SMS_BLOB_PROJECTION: &str = "SELECT ref_name AS ref_id, blake3, \
             NULL AS content_type, NULL AS upstream_name \
-     FROM sms_attachments \
+     FROM sms_attachments INDEXED BY sms_attachments_by_ref_name \
      WHERE ref_name IN ({placeholders}) AND blake3 IS NOT NULL";
 
 fn profile() -> RenderProfile {

@@ -12,13 +12,15 @@ use sqlx::{Row, Sqlite, Transaction};
 
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr};
+use datalib_etl::prune::Scope;
 use datalib_etl_web::owed::{self, Listed};
 
 pub use datalib_etl::doltlite_raw::db_path_for;
 
 use super::schema_raw::{
-    full_ddl, tree_rows_of_pages_sql, NotionAttachmentRow, TreeKind, ATTACHMENTS, COMMENTS, LADDER,
-    PAGES, TREE, TREE_ROW_OF_LISTED_PAGE_SQL, TREE_ROW_OF_PLACED_PAGE_SQL, TREE_UPDATE,
+    full_ddl, tree_rows_of_pages_sql, NotionAttachmentRow, TreeKind, ATTACHMENTS, COMMENTS,
+    COMMENTS_BY_PAGE, LADDER, PAGES, TREE, TREE_ROW_OF_LISTED_PAGE_SQL,
+    TREE_ROW_OF_PLACED_PAGE_SQL, TREE_UPDATE,
 };
 use datalib_sql::{sql, sql_id, Sql};
 use datalib_time::IsoOffsetTimestamp;
@@ -901,8 +903,14 @@ impl RawDb {
             keep.insert(id);
         }
         if complete {
-            datalib_etl::prune::prune_scope_in_tx(tx, ATTACHMENTS, &[("page_id", &body.id)], &keep)
-                .await?;
+            let by = NotionAttachmentRow::OWNED_BY;
+            datalib_etl::prune::prune_scope_in_tx(
+                tx,
+                ATTACHMENTS,
+                Scope::by(by.index, &[(by.column, &body.id)]),
+                &keep,
+            )
+            .await?;
         }
         Ok(())
     }
@@ -988,9 +996,13 @@ impl RawDb {
         .with_context(|| format!("list the comments of {page_id}"))?;
         upsert_comments_in_tx(tx, rows, now).await?;
         let keep: HashSet<String> = rows.iter().map(|r| r.id.clone()).collect();
-        let gone =
-            datalib_etl::prune::prune_scope_in_tx(tx, COMMENTS, &[("page_id", page_id)], &keep)
-                .await?;
+        let gone = datalib_etl::prune::prune_scope_in_tx(
+            tx,
+            COMMENTS,
+            Scope::by(COMMENTS_BY_PAGE, &[("page_id", page_id)]),
+            &keep,
+        )
+        .await?;
         if !gone.is_empty() {
             tracing::info!(
                 event = "notion_comments_pruned",

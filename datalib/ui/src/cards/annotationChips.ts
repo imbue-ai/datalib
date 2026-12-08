@@ -1,13 +1,13 @@
 // What an annotation is about, drawn as the chip of that thing: a contact,
-// a handle, a document, a place, a source or a step, with the name it had
-// when the annotation was made until its chip says otherwise. Anything
-// else (a photo, another annotation) is its name as text.
+// a handle, a node (a page, a message, a place) as a document chip, a
+// source or a step, with the name it had when the annotation was made
+// until its chip says otherwise. Anything else (a photo, another
+// annotation) is its name as text.
 
-import { parseContact, parseDoc, parseGroup, parseHandle, parseNode, parseStep } from "@/uri";
+import { parseContact, parseGroup, parseHandle, parseStep } from "@/uri";
 import { contactCell, contactsById, decorateHandles, handleValue } from "./contacts";
 import { documentCell } from "./documentChip";
 import { entities, entityCell } from "./entities";
-import { nodeCell } from "./nodeChip";
 
 export function targetChip(target: string, shown: string | null): HTMLElement {
   const contact = parseContact(target);
@@ -20,15 +20,8 @@ export function targetChip(target: string, shown: string | null): HTMLElement {
     a.textContent = shown ?? handleValue(handle);
     return a;
   }
-  if (parseDoc(target)) {
-    const doc = documentCell(target, shown ?? "a document", null, null);
-    if (doc) return doc;
-  }
-  const node = parseNode(target);
-  if (node) {
-    const place = nodeCell(node, shown ?? "a place", "", null);
-    if (place) return place;
-  }
+  const node = documentCell(target, shown ?? target, null, null);
+  if (node) return node;
   if (parseGroup(target) !== null || parseStep(target) !== null) {
     return entityCell(target, shown ?? target, entities.lookup(target), null);
   }

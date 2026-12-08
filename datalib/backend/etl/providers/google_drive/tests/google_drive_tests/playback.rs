@@ -164,10 +164,10 @@ async fn a_first_sync_captures_every_file_in_its_native_form() {
     assert_eq!(
         names,
         vec![
-            "export.odt",
+            "export:1PicardLogSupplemental.odt",
             "image:1PicardLogSupplemental/tabs/0/documentTab/inlineObjects/kix.enterprise/\
              inlineObjectProperties/embeddedObject/imageProperties/contentUri",
-            "native.json.gz",
+            "native:1PicardLogSupplemental",
         ]
     );
     let native: serde_json::Value =
@@ -212,10 +212,10 @@ async fn a_first_sync_captures_every_file_in_its_native_form() {
     // The deck's export was declined: its part has no bytes, the capture
     // is held, and a warning says why.
     let deck = parts_of(&db, &format!("{DECK}#30")).await;
-    assert_eq!(deck[0], ("export.odp".to_string(), None));
+    assert_eq!(deck[0], (format!("export:{DECK}.odp"), None));
     assert!(deck
         .iter()
-        .any(|(p, b)| p == "native.json.gz" && b.is_some()));
+        .any(|(p, b)| *p == format!("native:{DECK}") && b.is_some()));
     let (severity, detail): (String, String) =
         test_sql!("SELECT severity, sample FROM problems WHERE scope_key = ?")
             .query_as()
@@ -257,15 +257,15 @@ async fn a_first_sync_captures_every_file_in_its_native_form() {
             .await
             .unwrap();
     assert_eq!(exports.len(), 2, "{exports:?}");
-    assert_eq!(exports[0].0, format!("{DOC}#1#export.odt"));
+    assert_eq!(exports[0].0, format!("{DOC}#1#export:{DOC}:1.odt"));
     assert_eq!(
         blob(&db, exports[0].1.as_deref().unwrap()).await,
         tape::DOC_ODT_REV1
     );
-    assert_eq!(exports[1], (format!("{DOC}#29#export.odt"), None));
+    assert_eq!(exports[1], (format!("{DOC}#29#export:{DOC}:29.odt"), None));
     let gone: String = test_sql!("SELECT severity FROM problems WHERE scope_key = ?")
         .query_scalar()
-        .bind(format!("revision_exports:{DOC}#29#export.odt"))
+        .bind(format!("revision_exports:{DOC}#29#export:{DOC}:29.odt"))
         .fetch_one(db.pool())
         .await
         .unwrap();
@@ -670,12 +670,12 @@ async fn a_download_past_the_size_cap_is_left_out_with_a_warning() {
     assert_eq!(image.1, None, "{doc:?}");
     assert!(doc
         .iter()
-        .any(|(p, b)| p == "native.json.gz" && b.is_some()));
+        .any(|(p, b)| *p == format!("native:{DOC}") && b.is_some()));
     let (severity, detail) = warning(format!("files:{DOC}")).await;
     assert_eq!(severity, "warning");
     assert!(detail.contains("image"), "{detail}");
 
-    let (severity, detail) = warning(format!("revision_exports:{DOC}#1#export.odt")).await;
+    let (severity, detail) = warning(format!("revision_exports:{DOC}#1#export:{DOC}:1.odt")).await;
     assert_eq!(severity, "warning");
     assert!(detail.contains("MiB"), "{detail}");
     db.close().await;
@@ -743,7 +743,13 @@ async fn a_doc_the_account_may_only_view_is_read_without_suggestions() {
     let db = open(&store).await;
     let parts = parts_of(&db, &format!("{VIEW_ONLY_DOC}#5")).await;
     let names: Vec<&str> = parts.iter().map(|(p, _)| p.as_str()).collect();
-    assert_eq!(names, vec!["export.odt", "native.json.gz"]);
+    assert_eq!(
+        names,
+        vec![
+            format!("export:{VIEW_ONLY_DOC}.odt"),
+            format!("native:{VIEW_ONLY_DOC}")
+        ]
+    );
     let native: serde_json::Value =
         serde_json::from_slice(&gunzip(&blob(&db, parts[1].1.as_deref().unwrap()).await)).unwrap();
     assert_eq!(native, tape::view_only_native());
@@ -767,8 +773,8 @@ async fn a_doc_the_account_may_not_download_is_kept_without_its_export() {
 
     let db = open(&store).await;
     let parts = parts_of(&db, &format!("{VIEW_ONLY_DOC}#5")).await;
-    assert_eq!(parts[0], ("export.odt".to_string(), None));
-    assert_eq!(parts[1].0, "native.json.gz");
+    assert_eq!(parts[0], (format!("export:{VIEW_ONLY_DOC}.odt"), None));
+    assert_eq!(parts[1].0, format!("native:{VIEW_ONLY_DOC}"));
     assert!(parts[1].1.is_some());
     let (severity, detail): (String, String) =
         test_sql!("SELECT severity, sample FROM problems WHERE scope_key = ?")
@@ -908,7 +914,8 @@ async fn a_new_version_is_captured_beside_the_old_one() {
         3
     );
     let rev41: String = test_sql!(
-        "SELECT blake3 FROM revision_exports WHERE id = '1PicardLogSupplemental#41#export.odt'"
+        "SELECT blake3 FROM revision_exports \
+         WHERE id = '1PicardLogSupplemental#41#export:1PicardLogSupplemental:41.odt'"
     )
     .query_scalar()
     .fetch_one(db.pool())
@@ -1083,18 +1090,18 @@ async fn exports_follow_each_kinds_list() {
 
     let db = open(&store).await;
     let exports: Vec<String> =
-        test_sql!("SELECT id FROM capture_parts WHERE part LIKE 'export.%' ORDER BY id")
+        test_sql!("SELECT id FROM capture_parts WHERE part LIKE 'export:%' ORDER BY id")
             .query_scalar()
             .fetch_all(db.pool())
             .await
             .unwrap();
-    assert_eq!(exports, vec![format!("{DOC}#12#export.odt")]);
+    assert_eq!(exports, vec![format!("{DOC}#12#export:{DOC}.odt")]);
     let names: Vec<String> = parts_of(&db, &format!("{SHEET}#7"))
         .await
         .into_iter()
         .map(|(p, _)| p)
         .collect();
-    assert_eq!(names, vec!["native.json.gz".to_string()]);
+    assert_eq!(names, vec![format!("native:{SHEET}")]);
     db.close().await;
 }
 
@@ -1115,7 +1122,7 @@ async fn the_default_keeps_the_json_and_fetches_no_odf() {
     assert_eq!(
         scalar(
             &db,
-            test_sql!("SELECT COUNT(*) FROM capture_parts WHERE part LIKE 'export.%'")
+            test_sql!("SELECT COUNT(*) FROM capture_parts WHERE part LIKE 'export:%'")
         )
         .await,
         0
@@ -1127,10 +1134,94 @@ async fn the_default_keeps_the_json_and_fetches_no_odf() {
     assert_eq!(
         scalar(
             &db,
-            test_sql!("SELECT COUNT(*) FROM capture_parts WHERE part = 'native.json.gz'")
+            test_sql!("SELECT COUNT(*) FROM capture_parts WHERE part LIKE 'native:%'")
         )
         .await,
         3
     );
     db.close().await;
+}
+
+/// Fills the blob store's keys from every edge, as `--prepare` does, and
+/// says, for each held edge row of `table` that `rows` picks, whether
+/// its key answers the row's own bytes: `(id, answered)`.
+async fn keys_answer_their_rows(store: &Path, table: &str, rows: Sql) -> Vec<(String, bool)> {
+    use datalib_etl::blob_cas::{cas_path_for, edges_of, sync_refs, BlobCas, Since};
+    let raw_path = db_path_for(store);
+    let cas_path = cas_path_for(&raw_path);
+    let raw = datalib_etl::doltlite_raw::open_bare(&raw_path)
+        .await
+        .unwrap();
+    let cas = BlobCas::open(&cas_path).await.unwrap();
+    let edges = edges_of(&raw).await.unwrap();
+    sync_refs(&raw, cas.pool(), &edges, Since::Everything)
+        .await
+        .unwrap();
+    let held: Vec<(String, String, String)> = rows.query_as().fetch_all(&raw).await.unwrap();
+    cas.close().await;
+    raw.close().await;
+    let mut out = Vec::new();
+    for (id, part, blake3) in held {
+        let own = datalib_blob_store::read(&cas_path, &blake3).await.unwrap();
+        let answered = datalib_blob_store::read_ref(&cas_path, table, &part, None)
+            .await
+            .unwrap();
+        out.push((id, own.is_some() && answered == own));
+    }
+    out
+}
+
+/// A part was named `native.json.gz` or `export.<ext>` with no file in
+/// the name, so every file's native JSON was one key in the blob store,
+/// and so was every Doc's ODT: asked for by name, each answered the last
+/// file written. Each part's key now answers its own file's bytes, and
+/// each old revision's export its own revision's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_parts_key_answers_its_own_files_bytes() {
+    let d = tempfile::tempdir().unwrap();
+    let t = tape::tape(d.path(), Edition::Before);
+    tape::view_only_doc(&t, true);
+    let store = d.path().join("store");
+    run(&t, &store).await;
+    let captured = keys_answer_their_rows(
+        &store,
+        "capture_parts",
+        test_sql!(
+            "SELECT id, part, blake3 FROM capture_parts WHERE blake3 IS NOT NULL ORDER BY id"
+        ),
+    )
+    .await;
+    assert_eq!(captured.len(), 9, "{captured:?}");
+    let wrong: Vec<&String> = captured
+        .iter()
+        .filter(|(_, ok)| !ok)
+        .map(|(id, _)| id)
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "these parts' keys answer another file: {wrong:?}"
+    );
+
+    // Revision 41 comes with the second tape, beside revision 1. A Doc's
+    // two captures share a key per part, which the newer answers, so only
+    // the revisions are asked about here.
+    run(&tape::tape(d.path(), Edition::After), &store).await;
+    let revisions = keys_answer_their_rows(
+        &store,
+        "revision_exports",
+        test_sql!(
+            "SELECT id, part, blake3 FROM revision_exports WHERE blake3 IS NOT NULL ORDER BY id"
+        ),
+    )
+    .await;
+    assert_eq!(revisions.len(), 2, "{revisions:?}");
+    let wrong: Vec<&String> = revisions
+        .iter()
+        .filter(|(_, ok)| !ok)
+        .map(|(id, _)| id)
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "these revisions' keys answer another: {wrong:?}"
+    );
 }

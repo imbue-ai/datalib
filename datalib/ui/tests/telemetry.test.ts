@@ -13,7 +13,8 @@ import {
   track,
   waitEvent,
 } from "../src/telemetry";
-import { pushToast } from "../src/toasts";
+import { pushToast, toasts, dismissToast } from "../src/toasts";
+import { fetchLibraryChildren } from "../src/api";
 
 /** A fake `fetch` that records each POST body; `status` is what it answers. */
 function fakeFetch(status = 204) {
@@ -188,6 +189,47 @@ describe("a toast", () => {
         msg: "`is:do` is not something the search knows",
       }),
     ]);
+  });
+});
+
+describe("a request the server refused", () => {
+  /// Applets answer while an upgrade rebuilds the grid index with "not now",
+  /// and each such answer was an error in the log twice over — its toast and
+  /// the uncaught rejection — so a normal upgrade's log opened with errors.
+  async function refusedWith(status: number) {
+    for (const t of [...toasts]) dismissToast(t.id);
+    const bodies: { events: { name: string; level?: string }[] }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: unknown, init?: RequestInit) => {
+        if (String(url).startsWith("/api/ui/events")) {
+          bodies.push(JSON.parse(init!.body as string));
+          return new Response(null, { status: 204 });
+        }
+        return new Response(JSON.stringify({ error: "the grid index is in another shape" }), {
+          status,
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+    const err = await fetchLibraryChildren(null).catch((e: unknown) => e);
+    const uncaught = errorEvent("promise", err);
+    const shown = toasts.map((t) => t.level);
+    await vi.advanceTimersByTimeAsync(3_000);
+    const toast = bodies.flatMap((b) => b.events).find((e) => e.name === "toast");
+    return { shown, logged: toast?.level, uncaught: uncaught.level };
+  }
+
+  it("with a 503 is shown as before and logged at info", async () => {
+    expect(await refusedWith(503)).toEqual({ shown: ["error"], logged: "info", uncaught: "info" });
+  });
+
+  it("with a 500 is an error in the log", async () => {
+    expect(await refusedWith(500)).toEqual({
+      shown: ["error"],
+      logged: "error",
+      uncaught: "error",
+    });
   });
 });
 

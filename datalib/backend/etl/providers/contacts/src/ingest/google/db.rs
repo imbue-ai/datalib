@@ -19,6 +19,8 @@ use datalib_sql::{sql, sql_id, Sql};
 
 const PEOPLE: &str = "google_people";
 const GROUPS: &str = "google_contact_groups";
+const PEOPLE_BY_ADDRESSBOOK: &str = "google_people_by_addressbook";
+const GROUPS_BY_ADDRESSBOOK: &str = "google_contact_groups_by_addressbook";
 pub const PHOTOS: &str = "google_photos";
 
 /// One `google_people` row, for render.
@@ -72,9 +74,13 @@ impl RawDb {
         )
         .await?;
         if whole {
-            let gone =
-                prune::prune_scope_in_tx(&mut tx, GROUPS, &[("addressbook_id", book)], &listed)
-                    .await?;
+            let gone = prune::prune_scope_in_tx(
+                &mut tx,
+                GROUPS,
+                prune::Scope::by(GROUPS_BY_ADDRESSBOOK, &[("addressbook_id", book)]),
+                &listed,
+            )
+            .await?;
             prune::record("labels", listed.len() + gone.len(), gone.len());
         }
         tx.commit().await.context("commit labels")
@@ -119,9 +125,14 @@ impl RawDb {
         book: &str,
         listed: &HashSet<String>,
     ) -> Result<usize> {
-        let gone =
-            prune::prune_scope_in_tx(tx, PEOPLE, &[("addressbook_id", book)], listed).await?;
-        prune::delete_owned_in_tx(tx, PHOTOS, GooglePhotoRow::OWNING_COLUMN, &gone).await?;
+        let gone = prune::prune_scope_in_tx(
+            tx,
+            PEOPLE,
+            prune::Scope::by(PEOPLE_BY_ADDRESSBOOK, &[("addressbook_id", book)]),
+            listed,
+        )
+        .await?;
+        prune::delete_owned_in_tx(tx, PHOTOS, GooglePhotoRow::OWNED_BY, &gone).await?;
         prune::record("contacts", listed.len() + gone.len(), gone.len());
         Ok(gone.len())
     }
@@ -130,8 +141,8 @@ impl RawDb {
         tx: &mut Transaction<'static, Sqlite>,
         ids: &[String],
     ) -> Result<usize> {
-        prune::delete_owned_in_tx(tx, PHOTOS, GooglePhotoRow::OWNING_COLUMN, ids).await?;
-        Ok(prune::delete_owned_in_tx(tx, PEOPLE, "id", ids).await? as usize)
+        prune::delete_owned_in_tx(tx, PHOTOS, GooglePhotoRow::OWNED_BY, ids).await?;
+        Ok(prune::delete_ids_in_tx(tx, PEOPLE, ids).await? as usize)
     }
 
     /// An address book's contacts, labels and photos. Returns how many
@@ -142,9 +153,21 @@ impl RawDb {
     ) -> Result<usize> {
         let scope = [("addressbook_id", book)];
         let none = HashSet::new();
-        let people = prune::prune_scope_in_tx(tx, PEOPLE, &scope, &none).await?;
-        prune::delete_owned_in_tx(tx, PHOTOS, GooglePhotoRow::OWNING_COLUMN, &people).await?;
-        prune::prune_scope_in_tx(tx, GROUPS, &scope, &none).await?;
+        let people = prune::prune_scope_in_tx(
+            tx,
+            PEOPLE,
+            prune::Scope::by(PEOPLE_BY_ADDRESSBOOK, &scope),
+            &none,
+        )
+        .await?;
+        prune::delete_owned_in_tx(tx, PHOTOS, GooglePhotoRow::OWNED_BY, &people).await?;
+        prune::prune_scope_in_tx(
+            tx,
+            GROUPS,
+            prune::Scope::by(GROUPS_BY_ADDRESSBOOK, &scope),
+            &none,
+        )
+        .await?;
         Self::delete_google_sync_token(tx, book).await?;
         Ok(people.len())
     }
@@ -344,7 +367,7 @@ async fn list_photos(
         .filter(|id| !keep.contains(id.as_str()))
         .cloned()
         .collect();
-    prune::delete_owned_in_tx(tx, PHOTOS, "id", &gone).await?;
+    prune::delete_ids_in_tx(tx, PHOTOS, &gone).await?;
     let stored: HashSet<String> = stored.into_iter().collect();
     let new: Vec<GooglePhotoRow> = listed
         .iter()

@@ -60,9 +60,9 @@ import { entities, entityCell } from "@/cards/entities";
 import {
   CHIP_SELECTOR,
   asMenuEntries,
-  chipCardSource,
   chipMenuOf,
   chipOf,
+  openChip,
   runChipAction,
   type Chip,
 } from "@/cards/chipActions";
@@ -1203,10 +1203,8 @@ function createGrid(first: RunLogLine[]) {
   b.slickGrid.onDblClick.subscribe((e) => {
     const el = entityAt(e);
     const chip = el ? chipOf(el) : null;
-    const source = chip ? chipCardSource(chip.ref, null) : null;
-    if (!source) return;
+    if (!chip || !openChip(chip.ref, null, (source) => emit("open-card", source))) return;
     e.stopImmediatePropagation();
-    emit("open-card", source);
   });
   const lineAt = (row: number): RunLogLine | null => {
     const line = b.dataView.getItem(row) as RunLogLine | undefined;

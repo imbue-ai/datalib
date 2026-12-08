@@ -8,7 +8,7 @@ import {
   type Annotation,
 } from "./annotations";
 
-const THREAD = "datalib:doc/7d000000-0000-4000-8000-000000000001";
+const THREAD = "datalib:node/7d000000-0000-4000-8000-000000000001";
 
 function said(over: Partial<Annotation>): Annotation {
   return {

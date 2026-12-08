@@ -62,8 +62,14 @@ enum Worth {
 }
 
 /// The level of a request's line, which is the one thing that decides
-/// whether a person reading the log at `info` sees it.
+/// whether a person reading the log at `info` sees it. A 503 is a refusal
+/// to ask again later, as an applet answers a read of a store an upgrade
+/// is still rebuilding (`AGENTS.md` §"While an upgrade runs, the app may
+/// show less"), so it is `info`, not a failure.
 fn worth(method: &Method, path: &str, status: StatusCode, live_refetch: bool) -> Worth {
+    if status == StatusCode::SERVICE_UNAVAILABLE {
+        return Worth::Info;
+    }
     if status.is_server_error() {
         return Worth::Warn;
     }
@@ -268,6 +274,9 @@ mod tests {
         assert_eq!(at(Method::GET, "/api/config", refused, true), Worth::Info);
         let broke = StatusCode::INTERNAL_SERVER_ERROR;
         assert_eq!(at(Method::GET, "/api/config", broke, true), Worth::Warn);
+        let later = StatusCode::SERVICE_UNAVAILABLE;
+        let children = "/applet/unified_grid_and_search_index/library/children";
+        assert_eq!(at(Method::GET, children, later, false), Worth::Info);
     }
 
     /// Guards the log's size: the Manage page's two polls, each about once

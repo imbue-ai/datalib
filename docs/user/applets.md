@@ -145,8 +145,9 @@ A page of `rows`: `limit=` rows from `offset=`, with `total` and the
 `within=` sort and narrow it as [the query
 language](searching.md#sorting-and-grouping) says. Each row carries:
 
-- **`link`**, where opening it goes, `datalib:doc/<page>#<section>`: its
-  document, at the row when it is one message of it.
+- **`link`**, where opening it goes, `datalib:node/<uuid>`: the row's
+  own node, which opens its document, at the row when it is one message
+  of it. A row in no document has none.
 - **`snippet`**, the row's preview, or for free text the words it
   matched.
 - **`score`**, when the query has free text. Free text made only of ids
@@ -160,6 +161,14 @@ language](searching.md#sorting-and-grouping) says. Each row carries:
 `query_echo` says how the query was read; `refused`, `query_echo.partial`
 and `errors` say what it could not do ([when the search says
 no](searching.md#when-the-search-says-no)).
+
+`rankings=N`, for measuring the search, also answers each ranking a
+free-text search merged, before merging: `rankings.words`, `.text` and
+`.pictures`, each its first N documents as `document_uuid`, `rank` (1 is
+first) and the `score` that ranking gave it, and for words, `words`:
+whether the words were found as typed (`phrase`), all in one message
+(`message`), or spread over a page (`page`). Meaning's lists stop at the
+search's cutoff, so ask with `semantic:0` to see all of them.
 
 ### The Library tree
 
@@ -186,7 +195,6 @@ A node is named one of these ways:
   state; a comparison; or an index;
 - `datalib:step/<id>`: one of a group's steps;
 - `datalib:applet/<id>`: an applet;
-- `datalib:doc/<page>`: a document, read as its page's node.
 
 No `node` asks for the top. What each level holds:
 
@@ -242,7 +250,7 @@ above it. A link of *Home* answers where what it names lives, as
 `realpath` follows a symlink, and a link to a link lives nowhere. What
 the tree does not list answers the path of where it lives and its own
 name as `open`, for the app to show there: a thread or a page that is
-no place, the nearest place above it and `datalib:doc/<uuid>`; one of
+no place, the nearest place above it and `datalib:node/<uuid>`; one of
 your contacts (`datalib:contact/<uuid>`), *Contacts* and the contact,
 the one it was merged into for one merged away. A handle (`mailto:…`)
 can be on several contacts, so it lives nowhere: `node` refuses it.

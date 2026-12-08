@@ -68,7 +68,7 @@ pub const RENDER_VERSION: u32 = 17;
 /// falls back to `cas_objects` (we don't store it on the edge).
 const VOICE_BLOB_PROJECTION: &str = "SELECT ref_name AS ref_id, blake3, \
             NULL AS content_type, NULL AS upstream_name \
-     FROM voice_attachments \
+     FROM voice_attachments INDEXED BY voice_attachments_by_ref_name \
      WHERE ref_name IN ({placeholders}) AND blake3 IS NOT NULL";
 
 fn profile() -> RenderProfile {
@@ -122,7 +122,7 @@ const GEMINI_BLOB_PROJECTION: &str = "SELECT id AS ref_id, blake3, \
 /// A Maps photo's media is its edge's; the photo's id is the bundle key.
 const MAPS_PHOTO_BLOB_PROJECTION: &str = "SELECT photo_id AS ref_id, blake3, \
             NULL AS content_type, file AS upstream_name \
-     FROM maps_photo_files \
+     FROM maps_photo_files INDEXED BY maps_photo_files_by_photo_id \
      WHERE photo_id IN ({placeholders}) AND blake3 IS NOT NULL";
 
 /// Every row one pass reads off the store. Attachment bytes are not

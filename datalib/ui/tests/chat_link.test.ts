@@ -47,16 +47,16 @@ function clickOn(
 
 describe("linkFromClick", () => {
   it("names the link as written, resolved, and how it was clicked", () => {
-    const link = linkFromClick(clickOn("datalib:doc/abc-123"));
+    const link = linkFromClick(clickOn("datalib:node/abc-123"));
     expect(link).toEqual({
-      href: "datalib:doc/abc-123",
-      resolved: "datalib:doc/abc-123",
+      href: "datalib:node/abc-123",
+      resolved: "datalib:node/abc-123",
       browserClick: false,
     });
   });
 
   it("walks up to find an ancestor <a>", () => {
-    expect(linkFromClick(clickOn("datalib:doc/u2", {}, true))?.href).toBe("datalib:doc/u2");
+    expect(linkFromClick(clickOn("datalib:node/u2", {}, true))?.href).toBe("datalib:node/u2");
   });
 
   it("is null when the click isn't on a link with an href", () => {
@@ -76,7 +76,7 @@ describe("linkFromClick", () => {
 
   it("says when a modifier or non-primary button asked for a new tab", () => {
     for (const opts of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { button: 1 }]) {
-      expect(linkFromClick(clickOn("datalib:doc/u4", opts))?.browserClick).toBe(true);
+      expect(linkFromClick(clickOn("datalib:node/u4", opts))?.browserClick).toBe(true);
     }
   });
 });
@@ -143,42 +143,40 @@ describe("finishFrameClick", () => {
 });
 
 describe("linkOfButton", () => {
-  /** A message's 🔗 copies a link to the message within its document;
-   *  the page title's, to the document. */
-  it("names the message in its document, or the document", () => {
+  /** A message's 🔗 copies a link to the message's own node; the page
+   *  title's, to the page's. Either carries the page's title. */
+  it("names the message or the page by its node", () => {
     const btn = (uuid: string) => {
       const b = document.createElement("button");
       b.dataset.uuid = uuid;
       return b;
     };
-    expect(linkOfButton(btn("sec-2"), "doc-1")).toBe("datalib:doc/doc-1#sec-2");
-    expect(linkOfButton(btn("doc-1"), "doc-1")).toBe("datalib:doc/doc-1");
-    expect(linkOfButton(btn("sec-2"), "doc-1", "Ten Forward")).toBe(
-      "datalib:doc/Ten-Forward-doc-1#sec-2",
-    );
+    expect(linkOfButton(btn("sec-2"))).toBe("datalib:node/sec-2");
+    expect(linkOfButton(btn("doc-1"))).toBe("datalib:node/doc-1");
+    expect(linkOfButton(btn("sec-2"), "Ten Forward")).toBe("datalib:node/Ten-Forward-sec-2");
   });
 });
 
 describe("rewriteLinkButtonsForCopy", () => {
   /** A selection copied across a 🔗 keeps the 🔗 and its uuid, as a
-   *  `datalib:doc/` link to its section, or to the document for the page
+   *  `datalib:node/` link to its message, or to the page for the page
    *  title's. */
   it("turns each copied 🔗 button into the link it copies", () => {
     const root = document.createElement("div");
     root.innerHTML =
       `<h1 data-page-title-uuid="doc-1">Title <button type="button" class="copy-link" data-uuid="doc-1">🔗</button></h1>` +
       `<div data-section-uuid="sec-2"><button type="button" class="copy-link" data-uuid="sec-2">✓</button> hello</div>`;
-    expect(rewriteLinkButtonsForCopy(root, "doc-1")).toBe(true);
+    expect(rewriteLinkButtonsForCopy(root)).toBe(true);
     expect(root.querySelector("button")).toBeNull();
     const links = Array.from(root.querySelectorAll("a"), (a) => [
       a.getAttribute("href"),
       a.textContent,
     ]);
     expect(links).toEqual([
-      ["datalib:doc/doc-1", "🔗 doc-1"],
-      ["datalib:doc/doc-1#sec-2", "🔗 sec-2"],
+      ["datalib:node/doc-1", "🔗 doc-1"],
+      ["datalib:node/sec-2", "🔗 sec-2"],
     ]);
-    expect(rewriteLinkButtonsForCopy(root, "doc-1")).toBe(false);
+    expect(rewriteLinkButtonsForCopy(root)).toBe(false);
   });
 
   /** The copy hook carries the rewrite to the clipboard's HTML, for a
@@ -198,11 +196,11 @@ describe("rewriteLinkButtonsForCopy", () => {
       clipboardData: { setData: (type: string, value: string) => (data[type] = value) },
       preventDefault: () => (prevented = true),
     } as unknown as ClipboardEvent;
-    copyWithHandles(ev, root, (f) => rewriteLinkButtonsForCopy(f, "doc-1"));
+    copyWithHandles(ev, root, (f) => rewriteLinkButtonsForCopy(f));
     root.remove();
 
     expect(prevented).toBe(true);
-    expect(data["text/html"]).toContain('<a href="datalib:doc/doc-1#sec-2">🔗 sec-2</a>');
+    expect(data["text/html"]).toContain('<a href="datalib:node/sec-2">🔗 sec-2</a>');
     expect(data["text/html"]).not.toContain("<button");
   });
 });

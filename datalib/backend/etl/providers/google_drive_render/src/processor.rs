@@ -133,7 +133,7 @@ async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>, blob_step: &str) -> Result<
     emit_people(ctx, listing.account.as_ref())?;
     for (file_id, capture) in work {
         ctx.progress.inc(1);
-        let native = store::native(db, &capture).await?;
+        let native = store::native(db, &file_id, &capture).await?;
         let inputs = Inputs::default();
         let comments: &[(String, serde_json::Value)] = match listing.comments.get(&file_id) {
             Some(c) => c,

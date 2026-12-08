@@ -24,7 +24,7 @@ use datalib_etl_claude::ingest::schema_raw::ConversationAttachmentRow;
 pub(crate) const ATTACHMENTS_PROJECTION_SQL: &str = "
     SELECT file_uuid AS ref_id, blake3,
            NULL AS content_type, NULL AS upstream_name
-      FROM claude_attachments
+      FROM claude_attachments INDEXED BY claude_attachments_by_file_uuid
      WHERE file_uuid IN ({placeholders}) AND blake3 IS NOT NULL";
 
 #[derive(Debug, Clone)]

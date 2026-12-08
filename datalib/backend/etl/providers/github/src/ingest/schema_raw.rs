@@ -123,12 +123,6 @@ impl PullRequestRow {
     }
 }
 
-/// Index on `pull_requests(repo_full_name, pr_number)` — supports the
-/// "all PRs for this repo" filter that render / synthesize use, and
-/// the per-PR child joins.
-pub const PULL_REQUESTS_BY_REPO_INDEX_DDL: &str =
-    "CREATE INDEX IF NOT EXISTS pull_requests_by_repo ON pull_requests(repo_full_name, pr_number)";
-
 /// `issue_comments` — one row per "conversation" comment on a PR's
 /// underlying issue.
 ///
@@ -164,9 +158,7 @@ impl IssueCommentRow {
     }
 }
 
-/// Index on `issue_comments(repo_full_name, pr_number)` — supports the
-/// per-PR child join that render uses to assemble one document per
-/// PR.
+/// One PR's issue comments, which a complete listing of them prunes.
 pub const ISSUE_COMMENTS_BY_PR_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS issue_comments_by_pr ON issue_comments(repo_full_name, pr_number)";
 
@@ -208,8 +200,7 @@ impl PrReviewRow {
     }
 }
 
-/// Index on `pr_reviews(repo_full_name, pr_number)` — supports the
-/// per-PR child join.
+/// One PR's reviews, which a complete listing of them prunes.
 pub const PR_REVIEWS_BY_PR_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS pr_reviews_by_pr ON pr_reviews(repo_full_name, pr_number)";
 
@@ -264,8 +255,7 @@ impl PrReviewCommentRow {
     }
 }
 
-/// Index on `pr_review_comments(repo_full_name, pr_number)` — supports
-/// the per-PR child join.
+/// One PR's review comments, which a complete listing of them prunes.
 pub const PR_REVIEW_COMMENTS_BY_PR_INDEX_DDL: &str = "CREATE INDEX IF NOT EXISTS \
      pr_review_comments_by_pr ON pr_review_comments(repo_full_name, pr_number)";
 
@@ -311,7 +301,18 @@ pub const LADDER: &[Migration] = &[
             ))
         },
     },
+    Migration {
+        version: 3,
+        name: "the indexes no statement reads are dropped",
+        apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
+    },
 ];
+
+/// Rung 3.
+const UNREAD_INDEXES: [dr::Statement; 1] = [dr::Statement {
+    what: "dropping pull_requests_by_repo",
+    sql: "DROP INDEX IF EXISTS pull_requests_by_repo",
+}];
 
 /// Compose the full DDL list passed to
 /// [`datalib_etl::doltlite_raw::open`]: every entity table DDL,
@@ -322,7 +323,6 @@ pub fn full_ddl() -> Vec<String> {
     let mut out: Vec<String> = vec![
         SelfIdentityRow::ddl(),
         PullRequestRow::ddl(),
-        PULL_REQUESTS_BY_REPO_INDEX_DDL.to_string(),
         IssueCommentRow::ddl(),
         ISSUE_COMMENTS_BY_PR_INDEX_DDL.to_string(),
         PrReviewRow::ddl(),

@@ -1,9 +1,9 @@
 //! Datalib's names: a `datalib:<kind>/<id>` link saying what something is,
 //! and the library it is in when it leaves the app
 //! (`datalib/backend/uri/README.md`). `ui/src/uri.ts` is the same in the
-//! UI; both read and write `ui/tests/uri-fixtures.json` alike. A `doc`
+//! UI; both read and write `ui/tests/uri-fixtures.json` alike. A `node`
 //! link may carry its page's title as words before the uuid
-//! (`datalib:doc/Ten-Forward-<uuid>`), for a person to read; this reads
+//! (`datalib:node/Ten-Forward-<uuid>`), for a person to read; this reads
 //! past them and writes none. A handle is named as its chip links to it
 //! ([`datalib_handle::Handle::to_uri`]), mostly in a scheme other apps
 //! follow (`mailto:`), so not every name starts `datalib:`. [`library`]
@@ -19,19 +19,14 @@ use datalib_handle::Handle;
 /// A name read back, or one to write.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Name {
-    /// A rendered page, and a section of it: a message's uuid, its
-    /// `data-section-uuid`.
-    Doc {
-        page: String,
-        section: Option<String>,
-    },
     /// A photo or video, by its grid row's uuid; whichever applet says it
     /// serves `photo` draws it and hands out its pictures
     /// (docs/dev/applets.md).
     Photo { id: String },
     /// A node of the Library tree, by its uuid: a channel, a label, a
-    /// folder, a page (docs/dev/chips.md § "A node"); a folder or a link of
-    /// Home; an area of the tree ([`library::Area`]).
+    /// folder, a page, a message in a page (docs/dev/chips.md § "A
+    /// node"); a folder or a link of Home; an area of the tree
+    /// ([`library::Area`]).
     Node { id: String },
     /// A `[[groups]]` entry of the config, by its id: a source, a
     /// comparison, an index.
@@ -57,7 +52,6 @@ pub enum Name {
 }
 
 const SCHEME: &str = "datalib:";
-const DOC: &str = "doc/";
 const PHOTO: &str = "photo/";
 const NODE: &str = "node/";
 const GROUP: &str = "group/";
@@ -68,14 +62,6 @@ const ANNOTATION: &str = "annotation/";
 const FILE: &str = "file/";
 
 impl Name {
-    /// A page, at `section` when it is not the page itself.
-    pub fn doc(page: &str, section: Option<&str>) -> Self {
-        Name::Doc {
-            page: page.to_string(),
-            section: section.filter(|s| *s != page).map(str::to_string),
-        }
-    }
-
     pub fn photo(id: &str) -> Self {
         Name::Photo { id: id.to_string() }
     }
@@ -94,10 +80,6 @@ impl Name {
 
     pub fn write(&self) -> String {
         match self {
-            Name::Doc { page, section } => match section {
-                Some(section) => format!("{SCHEME}{DOC}{page}#{section}"),
-                None => format!("{SCHEME}{DOC}{page}"),
-            },
             Name::Photo { id } => format!("{SCHEME}{PHOTO}{id}"),
             Name::Node { id } => format!("{SCHEME}{NODE}{id}"),
             Name::Group { id } => format!("{SCHEME}{GROUP}{id}"),
@@ -135,8 +117,10 @@ impl Name {
         if let Some(id) = rest.strip_prefix(PHOTO) {
             return datalib_uuid_text::is_dashed(id).then(|| Name::photo(id));
         }
-        if let Some(id) = rest.strip_prefix(NODE) {
-            return datalib_uuid_text::is_dashed(id).then(|| Name::node(id));
+        if let Some(titled) = rest.strip_prefix(NODE) {
+            return after_title(titled)
+                .filter(|id| datalib_uuid_text::is_dashed(id))
+                .map(Name::node);
         }
         // A config id is a path of portable filename characters, which
         // the route it goes into cannot climb out of.
@@ -149,23 +133,10 @@ impl Name {
                 .filter(|id| id.contains('/'))
                 .map(|id| Name::Step { id });
         }
-        if let Some(id) = rest.strip_prefix(APPLET) {
-            return config(id)
-                .filter(|id| !id.contains('/'))
-                .map(|id| Name::Applet { id });
-        }
-        let rest = rest.strip_prefix(DOC)?;
-        let (titled, section) = rest.split_once('#').unwrap_or((rest, ""));
-        let page = after_title(titled)?;
-        if !datalib_uuid_text::is_dashed(page)
-            || !(section.is_empty() || datalib_uuid_text::is_dashed(section))
-        {
-            return None;
-        }
-        Some(Name::Doc {
-            page: page.to_string(),
-            section: (!section.is_empty()).then(|| section.to_string()),
-        })
+        let id = rest.strip_prefix(APPLET)?;
+        config(id)
+            .filter(|id| !id.contains('/'))
+            .map(|id| Name::Applet { id })
     }
 }
 
@@ -182,6 +153,23 @@ fn is_config_id(id: &str) -> bool {
                     .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
                 && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
         })
+}
+
+/// The retired name of a document or a part of one, as a store kept it
+/// (`datalib:doc/<page>`, `datalib:doc/<page>#<part>`), written as the
+/// node it named: the part's when it has one. Only a store's migration
+/// reads this spelling; `Some(Err(_))` for one no build wrote.
+pub fn retired_doc_as_node(stored: &str) -> Option<Result<String, String>> {
+    let rest = stored.strip_prefix("datalib:doc/")?;
+    let (page, part) = rest.split_once('#').unwrap_or((rest, ""));
+    let node = if part.is_empty() { page } else { part };
+    let written = datalib_uuid_text::is_dashed(page)
+        && (part.is_empty() || datalib_uuid_text::is_dashed(part));
+    Some(if written {
+        Ok(Name::node(node).write())
+    } else {
+        Err(format!("{stored:?} is no `datalib:doc` name a build wrote"))
+    })
 }
 
 /// Whether `path` names a place under a folder, and no other: segments
@@ -255,11 +243,9 @@ fn decode_segment(segment: &str) -> Option<String> {
 }
 
 /// A name with the library it is in: what a link that leaves the app
-/// carries, so the desktop app can open it in that library. The library
-/// goes before a page's section, as a web address's query goes before its
-/// fragment: `datalib:doc/<page>?library=<uuid>#<section>`. A name in
-/// another app's scheme (a handle's `mailto:`) opens in that app and
-/// carries none.
+/// carries, so the desktop app can open it in that library, as a query:
+/// `datalib:node/<uuid>?library=<uuid>`. A name in another app's scheme
+/// (a handle's `mailto:`) opens in that app and carries none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Link {
     pub name: Name,
@@ -271,46 +257,32 @@ const LIBRARY: &str = "library=";
 impl Link {
     pub fn write(&self) -> String {
         let name = self.name.write();
-        let Some(library) = self.library.as_ref().filter(|_| name.starts_with(SCHEME)) else {
-            return name;
-        };
-        match name.split_once('#') {
-            Some((before, section)) => format!("{before}?{LIBRARY}{library}#{section}"),
-            None => format!("{name}?{LIBRARY}{library}"),
+        match self.library.as_ref().filter(|_| name.starts_with(SCHEME)) {
+            Some(library) => format!("{name}?{LIBRARY}{library}"),
+            None => name,
         }
     }
 
     /// `None` for anything but a name this build knows, followed by
     /// nothing or by one library's uuid.
     pub fn parse(s: &str) -> Option<Self> {
-        let query_at = s.find('?').filter(|&q| s.find('#').is_none_or(|h| q < h));
-        let Some(q) = query_at.filter(|_| s.starts_with(SCHEME)) else {
+        let Some((before, query)) = s.split_once('?').filter(|_| s.starts_with(SCHEME)) else {
             return Name::parse(s).map(|name| Link {
                 name,
                 library: None,
             });
         };
-        let (before, rest) = (&s[..q], &s[q + 1..]);
-        let (query, section) = match rest.split_once('#') {
-            Some((query, section)) => (query, Some(section)),
-            None => (rest, None),
-        };
-        let library = query.strip_prefix(LIBRARY)?;
-        if !datalib_uuid_text::is_dashed(library) {
-            return None;
-        }
-        let name = match section {
-            Some(section) => Name::parse(&format!("{before}#{section}")),
-            None => Name::parse(before),
-        }?;
+        let library = query
+            .strip_prefix(LIBRARY)
+            .filter(|l| datalib_uuid_text::is_dashed(l))?;
         Some(Link {
-            name,
+            name: Name::parse(before)?,
             library: Some(library.to_string()),
         })
     }
 }
 
-/// The uuid at the end of a page's part of the link, past any title
+/// The uuid at the end of a node's part of the link, past any title
 /// written before it: words that end in a dash and hold nothing that would
 /// end the path or start another part of the link.
 fn after_title(titled: &str) -> Option<&str> {
@@ -333,7 +305,6 @@ mod tests {
     struct Fixture {
         name: String,
         link: String,
-        doc: Option<Doc>,
         #[serde(default)]
         photo: Option<String>,
         #[serde(default)]
@@ -361,23 +332,13 @@ mod tests {
         library: Option<String>,
     }
 
-    #[derive(serde::Deserialize)]
-    struct Doc {
-        page: String,
-        section: Option<String>,
-    }
-
     #[test]
     fn every_fixture_reads_and_writes_alike() {
         let fixtures: Vec<Fixture> = serde_json::from_str(FIXTURES).unwrap();
         for f in fixtures {
             let want = f
-                .doc
-                .map(|d| Name::Doc {
-                    page: d.page,
-                    section: d.section,
-                })
-                .or(f.photo.map(|id| Name::Photo { id }))
+                .photo
+                .map(|id| Name::Photo { id })
                 .or(f.node.map(|id| Name::Node { id }))
                 .or(f.group.map(|id| Name::Group { id }))
                 .or(f.step.map(|id| Name::Step { id }))
@@ -442,10 +403,29 @@ mod tests {
         }
     }
 
-    /// A section that is the page itself adds nothing.
+    /// A stored `datalib:doc` name becomes its node: the part's when it
+    /// names one, the page's otherwise.
     #[test]
-    fn a_doc_name_says_only_what_narrows_it() {
-        assert_eq!(Name::doc("p", Some("p")).write(), "datalib:doc/p");
-        assert_eq!(Name::doc("p", Some("m")).write(), "datalib:doc/p#m");
+    fn a_retired_doc_name_becomes_the_node_it_named() {
+        let page = "11111111-1111-4111-8111-111111111111";
+        let part = "22222222-2222-4222-8222-222222222222";
+        let node = |id: &str| Some(Ok(format!("datalib:node/{id}")));
+        assert_eq!(
+            retired_doc_as_node(&format!("datalib:doc/{page}")),
+            node(page)
+        );
+        assert_eq!(
+            retired_doc_as_node(&format!("datalib:doc/{page}#{part}")),
+            node(part)
+        );
+        assert_eq!(retired_doc_as_node(&format!("datalib:node/{page}")), None);
+        assert!(matches!(
+            retired_doc_as_node("datalib:doc/Ten-Forward"),
+            Some(Err(_))
+        ));
+        assert!(matches!(
+            retired_doc_as_node(&format!("datalib:doc/{page}#x")),
+            Some(Err(_))
+        ));
     }
 }
