@@ -2,7 +2,8 @@
 //! kept and what it held carried over. Two earlier shapes: before any
 //! row said what it was held for, and the one that said it in a column
 //! of the row (`fetched_on`, `listing_hash`), which the ladder's first
-//! rung moves to the `_bookkeeping` sidecar.
+//! rung moves to the `_bookkeeping` sidecar. The second rung moves the
+//! default window and the repair record out of `sync_scope_state`.
 
 use datalib_etl::doltlite_raw as dr;
 use datalib_etl_garmin::ingest::{db_path_for, RawDb};
@@ -219,5 +220,47 @@ async fn a_store_with_the_stamps_on_its_rows_carries_them_into_the_sidecars() {
     .await
     .unwrap()
     .is_empty());
+    db.close().await;
+}
+
+/// The second rung moves both values to `garmin_kept_values`, and the
+/// open that adds that table keeps them: left to the DDL, the new table
+/// would have deleted every `sync_scope_state` row first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_default_window_and_the_repair_record_leave_sync_scope_state() {
+    let d = tempfile::tempdir().unwrap();
+    let path = earlier_store(
+        &d,
+        BEFORE_ANY_STAMP,
+        &[
+            "INSERT INTO sync_scope_state (scope, token) VALUES \
+             ('garmin:default_since', '2368-04-15'), \
+             ('garmin:shared_hash_repair:garmin_activity_files', 'done')",
+            "INSERT INTO garmin_activities VALUES ('17010413001', jsonb('{}'), NULL, NULL, 'Holodeck run')",
+        ],
+    )
+    .await;
+
+    let db = RawDb::open(&path).await.unwrap();
+    assert_eq!(
+        db.kept("default_since").await.unwrap().as_deref(),
+        Some("2368-04-15")
+    );
+    assert_eq!(
+        db.kept("shared_hash_repair:garmin_activity_files")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("done")
+    );
+    let left: i64 = test_sql!("SELECT COUNT(*) FROM sync_scope_state WHERE scope LIKE 'garmin:%'")
+        .query_scalar()
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(
+        left, 0,
+        "nothing of Garmin's own is left in sync_scope_state"
+    );
     db.close().await;
 }

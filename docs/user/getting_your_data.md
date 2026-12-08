@@ -2058,7 +2058,7 @@ while; later syncs re-read only the trailing week.
 - **With nothing set, the copy starts a year before the first sync and
   never moves later on its own.** Cause: Datalib's implementation; the
   first run records that start in the store
-  (`garmin:default_since` in `sync_scope_state`) and every later run
+  (`default_since` in `garmin_kept_values`) and every later run
   starts there. Changes it: `since` (a date or an offset such as
   `"-90d"`); moving it earlier backfills once, moving it later keeps
   what is already stored.
