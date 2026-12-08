@@ -20,6 +20,12 @@
 //   FAKE_MODAL_SILENT     how many calls in a row each Sandbox leaves
 //                         unanswered before it answers, as one still
 //                         starting does; Modal says it is running
+//   FAKE_MODAL_UNRESOLVED how many handles on each Sandbox, the first
+//                         ones (`create`'s, then `sandboxes.fromId`'s),
+//                         never reach it: every call on one fails as the
+//                         SDK's does once its connection could not look up
+//                         the Sandbox's host, which it does not do again
+//                         for 30 s; Modal says it is running
 //   FAKE_MODAL_GONE       how many Sandboxes, the first ones made, end as
 //                         soon as they are made and answer nothing
 //   FAKE_MODAL_HANG       an `exec`'s `wait` never ends and keeps Node
@@ -158,6 +164,7 @@ class Sandbox {
       },
     };
     this.execs = [];
+    this.handles = 0;
   }
   async exec(command) {
     this.answer();
@@ -188,6 +195,47 @@ class Sandbox {
     network();
     this.child.kill();
     await this.logged;
+  }
+  /// What `create` and `sandboxes.fromId` hand back: this Sandbox, through
+  /// a connection of its own, which `detach` gives up.
+  handle() {
+    const unresolved = ++this.handles <= Number(process.env.FAKE_MODAL_UNRESOLVED ?? 0);
+    let detached = false;
+    const usable = () => {
+      if (detached) throw new Error(`${this.sandboxId}: a call on a detached handle`);
+    };
+    const reaches = () => {
+      usable();
+      if (unresolved) {
+        network();
+        throw unavailable("Name resolution failed for target dns:task-fake.w.modal.host:443");
+      }
+    };
+    // The SDK's file calls throw this for every transient code.
+    const reachesFile = () => {
+      try {
+        reaches();
+      } catch (e) {
+        if (e.code !== 14) throw e;
+        const nf = new Error("The Sandbox is unavailable. This Sandbox may have already shut down.");
+        nf.name = "NotFoundError";
+        throw nf;
+      }
+    };
+    return {
+      sandboxId: this.sandboxId,
+      exec: async (command) => (reaches(), this.exec(command)),
+      filesystem: {
+        writeText: async (text, path) => (reachesFile(), this.filesystem.writeText(text, path)),
+        readText: async (path) => (reachesFile(), this.filesystem.readText(path)),
+      },
+      wait: async () => (usable(), this.wait()),
+      poll: async () => (usable(), this.poll()),
+      terminate: async () => (usable(), this.terminate()),
+      detach: () => {
+        detached = true;
+      },
+    };
   }
 }
 
@@ -255,7 +303,17 @@ export class ModalClient {
             }) + "\n",
           );
         });
-        return sb;
+        return sb.handle();
+      },
+      fromId: async (sandboxId) => {
+        network();
+        const sb = unended.get(sandboxId)?.sb;
+        if (!(sb instanceof Sandbox)) {
+          const e = new Error(`Sandbox with id: '${sandboxId}' not found`);
+          e.name = "NotFoundError";
+          throw e;
+        }
+        return sb.handle();
       },
       list: async function* ({ appId, tags }) {
         network();

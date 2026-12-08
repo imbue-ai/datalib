@@ -2116,6 +2116,21 @@ mod tests {
         assert_eq!(fake.sandboxes().len(), 3, "one Sandbox a slice, no more");
     }
 
+    /// One whose host did not resolve at the first call is asked again on a
+    /// new handle: the SDK's connection does not look the name up again for
+    /// 30 s, and on Modal 69 of 100 Sandboxes answered one to two minutes
+    /// late that way. The handle let go is not used again, to end the
+    /// Sandbox either: every one made is logged, which it is once ended.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_sandbox_whose_host_did_not_resolve_is_asked_on_a_new_handle() {
+        let fake = FakeModal::new();
+        let done = embed_five(&fake, &[("FAKE_MODAL_UNRESOLVED", "1")])
+            .await
+            .unwrap();
+        assert_eq!(done.embedded, 5);
+        assert_eq!(fake.sandboxes().len(), 3, "one Sandbox a slice, no more");
+    }
+
     /// One that never answers is given up on in bounded time, a second is
     /// tried, and the error says which Sandbox, that it was running, and
     /// what the call failed with.
