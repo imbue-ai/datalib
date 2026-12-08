@@ -1,6 +1,7 @@
 //! Every hermetic datalib-step test, one binary: each module is one
 //! behaviour.
 
+mod apple_photos_pictures;
 mod calendar_split;
 mod check_verb;
 mod clear_before_ingest;

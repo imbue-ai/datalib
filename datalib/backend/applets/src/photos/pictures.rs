@@ -48,30 +48,19 @@ pub enum ApplePicture {
     Original,
 }
 
-/// Where to look for an Apple Photos picture of `size`, best first. Photos
-/// keeps a picture of an edit as it shows it (`resources/derivatives/
-/// <dir>/<uuid>_1_105_c.jpeg`, or `_1_102_o.jpeg`) and a small one of
-/// every original, about 360 px on its short side
-/// (`resources/derivatives/masters/<dir>/<uuid>_4_5005_c.jpeg`). A
-/// thumbnail takes the small one before the original; a full-size view
-/// takes the original first.
+/// Where to look for an Apple Photos picture of `size`, best first: what
+/// Photos shows, then for a thumbnail its small picture before the
+/// original, and for a full-size view the original first
+/// ([`datalib_apple_photos_derivatives::Drawn`]).
 pub fn apple_photos_pictures(
     library: &Path,
     directory: &str,
     uuid: &str,
     size: Size,
 ) -> Vec<ApplePicture> {
-    let derivatives = library.join("resources/derivatives");
-    let edited = ["_1_105_c.jpeg", "_1_102_o.jpeg"].map(|suffix| {
-        ApplePicture::Drawn(derivatives.join(directory).join(format!("{uuid}{suffix}")))
-    });
-    let small = ApplePicture::Drawn(
-        derivatives
-            .join("masters")
-            .join(directory)
-            .join(format!("{uuid}_4_5005_c.jpeg")),
-    );
-    let mut out = edited.to_vec();
+    let drawn = datalib_apple_photos_derivatives::drawn(library, directory, uuid);
+    let mut out: Vec<ApplePicture> = drawn.shown.into_iter().map(ApplePicture::Drawn).collect();
+    let small = ApplePicture::Drawn(drawn.small);
     match size {
         Size::Thumb => out.extend([small, ApplePicture::Original]),
         Size::Full => out.extend([ApplePicture::Original, small]),

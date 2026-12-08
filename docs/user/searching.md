@@ -51,7 +51,7 @@ first:
 - **By their pictures:** a photo, or a message or a note carrying an
   image, whose picture is closest to your words, for a source whose
   pictures are embedded (its `embed_images` step: a Lightroom catalog's
-  photos, the images a Markdown folder's notes show, the files a chat's
+  or an Apple Photos library's photos, the images a Markdown folder's notes show, the files a chat's
   messages carry, the images an email carries). It opens at the photo,
   the message or the email. The same cutoff
   as meaning applies.
