@@ -7,8 +7,8 @@ use datalib_etl::upstream::Upstream;
 use serde_json::Value;
 
 use crate::http::{
-    default_retryability, latchkey_curl_classified, HttpRequest, HttpResponse, HttpService,
-    LatchkeySettings, Retryability, ShownUrl,
+    default_retryability, latchkey_curl_classified, parse_retry_after, HttpRequest, HttpResponse,
+    HttpService, LatchkeySettings, Retryability, ShownUrl,
 };
 
 /// One Google API, by the two names a request needs.
@@ -96,13 +96,16 @@ fn reason(body: &Value) -> Option<String> {
 }
 
 /// Google answers a per-user rate limit with a 403 whose body says so;
-/// that one is worth waiting out. Every other 403 is about access.
+/// that one is worth waiting out, for as long as its `Retry-After` says
+/// when it has one. Every other 403 is about access.
 pub fn retryability(resp: &HttpResponse) -> Retryability {
     let body = resp.body_str();
     if resp.status == 403
         && (body.contains("rateLimitExceeded") || body.contains("userRateLimitExceeded"))
     {
-        return Retryability::Retry { retry_after: None };
+        return Retryability::Retry {
+            retry_after: parse_retry_after(resp.header("retry-after")),
+        };
     }
     default_retryability(resp)
 }
@@ -172,6 +175,26 @@ mod tests {
         assert!(matches!(
             of(r#"{"error":{"errors":[{"reason":"insufficientPermissions"}]}}"#),
             Retryability::Accept
+        ));
+    }
+
+    /// A rate limit refusal that names its wait is waited out for that
+    /// long, not for the retry loop's own backoff, which is shorter at
+    /// first and only meets another refusal.
+    #[test]
+    fn a_rate_limit_403_keeps_its_retry_after() {
+        let mut refused = response(
+            403,
+            r#"{"error":{"errors":[{"reason":"userRateLimitExceeded"}]}}"#,
+        );
+        refused
+            .headers
+            .insert("retry-after".to_string(), "7".to_string());
+        assert!(matches!(
+            retryability(&refused),
+            Retryability::Retry {
+                retry_after: Some(d)
+            } if d == std::time::Duration::from_secs(7)
         ));
     }
 
