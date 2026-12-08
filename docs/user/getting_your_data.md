@@ -2658,7 +2658,7 @@ file with a long history then fetches every revision.
 - Each Doc sits under its folders, named, from `My Drive` or its shared drive down. A Doc in several folders sits in the one with the lowest folder id and is filed under the others, and under each folder a shortcut to it is in. A Doc in no folder the account can see (most Docs shared with it) sits in the folder its shortcut is in.
 - No time series and no occurrences.
 - The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`, beside `blobs.sqlite`. `files` holds each file's Drive listing entry; `captures` one row per stored version; `capture_parts` points at the bytes (the native JSON, gzipped, the images, the exports) in `blobs.sqlite`; `comments` and `revisions` hang off a file by `file_id`.
-- **Google's own content is not in `entities.doltlite_db`.** It is a gzipped JSON blob in `blobs.sqlite`, found through `capture_parts` with `part = 'native.json.gz'`. The newest version is the capture with the highest `CAST(version AS INTEGER)`.
+- **Google's own content is not in `entities.doltlite_db`.** It is a gzipped JSON blob in `blobs.sqlite`, found through `capture_parts` with `part = 'native:<file id>'`. The newest version is the capture with the highest `CAST(version AS INTEGER)`.
 - "Me": a file's `owners`, `lastModifyingUser` or `sharingUser` entry with `"me": true` is the account; a comment's `author.me` likewise.
 
 ## Google Takeout

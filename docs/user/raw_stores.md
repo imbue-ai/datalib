@@ -4467,7 +4467,7 @@ the bytes from `blobs.sqlite` and gunzip them:
 ```sql
 SELECT p.blake3
   FROM captures c JOIN capture_parts p ON p.capture_id = c.id
- WHERE c.file_id = :file_id AND p.part = 'native.json.gz'
+ WHERE c.file_id = :file_id AND p.part = 'native:' || c.file_id
  ORDER BY CAST(c.version AS INTEGER) DESC LIMIT 1;
 ```
 
@@ -4610,14 +4610,17 @@ One row per version of a file a sync stored. Rows are only ever added: a file's 
 ### `capture_parts`
 
 One row per part of a capture, pointing at its bytes in `blobs.sqlite`.
-A page links an image by its key, `…/ref/capture_parts/<part>`, whether
-or not it is held.
+A part is also its key in `blobs.sqlite`, `…/ref/capture_parts/<part>`,
+which a page links an image by whether or not it is held. Each part
+names its file, so no two files share a key. Two captures of one file
+do: a sync points the key at the newer capture's bytes, but the pass an
+upgrade makes over every key may point it at either.
 
 | column | what it holds |
 |---|---|
 | `id` | `<capture id>#<part>` |
 | `capture_id` | the `captures.id` it belongs to |
-| `part` | `native.json.gz` (Google's own JSON for the file, gzipped, its image links taken out), `export.<ext>` (`odt`, `ods`, `odp`, `docx`, `xlsx`, `pptx`, `pdf`), or `image:<file id><JSON pointer>` (an image, by its file and where its link was in the native JSON) |
+| `part` | `native:<file id>` (Google's own JSON for the file, gzipped, its image links taken out), `export:<file id>.<ext>` (`odt`, `ods`, `odp`, `docx`, `xlsx`, `pptx`, `pdf`), or `image:<file id><JSON pointer>` (an image, by its file and where its link was in the native JSON) |
 | `blake3` | the bytes' hash in `blobs.sqlite`; NULL for an export Google declined (over 10 MB, or download turned off) or an image over 1 GiB |
 
 ### `revisions`
@@ -4636,9 +4639,9 @@ One row per export of an old revision `revision_exports` asked for, fetched once
 
 | column | what it holds |
 |---|---|
-| `id` | `<revisions.id>#export.<ext>` |
+| `id` | `<revisions.id>#<part>` |
 | `revision_id` | the `revisions.id` it is an export of |
-| `part` | `export.<ext>` |
+| `part` | `export:<file id>:<revision id>.<ext>`, also its key in `blobs.sqlite`, `…/ref/revision_exports/<part>` |
 | `blake3` | the bytes' hash in `blobs.sqlite`; NULL when Drive no longer has that revision's content, or the download passed 1 GiB |
 
 ### `comments`

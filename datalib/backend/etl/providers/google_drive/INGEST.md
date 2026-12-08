@@ -191,8 +191,8 @@ Drive's:
 | `revisions` | `{file}#{revision}` | each revision Drive listed: number, time, author, its `exportLinks` |
 | `comments` | `{file}#{comment}` | each thread with its replies inline, deleted ones marked `deleted` |
 | `captures` | `{file}#{version}` | one row per version captured: the listing's `modifiedTime`, the native JSON's own `revisionId` (Docs and Slides), and the newest Drive revision listed |
-| `capture_parts` | `{capture}#{part}` | a CAS edge per part: `native.json.gz`, `export.<ext>`, `image:<file id><JSON pointer>` (rung 1 of the ladder added the file id, so a page's key for an image is the file's own) |
-| `revision_exports` | `{file}#{revision}#export.<ext>` | a CAS edge per old revision's export, NULL `blake3` for one Drive no longer has |
+| `capture_parts` | `{capture}#{part}` | a CAS edge per part: `native:<file id>`, `export:<file id>.<ext>`, `image:<file id><JSON pointer>`. A part is also its key in the blob store (`…/ref/capture_parts/<part>`), so each names its file. Two captures of one file share each key: a sync points it at the newer capture's bytes, the pass over every key an upgrade makes at either. Rung 1 of the ladder added the file id to an image's part, rung 2 to the native JSON's and an export's: without it every file's `native.json.gz` was one key |
+| `revision_exports` | `{file}#{revision}#export:{file}:{revision}.<ext>` | a CAS edge per old revision's export, NULL `blake3` for one Drive no longer has. The part, `export:<file id>:<revision>.<ext>`, is its key in the blob store (rung 2; it was `export.<ext>`) |
 | `folders` | folder id | `{id, name, parents, driveId}` as listed, `parents` sorted; My Drive's root among them |
 | `drives` | drive id | `{id, name}`, each shared drive the account belongs to |
 | `file_parents` | file id | `{id, parents, shortcuts}` from the newest listing, `parents` sorted, since Drive gives them in no fixed order; `shortcuts` is each shortcut to the file as `{id, parents}`, sorted by id, left out for none (which one a Doc sits in: [`TRANSLATE.md`](../google_drive_render/TRANSLATE.md) §"Where a row sits"). `files` holds the entry as of the newest capture, and a move is not worth a capture |
@@ -263,7 +263,7 @@ $DL -readonly entities.doltlite_db "
 $DL -readonly entities.doltlite_db "
   SELECT file_id, payload->>'\$.content' FROM comments
   WHERE payload->>'\$.resolved' = 0 AND payload->>'\$.deleted' = 0"
-# Pull one version's native JSON out of the CAS
+# Pull one version's native JSON out of the CAS (its part is `native:<file id>`)
 sqlite3 blobs.sqlite "SELECT writefile('native.json.gz', bytes) FROM cas_objects
   WHERE blake3 = '<blake3 from capture_parts>'" && gunzip native.json.gz
 ```
