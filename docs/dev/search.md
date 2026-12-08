@@ -111,6 +111,14 @@ page slices what the first one ranked; a list ranked by free text also
 under the inference cache's file as it was, so an `embed` or
 `embed_images` that files new vectors is read by the next search.
 
+**Ahead of any search**, `warm.rs` runs two searches by meaning (`warm
+up`, `from:me warm up`), so the model, every vector and where the
+messages of the documents `from:me` reaches start are held before a
+person asks. It runs them again when the index or the inference cache
+moves, at most once every `warm_every_minutes` of the applet's `params`
+(5 by default): an `embed` moves them every few seconds, and each run
+scores every vector twice.
+
 ## The statements, and what each reads
 
 Each takes its `WHERE` from `db::build_where`.
