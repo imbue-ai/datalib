@@ -31,7 +31,8 @@ driver, the generators, and the tests over the result.
 
 `dev_tng` lays the corpus down as a library in a temporary directory
 and opens the app on it, with Picard's curated contacts, annotations and
-mutes ([`curated/`](curated/)) in its contacts and Annotations apps. Browsing, search,
+mutes ([`curated/`](curated/)) in its contacts and Annotations apps, and
+the `photos` applet, which draws the Photos library's pictures. Browsing, search,
 curating and syncing all work. The library is the synced corpus with
 every source's raw stores, in two kinds:
 
@@ -81,6 +82,9 @@ the same library, synced at image build
 - **Some images keep their own licence.** The photos on the contact
   cards are actors' photos from Wikimedia Commons, credited in
   [`carddav_tng/README.md`](../../datalib/backend/etl/providers/contacts/tests/fixtures/carddav_tng/README.md).
+  The Photos library's pictures are Library of Congress photographs
+  with no known restrictions, credited in
+  [`loc_photos/README.md`](loc_photos/README.md).
 
 ## How a fixture reaches the index
 
@@ -169,6 +173,7 @@ table is in `:ingested_tng`.
 | `signal` | `P/signal/tests/fixtures/signal_tng/tng.json` | spec → encrypted backup |
 | `whatsapp` | `P/whatsapp/tests/fixtures/whatsapp_tng/tng.json` | spec → encrypted backup |
 | `beeper` | `P/beeper/tests/fixtures/beeper_tng/` | SQL and media → a Beeper Texts directory |
+| `apple_photos` | `//datalib/backend/etl/providers/apple_photos:tng_library`, built by [`make_apple_photos_library.py`](make_apple_photos_library.py) | files: a Photos library, its database and the JPEGs Photos draws of its photos ([`loc_photos/`](loc_photos/)), which the `photos` applet shows |
 | `yolink` | `P/yolink/tests/fixtures/yolink_tng/tng.json` | spec → raw store; render only |
 
 These TNG fixtures are used by their own provider's tests and are not
@@ -182,7 +187,6 @@ in `:ingested_tng`:
 | `file_inventory` | `P/file_inventory/tests/fixtures/file_inventory_tng/` | a folder to list; `materialize_tng_root` also drops it into the root as `file_inventory_scan/` |
 | `email` | `//datalib/backend/etl/providers/email:tng_apple_mail` | an Apple Mail folder, built by [`make_apple_mail_folder.py`](make_apple_mail_folder.py) |
 | `apple_messages` | `//datalib/backend/etl/providers/apple_messages:tng_chat_db` | a Messages `chat.db`, built by [`make_apple_messages_db.py`](make_apple_messages_db.py) |
-| `apple_photos` | `//datalib/backend/etl/providers/apple_photos:tng_library` | a Photos library, its database and three of the JPEGs Photos draws, built by [`make_apple_photos_library.py`](make_apple_photos_library.py) |
 | `lightroom` | `//datalib/backend/etl/sqlite_mirror:tng_catalog` | a Lightroom catalog, built by [`make_lightroom_catalog.py`](make_lightroom_catalog.py); also synced on its own as `:ingested_lightroom` (below) |
 
 One fixture is not TNG: `P/perseus/tests/fixtures/perseus_tiny/` is a

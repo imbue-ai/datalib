@@ -217,58 +217,10 @@ network = "none"
   );
   return root;
 }
-// The fixture root with an Apple Photos source and the photos applet, for
-// the spec that opens a photo. The TNG Photos library is a copy: the
-// spec puts a picture in it where Photos keeps its own, and the fixture
-// is a bazel input every other test shares.
-const APPLE_PHOTOS_DB =
-  process.env.DATALIB_TEST_E2E_APPLE_PHOTOS_DB ||
-  path.join(
-    workspaceDir,
-    "bazel-bin/datalib/backend/etl/providers/apple_photos/tng_library/Tng.photoslibrary/database/Photos.sqlite",
-  );
-function photosRoot(prefix: string): string {
-  const root = materializeRoot(prefix);
-  const library = path.join(mintRoot("datalib-e2e-photos-library-"), "Tng.photoslibrary");
-  mkdirSync(path.join(library, "database"), { recursive: true });
-  copyFileSync(APPLE_PHOTOS_DB, path.join(library, "database", "Photos.sqlite"));
-  appendFileSync(
-    path.join(root, "config.toml"),
-    `
-[[groups]]
-id = "apple_photos"
-name = "Apple Photos"
-type = "apple_photos"
-
-[[steps]]
-id = "apple_photos/ingest"
-command = "datalib-step run ingest apple_photos"
-network = "none"
-[steps.params.library]
-path = "${library}"
-
-[[steps]]
-id = "apple_photos/render_markdown"
-command = "datalib-step run render_markdown apple_photos"
-network = "none"
-inputs = ["apple_photos/ingest"]
-reads = "pinned"
-[steps.params]
-library_path = "${library}"
-
-[[applets]]
-id = "photos"
-command = "'${APPLET_BIN}' photos"
-network = "none"
-`,
-  );
-  return root;
-}
 const ROOT_OF: Record<string, (prefix: string) => string> = {
   "data-sources-streaming": bareRoot,
   "data-sources-control": bareRoot,
   contacts: contactsRoot,
-  "photo-card": photosRoot,
 };
 
 // What a sandbox's backend gets in its environment beyond the common

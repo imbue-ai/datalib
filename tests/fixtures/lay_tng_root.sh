@@ -31,11 +31,13 @@
 #   unified_time_series_index/time_series_index/...  the index over them
 #                                      (from time_series.tar).
 #   config.toml                        { data_root }, every source, the
-#                                      fan-ins, the embeds, and the two
+#                                      fan-ins, the embeds, and three
 #                                      applets: `unified_grid_and_search_index`,
-#                                      which serves the grid, and
+#                                      which serves the grid,
 #                                      `unified_time_series_index`, which
-#                                      serves the Time series card.
+#                                      serves the Time series card, and
+#                                      `photos`, which draws the Photos
+#                                      library's pictures.
 #
 # The root has no `system/`, so the loop has no record of having run
 # anything: the first sync runs every step, and each finds what it
@@ -133,6 +135,11 @@ network = "any"
 group = "unified_time_series_index"
 id = "unified_time_series_index"
 command = "'$APPLET_BIN' unified_time_series_index"
+network = "none"
+
+[[applets]]
+id = "photos"
+command = "'$APPLET_BIN' photos"
 network = "none"
 EOF
 } > "$OUT_ROOT/config.toml"

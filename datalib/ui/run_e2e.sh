@@ -268,11 +268,6 @@ export DATALIB_TEST_E2E_SIGNAL_SPEC="$SIGNAL_SPEC"
 EMAIL_MBOX="$(need_runfile _main/datalib/backend/etl/providers/email/tests/fixtures/mbox/star_trek.mbox -f)"
 export DATALIB_TEST_E2E_EMAIL_MBOX="$EMAIL_MBOX"
 
-# The TNG Photos library's database, which playwright.config.ts copies
-# into the photo spec's own library.
-APPLE_PHOTOS_DB="$(need_runfile _main/datalib/backend/etl/providers/apple_photos/tng_library/Tng.photoslibrary/database/Photos.sqlite -f)"
-export DATALIB_TEST_E2E_APPLE_PHOTOS_DB="$APPLE_PHOTOS_DB"
-
 # Playback tapes for the streaming spec: one directory of replayable
 # responses per source, written by the same `datalib-step synthesize`
 # the fixture pipeline runs (`tests/fixtures/run_sync_pipeline.py`).

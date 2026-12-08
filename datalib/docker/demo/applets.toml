@@ -27,3 +27,9 @@ group = "unified_grid_and_search_index"
 id = "datalib_annotations"
 command = "datalib-applet datalib_annotations"
 network = "none"
+
+# The photos applet, which draws the TNG Photos library's pictures.
+[[applets]]
+id = "photos"
+command = "datalib-applet photos"
+network = "none"

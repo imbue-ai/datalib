@@ -33,15 +33,17 @@ The shapes are Core Data's, trimmed from a real library
     `Z_33ASSETS`'s, are Core Data's entity numbers), people through
     their faces, albums in a folder, a video and a photo in the trash,
   * the JPEGs Photos draws of a photo under `resources/derivatives/`
-    (`datalib_apple_photos_derivatives`), which `embed_images` reads:
-    one photo as Photos shows it, one with only the small picture of its
-    original, and the rest with none.
+    (`datalib_apple_photos_derivatives`), which the photos applet and
+    `embed_images` read: Library of Congress photographs (`loc_photos/`),
+    each photo as Photos shows it and the small picture of its original,
+    one photo with only the small one, and the video and the trashed
+    photo with none.
 
 Content is TNG-themed, per this repo's fixture convention.
 """
 
-import base64
 import os
+import shutil
 import sqlite3
 import sys
 
@@ -250,7 +252,8 @@ ZONES = {
     8: ("Europe/Paris", 561),
 }
 
-# (Z_PK, ZUUID, ZFAVORITE, w, h, created, lat, lon, filename, title);
+# (Z_PK, ZUUID, ZFAVORITE, w, h, created, lat, lon, filename, title), each
+# photo's size the shape of its picture in PICTURES below;
 # then the video and the trashed photo, in VIDEOS and TRASHED.
 ASSETS = [
     (
@@ -269,8 +272,8 @@ ASSETS = [
         2,
         "1A2B3C4D-0002-4000-8000-000000000002",
         0,
-        6000,
         4000,
+        6000,
         T0 + 1590,
         37.8,
         -122.4,
@@ -293,8 +296,8 @@ ASSETS = [
         4,
         "1A2B3C4D-0004-4000-8000-000000000004",
         1,
-        6000,
         4000,
+        5000,
         T0 + 161_100,
         -180.0,
         -180.0,
@@ -317,8 +320,8 @@ ASSETS = [
         7,
         "1A2B3C4D-0007-4000-8000-000000000007",
         0,
-        3000,
         2000,
+        3000,
         TIMES_ARROW,
         37.8,
         -122.4,
@@ -413,55 +416,43 @@ FACES = [
     (73, 3, 83, 0.48, 0.29, 0.08, None),
 ]
 
-# Two tiny JPEGs drawn with `sips` and stripped of their EXIF: a night sky
-# over a green horizon, 24x16, and a grey square, 12x12.
-SHOWN_JPEG = base64.b64decode(
-    "/9j/4AAQSkZJRgABAQAASABIAAD/wAARCAAQABgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEA"
-    "AAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1Fh"
-    "ByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVW"
-    "V1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5"
-    "usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEB"
-    "AQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdh"
-    "cRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RV"
-    "VldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3"
-    "uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9sAQwAGBgYGBgYKBgYK"
-    "DgoKCg4SDg4ODhIXEhISEhIXHBcXFxcXFxwcHBwcHBwcIiIiIiIiJycnJycsLCwsLCwsLCws"
-    "/9sAQwEHBwcLCgsTCgoTLh8aHy4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4u"
-    "Li4uLi4uLi4uLi4uLi4u/90ABAAC/9oADAMBAAIRAxEAPwD5o20ba7P+y7D/AJ5/q3+NH9l2"
-    "H/PP9W/xrp/tPD9n+H+ZxfW4nGbaNtdn/Zdh/wA8/wBW/wAaP7LsP+ef6t/jR/aeH7P8P8w+"
-    "txP/2Q=="
-)
-SMALL_JPEG = base64.b64decode(
-    "/9j/4AAQSkZJRgABAQAASABIAAD/wAARCAAMAAwDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEA"
-    "AAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1Fh"
-    "ByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVW"
-    "V1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5"
-    "usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEB"
-    "AQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdh"
-    "cRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RV"
-    "VldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3"
-    "uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9sAQwAGBgYGBgYKBgYK"
-    "DgoKCg4SDg4ODhIXEhISEhIXHBcXFxcXFxwcHBwcHBwcIiIiIiIiJycnJycsLCwsLCwsLCws"
-    "/9sAQwEHBwcLCgsTCgoTLh8aHy4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4uLi4u"
-    "Li4uLi4uLi4uLi4uLi4u/90ABAAB/9oADAMBAAIRAxEAPwAooooA/9k="
-)
+# The pictures Photos drew, which are photographs from the Library of
+# Congress beside this file (loc_photos/README.md credits each), keyed by
+# asset Z_PK. Each is drawn as the photo Photos shows and as the small
+# picture of its original, but Data's at ops only as the small one, and
+# the trashed photo and the video not at all.
+LOC_PHOTOS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "loc_photos")
+PICTURES = {
+    1: "2017657484.jpg",
+    2: "2018645157.jpg",
+    3: "2002735757.jpg",
+    4: "2015650821.jpg",
+    7: "2015651520.jpg",
+    8: "2017659780.jpg",
+}
+ONLY_SMALL = {2}
 
-# What Photos drew, under `resources/derivatives/`, as each file's path
-# there and its bytes: Picard's photo as Photos shows it and the small
-# picture of its original, and only the small one of Data's.
-DERIVATIVES = [
-    ("1/1A2B3C4D-0001-4000-8000-000000000001_1_105_c.jpeg", SHOWN_JPEG),
-    ("masters/1/1A2B3C4D-0001-4000-8000-000000000001_4_5005_c.jpeg", SMALL_JPEG),
-    ("masters/1/1A2B3C4D-0002-4000-8000-000000000002_4_5005_c.jpeg", SMALL_JPEG),
-]
+
+def derivatives() -> list[tuple[str, str]]:
+    """Each picture's path under `resources/derivatives/` and the file it
+    copies: `<dir>/<uuid>_1_105_c.jpeg` as Photos shows the photo, and
+    `masters/<dir>/<uuid>_4_5005_c.jpeg`, the small one of its original."""
+    uuids = {pk: uuid for pk, uuid, *_ in ASSETS}
+    out = []
+    for pk, name in sorted(PICTURES.items()):
+        uuid = uuids[pk]
+        picture = os.path.join(LOC_PHOTOS, name)
+        if pk not in ONLY_SMALL:
+            out.append((f"{uuid[0]}/{uuid}_1_105_c.jpeg", picture))
+        out.append((f"masters/{uuid[0]}/{uuid}_4_5005_c.jpeg", picture))
+    return out
 
 
 def write_derivatives(bundle: str) -> None:
-    for path, data in DERIVATIVES:
+    for path, picture in derivatives():
         out = os.path.join(bundle, "resources", "derivatives", path)
         os.makedirs(os.path.dirname(out), exist_ok=True)
-        with open(out, "wb") as f:
-            f.write(data)
+        shutil.copyfile(picture, out)
 
 
 def main(out_path: str) -> None:
@@ -489,7 +480,9 @@ def main(out_path: str) -> None:
                     h,
                     pk + 100,
                     float(created),
-                    float(created),
+                    # Last changed when it was made, or, for a print
+                    # scanned long after, when it came into the library.
+                    float(max(created, T0)),
                     VIDEOS.get(pk, 0.0),
                     lat,
                     lon,

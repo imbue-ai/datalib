@@ -549,6 +549,8 @@ EXPECTED_PROVIDERS = frozenset(
         # Ingested through playback: four meetings, their summaries, notes
         # and transcripts.
         "granola",
+        # File-backed: a Photos library, its albums, people and photos.
+        "apple_photos",
     }
 )
 
