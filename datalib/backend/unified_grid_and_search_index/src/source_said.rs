@@ -25,17 +25,17 @@ pub struct SourceSaid {
     pub source_id: String,
 }
 
-/// The terms of [`KINDS`] on every row of the documents bound as `?1` and
-/// on the rows bound as `?2`, each a JSON array of uuids; the kinds' codes
-/// are bound as `?3`.
+/// The terms of [`KINDS`] on the nodes bound as `?1`, a JSON array of
+/// uuids, and on every row of those that are documents; the kinds' codes
+/// are bound as `?2`.
 pub const SOURCE_SAID_SQL: Sql = sql!(
     "unified_grid_and_search_index.list_said_by_sources",
     "SELECT DISTINCT t.kind, v.value, g.source_id FROM datalib_nodes g \
        JOIN terms t INDEXED BY terms_by_row ON t.row_id = g.rowid \
        JOIN vals v ON v.val_id = t.val_id \
       WHERE (g.document_uuid IN (SELECT value FROM json_each(?1)) \
-             OR g.uuid IN (SELECT value FROM json_each(?2))) \
-        AND t.kind IN (SELECT value FROM json_each(?3)) \
+             OR g.uuid IN (SELECT value FROM json_each(?1))) \
+        AND t.kind IN (SELECT value FROM json_each(?2)) \
       ORDER BY g.source_id, t.kind, v.value"
 );
 

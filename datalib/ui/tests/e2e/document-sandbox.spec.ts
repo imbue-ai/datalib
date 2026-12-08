@@ -123,12 +123,12 @@ test("the app's own controls still work inside the frame", async ({ page }) => {
       value: { writeText: async (t: string) => void w.copied.push(t) },
     });
   });
-  const doc = await openADocument(page);
+  await openADocument(page);
   const body = page.frameLocator("iframe.doc-frame").locator("body.chat-body");
   // A listener of the app's, on the frame's document, answers the click,
-  // and a message's 🔗 copies a link to that message, the email's subject
-  // written before the document's id and the library the link is in
-  // before the message.
+  // and a message's 🔗 copies a link to that message's node, the email's
+  // subject written before the message's id and the library the link is
+  // in after it.
   const copy = body.locator("[data-section-uuid] button.copy-link").first();
   const message = await copy.getAttribute("data-uuid");
   // A message's actions show while the pointer is over it.
@@ -143,7 +143,7 @@ test("the app's own controls still work inside the frame", async ({ page }) => {
   );
   expect(library).toMatch(/^[0-9a-f-]{36}$/);
   expect(copied[0]).toMatch(
-    new RegExp(`^datalib:doc/[A-Za-z0-9-]+-${doc}\\?library=${library}#${message}$`),
+    new RegExp(`^datalib:node/[A-Za-z0-9-]+-${message}\\?library=${library}$`),
   );
 });
 

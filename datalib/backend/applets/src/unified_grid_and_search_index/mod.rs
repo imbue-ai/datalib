@@ -519,6 +519,11 @@ async fn answer_search(s: &Index, p: SearchParams) -> SearchResponse {
             search_error = Some(e);
             Page::default()
         }
+        Err(SearchFailure::OtherShape(e)) => {
+            tracing::info!(query = %q, error = %e, "a structured search was refused: the grid index is in another shape");
+            errors.push(format!("structured search: {e}"));
+            Page::default()
+        }
         Err(SearchFailure::Index(e)) => {
             let msg = format!("structured search: {e}");
             tracing::error!(query = %q, error = %e, "a structured search failed");
@@ -591,11 +596,10 @@ fn now_utc() -> String {
     }
 }
 
-/// Where opening `row` goes: its page, at the row when it is a section of
-/// the page.
+/// The row's name, for a row in a page: the page opens at it.
 fn link_of(row: &SearchRow) -> Option<String> {
-    let page = row.document_uuid.as_deref()?;
-    Some(datalib_uri::Name::doc(page, Some(&row.uuid)).write())
+    row.document_uuid.as_ref()?;
+    Some(datalib_uri::Name::node(&row.uuid).write())
 }
 
 /// Why `answer` is not the search that was asked for, one reason a line:
@@ -707,7 +711,9 @@ async fn groups_handler(
         }
         Err(SearchFailure::NoIndex) => out.search_index_missing = true,
         Err(SearchFailure::Ranking(e)) => out.search_error = Some(e),
-        Err(SearchFailure::Index(e)) => out.errors.push(format!("group the search: {e}")),
+        Err(SearchFailure::Index(e) | SearchFailure::OtherShape(e)) => {
+            out.errors.push(format!("group the search: {e}"))
+        }
     }
     Json(out)
 }
@@ -746,19 +752,29 @@ enum SearchFailure {
     NoIndex,
     Ranking(String),
     Index(String),
+    /// The grid index is in another shape, as it is until the index step
+    /// an upgrade runs has built it again; why, in the refusal's words.
+    OtherShape(String),
 }
 
 impl std::fmt::Display for SearchFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             SearchFailure::NoIndex => f.write_str("no search index yet"),
-            SearchFailure::Ranking(e) | SearchFailure::Index(e) => f.write_str(e),
+            SearchFailure::Ranking(e) | SearchFailure::Index(e) | SearchFailure::OtherShape(e) => {
+                f.write_str(e)
+            }
         }
     }
 }
 
-fn index(e: impl std::fmt::Display) -> SearchFailure {
-    SearchFailure::Index(e.to_string())
+fn index(e: datalib_core::repo::RepoError) -> SearchFailure {
+    match e {
+        datalib_core::repo::RepoError::OtherShape(refused) => {
+            SearchFailure::OtherShape(refused.to_string())
+        }
+        e => SearchFailure::Index(e.to_string()),
+    }
 }
 
 #[derive(Default)]
@@ -1103,7 +1119,11 @@ async fn fused_ranking(s: &Index, parsed: &ParsedQuery) -> Result<Answer, Search
     let mut part = |name: &str, answer: Result<Ranking, SearchFailure>| match answer {
         Ok(ranking) => ranking,
         Err(e) => {
-            tracing::error!(part = name, error = %e, "part of a search could not answer");
+            if matches!(e, SearchFailure::OtherShape(_)) {
+                tracing::info!(part = name, error = %e, "part of a search was refused: the grid index is in another shape");
+            } else {
+                tracing::error!(part = name, error = %e, "part of a search could not answer");
+            }
             failed.get_or_insert(e);
             Vec::new()
         }
@@ -1116,7 +1136,9 @@ async fn fused_ranking(s: &Index, parsed: &ParsedQuery) -> Result<Answer, Search
     let rankings: [Ranking; 3] = [words, text, pictures];
     let partial = match failed {
         Some(failure) if rankings.iter().all(Vec::is_empty) => return Err(failure),
-        Some(SearchFailure::Index(e)) => return Err(SearchFailure::Index(e)),
+        Some(failure @ (SearchFailure::Index(_) | SearchFailure::OtherShape(_))) => {
+            return Err(failure)
+        }
         Some(failure) => Some(format!(
             "Part of this search could not answer, so results may be missing: {failure}"
         )),
@@ -1602,31 +1624,23 @@ struct SaidBody {
 
 /// `{said: {<target>: [{kind, value, source_id}]}}`: what the sources said
 /// of each target that a person's annotations say too, their labels,
-/// keywords, stars and pick (`source_said`), for a document, a message
-/// or a photo; nothing for anything else, which no source annotates.
+/// keywords, stars and pick (`source_said`), for a node (a document, a
+/// message) or a photo; nothing for anything else, which no source
+/// annotates.
 async fn said_by_sources(
     State(s): State<Index>,
     Json(body): Json<SaidBody>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let mut out = serde_json::Map::new();
     for t in &body.targets {
-        let (documents, rows): (Vec<String>, Vec<String>) = match datalib_uri::Name::parse(t) {
-            Some(datalib_uri::Name::Doc {
-                page,
-                section: None,
-            }) => (vec![page], Vec::new()),
-            Some(datalib_uri::Name::Doc {
-                section: Some(section),
-                ..
-            }) => (Vec::new(), vec![section]),
-            Some(datalib_uri::Name::Photo { id }) => (Vec::new(), vec![id]),
-            _ => (Vec::new(), Vec::new()),
+        let node = match datalib_uri::Name::parse(t) {
+            Some(datalib_uri::Name::Node { id } | datalib_uri::Name::Photo { id }) => id,
+            _ => {
+                out.insert(t.clone(), serde_json::json!([]));
+                continue;
+            }
         };
-        if documents.is_empty() && rows.is_empty() {
-            out.insert(t.clone(), serde_json::json!([]));
-            continue;
-        }
-        match s.repo.said_by_sources(&documents, &rows).await {
+        match s.repo.said_by_sources(&[node]).await {
             Ok(said) => {
                 out.insert(t.clone(), serde_json::json!(said));
             }
@@ -1745,16 +1759,9 @@ async fn with_said(
             let mut rows = SaidRows::default();
             for t in targets {
                 match datalib_uri::Name::parse(t) {
-                    Some(datalib_uri::Name::Doc {
-                        page,
-                        section: None,
-                    }) => rows.documents.push(page),
-                    Some(datalib_uri::Name::Doc {
-                        section: Some(section),
-                        ..
-                    }) => rows.rows.push(section),
-                    Some(datalib_uri::Name::Photo { id }) => rows.rows.push(id),
-                    Some(datalib_uri::Name::Node { id }) => rows.places.push(id),
+                    Some(datalib_uri::Name::Node { id } | datalib_uri::Name::Photo { id }) => {
+                        rows.nodes.push(id)
+                    }
                     Some(datalib_uri::Name::Contact { id }) => rows
                         .handles
                         .extend(reach.get(&id).into_iter().flatten().cloned()),
@@ -3156,8 +3163,23 @@ mod tests {
     #[tokio::test]
     async fn me_on_an_index_in_another_shape_says_what_to_run() {
         let tmp = tempfile::tempdir().unwrap();
-        mail(tmp.path()).await;
-        let path = datalib_runtime::layout::grid_index_db(tmp.path());
+        index_in_another_shape(tmp.path()).await;
+        let s = index_over(tmp.path()).await;
+        let r = search(&s, "from:me", None, 10, None).await;
+        assert!(r.rows.is_empty());
+        let step = "unified_grid_and_search_index/unified_grid_and_search_index";
+        assert!(
+            r.refused.iter().any(|why| why.contains(step)),
+            "{:?}",
+            r.refused
+        );
+    }
+
+    /// A grid index as an older build left it, the way an upgrade finds it
+    /// until the index step has built it again.
+    async fn index_in_another_shape(root: &std::path::Path) {
+        mail(root).await;
+        let path = datalib_runtime::layout::grid_index_db(root);
         use sqlx::{ConnectOptions, Connection};
         let mut conn = sqlx::sqlite::SqliteConnectOptions::new()
             .filename(datalib_runtime::plain_sqlite::uri(&path))
@@ -3170,15 +3192,103 @@ mod tests {
             .await
             .unwrap();
         conn.close().await.unwrap();
+    }
+
+    /// The level of every line logged on this thread while the guard lives.
+    struct Levels(Arc<std::sync::Mutex<Vec<tracing::Level>>>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Levels {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            self.0.lock().unwrap().push(*event.metadata().level());
+        }
+    }
+
+    fn record_levels() -> (
+        Arc<std::sync::Mutex<Vec<tracing::Level>>>,
+        tracing::subscriber::DefaultGuard,
+    ) {
+        use tracing_subscriber::layer::SubscriberExt;
+        let levels = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::registry().with(Levels(levels.clone()));
+        (levels, tracing::subscriber::set_default(subscriber))
+    }
+
+    fn worst(levels: &std::sync::Mutex<Vec<tracing::Level>>) -> Option<tracing::Level> {
+        // `Level` orders by verbosity: ERROR is the least.
+        levels.lock().unwrap().iter().min().copied()
+    }
+
+    /// While an upgrade rebuilds the grid index, the Library tree's reads
+    /// of it answered 500 and the UI logged each as an error. Each Library
+    /// route answers 503, says why, and logs it at `info`.
+    #[tokio::test]
+    async fn the_library_refuses_an_index_in_another_shape_with_a_503() {
+        let tmp = tempfile::tempdir().unwrap();
+        index_in_another_shape(tmp.path()).await;
         let s = index_over(tmp.path()).await;
-        let r = search(&s, "from:me", None, 10, None).await;
-        assert!(r.rows.is_empty());
+        let (levels, _guard) = record_levels();
+        let params = |node: String| -> library::Params {
+            serde_json::from_value(serde_json::json!({ "node": node })).unwrap()
+        };
+        let data = || params(datalib_uri::library::Area::Data.name().write());
+        let doc = || params("datalib:node/0b9f5a52-3e0f-4c5e-9d3a-1f6c1f6a7b10".to_string());
+        let step = "unified_grid_and_search_index/unified_grid_and_search_index";
+        let (status, why) = library::handler(State(s.clone()), Query(data()))
+            .await
+            .unwrap_err();
+        assert_eq!(status, axum::http::StatusCode::SERVICE_UNAVAILABLE);
+        assert!(
+            why.0["error"].as_str().unwrap().contains(step),
+            "{:?}",
+            why.0
+        );
+        for (route, answer) in [
+            (
+                "node",
+                library::node_handler(State(s.clone()), Query(doc()))
+                    .await
+                    .map(|_| ()),
+            ),
+            (
+                "path",
+                library::path_handler(State(s.clone()), Query(doc()))
+                    .await
+                    .map(|_| ()),
+            ),
+        ] {
+            let (status, why) = answer.unwrap_err();
+            assert_eq!(
+                status,
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                "{route}: {:?}",
+                why.0
+            );
+        }
+        assert_eq!(worst(&levels), Some(tracing::Level::INFO));
+    }
+
+    /// A structured search over an index in another shape says so in its
+    /// `errors`, as it did, and logs it at `info`, not as a failed search.
+    #[tokio::test]
+    async fn a_structured_search_of_an_index_in_another_shape_is_logged_at_info() {
+        let tmp = tempfile::tempdir().unwrap();
+        index_in_another_shape(tmp.path()).await;
+        let s = index_over(tmp.path()).await;
+        let (levels, _guard) = record_levels();
+        let r = search(&s, "", None, 10, None).await;
         let step = "unified_grid_and_search_index/unified_grid_and_search_index";
         assert!(
-            r.refused.iter().any(|why| why.contains(step)),
+            r.errors
+                .iter()
+                .any(|e| e.starts_with("structured search:") && e.contains(step)),
             "{:?}",
-            r.refused
+            r.errors
         );
+        assert_eq!(worst(&levels), Some(tracing::Level::INFO));
     }
 
     /// Each person key reads the search terms in its role: a handle by its

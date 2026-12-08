@@ -169,6 +169,7 @@ pub(super) async fn warm_once(s: &Index) -> Warming {
         };
         match meaning_ranking(s, &parsed).await {
             Ok(_) | Err(SearchFailure::NoIndex) => {}
+            Err(SearchFailure::OtherShape(why)) => return Warming::Refused(why),
             Err(SearchFailure::Ranking(error) | SearchFailure::Index(error)) => {
                 return Warming::Failed { query, error };
             }

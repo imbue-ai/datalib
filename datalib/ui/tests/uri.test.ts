@@ -3,7 +3,6 @@ import {
   parseAnnotation,
   parseApplet,
   parseContact,
-  parseDoc,
   parseFile,
   parseHandle,
   parseGroup,
@@ -19,11 +18,9 @@ import {
   splitLibrary,
   titleSlug,
   withLibrary,
-  writeDoc,
   writeFile,
   writeNode,
   writePhoto,
-  type DocName,
 } from "../src/uri";
 import fixtures from "./uri-fixtures.json";
 
@@ -33,7 +30,6 @@ import fixtures from "./uri-fixtures.json";
 type Fixture = {
   name: string;
   link: string;
-  doc: DocName | null;
   title?: string;
   photo?: string;
   node?: string;
@@ -51,9 +47,6 @@ describe("datalib names", () => {
   for (const f of fixtures as Fixture[]) {
     const split = splitLibrary(f.link);
     const name = split?.name ?? "";
-    it(`reads ${f.name}`, () => {
-      expect(parseDoc(name)).toEqual(f.doc);
-    });
     it(`reads ${f.name} as a photo or not`, () => {
       expect(parsePhoto(name)).toEqual(f.photo ?? null);
     });
@@ -90,7 +83,6 @@ describe("datalib names", () => {
       }
     }
     if (
-      f.doc ||
       f.photo ||
       f.node ||
       f.group ||
@@ -105,12 +97,6 @@ describe("datalib names", () => {
         expect(split?.library ?? null).toEqual(f.library ?? null);
       });
     }
-    if (f.doc) {
-      const doc = f.doc;
-      it(`writes ${f.name}`, () => {
-        expect(inLibrary(writeDoc(doc, f.title))).toBe(f.link);
-      });
-    }
     if (f.photo) {
       const photo = f.photo;
       it(`writes ${f.name}`, () => {
@@ -120,16 +106,15 @@ describe("datalib names", () => {
     if (f.node) {
       const node = f.node;
       it(`writes ${f.name}`, () => {
-        expect(inLibrary(writeNode(node))).toBe(f.link);
+        expect(inLibrary(writeNode(node, f.title))).toBe(f.link);
       });
     }
   }
 
   /// A reader that has not split the library off refuses the link
-  /// rather than reading the library's uuid as the page's.
+  /// rather than reading the library's uuid as the node's.
   it("a name reader refuses a link that carries a library", () => {
-    const link = withLibrary(writeDoc({ page: PAGE, section: null }), LIB);
-    expect(parseDoc(link)).toBeNull();
+    expect(parseNode(withLibrary(writeNode(PAGE, "Ten Forward"), LIB))).toBeNull();
     expect(parseNode(withLibrary(writeNode(PAGE), LIB))).toBeNull();
   });
 

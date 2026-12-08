@@ -9,7 +9,7 @@ fn riker() -> String {
 }
 
 fn thread() -> String {
-    format!("datalib:doc/{THREAD}")
+    format!("datalib:node/{THREAD}")
 }
 
 fn named(name: &str) -> LabelRef {
@@ -480,4 +480,78 @@ fn a_target_is_kept_in_one_spelling() {
     assert_eq!(target_name(&riker()), Some(riker()));
     assert_eq!(target_name("datalib:contact/riker"), None);
     assert_eq!(target_name("riker"), None);
+}
+
+/// Rung 1: a store holding `datalib:doc` targets opens with each moved to
+/// its node. Where the node already held a rating or a filing under the
+/// same label, one stays: a person's over an agent's, then the newer.
+/// Comments are all kept.
+#[tokio::test]
+async fn doc_targets_become_their_nodes_and_a_slot_keeps_one() {
+    const PART: &str = "7d000000-0000-4000-8000-000000000002";
+    let root = tempfile::tempdir().unwrap();
+    let doc = format!("datalib:doc/{THREAD}");
+    let part = format!("datalib:doc/{THREAD}#{PART}");
+    let bookmarks = "b0000000-0000-4000-8000-000000000001";
+    let row = |uuid: &str, kind, target: &str, value, how, at: &str| AnnotationRow {
+        annotation_uuid: uuid.to_string(),
+        kind,
+        target: target.to_string(),
+        shown_as: None,
+        label_uuid: (kind == AnnotationKind::Filing).then(|| bookmarks.to_string()),
+        value,
+        text: (kind == AnnotationKind::Comment).then(|| format!("said at {at}")),
+        decided_how: how,
+        agent: (how == DecidedHow::Agent).then(|| "test".to_string()),
+        reason: None,
+        confidence: None,
+        run: None,
+        decided_at_utc: at.to_string(),
+        reviewed_at_utc: None,
+        edited_at_utc: None,
+        tz_offset: "+00:00".to_string(),
+    };
+    use AnnotationKind::{Comment, Filing, Pick, Rating};
+    use DecidedHow::{Agent, Manual};
+    let before = [
+        row("r-doc", Rating, &doc, Some(4), Manual, "2026-01-01"),
+        row("r-node", Rating, &thread(), Some(2), Agent, "2026-02-01"),
+        row("f-doc", Filing, &doc, Some(1), Manual, "2026-01-01"),
+        row("f-node", Filing, &thread(), Some(0), Manual, "2026-03-01"),
+        row("p-part", Pick, &part, Some(1), Manual, "2026-01-01"),
+        row("c-doc", Comment, &doc, None, Manual, "2026-01-01"),
+        row("c-node", Comment, &thread(), None, Manual, "2026-02-01"),
+    ];
+    let path = store_path(root.path());
+    let pool = doltlite_raw::open_curated(&path, DDL, StoreKind::Annotations, &LADDER[..0])
+        .await
+        .unwrap();
+    for r in &before {
+        upsert_row(&pool, r).await.unwrap();
+    }
+    doltlite_raw::commit_run(&pool, "annotations before rung 1")
+        .await
+        .unwrap();
+    pool.close().await;
+
+    let store = Store::open(root.path()).await.unwrap();
+    let mut after: Vec<(String, String, Option<i64>)> = all_rows_in(&store.pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.annotation_uuid, r.target, r.value))
+        .collect();
+    after.sort();
+    store.close().await;
+    let node = |id: &str| format!("datalib:node/{id}");
+    assert_eq!(
+        after,
+        [
+            ("c-doc".to_string(), node(THREAD), None),
+            ("c-node".to_string(), node(THREAD), None),
+            ("f-node".to_string(), node(THREAD), Some(0)),
+            ("p-part".to_string(), node(PART), Some(1)),
+            ("r-doc".to_string(), node(THREAD), Some(4)),
+        ]
+    );
 }

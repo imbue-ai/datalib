@@ -32,7 +32,7 @@ expression: dump
     {
       "key": "schema_version",
       "tz_offset": "[redacted]",
-      "value": "0",
+      "value": "1",
       "written_at_utc": "[redacted]"
     },
     {

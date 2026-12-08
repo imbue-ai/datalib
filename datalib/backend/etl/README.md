@@ -654,7 +654,11 @@ saying why. So either clears every store-wide cursor
 that it did; the next run walks from the start, and the tables that kept
 their rows absorb it as no-op upserts. Per-row state — an address
 book's sync token, a sidecar's `held_version` — lives on the table that
-holds it and goes with it.
+holds it and goes with it. A value a download works out once and keeps
+for good is not a cursor and does not go in `sync_scope_state`: it goes
+in a table of the source's own, which a schema change leaves alone
+(Garmin's `garmin_kept_values`, its default window and the record of a
+one-time repair).
 
 Not checked: a table in the file that no DDL declares. The mirror
 engine writes exactly such tables, so "undeclared" is normal in a store

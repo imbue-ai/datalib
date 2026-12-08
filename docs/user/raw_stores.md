@@ -296,11 +296,14 @@ fresh is the mirror?".
 
 The download's own markers, one per scope it names. A marker is one of
 two kinds, never both: upstream's own token, or a time Datalib took.
+Every row is a cursor, and all of them are deleted when a build adds
+or recreates a table in the store, so the next run walks from the
+start.
 
 | column | what it holds |
 |---|---|
 | `scope` | what the marker is for, in the download's own spelling |
-| `token` | upstream's value, exactly as given: a JMAP state, a Gmail history id, a Google sync token, the labels a book was listed under, a marker such as Garmin's `done` or its first day |
+| `token` | upstream's value, exactly as given: a JMAP state, a Gmail history id, a Google sync token; or the labels a Google address book's sync token was taken under, which goes with that token |
 | `last_seen_at_utc` | a time Datalib took, in UTC: when a listing was last read whole, or the earliest day a Gmail listing reached |
 | `tz_offset` | that time's offset |
 
@@ -3818,7 +3821,7 @@ the store.
 Days of a metric that have settled (more than `refresh_days`, 7 by
 default, ago) but are not held at their settle date. `:since` is the
 window's start: the config's `since`, else the value of
-`garmin:default_since` in `sync_scope_state`. Days within the last week
+`default_since` in `garmin_kept_values`. Days within the last week
 are re-fetched every run anyway. The boundary day can differ by one
 from the run's, which uses the local date:
 
@@ -3964,6 +3967,16 @@ every run and pruned to them.
 | `payload` | the entry, JSONB |
 | `kind` | `personal_records`, `gear`, `badges`, `workouts` or `goals` (active goals only) |
 | `upstream_id` | Garmin's id for it: `id`, `gearPk` or `uuid`, `badgeId` or `badgeUuid`, `workoutId`, `id` or `goalId` |
+
+### `garmin_kept_values`
+
+What the download works out once and keeps for good, one row each.
+Unlike `sync_scope_state`, a schema change leaves these alone.
+
+| column | what it holds |
+|---|---|
+| `name` | `default_since`, or `shared_hash_repair:<table>` |
+| `value` | for `default_since`, the window's first day (`YYYY-MM-DD`) when the config sets no `since`: a year before the first run. For `shared_hash_repair:garmin_activity_files` or `…:garmin_wellness_files`, `done`: the file edges an earlier build gave another record's hash have been cleared once, to be fetched again |
 
 ### `coverage`
 

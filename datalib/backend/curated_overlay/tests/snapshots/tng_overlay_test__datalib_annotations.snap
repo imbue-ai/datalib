@@ -32,7 +32,7 @@ expression: dump
     {
       "key": "schema_version",
       "tz_offset": "[redacted]",
-      "value": "0",
+      "value": "1",
       "written_at_utc": "[redacted]"
     },
     {
@@ -51,7 +51,7 @@ expression: dump
   "annotations": [
     {
       "agent": "tng-curator",
-      "annotation_uuid": "[filing in [label Captain's orders (Datalib) › First contact (Datalib)] on datalib:doc/00000000-0000-8119-8c96-61dfdcca24d4]",
+      "annotation_uuid": "[filing in [label Captain's orders (Datalib) › First contact (Datalib)] on datalib:node/00000000-0000-8119-8c96-61dfdcca24d4]",
       "confidence": 0.7,
       "decided_at_utc": "[redacted]",
       "decided_how": "agent",
@@ -62,7 +62,7 @@ expression: dump
       "reviewed_at_utc": null,
       "run": "tng-annotations",
       "shown_as": null,
-      "target": "datalib:doc/00000000-0000-8119-8c96-61dfdcca24d4",
+      "target": "datalib:node/00000000-0000-8119-8c96-61dfdcca24d4",
       "text": null,
       "tz_offset": "[redacted]",
       "value": 1
@@ -123,7 +123,7 @@ expression: dump
     },
     {
       "agent": "tng-curator",
-      "annotation_uuid": "[rating on datalib:doc/00000000-0000-85ec-8481-370bffc3afe9]",
+      "annotation_uuid": "[rating on datalib:node/00000000-0000-85ec-8481-370bffc3afe9]",
       "confidence": 0.5,
       "decided_at_utc": "[redacted]",
       "decided_how": "agent",
@@ -134,14 +134,14 @@ expression: dump
       "reviewed_at_utc": null,
       "run": "tng-annotations",
       "shown_as": null,
-      "target": "datalib:doc/00000000-0000-85ec-8481-370bffc3afe9",
+      "target": "datalib:node/00000000-0000-85ec-8481-370bffc3afe9",
       "text": null,
       "tz_offset": "[redacted]",
       "value": 4
     },
     {
       "agent": null,
-      "annotation_uuid": "[comment on datalib:annotation/[comment on datalib:doc/00000000-0000-89ac-8ef1-ba5e79d09b76]]",
+      "annotation_uuid": "[comment on datalib:annotation/[comment on datalib:node/00000000-0000-89ac-8ef1-ba5e79d09b76]]",
       "confidence": null,
       "decided_at_utc": "[redacted]",
       "decided_how": "manual",
@@ -152,14 +152,14 @@ expression: dump
       "reviewed_at_utc": "[redacted]",
       "run": null,
       "shown_as": null,
-      "target": "datalib:annotation/[comment on datalib:doc/00000000-0000-89ac-8ef1-ba5e79d09b76]",
+      "target": "datalib:annotation/[comment on datalib:node/00000000-0000-89ac-8ef1-ba5e79d09b76]",
       "text": "Aye, Captain.",
       "tz_offset": "[redacted]",
       "value": null
     },
     {
       "agent": null,
-      "annotation_uuid": "[comment on datalib:doc/00000000-0000-86d5-851e-a6d36ec0864a]",
+      "annotation_uuid": "[comment on datalib:node/00000000-0000-86d5-851e-a6d36ec0864a]",
       "confidence": null,
       "decided_at_utc": "[redacted]",
       "decided_how": "manual",
@@ -170,14 +170,14 @@ expression: dump
       "reviewed_at_utc": "[redacted]",
       "run": null,
       "shown_as": null,
-      "target": "datalib:doc/00000000-0000-86d5-851e-a6d36ec0864a",
+      "target": "datalib:node/00000000-0000-86d5-851e-a6d36ec0864a",
       "text": "Read before every shift.",
       "tz_offset": "[redacted]",
       "value": null
     },
     {
       "agent": null,
-      "annotation_uuid": "[comment on datalib:doc/00000000-0000-89ac-8ef1-ba5e79d09b76]",
+      "annotation_uuid": "[comment on datalib:node/00000000-0000-89ac-8ef1-ba5e79d09b76]",
       "confidence": null,
       "decided_at_utc": "[redacted]",
       "decided_how": "manual",
@@ -188,14 +188,14 @@ expression: dump
       "reviewed_at_utc": "[redacted]",
       "run": null,
       "shown_as": null,
-      "target": "datalib:doc/00000000-0000-89ac-8ef1-ba5e79d09b76",
+      "target": "datalib:node/00000000-0000-89ac-8ef1-ba5e79d09b76",
       "text": "Make it so.",
       "tz_offset": "[redacted]",
       "value": null
     },
     {
       "agent": null,
-      "annotation_uuid": "[filing in [label Bookmarks] on datalib:doc/00000000-0000-86d5-851e-a6d36ec0864a]",
+      "annotation_uuid": "[filing in [label Bookmarks] on datalib:node/00000000-0000-86d5-851e-a6d36ec0864a]",
       "confidence": null,
       "decided_at_utc": "[redacted]",
       "decided_how": "manual",
@@ -206,14 +206,14 @@ expression: dump
       "reviewed_at_utc": "[redacted]",
       "run": null,
       "shown_as": null,
-      "target": "datalib:doc/00000000-0000-86d5-851e-a6d36ec0864a",
+      "target": "datalib:node/00000000-0000-86d5-851e-a6d36ec0864a",
       "text": null,
       "tz_offset": "[redacted]",
       "value": 1
     },
     {
       "agent": null,
-      "annotation_uuid": "[filing in [label Bookmarks] on datalib:doc/00000000-0000-89ac-8ef1-ba5e79d09b76]",
+      "annotation_uuid": "[filing in [label Bookmarks] on datalib:node/00000000-0000-89ac-8ef1-ba5e79d09b76]",
       "confidence": null,
       "decided_at_utc": "[redacted]",
       "decided_how": "manual",
@@ -224,7 +224,7 @@ expression: dump
       "reviewed_at_utc": "[redacted]",
       "run": null,
       "shown_as": null,
-      "target": "datalib:doc/00000000-0000-89ac-8ef1-ba5e79d09b76",
+      "target": "datalib:node/00000000-0000-89ac-8ef1-ba5e79d09b76",
       "text": null,
       "tz_offset": "[redacted]",
       "value": 1
@@ -249,7 +249,7 @@ expression: dump
     },
     {
       "agent": null,
-      "annotation_uuid": "[filing in [label Captain's orders (Datalib) › First contact (Datalib)] on datalib:doc/00000000-0000-85ec-8481-370bffc3afe9]",
+      "annotation_uuid": "[filing in [label Captain's orders (Datalib) › First contact (Datalib)] on datalib:node/00000000-0000-85ec-8481-370bffc3afe9]",
       "confidence": null,
       "decided_at_utc": "[redacted]",
       "decided_how": "manual",
@@ -260,14 +260,14 @@ expression: dump
       "reviewed_at_utc": "[redacted]",
       "run": null,
       "shown_as": null,
-      "target": "datalib:doc/00000000-0000-85ec-8481-370bffc3afe9",
+      "target": "datalib:node/00000000-0000-85ec-8481-370bffc3afe9",
       "text": null,
       "tz_offset": "[redacted]",
       "value": 1
     },
     {
       "agent": null,
-      "annotation_uuid": "[filing in [label Captain's orders (Datalib) › First contact (Datalib)] on datalib:doc/00000000-0000-89ac-8ef1-ba5e79d09b76]",
+      "annotation_uuid": "[filing in [label Captain's orders (Datalib) › First contact (Datalib)] on datalib:node/00000000-0000-89ac-8ef1-ba5e79d09b76]",
       "confidence": null,
       "decided_at_utc": "[redacted]",
       "decided_how": "manual",
@@ -278,7 +278,7 @@ expression: dump
       "reviewed_at_utc": "[redacted]",
       "run": null,
       "shown_as": null,
-      "target": "datalib:doc/00000000-0000-89ac-8ef1-ba5e79d09b76",
+      "target": "datalib:node/00000000-0000-89ac-8ef1-ba5e79d09b76",
       "text": null,
       "tz_offset": "[redacted]",
       "value": 1
@@ -303,7 +303,7 @@ expression: dump
     },
     {
       "agent": null,
-      "annotation_uuid": "[filing in [label Engineering (Datalib)] on datalib:doc/00000000-0000-86d5-851e-a6d36ec0864a]",
+      "annotation_uuid": "[filing in [label Engineering (Datalib)] on datalib:node/00000000-0000-86d5-851e-a6d36ec0864a]",
       "confidence": null,
       "decided_at_utc": "[redacted]",
       "decided_how": "manual",
@@ -314,14 +314,14 @@ expression: dump
       "reviewed_at_utc": "[redacted]",
       "run": null,
       "shown_as": null,
-      "target": "datalib:doc/00000000-0000-86d5-851e-a6d36ec0864a",
+      "target": "datalib:node/00000000-0000-86d5-851e-a6d36ec0864a",
       "text": null,
       "tz_offset": "[redacted]",
       "value": 1
     },
     {
       "agent": null,
-      "annotation_uuid": "[filing in [label Engineering (Datalib)] on datalib:doc/0b75bad4-fe00-82b8-ab37-5a103480b51c]",
+      "annotation_uuid": "[filing in [label Engineering (Datalib)] on datalib:node/0b75bad4-fe00-82b8-ab37-5a103480b51c]",
       "confidence": null,
       "decided_at_utc": "[redacted]",
       "decided_how": "manual",
@@ -332,7 +332,7 @@ expression: dump
       "reviewed_at_utc": "[redacted]",
       "run": null,
       "shown_as": null,
-      "target": "datalib:doc/0b75bad4-fe00-82b8-ab37-5a103480b51c",
+      "target": "datalib:node/0b75bad4-fe00-82b8-ab37-5a103480b51c",
       "text": null,
       "tz_offset": "[redacted]",
       "value": 1
@@ -483,7 +483,7 @@ expression: dump
     },
     {
       "agent": null,
-      "annotation_uuid": "[pick on datalib:doc/00000000-0000-8119-8c96-61dfdcca24d4]",
+      "annotation_uuid": "[pick on datalib:node/00000000-0000-8119-8c96-61dfdcca24d4]",
       "confidence": null,
       "decided_at_utc": "[redacted]",
       "decided_how": "manual",
@@ -494,14 +494,14 @@ expression: dump
       "reviewed_at_utc": "[redacted]",
       "run": null,
       "shown_as": null,
-      "target": "datalib:doc/00000000-0000-8119-8c96-61dfdcca24d4",
+      "target": "datalib:node/00000000-0000-8119-8c96-61dfdcca24d4",
       "text": null,
       "tz_offset": "[redacted]",
       "value": -1
     },
     {
       "agent": null,
-      "annotation_uuid": "[pick on datalib:doc/00000000-0000-89ac-8ef1-ba5e79d09b76]",
+      "annotation_uuid": "[pick on datalib:node/00000000-0000-89ac-8ef1-ba5e79d09b76]",
       "confidence": null,
       "decided_at_utc": "[redacted]",
       "decided_how": "manual",
@@ -512,14 +512,14 @@ expression: dump
       "reviewed_at_utc": "[redacted]",
       "run": null,
       "shown_as": null,
-      "target": "datalib:doc/00000000-0000-89ac-8ef1-ba5e79d09b76",
+      "target": "datalib:node/00000000-0000-89ac-8ef1-ba5e79d09b76",
       "text": null,
       "tz_offset": "[redacted]",
       "value": 1
     },
     {
       "agent": null,
-      "annotation_uuid": "[rating on datalib:doc/00000000-0000-8119-8c96-61dfdcca24d4]",
+      "annotation_uuid": "[rating on datalib:node/00000000-0000-8119-8c96-61dfdcca24d4]",
       "confidence": null,
       "decided_at_utc": "[redacted]",
       "decided_how": "manual",
@@ -530,14 +530,14 @@ expression: dump
       "reviewed_at_utc": "[redacted]",
       "run": null,
       "shown_as": null,
-      "target": "datalib:doc/00000000-0000-8119-8c96-61dfdcca24d4",
+      "target": "datalib:node/00000000-0000-8119-8c96-61dfdcca24d4",
       "text": null,
       "tz_offset": "[redacted]",
       "value": 3
     },
     {
       "agent": null,
-      "annotation_uuid": "[rating on datalib:doc/00000000-0000-86d5-851e-a6d36ec0864a]",
+      "annotation_uuid": "[rating on datalib:node/00000000-0000-86d5-851e-a6d36ec0864a]",
       "confidence": null,
       "decided_at_utc": "[redacted]",
       "decided_how": "manual",
@@ -548,14 +548,14 @@ expression: dump
       "reviewed_at_utc": "[redacted]",
       "run": null,
       "shown_as": null,
-      "target": "datalib:doc/00000000-0000-86d5-851e-a6d36ec0864a",
+      "target": "datalib:node/00000000-0000-86d5-851e-a6d36ec0864a",
       "text": null,
       "tz_offset": "[redacted]",
       "value": 4
     },
     {
       "agent": null,
-      "annotation_uuid": "[rating on datalib:doc/00000000-0000-89ac-8ef1-ba5e79d09b76]",
+      "annotation_uuid": "[rating on datalib:node/00000000-0000-89ac-8ef1-ba5e79d09b76]",
       "confidence": null,
       "decided_at_utc": "[redacted]",
       "decided_how": "manual",
@@ -566,14 +566,14 @@ expression: dump
       "reviewed_at_utc": "[redacted]",
       "run": null,
       "shown_as": null,
-      "target": "datalib:doc/00000000-0000-89ac-8ef1-ba5e79d09b76",
+      "target": "datalib:node/00000000-0000-89ac-8ef1-ba5e79d09b76",
       "text": null,
       "tz_offset": "[redacted]",
       "value": 5
     },
     {
       "agent": null,
-      "annotation_uuid": "[rating on datalib:doc/0b75bad4-fe00-82b8-ab37-5a103480b51c]",
+      "annotation_uuid": "[rating on datalib:node/0b75bad4-fe00-82b8-ab37-5a103480b51c]",
       "confidence": null,
       "decided_at_utc": "[redacted]",
       "decided_how": "manual",
@@ -584,7 +584,7 @@ expression: dump
       "reviewed_at_utc": "[redacted]",
       "run": null,
       "shown_as": null,
-      "target": "datalib:doc/0b75bad4-fe00-82b8-ab37-5a103480b51c",
+      "target": "datalib:node/0b75bad4-fe00-82b8-ab37-5a103480b51c",
       "text": null,
       "tz_offset": "[redacted]",
       "value": 2

@@ -403,9 +403,17 @@ impl Fakes {
         }
     }
 
-    /// Marks the phase every request from now on is logged in.
+    /// Marks the phase every request from now on is logged in, with no
+    /// service faulted in it.
     pub fn mark_phase(&self, name: &str) -> Result<()> {
-        let body = serde_json::json!({"name": name}).to_string();
+        self.mark_phase_with_faults(name, &serde_json::json!({}))
+    }
+
+    /// Marks a phase in which each service `faults` names misbehaves on the
+    /// schedule given there, counted from this mark. The next mark replaces
+    /// every schedule.
+    pub fn mark_phase_with_faults(&self, name: &str, faults: &Value) -> Result<()> {
+        let body = serde_json::json!({"name": name, "faults": faults}).to_string();
         let text = curl(&[
             "-X",
             "POST",

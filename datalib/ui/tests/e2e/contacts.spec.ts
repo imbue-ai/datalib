@@ -471,7 +471,7 @@ test("what you say about a document is found by search at once", async ({ page, 
   const found = (await (
     await request.get("/applet/unified_grid_and_search_index/search?q=is:document&limit=1")
   ).json()) as { rows: { uuid: string }[] };
-  const doc = `datalib:doc/${found.rows[0]!.uuid}`;
+  const doc = `datalib:node/${found.rows[0]!.uuid}`;
   await page.goto(
     "/" + encodeURIComponent(`annotationsView(${JSON.stringify({ target: doc, name: "a log" })})`),
   );
@@ -499,7 +499,7 @@ test("what you say about a document is found by search at once", async ({ page, 
       `/applet/unified_grid_and_search_index/search?q=${encodeURIComponent(q)}&limit=1000`,
     );
     const rows = ((await r.json()) as { rows: { document_uuid: string | null }[] }).rows;
-    return rows.some((x) => `datalib:doc/${x.document_uuid}` === doc);
+    return rows.some((x) => `datalib:node/${x.document_uuid}` === doc);
   };
   expect(await finds(`label:"${label}"`)).toBe(true);
   expect(await finds("rating:4")).toBe(true);

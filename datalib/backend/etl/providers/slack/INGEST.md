@@ -157,6 +157,32 @@ walk cut off). The marker is dropped the first time a listing shows
 the channel open again; from then on the usual rules walk it, and if
 Slack archives it again, what was posted in between is read once more.
 
+### A channel the config stops covering
+
+A channel the run has been mirroring can stop matching what the config
+walks between two syncs, in two ways:
+
+1. Slack archives it, and `archived` is off.
+2. The account leaves it, and `all_channels` is off, so only channels
+   the account is a member of are walked.
+
+The next run's listing records the change (`is_archived`, `is_member`),
+keeps what the copy holds of the channel, and does not walk it again.
+So what was posted in it after the last sync and before the change is
+never mirrored. For a channel the account left, that includes what was
+posted while the account could still read it.
+`a_channel_archived_between_syncs_is_marked_and_its_last_messages_are_not_read`
+and `a_channel_the_account_left_keeps_its_copy_and_is_no_longer_walked`
+in `datalib/backend/etl/fake_services/` hold the run to this.
+
+**This is intended.** The config says which channels to read now, and a
+channel that no longer matches it is not read, even to finish what was
+posted before the change. The alternative would be one last walk of
+such a channel, up to the change: the read an archived channel gets
+when `archived` is on (above). For a channel the account left it could
+not always work anyway, since Slack stops serving a private channel's
+history to an account that left it.
+
 ### Which conversations a run walks
 
 Asking a conversation's history whether it has anything new costs a
@@ -522,10 +548,15 @@ as they go: they write a few small pages each.
 
 ## Noticing a deleted message
 
-Slack never tells us a message was deleted. There is no tombstone and no
-"what changed since" endpoint — a deleted message just stops appearing in
-`conversations.history`. The only way to see one go is to re-ask for a
-stretch of history we already mirrored and compare.
+Slack never tells us a message was deleted. There is no "what changed
+since" endpoint — a deleted message just stops appearing in
+`conversations.history`. The one exception is a thread root that had
+replies: Slack leaves a tombstone in its place, a message at the same
+`ts` from `USLACKBOT` with subtype `tombstone` and text "This message
+was deleted.", still heading the thread. Re-reading the root stores the
+tombstone over our copy of it, and the replies stay. Otherwise the only
+way to see a message go is to re-ask for a stretch of history we already
+mirrored and compare.
 
 We do that in two places. Outside them, a deletion is invisible to us,
 and that is worth knowing before you rely on it.
@@ -587,6 +618,14 @@ read again once history lists the root again: inside the refresh window,
 at its next re-read. Outside the window nothing lists the root, and the
 reply search looks only for replies newer than the stored
 `latest_reply`, so there too it waits for the next post.
+
+Deleting a thread's **only** reply is not noticed at all. The root then
+heads no thread: history lists it with no `reply_count` and no
+`latest_reply`, and only roots that count a reply are owed
+(`threads_listed` in `ingest/db.rs`), so the thread is never read again
+and the deleted reply stays in our copy
+(`a_threads_only_reply_deleted_upstream_stays_in_the_copy` in
+`datalib/backend/etl/fake_services/`).
 
 ### A page that claims more and gives no cursor
 
