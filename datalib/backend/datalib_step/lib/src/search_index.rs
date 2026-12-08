@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use datalib_embedder::{Device, Embedder};
-use datalib_etl::progress::Progress;
+use datalib_etl::progress::{Progress, RunBar};
 use datalib_etl::stop::StopFlag;
 use datalib_etl_render::indexed_markdown::{self, IndexedMarkdownStore};
 use datalib_runtime::layout;
@@ -314,15 +314,19 @@ async fn embed_with<E: EmbedPrompt>(
     reader.close().await;
     let (indexed, finished) = (indexed?, finished?);
     let cache = InferenceCache::open(&layout::inference_cache_db(root)).await?;
+    // Documents cut and chunks embedded on one bar: the runner keeps one
+    // total and one count per step (`dag/README.md` § "One bar per step").
+    let bar = RunBar::new(progress, 0);
     let out = async {
         let cut = cut_owed(
-            &cache, root, group, &indexed, finished, cutter, progress, stop,
+            &cache, root, group, &indexed, finished, cutter, progress, &bar, stop,
         )
         .await?;
         if stop.requested() {
             return Ok(cut);
         }
-        let embedded = embed_into(&cache, root, group, open, on_modal, progress, stop).await?;
+        let embedded =
+            embed_into(&cache, root, group, open, on_modal, progress, &bar, stop).await?;
         Ok(Done {
             cut: cut.cut,
             removed: cut.removed,
@@ -351,6 +355,7 @@ async fn cut_owed(
     finished: bool,
     cutter: impl FnOnce() -> Result<Cutter> + Send + 'static,
     progress: &Progress,
+    bar: &RunBar,
     stop: &StopFlag,
 ) -> Result<Done> {
     let mut done = Done::default();
@@ -370,7 +375,7 @@ async fn cut_owed(
         return Ok(done);
     }
     progress.set_message("search index: cutting chunks");
-    progress.set_length(Some(owed.put.len() as u64));
+    bar.expect(owed.put.len() as u64);
     let cutter: Arc<Cutter> = Arc::new(
         tokio::task::spawn_blocking(cutter)
             .await
@@ -391,7 +396,7 @@ async fn cut_owed(
         let cut = cut_batch(Arc::clone(&cutter), in_indexed_rendering).await?;
         cache.file_chunks(&model, &cut).await?;
         done.cut += cut.len();
-        progress.inc(batch.len() as u64);
+        bar.did(batch.len() as u64);
     }
     Ok(done)
 }
@@ -441,6 +446,7 @@ type OwedByDoc = BTreeMap<String, (IndexKey, Vec<FiledChunk>)>;
 
 /// Every chunk of `group` filed in the cache with no vector, embedded and
 /// cached. `open` is called only when one is owed here.
+#[allow(clippy::too_many_arguments)]
 async fn embed_into<E: EmbedPrompt>(
     cache: &InferenceCache,
     root: &Path,
@@ -448,6 +454,7 @@ async fn embed_into<E: EmbedPrompt>(
     open: impl FnOnce() -> Result<E> + Send + 'static,
     on_modal: Option<Modal>,
     progress: &Progress,
+    bar: &RunBar,
     stop: &StopFlag,
 ) -> Result<Done> {
     let mut done = Done::default();
@@ -467,7 +474,7 @@ async fn embed_into<E: EmbedPrompt>(
         return Ok(done);
     }
     done.owed = queued.len();
-    progress.set_length(Some(queued.len() as u64));
+    bar.expect(queued.len() as u64);
     if let Some(on_modal) = on_modal {
         if modal::route(Some(on_modal.threshold), queued.len()) == Route::Modal {
             progress.set_message("search index: embedding on Modal");
@@ -479,6 +486,7 @@ async fn embed_into<E: EmbedPrompt>(
                 queued.len(),
                 on_modal,
                 progress,
+                bar,
                 stop,
             )
             .await;
@@ -507,7 +515,7 @@ async fn embed_into<E: EmbedPrompt>(
                     Ok(batch) => {
                         cache.put(&model, &batch.vectors).await?;
                         done.add(&batch);
-                        progress.inc(batch.vectors.len() as u64);
+                        bar.did(batch.vectors.len() as u64);
                     }
                     Err(e) => {
                         result = Err(e);
@@ -528,7 +536,7 @@ async fn embed_into<E: EmbedPrompt>(
             Ok(batch) => {
                 let put = cache.put(&model, &batch.vectors).await;
                 done.add(&batch);
-                progress.inc(batch.vectors.len() as u64);
+                bar.did(batch.vectors.len() as u64);
                 put
             }
             Err(e) => Err(e),
@@ -565,6 +573,7 @@ async fn embed_on_modal(
     owed: usize,
     on_modal: Modal,
     progress: &Progress,
+    bar: &RunBar,
     stop: &StopFlag,
 ) -> Result<Done> {
     let threshold = on_modal.threshold;
@@ -678,14 +687,14 @@ async fn embed_on_modal(
             if batch.len() >= MODAL_PUT_BATCH {
                 cache.put(&model, &batch).await?;
                 from.embedded += batch.len();
-                progress.inc(batch.len() as u64);
+                bar.did(batch.len() as u64);
                 progress.metric("modal_chunks_total", &[], from.embedded as i64);
                 batch.clear();
             }
         }
         cache.put(&model, &batch).await?;
         from.embedded += batch.len();
-        progress.inc(batch.len() as u64);
+        bar.did(batch.len() as u64);
         progress.metric("modal_chunks_total", &[], from.embedded as i64);
         Ok::<_, anyhow::Error>(from)
     };
@@ -1604,6 +1613,45 @@ mod tests {
         assert_eq!((done.cut, done.embedded), (0, 5));
         assert_eq!(calls.load(Ordering::SeqCst), 5);
         assert_eq!(unembedded(root, GROUP).await, 0);
+    }
+
+    /// Cutting and embedding count on one bar, so its total covers both and
+    /// what it counts done never passes it. Each phase once set its own
+    /// total over the one count: the Manage row read "0 to go" for most of
+    /// an embed, with the chunks still being embedded.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn cutting_and_embedding_count_on_one_bar() {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        five_docs(root).await;
+        let bar = Recorder::default();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let local = calls.clone();
+        let done = embed_with(
+            root,
+            GROUP,
+            four_bytes,
+            move || Ok(Fixed(local)),
+            None,
+            &bar.progress(),
+            &StopFlag::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!((done.cut, done.embedded), (5, 5));
+        let (mut total, mut counted) = (0, 0);
+        for ev in bar.take() {
+            match ev {
+                Ev::Length(t) => total = t.unwrap(),
+                Ev::Inc(n) => counted += n,
+            }
+            assert!(counted <= total, "{counted} counted done of {total}");
+        }
+        assert_eq!(
+            (total, counted),
+            (10, 10),
+            "five documents cut, five chunks embedded"
+        );
     }
 
     /// The driver over a runtime tree of the test's making: the pinned
