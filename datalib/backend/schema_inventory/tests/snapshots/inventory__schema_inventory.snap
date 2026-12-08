@@ -578,7 +578,6 @@ emails
     payload
     account_id
     thread_id
-    blob_id
     message_id
     in_reply_to
     references_header
@@ -2121,6 +2120,9 @@ garmin_items_bookkeeping
     volatile_payload
     tz_offset
     held_version
+garmin_kept_values
+    name
+    value
 garmin_weigh_ins
     id
     payload

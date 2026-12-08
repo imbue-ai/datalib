@@ -219,7 +219,9 @@ pub const MESSAGES_BY_CHANNEL_TS_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS messages_by_channel_ts ON messages(channel_id, ts)";
 
 /// Index on `messages(thread_root_uuid)` — supports per-thread loads
-/// on the render side.
+/// on the render side, and a thread's prune.
+pub const MESSAGES_BY_THREAD: &str = "messages_by_thread";
+
 pub const MESSAGES_BY_THREAD_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS messages_by_thread ON messages(thread_root_uuid)";
 
@@ -348,6 +350,9 @@ pub struct BookmarkRow {
     pub channel_id: String,
 }
 
+/// A channel's bookmarks, which a complete listing of them prunes.
+pub const BOOKMARKS_BY_CHANNEL: &str = "bookmarks_by_channel";
+
 pub const BOOKMARKS_BY_CHANNEL_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS bookmarks_by_channel ON bookmarks(channel_id)";
 
@@ -397,6 +402,21 @@ pub fn involving_key(query: &str, team_id: &str, channel_id: &str, ts: &str) -> 
 /// source and are minted by the render (`docs/dev/entity_ids.md`).
 pub fn slack_message_key(team_id: &str, channel_id: &str, ts: &str) -> String {
     format!("{team_id}#{channel_id}#{ts}")
+}
+
+/// The version a thread is held at: its root's `latest_reply` and
+/// `reply_count`, so that deleting a reply moves it as posting one does.
+/// None for a root that heads no thread, which Slack lists with no
+/// `reply_count`, or with 0, once its last reply is deleted.
+pub fn thread_version(latest_reply: Option<&str>, reply_count: Option<i64>) -> Option<String> {
+    let count = reply_count.filter(|n| *n > 0)?;
+    Some(format!("{}/{count}", latest_reply.unwrap_or("")))
+}
+
+/// The `latest_reply` a [`thread_version`] was made from, if it had one.
+pub fn thread_version_latest_reply(version: &str) -> Option<&str> {
+    let (latest_reply, _) = version.rsplit_once('/')?;
+    Some(latest_reply).filter(|l| !l.is_empty())
 }
 
 pub fn slack_thread_key(team_id: &str, channel_id: &str, thread_ts: &str) -> String {
@@ -643,6 +663,22 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// A thread's version moves when a reply goes as when one comes, a
+    /// root with no replies has none, and its `latest_reply` reads back
+    /// for the queue.
+    #[test]
+    fn a_thread_version_carries_the_reply_count_and_reads_back_its_latest_reply() {
+        let two = thread_version(Some("3.0"), Some(2)).unwrap();
+        assert_ne!(Some(two.clone()), thread_version(Some("3.0"), Some(1)));
+        assert_eq!(thread_version(None, None), None);
+        assert_eq!(thread_version(None, Some(0)), None);
+        assert_eq!(thread_version_latest_reply(&two), Some("3.0"));
+        assert_eq!(
+            thread_version_latest_reply(&thread_version(None, Some(1)).unwrap()),
+            None
+        );
+    }
 
     fn user_with_status(text: &str, emoji: &str, expiration: i64) -> serde_json::Value {
         json!({

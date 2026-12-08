@@ -105,10 +105,10 @@ async fn rung_1_names_each_image_part_by_its_file() {
 /// A native part was `native.json.gz` and an export `export.<ext>`, in
 /// every file's captures and every revision's exports alike, so as a key
 /// in the blob store each answered whichever file was written last. Rung
-/// 2 names each by its file, and a revision's export by its revision too,
+/// 3 names each by its file, and a revision's export by its revision too,
 /// moving its row id, sidecar row and problem rows.
 #[tokio::test(flavor = "multi_thread")]
-async fn rung_2_names_each_native_and_export_part_by_its_file() {
+async fn rung_3_names_each_native_and_export_part_by_its_file() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("entities.doltlite_db");
     let hash = |c: char| c.to_string().repeat(64);
@@ -164,13 +164,13 @@ async fn rung_2_names_each_native_and_export_part_by_its_file() {
         ] {
             query.execute(&pool).await.unwrap();
         }
-        datalib_etl::doltlite_raw::commit_run(&pool, "rung 1's rows")
+        datalib_etl::doltlite_raw::commit_run(&pool, "an older build's rows")
             .await
             .unwrap();
         pool.close().await;
     }
 
-    let db = RawDb::open(&path).await.expect("rung 2 carries it");
+    let db = RawDb::open(&path).await.expect("rung 3 carries it");
     let strings = |sql: datalib_sql::Sql| {
         let pool = db.pool().clone();
         async move { sql.query_scalar::<String>().fetch_all(&pool).await.unwrap() }

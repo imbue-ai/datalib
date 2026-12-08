@@ -207,7 +207,14 @@ pub async fn list<E: CasEdgeRow>(
 ) -> Result<()> {
     if whole {
         let keep: HashSet<String> = urls.iter().map(|url| E::pk_recipe(owner, url)).collect();
-        crate::prune::prune_scope_in_tx(tx, E::TABLE, &[(E::OWNING_COLUMN, owner)], &keep).await?;
+        let by = E::OWNED_BY;
+        crate::prune::prune_scope_in_tx(
+            tx,
+            E::TABLE,
+            crate::prune::Scope::by(by.index, &[(by.column, owner)]),
+            &keep,
+        )
+        .await?;
     }
     for url in urls {
         Sql::dynamic(

@@ -13,6 +13,7 @@ use datalib_time::IsoOffsetTimestamp;
 
 use super::schema_raw::{
     document_is_renderable, full_ddl, PdfDocumentRow, PdfPathRow, PdfScanMetaRow, DATA_TABLES,
+    LADDER,
 };
 use datalib_sql::{sql, sql_id, Sql};
 
@@ -37,7 +38,7 @@ pub struct PrevCache {
     pub known_docs: HashSet<String>,
 }
 
-datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl());
+datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl(), LADDER);
 
 impl RawDb {
     /// What this source already ingested. Must run **before**

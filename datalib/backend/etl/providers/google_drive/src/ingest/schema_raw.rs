@@ -62,7 +62,7 @@ pub const FILE_VOLATILE_PATHS: &[dr::VolatilePath] = &[
 /// deleted, so a revision Google later merges away stays here. Empty for
 /// a file the account may only comment on.
 #[derive(Debug, Clone, RawTable)]
-#[raw_table(table = "revisions", index = "revisions_by_file:file_id")]
+#[raw_table(table = "revisions")]
 pub struct RevisionRow {
     pub id_and_payload: WirePayload,
     pub file_id: String,
@@ -75,7 +75,7 @@ pub const REVISION_VOLATILE_PATHS: &[dr::VolatilePath] = &[&["lastModifyingUser"
 /// Listed with `includeDeleted`, so a deleted comment comes back marked
 /// `deleted` rather than missing; never deleted here.
 #[derive(Debug, Clone, RawTable)]
-#[raw_table(table = "comments", index = "comments_by_file:file_id")]
+#[raw_table(table = "comments")]
 pub struct CommentRow {
     pub id_and_payload: WirePayload,
     pub file_id: String,
@@ -231,8 +231,25 @@ pub const LADDER: &[Migration] = &[
     },
     Migration {
         version: 2,
+        name: "the indexes no statement reads are dropped",
+        apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
+    },
+    Migration {
+        version: 3,
         name: "a native or export part is named by its file, a revision's export by its revision",
         apply: |conn| Box::pin(native_and_export_parts_name_their_file(conn)),
+    },
+];
+
+/// Rung 2.
+const UNREAD_INDEXES: [dr::Statement; 2] = [
+    dr::Statement {
+        what: "dropping comments_by_file",
+        sql: "DROP INDEX IF EXISTS comments_by_file",
+    },
+    dr::Statement {
+        what: "dropping revisions_by_file",
+        sql: "DROP INDEX IF EXISTS revisions_by_file",
     },
 ];
 

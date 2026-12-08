@@ -122,6 +122,10 @@ impl SessionRender for Codex<'_> {
         ids::thread(self.source_id, transcript_id).uuid
     }
 
+    fn records_by_transcript(&self) -> &'static str {
+        "records_transcript"
+    }
+
     fn blob_projection(&self) -> Option<&'static str> {
         Some(RECORD_BLOBS_PROJECTION)
     }
@@ -141,6 +145,7 @@ impl SessionRender for Codex<'_> {
                 sql!(
                     "codex_render.list_records_of_transcripts",
                     "SELECT id, transcript_id, line_no, json(payload) FROM records \
+                     INDEXED BY records_transcript \
                      WHERE transcript_id IN (SELECT value FROM json_each(?1)) \
                      ORDER BY transcript_id, line_no"
                 )

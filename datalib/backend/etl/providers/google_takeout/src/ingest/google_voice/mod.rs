@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use datalib_etl::blob_cas::{CasEdgeAccumulator, CasEdgeRow as _};
-use datalib_etl::bulk::bulk_upsert_in_tx;
+use datalib_etl::bulk::{bulk_upsert_in_tx, BulkUpsertable as _};
 use datalib_etl::doltlite_raw::WirePayload;
 use datalib_etl::download_problems::{RunProblem, SkippedRecord};
 use datalib_etl::progress::Progress;
@@ -26,6 +26,7 @@ use self::schema_raw::{
     hash8, ns_id, VoiceAttachmentRow, VoiceBillRow, VoiceGreetingRow, VoiceMessageRow,
 };
 use super::db::RawDb;
+use super::schema_raw::VOICE_MESSAGES_BY_FOLDER;
 
 const SCOPE: &str = "google_takeout/google_voice";
 
@@ -333,13 +334,26 @@ async fn prune_unseen(
     let mut owners: Vec<String> = Vec::new();
     for folder in folders {
         owners.extend(
-            prune::prune_scope_in_tx(tx, "voice_messages", &[("folder", folder)], &kept.messages)
-                .await?,
+            prune::prune_scope_in_tx(
+                tx,
+                "voice_messages",
+                prune::Scope::by(VOICE_MESSAGES_BY_FOLDER, &[("folder", folder)]),
+                &kept.messages,
+            )
+            .await?,
         );
     }
-    owners.extend(prune::prune_scope_in_tx(tx, "voice_greetings", &[], &kept.greetings).await?);
-    let bills = prune::prune_scope_in_tx(tx, "voice_bills", &[], &kept.bills).await?;
-    prune::delete_owned_in_tx(tx, "voice_attachments", "message_id", &owners).await?;
+    owners.extend(
+        prune::prune_scope_in_tx(tx, "voice_greetings", prune::Scope::All, &kept.greetings).await?,
+    );
+    let bills = prune::prune_scope_in_tx(tx, "voice_bills", prune::Scope::All, &kept.bills).await?;
+    prune::delete_owned_in_tx(
+        tx,
+        VoiceAttachmentRow::TABLE,
+        VoiceAttachmentRow::OWNED_BY,
+        &owners,
+    )
+    .await?;
     Ok(owners.len() + bills.len())
 }
 

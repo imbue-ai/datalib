@@ -29,6 +29,7 @@ pub const FEED: Feed = Feed {
 };
 
 impl FromFile for PlayBooksAnnotationRow {
+    const BY_FILE_INDEX: &'static str = super::schema_raw::PLAY_BOOKS_ANNOTATIONS_BY_FILE;
     fn file(&self) -> &str {
         &self.file
     }

@@ -473,7 +473,7 @@ async fn read_snapshot(
             ),
         ];
         for (table, keep) in &kept {
-            let gone = prune::prune_scope_in_tx(&mut tx, table, &[], keep).await?;
+            let gone = prune::prune_scope_in_tx(&mut tx, table, prune::Scope::All, keep).await?;
             prune::record(table, keep.len() + gone.len(), gone.len());
             summary.pruned += gone.len();
         }

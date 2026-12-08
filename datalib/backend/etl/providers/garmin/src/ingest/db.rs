@@ -18,9 +18,14 @@ pub use datalib_etl::doltlite_raw::db_path_for;
 
 datalib_etl::raw_db!(pub RawDb: CasEntityStore, full_ddl(), LADDER);
 
-/// The `sync_scope_state` key, less the table, saying that table's file
-/// edges have been through [`RawDb::repair_shared_file_hashes`].
-pub const REPAIRED_PREFIX: &str = "garmin:shared_hash_repair:";
+/// The `garmin_kept_values` name, less the table, saying that table's
+/// file edges have been through [`RawDb::repair_shared_file_hashes`].
+pub const REPAIRED_PREFIX: &str = "shared_hash_repair:";
+
+/// The `garmin_kept_values` name of where the window starts when the
+/// config names no `since`: a year before the first run, kept so later
+/// runs start there too.
+pub const DEFAULT_SINCE: &str = "default_since";
 
 /// The `coverage` scope of the activity listing: spans of start dates.
 pub const ACTIVITIES_SCOPE: &str = "activities";
@@ -32,22 +37,37 @@ pub struct Enumerated {
     pub prune_from: String,
 }
 
+/// Which rows of a table a prune lists.
+#[derive(Debug, Clone, Copy)]
+enum Filter {
+    All,
+    /// The rows `predicate` (over the table's own columns) picks, read
+    /// through `index`, which leads with the columns it compares.
+    By {
+        index: &'static str,
+        predicate: &'static str,
+    },
+}
+
 impl RawDb {
-    /// Ids in `table` whose id is not in `keep`, optionally only those
-    /// matching `filter_sql` (a `&'static str` predicate over the
-    /// table's own columns, with its bound values in `binds`).
+    /// Ids in `table` whose id is not in `keep`, of those `filter`
+    /// picks, with its bound values in `binds`.
     async fn ids_not_in(
         &self,
         table: &'static str,
-        filter_sql: &'static str,
+        filter: Filter,
         binds: &[&str],
         keep: &HashSet<&str>,
     ) -> Result<Vec<String>> {
-        let mut q = Sql::dynamic(
-            sql_id!("garmin.list_ids_for_prune"),
-            format!("SELECT id FROM {table} WHERE {filter_sql}"),
-        )
-        .query();
+        let sql = match filter {
+            Filter::All => format!("SELECT id FROM {table}"),
+            Filter::By { index, predicate } => {
+                format!("SELECT id FROM {table} INDEXED BY {index} WHERE {predicate}")
+            }
+        };
+        // Audited: the table, the index and the predicate are each
+        // caller's literals; the values are bound.
+        let mut q = Sql::dynamic(sql_id!("garmin.list_ids_for_prune"), sql).query();
         for b in binds {
             q = q.bind(*b);
         }
@@ -80,7 +100,15 @@ impl RawDb {
     /// complete listing did not name.
     pub async fn prune_items(&self, kind: &str, keep: &HashSet<&str>) -> Result<usize> {
         let gone = self
-            .ids_not_in("garmin_items", "kind = ?", &[kind], keep)
+            .ids_not_in(
+                "garmin_items",
+                Filter::By {
+                    index: "garmin_items_by_kind",
+                    predicate: "kind = ?",
+                },
+                &[kind],
+                keep,
+            )
             .await?;
         self.delete_ids("garmin_items", &gone).await?;
         Ok(gone.len())
@@ -89,7 +117,7 @@ impl RawDb {
     /// Delete the devices the registration listing no longer names.
     pub async fn prune_devices(&self, keep: &HashSet<&str>) -> Result<usize> {
         let gone = self
-            .ids_not_in("garmin_devices", "1 = 1", &[], keep)
+            .ids_not_in("garmin_devices", Filter::All, &[], keep)
             .await?;
         self.delete_ids("garmin_devices", &gone).await?;
         Ok(gone.len())
@@ -107,7 +135,10 @@ impl RawDb {
         let gone = self
             .ids_not_in(
                 "garmin_weigh_ins",
-                "calendar_date >= ? AND calendar_date <= ?",
+                Filter::By {
+                    index: "garmin_weigh_ins_by_date",
+                    predicate: "calendar_date >= ? AND calendar_date <= ?",
+                },
                 &[start, end],
                 keep,
             )
@@ -133,7 +164,10 @@ impl RawDb {
                     rows.iter().map(|r| r.id_and_payload.id.as_str()).collect();
                 self.ids_not_in(
                     "garmin_activities",
-                    "start_time_gmt >= ?",
+                    Filter::By {
+                        index: "garmin_activities_by_start",
+                        predicate: "start_time_gmt >= ?",
+                    },
                     &[&e.prune_from],
                     &keep,
                 )
@@ -231,7 +265,7 @@ impl RawDb {
             ),
         ] {
             let marker = format!("{REPAIRED_PREFIX}{table}");
-            if !on || self.marker(&marker).await?.is_some() {
+            if !on || self.kept(&marker).await?.is_some() {
                 continue;
             }
             // Audited: `table` and `owner` are literals from the list above.
@@ -265,8 +299,8 @@ impl RawDb {
                 owed::delete_gone(&mut tx, table, id).await?;
                 dr::record_object_error(&mut tx, table, id, &err, now).await?;
             }
+            keep_in(&mut tx, &marker, "done").await?;
             tx.commit().await?;
-            self.set_marker(&marker, "done").await?;
         }
         Ok(())
     }
@@ -292,13 +326,44 @@ impl RawDb {
         Ok(done.rows_affected())
     }
 
-    pub async fn marker(&self, scope: &str) -> Result<Option<String>> {
-        dr::scope_token(self.pool(), scope).await
+    /// The value kept under `name` in `garmin_kept_values`, if one is.
+    pub async fn kept(&self, name: &str) -> Result<Option<String>> {
+        sql!(
+            "garmin.read_kept_value",
+            "SELECT value FROM garmin_kept_values WHERE name = ?"
+        )
+        .query_scalar()
+        .bind(name)
+        .fetch_optional(self.pool())
+        .await
+        .with_context(|| format!("read the kept value {name}"))
     }
 
-    pub async fn set_marker(&self, scope: &str, value: &str) -> Result<()> {
-        dr::upsert_scope_token(self.pool(), scope, value).await
+    pub async fn keep(&self, name: &str, value: &str) -> Result<()> {
+        let mut tx = self.pool().begin().await?;
+        keep_in(&mut tx, name, value).await?;
+        tx.commit().await?;
+        Ok(())
     }
+}
+
+async fn keep_in(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    name: &str,
+    value: &str,
+) -> Result<()> {
+    sql!(
+        "garmin.upsert_kept_value",
+        "INSERT INTO garmin_kept_values (name, value) VALUES (?, ?) \
+         ON CONFLICT(name) DO UPDATE SET value = excluded.value"
+    )
+    .query()
+    .bind(name)
+    .bind(value)
+    .execute(&mut **tx)
+    .await
+    .with_context(|| format!("keep the value {name}"))?;
+    Ok(())
 }
 
 async fn delete_ids_in(

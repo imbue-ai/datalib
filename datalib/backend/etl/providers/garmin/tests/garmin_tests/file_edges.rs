@@ -43,7 +43,7 @@ const SHARE_THE_RIDES_FIT: Sql = test_sql!(
 
 /// What a store written before the repair looks like: no record of it.
 const NOT_YET_REPAIRED: Sql =
-    test_sql!("DELETE FROM sync_scope_state WHERE scope LIKE 'garmin:shared_hash_repair:%'");
+    test_sql!("DELETE FROM garmin_kept_values WHERE name LIKE 'shared_hash_repair:%'");
 
 /// The CAS bundle is keyed by ref, and every FIT went in under the one
 /// ref `fit`: each activity's edge got the hash of the last file of
