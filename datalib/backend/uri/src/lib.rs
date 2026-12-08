@@ -26,7 +26,8 @@ pub enum Name {
         section: Option<String>,
     },
     /// A photo or video, by its grid row's uuid; whichever applet says it
-    /// serves `photo` hands out its pictures (docs/dev/applets.md).
+    /// serves `photo` draws it and hands out its pictures
+    /// (docs/dev/applets.md).
     Photo { id: String },
     /// A node of the Library tree, by its uuid: a channel, a label, a
     /// folder, a page (docs/dev/chips.md § "A node"); a folder or a link of
