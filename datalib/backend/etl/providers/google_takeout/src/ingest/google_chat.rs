@@ -7,7 +7,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use datalib_etl::blob_cas::{CasEdgeAccumulator, CasEdgeRow as _};
-use datalib_etl::bulk::bulk_upsert_in_tx;
+use datalib_etl::bulk::{bulk_upsert_in_tx, BulkUpsertable as _};
 use datalib_etl::download_problems::SkippedRecord;
 use datalib_etl::progress::Progress;
 use datalib_etl::run_problems::RunProblems;
@@ -18,7 +18,9 @@ use sqlx::{Sqlite, Transaction};
 
 use super::attachment_path;
 use super::db::RawDb;
-use super::schema_raw::{ChatAttachmentRow, ChatGroupRow, ChatMessageRow, ChatUserRow};
+use super::schema_raw::{
+    ChatAttachmentRow, ChatGroupRow, ChatMessageRow, ChatUserRow, CHAT_MESSAGES_BY_GROUP,
+};
 use super::time as time_parser;
 use datalib_etl::doltlite_raw::WirePayload;
 use datalib_sql::sql;
@@ -273,12 +275,12 @@ pub async fn ingest(
         };
         summary.removed += match &record {
             ChatFile::User(id) => {
-                prune::delete_owned_in_tx(&mut tx, "chat_users", "id", std::slice::from_ref(id))
-                    .await? as usize
+                prune::delete_ids_in_tx(&mut tx, "chat_users", std::slice::from_ref(id)).await?
+                    as usize
             }
             ChatFile::Group(id) => {
-                prune::delete_owned_in_tx(&mut tx, "chat_groups", "id", std::slice::from_ref(id))
-                    .await? as usize
+                prune::delete_ids_in_tx(&mut tx, "chat_groups", std::slice::from_ref(id)).await?
+                    as usize
             }
             ChatFile::Messages(group) => {
                 delete_group_messages(&mut tx, group, &HashSet::new()).await?
@@ -392,8 +394,20 @@ async fn delete_group_messages(
     group: &str,
     keep: &HashSet<String>,
 ) -> Result<usize> {
-    let gone = prune::prune_scope_in_tx(tx, "chat_messages", &[("group_id", group)], keep).await?;
-    prune::delete_owned_in_tx(tx, "chat_attachments", "message_id", &gone).await?;
+    let gone = prune::prune_scope_in_tx(
+        tx,
+        "chat_messages",
+        prune::Scope::by(CHAT_MESSAGES_BY_GROUP, &[("group_id", group)]),
+        keep,
+    )
+    .await?;
+    prune::delete_owned_in_tx(
+        tx,
+        ChatAttachmentRow::TABLE,
+        ChatAttachmentRow::OWNED_BY,
+        &gone,
+    )
+    .await?;
     Ok(gone.len())
 }
 

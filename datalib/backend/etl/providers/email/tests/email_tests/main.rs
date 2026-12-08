@@ -27,6 +27,7 @@ mod jmap_start_over_prunes;
 mod jmap_tape;
 mod jmap_whole_threads;
 mod live;
+mod mbox_relabel;
 mod playback_roundtrip;
 mod progress_countdown;
 mod remote_images;

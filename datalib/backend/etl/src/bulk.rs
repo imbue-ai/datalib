@@ -77,6 +77,7 @@ where
     }
     let (now, tz_offset) = now.to_utc_and_offset();
     let bk_table = format!("{table}_bookkeeping");
+    let attempts = crate::doltlite_raw::attempt_count_after(&bk_table);
     for chunk in ids.chunks(SQL_CHUNK) {
         let mut sql = format!(
             "INSERT INTO {bk_table} \
@@ -86,7 +87,7 @@ where
         sql.push_str(&format!(
             " ON CONFLICT(id) DO UPDATE SET
                 fetched_at_utc = excluded.fetched_at_utc,
-                attempt_count = {bk_table}.attempt_count + 1,
+                attempt_count = {attempts},
                 last_attempt_at_utc = excluded.last_attempt_at_utc,
                 last_error = NULL,
                 tz_offset = excluded.tz_offset"
@@ -151,6 +152,7 @@ where
     let ids: Vec<&str> = ids.into_iter().collect();
     let (now, tz_offset) = now.to_utc_and_offset();
     let bk_table = format!("{table}_bookkeeping");
+    let attempts = crate::doltlite_raw::attempt_count_after(&bk_table);
     for chunk in ids.chunks(SQL_CHUNK) {
         let mut sql = format!(
             "INSERT INTO {bk_table} \
@@ -160,7 +162,7 @@ where
         sql.push_str(&format!(
             " ON CONFLICT(id) DO UPDATE SET
                 fetched_at_utc = excluded.fetched_at_utc,
-                attempt_count = {bk_table}.attempt_count + 1,
+                attempt_count = {attempts},
                 last_attempt_at_utc = excluded.last_attempt_at_utc,
                 last_error = NULL,
                 tz_offset = excluded.tz_offset

@@ -64,7 +64,7 @@ async fn named_files_capture_whole_and_a_second_run_owes_nothing() {
     let without_native: i64 = test_sql!(
         "SELECT COUNT(*) FROM captures c WHERE NOT EXISTS \
          (SELECT 1 FROM capture_parts p WHERE p.capture_id = c.id \
-          AND p.part = 'native.json.gz' AND p.blake3 IS NOT NULL)"
+          AND p.part = 'native:' || c.file_id AND p.blake3 IS NOT NULL)"
     )
     .query_scalar()
     .fetch_one(db.pool())

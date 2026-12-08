@@ -295,7 +295,7 @@ impl Forge for Github<'_> {
             *(child.count)(summary) += listed.len();
             summary.pruned += self
                 .db
-                .prune_pr_children(tx, child.table, repo, num, &keep)
+                .prune_pr_children(tx, child.table, child.by_pr, repo, num, &keep)
                 .await?;
         }
         let records: Vec<Value> = std::iter::once(&pr.payload)
@@ -328,6 +328,8 @@ fn id_of(v: &Value) -> Option<i64> {
 /// and the summary count it adds to.
 struct Child {
     table: &'static str,
+    /// The index on the table's `(repo_full_name, pr_number)`.
+    by_pr: &'static str,
     what: &'static str,
     path: fn(u32) -> String,
     count: fn(&mut FetchSummary) -> &mut usize,
@@ -336,18 +338,21 @@ struct Child {
 static CHILDREN: [Child; 3] = [
     Child {
         table: "issue_comments",
+        by_pr: "issue_comments_by_pr",
         what: "issue comments",
         path: |num| format!("issues/{num}/comments?per_page={PER_PAGE}"),
         count: |s| &mut s.new_issue_comments,
     },
     Child {
         table: "pr_reviews",
+        by_pr: "pr_reviews_by_pr",
         what: "reviews",
         path: |num| format!("pulls/{num}/reviews?per_page={PER_PAGE}"),
         count: |s| &mut s.new_reviews,
     },
     Child {
         table: "pr_review_comments",
+        by_pr: "pr_review_comments_by_pr",
         what: "review comments",
         path: |num| format!("pulls/{num}/comments?per_page={PER_PAGE}"),
         count: |s| &mut s.new_review_comments,

@@ -301,7 +301,13 @@ where
         .with_context(|| format!("begin {scope} tx"))?;
     datalib_etl::bulk::bulk_upsert_in_tx(&mut tx, &rows, now).await?;
     let keep: HashSet<String> = rows.iter().map(|r| r.id().to_string()).collect();
-    let gone = datalib_etl::prune::prune_scope_in_tx(&mut tx, T::TABLE, &[], &keep).await?;
+    let gone = datalib_etl::prune::prune_scope_in_tx(
+        &mut tx,
+        T::TABLE,
+        datalib_etl::prune::Scope::All,
+        &keep,
+    )
+    .await?;
     datalib_etl::prune::record(T::TABLE, keep.len() + gone.len(), gone.len());
     let counts = SnapshotCounts {
         written: rows.len(),

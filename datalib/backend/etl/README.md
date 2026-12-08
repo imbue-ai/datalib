@@ -60,6 +60,10 @@ invocation is a local event with no upstream identity.
 `payload` is content and stays on the object table. `fetched_at_utc`,
 `attempt_count`, `last_attempt_at_utc`, `last_error`, `volatile_payload`
 and `tz_offset` go in `<table>_bookkeeping` (see `bookkeeping_ddl_for`).
+`attempt_count` counts the syncs that tried a record, not the writes:
+a write adds one only when the sidecar's `last_attempt_at_utc` is not
+already this sync's now, so a fetch whose content, held version and
+loss are three writes counts once (`attempt_count_after`).
 A failed attempt is also a row in the store's `problems` table (next
 section), keyed `<table>:<id>`, an error when the record has never
 fetched and a warning when an earlier fetch left a copy; a successful
@@ -654,7 +658,11 @@ saying why. So either clears every store-wide cursor
 that it did; the next run walks from the start, and the tables that kept
 their rows absorb it as no-op upserts. Per-row state — an address
 book's sync token, a sidecar's `held_version` — lives on the table that
-holds it and goes with it.
+holds it and goes with it. A value a download works out once and keeps
+for good is not a cursor and does not go in `sync_scope_state`: it goes
+in a table of the source's own, which a schema change leaves alone
+(Garmin's `garmin_kept_values`, its default window and the record of a
+one-time repair).
 
 Not checked: a table in the file that no DDL declares. The mirror
 engine writes exactly such tables, so "undeclared" is normal in a store
@@ -815,7 +823,17 @@ So:
   applies. A named index has to exist wherever the statement runs: make
   it on every open, outside the store's shape hash when it changes no
   row (`grid_index::AUTHORS_INDEX`, `data_nodes::NODE_ROWS_INDEX`,
-  `datalib_problems::BY_SCOPE_INDEX`).
+  `datalib_problems::BY_SCOPE_INDEX`). A statement shared by many
+  tables takes the index from its caller: a prune's
+  `prune::Scope::By` and `prune::OwnedBy` (an edge table's is its
+  `CasEdgeRow::OWNED_BY`), the projection a source hands
+  `BlobBundle::load_many`, `SessionRender::records_by_transcript`. A
+  table's own key is named the way SQLite names it,
+  `sqlite_autoindex_<table>_1`.
+- **Drop an index nothing reads.** Every index costs a write on every
+  row it covers, and one that no statement names is easy to forget
+  is there. Dropping it changes the store's shape, so it takes a
+  `DROP INDEX IF EXISTS` rung on the provider's ladder (below).
 - **Don't reach for `ANALYZE`.** Its statistics are a guess drawn from
   whatever rows a store held when it ran, so two libraries can plan one
   statement two ways, and a plan can change as the rows do. Which index

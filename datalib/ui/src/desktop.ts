@@ -89,6 +89,9 @@ export async function revealInFileManager(path: string): Promise<boolean> {
 /** The open library and the others the top bar's menu offers. */
 export interface LibraryMenu {
   current: string | null;
+  // The library's folder name: an encrypted library's config is in a
+  // `data` folder inside it, so the config's path does not name it.
+  current_name: string | null;
   others: { name: string; path: string; found: boolean }[];
 }
 

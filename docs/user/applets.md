@@ -162,6 +162,14 @@ language](searching.md#sorting-and-grouping) says. Each row carries:
 and `errors` say what it could not do ([when the search says
 no](searching.md#when-the-search-says-no)).
 
+`rankings=N`, for measuring the search, also answers each ranking a
+free-text search merged, before merging: `rankings.words`, `.text` and
+`.pictures`, each its first N documents as `document_uuid`, `rank` (1 is
+first) and the `score` that ranking gave it, and for words, `words`:
+whether the words were found as typed (`phrase`), all in one message
+(`message`), or spread over a page (`page`). Meaning's lists stop at the
+search's cutoff, so ask with `semantic:0` to see all of them.
+
 ### The Library tree
 
 Three routes read the Library tree, and each takes a node by its

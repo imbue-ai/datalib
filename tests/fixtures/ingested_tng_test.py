@@ -2438,6 +2438,11 @@ class IngestedTngPipelineTest(unittest.TestCase):
             [],
             "every stamp a step wrote is the run's now (tests/fixtures/README.md)",
         )
+        self.assertEqual(
+            self._attempts_over_one(),
+            [],
+            "a sync counts one attempt per record (docs/user/raw_stores.md)",
+        )
 
         # --- Run 2: same data root, no flags, five minutes on. Signal's
         # ingested_backups cursor MUST short-circuit the second
@@ -2866,6 +2871,26 @@ class IngestedTngPipelineTest(unittest.TestCase):
                     off.append(
                         f"{store.relative_to(self.workspace)}|{table}.{column}|{value}"
                     )
+        return off
+
+    def _attempts_over_one(self) -> list[str]:
+        """Every sidecar row of every raw store that counts more than one
+        attempt, as `store|table|id|count`. Run 1 is one sync's stamp, its
+        second Slack and contacts syncs included, so none should."""
+        off = []
+        for store in sorted(self.workspace.glob("*/ingest/entities.doltlite_db")):
+            tables = self._query(
+                store,
+                "SELECT name FROM sqlite_master WHERE type = 'table' "
+                "AND name LIKE '%\\_bookkeeping' ESCAPE '\\' ORDER BY name;",
+            )
+            for table in tables:
+                for row in self._query(
+                    store,
+                    f"SELECT id || '|' || attempt_count FROM \"{table}\" "
+                    "WHERE attempt_count > 1 ORDER BY id;",
+                ):
+                    off.append(f"{store.relative_to(self.workspace)}|{table}|{row}")
         return off
 
     def _assert_beeper_signal_ids_match_the_backup(self) -> None:

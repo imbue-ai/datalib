@@ -306,6 +306,9 @@ pub struct SearchParams {
     /// A search once had an answer per tab. It has one now, so a script
     /// still naming a tab is refused, not given a different list quietly.
     pub tab: Option<String>,
+    /// For measuring the search (`scripts/search_eval.py`): also answer
+    /// each ranking that was fused, its first this many documents.
+    pub rankings: Option<usize>,
 }
 
 const TAB_IS_GONE: &str = "`tab` is gone: a search has one answer, every way of matching merged. \
@@ -357,6 +360,53 @@ pub struct SearchResponse {
     /// search's rows; absent when it named none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub among: Option<Vec<String>>,
+    /// Each ranking the search fused, when the request asked for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rankings: Option<Rankings>,
+}
+
+/// The rankings a free-text search fuses, each as it was before fusion.
+#[derive(Debug, Serialize)]
+pub struct Rankings {
+    pub words: Vec<InRanking>,
+    pub text: Vec<InRanking>,
+    pub pictures: Vec<InRanking>,
+}
+
+/// One document of one ranking: its place there (1 is first), the score
+/// that ranking gave it, and for words, which of its queries found it.
+#[derive(Debug, Serialize)]
+pub struct InRanking {
+    pub document_uuid: String,
+    pub rank: usize,
+    pub score: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub words: Option<datalib_unified_grid_and_search_index::hits::WordsTier>,
+}
+
+fn ranked_of(ranking: Ranking, n: usize) -> Vec<InRanking> {
+    ranking
+        .into_iter()
+        .take(n)
+        .enumerate()
+        .map(|(i, (document_uuid, hit))| InRanking {
+            rank: i + 1,
+            score: hit.score,
+            words: hit.document.as_ref().and_then(|d| d.words),
+            document_uuid,
+        })
+        .collect()
+}
+
+/// Each ranking `fused_ranking` fuses, its first `n` documents.
+async fn rankings_of(s: &Index, parsed: &ParsedQuery, n: usize) -> Result<Rankings, SearchFailure> {
+    let (words, meaning) = tokio::join!(words_ranking(s, parsed), meaning_ranking(s, parsed));
+    let Meaning { text, pictures } = meaning?;
+    Ok(Rankings {
+        words: ranked_of(words?, n),
+        text: ranked_of(text, n),
+        pictures: ranked_of(pictures, n),
+    })
 }
 
 impl SearchResponse {
@@ -374,6 +424,7 @@ impl SearchResponse {
             errors,
             refused: Vec::new(),
             among: None,
+            rankings: None,
         }
     }
 }
@@ -519,6 +570,11 @@ async fn answer_search(s: &Index, p: SearchParams) -> SearchResponse {
             search_error = Some(e);
             Page::default()
         }
+        Err(SearchFailure::OtherShape(e)) => {
+            tracing::info!(query = %q, error = %e, "a structured search was refused: the grid index is in another shape");
+            errors.push(format!("structured search: {e}"));
+            Page::default()
+        }
         Err(SearchFailure::Index(e)) => {
             let msg = format!("structured search: {e}");
             tracing::error!(query = %q, error = %e, "a structured search failed");
@@ -540,6 +596,16 @@ async fn answer_search(s: &Index, p: SearchParams) -> SearchResponse {
                 }
             }
         }
+        _ => None,
+    };
+    let rankings = match p.rankings {
+        Some(n) if read && !parsed.free_text.is_empty() => match rankings_of(s, &parsed, n).await {
+            Ok(r) => Some(r),
+            Err(e) => {
+                errors.push(format!("list the rankings: {e}"));
+                None
+            }
+        },
         _ => None,
     };
     let mut rows = page.rows;
@@ -568,6 +634,7 @@ async fn answer_search(s: &Index, p: SearchParams) -> SearchResponse {
         errors,
         refused: Vec::new(),
         among: page.among,
+        rankings,
     }
 }
 
@@ -706,7 +773,9 @@ async fn groups_handler(
         }
         Err(SearchFailure::NoIndex) => out.search_index_missing = true,
         Err(SearchFailure::Ranking(e)) => out.search_error = Some(e),
-        Err(SearchFailure::Index(e)) => out.errors.push(format!("group the search: {e}")),
+        Err(SearchFailure::Index(e) | SearchFailure::OtherShape(e)) => {
+            out.errors.push(format!("group the search: {e}"))
+        }
     }
     Json(out)
 }
@@ -745,19 +814,29 @@ enum SearchFailure {
     NoIndex,
     Ranking(String),
     Index(String),
+    /// The grid index is in another shape, as it is until the index step
+    /// an upgrade runs has built it again; why, in the refusal's words.
+    OtherShape(String),
 }
 
 impl std::fmt::Display for SearchFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             SearchFailure::NoIndex => f.write_str("no search index yet"),
-            SearchFailure::Ranking(e) | SearchFailure::Index(e) => f.write_str(e),
+            SearchFailure::Ranking(e) | SearchFailure::Index(e) | SearchFailure::OtherShape(e) => {
+                f.write_str(e)
+            }
         }
     }
 }
 
-fn index(e: impl std::fmt::Display) -> SearchFailure {
-    SearchFailure::Index(e.to_string())
+fn index(e: datalib_core::repo::RepoError) -> SearchFailure {
+    match e {
+        datalib_core::repo::RepoError::OtherShape(refused) => {
+            SearchFailure::OtherShape(refused.to_string())
+        }
+        e => SearchFailure::Index(e.to_string()),
+    }
 }
 
 #[derive(Default)]
@@ -1102,20 +1181,26 @@ async fn fused_ranking(s: &Index, parsed: &ParsedQuery) -> Result<Answer, Search
     let mut part = |name: &str, answer: Result<Ranking, SearchFailure>| match answer {
         Ok(ranking) => ranking,
         Err(e) => {
-            tracing::error!(part = name, error = %e, "part of a search could not answer");
+            if matches!(e, SearchFailure::OtherShape(_)) {
+                tracing::info!(part = name, error = %e, "part of a search was refused: the grid index is in another shape");
+            } else {
+                tracing::error!(part = name, error = %e, "part of a search could not answer");
+            }
             failed.get_or_insert(e);
             Vec::new()
         }
     };
     let words = part("words", words);
-    let (text, pictures) = match meaning {
-        Ok(Meaning { text, pictures }) => (text, pictures),
-        Err(e) => (part("meaning", Err(e)), Vec::new()),
+    let meaning = match meaning {
+        Ok(Meaning { text, pictures }) => nearest_first(text, pictures),
+        Err(e) => part("meaning", Err(e)),
     };
-    let rankings: [Ranking; 3] = [words, text, pictures];
+    let rankings = [(FUSED_WEIGHT.words, words), (FUSED_WEIGHT.meaning, meaning)];
     let partial = match failed {
-        Some(failure) if rankings.iter().all(Vec::is_empty) => return Err(failure),
-        Some(SearchFailure::Index(e)) => return Err(SearchFailure::Index(e)),
+        Some(failure) if rankings.iter().all(|(_, r)| r.is_empty()) => return Err(failure),
+        Some(failure @ (SearchFailure::Index(_) | SearchFailure::OtherShape(_))) => {
+            return Err(failure)
+        }
         Some(failure) => Some(format!(
             "Part of this search could not answer, so results may be missing: {failure}"
         )),
@@ -1133,18 +1218,44 @@ struct Answer {
     partial: Option<String>,
 }
 
-/// Reciprocal rank fusion, by document: a document scores the sum, over
-/// the rankings it is in, of `1 / (K + rank)`, so one near the top of two
-/// beats one at the top of one. It is shown with the hit of the first
-/// ranking that found it, so put the most precise first. Cut once, here:
-/// every filter was applied before any ranking was.
-fn fuse(rankings: &[Ranking]) -> Ranking {
-    const K: f64 = 60.0;
+/// One ranking by meaning: each document once, at the nearer of its text
+/// and its pictures, which one model embeds into one space. A tie goes to
+/// the text.
+fn nearest_first(text: Ranking, pictures: Ranking) -> Ranking {
+    let mut both: Ranking = text.into_iter().chain(pictures).collect();
+    both.sort_by(|a, b| b.1.score.total_cmp(&a.1.score));
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    both.retain(|(document, _)| seen.insert(document.clone()));
+    both
+}
+
+/// How much each ranking counts when fused, and the `K` of
+/// `weight / (K + rank)`: tuned on a private set of queries against one
+/// real library (`docs/dev/search.md` §"How the rankings are fused").
+struct FusedWeight {
+    words: f64,
+    meaning: f64,
+    k: f64,
+}
+
+const FUSED_WEIGHT: FusedWeight = FusedWeight {
+    words: 0.75,
+    meaning: 1.0,
+    k: 5.0,
+};
+
+/// Weighted reciprocal rank fusion, by document: a document scores the
+/// sum, over the rankings it is in, of `weight / (K + rank)`, so one near
+/// the top of two beats one at the top of one. It is shown with the hit of
+/// the first ranking that found it, so put the most precise first, and a
+/// tie keeps that order. Cut once, here: every filter was applied before
+/// any ranking was.
+fn fuse(rankings: &[(f64, Ranking)]) -> Ranking {
     let mut fused: Ranking = Vec::new();
     let mut at: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-    for ranking in rankings {
+    for (weight, ranking) in rankings {
         for (rank, (doc, hit)) in ranking.iter().enumerate() {
-            let score = 1.0 / (K + (rank + 1) as f64);
+            let score = weight / (FUSED_WEIGHT.k + (rank + 1) as f64);
             match at.get(doc.as_str()) {
                 Some(&i) => fused[i].1.score += score,
                 None => {
@@ -3019,6 +3130,7 @@ mod tests {
             among: Some(serde_json::json!([c, a, b]).to_string()),
             within: None,
             tab: None,
+            rankings: None,
         };
         let r = search_handler(State(s.clone()), Query(params)).await.0;
         assert_eq!(r.rows.len(), 1, "one page of one row");
@@ -3140,8 +3252,23 @@ mod tests {
     #[tokio::test]
     async fn me_on_an_index_in_another_shape_says_what_to_run() {
         let tmp = tempfile::tempdir().unwrap();
-        mail(tmp.path()).await;
-        let path = datalib_runtime::layout::grid_index_db(tmp.path());
+        index_in_another_shape(tmp.path()).await;
+        let s = index_over(tmp.path()).await;
+        let r = search(&s, "from:me", None, 10, None).await;
+        assert!(r.rows.is_empty());
+        let step = "unified_grid_and_search_index/unified_grid_and_search_index";
+        assert!(
+            r.refused.iter().any(|why| why.contains(step)),
+            "{:?}",
+            r.refused
+        );
+    }
+
+    /// A grid index as an older build left it, the way an upgrade finds it
+    /// until the index step has built it again.
+    async fn index_in_another_shape(root: &std::path::Path) {
+        mail(root).await;
+        let path = datalib_runtime::layout::grid_index_db(root);
         use sqlx::{ConnectOptions, Connection};
         let mut conn = sqlx::sqlite::SqliteConnectOptions::new()
             .filename(datalib_runtime::plain_sqlite::uri(&path))
@@ -3154,15 +3281,103 @@ mod tests {
             .await
             .unwrap();
         conn.close().await.unwrap();
+    }
+
+    /// The level of every line logged on this thread while the guard lives.
+    struct Levels(Arc<std::sync::Mutex<Vec<tracing::Level>>>);
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Levels {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            self.0.lock().unwrap().push(*event.metadata().level());
+        }
+    }
+
+    fn record_levels() -> (
+        Arc<std::sync::Mutex<Vec<tracing::Level>>>,
+        tracing::subscriber::DefaultGuard,
+    ) {
+        use tracing_subscriber::layer::SubscriberExt;
+        let levels = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::registry().with(Levels(levels.clone()));
+        (levels, tracing::subscriber::set_default(subscriber))
+    }
+
+    fn worst(levels: &std::sync::Mutex<Vec<tracing::Level>>) -> Option<tracing::Level> {
+        // `Level` orders by verbosity: ERROR is the least.
+        levels.lock().unwrap().iter().min().copied()
+    }
+
+    /// While an upgrade rebuilds the grid index, the Library tree's reads
+    /// of it answered 500 and the UI logged each as an error. Each Library
+    /// route answers 503, says why, and logs it at `info`.
+    #[tokio::test]
+    async fn the_library_refuses_an_index_in_another_shape_with_a_503() {
+        let tmp = tempfile::tempdir().unwrap();
+        index_in_another_shape(tmp.path()).await;
         let s = index_over(tmp.path()).await;
-        let r = search(&s, "from:me", None, 10, None).await;
-        assert!(r.rows.is_empty());
+        let (levels, _guard) = record_levels();
+        let params = |node: String| -> library::Params {
+            serde_json::from_value(serde_json::json!({ "node": node })).unwrap()
+        };
+        let data = || params(datalib_uri::library::Area::Data.name().write());
+        let doc = || params("datalib:node/0b9f5a52-3e0f-4c5e-9d3a-1f6c1f6a7b10".to_string());
+        let step = "unified_grid_and_search_index/unified_grid_and_search_index";
+        let (status, why) = library::handler(State(s.clone()), Query(data()))
+            .await
+            .unwrap_err();
+        assert_eq!(status, axum::http::StatusCode::SERVICE_UNAVAILABLE);
+        assert!(
+            why.0["error"].as_str().unwrap().contains(step),
+            "{:?}",
+            why.0
+        );
+        for (route, answer) in [
+            (
+                "node",
+                library::node_handler(State(s.clone()), Query(doc()))
+                    .await
+                    .map(|_| ()),
+            ),
+            (
+                "path",
+                library::path_handler(State(s.clone()), Query(doc()))
+                    .await
+                    .map(|_| ()),
+            ),
+        ] {
+            let (status, why) = answer.unwrap_err();
+            assert_eq!(
+                status,
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                "{route}: {:?}",
+                why.0
+            );
+        }
+        assert_eq!(worst(&levels), Some(tracing::Level::INFO));
+    }
+
+    /// A structured search over an index in another shape says so in its
+    /// `errors`, as it did, and logs it at `info`, not as a failed search.
+    #[tokio::test]
+    async fn a_structured_search_of_an_index_in_another_shape_is_logged_at_info() {
+        let tmp = tempfile::tempdir().unwrap();
+        index_in_another_shape(tmp.path()).await;
+        let s = index_over(tmp.path()).await;
+        let (levels, _guard) = record_levels();
+        let r = search(&s, "", None, 10, None).await;
         let step = "unified_grid_and_search_index/unified_grid_and_search_index";
         assert!(
-            r.refused.iter().any(|why| why.contains(step)),
+            r.errors
+                .iter()
+                .any(|e| e.starts_with("structured search:") && e.contains(step)),
             "{:?}",
-            r.refused
+            r.errors
         );
+        assert_eq!(worst(&levels), Some(tracing::Level::INFO));
     }
 
     /// Each person key reads the search terms in its role: a handle by its
@@ -3500,6 +3715,7 @@ mod tests {
             among: None,
             within: None,
             tab: None,
+            rankings: None,
         };
         search_handler(State(s.clone()), Query(params)).await.0
     }
@@ -3697,42 +3913,94 @@ mod tests {
         }
     }
 
-    /// A hit shows the words it matched; one that matched nothing readable
-    /// (front matter, markup) keeps the row's own opening words rather
-    /// than blanking the Contents cell.
+    fn ranking(documents: &[(&str, f64, &str)]) -> Ranking {
+        documents
+            .iter()
+            .map(|(uuid, score, words)| {
+                let hit = results::Hit {
+                    score: *score,
+                    snippet: words.to_string(),
+                    document: None,
+                };
+                (uuid.to_string(), hit)
+            })
+            .collect()
+    }
+
+    fn order(ranking: &Ranking) -> Vec<&str> {
+        ranking.iter().map(|(uuid, _)| uuid.as_str()).collect()
+    }
+
     /// A document both rankings found is one entry, shown with the first
     /// ranking's hit and scored by both, so one near the top of two beats
     /// one at the top of one.
     #[test]
     fn fusion_lists_each_document_once_with_the_first_rankings_hit() {
-        let ranking = |documents: &[(&str, &str)]| -> Ranking {
-            documents
-                .iter()
-                .map(|(uuid, words)| {
-                    let hit = results::Hit {
-                        score: 1.0,
-                        snippet: words.to_string(),
-                        document: None,
-                    };
-                    (uuid.to_string(), hit)
-                })
-                .collect()
-        };
         let fused = fuse(&[
-            ranking(&[("away-team-chat", "warp core breach"), ("email", "warp")]),
-            ranking(&[
-                ("lone-top", "a chunk"),
-                ("away-team-chat", ""),
-                ("email", ""),
-            ]),
+            (
+                0.75,
+                ranking(&[
+                    ("away-team-chat", 1.0, "warp core breach"),
+                    ("email", 1.0, "warp"),
+                ]),
+            ),
+            (
+                1.0,
+                ranking(&[
+                    ("lone-top", 1.0, "a chunk"),
+                    ("away-team-chat", 1.0, ""),
+                    ("email", 1.0, ""),
+                ]),
+            ),
         ]);
-        let order: Vec<&str> = fused.iter().map(|(uuid, _)| uuid.as_str()).collect();
-        assert_eq!(order, ["away-team-chat", "email", "lone-top"]);
+        assert_eq!(order(&fused), ["away-team-chat", "email", "lone-top"]);
         assert_eq!(fused[0].1.snippet, "warp core breach");
-        assert_eq!(fused[0].1.score, 1.0 / 61.0 + 1.0 / 62.0);
-        assert_eq!(fused[1].1.score, 1.0 / 62.0 + 1.0 / 63.0);
+        let k = FUSED_WEIGHT.k;
+        assert_eq!(fused[0].1.score, 0.75 / (k + 1.0) + 1.0 / (k + 2.0));
+        assert_eq!(fused[2].1.score, 1.0 / (k + 1.0));
     }
 
+    /// Unweighted, the top of each ranking tied and the words' won, so a
+    /// query asked in other words than the document's lost its best match
+    /// by meaning to any document holding one of its words.
+    #[test]
+    fn the_top_by_meaning_outranks_the_top_by_words_alone() {
+        let fused = fuse(&[
+            (
+                FUSED_WEIGHT.words,
+                ranking(&[("holds-a-word", 3.0, "warp")]),
+            ),
+            (
+                FUSED_WEIGHT.meaning,
+                ranking(&[("means-it", 0.8, "a chunk")]),
+            ),
+        ]);
+        assert_eq!(order(&fused), ["means-it", "holds-a-word"]);
+    }
+
+    /// Text and pictures are one ranking by meaning: a document is placed
+    /// once, at whichever of them is nearer, and keeps that one's hit.
+    #[test]
+    fn meaning_ranks_each_document_at_its_nearer_text_or_picture() {
+        let text = ranking(&[
+            ("memo", 0.74, "a chunk"),
+            ("photo-album", 0.70, "a caption"),
+            ("tie", 0.68, "the text"),
+        ]);
+        let pictures = ranking(&[
+            ("photo-album", 0.79, "a picture"),
+            ("snapshot", 0.72, "a picture"),
+            ("tie", 0.68, "the picture"),
+        ]);
+        let meaning = nearest_first(text, pictures);
+        assert_eq!(order(&meaning), ["photo-album", "memo", "snapshot", "tie"]);
+        assert_eq!(meaning[0].1.snippet, "a picture");
+        assert_eq!(meaning[3].1.snippet, "the text");
+    }
+
+    /// A hit shows the words it matched; one that matched nothing readable
+    /// (front matter, markup) keeps the row's own opening words rather
+    /// than blanking the Contents cell.
     #[test]
     fn a_hit_shows_its_words_unless_it_has_none() {
         let mut matched = row("opening words");
@@ -3769,6 +4037,7 @@ mod tests {
             among: None,
             within: Some(within.to_string()),
             tab: None,
+            rankings: None,
         };
         search_handler(State(s.clone()), Query(params)).await.0
     }

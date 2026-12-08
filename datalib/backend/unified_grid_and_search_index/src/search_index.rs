@@ -15,7 +15,7 @@ use crate::hits::index_state::IndexStamp;
 use crate::hits::lex;
 use crate::hits::mapping::Place;
 use crate::hits::vectors::{dot_and_norm, Kept};
-use crate::hits::SearchHit;
+use crate::hits::{SearchHit, WordsTier};
 
 /// A ranked document and its hit.
 pub type DocumentHit = (String, SearchHit);
@@ -54,13 +54,18 @@ pub async fn word_hits(
     };
     let found = async {
         let mut hits: Vec<DocumentHit> = Vec::new();
-        for query in lex::fts5_phrase_query(words).iter().chain([&all]) {
+        let phrase = lex::fts5_phrase_query(words);
+        let queries = phrase
+            .iter()
+            .map(|q| (q, WordsTier::Phrase))
+            .chain([(&all, WordsTier::Message)]);
+        for (query, tier) in queries {
             let found = reader.words(&query.expr, sources, kept, limit).await?;
-            append_below(&mut hits, found);
+            append_below(&mut hits, found, tier);
         }
         if let Some(terms) = lex::fts5_page_terms(words) {
             let found = reader.page_words(&terms, sources, kept, limit).await?;
-            append_below(&mut hits, found);
+            append_below(&mut hits, found, WordsTier::Page);
         }
         hits.truncate(limit);
         anyhow::Ok(hits)
@@ -73,7 +78,7 @@ pub async fn word_hits(
 /// `found`, a later query's hits, after `hits`: each document once, and no
 /// later hit scored above one before it, so sorting by score keeps the
 /// order the queries ranked them in.
-fn append_below(hits: &mut Vec<DocumentHit>, found: Vec<MessageHit>) {
+fn append_below(hits: &mut Vec<DocumentHit>, found: Vec<MessageHit>, tier: WordsTier) {
     let seen: HashSet<String> = hits.iter().map(|(d, _)| d.clone()).collect();
     let floor = hits.last().map(|(_, h)| h.score);
     hits.extend(
@@ -83,7 +88,11 @@ fn append_below(hits: &mut Vec<DocumentHit>, found: Vec<MessageHit>) {
             .map(|h| {
                 let score = floor.map_or(h.score, |f| h.score.min(f));
                 let place = Place::Item { uuid: h.uuid };
-                (h.document_uuid, hit(score, place))
+                let hit = SearchHit {
+                    words: Some(tier),
+                    ..hit(score, place)
+                };
+                (h.document_uuid, hit)
             }),
     );
 }
@@ -93,6 +102,7 @@ fn hit(score: f64, place: Place) -> SearchHit {
         score,
         snippet: String::new(),
         place: Some(place),
+        words: None,
     }
 }
 

@@ -11,6 +11,22 @@ pub struct SearchHit {
     pub snippet: String,
     /// Where in the document the ranking matched, for [`GridIndex::land`].
     pub place: Option<Place>,
+    /// Which of the words ranking's queries found it; `None` for a hit by
+    /// meaning.
+    pub words: Option<WordsTier>,
+}
+
+/// Which query of a words search found a document, best first: its
+/// scores are clamped so each tier ranks below the one before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WordsTier {
+    /// The words in the order typed.
+    Phrase,
+    /// Every word in one message.
+    Message,
+    /// Every word somewhere among a page's pieces.
+    Page,
 }
 
 /// Where in its document a ranked hit matched. A ranking reads no text, so
@@ -244,6 +260,7 @@ mod tests {
             score: 1.0,
             snippet: snippet.to_string(),
             place: None,
+            words: None,
         }
     }
 

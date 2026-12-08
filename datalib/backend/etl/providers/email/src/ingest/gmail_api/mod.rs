@@ -1154,7 +1154,7 @@ async fn held_bytes(pool: &sqlx::SqlitePool) -> Result<HashMap<String, HeldBytes
     let rows: Vec<(String, String, String, Option<String>)> = sql!(
         "email.gmail.list_held_emails_with_bytes",
         "SELECT e.id, b.blake3, e.thread_id, e.preview FROM emails e
-         JOIN email_blobs b ON b.blob_id = e.blob_id AND b.email_id = e.id
+         JOIN email_blobs b ON b.email_id = e.id
          WHERE b.blake3 IS NOT NULL"
     )
     .query_as()
@@ -1498,7 +1498,7 @@ async fn held_without_bytes(pool: &sqlx::SqlitePool, cap: Option<u64>) -> Result
          JOIN emails e ON e.id = {EMAIL_ID_OF_SQL}
          WHERE (?1 IS NULL OR e.size <= ?1)
            AND NOT EXISTS (SELECT 1 FROM email_blobs b
-                           WHERE b.blob_id = e.blob_id AND b.blake3 IS NOT NULL)
+                           WHERE b.email_id = e.id AND b.blake3 IS NOT NULL)
          ORDER BY l.id DESC"
         ),
     )

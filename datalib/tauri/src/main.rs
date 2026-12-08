@@ -523,7 +523,8 @@ fn library_menu(app: AppHandle) -> serde_json::Value {
             })
             .collect();
     serde_json::json!({
-        "current": current.map(|p| p.to_string_lossy().into_owned()),
+        "current": current.as_ref().map(|p| p.to_string_lossy().into_owned()),
+        "current_name": current.as_deref().map(launcher::display_name),
         "others": others,
     })
 }

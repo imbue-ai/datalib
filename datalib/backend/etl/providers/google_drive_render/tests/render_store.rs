@@ -8,7 +8,7 @@ use datalib_etl_google_drive::ingest::db::{
     store_captures, store_places, Body, Capture, Part, Places, Split,
 };
 use datalib_etl_google_drive::ingest::schema_raw::{
-    image_part, CaptureRow, CommentRow, FileRow, PART_NATIVE,
+    image_part, native_part, CaptureRow, CommentRow, FileRow,
 };
 use datalib_etl_google_drive::ingest::shape::gzip;
 use datalib_etl_google_drive::ingest::RawDb;
@@ -109,7 +109,7 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         store::DOC_MIME,
         vec![
             Part {
-                name: PART_NATIVE.to_string(),
+                name: native_part(DOC),
                 body: put(
                     gzip(native().to_string().as_bytes()).unwrap(),
                     "application/gzip",
@@ -180,7 +180,7 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         "a Sheet does not render"
     );
     let capture = &listing.captures[DOC];
-    let native = store::native(&db, capture).await.unwrap().unwrap();
+    let native = store::native(&db, DOC, capture).await.unwrap().unwrap();
     let inputs = Inputs::default();
     let md = render_doc(
         "drive",

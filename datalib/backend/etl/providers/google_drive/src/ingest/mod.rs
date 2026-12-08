@@ -286,7 +286,13 @@ async fn export_revisions(
                 continue;
             };
             let (mime, ext) = api::export_type(kind, *format);
-            let part = export_part(ext);
+            let drive_id = revision.drive_id().with_context(|| {
+                format!(
+                    "revision {} is not keyed by its file {}",
+                    revision.id, revision.file_id
+                )
+            })?;
+            let part = revision_export_part(&revision.file_id, drive_id, ext);
             let id = format!("{}#{part}", revision.id);
             listed.push(Listed::new(id.clone(), None::<String>));
             wanted.insert(
@@ -701,7 +707,7 @@ impl Captures<'_> {
             .context("strip the native JSON")?
             .with_context(|| format!("parse the native JSON of {id}"))?;
         let mut parts = vec![Part {
-            name: PART_NATIVE.to_string(),
+            name: native_part(id),
             body: Body::Held(
                 self.stash(gzipped, Some(NATIVE_CONTENT_TYPE.to_string()))
                     .await?,
@@ -792,7 +798,7 @@ impl Captures<'_> {
                 Err(e) => return Err(e),
             };
             parts.push(Part {
-                name: export_part(ext),
+                name: export_part(id, ext),
                 body,
             });
         }

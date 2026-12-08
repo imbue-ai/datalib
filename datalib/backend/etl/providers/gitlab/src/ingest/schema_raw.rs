@@ -128,12 +128,6 @@ impl MergeRequestRow {
     }
 }
 
-/// Index on `merge_requests(project_full_path, mr_iid)` — supports
-/// the project-scoped lookups render uses to walk all MRs under a
-/// given project without scanning.
-pub const MERGE_REQUESTS_BY_PROJ_INDEX_DDL: &str =
-    "CREATE INDEX IF NOT EXISTS merge_requests_by_proj ON merge_requests(project_full_path, mr_iid)";
-
 /// `discussions` — one row per discussion thread on an MR.
 #[derive(Debug, Clone, WirePayloadRow)]
 #[wire_payload_row(table = "discussions")]
@@ -183,9 +177,9 @@ impl DiscussionRow {
     }
 }
 
-/// Index on `discussions(project_full_path, mr_iid)` — supports the
-/// "all discussions for one MR" scan that render uses to assemble
-/// the per-MR rendered thread.
+/// One MR's discussions, which a complete listing of them prunes.
+pub const DISCUSSIONS_BY_MR: &str = "discussions_by_mr";
+
 pub const DISCUSSIONS_BY_MR_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS discussions_by_mr ON discussions(project_full_path, mr_iid)";
 
@@ -232,7 +226,18 @@ pub const LADDER: &[Migration] = &[
             ))
         },
     },
+    Migration {
+        version: 3,
+        name: "the indexes no statement reads are dropped",
+        apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
+    },
 ];
+
+/// Rung 3.
+const UNREAD_INDEXES: [dr::Statement; 1] = [dr::Statement {
+    what: "dropping merge_requests_by_proj",
+    sql: "DROP INDEX IF EXISTS merge_requests_by_proj",
+}];
 
 /// Compose the full DDL list passed to
 /// [`datalib_etl::doltlite_raw::open`]: every entity table DDL,
@@ -243,7 +248,6 @@ pub fn full_ddl() -> Vec<String> {
     let mut out: Vec<String> = vec![
         SelfIdentityRow::ddl(),
         MergeRequestRow::ddl(),
-        MERGE_REQUESTS_BY_PROJ_INDEX_DDL.to_string(),
         DiscussionRow::ddl(),
         DISCUSSIONS_BY_MR_INDEX_DDL.to_string(),
         LISTED_DDL.to_string(),

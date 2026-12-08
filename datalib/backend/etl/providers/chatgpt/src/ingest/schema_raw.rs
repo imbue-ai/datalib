@@ -69,9 +69,6 @@ pub const CONVERSATIONS_BY_GIZMO_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS conversations_by_gizmo \
      ON conversations (json_extract(payload, '$.gizmo_id'))";
 
-pub const CONVERSATIONS_UPDATE_INDEX_DDL: &str =
-    "CREATE INDEX IF NOT EXISTS conversations_update ON conversations(update_time)";
-
 /// `chatgpt_attachments` — N:M edge between one conversation's
 /// attachment slot and a `cas_objects` blob, written with the
 /// conversation that names the file. `blake3` is null until the CAS
@@ -124,7 +121,18 @@ pub const LADDER: &[Migration] = &[
             ))
         },
     },
+    Migration {
+        version: 3,
+        name: "the indexes no statement reads are dropped",
+        apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
+    },
 ];
+
+/// Rung 3.
+const UNREAD_INDEXES: [dr::Statement; 1] = [dr::Statement {
+    what: "dropping conversations_update",
+    sql: "DROP INDEX IF EXISTS conversations_update",
+}];
 
 /// Rung 1. A conversation was held by its row's `update_time` matching
 /// the listing's at whole seconds, and an attachment by its edge having
@@ -186,7 +194,6 @@ pub fn full_ddl() -> Vec<String> {
     let mut out: Vec<String> = vec![
         MeRow::ddl(),
         ConversationRow::ddl(),
-        CONVERSATIONS_UPDATE_INDEX_DDL.to_string(),
         CONVERSATIONS_BY_GIZMO_INDEX_DDL.to_string(),
     ];
     out.extend(ConversationAttachmentRow::all_ddl());

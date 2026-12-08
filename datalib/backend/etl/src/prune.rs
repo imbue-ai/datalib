@@ -18,21 +18,48 @@ use datalib_source_common::WhenDeletedUpstream;
 use datalib_sql::{sql_id, Sql};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
+/// The rows of a table a prune looks at: the bound the caller
+/// re-enumerated.
+///
+/// Table, index and column names are interpolated; callers pass trusted
+/// identifiers. Values are bound.
+#[derive(Debug, Clone, Copy)]
+pub enum Scope<'a> {
+    /// Every row, which is only right when the caller enumerated the
+    /// whole upstream collection.
+    All,
+    /// The rows whose columns equal the values, as `(column, value)`
+    /// pairs — `[("repo_full_name", repo), ("pr_number", num)]` for one
+    /// PR's comments — read through `index`, which leads with those
+    /// columns. The statement names it (`INDEXED BY`), so a renamed or
+    /// dropped index is an error rather than a walk of the table.
+    By {
+        index: &'a str,
+        equal: &'a [(&'a str, &'a str)],
+    },
+}
+
+impl<'a> Scope<'a> {
+    pub fn by(index: &'a str, equal: &'a [(&'a str, &'a str)]) -> Self {
+        Self::By { index, equal }
+    }
+
+    fn values(&self) -> impl Iterator<Item = &'a str> {
+        let equal: &'a [(&'a str, &'a str)] = match *self {
+            Self::All => &[],
+            Self::By { equal, .. } => equal,
+        };
+        equal.iter().map(|(_, value)| *value)
+    }
+}
+
 /// Delete the rows of `table` inside `scope` whose id is not in `keep`,
 /// their bookkeeping sidecars and their fetch problems. Returns the ids
 /// that went.
-///
-/// `scope` is the bound the caller re-enumerated, as `(column, value)`
-/// equality pairs — `[("repo_full_name", repo), ("pr_number", num)]` for one
-/// PR's comments. An empty `scope` means the whole table, which is only
-/// right when the caller enumerated the whole upstream collection.
-///
-/// Table and column names are interpolated; callers pass trusted
-/// identifiers. Values are bound.
 pub async fn prune_scope(
     pool: &SqlitePool,
     table: &str,
-    scope: &[(&str, &str)],
+    scope: Scope<'_>,
     keep: &HashSet<String>,
 ) -> Result<Vec<String>> {
     let mut tx = pool.begin().await.context("begin prune tx")?;
@@ -46,7 +73,7 @@ pub async fn prune_scope(
 pub async fn prune_scope_in_tx(
     tx: &mut Transaction<'_, Sqlite>,
     table: &str,
-    scope: &[(&str, &str)],
+    scope: Scope<'_>,
     keep: &HashSet<String>,
 ) -> Result<Vec<String>> {
     let gone = unlisted_in_tx(tx, table, scope, keep).await?;
@@ -70,7 +97,7 @@ pub async fn follow_deletions_in_tx(
     tx: &mut Transaction<'_, Sqlite>,
     when: WhenDeletedUpstream,
     table: &str,
-    scope: &[(&str, &str)],
+    scope: Scope<'_>,
     keep: &HashSet<String>,
 ) -> Result<Unlisted> {
     let gone = unlisted_in_tx(tx, table, scope, keep).await?;
@@ -87,15 +114,18 @@ pub async fn follow_deletions_in_tx(
     })
 }
 
-/// The statement that lists the ids of `table` whose `columns` equal the
-/// values bound in order. A scope a source prunes once per file or group
-/// needs an index on its columns, or each prune walks the table.
-pub fn scope_ids_sql(table: &str, columns: &[&str]) -> String {
+/// The statement that lists the ids of `table` inside `scope`, its
+/// values bound in order.
+pub fn scope_ids_sql(table: &str, scope: Scope<'_>) -> String {
     let mut select = format!("SELECT id FROM {table}");
-    for (i, col) in columns.iter().enumerate() {
-        select.push_str(if i == 0 { " WHERE " } else { " AND " });
-        select.push_str(col);
-        select.push_str(" = ?");
+    if let Scope::By { index, equal } = scope {
+        select.push_str(" INDEXED BY ");
+        select.push_str(index);
+        for (i, (col, _)) in equal.iter().enumerate() {
+            select.push_str(if i == 0 { " WHERE " } else { " AND " });
+            select.push_str(col);
+            select.push_str(" = ?");
+        }
     }
     select
 }
@@ -104,19 +134,19 @@ pub fn scope_ids_sql(table: &str, columns: &[&str]) -> String {
 async fn unlisted_in_tx(
     tx: &mut Transaction<'_, Sqlite>,
     table: &str,
-    scope: &[(&str, &str)],
+    scope: Scope<'_>,
     keep: &HashSet<String>,
 ) -> Result<Vec<String>> {
-    let columns: Vec<&str> = scope.iter().map(|(col, _)| *col).collect();
     let select = Sql::dynamic(
         sql_id!("etl.prune.list_ids_in_scope"),
-        scope_ids_sql(table, &columns),
+        scope_ids_sql(table, scope),
     );
-    // Audited: `table` and every `col` are `&'static str` at each callsite;
-    // the scope values are bound below.
+    // Audited: `table`, the index and every column are the caller's
+    // constants or a `CasEdgeRow`'s names; the scope values are bound
+    // below.
     let mut q = select.query_scalar::<String>();
-    for (_, val) in scope {
-        q = q.bind((*val).to_string());
+    for val in scope.values() {
+        q = q.bind(val.to_string());
     }
     let present: Vec<String> = q
         .fetch_all(&mut **tx)
@@ -130,18 +160,23 @@ async fn unlisted_in_tx(
 }
 
 /// Delete `table`'s rows by id, with their sidecars and fetch problems.
-async fn delete_ids_in_tx(
+/// Returns how many rows went.
+pub async fn delete_ids_in_tx(
     tx: &mut Transaction<'_, Sqlite>,
     table: &str,
     gone: &[String],
-) -> Result<()> {
+) -> Result<u64> {
+    let mut removed = 0;
     for chunk in gone.chunks(crate::bulk::SQL_CHUNK) {
         let mut placeholders = String::new();
         crate::bulk::push_placeholder_list(&mut placeholders, chunk.len());
-        for sql in [
+        for (i, sql) in [
             format!("DELETE FROM {table} WHERE id IN ({placeholders})"),
             format!("DELETE FROM {table}_bookkeeping WHERE id IN ({placeholders})"),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             // Audited: `table` is a `&'static str`; the IN-list is a `?,?,?`
             // run sized from the chunk and every id is bound.
             let mut q =
@@ -149,13 +184,17 @@ async fn delete_ids_in_tx(
             for id in chunk {
                 q = q.bind(id.clone());
             }
-            q.execute(&mut **tx)
+            let done = q
+                .execute(&mut **tx)
                 .await
                 .with_context(|| format!("prune {table}"))?;
+            if i == 0 {
+                removed += done.rows_affected();
+            }
         }
         delete_problems_in_tx(tx, table, &placeholders, chunk).await?;
     }
-    Ok(())
+    Ok(removed)
 }
 
 /// One record's problems, for a record upstream no longer has.
@@ -196,21 +235,29 @@ pub(crate) async fn delete_problems_in_tx(
     Ok(())
 }
 
-/// Delete the rows of `table` whose `owner_column` is one of `owners`, their
+/// The column a delete matches its owners on, and the index that leads
+/// with it, which the statements name (`INDEXED BY`).
+#[derive(Debug, Clone, Copy)]
+pub struct OwnedBy<'a> {
+    pub index: &'a str,
+    pub column: &'a str,
+}
+
+/// Delete the rows of `table` whose owner column is one of `owners`, their
 /// bookkeeping sidecars and their fetch problems: the CAS edges of records
 /// a prune removed.
 /// Returns how many rows went.
 ///
-/// `table` and `owner_column` are interpolated; callers pass trusted
+/// `table` and the names in `by` are interpolated; callers pass trusted
 /// identifiers. The owners are bound.
 pub async fn delete_owned(
     pool: &SqlitePool,
     table: &str,
-    owner_column: &str,
+    by: OwnedBy<'_>,
     owners: &[String],
 ) -> Result<u64> {
     let mut tx = pool.begin().await.context("begin delete_owned tx")?;
-    let removed = delete_owned_in_tx(&mut tx, table, owner_column, owners).await?;
+    let removed = delete_owned_in_tx(&mut tx, table, by, owners).await?;
     tx.commit().await.context("commit delete_owned tx")?;
     Ok(removed)
 }
@@ -219,27 +266,34 @@ pub async fn delete_owned(
 pub async fn delete_owned_in_tx(
     tx: &mut Transaction<'_, Sqlite>,
     table: &str,
-    owner_column: &str,
+    by: OwnedBy<'_>,
     owners: &[String],
 ) -> Result<u64> {
+    let OwnedBy {
+        index,
+        column: owner_column,
+    } = by;
     let mut removed = 0;
     for chunk in owners.chunks(crate::bulk::SQL_CHUNK) {
         let mut placeholders = String::new();
         crate::bulk::push_placeholder_list(&mut placeholders, chunk.len());
         let sidecar = format!(
             "DELETE FROM {table}_bookkeeping WHERE id IN \
-             (SELECT id FROM {table} WHERE {owner_column} IN ({placeholders}))"
+             (SELECT id FROM {table} INDEXED BY {index} WHERE {owner_column} IN ({placeholders}))"
         );
         let problems = format!(
             "DELETE FROM problems INDEXED BY problems_by_scope \
              WHERE scope_kind = '{entity}' AND scope_key IN \
-             (SELECT '{table}:' || id FROM {table} WHERE {owner_column} IN ({placeholders}))",
+             (SELECT '{table}:' || id FROM {table} INDEXED BY {index} \
+              WHERE {owner_column} IN ({placeholders}))",
             entity = datalib_problems::ScopeKind::Entity.as_str(),
         );
-        let rows = format!("DELETE FROM {table} WHERE {owner_column} IN ({placeholders})");
+        let rows = format!(
+            "DELETE FROM {table} INDEXED BY {index} WHERE {owner_column} IN ({placeholders})"
+        );
         for (i, sql) in [sidecar, problems, rows].into_iter().enumerate() {
-            // Audited: `table` and `owner_column` are `&'static str` at every
-            // callsite, the scope kind a closed vocabulary's spelling; the
+            // Audited: `table`, `index` and `owner_column` are the caller's
+            // constants or a `CasEdgeRow`'s names, the scope kind a closed vocabulary's spelling; the
             // IN-list is a `?,?,?` run sized from the chunk and every owner
             // is bound.
             let mut q = Sql::dynamic(sql_id!("etl.prune.delete_rows_by_owner"), sql).query();
@@ -347,7 +401,7 @@ mod tests {
             &mut tx,
             WhenDeletedUpstream::KeepLocalCopy,
             "notes",
-            &[],
+            Scope::All,
             &keep,
         )
         .await
@@ -373,7 +427,7 @@ mod tests {
             &mut tx,
             WhenDeletedUpstream::DeleteLocalCopy,
             "notes",
-            &[],
+            Scope::All,
             &keep,
         )
         .await
@@ -383,6 +437,12 @@ mod tests {
         assert_eq!(problem_keys(&pool).await, ["notes:a"]);
     }
 
+    const NOTES_BY_OWNER: &str = "notes_by_owner";
+    const OWNER: OwnedBy<'static> = OwnedBy {
+        index: NOTES_BY_OWNER,
+        column: "owner",
+    };
+
     // With its bookkeeping sidecar, because that is the shape every
     // caller has and `prune_scope` clears both. A table without one is
     // not an entity table and has no business being pruned here.
@@ -391,6 +451,7 @@ mod tests {
             "CREATE TABLE IF NOT EXISTS notes (
              id TEXT PRIMARY KEY, owner TEXT NOT NULL, payload TEXT )"
                 .to_string(),
+            format!("CREATE INDEX IF NOT EXISTS {NOTES_BY_OWNER} ON notes (owner)"),
             crate::doltlite_raw::bookkeeping_ddl_for("notes"),
         ];
         let slices: Vec<&str> = ddl.iter().map(String::as_str).collect();
@@ -436,10 +497,15 @@ mod tests {
             record_failed(&pool, id).await;
         }
         let keep: HashSet<String> = ["a".to_string()].into_iter().collect();
-        prune_scope(&pool, "notes", &[("owner", "x")], &keep)
-            .await
-            .unwrap();
-        delete_owned(&pool, "notes", "owner", &["gone".to_string()])
+        prune_scope(
+            &pool,
+            "notes",
+            Scope::by(NOTES_BY_OWNER, &[("owner", "x")]),
+            &keep,
+        )
+        .await
+        .unwrap();
+        delete_owned(&pool, "notes", OWNER, &["gone".to_string()])
             .await
             .unwrap();
         assert_eq!(problem_keys(&pool).await, ["notes:a"]);
@@ -464,9 +530,14 @@ mod tests {
 
         // Owner x was re-enumerated and only `a` came back.
         let keep: HashSet<String> = ["a".to_string()].into_iter().collect();
-        let gone = prune_scope(&pool, "notes", &[("owner", "x")], &keep)
-            .await
-            .unwrap();
+        let gone = prune_scope(
+            &pool,
+            "notes",
+            Scope::by(NOTES_BY_OWNER, &[("owner", "x")]),
+            &keep,
+        )
+        .await
+        .unwrap();
         assert_eq!(gone, vec!["b".to_string()]);
 
         let mut left: Vec<String> = test_sql!("SELECT id FROM notes ORDER BY id")
@@ -498,7 +569,9 @@ mod tests {
                 .unwrap();
         }
         let keep: HashSet<String> = ["a".to_string()].into_iter().collect();
-        let gone = prune_scope(&pool, "notes", &[], &keep).await.unwrap();
+        let gone = prune_scope(&pool, "notes", Scope::All, &keep)
+            .await
+            .unwrap();
         assert_eq!(gone, vec!["b".to_string()]);
     }
 
@@ -516,7 +589,7 @@ mod tests {
                 .await
                 .unwrap();
         }
-        let n = delete_owned(&pool, "notes", "owner", &["gone".to_string()])
+        let n = delete_owned(&pool, "notes", OWNER, &["gone".to_string()])
             .await
             .unwrap();
         assert_eq!(n, 2);

@@ -21,7 +21,7 @@ use sqlx::Row;
 pub(crate) const ATTACHMENTS_PROJECTION_SQL: &str = "
     SELECT ref_id, blake3,
            NULL AS content_type, NULL AS upstream_name
-      FROM chat_item_attachments
+      FROM chat_item_attachments INDEXED BY chat_item_attachments_by_ref_id
      WHERE ref_id IN ({placeholders}) AND blake3 IS NOT NULL";
 
 /// Result of the dolt_diff scan: the chats we need to re-render, the

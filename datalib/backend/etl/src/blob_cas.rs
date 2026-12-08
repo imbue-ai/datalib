@@ -1153,8 +1153,9 @@ const REFS_CHUNK: usize = 10_000;
 /// Which edges [`sync_refs`] reads.
 #[derive(Debug, Clone, Copy)]
 pub enum Since<'a> {
-    /// Every edge that holds its bytes, a page at a time: `--prepare`'s
-    /// pass over what an older build stored, and a store's first seal.
+    /// Every edge that holds its bytes, a page at a time, and every key
+    /// no row of its edge names any more is dropped: `--prepare`'s pass
+    /// over what an older build stored, and a store's first seal.
     Everything,
     /// Only the edges that changed between two commits of the raw store:
     /// what one seal published.
@@ -1163,7 +1164,8 @@ pub enum Since<'a> {
 
 /// Fills the blob store's `refs` from the edges of `edges` that hold their
 /// bytes, so each key a document names answers them. A key whose bytes
-/// were replaced takes the new hash. How many keys it wrote or moved.
+/// were replaced takes the new hash. How many keys it wrote, moved or
+/// dropped.
 pub async fn sync_refs(
     raw: &SqlitePool,
     cas: &SqlitePool,
@@ -1186,6 +1188,7 @@ pub async fn sync_refs(
                         break;
                     }
                 }
+                moved += drop_unnamed_refs(raw, cas, edge).await?;
             }
             Since::Between { from, to } => {
                 // Audited: the names are the store's own, read from its schema
@@ -1241,6 +1244,56 @@ async fn held_refs_after(
     .with_context(|| format!("list the held refs of {}", edge.table))
 }
 
+/// Drops each key of `edge` that no row of it names any more, as when a
+/// migration renamed a ref: left in place, the old key would go on
+/// answering the bytes it held. Walks the edge's refs and the keys side
+/// by side in ref order, a page at a time.
+async fn drop_unnamed_refs(raw: &SqlitePool, cas: &SqlitePool, edge: &Edge) -> Result<u64> {
+    let mut dropped = 0;
+    let mut after = String::new();
+    loop {
+        // Audited: the names are the store's own, read from its schema by
+        // `edges_of`, and quoted.
+        let named: Vec<String> = Sql::dynamic(
+            sql_id!("etl.blob_cas.list_named_refs_page"),
+            format!(
+                "SELECT DISTINCT {r} FROM {t} INDEXED BY {i} WHERE {r} > ? ORDER BY {r} LIMIT ?",
+                r = quote_ident(&edge.ref_column),
+                t = quote_ident(&edge.table),
+                i = quote_ident(&format!("{}_by_{}", edge.table, edge.ref_column)),
+            ),
+        )
+        .query_scalar()
+        .bind(&after)
+        .bind(REFS_CHUNK as i64)
+        .fetch_all(raw)
+        .await
+        .with_context(|| format!("list the refs of {}", edge.table))?;
+        let through = (named.len() == REFS_CHUNK)
+            .then(|| named.last().cloned())
+            .flatten();
+        dropped += sql!(
+            "etl.blob_cas.drop_unnamed_refs",
+            "DELETE FROM refs
+              WHERE edge = ?1 AND ref > ?2 AND (?3 IS NULL OR ref <= ?3)
+                AND ref NOT IN (SELECT value FROM json_each(?4))"
+        )
+        .query()
+        .bind(&edge.table)
+        .bind(&after)
+        .bind(&through)
+        .bind(serde_json::to_string(&named)?)
+        .execute(cas)
+        .await
+        .with_context(|| format!("drop the keys {} no longer names", edge.table))?
+        .rows_affected();
+        match through {
+            Some(last) => after = last,
+            None => return Ok(dropped),
+        }
+    }
+}
+
 async fn upsert_refs(cas: &SqlitePool, edge: &Edge, pairs: &[(String, String)]) -> Result<u64> {
     Ok(sql!(
         "etl.blob_cas.upsert_refs",
@@ -1265,6 +1318,20 @@ pub trait CasEdgeRow: crate::bulk::BulkUpsertable {
     /// SQL column name carrying the upstream ref id
     /// (e.g. `file_id`, `file_uuid`, `ref_id`).
     const REF_COLUMN: &'static str;
+    /// `<table>_by_<owning column>`, or `None` for a table nothing looks
+    /// up by owner (`#[cas_edge_row(owning_index = false)]`).
+    const BY_OWNING_INDEX: Option<&'static str>;
+    /// `<table>_by_<ref column>`, which [`edges_of`] finds the table by.
+    const BY_REF_INDEX: &'static str;
+    /// The owning column and its index, for a prune or a delete by
+    /// owner. Naming it on a table with no owner index fails to build.
+    const OWNED_BY: crate::prune::OwnedBy<'static> = match Self::BY_OWNING_INDEX {
+        Some(index) => crate::prune::OwnedBy {
+            index,
+            column: Self::OWNING_COLUMN,
+        },
+        None => panic!("this edge table has no index on its owning column"),
+    };
 
     /// `CREATE TABLE IF NOT EXISTS …` for this edge table. Same shape
     /// for every provider — `id` PK, owning FK NOT NULL, ref NOT
@@ -1284,30 +1351,32 @@ pub trait CasEdgeRow: crate::bulk::BulkUpsertable {
         )
     }
 
-    fn by_owning_index_ddl() -> String {
-        format!(
-            "CREATE INDEX IF NOT EXISTS {table}_by_{owning} ON {table}({owning})",
-            table = Self::TABLE,
-            owning = Self::OWNING_COLUMN,
-        )
+    fn by_owning_index_ddl() -> Option<String> {
+        Self::BY_OWNING_INDEX.map(|index| {
+            format!(
+                "CREATE INDEX IF NOT EXISTS {index} ON {table}({owning})",
+                table = Self::TABLE,
+                owning = Self::OWNING_COLUMN,
+            )
+        })
     }
 
     /// Index on `(ref_column, blake3)` — supports the download's skip-check
     /// "have we ever stored this ref's bytes" without a full scan.
     fn by_ref_index_ddl() -> String {
         format!(
-            "CREATE INDEX IF NOT EXISTS {table}_by_{ref_c} ON {table}({ref_c}, blake3)",
+            "CREATE INDEX IF NOT EXISTS {index} ON {table}({ref_c}, blake3)",
+            index = Self::BY_REF_INDEX,
             table = Self::TABLE,
             ref_c = Self::REF_COLUMN,
         )
     }
 
     fn all_ddl() -> Vec<String> {
-        vec![
-            Self::ddl(),
-            Self::by_owning_index_ddl(),
-            Self::by_ref_index_ddl(),
-        ]
+        let mut out = vec![Self::ddl()];
+        out.extend(Self::by_owning_index_ddl());
+        out.push(Self::by_ref_index_ddl());
+        out
     }
 
     /// Synthesized primary key recipe: `"{owning_id}#{ref_id}"`.
@@ -1500,6 +1569,18 @@ impl CasEdgeAccumulator {
         T: crate::bulk::BulkUpsertable,
         F: Fn(&str, &str, Option<&str>) -> T,
     {
+        let stored = self.store(cas, build_row).await?;
+        flush_cas_edges(pool, stored.rows, &stored.errors, now).await?;
+        Ok(stored.keys)
+    }
+
+    /// Store the fetched bytes and build every edge row, for a caller that
+    /// writes them in its own transaction ([`flush_cas_edges_in_tx`]).
+    pub async fn store<T, F>(&self, cas: &BlobCas, build_row: F) -> Result<StoredEdges<T>>
+    where
+        T: crate::bulk::BulkUpsertable,
+        F: Fn(&str, &str, Option<&str>) -> T,
+    {
         let inserts: Vec<CasInsert<'_, &str>> = self
             .fetched
             .iter()
@@ -1555,12 +1636,25 @@ impl CasEdgeAccumulator {
             }
         }
 
-        flush_cas_edges(pool, rows, &error_stamps, now).await?;
-        Ok(stored
+        let keys = stored
             .into_iter()
             .map(|(ref_id, key)| (ref_id.to_string(), key))
-            .collect())
+            .collect();
+        Ok(StoredEdges {
+            rows,
+            errors: error_stamps,
+            keys,
+        })
     }
+}
+
+/// What [`CasEdgeAccumulator::store`] made: the edge rows, the blobs that
+/// have no bytes keyed by their row, and the key each fetched ref was
+/// stored under.
+pub struct StoredEdges<T> {
+    pub rows: Vec<T>,
+    pub errors: Vec<BlobNotFetched>,
+    pub keys: HashMap<String, String>,
 }
 
 impl Default for CasEdgeAccumulator {
@@ -1592,23 +1686,37 @@ pub async fn flush_cas_edges<T: crate::bulk::BulkUpsertable>(
         .begin()
         .await
         .with_context(|| format!("begin flush_cas_edges {} tx", T::TABLE))?;
+    flush_cas_edges_in_tx(&mut tx, rows, errors, now).await?;
+    tx.commit()
+        .await
+        .with_context(|| format!("commit flush_cas_edges {} tx", T::TABLE))?;
+    Ok(())
+}
+
+/// [`flush_cas_edges`] in the caller's transaction.
+pub async fn flush_cas_edges_in_tx<T: crate::bulk::BulkUpsertable>(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    rows: Vec<T>,
+    errors: &[BlobNotFetched],
+    now: &datalib_time::IsoOffsetTimestamp,
+) -> Result<()> {
     // Every edge gets its row, but only one that landed is stamped
     // fetched: the stamp is how a later failure tells a stale copy from a
     // record that never arrived. An edge that failed this time but already
     // points at bytes keeps them: a failed read is not news that the file
     // changed, and writing it again would leave the bytes unreachable.
     let not_fetched: HashSet<&str> = errors.iter().map(|e| e.ref_id.as_str()).collect();
-    let holding = edges_holding_bytes::<T>(&mut tx, &not_fetched).await?;
+    let holding = edges_holding_bytes::<T>(tx, &not_fetched).await?;
     let rows: Vec<T> = rows
         .into_iter()
         .filter(|r| !holding.contains(r.id()))
         .collect();
-    crate::bulk::bulk_upsert_entity_in_tx(&mut tx, &rows).await?;
+    crate::bulk::bulk_upsert_entity_in_tx(tx, &rows).await?;
     let landed = rows
         .iter()
         .map(|r| r.id())
         .filter(|id| !not_fetched.contains(id));
-    crate::bulk::bulk_stamp_first_seen(&mut tx, T::TABLE, landed, now).await?;
+    crate::bulk::bulk_stamp_first_seen(tx, T::TABLE, landed, now).await?;
     for problem in errors {
         let not_fetched = match problem.reason {
             datalib_problems::Reason::FetchFailed => NotFetched::Failed(&problem.detail),
@@ -1618,7 +1726,7 @@ pub async fn flush_cas_edges<T: crate::bulk::BulkUpsertable>(
             },
         };
         crate::doltlite_raw::record_not_fetched_first_seen(
-            &mut tx,
+            tx,
             T::TABLE,
             &problem.ref_id,
             not_fetched,
@@ -1626,9 +1734,6 @@ pub async fn flush_cas_edges<T: crate::bulk::BulkUpsertable>(
         )
         .await?;
     }
-    tx.commit()
-        .await
-        .with_context(|| format!("commit flush_cas_edges {} tx", T::TABLE))?;
     Ok(())
 }
 
@@ -2408,6 +2513,80 @@ mod tests {
         assert_eq!(
             read("F1").await.unwrap().map(|s| s.bytes),
             Some(b"coffee".to_vec())
+        );
+        cas.close().await;
+        raw.close().await;
+    }
+
+    /// A ref an older build wrote and a migration renamed stayed a key,
+    /// still answering the bytes it held: Drive's `native.json.gz` named
+    /// every file's JSON and answered one of them after rung 3 renamed
+    /// the parts. The pass over every edge drops a key no row of its edge
+    /// names, and leaves an edge it does not read alone.
+    #[tokio::test]
+    async fn a_ref_no_edge_names_is_no_longer_a_key() {
+        let dir = tempdir().unwrap();
+        let raw = crate::doltlite_raw::open(
+            &dir.path().join("x.doltlite_db"),
+            &[
+                "CREATE TABLE IF NOT EXISTS file_edges \
+               (id TEXT PRIMARY KEY, owner TEXT NOT NULL, file_id TEXT NOT NULL, blake3 TEXT NULL, \
+               CHECK (blake3 IS NULL OR length(blake3) = 64))",
+                "CREATE INDEX IF NOT EXISTS file_edges_by_file_id ON file_edges(file_id, blake3)",
+            ],
+        )
+        .await
+        .unwrap();
+        let edges = edges_of(&raw).await.unwrap();
+        let cas_path = dir.path().join(datalib_blob_store::BLOBS_DB);
+        let cas = BlobCas::open(&cas_path).await.unwrap();
+        let tea = cas.put(b"tea", Some("text/plain")).await.unwrap();
+        for (id, file) in [("m1#old", "old"), ("m2#kept", "kept"), ("m3#zz", "zz")] {
+            test_sql!("INSERT INTO file_edges (id, owner, file_id, blake3) VALUES (?, 'm', ?, ?)")
+                .query()
+                .bind(id)
+                .bind(file)
+                .bind(&tea)
+                .execute(&raw)
+                .await
+                .unwrap();
+        }
+        test_sql!("INSERT INTO refs (edge, ref, blake3) VALUES ('another_edge', 'old', ?)")
+            .query()
+            .bind(&tea)
+            .execute(cas.pool())
+            .await
+            .unwrap();
+        sync_refs(&raw, cas.pool(), &edges, Since::Everything)
+            .await
+            .unwrap();
+        for change in [
+            test_sql!("UPDATE file_edges SET id = 'm1#new', file_id = 'new' WHERE file_id = 'old'"),
+            test_sql!("DELETE FROM file_edges WHERE file_id = 'zz'"),
+        ] {
+            change.query().execute(&raw).await.unwrap();
+        }
+        assert_eq!(
+            sync_refs(&raw, cas.pool(), &edges, Since::Everything)
+                .await
+                .unwrap(),
+            3,
+            "one key written, two dropped"
+        );
+        let keys: Vec<(String, String)> =
+            test_sql!("SELECT edge, ref FROM refs ORDER BY edge, ref")
+                .query_as()
+                .fetch_all(cas.pool())
+                .await
+                .unwrap();
+        let key = |e: &str, r: &str| (e.to_string(), r.to_string());
+        assert_eq!(
+            keys,
+            [
+                key("another_edge", "old"),
+                key("file_edges", "kept"),
+                key("file_edges", "new")
+            ]
         );
         cas.close().await;
         raw.close().await;
