@@ -596,8 +596,14 @@ fn function_page(f: Function) -> String {
     let id = example_step_id(f);
     let (sync, reset) = run_commands(f);
     let mut out = format!(
-        "{f}\n\n{}\n{}  {sync}\n",
+        "{f}\n\n{}\n{}\n{}\n{}  {sync}\n",
         wrap(f.describe(), 0, 0),
+        wrap(
+            "Its entry in config.toml, as `examples --append` writes it:",
+            0,
+            0
+        ),
+        indent(&example_entry(f), 2),
         wrap(
             "To run one, ask datalib-pipeline, which runs every step that reads it after it \
              and records what it published; running datalib-step by hand records \
@@ -637,18 +643,49 @@ fn function_page(f: Function) -> String {
     out
 }
 
+// The group a function's page shows it under, and that group's type: a
+// source's, or none for a step that reads every source.
+fn example_group(f: Function) -> (&'static str, Option<&'static str>) {
+    match f {
+        Function::Ingest | Function::RenderMarkdown | Function::Embed => ("slack", Some("slack")),
+        Function::RenderTimeSeries => ("garmin", Some("garmin")),
+        Function::RenderOccurrences => ("calendar", Some("calendar")),
+        Function::EmbedImages => ("lightroom", Some("lightroom")),
+        Function::UnifiedGridAndSearchIndex | Function::EmbeddingMap => (
+            datalib_runtime::layout::UNIFIED_GRID_AND_SEARCH_INDEX_DIR,
+            None,
+        ),
+        Function::TimeSeriesIndex => (datalib_runtime::layout::UNIFIED_TIME_SERIES_INDEX_DIR, None),
+    }
+}
+
 fn example_step_id(f: Function) -> String {
-    let group = match f {
-        Function::Ingest | Function::RenderMarkdown | Function::Embed => "slack",
-        Function::RenderTimeSeries => "garmin",
-        Function::RenderOccurrences => "calendar",
-        Function::EmbedImages => "lightroom",
-        Function::UnifiedGridAndSearchIndex | Function::EmbeddingMap => {
-            datalib_runtime::layout::UNIFIED_GRID_AND_SEARCH_INDEX_DIR
+    format!("{}/{f}", example_group(f).0)
+}
+
+fn example_entry(f: Function) -> String {
+    let (group, ty) = example_group(f);
+    let ingest = format!("{group}/ingest");
+    let index = format!(
+        "{0}/{0}",
+        datalib_runtime::layout::UNIFIED_GRID_AND_SEARCH_INDEX_DIR
+    );
+    let inputs: Vec<&str> = match f {
+        Function::Ingest => vec![],
+        Function::RenderMarkdown | Function::RenderTimeSeries | Function::RenderOccurrences => {
+            vec![&ingest]
         }
-        Function::TimeSeriesIndex => datalib_runtime::layout::UNIFIED_TIME_SERIES_INDEX_DIR,
+        Function::UnifiedGridAndSearchIndex => vec!["*/render_markdown"],
+        Function::Embed | Function::EmbedImages => vec![&index],
+        Function::EmbeddingMap => vec!["*/embed"],
+        Function::TimeSeriesIndex => vec!["*/render_time_series"],
     };
-    format!("{group}/{f}")
+    crate::step_entry::entry(group, f, ty, &inputs)
+}
+
+fn indent(text: &str, by: usize) -> String {
+    let pad = " ".repeat(by);
+    text.lines().map(|l| format!("{pad}{l}\n")).collect()
 }
 
 // The sync, and for a step that can be rebuilt from what it reads, the
@@ -1110,6 +1147,28 @@ mod tests {
             })
             .collect();
         datalib_cli_help::assert_examples_parse(datalib_dag::cli::Cli::command(), &examples);
+    }
+
+    /// A function's page once named its inputs by hand and nothing else of
+    /// its entry, so `embed_images` read as needing no `network`, `reads`
+    /// or `locks`. The page now prints the entry `step_entry` writes.
+    #[test]
+    fn every_function_page_shows_an_entry_that_runs_that_function() {
+        for &f in Function::VARIANTS {
+            let entry = example_entry(f);
+            assert!(function_page(f).contains(&indent(&entry, 2)), "{f}");
+            let command = entry
+                .lines()
+                .find_map(|l| l.strip_prefix("command = "))
+                .unwrap_or_else(|| panic!("{f}: no command in {entry}"))
+                .trim_matches('"');
+            let args = crate::step_entry::run_args(command).unwrap().unwrap();
+            assert_eq!(args.function, f.as_str(), "{entry}");
+            assert!(
+                entry.contains(&format!("id = \"{}\"", example_step_id(f))),
+                "{entry}"
+            );
+        }
     }
 
     /// The setup steps quote commands for two binaries; each has to parse
