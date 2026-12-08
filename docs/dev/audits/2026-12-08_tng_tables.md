@@ -335,18 +335,25 @@ Each was checked by a query at `0929ba017`.
   checked by query: parents, places, documents, filings, edges, row
   images, contact handles, terms, people, mutes to problems, and Home
   links to nodes. `row_people` has no primary key and no duplicate row.
-- **24 raw indexes are named by no `INDEXED BY`, and no statement
-  filters on their columns**: Claude's `conversations_updated`,
-  `projects_org`, `project_docs_project`; ChatGPT's
-  `conversations_update`; Notion's `pages_parent`, `pages_last_edited`,
-  `comments_page`, `comments_discussion`; Drive's `captures_by_file`,
-  `comments_by_file`, `revisions_by_file`; GitHub's and GitLab's six
-  `*_by_repo`, `*_by_pr`, `*_by_proj`, `*_by_mr` (which also index the
-  pair the key `repo#n` spells); the PDF store's three `idx_pdf_*`
-  (whose comment cites a lookup that does not exist);
-  `markdown_attachments_by_folder`; Garmin's `weigh_ins_by_date` and
-  two `*_by_file_kind`. Codex's `records_transcript` is used without
-  being named.
+- **24 raw indexes are named by no `INDEXED BY`.** Rechecked with
+  doltlite's `EXPLAIN QUERY PLAN` on every statement the TNG sync ran,
+  and on the ones it does not run, found by reading:
+  - **17 are unused**, or serve only a full scan another index would
+    serve as well, or only a test: Claude's `conversations_updated`,
+    `projects_org` and `project_docs_project` (which only orders a
+    list the render sorts again); ChatGPT's `conversations_update`;
+    Notion's `pages_parent`, `pages_last_edited`, `comments_discussion`;
+    Drive's `comments_by_file`, `revisions_by_file`; GitHub's
+    `pull_requests_by_repo`; GitLab's `merge_requests_by_proj`; the PDF
+    store's three `idx_pdf_*` (whose comment cites a lookup that does
+    not exist); `markdown_attachments_by_folder`; Garmin's two
+    `*_by_file_kind`. WhatsApp's `wa_media_files_by_folder` is an 18th,
+    the same generated index as Markdown's.
+  - **7 are used without being named**: Notion's `comments_page`,
+    GitHub's three `*_by_pr`, GitLab's `discussions_by_mr` (all by the
+    shared `etl.prune.list_ids_in_scope`), Drive's `captures_by_file`
+    and Garmin's `garmin_weigh_ins_by_date`. So are about 25 more
+    through that prune statement, and Codex's `records_transcript`.
 - **A type that does not match what it points at**: GitHub's
   `pr_review_comments.in_reply_to_id` and `pull_request_review_id` are
   INTEGER; the ids they name are TEXT.
@@ -371,8 +378,10 @@ Each was checked by a query at `0929ba017`.
 - An email's hash 9 times (`emails.blob_id`, `payload.blobId`,
   `email_blobs`' three columns, `email_remote_scans.eml_blake3`, and the
   blob store's `refs` and `cas_objects`).
-- Claude's organization name 17 times (it was 16): `org_name` columns
-  and the `_source` Datalib adds to each payload.
+- Claude's organization name 17 times in TNG, 10 in a real store: seven
+  are a `_source` object the TNG fixture carries and its synthesizer
+  serves back as the API's answer. A real download stores none (render
+  adds it in memory); the synthesizer should strip it.
 - A Notion page's edit time in 6 columns; `tree` repeats each page's
   title, parent and time. A PR's or MR's `updated_at` 4 times. A Drive
   file's version 4 times, one of them the end of `captures.id`.
@@ -380,8 +389,9 @@ Each was checked by a query at `0929ba017`.
   each server's `members_bookkeeping`.
 - Signal keeps two ids per record: the stable `chat_items.author_id`
   and the backup's integer in `payload.author_id` (13 of 13 differ).
-  A new phone renumbers the integers (`keys.rs:148`), so every payload
-  would change and every message read as modified. `chats.recipient_id`
+  A new phone renumbers the integers (`keys.rs:148`), so after a move
+  every payload changes once: one rewrite of the store and one
+  re-render, with nothing a person sees change. `chats.recipient_id`
   equals `chats.id` on every row.
 - Takeout keeps the voicemail greeting's hash in `voice_greetings` and
   again as a `voice_attachments` row whose owner is no voice message.
@@ -413,7 +423,10 @@ Notion's `page_comments`, which holds page ids; Signal's
 (`personal_information_profile_information_profile_information`); a
 `ingested_files` row with `rel_path = ''` in the email store; and
 Garmin's repair flag kept in `sync_scope_state`, the table for
-upstream's delta tokens.
+upstream's delta tokens. That one is also a bug: a new or recreated
+table clears every row of that table (`doltlite_raw::clear_cursors`),
+so the repair runs again and a real store's `garmin:default_since`
+moves to a year before that later run.
 
 ## 8. Time
 
