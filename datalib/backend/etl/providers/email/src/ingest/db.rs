@@ -87,7 +87,7 @@ impl RawDb {
     pub async fn load_emails(&self) -> Result<Vec<LoadedEmail>> {
         let rows = sql!(
             "email.load_all_emails",
-            "SELECT id, account_id, thread_id, blob_id, message_id, in_reply_to,
+            "SELECT id, account_id, thread_id, payload ->> '$.blobId' AS blob_id, message_id, in_reply_to,
                     references_header, received_at, sent_at, size, subject,
                     from_json, to_json, cc_json, has_attachment
              FROM emails
@@ -340,18 +340,7 @@ pub async fn delete_emails_in_tx(tx: &mut Transaction<'_, Sqlite>, ids: &[String
     for id in ids {
         // The `.eml`'s fetch problem goes with it: an email upstream no
         // longer has cannot fail to download.
-        sql!(
-            "email.delete_problems_of_email_blobs",
-            "DELETE FROM problems INDEXED BY problems_by_scope \
-             WHERE scope_kind = ? AND scope_key IN \
-             (SELECT 'email_blobs:' || id FROM email_blobs WHERE email_id = ?)"
-        )
-        .query()
-        .bind(datalib_problems::ScopeKind::Entity.as_str())
-        .bind(id)
-        .execute(&mut **tx)
-        .await
-        .with_context(|| format!("delete the problems of email {id}"))?;
+        delete_eml_edges_in_tx(tx, id, None).await?;
         for sql in [
             sql!(
                 "email.delete_emails_in_tx.delete_email_mailboxes",
@@ -360,15 +349,6 @@ pub async fn delete_emails_in_tx(tx: &mut Transaction<'_, Sqlite>, ids: &[String
             sql!(
                 "email.delete_emails_in_tx.delete_email_keywords",
                 "DELETE FROM email_keywords WHERE email_id = ?"
-            ),
-            sql!(
-                "email.delete_emails_in_tx.delete_email_blobs_bookkeeping",
-                "DELETE FROM email_blobs_bookkeeping
-               WHERE id IN (SELECT id FROM email_blobs WHERE email_id = ?)"
-            ),
-            sql!(
-                "email.delete_emails_in_tx.delete_email_blobs",
-                "DELETE FROM email_blobs WHERE email_id = ?"
             ),
             sql!(
                 "email.delete_emails_in_tx.delete_emails",
@@ -389,9 +369,67 @@ pub async fn delete_emails_in_tx(tx: &mut Transaction<'_, Sqlite>, ids: &[String
     datalib_etl::read_marks::delete(tx, ids).await
 }
 
-/// Write `.eml` edges. One that holds bytes is upserted; one without (a
-/// body skipped or failed) is added only where no row holds bytes for
-/// it already, since a failed read is not news that the bytes changed.
+/// Delete `email_id`'s `.eml` edges but `keep`, with their sidecar rows
+/// and their problems; every one when `keep` is `None`.
+async fn delete_eml_edges_in_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    email_id: &str,
+    keep: Option<&str>,
+) -> Result<()> {
+    sql!(
+        "email.delete_problems_of_email_blobs",
+        "DELETE FROM problems INDEXED BY problems_by_scope \
+         WHERE scope_kind = ?1 AND scope_key IN \
+         (SELECT 'email_blobs:' || id FROM email_blobs INDEXED BY email_blobs_by_email_id \
+           WHERE email_id = ?2 AND id IS NOT ?3)"
+    )
+    .query()
+    .bind(datalib_problems::ScopeKind::Entity.as_str())
+    .bind(email_id)
+    .bind(keep)
+    .execute(&mut **tx)
+    .await
+    .with_context(|| format!("delete the problems of the .eml edges of email {email_id}"))?;
+    for sql in [
+        sql!(
+            "email.delete_email_blobs_bookkeeping",
+            "DELETE FROM email_blobs_bookkeeping
+              WHERE id IN (SELECT id FROM email_blobs INDEXED BY email_blobs_by_email_id
+                            WHERE email_id = ?1 AND id IS NOT ?2)"
+        ),
+        sql!(
+            "email.delete_email_blobs",
+            "DELETE FROM email_blobs INDEXED BY email_blobs_by_email_id
+              WHERE email_id = ?1 AND id IS NOT ?2"
+        ),
+    ] {
+        sql.query()
+            .bind(email_id)
+            .bind(keep)
+            .execute(&mut **tx)
+            .await
+            .with_context(|| format!("delete the .eml edges of email {email_id}"))?;
+    }
+    Ok(())
+}
+
+/// An email names one `.eml`, the one last written for it: an mbox or
+/// Takeout message relabeled in Gmail comes back with other bytes, as the
+/// labels are in them. Deletes every other edge of each row's email.
+pub async fn drop_superseded_eml_edges_in_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    rows: &[EmlBlobRow],
+) -> Result<()> {
+    for row in rows {
+        delete_eml_edges_in_tx(tx, &row.email_id, Some(&row.id)).await?;
+    }
+    Ok(())
+}
+
+/// Write `.eml` edges, each the one edge of its email. One that holds bytes
+/// is upserted; one without (a body skipped or failed) is added only where
+/// no row holds bytes for it already, since a failed read is not news that
+/// the bytes changed.
 pub async fn write_eml_edges_in_tx(
     tx: &mut Transaction<'_, Sqlite>,
     rows: &[EmlBlobRow],
@@ -416,7 +454,7 @@ pub async fn write_eml_edges_in_tx(
         .await
         .with_context(|| format!("write the empty .eml edge {}", row.id))?;
     }
-    Ok(())
+    drop_superseded_eml_edges_in_tx(tx, rows).await
 }
 
 // Email join-table refresh
@@ -642,6 +680,7 @@ mod tests {
             for sql in [
                 test_sql!("ALTER TABLE mailboxes ADD COLUMN total_emails INTEGER NULL"),
                 test_sql!("ALTER TABLE mailboxes ADD COLUMN unread_emails INTEGER NULL"),
+                test_sql!("ALTER TABLE emails ADD COLUMN blob_id TEXT NOT NULL DEFAULT ''"),
                 test_sql!("INSERT INTO mailboxes (id, payload, account_id, name, role, total_emails, unread_emails)
                  VALUES ('M1', jsonb('{\"id\":\"M1\",\"name\":\"Inbox\",\"totalEmails\":42,\"unreadEmails\":3,\"totalThreads\":40}'),
                          'A1', 'Inbox', 'inbox', 42, 3)"),
@@ -693,6 +732,7 @@ mod tests {
             let pool = dr::open(&path, &ddl).await.unwrap();
             for sql in [
                 test_sql!("CREATE INDEX threads_by_account ON threads(account_id)"),
+                test_sql!("ALTER TABLE emails ADD COLUMN blob_id TEXT NOT NULL DEFAULT ''"),
                 test_sql!("INSERT INTO threads (id, payload, account_id) VALUES ('T1', jsonb('{}'), 'A1')"),
                 test_sql!("UPDATE _datalib_meta SET value = '3' WHERE key = 'schema_version'"),
             ] {
@@ -743,6 +783,7 @@ mod tests {
             let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
             let pool = dr::open(&path, &ddl).await.unwrap();
             for sql in [
+                test_sql!("ALTER TABLE emails ADD COLUMN blob_id TEXT NOT NULL DEFAULT ''"),
                 test_sql!(
                     r#"INSERT INTO emails (id, payload, account_id, thread_id, blob_id, label_ids) VALUES
                    ('E1', jsonb('{"id":"E1","keywords":{"$flagged":true,"$seen":true},"mailboxIds":{"M1":true}}'),
@@ -853,6 +894,7 @@ mod tests {
             let pool = dr::open(&path, &ddl).await.unwrap();
             for sql in [
                 test_sql!("ALTER TABLE read_marks DROP COLUMN muted"),
+                test_sql!("ALTER TABLE emails ADD COLUMN blob_id TEXT NOT NULL DEFAULT ''"),
                 test_sql!(r#"INSERT INTO emails (id, payload, account_id, thread_id, blob_id) VALUES
                    ('E1', jsonb('{"id":"E1","keywords":{"$flagged":true,"$muted":true}}'), 'A1', 'T1', 'B1'),
                    ('E2', jsonb('{"id":"E2","keywords":{}}'), 'A1', 'T2', 'B2')"#),
@@ -938,7 +980,9 @@ mod tests {
                 "INSERT INTO email_mailboxes (id, email_id, mailbox_id) VALUES
                  ('E1#{old}', 'E1', '{old}'), ('E1#M1', 'E1', 'M1'), ('E2#M1', 'E2', 'M1')"
             );
-            for text in [rows, bookkeeping, emails, joins] {
+            let blob_id =
+                "ALTER TABLE emails ADD COLUMN blob_id TEXT NOT NULL DEFAULT ''".to_string();
+            for text in [rows, bookkeeping, blob_id, emails, joins] {
                 Sql::dynamic(test_sql_id!(), text)
                     .query()
                     .execute(&pool)
@@ -1006,6 +1050,93 @@ mod tests {
                 r#"{"M1":true}"#.to_string()
             ]
         );
+        db.close().await;
+    }
+
+    /// The thirteenth rung keeps the `.eml` edge each email's `blob_id`
+    /// names and deletes the one a relabel left behind, with its sidecar
+    /// row and its problem, then drops the column.
+    #[tokio::test]
+    async fn the_thirteenth_rung_keeps_one_eml_edge_per_email() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("m.doltlite_db");
+        {
+            let ddl = full_ddl();
+            let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
+            let pool = dr::open(&path, &ddl).await.unwrap();
+            for sql in [
+                test_sql!("ALTER TABLE emails ADD COLUMN blob_id TEXT NOT NULL DEFAULT ''"),
+                test_sql!(
+                    "INSERT INTO emails (id, payload, account_id, thread_id, blob_id) VALUES
+                     ('E1', jsonb('{\"id\":\"E1\",\"blobId\":\"B2\"}'), 'A1', 'T1', 'B2'),
+                     ('E2', jsonb('{\"id\":\"E2\",\"blobId\":\"B3\"}'), 'A1', 'T2', 'B3')"
+                ),
+                test_sql!(
+                    "INSERT INTO email_blobs (id, email_id, blob_id, blake3) VALUES
+                     ('E1#B1', 'E1', 'B1', NULL), ('E1#B2', 'E1', 'B2', NULL),
+                     ('E2#B3', 'E2', 'B3', NULL)"
+                ),
+                test_sql!("UPDATE _datalib_meta SET value = '12' WHERE key = 'schema_version'"),
+            ] {
+                sql.query().execute(&pool).await.unwrap();
+            }
+            let mut tx = pool.begin().await.unwrap();
+            let now = IsoOffsetTimestamp::now_local();
+            for id in ["E1#B1", "E2#B3"] {
+                dr::record_object_skipped(
+                    &mut tx,
+                    "email_blobs",
+                    id,
+                    datalib_problems::Reason::OverSizeLimit,
+                    "over the cap",
+                    &now,
+                )
+                .await
+                .unwrap();
+            }
+            tx.commit().await.unwrap();
+            dr::commit_run(&pool, "the twelfth rung's rows")
+                .await
+                .unwrap();
+            pool.close().await;
+        }
+
+        let db = RawDb::open(&path)
+            .await
+            .expect("the thirteenth rung carries it");
+        let strings = |sql: datalib_sql::Sql| {
+            let pool = db.pool().clone();
+            async move { sql.query_scalar::<String>().fetch_all(&pool).await.unwrap() }
+        };
+        assert_eq!(
+            strings(test_sql!("SELECT id FROM email_blobs ORDER BY id")).await,
+            ["E1#B2", "E2#B3"]
+        );
+        assert_eq!(
+            strings(test_sql!(
+                "SELECT id FROM email_blobs_bookkeeping ORDER BY id"
+            ))
+            .await,
+            ["E2#B3"]
+        );
+        assert_eq!(
+            strings(test_sql!(
+                "SELECT scope_key FROM problems ORDER BY scope_key"
+            ))
+            .await,
+            ["email_blobs:E2#B3"]
+        );
+        assert!(
+            strings(test_sql!(
+                "SELECT name FROM pragma_table_info('emails') WHERE name = 'blob_id'"
+            ))
+            .await
+            .is_empty(),
+            "the column is gone"
+        );
+        let loaded = db.load_emails().await.unwrap();
+        let blobs: Vec<&str> = loaded.iter().map(|e| e.blob_id.as_str()).collect();
+        assert_eq!(blobs, ["B2", "B3"], "the payload names the blob");
         db.close().await;
     }
 

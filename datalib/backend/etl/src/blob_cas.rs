@@ -1500,6 +1500,18 @@ impl CasEdgeAccumulator {
         T: crate::bulk::BulkUpsertable,
         F: Fn(&str, &str, Option<&str>) -> T,
     {
+        let stored = self.store(cas, build_row).await?;
+        flush_cas_edges(pool, stored.rows, &stored.errors, now).await?;
+        Ok(stored.keys)
+    }
+
+    /// Store the fetched bytes and build every edge row, for a caller that
+    /// writes them in its own transaction ([`flush_cas_edges_in_tx`]).
+    pub async fn store<T, F>(&self, cas: &BlobCas, build_row: F) -> Result<StoredEdges<T>>
+    where
+        T: crate::bulk::BulkUpsertable,
+        F: Fn(&str, &str, Option<&str>) -> T,
+    {
         let inserts: Vec<CasInsert<'_, &str>> = self
             .fetched
             .iter()
@@ -1555,12 +1567,25 @@ impl CasEdgeAccumulator {
             }
         }
 
-        flush_cas_edges(pool, rows, &error_stamps, now).await?;
-        Ok(stored
+        let keys = stored
             .into_iter()
             .map(|(ref_id, key)| (ref_id.to_string(), key))
-            .collect())
+            .collect();
+        Ok(StoredEdges {
+            rows,
+            errors: error_stamps,
+            keys,
+        })
     }
+}
+
+/// What [`CasEdgeAccumulator::store`] made: the edge rows, the blobs that
+/// have no bytes keyed by their row, and the key each fetched ref was
+/// stored under.
+pub struct StoredEdges<T> {
+    pub rows: Vec<T>,
+    pub errors: Vec<BlobNotFetched>,
+    pub keys: HashMap<String, String>,
 }
 
 impl Default for CasEdgeAccumulator {
@@ -1592,23 +1617,37 @@ pub async fn flush_cas_edges<T: crate::bulk::BulkUpsertable>(
         .begin()
         .await
         .with_context(|| format!("begin flush_cas_edges {} tx", T::TABLE))?;
+    flush_cas_edges_in_tx(&mut tx, rows, errors, now).await?;
+    tx.commit()
+        .await
+        .with_context(|| format!("commit flush_cas_edges {} tx", T::TABLE))?;
+    Ok(())
+}
+
+/// [`flush_cas_edges`] in the caller's transaction.
+pub async fn flush_cas_edges_in_tx<T: crate::bulk::BulkUpsertable>(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    rows: Vec<T>,
+    errors: &[BlobNotFetched],
+    now: &datalib_time::IsoOffsetTimestamp,
+) -> Result<()> {
     // Every edge gets its row, but only one that landed is stamped
     // fetched: the stamp is how a later failure tells a stale copy from a
     // record that never arrived. An edge that failed this time but already
     // points at bytes keeps them: a failed read is not news that the file
     // changed, and writing it again would leave the bytes unreachable.
     let not_fetched: HashSet<&str> = errors.iter().map(|e| e.ref_id.as_str()).collect();
-    let holding = edges_holding_bytes::<T>(&mut tx, &not_fetched).await?;
+    let holding = edges_holding_bytes::<T>(tx, &not_fetched).await?;
     let rows: Vec<T> = rows
         .into_iter()
         .filter(|r| !holding.contains(r.id()))
         .collect();
-    crate::bulk::bulk_upsert_entity_in_tx(&mut tx, &rows).await?;
+    crate::bulk::bulk_upsert_entity_in_tx(tx, &rows).await?;
     let landed = rows
         .iter()
         .map(|r| r.id())
         .filter(|id| !not_fetched.contains(id));
-    crate::bulk::bulk_stamp_first_seen(&mut tx, T::TABLE, landed, now).await?;
+    crate::bulk::bulk_stamp_first_seen(tx, T::TABLE, landed, now).await?;
     for problem in errors {
         let not_fetched = match problem.reason {
             datalib_problems::Reason::FetchFailed => NotFetched::Failed(&problem.detail),
@@ -1618,7 +1657,7 @@ pub async fn flush_cas_edges<T: crate::bulk::BulkUpsertable>(
             },
         };
         crate::doltlite_raw::record_not_fetched_first_seen(
-            &mut tx,
+            tx,
             T::TABLE,
             &problem.ref_id,
             not_fetched,
@@ -1626,9 +1665,6 @@ pub async fn flush_cas_edges<T: crate::bulk::BulkUpsertable>(
         )
         .await?;
     }
-    tx.commit()
-        .await
-        .with_context(|| format!("commit flush_cas_edges {} tx", T::TABLE))?;
     Ok(())
 }
 

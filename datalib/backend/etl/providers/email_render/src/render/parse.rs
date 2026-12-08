@@ -755,7 +755,8 @@ async fn load_render_units(
 
     let erows = sql!(
         "email_render.load_emails_of_threads",
-        "SELECT id, account_id, thread_id, blob_id, message_id, in_reply_to, references_header,
+        "SELECT id, account_id, thread_id, payload ->> '$.blobId' AS blob_id, message_id,
+                in_reply_to, references_header,
                 received_at, sent_at, size, subject, from_json, to_json, cc_json, has_attachment
            FROM emails
           WHERE thread_id IN (SELECT value FROM json_each(?))
@@ -939,8 +940,9 @@ mod tests {
         let numbered = "WITH RECURSIVE s(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM s WHERE value < ?1)";
         for insert in [
             test_sql!(
-                "INSERT INTO emails (id, account_id, thread_id, blob_id, references_header)
-             SELECT 'e' || value, 'acct', 't' || value, 'b' || value, '<r' || value || '>' FROM s"
+                "INSERT INTO emails (id, payload, account_id, thread_id, references_header)
+             SELECT 'e' || value, jsonb_object('blobId', 'b' || value), 'acct', 't' || value,
+                    '<r' || value || '>' FROM s"
             ),
             test_sql!(
                 "INSERT INTO email_mailboxes (id, email_id, mailbox_id)
@@ -1210,8 +1212,9 @@ mod tests {
                 .unwrap();
         }
         test_sql!(
-            "INSERT INTO emails (id, account_id, thread_id, blob_id)
-             VALUES ('e1', 'a1', 't1', 'b1'), ('e2', 'a2', 't1', 'b2')"
+            "INSERT INTO emails (id, payload, account_id, thread_id)
+             VALUES ('e1', jsonb_object('blobId', 'b1'), 'a1', 't1'),
+                    ('e2', jsonb_object('blobId', 'b2'), 'a2', 't1')"
         )
         .query()
         .execute(&pool)
@@ -1252,9 +1255,9 @@ mod tests {
         // Each thread one email, in Picard's account.
         test_sql!(
             "WITH RECURSIVE s(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM s WHERE value < ?1)
-             INSERT INTO emails (id, payload, account_id, thread_id, blob_id)
-             SELECT 'e' || value, json_object('id', 'e' || value), 'picard', 't' || value,
-                    'b' || value
+             INSERT INTO emails (id, payload, account_id, thread_id)
+             SELECT 'e' || value, json_object('id', 'e' || value, 'blobId', 'b' || value),
+                    'picard', 't' || value
                FROM s"
         )
         .query()

@@ -380,7 +380,9 @@ async fn a_mail_folder_mirrors_and_follows_mails_index() {
     // Mail kept beside the partial file.
     let blobs: Vec<(String,)> = rows(
         work.path(),
-        test_sql!("SELECT blob_id FROM emails WHERE id = 'enterprise:report@enterprise.example'"),
+        test_sql!(
+            "SELECT blake3 FROM email_blobs WHERE email_id = 'enterprise:report@enterprise.example'"
+        ),
     )
     .await;
     let db = RawDb::open(&work.path().join("e.doltlite_db"))
