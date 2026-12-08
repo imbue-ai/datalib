@@ -323,7 +323,9 @@ pub(crate) async fn run_subprocess(
             .map_err(internal)?;
         let held = match (child.process_handle(), child.id()) {
             (Some(handle), Some(pid)) => crate::job::Job::hold(handle, pid),
-            _ => Err(std::io::Error::other("the started step has no process handle")),
+            _ => Err(std::io::Error::other(
+                "the started step has no process handle",
+            )),
         };
         match held {
             Ok(job) => (child, std::sync::Arc::new(job)),

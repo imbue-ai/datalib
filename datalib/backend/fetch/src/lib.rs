@@ -295,15 +295,13 @@ fn partial_file(dest: &Path) -> Result<tempfile::NamedTempFile> {
     // the model is as readable as it was when the name was fixed.
     #[cfg(unix)]
     builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
-    builder
-        .tempfile_in(dir)
-        .with_context(|| {
-            format!(
-                "create a partial file for {} in {}",
-                dest.display(),
-                dir.display()
-            )
-        })
+    builder.tempfile_in(dir).with_context(|| {
+        format!(
+            "create a partial file for {} in {}",
+            dest.display(),
+            dir.display()
+        )
+    })
 }
 
 /// A partial file nobody has written to for this long belongs to a fetch

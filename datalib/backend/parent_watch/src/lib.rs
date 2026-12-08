@@ -140,7 +140,6 @@ mod imp {
     /// descriptor is not ours to do, and the watch only ends when the
     /// process is about to go.
     pub fn open(fd: i32) -> Result<ManuallyDrop<File>, NotAPipe> {
-
         // Safety: borrowed, not owned — a failed check must not close a
         // descriptor this process is still using. `try_clone_to_owned` dups
         // it, and the dup is what gets dropped.
@@ -198,9 +197,7 @@ mod imp {
     pub fn open(fd: i32) -> Result<Stdin, NotAPipe> {
         if fd != 0 {
             return Err(NotAPipe {
-                detail: format!(
-                    "fd {fd}: on Windows only stdin (0) can hold the parent pipe"
-                ),
+                detail: format!("fd {fd}: on Windows only stdin (0) can hold the parent pipe"),
             });
         }
         // Safety: both calls take a handle and return a value; neither

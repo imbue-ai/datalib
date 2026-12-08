@@ -21,11 +21,11 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
+use channel::Fifo;
 #[cfg(unix)]
 use fifo as channel;
 #[cfg(windows)]
 use named_pipe as channel;
-use channel::Fifo;
 
 use crate::store::Store;
 

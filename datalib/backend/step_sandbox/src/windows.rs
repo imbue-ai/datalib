@@ -17,7 +17,11 @@ impl Hold {
         ))
     }
 
-    pub(super) fn argv(&self, _program: OsString, _args: Vec<OsString>) -> (OsString, Vec<OsString>) {
+    pub(super) fn argv(
+        &self,
+        _program: OsString,
+        _args: Vec<OsString>,
+    ) -> (OsString, Vec<OsString>) {
         match *self {}
     }
 

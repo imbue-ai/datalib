@@ -677,8 +677,7 @@ async fn main() {
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .expect("install the SIGTERM handler");
     #[cfg(windows)]
-    let mut sigterm =
-        tokio::signal::windows::ctrl_break().expect("install the Ctrl-Break handler");
+    let mut sigterm = tokio::signal::windows::ctrl_break().expect("install the Ctrl-Break handler");
     tokio::spawn(async move {
         let asked = tokio::select! {
             r = tokio::signal::ctrl_c() => r.is_ok(),
