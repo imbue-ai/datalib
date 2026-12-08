@@ -1195,11 +1195,9 @@ async fn a_renamed_channel_stays_one_channel_and_records_its_old_name() {
 
 /// A channel archived between two syncs, with `archived` off: the second
 /// sync's listing stores `is_archived`, and the channel is no longer
-/// walked (INGEST.md § "Archived channels"). So what was posted in it
-/// between the two syncs, before the archive, and the `channel_archive`
-/// notice are never mirrored. This pins that behaviour: with `archived`
-/// off, the last messages of a channel archived between syncs are lost to
-/// the copy.
+/// walked. So what was posted in it between the two syncs, before the
+/// archive, and the `channel_archive` notice are never mirrored, as
+/// intended (INGEST.md § "A channel the config stops covering").
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_channel_archived_between_syncs_is_marked_and_its_last_messages_are_not_read() {
     let fakes = Fakes::start(&BTreeMap::from([(SLACK, seed())])).expect("the fakes serve");
@@ -1265,11 +1263,11 @@ async fn a_channel_archived_between_syncs_is_read_to_its_end_when_archived_is_on
 
 /// Picard leaves #bridge between two syncs. The listing stores that he is
 /// no longer a member, the copy keeps what it holds of the channel, and
-/// the channel is no longer walked (the member filter, INGEST.md §
-/// "Channels and DMs"). So nothing posted there after the first sync is
-/// mirrored: not what came after he left, which he could no longer read,
-/// and also not what was posted while he was still a member, which he
-/// could. This pins that loss; the copy has no way to tell when he left.
+/// the member filter no longer walks the channel. So nothing posted there
+/// after the first sync is mirrored: not what came after he left, which he
+/// could no longer read, and also not what was posted while he was still a
+/// member, which he could. This is intended (INGEST.md § "A channel the
+/// config stops covering").
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_channel_the_account_left_keeps_its_copy_and_is_no_longer_walked() {
     let fakes = Fakes::start(&BTreeMap::from([(SLACK, seed())])).expect("the fakes serve");

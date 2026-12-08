@@ -157,13 +157,31 @@ walk cut off). The marker is dropped the first time a listing shows
 the channel open again; from then on the usual rules walk it, and if
 Slack archives it again, what was posted in between is read once more.
 
-With `archived` off, a channel archived between two syncs is marked
-archived and not walked again, so what was posted in it after the last
-sync and before the archive is never mirrored. The same holds for a
-channel the account leaves between two syncs, under the member filter.
-(`a_channel_archived_between_syncs_is_marked_and_its_last_messages_are_not_read`
+### A channel the config stops covering
+
+A channel the run has been mirroring can stop matching what the config
+walks between two syncs, in two ways:
+
+1. Slack archives it, and `archived` is off.
+2. The account leaves it, and `all_channels` is off, so only channels
+   the account is a member of are walked.
+
+The next run's listing records the change (`is_archived`, `is_member`),
+keeps what the copy holds of the channel, and does not walk it again.
+So what was posted in it after the last sync and before the change is
+never mirrored. For a channel the account left, that includes what was
+posted while the account could still read it.
+`a_channel_archived_between_syncs_is_marked_and_its_last_messages_are_not_read`
 and `a_channel_the_account_left_keeps_its_copy_and_is_no_longer_walked`
-in `datalib/backend/etl/fake_services/`.)
+in `datalib/backend/etl/fake_services/` hold the run to this.
+
+**This is intended.** The config says which channels to read now, and a
+channel that no longer matches it is not read, even to finish what was
+posted before the change. The alternative would be one last walk of
+such a channel, up to the change: the read an archived channel gets
+when `archived` is on (above). For a channel the account left it could
+not always work anyway, since Slack stops serving a private channel's
+history to an account that left it.
 
 ### Which conversations a run walks
 
