@@ -98,7 +98,6 @@ impl Node {
             Name::Step { id } => Node::Step(id),
             Name::Applet { id } => Node::Applet(id),
             Name::Node { id } => Area::by_uuid(&id).map_or(Node::Uuid(id), Node::Area),
-            Name::Doc { page, .. } => Node::Uuid(page),
             Name::Contact { id } => Node::Contact(id),
             Name::Photo { .. } | Name::Handle(_) | Name::Annotation { .. } | Name::File { .. } => {
                 return None
@@ -211,12 +210,16 @@ pub enum Found {
 
 /// A level of *Home*, in the store's order (folders first, then links,
 /// each by name). A folder opens when it holds anything, a link when what
-/// it names does; `found` says that of each link's target.
-pub fn home_level(entries: &[Entry], found: impl Fn(&str) -> Found) -> Vec<Child> {
+/// it names does; `found` says that of each link's target, and the
+/// document the target is or is in, which the link shows.
+pub fn home_level(
+    entries: &[Entry],
+    found: impl Fn(&str) -> (Found, Option<String>),
+) -> Vec<Child> {
     entries
         .iter()
         .map(|e| {
-            let found = e.target.as_deref().map(&found);
+            let (found, doc) = e.target.as_deref().map(&found).unzip();
             Child {
                 name: node_name(&e.uuid),
                 label: e.name.clone(),
@@ -224,6 +227,7 @@ pub fn home_level(entries: &[Entry], found: impl Fn(&str) -> Found) -> Vec<Child
                 home: true,
                 target: e.target.clone(),
                 gone: found == Some(Found::Gone),
+                doc: doc.flatten(),
                 ..Default::default()
             }
         })
@@ -239,7 +243,6 @@ pub fn target_node(target: &Name) -> Option<Node> {
         Name::Applet { id } => Some(Node::Applet(id.clone())),
         Name::Node { .. } => Node::parse(Some(&target.write())),
         Name::Step { .. }
-        | Name::Doc { .. }
         | Name::Photo { .. }
         | Name::Contact { .. }
         | Name::Annotation { .. }
@@ -476,7 +479,7 @@ pub fn applet_path(id: &str) -> Vec<String> {
 /// (`places_root_path`), each place above it in turn. A node
 /// that is no place (a thread, a page that is no place) is not in the tree,
 /// so its path ends at its nearest place and it is the document shown there,
-/// by its `datalib:doc/` name.
+/// by its `datalib:node/` name.
 pub fn place_path(root: Vec<String>, ancestors: &[Ancestor]) -> (Vec<String>, Option<String>) {
     let places = ancestors
         .iter()
@@ -486,7 +489,7 @@ pub fn place_path(root: Vec<String>, ancestors: &[Ancestor]) -> (Vec<String>, Op
     let doc = ancestors
         .first()
         .filter(|a| !a.is_place)
-        .map(|a| Name::doc(&a.uuid, None).write());
+        .map(|a| node_name(&a.uuid));
     ([root, places.collect()].concat(), doc)
 }
 
@@ -518,8 +521,7 @@ fn node_of(spelled: Option<&str>) -> Result<Node, Refusal> {
             format!(
                 "{:?} names no node of the Library tree: ask for none (the top), or by \
                  its `datalib:` name: datalib:group/<id>, datalib:step/<id>, \
-                 datalib:applet/<id>, datalib:node/<uuid>, datalib:doc/<uuid> or \
-                 datalib:contact/<uuid>",
+                 datalib:applet/<id>, datalib:node/<uuid> or datalib:contact/<uuid>",
                 spelled.unwrap_or_default(),
             ),
         )
@@ -669,8 +671,10 @@ async fn self_of(s: &Index, config: &Sources, node: Node) -> anyhow::Result<Opti
                     Some(t) => Some(find(s, config, t).await?),
                     None => None,
                 };
-                only(home_level(&[e], |_| found.unwrap_or(Found::Leaf)))
-                    .map(|c| naming_its_source(config, c))
+                only(home_level(&[e], |_| {
+                    found.clone().unwrap_or((Found::Leaf, None))
+                }))
+                .map(|c| naming_its_source(config, c))
             }
             Some(Kept::Label(l, _)) => Some(Child {
                 description: None,
@@ -869,7 +873,7 @@ async fn home_children(
     for target in entries.iter().filter_map(|e| e.target.as_deref()) {
         found.insert(target, find(s, config, target).await?);
     }
-    Ok(home_level(&entries, |t| found[t])
+    Ok(home_level(&entries, |t| found[t].clone())
         .into_iter()
         .map(|c| naming_its_source(config, c))
         .collect())
@@ -886,47 +890,51 @@ fn naming_its_source(config: &Sources, link: Child) -> Child {
 
 /// What the library has of `target`: a group, a step or an applet while
 /// the config names it; an area; a folder or link of *Home*, a node the
-/// index holds, a person's label; a document whose node the index holds; a
-/// contact the contacts store has. A photo or a handle is never called
+/// index holds, a person's label; a contact the contacts store has. A photo or a handle is never called
 /// gone: neither is kept in one place to look in.
-async fn find(s: &Index, config: &Sources, target: &str) -> anyhow::Result<Found> {
+/// What the library has of a link's target, and the document the target
+/// is or is in.
+async fn find(
+    s: &Index,
+    config: &Sources,
+    target: &str,
+) -> anyhow::Result<(Found, Option<String>)> {
     let there = |yes: bool, opens: bool| match (yes, opens) {
         (false, _) => Found::Gone,
         (true, true) => Found::Opens,
         (true, false) => Found::Leaf,
     };
-    let (uuid, is_doc) = match Name::parse(target) {
-        None => return Ok(Found::Gone),
-        Some(Name::Group { id }) => return Ok(there(config.has_group(&id), true)),
-        Some(Name::Step { id }) => return Ok(there(config.has_step(&id), false)),
+    let uuid = match Name::parse(target) {
+        None => return Ok((Found::Gone, None)),
+        Some(Name::Group { id }) => return Ok((there(config.has_group(&id), true), None)),
+        Some(Name::Step { id }) => return Ok((there(config.has_step(&id), false), None)),
         Some(Name::Applet { id }) => {
             let runs = config.applet_ids().any(|a| a == id);
-            return Ok(there(runs, id == ANNOTATIONS_APPLET));
+            return Ok((there(runs, id == ANNOTATIONS_APPLET), None));
         }
         Some(
             Name::Photo { .. } | Name::Handle(_) | Name::Annotation { .. } | Name::File { .. },
-        ) => return Ok(Found::Leaf),
+        ) => return Ok((Found::Leaf, None)),
         Some(Name::Contact { id }) => {
-            return Ok(there(contact(&s.root, &id).await?.is_some(), false))
+            return Ok((there(contact(&s.root, &id).await?.is_some(), false), None));
         }
-        Some(Name::Node { id }) => (id, false),
-        Some(Name::Doc { page, .. }) => (page, true),
+        Some(Name::Node { id }) => id,
     };
     if let Some(area) = Area::by_uuid(&uuid) {
         let holds = !matches!(area, Area::Packages | Area::Config);
-        return Ok(there(!is_doc, holds));
+        return Ok((there(true, holds), None));
     }
     if let Some(id) = config.source_of_data(&uuid) {
         let holds = !level(s, &Parent::SourceTop(id.to_string()))
             .await?
             .is_empty();
-        return Ok(there(!is_doc, holds));
+        return Ok((there(true, holds), None));
     }
     Ok(match kept(s, &uuid).await? {
-        None => Found::Gone,
-        Some(Kept::Home(e)) => there(true, !is_doc && e.is_folder() && e.holds),
-        Some(Kept::Indexed(n)) => there(true, !is_doc && n.places_below),
-        Some(Kept::Label(l, _)) => there(!is_doc, l.has_labels),
+        None => (Found::Gone, None),
+        Some(Kept::Home(e)) => (there(true, e.is_folder() && e.holds), None),
+        Some(Kept::Indexed(n)) => (there(true, n.places_below), n.document_uuid),
+        Some(Kept::Label(l, _)) => (there(true, l.has_labels), None),
     })
 }
 
@@ -1047,7 +1055,7 @@ mod tests {
             Some(Node::Uuid(PLACE.into()))
         );
         assert_eq!(
-            Node::parse(Some(&format!("datalib:doc/Ten-Forward-{PLACE}"))),
+            Node::parse(Some(&format!("datalib:node/Ten-Forward-{PLACE}"))),
             Some(Node::Uuid(PLACE.into()))
         );
         for nothing in [
@@ -1302,9 +1310,10 @@ mod tests {
             entry("x", "Download", Some("datalib:step/slack/ingest"), false),
         ];
         let got = home_level(&entries, |t| match t {
-            "datalib:group/tng_email" => Found::Gone,
-            "datalib:step/slack/ingest" => Found::Leaf,
-            _ => Found::Opens,
+            "datalib:group/tng_email" => (Found::Gone, None),
+            "datalib:step/slack/ingest" => (Found::Leaf, None),
+            t if t == node => (Found::Opens, Some(PLACE.to_string())),
+            _ => (Found::Opens, None),
         });
         assert_eq!(
             names(&got),
@@ -1323,6 +1332,8 @@ mod tests {
         assert_eq!(gone, [false, false, false, false, true, false]);
         assert!(got.iter().all(|c| c.home));
         assert_eq!(got[3].target.as_deref(), Some(node.as_str()));
+        let docs: Vec<Option<&str>> = got.iter().map(|c| c.doc.as_deref()).collect();
+        assert_eq!(docs, [None, None, None, Some(PLACE), None, None]);
         assert_eq!(got[4].label, "Mail");
         assert_eq!(
             target_node(&Name::parse(&area(Area::Manage)).unwrap()),
@@ -1394,7 +1405,7 @@ mod tests {
                 "datalib:node/bridge".to_string()
             ]
         );
-        assert_eq!(doc.as_deref(), Some("datalib:doc/t1"));
+        assert_eq!(doc.as_deref(), Some("datalib:node/t1"));
         let (_, doc) = place_path(top, &[ancestor("bridge", true), ancestor("ws", true)]);
         assert_eq!(doc, None);
     }

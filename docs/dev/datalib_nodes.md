@@ -589,6 +589,7 @@ Two nullable measurements. What each one measures is decided per
 |---|---|---|
 | pdf.PDF Document | — | 1 |
 | markdown.Note | — | 1 |
+| markdown.Heading | — | — |
 | any chat-common conversation row | the sum of its items' `byte_size` | its messages: what a person or an assistant said |
 | any chat-common message row | the body's UTF-8 length | 1; — for a tool call, a tool result or a system note |
 | any chat-common reaction row | — | how many reacted, on a row that counts reactors without naming them ("3 people"); — on one person's |

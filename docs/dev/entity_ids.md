@@ -8,7 +8,7 @@ doing more jobs than it looks like:
   document;
 - the **`data-section-uuid` anchor** the renderer bakes into the
   markdown body, which the UI scrolls to and highlights;
-- half of a **`datalib:doc/…` name** that has been handed out;
+- the **`datalib:node/…` name** that has been handed out;
 - the **primary key the render store and the index sort by**, which
   decides how many leaves a sync rewrites.
 
@@ -87,7 +87,7 @@ that is anything else fails there. Two consequences:
 **A document row carries no stamp.** chat-common sets a document's
 `created_at` to its earliest item, so the value is derived and moves
 when an older message arrives; a re-keyed document orphans its
-`datalib:doc/…` name. Documents are also
+`datalib:node/…` name. Documents are also
 rewritten every sync their chat is touched, wherever their first message
 fell, so a time prefix buys them no adjacency — clustering at the left
 edge does. The same goes for a page Datalib composes (a source's

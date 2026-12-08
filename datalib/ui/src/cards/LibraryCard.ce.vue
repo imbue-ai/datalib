@@ -18,7 +18,7 @@ import { useApi } from "@/cards/cardApi";
 import { confirmAction } from "@/desktop";
 import { changed, oneAtATime, subscribeLive } from "@/live";
 import { pushToast } from "@/toasts";
-import { parseContact, parseDoc, parseHandle, parseNode } from "@/uri";
+import { parseContact, parseHandle, parseNode } from "@/uri";
 import { TOPIC_CARD_REOPENED, type CardCtx, type CardRender, type Teardown } from "./types";
 import { libraryReveal, revealSource } from "./cardSources";
 import { compileCardSource } from "./cardSource";
@@ -428,7 +428,7 @@ async function calledNow(target: string): Promise<string> {
       return target;
     }
   }
-  const uuid = parseNode(target) ?? parseDoc(target)?.page;
+  const uuid = parseNode(target);
   if (!uuid) return target;
   try {
     const n = await api.fetchNode(uuid);

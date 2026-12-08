@@ -135,8 +135,8 @@ export type SearchRow = {
   // Rank score. Present when the row came from a ranked free-text
   // search; omitted for a query of structured terms alone.
   score?: number;
-  // Where opening the row goes: `datalib:doc/<page>#<section>` (`uri.ts`).
-  // Absent on a row with no rendered page.
+  // The row's own name, `datalib:node/<uuid>` (`uri.ts`), for an agent
+  // reading the rows; the grid opens a row by `RowsSpec.document`.
   link?: string;
 };
 
@@ -160,10 +160,9 @@ export type QueryEcho = {
 export type RowsSpec = {
   // The field that names a row.
   row_key: string;
-  // The document a selected row opens: the `datalib:doc` name in its
-  // `link` field where it has one (`uri.ts`), else the first of `fields`
-  // the row has a value in, at the section its `anchor` field names.
-  document: { fields: string[]; anchor: string; link?: string };
+  // The document a selected row opens: the first of `fields` the row has
+  // a value in, at the section its `anchor` field names.
+  document: { fields: string[]; anchor: string };
   // The search index ranks free text, best first; `like` matches a substring and keeps
   // the rows' order.
   free_text: "ranked" | "like";
@@ -434,7 +433,8 @@ export type TreeNodeAbout = {
   source_id: string;
   kind: string;
   name: string | null;
-  /// The document it is, or null for a node that is none.
+  /// The document it is or is in: its own uuid for a page, its page's
+  /// for a message; null for a node that is neither.
   document_uuid: string | null;
 };
 
@@ -1476,8 +1476,8 @@ export type Identity = {
   label: string;
   icon?: string | null;
   detail?: string | null;
-  /// The group, step or document this names, as a chip's URI
-  /// (`datalib:group/slack`, `datalib:doc/<uuid>`), when the viewer should
+  /// The group, step or node this names, as a chip's URI
+  /// (`datalib:group/slack`, `datalib:node/<uuid>`), when the viewer should
   /// draw it as a chip it can open.
   entity?: string | null;
 };

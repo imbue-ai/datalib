@@ -590,11 +590,10 @@ fn now_utc() -> String {
     }
 }
 
-/// Where opening `row` goes: its page, at the row when it is a section of
-/// the page.
+/// The row's name, for a row in a page: the page opens at it.
 fn link_of(row: &SearchRow) -> Option<String> {
-    let page = row.document_uuid.as_deref()?;
-    Some(datalib_uri::Name::doc(page, Some(&row.uuid)).write())
+    row.document_uuid.as_ref()?;
+    Some(datalib_uri::Name::node(&row.uuid).write())
 }
 
 /// Why `answer` is not the search that was asked for, one reason a line:
@@ -1601,31 +1600,23 @@ struct SaidBody {
 
 /// `{said: {<target>: [{kind, value, source_id}]}}`: what the sources said
 /// of each target that a person's annotations say too, their labels,
-/// keywords, stars and pick (`source_said`), for a document, a message
-/// or a photo; nothing for anything else, which no source annotates.
+/// keywords, stars and pick (`source_said`), for a node (a document, a
+/// message) or a photo; nothing for anything else, which no source
+/// annotates.
 async fn said_by_sources(
     State(s): State<Index>,
     Json(body): Json<SaidBody>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let mut out = serde_json::Map::new();
     for t in &body.targets {
-        let (documents, rows): (Vec<String>, Vec<String>) = match datalib_uri::Name::parse(t) {
-            Some(datalib_uri::Name::Doc {
-                page,
-                section: None,
-            }) => (vec![page], Vec::new()),
-            Some(datalib_uri::Name::Doc {
-                section: Some(section),
-                ..
-            }) => (Vec::new(), vec![section]),
-            Some(datalib_uri::Name::Photo { id }) => (Vec::new(), vec![id]),
-            _ => (Vec::new(), Vec::new()),
+        let node = match datalib_uri::Name::parse(t) {
+            Some(datalib_uri::Name::Node { id } | datalib_uri::Name::Photo { id }) => id,
+            _ => {
+                out.insert(t.clone(), serde_json::json!([]));
+                continue;
+            }
         };
-        if documents.is_empty() && rows.is_empty() {
-            out.insert(t.clone(), serde_json::json!([]));
-            continue;
-        }
-        match s.repo.said_by_sources(&documents, &rows).await {
+        match s.repo.said_by_sources(&[node]).await {
             Ok(said) => {
                 out.insert(t.clone(), serde_json::json!(said));
             }
@@ -1744,16 +1735,9 @@ async fn with_said(
             let mut rows = SaidRows::default();
             for t in targets {
                 match datalib_uri::Name::parse(t) {
-                    Some(datalib_uri::Name::Doc {
-                        page,
-                        section: None,
-                    }) => rows.documents.push(page),
-                    Some(datalib_uri::Name::Doc {
-                        section: Some(section),
-                        ..
-                    }) => rows.rows.push(section),
-                    Some(datalib_uri::Name::Photo { id }) => rows.rows.push(id),
-                    Some(datalib_uri::Name::Node { id }) => rows.places.push(id),
+                    Some(datalib_uri::Name::Node { id } | datalib_uri::Name::Photo { id }) => {
+                        rows.nodes.push(id)
+                    }
                     Some(datalib_uri::Name::Contact { id }) => rows
                         .handles
                         .extend(reach.get(&id).into_iter().flatten().cloned()),

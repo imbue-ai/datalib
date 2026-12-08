@@ -53,7 +53,13 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   key. A heading repeated in a note gets the occurrence after the key,
   from the second on. A link mints the same uuid from the same two
   things, without reading the note it names. Renaming a heading changes
-  its uuid, and a link to the old name then opens the page at its top.
+  its uuid, and a link to the old name then opens nothing.
+- **Each heading is a row** of the note's document, kind `Heading`
+  (`src/kinds.rs`), under that section uuid, named by the heading's
+  text, its parent the note, its `message_index` its place among the
+  note's headings from 1. So a heading is a node like a message is: a
+  link names it, and an annotation can be about it. It has no
+  `item_count`; the note counts 1 whatever it holds.
 
 ## Links
 
@@ -62,12 +68,14 @@ nothing in the app. Render points each one that names a note or an image
 the store holds at that thing in the library (`src/render/links.rs`):
 
 - `[[Name]]`, `[[Name#Heading|shown]]` and `[text](Name.md)` to a note
-  become a markdown link to `datalib:doc/<uuid>`, the note's page. The
+  become a markdown link to `datalib:node/<uuid>`, the note's page. The
   uuid is minted from the source's id and the path, so render needs no
   lookup.
 - A heading in the link, `[[Name#Heading]]`, `[text](Name.md#heading)`,
-  or `[[#Heading]]` and `[text](#heading)` in the same note, adds the
-  heading's section: `datalib:doc/<uuid>#<section>`. Of Obsidian's
+  or `[[#Heading]]` and `[text](#heading)` in the same note, names the
+  heading's own row instead: `datalib:node/<section>`, the uuid of the
+  section the heading starts. A heading the note does not have still
+  gets that name, which then opens nothing. Of Obsidian's
   `[[Name#Heading#Subheading]]` the last heading is the one named. A
   link to a block (`[[Name#^id]]`) goes to the note. A wiki link with
   no `|shown` text reads as Obsidian shows it, `Name > Heading`.

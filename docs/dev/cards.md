@@ -612,9 +612,9 @@ besides components:
   a link to the document, and a ⋯ menu — the same one on a right-click
   of the bar — whose entries are `cards/documentMenu.ts`; Copy ID, for
   the bare uuid, is there. Each message's header has its own 🔗, which
-  copies a link to the message. A link is
-  `datalib:doc/<Title>-<uuid>#<message>`: the title's words are for a
-  person to read, and a reader of the link skips them (`uri.ts`). The
+  copies a link to the message. A link is the message's node,
+  `datalib:node/<Title>-<message>`: the title's words are the page's,
+  for a person to read, and a reader of the link skips them (`uri.ts`). The
   page title inside the body keeps its text but not its own 🔗 or ↗,
   which the bar has.
 - `documentPickerView()` — parameter-less gallery stand-in for
@@ -1022,7 +1022,7 @@ own layout shape and decodes to nothing when it cannot be read.
 | `datetime` | an ISO stamp that is the record's (when a message was sent) | a date chip in the clock's zone and format; sorts on the instant |
 | `quantity` | `{value, unit, note, detail}` | one figure by its unit (`count` grouped, `seconds` as "25 min"), or `note` in its place — a word, muted — when there is none; the reasoning on hover |
 | `timeseries` | `{value, unit, samples, detail, window_secs}` | the value and its change over the window, over a sparkline scaled to its own range; each value names its own window, so minutes of bytes and days of items share a table |
-| `identity` | `{id, label, icon, detail, entity}` | icon + label, id on hover; the icon is a *token* (`slack`, `step:ingest`) the viewer maps to an asset. An id that is a person's handle as a URI (`mailto:…`), or an `entity` naming a group, a step (`datalib:group/slack`) or a document (`datalib:doc/<uuid>`), draws as a chip instead, see below |
+| `identity` | `{id, label, icon, detail, entity}` | icon + label, id on hover; the icon is a *token* (`slack`, `step:ingest`) the viewer maps to an asset. An id that is a person's handle as a URI (`mailto:…`), or an `entity` naming a group, a step (`datalib:group/slack`) or a node (`datalib:node/<uuid>`: a document, a row in one, a place), draws as a chip instead, see below |
 | `status` | `{key, label, at, last_success_at, detail}` | a glyph for the key (a spinner while running), when it got there, the reason on hover |
 | `identities` | `[identity, …]` | each drawn as `identity` draws one, side by side: their labels cut in the middle so each gets an even share of the cell (a short one leaves its room to the long ones), and those that would fall below a few characters folded into a "+N" whose tooltip names them (`chipFit.ts`). One plain identity alone reads as `identity` does |
 | `chips` | `[{kind, text, title}]` | a row of chips |

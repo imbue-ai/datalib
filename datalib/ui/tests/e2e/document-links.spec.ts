@@ -1,4 +1,4 @@
-// A page links another page by its `datalib:doc/…` name
+// A page links another page by its `datalib:node/…` name
 // (datalib/backend/uri/README.md), and a plain click on that link in the
 // document opens the other page beside the one it is in. The TNG Notion
 // pages link each other: "Shift Roster" names "Bridge Operations Handbook".
@@ -24,8 +24,11 @@ test("a link to another page opens that page beside this one", async ({ page }) 
   const from = await pageTitled(docs, "Shift Roster");
   const to = await pageTitled(docs, "Bridge Operations Handbook");
 
-  await page.goto(`/name/doc/${from}`);
-  const link = page.frameLocator("iframe.doc-frame").locator(`a[href="datalib:doc/${to}"]`).first();
+  await page.goto(`/name/node/${from}`);
+  const link = page
+    .frameLocator("iframe.doc-frame")
+    .locator(`a[href="datalib:node/${to}"]`)
+    .first();
   await expect(link, "the page links the handbook by its name").toBeAttached({
     timeout: 10_000,
   });

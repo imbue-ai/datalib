@@ -16,13 +16,19 @@ expression: source.render()
   title: Sickbay
 00000000-0000-8070-a9de-01e39618f484  Note
   title: Captain's log
+00000000-0000-8691-8c1c-444dda71a642  Heading
 00000000-0000-830f-b1bb-611641484238  Note
   title: Roster
 00000000-0000-83f0-84ba-2866ffc5ea2b  Note
   title: Captain's log
+00000000-0000-8201-ac04-e1ba0fa0ccf5  Heading
 00000000-0000-848e-824e-8be851f24e1a  Note
   title: Spot
+00000000-0000-8364-981d-c5681b13aec7  Heading
 00000000-0000-8a8b-b97f-9bc9dc02c83c  Note
   title: Medical log
+00000000-0000-8351-b765-a078e1f0e0e1  Heading
 00000000-0000-8ca4-9bae-01a6b1db131e  Note
   title: Warp core
+00000000-0000-8df6-ad6b-5f8e627df84f  Heading
+00000000-0000-8421-8dc9-695532fee354  Heading

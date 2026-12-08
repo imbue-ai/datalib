@@ -135,7 +135,6 @@ pub fn rows_spec() -> RowsSpec {
         document: DocumentLink {
             fields: &["document_uuid", "uuid"],
             anchor: "uuid",
-            link: Some("link"),
         },
         free_text: free_text_of::<DatalibNode>(),
     }
@@ -398,8 +397,8 @@ fn declared() -> Vec<ColumnSpec> {
 pub const UNTITLED_DOCUMENT: &str = "Untitled document";
 
 /// A document as its chip: its title, led by the mark of the source it
-/// came from, named by its `datalib:doc` URI so the viewer draws, opens
-/// and copies it as a document (docs/dev/chips.md §"A document").
+/// came from, named by its `datalib:node` URI (docs/dev/chips.md §"A
+/// document").
 pub fn document_identity(document_uuid: &str, title: Option<&str>, source: &Identity) -> Identity {
     Identity {
         id: document_uuid.to_string(),
@@ -410,7 +409,7 @@ pub fn document_identity(document_uuid: &str, title: Option<&str>, source: &Iden
             .to_string(),
         icon: source.icon.clone(),
         detail: Some(source.label.clone()),
-        entity: Some(datalib_uri::Name::doc(document_uuid, None).write()),
+        entity: Some(datalib_uri::Name::node(document_uuid).write()),
     }
 }
 
@@ -677,7 +676,7 @@ mod tests {
     use super::*;
 
     /// A document's chip is its title, led by its source's mark, and
-    /// named by its `datalib:doc` URI; with no title it says so rather
+    /// named by its `datalib:node` URI; with no title it says so rather
     /// than showing its uuid.
     #[test]
     fn a_documents_chip_is_its_title_named_by_its_uri() {
@@ -695,7 +694,7 @@ mod tests {
         assert_eq!(titled.detail.as_deref(), Some("Work Slack"));
         assert_eq!(
             titled.entity.as_deref(),
-            Some("datalib:doc/6c8f2f43-1d3c-4a5e-9b5e-0d3f6a1b2c3d")
+            Some("datalib:node/6c8f2f43-1d3c-4a5e-9b5e-0d3f6a1b2c3d")
         );
         for title in [None, Some(""), Some("  ")] {
             assert_eq!(
@@ -970,7 +969,7 @@ mod tests {
             diff_changed_columns: Some("text".into()),
             image: Some("datalib:photo/p-1".into()),
             score: Some(0.5),
-            link: Some("datalib:doc/md-1#m-1".into()),
+            link: Some("datalib:node/m-1".into()),
         };
         Sources::read(Path::new("/nonexistent")).resolve(&mut row);
         let wire = serde_json::to_value(&row).unwrap();
