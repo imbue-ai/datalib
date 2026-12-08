@@ -120,15 +120,19 @@ impl CaptureRow {
 /// `capture_parts` — the bytes of one capture in the CAS, keyed
 /// `{capture_id}#{part}`. `part` is one of:
 ///
-/// - [`PART_NATIVE`]: the native API's JSON, gzipped, with its image
-///   links taken out. Google signs each link afresh on every read, so
-///   left in they would make every read of an unedited file differ;
-/// - `export.<ext>` ([`export_part`]): Drive's export in that format;
+/// - `native:<file id>` ([`native_part`]): the native API's JSON,
+///   gzipped, with its image links taken out. Google signs each link
+///   afresh on every read, so left in they would make every read of an
+///   unedited file differ;
+/// - `export:<file id>.<ext>` ([`export_part`]): Drive's export in that
+///   format;
 /// - `image:<file id><JSON pointer>` ([`image_part`]): an image the
-///   native JSON points at, by the file and where it points from. A page
-///   links it by that key, `…/ref/capture_parts/<part>`, which the file id
-///   makes the file's own; of two captures of the file, the newest's
-///   bytes answer it.
+///   native JSON points at, by the file and where it points from.
+///
+/// A part is also its key in the blob store, `…/ref/capture_parts/
+/// <part>`, so each names its file. Two captures of one file share each
+/// key: a sync points it at the newer capture's bytes, but the pass over
+/// every key an upgrade makes may point it at either.
 ///
 /// `blake3` is NULL for an export Google declined to make (over its
 /// 10 MB limit, or download turned off for this account) and for an
@@ -144,8 +148,9 @@ pub struct CapturePartRow {
 }
 
 /// `revision_exports` — Drive's export of one listed revision in the CAS,
-/// keyed `{revision_id}#export.<ext>`, `revision_id` being the
-/// `revisions` row's id. Fetched through the revision's `exportLinks`
+/// keyed `{revision_id}#{part}`, `revision_id` being the `revisions`
+/// row's id and `part` `export:<file id>:<revision>.<ext>`
+/// ([`revision_export_part`]), the key in the blob store. Fetched through the revision's `exportLinks`
 /// once: a revision's content does not change, so an edge is held at no
 /// version and never asked for again. `blake3` is NULL for a revision
 /// Drive no longer has the content of (a 404); a warning on the edge
@@ -192,11 +197,19 @@ pub struct FileParentsRow {
     pub id_and_payload: WirePayload,
 }
 
-pub const PART_NATIVE: &str = "native.json.gz";
 pub const NATIVE_CONTENT_TYPE: &str = "application/gzip";
 
-pub fn export_part(extension: &str) -> String {
-    format!("export.{extension}")
+pub fn native_part(file_id: &str) -> String {
+    format!("native:{file_id}")
+}
+
+pub fn export_part(file_id: &str, extension: &str) -> String {
+    format!("export:{file_id}.{extension}")
+}
+
+/// `revision` is Drive's id for the revision, not the `revisions` row's.
+pub fn revision_export_part(file_id: &str, revision: &str, extension: &str) -> String {
+    format!("export:{file_id}:{revision}.{extension}")
 }
 
 pub fn image_part(file_id: &str, pointer: &str) -> String {
@@ -220,6 +233,11 @@ pub const LADDER: &[Migration] = &[
         version: 2,
         name: "the indexes no statement reads are dropped",
         apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
+    },
+    Migration {
+        version: 3,
+        name: "a native or export part is named by its file, a revision's export by its revision",
+        apply: |conn| Box::pin(native_and_export_parts_name_their_file(conn)),
     },
 ];
 
@@ -295,6 +313,110 @@ async fn image_parts_name_their_file(conn: &mut sqlx::SqliteConnection) -> anyho
     }
     Ok(())
 }
+
+/// A capture's native part was `native.json.gz` and an export
+/// `export.<ext>`, and an old revision's export `export.<ext>` too: as a
+/// key in the blob store each named every file's, and answered whichever
+/// was written last. Each becomes [`native_part`], [`export_part`] or
+/// [`revision_export_part`], its row id, its sidecar row and its problem
+/// rows moving with it. A part already named so has a `:` after its kind,
+/// never a `.`, so a store this ran on is left as it is.
+async fn native_and_export_parts_name_their_file(
+    conn: &mut sqlx::SqliteConnection,
+) -> anyhow::Result<()> {
+    let has_problems = table_exists(conn, "problems").await?;
+    let mut statements: Vec<dr::Statement> = Vec::new();
+    for (table, rung) in [
+        (CAPTURE_PARTS, &CAPTURE_PARTS_NAME_THEIR_FILE),
+        (REVISION_EXPORTS, &REVISION_EXPORTS_NAME_THEIR_REVISION),
+    ] {
+        if !table_exists(conn, table).await? {
+            continue;
+        }
+        let [sidecar, problems, rows] = rung;
+        let copy = |s: &dr::Statement| dr::Statement {
+            what: s.what,
+            sql: s.sql,
+        };
+        statements.push(copy(sidecar));
+        if has_problems {
+            statements.push(copy(problems));
+        }
+        statements.push(copy(rows));
+    }
+    dr::run_statements(conn, &statements).await
+}
+
+/// The bookkeeping and problem rows are renamed first, while the part
+/// still has the name they were filed under.
+const CAPTURE_PARTS_NAME_THEIR_FILE: [dr::Statement; 3] = [
+    dr::Statement {
+        what: "renaming the sidecar rows of native and export parts",
+        sql: "UPDATE capture_parts_bookkeeping
+                 SET id = (SELECT p.capture_id || '#'
+                                  || CASE WHEN p.part = 'native.json.gz' THEN 'native:' || c.file_id
+                                          ELSE 'export:' || c.file_id || substr(p.part, 7) END
+                             FROM capture_parts p JOIN captures c ON c.id = p.capture_id
+                            WHERE p.id = capture_parts_bookkeeping.id)
+               WHERE id IN (SELECT id FROM capture_parts
+                             WHERE part = 'native.json.gz' OR part LIKE 'export.%')",
+    },
+    dr::Statement {
+        what: "renaming the problems of native and export parts",
+        sql: "UPDATE problems
+                 SET scope_key = (SELECT 'capture_parts:' || p.capture_id || '#'
+                                         || CASE WHEN p.part = 'native.json.gz'
+                                                 THEN 'native:' || c.file_id
+                                                 ELSE 'export:' || c.file_id || substr(p.part, 7) END
+                                    FROM capture_parts p JOIN captures c ON c.id = p.capture_id
+                                   WHERE 'capture_parts:' || p.id = problems.scope_key)
+               WHERE scope_key IN (SELECT 'capture_parts:' || id FROM capture_parts
+                                    WHERE part = 'native.json.gz' OR part LIKE 'export.%')",
+    },
+    dr::Statement {
+        what: "naming native and export parts by their file",
+        sql: "UPDATE capture_parts AS p
+                 SET part = (SELECT CASE WHEN p.part = 'native.json.gz' THEN 'native:' || c.file_id
+                                         ELSE 'export:' || c.file_id || substr(p.part, 7) END
+                               FROM captures c WHERE c.id = p.capture_id),
+                     id = p.capture_id || '#'
+                          || (SELECT CASE WHEN p.part = 'native.json.gz' THEN 'native:' || c.file_id
+                                          ELSE 'export:' || c.file_id || substr(p.part, 7) END
+                                FROM captures c WHERE c.id = p.capture_id)
+               WHERE p.part = 'native.json.gz' OR p.part LIKE 'export.%'",
+    },
+];
+
+/// A `revisions` row's id is `{file}#{revision}`, so its export's part is
+/// that id with `:` for `#`.
+const REVISION_EXPORTS_NAME_THEIR_REVISION: [dr::Statement; 3] = [
+    dr::Statement {
+        what: "renaming the sidecar rows of revision exports",
+        sql: "UPDATE revision_exports_bookkeeping
+                 SET id = (SELECT r.revision_id || '#export:' || replace(r.revision_id, '#', ':')
+                                  || substr(r.part, 7)
+                             FROM revision_exports r WHERE r.id = revision_exports_bookkeeping.id)
+               WHERE id IN (SELECT id FROM revision_exports WHERE part LIKE 'export.%')",
+    },
+    dr::Statement {
+        what: "renaming the problems of revision exports",
+        sql: "UPDATE problems
+                 SET scope_key = (SELECT 'revision_exports:' || r.revision_id || '#export:'
+                                         || replace(r.revision_id, '#', ':') || substr(r.part, 7)
+                                    FROM revision_exports r
+                                   WHERE 'revision_exports:' || r.id = problems.scope_key)
+               WHERE scope_key IN (SELECT 'revision_exports:' || id FROM revision_exports
+                                    WHERE part LIKE 'export.%')",
+    },
+    dr::Statement {
+        what: "naming revision exports by their revision",
+        sql: "UPDATE revision_exports
+                 SET part = 'export:' || replace(revision_id, '#', ':') || substr(part, 7),
+                     id = revision_id || '#export:' || replace(revision_id, '#', ':')
+                          || substr(part, 7)
+               WHERE part LIKE 'export.%'",
+    },
+];
 
 async fn table_exists(conn: &mut sqlx::SqliteConnection, name: &str) -> anyhow::Result<bool> {
     Ok(datalib_sql::sql!(

@@ -460,7 +460,7 @@
   },
   "google_drive": {
     "schema_hash": "30a4271aa66faa4f6a97b17d387019b67a2faaad5f2bbbe8ed2b8e503b8f4378",
-    "schema_version": 2,
+    "schema_version": 3,
     "shared_schema_version": 3,
     "sql": [
       "CREATE TABLE capture_parts( id TEXT PRIMARY KEY, capture_id TEXT NOT NULL, part TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",

@@ -191,6 +191,14 @@ pub struct StoredRevision {
     pub export_links: Value,
 }
 
+impl StoredRevision {
+    /// Drive's id for the revision: the row's id, `{file}#{revision}`,
+    /// less its file's.
+    pub fn drive_id(&self) -> Option<&str> {
+        self.id.strip_prefix(&self.file_id)?.strip_prefix('#')
+    }
+}
+
 impl RawDb {
     /// Every stored revision of every file whose listing entry has
     /// `mime_type`, oldest file id first.

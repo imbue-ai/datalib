@@ -276,6 +276,7 @@ rust_test(
     },
     deps = [
         "//datalib/backend/store_diff:datalib_store_diff",
+        "//datalib/backend/store_meta:datalib_store_meta",
         "@datalib_crates//:runfiles",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
