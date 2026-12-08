@@ -49,6 +49,11 @@ that shape is written down. The download side writes through it
   that seal changed, and in the `--prepare` pass that brings a store to a
   new build, from all of them (`sync_refs`). No source lists its own. A
   key whose bytes are replaced under the same ref takes the new hash.
+  A key goes only when its download says nothing needs it: its edge row
+  is gone and the store can make its bytes again (an mbox `.eml` stored
+  with Gmail's labels header, `datalib_etl::blob_cas::forget`). Its
+  bytes go with it unless another key holds them, and its address is
+  then "not found".
   An edge that keys a third party's file by the URL it is fetched from
   (an image a document loads from another host) is named
   `<source>_remote_media`

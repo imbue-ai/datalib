@@ -1258,6 +1258,55 @@ async fn upsert_refs(cas: &SqlitePool, edge: &Edge, pairs: &[(String, String)]) 
     .rows_affected())
 }
 
+/// A key of `edge` whose bytes a download no longer needs: the edge row
+/// that named it is gone, and what it held can be made again from what the
+/// store keeps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unneeded {
+    pub edge: String,
+    pub key: String,
+    pub blake3: String,
+}
+
+/// Deletes the keys of `unneeded` from the blob store's `refs`, then the
+/// bytes each held that no key holds any more, in one transaction. How
+/// many blobs went.
+pub async fn forget(cas: &SqlitePool, unneeded: &[Unneeded]) -> Result<u64> {
+    let mut gone = 0;
+    for chunk in unneeded.chunks(REFS_CHUNK) {
+        let keys: Vec<(&str, &str)> = chunk
+            .iter()
+            .map(|u| (u.edge.as_str(), u.key.as_str()))
+            .collect();
+        let hashes: Vec<&str> = chunk.iter().map(|u| u.blake3.as_str()).collect();
+        let mut tx = cas.begin().await.context("begin forgetting blobs")?;
+        sql!(
+            "etl.blob_cas.delete_refs",
+            "DELETE FROM refs WHERE (edge, ref) IN
+               (SELECT value->>0, value->>1 FROM json_each(?))"
+        )
+        .query()
+        .bind(serde_json::to_string(&keys)?)
+        .execute(&mut *tx)
+        .await
+        .context("delete the keys no edge names")?;
+        gone += sql!(
+            "etl.blob_cas.delete_unkeyed_objects",
+            "DELETE FROM cas_objects
+              WHERE blake3 IN (SELECT value FROM json_each(?))
+                AND blake3 NOT IN (SELECT blake3 FROM refs)"
+        )
+        .query()
+        .bind(serde_json::to_string(&hashes)?)
+        .execute(&mut *tx)
+        .await
+        .context("delete the bytes no key holds")?
+        .rows_affected();
+        tx.commit().await.context("commit forgetting blobs")?;
+    }
+    Ok(gone)
+}
+
 pub trait CasEdgeRow: crate::bulk::BulkUpsertable {
     /// SQL column name carrying the owning-entity FK
     /// (e.g. `conversation_id`, `message_uuid`, `chat_item_id`).
@@ -2447,6 +2496,42 @@ mod tests {
         );
         cas.close().await;
         raw.close().await;
+    }
+
+    /// A forgotten key goes, and its bytes with it unless another key
+    /// still holds them.
+    #[tokio::test]
+    async fn a_forgotten_key_takes_bytes_no_other_key_holds() {
+        let dir = tempdir().unwrap();
+        let cas_path = dir.path().join(datalib_blob_store::BLOBS_DB);
+        let cas = BlobCas::open(&cas_path).await.unwrap();
+        let tea = cas.put(b"tea", None).await.unwrap();
+        let coffee = cas.put(b"coffee", None).await.unwrap();
+        for (r, blake3) in [("T1", &tea), ("C1", &coffee), ("C2", &coffee)] {
+            test_sql!("INSERT INTO refs (edge, ref, blake3) VALUES ('e', ?, ?)")
+                .query()
+                .bind(r)
+                .bind(blake3)
+                .execute(cas.pool())
+                .await
+                .unwrap();
+        }
+        let unneeded = |key: &str, blake3: &str| Unneeded {
+            edge: "e".into(),
+            key: key.into(),
+            blake3: blake3.into(),
+        };
+        let gone = forget(cas.pool(), &[unneeded("T1", &tea), unneeded("C1", &coffee)])
+            .await
+            .unwrap();
+        assert_eq!(gone, 1, "tea; C2 still holds coffee");
+        assert!(cas.get(&tea).await.unwrap().is_none());
+        assert!(cas.get(&coffee).await.unwrap().is_some());
+        let read = |r: &'static str| datalib_blob_store::read_ref(&cas_path, "e", r, None);
+        assert_eq!(read("T1").await.unwrap(), None);
+        assert_eq!(read("C1").await.unwrap(), None);
+        assert!(read("C2").await.unwrap().is_some());
+        cas.close().await;
     }
 
     async fn widget_store(dir: &Path) -> SqlitePool {

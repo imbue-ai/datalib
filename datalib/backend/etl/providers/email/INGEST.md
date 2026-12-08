@@ -404,7 +404,12 @@ the byte offset it came from. `envelope::with_labels_header` puts the
 message back together as exported. The labels themselves are read from
 the header into `mailboxIds` and `keywords`, as before. Rung 14 forgot
 every mbox's read stamp, so a store from before is read again once and
-its messages stored without the header.
+its messages stored without the header. The copy with the header that an
+older build stored is then deleted from the blob store, key and bytes,
+once the run is sealed: the download hands it to the session only when
+its hash is the hash of the message just read, so the stored `.eml` and
+the kept header make exactly those bytes again. Any other replaced
+`.eml` stays in the blob store.
 
 Concretely, there is no `email_attachments` table. The parts inside an `.eml`
 are reachable by mail-parsing the bytes at render time, so we don't download
