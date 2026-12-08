@@ -41,7 +41,7 @@ use datalib_etl_web::owed_files::{File, SizeLimit};
 use datalib_time::IsoOffsetTimestamp;
 pub use db::{
     block_on_load_all, db_path_for, Enumerated, FetchTarget, LoadedMessage, LoadedRaw,
-    MessageInput, OwedFile, RawDb, Thread, UserDirectoryEntry,
+    MessageInput, OwedFile, RawDb, Taking, Thread, UserDirectoryEntry,
 };
 use files::{FileFetcher, FILE_BATCH};
 use frontier::{Frontier, Next, Walk};
@@ -184,6 +184,17 @@ async fn fetch_channels(
     params.insert("limit".to_string(), CHANNELS_PER_PAGE.to_string());
     params.insert("types".to_string(), conversation_types(dms).to_string());
 
+    let taking = Taking {
+        members_only,
+        include_archived,
+    };
+    let taken_in: HashSet<String> = db
+        .channels_for_fetch(taking, dms)
+        .await?
+        .into_iter()
+        .filter(|t| !t.departed)
+        .map(|t| t.id)
+        .collect();
     let t0 = std::time::Instant::now();
     progress.set_message("conversations.list page 1");
     let mut cursor: Option<String> = None;
@@ -196,6 +207,7 @@ async fn fetch_channels(
         }
         let resp = call(M_CHANNELS, &p, latchkey).await?;
         if let Some(arr) = resp.get("channels").and_then(|v| v.as_array()) {
+            db.mark_departed(&taken_in, arr, taking, now).await?;
             db.upsert_channels(arr, now).await?;
             total += arr.len();
         }
@@ -215,8 +227,7 @@ async fn fetch_channels(
         elapsed_ms = t0.elapsed().as_millis() as u64,
         "listed the channels"
     );
-    db.channels_for_fetch(members_only, include_archived, dms)
-        .await
+    db.channels_for_fetch(taking, dms).await
 }
 
 #[instrument(skip_all)]
@@ -1588,13 +1599,7 @@ fn file_reach(edge: &Listed) -> String {
 /// what [`RawDb::threads_listed`] reads back once they are stored.
 fn threads_on(rows: &[MessageInput]) -> Vec<Listed> {
     rows.iter()
-        .filter(|m| m.is_thread_root)
-        .filter(|m| {
-            m.payload
-                .get("reply_count")
-                .and_then(Value::as_i64)
-                .is_some_and(|n| n > 0)
-        })
+        .filter(|m| m.is_thread_root && counts_a_reply(m))
         .map(|m| {
             let latest_reply = m.payload.get("latest_reply").and_then(Value::as_str);
             Listed::new(
@@ -1603,6 +1608,34 @@ fn threads_on(rows: &[MessageInput]) -> Vec<Listed> {
             )
         })
         .collect()
+}
+
+fn counts_a_reply(m: &MessageInput) -> bool {
+    m.payload
+        .get("reply_count")
+        .and_then(Value::as_i64)
+        .is_some_and(|n| n > 0)
+}
+
+/// The roots on `rows` that count no reply but whose thread is held at
+/// one, each listed with no version: Slack has deleted every reply, and
+/// the thread is read once more so the copy loses them too. What
+/// [`RawDb::threads_listed`] reads back once they are stored.
+async fn threads_emptied_on(
+    conn: &mut sqlx::SqliteConnection,
+    rows: &[MessageInput],
+) -> Result<Vec<Listed>> {
+    let keys: Vec<String> = rows
+        .iter()
+        .filter(|m| m.is_thread_root && !counts_a_reply(m))
+        .map(|m| schema_raw::slack_thread_key(&m.team_id, &m.channel_id, &m.ts))
+        .collect();
+    let held = owed::held_versions_in(conn, THREADS, keys.iter().map(String::as_str)).await?;
+    Ok(keys
+        .into_iter()
+        .filter(|key| held.get(key).is_some_and(|h| h.version.is_some()))
+        .map(|key| Listed::new(key, None::<String>))
+        .collect())
 }
 
 /// Queue what storing `rows` left owed: their threads, and with `media`
@@ -1617,7 +1650,9 @@ async fn queue_owed(
     media: bool,
 ) -> Result<()> {
     let mut new = 0;
-    for thread in owed::owed_in(conn, THREADS, threads_on(rows)).await? {
+    let mut listed = threads_on(rows);
+    listed.extend(threads_emptied_on(conn, rows).await?);
+    for thread in owed::owed_in(conn, THREADS, listed).await? {
         new += u64::from(frontier.threads.push(thread_reach(&thread), thread));
     }
     if media {
@@ -1878,7 +1913,13 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
             // walking; with none stored there is nothing to do at all.
             Err(e) => {
                 let stored = db
-                    .channels_for_fetch(opts.members_only, include_archived, opts.dms)
+                    .channels_for_fetch(
+                        Taking {
+                            members_only: opts.members_only,
+                            include_archived,
+                        },
+                        opts.dms,
+                    )
                     .await?;
                 if stored.is_empty() {
                     return Err(e.context("no channels are stored from an earlier listing"));
@@ -2112,6 +2153,14 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
         // Archived channels whose first walk since Slack archived them is
         // due.
         let mut reading_archived = vec![false; targets.len()];
+        // Conversations the config stopped taking in since their last
+        // walk, walked once more for what they owe from before.
+        let departed: HashSet<&str> = listed
+            .iter()
+            .filter(|t| t.departed)
+            .map(|t| t.id.as_str())
+            .collect();
+        let mut reading_departed = vec![false; targets.len()];
         for (target, (cid, _)) in targets.iter().enumerate() {
             let archived_read = db
                 .manifest_sweep_age(&archived_read_key(cid), &now)
@@ -2161,13 +2210,22 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
                 &held,
                 newest,
             );
+            if departed.contains(cid.as_str()) {
+                if walks.is_empty() {
+                    db.delete_manifest_sweep(&db::departed_key(cid)).await?;
+                } else {
+                    reading_departed[target] = true;
+                }
+            }
             refreshing[target] = walks.iter().any(|w| w.reread);
             quiet[target] = self::quiet(newest, &walks);
             presents[target] = present(&wants, &walks, quiet[target]);
             frontier
                 .walks
                 .extend(walks.into_iter().map(|stretch| Walk::new(target, stretch)));
-            for thread in owed::owed(db.pool(), THREADS, db.threads_listed(cid).await?).await? {
+            for thread in
+                owed::owed(db.pool(), THREADS, db.threads_listed(&team_id, cid).await?).await?
+            {
                 owed_before += u64::from(frontier.threads.push(thread_reach(&thread), thread));
             }
             if opts.media {
@@ -2191,6 +2249,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
                 .filter(|(cid, _)| archived.contains(cid.as_str()))
                 .count(),
             archived_first_read = reading_archived.iter().filter(|r| **r).count(),
+            departed_last_read = reading_departed.iter().filter(|r| **r).count(),
             "left out the history with nothing new since what is held"
         );
 
@@ -2415,6 +2474,10 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
                         ];
                         for (_, key) in swept.iter().filter(|(due, _)| *due && !failed[target]) {
                             db::record_sweep(&mut **writes.tx().await?, key, &now).await?;
+                        }
+                        if reading_departed[target] && !failed[target] {
+                            db::delete_sweep(&mut **writes.tx().await?, &db::departed_key(cid))
+                                .await?;
                         }
                         if presents[target] == Present::OnceWalked && !failed[target] {
                             let scope = [db::history_scope(cid)];
@@ -3080,6 +3143,7 @@ mod tests {
             name: Some(name.into()),
             is_dm: false,
             is_archived: false,
+            departed: false,
             dm_user_ids: Vec::new(),
         }
     }
@@ -3090,6 +3154,7 @@ mod tests {
             name: None,
             is_dm: true,
             is_archived: false,
+            departed: false,
             dm_user_ids: vec![user_id.into()],
         }
     }
@@ -3100,6 +3165,7 @@ mod tests {
             name: Some(name.into()),
             is_dm: true,
             is_archived: false,
+            departed: false,
             dm_user_ids: members.iter().map(|s| s.to_string()).collect(),
         }
     }
@@ -3222,6 +3288,7 @@ mod tests {
             name: None,
             is_dm: true,
             is_archived: false,
+            departed: false,
             dm_user_ids: Vec::new(),
         };
         let plan = select_targets(&[legacy_group, nameless], None, None, &labels(), SELF);

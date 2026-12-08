@@ -2,7 +2,7 @@
 //! channels, or names it, and not otherwise. Once mirrored it is not
 //! asked for anything new: it takes no new messages. Its archived flag
 //! follows Slack's listing, so one unarchived is walked again and one
-//! archived later stops being walked.
+//! archived later is walked once more and then stops being walked.
 
 use std::path::Path;
 
@@ -131,11 +131,13 @@ async fn a_mirrored_archived_channel_is_not_asked_again_until_unarchived() {
     );
 }
 
-/// The listing a source without `archived` sent left an archived
-/// channel out, so its stored flag never changed and it was walked on
-/// every sync.
+/// A channel archived between two syncs without `archived`: the listing
+/// marks it archived, and since the run took it in until then, it is
+/// walked once more for what was posted before the archive. After that
+/// it is not asked for anything (INGEST.md § "A channel archived or
+/// left between two syncs").
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_channel_archived_after_it_was_mirrored_stops_being_walked() {
+async fn a_channel_archived_after_it_was_mirrored_is_walked_once_more_and_then_left_alone() {
     let out = tempfile::tempdir().unwrap();
     let out = out.path();
     fetch_into(&first(false).playback, out, |o| o)
@@ -143,7 +145,29 @@ async fn a_channel_archived_after_it_was_mirrored_stops_being_walked() {
         .unwrap();
     fetch_into(&later(true).playback, out, |o| o).await.unwrap();
     assert!(
-        !stored_ts(out).contains(&LATER.to_string()),
-        "a channel archived since the last sync was walked"
+        stored_ts(out).contains(&LATER.to_string()),
+        "what a channel archived since the last sync held before the archive was not read"
+    );
+
+    // A third sync whose tape would answer `#stargazer` with one more
+    // message, were it asked.
+    const LATEST: &str = "1735689800.000400";
+    let t = Tree::new();
+    record_auth(&t.api).unwrap();
+    record_users(&t.api, json!([{"id": "U1", "name": "picard"}])).unwrap();
+    record_listing(&t.api, true);
+    let newer = |channel, oldest| History {
+        inclusive: false,
+        ..History::from(channel, oldest)
+    };
+    newer("C1", BRIDGE).record(&t.api, json!([])).unwrap();
+    newer("C2", LATER)
+        .record(&t.api, json!([msg(LATEST, "Decommissioned.")]))
+        .unwrap();
+    t.serve();
+    fetch_into(&t.playback, out, |o| o).await.unwrap();
+    assert!(
+        !stored_ts(out).contains(&LATEST.to_string()),
+        "a channel archived and read since was walked again"
     );
 }

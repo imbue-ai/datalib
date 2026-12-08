@@ -127,12 +127,16 @@ async fn a_store_with_thread_stamps_opens_holding_each_thread_at_its_stamp() {
             ),
         ]
     );
-    let owed: Vec<String> = owed::owed(db.pool(), THREADS, db.threads_listed("C1").await.unwrap())
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|l| l.key)
-        .collect();
+    let owed: Vec<String> = owed::owed(
+        db.pool(),
+        THREADS,
+        db.threads_listed("T1", "C1").await.unwrap(),
+    )
+    .await
+    .unwrap()
+    .into_iter()
+    .map(|l| l.key)
+    .collect();
     assert_eq!(
         owed,
         [slack_message_key("T1", "C1", TRIED)],

@@ -333,9 +333,8 @@ impl RawDb {
             // stores `volatile`, and the tape still sees the full
             // original `payload`.
             let (base, volatile) = dr::split_volatile(payload, CHANNEL_VOLATILE_PATHS);
-            let flag = |k: &str| payload.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
-            let is_im = flag("is_im");
-            let is_dm = is_im || flag("is_mpim");
+            let is_im = payload.get("is_im").and_then(Value::as_bool) == Some(true);
+            let ListedAs { is_dm, .. } = ListedAs::of(payload);
             rows.push(ChannelRow {
                 id_and_payload: WirePayload {
                     id: id.to_string(),
@@ -380,48 +379,81 @@ impl RawDb {
         dr::load_payloads(self.pool(), "channels").await
     }
 
+    /// The conversations a run walks: the ones `taking` takes in, and each
+    /// one it took in until a listing showed it archived or left, which
+    /// owes one more walk ([`departed_key`]).
     pub async fn channels_for_fetch(
         &self,
-        members_only: bool,
-        include_archived: bool,
+        taking: Taking,
         include_dms: bool,
     ) -> Result<Vec<FetchTarget>> {
         let mut sql = String::from(
-            "SELECT id, name, is_dm, dm_user_ids, is_archived FROM channels \
-             WHERE payload IS NOT NULL",
+            "SELECT id, name, is_dm, dm_user_ids, is_archived, is_member, \
+               EXISTS (SELECT 1 FROM sync_scope_state s WHERE s.scope = ? || channels.id) \
+                 AS departed \
+             FROM channels WHERE payload IS NOT NULL",
         );
         if !include_dms {
             sql.push_str(" AND (is_dm IS NULL OR is_dm = 0)");
         }
-        if members_only {
-            // Channels only: a 1:1 DM has no `is_member` to be 1.
-            sql.push_str(" AND (is_dm = 1 OR is_member = 1)");
-        }
-        if !include_archived {
-            sql.push_str(" AND (is_archived IS NULL OR is_archived = 0)");
-        }
         sql.push_str(" ORDER BY id");
-        // Audited: `sql` is a static base with further `&'static str` clauses
-        // appended by the `members_only` / `include_archived` flags.
+        // Audited: `sql` is a static base with a `&'static str` clause
+        // appended by the `include_dms` flag; the marker's scope is bound.
         let rows = Sql::dynamic(sql_id!("slack.list_channels_to_fetch"), sql)
             .query()
+            .bind(SWEEPS.scope(&departed_key("")))
             .fetch_all(self.pool())
             .await
             .context("select channels_for_fetch")?;
-        rows.iter()
-            .map(|r| {
-                Ok(FetchTarget {
-                    id: r.try_get("id")?,
-                    name: r.try_get("name")?,
-                    is_dm: r.try_get::<Option<i64>, _>("is_dm")? == Some(1),
-                    is_archived: r.try_get::<Option<i64>, _>("is_archived")? == Some(1),
-                    dm_user_ids: parse_dm_user_ids(
-                        r.try_get::<Option<String>, _>("dm_user_ids")?.as_deref(),
-                    ),
-                })
-            })
-            .collect::<Result<_, sqlx::Error>>()
-            .context("decode channels_for_fetch")
+        let mut out = Vec::new();
+        for r in &rows {
+            let flag = |column: &str| -> Result<bool, sqlx::Error> {
+                Ok(r.try_get::<Option<i64>, _>(column)? == Some(1))
+            };
+            let listed_as = ListedAs {
+                is_dm: flag("is_dm")?,
+                is_member: flag("is_member")?,
+                is_archived: flag("is_archived")?,
+            };
+            let taken_in = taking.takes_in(listed_as);
+            if !taken_in && !flag("departed")? {
+                continue;
+            }
+            out.push(FetchTarget {
+                id: r.try_get("id")?,
+                name: r.try_get("name")?,
+                is_dm: listed_as.is_dm,
+                is_archived: listed_as.is_archived,
+                departed: !taken_in,
+                dm_user_ids: parse_dm_user_ids(
+                    r.try_get::<Option<String>, _>("dm_user_ids")?.as_deref(),
+                ),
+            });
+        }
+        Ok(out)
+    }
+
+    /// Stamp [`departed_key`] for each conversation of a listing's page
+    /// that `taken_in`, the ones taken in before the listing, names, and
+    /// that the page shows archived or left. Called before the page is
+    /// stored, so a run killed in between leaves the marker, never a
+    /// departure the next listing cannot see.
+    pub async fn mark_departed(
+        &self,
+        taken_in: &HashSet<String>,
+        page: &[Value],
+        taking: Taking,
+        now: &IsoOffsetTimestamp,
+    ) -> Result<()> {
+        for payload in page {
+            let Some(id) = payload.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            if taken_in.contains(id) && !taking.takes_in(ListedAs::of(payload)) {
+                SWEEPS.record(self.pool(), &departed_key(id), now).await?;
+            }
+        }
+        Ok(())
     }
 
     /// Every mirrored user's ids and names, for labelling DMs and their
@@ -589,23 +621,38 @@ impl RawDb {
     /// stored root lists: the root's `latest_reply`, keyed like the root.
     /// Every stored root is listed, not only the ones this run's walk
     /// returned, so a root stored by a run that died before its replies
-    /// is owed.
-    pub async fn threads_listed(&self, channel_id: &str) -> Result<Vec<Listed>> {
-        let rows: Vec<(String, Option<String>)> = sql!(
+    /// is owed. So is a root that counts no reply any more but whose
+    /// thread is held at one, listed with no version: Slack lists a root
+    /// whose only reply was deleted that way, and reading the thread
+    /// again is what deletes the reply from the copy.
+    pub async fn threads_listed(&self, team_id: &str, channel_id: &str) -> Result<Vec<Listed>> {
+        // The thread keys of one channel are `{team}#{channel}#{ts}`, so
+        // they sort between the prefix and the prefix with the last `#`
+        // stepped to `$`, the next character.
+        let from = slack_thread_key(team_id, channel_id, "");
+        let to = format!("{team_id}#{channel_id}$");
+        let rows: Vec<(String, Option<String>, String)> = sql!(
             "slack.list_threads_of_channel",
-            "SELECT id, json_extract(payload, '$.latest_reply') FROM messages \
+            "SELECT id, json_extract(payload, '$.latest_reply'), ts FROM messages \
              WHERE channel_id = ? AND is_thread_root = 1 \
                AND json_extract(payload, '$.reply_count') > 0 \
-             ORDER BY ts"
+             UNION ALL \
+             SELECT m.id, NULL, m.ts FROM threads_bookkeeping b JOIN messages m ON m.id = b.id \
+             WHERE b.id >= ? AND b.id < ? AND b.held_version IS NOT NULL \
+               AND m.is_thread_root = 1 \
+               AND NOT COALESCE(json_extract(m.payload, '$.reply_count') > 0, 0) \
+             ORDER BY 3"
         )
         .query_as()
         .bind(channel_id)
+        .bind(&from)
+        .bind(&to)
         .fetch_all(self.pool())
         .await
         .with_context(|| format!("list the threads of {channel_id}"))?;
         Ok(rows
             .into_iter()
-            .map(|(key, latest_reply)| Listed::new(key, latest_reply))
+            .map(|(key, latest_reply, _)| Listed::new(key, latest_reply))
             .collect())
     }
 
@@ -1077,6 +1124,56 @@ impl RawDb {
     }
 }
 
+/// Drop the sweep marker `key`, in the transaction of the walk that
+/// settles it.
+pub async fn delete_sweep<'e>(db: impl sqlx::SqliteExecutor<'e>, key: &str) -> Result<()> {
+    SWEEPS.delete_marker(db, key).await
+}
+
+/// The marker of a conversation the run's config took in until a
+/// listing showed it archived or left. Its messages from the last walk
+/// up to then are still owed, so it is walked once more; the marker goes
+/// when that walk ends.
+pub fn departed_key(channel_id: &str) -> String {
+    format!("departed:{channel_id}")
+}
+
+/// Which conversations a run's config takes in, of those listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Taking {
+    /// Only channels the account is a member of; a DM has no
+    /// `is_member` and is taken in regardless.
+    pub members_only: bool,
+    pub include_archived: bool,
+}
+
+impl Taking {
+    pub fn takes_in(self, listed: ListedAs) -> bool {
+        (!self.members_only || listed.is_dm || listed.is_member)
+            && (self.include_archived || !listed.is_archived)
+    }
+}
+
+/// What `conversations.list` says of one conversation that decides
+/// whether a run takes it in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ListedAs {
+    pub is_dm: bool,
+    pub is_member: bool,
+    pub is_archived: bool,
+}
+
+impl ListedAs {
+    pub fn of(payload: &Value) -> Self {
+        let flag = |k: &str| payload.get(k).and_then(Value::as_bool) == Some(true);
+        Self {
+            is_dm: flag("is_im") || flag("is_mpim"),
+            is_member: flag("is_member"),
+            is_archived: flag("is_archived"),
+        }
+    }
+}
+
 /// Record that `key` was listed whole at `now`, the run's own.
 pub async fn record_sweep<'e>(
     db: impl sqlx::SqliteExecutor<'e>,
@@ -1432,6 +1529,9 @@ pub struct FetchTarget {
     pub is_dm: bool,
     /// As Slack's last listing marked it.
     pub is_archived: bool,
+    /// Archived or left since the run's config last took it in, and
+    /// walked only for what it owes from before ([`departed_key`]).
+    pub departed: bool,
     /// Who is in this DM, as Slack listed them — self included for an
     /// `mpim`. Empty for a channel. See
     /// [`super::schema_raw::ChannelRow::dm_user_ids`].
@@ -1681,9 +1781,27 @@ mod tests {
         )
         .await
         .unwrap();
-        let mem_only = db.channels_for_fetch(true, false, false).await.unwrap();
+        let mem_only = db
+            .channels_for_fetch(
+                Taking {
+                    members_only: true,
+                    include_archived: false,
+                },
+                false,
+            )
+            .await
+            .unwrap();
         assert_eq!(ids(&mem_only), vec!["C1"]);
-        let with_archived = db.channels_for_fetch(true, true, false).await.unwrap();
+        let with_archived = db
+            .channels_for_fetch(
+                Taking {
+                    members_only: true,
+                    include_archived: true,
+                },
+                false,
+            )
+            .await
+            .unwrap();
         assert_eq!(ids(&with_archived), vec!["C1", "C3"]);
     }
 
@@ -1723,13 +1841,31 @@ mod tests {
 
         // DMs off: the channel filters apply and nothing else appears.
         assert_eq!(
-            ids(&db.channels_for_fetch(true, false, false).await.unwrap()),
+            ids(&db
+                .channels_for_fetch(
+                    Taking {
+                        members_only: true,
+                        include_archived: false
+                    },
+                    false
+                )
+                .await
+                .unwrap()),
             vec!["C1"]
         );
 
         // DMs on: both surfaces come back, and `members_only` does not
         // suppress them.
-        let with_dms = db.channels_for_fetch(true, false, true).await.unwrap();
+        let with_dms = db
+            .channels_for_fetch(
+                Taking {
+                    members_only: true,
+                    include_archived: false,
+                },
+                true,
+            )
+            .await
+            .unwrap();
         assert_eq!(ids(&with_dms), vec!["C1", "D1", "G1"]);
         let im = with_dms.iter().find(|t| t.id == "D1").unwrap();
         assert!(im.is_dm);
@@ -1786,7 +1922,7 @@ mod tests {
     }
 
     async fn owed_threads(db: &RawDb) -> Vec<String> {
-        let listed = db.threads_listed("C1").await.unwrap();
+        let listed = db.threads_listed("T1", "C1").await.unwrap();
         datalib_etl_web::owed::owed(db.pool(), THREADS, listed)
             .await
             .unwrap()
@@ -1842,6 +1978,33 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(owed_threads(&db).await, ["1.0", "6.0"]);
+    }
+
+    /// A root whose only reply Slack deleted lists no reply. Its thread,
+    /// held at the deleted reply, is owed at no version until it is read
+    /// again; a root that never had a reply is never owed.
+    #[tokio::test]
+    async fn a_held_thread_whose_root_lists_no_reply_any_more_is_owed_once() {
+        let d = tempfile::tempdir().unwrap();
+        let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
+        db.upsert_messages(&[root("1.0", 1, Some("2.0")), root("5.0", 0, None)], &now())
+            .await
+            .unwrap();
+        read_thread(&db, "1.0", "2.0").await;
+        assert!(owed_threads(&db).await.is_empty());
+
+        db.upsert_messages(&[root("1.0", 0, None)], &now())
+            .await
+            .unwrap();
+        assert_eq!(owed_threads(&db).await, ["1.0"]);
+
+        let key = slack_message_key("T1", "C1", "1.0");
+        let mut tx = db.pool().begin().await.unwrap();
+        datalib_etl_web::owed::hold(&mut tx, THREADS, &key, None, &now())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert!(owed_threads(&db).await.is_empty());
     }
 
     /// A failed read is an attempt on the thread's own row, so storing

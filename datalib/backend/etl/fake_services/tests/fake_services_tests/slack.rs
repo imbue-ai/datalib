@@ -1072,15 +1072,13 @@ async fn the_newest_reply_deleted_upstream_goes_on_the_next_sync() {
 }
 
 /// Deleting a thread's only reply leaves a root that heads no thread:
-/// Slack lists it with no `reply_count` or `latest_reply`. The download
-/// reads again only the threads whose stored root counts a reply
-/// (`threads_listed` in `ingest/db.rs`), so it never asks for this one,
-/// and the deleted reply stays in the copy, whatever later syncs see.
-/// INGEST.md says deleting the newest reply gets the thread read again;
-/// for a thread's only reply that does not happen. This pins the gap;
-/// invert the assertion when it is closed.
+/// Slack lists it with no `reply_count` or `latest_reply`. The window's
+/// re-read stores the root that way, its thread is held at the deleted
+/// reply, so the thread is read once more and the reply goes
+/// (`threads_emptied_on` in `ingest/mod.rs`). A third sync reads it no
+/// more: the thread is then held at no reply, as its root lists it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_threads_only_reply_deleted_upstream_stays_in_the_copy() {
+async fn a_threads_only_reply_deleted_upstream_goes_on_the_next_sync() {
     let fakes = Fakes::start(&BTreeMap::from([(SLACK, seed())])).expect("the fakes serve");
     let out = tempfile::tempdir().unwrap();
 
@@ -1097,11 +1095,17 @@ async fn a_threads_only_reply_deleted_upstream_stays_in_the_copy() {
     let root = text_of(&after, "Status report.");
     assert!(root.get("reply_count").is_none(), "{root}");
     assert!(
-        texts(&after).contains("All systems nominal."),
+        !texts(&after).contains("All systems nominal."),
         "{:?}",
         texts(&after)
     );
-    assert!(calls(&fakes, "second", "conversations.replies").is_empty());
+    assert_eq!(calls(&fakes, "second", "conversations.replies").len(), 1);
+
+    fakes.mark_phase("third").unwrap();
+    fetch_into(out.path(), |o| o)
+        .await
+        .expect("the third download runs");
+    assert!(calls(&fakes, "third", "conversations.replies").is_empty());
 }
 
 /// Deleting a reply other than the newest leaves the root's `latest_reply`
@@ -1209,14 +1213,14 @@ async fn a_renamed_channel_stays_one_channel_and_records_its_old_name() {
 }
 
 /// A channel archived between two syncs, with `archived` off: the second
-/// sync's listing stores `is_archived`, and the channel is no longer
-/// walked (INGEST.md § "Archived channels"). So what was posted in it
-/// between the two syncs, before the archive, and the `channel_archive`
-/// notice are never mirrored. This pins that behaviour: with `archived`
-/// off, the last messages of a channel archived between syncs are lost to
-/// the copy.
+/// sync's listing stores `is_archived`, and since the copy took the
+/// channel in until then, the channel is walked once more to its end
+/// (INGEST.md § "A channel archived or left between two syncs"). So what
+/// was posted in it between the two syncs, before the archive, and the
+/// `channel_archive` notice are mirrored; a third sync asks it for
+/// nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_channel_archived_between_syncs_is_marked_and_its_last_messages_are_not_read() {
+async fn a_channel_archived_between_syncs_is_read_to_its_end_once_when_archived_is_off() {
     let fakes = Fakes::start(&BTreeMap::from([(SLACK, seed())])).expect("the fakes serve");
     let out = tempfile::tempdir().unwrap();
 
@@ -1236,15 +1240,21 @@ async fn a_channel_archived_between_syncs_is_marked_and_its_last_messages_are_no
     );
     assert!(texts(&after).contains("Warp core diagnostic scheduled."));
     assert!(
-        !texts(&after).contains("Securing engineering."),
+        texts(&after).contains("Securing engineering."),
         "{:?}",
         texts(&after)
     );
-    assert!(!after
+    assert!(after
         .messages
         .iter()
         .any(|m| m.payload["subtype"] == "channel_archive"));
-    assert_eq!(history_calls(&fakes, "second", &engineering), 0);
+    assert!(history_calls(&fakes, "second", &engineering) >= 1);
+
+    fakes.mark_phase("third").unwrap();
+    fetch_into(out.path(), |o| o)
+        .await
+        .expect("the third download runs");
+    assert_eq!(history_calls(&fakes, "third", &engineering), 0);
 }
 
 /// The same archive with `archived` on: the run that finds the channel
@@ -1280,13 +1290,14 @@ async fn a_channel_archived_between_syncs_is_read_to_its_end_when_archived_is_on
 
 /// Picard leaves #bridge between two syncs. The listing stores that he is
 /// no longer a member, the copy keeps what it holds of the channel, and
-/// the channel is no longer walked (the member filter, INGEST.md §
-/// "Channels and DMs"). So nothing posted there after the first sync is
-/// mirrored: not what came after he left, which he could no longer read,
-/// and also not what was posted while he was still a member, which he
-/// could. This pins that loss; the copy has no way to tell when he left.
+/// since the copy took the channel in until then, it is walked once more
+/// (INGEST.md § "A channel archived or left between two syncs"). So what
+/// was posted while he was still a member is mirrored. Slack's listing
+/// does not say when he left, so that walk reads to the run's now, and
+/// what was posted after he left comes too: a public channel needs no
+/// membership to be read. A third sync asks it for nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_channel_the_account_left_keeps_its_copy_and_is_no_longer_walked() {
+async fn a_channel_the_account_left_is_read_once_more_and_then_left_alone() {
     let fakes = Fakes::start(&BTreeMap::from([(SLACK, seed())])).expect("the fakes serve");
     let out = tempfile::tempdir().unwrap();
 
@@ -1309,10 +1320,25 @@ async fn a_channel_the_account_left_keeps_its_copy_and_is_no_longer_walked() {
         "Status report.",
         "All systems nominal.",
         "Course laid in for Farpoint.",
+        "Captain, a moment before you go.",
+        "The captain has left the bridge.",
     ] {
         assert!(texts(&after).contains(text), "{text:?} is missing");
     }
-    assert!(!texts(&after).contains("The captain has left the bridge."));
-    assert!(!texts(&after).contains("Captain, a moment before you go."));
-    assert_eq!(history_calls(&fakes, "second", &bridge), 0);
+    assert!(history_calls(&fakes, "second", &bridge) >= 1);
+
+    fakes
+        .add_records(
+            SLACK,
+            &json!({"messages": [{"channel": "bridge", "user": "riker", "ts": "second+00:00:01", "text": "Number One has the bridge."}]}),
+            Some("second"),
+        )
+        .expect("the message lands");
+    fakes.mark_phase("third").unwrap();
+    fetch_into(out.path(), |o| o)
+        .await
+        .expect("the third download runs");
+    let raw = load(out.path());
+    assert!(!texts(&raw).contains("Number One has the bridge."));
+    assert_eq!(history_calls(&fakes, "third", &bridge), 0);
 }

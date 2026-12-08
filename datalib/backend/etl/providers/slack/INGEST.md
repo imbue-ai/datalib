@@ -155,12 +155,47 @@ walk cut off). The marker is dropped the first time a listing shows
 the channel open again; from then on the usual rules walk it, and if
 Slack archives it again, what was posted in between is read once more.
 
-With `archived` off, a channel archived between two syncs is marked
-archived and not walked again, so what was posted in it after the last
-sync and before the archive is never mirrored. The same holds for a
-channel the account leaves between two syncs, under the member filter.
-(`a_channel_archived_between_syncs_is_marked_and_its_last_messages_are_not_read`
-and `a_channel_the_account_left_keeps_its_copy_and_is_no_longer_walked`
+### A channel archived or left between two syncs
+
+A run takes in a conversation by what the listing says of it: with
+`archived` off, not an archived one, and under the member filter, not a
+channel the account is no longer in. A channel that stops being taken
+in between two syncs still owes what was posted in it after the last
+walk and up to the archive or the leave. So when a listing page shows a
+conversation the run took in before the page as one it no longer takes
+in, the run stamps a sweep marker (`departed:<id>`, `mark_departed` in
+`ingest/db.rs`) before storing the page, and `channels_for_fetch` keeps
+a conversation with that marker in the walk. It is walked as any
+channel `client.counts` does not name (or, archived, as any archived
+channel not yet read: whole, from what is held up), and the marker is
+dropped in the transaction that stores the end of that walk, or at
+planning when there is nothing to walk. After that the conversation is
+left alone, as before. A walk that fails or is cut off keeps the
+marker, and the next run walks it again.
+
+What it costs: one history request per channel archived or left, once,
+in the run that sees it (more only if more than a page was posted since
+the last walk). A channel already stored archived or left when this
+was built, or one a config change stops taking in (`archived` turned
+off, `all_channels` turned off), is not marked: the copy did not take
+it in before the listing, so it owes nothing from it.
+
+Two limits come from what Slack offers:
+
+- **Slack's listing does not say when the account left.** It names no
+  time, and Slack posts no leave notice the walk could stop at that is
+  always there, since a workspace can hide them. So the walk of a
+  channel the account left reads up to the run's now, and what was
+  posted after the leave comes too. A public channel needs no
+  membership to be read with the account's token.
+- **A private channel the account left is gone from the listing.**
+  `conversations.list` lists only the private channels the account is
+  in, so its stored row keeps saying it is a member, nothing marks it,
+  and its history cannot be read any more. What was posted in it after
+  the last walk is not mirrored.
+
+(`a_channel_archived_between_syncs_is_read_to_its_end_once_when_archived_is_off`
+and `a_channel_the_account_left_is_read_once_more_and_then_left_alone`
 in `datalib/backend/etl/fake_services/`.)
 
 ### Which conversations a run walks
@@ -186,7 +221,9 @@ What a conversation `client.counts` does not name depends on what it is:
   `client.counts` fails (`Newest::Unknown`).
   Every channel the account is a member of is in the sidebar, so this
   is a channel mirrored through `all_channels` or `channels` that the
-  account has not joined.
+  account has not joined, or one it left since the last walk ([A
+  channel archived or left between two
+  syncs](#a-channel-archived-or-left-between-two-syncs)).
 - **A DM** is closed in the sidebar. It is walked whole when its check
   is due: on the first run that finds it closed, and then once a day
   (`CLOSED_DM_CHECK_EVERY`), each check recorded as a sweep
@@ -599,12 +636,18 @@ at its next re-read. Outside the window nothing lists the root, and the
 reply search looks only for replies newer than the stored
 `latest_reply`, so there too it waits for the next post.
 
-Deleting a thread's **only** reply is not noticed at all. The root then
-heads no thread: history lists it with no `reply_count` and no
-`latest_reply`, and only roots that count a reply are owed
-(`threads_listed` in `ingest/db.rs`), so the thread is never read again
-and the deleted reply stays in our copy
-(`a_threads_only_reply_deleted_upstream_stays_in_the_copy` in
+Deleting a thread's **only** reply leaves a root that heads no thread:
+history lists it with no `reply_count` and no `latest_reply`. A root
+like that whose thread is held at a reply is owed at no version
+(`threads_emptied_on` in `ingest/mod.rs` for the roots a history page
+stores, and `threads_listed` in `ingest/db.rs` for every stored one),
+so once history lists the root again, inside the refresh window, the
+thread is read once more and the reply goes. That costs one
+`conversations.replies` request per such thread, once: the thread is
+then held at no reply, as the root lists it, and a root that never had
+a reply is never asked for. Outside the window nothing lists the root,
+and the reply stays as an older reply does
+(`a_threads_only_reply_deleted_upstream_goes_on_the_next_sync` in
 `datalib/backend/etl/fake_services/`).
 
 ### A page that claims more and gives no cursor
