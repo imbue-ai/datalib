@@ -3,9 +3,10 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use datalib_etl_chatgpt_render::render::parse::parse_api_dir;
 use datalib_etl_chatgpt_render::render::render::render_all;
 use datalib_etl_render::section::join;
+
+use crate::support::parse_through_store;
 
 fn fixture_dir() -> PathBuf {
     // Bazel sets `CHATGPT_FIXTURE_DIR` to a runfiles-relative path
@@ -17,9 +18,9 @@ fn fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chatgpt_api")
 }
 
-#[test]
-fn renders_tng_fixture() {
-    let parsed = parse_api_dir(&fixture_dir()).expect("parse");
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn renders_tng_fixture() {
+    let (_store, parsed) = parse_through_store(&fixture_dir()).await;
     let mut docs = Vec::new();
     render_all(
         &parsed,

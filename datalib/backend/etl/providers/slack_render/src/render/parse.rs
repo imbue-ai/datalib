@@ -2,9 +2,7 @@
 //! page at a time, their attachment bytes a batch at a time.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::fs::File;
-use std::io::{BufRead, BufReader};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -20,10 +18,7 @@ use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 
 use datalib_etl_slack::ingest::db::db_path_for;
-use datalib_etl_slack::ingest::schema_raw::{is_thread_mark, slack_thread_key, SlackAttachmentRow};
-use datalib_etl_slack::ingest::shapes::{
-    M_AUTH_TEST, M_BOT_INFO, M_CHANNELS, M_HISTORY, M_REPLIES, M_USERS,
-};
+use datalib_etl_slack::ingest::schema_raw::{is_thread_mark, SlackAttachmentRow};
 
 use super::emoji::Listed;
 use super::{ts_to_iso, Channel, Message, User, Workspace};
@@ -139,14 +134,6 @@ impl Shared {
             .as_ref()
             .map_or("unknown", |w| w.team_id.as_str())
     }
-}
-
-/// A source read whole, from the legacy JSON tree: what every thread
-/// shares and every thread, attachments loaded.
-#[derive(Default)]
-pub struct ParsedSlack {
-    pub shared: Shared,
-    pub threads: Vec<SlackThreadRenderUnit>,
 }
 
 /// The raw store and its blob CAS, open for one render: what every
@@ -803,259 +790,6 @@ fn attachment_ref_ids(m: &Message) -> Vec<String> {
         .collect()
 }
 
-// Legacy JSON-tree reader (kept for the in-crate TNG render fixture).
-
-pub fn parse_raw_json_dir(out_dir: &Path) -> Result<ParsedSlack> {
-    let raw_dir = out_dir.join("raw_api");
-    let mut workspace: Option<Workspace> = None;
-    let mut users: BTreeMap<String, User> = BTreeMap::new();
-    let mut channels: BTreeMap<String, Channel> = BTreeMap::new();
-    let mut messages_by_key: BTreeMap<(String, String), Message> = BTreeMap::new();
-
-    for env in read_method_envelopes(&raw_dir, M_AUTH_TEST)? {
-        let resp = env.get("response").cloned().unwrap_or(Value::Null);
-        let team_id = str_or(&resp, "team_id");
-        if team_id.is_empty() {
-            continue;
-        }
-        workspace = Some(Workspace {
-            row_id: team_id.clone(),
-            team_id: team_id.clone(),
-            team_name: opt_str(&resp, "team"),
-            team_url: opt_str(&resp, "url"),
-            self_user_id: opt_str(&resp, "user_id"),
-        });
-    }
-    let team_id = workspace
-        .as_ref()
-        .map(|w| w.team_id.clone())
-        .unwrap_or_else(|| "unknown".into());
-
-    for env in read_method_envelopes(&raw_dir, M_USERS)? {
-        let resp = env.get("response").cloned().unwrap_or(Value::Null);
-        for u in array_field(&resp, "members") {
-            ingest_user(u, &team_id, &mut users);
-        }
-    }
-    let mut bots: BTreeMap<String, String> = BTreeMap::new();
-    for env in read_method_envelopes(&raw_dir, M_BOT_INFO)? {
-        let bot = env.pointer("/response/bot").cloned().unwrap_or(Value::Null);
-        if let (Some(id), Some(name)) = (opt_str(&bot, "id"), opt_str(&bot, "name")) {
-            bots.insert(id, name);
-        }
-    }
-    for env in read_method_envelopes(&raw_dir, M_CHANNELS)? {
-        let resp = env.get("response").cloned().unwrap_or(Value::Null);
-        for c in array_field(&resp, "channels") {
-            ingest_channel(c, &mut channels);
-        }
-    }
-    for env in read_method_envelopes(&raw_dir, M_HISTORY)? {
-        let params = env.get("params");
-        let channel_id = params
-            .and_then(|p| p.get("channel"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        if channel_id.is_empty() {
-            continue;
-        }
-        let resp = env.get("response").cloned().unwrap_or(Value::Null);
-        for m in array_field(&resp, "messages") {
-            let ts = str_or(m, "ts");
-            if ts.is_empty() {
-                continue;
-            }
-            let thread_ts = opt_str(m, "thread_ts");
-            let effective = thread_ts.clone().unwrap_or_else(|| ts.clone());
-            let is_root = match &thread_ts {
-                None => true,
-                Some(t_ts) => t_ts == &ts,
-            };
-            insert_message(
-                &mut messages_by_key,
-                &team_id,
-                &channel_id,
-                &ts,
-                thread_ts,
-                effective,
-                is_root,
-                m,
-            );
-        }
-    }
-    for env in read_method_envelopes(&raw_dir, M_REPLIES)? {
-        let params = env.get("params");
-        let channel_id = params
-            .and_then(|p| p.get("channel"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let req_thread_ts = params
-            .and_then(|p| p.get("ts"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        if channel_id.is_empty() || req_thread_ts.is_empty() {
-            continue;
-        }
-        let resp = env.get("response").cloned().unwrap_or(Value::Null);
-        for m in array_field(&resp, "messages") {
-            let ts = str_or(m, "ts");
-            if ts.is_empty() {
-                continue;
-            }
-            let thread_ts = opt_str(m, "thread_ts").or_else(|| Some(req_thread_ts.clone()));
-            let effective = thread_ts.clone().unwrap_or_else(|| ts.clone());
-            let is_root = ts == req_thread_ts;
-            insert_message(
-                &mut messages_by_key,
-                &team_id,
-                &channel_id,
-                &ts,
-                thread_ts,
-                effective,
-                is_root,
-                m,
-            );
-        }
-    }
-
-    // Render unit by thread.
-    let mut by_thread: BTreeMap<String, Vec<Message>> = BTreeMap::new();
-    for (_, msg) in messages_by_key {
-        let key = slack_thread_key(&msg.team_id, &msg.channel_id, &msg.effective_thread_ts);
-        by_thread.entry(key).or_default().push(msg);
-    }
-    let mut threads: Vec<SlackThreadRenderUnit> = Vec::with_capacity(by_thread.len());
-    for (thread_key, mut msgs) in by_thread {
-        msgs.sort_by(|a, b| {
-            (a.ts_iso.as_deref(), a.ts.as_str()).cmp(&(b.ts_iso.as_deref(), b.ts.as_str()))
-        });
-        threads.push(SlackThreadRenderUnit {
-            thread_key,
-            messages: msgs,
-            blobs: BlobBundle::default(),
-            inputs: Inputs::default(),
-        });
-    }
-
-    Ok(ParsedSlack {
-        shared: Shared {
-            workspace,
-            users,
-            bots,
-            channels,
-            ..Default::default()
-        },
-        threads,
-    })
-}
-
-fn ingest_user(u: &Value, default_team_id: &str, out: &mut BTreeMap<String, User>) {
-    let id = str_or(u, "id");
-    if id.is_empty() {
-        return;
-    }
-    let profile = u.get("profile");
-    out.insert(
-        id.clone(),
-        User {
-            user_id: id,
-            team_id: opt_str(u, "team_id").unwrap_or_else(|| default_team_id.to_string()),
-            name: opt_str(u, "name"),
-            real_name: opt_str(u, "real_name")
-                .or_else(|| profile.and_then(|p| opt_str(p, "real_name"))),
-            display_name: profile.and_then(|p| opt_str(p, "display_name")),
-            email: profile.and_then(|p| opt_str(p, "email")),
-            title: profile.and_then(|p| opt_str(p, "title")),
-            avatar_url: profile.and_then(|p| opt_str(p, "image_192")),
-            tz: opt_str(u, "tz"),
-        },
-    );
-}
-
-fn ingest_channel(c: &Value, out: &mut BTreeMap<String, Channel>) {
-    let id = str_or(c, "id");
-    if id.is_empty() {
-        return;
-    }
-    let flag = |k: &str| c.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
-    let is_im = flag("is_im");
-    let is_dm = is_im || flag("is_mpim");
-    out.insert(
-        id.clone(),
-        Channel {
-            channel_id: id,
-            name: opt_str(c, "name"),
-            is_dm,
-            dm_user_ids: if is_dm {
-                datalib_etl_slack::ingest::db::dm_participants(c, is_im)
-            } else {
-                Vec::new()
-            },
-        },
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
-fn insert_message(
-    out: &mut BTreeMap<(String, String), Message>,
-    team_id: &str,
-    channel_id: &str,
-    ts: &str,
-    thread_ts: Option<String>,
-    effective_thread_ts: String,
-    is_thread_root: bool,
-    raw: &Value,
-) {
-    let key = (channel_id.to_string(), ts.to_string());
-    if out.contains_key(&key) {
-        return;
-    }
-    let msg = Message {
-        team_id: team_id.to_string(),
-        channel_id: channel_id.to_string(),
-        ts: ts.to_string(),
-        thread_ts,
-        effective_thread_ts,
-        is_thread_root,
-        user_id: opt_str(raw, "user"),
-        text: opt_str(raw, "text").unwrap_or_default(),
-        ts_iso: ts_to_iso(ts),
-        raw_json: raw.clone(),
-    };
-    out.insert(key, msg);
-}
-
-fn read_method_envelopes(raw_dir: &Path, method: &str) -> Result<Vec<Value>> {
-    let dir = raw_dir.join(method);
-    if !dir.exists() {
-        return Ok(Vec::new());
-    }
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .with_context(|| format!("read_dir {}", dir.display()))?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("jsonl"))
-        .collect();
-    files.sort();
-    let mut out = Vec::new();
-    for path in files {
-        let f = File::open(&path).with_context(|| format!("open {}", path.display()))?;
-        for line in BufReader::new(f).lines() {
-            let line = line?;
-            if line.trim().is_empty() {
-                continue;
-            }
-            let v: Value =
-                serde_json::from_str(&line).with_context(|| format!("parse {}", path.display()))?;
-            out.push(v);
-        }
-    }
-    Ok(out)
-}
-
 fn str_or(v: &Value, key: &str) -> String {
     v.get(key)
         .and_then(|x| x.as_str())
@@ -1064,12 +798,6 @@ fn str_or(v: &Value, key: &str) -> String {
 }
 fn opt_str(v: &Value, key: &str) -> Option<String> {
     v.get(key).and_then(|x| x.as_str()).map(str::to_string)
-}
-fn array_field<'a>(v: &'a Value, key: &str) -> &'a [Value] {
-    v.get(key)
-        .and_then(|x| x.as_array())
-        .map(|a| a.as_slice())
-        .unwrap_or(&[])
 }
 
 #[cfg(test)]
@@ -1091,6 +819,7 @@ mod no_data_tests {
 mod narrowing_tests {
     use super::*;
     use datalib_etl::doltlite_raw::{commit_run, head_commit};
+    use datalib_etl_slack::ingest::schema_raw::slack_thread_key;
     use datalib_etl_slack::ingest::RawDb;
     use datalib_sql::test_sql;
 

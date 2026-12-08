@@ -705,9 +705,7 @@ pub async fn load_cowork_sessions_from(pool: &SqlitePool) -> Result<Vec<LoadedCo
     .context("load cowork sessions")?;
     let mut sessions = Vec::with_capacity(rows.len());
     for r in &rows {
-        let Some(session) = row_payload(r, COWORK_SESSIONS)? else {
-            continue;
-        };
+        let session = row_payload(r, COWORK_SESSIONS)?;
         sessions.push(LoadedCoworkSession {
             id: r.try_get("id")?,
             org_uuid: r.try_get("org_uuid")?,
@@ -749,9 +747,7 @@ pub async fn load_cowork_events_into(
         let Some(&i) = at.get(&session_id) else {
             continue;
         };
-        if let Some(e) = row_payload(r, COWORK_EVENTS)? {
-            sessions[i].events.push(e);
-        }
+        sessions[i].events.push(row_payload(r, COWORK_EVENTS)?);
     }
     Ok(())
 }
@@ -822,9 +818,7 @@ pub async fn load_conversations_from(pool: &SqlitePool) -> Result<Vec<LoadedConv
     .context("load_conversations")?;
     let mut out = Vec::with_capacity(rows.len());
     for r in &rows {
-        let Some(payload) = row_payload(r, "conversations")? else {
-            continue;
-        };
+        let payload = row_payload(r, "conversations")?;
         out.push(LoadedConversation {
             id: r.try_get("id").unwrap_or_default(),
             org_uuid: r.try_get("org_uuid")?,
@@ -861,9 +855,7 @@ pub async fn load_projects_from(pool: &SqlitePool) -> Result<Vec<LoadedProject>>
     .context("load_projects")?;
     let mut out = Vec::with_capacity(rows.len());
     for r in &rows {
-        let Some(payload) = row_payload(r, "projects")? else {
-            continue;
-        };
+        let payload = row_payload(r, "projects")?;
         out.push(LoadedProject {
             id: r.try_get("id").unwrap_or_default(),
             org_uuid: r.try_get("org_uuid")?,
@@ -886,12 +878,8 @@ pub async fn load_project_docs_from(pool: &SqlitePool) -> Result<Vec<LoadedProje
     .context("load_project_docs")?;
     let mut out = Vec::with_capacity(rows.len());
     for r in &rows {
-        let Some(payload) = row_payload(r, "project_docs")? else {
-            continue;
-        };
-        let Ok(project_uuid) = r.try_get::<String, _>("project_uuid") else {
-            continue;
-        };
+        let payload = row_payload(r, "project_docs")?;
+        let project_uuid: String = r.try_get("project_uuid")?;
         out.push(LoadedProjectDoc {
             id: r.try_get("id").unwrap_or_default(),
             project_uuid,
@@ -903,15 +891,12 @@ pub async fn load_project_docs_from(pool: &SqlitePool) -> Result<Vec<LoadedProje
 
 /// `None` only for a SQL `NULL`; a payload that does not parse is an
 /// error naming the row.
-fn row_payload(r: &sqlx::sqlite::SqliteRow, table: &str) -> Result<Option<Value>> {
+fn row_payload(r: &sqlx::sqlite::SqliteRow, table: &str) -> Result<Value> {
+    let id = || r.try_get::<String, _>("id").unwrap_or_default();
     let s: Option<String> = r.try_get("payload").context("payload column")?;
-    s.map(|s| {
-        serde_json::from_str(&s).with_context(|| {
-            let id: String = r.try_get("id").unwrap_or_default();
-            format!("{table} {id}: the payload does not parse")
-        })
-    })
-    .transpose()
+    let s = s.with_context(|| format!("{table} {}: the payload is NULL", id()))?;
+    serde_json::from_str(&s)
+        .with_context(|| format!("{table} {}: the payload does not parse", id()))
 }
 
 #[derive(Debug, Clone)]

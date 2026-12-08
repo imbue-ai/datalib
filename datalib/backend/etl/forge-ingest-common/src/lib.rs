@@ -164,7 +164,7 @@ pub trait Forge: Sync {
     ) -> Result<()>;
 
     /// Listed at a version the store already holds: not fetched.
-    fn record_unchanged(&self, _summary: &mut Self::Summary, _count: usize) {}
+    fn record_unchanged(&self, summary: &mut Self::Summary, count: usize);
 
     fn record_requests(&self, summary: &mut Self::Summary, requests: u64);
 }
@@ -988,22 +988,19 @@ pub async fn load_self_identity(pool: &SqlitePool) -> Result<Option<Value>> {
     .await
     .context("select self_identity")?;
     let Some(row) = row else { return Ok(None) };
-    row_payload(&row).context("self_identity")
+    row_payload(&row).map(Some).context("self_identity")
 }
 
-/// A loaded row's `payload` column, parsed; `None` only for a SQL `NULL`.
-/// A payload that does not parse is an error naming the row's `id`.
-pub fn row_payload(row: &sqlx::sqlite::SqliteRow) -> Result<Option<Value>> {
+/// A loaded row's `payload` column, parsed. Every query that loads one
+/// keeps only rows with a payload, so a `NULL` here, like a payload that
+/// does not parse, is an error naming the row's `id`.
+pub fn row_payload(row: &sqlx::sqlite::SqliteRow) -> Result<Value> {
     use sqlx::Row as _;
+    let id = || row.try_get::<String, _>("id").unwrap_or_default();
     let payload: Option<String> = row.try_get("payload").context("payload column")?;
-    payload
-        .map(|s| {
-            serde_json::from_str(&s).with_context(|| {
-                let id: String = row.try_get("id").unwrap_or_default();
-                format!("row {id}: the payload does not parse")
-            })
-        })
-        .transpose()
+    let payload = payload.with_context(|| format!("row {}: the payload is NULL", id()))?;
+    serde_json::from_str(&payload)
+        .with_context(|| format!("row {}: the payload does not parse", id()))
 }
 
 /// A payload's string field, owned. For the promoted columns of a raw row.

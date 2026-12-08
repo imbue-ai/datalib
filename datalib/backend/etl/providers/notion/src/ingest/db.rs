@@ -1118,14 +1118,11 @@ impl RawDb {
         .context("select comments")?;
         let mut out = Vec::with_capacity(rows.len());
         for r in rows {
-            let payload: String = match r.try_get("payload") {
-                Ok(s) => s,
-                Err(_) => continue,
-            };
+            let payload: String = r.try_get("payload").context("comments payload")?;
             let page_id: Option<String> = r.try_get("page_id").context("comments page_id")?;
-            if let Ok(v) = serde_json::from_str::<Value>(&payload) {
-                out.push((v, page_id));
-            }
+            let v = serde_json::from_str::<Value>(&payload)
+                .with_context(|| format!("comment on {page_id:?}: the payload does not parse"))?;
+            out.push((v, page_id));
         }
         Ok(out)
     }

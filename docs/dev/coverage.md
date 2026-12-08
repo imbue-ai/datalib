@@ -145,7 +145,7 @@ profraws live in the sandbox and are gone by then.
    wrapper merges only the ones for the targets you passed. Because
    they are now outputs, a remote cache would take them too, so the
    wrapper also passes `--noremote_upload_local_results`. For
-   `ingested_tng_test` they are about 470 files and 0.9 GB, and on a slow
+   `ingested_tng_test` they are about 1,100 files and 3.2 GB, and on a slow
    link the upload held a finished test in "Testing" for over ten
    minutes.
 
@@ -181,9 +181,13 @@ profraws live in the sandbox and are gone by then.
    complete: download code simply reads near 0%. The wrapper passes
    `--test_env=DATALIB_CHILD_ENV=LLVM_PROFILE_FILE,DATALIB_CHILD_ENV,…`,
    which adds the variable to the list, beside the two `.bazelrc`
-   names there for every test. Check a run you did not make
-   through the wrapper by looking at a provider's download `processor.rs`
-in the report.
+   names there for every test. A test script that sets
+   `DATALIB_CHILD_ENV` for the processes it starts must add its names
+   to the value it was given, not replace it, or the steps lose
+   `LLVM_PROFILE_FILE` again (`run_sync_pipeline.py` did, and
+   `ingested_tng_test` reported 156 profiles instead of about 1,100).
+   Check any run by looking at a provider's download `processor.rs`
+   in the report: near 0% means the steps' profiles were lost.
 
 ### Why `data` and not `deps`?
 

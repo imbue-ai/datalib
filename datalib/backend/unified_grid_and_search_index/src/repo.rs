@@ -141,11 +141,9 @@ pub trait IndexRepo: Send + Sync {
     /// suggests for `channel:` and `subject:`.
     async fn node_name_counts(
         &self,
-        _under: crate::under_node::Under,
-        _typed: &str,
-    ) -> Result<Vec<(String, u64)>, RepoError> {
-        Ok(Vec::new())
-    }
+        under: crate::under_node::Under,
+        typed: &str,
+    ) -> Result<Vec<(String, u64)>, RepoError>;
 
     /// The values the search terms of `kinds` (their codes) hold that
     /// hold `typed`, or, `by_name`, that were seen under a name holding it,
@@ -154,23 +152,19 @@ pub trait IndexRepo: Send + Sync {
     /// first index pass writes the terms.
     async fn term_value_counts(
         &self,
-        _query: &ParsedQuery,
-        _kinds: &[u8],
-        _typed: &str,
-        _by_name: bool,
-    ) -> Result<Vec<(String, u64)>, RepoError> {
-        Ok(Vec::new())
-    }
+        query: &ParsedQuery,
+        kinds: &[u8],
+        typed: &str,
+        by_name: bool,
+    ) -> Result<Vec<(String, u64)>, RepoError>;
 
     /// [`IndexRepo::value_counts`], over the problems.
     async fn problem_value_counts(
         &self,
-        _query: &ProblemsQuery,
-        _column: ProblemRowColumn,
-        _typed: &str,
-    ) -> Result<Vec<(String, u64)>, RepoError> {
-        Ok(Vec::new())
-    }
+        query: &ProblemsQuery,
+        column: ProblemRowColumn,
+        typed: &str,
+    ) -> Result<Vec<(String, u64)>, RepoError>;
 
     /// The rows `uuids` name, in that order; one the index no longer has is
     /// left out.
@@ -234,11 +228,8 @@ pub trait IndexRepo: Send + Sync {
     /// returned [`EdgeRowOut`] pairs the raw edge with whatever
     /// destination metadata the UI needs to render an "outgoing
     /// destinations" list (today: the destination markdown's title).
-    /// Returns an empty Vec when the doc has no outgoing edges, or — by
-    /// default — when the impl doesn't support edges at all.
-    async fn outgoing_edges(&self, _document_uuid: &str) -> Result<Vec<EdgeRowOut>, RepoError> {
-        Ok(Vec::new())
-    }
+    /// Returns an empty Vec when the doc has no outgoing edges.
+    async fn outgoing_edges(&self, document_uuid: &str) -> Result<Vec<EdgeRowOut>, RepoError>;
 
     /// Every source's records of whoever holds each of `handles`, and of
     /// the person each contact's page in `pages` is about, with the
@@ -246,60 +237,46 @@ pub trait IndexRepo: Send + Sync {
     /// account per source.
     async fn people(
         &self,
-        _handles: &[String],
-        _pages: &[String],
-    ) -> Result<crate::people::PeopleRows, RepoError> {
-        Ok(Default::default())
-    }
+        handles: &[String],
+        pages: &[String],
+    ) -> Result<crate::people::PeopleRows, RepoError>;
 
     /// Every handle the grid's rows were written by, with how much it
     /// wrote and the name it wrote the most under.
-    async fn authors(&self) -> Result<Vec<crate::authors::Author>, RepoError> {
-        Ok(Vec::new())
-    }
+    async fn authors(&self) -> Result<Vec<crate::authors::Author>, RepoError>;
 
     /// List rendered documents (their document rows), newest first,
     /// for the document-picker card. Returns an empty Vec for an empty
     /// or missing store — like [`datalib_node_refs_for_documents`](Self::datalib_node_refs_for_documents),
     /// a bare data root just means there's nothing to pick yet.
-    async fn list_docs(&self, _limit: usize) -> Result<Vec<DocRow>, RepoError> {
-        Ok(Vec::new())
-    }
+    async fn list_docs(&self, limit: usize) -> Result<Vec<DocRow>, RepoError>;
 
     /// Every problem `query` matches, in the group `within` names, as
     /// their ids in `sort`'s order, or the table's own (last changed first).
     /// Empty for a root with no index, or an index without the table.
     async fn problem_keys(
         &self,
-        _query: &ProblemsQuery,
-        _ids: &Ids,
-        _sort: &[Sort<ProblemRowColumn>],
-        _within: &[Within<ProblemRowColumn>],
-    ) -> Result<Listing, RepoError> {
-        Ok(Listing::default())
-    }
+        query: &ProblemsQuery,
+        ids: &Ids,
+        sort: &[Sort<ProblemRowColumn>],
+        within: &[Within<ProblemRowColumn>],
+    ) -> Result<Listing, RepoError>;
 
     /// The problems `keys` name, in that order; one the index no longer
     /// has is left out.
-    async fn problems_by_keys(&self, _keys: &[String]) -> Result<Vec<LocatedProblem>, RepoError> {
-        Ok(Vec::new())
-    }
+    async fn problems_by_keys(&self, keys: &[String]) -> Result<Vec<LocatedProblem>, RepoError>;
 
     /// The groups the problems `query` matches fall into, by `by`.
     async fn problem_groups(
         &self,
-        _query: &ProblemsQuery,
-        _ids: &Ids,
-        _by: &[ProblemRowColumn],
-    ) -> Result<Grouping<LocatedProblem>, RepoError> {
-        Ok(Grouping::default())
-    }
+        query: &ProblemsQuery,
+        ids: &Ids,
+        by: &[ProblemRowColumn],
+    ) -> Result<Grouping<LocatedProblem>, RepoError>;
 
     /// The problems on one document: the markdown-scoped rows keyed on
     /// it, plus any entity-scoped row about one of its items.
-    async fn document_problems(&self, _document_uuid: &str) -> Result<Vec<ProblemRow>, RepoError> {
-        Ok(Vec::new())
-    }
+    async fn document_problems(&self, document_uuid: &str) -> Result<Vec<ProblemRow>, RepoError>;
 }
 
 /// One outgoing edge, joined with the destination markdown's metadata

@@ -25,14 +25,13 @@ use serde_json::Value;
 use sqlx::SqlitePool;
 
 use datalib_etl_codex::ingest::parse::is_typed_message;
-use datalib_etl_codex::ingest::{db_path_for, RECORD_BLOBS_PROJECTION, REF_KEY};
+use datalib_etl_codex::ingest::{db_path_for, REF_KEY};
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::providers::Provider;
 
 use datalib_etl_agent_sessions_render::{
     clamp, details, fenced, harness_details, item, json_block, parent_session_node, project_node,
     render_paged, str_of, with_images, PagedOutcome, ReadClock, SessionRender,
-    TRANSCRIPT_AND_BLOB_RENDER_UNITS_SQL,
 };
 
 use datalib_etl_codex::ids;
@@ -124,14 +123,6 @@ impl SessionRender for Codex<'_> {
 
     fn records_by_transcript(&self) -> &'static str {
         "records_transcript"
-    }
-
-    fn blob_projection(&self) -> Option<&'static str> {
-        Some(RECORD_BLOBS_PROJECTION)
-    }
-
-    fn render_unit_query(&self) -> &'static str {
-        TRANSCRIPT_AND_BLOB_RENDER_UNITS_SQL
     }
 
     async fn load_records(

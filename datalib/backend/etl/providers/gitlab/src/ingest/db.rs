@@ -103,9 +103,7 @@ impl RawDb {
         .context("select merge_requests")?;
         let mut out = Vec::with_capacity(rows.len());
         for r in rows {
-            let Some(payload) = row_payload(&r)? else {
-                continue;
-            };
+            let payload = row_payload(&r)?;
             out.push(LoadedMergeRequest {
                 id: r.try_get("id").unwrap_or_default(),
                 project_full_path: r.try_get("project_full_path").unwrap_or_default(),
@@ -128,9 +126,7 @@ impl RawDb {
         .context("select discussions")?;
         let mut out = Vec::with_capacity(rows.len());
         for r in rows {
-            let Some(payload) = row_payload(&r)? else {
-                continue;
-            };
+            let payload = row_payload(&r)?;
             out.push(LoadedDiscussion {
                 id: r.try_get("id").unwrap_or_default(),
                 project_full_path: r.try_get("project_full_path").unwrap_or_default(),

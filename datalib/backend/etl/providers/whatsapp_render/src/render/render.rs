@@ -14,6 +14,7 @@ use datalib_etl_chat_common::{
     render_batched_at, BlobsAt, NormalizedChat,
 };
 use datalib_etl_render::grid_index::RenderedDocument;
+use datalib_etl_render::indexed_markdown::blocking;
 use datalib_etl_render::inputs::RawRange;
 use datalib_schema::providers::Provider;
 use datalib_sql::{sql_id, Sql};
@@ -89,10 +90,7 @@ pub fn render_all(
     // driver found stale through their declared inputs, and skip the
     // rest. Cold start (no cursor) renders every chat.
     let db_path = doltlite_raw::db_path_for(raw_dir);
-    let scan = tokio::task::block_in_place(|| match tokio::runtime::Handle::try_current() {
-        Ok(h) => h.block_on(scan_diff(&db_path, range)),
-        Err(_) => tokio::runtime::Runtime::new()?.block_on(scan_diff(&db_path, range)),
-    })?;
+    let scan = blocking(scan_diff(&db_path, range))?;
     tracing::info!(
         source = source_id,
         scan_elapsed_ms = scan.elapsed.map(|d| d.as_millis() as u64),
@@ -1163,8 +1161,8 @@ mod tests {
     ) -> (Vec<String>, Vec<String>, Option<String>) {
         let raw_dir = raw_dir.to_path_buf();
         let cursor = cursor.map(str::to_string);
-        // parse + render are sync but call into tokio::task::block_in_place,
-        // so we have to push the whole thing off the test's reactor thread.
+        // parse + render block on the store's runtime, which may not run
+        // on the test's reactor thread.
         tokio::task::spawn_blocking(move || {
             // What the driver hands a provider whose declared inputs are
             // all unchanged: the cursor, and an empty stale set.
