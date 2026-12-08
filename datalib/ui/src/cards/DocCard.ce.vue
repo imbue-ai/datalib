@@ -49,9 +49,10 @@ import {
 } from "./documentMenu";
 import { problemLabel, severityWord, shownProblems } from "./problems";
 import { ensureFrontend } from "./frontendRegistry";
-import { photoCardSource } from "./photos";
+import { compileCardSource } from "./cardSource";
+import { photoViewSource } from "./photos";
 import { parsePhoto } from "@/uri";
-import { TOPIC_EDGE_HOVER, type CardCtx, type EdgeHoverPayload } from "./types";
+import { TOPIC_EDGE_HOVER, type CardCtx, type EdgeHoverPayload, type Teardown } from "./types";
 
 const { allowRemote, checkKeys, checkRemote, fetchDocument, fetchDocumentBody, deleteRemoteAllow } =
   useApi();
@@ -572,19 +573,7 @@ watch(
       // render is already under it: a placeholder that then vanished
       // would read as a flicker, and a held image that then loaded as
       // a leak.
-      const doc = await windowOf(uuid, props.sectionUuid);
-      // A photo has no page: it becomes the card of the applet that
-      // serves it (a list draws that card in its preview itself).
-      const photo = doc.image ? parsePhoto(doc.image) : null;
-      if (photo && !props.preview) {
-        await ensureFrontend();
-        const source = photoCardSource(photo);
-        if (source) {
-          props.ctx.host.setSource(source);
-          return;
-        }
-      }
-      await showWindow(doc);
+      await showWindow(await windowOf(uuid, props.sectionUuid));
     } catch (e) {
       error.value = (e as Error).message;
       shown("failed");
@@ -717,6 +706,54 @@ onMounted(() => {
 onBeforeUnmount(() => unsubscribeLive?.());
 
 const photoId = computed(() => (chat.value?.image ? parsePhoto(chat.value.image) : null));
+
+// A photo has no page: its body is the view of the applet that serves
+// photos, drawn here under the title bar from that applet's routes,
+// inside a shadow root of its own.
+const frontendLoaded = ref(false);
+watch(
+  photoId,
+  (id) => {
+    if (id) void ensureFrontend().finally(() => (frontendLoaded.value = true));
+  },
+  { immediate: true },
+);
+const photoSource = computed(() => (photoId.value ? photoViewSource(photoId.value) : null));
+const photoEl = ref<HTMLDivElement | null>(null);
+let photoTeardown: Teardown | null = null;
+/// Counts the draws, so a view that compiles after the next is never drawn.
+let photoDraws = 0;
+watch(
+  [photoSource, photoEl],
+  async ([source, el]) => {
+    const draw = ++photoDraws;
+    photoTeardown?.();
+    photoTeardown = null;
+    if (!source || !el) return;
+    try {
+      const { render } = await compileCardSource(source);
+      if (draw !== photoDraws) return;
+      const root = el.shadowRoot ?? el.attachShadow({ mode: "open" });
+      root.replaceChildren();
+      photoTeardown = render(root, {
+        cardId: `${props.ctx.cardId}:photo`,
+        cardType: "documentView",
+        initialState: "",
+        setTitle: () => {},
+        setHelp: () => {},
+        bus: props.ctx.bus,
+        host: { ...props.ctx.host, setState: () => {}, setSource: () => {}, close: () => {} },
+      });
+      shown("shown");
+    } catch (e) {
+      if (draw !== photoDraws) return;
+      error.value = (e as Error).message;
+      shown("failed");
+    }
+  },
+  { flush: "post" },
+);
+onBeforeUnmount(() => photoTeardown?.());
 
 // Chrome title: generic while nothing is loaded (the uuid means
 // nothing to a human), the document's own name once the fetch lands.
@@ -892,10 +929,13 @@ watch(
             >
           </li>
         </ul>
-        <div class="doc-body">
-          <p v-if="photoId" class="empty">
+        <div v-if="photoId" class="photo-body">
+          <p v-if="frontendLoaded && !photoSource" class="empty">
             This is a photo. Add the photos applet to the config to see it.
           </p>
+          <div v-else ref="photoEl" data-testid="photo-view" />
+        </div>
+        <div v-else class="doc-body">
           <ChatBody
             :pieces="chat.pieces"
             :document-uuid="chat.document_uuid"
@@ -973,6 +1013,11 @@ watch(
   min-height: 70%;
   /* The frame pads its own body. */
   margin: 0 -1rem -0.75rem;
+}
+/* A photo's body is as tall as its applet draws it, and the column
+   scrolls past it as it does past a long page. */
+.photo-body {
+  padding-top: 0.75rem;
 }
 .doc-scroll > .empty,
 .doc-scroll > .error {

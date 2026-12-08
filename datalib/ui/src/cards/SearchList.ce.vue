@@ -11,10 +11,8 @@ import { oneAtATime, subscribeLive } from "@/live";
 import { iconUrl } from "@/config/icons";
 import { formatRelative } from "@/config/timeFormat";
 import { documentPreview } from "./libs/documentView";
-import { compileCardSource } from "./cardSource";
 import { ensureFrontend } from "./frontendRegistry";
-import { photoCardSource, thumbnailUrl } from "./photos";
-import { parsePhoto } from "@/uri";
+import { thumbnailUrl } from "./photos";
 import { freeText, markWords, titleWithin } from "./search";
 import { datesInText } from "./dates";
 import { contactPageCell, contactPages } from "./contactPages";
@@ -140,7 +138,7 @@ async function run(keepPick = false) {
     if (!again) rowsEl.value?.scrollTo({ top: 0 });
     if (!keepPick || !results.value.some((r) => r.uuid === picked.value?.uuid)) {
       picked.value = firstPick();
-      if (!picked.value && props.lead && !teardown) void showPreview(null);
+      if (!picked.value && props.lead && !teardown) showPreview(null);
     }
     report(q, "rows", { rows: page.rows.length, total: page.total });
     // The observer speaks only when the end comes or goes; a first page
@@ -225,15 +223,11 @@ watch(
   },
 );
 
-// ── The preview: the picked result's card — a photo's from the applet
-// that serves photos, anything else's the document card — drawn inside a
+// ── The preview: the picked result's document card, drawn inside a
 // shadow root of its own.
 const previewEl = useTemplateRef<HTMLDivElement>("previewEl");
 let previewRoot: ShadowRoot | null = null;
 let teardown: Teardown | null = null;
-/// Counts the picks, so a photo card that compiles after the next pick
-/// is never drawn.
-let previewing = 0;
 
 function docSource(row: SearchRow): string | null {
   if (!row.document_uuid) return null;
@@ -241,38 +235,25 @@ function docSource(row: SearchRow): string | null {
   return `documentView(${args.map((a) => JSON.stringify(a)).join(", ")})`;
 }
 
-async function previewRender(row: SearchRow | null): Promise<[CardRender, string] | null> {
+function previewRender(row: SearchRow | null): CardRender | null {
   if (!row) {
-    return props.lead ? [documentPreview(props.lead, null, []), "documentView"] : null;
-  }
-  const photo = row.image ? parsePhoto(row.image) : null;
-  if (photo) {
-    await ensureFrontend();
-    const source = photoCardSource(photo);
-    if (source) return [(await compileCardSource(source)).render, source];
+    return props.lead ? documentPreview(props.lead, null, []) : null;
   }
   if (!row.document_uuid) return null;
-  const render = documentPreview(
-    row.document_uuid,
-    row.is_document ? null : row.uuid,
-    titlePeople(row),
-  );
-  return [render, "documentView"];
+  return documentPreview(row.document_uuid, row.is_document ? null : row.uuid, titlePeople(row));
 }
 
-async function showPreview(row: SearchRow | null) {
-  const pick = ++previewing;
+function showPreview(row: SearchRow | null) {
   teardown?.();
   teardown = null;
   if (!previewEl.value) return;
   previewRoot ??= previewEl.value.attachShadow({ mode: "open" });
   previewRoot.replaceChildren();
-  const card = await previewRender(row).catch(() => null);
-  if (!card || pick !== previewing || !previewRoot) return;
-  const [render, cardType] = card;
+  const render = previewRender(row);
+  if (!render) return;
   teardown = render(previewRoot, {
     cardId: `${props.ctx.cardId}:preview`,
-    cardType,
+    cardType: "documentView",
     initialState: "",
     setTitle: () => {},
     setHelp: () => {},
@@ -280,7 +261,7 @@ async function showPreview(row: SearchRow | null) {
     host: { ...props.ctx.host, setState: () => {}, setSource: () => {}, close: () => {} },
   });
 }
-watch(picked, (row) => void showPreview(row), { flush: "post" });
+watch(picked, (row) => showPreview(row), { flush: "post" });
 
 function openPicked() {
   const src = picked.value && docSource(picked.value);

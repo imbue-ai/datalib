@@ -462,7 +462,12 @@ adding an applet is a subcommand plus a module.
   index, and says where a picture came from in `X-Datalib-Image-From`
   (`original` when no preview served). Its component's metadata says
   `"serves": ["photo"]`, which is how the UI finds the applet to draw a
-  `datalib:photo/…` name with.
+  `datalib:photo/…` name with: the grid's and the search list's
+  thumbnails come from its `/photo/{uuid}/image`, and a photo's
+  document card draws its component, called with the photo's uuid, as
+  the body under the card's title bar. Called that way as a card of its
+  own, the component replaces itself with the photo's document card, so
+  a photo is never shown without its title bar.
 - `unified_time_series_index` reads the points from each source's own
   store, at the commit the index recorded for it.
 - `datalib_contacts` and `datalib_annotations` write: each is the only

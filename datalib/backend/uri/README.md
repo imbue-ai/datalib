@@ -21,7 +21,7 @@ The chips that draw a name in the app are in
 | `datalib:doc/<page>` | a rendered page, by its uuid | the page's document card |
 | `datalib:doc/<page>#<section>` | a message or section of a page, by its `data-section-uuid` | the page, scrolled to the section |
 | `datalib:node/<uuid>` | a node of the Library tree, by its uuid: a node of a source's tree, a row of the grid index (a channel, a label, a folder, a page); a folder or a link a person keeps under *Home* (`datalib/backend/home/README.md`); a label a person made in the Annotations app (`datalib/backend/annotations/README.md`); an area of the tree Datalib makes (`library::Area`); a source's data under *Data*, minted from the source's id (`library::source_data_uuid`) | its node card: what is directly in it, led by its document when it is one. One the index does not hold opens as the Library rooted there |
-| `datalib:photo/<uuid>` | a photo or video, by its grid row's uuid | the card of whichever applet says it serves `photo` (`docs/dev/applets.md`) |
+| `datalib:photo/<uuid>` | a photo or video, by its grid row's uuid | its document card, whose body is drawn by whichever applet says it serves `photo` (`docs/dev/applets.md`) |
 | `datalib:group/<id>` | a `[[groups]]` entry of the config, with its state: a source's, a comparison, an index; it lives under *Manage* | the source's card |
 | `datalib:step/<group>/<function>` | a `[[steps]]` entry | its source's card, at the step |
 | `datalib:applet/<id>` | an `[[applets]]` entry | its screen, where it has one |
@@ -98,9 +98,9 @@ The UI's router reads it (`ui/src/router/names.ts`), opens the card the
 name opens as a tab, and puts the address back to `/`, as a card path
 does (`docs/dev/cards.md` § "The URL"). A node is looked up first
 (`GET /applet/unified_grid_and_search_index/node/<uuid>`), so its card
-has its name and its document. It opens nothing, and says why, for a
-link from another library, a node the index does not hold, or a photo
-when no applet serves photos.
+has its name and its document. A photo's uuid is its node's, so a
+photo is looked up the same way. It opens nothing, and says why, for a
+link from another library or a node or photo the index does not hold.
 
 The address lasts as long as the server's address does. `datalib-http`
 run by hand listens on `127.0.0.1:8731` (or `DATALIB_BIND`), so a
