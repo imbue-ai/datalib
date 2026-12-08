@@ -2,9 +2,11 @@
 // (docs/dev/embed_on_modal.md § "How the step drives Modal"). Run by
 // the step on the bundled Node with `--input-type=module --eval`.
 //
-// Reads `{"hash","prompt"}` lines on stdin and cuts them into slices; runs
-// each slice through `embed-prompts` in a Modal Sandbox of its own, a few
-// at once. On stdout, as each Sandbox returns: the
+// Reads `{"hash","prompt"}` lines on stdin, cut into slices by
+// `{"slice":{"prompts","chunk_bytes","expected_ms"}}` lines, each ending the
+// slice before it: the step decides where (`modal::Slicer`). Runs each
+// slice through `embed-prompts` in a Modal Sandbox of its own, a few at
+// once. On stdout, as each Sandbox returns: the
 // `{"hash","vector","cut","model"}` lines it brought back, `model` as
 // `embed-prompts` named it (null where it named none), for the step to
 // check against its own; for the prompts of a slice still missing after a
@@ -32,8 +34,8 @@
 //
 // DATALIB_MODAL_SDK_ENTRY names Modal's SDK (npm `modal`, from the runtime
 // tree) or a test's stand-in; DATALIB_MODAL_OPTIONS holds `image`, `gpu`,
-// `command`, `app`, `slice`, `sandboxes`, `timeoutMs`, `pauseMs`, `reachMs`
-// and `offlineMs`.
+// `command`, `app`, `sandboxes`, `timeoutMs`, `pauseMs`, `reachMs` and
+// `offlineMs`.
 
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
@@ -319,8 +321,9 @@ async function runSandbox(n, lines) {
 }
 
 /// A slice: its vectors out as each Sandbox brings them, what is missing
-/// sent once more, and what is missing after that out as failed.
-async function handle(n, lines) {
+/// sent once more, and what is missing after that out as failed. `planned`
+/// is what the step said of it, logged beside how long it took.
+async function handle(n, lines, planned) {
   let pending = lines;
   let error;
   for (const attempt of [1, 2]) {
@@ -332,7 +335,11 @@ async function handle(n, lines) {
       const came = new Set(rows.map((r) => r.hash));
       const sent = pending.length;
       pending = pending.filter((l) => !came.has(l.hash));
-      say(`slice ${n}: ${rows.length} of ${sent} prompts on ${options.gpu} in ${secs} s (${sandboxId})`);
+      const expected =
+        attempt === 1 && planned
+          ? `, expected ${(planned.expected_ms / 1000).toFixed(1)} s for ${planned.chunk_bytes} bytes`
+          : "";
+      say(`slice ${n}: ${rows.length} of ${sent} prompts on ${options.gpu} in ${secs} s${expected} (${sandboxId})`);
       if (pending.length === 0) return;
       error = `${sandboxId} returned ${rows.length} vectors for ${sent} prompts`;
     } catch (e) {
@@ -345,25 +352,29 @@ async function handle(n, lines) {
 
 const inflight = new Set();
 let slices = 0;
-async function launch(lines) {
+async function launch(lines, planned) {
   while (inflight.size >= options.sandboxes) {
     await Promise.race(inflight);
   }
   const n = ++slices;
-  const p = handle(n, lines).finally(() => inflight.delete(p));
+  const p = handle(n, lines, planned).finally(() => inflight.delete(p));
   inflight.add(p);
 }
 
 let slice = [];
 for await (const text of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
   if (text.length === 0) continue;
-  slice.push({ text, hash: JSON.parse(text).hash });
-  if (slice.length >= options.slice) {
-    await launch(slice);
+  const row = JSON.parse(text);
+  if (row.slice) {
+    if (slice.length > 0) await launch(slice, row.slice);
     slice = [];
+  } else {
+    slice.push({ text, hash: row.hash });
   }
 }
-if (slice.length > 0) await launch(slice);
+// The step ends every slice it sends; prompts after the last end are a
+// slice too.
+if (slice.length > 0) await launch(slice, null);
 await Promise.all(inflight);
 say(`${slices} slice(s) done`);
 // An SDK call given up on may still be trying, which would keep Node alive.
