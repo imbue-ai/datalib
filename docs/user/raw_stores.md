@@ -235,7 +235,7 @@ Lightroom's are; and File inventory's `files` and `dirs`.
 |---|---|
 | `id` | the record's `id` |
 | `fetched_at_utc` | when the sync whose fetch of it last landed was asked for, in UTC; NULL if none ever has |
-| `attempt_count` | how many times a fetch of it has been tried |
+| `attempt_count` | how many syncs have tried to fetch it, whether the fetch landed or failed |
 | `last_attempt_at_utc` | when the sync that last tried it was asked for, in UTC |
 | `last_error` | what the last failed try said |
 | `volatile_payload` | the payload fields that change on every read (JSONB), named per source below |
@@ -296,11 +296,14 @@ fresh is the mirror?".
 
 The download's own markers, one per scope it names. A marker is one of
 two kinds, never both: upstream's own token, or a time Datalib took.
+Every row is a cursor, and all of them are deleted when a build adds
+or recreates a table in the store, so the next run walks from the
+start.
 
 | column | what it holds |
 |---|---|
 | `scope` | what the marker is for, in the download's own spelling |
-| `token` | upstream's value, exactly as given: a JMAP state, a Gmail history id, a Google sync token, the labels a book was listed under, a marker such as Garmin's `done` or its first day |
+| `token` | upstream's value, exactly as given: a JMAP state, a Gmail history id, a Google sync token; or the labels a Google address book's sync token was taken under, which goes with that token |
 | `last_seen_at_utc` | a time Datalib took, in UTC: when a listing was last read whole, or the earliest day a Gmail listing reached |
 | `tz_offset` | that time's offset |
 
@@ -443,8 +446,9 @@ asks whether a message is in the inbox.
   `threads.email_count` (what the mirror holds) can be less than
   `threads.upstream_email_count` (what the service has), and that is a
   thread held in part.
-- **`emails.blob_id` is not the CAS key for JMAP** (it is JMAP's own
-  blob id). Always go through `email_blobs.blake3`.
+- **An email's blob id is not the CAS key for JMAP** (it is JMAP's own
+  blob id). Always go through `email_blobs.blake3`, joined on
+  `email_blobs.email_id`.
 - **`emails.preview` is for showing, not for searching or quoting.**
   Gmail's snippet and a JMAP server's preview are cut where the service
   chose and may skip part of the message, and it is NULL for a message
@@ -499,7 +503,7 @@ Three checks, in this order.
    SELECT count(*) AS emls_missing
      FROM emails e
     WHERE NOT EXISTS (SELECT 1 FROM email_blobs b
-                       WHERE b.blob_id = e.blob_id AND b.blake3 IS NOT NULL);
+                       WHERE b.email_id = e.id AND b.blake3 IS NOT NULL);
    ```
 
    Whether the listing itself has finished: with no label filter,
@@ -572,10 +576,9 @@ One row per message.
 | column | what it holds |
 |---|---|
 | `id` | the message's id (see "Which id is which") |
-| `payload` | the envelope: `id`, `blobId`, `threadId`, `mailboxIds`, `keywords`, `size`, `hasAttachment`, `receivedAt`, `sentAt`, `subject`, `from`, `to`, `cc`, `messageId`, `inReplyTo`, `references`; for a message the Gmail API answered for, also `_source: {"via": "gmail.googleapis.com"}`. JMAP's has no `to`, `cc`, `inReplyTo` or `references`, which the download does not ask for, and has `attachments`, JMAP's list of the message's parts |
+| `payload` | the envelope: `id`, `blobId`, `threadId`, `mailboxIds`, `keywords`, `size`, `hasAttachment`, `receivedAt`, `sentAt`, `subject`, `from`, `to`, `cc`, `messageId`, `inReplyTo`, `references`; for a message the Gmail API answered for, also `_source: {"via": "gmail.googleapis.com"}`; for an mbox message that had an `X-Gmail-Labels:` header, `_source: {"xGmailLabels": {"header", "at"}}`, the header exactly as written and the byte offset it was cut from, since the stored `.eml` leaves it out so that a relabel does not change it. JMAP's has no `to`, `cc`, `inReplyTo` or `references`, which the download does not ask for, and has `attachments`, JMAP's list of the message's parts |
 | `account_id` | the account it belongs to |
 | `thread_id` | its thread: Gmail's thread id in the same padded hex as `id`; JMAP's own thread id; for an mbox message with no `X-GM-THRID`, its own `id` |
-| `blob_id` | the id of its `.eml`: blake3 of the bytes for Gmail, mbox and Apple Mail, JMAP's own blob id for JMAP |
 | `message_id` | its `Message-ID:`, without angle brackets |
 | `in_reply_to` | its `In-Reply-To:`, without angle brackets; NULL for JMAP (read the `.eml`) |
 | `references_header` | its `References:`, space-separated, without angle brackets; NULL for JMAP |
@@ -627,13 +630,16 @@ do JMAP's `$muted`, an mbox's `Muted` label and Gmail's `is:muted` search.
 
 ### `email_blobs`
 
-Where each email's `.eml` is in `blobs.sqlite`.
+Where each email's `.eml` is in `blobs.sqlite`: one row per email. When
+the bytes of an email change, its row is replaced. A relabel in Gmail
+does not change them: an mbox message is stored without its
+`X-Gmail-Labels:` header (see `emails.payload`).
 
 | column | what it holds |
 |---|---|
 | `id` | `<email id>#<blob id>` |
 | `email_id` | the `emails.id` |
-| `blob_id` | the `emails.blob_id` |
+| `blob_id` | the id of its `.eml`, as `emails.payload ->> '$.blobId'` spells it: blake3 of the bytes for Gmail, mbox and Apple Mail, JMAP's own blob id for JMAP |
 | `blake3` | the `cas_objects.blake3` holding the bytes; NULL until they are stored, or when the message was over the size limit |
 
 ### `email_remote_media`
@@ -1032,6 +1038,29 @@ Which files each message carries, and where their bytes are in
 | `message_uuid` | the `messages.id` |
 | `file_id` | Slack's file id, `F…` |
 | `blake3` | the `cas_objects.blake3` holding the bytes; NULL until they are stored, or when `media` is off or the file is over the size limit and nobody asked for it |
+
+### `custom_emoji`
+
+One row per custom emoji the workspace has listed (`emoji.list`), kept
+when the workspace later deletes it.
+
+| column | what it holds |
+|---|---|
+| `id` | the emoji's name, without colons |
+| `payload` | `{"name": …, "value": …}`: the name and what `emoji.list` gave for it |
+| `url` | where Slack serves its image; NULL for an alias |
+| `alias_for` | the name it is another name for, custom or standard; NULL for an image |
+
+### `custom_emoji_images`
+
+Each custom emoji's image, and where its bytes are in `blobs.sqlite`.
+
+| column | what it holds |
+|---|---|
+| `id` | `<name>#<url>` |
+| `name` | the `custom_emoji.id` |
+| `url` | the image's address, `custom_emoji.url` |
+| `blake3` | the `cas_objects.blake3` holding the image; NULL until it is fetched |
 
 ### `channel_read_states`
 
@@ -3189,8 +3218,8 @@ read, which have no messages.
 **Set aside from the payload** (in `volatile_payload` on the table's
 `_bookkeeping` row): a user's profile beyond `id`, `username`,
 `global_name`, `discriminator`, `avatar`, `bot`, `system`; the
-account's likewise (it keeps `email` and `locale`; its phone number is
-never stored); a server's approximate counts; the account's member
+account's likewise (it keeps `email`, `phone` and `locale`); a
+server's approximate counts; the account's member
 record's `user`, `bio` and decorations; a channel's `last_message_id`,
 `last_pin_timestamp`, counts, `position`, `owner`, whether a thread is
 archived now, and the profiles of a DM's people; a message's
@@ -3276,7 +3305,7 @@ The signed-in account, one row.
 | column | what it holds |
 |---|---|
 | `id` | the account's user id |
-| `payload` | Discord's `/users/@me` answer, without its phone number and how it signs in |
+| `payload` | Discord's `/users/@me` answer: the account's id, names, avatar, `email`, `phone` and `locale`; the rest of the answer, how it signs in included, is set aside |
 
 ### `users`
 
@@ -3795,7 +3824,7 @@ the store.
 Days of a metric that have settled (more than `refresh_days`, 7 by
 default, ago) but are not held at their settle date. `:since` is the
 window's start: the config's `since`, else the value of
-`garmin:default_since` in `sync_scope_state`. Days within the last week
+`default_since` in `garmin_kept_values`. Days within the last week
 are re-fetched every run anyway. The boundary day can differ by one
 from the run's, which uses the local date:
 
@@ -3941,6 +3970,16 @@ every run and pruned to them.
 | `payload` | the entry, JSONB |
 | `kind` | `personal_records`, `gear`, `badges`, `workouts` or `goals` (active goals only) |
 | `upstream_id` | Garmin's id for it: `id`, `gearPk` or `uuid`, `badgeId` or `badgeUuid`, `workoutId`, `id` or `goalId` |
+
+### `garmin_kept_values`
+
+What the download works out once and keeps for good, one row each.
+Unlike `sync_scope_state`, a schema change leaves these alone.
+
+| column | what it holds |
+|---|---|
+| `name` | `default_since`, or `shared_hash_repair:<table>` |
+| `value` | for `default_since`, the window's first day (`YYYY-MM-DD`) when the config sets no `since`: a year before the first run. For `shared_hash_repair:garmin_activity_files` or `…:garmin_wellness_files`, `done`: the file edges an earlier build gave another record's hash have been cleared once, to be fetched again |
 
 ### `coverage`
 
@@ -4444,7 +4483,7 @@ the bytes from `blobs.sqlite` and gunzip them:
 ```sql
 SELECT p.blake3
   FROM captures c JOIN capture_parts p ON p.capture_id = c.id
- WHERE c.file_id = :file_id AND p.part = 'native.json.gz'
+ WHERE c.file_id = :file_id AND p.part = 'native:' || c.file_id
  ORDER BY CAST(c.version AS INTEGER) DESC LIMIT 1;
 ```
 
@@ -4587,14 +4626,17 @@ One row per version of a file a sync stored. Rows are only ever added: a file's 
 ### `capture_parts`
 
 One row per part of a capture, pointing at its bytes in `blobs.sqlite`.
-A page links an image by its key, `…/ref/capture_parts/<part>`, whether
-or not it is held.
+A part is also its key in `blobs.sqlite`, `…/ref/capture_parts/<part>`,
+which a page links an image by whether or not it is held. Each part
+names its file, so no two files share a key. Two captures of one file
+do: a sync points the key at the newer capture's bytes, but the pass an
+upgrade makes over every key may point it at either.
 
 | column | what it holds |
 |---|---|
 | `id` | `<capture id>#<part>` |
 | `capture_id` | the `captures.id` it belongs to |
-| `part` | `native.json.gz` (Google's own JSON for the file, gzipped, its image links taken out), `export.<ext>` (`odt`, `ods`, `odp`, `docx`, `xlsx`, `pptx`, `pdf`), or `image:<file id><JSON pointer>` (an image, by its file and where its link was in the native JSON) |
+| `part` | `native:<file id>` (Google's own JSON for the file, gzipped, its image links taken out), `export:<file id>.<ext>` (`odt`, `ods`, `odp`, `docx`, `xlsx`, `pptx`, `pdf`), or `image:<file id><JSON pointer>` (an image, by its file and where its link was in the native JSON) |
 | `blake3` | the bytes' hash in `blobs.sqlite`; NULL for an export Google declined (over 10 MB, or download turned off) or an image over 1 GiB |
 
 ### `revisions`
@@ -4613,9 +4655,9 @@ One row per export of an old revision `revision_exports` asked for, fetched once
 
 | column | what it holds |
 |---|---|
-| `id` | `<revisions.id>#export.<ext>` |
+| `id` | `<revisions.id>#<part>` |
 | `revision_id` | the `revisions.id` it is an export of |
-| `part` | `export.<ext>` |
+| `part` | `export:<file id>:<revision id>.<ext>`, also its key in `blobs.sqlite`, `…/ref/revision_exports/<part>` |
 | `blake3` | the bytes' hash in `blobs.sqlite`; NULL when Drive no longer has that revision's content, or the download passed 1 GiB |
 
 ### `comments`
@@ -6395,9 +6437,10 @@ Nothing is set aside in `volatile_payload` for this source.
     WHERE b.fetched_at_utc IS NULL OR b.held_version IS NOT l.last_edited_time;
    ```
 
-   A page under a root not yet mirrored at all cannot be told apart in
-   SQL from a page outside the roots, since `listed_pages` holds both;
-   whether a page is under a root takes walking `tree` up to a root.
+   A page under a root not yet mirrored at all is in `listed_pages`
+   with no object held. So, until a run has placed its parents, is a
+   page the search listed from elsewhere in the workspace; telling the
+   two apart takes walking `tree` up to a root.
 
 4. **The last run.** The newest `sync_runs` row's `status`: `ok` when it
    ran to its end (what failed along the way is in `problems`);
@@ -6513,9 +6556,12 @@ and databases are built from.
 
 ### `listed_pages`
 
-Roots mode only: every page the walk down from the roots or the search
-listed, wherever it sits, at the edit time it was listed at. A page
-under a root is owed its object when it is not held at this stamp.
+Roots mode only: each page under a root, each page the store holds,
+and each page whose parents a run has not finished placing, at the edit
+time the walk down or the search listed it at. A page under a root is
+owed its object when it is not held at this stamp. A page the search
+listed from elsewhere in the workspace is deleted at the end of the run,
+with its `tree` row.
 
 | column | what it holds |
 |---|---|

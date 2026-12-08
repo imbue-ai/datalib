@@ -60,6 +60,10 @@ invocation is a local event with no upstream identity.
 `payload` is content and stays on the object table. `fetched_at_utc`,
 `attempt_count`, `last_attempt_at_utc`, `last_error`, `volatile_payload`
 and `tz_offset` go in `<table>_bookkeeping` (see `bookkeeping_ddl_for`).
+`attempt_count` counts the syncs that tried a record, not the writes:
+a write adds one only when the sidecar's `last_attempt_at_utc` is not
+already this sync's now, so a fetch whose content, held version and
+loss are three writes counts once (`attempt_count_after`).
 A failed attempt is also a row in the store's `problems` table (next
 section), keyed `<table>:<id>`, an error when the record has never
 fetched and a warning when an earlier fetch left a copy; a successful
@@ -510,7 +514,7 @@ What that means here:
 - **Key for adjacency where the key is ours.** Rows a run writes
   together should sort together: `(device_id, ts_ms)`,
   `"{metric}#{date}"`, and the time-prefixed ids `datalib_id` mints (a
-  message's `grid_rows.uuid` starts with its `created_at`, so a sync's
+  message's `datalib_nodes.uuid` starts with its `created_at`, so a sync's
   new rows land at the tree's right edge). Random keys — uuidv4s,
   uuidv5s, content hashes — touch one page per row, and every run's
   commit keeps those pages. See
@@ -654,7 +658,11 @@ saying why. So either clears every store-wide cursor
 that it did; the next run walks from the start, and the tables that kept
 their rows absorb it as no-op upserts. Per-row state — an address
 book's sync token, a sidecar's `held_version` — lives on the table that
-holds it and goes with it.
+holds it and goes with it. A value a download works out once and keeps
+for good is not a cursor and does not go in `sync_scope_state`: it goes
+in a table of the source's own, which a schema change leaves alone
+(Garmin's `garmin_kept_values`, its default window and the record of a
+one-time repair).
 
 Not checked: a table in the file that no DDL declares. The mirror
 engine writes exactly such tables, so "undeclared" is normal in a store
@@ -723,7 +731,7 @@ test that reads an unchanged input twice and asserts the second
 
 `insert_sql` exists for the one path where upserting would be wrong. In
 `unified_grid_and_search_index`, a primary-key collision is a *finding* — two sources minting
-the same `grid_rows.uuid` is a correctness emergency — so that path wants the
+the same `datalib_nodes.uuid` is a correctness emergency — so that path wants the
 generated column list and binds without the `ON CONFLICT` clause, and lets
 the error surface so it can name the other document.
 
@@ -783,7 +791,7 @@ under any plan. A real store is not:
 - **A source's data nodes.** The grid index asked, once per source on
   every pass, for that source's nodes that have no row. `data_nodes` had
   no index on `source_id`, so the planner started from every document
-  row in the index (`grid_rows_by_is_document`, an index on a column
+  row in the index (`nodes_by_is_document`, an index on a column
   with two values) and filtered to the source last: 11–20 s per source
   on a 1.2M-row index, whether one document had changed or none. The
   plan held no `SCAN`, so a test that refuses one would have passed it.
@@ -814,8 +822,18 @@ So:
   is walked whole, without an error, so the plan test below still
   applies. A named index has to exist wherever the statement runs: make
   it on every open, outside the store's shape hash when it changes no
-  row (`grid_index::AUTHORS_INDEX`, `data_nodes::BY_OWNER_INDEX`,
-  `datalib_problems::BY_SCOPE_INDEX`).
+  row (`grid_index::AUTHORS_INDEX`, `data_nodes::NODE_ROWS_INDEX`,
+  `datalib_problems::BY_SCOPE_INDEX`). A statement shared by many
+  tables takes the index from its caller: a prune's
+  `prune::Scope::By` and `prune::OwnedBy` (an edge table's is its
+  `CasEdgeRow::OWNED_BY`), the projection a source hands
+  `BlobBundle::load_many`, `SessionRender::records_by_transcript`. A
+  table's own key is named the way SQLite names it,
+  `sqlite_autoindex_<table>_1`.
+- **Drop an index nothing reads.** Every index costs a write on every
+  row it covers, and one that no statement names is easy to forget
+  is there. Dropping it changes the store's shape, so it takes a
+  `DROP INDEX IF EXISTS` rung on the provider's ladder (below).
 - **Don't reach for `ANALYZE`.** Its statistics are a guess drawn from
   whatever rows a store held when it ran, so two libraries can plan one
   statement two ways, and a plan can change as the rows do. Which index
@@ -919,6 +937,16 @@ connection runs `synchronous=FULL` so that order survives a power cut.
 `RunCtx::run_store` is handed the CAS only so the session closes it,
 whichever way the run ends.
 
+**Bytes leave the CAS only when the store can make them again.** A
+download that drops an edge row whose bytes it can rebuild from what the
+store keeps hands the key to `Sealer::forget_once_sealed`; the session
+deletes it from `refs`, with the bytes no other key holds
+(`blob_cas::forget`), after the next seal has filled the keys, so no
+reader of the sealed store finds a row naming bytes that are gone. The
+one such download is mbox's, for a `.eml` an older build stored with
+Gmail's labels header (`providers/email/INGEST.md`). Every other byte
+the CAS was given stays, named or not.
+
 **Nothing resets the CAS.** Delete `blobs.sqlite` and reset the ingest
 step together; deleting the file alone leaves edge rows naming bytes
 that are gone, and the download will not refetch them. A render reports
@@ -937,18 +965,18 @@ each start of the loop converts every source's CAS before any render
 runs, since an ingest's `--prepare` opens its raw store and its CAS
 with it when the store is older than this build.
 
-**Filenames dedupe on the content hash, not on the derived name** (for
-the bytes render writes beside a page). A blob's
-rendered filename has a content-addressed stem and an extension derived from
-*this ref's* metadata, so one payload reaching the bundle under two refs with
-different metadata derives two names and gets written twice — a Google
-Calendar invite arrives once as an inline `text/calendar` part and once as a
-named `.ics` attachment. Collapsing on `blake3` generalizes where collapsing
-on the derived name does not: an `application/octet-stream` ref paired with a
-`report.pdf` ref collapses too. The winner is picked by a total order over
-the candidate names (prefer one with an extension, then lexicographically
-smallest), never by `HashMap` iteration order, which would make the rendered
-tree nondeterministic.
+**A page names one payload one way, chosen by its content hash**
+(`BlobBundle::filename_for`). A blob's name has a content-addressed stem
+and an extension derived from *this ref's* metadata, so one payload
+reaching the bundle under two refs with different metadata derives two
+names — a Google Calendar invite arrives once as an inline
+`text/calendar` part and once as a named `.ics` attachment. Collapsing
+on `blake3` generalizes where collapsing on the derived name does not:
+an `application/octet-stream` ref paired with a `report.pdf` ref
+collapses too. The winner is picked by a total order over the candidate
+names (prefer one with an extension, then lexicographically smallest),
+never by `HashMap` iteration order, which would make the rendered page
+nondeterministic.
 
 ## A document's remote media
 

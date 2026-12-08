@@ -1,6 +1,15 @@
 # Searching images by meaning
 
-**Status: proposed 2026-12-07, nothing built.** §2 and §3 are reads of
+**Status: proposed 2026-12-07. Step 2 of §7 (a vectors file per model,
+chunks per model) is built, and of step 3 the move of text to
+EmbeddingGemma 2 (llama.cpp b12418, the pins, the notice, a golden from
+the reference implementation, the cutoff), then image input in the
+embedder (the projector's pin, `Embedder::embed_image`, a golden of the
+reference's image vectors); comparing the two models on a real library
+is not. Of step 4 the previews crate and `embed_images` are built, as
+§5.3 and §5.4 note, and search reads the image vectors (§5.7). Of step
+5 the blob images are built, without the blob nodes, as §5.5 notes,
+and step 6 without a table of its own, as §5.6 notes.** §2 and §3 are reads of
 the tree and of the published models on that day. §9 lists what was
 taken from third parties and not checked.
 
@@ -136,9 +145,12 @@ again.
   3. A text vector's hash is of its prompt. If the new model's prompt
      format differs, the new chunks' hashes name no old vector, and the
      old vectors cannot be joined to documents through
-     `search_chunks`. To settle in step 2: hash the chunk's text
-     without the prompt's framing, or keep the old model's chunk rows
-     beside the new.
+     `search_chunks`. **Settled in step 2: each model keeps its own
+     chunk rows** (`search_chunked` names the model). A model counts
+     the chunk budget in its own tokens, so its chunks can fall
+     elsewhere whatever its prompt says, and hashing the text without
+     the framing would have needed every existing chunk's text again
+     to rehash it, which the cache does not hold.
 - **The text key** is the text model's file and SHA-256, as now.
 - **The image key** adds the vision file's SHA-256 and the image token
   budget, since either changes the vector. The whole library uses one
@@ -179,6 +191,26 @@ grid index as `embed` does.
 - It skips images under a minimum size (tracking pixels, icons). The
   size is to be chosen in the spike.
 
+**As built for Lightroom** (`datalib_step/lib/src/embed_images.rs`):
+there is one kind of bytes so far, so no enum yet. The step reads the
+source's photos from the grid index's `source_photos`, and files each
+in a `search_images` table of the inference cache with the words its
+reader used for the picture (render, size, turn) and the hash of what
+the model was handed, or why it was not. A photo whose words have not
+moved is not read again. No minimum size: a Lightroom preview is never
+an icon.
+
+**As built for blobs**: the enum is `Where`, with two kinds, a
+Lightroom photo's previews and a blob row. A `search_images` row is
+keyed by its node and which of the node's pictures it is (`picture`),
+since a message can carry several. The minimum size is in pixels, read
+from the picture's header with `imagesize`: a blob no longer than 128
+pixels on its long side (an icon, a custom emoji, a tracking pixel) is
+not embedded. One whose header says no size is handed the model, which
+says whether it decodes. A blob under the minimum is not filed, so each
+run reads its few bytes again. A blob's turn is its EXIF orientation, read with
+`kamadak-exif`.
+
 ### 5.4 Lightroom
 
 - **The preview readers move to a crate of their own**, say
@@ -199,6 +231,14 @@ grid index as `embed` does.
   original when it is a format it decodes, and otherwise records a
   `problems` row.
 
+**As built:** the step reads `previews.db` once a run, one query for
+every photo's render, rather than asking `file_changes_scan` first; it
+then reads only the JPEGs whose render, size or turn moved. The
+embedder's shim turns the decoded pixels by the EXIF orientation the
+step passes, so the same code serves any image with an orientation. A
+photo with no preview is a `no_picture` problem; the original is not
+read yet.
+
 ### 5.5 Blobs
 
 - **A blob's node uuid** is minted from (source id, `blob`, BLAKE3).
@@ -214,6 +254,26 @@ grid index as `embed` does.
   `<source-id>/BLOB/<blake3>` as the one address, with the old one kept
   for links already written into rendered documents, is open (§8).
 
+**As built: no blob node, no edge, no grid row for a blob.** A node has
+one owner (`docs/dev/datalib_nodes.md` §"`parent_uuid`, `sort_key`,
+`read_uuid`, `place_uuid`": a store refuses a second), and a blob in
+three messages would have three documents telling of it. A node that
+owns itself would need one render unit to emit every blob of a source.
+So a picture is filed at the row that carries it instead, as a chunk of
+text is: a document lists the images its rows carry in `row_images`
+(the row, the blob's BLAKE3, the step whose blob store keeps it), the
+index copies it, `embed_images` reads it, and search finds the message
+or the note. The same bytes in two messages are two filings and one
+vector. A list of the messages one image is in is a query over
+`row_images` by `blake3`. Which renders fill it:
+1. chat-common, for each attachment whose bytes the blob store holds:
+   every chat source that stores files, and email (§5.6).
+2. Markdown, for each image a note's links name.
+Notion, GitHub, GitLab and Google Drive keep images in their blob
+stores too but render them outside chat-common, and do not fill it
+yet. Whether a blob still wants a node of its own, for the Library
+tree, is §8's question 2.
+
 ### 5.6 Email parts
 
 A part's node is minted from (source id, `blob`, the part's own
@@ -222,6 +282,16 @@ identity whether it arrived as a blob of its own or inside an `.eml`.
 Render, which walks each message, writes a table from a part's hash to
 the `.eml` that holds it. Serving and `embed_images` read a part
 through that table.
+
+**As built: no table of its own, and no part node** (§5.5 says why
+there is no blob node). The email render tells chat-common which parts
+each email carries, attached or inline, since no attachment of the
+email's item lists them; chat-common writes each image part to
+`row_images` with the key the `.eml` is kept under (`message_edge`,
+`message_ref`). `embed_images` reads that key's message from the blob
+store and takes the part whose decoded bytes hash to the row's BLAKE3,
+the way serving already reads a part. An image sent once in Slack and
+once in an email is one vector.
 
 ### 5.7 Search
 
@@ -232,6 +302,15 @@ through that table.
 - A text-to-image cosine runs lower than a text-to-text one, so images
   get a cutoff of their own, chosen in the spike.
 - `embedding_map` keeps reading text vectors only.
+
+**As built:** one cutoff for both. The three made-up images the
+embedder is tested on put a caption at about 0.73 from its own picture
+and 0.57 from the others, which the text's default of 0.65 already
+separates, and a second knob in the search bar is not worth it on that
+evidence. A real library's figures may say otherwise. The applet's
+cached result lists were keyed on the grid index's commit alone, so a
+list ranked before an `embed` or `embed_images` outlived the vectors
+they filed; the key now also holds the inference cache's file.
 
 ## 6. Existing data
 
@@ -290,11 +369,18 @@ through that table.
   table that puts these models side by side is Mistral's.
 - **About 5 images a second** for EmbeddingGemma 2 is a third party's
   figure on other hardware. At that rate 300,000 photos take 17 hours.
-  No figure was found for a T4.
+  No figure was found for a T4. **Measured since, on the CPU only**:
+  about 10 s an image on a 4-vCPU x86 VM at the 280-token budget
+  (`datalib/backend/embedder/README.md` § "Images"), so 300,000 photos
+  would take about 35 days on such a machine. Metal and CUDA are not
+  measured yet; the budget (§8, question 3) is the other lever, since
+  the encoder's cost grows with the patches it reads.
 - **That version 1 and version 2 vectors are incompatible** is assumed:
   nothing published says they are compatible.
-- **EmbeddingGemma 2's prompt formats and context length** have not
-  been read.
+- **EmbeddingGemma 2's prompt formats and context length**, read since
+  from its `config_sentence_transformers.json` and model card: the same
+  prompts as the old model's, and 8,192 tokens; the embedder keeps its
+  2,048-token context, twice the longest chunk.
 - **That a Lightroom preview has the crop applied**: the ingest notes
   say "edits applied" and do not name the crop.
 - **The published vision GGUF** bundles the audio encoder; no

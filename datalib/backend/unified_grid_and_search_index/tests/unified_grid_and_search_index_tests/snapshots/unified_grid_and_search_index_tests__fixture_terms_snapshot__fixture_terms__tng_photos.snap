@@ -1,0 +1,85 @@
+---
+source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
+expression: source.render()
+---
+00000000-0000-8001-8f70-ccb7d5bf2bde  Apple Photos Folder
+  title: Away missions
+  upstream_id: a1b2c3d4-0054-4000-8000-000000000054
+00000000-0000-81ec-84c5-a0a7de499829  Apple Photos Album
+  title: Bridge crew
+  upstream_id: a1b2c3d4-0051-4000-8000-000000000051
+00000000-0000-83fe-b6fc-5e35dd8635f9  Apple Photos Section
+  title: People
+00000000-0000-840e-9d34-77c3952edf51  Apple Photos Section
+  title: Keywords
+00000000-0000-883e-8df2-58e2a263532d  Apple Photos Keyword
+  title: Red alert
+  upstream_id: b1c2d3e4-0402-4000-8000-000000000402
+00000000-0000-8862-8dcc-cb1b90d0b61f  Apple Photos Library
+  title: Tng
+00000000-0000-8894-a811-1bf32fc7a4b3  Apple Photos Album
+  title: Ten Forward
+  upstream_id: a1b2c3d4-0052-4000-8000-000000000052
+00000000-0000-8bb4-8f42-f5781725183b  Apple Photos Person
+  title: Jean-Luc Picard
+  upstream_id: c1d2e3f4-0081-4000-8000-000000000081
+00000000-0000-8cc8-bb43-2d5c478facbc  Apple Photos Person
+  title: Data
+  upstream_id: c1d2e3f4-0082-4000-8000-000000000082
+00000000-0000-8d59-aaaf-2db6d9f512ab  Apple Photos Section
+  title: Albums
+00000000-0000-8df9-b641-cd35690a6c21  Apple Photos Keyword
+  title: Bridge
+  upstream_id: b1c2d3e4-0401-4000-8000-000000000401
+00000000-0000-8eda-9d79-3ae51e3223b0  Apple Photos Folder
+  title: Off duty
+  upstream_id: a1b2c3d4-0053-4000-8000-000000000053
+00000000-0000-8588-92b6-1871555cc94e  Photo
+  title: Data, San Francisco, 1893
+  upstream_id: 1a2b3c4d-0007-4000-8000-000000000007
+00000000-0000-85b1-8b4c-c89abfeaa791  Photo
+  title: Worf, tactical
+  label: Bridge
+  label: Bridge crew
+  label: Red alert
+  upstream_id: 1a2b3c4d-0004-4000-8000-000000000004
+  keyword: Bridge
+  keyword: Red alert
+  collection: Bridge crew
+00000000-0000-8909-83f3-bbd36dac7253  Photo
+  title: Data at ops
+  label: Bridge
+  label: Bridge crew
+  label: Data
+  upstream_id: 1a2b3c4d-0002-4000-8000-000000000002
+  keyword: Bridge
+  pictured: Data
+  collection: Bridge crew
+00000000-0000-8c6c-bbd1-d0deaaf15fce  Video
+  title: Holodeck, Dixon Hill
+  label: Off duty › Ten Forward
+  upstream_id: 1a2b3c4d-0005-4000-8000-000000000005
+  collection: Off duty
+  collection: Off duty › Ten Forward
+  collection: Ten Forward
+00000000-0000-8cfa-a518-01366e7ec9d3  Photo
+  title: Troi, Ten Forward
+  label: Off duty › Ten Forward
+  upstream_id: 1a2b3c4d-0003-4000-8000-000000000003
+  collection: Off duty
+  collection: Off duty › Ten Forward
+  collection: Ten Forward
+00000000-0000-8f65-a774-6fc03b1db40e  Photo
+  title: Château Picard, La Barre, 1890
+  upstream_id: 1a2b3c4d-0008-4000-8000-000000000008
+00000000-0000-8f8d-a23e-04c449d4c201  Photo
+  title: Picard, ready room
+  label: Bridge
+  label: Bridge crew
+  label: Jean-Luc Picard
+  upstream_id: 1a2b3c4d-0001-4000-8000-000000000001
+  keyword: Bridge
+  pictured: Jean-Luc Picard
+  collection: Bridge crew
+  camera: Tricorder Mk VII
+  lens: 35mm f/1.4

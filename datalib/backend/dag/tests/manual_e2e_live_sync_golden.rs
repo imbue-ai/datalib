@@ -129,14 +129,16 @@ const ROW_COUNT_ONLY_STEPS: &[(&str, &str)] = &[
 ///   Linear's lists of people, teams, states, labels, statuses and
 ///   initiatives are the same: read whole whatever projects are chosen.
 ///   So are Discord's channels, threads and roles of a server, whatever
-///   channels are chosen.
+///   channels are chosen, and Slack's custom emoji, every one the
+///   workspace has. The bake's config sets `custom_emoji = false`; the
+///   counts keep the emoji out of the golden should it come back on.
 /// - A sensor series (`airvisual_samples`, `garmin_daily`) is thousands
 ///   of rows whose values the provider's own fixtures pin; here the
 ///   count says the step read the files, and the rendered plots say
 ///   what it made of them.
 /// - `render_inputs`, `sections`, `drawings` and the agent transcripts'
 ///   `records` repeat, row by row, what the documents' `.md` snapshots, the
-///   `index_text` snapshots and `grid_rows` beside them already show.
+///   `index_text` snapshots and `datalib_nodes` beside them already show.
 ///
 /// Notion's `tree` and `listed_pages` are the first kind, and the one
 /// pair here that is also a tripwire. A roots source walks down from its
@@ -152,6 +154,10 @@ const ROW_COUNT_ONLY_TABLES: &[(&str, &str)] = &[
     ("tiny-slack", "channels_bookkeeping"),
     ("tiny-slack", "users"),
     ("tiny-slack", "users_bookkeeping"),
+    ("tiny-slack", "custom_emoji"),
+    ("tiny-slack", "custom_emoji_bookkeeping"),
+    ("tiny-slack", "custom_emoji_images"),
+    ("tiny-slack", "custom_emoji_images_bookkeeping"),
     ("linear", "users"),
     ("linear", "users_bookkeeping"),
     ("linear", "teams"),
@@ -510,7 +516,7 @@ fn manual_e2e_live_sync_golden() {
     });
 
     // The search terms: what each row answers to when an id or a handle is
-    // pasted into the search. Derived from `grid_rows`, so a change here
+    // pasted into the search. Derived from `datalib_nodes`, so a change here
     // with no change above is a change in the derivation.
     insta::with_settings!({
         snapshot_path => snap_base().join("unified_grid_and_search_index").display().to_string(),

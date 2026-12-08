@@ -746,8 +746,11 @@ the search as it opens, `off`, with `semantic:off`, and any cutoff named in
 `--modes`, such as `0.3`), records where the target ranked and how long
 each answer took, and prints hit rates at 1, 3 and 10, the mean
 reciprocal rank and latency percentiles, by query style and by source.
-A row counts as the target when it is in the same document. For a
-target that is one message of a page, it also says where the hit on that
+A row counts as the target when it is in the same document, unless the
+target is marked `exact`: then only a hit that lands on the target itself
+counts, for one message of a chat so long that finding the chat says
+little. For a
+target that is one message of a page, it also says where the first hit on that
 page lands, read from the row's `link`: on the message, how many
 messages off, and whether the snippet shown came from it. A target may
 also name a `region`, a passage copied from its page, for a page that is
@@ -783,6 +786,14 @@ work. A query that ranks well but is slow points to a plan this way. The
 applet `run` starts hands them over through its log; with `--http` they
 are read from the root's run store afterwards. Lines written outside any
 query, chiefly the warm-up's, are kept apart.
+
+`--rankings N` keeps, for each query, every ranking the search merged
+(`/search`'s `rankings=`, docs/user/applets.md), so another way of merging
+them can be scored offline without asking again. Run it with `--modes 0`:
+meaning's rankings then go below the cutoff, and the search as it opens
+is that run with meaning cut at 0.65. Asked for its first 1,000, which is
+as deep as the search merges, the rankings reproduce the search's own
+order exactly.
 
 `first-pages` asks a different question: how long a person waits for the first
 page of a search that sorts many rows with no index to help, by size, author or
@@ -850,8 +861,9 @@ A root last synced by an older build may have no index this build can
 read; `run` refuses a root with no rows rather than score an empty one.
 
 **Across languages.** Measured 2026-11-04 on a real library of 450,000 rows,
-with the embedding model pinned in `runtime/src/models.rs` (EmbeddingGemma,
-which is multilingual). German and Italian wordings of English
+with the embedding model then pinned in `runtime/src/models.rs`
+(EmbeddingGemma 300M, which is multilingual; search has run EmbeddingGemma
+2 since). German and Italian wordings of English
 descriptions the Meaning tab already found: 28 of 28 in its top 10 and 27
 in its top 3, against 14 of 14 at top 3 for the English. Two-to-four-word
 fragments: 16 of 16 in the top 10, 15 in the top 3. A German or Italian

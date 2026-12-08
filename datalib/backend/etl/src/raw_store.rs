@@ -61,6 +61,9 @@ struct SealState {
     /// The running download's problems, written ahead of each seal so a
     /// checkpoint carries them.
     problems: std::sync::Mutex<Option<crate::run_problems::RunProblems>>,
+    /// Keys the download no longer needs, deleted from `cas_pool` by the
+    /// next seal, once a reader can no longer see a row naming them.
+    unneeded: std::sync::Mutex<Vec<crate::blob_cas::Unneeded>>,
 }
 
 /// A cheap, cloneable handle a fetch loop holds so it can seal at its own
@@ -104,6 +107,14 @@ impl Sealer {
     /// that must commit its own SQL transaction first ([`Batch`]).
     pub fn due(&self) -> bool {
         self.stopping() || self.state.checkpointer.lock().unwrap().due()
+    }
+
+    /// Delete `keys` from the blob store, with the bytes no other key
+    /// holds, at the next seal. Hand over only keys whose edge rows are
+    /// already gone in a committed transaction, and whose bytes the store
+    /// can make again: nothing else deletes from the blob store.
+    pub fn forget_once_sealed(&self, keys: Vec<crate::blob_cas::Unneeded>) {
+        self.state.unneeded.lock().unwrap().extend(keys);
     }
 
     pub(crate) fn carry(&self, problems: Option<crate::run_problems::RunProblems>) {
@@ -274,6 +285,7 @@ impl RawStoreSession {
                 progress: ctx.progress.clone(),
                 stop: ctx.control.stop.clone(),
                 problems: std::sync::Mutex::new(None),
+                unneeded: std::sync::Mutex::new(Vec::new()),
             }),
         })
     }
@@ -348,6 +360,7 @@ impl SealState {
         if let Some(to) = head.filter(|h| Some(h) != self.opened_at.as_ref()) {
             self.sync_refs(self.opened_at.as_deref(), &to).await?;
         }
+        self.forget_unneeded().await?;
         Ok(match hash {
             Some(h) => format!("{summary} commit={h}"),
             None => summary,
@@ -407,6 +420,7 @@ impl SealState {
             return Ok(());
         };
         self.sync_refs(from.as_deref(), &to).await?;
+        self.forget_unneeded().await?;
         self.publish_problem_counts().await;
         record_seal();
         // A seal of the sync's own bookkeeping moves no version, so no
@@ -434,6 +448,20 @@ impl SealState {
         crate::blob_cas::sync_refs(&self.pool, cas, &self.edges, since)
             .await
             .with_context(|| format!("fill {}'s keys", self.source_id))?;
+        Ok(())
+    }
+
+    /// What the download handed [`Sealer::forget_once_sealed`] before this
+    /// seal, out of the blob store.
+    async fn forget_unneeded(&self) -> Result<()> {
+        let unneeded = std::mem::take(&mut *self.unneeded.lock().unwrap());
+        let Some(cas) = self.cas_pool.as_ref().filter(|_| !unneeded.is_empty()) else {
+            return Ok(());
+        };
+        let gone = crate::blob_cas::forget(cas, &unneeded)
+            .await
+            .with_context(|| format!("delete {}'s unneeded blobs", self.source_id))?;
+        tracing::debug!(source = %self.source_id, keys = unneeded.len(), blobs = gone, "forgot unneeded blobs");
         Ok(())
     }
 
@@ -517,6 +545,7 @@ mod tests {
             progress: p,
             stop: crate::stop::StopFlag::default(),
             problems: std::sync::Mutex::new(None),
+            unneeded: std::sync::Mutex::new(Vec::new()),
         }
     }
 

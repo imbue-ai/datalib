@@ -14,7 +14,7 @@ use datalib_columns::{
 };
 use datalib_handle::{Handle, HandleKind};
 use datalib_query::table::{Column, FreeText, SearchTable};
-use datalib_schema::grid_rows::{GridRow, GridRowColumn};
+use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::search::{AboveNode, SearchRow, SubjectPerson};
 use datalib_unified_grid_and_search_index::terms_keys::TERMS_KEYS;
@@ -129,15 +129,14 @@ pub fn columns() -> Vec<ColumnSpec> {
 /// A search row opens its document at itself; a row with no document
 /// named opens as one.
 pub fn rows_spec() -> RowsSpec {
-    use GridRowColumn as G;
+    use DatalibNodeColumn as G;
     RowsSpec {
         row_key: G::Uuid.as_str(),
         document: DocumentLink {
             fields: &["document_uuid", "uuid"],
             anchor: "uuid",
-            link: Some("link"),
         },
-        free_text: free_text_of::<GridRow>(),
+        free_text: free_text_of::<DatalibNode>(),
     }
 }
 
@@ -196,7 +195,7 @@ pub fn keys_of<T: SearchTable>() -> Vec<SearchKeySpec> {
 
 /// The grid's keys: its columns' and those that read the search terms.
 pub fn grid_keys() -> Vec<SearchKeySpec> {
-    let mut keys = keys_of::<GridRow>();
+    let mut keys = keys_of::<DatalibNode>();
     keys.extend(TERMS_KEYS.iter().map(|k| SearchKeySpec {
         key: k.key,
         aliases: k.aliases,
@@ -398,8 +397,8 @@ fn declared() -> Vec<ColumnSpec> {
 pub const UNTITLED_DOCUMENT: &str = "Untitled document";
 
 /// A document as its chip: its title, led by the mark of the source it
-/// came from, named by its `datalib:doc` URI so the viewer draws, opens
-/// and copies it as a document (docs/dev/chips.md §"A document").
+/// came from, named by its `datalib:node` URI (docs/dev/chips.md §"A
+/// document").
 pub fn document_identity(document_uuid: &str, title: Option<&str>, source: &Identity) -> Identity {
     Identity {
         id: document_uuid.to_string(),
@@ -410,7 +409,7 @@ pub fn document_identity(document_uuid: &str, title: Option<&str>, source: &Iden
             .to_string(),
         icon: source.icon.clone(),
         detail: Some(source.label.clone()),
-        entity: Some(datalib_uri::Name::doc(document_uuid, None).write()),
+        entity: Some(datalib_uri::Name::node(document_uuid).write()),
     }
 }
 
@@ -677,7 +676,7 @@ mod tests {
     use super::*;
 
     /// A document's chip is its title, led by its source's mark, and
-    /// named by its `datalib:doc` URI; with no title it says so rather
+    /// named by its `datalib:node` URI; with no title it says so rather
     /// than showing its uuid.
     #[test]
     fn a_documents_chip_is_its_title_named_by_its_uri() {
@@ -695,7 +694,7 @@ mod tests {
         assert_eq!(titled.detail.as_deref(), Some("Work Slack"));
         assert_eq!(
             titled.entity.as_deref(),
-            Some("datalib:doc/6c8f2f43-1d3c-4a5e-9b5e-0d3f6a1b2c3d")
+            Some("datalib:node/6c8f2f43-1d3c-4a5e-9b5e-0d3f6a1b2c3d")
         );
         for title in [None, Some(""), Some("  ")] {
             assert_eq!(
@@ -856,23 +855,23 @@ mod tests {
     #[test]
     fn a_key_takes_its_values_from_its_words_or_its_column() {
         assert!(matches!(
-            value_source::<GridRow>("is"),
+            value_source::<DatalibNode>("is"),
             ValueSource::Words(w) if w == ["document"]
         ));
         assert!(matches!(
-            value_source::<GridRow>("kind"),
-            ValueSource::Column(GridRowColumn::Kind)
+            value_source::<DatalibNode>("kind"),
+            ValueSource::Column(DatalibNodeColumn::Kind)
         ));
         assert!(matches!(
-            value_source::<GridRow>("project"),
+            value_source::<DatalibNode>("project"),
             ValueSource::Nothing
         ));
         assert!(matches!(
-            value_source::<GridRow>("before"),
+            value_source::<DatalibNode>("before"),
             ValueSource::Nothing
         ));
         assert!(matches!(
-            value_source::<GridRow>("nope"),
+            value_source::<DatalibNode>("nope"),
             ValueSource::Nothing
         ));
         let held: Vec<String> = words_holding(&["error", "warning", "info"], "R")
@@ -962,7 +961,6 @@ mod tests {
             name_ref: Vec::new(),
             author_term: None,
             source_url: "https://x".into(),
-            notion_page_uuid: "n".into(),
             upstream_id: "1".into(),
             upstream_entity_kind: "message".into(),
             byte_size: Some(1),
@@ -971,7 +969,7 @@ mod tests {
             diff_changed_columns: Some("text".into()),
             image: Some("datalib:photo/p-1".into()),
             score: Some(0.5),
-            link: Some("datalib:doc/md-1#m-1".into()),
+            link: Some("datalib:node/m-1".into()),
         };
         Sources::read(Path::new("/nonexistent")).resolve(&mut row);
         let wire = serde_json::to_value(&row).unwrap();
@@ -995,7 +993,6 @@ mod tests {
             "provider",
             "source_id",
             "source_url",
-            "notion_page_uuid",
             "upstream_id",
             "upstream_entity_kind",
             "is_document",

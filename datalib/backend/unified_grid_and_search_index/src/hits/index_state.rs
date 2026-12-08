@@ -20,7 +20,7 @@ pub struct IndexSummary {
 /// moves this. A missing file reads as `None`, and so does
 /// an empty log: it holds nothing, and a reader that opens the file makes
 /// one, which would otherwise read as the index moving.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct IndexStamp([Option<(u64, std::time::SystemTime)>; 2]);
 
 impl IndexStamp {

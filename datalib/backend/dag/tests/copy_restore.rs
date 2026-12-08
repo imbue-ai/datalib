@@ -255,7 +255,7 @@ fn tail(s: &str) -> String {
 
 /// A model cache holding the embedding model from the runfiles, made once
 /// per process. A search by meaning loads the model from it; without it,
-/// the applet downloaded 333 MB from HuggingFace on each test's first
+/// the applet downloaded 310 MB from HuggingFace on each test's first
 /// search, since the test's `HOME` is its own temp dir.
 fn model_cache() -> PathBuf {
     static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
@@ -263,7 +263,7 @@ fn model_cache() -> PathBuf {
         let dir = temp_dir();
         let models = dir.path().join("qmd/models");
         std::fs::create_dir_all(&models).expect("the model cache");
-        let name = "hf_ggml-org_embeddinggemma-300M-Q8_0.gguf";
+        let name = "hf_ggml-org_embeddinggemma-2-Q8_0.gguf";
         std::os::unix::fs::symlink(
             runfile(&format!("third-party/embedding_models/{name}")),
             models.join(name),

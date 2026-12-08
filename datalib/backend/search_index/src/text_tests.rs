@@ -108,7 +108,7 @@ fn golden_page() -> (Vec<Piece>, Facts) {
                 title=\"2026-03-03 09:00:00 -08:00\">Tue Mar 3rd, 2026 at 09:00</time></span> |\n\
                 | Organizer | [Will Riker](mailto:riker@enterprise.test \"Will Riker <riker@enterprise.test>\") |\n\n\
                 <dl class=\"contact-fields\">\n<dt>Room</dt><dd>Observation&nbsp;lounge</dd>\n</dl>\n\n\
-                Saucer \\| drive section &amp; [the log](datalib:doc/x \"Log\")<br>Q&A &bogus;\n\n\
+                Saucer \\| drive section &amp; [the log](datalib:node/x \"Log\")<br>Q&A &bogus;\n\n\
                 `<b>kept</b> &amp;` and <https://enterprise.test> and <picard@enterprise.test>\n";
     let page = vec![
         Piece {

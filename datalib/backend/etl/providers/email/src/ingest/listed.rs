@@ -1145,6 +1145,7 @@ mod tests {
                 // The columns the first rung drops.
                 test_sql!("ALTER TABLE mailboxes ADD COLUMN total_emails INTEGER NULL"),
                 test_sql!("ALTER TABLE mailboxes ADD COLUMN unread_emails INTEGER NULL"),
+                test_sql!("ALTER TABLE emails ADD COLUMN blob_id TEXT NOT NULL DEFAULT ''"),
                 test_sql!(
                     "INSERT INTO emails (id, payload, account_id, thread_id, blob_id) VALUES
                     ('M1', jsonb('{}'), 'A1', 'T1', 'B1'),
@@ -1256,6 +1257,7 @@ mod tests {
                     "INSERT INTO listed_messages_bookkeeping (id, attempt_count, last_error)
                     VALUES ('riker', 3, 'HTTP 500')"
                 ),
+                test_sql!("ALTER TABLE emails ADD COLUMN blob_id TEXT NOT NULL DEFAULT ''"),
                 test_sql!("UPDATE _datalib_meta SET value = '2' WHERE key = 'schema_version'"),
             ] {
                 sql.query().execute(&pool).await.unwrap();
@@ -1307,6 +1309,7 @@ mod tests {
                     test_sql!("INSERT INTO listed_messages (id, stamp) VALUES ('picard', NULL)"),
                     test_sql!("INSERT INTO listed_messages_bookkeeping (id, attempt_count, fetched_at_utc)
                         VALUES ('picard', 0, '2369-04-14T00:00:00')"),
+                    test_sql!("ALTER TABLE emails ADD COLUMN blob_id TEXT NOT NULL DEFAULT ''"),
                     test_sql!("UPDATE _datalib_meta SET value = '4' WHERE key = 'schema_version'"),
                 ] {
                     sql.query().execute(&pool).await.unwrap();
@@ -1350,6 +1353,7 @@ mod tests {
                 test_sql!("ALTER TABLE emails DROP COLUMN label_ids"),
                 test_sql!("ALTER TABLE threads DROP COLUMN upstream_email_count"),
                 test_sql!("DROP TABLE thread_members"),
+                test_sql!("ALTER TABLE emails ADD COLUMN blob_id TEXT NOT NULL DEFAULT ''"),
                 test_sql!(
                     "INSERT INTO emails (id, payload, account_id, thread_id, blob_id) VALUES
                     ('18c9f2a1b2c3d901', jsonb('{
@@ -1414,6 +1418,7 @@ mod tests {
             for sql in [
                 "ALTER TABLE emails ADD COLUMN gmail_message_id TEXT NULL",
                 "ALTER TABLE emails ADD COLUMN gmail_thread_id TEXT NULL",
+                "ALTER TABLE emails ADD COLUMN blob_id TEXT NOT NULL DEFAULT ''",
                 "UPDATE _datalib_meta SET value = '6' WHERE key = 'schema_version'",
             ]
             .iter()

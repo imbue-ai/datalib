@@ -3,13 +3,15 @@
 //! handed.
 //!
 //! It sits above [`datalib_etl`] rather than inside it because this is
-//! the only side that knows `datalib_schema` — the `grid_rows` /
+//! the only side that knows `datalib_schema` — the `datalib_nodes` /
 //! `edges` / `documents` tables the UI reads. A downloader links
-//! `datalib_etl` and stops there, so moving a `grid_rows` column does
+//! `datalib_etl` and stops there, so moving a `datalib_nodes` column does
 //! not rebuild the code that fetches from Slack.
 
 pub mod diff;
 pub mod document_window;
+pub mod emitted_page;
+pub mod folders;
 pub mod front_matter;
 pub mod grid_index;
 pub mod html;

@@ -2,7 +2,7 @@ load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("//datalib/backend/header_check:defs.bzl", "header_check_test")
 
-# Text to vectors in process, with llama.cpp (//third-party/llama_cpp)
+# Text and images to vectors in process, with llama.cpp (//third-party/llama_cpp)
 # running a GGUF embedding model, for the search index (README.md).
 cc_library(
     name = "embedder_shim",
@@ -16,7 +16,10 @@ cc_library(
         "-Werror",
     ],
     cxxopts = ["-std=c++17"],
-    deps = ["@llama_cpp//:llama"],
+    deps = [
+        "@llama_cpp//:llama",
+        "@llama_cpp//:mtmd",
+    ],
 )
 
 rust_library(
@@ -30,6 +33,7 @@ rust_library(
     link_deps = [":embedder_shim"],
     deps = [
         "//datalib/backend/env:datalib_env",
+        "//datalib/backend/image_decode:datalib_image_decode",
         "@datalib_crates//:anyhow",
     ],
 )
@@ -111,24 +115,30 @@ rust_test(
     }),
 )
 
-# The embedder against qmd's own answers on the same texts, captured once
-# (tests/qmd_cpu_golden.json), on the pinned model.
+# The embedder against the model's reference implementation on the same
+# texts and images, captured once (tests/reference_golden.json, by
+# scripts/embeddinggemma2_golden.py), on the pinned model and projector.
 rust_test(
     name = "parity_test",
     size = "medium",
     srcs = ["tests/parity.rs"],
     data = [
-        "tests/qmd_cpu_golden.json",
+        "tests/reference_golden.json",
+        "//datalib/backend/etl/providers/discord:tng_fixture",
         "//third-party/embedding_models:embeddinggemma",
+        "//third-party/embedding_models:embeddinggemma_vision",
     ],
     edition = "2021",
     env = {
         "EMBED_MODEL_RLOC": "$(rlocationpath //third-party/embedding_models:embeddinggemma)",
-        "QMD_GOLDEN_RLOC": "$(rlocationpath tests/qmd_cpu_golden.json)",
+        "PROJECTOR_RLOC": "$(rlocationpath //third-party/embedding_models:embeddinggemma_vision)",
+        "REFERENCE_GOLDEN_RLOC": "$(rlocationpath tests/reference_golden.json)",
     },
     tags = ["cpu:2"],
     deps = [
         ":datalib_embedder",
+        "//datalib/backend/image_decode:datalib_image_decode",
+        "//datalib/backend/runtime:datalib_runtime",
         "//datalib/backend/search_index:datalib_search_index",
         "@datalib_crates//:runfiles",
         "@datalib_crates//:serde_json",

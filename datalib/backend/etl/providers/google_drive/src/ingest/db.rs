@@ -77,7 +77,8 @@ impl RawDb {
         let rows: Vec<(String, String, String, String)> = sql!(
             "google_drive.list_held_images",
             "SELECT c.file_id, c.native_revision_id, p.part, p.blake3 \
-             FROM captures c JOIN capture_parts p ON p.capture_id = c.id \
+             FROM captures c INDEXED BY captures_by_file \
+             JOIN capture_parts p INDEXED BY capture_parts_by_capture_id ON p.capture_id = c.id \
              WHERE c.file_id IN (SELECT value FROM json_each(?)) \
                AND c.native_revision_id IS NOT NULL \
                AND p.part LIKE 'image:%' AND p.blake3 IS NOT NULL"
@@ -188,6 +189,14 @@ pub struct StoredRevision {
     pub id: String,
     pub file_id: String,
     pub export_links: Value,
+}
+
+impl StoredRevision {
+    /// Drive's id for the revision: the row's id, `{file}#{revision}`,
+    /// less its file's.
+    pub fn drive_id(&self) -> Option<&str> {
+        self.id.strip_prefix(&self.file_id)?.strip_prefix('#')
+    }
 }
 
 impl RawDb {

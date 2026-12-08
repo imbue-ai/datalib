@@ -1,11 +1,11 @@
-//! `grid_rows` projection for PDF documents.
+//! `datalib_nodes` projection for PDF documents.
 
 use std::path::Path;
 
 use datalib_id::{composite_key, IdNamespace, Identity};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::filings::FilingRow;
-use datalib_schema::grid_rows::{body_hash_blake3, preview, GridRow};
+use datalib_schema::datalib_nodes::{body_hash_blake3, preview, DatalibNode};
+use datalib_schema::node_filings::FilingRow;
 use datalib_schema::providers::Provider;
 use datalib_time::record_stamp_ms;
 use datalib_uri::file_link;
@@ -13,7 +13,7 @@ use datalib_uri::file_link;
 pub const PROVIDER: Provider = Provider::Pdf;
 pub const SOURCE_LABEL: &str = "PDF";
 
-/// `grid_rows.upstream_entity_kind` values — the `entity_kind` component
+/// `datalib_nodes.upstream_entity_kind` values — the `entity_kind` component
 /// of the `datalib_id` recipe, in the provider's own vocabulary.
 /// Distinct from `KIND_*` above, which are display labels for the
 /// grid's Kind column: those may be reworded freely, these may not,
@@ -57,29 +57,10 @@ pub fn folder(source_id: &str, path: &str) -> Identity {
     identity(source_id, ENTITY_KIND_FOLDER, path.to_string(), None)
 }
 
-/// A folder's node, under the folder its path is in: every folder is a
-/// place and nothing above it is read together.
-fn folder_node(source_id: &str, path: &str) -> DataNodeRow {
-    let id = folder(source_id, path);
-    let (parent, name) = match path.rsplit_once('/') {
-        Some((parent, name)) => (Some(folder(source_id, parent).uuid), name),
-        None => (None, path),
-    };
-    DataNodeRow::new("", id.uuid, source_id, datalib_etl_render::kinds::FOLDER)
-        .named(Some(name.to_string()))
-        .upstream(id.entity_kind, id.natural_key, None)
-        .place()
-        .under(&Lineage {
-            parent_uuid: parent.clone(),
-            read_uuid: None,
-            place_uuid: parent,
-        })
-}
-
 /// Every folder of the tree, each once: `paths` are root-relative and
 /// hold their parents.
 pub fn folder_nodes(source_id: &str, paths: &[String]) -> Vec<DataNodeRow> {
-    paths.iter().map(|p| folder_node(source_id, p)).collect()
+    datalib_etl_render::folders::nodes(source_id, paths, &|p| folder(source_id, p))
 }
 
 /// Where a PDF sits among the folders under the source's root, which
@@ -94,15 +75,7 @@ pub struct Folders {
 }
 
 pub fn folders(source_id: &str, md: &str, rel_path: &str, paths: &[String]) -> Folders {
-    let chain = |path: &str| {
-        let dir = path.rsplit_once('/').map(|(dir, _file)| dir);
-        let uuid = dir.map(|d| folder(source_id, d).uuid);
-        Lineage {
-            parent_uuid: uuid.clone(),
-            read_uuid: None,
-            place_uuid: uuid,
-        }
-    };
+    let chain = |path: &str| datalib_etl_render::folders::of_file(path, &|p| folder(source_id, p));
     let at = chain(rel_path);
     let mut filings: Vec<FilingRow> = Vec::new();
     for path in paths.iter().filter(|p| p.as_str() != rel_path) {
@@ -169,7 +142,7 @@ pub fn display_title(title: Option<&str>, rel_path: &str) -> String {
     }
 }
 
-/// Hard ceiling from `grid_rows.author`'s `VARCHAR(255)`. We stay well
+/// Hard ceiling from `datalib_nodes.author`'s `VARCHAR(255)`. We stay well
 /// under it — see [`display_author`].
 const AUTHOR_MAX: usize = 120;
 
@@ -193,10 +166,9 @@ pub fn display_author(author: Option<&str>) -> Option<String> {
 pub fn document_node(source_id: &str, meta: &DocumentMeta<'_>, at: &Lineage) -> DataNodeRow {
     let when = document_stamp(meta.created_at, meta.modified_at);
     let doc = document(source_id, meta.blake3, when);
-    DataNodeRow::new(&doc.uuid, &doc.uuid, source_id, crate::kinds::PDF_DOCUMENT)
+    DataNodeRow::new(&doc.uuid, source_id, crate::kinds::PDF_DOCUMENT)
         .named(Some(display_title(meta.title, meta.rel_path)))
         .upstream(doc.entity_kind, doc.natural_key, None)
-        .read_together()
         .under(at)
 }
 
@@ -207,7 +179,7 @@ pub fn rows_for_document(
     meta: &DocumentMeta<'_>,
     pages: &[(u32, String)],
     at: &Lineage,
-) -> Vec<GridRow> {
+) -> Vec<DatalibNode> {
     let when = document_stamp(meta.created_at, meta.modified_at);
     let doc = document(source_id, meta.blake3, when);
     let doc_uuid = doc.uuid.clone();
@@ -224,7 +196,7 @@ pub fn rows_for_document(
     } else {
         title.clone()
     };
-    rows.push(GridRow {
+    rows.push(DatalibNode {
         uuid: doc_uuid.clone(),
         provider: PROVIDER.as_str().into(),
         kind: crate::kinds::PDF_DOCUMENT.into(),
@@ -243,21 +215,17 @@ pub fn rows_for_document(
         sort_key: when
             .and_then(datalib_time::record_stamp_utc)
             .unwrap_or_default(),
-        read_uuid: at.read_uuid.clone(),
         place_uuid: at.place_uuid.clone(),
         message_index: None,
         preview: preview(&doc_body),
         body_hash_blake3: body_hash_blake3(&doc_body),
         source_id: None,
         source_url: source_url.clone(),
-        git_sha: None,
         // `upstream_account` stays NULL: a content hash needs no further
         // scoping.
         upstream_id: Some(doc.natural_key),
         upstream_entity_kind: Some(doc.entity_kind.to_string()),
         upstream_account: None,
-        notion_page_uuid: None,
-        notion_block_uuid: None,
         document_uuid: Some(doc_uuid.clone()),
         byte_size: None,
         item_count: Some(1),
@@ -266,14 +234,14 @@ pub fn rows_for_document(
         supplied_terms: None,
         people: None,
         image: None,
-        latitude: None,
-        longitude: None,
         h3: None,
+        search_key: None,
+        is_place: false,
     });
 
     for (number, text) in pages {
         let page = page(source_id, meta.blake3, *number, when);
-        rows.push(GridRow {
+        rows.push(DatalibNode {
             uuid: page.uuid,
             provider: PROVIDER.as_str().into(),
             kind: crate::kinds::PDF_PAGE.into(),
@@ -295,19 +263,15 @@ pub fn rows_for_document(
             // A page is read with its document, in the PDF's order.
             parent_uuid: Some(doc_uuid.clone()),
             sort_key: format!("{number:010}"),
-            read_uuid: Some(doc_uuid.clone()),
             place_uuid: at.place_uuid.clone(),
             message_index: Some(i64::from(*number)),
             preview: preview(text),
             body_hash_blake3: body_hash_blake3(text),
             source_id: None,
             source_url: source_url.clone(),
-            git_sha: None,
             upstream_id: Some(page.natural_key),
             upstream_entity_kind: Some(page.entity_kind.to_string()),
             upstream_account: None,
-            notion_page_uuid: None,
-            notion_block_uuid: None,
             document_uuid: Some(doc_uuid.clone()),
             byte_size: None,
             item_count: None,
@@ -316,9 +280,9 @@ pub fn rows_for_document(
             supplied_terms: None,
             people: None,
             image: None,
-            latitude: None,
-            longitude: None,
             h3: None,
+            search_key: None,
+            is_place: false,
         });
     }
     rows
@@ -425,12 +389,12 @@ mod tests {
         let rows = rows_for_document("pdf", &m, &pages, &Lineage::top());
         let node = document_node("pdf", &m, &Lineage::top());
         assert_eq!(node.uuid, rows[0].uuid);
-        assert!(node.read_together && !node.is_place);
+        assert!(!node.is_place);
         assert_eq!(node.parent_uuid, None);
         assert_eq!(rows[0].parent_uuid, None);
         for page in &rows[1..] {
             assert_eq!(page.parent_uuid.as_deref(), Some(node.uuid.as_str()));
-            assert_eq!(page.read_uuid.as_deref(), Some(node.uuid.as_str()));
+            assert_eq!(page.document_uuid.as_deref(), Some(node.uuid.as_str()));
         }
         assert!(rows[1].sort_key < rows[2].sort_key, "page 2 before page 10");
     }

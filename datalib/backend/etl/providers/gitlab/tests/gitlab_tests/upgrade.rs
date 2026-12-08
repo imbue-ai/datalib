@@ -10,7 +10,7 @@ use datalib_etl::bulk::bulk_upsert;
 use datalib_etl::doltlite_raw::{self as dr, WirePayloadRow as _};
 use datalib_etl_gitlab::ingest::schema_raw::{
     full_ddl, mr_pk_recipe, DiscussionRow, MergeRequestRow, SelfIdentityRow, ATTACHMENTS,
-    DISCUSSIONS_BY_MR_INDEX_DDL, LADDER, MERGE_REQUESTS_BY_PROJ_INDEX_DDL, REMOTE_MEDIA,
+    DISCUSSIONS_BY_MR_INDEX_DDL, LADDER, REMOTE_MEDIA,
 };
 use datalib_etl_gitlab::ingest::{db_path_for, RawDb};
 use datalib_etl_web::owed;
@@ -27,6 +27,10 @@ fn old_bookkeeping_ddl(table: &str) -> String {
          volatile_payload TEXT NULL, tz_offset TEXT NULL)"
     )
 }
+
+/// An index the build before it was dropped made.
+const MERGE_REQUESTS_BY_PROJ_INDEX_DDL: &str =
+    "CREATE INDEX IF NOT EXISTS merge_requests_by_proj ON merge_requests(project_full_path, mr_iid)";
 
 const T1: &str = "2369-04-10T00:00:00.000Z";
 const T2: &str = "2369-04-12T00:00:00.000Z";

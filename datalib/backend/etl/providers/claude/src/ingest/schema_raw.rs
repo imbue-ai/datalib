@@ -9,6 +9,7 @@
 
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
+use datalib_etl::prune::OwnedBy;
 use datalib_etl_macros::{CasEdgeRow, WirePayloadRow};
 use datalib_sql::{sql, sql_id, Sql};
 
@@ -97,12 +98,7 @@ pub struct ProjectDocRow {
 pub const PROJECT_DOCS_LISTINGS_DDL: &str =
     "CREATE TABLE IF NOT EXISTS project_docs_listings (id TEXT PRIMARY KEY)";
 
-pub const PROJECTS_ORG_INDEX_DDL: &str =
-    "CREATE INDEX IF NOT EXISTS projects_org ON projects(org_uuid)";
-
-pub const PROJECT_DOCS_PROJECT_INDEX_DDL: &str =
-    "CREATE INDEX IF NOT EXISTS project_docs_project ON project_docs(project_uuid)";
-
+pub const CONVERSATIONS_BY_ORG: &str = "conversations_org";
 pub const CONVERSATIONS_ORG_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS conversations_org ON conversations(org_uuid)";
 
@@ -112,9 +108,6 @@ pub const CONVERSATIONS_ORG_INDEX_DDL: &str =
 pub const CONVERSATIONS_BY_PROJECT_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS conversations_by_project \
      ON conversations (json_extract(payload, '$.project.uuid'))";
-
-pub const CONVERSATIONS_UPDATED_INDEX_DDL: &str =
-    "CREATE INDEX IF NOT EXISTS conversations_updated ON conversations(updated_at)";
 
 /// `cowork_sessions` — one row per Cowork task run in the cloud, keyed
 /// by its `cse_…` id: the session as `/v1/code/sessions` lists it. Held
@@ -129,6 +122,12 @@ pub struct CoworkSessionRow {
     pub last_event_at: Option<String>,
 }
 
+/// An org's Cowork tasks, which a complete listing of the org prunes.
+pub const COWORK_SESSIONS_BY_ORG: &str = "cowork_sessions_by_org";
+
+pub const COWORK_SESSIONS_BY_ORG_INDEX_DDL: &str =
+    "CREATE INDEX IF NOT EXISTS cowork_sessions_by_org ON cowork_sessions(org_uuid)";
+
 /// `cowork_events` — one row per event of a Cowork task's log, its id
 /// the `event_id`, written with its session: the log is read whole each
 /// time the session is owed, and an event it no longer has goes. Keyed
@@ -141,6 +140,13 @@ pub struct CoworkEventRow {
     pub session_id: String,
     pub sequence_num: Option<i64>,
 }
+
+/// A session's events, by the key `(session_id, id)`: SQLite names a
+/// table's key index `sqlite_autoindex_<table>_1`.
+pub const COWORK_EVENTS_OWNED_BY: OwnedBy<'static> = OwnedBy {
+    index: "sqlite_autoindex_cowork_events_1",
+    column: "session_id",
+};
 
 /// `claude_attachments` — N:M edge between one conversation's
 /// attachment slot and a `cas_objects` blob, written with the
@@ -187,6 +193,27 @@ pub const LADDER: &[Migration] = &[
         version: 3,
         name: "the remote media each stored conversation and Cowork task loads",
         apply: |conn| Box::pin(list_remote_media(conn)),
+    },
+    Migration {
+        version: 4,
+        name: "the indexes no statement reads are dropped",
+        apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
+    },
+];
+
+/// Rung 4.
+const UNREAD_INDEXES: [dr::Statement; 3] = [
+    dr::Statement {
+        what: "dropping projects_org",
+        sql: "DROP INDEX IF EXISTS projects_org",
+    },
+    dr::Statement {
+        what: "dropping project_docs_project",
+        sql: "DROP INDEX IF EXISTS project_docs_project",
+    },
+    dr::Statement {
+        what: "dropping conversations_updated",
+        sql: "DROP INDEX IF EXISTS conversations_updated",
     },
 ];
 
@@ -362,13 +389,11 @@ pub fn full_ddl() -> Vec<String> {
         ProjectRow::ddl(),
         ProjectDocRow::ddl(),
         PROJECT_DOCS_LISTINGS_DDL.to_string(),
-        PROJECTS_ORG_INDEX_DDL.to_string(),
-        PROJECT_DOCS_PROJECT_INDEX_DDL.to_string(),
         ConversationRow::ddl(),
         CONVERSATIONS_ORG_INDEX_DDL.to_string(),
-        CONVERSATIONS_UPDATED_INDEX_DDL.to_string(),
         CONVERSATIONS_BY_PROJECT_INDEX_DDL.to_string(),
         CoworkSessionRow::ddl(),
+        COWORK_SESSIONS_BY_ORG_INDEX_DDL.to_string(),
         CoworkEventRow::ddl(),
     ];
     out.extend(CoworkEventRow::index_ddls());

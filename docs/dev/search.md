@@ -4,7 +4,7 @@ For someone changing search: what a search does from the typed line to
 the rows shown, what it reads, how its SQL is kept fast, and how to
 measure it. The query language is in
 [`searching.md`](../user/searching.md); the columns searched are in
-[`grid_rows.md`](grid_rows.md). Where search is going is in two plans:
+[`datalib_nodes.md`](datalib_nodes.md). Where search is going is in two plans:
 [`documents_to_blocks.md`](plans/documents_to_blocks.md) §"How search
 works" and [`index_management.md`](plans/index_management.md).
 
@@ -15,7 +15,7 @@ works" and [`index_management.md`](plans/index_management.md).
 | the search box's grammar, with no table in it | `query/` (`datalib_query`) |
 | the keys a grid takes, the SQL they become, the repo that runs it | `unified_grid_and_search_index/` |
 | the keyword index, the chunks and the vectors | `search_index/` |
-| text to vectors | `embedder/` ([README](../../datalib/backend/embedder/README.md)) |
+| text and images to vectors | `embedder/` ([README](../../datalib/backend/embedder/README.md)) |
 | a request, from its query to its answer | `applets/src/unified_grid_and_search_index/` |
 | the writers | `etl/render/src/grid_index.rs` for the grid index, `search_index/src/store.rs` for the words in it, `datalib_step` for each source's `embed` |
 
@@ -31,36 +31,42 @@ source together. Neither is doltlite.
 **The grid index**, `unified_grid_and_search_index/db.sqlite`, written by
 the `unified_grid_and_search_index` step alone:
 
-- `grid_rows`: one wide row per thing the grid can show, each node of the
+- `datalib_nodes`: one wide row per thing the grid can show, each node of the
   tree among them, with its indexes.
 - `rows`: the same rows, narrow: each one's row id, uuid and document.
+  A uuid typed as it is keeps its row and its document's rows off
+  `rows`' own indexes, its unique `uuid` and `rows_by_doc`: no term
+  holds a row's own uuid, which is text no other row shares.
 - `terms`, `vals`, `names` and their full-text tables: who and what each
-  row names, for `from:`, `label:` and an id or address typed as it is.
+  row names, for `from:`, `label:` and an address or an upstream id
+  typed as it is.
 - `row_people`: each person a row's `people` names, with the name it
   showed beside them. A row's author is on the row itself
-  (`grid_rows.author`, `author_handle`), read through
-  `grid_rows_by_author`. The two together are what `names` is filled
+  (`datalib_nodes.author`, `author_handle`), read through
+  `nodes_by_author`. The two together are what `names` is filled
   from.
   `term_kinds` gives the word for each number in `terms.kind`
   (`SearchTermKind`), and `edge_kinds` the word for each in
   `edges.kind`. A number missing from `term_kinds` was given once and
-  retired, and is never given again: 5 was a name the row showed (its
-  channel, its account), which the nodes above the row now hold.
+  retired, and is never given again: 1 was the row's own uuid, which
+  `rows` holds, and 5 a name the row showed (its channel, its account),
+  which the nodes above the row now hold.
 - `search_fts`, `search_sections`, `search_documents`: the keyword index.
   One row per *piece* of a document, a message or a stretch of a page; the
   postings and where each piece falls, never the text.
-- `documents`, `filings`, `contact_records` and the rest of what
+- `documents`, `node_filings`, `contact_records` and the rest of what
   the grid shows.
 
 **The inference cache**, `search_index/inference_cache.sqlite`, written by
 each source's `embed` step, one at a time: where each chunk of a document
 falls, and the slot of each chunk's vector under the hash of the prompt
-the model was shown. The vectors are in `search_index/vectors.<n>.f16`
-beside it, unit length and in half precision. The applet maps that file
+the model was shown. The vectors are in a file per model beside it,
+`search_index/vectors.<model>.<n>.f16`, unit length and in half
+precision. The applet maps the pinned model's file
 read-only and holds only each chunk's slot, and a search reads the
 vectors it compares in the order they lie in the file
 ([`search_index/README.md`](../../datalib/backend/search_index/README.md)
-§"The vectors file").
+§"The vectors files").
 
 A reader requires the shape this build writes, checked inside each read
 ([`store_meta/README.md`](../../datalib/backend/store_meta/README.md)),
@@ -88,17 +94,76 @@ by uuid.
    parts of one thing, may hold the words between its pieces; a
    conversation's message must hold them itself.
 3. **Meaning ranks documents** (`meaning_ranking`), unless `semantic:off`:
-   the query is embedded and scored by cosine against every chunk vector
-   of the kept documents, down to the cutoff.
-4. **The two are fused** by reciprocal rank (`fuse`), one entry a document,
-   and cut at `RANK_DEPTH`.
+   the query is embedded once and scored by cosine against every chunk
+   vector of the kept documents, and separately against every picture
+   vector, each down to the one cutoff. The two are one ranking
+   (`nearest_first`): each document once, at the nearer of its text and
+   its pictures, so a document whose picture is nearer is placed at that
+   picture's row.
+4. **Words and meaning are fused** by weighted reciprocal rank (`fuse`),
+   words first, one entry a document, and cut at `RANK_DEPTH`
+   (§"How the rankings are fused").
 5. **Each document shown opens on one of its rows** (`land`): the
    message its hit named where the terms keep it, and it is quoted from
    that row's text.
 
 A part that fails costs that part and says so. The list and what the terms
-keep are cached under the query and the index's generation, so the next
-page slices what the first one ranked.
+keep are cached under the query and the grid index's commit, so the next
+page slices what the first one ranked; a list ranked by free text also
+under the inference cache's file as it was, so an `embed` or
+`embed_images` that files new vectors is read by the next search.
+
+**Ahead of any search**, `warm.rs` runs two searches by meaning (`warm
+up`, `from:me warm up`), so the model, every vector and where the
+messages of the documents `from:me` reaches start are held before a
+person asks. It runs them again when the index or the inference cache
+moves, at most once every `warm_every_minutes` of the applet's `params`
+(5 by default): an `embed` moves them every few seconds, and each run
+scores every vector twice.
+
+## How the rankings are fused
+
+A document scores, over the rankings it is in, the sum of
+`weight / (K + rank)`, with ranks from 1: the words' weight is 0.75,
+meaning's 1, and `K` is 5 (`FUSED_WEIGHT`). It is shown with the words'
+hit when the words found it, and a tie keeps the words' document first.
+
+Rank, not score, because the two scores are not on one scale: BM25 is
+unbounded and depends on the query's words, and EmbeddingGemma 2's
+cosines are bunched. On the library below, a description's own photo
+scored 0.67 to 0.83 against it, and a query about something else found
+its nearest photo at 0.68 at the median. A rank means the same whatever
+the model.
+
+The two numbers were chosen on a private set of about 600 queries against
+one real library (`scripts/search_eval.py run --modes 0 --rankings 1000`
+keeps every ranking of each query, so a fusion can be scored offline):
+three quarters of its targets to choose them, the rest to check them, and
+47 queries written without looking at what any model returned. Against
+the equal weights and `K` of 60 the search had before:
+
+| queries | before: MRR@10, found first | after |
+|---|---|---|
+| the held-out quarter, 162 | 0.44, 31% | 0.62, 49% |
+| written blind, 47 | 0.31, 15% | 0.63, 51% |
+| a picture's description, 21 | 0.74, 52% | 0.92, 86% |
+| in another language than the document, 56 | 0.22, 2% | 0.54, 41% |
+| a few of the document's own words, 130 | 0.49, 37% | 0.46, 30% |
+| words and a filter, 131 | 0.78, 69% | 0.75, 65% |
+
+The last two rows are the price: a document a few typed words were
+copied from now and then falls to second or third behind one that means
+them.
+
+Before, the top of each ranking scored `1/61` and a tie went to the words,
+so a question asked in other words than its answer lost to any document
+holding one of them; and with ranks counting so evenly, a long document
+that sat in both lists, far down each, beat the best match by meaning.
+Two things tried did no better on the held-out queries: fusing the
+scores themselves (BM25 over the query's best, plus the cosine above a
+floor) lost the questions in another language, whose cosines run low,
+and keeping pictures a ranking of their own, at any weight, traded the
+pictures' queries against everyone else's.
 
 ## The statements, and what each reads
 
@@ -115,7 +180,7 @@ Each takes its `WHERE` from `db::build_where`.
 `at:<node>` is looked at first: one statement asks which ways the node
 holds rows (`at_node::FACTS_SQL`), and the clause asks for those alone.
 
-**A search is fast while it reads index pages alone.** `grid_rows` is wide,
+**A search is fast while it reads index pages alone.** `datalib_nodes` is wide,
 and on a big library most of it is not in memory: fetching a row an index
 named can be a read from disk, and a search that fetches a few hundred
 thousand takes half a minute. Nearly every slow search we have found read
@@ -123,8 +188,8 @@ the table to test a second key.
 
 ### The indexes
 
-Declared on `GridRow` (`#[portable_table(index = …)]`), and made only in
-the grid index, not in the render stores that also hold a `grid_rows`.
+Declared on `DatalibNode` (`#[portable_table(index = …)]`), and made only in
+the grid index, not in the render stores that also hold a `datalib_nodes`.
 One is for the newest-first order, and one for each key the search bar
 filters on:
 
@@ -138,7 +203,7 @@ the key beside `source:` be too. A key whose one value many rows share
 (`kind`, `change`, and the place, the parent and the document `at:`,
 `channel:`, `project:`, `org:`, `account:`, `calendar:` and `subject:` read) ends in
 `source_id`; one whose
-value names one thing (`id`, `notion_page`) has few rows to read. Each is
+value names one thing (`id`) has few rows to read. Each is
 about 0.1 GB on a 1.2M-row index, `source_id` about 22 MB of it.
 
 A filter with no index (`email:`) and a negated key read
@@ -217,7 +282,7 @@ that changes one says which:
 It measures what a store holds when it runs, so two libraries plan one
 statement two ways ([`etl/README.md`](../../datalib/backend/etl/README.md)
 §"Indexes"), and it was measured to be wrong here. On a library of 1.2M
-rows in 21 sources it took 133 s over `grid_rows`, rated the
+rows in 21 sources it took 133 s over `datalib_nodes`, rated the
 `channel` column it then had at 64,760 rows a value against a source's 58,592, and so started at the
 source. The same plain statements, each given up at 30 s:
 
@@ -241,7 +306,7 @@ source. The same plain statements, each given up at 30 s:
    either order.
 4. Where one index is always right, name it (`INDEXED BY`).
 5. Find rows as a set of row ids first, and fetch last: every index ends in
-   the row id, so `rowid IN (SELECT rowid FROM grid_rows WHERE …)` costs
+   the row id, so `rowid IN (SELECT rowid FROM datalib_nodes WHERE …)` costs
    index pages.
 
 ## Measuring

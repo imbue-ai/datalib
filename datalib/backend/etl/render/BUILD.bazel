@@ -5,7 +5,7 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 #
 # This is the crate that knows `datalib_schema`. Keeping it out of
 # `//datalib/backend/etl` is the point — a downloader links that and
-# stops, so a `grid_rows` column moving does not rebuild it.
+# stops, so a `datalib_nodes` column moving does not rebuild it.
 rust_library(
     name = "datalib_etl_render",
     srcs = glob(
@@ -24,6 +24,7 @@ rust_library(
         "//datalib/backend/core:datalib_core",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/handle:datalib_handle",
+        "//datalib/backend/id:datalib_id",
         "//datalib/backend/photo_schema:datalib_photo_schema",
         "//datalib/backend/schema:datalib_schema",
         "//datalib/backend/search_index:datalib_search_index",

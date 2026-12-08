@@ -21,8 +21,8 @@ use datalib_etl::progress::Progress;
 use datalib_etl_render::grid_index::{build_grid_index, open_index, RenderedDocument};
 use datalib_etl_render::indexed_markdown::{blocking, IndexedMarkdownStore};
 use datalib_etl_render::processor::{Input, ReadScope, RenderCtx, RenderProcessor, Unparsed};
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::edges::EdgeRow;
-use datalib_schema::grid_rows::GridRow;
 use datalib_schema::providers::Provider;
 use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
@@ -376,7 +376,7 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedDocument {
         .rows
         .iter()
         .map(|(uuid, text)| {
-            GridRow::builder()
+            DatalibNode::builder()
                 .uuid(uuid)
                 .provider(Provider::Test)
                 .kind(datalib_schema::kinds::Kind::new("Synth"))
@@ -417,9 +417,9 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedDocument {
         front: Default::default(),
         edges,
         contact: None,
-        data_nodes: Vec::new(),
         filings: Vec::new(),
         photos: Vec::new(),
+        images: Vec::new(),
         problems: Vec::new(),
     }
 }
@@ -682,7 +682,7 @@ async fn index_docs(pool: &SqlitePool) -> BTreeMap<String, Doc> {
     for md in mds {
         let uuid: String = md.try_get(0).unwrap();
         let mut rows: Vec<(String, String)> =
-            test_sql!("SELECT uuid, preview FROM grid_rows WHERE document_uuid = ?")
+            test_sql!("SELECT uuid, preview FROM datalib_nodes WHERE document_uuid = ?")
                 .query()
                 .bind(&uuid)
                 .fetch_all(pool)

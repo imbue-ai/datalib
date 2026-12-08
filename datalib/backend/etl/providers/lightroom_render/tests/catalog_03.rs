@@ -153,7 +153,10 @@ async fn the_golden_gate_photo_says_what_the_catalog_holds() {
         .modified_at
         .as_deref()
         .is_some_and(|m| m.starts_with("2026-11-02")));
-    assert_eq!(row.latitude, Some(geo.latitude));
+    assert_eq!(
+        row.h3,
+        datalib_h3::locate(geo.latitude, geo.longitude).map(datalib_h3::stored)
+    );
     let places = terms(b, SearchTermKind::Place);
     assert!(places.contains(&"San Francisco".to_string()), "{places:?}");
     let located = row.h3.expect("a location");
@@ -165,16 +168,13 @@ async fn the_golden_gate_photo_says_what_the_catalog_holds() {
         let cell = datalib_h3::parse(&cell.cell).unwrap();
         assert!(datalib_h3::finest_range(cell).contains(&located));
     }
-    assert_eq!(
-        terms(b, SearchTermKind::Caption),
-        [p.caption.clone().unwrap()]
-    );
     assert!(terms(b, SearchTermKind::Label).contains(&"Landmarks".to_string()));
 
     match &p.pictures {
         Pictures::Lightroom { file_uuid, .. } => {
             assert_eq!(file_uuid, "90A53874-ACC1-45EE-A843-81BFFE893F0A")
         }
+        other => panic!("a Lightroom photo's pictures are Lightroom's: {other:?}"),
     }
     assert!(p
         .original
@@ -257,7 +257,7 @@ async fn a_photo_with_no_recorded_offset_uses_the_configured_zone() {
     assert!(hesse.problems.is_empty(), "{:?}", hesse.problems);
     assert_eq!(
         terms(hesse, SearchTermKind::TimeZone),
-        [photo::UNKNOWN_TIME_ZONE]
+        [datalib_etl_photo_common::problems::UNKNOWN_TIME_ZONE]
     );
 
     let configured = photos(Some("Europe/Berlin")).await;
@@ -292,7 +292,7 @@ async fn every_folder_is_keyed_by_its_catalog_id() {
         );
     }
     for image in catalog.images.values() {
-        let at = tree::of("lr", image, None).photo.parent_uuid;
+        let at = tree::of("lr", image, None).own.parent_uuid;
         assert!(
             folders.iter().any(|f| Some(&f.uuid) == at.as_ref()),
             "{} sits in no listed folder",

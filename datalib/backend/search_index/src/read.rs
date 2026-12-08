@@ -438,7 +438,7 @@ impl Reader {
         let (filed, have) = match &self.cache {
             Some((cache, _)) => {
                 let mut conn = cache.acquire().await?;
-                let filed = crate::chunked::read_filed(&mut conn, asked).await?;
+                let filed = crate::chunked::read_filed(&mut conn, model, asked).await?;
                 let mut hashes: Vec<&str> = filed
                     .values()
                     .flat_map(|(_, chunks)| chunks.iter().map(|c| c.hash.as_str()))
@@ -502,6 +502,27 @@ impl Reader {
         }
     }
 
+    /// Every picture `model` has a vector for, as [`Held`]: each document
+    /// with a picture embedded, one chunk a picture, the chunk covering
+    /// the picture's own row. A search scores them as it scores chunks.
+    pub async fn held_images(&self, model: &str) -> Result<Held> {
+        let Some((cache, cache_path)) = &self.cache else {
+            return Ok(Held::default());
+        };
+        let mut tries = 0;
+        loop {
+            let mut tx = cache.begin().await?;
+            let held = held_images_in(&mut tx, cache_path, model).await;
+            tx.rollback().await.ok();
+            match held {
+                Err(e) if e.downcast_ref::<GenerationGone>().is_some() && tries + 1 < TRIES => {
+                    tries += 1;
+                }
+                held => return held,
+            }
+        }
+    }
+
     async fn held_in(
         &self,
         conn: &mut SqliteConnection,
@@ -521,7 +542,7 @@ impl Reader {
         .fetch_optional(&mut *conn)
         .await
         .context("look for a cached vector")?;
-        let at = vector_file::read(&mut *conn).await?;
+        let at = vector_file::read(&mut *conn, model).await?;
         let (Some(_), Some(at)) = (any, at) else {
             return Ok(Held::default());
         };
@@ -534,7 +555,7 @@ impl Reader {
         }
         // A document's slots are in its generation of the file alone.
         let before = before.filter(|b| b.generation() == Some(at.generation));
-        let mapped = Arc::new(Mapped::open(cache_path, &at)?);
+        let mapped = Arc::new(Mapped::open(cache_path, model, &at)?);
         let docs: Vec<DocRow> = sql!(
             "search_index.read.list_documents_with_ids",
             "SELECT doc_id, document_uuid, source_id, text_hash_blake3, text_version \
@@ -544,7 +565,7 @@ impl Reader {
         .fetch_all(&self.index)
         .await
         .context("read the indexed documents")?;
-        let cut = crate::chunked::read_cut(&mut *conn).await?;
+        let cut = crate::chunked::read_cut(&mut *conn, model).await?;
         let unmoved = |row: &DocRow| {
             let d = before?.docs.get(&row.document_uuid)?;
             (d.source_id == row.source_id && d.key == row.key()).then_some(d)
@@ -615,10 +636,10 @@ impl Reader {
         let refs: Vec<&DocRow> = rows.iter().collect();
         let mut sections_of = self.sections_of(&refs, whole).await?;
         let mut filed = if whole {
-            crate::chunked::read_filed(&mut *conn, None).await?
+            crate::chunked::read_filed(&mut *conn, model, None).await?
         } else {
             let uuids: Vec<String> = rows.iter().map(|r| r.document_uuid.clone()).collect();
-            crate::chunked::read_filed(&mut *conn, Some(&uuids)).await?
+            crate::chunked::read_filed(&mut *conn, model, Some(&uuids)).await?
         };
         let mut building: Vec<Building> = Vec::with_capacity(rows.len());
         let mut filed_of: Vec<Vec<crate::FiledChunk>> = Vec::with_capacity(rows.len());
@@ -718,6 +739,63 @@ impl Reader {
         }
         Ok(out)
     }
+}
+
+/// [`Reader::held_images`] in one snapshot of the cache.
+async fn held_images_in(
+    conn: &mut SqliteConnection,
+    cache_path: &Path,
+    model: &str,
+) -> Result<Held> {
+    let Some(at) = vector_file::read(&mut *conn, model).await? else {
+        return Ok(Held::default());
+    };
+    let rows: Vec<(String, String, String, i64)> = sql!(
+        "search_index.read.list_embedded_images",
+        "SELECT i.document_uuid, i.source_id, i.node_uuid, v.slot \
+           FROM search_images i JOIN vectors v ON v.model = i.model AND v.hash = i.hash \
+          WHERE i.model = ? AND v.slot IS NOT NULL \
+          ORDER BY i.document_uuid, i.node_uuid"
+    )
+    .query_as()
+    .bind(model)
+    .fetch_all(&mut *conn)
+    .await
+    .context("read the embedded images")?;
+    let committed = at.slots;
+    let mut docs: BTreeMap<String, HeldDoc> = BTreeMap::new();
+    for (document_uuid, source_id, node_uuid, slot) in rows {
+        let slot = match u32::try_from(slot) {
+            Ok(s) if u64::from(s) < committed => s,
+            _ => bail!("the inference cache names slot {slot}, past the {committed} committed"),
+        };
+        let doc = docs
+            .entry(document_uuid.clone())
+            .or_insert_with(|| HeldDoc {
+                document_uuid,
+                source_id,
+                sections: Vec::new(),
+                chunks: Vec::new(),
+                slots: Vec::new(),
+                key: IndexKey::default(),
+                missing: Vec::new(),
+            });
+        let at = doc.sections.len() as i64;
+        doc.sections.push(Some(node_uuid));
+        doc.chunks.push(HeldChunk {
+            start: 0,
+            end: 0,
+            first_section: at,
+            last_section: at,
+        });
+        doc.slots.push(slot);
+    }
+    if docs.is_empty() {
+        return Ok(Held::default());
+    }
+    let mapped = Arc::new(Mapped::open(cache_path, model, &at)?);
+    let docs = docs.into_iter().map(|(k, d)| (k, Arc::new(d))).collect();
+    Ok(Held::new(at.dim, docs, mapped))
 }
 
 /// Whether a chunk's vector was found, and where: a vector of zeros is

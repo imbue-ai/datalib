@@ -13,7 +13,7 @@ use datalib_problems::{Outcome, Problem};
 use datalib_time::IsoOffsetTimestamp;
 
 use super::schema_raw::{
-    full_ddl, MarkdownAttachmentRow, MarkdownFileRow, MarkdownScanMetaRow, MARKDOWN_FILES,
+    full_ddl, MarkdownAttachmentRow, MarkdownFileRow, MarkdownScanMetaRow, LADDER, MARKDOWN_FILES,
 };
 use datalib_sql::sql;
 
@@ -21,7 +21,7 @@ pub fn db_path_for(raw_dir: &Path) -> PathBuf {
     datalib_etl::raw_layout::entities_db(raw_dir)
 }
 
-datalib_etl::raw_db!(pub RawDb: CasEntityStore, full_ddl());
+datalib_etl::raw_db!(pub RawDb: CasEntityStore, full_ddl(), LADDER);
 
 impl RawDb {
     /// Record where this scan ran. A root that did not move commits
@@ -150,8 +150,9 @@ impl RawDb {
         }))
     }
 
-    /// The path of every note and of every image, each in path order.
-    pub async fn paths(&self) -> Result<(Vec<String>, Vec<String>)> {
+    /// The path of every note, and of every image with the BLAKE3 its
+    /// bytes are kept under, each in path order.
+    pub async fn paths(&self) -> Result<(Vec<String>, Vec<(String, Option<String>)>)> {
         let notes = sql!(
             "markdown.list_note_paths",
             "SELECT id FROM markdown_files ORDER BY id"
@@ -162,10 +163,10 @@ impl RawDb {
         .context("read markdown_files' paths")?;
         let images = sql!(
             "markdown.list_image_paths",
-            "SELECT path FROM markdown_attachments INDEXED BY markdown_attachments_by_path
+            "SELECT path, blake3 FROM markdown_attachments INDEXED BY markdown_attachments_by_path
               ORDER BY path"
         )
-        .query_scalar()
+        .query_as()
         .fetch_all(self.pool())
         .await
         .context("read markdown_attachments' paths")?;

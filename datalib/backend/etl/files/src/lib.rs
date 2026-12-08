@@ -7,5 +7,6 @@ pub mod export_files;
 pub mod file_changes_scan;
 pub mod file_checkpoint;
 pub mod fingerprint_cache;
+pub mod folders;
 pub mod fswalk;
 pub mod read_stamp;

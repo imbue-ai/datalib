@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use datalib_etl::blob_cas::CasInsert;
+use datalib_etl::blob_cas::{CasEdgeRow as _, CasInsert};
 use datalib_etl::bulk::{bulk_upsert_entity_in_tx, bulk_upsert_in_tx};
 use datalib_etl::doltlite_raw::{record_object_error, record_object_skipped};
 use datalib_etl::download_problems::SkippedRecord;
@@ -169,8 +169,14 @@ pub async fn ingest(
             .filter_map(stem)
             .map(str::to_string)
             .collect();
-        let gone = prune::prune_scope(db.pool(), TABLE, &[], &present).await?;
-        prune::delete_owned(db.pool(), MapsPhotoFileRow::TABLE, "photo_id", &gone).await?;
+        let gone = prune::prune_scope(db.pool(), TABLE, prune::Scope::All, &present).await?;
+        prune::delete_owned(
+            db.pool(),
+            MapsPhotoFileRow::TABLE,
+            MapsPhotoFileRow::OWNED_BY,
+            &gone,
+        )
+        .await?;
         gone.len()
     } else {
         0

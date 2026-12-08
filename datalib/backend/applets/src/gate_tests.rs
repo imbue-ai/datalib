@@ -42,7 +42,11 @@ fn start(
     secret_file: &std::path::Path,
 ) -> (Running, PathBuf) {
     let bin = std::env::var("APPLET_BIN").expect("APPLET_BIN from the BUILD rule");
-    let params = serde_json::json!({ "tree": root.join("slack/render_markdown") });
+    // Each applet's own: the search applet refuses a key it does not take.
+    let params = match applet {
+        "slack" => serde_json::json!({ "tree": root.join("slack/render_markdown") }),
+        _ => serde_json::json!({}),
+    };
     let dir = tempfile::Builder::new()
         .prefix("datalib-")
         .tempdir_in("/tmp")

@@ -31,7 +31,8 @@ driver, the generators, and the tests over the result.
 
 `dev_tng` lays the corpus down as a library in a temporary directory
 and opens the app on it, with Picard's curated contacts, annotations and
-mutes ([`curated/`](curated/)) in its contacts and Annotations apps. Browsing, search,
+mutes ([`curated/`](curated/)) in its contacts and Annotations apps, and
+the `photos` applet, which draws the Photos library's pictures. Browsing, search,
 curating and syncing all work. The library is the synced corpus with
 every source's raw stores, in two kinds:
 
@@ -81,6 +82,9 @@ the same library, synced at image build
 - **Some images keep their own licence.** The photos on the contact
   cards are actors' photos from Wikimedia Commons, credited in
   [`carddav_tng/README.md`](../../datalib/backend/etl/providers/contacts/tests/fixtures/carddav_tng/README.md).
+  The Photos library's pictures are Library of Congress photographs
+  with no known restrictions, credited in
+  [`loc_photos/README.md`](loc_photos/README.md).
 
 ## How a fixture reaches the index
 
@@ -169,6 +173,7 @@ table is in `:ingested_tng`.
 | `signal` | `P/signal/tests/fixtures/signal_tng/tng.json` | spec → encrypted backup |
 | `whatsapp` | `P/whatsapp/tests/fixtures/whatsapp_tng/tng.json` | spec → encrypted backup |
 | `beeper` | `P/beeper/tests/fixtures/beeper_tng/` | SQL and media → a Beeper Texts directory |
+| `apple_photos` | `//datalib/backend/etl/providers/apple_photos:tng_library`, built by [`make_apple_photos_library.py`](make_apple_photos_library.py) | files: a Photos library, its database and the JPEGs Photos draws of its photos ([`loc_photos/`](loc_photos/)), which the `photos` applet shows |
 | `yolink` | `P/yolink/tests/fixtures/yolink_tng/tng.json` | spec → raw store; render only |
 
 These TNG fixtures are used by their own provider's tests and are not
@@ -182,7 +187,6 @@ in `:ingested_tng`:
 | `file_inventory` | `P/file_inventory/tests/fixtures/file_inventory_tng/` | a folder to list; `materialize_tng_root` also drops it into the root as `file_inventory_scan/` |
 | `email` | `//datalib/backend/etl/providers/email:tng_apple_mail` | an Apple Mail folder, built by [`make_apple_mail_folder.py`](make_apple_mail_folder.py) |
 | `apple_messages` | `//datalib/backend/etl/providers/apple_messages:tng_chat_db` | a Messages `chat.db`, built by [`make_apple_messages_db.py`](make_apple_messages_db.py) |
-| `apple_photos` | `//datalib/backend/etl/providers/apple_photos:tng_library` | a Photos library, built by [`make_apple_photos_library.py`](make_apple_photos_library.py) |
 | `lightroom` | `//datalib/backend/etl/sqlite_mirror:tng_catalog` | a Lightroom catalog, built by [`make_lightroom_catalog.py`](make_lightroom_catalog.py); also synced on its own as `:ingested_lightroom` (below) |
 
 One fixture is not TNG: `P/perseus/tests/fixtures/perseus_tiny/` is a
@@ -228,11 +232,34 @@ it name its index themselves. One source is synced this way:
 | `library.tar` | every source's raw stores, and the copies of the files the synced sources read |
 | `sql_scans.jsonl` | every statement the sync ran, and whether its plan walks a whole table or index, for `sql_scans_test` |
 
-Three more genrules build the search index over it, in steps that Bazel
+Four more genrules build the search index over it, in steps that Bazel
 can cache apart, because embedding is the slow one:
 `:ingested_tng_search_index` (`search_index.sqlite`,
-`search_prompts.tsv`), `:ingested_tng_vectors` (`vectors.tsv`) and
-`:ingested_tng_inference_cache` (`inference_cache.sqlite`).
+`search_prompts.tsv`), `:ingested_tng_vectors` (`vectors.tsv`),
+`:ingested_tng_inference_cache` (the text's vectors, in
+`text/inference_cache.sqlite`) and `:ingested_tng_pictures`
+(`inference_cache.sqlite`, with the pictures' vectors beside the
+text's).
+
+**The pictures' vectors are checked in**, in
+[`picture_vectors.tsv`](picture_vectors.tsv), one per picture of the
+fixture, keyed by the hash the `embed_images` step files it under.
+Embedding a picture takes seconds on a CPU, and `rendered.tar` changes
+on every build of the fixture (its stamps do), so
+`:ingested_tng_pictures` does not embed: it hands the step's own code
+the checked-in vectors in place of the model's
+(`datalib/backend/datalib_step/lib/tools/fixture_pictures.rs`). It
+fails, naming the command below, when a picture of the fixture has no
+vector in the file, when the file holds one for a picture the fixture
+no longer has, or when the file was embedded with another model than
+the one pinned. After changing a picture, or the pin:
+
+```sh
+bazelisk run //tests/fixtures:picture_vectors.update
+```
+
+`bazelisk test //tests/fixtures:picture_vectors_test` (manual) embeds
+them again and checks the file against what the model makes now.
 [`lay_tng_root.sh`](lay_tng_root.sh) puts all of it together into a
 data root. [`materialize_tng_root.sh`](materialize_tng_root.sh) runs it
 on the files in its runfiles, for `dev_tng`, the Playwright suite and
@@ -248,7 +275,7 @@ The render stores in `rendered.tar` are doltlite files, which stock
 ([`doltlite.md`](../../docs/dev/doltlite.md#getting-the-data-out-export-to-plain-sqlite)).
 
 **What is stable from build to build.** The rows are; the files are
-not. Dump `grid_rows`, `documents` and `edges` from two clean builds and
+not. Dump `datalib_nodes`, `documents` and `edges` from two clean builds and
 they match byte for byte. The files differ: the index gives itself a
 random id (`store_generation`) so a reader can tell a rebuilt index
 from the one it read, and doltlite stamps two of its own commits with
@@ -268,7 +295,7 @@ can agree by luck.
 | `:ingested_tng` itself | refuses to build if a store it ships holds a path under the folder the build ran in ([`check_build_paths.py`](check_build_paths.py)); `:check_build_paths_test` proves that check fails |
 | `:ingested_tng_test` | row counts and per-source coverage, over three syncs of one root: fresh, unchanged, and after a `reset` |
 | `:render_contract_test` | for every table of every source's raw store: change it, render incrementally and from scratch, and get the same result |
-| `//datalib/backend/unified_grid_and_search_index:unified_grid_and_search_index_tests` | `fixture_db_snapshot`, an insta snapshot of the index's rows; `fixture_terms_snapshot`, what each row answers to (`from:`, `to:`, `with:`, `label:`, `pictured:`, …), one snapshot per source, and the handles' names; `fixture_tree_snapshot`, each source's tree of containers and rows and what each row is also filed under, after checking that every parent is a row and `read_uuid`/`place_uuid` name the nearest container above. All three over `:ingested_tng`, the last two over `:ingested_lightroom` too |
+| `//datalib/backend/unified_grid_and_search_index:unified_grid_and_search_index_tests` | `fixture_db_snapshot`, an insta snapshot of the index's rows; `fixture_terms_snapshot`, what each row answers to (`from:`, `to:`, `with:`, `label:`, `pictured:`, …), one snapshot per source, and the handles' names; `fixture_tree_snapshot`, each source's tree of rows and what each row is also filed under, after checking that every parent is a row, `document_uuid` names the row's document and `place_uuid` the nearest place above. All three over `:ingested_tng`, the last two over `:ingested_lightroom` too |
 | `//datalib/backend/applets:applet_unittests` | `search_finds_itself_tests`: every row is found by each key's value, each search term, each pasted id and its rarest word; over `:ingested_lightroom`, by each key, term and pasted id, its caption as a phrase and its own H3 cell |
 | `//datalib/backend/datalib_step:step_tests` | `index_text`, the text search draws from each fixture document, as one snapshot per source |
 | each provider's own tests | its parse and render snapshots, over its own fixture |

@@ -1,5 +1,6 @@
 //! Beeper render stage.
 
+pub mod accounts;
 pub mod normalize;
 pub mod parse;
 pub mod people;

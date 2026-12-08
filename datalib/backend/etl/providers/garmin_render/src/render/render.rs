@@ -18,7 +18,7 @@ use datalib_etl_render::title::Title;
 use datalib_etl_timeseries_render::text::{iso, short_ts, stamp};
 use datalib_id::{entity_id_str, IdNamespace};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::grid_rows::GridRow;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::kinds::Kind;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
@@ -140,11 +140,11 @@ impl Out<'_> {
         kind: Kind,
         m_uuid: &str,
         (front, sections): (Front, Vec<Section>),
-        build_rows: impl FnOnce(&mut Vec<ProblemRow>) -> Vec<GridRow>,
+        build_rows: impl FnOnce(&mut Vec<ProblemRow>) -> Vec<DatalibNode>,
     ) -> Result<()> {
         let mut problems: Vec<ProblemRow> = Vec::new();
         let mut rows = build_rows(&mut problems);
-        let data_nodes = place(self.source_id, kind, m_uuid, &mut rows);
+        place(self.source_id, kind, m_uuid, &mut rows);
         (self.on_doc)(RenderedDocument {
             text_hash_blake3: None,
             document_uuid: m_uuid.to_string(),
@@ -159,38 +159,32 @@ impl Out<'_> {
             front,
             edges: Vec::new(),
             contact: None,
-            data_nodes,
             filings: Vec::new(),
             photos: Vec::new(),
+            images: Vec::new(),
             problems,
         })
         .with_context(|| format!("on_doc_complete {m_uuid}"))
     }
 }
 
-/// Makes the document a container at the top of the source, marked
-/// read together (`docs/dev/grid_rows.md`), and sets the `parent_uuid`
-/// and `read_uuid` of every other row it holds (a device, a day, a
-/// listing) to that container. The container is the one the
-/// document's own row describes.
-fn place(source_id: &str, kind: Kind, m_uuid: &str, rows: &mut [GridRow]) -> Vec<DataNodeRow> {
-    let Some(doc) = rows.iter().find(|r| r.uuid == m_uuid) else {
-        return Vec::new();
+/// Puts the document's own row at the top of the source, and every other
+/// row it holds (a device, a day, a listing) under that row.
+fn place(source_id: &str, kind: Kind, m_uuid: &str, rows: &mut [DatalibNode]) {
+    let Some(doc) = rows.iter_mut().find(|r| r.uuid == m_uuid) else {
+        return;
     };
     debug_assert_eq!(doc.kind, kind, "a document's node is its own row's kind");
-    let mut node = DataNodeRow::new(m_uuid, m_uuid, source_id, kind)
-        .named(doc.name.clone())
-        .read_together();
+    let mut node = DataNodeRow::new(m_uuid, source_id, kind).named(doc.name.clone());
     if let (Some(kind), Some(id)) = (&doc.upstream_entity_kind, &doc.upstream_id) {
         node = node.upstream(kind.clone(), id.clone(), doc.upstream_account.clone());
     }
+    doc.set_node(&node);
     let inside = Lineage::top().below(&node);
     for row in rows.iter_mut().filter(|r| r.uuid != m_uuid) {
         row.parent_uuid = inside.parent_uuid.clone();
-        row.read_uuid = inside.read_uuid.clone();
         row.place_uuid = inside.place_uuid.clone();
     }
-    vec![node]
 }
 
 /// Front matter, and the text every document opens with: the front
@@ -259,7 +253,7 @@ pub fn render_all(
     };
     let doc = render_markdown(parsed, source_id, &m_uuid);
     out.emit(crate::kinds::GARMIN_WEIGHT, &m_uuid, doc, |problems| {
-        build_grid_rows(parsed, source_id, &m_uuid, problems)
+        build_datalib_nodes(parsed, source_id, &m_uuid, problems)
     })?;
     progress.inc(1);
 
@@ -355,7 +349,7 @@ fn render_family(
         &m_uuid,
         whole((front, body)),
         |problems| {
-            GridRow::builder()
+            DatalibNode::builder()
                 .uuid(m_uuid.clone())
                 .provider(Provider::Garmin)
                 .kind(crate::kinds::GARMIN_METRICS)
@@ -416,7 +410,7 @@ fn render_daily_log(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resu
     let count = lines.len();
     let doc = (front, body.into_sections());
     out.emit(crate::kinds::GARMIN_DAILY_LOG, &m_uuid, doc, |problems| {
-        let mut rows: Vec<GridRow> = GridRow::builder()
+        let mut rows: Vec<DatalibNode> = DatalibNode::builder()
             .uuid(m_uuid.clone())
             .provider(Provider::Garmin)
             .kind(crate::kinds::GARMIN_DAILY_LOG)
@@ -440,7 +434,7 @@ fn render_daily_log(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resu
             text.extend(lead.as_deref());
             text.extend(by_family.iter().map(|(_, l)| l.as_str()));
             rows.extend(
-                GridRow::builder()
+                DatalibNode::builder()
                     .uuid(day_uuid(source_id, date))
                     .provider(Provider::Garmin)
                     .kind(crate::kinds::GARMIN_DAY)
@@ -484,7 +478,7 @@ fn render_activity(
         &m_uuid,
         whole((front, body)),
         |problems| {
-            GridRow::builder()
+            DatalibNode::builder()
                 .uuid(m_uuid.clone())
                 .provider(Provider::Garmin)
                 .kind(crate::kinds::GARMIN_ACTIVITY)
@@ -547,7 +541,7 @@ fn render_listings(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resul
     let count = lines.len();
     let doc = (front, body.into_sections());
     out.emit(crate::kinds::GARMIN_RECORDS, &m_uuid, doc, |problems| {
-        let mut rows: Vec<GridRow> = GridRow::builder()
+        let mut rows: Vec<DatalibNode> = DatalibNode::builder()
             .uuid(m_uuid.clone())
             .provider(Provider::Garmin)
             .kind(crate::kinds::GARMIN_RECORDS)
@@ -565,7 +559,7 @@ fn render_listings(out: &mut Out<'_>, parsed: &ParsedGarmin, who: &str) -> Resul
             .collect();
         for (idx, (item, row_kind, name, said)) in lines.iter().enumerate() {
             rows.extend(
-                GridRow::builder()
+                DatalibNode::builder()
                     .uuid(item_uuid(source_id, &item.id))
                     .provider(Provider::Garmin)
                     .kind(*row_kind)
@@ -697,12 +691,12 @@ fn render_store_section(out: &mut Pieces, parsed: &ParsedGarmin) {
 }
 
 /// One row for the page plus one per device.
-fn build_grid_rows(
+fn build_datalib_nodes(
     parsed: &ParsedGarmin,
     source_id: &str,
     m_uuid: &str,
     problems: &mut Vec<ProblemRow>,
-) -> Vec<GridRow> {
+) -> Vec<DatalibNode> {
     let title = page_title(parsed, source_id);
     let mut text = format!("{title}\n{} weigh-ins", parsed.weigh_ins.len());
     if let Some(w) = parsed.latest_weigh_in() {
@@ -713,7 +707,7 @@ fn build_grid_rows(
             short_ts(w.timestamp_gmt_ms)
         );
     }
-    let mut rows: Vec<GridRow> = GridRow::builder()
+    let mut rows: Vec<DatalibNode> = DatalibNode::builder()
         .uuid(m_uuid.to_string())
         .provider(Provider::Garmin)
         .kind(crate::kinds::GARMIN_WEIGHT)
@@ -742,7 +736,7 @@ fn build_grid_rows(
         .collect();
     for (idx, d) in parsed.devices.iter().enumerate() {
         rows.extend(
-            GridRow::builder()
+            DatalibNode::builder()
                 .uuid(device_uuid(source_id, &d.id))
                 .provider(Provider::Garmin)
                 .kind(crate::kinds::GARMIN_DEVICE)
@@ -836,7 +830,7 @@ mod tests {
     #[test]
     fn a_documents_other_rows_sit_in_it() {
         let row = |uuid: &str, doc: bool| {
-            GridRow::builder()
+            DatalibNode::builder()
                 .uuid(uuid.to_string())
                 .provider(Provider::Garmin)
                 .kind(datalib_schema::kinds::Kind::new("k"))
@@ -850,18 +844,15 @@ mod tests {
                 .unwrap()
         };
         let mut rows = vec![row("page", true), row("device", false)];
-        let data_nodes = place(
+        place(
             "garmin",
             datalib_schema::kinds::Kind::new("k"),
             "page",
             &mut rows,
         );
-        assert_eq!(data_nodes.len(), 1);
-        assert!(data_nodes[0].read_together && data_nodes[0].parent_uuid.is_none());
-        assert_eq!(data_nodes[0].upstream_id.as_deref(), Some("g"));
-        assert_eq!(rows[0].parent_uuid, None);
+        assert!(rows[0].parent_uuid.is_none());
+        assert_eq!(rows[0].upstream_id.as_deref(), Some("g"));
         assert_eq!(rows[1].parent_uuid.as_deref(), Some("page"));
-        assert_eq!(rows[1].read_uuid.as_deref(), Some("page"));
     }
 
     #[test]

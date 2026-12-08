@@ -608,7 +608,7 @@ fn home_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String
             };
             let source = |id: String| async {
                 datalib_sql::test_sql!(
-                    "SELECT 'the source ' || source_id FROM grid_rows WHERE source_id = ? LIMIT 1"
+                    "SELECT 'the source ' || source_id FROM datalib_nodes WHERE source_id = ? LIMIT 1"
                 )
                 .query_scalar::<String>()
                 .bind(id)
@@ -627,7 +627,7 @@ fn home_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String
                     source(group).await.map(|s| format!("{s}'s step {id}"))
                 }
                 Some(datalib_uri::Name::Photo { id }) => datalib_sql::test_sql!(
-                    "SELECT source_id || ' ' || kind FROM grid_rows WHERE uuid = ?"
+                    "SELECT source_id || ' ' || kind FROM datalib_nodes WHERE uuid = ?"
                 )
                 .query_scalar::<String>()
                 .bind(&id)
@@ -645,10 +645,10 @@ fn home_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String
                 Some(datalib_uri::Name::Node { id }) if labels.contains_key(&id) => {
                     Some(format!("the label {}", labels[&id]))
                 }
-                Some(datalib_uri::Name::Node { id } | datalib_uri::Name::Doc { page: id, .. }) => {
+                Some(datalib_uri::Name::Node { id }) => {
                     datalib_sql::test_sql!(
                         "SELECT source_id || ' ' || kind || ' ' || coalesce(name, '') \
-                     FROM grid_rows WHERE uuid = ? AND owner_uuid IS NOT NULL"
+                     FROM datalib_nodes WHERE uuid = ?"
                     )
                     .query_scalar::<String>()
                     .bind(&id)

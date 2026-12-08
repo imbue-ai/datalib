@@ -3,8 +3,7 @@
 //! stored in the grid index (`source_photos`); pictures are the source's
 //! own previews, looked up when asked, else the original when a browser
 //! can draw it, and the answer says which. It never reads a source's raw
-//! store. Where Lightroom keeps its previews:
-//! `etl/providers/lightroom/INGEST.md` § "The previews".
+//! store. Which previews a photo has, and where: `datalib_photo_pictures`.
 
 mod pictures;
 
@@ -21,14 +20,15 @@ use axum::{
     routing::get,
     Router,
 };
+use datalib_photo_pictures::{best_first, Drawn, Found, Lookup};
 use datalib_photo_schema::{NormalizedPhoto, Pictures};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
+use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 
 use datalib_sql::sql;
-use pictures::{Level, Size};
+use pictures::Size;
 
 const DATA_ROOT_ENV: &str = datalib_step_protocol::env::DATALIB_DAG_DATA_ROOT;
 const COMPONENT_JS: &str = include_str!("component.js");
@@ -190,7 +190,7 @@ async fn list(
     let rows = sql!(
         "applets.photos.list_photos_by_touched",
         "SELECT sp.photo_uuid, sp.photo_json FROM source_photos sp \
-           JOIN grid_rows g ON g.uuid = sp.photo_uuid \
+           JOIN datalib_nodes g ON g.uuid = sp.photo_uuid \
           WHERE ?1 IS NULL OR sp.source_id = ?1 \
           ORDER BY g.touched_at_utc DESC, sp.photo_uuid \
           LIMIT ?2 OFFSET ?3"
@@ -245,13 +245,22 @@ async fn one(
         .await
         .map_err(ours)?
         .ok_or_else(|| not_found(format!("no photo {uuid}")))?;
-    let render = current_render(&photo).await.map_err(ours)?;
+    let previews = match drawn_of(&photo).await.map_err(ours)? {
+        Some(drawn) => {
+            let long_edges: Vec<i64> = drawn.iter().filter_map(Drawn::long_edge).collect();
+            Some(if long_edges.is_empty() {
+                json!({})
+            } else {
+                json!({ "long_edges": long_edges })
+            })
+        }
+        None => None,
+    };
     let original = original_file(&photo).await;
     Ok(Json(json!({
         "photo": photo,
-        "previews": render.as_ref().map(|r| json!({
-            "long_edges": r.levels.iter().map(|l| l.long_edge).collect::<Vec<_>>(),
-        })),
+        "previews_by": previews_by(&photo.pictures),
+        "previews": previews,
         "original": original.as_ref().map(|(path, content_type)| json!({
             "path": path,
             "content_type": content_type,
@@ -262,119 +271,34 @@ async fn one(
 
 // ── The pictures ─────────────────────────────────────────────────────────
 
-struct Render {
-    dir: PathBuf,
-    uuid: String,
-    digest: String,
-    levels: Vec<Level>,
-    /// How to turn the stored pixels to show them, Lightroom's code.
-    orientation: Option<String>,
+/// The program whose previews a photo's pictures are, as a person knows it.
+fn previews_by(pictures: &Pictures) -> &'static str {
+    match pictures {
+        Pictures::Lightroom { .. } => "Lightroom",
+        Pictures::ApplePhotos { .. } => "Photos",
+    }
 }
 
-/// The render Lightroom's `previews.db` says is current for this photo,
-/// or `None` when there are no previews to read.
-async fn current_render(photo: &NormalizedPhoto) -> Result<Option<Render>> {
-    let Pictures::Lightroom {
-        catalog: Some(catalog),
-        image_id_local,
-        ..
-    } = &photo.pictures
-    else {
-        return Ok(None);
-    };
-    let Some(dir) = pictures::previews_dir(Path::new(catalog)) else {
-        return Ok(None);
-    };
-    let db = dir.join("previews.db");
-    if !db.exists() {
-        return Ok(None);
-    }
-    let opts = datalib_sqlite_open::file(&db)
-        .read_only(true)
-        .create_if_missing(false)
-        .busy_timeout(std::time::Duration::from_secs(2));
-    let pool = SqlitePoolOptions::new()
-        .max_connections(1)
-        .idle_timeout(None)
-        .max_lifetime(None)
-        .connect_with(opts)
-        .await
-        .with_context(|| format!("open {}", db.display()))?;
-    let read = async {
-        let entry = sql!(
-            "applets.photos.find_lightroom_cache_entry",
-            "SELECT CAST(uuid AS TEXT) AS uuid, CAST(digest AS TEXT) AS digest, \
-                    CAST(orientation AS TEXT) AS orientation \
-               FROM ImageCacheEntry WHERE CAST(imageId AS INTEGER) = ?"
-        )
-        .query()
-        .bind(image_id_local)
-        .fetch_optional(&pool)
-        .await
-        .context("read ImageCacheEntry")?;
-        let Some(entry) = entry else {
-            return Ok(None);
-        };
-        let (uuid, digest): (String, String) = (entry.get("uuid"), entry.get("digest"));
-        let orientation: Option<String> = entry.get("orientation");
-        let levels = sql!(
-            "applets.photos.list_lightroom_pyramid_levels",
-            "SELECT CAST(level AS INTEGER) AS level, \
-                    CAST(longDimension AS INTEGER) AS long_edge \
-               FROM PyramidLevel WHERE uuid = ? AND digest = ? ORDER BY level"
-        )
-        .query()
-        .bind(&uuid)
-        .bind(&digest)
-        .fetch_all(&pool)
-        .await
-        .context("read PyramidLevel")?
-        .into_iter()
-        .map(|r| Level {
-            level: r.get("level"),
-            long_edge: r.get("long_edge"),
-        })
-        .collect();
-        Ok::<_, anyhow::Error>(Some(Render {
-            dir: dir.clone(),
-            uuid,
-            digest,
-            levels,
-            orientation,
-        }))
-    }
-    .await;
-    pool.close().await;
-    read
-}
-
-/// One size of a render: the loose JPEG of a newer catalog, else the
-/// level inside an older catalog's `.lrprev`.
-async fn preview_bytes(render: &Render, level: Level) -> Result<Option<Vec<u8>>> {
-    if let Some(path) =
-        pictures::loose_file(&render.dir, &render.uuid, &render.digest, level.long_edge)
-    {
-        if let Ok(bytes) = tokio::fs::read(&path).await {
-            return Ok(Some(bytes));
-        }
-    }
-    let Some(path) = pictures::lrprev_file(&render.dir, &render.uuid, &render.digest) else {
-        return Ok(None);
-    };
-    match tokio::fs::read(&path).await {
-        Ok(bytes) => Ok(pictures::lrprev_level(&bytes, level.level).map(<[u8]>::to_vec)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e).with_context(|| format!("read {}", path.display())),
-    }
+/// The pictures its app drew of `photo` that are on this computer;
+/// `None` for none.
+async fn drawn_of(photo: &NormalizedPhoto) -> Result<Option<Vec<Drawn>>> {
+    let found = Found::of_one(&photo.pictures).await?;
+    Ok(match found.lookup(&photo.pictures) {
+        Lookup::Drawn(drawn) => Some(drawn),
+        Lookup::Missing(_) | Lookup::Unreachable => None,
+    })
 }
 
 /// The original that is on disk, with the type its bytes say.
 async fn original_file(photo: &NormalizedPhoto) -> Option<(PathBuf, Option<&'static str>)> {
-    let Pictures::Lightroom { catalog, .. } = &photo.pictures;
+    let catalog = match &photo.pictures {
+        Pictures::Lightroom { catalog, .. } => catalog.as_deref(),
+        Pictures::ApplePhotos { .. } => None,
+    };
     let candidates = pictures::original_candidates(
         photo.original.absolute.as_deref(),
         photo.original.relative_to_catalog.as_deref(),
-        catalog.as_deref().map(Path::new),
+        catalog.map(Path::new),
     );
     for path in candidates {
         if let Ok(mut file) = tokio::fs::File::open(&path).await {
@@ -402,26 +326,28 @@ async fn image(
         .await
         .map_err(ours)?
         .ok_or_else(|| not_found(format!("no photo {uuid}")))?;
-    if let Some(render) = current_render(&photo).await.map_err(ours)? {
-        if let Some(level) = pictures::pick(&render.levels, q.size) {
-            if let Some(bytes) = preview_bytes(&render, level).await.map_err(ours)? {
-                let code = render.orientation.as_deref().unwrap_or("AB");
-                let etag = format!("\"{}-{}-{code}\"", render.digest, level.long_edge);
-                let bytes = turned(bytes, code, &uuid);
-                return Ok(picture(bytes, "preview", &etag, &headers));
+    let drawn = drawn_of(&photo).await.map_err(ours)?.unwrap_or_default();
+    for at in best_first(&drawn, q.size.long_edge()) {
+        // A full view of an unedited photo is its original, before a
+        // smaller picture of it.
+        if q.size == Size::Full && !at.as_shown() {
+            if let Some((path, Some(ct))) = original_file(&photo).await {
+                if ct.starts_with("image/") && pictures::drawable(ct) {
+                    return whole_original(&path, &headers).await;
+                }
             }
         }
+        if let Some(bytes) = at.bytes().await.map_err(ours)? {
+            let etag = format!("\"{}\"", at.words());
+            let bytes = turned(bytes, at, &uuid);
+            return Ok(picture(bytes, "preview", &etag, &headers));
+        }
     }
-    let why_no_preview = "Lightroom has no preview of it";
+    let why_no_preview = format!("{} has no preview of it", previews_by(&photo.pictures));
     match original_file(&photo).await {
         Some((path, Some(ct))) if ct.starts_with("image/") && pictures::drawable(ct) => {
             tracing::warn!(photo = %uuid, path = %path.display(), "no preview; serving the original");
-            let bytes = tokio::fs::read(&path)
-                .await
-                .with_context(|| format!("read {}", path.display()))
-                .map_err(ours)?;
-            let etag = format!("\"{}\"", blake3_hex(&bytes));
-            Ok(picture(bytes, "original", &etag, &headers))
+            whole_original(&path, &headers).await
         }
         Some((path, ct)) => Err(not_found(format!(
             "{why_no_preview}, and its original {} is {}, which a browser does not draw",
@@ -434,11 +360,26 @@ async fn image(
     }
 }
 
-/// A preview as Lightroom shows it: its stored pixels, told how to turn.
-fn turned(bytes: Vec<u8>, code: &str, uuid: &str) -> Vec<u8> {
-    let Some(orientation) = pictures::exif_orientation(code) else {
-        tracing::warn!(photo = %uuid, code, "unknown Lightroom orientation; serving the preview unturned");
-        return bytes;
+/// An original drawn whole, as a picture.
+async fn whole_original(path: &Path, headers: &HeaderMap) -> Result<Response, ApiError> {
+    let bytes = tokio::fs::read(path)
+        .await
+        .with_context(|| format!("read {}", path.display()))
+        .map_err(ours)?;
+    let etag = format!("\"{}\"", blake3_hex(&bytes));
+    Ok(picture(bytes, "original", &etag, headers))
+}
+
+/// A picture as its app shows it: its stored pixels, told how to turn
+/// where the app says so apart from them (Lightroom).
+fn turned(bytes: Vec<u8>, drawn: &Drawn, uuid: &str) -> Vec<u8> {
+    let orientation = match drawn.orientation() {
+        Ok(Some(orientation)) => orientation,
+        Ok(None) => return bytes,
+        Err(why) => {
+            tracing::warn!(photo = %uuid, why, "serving the preview unturned");
+            return bytes;
+        }
     };
     if orientation == 1 {
         return bytes;
@@ -446,7 +387,7 @@ fn turned(bytes: Vec<u8>, code: &str, uuid: &str) -> Vec<u8> {
     match pictures::with_orientation(&bytes, orientation) {
         Some(out) => out,
         None => {
-            tracing::warn!(photo = %uuid, code, "preview is not a JPEG this can turn; serving it unturned");
+            tracing::warn!(photo = %uuid, orientation, "preview is not a JPEG this can turn; serving it unturned");
             bytes
         }
     }
@@ -583,6 +524,7 @@ mod tests {
             exposure: Exposure::default(),
             rating: None,
             pick: None,
+            favorite: false,
             color_label: None,
             keywords: Vec::new(),
             people: Vec::new(),
@@ -619,7 +561,7 @@ mod tests {
             .await
             .unwrap();
         test_sql!(
-            "INSERT INTO grid_rows (uuid, provider, kind, source_label, \
+            "INSERT INTO datalib_nodes (uuid, provider, kind, source_label, \
      sort_key, preview, body_hash_blake3, is_document, touched_at_utc) \
      VALUES (?1, 'lightroom', 'Photo', 'Lightroom', ?1, '', '', 0, ?2)"
         )
@@ -665,5 +607,77 @@ mod tests {
                 assert!(msg.contains("holodeck-3"), "{msg}");
             }
         }
+    }
+
+    /// An Apple Photos photo is drawn from the pictures Photos keeps in
+    /// its library: a thumbnail from the small one, a full view from the
+    /// original, and either from Photos' drawing of an edit once there is
+    /// one.
+    #[tokio::test]
+    async fn an_apple_photos_photo_is_drawn_from_its_library() {
+        let root = tempfile::tempdir().unwrap();
+        let library = root.path().join("Tng.photoslibrary");
+        let file = |rel: &str, bytes: &[u8]| {
+            let path = library.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, bytes).unwrap();
+        };
+        let jpeg = |what: &str| [&[0xFF, 0xD8, 0xFF][..], what.as_bytes()].concat();
+        file("originals/1/1A2B.jpeg", &jpeg("original"));
+        file(
+            "resources/derivatives/masters/1/1A2B_4_5005_c.jpeg",
+            &jpeg("small"),
+        );
+        let photo = NormalizedPhoto {
+            source_id: "ap".into(),
+            original: datalib_photo_schema::Original {
+                absolute: Some(library.join("originals/1/1A2B.jpeg").display().to_string()),
+                relative_to_catalog: None,
+            },
+            pictures: Pictures::ApplePhotos {
+                library: Some(library.display().to_string()),
+                directory: "1".into(),
+                uuid: "1A2B".into(),
+            },
+            ..ten_forward()
+        };
+        let json = serde_json::to_string(&photo).unwrap();
+        index_photo(root.path(), "ten-forward", &json, "2369-04-01T00:00:00Z").await;
+
+        let state = || State(Arc::new(root.path().to_path_buf()));
+        let drawn = |size: Size| async move {
+            let Ok(response) = image(
+                state(),
+                UrlPath("ten-forward".to_string()),
+                Query(ImageQuery { size }),
+                HeaderMap::new(),
+            )
+            .await
+            else {
+                panic!("no picture at {size:?}");
+            };
+            let from = response.headers()[IMAGE_FROM].to_str().unwrap().to_string();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            (from, String::from_utf8_lossy(&body[3..]).into_owned())
+        };
+        assert_eq!(drawn(Size::Thumb).await, ("preview".into(), "small".into()));
+        assert_eq!(
+            drawn(Size::Full).await,
+            ("original".into(), "original".into())
+        );
+        let Ok(Json(one_body)) = one(state(), UrlPath("ten-forward".to_string())).await else {
+            panic!("no photo");
+        };
+        assert_eq!(one_body["previews_by"], "Photos");
+        assert!(!one_body["previews"].is_null(), "{one_body}");
+
+        file("resources/derivatives/1/1A2B_1_105_c.jpeg", &jpeg("edited"));
+        assert_eq!(
+            drawn(Size::Thumb).await,
+            ("preview".into(), "edited".into())
+        );
+        assert_eq!(drawn(Size::Full).await, ("preview".into(), "edited".into()));
     }
 }

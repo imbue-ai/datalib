@@ -66,7 +66,9 @@ async fn main() -> Result<()> {
                 cut.len()
             );
         }
-        cache.file_chunks(&cut).await?;
+        cache
+            .file_chunks(&datalib_search_index::model_key(), &cut)
+            .await?;
     }
     cache.close().await;
     index.close().await;

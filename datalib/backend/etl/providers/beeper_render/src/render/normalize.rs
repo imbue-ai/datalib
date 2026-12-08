@@ -1,7 +1,7 @@
 //! Beeper's parsed render units, in the shape `chat-common` renders.
 //!
 //! Beeper bridges many upstreams, so its chats are grouped by network:
-//! one `RenderProfile` per network, because the `grid_rows` taxonomy is
+//! one `RenderProfile` per network, because the `datalib_nodes` taxonomy is
 //! per-network too ("Signal Chat", "Google Chat Message") and so is the
 //! composite `source_label`.
 
@@ -41,6 +41,7 @@ pub struct Unrendered {
 pub fn to_networks(parsed: &ParsedBeeper, source_id: &str) -> (Vec<NetworkChats>, Vec<Unrendered>) {
     let mut by_network: BTreeMap<String, Vec<NormalizedChat>> = BTreeMap::new();
     let mut unrendered = Vec::new();
+    let accounts = super::accounts::names(parsed.rooms.values());
 
     for doc in &parsed.docs {
         // The parser fills the room map from the same store, so this
@@ -66,7 +67,7 @@ pub fn to_networks(parsed: &ParsedBeeper, source_id: &str) -> (Vec<NetworkChats>
         by_network
             .entry(room.network.clone())
             .or_default()
-            .push(to_chat(source_id, room, people, doc, inputs));
+            .push(to_chat(source_id, room, people, doc, inputs, &accounts));
     }
 
     let networks = by_network
@@ -114,6 +115,7 @@ fn to_chat(
     people: &[Person],
     doc: &DocRenderUnit,
     inputs: &Inputs,
+    accounts: &BTreeMap<String, String>,
 ) -> NormalizedChat {
     let uuid_of: HashMap<&str, String> = doc
         .messages
@@ -178,7 +180,12 @@ fn to_chat(
         account_handles: Vec::new(),
         inputs: inputs.declared(),
         id: bundle_key(doc),
-        containers: Vec::new(),
+        containers: room
+            .account_id
+            .as_deref()
+            .and_then(|a| Some(super::accounts::node(source_id, a, accounts.get(a)?)))
+            .into_iter()
+            .collect(),
         filed_under: Vec::new(),
         chat_uuid: ids::room(source_id, &room.native_room_id).uuid,
         display,
@@ -326,6 +333,7 @@ fn to_reaction(source_id: &str, r: &Event) -> NormalizedReaction {
         },
         reactor_display: r.sender_label.clone().unwrap_or_else(|| "?".into()),
         emoji: r.reaction_emoji.clone().unwrap_or_else(|| "?".into()),
+        image: None,
         date_ms: Some(r.timestamp_ms),
         source_ref: Some(UpstreamRef::new(ids::KIND_EVENT, r.native_event_id.clone())),
     }

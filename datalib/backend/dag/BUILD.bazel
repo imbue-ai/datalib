@@ -84,7 +84,7 @@ rust_binary(
     edition = "2021",
     # Must match [package].version in datalib/backend/Cargo.toml;
     # //datalib/backend:version_consistency_test asserts that.
-    version = "0.59.0",
+    version = "0.60.0",
     # Stamp STABLE_GIT_DESCRIBE into `datalib-pipeline --version` (release.yml
     # smoke-tests that the published tarball reports the tag). `stamp = -1`
     # defers to the --stamp flag (on under --config=release); day-to-day
@@ -263,6 +263,7 @@ rust_test(
         "//datalib/backend:bin",
         "//tests/fixtures:sample_library",
         "@sample_library_0_59_0//file",
+        "@sample_library_0_60_0//file",
     ],
     edition = "2021",
     env = {
@@ -270,10 +271,12 @@ rust_test(
         "SAMPLES": " ".join([
             "this_build=$(rlocationpath //tests/fixtures:sample_library)",
             "0.59.0=$(rlocationpath @sample_library_0_59_0//file)",
+            "0.60.0=$(rlocationpath @sample_library_0_60_0//file)",
         ]),
     },
     deps = [
         "//datalib/backend/store_diff:datalib_store_diff",
+        "//datalib/backend/store_meta:datalib_store_meta",
         "@datalib_crates//:runfiles",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",

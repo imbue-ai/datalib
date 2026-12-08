@@ -132,7 +132,7 @@ describe("withLabels", () => {
         label_role: "real",
         value: 0,
       }),
-      label({ annotation_uuid: "a3", target: "datalib:doc/7d000000-0000-4000-8000-000000000001" }),
+      label({ annotation_uuid: "a3", target: "datalib:node/7d000000-0000-4000-8000-000000000001" }),
     ]);
     expect(got).toHaveLength(2);
     expect(got[0].labels).toEqual([{ label: "Bridge crew", applies: true }]);

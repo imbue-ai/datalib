@@ -10,6 +10,9 @@ use datalib_etl::processor::{DataProcessor, PlanContext, RunCtx};
 use datalib_etl_slack_config::{Scope, SlackApiSync, SlackConfig};
 use datalib_etl_web::http::LatchkeySettings;
 use datalib_etl_web::owed_files::SizeLimit;
+use datalib_etl_web::remote_media::{self, Options};
+
+use crate::ingest::schema_raw::CustomEmojiImageRow;
 
 use crate::ingest;
 
@@ -87,9 +90,10 @@ impl DataProcessor for SlackIngest {
             );
             db.attach_event_tape(tape);
         }
-        ctx.run_store(pool, Some(cas_pool), |sealer| async {
+        let store = db.clone();
+        ctx.run_store(pool, Some(cas_pool), |sealer| async move {
             let s = ingest::fetch(ingest::FetchOptions {
-                sealer: Some(sealer),
+                sealer: Some(sealer.clone()),
                 db,
                 channels: self.sync.channels.clone(),
                 since,
@@ -108,6 +112,7 @@ impl DataProcessor for SlackIngest {
                 members_only: !self.sync.all_channels && self.sync.channels.is_none(),
                 archived: self.sync.archived,
                 media: self.sync.media,
+                custom_emoji: self.sync.custom_emoji,
                 dms: self.sync.dms,
                 dm_conversations: self.sync.dm_conversations.clone(),
                 size_limit: SizeLimit {
@@ -129,6 +134,19 @@ impl DataProcessor for SlackIngest {
                 control: ctx.control.clone(),
             })
             .await?;
+            // The images of the custom emoji the listing named. Not held
+            // to `media`: an emoji is part of how a message reads, and
+            // each image is fetched once.
+            let emoji = if self.sync.custom_emoji {
+                remote_media::fetch_own::<CustomEmojiImageRow>(
+                    Options::of_run(store.pool(), store.cas(), ctx, &[], Some(&sealer))?,
+                    &ingest::emoji::Images,
+                )
+                .await?
+                .line_of("emoji")
+            } else {
+                "emoji(off)".to_string()
+            };
             let media = s
                 .media
                 .iter()
@@ -136,8 +154,8 @@ impl DataProcessor for SlackIngest {
                 .collect::<Vec<_>>()
                 .join(" ");
             Ok(format!(
-                "msgs={} replies={} pruned={} media[{}]",
-                s.messages, s.replies, s.pruned, media
+                "msgs={} replies={} pruned={} media[{}] {}",
+                s.messages, s.replies, s.pruned, media, emoji
             ))
         })
         .await

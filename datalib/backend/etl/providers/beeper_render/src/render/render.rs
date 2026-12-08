@@ -4,7 +4,7 @@
 //! `datalib_etl_chat_common`. What is here is the stage plumbing: it
 //! loads each render unit's attachment bytes out of the blob CAS a batch
 //! at a time, and calls chat-common once per bridged network, because
-//! the `grid_rows` taxonomy and the `source_label` are per-network.
+//! the `datalib_nodes` taxonomy and the `source_label` are per-network.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -46,7 +46,8 @@ use super::parse::{DocRenderUnit, ParsedBeeper};
 ///      `People`, with their avatar, and a chat carries no copy of who
 ///      is in it.
 /// v14: each chat's render unit is its raw key, not its document uuid.
-pub const RENDER_VERSION: u32 = 14;
+/// v15: each bridged account is a place, and a chat sits in its account.
+pub const RENDER_VERSION: u32 = 15;
 
 #[derive(Debug, Default, Clone)]
 pub struct RenderSummary {

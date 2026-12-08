@@ -2,7 +2,7 @@
 // as the `renderer_version` that produced it and the hash of its text.
 // What the grid shows of a document (its kind, title, times, provider,
 // item count) is on its own grid row, the one with `is_document = 1`;
-// `grid_rows.document_uuid` points here, and many rows share a document.
+// `datalib_nodes.document_uuid` points here, and many rows share a document.
 
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
@@ -17,9 +17,8 @@ pub struct DocumentRow {
     /// Stable identifier for one rendered document. For providers
     /// whose native id maps 1:1 to a rendered document (a Claude
     /// conversation's uuid, a Notion page's id) we reuse it verbatim; for
-    /// sharded renders (Beeper per-period documents) or ts-keyed providers
-    /// (Slack threads) we synthesize a UUIDv5 from the canonical tuple
-    /// `grid_rows.uuid` uses. Must be deterministic so re-ingest is
+    /// ts-keyed providers (Slack threads) we synthesize a UUIDv5 from the canonical tuple
+    /// `datalib_nodes.uuid` uses. Must be deterministic so re-ingest is
     /// idempotent.
     #[col(sql = "VARCHAR(96)")]
     pub document_uuid: String,

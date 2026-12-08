@@ -226,7 +226,6 @@ pub struct EmailRow {
     pub id_and_payload: WirePayload,
     pub account_id: String,
     pub thread_id: String,
-    pub blob_id: String,
     pub message_id: Option<String>,
     pub in_reply_to: Option<String>,
     pub references_header: Option<String>,
@@ -259,7 +258,7 @@ impl EmailRow {
             .map(str::to_string);
         let envelope = without_what_the_row_keeps_elsewhere(envelope)?;
         let id = envelope.get("id")?.as_str()?.to_string();
-        let blob_id = envelope.get("blobId")?.as_str()?.to_string();
+        envelope.get("blobId")?.as_str()?;
         let thread_id = envelope.get("threadId")?.as_str()?.to_string();
         let message_id = first_str(envelope.get("messageId"));
         let in_reply_to = first_str(envelope.get("inReplyTo"));
@@ -319,7 +318,6 @@ impl EmailRow {
             },
             account_id: account_id.to_string(),
             thread_id,
-            blob_id,
             message_id,
             in_reply_to,
             references_header,
@@ -489,12 +487,11 @@ impl EmailKeywordRow {
 
 // ── CAS edge ────────────────────────────────────────────────────────
 
-/// `email_blobs` — CAS edge from an email to its `.eml` bytes. One
-/// row per `(email_id, blob_id)`; `blake3` is NULL until the blob
-/// download pass stores the bytes and backfills the hash. Carrying
-/// the hash here rather than on `emails` keeps the envelope table
-/// single-writer. The universal `(ref, blake3)` index supports the
-/// "have we stored this `.eml`?" skip-check and render's
+/// `email_blobs` — CAS edge from an email to its `.eml` bytes: one row
+/// per email, for the `blobId` its payload names, the last `.eml` written
+/// for it. `blake3` is NULL until the blob download pass stores the bytes
+/// and backfills the hash. The universal `(ref, blake3)` index supports
+/// the "have we stored this `.eml`?" skip-check and render's
 /// `blob_id IN (…) AND blake3 IS NOT NULL` projection.
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "email_blobs")]
@@ -656,6 +653,55 @@ pub const LADDER: &[Migration] = &[
             })
         },
     },
+    Migration {
+        version: 13,
+        name: "an email keeps one .eml edge, and its blob id is its payload's",
+        apply: |conn| Box::pin(keep_one_eml_edge_per_email(conn)),
+    },
+    Migration {
+        version: 14,
+        name: "every mbox is read again, to keep its labels out of the stored .eml",
+        apply: |conn| Box::pin(forget_mbox_read_stamps(conn)),
+    },
+];
+
+/// The edge an email's `blob_id` named is its `.eml`; one a relabel left
+/// behind goes, with its sidecar row and its problems. The column goes
+/// after it: the payload's `blobId` says the same.
+async fn keep_one_eml_edge_per_email(conn: &mut SqliteConnection) -> anyhow::Result<()> {
+    sql!(
+        "email.migrate_one_eml_edge.delete_problems",
+        "DELETE FROM problems
+          WHERE scope_kind = ?
+            AND scope_key IN (SELECT 'email_blobs:' || b.id FROM email_blobs b
+                                JOIN emails e ON e.id = b.email_id
+                               WHERE b.blob_id != e.blob_id)"
+    )
+    .query()
+    .bind(datalib_problems::ScopeKind::Entity.as_str())
+    .execute(&mut *conn)
+    .await?;
+    dr::run_statements(&mut *conn, &ONE_EML_EDGE_PER_EMAIL).await?;
+    Ok(())
+}
+
+const ONE_EML_EDGE_PER_EMAIL: [dr::Statement; 3] = [
+    dr::Statement {
+        what: "deleting the sidecar rows of the .eml edges an email no longer names",
+        sql: "DELETE FROM email_blobs_bookkeeping
+       WHERE id IN (SELECT b.id FROM email_blobs b JOIN emails e ON e.id = b.email_id
+                     WHERE b.blob_id != e.blob_id)",
+    },
+    dr::Statement {
+        what: "deleting the .eml edges an email no longer names",
+        sql: "DELETE FROM email_blobs
+       WHERE id IN (SELECT b.id FROM email_blobs b JOIN emails e ON e.id = b.email_id
+                     WHERE b.blob_id != e.blob_id)",
+    },
+    dr::Statement {
+        what: "dropping emails.blob_id",
+        sql: "ALTER TABLE emails DROP COLUMN blob_id",
+    },
 ];
 
 /// Made here rather than left to the DDL, which would clear every
@@ -693,12 +739,23 @@ async fn add_muted_to_read_marks(conn: &mut SqliteConnection) -> anyhow::Result<
         .await?;
     }
     dr::run_statements(&mut *conn, &MUTED_INTO_READ_MARKS).await?;
-    let has_stamps: bool = sql!("email.migrate_muted.has_ingested_files", "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ingested_files')").query_scalar()
+    forget_mbox_read_stamps(conn).await
+}
+
+/// The next run reads every mbox through again. The ladder runs before an
+/// open adds the tables the shape declares, so a store from before the
+/// stamps' table was in it has none to forget.
+async fn forget_mbox_read_stamps(conn: &mut SqliteConnection) -> anyhow::Result<()> {
+    let has_stamps: bool = sql!(
+        "email.migrate.has_ingested_files",
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ingested_files')"
+    )
+    .query_scalar()
     .fetch_one(&mut *conn)
     .await?;
     if has_stamps {
         sql!(
-            "email.migrate_muted.forget_read_scope_stamps",
+            "email.migrate.forget_mbox_read_stamps",
             "DELETE FROM ingested_files WHERE scope = ?"
         )
         .query()

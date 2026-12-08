@@ -578,7 +578,6 @@ emails
     payload
     account_id
     thread_id
-    blob_id
     message_id
     in_reply_to
     references_header
@@ -1689,6 +1688,34 @@ coverage_checked
     scope
     checked_at_utc
     tz_offset
+custom_emoji
+    id
+    payload
+    url
+    alias_for
+custom_emoji_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
+custom_emoji_images
+    id
+    name
+    url
+    blake3
+custom_emoji_images_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
 involving
     id
     payload
@@ -2093,6 +2120,9 @@ garmin_items_bookkeeping
     volatile_payload
     tz_offset
     held_version
+garmin_kept_values
+    name
+    value
 garmin_weigh_ins
     id
     payload
@@ -2148,23 +2178,7 @@ media_blobs_bookkeeping
     held_version
 
 == unified_grid_and_search_index/grid ==
-documents
-    document_uuid
-    source_id
-    upstream_cursor
-    renderer_version
-    render_unit_key
-    text_hash_blake3
-    front
-edges
-    edge_uuid
-    src_document_uuid
-    src_anchor_uuid
-    dst_document_uuid
-    dst_anchor_uuid
-    label
-    kind
-grid_rows
+datalib_nodes
     uuid
     provider
     kind
@@ -2183,19 +2197,15 @@ grid_rows
     name
     parent_uuid
     sort_key
-    read_uuid
     place_uuid
     message_index
     preview
     body_hash_blake3
     source_id
     source_url
-    git_sha
     upstream_id
     upstream_entity_kind
     upstream_account
-    notion_page_uuid
-    notion_block_uuid
     document_uuid
     byte_size
     item_count
@@ -2204,9 +2214,25 @@ grid_rows
     supplied_terms
     people
     image
-    latitude
-    longitude
     h3
+    search_key
+    is_place
+documents
+    document_uuid
+    source_id
+    upstream_cursor
+    renderer_version
+    render_unit_key
+    text_hash_blake3
+    front
+edges
+    edge_uuid
+    src_document_uuid
+    src_anchor_uuid
+    dst_document_uuid
+    dst_anchor_uuid
+    label
+    kind
 problems
     problem_uuid
     source_id
@@ -2238,6 +2264,14 @@ render_inputs
     render_unit_key
     input_table
     input_id
+row_images
+    document_uuid
+    row_uuid
+    blake3
+    source_id
+    blob_step
+    message_edge
+    message_ref
 source_cursors
     source_id
     store_commit

@@ -266,8 +266,8 @@ mod tests {
             assert!(Pin::at(bad).is_err(), "{bad:?} was accepted as a pin");
         }
         assert_eq!(
-            Pin::at(HASH).unwrap().table("grid_rows"),
-            format!("\"dolt_at_grid_rows\"('{HASH}')")
+            Pin::at(HASH).unwrap().table("datalib_nodes"),
+            format!("\"dolt_at_datalib_nodes\"('{HASH}')")
         );
         assert_eq!(
             Pin::at(HASH).unwrap().table("Adobe \"x\""),

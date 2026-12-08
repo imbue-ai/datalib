@@ -23,6 +23,7 @@ pub const FEED: Feed = Feed {
 };
 
 impl FromFile for MapsSavedListRow {
+    const BY_FILE_INDEX: &'static str = super::schema_raw::MAPS_SAVED_LISTS_BY_FILE;
     fn file(&self) -> &str {
         &self.file
     }

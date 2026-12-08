@@ -14,6 +14,7 @@ use sqlx::{Row, Sqlite, Transaction};
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::bulk::bulk_upsert_entity_in_tx;
 use datalib_etl::doltlite_raw::{self as dr, WirePayload};
+use datalib_etl::prune::Scope;
 use datalib_etl_web::owed::Listed;
 
 use super::schema_raw::{
@@ -136,9 +137,14 @@ impl RawDb {
         .await
         .context("count conversations for prune")?;
         let mut tx = self.pool().begin().await.context("begin prune tx")?;
-        let unlisted =
-            datalib_etl::prune::follow_deletions_in_tx(&mut tx, when, "conversations", &[], keep)
-                .await?;
+        let unlisted = datalib_etl::prune::follow_deletions_in_tx(
+            &mut tx,
+            when,
+            "conversations",
+            Scope::All,
+            keep,
+        )
+        .await?;
         delete_edges_of(&mut tx, &unlisted.deleted).await?;
         tx.commit().await.context("commit prune tx")?;
         datalib_etl::prune::record(
@@ -253,10 +259,11 @@ impl RawDb {
             .with_context(|| format!("list attachment {id} in its sidecar"))?;
             keep.insert(id);
         }
+        let by = ConversationAttachmentRow::OWNED_BY;
         datalib_etl::prune::prune_scope_in_tx(
             tx,
             ATTACHMENTS,
-            &[("conversation_id", &c.id)],
+            Scope::by(by.index, &[(by.column, &c.id)]),
             &keep,
         )
         .await?;
@@ -393,8 +400,11 @@ pub(super) async fn delete_edges_of(
     tx: &mut Transaction<'_, Sqlite>,
     owners: &[String],
 ) -> Result<()> {
-    for table in [ATTACHMENTS, REMOTE_MEDIA] {
-        datalib_etl::prune::delete_owned_in_tx(tx, table, "conversation_id", owners).await?;
+    for (table, by) in [
+        (ATTACHMENTS, ConversationAttachmentRow::OWNED_BY),
+        (REMOTE_MEDIA, ChatgptRemoteMediaRow::OWNED_BY),
+    ] {
+        datalib_etl::prune::delete_owned_in_tx(tx, table, by, owners).await?;
     }
     Ok(())
 }

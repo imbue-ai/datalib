@@ -1,6 +1,6 @@
 //! Notion entity ids. Notion's page, discussion and comment ids are
 //! UUIDs it mints, unique across the service, so the scope is
-//! provider-global. Each is a row's backpointer; `grid_rows.uuid` is
+//! provider-global. Each is a row's backpointer; `datalib_nodes.uuid` is
 //! minted from it through `datalib_id`.
 
 use datalib_id::{IdNamespace, Identity, Minter};

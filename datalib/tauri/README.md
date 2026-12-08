@@ -274,7 +274,7 @@ defend".
   The server of a protected library starts with `LATCHKEY_DIRECTORY`
   naming `<library>/system/latchkey` and
   `LATCHKEY_KEYRING_SERVICE_NAME` naming a keychain item of its own,
-  `Datalib Latchkey - <folder name>`, and every latchkey it runs
+  `Datalib Latchkey - <library's folder name>`, and every latchkey it runs
   inherits both (`protected::server_env`). Nothing comes from
   `~/.latchkey` or latchkey's shared `latchkey` item, which stay as they
   were; a person signs in through the wizard. latchkey makes the item
@@ -370,8 +370,16 @@ The plan it follows, with what was measured and what is not yet:
   has no field for it yet.
 - **Deleting one** moves its folder to the Trash, which is safe: what goes
   there is encrypted. It is refused while the volume is attached.
-- **A library is protected or encrypted, not both**, for now: what macOS
-  does with a volume attached inside the protected folder is not measured.
+- **A library can be both protected and encrypted**: its folder, with
+  the disk image, is in the protected folder, and the volume is attached
+  at `data/` there. Its latchkey store and temp files are then on the
+  volume (`data/system/`), its keychain item is still named for the
+  library's folder, and deleting it is permanent, as for any protected
+  library. **Not measured:** whether macOS makes another app ask before
+  it reads the attached volume, as it does for the protected folder. The
+  volume calls itself a removable disk, so macOS's "Removable Volumes"
+  permission may apply instead. Until that is known, treat the pair as
+  no better protected while open than an encrypted library alone.
 - **What it does not protect:** the library while it is open. The attached
   volume is an ordinary folder to every program running as you.
 

@@ -31,6 +31,15 @@ impl RepoError {
             None => RepoError::Internal(format!("{e:#}")),
         }
     }
+
+    /// `self` as an `anyhow::Error` in which `datalib_store_meta::other_shape`
+    /// still finds the refusal it carries.
+    pub fn into_anyhow(self) -> anyhow::Error {
+        match self {
+            RepoError::OtherShape(refused) => anyhow::Error::new(*refused),
+            e => anyhow::Error::new(e),
+        }
+    }
 }
 
 /// Writes and reads of the application stores.

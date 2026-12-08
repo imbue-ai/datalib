@@ -16,7 +16,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use datalib_embedder::{Device, Embedder};
 use datalib_etl::progress::Progress;
 use datalib_etl::stop::StopFlag;
-use datalib_etl_render::indexed_markdown::{self, index_key, IndexedMarkdownStore};
+use datalib_etl_render::indexed_markdown::{self, IndexedMarkdownStore};
 use datalib_runtime::layout;
 #[cfg(test)]
 use datalib_search_index::text::{self, Piece, INDEX_TEXT_VERSION};
@@ -178,16 +178,13 @@ async fn keyword_pass(
     if reading.is_some() && index.read_at(group).await? == reading {
         return Ok(done);
     }
-    let rows = match &store {
+    let keys = match &store {
         None => BTreeMap::new(),
         Some(store) => {
             let store = Arc::clone(store);
-            let rows = tokio::task::spawn_blocking(move || store.document_rows())
+            tokio::task::spawn_blocking(move || store.index_keys())
                 .await
-                .context("render store read panicked")??;
-            rows.into_iter()
-                .map(|r| (r.document_uuid.clone(), r))
-                .collect()
+                .context("render store read panicked")??
         }
     };
     // The commit the last pass read is cleared first, so a pass cut short
@@ -195,10 +192,10 @@ async fn keyword_pass(
     index.set_read_at(group, None).await?;
     let indexed = index.indexed(group).await?;
     let mut current: BTreeMap<String, IndexKey> = BTreeMap::new();
-    for (uuid, row) in &rows {
-        match index_key(row) {
+    for (uuid, key) in keys {
+        match key {
             Some(key) => {
-                current.insert(uuid.clone(), key);
+                current.insert(uuid, key);
             }
             None => done.left_for_next_pass += 1,
         }
@@ -357,7 +354,8 @@ async fn cut_owed(
     stop: &StopFlag,
 ) -> Result<Done> {
     let mut done = Done::default();
-    let owed = datalib_search_index::owed(indexed, &cache.chunked(group).await?);
+    let model = datalib_search_index::model_key();
+    let owed = datalib_search_index::owed(indexed, &cache.chunked(&model, group).await?);
     if finished {
         cache.delete_chunked(&owed.remove).await?;
         done.removed = owed.remove.len();
@@ -391,7 +389,7 @@ async fn cut_owed(
             .collect();
         done.left_for_next_pass += batch.len() - in_indexed_rendering.len();
         let cut = cut_batch(Arc::clone(&cutter), in_indexed_rendering).await?;
-        cache.file_chunks(&cut).await?;
+        cache.file_chunks(&model, &cut).await?;
         done.cut += cut.len();
         progress.inc(batch.len() as u64);
     }
@@ -548,6 +546,9 @@ struct FromModal {
     failed: usize,
     first_error: Option<String>,
     fatal: Option<(String, bool)>,
+    /// Why a vector was refused: it came from another model than
+    /// this build's. The first one ends the run.
+    wrong_model: Option<String>,
 }
 
 /// Every owed chunk sent to Modal through the driver (`crate::modal`):
@@ -575,15 +576,21 @@ async fn embed_on_modal(
             "this machine is not signed in to Modal"
         ));
     }
-    let mut driver = (on_modal.driver)()?;
-    driver.options.slice = modal::slice_for(owed, driver.options.sandboxes, driver.options.slice);
+    let driver = (on_modal.driver)()?;
+    let expected: Duration = by_doc
+        .values()
+        .flat_map(|(_, chunks)| chunks)
+        .map(|f| modal::expected_work(chunk_bytes(f)))
+        .sum();
+    let mut slicer = modal::Slicer::new(expected, driver.options.sandboxes, driver.options.slicing);
     tracing::info!(
         owed,
         threshold,
         image = %driver.options.image,
         gpu = %driver.options.gpu,
         sandboxes = driver.options.sandboxes,
-        slice = driver.options.slice,
+        expected_secs = expected.as_secs(),
+        slice_secs = slicer.budget.as_secs(),
         "embedding on Modal: {owed} chunks owed, at least `{}` of {threshold}",
         modal::PARAM
     );
@@ -608,18 +615,29 @@ async fn embed_on_modal(
                 if stop.requested() {
                     break 'docs;
                 }
-                let Some(prompts) = prompts_for(&doc, &by_doc[doc.document_uuid.as_str()])? else {
+                let filed = &by_doc[doc.document_uuid.as_str()];
+                let Some(prompts) = prompts_for(&doc, filed)? else {
                     left_for_next_pass += 1;
                     continue;
                 };
-                for (hash, prompt) in prompts {
+                for ((hash, prompt), chunk) in prompts.into_iter().zip(&filed.1) {
                     prompt_bytes += prompt.len();
+                    let mut lines = modal::request_line(&hash, &prompt);
+                    if let Some(slice) = slicer.push(chunk_bytes(chunk)) {
+                        lines.push_str(&modal::slice_end_line(&slice));
+                    }
                     stdin
-                        .write_all(modal::request_line(&hash, &prompt).as_bytes())
+                        .write_all(lines.as_bytes())
                         .await
                         .context("write to the Modal driver")?;
                 }
             }
+        }
+        if let Some(slice) = slicer.finish() {
+            stdin
+                .write_all(modal::slice_end_line(&slice).as_bytes())
+                .await
+                .context("write to the Modal driver")?;
         }
         stdin.shutdown().await.ok();
         Ok::<_, anyhow::Error>((left_for_next_pass, prompt_bytes))
@@ -632,7 +650,18 @@ async fn embed_on_modal(
             match serde_json::from_str::<Reply>(&line)
                 .with_context(|| format!("the Modal driver said {:.200}", line))?
             {
-                Reply::Vector { hash, vector, cut } => {
+                Reply::Vector {
+                    hash,
+                    vector,
+                    cut,
+                    model: made_by,
+                } => {
+                    if let Err(why) = modal::check_model(made_by.as_deref(), &model, &options.image)
+                    {
+                        from.wrong_model = Some(why);
+                        modal::interrupt(&child);
+                        break;
+                    }
                     from.truncated += usize::from(cut);
                     batch.push((hash, vector));
                 }
@@ -696,6 +725,9 @@ async fn embed_on_modal(
         }
         bail!("the Modal driver could not start: {fatal}");
     }
+    if let Some(why) = from.wrong_model {
+        bail!(why);
+    }
     let done = Done {
         owed,
         embedded: from.embedded,
@@ -733,6 +765,11 @@ async fn embed_on_modal(
         prompt_bytes,
         ..done
     })
+}
+
+/// How long a chunk is, in bytes of its document's text.
+fn chunk_bytes(filed: &FiledChunk) -> usize {
+    filed.chunk.end.saturating_sub(filed.chunk.start)
 }
 
 /// `(hash, prompt)` for each of `owed`'s chunks of `doc`, made from the
@@ -786,9 +823,10 @@ async fn embed_batch<E: EmbedPrompt>(
 }
 
 /// The `unified_grid_and_search_index` step's sweep, after its keyword
-/// passes: deletes the filed chunks of every source it does not search,
-/// then every vector of another model than the pinned one and every
-/// vector no filed chunk names. Returns how many vectors went.
+/// passes: deletes the filed chunks and images of every source it does
+/// not search, then every vector, chunk, image and vectors file of a
+/// model not kept (`datalib_search_index::kept_models`) and every vector
+/// nothing filed for its model names. Returns how many vectors went.
 /// Touches nothing that does not exist yet.
 pub(crate) async fn sweep(root: &Path, searched: &[String]) -> Result<u64> {
     let cache_path = layout::inference_cache_db(root);
@@ -798,7 +836,8 @@ pub(crate) async fn sweep(root: &Path, searched: &[String]) -> Result<u64> {
     let cache = InferenceCache::open(&cache_path).await?;
     let gone = async {
         cache.keep_chunked_sources(searched).await?;
-        cache.sweep(&datalib_search_index::model_key()).await
+        cache.keep_image_sources(searched).await?;
+        cache.sweep(&datalib_search_index::kept_models()).await
     }
     .await;
     cache.close().await;
@@ -825,7 +864,7 @@ mod tests {
     use super::*;
     use datalib_etl_render::grid_index::RenderedDocument;
     use datalib_etl_render::section::{join, Section};
-    use datalib_schema::grid_rows::GridRow;
+    use datalib_schema::datalib_nodes::DatalibNode;
     use datalib_schema::providers::Provider;
     use datalib_search_index::chunk::four_bytes_a_token;
 
@@ -849,7 +888,7 @@ mod tests {
     }
 
     fn rendered_doc_of(group: &str, uuid: &str, sections: Vec<Section>) -> RenderedDocument {
-        let row = GridRow::builder()
+        let row = DatalibNode::builder()
             .uuid(uuid)
             .provider(Provider::Test)
             .kind(datalib_schema::kinds::Kind::new("Test"))
@@ -873,9 +912,9 @@ mod tests {
             front: Default::default(),
             edges: Vec::new(),
             contact: None,
-            data_nodes: Vec::new(),
             filings: Vec::new(),
             photos: Vec::new(),
+            images: Vec::new(),
             problems: Vec::new(),
         }
     }
@@ -1174,7 +1213,10 @@ mod tests {
             let cache = InferenceCache::open(&layout::inference_cache_db(root))
                 .await
                 .unwrap();
-            let out = cache.chunked(GROUP).await.unwrap();
+            let out = cache
+                .chunked(&datalib_search_index::model_key(), GROUP)
+                .await
+                .unwrap();
             cache.close().await;
             out
         };
@@ -1324,6 +1366,66 @@ mod tests {
             }
         );
         assert_eq!(indexed(root).await.keys().collect::<Vec<_>>(), ["d-tea"]);
+    }
+
+    /// A document's indexed text names the places it sits in, so a
+    /// document moved into a folder, or whose folder is renamed, is put
+    /// again though its rendering did not change.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_document_that_moves_is_put_again() {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        let put_place = |name: &str| {
+            let store = IndexedMarkdownStore::open(&render_root_of(root, GROUP)).unwrap();
+            store
+                .put_nodes(&[datalib_etl_render::grid_index::RenderedNode::new(
+                    datalib_schema::data_nodes::DataNodeRow::new(
+                        "bridge",
+                        GROUP,
+                        datalib_schema::kinds::Kind::new("Folder"),
+                    )
+                    .named(Some(name.to_string()))
+                    .place(),
+                    Provider::Test,
+                    "Test",
+                    "folders",
+                    1,
+                )
+                .into()])
+                .unwrap();
+            store.commit("test").unwrap();
+            store.close();
+        };
+        let tea = rendered_doc("d-tea", thread("Tea, Earl Grey"));
+        commit(root, std::slice::from_ref(&tea), &[]);
+        put_place("Bridge");
+        update(root).await;
+        let at_top = indexed(root).await["d-tea"].clone();
+
+        let mut moved = tea.clone();
+        moved.rows[0].parent_uuid = Some("bridge".into());
+        moved.rows[0].place_uuid = Some("bridge".into());
+        commit(root, std::slice::from_ref(&moved), &[]);
+        assert_eq!(
+            update(root).await,
+            Done {
+                put: 1,
+                ..Done::default()
+            }
+        );
+        let on_bridge = indexed(root).await["d-tea"].clone();
+        assert_ne!(on_bridge, at_top);
+
+        put_place("Main bridge");
+        assert_eq!(
+            update(root).await,
+            Done {
+                put: 1,
+                ..Done::default()
+            }
+        );
+        assert_ne!(indexed(root).await["d-tea"], on_bridge);
+        assert_eq!(update(root).await, Done::default(), "nothing changed");
     }
 
     /// A render store an older build wrote has neither a document's hash
@@ -1569,18 +1671,24 @@ mod tests {
                 self.node.display().to_string(),
                 self.embed_prompts.display().to_string(),
             ];
-            options.slice = 2;
+            options.slicing.most_prompts = 2;
             options.sandboxes = sandboxes;
             // Pauses of 1, 2, 4 ms and so on, six of them.
             options.pause_ms = 1;
             options.reach_ms = 40;
             options.offline_ms = 40;
             let root = self.root.clone();
-            let mut env: Vec<(String, String)> = env
-                .iter()
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect();
-            env.push(("FAKE_MODAL_LOG".into(), self.log.display().to_string()));
+            // The model this build files under, unless the test's `env`
+            // names another: a later variable wins.
+            let env: Vec<(String, String)> = [(
+                "FAKE_EMBED_MODEL",
+                datalib_search_index::model_key().as_str(),
+            )]
+            .iter()
+            .chain(env)
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .chain([("FAKE_MODAL_LOG".into(), self.log.display().to_string())])
+            .collect();
             Modal {
                 threshold,
                 sign_in: Box::new(move || SignIn {
@@ -1930,6 +2038,43 @@ mod tests {
         assert_eq!(unembedded(root, GROUP).await, 2);
     }
 
+    /// A Sandbox whose `embed-prompts` loaded another model than the one
+    /// this build files vectors under, as the last release's image does for
+    /// a build of main after the pin moved, or that names no model, as an
+    /// image from before replies named one does, is refused: the run fails
+    /// naming both, and not one of its vectors is cached under this build's
+    /// model, where search would read it as this model's.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_sandbox_with_another_model_is_refused_and_caches_nothing() {
+        let old = &datalib_runtime::models::KEPT_EMBED_MODELS[0];
+        let old_key = format!("{}@{}", old.file, old.sha256);
+        let wanted = datalib_search_index::model_key();
+        assert_ne!(old_key, wanted, "the kept model is another model");
+        for (said, says) in [(old_key.as_str(), old_key.as_str()), ("", "named no model")] {
+            let td = tempfile::tempdir().unwrap();
+            let root = td.path();
+            five_docs(root).await;
+            let fake = FakeModal::new();
+            let err = embed_with(
+                root,
+                GROUP,
+                four_bytes,
+                never_opened,
+                Some(fake.modal(0, true, &[("FAKE_EMBED_MODEL", said)])),
+                &Progress::noop(),
+                &StopFlag::new(),
+            )
+            .await
+            .unwrap_err();
+            let err = format!("{err:#}");
+            for want in [says, wanted.as_str(), modal::IMAGE_ENV] {
+                assert!(err.contains(want), "{said:?}: wants {want}: {err}");
+            }
+            assert_eq!(unembedded(root, GROUP).await, 5, "{said:?}");
+            assert!(cached(root).await.is_empty(), "{said:?}");
+        }
+    }
+
     /// A Sandbox that hands back only part of a slice, with no error, as a
     /// T4's stdout did on Modal: the vectors that came are kept, and only
     /// the prompts still missing go out again. Every Sandbox here answers
@@ -1963,6 +2108,74 @@ mod tests {
         );
     }
 
+    /// Chunks of uneven length, the long ones first, cut into slices of
+    /// about equal expected work: the slices of long chunks hold fewer of
+    /// them. Cut by count, eight to a slice, the first two slices would
+    /// carry 2.3 times the work of the last two.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn uneven_chunks_go_out_in_slices_of_about_equal_work() {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        let long = "Plasma conduit readings logged. ".repeat(95);
+        for i in 0..8 {
+            one_doc(root, GROUP, &format!("a-{i}"), &format!("Deck {i}. {long}"));
+        }
+        for i in 0..24 {
+            let text = format!("Tea, Earl Grey, hot, {i:02}.");
+            one_doc(root, GROUP, &format!("b-{i:02}"), &text);
+        }
+        update(root).await;
+        assert_eq!(unembedded(root, GROUP).await, 32);
+        let fake = FakeModal::new();
+        let mut on_modal = fake.modal_with(0, true, &[], 4);
+        let driver = on_modal.driver;
+        on_modal.driver = Box::new(move || {
+            let mut driver = driver()?;
+            // A test's prompts are a second or two of work in all.
+            driver.options.slicing = modal::Slicing {
+                least: Duration::ZERO,
+                ..modal::Slicing::T4
+            };
+            Ok(driver)
+        });
+        let done = embed_with(
+            root,
+            GROUP,
+            four_bytes,
+            never_opened,
+            Some(on_modal),
+            &Progress::noop(),
+            &StopFlag::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(done.embedded, 32);
+
+        let slices: Vec<(usize, Duration)> = fake
+            .sandboxes()
+            .iter()
+            .map(|s| {
+                let bytes: Vec<usize> = serde_json::from_value(s["promptBytes"].clone()).unwrap();
+                let work = bytes.iter().map(|&b| modal::expected_work(b)).sum();
+                (bytes.len(), work)
+            })
+            .collect();
+        assert_eq!(slices.len(), 4, "one slice a Sandbox: {slices:?}");
+        assert_eq!(slices.iter().map(|s| s.0).sum::<usize>(), 32);
+        let counts = || slices.iter().map(|s| s.0);
+        let works = || slices.iter().map(|s| s.1.as_secs_f64());
+        let fewest = counts().min().unwrap();
+        assert!(
+            counts().max().unwrap() >= 2 * fewest,
+            "the slices' prompts are uneven: {slices:?}"
+        );
+        let lightest = works().fold(f64::MAX, f64::min);
+        assert!(
+            works().fold(0.0, f64::max) < 1.5 * lightest,
+            "the slices' work is about equal: {slices:?}"
+        );
+    }
+
     /// Runs five chunks, a slice of two at a time, over the stand-in with
     /// `env` set.
     async fn embed_five(fake: &FakeModal, env: &[(&str, &str)]) -> Result<Done> {
@@ -1988,6 +2201,21 @@ mod tests {
     async fn a_sandbox_still_starting_is_waited_for() {
         let fake = FakeModal::new();
         let done = embed_five(&fake, &[("FAKE_MODAL_SILENT", "3")])
+            .await
+            .unwrap();
+        assert_eq!(done.embedded, 5);
+        assert_eq!(fake.sandboxes().len(), 3, "one Sandbox a slice, no more");
+    }
+
+    /// One whose host did not resolve at the first call is asked again on a
+    /// new handle: the SDK's connection does not look the name up again for
+    /// 30 s, and on Modal 69 of 100 Sandboxes answered one to two minutes
+    /// late that way. The handle let go is not used again, to end the
+    /// Sandbox either: every one made is logged, which it is once ended.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_sandbox_whose_host_did_not_resolve_is_asked_on_a_new_handle() {
+        let fake = FakeModal::new();
+        let done = embed_five(&fake, &[("FAKE_MODAL_UNRESOLVED", "1")])
             .await
             .unwrap();
         assert_eq!(done.embedded, 5);
@@ -2153,8 +2381,7 @@ mod tests {
         const SLICES: usize = 20;
         let fake = FakeModal::new();
         let modal = fake.modal_with(0, true, &[], SLICES);
-        let mut driver = (modal.driver)().unwrap();
-        driver.options.slice = 1;
+        let driver = (modal.driver)().unwrap();
         let mut child = driver.command().unwrap().spawn().unwrap();
         let mut stdin = child.stdin.take().unwrap();
         let mut stdout = child.stdout.take().unwrap();
@@ -2162,8 +2389,13 @@ mod tests {
         // A hash longer than a pipe holds, so every answer's write fills it.
         let long = "h".repeat(128 * 1024);
         for i in 0..SLICES {
-            let line = modal::request_line(&format!("{i:02}{long}"), "tea");
-            stdin.write_all(line.as_bytes()).await.unwrap();
+            let mut lines = modal::request_line(&format!("{i:02}{long}"), "tea");
+            lines.push_str(&modal::slice_end_line(&modal::Slice {
+                prompts: 1,
+                chunk_bytes: 3,
+                expected: modal::expected_work(3),
+            }));
+            stdin.write_all(lines.as_bytes()).await.unwrap();
         }
         drop(stdin);
 

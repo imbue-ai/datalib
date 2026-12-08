@@ -356,10 +356,11 @@ pub fn plan(
             datalib_etl_apple_messages,
             datalib_etl_apple_messages_render
         ),
-        SourceType::ApplePhotos => ingest_only!(
+        SourceType::ApplePhotos => arm!(
             datalib_etl_apple_photos_config::ApplePhotosConfig,
             datalib_etl_apple_photos_config::ApplePhotosRenderConfig,
-            datalib_etl_apple_photos
+            datalib_etl_apple_photos,
+            datalib_etl_apple_photos_render
         ),
         SourceType::GoogleDrive => arm!(
             datalib_etl_google_drive_config::GoogleDriveConfig,
@@ -669,6 +670,10 @@ mod tests {
     fn every_render_knob_is_a_render_param() {
         use serde_json::json;
         let changed = [
+            (
+                "apple_photos",
+                json!({"library_path": "~/Pictures/Photos Library.photoslibrary"}),
+            ),
             ("baby_connect", json!({"time_zone": "America/Los_Angeles"})),
             ("beeper", json!({"networks": ["signal"]})),
             ("claude", json!({"max_project_doc_bytes": 1000})),

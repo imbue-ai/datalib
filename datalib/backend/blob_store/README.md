@@ -49,6 +49,15 @@ that shape is written down. The download side writes through it
   that seal changed, and in the `--prepare` pass that brings a store to a
   new build, from all of them (`sync_refs`). No source lists its own. A
   key whose bytes are replaced under the same ref takes the new hash.
+  The pass over all of them also drops each key no row of its edge names
+  any more, as when a migration renamed the ref, so an old name stops
+  answering the bytes it held; a key of an edge table the store does
+  not have is left alone.
+  Bytes leave the table only when their download says nothing needs
+  them: the edge row is gone and the store can make the bytes again (an
+  mbox `.eml` stored with Gmail's labels header). Then the key goes after
+  the next seal, and its bytes with it unless another key holds them
+  (`datalib_etl::blob_cas::forget`).
   An edge that keys a third party's file by the URL it is fetched from
   (an image a document loads from another host) is named
   `<source>_remote_media`

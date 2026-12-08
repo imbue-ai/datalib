@@ -12,13 +12,15 @@ use sqlx::{Row, Sqlite, Transaction};
 
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr};
+use datalib_etl::prune::Scope;
 use datalib_etl_web::owed::{self, Listed};
 
 pub use datalib_etl::doltlite_raw::db_path_for;
 
 use super::schema_raw::{
-    full_ddl, tree_rows_of_pages_sql, NotionAttachmentRow, TreeKind, ATTACHMENTS, COMMENTS, LADDER,
-    PAGES, TREE, TREE_ROW_OF_LISTED_PAGE_SQL, TREE_ROW_OF_PLACED_PAGE_SQL, TREE_UPDATE,
+    full_ddl, tree_rows_of_pages_sql, NotionAttachmentRow, TreeKind, ATTACHMENTS, COMMENTS,
+    COMMENTS_BY_PAGE, LADDER, PAGES, TREE, TREE_ROW_OF_LISTED_PAGE_SQL,
+    TREE_ROW_OF_PLACED_PAGE_SQL, TREE_UPDATE,
 };
 use datalib_sql::{sql, sql_id, Sql};
 use datalib_time::IsoOffsetTimestamp;
@@ -470,6 +472,59 @@ impl RawDb {
         Ok(rows.into_iter().collect())
     }
 
+    /// Every page with a `pages` row, its object fetched or not.
+    pub async fn page_ids(&self) -> Result<HashSet<String>> {
+        let ids: Vec<String> = sql!("notion.list_page_ids", "SELECT id FROM pages")
+            .query_scalar()
+            .fetch_all(self.pool())
+            .await
+            .context("list the page ids")?;
+        Ok(ids.into_iter().collect())
+    }
+
+    /// Deletes every `tree` row, listed stamp and tree sidecar row, with
+    /// its problem, whose id `keep` leaves out. Returns how many ids went.
+    pub async fn delete_tree_rows_but(&self, keep: &HashSet<String>) -> Result<usize> {
+        let ids: Vec<String> = sql!(
+            "notion.list_ids_of_tree_and_listed_pages",
+            "SELECT id FROM tree UNION SELECT id FROM listed_pages \
+             UNION SELECT id FROM tree_bookkeeping"
+        )
+        .query_scalar()
+        .fetch_all(self.pool())
+        .await
+        .context("list the ids the tree and the listed stamps hold")?;
+        let gone: Vec<String> = ids.into_iter().filter(|id| !keep.contains(id)).collect();
+        if gone.is_empty() {
+            return Ok(0);
+        }
+        let mut tx = self.pool().begin().await?;
+        let gone_json = serde_json::to_string(&gone)?;
+        sql!(
+            "notion.delete_tree_rows",
+            "DELETE FROM tree WHERE id IN (SELECT value FROM json_each(?))"
+        )
+        .query()
+        .bind(&gone_json)
+        .execute(&mut *tx)
+        .await
+        .context("delete tree rows")?;
+        sql!(
+            "notion.delete_listed_page_stamps",
+            "DELETE FROM listed_pages WHERE id IN (SELECT value FROM json_each(?))"
+        )
+        .query()
+        .bind(&gone_json)
+        .execute(&mut *tx)
+        .await
+        .context("delete listed stamps")?;
+        for id in &gone {
+            owed::delete_gone(&mut tx, TREE, id).await?;
+        }
+        tx.commit().await?;
+        Ok(gone.len())
+    }
+
     /// What asking for `ids` as pages left behind, once the tree shows
     /// they are not pages: the empty `pages` row a failed fetch seeds,
     /// its sidecar and its problem. A row with an object stays.
@@ -848,8 +903,14 @@ impl RawDb {
             keep.insert(id);
         }
         if complete {
-            datalib_etl::prune::prune_scope_in_tx(tx, ATTACHMENTS, &[("page_id", &body.id)], &keep)
-                .await?;
+            let by = NotionAttachmentRow::OWNED_BY;
+            datalib_etl::prune::prune_scope_in_tx(
+                tx,
+                ATTACHMENTS,
+                Scope::by(by.index, &[(by.column, &body.id)]),
+                &keep,
+            )
+            .await?;
         }
         Ok(())
     }
@@ -935,9 +996,13 @@ impl RawDb {
         .with_context(|| format!("list the comments of {page_id}"))?;
         upsert_comments_in_tx(tx, rows, now).await?;
         let keep: HashSet<String> = rows.iter().map(|r| r.id.clone()).collect();
-        let gone =
-            datalib_etl::prune::prune_scope_in_tx(tx, COMMENTS, &[("page_id", page_id)], &keep)
-                .await?;
+        let gone = datalib_etl::prune::prune_scope_in_tx(
+            tx,
+            COMMENTS,
+            Scope::by(COMMENTS_BY_PAGE, &[("page_id", page_id)]),
+            &keep,
+        )
+        .await?;
         if !gone.is_empty() {
             tracing::info!(
                 event = "notion_comments_pruned",

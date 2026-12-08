@@ -2568,12 +2568,12 @@ mod fts5 {
         let mut w = s.rw().await;
         ok(
             &mut w,
-            "CREATE TABLE grid_rows (uuid TEXT PRIMARY KEY, touched TEXT); \
-             INSERT INTO grid_rows VALUES ('r1', '2026-01-02'), ('r2', '2026-01-01')",
+            "CREATE TABLE datalib_nodes (uuid TEXT PRIMARY KEY, touched TEXT); \
+             INSERT INTO datalib_nodes VALUES ('r1', '2026-01-02'), ('r2', '2026-01-01')",
         )
         .await;
         let first = commit(&mut w, "rows").await;
-        ok(&mut w, "DELETE FROM grid_rows WHERE uuid = 'r1'").await;
+        ok(&mut w, "DELETE FROM datalib_nodes WHERE uuid = 'r1'").await;
         commit(&mut w, "r1 gone").await;
 
         let mut d = connect(&s.at(&first), true, Duration::from_secs(5)).await;
@@ -2586,7 +2586,7 @@ mod fts5 {
         )
         .await;
         let q = "SELECT g.uuid FROM t.terms_fts JOIN t.terms x ON x.term_id = terms_fts.rowid \
-                 JOIN grid_rows g ON g.uuid = x.uuid \
+                 JOIN datalib_nodes g ON g.uuid = x.uuid \
                  WHERE terms_fts MATCH '\"email:ann@example.com\"'";
         assert_eq!(texts(&mut d, q).await, ["r1", "r2"]);
         let p = plan(&mut d, q).await;

@@ -28,15 +28,14 @@ security model the walkthrough's bind-mount rules rest on.
   time: a missing piece is a failed step naming it
   ([`runtime_fetch.md`](runtime_fetch.md) § "When anything may be
   fetched");
-- the embedding model (about 330 MB), the one model search loads,
-  put in `/root/.cache/qmd/models` by `datalib-step pull-models` at
-  build time from its pinned HuggingFace revision and sha256-verified,
-  so search by meaning works with nothing fetched. The query-expansion
+- the embedding model (about 310 MB) and its image projector (about
+  555 MB), put in `/root/.cache/qmd/models` by `datalib-step
+  pull-models` at build time from their pinned HuggingFace revision and
+  sha256-verified, so search by meaning, of text and of pictures, works
+  with nothing fetched (§"The embedding models"). The query-expansion
   and reranker models are pinned too but nothing loads them, so nothing
-  fetches or ships them. The model is Google's EmbeddingGemma, under
-  the [Gemma Terms of Use](https://gemma.ai/resources/terms/), not a
-  permissive license, and those terms require every copy passed on to
-  come with a `NOTICE` file: the image has one beside the model,
+  fetches or ships them. The models are Google's EmbeddingGemma 2, under
+  Apache 2.0, and its notice, with the license's text, is beside them,
   `/root/.cache/qmd/models/NOTICE`
   ([`third-party/embedding_models/NOTICE`](../../third-party/embedding_models/NOTICE)),
   and the same text in the tarball's `licenses/gemma/NOTICE`;
@@ -131,6 +130,29 @@ Published by the `cuda`, `docker-image-cuda` and `docker-publish-cuda`
 jobs, apart from the plain image's, so the plain image neither waits for
 the CUDA build nor fails with it. Each release carries its digest as
 `docker-image-cuda.digest`.
+
+## The embedding models
+
+**The models sit below the release too, in a layer of their own.** The
+Dockerfile's `models` stage unpacks `datalib-step` from the tarball and
+runs `datalib-step pull-models --models-dir
+/models-root/root/.cache/qmd/models`, which fetches the text model and
+its image projector (`datalib_runtime::models::SHIPPED_MODELS`). The
+stage then gives every entry under `/models-root` a time in 1970, uid
+and gid 1000, and mode 0755 or 0644, and runs `pull-models` once more
+so that the stamp it keeps beside each model names that time. The next
+stage copies the tree in with `COPY --link --from=models /models-root/
+/`, right above the OS layers and below the CUDA ones. The models'
+bytes are the pinned ones, and everything else in the layer is fixed,
+so the layer has the same digest from one release to the next until a
+pin moves, and a pull of the next release, Modal's included, reuses it.
+`.github/workflows/cuda.yml` checks that digest across its two builds
+beside the CUDA layers'.
+
+The `app` stage runs `pull-models` with fetching off and fails if any
+file under the models directory has a newer time than the stage gave
+it: that would mean a stamp no longer matched, and every container
+would hash the models again.
 
 ## The demo library
 

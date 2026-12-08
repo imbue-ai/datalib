@@ -144,8 +144,9 @@ above it) have no parent today. They get one:
   from the group id, and its children are the source's top containers.
   Renderers do not mint it; they keep naming no parent at their top,
   and `unified_grid_and_search_index`, which knows each row's source,
-  reads that as the source node. A step is not a node: it is how a
-  source's data was made, and it lives in the DAG. A problem's `stage`
+  reads that as the source node. A step is a node too, under *Manage ›
+  Sources* (`datalib:step/<id>`), not under the source's data: it is how
+  that data was made, and it lives in the DAG. A problem's `stage`
   says which step raised it.
 - **A folder of sources is a group too**, one with no type and no
   steps, and a group names the folder it is in with one optional config

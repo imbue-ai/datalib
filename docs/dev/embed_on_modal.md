@@ -71,11 +71,27 @@ NVIDIA GPU would run themselves ([`docker.md`](docker.md) § "The CUDA
 variant"). It holds `datalib-step`, the pinned embedding model, the CUDA
 module and cuBLAS. Each Sandbox runs `datalib-step embed-prompts`
 (`datalib_step/lib/src/embed_prompts.rs`): one `{"hash", "prompt"}` JSON
-object a line on stdin, one `{"hash", "vector", "cut"}` a line on
-stdout, in order and 64 at a time, through the same `datalib_embedder`
+object a line on stdin, one `{"hash", "vector", "cut", "model"}` a line
+on stdout, in order and 64 at a time, through the same `datalib_embedder`
 the local step uses. So the prompts, the hashing and the model are one
 code path wherever they run, and there is no second embedder to keep in
 line with the first.
+
+**Every vector names the model that made it.** `model` is the key the
+inference cache files vectors under, `<file>@<sha256>` of the model
+`embed-prompts` loaded (`datalib_search_index::model_key`). The step
+caches a vector only when that key is its own, since another model's
+vectors have the same 768 numbers and search would read them as this
+model's without a word. The image is the one this build's *version*
+names, and a build of `main` keeps the last release's version until the
+next release bump, so between a change to the pinned model and that
+release the Sandboxes embed with the old model. Such a run fails at the
+first vector from another model, or from an `embed-prompts` that names
+none (every release before this check), ends its Sandboxes and caches
+nothing from them. Its error names the model that came, the one wanted,
+and the two ways on: set `DATALIB_MODAL_IMAGE` to a `-cuda` image built
+from this tree, or take `embed_on_modal_from_n_chunks` out and embed
+here (`modal::check_model`).
 
 **The CUDA module** is llama.cpp's CUDA backend, `libggml-cuda.so`,
 built by Bazel (`third-party/llama_cpp/llama_cpp.BUILD`, with NVIDIA's
@@ -126,11 +142,28 @@ step's side is `datalib_step/lib/src/modal.rs` and `embed_on_modal` in
 `datalib_step/lib/src/search_index.rs`.
 
 - **The step reads what is owed from the inference cache**, as it does locally, and
-  writes those prompts to the driver's stdin as it reads the documents.
-  The driver cuts them into slices: what is owed spread over every
-  Sandbox allowed, but at least 256 prompts, so a Sandbox's start is not
-  most of what it is paid for, and at most 4,096, a minute or two of a
-  T4 (`modal::slice_for`).
+  writes those prompts to the driver's stdin as it reads the documents,
+  with a line after each slice that ends it; the driver cuts where those
+  lines say.
+- **Slices are cut by the work they are expected to take, not by how
+  many prompts they hold** (`modal::Slicer`). A prompt is expected to
+  take a T4 40 ms, and 18.4 µs for each byte of its chunk (§ "Through
+  the step, at scale"). The cache knows every owed chunk's length, so the
+  step adds up what the run owes before it reads any text, and each
+  slice gets an equal share of it over every Sandbox allowed:
+  1. at least a minute of work, so the 4 to 7 s a Sandbox spends between
+     being placed and embedding stays under a tenth of what it is paid
+     for;
+  2. at most 8 minutes, so a slice that runs 1.6 times its estimate, the
+     fit's worst miss, still ends inside the Sandbox's 15;
+  3. at most 4,096 prompts, whatever their length, since its answer, some
+     8 KB a prompt, is read back as one file.
+
+  Every slice but the last holds at least its share, so a run makes no
+  more slices than it has Sandboxes unless a bound says otherwise. The
+  estimate is a T4's: on another GPU (`DATALIB_MODAL_GPU`) the shares
+  stay equal and only the bounds are off. The driver logs each slice's
+  bytes and expected time beside how long it took.
 - **One Sandbox per slice**, from the `-cuda` image with a T4, under the
   Modal App `datalib-embed`, as many at once as
   `DATALIB_STEP_MODAL_MAX_SANDBOXES` allows. Modal's own limit for the
@@ -144,7 +177,7 @@ step's side is `datalib_step/lib/src/modal.rs` and `embed_on_modal` in
   stdout.** The Sandbox idles (`sleep`). The driver writes the slice to
   `/tmp/datalib-embed/in.jsonl` with the SDK's `filesystem` calls, runs
   `/opt/datalib/datalib-step embed-prompts --models-dir
-  /root/.cache/qmd/models` (the model the image bakes in) with `exec`,
+  /root/.cache/qmd/models` (the models the image bakes in) with `exec`,
   its stdin and stdout on files, and reads the output file once it has
   exited. A GPU Sandbox's stdout loses most of a large answer and still
   ends cleanly: 32 MB written there arrived as 702 of its 4,096 lines
@@ -153,7 +186,9 @@ step's side is `datalib_step/lib/src/modal.rs` and `embed_on_modal` in
   line that answers a prompt of the slice is kept, each prompt once.
   The prompts still missing go to a second Sandbox; what is missing after
   that is reported as failed, and the run fails saying how many, with
-  what came back already cached.
+  what came back already cached. The driver passes each line's `model`
+  through, and the step refuses the run at a vector whose model is not
+  its own (above, § "What runs there").
 - **A Sandbox that does not answer is asked again, not replaced.** The
   SDK retries one call for about ten seconds (ten tries from 10 ms,
   doubling), then throws "The Sandbox is unavailable" for a Sandbox that
@@ -162,6 +197,17 @@ step's side is `datalib_step/lib/src/modal.rs` and `embed_on_modal` in
   30 s, while Modal says the Sandbox is running (`poll`), for about two
   minutes; one Modal says has ended is replaced at once. The driver's
   first call to a Sandbox is an `exec`, whose error keeps its code.
+- **Each call made again goes through a new handle on the Sandbox**
+  (`sandboxes.fromId`), and the old one is let go (`detach`). The SDK
+  keeps one gRPC connection per handle, and a connection whose lookup
+  of the Sandbox's host failed does not look it up again for 30 s
+  (grpc-js's `grpc.dns_min_time_between_resolutions_ms`), however soon
+  the name resolves. Of 100 Sandboxes made at once on Modal, 69 found
+  their host's name did not resolve at the first call, and on their
+  first handles answered one to two minutes after the rest: about
+  three quarters of that run's Sandbox time. Waiting on a process
+  `exec` started keeps the handle that started it. A Sandbox that
+  answers after waiting says how long it took in the step's log.
 - **A laptop with no network does not use up the waits.** While Modal
   itself cannot be reached, the calls go on until the Sandbox's life is
   over, and a `create` that finds no network is tried for ten minutes of
@@ -239,6 +285,10 @@ JavaScript SDK cannot reach (#1815).
   sign in or raise the threshold (`modal::not_signed_in`). It does not
   quietly embed here, which would cost the hours the person chose not to
   spend.
+- On a build between releases whose pinned model is not the last
+  release's, a run over the threshold fails, naming both models, and
+  caches nothing from Modal. A release build, whose image is its own,
+  never sees this.
 - A search reads these vectors as any other. Vectors from a GPU and from
   a Mac differ in the last digits, as Metal's and the CPU's do.
 
@@ -267,7 +317,7 @@ as close as Metal is to the Mac's CPU (0.99936). CUDA against either CPU:
 on all three GPUs. `gpu_check` fails when CUDA's worst cosine against
 the CPU is under 0.998.
 
-**Several prompts per call.** embeddinggemma keeps no cache in
+**Several prompts per call.** EmbeddingGemma keeps no cache in
 llama.cpp, so one call attends over every token in it, each prompt
 masked from the others, and a call's time and scratch memory grow with
 the square of its tokens. The embedder packs prompts in order into calls
@@ -296,7 +346,46 @@ prompts average 243 tokens; a library's longer chunks share a call less,
 and gain less. Splitting a run over many Sandboxes costs the same
 GPU-seconds as one and divides the wait, plus each one's start.
 
-**Through the step.** `datalib-step` 0.55.0 sent the TNG fixture's 74
+**Through the step, at scale.** A real library's upgrade to 0.60.0
+re-embedded every chunk of its sources on T4 Sandboxes, slices then cut
+by count: what was owed spread over 100 Sandboxes, 256 to 4,096 prompts
+a slice. Over ten of them, 1.04M prompts and 1.0 GB of prompt text in
+501 slices, each slice's time from placement to its answer read back
+fits 40 ms a prompt and 18.4 µs a byte, with no fixed part to speak of
+(least squares over the sources' totals). The source whose Sandboxes
+waited on their host's name (§ "How the step drives Modal") is left out.
+
+| prompts | bytes a prompt | slices | Sandbox time | the fit |
+|---|---|---|---|---|
+| 607,441 | 1,233 | 149 | 38,249 s | 1.00 |
+| 321,445 | 372 | 100 | 15,122 s | 1.00 |
+| 70,967 | 1,247 | 100 | 4,137 s | 1.08 |
+| 11,594 | 656 | 46 | 943 s | 0.64 |
+| 6,475 | 1,392 | 26 | 467 s | 0.91 |
+| 6,096 | 1,311 | 24 | 523 s | 0.75 |
+| 4,180 | 289 | 17 | 213 s | 0.89 |
+| 4,004 | 2,515 | 16 | 431 s | 0.80 |
+| 3,113 | 1,655 | 13 | 230 s | 0.95 |
+| 2,450 | 1,113 | 10 | 143 s | 1.04 |
+
+"The fit" is its estimate over what was measured. A prompt costs as
+much as some 2,200 bytes of text besides its own, so in a chat source
+of 300-byte messages nearly nine tenths of the time goes by the count.
+Slices of 41 to 164 prompts took 7 to 14 s, of which 4 to 7 s went
+before the first prompt was embedded.
+
+By count, the largest source's slices of 4,096 prompts took 95 to
+571 s, and the run waited on the slowest: 588 s from the first Sandbox
+placed to the last answer. Its 38,249 s of Sandbox time over 100
+Sandboxes is 382 s each.
+
+Every source's Sandboxes were placed 2 to 5 s after its run asked,
+except the first source to run on the new image, whose 100 were placed
+together 54 s after: the account pulling the image, once, before Modal
+places any Sandbox and starts to bill. How many Sandboxes a run makes
+does not change it.
+
+**Through the step, first measured.** `datalib-step` 0.55.0 sent the TNG fixture's 74
 owed `claude-api` chunks to one T4 Sandbox: 108.9 s, nearly all of it
 the Sandbox's start on an account that had not pulled the image, about
 $0.02 at list price. Against the fixture's own vectors the worst cosine

@@ -1,0 +1,58 @@
+---
+source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/container_answers.rs
+expression: out
+---
+# the nodes that are not inside a document
+uuid="00000000-0000-8001-8f70-ccb7d5bf2bde" source_id="tng_photos" kind="Apple Photos Folder" name="Away missions" parent_uuid="00000000-0000-8d59-aaaf-2db6d9f512ab" sort_key="" is_place=1 place_uuid="00000000-0000-8d59-aaaf-2db6d9f512ab" upstream_entity_kind="ZGENERICALBUM" upstream_id="A1B2C3D4-0054-4000-8000-000000000054" row_is_document=0 row_provider="apple_photos" row_source_label="Apple Photos"
+uuid="00000000-0000-81ec-84c5-a0a7de499829" source_id="tng_photos" kind="Apple Photos Album" name="Bridge crew" parent_uuid="00000000-0000-8d59-aaaf-2db6d9f512ab" sort_key="" is_place=1 place_uuid="00000000-0000-8d59-aaaf-2db6d9f512ab" upstream_entity_kind="ZGENERICALBUM" upstream_id="A1B2C3D4-0051-4000-8000-000000000051" row_is_document=0 row_provider="apple_photos" row_source_label="Apple Photos"
+uuid="00000000-0000-83fe-b6fc-5e35dd8635f9" source_id="tng_photos" kind="Apple Photos Section" name="People" parent_uuid="00000000-0000-8862-8dcc-cb1b90d0b61f" sort_key="" is_place=1 place_uuid="00000000-0000-8862-8dcc-cb1b90d0b61f" row_is_document=0 row_provider="apple_photos" row_source_label="Apple Photos"
+uuid="00000000-0000-840e-9d34-77c3952edf51" source_id="tng_photos" kind="Apple Photos Section" name="Keywords" parent_uuid="00000000-0000-8862-8dcc-cb1b90d0b61f" sort_key="" is_place=1 place_uuid="00000000-0000-8862-8dcc-cb1b90d0b61f" row_is_document=0 row_provider="apple_photos" row_source_label="Apple Photos"
+uuid="00000000-0000-8588-92b6-1871555cc94e" source_id="tng_photos" kind="Photo" name="Data, San Francisco, 1893" parent_uuid="00000000-0000-8862-8dcc-cb1b90d0b61f" sort_key="1893-08-15T20:00:00.000000Z" is_place=0 place_uuid="00000000-0000-8862-8dcc-cb1b90d0b61f" upstream_entity_kind="asset" upstream_id="1A2B3C4D-0007-4000-8000-000000000007" row_document_uuid="00000000-0000-8588-92b6-1871555cc94e" row_is_document=1 row_provider="apple_photos" row_source_label="Apple Photos"
+uuid="00000000-0000-85b1-8b4c-c89abfeaa791" source_id="tng_photos" kind="Photo" name="Worf, tactical" parent_uuid="00000000-0000-8862-8dcc-cb1b90d0b61f" sort_key="2364-03-10T21:40:00.000000Z" is_place=0 place_uuid="00000000-0000-8862-8dcc-cb1b90d0b61f" upstream_entity_kind="asset" upstream_id="1A2B3C4D-0004-4000-8000-000000000004" row_document_uuid="00000000-0000-85b1-8b4c-c89abfeaa791" row_is_document=1 row_provider="apple_photos" row_source_label="Apple Photos"
+uuid="00000000-0000-883e-8df2-58e2a263532d" source_id="tng_photos" kind="Apple Photos Keyword" name="Red alert" parent_uuid="00000000-0000-840e-9d34-77c3952edf51" sort_key="" is_place=1 place_uuid="00000000-0000-840e-9d34-77c3952edf51" upstream_entity_kind="ZKEYWORD" upstream_id="B1C2D3E4-0402-4000-8000-000000000402" row_is_document=0 row_provider="apple_photos" row_source_label="Apple Photos"
+uuid="00000000-0000-8862-8dcc-cb1b90d0b61f" source_id="tng_photos" kind="Apple Photos Library" name="Tng" sort_key="" is_place=1 row_is_document=0 row_provider="apple_photos" row_source_label="Apple Photos"
+uuid="00000000-0000-8894-a811-1bf32fc7a4b3" source_id="tng_photos" kind="Apple Photos Album" name="Ten Forward" parent_uuid="00000000-0000-8eda-9d79-3ae51e3223b0" sort_key="" is_place=1 place_uuid="00000000-0000-8eda-9d79-3ae51e3223b0" upstream_entity_kind="ZGENERICALBUM" upstream_id="A1B2C3D4-0052-4000-8000-000000000052" row_is_document=0 row_provider="apple_photos" row_source_label="Apple Photos"
+uuid="00000000-0000-8909-83f3-bbd36dac7253" source_id="tng_photos" kind="Photo" name="Data at ops" parent_uuid="00000000-0000-8862-8dcc-cb1b90d0b61f" sort_key="2364-03-09T01:21:30.000000Z" is_place=0 place_uuid="00000000-0000-8862-8dcc-cb1b90d0b61f" upstream_entity_kind="asset" upstream_id="1A2B3C4D-0002-4000-8000-000000000002" row_document_uuid="00000000-0000-8909-83f3-bbd36dac7253" row_is_document=1 row_provider="apple_photos" row_source_label="Apple Photos"
+uuid="00000000-0000-8bb4-8f42-f5781725183b" source_id="tng_photos" kind="Apple Photos Person" name="Jean-Luc Picard" parent_uuid="00000000-0000-83fe-b6fc-5e35dd8635f9" sort_key="" is_place=1 place_uuid="00000000-0000-83fe-b6fc-5e35dd8635f9" upstream_entity_kind="ZPERSON" upstream_id="C1D2E3F4-0081-4000-8000-000000000081" row_is_document=0 row_provider="apple_photos" row_source_label="Apple Photos"
+uuid="00000000-0000-8c6c-bbd1-d0deaaf15fce" source_id="tng_photos" kind="Video" name="Holodeck, Dixon Hill" parent_uuid="00000000-0000-8862-8dcc-cb1b90d0b61f" sort_key="2364-03-11T08:28:20.000000Z" is_place=0 place_uuid="00000000-0000-8862-8dcc-cb1b90d0b61f" upstream_entity_kind="asset" upstream_id="1A2B3C4D-0005-4000-8000-000000000005" row_document_uuid="00000000-0000-8c6c-bbd1-d0deaaf15fce" row_is_document=1 row_provider="apple_photos" row_source_label="Apple Photos"
+uuid="00000000-0000-8cc8-bb43-2d5c478facbc" source_id="tng_photos" kind="Apple Photos Person" name="Data" parent_uuid="00000000-0000-83fe-b6fc-5e35dd8635f9" sort_key="" is_place=1 place_uuid="00000000-0000-83fe-b6fc-5e35dd8635f9" upstream_entity_kind="ZPERSON" upstream_id="C1D2E3F4-0082-4000-8000-000000000082" row_is_document=0 row_provider="apple_photos" row_source_label="Apple Photos"
+uuid="00000000-0000-8cfa-a518-01366e7ec9d3" source_id="tng_photos" kind="Photo" name="Troi, Ten Forward" parent_uuid="00000000-0000-8862-8dcc-cb1b90d0b61f" sort_key="2364-03-10T11:42:11.000000Z" is_place=0 place_uuid="00000000-0000-8862-8dcc-cb1b90d0b61f" upstream_entity_kind="asset" upstream_id="1A2B3C4D-0003-4000-8000-000000000003" row_document_uuid="00000000-0000-8cfa-a518-01366e7ec9d3" row_is_document=1 row_provider="apple_photos" row_source_label="Apple Photos"
+uuid="00000000-0000-8d59-aaaf-2db6d9f512ab" source_id="tng_photos" kind="Apple Photos Section" name="Albums" parent_uuid="00000000-0000-8862-8dcc-cb1b90d0b61f" sort_key="" is_place=1 place_uuid="00000000-0000-8862-8dcc-cb1b90d0b61f" row_is_document=0 row_provider="apple_photos" row_source_label="Apple Photos"
+uuid="00000000-0000-8df9-b641-cd35690a6c21" source_id="tng_photos" kind="Apple Photos Keyword" name="Bridge" parent_uuid="00000000-0000-840e-9d34-77c3952edf51" sort_key="" is_place=1 place_uuid="00000000-0000-840e-9d34-77c3952edf51" upstream_entity_kind="ZKEYWORD" upstream_id="B1C2D3E4-0401-4000-8000-000000000401" row_is_document=0 row_provider="apple_photos" row_source_label="Apple Photos"
+uuid="00000000-0000-8eda-9d79-3ae51e3223b0" source_id="tng_photos" kind="Apple Photos Folder" name="Off duty" parent_uuid="00000000-0000-8d59-aaaf-2db6d9f512ab" sort_key="" is_place=1 place_uuid="00000000-0000-8d59-aaaf-2db6d9f512ab" upstream_entity_kind="ZGENERICALBUM" upstream_id="A1B2C3D4-0053-4000-8000-000000000053" row_is_document=0 row_provider="apple_photos" row_source_label="Apple Photos"
+uuid="00000000-0000-8f65-a774-6fc03b1db40e" source_id="tng_photos" kind="Photo" name="Château Picard, La Barre, 1890" parent_uuid="00000000-0000-8862-8dcc-cb1b90d0b61f" sort_key="1890-06-01T11:51:00.000000Z" is_place=0 place_uuid="00000000-0000-8862-8dcc-cb1b90d0b61f" upstream_entity_kind="asset" upstream_id="1A2B3C4D-0008-4000-8000-000000000008" row_document_uuid="00000000-0000-8f65-a774-6fc03b1db40e" row_is_document=1 row_provider="apple_photos" row_source_label="Apple Photos"
+uuid="00000000-0000-8f8d-a23e-04c449d4c201" source_id="tng_photos" kind="Photo" name="Picard, ready room" parent_uuid="00000000-0000-8862-8dcc-cb1b90d0b61f" sort_key="2364-03-09T00:55:00.000000Z" is_place=0 place_uuid="00000000-0000-8862-8dcc-cb1b90d0b61f" upstream_entity_kind="asset" upstream_id="1A2B3C4D-0001-4000-8000-000000000001" row_document_uuid="00000000-0000-8f8d-a23e-04c449d4c201" row_is_document=1 row_provider="apple_photos" row_source_label="Apple Photos"
+
+# The Library tree's places, level by level
+source:tng_photos
+  00000000-0000-8862-8dcc-cb1b90d0b61f Some("Tng") Apple Photos Library sort_key="" document_uuid=None places_below=true
+00000000-0000-8862-8dcc-cb1b90d0b61f
+  00000000-0000-83fe-b6fc-5e35dd8635f9 Some("People") Apple Photos Section sort_key="" document_uuid=None places_below=true
+  00000000-0000-840e-9d34-77c3952edf51 Some("Keywords") Apple Photos Section sort_key="" document_uuid=None places_below=true
+  00000000-0000-8d59-aaaf-2db6d9f512ab Some("Albums") Apple Photos Section sort_key="" document_uuid=None places_below=true
+00000000-0000-83fe-b6fc-5e35dd8635f9
+  00000000-0000-8bb4-8f42-f5781725183b Some("Jean-Luc Picard") Apple Photos Person sort_key="" document_uuid=None places_below=false
+  00000000-0000-8cc8-bb43-2d5c478facbc Some("Data") Apple Photos Person sort_key="" document_uuid=None places_below=false
+00000000-0000-840e-9d34-77c3952edf51
+  00000000-0000-883e-8df2-58e2a263532d Some("Red alert") Apple Photos Keyword sort_key="" document_uuid=None places_below=false
+  00000000-0000-8df9-b641-cd35690a6c21 Some("Bridge") Apple Photos Keyword sort_key="" document_uuid=None places_below=false
+00000000-0000-8d59-aaaf-2db6d9f512ab
+  00000000-0000-8001-8f70-ccb7d5bf2bde Some("Away missions") Apple Photos Folder sort_key="" document_uuid=None places_below=false
+  00000000-0000-81ec-84c5-a0a7de499829 Some("Bridge crew") Apple Photos Album sort_key="" document_uuid=None places_below=false
+  00000000-0000-8eda-9d79-3ae51e3223b0 Some("Off duty") Apple Photos Folder sort_key="" document_uuid=None places_below=true
+00000000-0000-8eda-9d79-3ae51e3223b0
+  00000000-0000-8894-a811-1bf32fc7a4b3 Some("Ten Forward") Apple Photos Album sort_key="" document_uuid=None places_below=false
+
+# at:<place>
+at:00000000-0000-8001-8f70-ccb7d5bf2bde -> 
+at:00000000-0000-81ec-84c5-a0a7de499829 -> 00000000-0000-85b1-8b4c-c89abfeaa791 00000000-0000-8909-83f3-bbd36dac7253 00000000-0000-8f8d-a23e-04c449d4c201
+at:00000000-0000-83fe-b6fc-5e35dd8635f9 -> 00000000-0000-8bb4-8f42-f5781725183b 00000000-0000-8cc8-bb43-2d5c478facbc
+at:00000000-0000-840e-9d34-77c3952edf51 -> 00000000-0000-883e-8df2-58e2a263532d 00000000-0000-8df9-b641-cd35690a6c21
+at:00000000-0000-883e-8df2-58e2a263532d -> 00000000-0000-85b1-8b4c-c89abfeaa791
+at:00000000-0000-8862-8dcc-cb1b90d0b61f -> 00000000-0000-83fe-b6fc-5e35dd8635f9 00000000-0000-840e-9d34-77c3952edf51 00000000-0000-8588-92b6-1871555cc94e 00000000-0000-85b1-8b4c-c89abfeaa791 00000000-0000-8909-83f3-bbd36dac7253 00000000-0000-8c6c-bbd1-d0deaaf15fce 00000000-0000-8cfa-a518-01366e7ec9d3 00000000-0000-8d59-aaaf-2db6d9f512ab 00000000-0000-8f65-a774-6fc03b1db40e 00000000-0000-8f8d-a23e-04c449d4c201
+at:00000000-0000-8894-a811-1bf32fc7a4b3 -> 00000000-0000-8c6c-bbd1-d0deaaf15fce 00000000-0000-8cfa-a518-01366e7ec9d3
+at:00000000-0000-8bb4-8f42-f5781725183b -> 00000000-0000-8f8d-a23e-04c449d4c201
+at:00000000-0000-8cc8-bb43-2d5c478facbc -> 00000000-0000-8909-83f3-bbd36dac7253
+at:00000000-0000-8d59-aaaf-2db6d9f512ab -> 00000000-0000-8001-8f70-ccb7d5bf2bde 00000000-0000-81ec-84c5-a0a7de499829 00000000-0000-8eda-9d79-3ae51e3223b0
+at:00000000-0000-8df9-b641-cd35690a6c21 -> 00000000-0000-85b1-8b4c-c89abfeaa791 00000000-0000-8909-83f3-bbd36dac7253 00000000-0000-8f8d-a23e-04c449d4c201
+at:00000000-0000-8eda-9d79-3ae51e3223b0 -> 00000000-0000-8894-a811-1bf32fc7a4b3

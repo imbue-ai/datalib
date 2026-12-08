@@ -4,7 +4,7 @@
 // library's name opens a menu of the other libraries to switch to. A
 // browser shows the same two words with nothing behind them, since only
 // the app can open another library.
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   isDesktopApp,
   libraryMenu,
@@ -20,12 +20,22 @@ const props = defineProps<{
 }>();
 
 const desktop = isDesktopApp();
-const rootPath = computed(() => props.configPath?.replace(/[/\\][^/\\]*$/, "") ?? null);
-const name = computed(() => rootPath.value?.split(/[/\\]/).pop() || "");
+const menu = ref<LibraryMenu | null>(null);
+// The app names the library as its libraries screen does. A browser
+// has only the config's folder, which for an encrypted library is the
+// `data` folder inside it.
+const name = computed(() =>
+  desktop
+    ? (menu.value?.current_name ?? "")
+    : (props.configPath?.split(/[/\\]/).slice(-2, -1)[0] ?? ""),
+);
 
 const open = ref(false);
-const menu = ref<LibraryMenu | null>(null);
 const el = ref<HTMLElement | null>(null);
+
+onMounted(async () => {
+  if (desktop) menu.value = await libraryMenu();
+});
 
 async function toggle() {
   open.value = !open.value;

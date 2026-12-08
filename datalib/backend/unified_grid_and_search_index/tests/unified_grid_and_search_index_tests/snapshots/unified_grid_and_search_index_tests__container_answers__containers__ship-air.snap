@@ -2,8 +2,8 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/container_answers.rs
 expression: out
 ---
-# nodes, each a grid row
-owner_uuid="00000000-0000-88da-b36e-289718ab00fd" uuid="00000000-0000-88da-b36e-289718ab00fd" source_id="ship-air" kind="Sensor Timeseries" name="AirVisual monitors — ship-air" sort_key="2024-08-30T23:00:00.000000Z" read_together=1 is_place=0 upstream_entity_kind="timeseries" upstream_id="ship-air" row_document_uuid="00000000-0000-88da-b36e-289718ab00fd" row_is_document=1 row_provider="airvisual" row_source_label="AirVisual"
+# the nodes that are not inside a document
+uuid="00000000-0000-88da-b36e-289718ab00fd" source_id="ship-air" kind="Sensor Timeseries" name="AirVisual monitors — ship-air" sort_key="2024-08-30T23:00:00.000000Z" is_place=0 upstream_entity_kind="timeseries" upstream_id="ship-air" row_document_uuid="00000000-0000-88da-b36e-289718ab00fd" row_is_document=1 row_provider="airvisual" row_source_label="AirVisual"
 
 # The Library tree's places, level by level
 source:ship-air

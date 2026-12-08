@@ -392,7 +392,24 @@ are identical downstream.
 
 The RFC 5322 `.eml` is the **complete backup** of a message: body, headers and
 every MIME part, attachments included. It is stored in the shared per-source
-CAS keyed by `blob_id`, and everything else is metadata around it.
+CAS, its edge in `email_blobs` named by the `blobId` in the email's
+payload, and everything else is metadata around it.
+
+One header is kept out of it. A Takeout writes each message's Gmail labels
+into its bytes, as `X-Gmail-Labels:`, so a relabel in Gmail would make the
+next export of the same message a different file. The mbox download cuts
+that header out before it hashes and stores the bytes, and keeps it in the
+payload as `_source.xGmailLabels`: `header`, its lines exactly, and `at`,
+the byte offset it came from. `envelope::with_labels_header` puts the
+message back together as exported. The labels themselves are read from
+the header into `mailboxIds` and `keywords`, as before. Rung 14 forgot
+every mbox's read stamp, so a store from before is read again once and
+its messages stored without the header. The copy with the header that an
+older build stored is then deleted from the blob store, key and bytes,
+once the run is sealed: the download hands it to the session only when
+its hash is the hash of the message just read, so the stored `.eml` and
+the kept header make exactly those bytes again. Any other replaced
+`.eml` stays in the blob store.
 
 Concretely, there is no `email_attachments` table. The parts inside an `.eml`
 are reachable by mail-parsing the bytes at render time, so we don't download
@@ -540,6 +557,15 @@ every other provider's attachment edge. That keeps `emails` single-writer, so
 re-upserting a changed envelope (flag or move churn) never clobbers a stored
 hash.
 
+An email has one edge, for the `blobId` its payload names. Its bytes can
+still change under the same id: an mbox message whose body was edited,
+an Apple Mail message whose file Mail rewrote, or every Gmail mbox
+message once, when rung 14 has it read again without its labels header. The transaction
+that writes the new edge deletes the email's other edges, with their
+sidecar rows and their `email_blobs:` problems
+(`db::drop_superseded_eml_edges_in_tx`). Rung 13 did the same to a store
+from before, keeping the edge the dropped `emails.blob_id` named.
+
 ### Where a thread sits
 
 A thread sits in its account, a place, and is filed under every mailbox
@@ -548,8 +574,7 @@ label, and an mbox's or Apple Mail's mailbox, by the `/` in its name,
 with a level no mailbox is named for keyed by its path. Every account and
 every mailbox the store holds is emitted once, an empty one too, as the
 mail client lists it (`email_render/src/render/render.rs`, `containers`),
-under one render unit that reads `accounts` and `mailboxes` whole; a
-thread carries its own node alone. An mbox has no mailbox list of its
+under one render unit that reads `accounts` and `mailboxes` whole. An mbox has no mailbox list of its
 own, so its mailboxes are the labels its messages carry. The label
 filter below chooses which threads render, not which mailboxes are
 listed.
@@ -587,5 +612,5 @@ filter keeps for a change no document shows.
 | `thread_members` | JMAP and Gmail API modes under a label filter: a row per message in the account, keyed by upstream's id, naming its `threads` row; see "Whole threads" |
 | `email_mailboxes`, `email_keywords` | N:M join tables with a synthesized `id` PK, refreshed delete-then-insert per email upsert; no sidecars. Indexed on `email_id`, which that delete and render's load both look up by, and on the other side (`mailbox_id`, `keyword`). `email_keywords` never holds `$seen` |
 | `read_marks` | one row per email: whether it was read (`read`) and whether its thread is muted (`muted`), keyed by the email's id; written with the email, gone with it |
-| `email_blobs` | CAS edge carrying the `.eml` `blake3`, NULL until the bytes land |
+| `email_blobs` | CAS edge carrying the `.eml` `blake3`, NULL until the bytes land; one per email, indexed on `email_id` |
 | `ingested_files` | the shared per-file stamps (`datalib_etl_files`): `email/mbox_read` (an mbox read through), `email/takeout_seed` (a Takeout seeded beside `gmail`) and `email/apple_mail` (Mail's message files); JMAP writes none |

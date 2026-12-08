@@ -435,18 +435,20 @@ test("a provider with render options writes them on the render step, from the on
   expect(text.match(/id = "mac-mail"/g)).toHaveLength(1);
 });
 
-test("a download-only source gets its render step, and no Rendering section", async ({ page }) => {
-  // Lightroom renders no documents, but its render step is what carries
-  // the download's problems into the index, so
-  // the form writes it without asking — and offers none of the render
-  // or search choices. It does offer the Photos card, on for a new source.
+test("a Lightroom source is searched by words and meaning, and offers the Photos card", async ({
+  page,
+}) => {
+  // Each photo is a document listing its title, caption, people, keywords
+  // and places, so a new Lightroom source gets its search steps as any
+  // other source does, embedding included. It also offers the Photos
+  // card, on for a new source; the TNG library has it on already, so the
+  // entry it has stays the one.
   const editor = page.locator(".m2-editor");
   await page.getByRole("button", { name: "Add source" }).click();
   await wizard(page).locator(".wiz-tile", { hasText: "Copy a Lightroom Classic catalog" }).click();
   await nameField(page).fill("Photos");
   // The catalog; the backups folder below it stays empty.
   await wizard(page).locator("input.wiz-path").first().fill("/tmp/cat.lrcat");
-  await expect(wizard(page).locator(".wiz-section-head", { hasText: "Rendering" })).toHaveCount(0);
   await expect(
     wizard(page).getByRole("checkbox", { name: /Turn on the Photos card/ }),
   ).toBeChecked();
@@ -456,8 +458,8 @@ test("a download-only source gets its render step, and no Rendering section", as
   await expect(editor).toHaveValue(/id = "photos\/render_markdown"/);
   const text = await editor.inputValue();
   expect(text).toContain('id = "photos/ingest"');
-  expect(text).not.toContain('id = "photos/embed"');
-  expect(text).toContain('[[applets]]\nid = "photos"\ncommand = "datalib-applet photos"');
+  expect(text).toContain('id = "photos/embed"');
+  expect(text.match(/\[\[applets\]\]\nid = "photos"\n/g)).toHaveLength(1);
   await expandGroup(page, "photos");
   await expect(row(page, "photos/render_markdown")).toBeVisible();
 });
@@ -569,15 +571,17 @@ test("deleting the group takes every step under it", async ({ page }) => {
   await expect(groupRow(page, "whole-group")).toBeVisible();
   await expect(editor).toHaveValue(/id = "whole-group\/render_markdown"/);
 
-  // The confirm says what goes: the group and the three steps under it —
-  // ingest, render, and the source's embeddings.
+  // The confirm says what goes: the group and the four steps under it —
+  // ingest, render, and the embeddings of the source's text and of its
+  // pictures.
+  await expect(editor).toHaveValue(/id = "whole-group\/embed_images"/);
   const asked = await pickRowMenuAndConfirm(
     page,
     groupRow(page, "whole-group"),
     "Remove from config, with everything under it",
   );
   expect(asked).toContain("Whole Group");
-  expect(asked).toContain("3 steps");
+  expect(asked).toContain("4 steps");
   await expect(page.getByText("Removed Whole Group.")).toBeVisible({ timeout: SAVE_ANSWERED });
 
   await expect(groupRow(page, "whole-group")).toHaveCount(0);

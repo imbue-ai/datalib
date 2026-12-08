@@ -1,9 +1,12 @@
-//! The embedded chunks: for each document a source's `embed` has cut, the
-//! rendering and drawing it cut (its [`crate::IndexKey`]), and where each chunk falls with
-//! its prompt's hash. In the inference cache's file, beside the vectors
-//! those hashes key, so rebuilding the keyword index cuts nothing again. Its writers are the `embed` steps, one at a time under the
-//! `embedder` lock, and the `unified_grid_and_search_index` step's sweep,
-//! which never runs beside one.
+//! The embedded chunks: for each text model and each document a source's
+//! `embed` has cut for it, the rendering and drawing it cut (its
+//! [`crate::IndexKey`]), and where each chunk falls with its prompt's
+//! hash. A model counts its chunks in its own tokens and frames its own
+//! prompts, so each model's chunks are its own. In the inference cache's
+//! file, beside the vectors those hashes key, so rebuilding the keyword
+//! index cuts nothing again. Its writers are the `embed` steps, one at a
+//! time under the `embedder` lock, and the `unified_grid_and_search_index`
+//! step's sweep, which never runs beside one.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -17,7 +20,25 @@ use datalib_sql::{sql, Sql};
 /// The tables [`DDL`] makes, which a cache whose chunk shape moved drops.
 pub(crate) const TABLES: &[&str] = &["search_chunked", "search_chunks"];
 
+/// `UNIQUE (document_uuid, model)` serves a lookup by document alone, as
+/// deleting a document from every model's chunks makes, and by both.
 pub(crate) const DDL: [&str; 3] = [
+    "CREATE TABLE IF NOT EXISTS search_chunked (
+        doc_id INTEGER PRIMARY KEY,
+        model TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        document_uuid TEXT NOT NULL,
+        text_hash_blake3 TEXT NOT NULL,
+        text_version INTEGER NOT NULL,
+        UNIQUE (document_uuid, model)
+    )",
+    "CREATE INDEX IF NOT EXISTS search_chunked_by_source ON search_chunked (model, source_id)",
+    SEARCH_CHUNKS_DDL,
+];
+
+/// The chunk tables as builds that cut one model's chunks made them, with
+/// no model named ([`crate::cache::key_by_model`]).
+pub(crate) const DDL_BEFORE_KEYS: [&str; 3] = [
     "CREATE TABLE IF NOT EXISTS search_chunked (
         doc_id INTEGER PRIMARY KEY,
         source_id TEXT NOT NULL,
@@ -26,7 +47,10 @@ pub(crate) const DDL: [&str; 3] = [
         text_version INTEGER NOT NULL
     )",
     "CREATE INDEX IF NOT EXISTS search_chunked_by_source ON search_chunked (source_id)",
-    "CREATE TABLE IF NOT EXISTS search_chunks (
+    SEARCH_CHUNKS_DDL,
+];
+
+const SEARCH_CHUNKS_DDL: &str = "CREATE TABLE IF NOT EXISTS search_chunks (
         doc_id INTEGER NOT NULL,
         seq INTEGER NOT NULL,
         start_byte INTEGER NOT NULL,
@@ -35,8 +59,7 @@ pub(crate) const DDL: [&str; 3] = [
         last_section INTEGER NOT NULL,
         hash TEXT NOT NULL,
         PRIMARY KEY (doc_id, seq)
-    ) WITHOUT ROWID",
-];
+    ) WITHOUT ROWID";
 
 /// How many documents one bound JSON array names.
 const BATCH: usize = 5_000;
@@ -46,7 +69,7 @@ pub(crate) const OWED_SQL: Sql = sql!(
     "SELECT d.document_uuid, d.text_hash_blake3, d.text_version, \
         c.start_byte, c.end_byte, c.first_section, c.last_section, c.hash \
    FROM search_chunks c JOIN search_chunked d ON d.doc_id = c.doc_id \
-  WHERE d.source_id = ?1 \
+  WHERE d.model = ?2 AND d.source_id = ?1 \
     AND NOT EXISTS (SELECT 1 FROM vectors v WHERE v.model = ?2 AND v.hash = c.hash) \
   ORDER BY d.document_uuid, c.seq"
 );
@@ -87,14 +110,19 @@ impl ChunkedDoc {
 
 impl InferenceCache {
     /// `document_uuid → key` for every document of `source_id` that has
-    /// been cut.
-    pub async fn chunked(&self, source_id: &str) -> Result<BTreeMap<String, IndexKey>> {
+    /// been cut for `model`.
+    pub async fn chunked(
+        &self,
+        model: &str,
+        source_id: &str,
+    ) -> Result<BTreeMap<String, IndexKey>> {
         let rows: Vec<(String, String, u32)> = sql!(
             "search_index.chunks.list_cut_documents_of_source",
             "SELECT document_uuid, text_hash_blake3, text_version FROM search_chunked \
-              WHERE source_id = ?"
+              WHERE model = ? AND source_id = ?"
         )
         .query_as()
+        .bind(model)
         .bind(source_id)
         .fetch_all(&self.pool)
         .await
@@ -102,17 +130,17 @@ impl InferenceCache {
         Ok(rows.into_iter().map(keyed).collect())
     }
 
-    /// Files `docs`, each replacing what was filed for it, in one
-    /// transaction.
-    pub async fn file_chunks(&self, docs: &[ChunkedDoc]) -> Result<()> {
+    /// Files `docs` as cut for `model`, each replacing what was filed for
+    /// it under `model`, in one transaction.
+    pub async fn file_chunks(&self, model: &str, docs: &[ChunkedDoc]) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         for doc in docs {
             let doc_id: i64 = sql!(
                 "search_index.chunks.upsert_cut_document",
                 "INSERT INTO search_chunked \
-                 (source_id, document_uuid, text_hash_blake3, text_version) \
-                 VALUES (?1, ?2, ?3, ?4) \
-                 ON CONFLICT (document_uuid) DO UPDATE \
+                 (source_id, document_uuid, text_hash_blake3, text_version, model) \
+                 VALUES (?1, ?2, ?3, ?4, ?5) \
+                 ON CONFLICT (document_uuid, model) DO UPDATE \
                    SET source_id = excluded.source_id, \
                        text_hash_blake3 = excluded.text_hash_blake3, \
                        text_version = excluded.text_version \
@@ -123,6 +151,7 @@ impl InferenceCache {
             .bind(&doc.document_uuid)
             .bind(&doc.key.text_hash_blake3)
             .bind(doc.key.text_version)
+            .bind(model)
             .fetch_one(&mut *tx)
             .await
             .context("file a cut document")?;
@@ -159,8 +188,8 @@ impl InferenceCache {
         tx.commit().await.context("commit the cut documents")
     }
 
-    /// Deletes the chunks filed for these documents, and their rows in
-    /// `search_chunked`.
+    /// Deletes the chunks every model has filed for these documents, and
+    /// their rows in `search_chunked`.
     pub async fn delete_chunked(&self, document_uuids: &[String]) -> Result<()> {
         for batch in document_uuids.chunks(BATCH) {
             let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -228,16 +257,18 @@ impl InferenceCache {
             .collect()
     }
 
-    /// Deletes every vector of another model than `model`, and every one
-    /// of `model`'s whose hash no filed chunk names, then compacts the
-    /// vectors file when fewer than half its slots are still named
-    /// ([`InferenceCache::compact`]). Returns how many went. Until any
-    /// document is filed, every vector is kept: a cache this build has not
-    /// filled chunks into yet would otherwise lose all its vectors.
-    pub async fn sweep(&self, model: &str) -> Result<u64> {
+    /// Deletes every vector, chunk, image and vectors file of a model not
+    /// in `models`, and every vector of the others whose hash none of its
+    /// model's filed chunks or images names, then compacts each kept
+    /// model's vectors file when fewer than half its slots are still named
+    /// ([`InferenceCache::compact`]). Returns how many vectors went. A
+    /// model with nothing filed keeps every vector, and until anything is
+    /// filed, so does every model: a cache this build has not filled
+    /// chunks or images into yet would otherwise lose all its vectors.
+    pub async fn sweep(&self, models: &[String]) -> Result<u64> {
         let any: Option<i64> = sql!(
-            "search_index.chunks.find_any_cut_document",
-            "SELECT 1 FROM search_chunked LIMIT 1"
+            "search_index.chunks.find_any_filed",
+            "SELECT 1 FROM search_chunked UNION ALL SELECT 1 FROM search_images LIMIT 1"
         )
         .query_scalar()
         .fetch_optional(&self.pool)
@@ -253,28 +284,60 @@ impl InferenceCache {
             if held > 0 {
                 tracing::warn!(
                     vectors = held,
-                    "no document is cut into chunks yet; the sweep keeps every vector"
+                    "no document is cut into chunks and no image filed yet; \
+                     the sweep keeps every vector"
                 );
             }
             return Ok(0);
         }
+        let kept = serde_json::to_string(models)?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        for sql in [
+            sql!(
+                "search_index.chunks.delete_chunks_of_unkept_models",
+                "DELETE FROM search_chunks WHERE doc_id IN (SELECT doc_id FROM search_chunked \
+                  WHERE model NOT IN (SELECT value FROM json_each(?)))"
+            ),
+            sql!(
+                "search_index.chunks.delete_cut_of_unkept_models",
+                "DELETE FROM search_chunked WHERE model NOT IN (SELECT value FROM json_each(?))"
+            ),
+            sql!(
+                "search_index.chunks.delete_images_of_unkept_models",
+                "DELETE FROM search_images WHERE model NOT IN (SELECT value FROM json_each(?))"
+            ),
+        ] {
+            sql.query().bind(&kept).execute(&mut *tx).await?;
+        }
         let gone = SWEEP_SQL
             .query()
-            .bind(model)
-            .execute(&self.pool)
+            .bind(&kept)
+            .execute(&mut *tx)
             .await
             .context("sweep the vectors no chunk names")?
             .rows_affected();
-        self.compact().await?;
+        crate::vector_file::forget_others(&mut tx, models).await?;
+        tx.commit().await.context("commit the sweep")?;
+        crate::cache::remove_unnamed_files(&self.pool, &self.path).await?;
+        for model in models {
+            self.compact(model).await?;
+        }
         Ok(gone)
     }
 }
 
-/// The vectors of another model, and those no filed chunk names. Their
-/// slots in the vectors file go unused until it is compacted.
+/// The vectors of a model not kept, and of a model with anything filed,
+/// those no filed chunk or image of their model names. Their slots in the
+/// vectors file go unused until it is compacted.
 pub(crate) const SWEEP_SQL: Sql = sql!(
     "search_index.chunks.delete_unnamed_vectors",
-    "DELETE FROM vectors WHERE model <> ?1 OR hash NOT IN (SELECT hash FROM search_chunks)"
+    "DELETE FROM vectors WHERE model NOT IN (SELECT value FROM json_each(?1)) \
+        OR ((model IN (SELECT model FROM search_chunked) \
+             OR model IN (SELECT model FROM search_images)) \
+            AND (model, hash) NOT IN (SELECT d.model, c.hash FROM search_chunks c \
+                                        JOIN search_chunked d ON d.doc_id = c.doc_id) \
+            AND (model, hash) NOT IN (SELECT model, hash FROM search_images \
+                                       WHERE hash IS NOT NULL))"
 );
 
 pub(crate) fn filed(
@@ -295,14 +358,19 @@ pub(crate) fn filed(
     })
 }
 
-/// `document_uuid → key` of every document cut into chunks: the rendering
-/// and drawing each was cut from.
-pub(crate) async fn read_cut(cache: &mut SqliteConnection) -> Result<HashMap<String, IndexKey>> {
+/// `document_uuid → key` of every document cut into chunks for `model`:
+/// the rendering and drawing each was cut from.
+pub(crate) async fn read_cut(
+    cache: &mut SqliteConnection,
+    model: &str,
+) -> Result<HashMap<String, IndexKey>> {
     let rows: Vec<(String, String, u32)> = sql!(
         "search_index.chunks.list_cut_documents",
-        "SELECT document_uuid, text_hash_blake3, text_version FROM search_chunked"
+        "SELECT document_uuid, text_hash_blake3, text_version FROM search_chunked \
+          WHERE model = ?"
     )
     .query_as()
+    .bind(model)
     .fetch_all(&mut *cache)
     .await
     .context("read the cut documents")?;
@@ -321,10 +389,11 @@ fn keyed((uuid, text_hash_blake3, text_version): (String, String, u32)) -> (Stri
     )
 }
 
-/// What a reader finds filed in the cache: `document_uuid → (key, its
-/// chunks in order)`, of `uuids` (every document when `None`).
+/// What a reader finds filed in the cache for `model`: `document_uuid →
+/// (key, its chunks in order)`, of `uuids` (every document when `None`).
 pub(crate) async fn read_filed(
     cache: &mut SqliteConnection,
+    model: &str,
     uuids: Option<&[String]>,
 ) -> Result<BTreeMap<String, (IndexKey, Vec<FiledChunk>)>> {
     let mut out: BTreeMap<String, (IndexKey, Vec<FiledChunk>)> = BTreeMap::new();
@@ -343,6 +412,7 @@ pub(crate) async fn read_filed(
         "SELECT d.document_uuid, d.text_hash_blake3, d.text_version, \
                       c.start_byte, c.end_byte, c.first_section, c.last_section, c.hash \
                  FROM search_chunked d LEFT JOIN search_chunks c ON c.doc_id = d.doc_id \
+                WHERE d.model = ? \
                 ORDER BY d.doc_id, c.seq"
     );
     // From the asked uuids into the unique index: `NOT ? OR … IN (…)`
@@ -352,7 +422,7 @@ pub(crate) async fn read_filed(
         "SELECT d.document_uuid, d.text_hash_blake3, d.text_version, \
                       c.start_byte, c.end_byte, c.first_section, c.last_section, c.hash \
                  FROM json_each(?) j \
-                 JOIN search_chunked d ON d.document_uuid = j.value \
+                 JOIN search_chunked d ON d.document_uuid = j.value AND d.model = ? \
                  LEFT JOIN search_chunks c ON c.doc_id = d.doc_id \
                 ORDER BY d.doc_id, c.seq"
     );
@@ -374,6 +444,7 @@ pub(crate) async fn read_filed(
     match uuids {
         None => add(all
             .query_as()
+            .bind(model)
             .fetch_all(&mut *cache)
             .await
             .context("read the filed chunks")?)?,
@@ -382,6 +453,7 @@ pub(crate) async fn read_filed(
                 add(asked
                     .query_as()
                     .bind(serde_json::to_string(batch)?)
+                    .bind(model)
                     .fetch_all(&mut *cache)
                     .await
                     .context("read the filed chunks")?)?;
@@ -444,7 +516,7 @@ mod tests {
     }
 
     async fn filed(cache: &InferenceCache) -> BTreeMap<String, (IndexKey, Vec<FiledChunk>)> {
-        read_filed(&mut cache.pool.acquire().await.unwrap(), None)
+        read_filed(&mut cache.pool.acquire().await.unwrap(), MODEL, None)
             .await
             .unwrap()
     }
@@ -460,7 +532,7 @@ mod tests {
         let (_dir, cache) = open().await;
         let first = cut(&thread("h1"));
         cache
-            .file_chunks(std::slice::from_ref(&first))
+            .file_chunks(MODEL, std::slice::from_ref(&first))
             .await
             .unwrap();
         assert_eq!(
@@ -477,11 +549,11 @@ mod tests {
             &[(Some("m3"), "dinner on sunday")],
         ));
         cache
-            .file_chunks(std::slice::from_ref(&changed))
+            .file_chunks(MODEL, std::slice::from_ref(&changed))
             .await
             .unwrap();
         assert_eq!(
-            cache.chunked("mail").await.unwrap(),
+            cache.chunked(MODEL, "mail").await.unwrap(),
             BTreeMap::from([("d1".to_string(), IndexKey::drawn_now("h2"))])
         );
         assert_eq!(
@@ -504,7 +576,7 @@ mod tests {
     async fn a_document_with_no_text_is_filed_with_no_chunks() {
         let (_dir, cache) = open().await;
         cache
-            .file_chunks(&[cut(&doc("mail", "d2", "h1", &[]))])
+            .file_chunks(MODEL, &[cut(&doc("mail", "d2", "h1", &[]))])
             .await
             .unwrap();
         assert_eq!(
@@ -548,7 +620,7 @@ mod tests {
         let filed_doc = cut(&long);
         assert!(filed_doc.chunks.len() >= 2, "{:?}", filed_doc.chunks);
         cache
-            .file_chunks(std::slice::from_ref(&filed_doc))
+            .file_chunks(MODEL, std::slice::from_ref(&filed_doc))
             .await
             .unwrap();
         cache
@@ -562,13 +634,13 @@ mod tests {
             .collect();
         assert_eq!(owed, expected);
         assert!(cache.owed_chunks(MODEL, "chat").await.unwrap().is_empty());
-        assert_eq!(
+        assert!(
             cache
                 .owed_chunks("another-model", "mail")
                 .await
                 .unwrap()
-                .len(),
-            filed_doc.chunks.len()
+                .is_empty(),
+            "chunks are owed only to the model they were cut for"
         );
     }
 
@@ -580,7 +652,7 @@ mod tests {
         let mail = cut(&thread("h1"));
         let chat = cut(&doc("chat", "c1", "h9", &[(Some("x"), "hello there")]));
         cache
-            .file_chunks(&[mail.clone(), chat.clone()])
+            .file_chunks(MODEL, &[mail.clone(), chat.clone()])
             .await
             .unwrap();
         let named = mail.chunks[0].hash.clone();
@@ -607,8 +679,8 @@ mod tests {
                 .unwrap(),
             1
         );
-        assert!(cache.chunked("chat").await.unwrap().is_empty());
-        assert_eq!(cache.sweep(MODEL).await.unwrap(), 3);
+        assert!(cache.chunked(MODEL, "chat").await.unwrap().is_empty());
+        assert_eq!(cache.sweep(&[MODEL.to_string()]).await.unwrap(), 3);
         let kept = cache
             .get(MODEL, std::slice::from_ref(&named))
             .await
@@ -630,13 +702,80 @@ mod tests {
         );
     }
 
+    /// A sweep keeps every model on its list, each by the chunks filed
+    /// for it alone; a model off the list loses its vectors, its chunks
+    /// and its vectors file.
+    #[tokio::test]
+    async fn a_sweep_keeps_each_listed_model_by_its_own_chunks() {
+        let (dir, cache) = open().await;
+        let path = dir.path().join("cache.sqlite");
+        let doc = cut(&thread("h1"));
+        let named = doc.chunks[0].hash.clone();
+        for model in [MODEL, "old", "gone"] {
+            cache
+                .file_chunks(model, std::slice::from_ref(&doc))
+                .await
+                .unwrap();
+            cache
+                .put(model, &[(named.clone(), vec![1.0])])
+                .await
+                .unwrap();
+        }
+        cache
+            .put("old", &[("only old's".into(), vec![1.0])])
+            .await
+            .unwrap();
+        cache
+            .file_chunks(MODEL, &[cut(&doc_of("mail", "d9", "h9", "new's alone"))])
+            .await
+            .unwrap();
+        let theirs = cut(&doc_of("mail", "d9", "h9", "new's alone")).chunks[0]
+            .hash
+            .clone();
+        cache
+            .put("old", &[(theirs.clone(), vec![1.0])])
+            .await
+            .unwrap();
+        let kept = [MODEL.to_string(), "old".to_string()];
+        assert_eq!(cache.sweep(&kept).await.unwrap(), 3);
+        for model in [MODEL, "old"] {
+            assert!(cache
+                .missing(model, std::slice::from_ref(&named))
+                .await
+                .unwrap()
+                .is_empty());
+            assert_eq!(
+                cache.chunked(model, "mail").await.unwrap().len(),
+                1 + usize::from(model == MODEL)
+            );
+        }
+        assert_eq!(
+            cache
+                .missing("old", std::slice::from_ref(&theirs))
+                .await
+                .unwrap(),
+            [theirs],
+            "named by another model's chunk alone"
+        );
+        assert!(cache.chunked("gone", "mail").await.unwrap().is_empty());
+        assert!(!crate::vector_file::path(&path, "gone", 1).exists());
+        assert!(
+            crate::vector_file::path(&path, "old", 2).exists(),
+            "compacted, a third of its slots named"
+        );
+    }
+
+    fn doc_of(source: &str, uuid: &str, hash: &str, text: &str) -> IndexDoc {
+        doc(source, uuid, hash, &[(Some("m"), text)])
+    }
+
     /// Before any document is filed, a sweep deletes nothing: a cache this
     /// build has not filled chunks into yet would lose every vector.
     #[tokio::test]
     async fn a_sweep_before_any_chunk_is_filed_keeps_every_vector() {
         let (_dir, cache) = open().await;
         cache.put(MODEL, &[("a".into(), vec![1.0])]).await.unwrap();
-        assert_eq!(cache.sweep(MODEL).await.unwrap(), 0);
+        assert_eq!(cache.sweep(&[MODEL.to_string()]).await.unwrap(), 0);
         assert!(cache
             .missing(MODEL, &["a".into()])
             .await
@@ -658,7 +797,10 @@ mod tests {
         };
         let cache = InferenceCache::open(&path).await.unwrap();
         cache.put(MODEL, &[("a".into(), vec![1.0])]).await.unwrap();
-        cache.file_chunks(&[cut(&thread("h1"))]).await.unwrap();
+        cache
+            .file_chunks(MODEL, &[cut(&thread("h1"))])
+            .await
+            .unwrap();
         test_sql!("UPDATE _datalib_meta SET value = 'fewer' WHERE key = 'index_hash'")
             .query()
             .execute(&cache.pool)
@@ -675,7 +817,10 @@ mod tests {
             .unwrap();
         cache.close().await;
         let cache = InferenceCache::open(&path).await.unwrap();
-        assert!(cache.chunked("mail").await.unwrap().is_empty(), "emptied");
+        assert!(
+            cache.chunked(MODEL, "mail").await.unwrap().is_empty(),
+            "emptied"
+        );
         assert!(!held(cache).await, "its vectors with it");
     }
 }

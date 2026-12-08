@@ -18,7 +18,7 @@ Generate a token, start the demo, open it — on macOS, in one go:
 export DATALIB_TOKEN=$(openssl rand -hex 16)
 docker run -d --rm --name datalib-demo \
   -p 127.0.0.1:8731:8731 -e DATALIB_TOKEN \
-  ghcr.io/imbue-ai/datalib@sha256:d8c0c70fc4924f2d1ebf45dd17bf94e3efd34c2309d30e7d92035d4b0485c4d9 datalib-http /opt/datalib/demo &&
+  ghcr.io/imbue-ai/datalib@sha256:65606a5cf0d8e3188efe23c44173994becdc6e165c1b9418e8eaae2a58acb5b7 datalib-http /opt/datalib/demo &&
   sleep 3 && open "http://127.0.0.1:8731/?token=$DATALIB_TOKEN"
 ```
 
@@ -56,7 +56,7 @@ page:
 
 <!-- doc-test: setup -->
 ```sh
-IMG=ghcr.io/imbue-ai/datalib@sha256:d8c0c70fc4924f2d1ebf45dd17bf94e3efd34c2309d30e7d92035d4b0485c4d9
+IMG=ghcr.io/imbue-ai/datalib@sha256:65606a5cf0d8e3188efe23c44173994becdc6e165c1b9418e8eaae2a58acb5b7
 PORT=8731                        # host port the web UI will be on
 TOKEN="$(openssl rand -hex 16)"  # the API token; the URL below carries it
 DATA_ROOT="$HOME/datalib-docker" # where your own data will go (step 2)
@@ -114,7 +114,7 @@ the container or from any other one with the folder mounted:
 ```sh
 docker exec datalib-demo datalib-doltlite -readonly \
   /opt/datalib/demo/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite \
-  "SELECT provider, count(*) FROM grid_rows GROUP BY 1;"
+  "SELECT provider, count(*) FROM datalib_nodes GROUP BY 1;"
 ```
 
 When you're done:
@@ -250,7 +250,7 @@ describes. Query it without the server running at all:
 ```sh
 docker run --rm -v "$DATA_ROOT:/data" "$IMG" datalib-doltlite -readonly \
   /data/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite \
-  "SELECT provider, count(*) FROM grid_rows GROUP BY 1;"
+  "SELECT provider, count(*) FROM datalib_nodes GROUP BY 1;"
 ```
 
 <!-- doc-test: run own-stop -->
@@ -357,11 +357,9 @@ notice beside them (`/opt/datalib/licenses/CUDA-NOTICE.md`), with
 NVIDIA's own license text for each.
 
 Both images carry the embedding model search by meaning uses, Google's
-EmbeddingGemma. It is governed by the [Gemma Terms of
-Use](https://gemma.ai/resources/terms/), not Datalib's MIT license, and
-its use is subject to the restrictions in those terms, which include
-the [Gemma Prohibited Use Policy](https://gemma.ai/resources/prohibited-use/).
-The notice is beside the model, at `/root/.cache/qmd/models/NOTICE`.
+EmbeddingGemma 2, with its image projector. It is licensed under the Apache License, Version 2.0,
+not Datalib's MIT license. The notice, with the license's text, is
+beside the model, at `/root/.cache/qmd/models/NOTICE`.
 
 ## Checking who built the image
 

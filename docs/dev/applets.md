@@ -462,7 +462,10 @@ adding an applet is a subcommand plus a module.
   index, and says where a picture came from in `X-Datalib-Image-From`
   (`original` when no preview served). Its component's metadata says
   `"serves": ["photo"]`, which is how the UI finds the applet to draw a
-  `datalib:photo/…` name with.
+  `datalib:photo/…` name with: the grid's and the search list's
+  thumbnails come from its `/photo/{uuid}/image`, and a photo's
+  document card draws its component, called with the photo's uuid, as
+  the body under the card's title bar.
 - `unified_time_series_index` reads the points from each source's own
   store, at the commit the index recorded for it.
 - `datalib_contacts` and `datalib_annotations` write: each is the only
@@ -478,11 +481,11 @@ In the server, the store is `datalib/backend/http/src/frontend.rs`,
 which knows nothing about applets, and the calling side is
 `datalib/backend/http/src/applets.rs`.
 
-The Slack applet reads the cross-provider `grid_rows` and `data_nodes`
-tables in a source's render store rather than linking the schema or
-provider crates, which keeps an applet a small program. A row's channel
-is the parent (`data_nodes.parent_uuid`) of its thread's node, where
-that parent's `search_key` is `channel`.
+The Slack applet reads the cross-provider `datalib_nodes` table in a
+source's render store rather than linking the schema or provider
+crates, which keeps an applet a small program. A row's channel is the
+parent (`parent_uuid`) of its thread's row, where that parent's row has
+`search_key` `channel`.
 
 Its three-level shape mirrors the Slack app, and follows from how the
 data is rendered: one document per *thread*, with every message in it

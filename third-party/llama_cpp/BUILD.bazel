@@ -4,5 +4,6 @@ exports_files([
     "ggml_barrier_sleeps.patch",
     "ggml_exports.dynlist",
     "llama_cpp.BUILD",
+    "mtmd_gemma_image_size.patch",
     "shared_libraries.bzl",
 ])

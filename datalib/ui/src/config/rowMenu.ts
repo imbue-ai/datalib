@@ -111,7 +111,8 @@ export function notComparableReason(t: MenuTarget): string | null {
 export function noStoreReason(t: MenuTarget): string | null {
   if (t.kind === "applet") return "An applet writes no store";
   if (t.kind === "system") return "The run log is plain SQLite, with no commit history";
-  if (t.func === "embed") return "An embed writes vectors to a cache, with no commit history";
+  if (t.func === "embed" || t.func === "embed_images")
+    return "An embed writes vectors to a cache, with no commit history";
   if (t.func === "embedding_map") return "The embedding map keeps no doltlite store";
   if (t.func === "unified_grid_and_search_index")
     return "The grid index is plain SQLite, with no commit history";
@@ -131,7 +132,12 @@ export function notResettableReason(t: MenuTarget): string | null {
   if (t.kind === "system") return NOT_IN_CONFIG;
   if (t.kind === "applet") return "An applet writes no store";
   if (t.kind === "step" && t.func === "embedding_map") return null;
-  if (!t.type || t.func === "unified_grid_and_search_index" || t.func === "embed") {
+  if (
+    !t.type ||
+    t.func === "unified_grid_and_search_index" ||
+    t.func === "embed" ||
+    t.func === "embed_images"
+  ) {
     return "Reset a source; the index follows it";
   }
   return null;

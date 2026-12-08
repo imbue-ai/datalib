@@ -5,7 +5,7 @@ your own data: `star_trek_tng_demo_library.zip`, beside the binaries on
 the [release page](https://github.com/imbue-ai/datalib/releases/latest).
 It is the TNG library, made-up data in the world of *Star Trek: The Next
 Generation* that Datalib's own tests run on: Picard's mail, chats,
-calendar, documents, contacts and a few sensors, across 27 sources,
+calendar, documents, contacts, photos and a few sensors, across 28 sources,
 already synced by that release.
 
 ## Open it
@@ -28,7 +28,7 @@ already synced by that release.
 
 Search, the documents, the Library tree, the contacts and the
 annotations work at once, with nothing to sync. A search by meaning
-fetches the embedding model the first time (about 330 MB); a search by
+fetches the embedding model the first time (about 310 MB); a search by
 words needs nothing.
 
 ## What is in it

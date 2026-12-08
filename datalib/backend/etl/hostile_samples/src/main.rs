@@ -253,6 +253,7 @@ fn chat_common() -> Result<Vec<Document>> {
         reactor_kind: AuthorKind::Named,
         reactor_display: who,
         emoji,
+        image: None,
         date_ms: Some(12_602_794_200_000),
         source_ref: None,
     };
@@ -587,7 +588,6 @@ fn forge() -> Result<Vec<Document>> {
         url: Some("https://x.test/c".into()),
         path: Some(f.hostile("comment path")),
         line: Some(3),
-        commit_sha: None,
         created_at: Some(f.hostile("comment created at")),
         updated_at: None,
         state: Some(f.hostile("comment state")),
@@ -646,6 +646,7 @@ fn slack() -> Vec<Document> {
         users: inputs.lookup("users", &users),
         channels: inputs.lookup("channels", &channels),
         team_id: "T1",
+        emoji: None,
     };
     let text = format!(
         "{}\nby <@U1> and <@U2|{}> in <#C1>, see <https://x.test/a|{}>",
@@ -731,6 +732,7 @@ fn slack_code() -> Document {
         users: inputs.lookup("users", &none),
         channels: inputs.lookup("channels", &none),
         team_id: "T1",
+        emoji: None,
     };
     Document {
         name: "slack code".into(),

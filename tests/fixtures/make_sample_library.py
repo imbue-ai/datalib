@@ -99,9 +99,9 @@ def pack(root, out):
 
 def main(out, curated_tar, applets_toml, lay, *lay_args):
     # lay_tng_root.sh's arguments after the root: the applet, then the
-    # index, the cache and its vectors, the three archives, the config,
-    # the model and the scanner's folder.
-    config_body = lay_args[6]
+    # index, the cache (its vectors files beside it), the three archives,
+    # the config, the model and the scanner's folder.
+    config_body = lay_args[5]
     work = tempfile.mkdtemp(prefix="sample_library.")
     try:
         root = os.path.join(work, TOP)

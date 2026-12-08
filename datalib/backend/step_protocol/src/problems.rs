@@ -39,11 +39,13 @@ crate::closed_set! {
         /// Projecting it to markdown.
         Render = "render",
         /// Building the record's row in the grid.
-        GridRow = "grid_row",
+        DatalibNode = "datalib_node",
         /// Reading a source's time series.
         TimeSeries = "time_series",
         /// Listing a calendar's occurrences.
         Occurrences = "occurrences",
+        /// Embedding a record for search by meaning.
+        Embed = "embed",
         /// The step's process as a whole, outside any one record: what the
         /// runner saw it do.
         Run = "run",
@@ -110,6 +112,12 @@ crate::closed_set! {
         Silent = "silent",
         /// Nothing was lost; a finding worth publishing.
         Noted = "noted",
+        /// The record has no picture this could read, such as a photo its
+        /// app has drawn no preview of; it is not in search by meaning.
+        NoPicture = "no_picture",
+        /// Its picture is in a format the model's decoder does not read
+        /// (WebP, HEIC); it is not in search by meaning.
+        NotDecoded = "not_decoded",
         /// A process of a step held to no network tried to reach it and
         /// was refused; the row names the program and what it tried.
         NetworkRefused = "network_refused",

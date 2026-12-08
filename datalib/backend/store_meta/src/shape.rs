@@ -191,6 +191,6 @@ mod tests {
             said.contains("datalib-pipeline sync <data_root> slack/render_markdown"),
             "{said}"
         );
-        assert!(other_shape(&anyhow::anyhow!("no such table: grid_rows")).is_none());
+        assert!(other_shape(&anyhow::anyhow!("no such table: datalib_nodes")).is_none());
     }
 }

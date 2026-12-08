@@ -242,8 +242,9 @@ and `message_attachment_join`, under Apple's own names.
 
 `type = "apple_photos"` — reads an Apple Photos `.photoslibrary`
 bundle (`library.path`). Mirrors the library's database — every asset,
-album, person, face, keyword and edit — as a versioned backup;
-download-only, nothing is rendered.
+album, person, face, keyword and edit — as a versioned backup, and
+puts every photo and video in the grid, where the `photos` applet
+shows it.
 
 On macOS the library is `~/Pictures/Photos Library.photoslibrary` and
 it is a protected location: in the app, choose it with the picker
@@ -266,11 +267,26 @@ at that folder gives you their EXIF and content hashes.
   versions under `resources/renders/` are not in the copy. A
   [local media](#media-local) source pointed at `<library>/originals`
   reads the files' metadata and hashes.
-- **Nothing is rendered: no photo appears in the grid or in search.**
-  Cause: Datalib's implementation; Apple Photos has no render. The
-  Manage screen's Items count for the source is the number of `ZASSET`
-  rows. Every question about the library
-  has to be answered from the raw store with SQL.
+- **A photo shows no picture unless the render step names the
+  library.** Cause: Datalib's implementation. The pictures are read
+  live from the bundle, and the copy of the database does not say where
+  the bundle is, so the render step needs `library_path`. The "Add
+  source" form writes it; a config written by hand, or by an older
+  build, needs the line added to the `render_markdown` step's params.
+- **Faces, place names and edits are not read.** Cause: Datalib's
+  implementation. A person named in Photos is a `pictured:` term, but
+  the card draws no box round their face; Photos' place names are not
+  read, so `place:` finds a photo by an H3 cell and not by a city's
+  name; and a photo's edit shows only where Photos has drawn a picture
+  of it. Photos in Recently Deleted are left out. Nothing changes it.
+- **A favourite is shown on the photo's card and is no search key.**
+  Cause: Datalib's implementation.
+- **A search by meaning looks at a photo's picture only where Photos
+  drew one, and only once `embed_images` is on.** Cause: Datalib's
+  implementation. The step reads the JPEG Photos keeps in the library
+  (the photo as Photos shows it, else a small picture of the original),
+  never the original, and needs the render step's `library_path`. A
+  photo with neither picture is a problem on its document.
 - **A photo deleted from the library leaves the current copy at the next
   sync, and only the store's history keeps it.** Cause: Datalib's
   implementation. Each sync empties the mirror and fills it again from
@@ -324,8 +340,11 @@ at that folder gives you their EXIF and content hashes.
 
 ### Reading the copy
 
-Apple Photos renders nothing: no documents, no grid rows, no time
-series.
+Each photo and video is a grid row with the search keys every photo
+source has (`keyword:`, `pictured:`, `collection:`, `caption:`,
+`title:`, `place:`), filed under the albums, keywords and people it has
+in the Library tree. Its card is the `photos` applet's. There is no
+markdown and no time series.
 
 The raw store, `<data_root>/<source id>/ingest/entities.doltlite_db`, is
 `Photos.sqlite` table for table, under Core Data's own names: `ZASSET`
@@ -2039,7 +2058,7 @@ while; later syncs re-read only the trailing week.
 - **With nothing set, the copy starts a year before the first sync and
   never moves later on its own.** Cause: Datalib's implementation; the
   first run records that start in the store
-  (`garmin:default_since` in `sync_scope_state`) and every later run
+  (`default_since` in `garmin_kept_values`) and every later run
   starts there. Changes it: `since` (a date or an offset such as
   `"-90d"`); moving it earlier backfills once, moving it later keeps
   what is already stored.
@@ -2639,7 +2658,7 @@ file with a long history then fetches every revision.
 - Each Doc sits under its folders, named, from `My Drive` or its shared drive down. A Doc in several folders sits in the one with the lowest folder id and is filed under the others, and under each folder a shortcut to it is in. A Doc in no folder the account can see (most Docs shared with it) sits in the folder its shortcut is in.
 - No time series and no occurrences.
 - The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`, beside `blobs.sqlite`. `files` holds each file's Drive listing entry; `captures` one row per stored version; `capture_parts` points at the bytes (the native JSON, gzipped, the images, the exports) in `blobs.sqlite`; `comments` and `revisions` hang off a file by `file_id`.
-- **Google's own content is not in `entities.doltlite_db`.** It is a gzipped JSON blob in `blobs.sqlite`, found through `capture_parts` with `part = 'native.json.gz'`. The newest version is the capture with the highest `CAST(version AS INTEGER)`.
+- **Google's own content is not in `entities.doltlite_db`.** It is a gzipped JSON blob in `blobs.sqlite`, found through `capture_parts` with `part = 'native:<file id>'`. The newest version is the capture with the highest `CAST(version AS INTEGER)`.
 - "Me": a file's `owners`, `lastModifyingUser` or `sharingUser` entry with `"me": true` is the account; a comment's `author.me` likewise.
 
 ## Google Takeout
@@ -3563,11 +3582,12 @@ file has changed or gone.
   when `fswalk.path` names the folder relative to the library, and its
   `modified_at` is the
   file's mtime; it has no `created_at`. No time series, no occurrences.
-- **Each heading starts a section of the page**, with a 🔗 that copies
-  a link to it. Only `#` headings do; text underlined with `===` or
-  `---` starts none.
-- **A link in a note** to another note is `datalib:doc/<uuid>`, that
-  note's page, with `#<section>` after it for a heading; to an image,
+- **Each heading starts a section of the page and is a row of its
+  own**, kind `Heading`, named by its text, with a 🔗 that copies a
+  link to it. Only `#` headings do; text underlined with `===` or `---`
+  starts none.
+- **A link in a note** to another note is `datalib:node/<uuid>`, that
+  note's page, or for a heading the heading's own row; to an image,
   its key in the blob store,
   `/data/<group>/ingest/ref/markdown_attachments/<path>`. Both name
   paths under the folder, so moving the folder or the library changes

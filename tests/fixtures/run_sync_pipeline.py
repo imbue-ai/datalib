@@ -122,7 +122,13 @@ Args (positional):
                       Bazel hands over every file as a link and follows a
                       link to a folder: the vault is copied under
                       `inputs/` and the links made there (`_lay_vault`).
-    34: datalib-http binary, optional. Given, every sync goes through a
+    34: apple_photos_tng  A Photos library's `database/Photos.sqlite`, the
+                      bundle being the folder two above it, with the
+                      JPEGs Photos draws (`make_apple_photos_library.py`).
+                      File-backed: the bundle is copied under `inputs/`,
+                      where the ingest reads it and the photos applet
+                      reads its pictures.
+    35: datalib-http binary, optional. Given, every sync goes through a
                       server on the root, driven over its API the way
                       the web client drives it (`sync_drivers.py`);
                       absent, through `datalib-pipeline`.
@@ -215,6 +221,7 @@ READ_WHERE_THEY_LIE = {
     "claude-code",
     "codex",
     "tng_calendar",
+    "tng_photos",
 }
 
 # The recorded Google Calendar account, beside the `.ics` calendars.
@@ -324,7 +331,8 @@ def prepare(argv: list[str]) -> Prepared:
     discord_fx = Path(argv[31]).resolve()
     granola_fx = Path(argv[32]).resolve()
     markdown_fx = Path(argv[33]).resolve()
-    http_bin = Path(argv[34]).resolve() if len(argv) > 34 else None
+    photos_library = Path(argv[34]).resolve().parent.parent
+    http_bin = Path(argv[35]).resolve() if len(argv) > 35 else None
 
     data_root.mkdir(parents=True, exist_ok=True)
     # The DAG config + playback fixtures + per-source input dirs all
@@ -493,7 +501,7 @@ def prepare(argv: list[str]) -> Prepared:
         # so point it at the spec.
         "yolink": ("yolink", yolink_spec, yolink_spec),
         # File-backed and rendering: PDFs under this tree become
-        # markdown + grid_rows, so the fan-in steps index them.
+        # markdown + datalib_nodes, so the fan-in steps index them.
         "tng_pdfs": ("pdf", pdf_fx, staged("tng_pdfs", pdf_fx)),
         # The synth input is the spec file; the ingest walk replays the
         # fixtures it wrote. The path is unused (the method is `api`).
@@ -502,7 +510,7 @@ def prepare(argv: list[str]) -> Prepared:
         # `export.devices` entry each; renders one page of plots.
         "ship-air": ("airvisual", airvisual_fx, staged("ship-air", airvisual_fx)),
         # File-backed and rendering: the export's posts, album, comments,
-        # reactions and friends become markdown + grid_rows.
+        # reactions and friends become markdown + datalib_nodes.
         "facebook": ("facebook", facebook_fx, staged("facebook", facebook_fx)),
         # The transcripts root, as Claude Code lays it out.
         "claude-code": (
@@ -527,6 +535,12 @@ def prepare(argv: list[str]) -> Prepared:
         # Picard's Google Calendar, replayed: unlike an `.ics` folder,
         # the account names its owner, whose card the source keeps.
         "google-calendar": ("calendar", google_calendar_fx, google_calendar_fx),
+        # A Photos library, its pictures the Library of Congress's.
+        "tng_photos": (
+            "apple_photos",
+            photos_library,
+            staged("tng_photos", photos_library),
+        ),
     }
 
     # ── Synth: build HTTP playback fixtures per source. ─────────────
@@ -629,7 +643,7 @@ def prepare(argv: list[str]) -> Prepared:
                 whatsapp_dir=whatsapp_dir.relative_to(workspace),
             )
         )
-        render_params = _render_config(type_str)
+        render_params = _render_config(type_str, extract_input)
         render_params_line = (
             f"\nparams = {_toml_value(render_params)}" if render_params else ""
         )
@@ -1242,6 +1256,8 @@ def _source_config(
         # Every meeting: the fixture's tapes answer the listing from the
         # start of time.
         source["mcp"] = {}
+    elif type_str == "apple_photos":
+        source["library"] = {"path": str(input_path)}
     else:
         source["api"] = {}
     return source
@@ -1273,13 +1289,16 @@ def _kept_yolink(spec: Path) -> dict:
     return {"api": {"devices": devices}}
 
 
-def _render_config(type_str: str) -> dict | None:
+def _render_config(type_str: str, input_path: Path) -> dict | None:
     """The render step's params for one fixture source — only the
     render-side knobs (per-phase params split). Most sources need
     none; email carries the webmail outlink format for its
-    Google-Takeout-shaped `.mbox`."""
+    Google-Takeout-shaped `.mbox`, and a Photos library its path, which
+    the photos applet and `embed_images` find its pictures by."""
     if type_str == "email":
         return {"outlink_format": "gmail"}
+    if type_str == "apple_photos":
+        return {"library_path": str(input_path)}
     return None
 
 

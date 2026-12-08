@@ -1,5 +1,5 @@
-// The one way to build a `GridRow` (`grid_rows.rs`, a plain struct with
-// public fields): a validating builder, [`GridRow::builder`], so a
+// The one way to build a `DatalibNode` (`datalib_nodes.rs`, a plain struct with
+// public fields): a validating builder, [`DatalibNode::builder`], so a
 // malformed value fails at the producer instead of reaching the grid
 // from a hand-written struct literal.
 
@@ -31,9 +31,9 @@ pub fn body_hash_blake3(body: &str) -> String {
     blake3::hash(body.as_bytes()).to_hex().to_string()
 }
 
-/// Why a [`GridRowBuilder::build`] call was rejected.
+/// Why a [`DatalibNodeBuilder::build`] call was rejected.
 #[derive(Debug)]
-pub enum GridRowError {
+pub enum DatalibNodeError {
     /// A required identity column was empty / whitespace-only.
     EmptyField { field: &'static str },
     /// `created_at` or `modified_at` was `Some` but not RFC 3339 with an
@@ -47,26 +47,26 @@ pub enum GridRowError {
     },
 }
 
-impl std::fmt::Display for GridRowError {
+impl std::fmt::Display for DatalibNodeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            GridRowError::EmptyField { field } => {
-                write!(f, "grid_row field `{field}` must be non-empty")
+            DatalibNodeError::EmptyField { field } => {
+                write!(f, "datalib_node field `{field}` must be non-empty")
             }
-            GridRowError::InvalidStamp {
+            DatalibNodeError::InvalidStamp {
                 field,
                 value,
                 reason,
             } => write!(
                 f,
-                "grid_row {field} {value:?} must be RFC 3339 with an explicit \
+                "datalib_node {field} {value:?} must be RFC 3339 with an explicit \
                  offset (e.g. 2026-06-16T00:00:00+00:00): {reason}"
             ),
         }
     }
 }
 
-impl std::error::Error for GridRowError {}
+impl std::error::Error for DatalibNodeError {}
 
 /// The `_utc` twin of a record stamp: the instant in UTC at one width, so
 /// text order is time order. The offset the source wrote stays in the
@@ -75,7 +75,7 @@ fn utc(stamp: Option<&str>) -> Option<String> {
     stamp.and_then(datalib_time::record_stamp_utc)
 }
 
-impl GridRow {
+impl DatalibNode {
     pub fn derived_created_at_utc(&self) -> Option<String> {
         utc(self.created_at.as_deref())
     }
@@ -120,22 +120,49 @@ impl GridRow {
             .as_deref()
             .map_or(Ok(Vec::new()), crate::row_people::decode_people)
     }
-}
 
-impl GridRow {
-    /// Start building a [`GridRow`]. Set only the columns you need — the
-    /// ~17 optional ones default to `None` — then call
-    /// [`GridRowBuilder::build`]. This is the supported construction path;
-    /// it validates the row so malformed data fails at the producer
-    /// instead of silently corrupting the grid.
-    pub fn builder() -> GridRowBuilder {
-        GridRowBuilder::default()
+    /// Makes this row the row of `node`, as [`DatalibNodeBuilder::node`] does
+    /// for a row still being built: for a renderer that builds a document's
+    /// rows before it knows the node one of them is.
+    ///
+    /// # Panics
+    ///
+    /// When `node` has another uuid: a node is the row of its own uuid.
+    pub fn set_node(&mut self, node: &crate::data_nodes::DataNodeRow) {
+        assert_eq!(
+            self.uuid, node.uuid,
+            "row {} cannot be the row of node {}",
+            self.uuid, node.uuid
+        );
+        self.kind = node.kind.clone();
+        self.name = node.name.clone();
+        self.parent_uuid = node.parent_uuid.clone();
+        self.place_uuid = node.place_uuid.clone();
+        if !node.sort_key.is_empty() {
+            self.sort_key = node.sort_key.clone();
+        }
+        self.upstream_entity_kind = node.upstream_entity_kind.clone();
+        self.upstream_id = node.upstream_id.clone();
+        self.upstream_account = node.upstream_account.clone();
+        self.search_key = node.search_key.clone();
+        self.is_place = node.is_place;
     }
 }
 
-/// Defaulted accumulator for [`GridRow`]. See [`GridRow::builder`].
+impl DatalibNode {
+    /// Start building a [`DatalibNode`]. Set only the columns you need — the
+    /// ~17 optional ones default to `None` — then call
+    /// [`DatalibNodeBuilder::build`]. This is the supported construction path;
+    /// it validates the row so malformed data fails at the producer
+    /// instead of silently corrupting the grid.
+    pub fn builder() -> DatalibNodeBuilder {
+        DatalibNodeBuilder::default()
+    }
+}
+
+/// Defaulted accumulator for [`DatalibNode`]. See [`DatalibNode::builder`].
 #[derive(Default, Clone)]
-pub struct GridRowBuilder {
+pub struct DatalibNodeBuilder {
     uuid: String,
     provider: String,
     kind: String,
@@ -152,21 +179,19 @@ pub struct GridRowBuilder {
     message_index: Option<i64>,
     body: String,
     source_url: Option<String>,
-    git_sha: Option<String>,
     upstream_id: Option<String>,
     upstream_entity_kind: Option<String>,
     upstream_account: Option<String>,
-    notion_page_uuid: Option<String>,
-    notion_block_uuid: Option<String>,
     document_uuid: Option<String>,
     parent_uuid: Option<String>,
     sort_key: Option<String>,
-    read_uuid: Option<String>,
     place_uuid: Option<String>,
     byte_size: Option<i64>,
     item_count: Option<i64>,
     image: Option<String>,
     geo: Option<(f64, f64)>,
+    search_key: Option<String>,
+    is_place: bool,
 }
 
 /// Generate a required-field setter (`impl Into<String>`).
@@ -193,7 +218,7 @@ macro_rules! opt_setter {
     };
 }
 
-impl GridRowBuilder {
+impl DatalibNodeBuilder {
     req_setter!(uuid);
     /// What the row is ([`crate::kinds`]).
     pub fn kind(mut self, kind: crate::kinds::Kind) -> Self {
@@ -231,15 +256,11 @@ impl GridRowBuilder {
     opt_setter!(phone);
     opt_setter!(name);
     opt_setter!(source_url);
-    opt_setter!(git_sha);
     opt_setter!(upstream_id);
     opt_setter!(upstream_entity_kind);
     opt_setter!(upstream_account);
-    opt_setter!(notion_page_uuid);
-    opt_setter!(notion_block_uuid);
     opt_setter!(document_uuid);
     opt_setter!(parent_uuid);
-    opt_setter!(read_uuid);
     opt_setter!(place_uuid);
 
     /// Upstream's own order among siblings that have no time of their
@@ -250,16 +271,15 @@ impl GridRowBuilder {
         self
     }
 
-    /// Where the row sits in the tree: its parent, and the nearest
-    /// containers above it that are read together and that are a place.
+    /// Where the row sits in the tree: its parent, and the nearest place
+    /// above it.
     pub fn lineage(self, at: &crate::data_nodes::Lineage) -> Self {
         self.parent_uuid(at.parent_uuid.clone())
-            .read_uuid(at.read_uuid.clone())
             .place_uuid(at.place_uuid.clone())
     }
-    /// The row of `node`, which its document carries too: its uuid, kind,
-    /// name, place in the tree and upstream record are the node's, so the
-    /// two cannot say different things (`DataNodeRow::differs_from`).
+    /// The row of `node`: its uuid, kind, name, place in the tree, upstream
+    /// record and what it is as a node are the node's. A node is its row,
+    /// so a document never also carries a node that is one of its rows.
     pub fn node(self, node: &crate::data_nodes::DataNodeRow) -> Self {
         let sort_key = (!node.sort_key.is_empty()).then(|| node.sort_key.clone());
         Self {
@@ -267,18 +287,20 @@ impl GridRowBuilder {
             kind: node.kind.clone(),
             name: node.name.clone(),
             parent_uuid: node.parent_uuid.clone(),
-            read_uuid: node.read_uuid.clone(),
             place_uuid: node.place_uuid.clone(),
             sort_key,
             upstream_entity_kind: node.upstream_entity_kind.clone(),
             upstream_id: node.upstream_id.clone(),
             upstream_account: node.upstream_account.clone(),
+            search_key: node.search_key.clone(),
+            is_place: node.is_place,
             ..self
         }
     }
     opt_setter!(image);
 
-    /// Where the thing was: latitude and longitude, in degrees.
+    /// Where the thing was, as latitude and longitude in degrees: the row
+    /// keeps the finest H3 cell holding it (`h3`), not the two numbers.
     pub fn geo(mut self, v: impl Into<Option<(f64, f64)>>) -> Self {
         self.geo = v.into();
         self
@@ -317,7 +339,7 @@ impl GridRowBuilder {
         scope_key: &str,
         render_version: u32,
         problems: &mut Vec<ProblemRow>,
-    ) -> Option<GridRow> {
+    ) -> Option<DatalibNode> {
         // Keep the identity before `build` consumes the builder, so a
         // rejected row can still be named. A row with no uuid has no
         // identity to key its problem on either; the id is then minted
@@ -338,7 +360,7 @@ impl GridRowBuilder {
             } else {
                 problems.push(ProblemRow::new(
                     source_id,
-                    Stage::GridRow,
+                    Stage::DatalibNode,
                     scope,
                     item_uuid,
                     Outcome::Nulled,
@@ -351,13 +373,13 @@ impl GridRowBuilder {
             Ok(row) => Some(row),
             Err(e) => {
                 let field = match &e {
-                    GridRowError::EmptyField { field } => *field,
+                    DatalibNodeError::EmptyField { field } => *field,
                     // Cleared above.
-                    GridRowError::InvalidStamp { field, .. } => *field,
+                    DatalibNodeError::InvalidStamp { field, .. } => *field,
                 };
                 problems.push(ProblemRow::new(
                     source_id,
-                    Stage::GridRow,
+                    Stage::DatalibNode,
                     scope,
                     item_uuid,
                     Outcome::Dropped,
@@ -372,7 +394,7 @@ impl GridRowBuilder {
         }
     }
 
-    pub fn build(self) -> Result<GridRow, GridRowError> {
+    pub fn build(self) -> Result<DatalibNode, DatalibNodeError> {
         for (field, val) in [
             ("uuid", &self.uuid),
             ("provider", &self.provider),
@@ -380,7 +402,7 @@ impl GridRowBuilder {
             ("source_label", &self.source_label),
         ] {
             if val.trim().is_empty() {
-                return Err(GridRowError::EmptyField { field });
+                return Err(DatalibNodeError::EmptyField { field });
             }
         }
         for (field, stamp) in [
@@ -389,7 +411,7 @@ impl GridRowBuilder {
             ("touched_at", &self.touched_at),
         ] {
             if let Some(ts) = stamp {
-                validate_iso_offset(ts).map_err(|e| GridRowError::InvalidStamp {
+                validate_iso_offset(ts).map_err(|e| DatalibNodeError::InvalidStamp {
                     field,
                     value: ts.clone(),
                     reason: e.to_string(),
@@ -404,7 +426,7 @@ impl GridRowBuilder {
             .touched_at
             .or_else(|| self.modified_at.clone())
             .or_else(|| self.created_at.clone());
-        Ok(GridRow {
+        Ok(DatalibNode {
             uuid: self.uuid,
             provider: self.provider,
             kind: self.kind,
@@ -420,19 +442,15 @@ impl GridRowBuilder {
             name: self.name,
             parent_uuid: self.parent_uuid,
             sort_key,
-            read_uuid: self.read_uuid,
             place_uuid: self.place_uuid,
             message_index: self.message_index,
             preview: preview(&self.body),
             body_hash_blake3: body_hash_blake3(&self.body),
             source_id: None,
             source_url: self.source_url,
-            git_sha: self.git_sha,
             upstream_id: self.upstream_id,
             upstream_entity_kind: self.upstream_entity_kind,
             upstream_account: self.upstream_account,
-            notion_page_uuid: self.notion_page_uuid,
-            notion_block_uuid: self.notion_block_uuid,
             document_uuid: self.document_uuid,
             byte_size: self.byte_size,
             item_count: self.item_count,
@@ -442,12 +460,12 @@ impl GridRowBuilder {
             supplied_terms: None,
             people: None,
             image: self.image,
-            latitude: self.geo.map(|(lat, _)| lat),
-            longitude: self.geo.map(|(_, lng)| lng),
             h3: self
                 .geo
                 .and_then(|(lat, lng)| datalib_h3::locate(lat, lng))
                 .map(datalib_h3::stored),
+            search_key: self.search_key,
+            is_place: self.is_place,
         })
     }
 }
@@ -456,8 +474,8 @@ impl GridRowBuilder {
 mod builder_tests {
     use super::*;
 
-    fn ok_builder() -> GridRowBuilder {
-        GridRow::builder()
+    fn ok_builder() -> DatalibNodeBuilder {
+        DatalibNode::builder()
             .uuid("u-1")
             .provider(Provider::Linkedin)
             .kind(crate::kinds::Kind::new("Contact"))
@@ -471,7 +489,7 @@ mod builder_tests {
     fn touched_at_is_modified_at_else_created_at_unless_set() {
         let created = "2024-01-01T09:00:00+00:00";
         let modified = "2024-06-01T09:00:00-07:00";
-        let row = |b: GridRowBuilder| b.build().unwrap().touched_at;
+        let row = |b: DatalibNodeBuilder| b.build().unwrap().touched_at;
         assert_eq!(row(ok_builder()), None);
         assert_eq!(
             row(ok_builder().created_at(created.to_string())),
@@ -560,7 +578,10 @@ mod builder_tests {
             .created_at(Some("16 Jun 2026".to_string()))
             .build()
             .expect_err("bare date must be rejected");
-        assert!(matches!(err, GridRowError::InvalidStamp { .. }), "{err}");
+        assert!(
+            matches!(err, DatalibNodeError::InvalidStamp { .. }),
+            "{err}"
+        );
     }
 
     #[test]
@@ -569,13 +590,19 @@ mod builder_tests {
             .created_at(Some("2026-06-16T00:00:00".to_string()))
             .build()
             .expect_err("offset is required");
-        assert!(matches!(err, GridRowError::InvalidStamp { .. }), "{err}");
+        assert!(
+            matches!(err, DatalibNodeError::InvalidStamp { .. }),
+            "{err}"
+        );
     }
 
     #[test]
     fn rejects_empty_required_field() {
         let err = ok_builder().uuid("").build().expect_err("empty uuid");
-        assert!(matches!(err, GridRowError::EmptyField { field: "uuid" }));
+        assert!(matches!(
+            err,
+            DatalibNodeError::EmptyField { field: "uuid" }
+        ));
     }
 
     /// R1 in `data_architecture_parse_and_render.md`: a field that fails
@@ -647,7 +674,7 @@ mod builder_tests {
         assert!(
             matches!(
                 err,
-                GridRowError::InvalidStamp {
+                DatalibNodeError::InvalidStamp {
                     field: "modified_at",
                     ..
                 }

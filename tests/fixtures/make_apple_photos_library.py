@@ -27,12 +27,23 @@ The shapes are Core Data's, trimmed from a real library
     shadow tables,
   * a table whose `ZUUID` is NULL in one row (`ZDETECTEDFACE`), so the
     stable-key check has something to refuse,
-  * Core Data timestamps: seconds since 2001-01-01 as REAL.
+  * Core Data timestamps: seconds since 2001-01-01 as REAL,
+  * what a photo's render reads (`apple_photos_render`): a caption, the
+    camera, keywords through `Z_1KEYWORDS` (whose digits, like
+    `Z_33ASSETS`'s, are Core Data's entity numbers), people through
+    their faces, albums in a folder, a video and a photo in the trash,
+  * the JPEGs Photos draws of a photo under `resources/derivatives/`
+    (`datalib_apple_photos_derivatives`), which the photos applet and
+    `embed_images` read: Library of Congress photographs (`loc_photos/`),
+    each photo as Photos shows it and the small picture of its original,
+    one photo with only the small one, and the video and the trashed
+    photo with none.
 
 Content is TNG-themed, per this repo's fixture convention.
 """
 
 import os
+import shutil
 import sqlite3
 import sys
 
@@ -53,6 +64,7 @@ SCHEMA = [
         ZADDITIONALATTRIBUTES INTEGER,
         ZDATECREATED TIMESTAMP,
         ZMODIFICATIONDATE TIMESTAMP,
+        ZDURATION FLOAT,
         ZLATITUDE FLOAT,
         ZLONGITUDE FLOAT,
         ZDIRECTORY VARCHAR,
@@ -69,10 +81,63 @@ SCHEMA = [
         Z_ENT INTEGER,
         Z_OPT INTEGER,
         ZASSET INTEGER,
+        ZASSETDESCRIPTION INTEGER,
+        ZORIGINALWIDTH INTEGER,
+        ZORIGINALHEIGHT INTEGER,
         ZORIGINALFILENAME VARCHAR,
         ZTITLE VARCHAR,
         ZTIMEZONENAME VARCHAR,
         ZTIMEZONEOFFSET INTEGER
+    )
+    """,
+    """
+    CREATE TABLE ZASSETDESCRIPTION (
+        Z_PK INTEGER PRIMARY KEY,
+        Z_ENT INTEGER,
+        Z_OPT INTEGER,
+        ZASSETATTRIBUTES INTEGER,
+        ZLONGDESCRIPTION VARCHAR
+    )
+    """,
+    """
+    CREATE TABLE ZEXTENDEDATTRIBUTES (
+        Z_PK INTEGER PRIMARY KEY,
+        Z_ENT INTEGER,
+        Z_OPT INTEGER,
+        ZISO INTEGER,
+        ZASSET INTEGER,
+        ZAPERTURE FLOAT,
+        ZFOCALLENGTH FLOAT,
+        ZSHUTTERSPEED FLOAT,
+        ZCAMERAMAKE VARCHAR,
+        ZCAMERAMODEL VARCHAR,
+        ZLENSMODEL VARCHAR
+    )
+    """,
+    """
+    CREATE TABLE ZKEYWORD (
+        Z_PK INTEGER PRIMARY KEY,
+        Z_ENT INTEGER,
+        Z_OPT INTEGER,
+        ZTITLE VARCHAR,
+        ZUUID VARCHAR
+    )
+    """,
+    """
+    CREATE TABLE Z_1KEYWORDS (
+        Z_1ASSETATTRIBUTES INTEGER,
+        Z_52KEYWORDS INTEGER,
+        PRIMARY KEY (Z_1ASSETATTRIBUTES, Z_52KEYWORDS)
+    )
+    """,
+    """
+    CREATE TABLE ZPERSON (
+        Z_PK INTEGER PRIMARY KEY,
+        Z_ENT INTEGER,
+        Z_OPT INTEGER,
+        ZDISPLAYNAME VARCHAR,
+        ZFULLNAME VARCHAR,
+        ZPERSONUUID VARCHAR
     )
     """,
     """
@@ -82,6 +147,7 @@ SCHEMA = [
         Z_OPT INTEGER,
         ZKIND INTEGER,
         ZTRASHEDSTATE INTEGER,
+        ZPARENTFOLDER INTEGER,
         ZCREATIONDATE TIMESTAMP,
         ZTITLE VARCHAR,
         ZUUID VARCHAR
@@ -104,8 +170,10 @@ SCHEMA = [
         Z_ENT INTEGER,
         Z_OPT INTEGER,
         ZASSETFORFACE INTEGER,
+        ZPERSONFORFACE INTEGER,
         ZCENTERX FLOAT,
         ZCENTERY FLOAT,
+        ZSIZE FLOAT,
         ZUUID VARCHAR
     )
     """,
@@ -164,11 +232,29 @@ SCHEMA = [
     """,
 ]
 
-# 2364-03-12T09:15:00Z as seconds since the Core Data epoch, 2001-01-01.
+# 2364-03-09T00:55:00Z as seconds since the Core Data epoch, 2001-01-01.
 CORE_DATA_EPOCH = 978307200
 T0 = 12_439_270_500 - CORE_DATA_EPOCH
 
-# (Z_PK, ZUUID, ZFAVORITE, w, h, created, lat, lon, filename, title)
+# Two photos older than standard time, scanned from prints whose EXIF has
+# a date and no offset. Photos then takes the zone from the GPS position
+# and that zone's offset on that date from the tz database (#2346):
+# San Francisco in August 1893 was on -08:00, not today's summer -07:00;
+# Paris, and so La Barre, kept its mean solar time, +00:09:21, until 1911.
+# Each was taken at noon on its own clock.
+TIMES_ARROW = -3_388_536_000  # 1893-08-15T20:00:00Z
+CHATEAU_PICARD = -3_489_739_761  # 1890-06-01T11:50:39Z
+
+# Asset Z_PK → (ZTIMEZONENAME, ZTIMEZONEOFFSET); every other asset was
+# taken on the clock in America/Los_Angeles, in summer.
+ZONES = {
+    7: ("America/Los_Angeles", -28_800),
+    8: ("Europe/Paris", 561),
+}
+
+# (Z_PK, ZUUID, ZFAVORITE, w, h, created, lat, lon, filename, title), each
+# photo's size the shape of its picture in PICTURES below;
+# then the video and the trashed photo, in VIDEOS and TRASHED.
 ASSETS = [
     (
         1,
@@ -186,8 +272,8 @@ ASSETS = [
         2,
         "1A2B3C4D-0002-4000-8000-000000000002",
         0,
-        6000,
         4000,
+        6000,
         T0 + 1590,
         37.8,
         -122.4,
@@ -210,68 +296,220 @@ ASSETS = [
         4,
         "1A2B3C4D-0004-4000-8000-000000000004",
         1,
-        6000,
         4000,
+        5000,
         T0 + 161_100,
         -180.0,
         -180.0,
         "IMG_0014.jpeg",
         "Worf, tactical",
     ),
+    (
+        5,
+        "1A2B3C4D-0005-4000-8000-000000000005",
+        0,
+        1920,
+        1080,
+        T0 + 200_000,
+        -180.0,
+        -180.0,
+        "MOV_0015.mov",
+        "Holodeck, Dixon Hill",
+    ),
+    (
+        7,
+        "1A2B3C4D-0007-4000-8000-000000000007",
+        0,
+        2000,
+        3000,
+        TIMES_ARROW,
+        37.8,
+        -122.4,
+        "IMG_0017.jpeg",
+        "Data, San Francisco, 1893",
+    ),
+    (
+        8,
+        "1A2B3C4D-0008-4000-8000-000000000008",
+        0,
+        3000,
+        2000,
+        CHATEAU_PICARD,
+        47.18,
+        5.53,
+        "IMG_0018.jpeg",
+        "Château Picard, La Barre, 1890",
+    ),
+    (
+        6,
+        "1A2B3C4D-0006-4000-8000-000000000006",
+        0,
+        6000,
+        4000,
+        T0 + 210_000,
+        -180.0,
+        -180.0,
+        "IMG_0016.jpeg",
+        "Out of focus",
+    ),
 ]
 
-# (Z_PK, ZUUID, ZKIND, ZTITLE); kind 2 is a user album.
+# Asset Z_PK → its length in seconds; ZKIND 1 is a video.
+VIDEOS = {5: 42.5}
+# Assets in Recently Deleted (ZTRASHEDSTATE 1).
+TRASHED = {6}
+
+# (description Z_PK, asset Z_PK, caption)
+CAPTIONS = [
+    (201, 1, "The captain's ready room, before the briefing."),
+    (202, 4, "Tactical, during the red alert."),
+]
+
+# (Z_PK, asset Z_PK, iso, aperture, focal length, shutter seconds, make, model, lens)
+EXIF = [
+    (301, 1, 400, 2.8, 35.0, 0.008, "Starfleet", "Tricorder Mk VII", "35mm f/1.4"),
+]
+
+# (Z_PK, ZTITLE, ZUUID)
+KEYWORDS = [
+    (401, "Bridge", "B1C2D3E4-0401-4000-8000-000000000401"),
+    (402, "Red alert", "B1C2D3E4-0402-4000-8000-000000000402"),
+]
+# (asset Z_PK, keyword Z_PK); the join is on the asset's attributes row.
+ASSET_KEYWORDS = [(1, 401), (2, 401), (4, 401), (4, 402)]
+
+# (Z_PK, ZDISPLAYNAME, ZFULLNAME, ZPERSONUUID); the last one Photos has
+# grouped faces into but nobody has named.
+PEOPLE = [
+    (81, "Jean-Luc", "Jean-Luc Picard", "C1D2E3F4-0081-4000-8000-000000000081"),
+    (82, "Data", "Data", "C1D2E3F4-0082-4000-8000-000000000082"),
+    (83, "", "", "C1D2E3F4-0083-4000-8000-000000000083"),
+]
+
+# (Z_PK, ZUUID, ZKIND, ZPARENTFOLDER, ZTITLE); kind 2 is a user album,
+# 4000 a folder, 3999 the untitled folder at the top of the album list and
+# 1506 an import, which Photos does not list among the albums.
 ALBUMS = [
-    (51, "A1B2C3D4-0051-4000-8000-000000000051", 2, "Bridge crew"),
-    (52, "A1B2C3D4-0052-4000-8000-000000000052", 2, "Ten Forward"),
+    (50, "A1B2C3D4-0050-4000-8000-000000000050", 3999, None, None),
+    (51, "A1B2C3D4-0051-4000-8000-000000000051", 2, 50, "Bridge crew"),
+    (52, "A1B2C3D4-0052-4000-8000-000000000052", 2, 53, "Ten Forward"),
+    (53, "A1B2C3D4-0053-4000-8000-000000000053", 4000, 50, "Off duty"),
+    (54, "A1B2C3D4-0054-4000-8000-000000000054", 4000, 50, "Away missions"),
+    (55, "A1B2C3D4-0055-4000-8000-000000000055", 1506, None, None),
 ]
 
 # (album Z_PK, asset Z_PK, sort key)
-ALBUM_ASSETS = [(51, 1, 1024), (51, 2, 2048), (51, 4, 3072), (52, 3, 1024)]
-
-# (Z_PK, asset Z_PK, cx, cy, ZUUID) — the last one Photos has not named.
-FACES = [
-    (71, 1, 0.41, 0.33, "F1E2D3C4-0071-4000-8000-000000000071"),
-    (72, 2, 0.52, 0.30, "F1E2D3C4-0072-4000-8000-000000000072"),
-    (73, 3, 0.48, 0.29, None),
+ALBUM_ASSETS = [
+    (51, 1, 1024),
+    (51, 2, 2048),
+    (51, 4, 3072),
+    (52, 3, 1024),
+    (52, 5, 2048),
+    (55, 1, 1024),
 ]
+
+# (Z_PK, asset Z_PK, person Z_PK, cx, cy, size, ZUUID) — the last one
+# Photos has not yet given a uuid, and its person has no name.
+FACES = [
+    (71, 1, 81, 0.41, 0.33, 0.12, "F1E2D3C4-0071-4000-8000-000000000071"),
+    (72, 2, 82, 0.52, 0.30, 0.10, "F1E2D3C4-0072-4000-8000-000000000072"),
+    (73, 3, 83, 0.48, 0.29, 0.08, None),
+]
+
+# The pictures Photos drew, which are photographs from the Library of
+# Congress beside this file (loc_photos/README.md credits each), keyed by
+# asset Z_PK. Each is drawn as the photo Photos shows and as the small
+# picture of its original, but Data's at ops only as the small one, and
+# the trashed photo and the video not at all.
+LOC_PHOTOS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "loc_photos")
+PICTURES = {
+    1: "2017657484.jpg",
+    2: "2018645157.jpg",
+    3: "2002735757.jpg",
+    4: "2015650821.jpg",
+    7: "2015651520.jpg",
+    8: "2017659780.jpg",
+}
+ONLY_SMALL = {2}
+
+
+def derivatives() -> list[tuple[str, str]]:
+    """Each picture's path under `resources/derivatives/` and the file it
+    copies: `<dir>/<uuid>_1_105_c.jpeg` as Photos shows the photo, and
+    `masters/<dir>/<uuid>_4_5005_c.jpeg`, the small one of its original."""
+    uuids = {pk: uuid for pk, uuid, *_ in ASSETS}
+    out = []
+    for pk, name in sorted(PICTURES.items()):
+        uuid = uuids[pk]
+        picture = os.path.join(LOC_PHOTOS, name)
+        if pk not in ONLY_SMALL:
+            out.append((f"{uuid[0]}/{uuid}_1_105_c.jpeg", picture))
+        out.append((f"masters/{uuid[0]}/{uuid}_4_5005_c.jpeg", picture))
+    return out
+
+
+def write_derivatives(bundle: str) -> None:
+    for path, picture in derivatives():
+        out = os.path.join(bundle, "resources", "derivatives", path)
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        shutil.copyfile(picture, out)
 
 
 def main(out_path: str) -> None:
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    write_derivatives(os.path.dirname(os.path.dirname(out_path)))
     con = sqlite3.connect(out_path)
     try:
         for stmt in SCHEMA:
             con.execute(stmt)
 
         for pk, uuid, fav, w, h, created, lat, lon, filename, title in ASSETS:
+            ext = filename.rsplit(".", 1)[1]
             con.execute(
                 "INSERT INTO ZASSET (Z_PK, Z_ENT, Z_OPT, ZFAVORITE, ZHIDDEN, ZKIND, "
                 " ZTRASHEDSTATE, ZWIDTH, ZHEIGHT, ZADDITIONALATTRIBUTES, ZDATECREATED, "
-                " ZMODIFICATIONDATE, ZLATITUDE, ZLONGITUDE, ZDIRECTORY, ZFILENAME, "
-                " ZUNIFORMTYPEIDENTIFIER, ZUUID) "
-                "VALUES (?,3,1,?,0,0,0,?,?,?,?,?,?,?,?,?,?,?)",
+                " ZMODIFICATIONDATE, ZDURATION, ZLATITUDE, ZLONGITUDE, ZDIRECTORY, "
+                " ZFILENAME, ZUNIFORMTYPEIDENTIFIER, ZUUID) "
+                "VALUES (?,3,1,?,0,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     pk,
                     fav,
+                    1 if pk in VIDEOS else 0,
+                    1 if pk in TRASHED else 0,
                     w,
                     h,
                     pk + 100,
                     float(created),
-                    float(created),
+                    # Last changed when it was made, or, for a print
+                    # scanned long after, when it came into the library.
+                    float(max(created, T0)),
+                    VIDEOS.get(pk, 0.0),
                     lat,
                     lon,
                     uuid[0],
-                    f"{uuid}.{filename.rsplit('.', 1)[1]}",
-                    "public.heic" if filename.endswith(".heic") else "public.jpeg",
+                    f"{uuid}.{ext}",
+                    {"heic": "public.heic", "mov": "com.apple.quicktime-movie"}.get(
+                        ext, "public.jpeg"
+                    ),
                     uuid,
                 ),
             )
+            description = next((d for d, a, _ in CAPTIONS if a == pk), None)
             con.execute(
                 "INSERT INTO ZADDITIONALASSETATTRIBUTES (Z_PK, Z_ENT, Z_OPT, ZASSET, "
-                " ZORIGINALFILENAME, ZTITLE, ZTIMEZONENAME, ZTIMEZONEOFFSET) "
-                "VALUES (?,1,1,?,?,?,'America/Los_Angeles',-25200)",
-                (pk + 100, pk, filename, title),
+                " ZASSETDESCRIPTION, ZORIGINALWIDTH, ZORIGINALHEIGHT, ZORIGINALFILENAME, "
+                " ZTITLE, ZTIMEZONENAME, ZTIMEZONEOFFSET) "
+                "VALUES (?,1,1,?,?,?,?,?,?,?,?)",
+                (
+                    pk + 100,
+                    pk,
+                    description,
+                    w,
+                    h,
+                    filename,
+                    title,
+                    *ZONES.get(pk, ("America/Los_Angeles", -25_200)),
+                ),
             )
             if lat > -180.0:
                 con.execute(
@@ -279,17 +517,44 @@ def main(out_path: str) -> None:
                     (pk, lat, lat, lon, lon),
                 )
         con.executemany(
+            "INSERT INTO ZASSETDESCRIPTION (Z_PK, Z_ENT, Z_OPT, ZASSETATTRIBUTES, "
+            " ZLONGDESCRIPTION) VALUES (?,2,1,?,?)",
+            [(pk, asset + 100, text) for pk, asset, text in CAPTIONS],
+        )
+        con.executemany(
+            "INSERT INTO ZEXTENDEDATTRIBUTES (Z_PK, Z_ENT, Z_OPT, ZASSET, ZISO, ZAPERTURE, "
+            " ZFOCALLENGTH, ZSHUTTERSPEED, ZCAMERAMAKE, ZCAMERAMODEL, ZLENSMODEL) "
+            "VALUES (?,30,1,?,?,?,?,?,?,?,?)",
+            EXIF,
+        )
+        con.executemany(
+            "INSERT INTO ZKEYWORD (Z_PK, Z_ENT, Z_OPT, ZTITLE, ZUUID) VALUES (?,52,1,?,?)",
+            KEYWORDS,
+        )
+        con.executemany(
+            "INSERT INTO Z_1KEYWORDS (Z_1ASSETATTRIBUTES, Z_52KEYWORDS) VALUES (?,?)",
+            [(asset + 100, keyword) for asset, keyword in ASSET_KEYWORDS],
+        )
+        con.executemany(
+            "INSERT INTO ZPERSON (Z_PK, Z_ENT, Z_OPT, ZDISPLAYNAME, ZFULLNAME, ZPERSONUUID) "
+            "VALUES (?,59,1,?,?,?)",
+            PEOPLE,
+        )
+        con.executemany(
             "INSERT INTO ZGENERICALBUM (Z_PK, Z_ENT, Z_OPT, ZKIND, ZTRASHEDSTATE, "
-            " ZCREATIONDATE, ZTITLE, ZUUID) VALUES (?,32,1,?,0,?,?,?)",
-            [(pk, kind, float(T0), title, uuid) for pk, uuid, kind, title in ALBUMS],
+            " ZPARENTFOLDER, ZCREATIONDATE, ZTITLE, ZUUID) VALUES (?,32,1,?,0,?,?,?,?)",
+            [
+                (pk, kind, parent, float(T0), title, uuid)
+                for pk, uuid, kind, parent, title in ALBUMS
+            ],
         )
         con.executemany(
             "INSERT INTO Z_33ASSETS (Z_33ALBUMS, Z_3ASSETS, Z_FOK_3ASSETS) VALUES (?,?,?)",
             ALBUM_ASSETS,
         )
         con.executemany(
-            "INSERT INTO ZDETECTEDFACE (Z_PK, Z_ENT, Z_OPT, ZASSETFORFACE, ZCENTERX, "
-            " ZCENTERY, ZUUID) VALUES (?,23,1,?,?,?,?)",
+            "INSERT INTO ZDETECTEDFACE (Z_PK, Z_ENT, Z_OPT, ZASSETFORFACE, "
+            " ZPERSONFORFACE, ZCENTERX, ZCENTERY, ZSIZE, ZUUID) VALUES (?,23,1,?,?,?,?,?,?)",
             FACES,
         )
 
@@ -298,9 +563,9 @@ def main(out_path: str) -> None:
             "INSERT INTO Z_PRIMARYKEY (Z_ENT, Z_NAME, Z_SUPER, Z_MAX) VALUES (?,?,0,?)",
             [
                 (1, "AdditionalAssetAttributes", 104),
-                (3, "Asset", 4),
+                (3, "Asset", 6),
                 (23, "DetectedFace", 73),
-                (32, "GenericAlbum", 52),
+                (32, "GenericAlbum", 55),
             ],
         )
         con.execute(

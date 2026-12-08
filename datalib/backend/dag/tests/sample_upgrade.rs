@@ -233,6 +233,13 @@ fn stores(library: &Path) -> BTreeSet<String> {
         .collect()
 }
 
+/// How many rungs of its own ladder the store at `rel` has climbed.
+fn ladder_height(library: &Path, rel: &str) -> u32 {
+    block_on(datalib_store_meta::guard::read_at(&library.join(rel)))
+        .unwrap_or_else(|e| panic!("read {rel}'s _datalib_meta: {e:#}"))
+        .map_or(0, |meta| meta.schema_version)
+}
+
 fn head(library: &Path, rel: &str) -> StoreAt {
     block_on(StoreAt::head(rel, &library.join(rel))).unwrap_or_else(|e| panic!("{rel}: {e:#}"))
 }
@@ -326,9 +333,12 @@ fn every_sample_library_upgrades_to_what_this_build_makes_afresh() {
         drop_embeds(&upgraded);
         let kept = carried_ingests(&upgraded);
         assert!(!kept.is_empty(), "{sample}: no source keeps its store");
-        let kept_before: Vec<StoreAt> = kept
+        let kept_before: Vec<(StoreAt, u32)> = kept
             .iter()
-            .map(|step| head(&upgraded, &format!("{step}/entities.doltlite_db")))
+            .map(|step| {
+                let rel = format!("{step}/entities.doltlite_db");
+                (head(&upgraded, &rel), ladder_height(&upgraded, &rel))
+            })
             .collect();
 
         let first = sync(&upgraded, &up_cache);
@@ -350,12 +360,21 @@ fn every_sample_library_upgrades_to_what_this_build_makes_afresh() {
             "{sample}: the second sync redid {redone:#?}"
         );
 
-        // What a carried store held, it still holds.
-        for before in &kept_before {
+        // What a carried store held, it still holds. A rung of its ladder
+        // may rename keys, which removes as many rows as it adds; what the
+        // renamed rows mean is the rung's own test's to check.
+        for (before, height) in &kept_before {
             let after = head(&upgraded, &before.name);
+            let climbed = ladder_height(&upgraded, &before.name) > *height;
             for drift in block_on(content_drift(before, &after)).expect("diff a kept store") {
                 match drift {
                     Drift::Rows { removed: 0, .. } | Drift::New { .. } => {}
+                    Drift::Rows {
+                        added,
+                        removed,
+                        modified: 0,
+                        ..
+                    } if climbed && added == removed => {}
                     lost => findings.push(format!("{sample}: the upgrade lost rows: {lost}")),
                 }
             }

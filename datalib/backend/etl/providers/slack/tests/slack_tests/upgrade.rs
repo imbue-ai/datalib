@@ -1,6 +1,6 @@
 //! A store written while each thread's stamp was a `replies_pages` row
-//! opens under this build with a `threads` row held at that stamp,
-//! nothing to fetch again, and the old table gone: rung 1 of
+//! opens under this build with a `threads` row held at that stamp and
+//! the old table gone: rung 1 of
 //! `schema_raw::LADDER`. And one whose read marks sat in its sidecars
 //! opens with them in `read_marks`: rung 2. And one from before `bots`
 //! opens owing a `bots.info` for each bot its messages name: rung 3.
@@ -133,10 +133,15 @@ async fn a_store_with_thread_stamps_opens_holding_each_thread_at_its_stamp() {
         .into_iter()
         .map(|l| l.key)
         .collect();
+    // The stamp is a bare `latest_reply`, the version before the reply
+    // count joined it, so the thread read whole is read once more.
     assert_eq!(
         owed,
-        [slack_message_key("T1", "C1", TRIED)],
-        "the thread read whole is not fetched again; the one only tried is"
+        [
+            slack_message_key("T1", "C1", READ),
+            slack_message_key("T1", "C1", TRIED)
+        ],
+        "a thread held at a bare latest_reply is fetched again, and the one only tried"
     );
     let problems: Vec<String> = test_sql!("SELECT scope_key FROM problems")
         .query_scalar()
