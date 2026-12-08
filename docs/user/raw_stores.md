@@ -235,7 +235,7 @@ Lightroom's are; and File inventory's `files` and `dirs`.
 |---|---|
 | `id` | the record's `id` |
 | `fetched_at_utc` | when the sync whose fetch of it last landed was asked for, in UTC; NULL if none ever has |
-| `attempt_count` | how many times a fetch of it has been tried |
+| `attempt_count` | how many syncs have tried to fetch it, whether the fetch landed or failed |
 | `last_attempt_at_utc` | when the sync that last tried it was asked for, in UTC |
 | `last_error` | what the last failed try said |
 | `volatile_payload` | the payload fields that change on every read (JSONB), named per source below |
