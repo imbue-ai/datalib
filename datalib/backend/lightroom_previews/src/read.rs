@@ -7,7 +7,6 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use datalib_photo_schema::Pictures;
 use datalib_sql::sql;
 use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
 use sqlx::Row;
@@ -126,25 +125,6 @@ impl Previews {
         }
         Ok(out)
     }
-}
-
-/// The render current for one photo's pictures: [`Previews::render`],
-/// with the catalog opened and closed around it.
-pub async fn current_render(pictures: &Pictures) -> Result<Option<Render>> {
-    let Pictures::Lightroom {
-        catalog: Some(catalog),
-        image_id_local,
-        ..
-    } = pictures
-    else {
-        return Ok(None);
-    };
-    let Some(previews) = Previews::open(Path::new(catalog)).await? else {
-        return Ok(None);
-    };
-    let render = previews.render(*image_id_local).await;
-    previews.close().await;
-    render
 }
 
 /// One size of a render: the loose JPEG of a newer catalog, else the
