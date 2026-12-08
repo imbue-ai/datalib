@@ -1,46 +1,26 @@
-import { test, expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { cardOf, openRowByUuid, shownCards, stubClipboard, untilGridLoaded } from "./grid-helpers";
 
 // A photo is drawn by the document card like any other document: the
 // card's title bar, with its name and the control that copies its link,
 // over a body that scrolls, where the photos applet draws the photo
 // (cards/DocCard.ce.vue). It once became the applet's own card, which
-// had neither, wherever it was opened. On a root with the TNG Photos
-// library and the photos applet (`photosRoot` in playwright.config.ts).
+// had neither, wherever it was opened. On the TNG library, whose
+// `tng_photos` source is the TNG Photos library and which runs the
+// photos applet.
 
 type Listed = { uuid: string; title: string; kind: string };
-type Pictures = { library: string; directory: string; uuid: string };
 
-const SYNC_DONE = 180_000;
 const DRAWN = 30_000;
+// Worf at tactical, whose picture is tests/fixtures/loc_photos/2015650821.jpg,
+// 322 × 400.
+const TITLE = "Worf, tactical";
+const PICTURE_HEIGHT = 400;
+// A window shorter than the picture and the lines under it, so the
+// card's body has something to scroll.
+const SHORT_WINDOW = { width: 1280, height: 360 };
 
-/// Syncs the Apple Photos source, and waits for that sync to end.
-async function syncPhotos(request: APIRequestContext) {
-  const opened = await request.post("/api/requests", {
-    data: { roots: ["apple_photos/ingest"], by: "photo-card" },
-  });
-  expect(opened.ok()).toBeTruthy();
-  const ids = ((await opened.json()) as { id: string }[]).map((r) => r.id);
-  await expect
-    .poll(
-      async () => {
-        const all = (await (await request.get("/api/requests")).json()) as {
-          id: string;
-          state: string;
-        }[];
-        return all.filter((r) => ids.includes(r.id)).map((r) => r.state);
-      },
-      { message: "the Apple Photos sync ends", timeout: SYNC_DONE },
-    )
-    .toEqual(ids.map(() => "done"));
-}
-
-/// A photo, not a video, of the synced library, with a picture taller
-/// than any window put where Photos keeps its edited one, so its card has
-/// something to scroll. The picture is drawn by the browser, since nothing
-/// in this suite writes an image.
-async function aPhotoWithATallPicture(page: Page): Promise<Listed> {
+async function worf(page: Page): Promise<Listed> {
   // The gateway starts the applet on its first request, and answers that
   // it is starting until it is up.
   let photo: Listed | undefined;
@@ -49,36 +29,12 @@ async function aPhotoWithATallPicture(page: Page): Promise<Listed> {
       async () => {
         const resp = await page.request.get("/applet/photos/photos");
         if (!resp.ok()) return `${resp.status()}`;
-        photo = ((await resp.json()) as { photos: Listed[] }).photos.find(
-          (p) => p.kind === "photo",
-        );
-        return photo ? "a photo" : "no photo";
+        photo = ((await resp.json()) as { photos: Listed[] }).photos.find((p) => p.title === TITLE);
+        return photo ? "listed" : "not listed";
       },
-      { message: "the photos applet lists a photo of the TNG Photos library", timeout: DRAWN },
+      { message: `the photos applet lists ${TITLE}`, timeout: DRAWN },
     )
-    .toBe("a photo");
-  const one = (await (await page.request.get(`/applet/photos/photo/${photo!.uuid}`)).json()) as {
-    photo: { pictures: Pictures };
-  };
-  const { library, directory, uuid } = one.photo.pictures;
-  const png = await page.evaluate(() => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 300;
-    canvas.height = 3000;
-    const g = canvas.getContext("2d")!;
-    const fill = g.createLinearGradient(0, 0, 0, canvas.height);
-    fill.addColorStop(0, "#2040ff");
-    fill.addColorStop(1, "#ffb020");
-    g.fillStyle = fill;
-    g.fillRect(0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL("image/png").split(",")[1];
-  });
-  const dir = `${library}/resources/derivatives/${directory}`;
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(
-    `${dir}/${uuid}_1_105_c.jpeg`,
-    Uint8Array.from(atob(png), (c) => c.charCodeAt(0)),
-  );
+    .toBe("listed");
   return photo!;
 }
 
@@ -92,7 +48,7 @@ async function expectDrawnAsADocument(page: Page, card: Locator, photo: Listed) 
       message: "the photos applet's picture is drawn in the card's body",
       timeout: DRAWN,
     })
-    .toBe(3000);
+    .toBe(PICTURE_HEIGHT);
 
   const copied = await stubClipboard(page);
   await card.getByRole("button", { name: "Copy link" }).click();
@@ -116,13 +72,11 @@ const cardAt = (source: string) => "/" + encodeURIComponent(source);
 
 test("a photo has the document card's title bar and scrolls, from search and from the grid", async ({
   page,
-  request,
 }) => {
-  test.setTimeout(SYNC_DONE + 120_000);
-  await syncPhotos(request);
+  await page.setViewportSize(SHORT_WINDOW);
   await page.goto("/");
-  const photo = await aPhotoWithATallPicture(page);
-  const q = `source:apple_photos is:document`;
+  const photo = await worf(page);
+  const q = `source:tng_photos is:document`;
 
   const view = (name: string) => shownCards(page).getByRole("tab", { name, exact: true });
 
