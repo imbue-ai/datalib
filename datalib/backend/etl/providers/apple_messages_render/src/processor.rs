@@ -38,16 +38,18 @@ impl SourceRender for AppleMessagesRender {
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
-        let mut on_doc = |md| ctx.emit_doc(md);
-        let crate::render::Rendered { outcome, dropped } = crate::render::render(
+        let rendered = crate::render::render(
             raw_path,
             ctx.name,
             ctx.progress,
             ctx.raw_range(),
-            &mut on_doc,
+            ctx.page_size,
+            &mut |md| ctx.emit_doc(md),
+            &mut |units| ctx.declare_render_units(units),
         )
         .context("apple_messages render")?;
-        let rows: Vec<ProblemRow> = dropped
+        let rows: Vec<ProblemRow> = rendered
+            .dropped
             .iter()
             .map(|d| {
                 ProblemRow::new(
@@ -62,10 +64,12 @@ impl SourceRender for AppleMessagesRender {
             })
             .collect();
         ctx.report_entity_problems(&ReadScope::Whole(vec![crate::render::DROPPED_FROM]), &rows)?;
-        ctx.finish(&outcome.render_units, outcome.new_head.as_deref())?;
+        if let Some(head) = &rendered.new_head {
+            ctx.consumed(head);
+        }
         Ok(format!(
             "rendered={} skipped={}",
-            outcome.rendered, outcome.skipped
+            rendered.rendered, rendered.skipped
         ))
     }
 }

@@ -139,6 +139,25 @@ impl RenderUnitPages {
     }
 }
 
+/// `rows` (how many rows each render unit holds) cut, in order, into
+/// pages of at most `size.render_units` render units and `size.bytes`
+/// worth of rows, each row taken to be `row_bytes`: what a render that
+/// can count its rows from an index, without reading one, pages by. One
+/// render unit over the budget is a page of its own.
+pub fn pages_of_rows(rows: &[u64], row_bytes: u64, size: PageSize) -> Vec<Range<usize>> {
+    let per_page = size.render_units.max(1);
+    let mut out = Vec::new();
+    for batch in batches(rows, (size.bytes / row_bytes.max(1)).max(1)) {
+        let mut start = batch.start;
+        while start < batch.end {
+            let end = (start + per_page).min(batch.end);
+            out.push(start..end);
+            start = end;
+        }
+    }
+    out
+}
+
 /// `weights` split, in order, into runs that sum to at most `budget`;
 /// one heavier than the budget runs alone. What a page's blob loads
 /// are cut by.
@@ -175,6 +194,19 @@ mod tests {
         // One over the budget runs alone rather than being dropped.
         assert_eq!(batches(&[2, 50, 2], 10), vec![0..1, 1..2, 2..3]);
         assert_eq!(batches(&[0, 0, 0], 0), vec![0..3]);
+    }
+
+    #[test]
+    fn pages_of_rows_hold_a_budget_of_rows_and_a_count_of_render_units() {
+        let size = PageSize {
+            render_units: 2,
+            bytes: 10 * 4096,
+        };
+        assert_eq!(
+            pages_of_rows(&[4, 4, 4, 1, 1, 1, 1, 30, 0], 4096, size),
+            vec![0..2, 2..4, 4..6, 6..7, 7..8, 8..9]
+        );
+        assert!(pages_of_rows(&[], 4096, size).is_empty());
     }
 
     async fn pool_with_keys(keys: &[Option<&str>]) -> SqlitePool {

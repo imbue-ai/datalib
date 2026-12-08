@@ -115,8 +115,26 @@ A page is a chat, so a `message` row that no `chat_message_join` row
 puts in a chat has nowhere to go. Render leaves it out and reports it
 as a problem on `message:<rowid>`: dropped, with no identity, saying
 whether no join row names it or the join names a chat the `chat` table
-lacks. Every pass reads the whole `message` table, so a message that
-later gets a chat loses its problem on the next pass.
+lacks. Every pass looks for these among the keys of the whole `message`
+table, reading no message, so a message that later gets a chat loses
+its problem on the next pass.
+
+A message that a damaged `chat.db` joins to two chats is the chat with
+the larger rowid's, so that one item is never in two documents.
+
+## How the render reads it
+
+A page at a time (`docs/dev/data_architecture_parse_and_render.md`
+§"Memory: a page at a time"). Up front it reads the rows that are one
+per chat or per person, `chat`, `handle` and `chat_handle_join`, and no
+row per message. A pass then picks the chats it renders: every chat, or
+on a narrowed pass the ones the diff since its cursor names, a changed
+message mapped to its chat through `chat_message_join`. It counts each
+chosen chat's messages from `chat_message_join`'s key, which leads with
+the chat, cuts the chats into pages by that count, and for each page
+reads the page's join rows, then its messages and their attachments by
+rowid. So a pass that re-renders one chat reads that chat's messages
+and no other's.
 
 ## Timestamps
 
