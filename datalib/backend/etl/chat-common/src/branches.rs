@@ -23,7 +23,7 @@ pub struct Placed<'a> {
 }
 
 /// Every node, in reading order. `nodes` come in the provider's time
-/// order, which orders siblings. `None` when `leaf` is not a node or its
+/// order, which orders siblings. `None` when `leaf` is not among `nodes` or its
 /// chain to a root loops: the caller has no branch to show and reads
 /// everything by time.
 pub fn reading_order<'a>(nodes: &[TreeNode<'a>], leaf: &str) -> Option<Vec<Placed<'a>>> {
