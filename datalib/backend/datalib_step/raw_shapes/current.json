@@ -288,8 +288,8 @@
     ]
   },
   "email": {
-    "schema_hash": "67ea574d56eb944ac39c33e533c8b8451d23959bcc1cc23acf155266e868c3fb",
-    "schema_version": 12,
+    "schema_hash": "5357d9c114c5ffc108723f5fe585d0e5d079c540a1bca84d04d5ef5aee33c395",
+    "schema_version": 13,
     "shared_schema_version": 3,
     "sql": [
       "CREATE TABLE accounts( id TEXT PRIMARY KEY, payload TEXT NULL, name TEXT NULL, email_address TEXT NULL, is_personal INTEGER NULL, is_read_only INTEGER NULL)",
@@ -309,7 +309,7 @@
       "CREATE INDEX email_remote_media_by_email_id ON email_remote_media(email_id)",
       "CREATE INDEX email_remote_media_by_url ON email_remote_media(url, blake3)",
       "CREATE TABLE email_remote_scans( email_id TEXT PRIMARY KEY NOT NULL, eml_blake3 TEXT NOT NULL)",
-      "CREATE TABLE emails( id TEXT PRIMARY KEY, payload TEXT NULL, account_id TEXT NOT NULL, thread_id TEXT NOT NULL, blob_id TEXT NOT NULL, message_id TEXT NULL, in_reply_to TEXT NULL, references_header TEXT NULL, received_at TEXT NULL, sent_at TEXT NULL, size INTEGER NULL, subject TEXT NULL, from_json TEXT NULL, to_json TEXT NULL, cc_json TEXT NULL, has_attachment INTEGER NULL, label_ids TEXT NULL, preview TEXT NULL)",
+      "CREATE TABLE emails( id TEXT PRIMARY KEY, payload TEXT NULL, account_id TEXT NOT NULL, thread_id TEXT NOT NULL, message_id TEXT NULL, in_reply_to TEXT NULL, references_header TEXT NULL, received_at TEXT NULL, sent_at TEXT NULL, size INTEGER NULL, subject TEXT NULL, from_json TEXT NULL, to_json TEXT NULL, cc_json TEXT NULL, has_attachment INTEGER NULL, label_ids TEXT NULL, preview TEXT NULL)",
       "CREATE TABLE emails_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX emails_by_account_received ON emails(account_id, received_at)",
       "CREATE INDEX emails_by_thread ON emails(thread_id)",

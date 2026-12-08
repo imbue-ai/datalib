@@ -443,8 +443,9 @@ asks whether a message is in the inbox.
   `threads.email_count` (what the mirror holds) can be less than
   `threads.upstream_email_count` (what the service has), and that is a
   thread held in part.
-- **`emails.blob_id` is not the CAS key for JMAP** (it is JMAP's own
-  blob id). Always go through `email_blobs.blake3`.
+- **An email's blob id is not the CAS key for JMAP** (it is JMAP's own
+  blob id). Always go through `email_blobs.blake3`, joined on
+  `email_blobs.email_id`.
 - **`emails.preview` is for showing, not for searching or quoting.**
   Gmail's snippet and a JMAP server's preview are cut where the service
   chose and may skip part of the message, and it is NULL for a message
@@ -499,7 +500,7 @@ Three checks, in this order.
    SELECT count(*) AS emls_missing
      FROM emails e
     WHERE NOT EXISTS (SELECT 1 FROM email_blobs b
-                       WHERE b.blob_id = e.blob_id AND b.blake3 IS NOT NULL);
+                       WHERE b.email_id = e.id AND b.blake3 IS NOT NULL);
    ```
 
    Whether the listing itself has finished: with no label filter,
@@ -575,7 +576,6 @@ One row per message.
 | `payload` | the envelope: `id`, `blobId`, `threadId`, `mailboxIds`, `keywords`, `size`, `hasAttachment`, `receivedAt`, `sentAt`, `subject`, `from`, `to`, `cc`, `messageId`, `inReplyTo`, `references`; for a message the Gmail API answered for, also `_source: {"via": "gmail.googleapis.com"}`. JMAP's has no `to`, `cc`, `inReplyTo` or `references`, which the download does not ask for, and has `attachments`, JMAP's list of the message's parts |
 | `account_id` | the account it belongs to |
 | `thread_id` | its thread: Gmail's thread id in the same padded hex as `id`; JMAP's own thread id; for an mbox message with no `X-GM-THRID`, its own `id` |
-| `blob_id` | the id of its `.eml`: blake3 of the bytes for Gmail, mbox and Apple Mail, JMAP's own blob id for JMAP |
 | `message_id` | its `Message-ID:`, without angle brackets |
 | `in_reply_to` | its `In-Reply-To:`, without angle brackets; NULL for JMAP (read the `.eml`) |
 | `references_header` | its `References:`, space-separated, without angle brackets; NULL for JMAP |
@@ -627,13 +627,15 @@ do JMAP's `$muted`, an mbox's `Muted` label and Gmail's `is:muted` search.
 
 ### `email_blobs`
 
-Where each email's `.eml` is in `blobs.sqlite`.
+Where each email's `.eml` is in `blobs.sqlite`: one row per email. When
+the bytes of an email change (an mbox or Takeout message relabeled in
+Gmail carries its labels in them), its row is replaced.
 
 | column | what it holds |
 |---|---|
 | `id` | `<email id>#<blob id>` |
 | `email_id` | the `emails.id` |
-| `blob_id` | the `emails.blob_id` |
+| `blob_id` | the id of its `.eml`, as `emails.payload ->> '$.blobId'` spells it: blake3 of the bytes for Gmail, mbox and Apple Mail, JMAP's own blob id for JMAP |
 | `blake3` | the `cas_objects.blake3` holding the bytes; NULL until they are stored, or when the message was over the size limit |
 
 ### `email_remote_media`

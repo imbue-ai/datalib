@@ -18,7 +18,9 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
-use datalib_etl::blob_cas::{blake3_hex, CasEdgeAccumulator, CasEdgeRow as _};
+use datalib_etl::blob_cas::{
+    blake3_hex, flush_cas_edges_in_tx, CasEdgeAccumulator, CasEdgeRow as _, StoredEdges,
+};
 use datalib_etl::bulk::{bulk_upsert_entity_in_tx, push_placeholder_list, SQL_CHUNK};
 use datalib_etl::control::DownloadControl;
 use datalib_etl::download_problems::{self, RunProblem, SkippedRecord};
@@ -34,7 +36,7 @@ use serde::Serialize;
 use sqlx::{Sqlite, Transaction};
 use tokio::sync::mpsc;
 
-use super::db::{EmailRow, RawDb};
+use super::db::{drop_superseded_eml_edges_in_tx, EmailRow, RawDb};
 use super::envelope::{self, header_text, GmailId};
 use super::labels::{self, mailbox_id, map_label, split_gmail_labels, LabelMap};
 use super::schema_raw::{AccountRow, EmailKeywordRow, EmailMailboxRow, EmlBlobRow, FetchedEmail};
@@ -1432,10 +1434,9 @@ impl PendingBatch {
     }
 }
 
-/// Flush one accumulated `PendingBatch` to disk: one entity-pool
-/// transaction (emails + join tables + read marks + emails bookkeeping), then the
-/// shared CAS-edge flush ([`CasEdgeAccumulator::flush`]) which does
-/// the CAS `put_many` + `email_blobs` edge upsert + edge bookkeeping.
+/// Flush one accumulated `PendingBatch` to disk: its `.eml` bytes into the
+/// blob store, then one transaction for the emails, their joins, read
+/// marks and `email_blobs` edges.
 async fn flush_batch(
     db: &RawDb,
     batch: &mut PendingBatch,
@@ -1456,30 +1457,44 @@ pub(super) async fn write_batch(
         return Ok(0);
     }
 
-    let mut etx = db.pool().begin().await.context("begin entity tx")?;
-    bulk_insert_emails(&mut etx, &batch.emails, now).await?;
-    bulk_insert_email_mailboxes(&mut etx, &batch.emails).await?;
-    bulk_insert_email_keywords(&mut etx, &batch.emails).await?;
-    read_marks::write(&mut etx, &batch.marks).await?;
-    etx.commit().await.context("commit entity tx")?;
-
-    // CAS bytes + `email_blobs` edges (each carrying the bundle-derived
-    // blake3) + edge bookkeeping, all via the shared primitive.
-    batch
-        .cas
-        .flush(db.pool(), db.cas(), now, |email_id, blob_id, blake3| {
-            EmlBlobRow {
-                id: EmlBlobRow::pk_recipe(email_id, blob_id),
-                email_id: email_id.to_string(),
-                blob_id: blob_id.to_string(),
-                blake3: blake3.map(str::to_string),
-            }
-        })
-        .await?;
+    let edges = store_emls(db, batch).await?;
+    let mut tx = db.pool().begin().await.context("begin entity tx")?;
+    bulk_insert_emails(&mut tx, &batch.emails, now).await?;
+    bulk_insert_email_mailboxes(&mut tx, &batch.emails).await?;
+    bulk_insert_email_keywords(&mut tx, &batch.emails).await?;
+    read_marks::write(&mut tx, &batch.marks).await?;
+    write_eml_edges(&mut tx, edges, now).await?;
+    tx.commit().await.context("commit entity tx")?;
 
     let n = batch.emails.len();
     batch.clear();
     Ok(n)
+}
+
+/// The batch's `.eml` bytes into the blob store, and their edges, each
+/// carrying the hash the bytes were stored under.
+async fn store_emls(db: &RawDb, batch: &PendingBatch) -> Result<StoredEdges<EmlBlobRow>> {
+    batch
+        .cas
+        .store(db.cas(), |email_id, blob_id, blake3| EmlBlobRow {
+            id: EmlBlobRow::pk_recipe(email_id, blob_id),
+            email_id: email_id.to_string(),
+            blob_id: blob_id.to_string(),
+            blake3: blake3.map(str::to_string),
+        })
+        .await
+}
+
+/// The edges [`store_emls`] made, each its email's one edge, with their
+/// sidecar rows.
+async fn write_eml_edges(
+    tx: &mut Transaction<'_, Sqlite>,
+    edges: StoredEdges<EmlBlobRow>,
+    now: &datalib_time::IsoOffsetTimestamp,
+) -> Result<()> {
+    let rows = edges.rows.clone();
+    flush_cas_edges_in_tx(tx, edges.rows, &edges.errors, now).await?;
+    drop_superseded_eml_edges_in_tx(tx, &rows).await
 }
 
 /// [`flush_batch`] for a seed: the email rows and their joins, and the
@@ -1498,24 +1513,15 @@ async fn flush_seed(
         .iter()
         .map(|r| (r.account_id.clone(), r.thread_id.clone()))
         .collect();
+    let edges = store_emls(db, batch).await?;
     let mut tx = db.pool().begin().await.context("begin seed tx")?;
     bulk_insert_emails(&mut tx, &batch.emails, now).await?;
     bulk_insert_email_mailboxes(&mut tx, &batch.emails).await?;
     bulk_insert_email_keywords(&mut tx, &batch.emails).await?;
     read_marks::write(&mut tx, &batch.marks).await?;
     super::listed::rebuild_threads_in_tx(&mut tx, now, &threads).await?;
+    write_eml_edges(&mut tx, edges, now).await?;
     tx.commit().await.context("commit seed tx")?;
-    batch
-        .cas
-        .flush(db.pool(), db.cas(), now, |email_id, blob_id, blake3| {
-            EmlBlobRow {
-                id: EmlBlobRow::pk_recipe(email_id, blob_id),
-                email_id: email_id.to_string(),
-                blob_id: blob_id.to_string(),
-                blake3: blake3.map(str::to_string),
-            }
-        })
-        .await?;
     let n = batch.emails.len();
     batch.clear();
     Ok(n)
@@ -1947,8 +1953,8 @@ mod tests {
         // Gmail's id from the `From ` line (1111 = 0x457), not the Message-Id.
         assert_eq!(picard.id, "0000000000000457");
         assert_eq!(picard.thread_id, "0000000000000457");
-        // .eml is in CAS keyed by emails.blob_id. The path goes
-        // emails.blob_id → email_blobs.blake3 → cas_objects.bytes.
+        // The path to the .eml goes emails.id → email_blobs.blake3 →
+        // cas_objects.bytes.
         let blake3: Option<String> = test_sql!("SELECT blake3 FROM email_blobs WHERE email_id = ?")
             .query_scalar()
             .bind(&picard.id)

@@ -108,13 +108,16 @@ async fn a_message_the_filter_dropped_is_listed_again_after_the_upgrade() {
         "the bug: never owed again"
     );
 
-    // A store that build left is one rung below this one's top.
+    // A store that build left is at rung 4, with the `emails.blob_id`
+    // rung 13 drops.
     h.0.read(|db| async move {
-        test_sql!("UPDATE _datalib_meta SET value = '4' WHERE key = 'schema_version'")
-            .query()
-            .execute(db.pool())
-            .await
-            .unwrap();
+        for sql in [
+            test_sql!("ALTER TABLE emails ADD COLUMN blob_id TEXT NOT NULL DEFAULT ''"),
+            test_sql!("UPDATE emails SET blob_id = payload ->> '$.blobId'"),
+            test_sql!("UPDATE _datalib_meta SET value = '4' WHERE key = 'schema_version'"),
+        ] {
+            sql.query().execute(db.pool()).await.unwrap();
+        }
     })
     .await;
     let upgraded = h.run(&["INBOX"], None).await;
