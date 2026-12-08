@@ -256,7 +256,7 @@ own children, as *Contacts* has its labels. A package's applets land
 there too, so the top level does not grow with each package. *Manage ›
 Applets* keeps what is about running them: their state, their
 settings, their log. An applet that only serves other screens (the
-grid and search index) has no node under *Applets*.
+grid and search index) is not listed under *Applets*.
 
 **A source is three things, kept in two places** (decided 2026-11-30,
 replacing 2026-11-28's "a source's steps are its first children"):

@@ -564,7 +564,7 @@ pub struct NodeResponse {
 
 /// `GET /library/node?node=`: one node itself, as its parent's level
 /// lists it; 404 for one this library does not have, and for the top,
-/// which is no node of its own.
+/// which is asked for with no `node` and has no level above it to list it.
 pub async fn node_handler(
     State(s): State<Index>,
     Query(p): Query<Params>,

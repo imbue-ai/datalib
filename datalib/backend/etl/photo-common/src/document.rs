@@ -450,7 +450,7 @@ pub(crate) mod tests {
     }
 
     /// The row is the photo's own node, of the row's kind and named as the
-    /// row is, and the document carries no node of its own beside it.
+    /// row is, and the document is that same node, with no second one beside it.
     #[test]
     fn the_photos_row_is_its_node() {
         let built = build(
