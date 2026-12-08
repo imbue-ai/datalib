@@ -42,6 +42,10 @@ why = "Doltlite reading which tables a commit leaves out."
 like = "SELECT tbl,idx,stat FROM 'main'\\.sqlite_stat1"
 why = "SQLite loading the planner's statistics as it opens a file."
 
+[[unnamed]]
+like = "SELECT length\\(data\\) FROM '\\w+'\\.'\\w+_node' WHERE nodeno = 1"
+why = "SQLite's R-tree module reading its root node's size as it opens an R-tree, here Photos's index of where each photo was taken, which the SQLite mirror reads but does not copy."
+
 [[scan]]
 statement = "/* sql:contacts.google.load_contact_groups */ SELECT g.id, g.addressbook_id, g.resource_name, json(g.payload) AS payload, json(b.volatile_payload) AS volatile FROM google_contact_groups g LEFT JOIN google_contact_groups_bookkeeping b ON b.id = g.id ORDER BY g.id"
 files = ["*/ingest/entities.doltlite_db"]
