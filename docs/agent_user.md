@@ -10,7 +10,12 @@ codebase itself, see [`AGENTS.md`](../AGENTS.md).
 From a shell, **`datalib-step help`** is the map: the steps from an
 empty directory to a first sync, each with its command, then
 `datalib-step help <type>` (what a source mirrors, how it signs in, its
-ingest methods) and `datalib-step help <function>` (what a step does).
+ingest methods, what it cannot see, its raw tables) and `datalib-step
+help <function>` (what a step does). Each part of a source's page
+prints alone, so read the part a stage of the work needs:
+`datalib-step help <type> setup`, `limitations`, `reading`, `check` or
+`tables`; for a type reached several ways, `datalib-step help email
+gmail limitations` keeps to one.
 `datalib-step help docs` lists every doc compiled in, this one among
 them; a link from one to another prints as the command that prints it.
 Every binary's `--help` ends with examples.
@@ -447,15 +452,14 @@ answers from it without checking can be confidently wrong. Each time:
      ```
 
    - the source's own check for records it still owes, where it keeps
-     one, printed by `datalib-step help <type>` under "Is the copy
-     complete?".
+     one, printed by `datalib-step help <type> check`.
 
    When any is not empty, sync again first, and if the person has
    already seen an answer, tell them what has changed.
 4. **Say what the copy covers.** Each source mirrors less than the whole
    service by default (Slack: the channels the account is in, no DMs),
-   and some things it can never see. `datalib-step help <type>` lists
-   both under "Limitations". Say what the copy covers in your first
+   and some things it can never see. `datalib-step help <type>
+   limitations` lists both. Say what the copy covers in your first
    answer from it, or ask before the first sync when it would change the
    answer. To ask a narrower question, query the copy; don't narrow the
    copy with `since`, because anything older than `since` is never read.

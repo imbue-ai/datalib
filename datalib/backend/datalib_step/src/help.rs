@@ -89,8 +89,9 @@ const SETUP: &[SetupStep] = &[
     },
     SetupStep {
         say: "Before answering from it, check the sync is over and the copy is complete, \
-              and know what it covers: `datalib-step help <type>` says what the source can \
-              never see and how to check it owes nothing, and `datalib-step help agent` § \
+              and know what it covers: `datalib-step help <type> limitations` says what the \
+              source can never see, `datalib-step help <type> check` how to check it owes \
+              nothing, and `datalib-step help agent` § \
               \"Before you answer from the copy\" has the checks every source shares.",
         commands: &[],
     },
@@ -129,7 +130,24 @@ pub fn page(topic: &[String], commands: &[String], git_ref: &str) -> Result<Stri
     match (topic, source) {
         ([], _) => Ok(overview(commands)),
         ([_], Some(t)) => Ok(source_page(t, git_ref)),
-        ([_, method], Some(t)) => Ok(method_page(t, known_method(t, method)?)),
+        ([_, word], Some(t)) => match Part::parse(word) {
+            Some(part) => source_part(t, None, part, git_ref),
+            None => Ok(method_page(
+                t,
+                known_method(t, word)
+                    .map_err(|e| format!("{e}; its page's parts: {}", Part::names()))?,
+            )),
+        },
+        ([_, method, word], Some(t)) => {
+            let method = known_method(t, method)?;
+            let part = Part::parse(word).ok_or_else(|| {
+                format!(
+                    "no part {word:?} of a source's page; its parts: {}",
+                    Part::names()
+                )
+            })?;
+            source_part(t, Some(method), part, git_ref)
+        }
         ([word], None) => match Function::parse(word) {
             Some(f) => Ok(function_page(f)),
             None => match applet_doc(word) {
@@ -142,7 +160,8 @@ pub fn page(topic: &[String], commands: &[String], git_ref: &str) -> Result<Stri
             },
         },
         _ => Err(format!(
-            "no help on `{}`: a topic is one word, or a source type and one of its methods",
+            "no help on `{}`: a topic is one word; a source type and one of its methods or \
+             parts; or a source type, a method and a part",
             topic.join(" ")
         )),
     }
@@ -374,6 +393,10 @@ fn overview(commands: &[String]) -> String {
              ingest methods, how to read and check its raw store",
         ),
         (
+            "datalib-step help <type> <part>",
+            "one part of that page: setup, limitations, reading, check or tables",
+        ),
+        (
             "datalib-step examples <type>",
             "one source's config stanzas, and how to add one to a config",
         ),
@@ -424,26 +447,85 @@ fn overview(commands: &[String]) -> String {
     out
 }
 
+/// A part of a source's page, printed alone by `datalib-step help <type>
+/// <part>`. An agent reads a source's page before its first sync, and the
+/// whole page (setup, every limitation with its cause, every table with
+/// its columns, example queries) runs to 3,800 words for Linear and 7,400
+/// for email; each part is what one stage of the work needs. Together the
+/// parts hold everything the whole page does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Setup,
+    Limitations,
+    Reading,
+    Check,
+    Tables,
+}
+
+const LIMITATIONS: &str = "Limitations";
+const READING_THE_COPY: &str = "Reading the copy";
+const IS_THE_COPY_COMPLETE: &str = "Is the copy complete?";
+
+impl Part {
+    pub const ALL: [Part; 5] = [
+        Part::Setup,
+        Part::Limitations,
+        Part::Reading,
+        Part::Check,
+        Part::Tables,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Part::Setup => "setup",
+            Part::Limitations => "limitations",
+            Part::Reading => "reading",
+            Part::Check => "check",
+            Part::Tables => "tables",
+        }
+    }
+
+    fn parse(word: &str) -> Option<Part> {
+        Part::ALL.into_iter().find(|p| p.as_str() == word)
+    }
+
+    fn names() -> String {
+        Part::ALL.map(Part::as_str).join(", ")
+    }
+
+    fn holds(self) -> &'static str {
+        match self {
+            Part::Setup => "what it copies, how it signs in, its methods and least config",
+            Part::Limitations => "what it leaves out by default and can never see, and why",
+            Part::Reading => "how its records refer to each other, its ids, example queries",
+            Part::Check => "how to check the copy owes nothing",
+            Part::Tables => "every raw table's columns",
+        }
+    }
+}
+
 fn source_page(t: SourceType, git_ref: &str) -> String {
     let mut out = String::new();
     let sections = sections_for(t);
-    // Each section is one way in, and the first alone reads as the whole.
-    if sections.len() > 1 {
-        let headings: Vec<&str> = sections
-            .iter()
-            .filter_map(|s| s.lines().next()?.strip_prefix("## "))
-            .collect();
-        out.push_str(&wrap(
-            &format!(
-                "This type covers {} ways in, one section each: {}.",
-                headings.len(),
-                headings.join(", ")
-            ),
-            0,
-            0,
-        ));
-        out.push('\n');
+    if let Some(line) = ways_line(&sections) {
+        out.push_str(&line);
     }
+    let parts: Vec<String> = Part::ALL
+        .iter()
+        .map(|p| format!("`{}` ({})", p.as_str(), p.holds()))
+        .collect();
+    let mut parts_line = format!(
+        "Each part of this page prints alone, by `datalib-step help {t} <part>`: {}.",
+        parts.join("; ")
+    );
+    if sections.len() > 1 {
+        parts_line.push_str(&format!(
+            " `datalib-step help {t} <method> <part>` keeps a part to the ways in that \
+             use that method."
+        ));
+    }
+    out.push_str(&wrap(&parts_line, 0, 0));
+    out.push('\n');
     for section in sections {
         out.push_str(&datalib_agent_docs::print_links(
             section.trim_end(),
@@ -453,17 +535,69 @@ fn source_page(t: SourceType, git_ref: &str) -> String {
         ));
         out.push_str("\n\n");
     }
+    out.push_str(&config_text(t, None));
+    if let Some(section) = raw_store_section(t) {
+        out.push('\n');
+        out.push_str(&wrap(
+            "What this source's raw store holds, table by table, from `datalib-step help \
+             raw-stores`, which also says how to open a store and what every store has \
+             besides these:",
+            0,
+            0,
+        ));
+        out.push('\n');
+        out.push_str(&datalib_agent_docs::print_links(
+            section.trim_end(),
+            RAW_STORES,
+            git_ref,
+            datalib_agent_docs::Reader::SourcePage(t.as_str()),
+        ));
+    }
+    out.truncate(out.trim_end().len());
+    out
+}
+
+/// For a type with several ways in, the line naming them: each section is
+/// one way in, and the first alone reads as the whole.
+fn ways_line(sections: &[&str]) -> Option<String> {
+    if sections.len() < 2 {
+        return None;
+    }
+    let headings: Vec<&str> = sections
+        .iter()
+        .filter_map(|s| s.lines().next()?.strip_prefix("## "))
+        .collect();
+    Some(wrap(
+        &format!(
+            "This type covers {} ways in, one section each: {}.",
+            headings.len(),
+            headings.join(", ")
+        ),
+        0,
+        0,
+    ))
+}
+
+/// The page's text after the getting_your_data.md sections: the note on
+/// a latchkey gateway, the ingest methods and the least config of each
+/// (of `method` alone, when one is given).
+fn config_text(t: SourceType, method: Option<&str>) -> String {
+    let mut out = String::new();
     if t.uses_latchkey_account() {
         out.push_str(&wrap(&behind_a_gateway(t), 0, 0));
         out.push('\n');
     }
+    let methods: Vec<_> = ingest_methods(t)
+        .iter()
+        .filter(|m| method.is_none_or(|only| m.path == only))
+        .collect();
     out.push_str(&wrap(
         "Ingest methods: the `ingest` step's params hold one of these tables, \
          `[steps.params.<method>]`:",
         0,
         0,
     ));
-    for m in ingest_methods(t) {
+    for m in &methods {
         let reach = match m.reach {
             Reach::Origin => "reaches a live service",
             Reach::Local => "reads files on disk",
@@ -471,7 +605,7 @@ fn source_page(t: SourceType, git_ref: &str) -> String {
         out.push_str(&format!("  {:<12} {reach}\n", m.path));
     }
     let docs = source_docs(t);
-    for m in ingest_methods(t) {
+    for m in &methods {
         if let Some(example) = docs.example(ExampleKind::Minimal, m.path) {
             out.push('\n');
             out.push_str(&wrap(
@@ -496,25 +630,149 @@ fn source_page(t: SourceType, git_ref: &str) -> String {
         0,
         0,
     ));
-    if let Some(section) = raw_store_section(t) {
-        out.push('\n');
-        out.push_str(&wrap(
-            "What this source's raw store holds, table by table, from `datalib-step help \
-             raw-stores`, which also says how to open a store and what every store has \
-             besides these:",
-            0,
-            0,
+    out
+}
+
+/// One part of a source's page; with a method, only the ways in whose
+/// section names that method.
+fn source_part(
+    t: SourceType,
+    method: Option<&str>,
+    part: Part,
+    git_ref: &str,
+) -> Result<String, String> {
+    let sections = match method {
+        Some(m) => sections_naming(t, m),
+        None => sections_for(t),
+    };
+    if sections.is_empty() {
+        return Err(format!(
+            "no section of `datalib-step help {t}` names the method {:?}",
+            method.unwrap_or_default()
         ));
-        out.push('\n');
-        out.push_str(&datalib_agent_docs::print_links(
-            section.trim_end(),
+    }
+    let setup = |text: &str| {
+        datalib_agent_docs::print_links(
+            text,
+            GETTING_YOUR_DATA,
+            git_ref,
+            datalib_agent_docs::Reader::SourcePage(t.as_str()),
+        )
+    };
+    let raw = |text: &str| {
+        datalib_agent_docs::print_links(
+            text,
             RAW_STORES,
             git_ref,
             datalib_agent_docs::Reader::SourcePage(t.as_str()),
-        ));
+        )
+    };
+    let raw_section = raw_store_section(t).map(subsections);
+    let mut out = String::new();
+    match part {
+        Part::Setup => {
+            if method.is_none() {
+                if let Some(line) = ways_line(&sections) {
+                    out.push_str(&line);
+                    out.push('\n');
+                }
+            }
+            for section in &sections {
+                let (intro, subs) = subsections(section);
+                let mut text = intro.trim_end().to_string();
+                for sub in subs
+                    .iter()
+                    .filter(|s| ![LIMITATIONS, READING_THE_COPY].contains(&heading(s)))
+                {
+                    text.push_str("\n\n");
+                    text.push_str(sub.trim_end());
+                }
+                out.push_str(&setup(&text));
+                out.push_str("\n\n");
+            }
+            out.push_str(&config_text(t, method));
+        }
+        Part::Limitations | Part::Reading => {
+            let name = if part == Part::Limitations {
+                LIMITATIONS
+            } else {
+                READING_THE_COPY
+            };
+            for section in &sections {
+                let (_, subs) = subsections(section);
+                for sub in subs.iter().filter(|s| heading(s) == name) {
+                    let title = section.lines().next().unwrap_or_default();
+                    out.push_str(&setup(&format!("{title}\n\n{}", sub.trim_end())));
+                    out.push_str("\n\n");
+                }
+            }
+            if part == Part::Reading {
+                match raw_section {
+                    Some((intro, _)) => out.push_str(&raw(intro.trim_end())),
+                    None => out.push_str(&no_raw_section(t)),
+                }
+            }
+        }
+        Part::Check | Part::Tables => match raw_section {
+            Some((intro, subs)) => {
+                out.push_str(intro.lines().next().unwrap_or_default());
+                out.push_str("\n\n");
+                let check = |s: &&&str| heading(s) == IS_THE_COPY_COMPLETE;
+                let chosen: Vec<&&str> = if part == Part::Check {
+                    subs.iter().filter(check).collect()
+                } else {
+                    subs.iter().filter(|s| !check(s)).collect()
+                };
+                if chosen.is_empty() {
+                    out.push_str(&wrap(
+                        "This source keeps no check of its own. `datalib-step help agent` § \
+                         \"Before you answer from the copy\" has the checks every source shares.",
+                        0,
+                        0,
+                    ));
+                }
+                for sub in chosen {
+                    out.push_str(&raw(sub.trim_end()));
+                    out.push_str("\n\n");
+                }
+            }
+            None => out.push_str(&no_raw_section(t)),
+        },
     }
     out.truncate(out.trim_end().len());
-    out
+    Ok(out)
+}
+
+fn no_raw_section(t: SourceType) -> String {
+    wrap(
+        &format!("`datalib-step help raw-stores` has no section on {t}'s raw store."),
+        0,
+        0,
+    )
+}
+
+/// A markdown section split at its `### ` headings: the text before the
+/// first, then each subsection with its heading line.
+fn subsections(section: &str) -> (&str, Vec<&str>) {
+    let starts: Vec<usize> = section
+        .match_indices("\n### ")
+        .map(|(i, _)| i + 1)
+        .collect();
+    let intro = &section[..starts.first().copied().unwrap_or(section.len())];
+    let subs = starts
+        .iter()
+        .enumerate()
+        .map(|(n, &start)| &section[start..starts.get(n + 1).copied().unwrap_or(section.len())])
+        .collect();
+    (intro, subs)
+}
+
+fn heading(sub: &str) -> &str {
+    sub.lines()
+        .next()
+        .unwrap_or_default()
+        .trim_start_matches('#')
+        .trim()
 }
 
 // Printed whatever this process's environment says, so a page reads the
@@ -715,6 +973,21 @@ fn sections_for(t: SourceType) -> Vec<&'static str> {
         .collect()
 }
 
+// A section's introduction names the methods it covers in backticks:
+// "(`gmail`)", "(`fswalk.path`)", "with an `apple_mail` table", "And
+// `backups.path`".
+fn sections_naming(t: SourceType, method: &str) -> Vec<&'static str> {
+    let named = format!("`{method}`");
+    let dotted = format!("`{method}.");
+    sections_for(t)
+        .into_iter()
+        .filter(|s| {
+            let (intro, _) = subsections(s);
+            intro.contains(&named) || intro.contains(&dotted)
+        })
+        .collect()
+}
+
 // raw_stores.md heads a source's section `## <Name> (`<type>`)`, the shape
 // `raw_stores_doc_test.rs` parses.
 fn raw_store_section(t: SourceType) -> Option<&'static str> {
@@ -844,7 +1117,9 @@ mod tests {
                 "{t}: getting_your_data.md has no section for it:\n{page}"
             );
             assert!(
-                page.starts_with("## ") || page.starts_with("This type covers"),
+                ["## ", "This type covers", "Each part of this page"]
+                    .iter()
+                    .any(|start| page.starts_with(start)),
                 "{t}: {page}"
             );
             assert_eq!(relative_links(&page), Vec::<String>::new(), "{t}");
@@ -925,6 +1200,162 @@ mod tests {
 
     /// The page with every line break a space, so a command `wrap` broke
     /// across lines still reads as one.
+    fn part_of(t: SourceType, words: &[&str]) -> String {
+        let mut topic = vec![t.as_str().to_string()];
+        topic.extend(words.iter().map(|w| w.to_string()));
+        page(&topic, &commands(), "abc123").unwrap()
+    }
+
+    /// An agent setting Linear up printed its whole page, 3,800 words,
+    /// before its first sync, most of it reference it had no question
+    /// for yet. Each part prints alone, and between them the parts hold
+    /// every subsection and table the whole page does.
+    #[test]
+    fn every_subsection_of_a_source_page_is_in_its_part() {
+        for &t in SourceType::VARIANTS {
+            let whole = one_line(&part_of(t, &[]));
+            let parts = Part::ALL.map(|p| (p, one_line(&part_of(t, &[p.as_str()]))));
+            let part = |p: Part| &parts.iter().find(|(q, _)| *q == p).unwrap().1;
+            for (p, text) in &parts {
+                assert!(
+                    text.split(' ').count() < whole.split(' ').count(),
+                    "{t} {}: no shorter than the whole page",
+                    p.as_str()
+                );
+            }
+            for section in sections_for(t) {
+                let (intro, subs) = subsections(section);
+                let first = one_line(intro.split("\n\n").nth(1).unwrap_or_default());
+                // Up to its first link, which the page prints with its target.
+                let first = first.split('[').next().unwrap_or_default().to_string();
+                assert!(
+                    part(Part::Setup).contains(&first),
+                    "{t}: setup lacks {first:?}"
+                );
+                for sub in subs {
+                    let p = match heading(sub) {
+                        LIMITATIONS => Part::Limitations,
+                        READING_THE_COPY => Part::Reading,
+                        _ => Part::Setup,
+                    };
+                    // Its last line with text and no link, which the page prints as it is.
+                    let body = one_line(
+                        sub.lines()
+                            .rev()
+                            .find(|l| !l.trim().is_empty() && !l.contains("]("))
+                            .unwrap_or_default(),
+                    );
+                    assert!(
+                        part(p).contains(&one_line(heading(sub))) && part(p).contains(&body),
+                        "{t}: {} lacks {:?}",
+                        p.as_str(),
+                        heading(sub)
+                    );
+                }
+            }
+            for m in ingest_methods(t) {
+                assert!(
+                    part(Part::Setup).contains(m.path),
+                    "{t}: setup lacks {}",
+                    m.path
+                );
+            }
+            let Some(raw) = raw_store_section(t) else {
+                continue;
+            };
+            let (intro, subs) = subsections(raw);
+            let lead = one_line(intro.split("\n\n").nth(1).unwrap_or_default());
+            assert!(
+                part(Part::Reading).contains(&lead),
+                "{t}: reading lacks {lead:?}"
+            );
+            for sub in subs {
+                let p = if heading(sub) == IS_THE_COPY_COMPLETE {
+                    Part::Check
+                } else {
+                    Part::Tables
+                };
+                assert!(
+                    part(p).contains(&one_line(heading(sub))),
+                    "{t}: {} lacks {:?}",
+                    p.as_str(),
+                    heading(sub)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_whole_page_names_each_part() {
+        for &t in SourceType::VARIANTS {
+            let whole = one_line(&part_of(t, &[]));
+            assert!(
+                whole.contains(&format!("`datalib-step help {t} <part>`")),
+                "{t}"
+            );
+            for p in Part::ALL {
+                assert!(
+                    whole.contains(&format!("`{}`", p.as_str())),
+                    "{t}: {}",
+                    p.as_str()
+                );
+            }
+        }
+    }
+
+    /// `help <type> <word>` is a method's options or a part, so no method
+    /// may share a part's name; and each method finds the ways in that use
+    /// it, for `help <type> <method> <part>`.
+    #[test]
+    fn every_method_names_a_way_in_and_no_part() {
+        for &t in SourceType::VARIANTS {
+            for m in ingest_methods(t) {
+                assert!(
+                    Part::parse(m.path).is_none(),
+                    "{t}: method {} is a part",
+                    m.path
+                );
+                assert!(
+                    !sections_naming(t, m.path).is_empty(),
+                    "{t}: no section names the method {}",
+                    m.path
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_method_keeps_a_part_to_its_ways_in() {
+        let gmail = part_of(SourceType::Email, &["gmail", "limitations"]);
+        assert!(gmail.contains("## Gmail"), "{gmail}");
+        assert!(!gmail.contains("## Fastmail"), "{gmail}");
+        assert!(!gmail.contains("## Apple Mail"), "{gmail}");
+        let setup = part_of(SourceType::Email, &["gmail", "setup"]);
+        assert!(!setup.contains("  mbox "), "{setup}");
+        assert!(!setup.contains("ways in, one section each"), "{setup}");
+        let all = part_of(SourceType::Email, &["limitations"]);
+        assert!(
+            all.contains("## Fastmail") && all.contains("## Gmail"),
+            "{all}"
+        );
+    }
+
+    #[test]
+    fn an_unknown_part_or_method_is_refused_naming_both() {
+        let err = page(&["linear".into(), "limits".into()], &commands(), "abc123").unwrap_err();
+        assert!(err.contains("api") && err.contains("limitations"), "{err}");
+        let err = page(
+            &["email".into(), "gmail".into(), "limits".into()],
+            &commands(),
+            "abc123",
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("\"limits\"") && err.contains("tables"),
+            "{err}"
+        );
+    }
+
     fn one_line(page: &str) -> String {
         page.split_whitespace().collect::<Vec<_>>().join(" ")
     }
