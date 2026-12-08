@@ -20,6 +20,7 @@ use datalib_etl_chat_common::{
     ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem, NormalizedDoc,
     NormalizedReaction,
 };
+use datalib_etl_render::indexed_markdown::blocking;
 use datalib_etl_render::inputs::{Inputs, RawRange};
 use datalib_etl_whatsapp::schema_raw::WaMediaFileRow;
 use datalib_handle::Handle;
@@ -109,18 +110,7 @@ pub fn parse(
     if !db_path.exists() {
         return Ok(None);
     }
-    // Bridge to sync sqlx code: this fn is called from a sync context
-    // (render phase). We need to spin up a tokio runtime since sqlx
-    // is async-only.
-    tokio::task::block_in_place(|| {
-        let rt = tokio::runtime::Handle::try_current();
-        match rt {
-            Ok(handle) => handle.block_on(parse_async(&db_path, source_id, range)),
-            Err(_) => {
-                tokio::runtime::Runtime::new()?.block_on(parse_async(&db_path, source_id, range))
-            }
-        }
-    })
+    blocking(parse_async(&db_path, source_id, range))
 }
 
 async fn parse_async(
@@ -140,18 +130,11 @@ async fn parse_async(
     // The store's own sidecar tables are committed when it is first
     // opened, so a commit can exist before any backup has been mirrored
     // into it; until one has, there is nothing to render.
-    if !datalib_etl::doltlite_raw::table_exists(reader.pool(), "jid").await? {
+    if !table_exists(reader.pool(), "jid").await? {
         reader.close().await;
         return Ok(None);
     }
     let pool: SqlitePool = reader.pool().clone();
-    // msgstore's tables arrive together with the first mirror. Until one
-    // succeeds — no key, a backup that will not decrypt — the store holds
-    // only the tables this provider declares.
-    if !table_exists(&pool, "jid").await? {
-        pool.close().await;
-        return Ok(None);
-    }
 
     let jids = load_jids(&pool).await?;
     let names = JidNames::load(&pool, &jids).await?;

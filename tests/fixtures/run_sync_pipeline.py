@@ -238,6 +238,16 @@ INPUTS = "@INPUTS@"
 # `render_time_series` step, and the time-series index reads them all,
 # so the materialized root has a Time series card to open.
 TIME_SERIES_TYPES = {"garmin", "yolink", "airvisual"}
+# The types whose events have occurrences, which a `render_occurrences`
+# step lists: `SourceType::renders_occurrences`. The wizard gives every
+# such source one (`setOccurrencesStep` in `ui/src/config/sourceSteps.ts`).
+OCCURRENCE_TYPES = {"calendar"}
+# The TNG calendars' events are dated 2026, while the pipeline's clock is
+# 2369 and the window is counted from it, so with the default window they
+# list nothing (and the rule follower stops at 2200 besides,
+# `calendar-common/src/recur.rs`). Reaching back 126,000 days, to 2024,
+# lists them.
+OCCURRENCE_PARAMS = {"days_back": 126_000}
 
 # The DAG config's free-space floor. The default, steps held under 10 GB
 # free, guards a person's library; this one is a few MB, and under the
@@ -351,8 +361,17 @@ def prepare(argv: list[str]) -> Prepared:
         "DATALIB_SQL_CENSUS": str(census),
         # The runner and the server hand a step only the variables they
         # list, and they list a test's own switches only when this names
-        # them.
-        "DATALIB_CHILD_ENV": "DATALIB_CACHE_DIR,DATALIB_EMBED_THREADS,DATALIB_SQL_CENSUS,DATALIB_HTTP_PLAYBACK",
+        # them. Added to what the test was given, which under
+        # `tools/run_coverage.sh` names `LLVM_PROFILE_FILE`.
+        "DATALIB_CHILD_ENV": ",".join(
+            filter(
+                None,
+                [
+                    os.environ.get("DATALIB_CHILD_ENV"),
+                    "DATALIB_CACHE_DIR,DATALIB_EMBED_THREADS,DATALIB_SQL_CENSUS,DATALIB_HTTP_PLAYBACK",
+                ],
+            )
+        ),
     }
     _stage_embed_model(workspace)
 
@@ -688,6 +707,19 @@ type = "{type_str}"
                 "pinned",
                 None,
             )
+        occurrences_block = ""
+        if type_str in OCCURRENCE_TYPES:
+            occurrences_block = (
+                "\n\n"
+                + step(
+                    name,
+                    "render_occurrences",
+                    run("render_occurrences", type_str),
+                    "pinned",
+                    None,
+                )
+                + f"\nparams = {_toml_value(OCCURRENCE_PARAMS)}"
+            )
         steps.append(
             group_block
             + ("" if name in PRESEEDED_RAW else _ingest_block(ingest_head, params))
@@ -695,6 +727,7 @@ type = "{type_str}"
             + inputs_line
             + render_params_line
             + (series_block + inputs_line if series_block else "")
+            + (occurrences_block + inputs_line if occurrences_block else "")
         )
         root_entries.append(
             group_block
@@ -703,6 +736,7 @@ type = "{type_str}"
             + library_inputs_line
             + render_params_line
             + (series_block + library_inputs_line if series_block else "")
+            + (occurrences_block + library_inputs_line if occurrences_block else "")
         )
 
     def config_texts(
@@ -1116,8 +1150,8 @@ def _source_config(
         # the whole workspace, which in playback is the fixture tree.
         source["api"] = {"roots": notion_roots} if notion_roots else {}
     elif type_str == "slack":
-        # Disable media: the synthesizer writes no playback fixture for
-        # a file's bytes, so every file would be a failed fetch.
+        # Media is on, as it is for a person: the synthesizer serves
+        # each `media/<file id>/` file at the URL its message names.
         #
         # `dms` is ON here even though it is off by default, because
         # this is the pipeline that exercises the real download step
@@ -1129,7 +1163,7 @@ def _source_config(
         #
         # No refresh pass: its window is measured from the wall clock,
         # so its request would differ by the day and miss the tape.
-        source["api"] = {"media": False, "dms": True, "refresh_window_days": 0}
+        source["api"] = {"media": True, "dms": True, "refresh_window_days": 0}
     elif type_str == "beeper":
         # `path` points at the materialized BeeperTexts fixture.
         beeper_texts: dict[str, object] = {}

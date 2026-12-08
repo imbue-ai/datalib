@@ -1,11 +1,7 @@
-//! Reads the doltlite
-//! database written by [`datalib_etl_chatgpt::ingest`] (or, when no DB is present,
-//! the legacy JSON tree under
-//! `me.json` + `conversations.json` + `conversations/<id>.json`) and
-//! flattens it into typed rows.
+//! Reads the doltlite database written by [`datalib_etl_chatgpt::ingest`]
+//! and flattens it into typed rows.
 
-use std::collections::{HashMap, HashSet};
-use std::fs;
+use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
 
@@ -509,24 +505,16 @@ fn content_parts(message_id: &str, content: Option<&Value>) -> Vec<OAContentPart
     rows
 }
 
-pub fn parse_api_dir(path: &Path) -> Result<ParsedChatGPTApi> {
-    parse(path, RawRange::cold())
-}
-
 pub fn parse(path: &Path, range: RawRange<'_>) -> Result<ParsedChatGPTApi> {
     let db_path = db_path_for(path);
     if db_path.exists() {
         return parse_doltlite(&db_path, range);
     }
-    if path.is_dir() {
-        return parse_api_json_dir(path);
-    }
-    // No store and no legacy tree: this source has never been
-    // downloaded. That is the normal state of every source in a
-    // freshly scaffolded config, not an error — render nothing and
-    // succeed. A store that exists but can't be read still fails
-    // above. See docs/dev/step_protocol.md, "Rendering a source with
-    // no data".
+    // No store: this source has never been downloaded. That is the
+    // normal state of every source in a freshly scaffolded config, not
+    // an error, so render nothing and succeed. A store that exists but
+    // can't be read still fails above. See docs/dev/step_protocol.md,
+    // "Rendering a source with no data".
     Ok(ParsedChatGPTApi::default())
 }
 
@@ -796,98 +784,6 @@ pub fn parse_loaded(raw: LoadedRaw) -> ParsedChatGPTApi {
         });
     }
     out
-}
-
-/// Legacy fallback: walk a `me.json` / `conversations.json` /
-/// `conversations/<id>.json` tree. Kept for the in-crate TNG fixture
-/// used by the render golden test, which we'd rather not regenerate as
-/// a binary doltlite_db every time the source data changes.
-pub fn parse_api_json_dir(api_dir: &Path) -> Result<ParsedChatGPTApi> {
-    let mut out = ParsedChatGPTApi::default();
-
-    let me_path = api_dir.join("me.json");
-    let mut account_id: Option<String> = None;
-    if me_path.exists() {
-        let me: Value = serde_json::from_str(&fs::read_to_string(&me_path)?)
-            .with_context(|| format!("parsing {}", me_path.display()))?;
-        if let Some(id) = me.get("id").and_then(Value::as_str) {
-            account_id = Some(id.to_string());
-            out.accounts.push(OAAccountRow {
-                account_id: id.to_string(),
-                email: me.get("email").and_then(Value::as_str).map(String::from),
-                name: me.get("name").and_then(Value::as_str).map(String::from),
-                raw_json: me,
-            });
-        }
-    }
-
-    let listing_path = api_dir.join("conversations.json");
-    let mut listing_by_id: HashMap<String, Value> = HashMap::new();
-    if listing_path.exists() {
-        let v: Value = serde_json::from_str(&fs::read_to_string(&listing_path)?)
-            .with_context(|| format!("parsing {}", listing_path.display()))?;
-        if let Value::Array(items) = v {
-            for item in items {
-                if let Some(id) = item.get("id").and_then(Value::as_str) {
-                    listing_by_id.insert(id.to_string(), item);
-                }
-            }
-        }
-    }
-
-    let convs_dir = api_dir.join("conversations");
-    if !convs_dir.is_dir() {
-        return Ok(out);
-    }
-    let mut files: Vec<_> = fs::read_dir(&convs_dir)?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
-        .collect();
-    files.sort();
-    for f in files {
-        let Ok(body) = fs::read_to_string(&f) else {
-            continue;
-        };
-        let Ok(d): Result<Value, _> = serde_json::from_str(&body) else {
-            continue;
-        };
-        let Some(d_obj) = d.as_object() else { continue };
-        let cid = d_obj
-            .get("conversation_id")
-            .and_then(Value::as_str)
-            .or_else(|| d_obj.get("id").and_then(Value::as_str))
-            .map(String::from)
-            .unwrap_or_else(|| {
-                f.file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("")
-                    .to_string()
-            });
-        let listing_row = listing_by_id.get(&cid).cloned();
-        let Some(mut conv) = build_conv_row(&d, listing_row.as_ref(), &account_id) else {
-            continue;
-        };
-        // The legacy reader keys off the file name when the JSON
-        // didn't carry an `id`/`conversation_id` — preserve that shape.
-        if conv.conversation_id.is_empty() {
-            conv.conversation_id = cid;
-        }
-        out.conversations.push(ChatGPTConversation {
-            conv,
-            upstream_payload: d,
-            inputs: Inputs::default(),
-        });
-    }
-    // The tree holds every conversation, so its projects are theirs.
-    let gizmos: std::collections::BTreeSet<String> = out
-        .conversations
-        .iter()
-        .filter_map(|c| c.conv.gizmo_id.clone())
-        .collect();
-    out.gizmos = gizmos.into_iter().collect();
-
-    Ok(out)
 }
 
 /// Build the `OAConversationRow` metadata for one upstream payload.

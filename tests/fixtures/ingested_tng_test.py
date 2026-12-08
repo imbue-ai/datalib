@@ -1409,6 +1409,30 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertGreater(
             shape1["documents"], 0, "run 1 must load documents into the index"
         )
+        # Every calendar lists its occurrences, as a person's does: the
+        # wizard gives each one a `render_occurrences` step.
+        occurrences = {
+            store.parent.parent.name: self._scalar(
+                store, "SELECT COUNT(*) FROM occurrences;"
+            )
+            for store in self.workspace.glob(
+                "*/render_occurrences/occurrences.doltlite_db"
+            )
+        }
+        self.assertEqual(sorted(occurrences), ["google-calendar", "tng_calendar"])
+        for source, count in occurrences.items():
+            self.assertGreater(int(count), 0, f"{source} listed no occurrence")
+        # Slack downloads a message's files, as it does for a person, and
+        # the one the fixture holds bytes for lands in the blob store.
+        (shield,) = self._query(
+            self.workspace / "slack" / "ingest" / "entities.doltlite_db",
+            "SELECT COALESCE(blake3, '') FROM slack_attachments "
+            "WHERE file_id = 'F_DELTA_SHIELD';",
+        )
+        self.assertTrue(
+            self._blob_held("slack/ingest", shield),
+            f"Slack's delta_shield.png is not in the blob store ({shield!r})",
+        )
         # Every source that renders must be represented. An exact set
         # comparison (not a subset check) is deliberate: it catches a
         # source silently dropping out of the pipeline, which is the

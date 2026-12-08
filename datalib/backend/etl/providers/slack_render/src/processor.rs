@@ -67,40 +67,16 @@ impl SourceRender for SlackRender {
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
-        use crate::render::render::{render_all, render_store};
-        use crate::render::{open, parse_raw_json_dir};
+        use crate::render::open;
+        use crate::render::render::render_store;
 
         let Some(store) = open(raw_path, ctx.raw_range())
             .with_context(|| format!("slack open {}", raw_path.display()))?
         else {
-            // No store and no legacy tree: this source has never been
-            // downloaded. That is the normal state of every source in a
-            // freshly scaffolded config, not an error — render nothing
-            // and succeed. See docs/dev/step_protocol.md, "Rendering a
-            // source with no data".
-            if datalib_etl_slack::ingest::db::db_path_for(raw_path).exists() || !raw_path.is_dir() {
-                return Ok("rendered".into());
-            }
-            let parsed = parse_raw_json_dir(raw_path)?;
-            emit_people(ctx, &parsed.shared)?;
-            emit_containers(ctx, &parsed.shared, || {
-                Ok(parsed
-                    .threads
-                    .iter()
-                    .filter_map(|t| t.messages.first())
-                    .map(|m| (m.team_id.clone(), m.channel_id.clone()))
-                    .collect())
-            })?;
-            let mut on_doc = |md| ctx.emit_doc(md);
-            let summary = render_all(
-                &parsed,
-                ctx.name,
-                &datalib_etl::blob_cas::step_of_tree(raw_path),
-                ctx.progress,
-                &mut on_doc,
-            )
-            .context("slack render_all")?;
-            ctx.declare_render_units(&summary.render_units)?;
+            // This source has never been downloaded: the normal state of
+            // every source in a freshly scaffolded config, not an error.
+            // See docs/dev/step_protocol.md, "Rendering a source with no
+            // data".
             return Ok("rendered".into());
         };
         emit_containers(ctx, &store.shared, || store.conversations())?;

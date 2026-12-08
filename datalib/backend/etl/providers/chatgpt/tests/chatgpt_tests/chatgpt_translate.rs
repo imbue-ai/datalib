@@ -3,8 +3,10 @@
 //! `CHATGPT_FIXTURE_DIR`, since the sandbox has no `CARGO_MANIFEST_DIR`
 //! tree; under cargo the test falls back to `CARGO_MANIFEST_DIR`.
 
-use datalib_etl_chatgpt_render::render::parse::{parse_api_dir, shred};
+use datalib_etl_chatgpt_render::render::parse::shred;
 use std::path::PathBuf;
+
+use crate::support::parse_through_store;
 
 fn fixture_dir() -> PathBuf {
     if let Ok(d) = std::env::var("CHATGPT_FIXTURE_DIR") {
@@ -13,9 +15,9 @@ fn fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/chatgpt_api")
 }
 
-#[test]
-fn parses_tng_fixture() {
-    let parsed = parse_api_dir(&fixture_dir()).expect("parse");
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn parses_tng_fixture() {
+    let (_store, parsed) = parse_through_store(&fixture_dir()).await;
 
     assert_eq!(parsed.accounts.len(), 1);
     assert_eq!(parsed.accounts[0].name.as_deref(), Some("Lt. Cmdr. Data"));

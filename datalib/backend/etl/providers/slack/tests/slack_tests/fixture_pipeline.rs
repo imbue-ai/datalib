@@ -5,19 +5,12 @@
 //! else leaves `listing:` rows there. This replays that sequence here,
 //! where a change to what the download asks for is seen at once.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use datalib_etl_slack::ingest::{db_path_for, FetchOptions, RawDb};
 
-use crate::support::{fetch_into, serve, stored_ts};
+use crate::support::{fetch_into, first_capture, serve, stored_ts};
 use datalib_sql::{test_sql, Sql};
-
-fn first_capture() -> PathBuf {
-    match std::env::var("SLACK_FIXTURE_DIR") {
-        Ok(d) => PathBuf::from(d),
-        Err(_) => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/slack_api"),
-    }
-}
 
 async fn sync(playback: &Path, out: &Path) {
     fetch_into(playback, out, |o| FetchOptions {
