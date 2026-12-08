@@ -234,12 +234,16 @@ async fn an_edit_and_a_new_issue_are_what_a_later_sync_writes() {
 /// thinly enough never fills one (it did not on a loaded CI runner).
 #[tokio::test]
 async fn a_sync_past_linears_request_limit_waits_and_completes() {
-    let mut refusing = seed();
-    refusing["faults"] = json!({
-        "rate_limit_episode_every": 5,
-        "rate_limit_episode_seconds": 1,
-    });
-    let fakes = Fakes::start(&BTreeMap::from([(LINEAR, refusing)])).expect("the fakes serve");
+    let fakes = Fakes::start(&BTreeMap::from([(LINEAR, seed())])).expect("the fakes serve");
+    fakes
+        .mark_phase_with_faults(
+            "sync",
+            &json!({"linear": {
+                "rate_limit_episode_every": 5,
+                "rate_limit_episode_seconds": 1,
+            }}),
+        )
+        .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let db = RawDb::open(&ingest::db_path_for(dir.path())).await.unwrap();
 

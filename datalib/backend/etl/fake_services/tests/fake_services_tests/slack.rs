@@ -465,15 +465,19 @@ async fn a_sync_rate_limited_by_slack_waits_and_completes() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sync_through_slacks_faults_ends_with_a_whole_mirror() {
-    let mut faulted = seed();
-    faulted["faults"] = json!({
-        "after_requests": 2,
-        "rate_limit_episode_every": 9,
-        "rate_limit_episode_seconds": 1,
-        "transient_error_every": 4,
-        "unreadable_every": 6,
-    });
-    let fakes = Fakes::start(&BTreeMap::from([(SLACK, faulted)])).expect("the fakes serve");
+    let fakes = Fakes::start(&BTreeMap::from([(SLACK, seed())])).expect("the fakes serve");
+    fakes
+        .mark_phase_with_faults(
+            "sync",
+            &json!({"slack": {
+                "after_requests": 2,
+                "rate_limit_episode_every": 9,
+                "rate_limit_episode_seconds": 1,
+                "transient_error_every": 4,
+                "unreadable_every": 6,
+            }}),
+        )
+        .unwrap();
     let out = tempfile::tempdir().unwrap();
 
     let summary = fetch_into(out.path(), |o| o)
