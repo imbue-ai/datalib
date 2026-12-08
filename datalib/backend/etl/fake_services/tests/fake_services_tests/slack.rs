@@ -465,15 +465,19 @@ async fn a_sync_rate_limited_by_slack_waits_and_completes() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sync_through_slacks_faults_ends_with_a_whole_mirror() {
-    let mut faulted = seed();
-    faulted["faults"] = json!({
-        "after_requests": 2,
-        "rate_limit_episode_every": 9,
-        "rate_limit_episode_seconds": 1,
-        "transient_error_every": 4,
-        "unreadable_every": 6,
-    });
-    let fakes = Fakes::start(&BTreeMap::from([(SLACK, faulted)])).expect("the fakes serve");
+    let fakes = Fakes::start(&BTreeMap::from([(SLACK, seed())])).expect("the fakes serve");
+    fakes
+        .mark_phase_with_faults(
+            "sync",
+            &json!({"slack": {
+                "after_requests": 2,
+                "rate_limit_episode_every": 9,
+                "rate_limit_episode_seconds": 1,
+                "transient_error_every": 4,
+                "unreadable_every": 6,
+            }}),
+        )
+        .unwrap();
     let out = tempfile::tempdir().unwrap();
 
     let summary = fetch_into(out.path(), |o| o)
@@ -956,4 +960,363 @@ async fn more_than_a_page_of_roots_and_of_replies_is_read_whole() {
     assert_eq!(summary.replies, 2 + 1100, "{shown}");
     assert_eq!(raw.messages.len(), 5 + 1200 + 1100);
     assert!(history_calls(&fakes, "first", &channel_id(&raw, "ops-log")) >= 2);
+}
+
+// What a later sync makes of a change the fake's updates make between two
+// syncs, as Slack would show it: a message deleted, a channel renamed,
+// archived or left.
+
+/// The stored message at `ts` in the conversation `channel`.
+fn message_at<'a>(raw: &'a LoadedRaw, channel: &str, ts: &str) -> Option<&'a Value> {
+    raw.messages
+        .iter()
+        .find(|m| m.channel_id == channel && m.ts == ts)
+        .map(|m| &m.payload)
+}
+
+/// The stored channel whose id is `id`.
+fn channel_by_id<'a>(raw: &'a LoadedRaw, id: &str) -> &'a Value {
+    raw.channels
+        .iter()
+        .find(|c| c["id"] == id)
+        .unwrap_or_else(|| panic!("no channel {id}"))
+}
+
+/// A first sync, then `updates` posted after it in turn, then a second
+/// sync; the store after each.
+async fn sync_change_sync(
+    fakes: &Fakes,
+    out: &Path,
+    updates: &[Value],
+    adjust: impl Fn(FetchOptions) -> FetchOptions,
+) -> (LoadedRaw, LoadedRaw) {
+    fakes.mark_phase("first").unwrap();
+    fetch_into(out, &adjust)
+        .await
+        .expect("the first download runs");
+    let before = load(out);
+    for update in updates {
+        fakes
+            .add_records(SLACK, update, Some("first"))
+            .expect("the update lands");
+    }
+    fakes.mark_phase("second").unwrap();
+    fetch_into(out, &adjust)
+        .await
+        .expect("the second download runs");
+    (before, load(out))
+}
+
+/// Slack leaves a deleted thread root with replies as a tombstone, a
+/// message from USLACKBOT reading "This message was deleted." at the same
+/// `ts`, which still heads the thread. The window's re-read lists it, so
+/// the copy's root becomes the tombstone and the thread's replies stay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_thread_root_deleted_upstream_becomes_slacks_tombstone_and_keeps_its_replies() {
+    let fakes = Fakes::start(&BTreeMap::from([(SLACK, seed())])).expect("the fakes serve");
+    let out = tempfile::tempdir().unwrap();
+
+    let (before, after) = sync_change_sync(
+        &fakes,
+        out.path(),
+        &[json!({"messages": [
+            {"channel": "bridge", "ts": ts_before(2 * DAY), "deleted_ts": "first+00:00:01"},
+        ]})],
+        |o| o,
+    )
+    .await;
+
+    let bridge = channel_id(&before, "bridge");
+    let root = ts_of(&before, "Status report.");
+    let held = message_at(&after, &bridge, &root).expect("the root's ts is still held");
+    assert_eq!(held["subtype"], "tombstone", "{held}");
+    assert_eq!(held["text"], "This message was deleted.", "{held}");
+    assert!(!texts(&after).contains("Status report."));
+    assert!(
+        texts(&after).contains("All systems nominal."),
+        "{:?}",
+        texts(&after)
+    );
+}
+
+/// The seed with a second, newer reply, "Very good.", on the bridge
+/// thread.
+fn seed_with_two_replies() -> Value {
+    let mut seeded = seed();
+    seeded["messages"].as_array_mut().unwrap().push(json!({
+        "channel": "bridge", "user": "picard", "ts": ts_before(2 * DAY - 1200), "thread_ts": ts_before(2 * DAY), "text": "Very good."
+    }));
+    seeded
+}
+
+/// Deleting a thread's newest reply moves its root's `latest_reply`
+/// backwards, and the window's re-read of the root finds it no longer
+/// equal to what the thread is held at, so the thread is read again and
+/// the reply goes (INGEST.md § "Thread replies: when the thread is
+/// re-fetched anyway").
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_newest_reply_deleted_upstream_goes_on_the_next_sync() {
+    let fakes =
+        Fakes::start(&BTreeMap::from([(SLACK, seed_with_two_replies())])).expect("the fakes serve");
+    let out = tempfile::tempdir().unwrap();
+
+    let (_, after) = sync_change_sync(
+        &fakes,
+        out.path(),
+        &[json!({"messages": [
+            {"channel": "bridge", "ts": ts_before(2 * DAY - 1200), "deleted_ts": "first+00:00:01"},
+        ]})],
+        |o| o,
+    )
+    .await;
+
+    assert!(!texts(&after).contains("Very good."), "{:?}", texts(&after));
+    assert!(texts(&after).contains("All systems nominal."));
+    assert_eq!(calls(&fakes, "second", "conversations.replies").len(), 1);
+}
+
+/// Deleting a thread's only reply leaves a root that heads no thread:
+/// Slack lists it with no `reply_count` or `latest_reply`. The download
+/// reads again only the threads whose stored root counts a reply
+/// (`threads_listed` in `ingest/db.rs`), so it never asks for this one,
+/// and the deleted reply stays in the copy, whatever later syncs see.
+/// INGEST.md says deleting the newest reply gets the thread read again;
+/// for a thread's only reply that does not happen. This pins the gap;
+/// invert the assertion when it is closed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_threads_only_reply_deleted_upstream_stays_in_the_copy() {
+    let fakes = Fakes::start(&BTreeMap::from([(SLACK, seed())])).expect("the fakes serve");
+    let out = tempfile::tempdir().unwrap();
+
+    let (_, after) = sync_change_sync(
+        &fakes,
+        out.path(),
+        &[json!({"messages": [
+            {"channel": "bridge", "ts": ts_before(2 * DAY - 600), "deleted_ts": "first+00:00:01"},
+        ]})],
+        |o| o,
+    )
+    .await;
+
+    let root = text_of(&after, "Status report.");
+    assert!(root.get("reply_count").is_none(), "{root}");
+    assert!(
+        texts(&after).contains("All systems nominal."),
+        "{:?}",
+        texts(&after)
+    );
+    assert!(calls(&fakes, "second", "conversations.replies").is_empty());
+}
+
+/// Deleting a reply other than the newest leaves the root's `latest_reply`
+/// and the thread looks unchanged, so the copy keeps the reply until the
+/// thread gains another (INGEST.md § "Thread replies: when the thread is
+/// re-fetched anyway"). The second sync pins that documented gap; the
+/// third shows the reply going once the thread moves.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_older_reply_deleted_upstream_stays_until_its_thread_moves() {
+    let fakes =
+        Fakes::start(&BTreeMap::from([(SLACK, seed_with_two_replies())])).expect("the fakes serve");
+    let out = tempfile::tempdir().unwrap();
+
+    let (_, after) = sync_change_sync(
+        &fakes,
+        out.path(),
+        &[json!({"messages": [
+            {"channel": "bridge", "ts": ts_before(2 * DAY - 600), "deleted_ts": "first+00:00:01"},
+        ]})],
+        |o| o,
+    )
+    .await;
+
+    assert!(
+        texts(&after).contains("All systems nominal."),
+        "{:?}",
+        texts(&after)
+    );
+    assert!(calls(&fakes, "second", "conversations.replies").is_empty());
+
+    fakes
+        .add_records(
+            SLACK,
+            &json!({"messages": [
+                {"channel": "bridge", "user": "riker", "ts": "second+00:00:01", "thread_ts": ts_before(2 * DAY), "text": "Shields up."},
+            ]}),
+            Some("second"),
+        )
+        .expect("the reply lands");
+    fetch_into(out.path(), |o| o)
+        .await
+        .expect("the third download runs");
+
+    let raw = load(out.path());
+    assert!(texts(&raw).contains("Shields up."), "{:?}", texts(&raw));
+    assert!(texts(&raw).contains("Very good."), "{:?}", texts(&raw));
+    assert!(
+        !texts(&raw).contains("All systems nominal."),
+        "{:?}",
+        texts(&raw)
+    );
+}
+
+/// A renamed channel keeps its id, so the copy keeps one channel: its row
+/// takes the new name and the `previous_names` Slack serves, its messages
+/// stay where they were, and the `channel_name` message Slack posts for
+/// the rename is mirrored like any other.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_renamed_channel_stays_one_channel_and_records_its_old_name() {
+    let fakes = Fakes::start(&BTreeMap::from([(SLACK, seed())])).expect("the fakes serve");
+    let out = tempfile::tempdir().unwrap();
+
+    let (before, after) = sync_change_sync(
+        &fakes,
+        out.path(),
+        &[json!({
+            "channels": [{"name": "bridge", "renamed_to": "main-bridge", "renamed_ts": "first+00:00:01"}],
+            "messages": [{"channel": "main-bridge", "user": "riker", "ts": "first+00:00:02", "text": "New nameplate is up."}],
+        })],
+        |o| o,
+    )
+    .await;
+
+    let bridge = channel_id(&before, "bridge");
+    assert_eq!(
+        channel_names(&after),
+        ["engineering", "main-bridge", "ten-forward"]
+            .map(String::from)
+            .into()
+    );
+    let renamed = channel_by_id(&after, &bridge);
+    assert_eq!(renamed["name"], "main-bridge", "{renamed}");
+    assert_eq!(renamed["previous_names"], json!(["bridge"]), "{renamed}");
+    let in_bridge: BTreeSet<&str> = after
+        .messages
+        .iter()
+        .filter(|m| m.channel_id == bridge)
+        .filter_map(|m| m.payload["text"].as_str())
+        .collect();
+    for text in [
+        "Status report.",
+        "Course laid in for Farpoint.",
+        "New nameplate is up.",
+    ] {
+        assert!(in_bridge.contains(text), "{text:?} not in {in_bridge:?}");
+    }
+    let notice = after
+        .messages
+        .iter()
+        .find(|m| m.payload["subtype"] == "channel_name")
+        .expect("the rename notice is mirrored");
+    assert_eq!(notice.channel_id, bridge);
+    assert_eq!(notice.payload["old_name"], "bridge", "{}", notice.payload);
+    assert_eq!(notice.payload["name"], "main-bridge", "{}", notice.payload);
+}
+
+/// A channel archived between two syncs, with `archived` off: the second
+/// sync's listing stores `is_archived`, and the channel is no longer
+/// walked (INGEST.md § "Archived channels"). So what was posted in it
+/// between the two syncs, before the archive, and the `channel_archive`
+/// notice are never mirrored. This pins that behaviour: with `archived`
+/// off, the last messages of a channel archived between syncs are lost to
+/// the copy.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_channel_archived_between_syncs_is_marked_and_its_last_messages_are_not_read() {
+    let fakes = Fakes::start(&BTreeMap::from([(SLACK, seed())])).expect("the fakes serve");
+    let out = tempfile::tempdir().unwrap();
+
+    let (before, after) = sync_change_sync(
+        &fakes,
+        out.path(),
+        &[json!({"messages": [{"channel": "engineering", "user": "laforge", "ts": "first+00:00:01", "text": "Securing engineering."}]}),
+            json!({"channels": [{"name": "engineering", "archived_ts": "first+00:00:02"}]})],
+        |o| o,
+    )
+    .await;
+
+    let engineering = channel_id(&before, "engineering");
+    assert_eq!(
+        channel_by_id(&after, &engineering)["is_archived"],
+        json!(true)
+    );
+    assert!(texts(&after).contains("Warp core diagnostic scheduled."));
+    assert!(
+        !texts(&after).contains("Securing engineering."),
+        "{:?}",
+        texts(&after)
+    );
+    assert!(!after
+        .messages
+        .iter()
+        .any(|m| m.payload["subtype"] == "channel_archive"));
+    assert_eq!(history_calls(&fakes, "second", &engineering), 0);
+}
+
+/// The same archive with `archived` on: the run that finds the channel
+/// archived walks it whole, so what was posted before the archive and the
+/// `channel_archive` notice are mirrored.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_channel_archived_between_syncs_is_read_to_its_end_when_archived_is_on() {
+    let fakes = Fakes::start(&BTreeMap::from([(SLACK, seed())])).expect("the fakes serve");
+    let out = tempfile::tempdir().unwrap();
+
+    let (_, after) = sync_change_sync(
+        &fakes,
+        out.path(),
+        &[json!({"messages": [{"channel": "engineering", "user": "laforge", "ts": "first+00:00:01", "text": "Securing engineering."}]}),
+            json!({"channels": [{"name": "engineering", "archived_ts": "first+00:00:02"}]})],
+        |o| FetchOptions {
+            archived: true,
+            ..o
+        },
+    )
+    .await;
+
+    assert!(
+        texts(&after).contains("Securing engineering."),
+        "{:?}",
+        texts(&after)
+    );
+    assert!(after
+        .messages
+        .iter()
+        .any(|m| m.payload["subtype"] == "channel_archive"));
+}
+
+/// Picard leaves #bridge between two syncs. The listing stores that he is
+/// no longer a member, the copy keeps what it holds of the channel, and
+/// the channel is no longer walked (the member filter, INGEST.md §
+/// "Channels and DMs"). So nothing posted there after the first sync is
+/// mirrored: not what came after he left, which he could no longer read,
+/// and also not what was posted while he was still a member, which he
+/// could. This pins that loss; the copy has no way to tell when he left.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_channel_the_account_left_keeps_its_copy_and_is_no_longer_walked() {
+    let fakes = Fakes::start(&BTreeMap::from([(SLACK, seed())])).expect("the fakes serve");
+    let out = tempfile::tempdir().unwrap();
+
+    let (before, after) = sync_change_sync(
+        &fakes,
+        out.path(),
+        &[
+            json!({"messages": [{"channel": "bridge", "user": "riker", "ts": "first+00:00:01", "text": "Captain, a moment before you go."}]}),
+            json!({"channels": [{"name": "bridge", "left": ["picard"]}]}),
+            json!({"messages": [{"channel": "bridge", "user": "riker", "ts": "first+00:00:02", "text": "The captain has left the bridge."}]}),
+        ],
+        |o| o,
+    )
+    .await;
+
+    let bridge = channel_id(&before, "bridge");
+    assert_eq!(channel_by_id(&before, &bridge)["is_member"], json!(true));
+    assert_eq!(channel_by_id(&after, &bridge)["is_member"], json!(false));
+    for text in [
+        "Status report.",
+        "All systems nominal.",
+        "Course laid in for Farpoint.",
+    ] {
+        assert!(texts(&after).contains(text), "{text:?} is missing");
+    }
+    assert!(!texts(&after).contains("The captain has left the bridge."));
+    assert!(!texts(&after).contains("Captain, a moment before you go."));
+    assert_eq!(history_calls(&fakes, "second", &bridge), 0);
 }

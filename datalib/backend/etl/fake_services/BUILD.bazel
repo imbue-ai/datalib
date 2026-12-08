@@ -86,6 +86,15 @@ FAKE_SERVICES_TEST_GROUPS = {
         "slack::every_public_channel_is_mirrored_when_membership_is_not_required",
         "slack::more_than_a_page_of_roots_and_of_replies_is_read_whole",
     ],
+    "slack_c": [
+        "slack::a_thread_root_deleted_upstream_becomes_slacks_tombstone_and_keeps_its_replies",
+        "slack::the_newest_reply_deleted_upstream_goes_on_the_next_sync",
+        "slack::a_threads_only_reply_deleted_upstream_stays_in_the_copy",
+        "slack::an_older_reply_deleted_upstream_stays_until_its_thread_moves",
+        "slack::a_renamed_channel_stays_one_channel_and_records_its_old_name",
+        "slack::a_channel_archived_between_syncs_",
+        "slack::a_channel_the_account_left_keeps_its_copy_and_is_no_longer_walked",
+    ],
 }
 
 [rust_test(
