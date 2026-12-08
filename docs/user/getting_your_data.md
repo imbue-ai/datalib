@@ -281,9 +281,12 @@ at that folder gives you their EXIF and content hashes.
   of it. Photos in Recently Deleted are left out. Nothing changes it.
 - **A favourite is shown on the photo's card and is no search key.**
   Cause: Datalib's implementation.
-- **Pictures from Apple Photos are not embedded, so a search by meaning
-  does not look at them.** Cause: Datalib's implementation;
-  `embed_images` reads Lightroom's previews only.
+- **A search by meaning looks at a photo's picture only where Photos
+  drew one, and only once `embed_images` is on.** Cause: Datalib's
+  implementation. The step reads the JPEG Photos keeps in the library
+  (the photo as Photos shows it, else a small picture of the original),
+  never the original, and needs the render step's `library_path`. A
+  photo with neither picture is a problem on its document.
 - **A photo deleted from the library leaves the current copy at the next
   sync, and only the store's history keeps it.** Cause: Datalib's
   implementation. Each sync empties the mirror and fills it again from
@@ -3579,11 +3582,12 @@ file has changed or gone.
   when `fswalk.path` names the folder relative to the library, and its
   `modified_at` is the
   file's mtime; it has no `created_at`. No time series, no occurrences.
-- **Each heading starts a section of the page**, with a 🔗 that copies
-  a link to it. Only `#` headings do; text underlined with `===` or
-  `---` starts none.
-- **A link in a note** to another note is `datalib:doc/<uuid>`, that
-  note's page, with `#<section>` after it for a heading; to an image,
+- **Each heading starts a section of the page and is a row of its
+  own**, kind `Heading`, named by its text, with a 🔗 that copies a
+  link to it. Only `#` headings do; text underlined with `===` or `---`
+  starts none.
+- **A link in a note** to another note is `datalib:node/<uuid>`, that
+  note's page, or for a heading the heading's own row; to an image,
   its key in the blob store,
   `/data/<group>/ingest/ref/markdown_attachments/<path>`. Both name
   paths under the folder, so moving the folder or the library changes

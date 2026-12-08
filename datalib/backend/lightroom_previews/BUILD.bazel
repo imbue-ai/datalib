@@ -1,9 +1,8 @@
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 # A Lightroom catalog's own previews: the current render of a photo, its
-# sizes, its turn and the JPEG of one size. Linked by the photos applet
-# and by `datalib-step`'s `embed_images`; it takes `Pictures` from
-# photo_schema, so neither links the lightroom provider.
+# sizes, its turn and the JPEG of one size. Linked by `photo_pictures`,
+# so nothing that reads a photo's pictures links the lightroom provider.
 rust_library(
     name = "datalib_lightroom_previews",
     srcs = glob(["src/**/*.rs"]),
@@ -11,7 +10,6 @@ rust_library(
     edition = "2021",
     visibility = ["//datalib:__subpackages__"],
     deps = [
-        "//datalib/backend/photo_schema:datalib_photo_schema",
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/sqlite_open:datalib_sqlite_open",
         "@datalib_crates//:anyhow",

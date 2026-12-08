@@ -7,13 +7,7 @@
 
 import { handleFromUri, uriFromHandle } from "./cards/chipLinks";
 
-/** A rendered page, and a section of it: a message's uuid, its
- *  `data-section-uuid`. */
-export type DocName = { page: string; section: string | null };
-
-const DOC = "datalib:doc/";
-
-// What a page, a section and a photo are named by: a uuid
+// What a node, a photo and a contact are named by: a uuid
 // (docs/dev/entity_ids.md). An id is put into a route, so one of any
 // other shape (`..`) could name another route.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -23,32 +17,9 @@ export function isUuid(id: unknown): id is string {
   return typeof id === "string" && UUID.test(id);
 }
 
-/** With a `title`, the page's uuid is written after it, as words and
- *  dashes (`datalib:doc/Ten-Forward-<uuid>`), for a person to read. The
- *  uuid alone says which page; a reader skips the words. */
-export function writeDoc(name: DocName, title = ""): string {
-  const slug = titleSlug(title);
-  const page = slug ? `${slug}-${name.page}` : name.page;
-  return name.section === null ? DOC + page : `${DOC}${page}#${name.section}`;
-}
-
-/** `null` for anything that is not a `doc` name, never a guess. */
-export function parseDoc(link: string): DocName | null {
-  if (!link.startsWith(DOC)) return null;
-  const rest = link.slice(DOC.length);
-  const hash = rest.indexOf("#");
-  const titled = hash === -1 ? rest : rest.slice(0, hash);
-  const section = hash === -1 ? "" : rest.slice(hash + 1);
-  const page = titled.slice(-UUID_LEN);
-  const words = titled.slice(0, -UUID_LEN);
-  if (words !== "" && !SLUG.test(words)) return null;
-  if (!isUuid(page) || (section !== "" && !isUuid(section))) return null;
-  return { page, section: section === "" ? null : section };
-}
-
 const UUID_LEN = 36;
 
-// What may stand before a page's uuid: anything up to a dash, but a
+// What may stand before a node's uuid: anything up to a dash, but a
 // character that would end the path or start another part of the link.
 const SLUG = /^[^/?#]*-$/;
 
@@ -88,15 +59,22 @@ export function parsePhoto(link: string): string | null {
 
 const NODE = "datalib:node/";
 
-/** A node of a source's tree, by its uuid. */
-export function writeNode(id: string): string {
-  return NODE + id;
+/** A node of the library, by its uuid: a page, a message in one, a
+ *  channel, a folder. With a `title`, it is written before the uuid as
+ *  words and dashes (`datalib:node/Ten-Forward-<uuid>`), for a person to
+ *  read; the uuid alone says which node, and a reader skips the words. */
+export function writeNode(id: string, title = ""): string {
+  const slug = titleSlug(title);
+  return slug ? `${NODE}${slug}-${id}` : NODE + id;
 }
 
 /** The node's uuid, or `null` for anything that is not a `node` name. */
 export function parseNode(link: string): string | null {
   if (!link.startsWith(NODE)) return null;
-  const id = link.slice(NODE.length);
+  const titled = link.slice(NODE.length);
+  const id = titled.slice(-UUID_LEN);
+  const words = titled.slice(0, -UUID_LEN);
+  if (words !== "" && !SLUG.test(words)) return null;
   return isUuid(id) ? id : null;
 }
 
@@ -249,27 +227,20 @@ export type Link = { name: string; library: string | null };
 
 const LIBRARY = "library=";
 
-/** `name` as it leaves the app, carrying the library it is in, before a
- *  page's section as a web address's query goes before its fragment:
- *  `datalib:doc/<page>?library=<uuid>#<section>`. A name in another app's
+/** `name` as it leaves the app, carrying the library it is in as a
+ *  query: `datalib:node/<uuid>?library=<uuid>`. A name in another app's
  *  scheme (a handle's `mailto:`) opens in that app and carries none. */
 export function withLibrary(name: string, library: string): string {
-  if (!name.startsWith(SCHEME)) return name;
-  const hash = name.indexOf("#");
-  if (hash === -1) return `${name}?${LIBRARY}${library}`;
-  return `${name.slice(0, hash)}?${LIBRARY}${library}${name.slice(hash)}`;
+  return name.startsWith(SCHEME) ? `${name}?${LIBRARY}${library}` : name;
 }
 
 /** The name a link carries and its library; `null` for a query that is
  *  anything but one library's uuid. The name is still to be read. */
 export function splitLibrary(link: string): Link | null {
-  if (!link.startsWith(SCHEME)) return { name: link, library: null };
   const q = link.indexOf("?");
-  const hash = link.indexOf("#");
-  if (q === -1 || (hash !== -1 && hash < q)) return { name: link, library: null };
-  const end = hash === -1 ? link.length : hash;
-  const query = link.slice(q + 1, end);
+  if (!link.startsWith(SCHEME) || q === -1) return { name: link, library: null };
+  const query = link.slice(q + 1);
   const library = query.startsWith(LIBRARY) ? query.slice(LIBRARY.length) : "";
   if (!isUuid(library)) return null;
-  return { name: link.slice(0, q) + link.slice(end), library };
+  return { name: link.slice(0, q), library };
 }

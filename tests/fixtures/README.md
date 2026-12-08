@@ -182,7 +182,7 @@ in `:ingested_tng`:
 | `file_inventory` | `P/file_inventory/tests/fixtures/file_inventory_tng/` | a folder to list; `materialize_tng_root` also drops it into the root as `file_inventory_scan/` |
 | `email` | `//datalib/backend/etl/providers/email:tng_apple_mail` | an Apple Mail folder, built by [`make_apple_mail_folder.py`](make_apple_mail_folder.py) |
 | `apple_messages` | `//datalib/backend/etl/providers/apple_messages:tng_chat_db` | a Messages `chat.db`, built by [`make_apple_messages_db.py`](make_apple_messages_db.py) |
-| `apple_photos` | `//datalib/backend/etl/providers/apple_photos:tng_library` | a Photos library, built by [`make_apple_photos_library.py`](make_apple_photos_library.py) |
+| `apple_photos` | `//datalib/backend/etl/providers/apple_photos:tng_library` | a Photos library, its database and three of the JPEGs Photos draws, built by [`make_apple_photos_library.py`](make_apple_photos_library.py) |
 | `lightroom` | `//datalib/backend/etl/sqlite_mirror:tng_catalog` | a Lightroom catalog, built by [`make_lightroom_catalog.py`](make_lightroom_catalog.py); also synced on its own as `:ingested_lightroom` (below) |
 
 One fixture is not TNG: `P/perseus/tests/fixtures/perseus_tiny/` is a

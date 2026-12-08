@@ -1466,6 +1466,11 @@ time.date-from-t0 {
   /* The frame pads its own body. */
   margin: 0 -1rem -0.75rem;
 }
+/* A photo's body is as tall as its applet draws it, and the column
+   scrolls past it as it does past a long page. */
+.photo-body {
+  padding-top: 0.75rem;
+}
 .doc-scroll > .empty,
 .doc-scroll > .error {
   padding-top: 0.75rem;
@@ -1659,6 +1664,13 @@ time.date-from-t0 {
 }
 .remote-banner-error {
   color: var(--datalib-error-fg);
+}
+.photo-applet-missing .remote-action {
+  margin-left: 0.4rem;
+}
+.photo-applet-missing .remote-banner-error {
+  display: block;
+  margin-top: 0.4rem;
 }
 .outgoing-edges {
   /* The doc-level outgoing edges list sits above the rendered body
@@ -2351,7 +2363,7 @@ function addHeaderControl(host, control) {
 
 /**
  * Give every `[data-section-uuid]` a 🔗 button that copies a link to it,
- * `datalib:doc/<page>#<section>`, and the page title one that copies the
+ * `datalib:node/<Title>-<message>`, and the page title one that copies the
  * document's — unless the page is shown under a title bar that has one
  * (`pageTitle: false`). The button keeps the uuid it names; the copy is
  * written when it is clicked (`linkOfButton`).

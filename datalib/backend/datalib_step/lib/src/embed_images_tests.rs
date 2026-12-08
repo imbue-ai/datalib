@@ -4,6 +4,9 @@ use datalib_photo_schema::{Exposure, MediaKind, NormalizedPhoto, Original, Place
 use datalib_sql::test_sql;
 use sqlx::sqlite::SqlitePoolOptions;
 
+use datalib_lightroom_previews::{Level, Render};
+use datalib_photo_pictures::OnDisk;
+
 use super::*;
 
 const GROUP: &str = "lr";
@@ -268,7 +271,10 @@ async fn each_photo_is_embedded_once_per_render() {
         ),
         (6, 2, 1, 2)
     );
-    assert_eq!(done.unreachable, [gone.display().to_string()]);
+    assert_eq!(
+        done.unreachable,
+        [Unreachable::Catalog(gone.display().to_string())]
+    );
     let held = filed(root.path()).await;
     assert_eq!(held.len(), 5, "nothing filed for the unreachable catalog");
     assert_eq!(
@@ -558,7 +564,7 @@ fn lightroom(node: &str, catalog: Option<&str>, image: i64) -> Listed {
         node_uuid: node.into(),
         picture: OWN_PICTURE.into(),
         document_uuid: format!("doc-of-{node}"),
-        at: Where::Lightroom(Pictures::Lightroom {
+        at: Where::Photo(Pictures::Lightroom {
             catalog: catalog.map(str::to_string),
             image_id_local: image,
             file_uuid: file_uuid(1),
@@ -574,12 +580,25 @@ fn render_of(edges: &[i64], orientation: Option<&str>) -> Render {
         levels: edges
             .iter()
             .enumerate()
-            .map(|(i, e)| datalib_lightroom_previews::Level {
+            .map(|(i, e)| Level {
                 level: i as i64 + 1,
                 long_edge: *e,
             })
             .collect(),
         orientation: orientation.map(str::to_string),
+    }
+}
+
+fn apple(node: &str, library: Option<&str>, uuid: &str) -> Listed {
+    Listed {
+        node_uuid: node.into(),
+        picture: OWN_PICTURE.into(),
+        document_uuid: format!("doc-of-{node}"),
+        at: Where::Photo(Pictures::ApplePhotos {
+            library: library.map(str::to_string),
+            directory: "1".into(),
+            uuid: uuid.into(),
+        }),
     }
 }
 
@@ -592,10 +611,26 @@ fn said(picture: Option<Picture>) -> Option<Result<String, String>> {
 }
 
 /// Guards the size read (the smallest preview the model loses nothing
-/// to), Lightroom's turn, and each reason a photo has no picture.
+/// to), Lightroom's turn, what says a picture Photos drew changed, and
+/// each reason a photo has no picture.
 #[test]
 fn a_listed_picture_is_what_its_reader_finds_now() {
-    let renders: Renders = HashMap::from([(
+    let shown = PathBuf::from("/P/Tng.photoslibrary/resources/derivatives/1/A1_1_105_c.jpeg");
+    let drawn = HashMap::from([(
+        "/P/Tng.photoslibrary".to_string(),
+        HashMap::from([(
+            "A1".to_string(),
+            vec![Drawn::ApplePhotos {
+                file: OnDisk {
+                    path: shown,
+                    len: 5000,
+                    modified_ns: 7,
+                },
+                as_shown: true,
+            }],
+        )]),
+    )]);
+    let renders = HashMap::from([(
         "/Ship Log.lrcat".to_string(),
         HashMap::from([
             (1, render_of(&[320, 1512, 2048], Some("BC"))),
@@ -604,7 +639,13 @@ fn a_listed_picture_is_what_its_reader_finds_now() {
             (4, render_of(&[1512], Some("ZZ"))),
         ]),
     )]);
+    let found = Found {
+        renders,
+        drawn,
+        unreachable: Vec::new(),
+    };
     let here = Some("/Ship Log.lrcat");
+    let library = Some("/P/Tng.photoslibrary");
     let words = |edge: i64, turn: u16| {
         Ok(format!(
             "lightroom:{}-{}-{edge}-{turn}",
@@ -612,7 +653,7 @@ fn a_listed_picture_is_what_its_reader_finds_now() {
             digest(1, 0)
         ))
     };
-    let cases: [(Listed, Option<Result<String, String>>); 8] = [
+    let cases: [(Listed, Option<Result<String, String>>); 12] = [
         (lightroom("a", here, 1), Some(words(1512, 6))),
         (lightroom("b", here, 2), Some(words(320, 1))),
         (
@@ -635,23 +676,40 @@ fn a_listed_picture_is_what_its_reader_finds_now() {
         ),
         (lightroom("g", Some("/not plugged in.lrcat"), 1), None),
         (carried("m", "ab"), Some(Ok("blob:ab".into()))),
+        (
+            apple("h", library, "A1"),
+            Some(Ok("apple_photos:A1_1_105_c.jpeg-5000-7".into())),
+        ),
+        (
+            apple("i", library, "A2"),
+            Some(Err(
+                "Photos has drawn no picture of it in /P/Tng.photoslibrary/resources/derivatives"
+                    .into(),
+            )),
+        ),
+        (
+            apple("j", None, "A1"),
+            Some(Err(
+                "the render step was not told where the Photos library is (`library_path`)".into(),
+            )),
+        ),
+        (
+            apple("k", Some("/not plugged in.photoslibrary"), "A1"),
+            None,
+        ),
     ];
     for (item, want) in cases {
-        assert_eq!(
-            said(picture_of(&item, &renders)),
-            want,
-            "{}",
-            item.node_uuid
-        );
+        assert_eq!(said(picture_of(&item, &found)), want, "{}", item.node_uuid);
     }
 }
 
-fn filed_as(item: &Listed, render: &str) -> (PictureKey, FiledImage) {
+fn filed_under(item: &Listed, render: &str) -> (PictureKey, FiledImage) {
     (item.key(), filing(item, render.into(), Ok("vector".into())))
 }
 
 /// Guards the one rule that keeps a run from reading every picture again:
-/// a picture filed under the words it has now is not read.
+/// a picture filed under the words it has now is not read, and one the
+/// model could not decode, only under this build's decoders.
 #[test]
 fn a_run_reads_only_what_changed_and_drops_what_went() {
     let same = carried("m1", "aa");
@@ -660,6 +718,8 @@ fn a_run_reads_only_what_changed_and_drops_what_went() {
     let no_catalog = lightroom("p1", None, 1);
     let no_catalog_filed = lightroom("p2", None, 2);
     let unplugged = lightroom("p3", Some("/not plugged in.lrcat"), 1);
+    let not_decoded_here = carried("m4", "dd");
+    let not_decoded_before = carried("m5", "ee");
     let listed = vec![
         same.clone(),
         lost_before.clone(),
@@ -667,18 +727,25 @@ fn a_run_reads_only_what_changed_and_drops_what_went() {
         no_catalog.clone(),
         no_catalog_filed.clone(),
         unplugged.clone(),
+        not_decoded_here.clone(),
+        not_decoded_before.clone(),
     ];
     let went = carried("m9", "ff");
+    let not_decoded = |item: &Listed, render: String| {
+        (item.key(), filing(item, render, Err("not decoded".into())))
+    };
     let filed: HashMap<PictureKey, FiledImage> = [
-        filed_as(&same, "blob:aa"),
-        filed_as(&lost_before, NO_PICTURE),
-        filed_as(&no_catalog_filed, NO_PICTURE),
-        filed_as(&unplugged, "lightroom:old"),
-        filed_as(&went, "blob:ff"),
+        filed_under(&same, "blob:aa"),
+        filed_under(&lost_before, NO_PICTURE),
+        filed_under(&no_catalog_filed, NO_PICTURE),
+        filed_under(&unplugged, "lightroom:old"),
+        filed_under(&went, "blob:ff"),
+        not_decoded(&not_decoded_here, format!("blob:dd decoders:{DECODES}")),
+        not_decoded(&not_decoded_before, "blob:ee decoders:jpeg".into()),
     ]
     .into();
 
-    let plan = plan(&listed, &filed, &Renders::new());
+    let plan = plan(&listed, &filed, &Found::default());
     assert_eq!(plan.gone, [went.key()]);
     let unreadable: Vec<(PictureKey, String)> = plan
         .unreadable
@@ -687,7 +754,11 @@ fn a_run_reads_only_what_changed_and_drops_what_went() {
         .collect();
     assert_eq!(unreadable, [(no_catalog.key(), NO_PICTURE.to_string())]);
     let owed: Vec<PictureKey> = plan.owed.iter().map(|(i, _)| i.key()).collect();
-    assert_eq!(owed, [lost_before.key(), new.key()]);
+    assert_eq!(
+        owed,
+        [lost_before.key(), new.key(), not_decoded_before.key()],
+        "a picture a build that decoded less could not take is read again"
+    );
 }
 
 /// Guards the size floor and the EXIF turn: a blob's bytes are handed
@@ -749,14 +820,63 @@ fn a_blob_is_read_by_its_size_and_turn() {
     assert_eq!(sideways.hash, picture_hash(&sideways.bytes, 6));
 }
 
+/// A preview Lightroom names that is not on disk is filed under its
+/// render, so it is not looked for again until Lightroom draws another.
 #[test]
 fn a_preview_not_on_disk_is_filed_under_its_render() {
+    let preview = Drawn::Lightroom {
+        render: render_of(&[1512], Some("BC")),
+        level: Level {
+            level: 1,
+            long_edge: 1512,
+        },
+    };
     assert_eq!(
-        preview_read("lightroom:x".into(), 1512, 6, None),
+        drawn_read("lightroom:x".into(), &preview, Ok(None)),
         Read::Unread {
             why: "the preview Lightroom names, 1512 px across, is not on disk".into(),
             render: "lightroom:x".into(),
         }
+    );
+}
+
+/// A picture is turned as Lightroom says, else as its EXIF says; one that
+/// cannot be read is filed as no picture, so the next run reads it again.
+#[test]
+fn a_drawn_picture_is_read_turned_or_looked_for_again() {
+    let jpeg = turned_jpeg(6, 600);
+    let photos = Drawn::ApplePhotos {
+        file: OnDisk {
+            path: PathBuf::from("/P/1/A1_1_105_c.jpeg"),
+            len: 1,
+            modified_ns: 1,
+        },
+        as_shown: true,
+    };
+    assert_eq!(
+        drawn_read("apple_photos:x".into(), &photos, Ok(Some(jpeg.clone()))),
+        Read::Bytes(Bytes::new("apple_photos:x".into(), jpeg.clone(), 6))
+    );
+    let preview = Drawn::Lightroom {
+        render: render_of(&[1512], Some("DA")),
+        level: Level {
+            level: 1,
+            long_edge: 1512,
+        },
+    };
+    assert_eq!(
+        drawn_read("lightroom:x".into(), &preview, Ok(Some(jpeg.clone()))),
+        Read::Bytes(Bytes::new("lightroom:x".into(), jpeg, 8)),
+        "Lightroom's turn, not the bytes' own"
+    );
+    let unreadable = Err(anyhow::anyhow!("read /P/1/A1_1_105_c.jpeg: denied"));
+    let Read::Unread { why, render } = drawn_read("apple_photos:x".into(), &photos, unreadable)
+    else {
+        panic!("a file that cannot be read is not read");
+    };
+    assert_eq!(
+        (why.as_str(), render.as_str()),
+        ("read /P/1/A1_1_105_c.jpeg: denied", NO_PICTURE)
     );
 }
 
@@ -866,7 +986,11 @@ fn what_the_model_made_files_each_picture_under_its_hash() {
         [
             ("m1", "blob:a", Ok("a".to_string())),
             ("m2", "blob:a", Ok("a".to_string())),
-            ("m3", "blob:webp", Err("a WebP".to_string())),
+            (
+                "m3",
+                &*format!("blob:webp decoders:{DECODES}"),
+                Err("a WebP".to_string())
+            ),
         ]
     );
     assert_eq!(
@@ -904,11 +1028,16 @@ fn each_picture_not_embedded_is_its_own_problem() {
     .map(|f| (f.key(), f))
     .collect();
 
-    let identity: Vec<(String, Option<String>, Option<String>, Reason)> =
-        problems(&filed, &["/not plugged in.lrcat".to_string()])
-            .into_iter()
-            .map(|p| (p.scope_key, p.item_uuid, p.field, p.reason))
-            .collect();
+    let identity: Vec<(String, Option<String>, Option<String>, Reason)> = problems(
+        &filed,
+        &[
+            Unreachable::Catalog("/not plugged in.lrcat".into()),
+            Unreachable::Library("/not plugged in.photoslibrary".into()),
+        ],
+    )
+    .into_iter()
+    .map(|p| (p.scope_key, p.item_uuid, p.field, p.reason))
+    .collect();
     let some = |s: &str| Some(s.to_string());
     assert_eq!(
         identity,
@@ -918,6 +1047,12 @@ fn each_picture_not_embedded_is_its_own_problem() {
             ("doc-of-p1".into(), None, None, Reason::NotDecoded),
             (
                 "listing:previews of /not plugged in.lrcat".into(),
+                None,
+                None,
+                Reason::NoPicture
+            ),
+            (
+                "listing:pictures of /not plugged in.photoslibrary".into(),
                 None,
                 None,
                 Reason::NoPicture

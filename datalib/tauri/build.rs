@@ -83,12 +83,15 @@ fn main() {
     // checked, so each one here must be granted somewhere
     // (`capabilities/default.json`, `capabilities/open-raw-stores.json`,
     // `capabilities/switch-libraries.json`, `capabilities/pick-local-paths.json`).
+    // A command registered in main.rs but missing here is refused too;
+    // `tests/app_commands.rs` checks the three lists agree.
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "version",
             "launcher_state",
             "launcher_resolve",
             "launcher_create",
+            "launcher_open_new",
             "launcher_choose_folder",
             "launcher_open",
             "launcher_pick",

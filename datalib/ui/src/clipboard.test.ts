@@ -27,9 +27,9 @@ describe("copyRichToClipboard", () => {
       copied = fireCopy();
       return true;
     });
-    const html = '<a href="datalib:doc/x">#bridge</a>';
-    expect(await copyRichToClipboard("#bridge (datalib:doc/x)", html)).toBe(true);
-    expect(copied).toEqual({ "text/plain": "#bridge (datalib:doc/x)", "text/html": html });
+    const html = '<a href="datalib:node/x">#bridge</a>';
+    expect(await copyRichToClipboard("#bridge (datalib:node/x)", html)).toBe(true);
+    expect(copied).toEqual({ "text/plain": "#bridge (datalib:node/x)", "text/html": html });
     // The listener is gone after the copy.
     expect(fireCopy()).toEqual({});
   });

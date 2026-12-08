@@ -221,6 +221,79 @@ async fn metric_history_is_the_window_and_the_value_it_opened_at() {
     );
 }
 
+/// A step, a metric, its labels and a value.
+type Sample<'a> = (&'a str, &'a str, &'a str, i64);
+
+/// A snapshot's queue history is what the ETA reads: for each of the
+/// snapshot's steps and each queue metric, every sample of the last two
+/// minutes, whichever invocation took it, and the one value each series
+/// held when the window opened. Another metric's samples are not in it.
+#[tokio::test]
+async fn a_snapshots_queue_history_is_the_window_and_the_value_it_opened_at() {
+    let td = tempfile::tempdir().unwrap();
+    let ago = |secs: i64| {
+        datalib_time::IsoOffsetTimestamp::now_local()
+            .bump_micros(-secs * 1_000_000)
+            .to_utc_and_offset()
+            .0
+    };
+    let queued = datalib_metrics::QUEUED;
+    let done = datalib_metrics::DONE;
+    let feed = "feed=x";
+    let requests: [(&str, i64, &[Sample]); 4] = [
+        (
+            "r-1",
+            3600,
+            &[
+                ("a/embed", queued, "", 9),
+                ("a/embed", queued, feed, 1),
+                ("a/embed", "items", "", 100),
+                ("b/ingest", done, "", 10),
+            ],
+        ),
+        (
+            "r-2",
+            1800,
+            &[("a/embed", queued, "", 7), ("b/ingest", done, "", 20)],
+        ),
+        ("r-3", 60, &[("a/embed", queued, "", 5)]),
+        (
+            "r-4",
+            30,
+            &[("a/embed", queued, "", 3), ("b/ingest", done, "", 40)],
+        ),
+    ];
+    for (request, secs, metrics) in requests {
+        let stamp = ago(secs);
+        let w = Request::dated(td.path(), request, &stamp, KEEP);
+        for (step, name, labels, value) in metrics {
+            w.metric(InvocationMetricRow {
+                labels: labels.to_string(),
+                updated_at_utc: stamp.clone(),
+                ..metric(step, name, *value)
+            });
+        }
+    }
+
+    let snap = snapshot(td.path()).await.unwrap();
+    let history: Vec<Sample> = snap
+        .queue_history
+        .iter()
+        .map(|s| (s.step.as_str(), s.name.as_str(), s.labels.as_str(), s.value))
+        .collect();
+    assert_eq!(
+        history,
+        [
+            ("a/embed", queued, "", 7),
+            ("a/embed", queued, "", 5),
+            ("a/embed", queued, "", 3),
+            ("a/embed", queued, feed, 1),
+            ("b/ingest", done, "", 20),
+            ("b/ingest", done, "", 40),
+        ]
+    );
+}
+
 /// The tail contract: a reader that remembers the last `seq` it saw
 /// gets only what came after.
 #[tokio::test]

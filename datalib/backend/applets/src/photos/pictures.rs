@@ -1,12 +1,9 @@
-//! What the photos applet decides about a picture from values: which of
-//! the source's previews answers a size, the EXIF that tells a browser how
-//! to turn one, and what a file's first bytes say it is. No I/O; `mod.rs`
-//! reads what this names, and `datalib_lightroom_previews` where
-//! Lightroom's previews are.
+//! What the photos applet decides about a picture from values: the long
+//! edge a size asks for, the EXIF that tells a browser how to turn one,
+//! and what a file's first bytes say it is. No I/O; `mod.rs` reads what
+//! this names, and `datalib_photo_pictures` which pictures a photo has.
 
 use std::path::{Path, PathBuf};
-
-use datalib_lightroom_previews::Level;
 
 use serde::Deserialize;
 use strum::{EnumString, IntoStaticStr, VariantArray};
@@ -30,53 +27,15 @@ impl Size {
     pub fn as_str(self) -> &'static str {
         self.into()
     }
-}
 
-pub fn pick(levels: &[Level], size: Size) -> Option<Level> {
-    match size {
-        Size::Full => datalib_lightroom_previews::largest(levels),
-        Size::Thumb => datalib_lightroom_previews::smallest_at_least(levels, THUMB_LONG_EDGE),
+    /// The long edge to read a picture for
+    /// ([`datalib_photo_pictures::best_first`]).
+    pub fn long_edge(self) -> i64 {
+        match self {
+            Size::Thumb => THUMB_LONG_EDGE,
+            Size::Full => i64::MAX,
+        }
     }
-}
-
-/// One place an Apple Photos picture may be read from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ApplePicture {
-    /// A JPEG Photos drew and keeps in the library.
-    Drawn(PathBuf),
-    /// The original, when a browser draws it.
-    Original,
-}
-
-/// Where to look for an Apple Photos picture of `size`, best first. Photos
-/// keeps a picture of an edit as it shows it (`resources/derivatives/
-/// <dir>/<uuid>_1_105_c.jpeg`, or `_1_102_o.jpeg`) and a small one of
-/// every original, about 360 px on its short side
-/// (`resources/derivatives/masters/<dir>/<uuid>_4_5005_c.jpeg`). A
-/// thumbnail takes the small one before the original; a full-size view
-/// takes the original first.
-pub fn apple_photos_pictures(
-    library: &Path,
-    directory: &str,
-    uuid: &str,
-    size: Size,
-) -> Vec<ApplePicture> {
-    let derivatives = library.join("resources/derivatives");
-    let edited = ["_1_105_c.jpeg", "_1_102_o.jpeg"].map(|suffix| {
-        ApplePicture::Drawn(derivatives.join(directory).join(format!("{uuid}{suffix}")))
-    });
-    let small = ApplePicture::Drawn(
-        derivatives
-            .join("masters")
-            .join(directory)
-            .join(format!("{uuid}_4_5005_c.jpeg")),
-    );
-    let mut out = edited.to_vec();
-    match size {
-        Size::Thumb => out.extend([small, ApplePicture::Original]),
-        Size::Full => out.extend([ApplePicture::Original, small]),
-    }
-    out
 }
 
 /// What a file's first bytes say it is, for the types a photo library
@@ -212,25 +171,6 @@ pub fn byte_range(header: Option<&str>, len: u64) -> Option<(u64, u64)> {
 mod tests {
     use super::*;
 
-    /// An edit is shown as Photos draws it at either size; with none, a
-    /// thumbnail is the small picture Photos keeps and a full view is the
-    /// original.
-    #[test]
-    fn an_apple_photos_picture_is_looked_for_in_the_library() {
-        let lib = Path::new("/P/Tng.photoslibrary");
-        let drawn = |p: &str| ApplePicture::Drawn(lib.join("resources/derivatives").join(p));
-        let edited = [drawn("1/1A2B_1_105_c.jpeg"), drawn("1/1A2B_1_102_o.jpeg")];
-        let small = drawn("masters/1/1A2B_4_5005_c.jpeg");
-        assert_eq!(
-            apple_photos_pictures(lib, "1", "1A2B", Size::Thumb),
-            [edited.to_vec(), vec![small.clone(), ApplePicture::Original]].concat()
-        );
-        assert_eq!(
-            apple_photos_pictures(lib, "1", "1A2B", Size::Full),
-            [edited.to_vec(), vec![ApplePicture::Original, small]].concat()
-        );
-    }
-
     #[test]
     fn strum_and_serde_agree() {
         for s in Size::VARIANTS {
@@ -238,32 +178,6 @@ mod tests {
             assert_eq!(via_serde, *s);
             assert_eq!(s.as_str().parse::<Size>().unwrap(), *s);
         }
-    }
-
-    #[test]
-    fn a_thumbnail_is_the_smallest_size_big_enough() {
-        let levels = [
-            Level {
-                level: 1,
-                long_edge: 320,
-            },
-            Level {
-                level: 2,
-                long_edge: 756,
-            },
-            Level {
-                level: 3,
-                long_edge: 1512,
-            },
-        ];
-        assert_eq!(pick(&levels, Size::Thumb).map(|l| l.level), Some(1));
-        assert_eq!(pick(&levels, Size::Full).map(|l| l.level), Some(3));
-        let small = [Level {
-            level: 1,
-            long_edge: 112,
-        }];
-        assert_eq!(pick(&small, Size::Thumb).map(|l| l.level), Some(1));
-        assert_eq!(pick(&[], Size::Full), None);
     }
 
     #[test]

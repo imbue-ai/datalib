@@ -12,6 +12,7 @@
     "allow-launcher-state",
     "allow-launcher-resolve",
     "allow-launcher-create",
+    "allow-launcher-open-new",
     "allow-launcher-choose-folder",
     "allow-launcher-open",
     "allow-launcher-pick",

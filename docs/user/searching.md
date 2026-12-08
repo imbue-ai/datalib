@@ -52,7 +52,7 @@ comes before one that only holds your words:
 - **By their pictures:** a photo, or a message or a note carrying an
   image, whose picture is closest to your words, for a source whose
   pictures are embedded (its `embed_images` step: a Lightroom catalog's
-  photos, the images a Markdown folder's notes show, the files a chat's
+  or an Apple Photos library's photos, the images a Markdown folder's notes show, the files a chat's
   messages carry, the images an email carries). It opens at the photo,
   the message or the email. The same cutoff
   as meaning applies.
@@ -85,6 +85,15 @@ cutoff if a foreign question finds little. Words match what you typed, so
 across languages they find only what the two spellings share, such as a
 name.
 
+Meaning and pictures are both measured by EmbeddingGemma 2, Google's open
+embedding model, which puts text and pictures in one space, so words can
+find a picture. Your words are embedded on your own machine. Google
+documents the model at
+[ai.google.dev/gemma/docs/embeddinggemma](https://ai.google.dev/gemma/docs/embeddinggemma),
+and its [technical report](https://arxiv.org/abs/2610.37364) gives its
+scores task by task, including that on English text it ranks a little
+below its text-only predecessor.
+
 ### What a search covers
 
 A source's words are searchable once `unified_grid_and_search_index` has run
@@ -107,7 +116,7 @@ An id, an address or a number with its country code typed as free text
 role, newest first. A source's own id for a record counts too, where it is
 a uuid, dashed or not, and so does a link that ends in one: paste a Notion
 page's link to find the page, or a link a 🔗 in the document viewer
-copied (`datalib:doc/…`) to find that document or message. A source id
+copied (`datalib:node/…`) to find that document or message. A source id
 that is not a uuid, such as a Gmail id, is not read this way; search for
 it with `id:` (below).
 
@@ -220,6 +229,7 @@ is your machine's.
 | you write | it means |
 |---|---|
 | `2026-10-01`, `2026/10/01` | midnight starting that day; the second is how Gmail writes a day |
+| `2026-10`, `2026` | midnight starting that month or year: `before:2026` is everything before 2026, `after:2026` everything from its first day |
 | `2026-10-01T09:00`, `2026-10-01T09:00:00-07:00` | that moment |
 | `-30d`, `-12h`, `-2w` | that long before now: days, hours or weeks, with the sign, as a source's `since` is written |
 | `"Tuesday, April 3, 2029"`, `"3 Apr 2029 at 9pm"`, `"Tue Apr 3rd, 2029 at 08:30"` | a day, or a day and a time, in words: in quotes, with the year. A weekday the date does not fall on is refused |

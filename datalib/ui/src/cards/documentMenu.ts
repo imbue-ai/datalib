@@ -6,7 +6,7 @@
 import type { DocumentResponse } from "@/api";
 import { filePathFromUrl, isLocalFileLink } from "@/desktop";
 import { outsideLink } from "@/outsideLink";
-import { writeDoc } from "@/uri";
+import { writeNode } from "@/uri";
 
 export type DocumentAbout = Pick<
   DocumentResponse,
@@ -48,14 +48,14 @@ export function documentTitle(doc: DocumentAbout): string {
   return doc.name?.trim() || "Untitled document";
 }
 
-/** `datalib:doc/<Title>-<uuid>`, what the title bar's 🔗 copies. */
+/** `datalib:node/<Title>-<uuid>`, what the title bar's 🔗 copies. */
 export function documentLink(doc: DocumentAbout): string {
-  return writeDoc({ page: doc.document_uuid, section: null }, doc.name ?? "");
+  return writeNode(doc.document_uuid, doc.name ?? "");
 }
 
-/** `Title (datalib:doc/<uuid>)`, as a group chip copies itself. */
+/** `Title (datalib:node/<uuid>)`, as a group chip copies itself. */
 export function documentCopyText(doc: DocumentAbout): string {
-  const name = writeDoc({ page: doc.document_uuid, section: null });
+  const name = writeNode(doc.document_uuid);
   return `${documentTitle(doc)} (${outsideLink(name)})`;
 }
 

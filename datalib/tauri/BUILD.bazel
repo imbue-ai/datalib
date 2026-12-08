@@ -136,6 +136,22 @@ rust_test(
     edition = "2021",
 )
 
+# That every command `src/main.rs` registers is declared in `build.rs`
+# and granted by a capability. Tauri refuses any other with "not allowed
+# by ACL", and logs nothing.
+rust_test(
+    name = "app_commands_test",
+    size = "small",
+    srcs = ["tests/app_commands.rs"],
+    compile_data = glob(["capabilities/*.json"]) + [
+        "build.rs",
+        "launcher-dist/index.html",
+        "src/main.rs",
+    ],
+    crate_root = "tests/app_commands.rs",
+    edition = "2021",
+)
+
 # The Node runtime that ships inside the .app, copied out of the
 # rules_nodejs toolchain repo so it lands at a predictable
 # `bazel-bin/datalib/tauri/` path — the same convention

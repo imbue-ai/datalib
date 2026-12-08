@@ -226,7 +226,7 @@ fn run(cli: Cli) -> Result<()> {
         // this applet only serves the endpoints behind them.
         Which::UnifiedGridAndSearchIndex => {
             let socket = cli.socket.context("--socket <path> is required")?;
-            unified_grid_and_search_index::serve(socket)
+            unified_grid_and_search_index::serve(socket, &params)
         }
         // The app's chart is a builtin; nothing to write first.
         Which::UnifiedTimeSeriesIndex => {

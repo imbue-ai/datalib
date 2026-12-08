@@ -6,11 +6,17 @@ Folder "Bridge"  00000000-0000-80f9-bba5-2bea6d9fbd03 [place]
   Folder "Away teams"  00000000-0000-89a9-9db5-66504c800430 [place]
     Note "Roster"  00000000-0000-830f-b1bb-611641484238 [document]
   Note "Warp core"  00000000-0000-8ca4-9bae-01a6b1db131e [document]
+    Heading "Warp core"  00000000-0000-8df6-ad6b-5f8e627df84f
+    Heading "Diagnostics"  00000000-0000-8421-8dc9-695532fee354
 Note "Captain's log"  00000000-0000-83f0-84ba-2866ffc5ea2b [document]
+  Heading "Captain's log, stardate 41153.7"  00000000-0000-8201-ac04-e1ba0fa0ccf5
 Folder "Crew"  00000000-0000-85a2-98dc-b938c6cb6d80 [place]
   Folder "Data"  00000000-0000-8c2f-977d-1f597f4f6212 [place]
     Note "Spot"  00000000-0000-848e-824e-8be851f24e1a [document]
+      Heading "Spot"  00000000-0000-8364-981d-c5681b13aec7
 Folder "Ready room"  00000000-0000-8dad-bb1a-9a453be51063 [place]
   Note "Captain's log"  00000000-0000-8070-a9de-01e39618f484 [document]
+    Heading "Captain's log, stardate 41153.7"  00000000-0000-8691-8c1c-444dda71a642
 Folder "Sickbay"  00000000-0000-8fdd-b15a-8ac24f5013ea [place]
   Note "Medical log"  00000000-0000-8a8b-b97f-9bc9dc02c83c [document]
+    Heading "Medical log"  00000000-0000-8351-b765-a078e1f0e0e1

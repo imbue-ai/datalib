@@ -83,7 +83,7 @@ import {
   type RowsSpec,
   type SearchRow,
 } from "@/api";
-import { isUuid, parseDoc } from "@/uri";
+import { isUuid, parseNode } from "@/uri";
 import { thumbnailUrl } from "./photos";
 import { ensureFrontend, frontendManifest } from "./frontendRegistry";
 import { useApi } from "@/cards/cardApi";
@@ -714,14 +714,9 @@ function rowKeyOf(row: Row | undefined): string | null {
 
 /// The document a row opens, and the section in it, or null for a row
 /// with none.
-/// Where a row opens: the `datalib:doc` name in its link field, read as a
-/// page and a section of it; else the page and section its fields name.
 function documentOf(row: Row): { md: string; anchor: string | null } | null {
   const spec = rowsSpec?.document;
   if (!spec) return null;
-  const linked = spec.link ? row[spec.link] : null;
-  const name = typeof linked === "string" ? parseDoc(linked) : null;
-  if (name) return { md: name.page, anchor: name.section };
   const md = spec.fields.map((f) => row[f]).find((v) => typeof v === "string" && v !== "");
   if (typeof md !== "string") return null;
   const anchor = row[spec.anchor];
@@ -2359,9 +2354,10 @@ function onSelectedRowsChanged(_e: SlickEventData, args: OnSelectedRowsChangedEv
   saveState();
 }
 
-/// A Document chip's double-click: the row is picked, as a click on the
-/// row picks it, and its document opens beside the grid at the row's
-/// own section — again, too, when it has been closed.
+/// A double-click on the chip of the row's own document: the row is
+/// picked, as a click on the row picks it, and its document opens beside
+/// the grid at the row's own section — again, too, when it has been
+/// closed.
 function pickAndOpen(data: Row) {
   if (!vueGrid) return;
   const selected = selectedRows();
@@ -2370,6 +2366,13 @@ function pickAndOpen(data: Row) {
     vueGrid.slickGrid.setSelectedRows([at]);
   }
   openBeside(data);
+}
+
+/// Whether a document chip names the document `row` opens; a chip of a
+/// place above the row names another node.
+function isRowDocument(uri: string, row: Row): boolean {
+  const node = parseNode(uri);
+  return node !== null && node === documentOf(row)?.md;
 }
 
 /// The chip under a pointer event in a cell, if any.
@@ -2464,14 +2467,14 @@ function onClick(_e: SlickEventData, args: OnClickEventArgs) {
 
 function onDblClick(e: SlickEventData, args: OnDblClickEventArgs) {
   // Double-click on a chip opens its card: a person's, led by this
-  // row's source, a group's dashboard, a step's log, or the row's
-  // document at the row (docs/dev/chips.md § Clicks).
+  // row's source, a group's dashboard, a step's log, the row's document
+  // at the row, or a place above it (docs/dev/chips.md § Clicks).
   const el = chipAt(e);
   const chip = el ? chipOf(el) : null;
   if (!chip) return;
   e.stopImmediatePropagation();
   const data = rowData(args.row);
-  if (chip.ref.kind === "document" && data) {
+  if (chip.ref.kind === "document" && data && isRowDocument(chip.ref.uri, data)) {
     pickAndOpen(data);
     return;
   }

@@ -58,14 +58,12 @@ pub struct FilterTerm<C: 'static> {
 }
 
 /// The rows of what a person's annotations are about, by how each is
-/// found: a document's rows; a row itself (a message, a photo); what is
-/// directly in or filed under a place; every row with one of a person's
-/// handles in it, in any part.
+/// found: a node (a document, a message, a photo, a place) and what is
+/// in it or filed under it; every row with one of a person's handles in
+/// it, in any part.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SaidRows {
-    pub documents: Vec<String>,
-    pub rows: Vec<String>,
-    pub places: Vec<String>,
+    pub nodes: Vec<String>,
     pub handles: Vec<String>,
 }
 
@@ -440,7 +438,8 @@ fn field<C: Column>(
             if !value.is_empty() && datalib_time::normalize_user_time_to_utc(value).is_none() {
                 return Err(format!(
                     "`{key}:{value}` is not a time the search can read; write a day \
-                     (`2026-11-01`, `2026/11/01`, `\"April 3, 2026\"`), a time \
+                     (`2026-11-01`, `2026/11/01`, `\"April 3, 2026\"`), a month or a \
+                     year (`2026-11`, `2026`), a time \
                      (`2026-11-01T09:00`), or an offset from now (`-30d`, `-12h`, `-2w`)"
                 ));
             }
