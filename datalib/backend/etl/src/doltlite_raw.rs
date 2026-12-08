@@ -840,31 +840,14 @@ async fn attach_writer_lock(
 const OWN_CLOSE_GRACE: Duration = Duration::from_secs(2);
 
 fn take_writer_lock(db_path: &Path) -> Result<FileLock> {
-    let lock_path = lock_path_for(db_path);
     let mine = format!("(pid {})", std::process::id());
-    let started = std::time::Instant::now();
-    let mut lock = loop {
-        match FileLock::acquire(&lock_path) {
-            Ok(lock) => break lock,
-            Err(LockError::Held { holder, .. })
-                if holder.as_deref().is_some_and(|h| h.ends_with(&mine))
-                    && started.elapsed() < OWN_CLOSE_GRACE =>
-            {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            Err(LockError::Held { holder, .. }) => bail!(
-                "{} already has a writer: {}. One writer per doltlite file — wait for it, \
-                 or open read-only (datalib/backend/etl/README.md, \"Connection pools\")",
-                db_path.display(),
-                holder.unwrap_or_else(|| "(holder unknown)".to_string())
-            ),
-            Err(other) => return Err(anyhow!("{other}")),
-        }
-    };
-    if started.elapsed() > Duration::from_millis(50) {
+    let (mut lock, waited_on_own) = acquire_writer_lock(db_path, &mine)?;
+    // Only a wait on our own pid says a handle was dropped: the first try
+    // can itself take a while on a busy disk, and that is no one's bug.
+    if let Some(waited) = waited_on_own {
         tracing::warn!(
             path = %db_path.display(),
-            waited_ms = started.elapsed().as_millis() as u64,
+            waited_ms = waited.as_millis() as u64,
             "a previous writer in this process was still closing; a handle was \
              dropped where it should have been close().await-ed"
         );
@@ -875,6 +858,33 @@ fn take_writer_lock(db_path: &Path) -> Result<FileLock> {
         .unwrap_or_else(|| "?".to_string());
     lock.describe(&format!("{program} {mine}"));
     Ok(lock)
+}
+
+/// The writer lock, and how long it waited for a holder in this process
+/// (`mine`) to let go: `None` when nothing in this process held it.
+fn acquire_writer_lock(db_path: &Path, mine: &str) -> Result<(FileLock, Option<Duration>)> {
+    let lock_path = lock_path_for(db_path);
+    let started = std::time::Instant::now();
+    let mut waited_on_own = false;
+    loop {
+        match FileLock::acquire(&lock_path) {
+            Ok(lock) => return Ok((lock, waited_on_own.then(|| started.elapsed()))),
+            Err(LockError::Held { holder, .. })
+                if holder.as_deref().is_some_and(|h| h.ends_with(mine))
+                    && started.elapsed() < OWN_CLOSE_GRACE =>
+            {
+                waited_on_own = true;
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(LockError::Held { holder, .. }) => bail!(
+                "{} already has a writer: {}. One writer per doltlite file — wait for it, \
+                 or open read-only (datalib/backend/etl/README.md, \"Connection pools\")",
+                db_path.display(),
+                holder.unwrap_or_else(|| "(holder unknown)".to_string())
+            ),
+            Err(other) => return Err(anyhow!("{other}")),
+        }
+    }
 }
 
 /// What `open` does with a table whose stored shape the DDL can no
@@ -4098,6 +4108,31 @@ mod tests {
             .await
             .expect("free once the writer closed");
         again.close().await;
+    }
+
+    /// A writer that takes the lock on its first try reports no wait, however
+    /// long that try took: the dropped-handle warning once fired on a 51 ms
+    /// first try during a compaction that had dropped nothing. A wait on a
+    /// lock this process still holds is reported.
+    #[test]
+    fn only_a_wait_on_this_process_counts_as_a_dropped_handle() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("entities.doltlite_db");
+        let mine = format!("(pid {})", std::process::id());
+
+        let (first, waited) = acquire_writer_lock(&db, &mine).unwrap();
+        assert_eq!(waited, None, "nothing held it");
+
+        drop(first);
+        let held = take_writer_lock(&db).unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(held);
+        });
+        let (_second, waited) = acquire_writer_lock(&db, &mine).unwrap();
+        release.join().unwrap();
+        let waited = waited.expect("it waited on a lock this process held");
+        assert!(waited >= Duration::from_millis(80), "{waited:?}");
     }
 
     // ── Opening costs nothing ─────────────────────────────────────
