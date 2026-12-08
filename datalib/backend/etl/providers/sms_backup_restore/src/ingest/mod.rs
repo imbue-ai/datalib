@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use datalib_etl::blob_cas::{CasEdgeAccumulator, CasEdgeRow as _};
-use datalib_etl::bulk::bulk_upsert_in_tx;
+use datalib_etl::bulk::{bulk_upsert_in_tx, BulkUpsertable as _};
 use datalib_etl::control::DownloadControl;
 use datalib_etl::doltlite_raw::WirePayload;
 use datalib_etl::download_problems::RunProblem;
@@ -340,10 +340,18 @@ async fn prune_unseen(
         .map(|r| r.id_and_payload.id.clone())
         .collect();
     let keep_calls: HashSet<String> = calls.iter().map(|r| r.id_and_payload.id.clone()).collect();
-    let gone_messages = prune::prune_scope_in_tx(tx, "sms_messages", &[], &keep_messages).await?;
-    prune::delete_owned_in_tx(tx, "sms_attachments", "message_id", &gone_messages).await?;
+    let gone_messages =
+        prune::prune_scope_in_tx(tx, "sms_messages", prune::Scope::All, &keep_messages).await?;
+    prune::delete_owned_in_tx(
+        tx,
+        SmsAttachmentRow::TABLE,
+        SmsAttachmentRow::OWNED_BY,
+        &gone_messages,
+    )
+    .await?;
     read_marks::delete(tx, &gone_messages).await?;
-    let gone_calls = prune::prune_scope_in_tx(tx, "sms_calls", &[], &keep_calls).await?;
+    let gone_calls =
+        prune::prune_scope_in_tx(tx, "sms_calls", prune::Scope::All, &keep_calls).await?;
     prune::record(
         "sms_messages",
         keep_messages.len() + gone_messages.len(),

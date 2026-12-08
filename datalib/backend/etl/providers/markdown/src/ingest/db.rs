@@ -13,7 +13,7 @@ use datalib_problems::{Outcome, Problem};
 use datalib_time::IsoOffsetTimestamp;
 
 use super::schema_raw::{
-    full_ddl, MarkdownAttachmentRow, MarkdownFileRow, MarkdownScanMetaRow, MARKDOWN_FILES,
+    full_ddl, MarkdownAttachmentRow, MarkdownFileRow, MarkdownScanMetaRow, LADDER, MARKDOWN_FILES,
 };
 use datalib_sql::sql;
 
@@ -21,7 +21,7 @@ pub fn db_path_for(raw_dir: &Path) -> PathBuf {
     datalib_etl::raw_layout::entities_db(raw_dir)
 }
 
-datalib_etl::raw_db!(pub RawDb: CasEntityStore, full_ddl());
+datalib_etl::raw_db!(pub RawDb: CasEntityStore, full_ddl(), LADDER);
 
 impl RawDb {
     /// Record where this scan ran. A root that did not move commits

@@ -30,7 +30,7 @@ use datalib_sql::sql;
 pub(crate) const ATTACHMENTS_PROJECTION_SQL: &str = "
     SELECT file_id AS ref_id, blake3,
            NULL AS content_type, NULL AS upstream_name
-      FROM chatgpt_attachments
+      FROM chatgpt_attachments INDEXED BY chatgpt_attachments_by_file_id
      WHERE file_id IN ({placeholders}) AND blake3 IS NOT NULL";
 
 #[derive(Debug, Clone)]

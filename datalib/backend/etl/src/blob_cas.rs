@@ -1265,6 +1265,20 @@ pub trait CasEdgeRow: crate::bulk::BulkUpsertable {
     /// SQL column name carrying the upstream ref id
     /// (e.g. `file_id`, `file_uuid`, `ref_id`).
     const REF_COLUMN: &'static str;
+    /// `<table>_by_<owning column>`, or `None` for a table nothing looks
+    /// up by owner (`#[cas_edge_row(owning_index = false)]`).
+    const BY_OWNING_INDEX: Option<&'static str>;
+    /// `<table>_by_<ref column>`, which [`edges_of`] finds the table by.
+    const BY_REF_INDEX: &'static str;
+    /// The owning column and its index, for a prune or a delete by
+    /// owner. Naming it on a table with no owner index fails to build.
+    const OWNED_BY: crate::prune::OwnedBy<'static> = match Self::BY_OWNING_INDEX {
+        Some(index) => crate::prune::OwnedBy {
+            index,
+            column: Self::OWNING_COLUMN,
+        },
+        None => panic!("this edge table has no index on its owning column"),
+    };
 
     /// `CREATE TABLE IF NOT EXISTS …` for this edge table. Same shape
     /// for every provider — `id` PK, owning FK NOT NULL, ref NOT
@@ -1284,30 +1298,32 @@ pub trait CasEdgeRow: crate::bulk::BulkUpsertable {
         )
     }
 
-    fn by_owning_index_ddl() -> String {
-        format!(
-            "CREATE INDEX IF NOT EXISTS {table}_by_{owning} ON {table}({owning})",
-            table = Self::TABLE,
-            owning = Self::OWNING_COLUMN,
-        )
+    fn by_owning_index_ddl() -> Option<String> {
+        Self::BY_OWNING_INDEX.map(|index| {
+            format!(
+                "CREATE INDEX IF NOT EXISTS {index} ON {table}({owning})",
+                table = Self::TABLE,
+                owning = Self::OWNING_COLUMN,
+            )
+        })
     }
 
     /// Index on `(ref_column, blake3)` — supports the download's skip-check
     /// "have we ever stored this ref's bytes" without a full scan.
     fn by_ref_index_ddl() -> String {
         format!(
-            "CREATE INDEX IF NOT EXISTS {table}_by_{ref_c} ON {table}({ref_c}, blake3)",
+            "CREATE INDEX IF NOT EXISTS {index} ON {table}({ref_c}, blake3)",
+            index = Self::BY_REF_INDEX,
             table = Self::TABLE,
             ref_c = Self::REF_COLUMN,
         )
     }
 
     fn all_ddl() -> Vec<String> {
-        vec![
-            Self::ddl(),
-            Self::by_owning_index_ddl(),
-            Self::by_ref_index_ddl(),
-        ]
+        let mut out = vec![Self::ddl()];
+        out.extend(Self::by_owning_index_ddl());
+        out.push(Self::by_ref_index_ddl());
+        out
     }
 
     /// Synthesized primary key recipe: `"{owning_id}#{ref_id}"`.

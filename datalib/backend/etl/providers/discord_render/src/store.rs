@@ -26,7 +26,7 @@ use datalib_sql::{sql, sql_id, Sql};
 pub const ATTACHMENTS_PROJECTION_SQL: &str = "
     SELECT attachment_id AS ref_id, MAX(blake3) AS blake3,
            NULL AS content_type, NULL AS upstream_name
-      FROM discord_attachments
+      FROM discord_attachments INDEXED BY discord_attachments_by_attachment_id
      WHERE attachment_id IN ({placeholders}) AND blake3 IS NOT NULL
      GROUP BY attachment_id";
 

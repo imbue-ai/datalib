@@ -14,7 +14,8 @@ use datalib_etl_forge_ingest_common::{load_self_identity, prune_children, row_pa
 
 use super::canonicalize::canonicalize_payload;
 use super::schema_raw::{
-    full_ddl, DiscussionRow, MergeRequestRow, SelfIdentityRow, LADDER, SELF_IDENTITY_VOLATILE_PATHS,
+    full_ddl, DiscussionRow, MergeRequestRow, SelfIdentityRow, DISCUSSIONS_BY_MR, LADDER,
+    SELF_IDENTITY_VOLATILE_PATHS,
 };
 use datalib_sql::sql;
 
@@ -158,6 +159,7 @@ impl RawDb {
         prune_children(
             tx,
             "discussions",
+            DISCUSSIONS_BY_MR,
             &[("project_full_path", proj), ("mr_iid", &iid)],
             &keep,
         )

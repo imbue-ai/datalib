@@ -15,6 +15,7 @@ use sqlx::{Row, Sqlite, Transaction};
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::bulk::{bulk_upsert_entity_in_tx, bulk_upsert_in_tx};
 use datalib_etl::doltlite_raw::{self as dr, WirePayload};
+use datalib_etl::prune::Scope;
 use datalib_etl::sweep::{self, Sweeps};
 use datalib_etl_claude_config::WhenDeletedUpstream;
 use datalib_etl_web::owed::{self, Listed};
@@ -22,8 +23,9 @@ use datalib_time::IsoOffsetTimestamp;
 
 use super::schema_raw::{
     full_ddl, ClaudeRemoteMediaRow, ConversationAttachmentRow, ConversationRow, CoworkEventRow,
-    CoworkSessionRow, ProjectDocRow, ProjectRow, ATTACHMENTS, COWORK_EVENTS, COWORK_SESSIONS,
-    LADDER, PROJECTS, REMOTE_MEDIA,
+    CoworkSessionRow, ProjectDocRow, ProjectRow, ATTACHMENTS, CONVERSATIONS_BY_ORG, COWORK_EVENTS,
+    COWORK_EVENTS_OWNED_BY, COWORK_SESSIONS, COWORK_SESSIONS_BY_ORG, LADDER, PROJECTS,
+    REMOTE_MEDIA,
 };
 use datalib_sql::{sql, Sql};
 
@@ -312,8 +314,14 @@ async fn list_attachments_in_tx(
         .with_context(|| format!("list attachment {id} in its sidecar"))?;
         keep.insert(id);
     }
-    datalib_etl::prune::prune_scope_in_tx(tx, ATTACHMENTS, &[("conversation_uuid", owner)], &keep)
-        .await?;
+    let by = ConversationAttachmentRow::OWNED_BY;
+    datalib_etl::prune::prune_scope_in_tx(
+        tx,
+        ATTACHMENTS,
+        Scope::by(by.index, &[(by.column, owner)]),
+        &keep,
+    )
+    .await?;
     Ok(())
 }
 
@@ -408,7 +416,11 @@ impl RawDb {
         .await
         .context("count org conversations for prune")?;
         let unlisted = self
-            .prune_conversations_in(&[("org_uuid", org_uuid)], keep, when)
+            .prune_conversations_in(
+                Scope::by(CONVERSATIONS_BY_ORG, &[("org_uuid", org_uuid)]),
+                keep,
+                when,
+            )
             .await?;
         let collection = format!("claude org {org_uuid} conversations");
         datalib_etl::prune::record(&collection, held as usize, unlisted.deleted.len());
@@ -447,7 +459,7 @@ impl RawDb {
         // A stub holds nothing to keep, so it goes whatever
         // `when_deleted_upstream` says.
         let n = self
-            .prune_conversations_in(&[], &keep, WhenDeletedUpstream::DeleteLocalCopy)
+            .prune_conversations_in(Scope::All, &keep, WhenDeletedUpstream::DeleteLocalCopy)
             .await?
             .deleted
             .len();
@@ -457,7 +469,7 @@ impl RawDb {
 
     async fn prune_conversations_in(
         &self,
-        scope: &[(&str, &str)],
+        scope: Scope<'_>,
         keep: &HashSet<String>,
         when: WhenDeletedUpstream,
     ) -> Result<datalib_etl::prune::Unlisted> {
@@ -549,8 +561,16 @@ impl RawDb {
         }
         bulk_upsert_entity_in_tx(tx, &events).await?;
         let keep: HashSet<String> = events.iter().map(|e| e.id_and_payload.id.clone()).collect();
-        datalib_etl::prune::prune_scope_in_tx(tx, COWORK_EVENTS, &[("session_id", &s.id)], &keep)
-            .await?;
+        datalib_etl::prune::prune_scope_in_tx(
+            tx,
+            COWORK_EVENTS,
+            Scope::by(
+                COWORK_EVENTS_OWNED_BY.index,
+                &[(COWORK_EVENTS_OWNED_BY.column, &s.id)],
+            ),
+            &keep,
+        )
+        .await?;
         let payloads: Vec<&str> = events
             .iter()
             .map(|e| e.id_and_payload.payload.as_str())
@@ -585,8 +605,13 @@ impl RawDb {
         tx: &mut Transaction<'_, Sqlite>,
         id: &str,
     ) -> Result<()> {
-        datalib_etl::prune::delete_owned_in_tx(tx, COWORK_EVENTS, "session_id", &[id.to_string()])
-            .await?;
+        datalib_etl::prune::delete_owned_in_tx(
+            tx,
+            COWORK_EVENTS,
+            COWORK_EVENTS_OWNED_BY,
+            &[id.to_string()],
+        )
+        .await?;
         delete_edges_of(tx, &[id.to_string()]).await?;
         sql!(
             "claude.delete_cowork_session",
@@ -624,14 +649,14 @@ impl RawDb {
             &mut tx,
             when,
             COWORK_SESSIONS,
-            &[("org_uuid", org_uuid)],
+            Scope::by(COWORK_SESSIONS_BY_ORG, &[("org_uuid", org_uuid)]),
             keep,
         )
         .await?;
         datalib_etl::prune::delete_owned_in_tx(
             &mut tx,
             COWORK_EVENTS,
-            "session_id",
+            COWORK_EVENTS_OWNED_BY,
             &unlisted.deleted,
         )
         .await?;
@@ -853,7 +878,7 @@ pub async fn load_project_docs_from(pool: &SqlitePool) -> Result<Vec<LoadedProje
     let rows = sql!(
         "claude.load_project_docs",
         "SELECT id, project_uuid, json(payload) AS payload FROM project_docs \
-          WHERE payload IS NOT NULL AND project_uuid IS NOT NULL ORDER BY project_uuid, id"
+          WHERE payload IS NOT NULL AND project_uuid IS NOT NULL ORDER BY id"
     )
     .query()
     .fetch_all(pool)
@@ -937,8 +962,11 @@ pub(super) async fn delete_edges_of(
     tx: &mut Transaction<'_, Sqlite>,
     owners: &[String],
 ) -> Result<()> {
-    for table in [ATTACHMENTS, REMOTE_MEDIA] {
-        datalib_etl::prune::delete_owned_in_tx(tx, table, "conversation_uuid", owners).await?;
+    for (table, by) in [
+        (ATTACHMENTS, ConversationAttachmentRow::OWNED_BY),
+        (REMOTE_MEDIA, ClaudeRemoteMediaRow::OWNED_BY),
+    ] {
+        datalib_etl::prune::delete_owned_in_tx(tx, table, by, owners).await?;
     }
     Ok(())
 }

@@ -37,22 +37,37 @@ pub struct Enumerated {
     pub prune_from: String,
 }
 
+/// Which rows of a table a prune lists.
+#[derive(Debug, Clone, Copy)]
+enum Filter {
+    All,
+    /// The rows `predicate` (over the table's own columns) picks, read
+    /// through `index`, which leads with the columns it compares.
+    By {
+        index: &'static str,
+        predicate: &'static str,
+    },
+}
+
 impl RawDb {
-    /// Ids in `table` whose id is not in `keep`, optionally only those
-    /// matching `filter_sql` (a `&'static str` predicate over the
-    /// table's own columns, with its bound values in `binds`).
+    /// Ids in `table` whose id is not in `keep`, of those `filter`
+    /// picks, with its bound values in `binds`.
     async fn ids_not_in(
         &self,
         table: &'static str,
-        filter_sql: &'static str,
+        filter: Filter,
         binds: &[&str],
         keep: &HashSet<&str>,
     ) -> Result<Vec<String>> {
-        let mut q = Sql::dynamic(
-            sql_id!("garmin.list_ids_for_prune"),
-            format!("SELECT id FROM {table} WHERE {filter_sql}"),
-        )
-        .query();
+        let sql = match filter {
+            Filter::All => format!("SELECT id FROM {table}"),
+            Filter::By { index, predicate } => {
+                format!("SELECT id FROM {table} INDEXED BY {index} WHERE {predicate}")
+            }
+        };
+        // Audited: the table, the index and the predicate are each
+        // caller's literals; the values are bound.
+        let mut q = Sql::dynamic(sql_id!("garmin.list_ids_for_prune"), sql).query();
         for b in binds {
             q = q.bind(*b);
         }
@@ -85,7 +100,15 @@ impl RawDb {
     /// complete listing did not name.
     pub async fn prune_items(&self, kind: &str, keep: &HashSet<&str>) -> Result<usize> {
         let gone = self
-            .ids_not_in("garmin_items", "kind = ?", &[kind], keep)
+            .ids_not_in(
+                "garmin_items",
+                Filter::By {
+                    index: "garmin_items_by_kind",
+                    predicate: "kind = ?",
+                },
+                &[kind],
+                keep,
+            )
             .await?;
         self.delete_ids("garmin_items", &gone).await?;
         Ok(gone.len())
@@ -94,7 +117,7 @@ impl RawDb {
     /// Delete the devices the registration listing no longer names.
     pub async fn prune_devices(&self, keep: &HashSet<&str>) -> Result<usize> {
         let gone = self
-            .ids_not_in("garmin_devices", "1 = 1", &[], keep)
+            .ids_not_in("garmin_devices", Filter::All, &[], keep)
             .await?;
         self.delete_ids("garmin_devices", &gone).await?;
         Ok(gone.len())
@@ -112,7 +135,10 @@ impl RawDb {
         let gone = self
             .ids_not_in(
                 "garmin_weigh_ins",
-                "calendar_date >= ? AND calendar_date <= ?",
+                Filter::By {
+                    index: "garmin_weigh_ins_by_date",
+                    predicate: "calendar_date >= ? AND calendar_date <= ?",
+                },
                 &[start, end],
                 keep,
             )
@@ -138,7 +164,10 @@ impl RawDb {
                     rows.iter().map(|r| r.id_and_payload.id.as_str()).collect();
                 self.ids_not_in(
                     "garmin_activities",
-                    "start_time_gmt >= ?",
+                    Filter::By {
+                        index: "garmin_activities_by_start",
+                        predicate: "start_time_gmt >= ?",
+                    },
                     &[&e.prune_from],
                     &keep,
                 )

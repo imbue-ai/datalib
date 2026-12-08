@@ -13,7 +13,7 @@
 
 use anyhow::{Context, Result};
 use datalib_etl::blob_cas::CasEdgeRow;
-use datalib_etl::doltlite_raw::Migration;
+use datalib_etl::doltlite_raw::{self as dr, Migration};
 use datalib_etl_macros::CasEdgeRow;
 use datalib_sql::{sql, sql_id, Sql};
 use sqlx::SqliteConnection;
@@ -28,9 +28,10 @@ use sqlx::SqliteConnection;
 /// `Media/` prefix that msgstore puts on `message_media.file_path`. The
 /// shipped join is `wa_media_files.relative_path = message_media.file_path`
 /// and it only matches because both sides are anchored there. `folder` is
-/// the directory the file sits in, the owning column every edge table has.
+/// the directory the file sits in, the owning column every edge table
+/// has; nothing looks a file up by it, so it has no index.
 #[derive(Debug, Clone, CasEdgeRow)]
-#[cas_edge_row(table = "wa_media_files")]
+#[cas_edge_row(table = "wa_media_files", owning_index = false)]
 pub struct WaMediaFileRow {
     pub id: String,
     pub folder: String,
@@ -95,10 +96,23 @@ pub fn full_ddl() -> Vec<String> {
 
 /// The raw store's migration ladder (etl/README.md §"The migration
 /// ladder").
-pub const LADDER: &[Migration] = &[Migration {
-    version: 1,
-    name: "wa_media_files becomes an edge table keyed by path",
-    apply: |conn| Box::pin(media_files_become_edges(conn)),
+pub const LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "wa_media_files becomes an edge table keyed by path",
+        apply: |conn| Box::pin(media_files_become_edges(conn)),
+    },
+    Migration {
+        version: 2,
+        name: "the indexes no statement reads are dropped",
+        apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
+    },
+];
+
+/// Rung 2.
+const UNREAD_INDEXES: [dr::Statement; 1] = [dr::Statement {
+    what: "dropping wa_media_files_by_folder",
+    sql: "DROP INDEX IF EXISTS wa_media_files_by_folder",
 }];
 
 /// `wa_media_files` was `(blake3, relative_path, size_bytes, mime_type)`,

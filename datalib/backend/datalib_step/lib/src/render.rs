@@ -1235,8 +1235,8 @@ fn fetch_problem_entities(raw_db: &Path, commit: Option<&str>) -> Result<Vec<Str
     let result = blocking(async {
         sql!(
             "datalib_step.render.list_fetch_problem_entities",
-            "SELECT DISTINCT scope_key FROM problems WHERE stage = ? AND scope_kind = ? \
-             ORDER BY scope_key"
+            "SELECT DISTINCT scope_key FROM problems INDEXED BY problems_by_scope \
+             WHERE stage = ? AND scope_kind = ? ORDER BY scope_key"
         )
         .query_scalar::<String>()
         .bind(Stage::Fetch.as_str())
