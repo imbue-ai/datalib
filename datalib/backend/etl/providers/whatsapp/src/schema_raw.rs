@@ -15,6 +15,7 @@ use anyhow::{Context, Result};
 use datalib_etl::blob_cas::CasEdgeRow;
 use datalib_etl::doltlite_raw::{self as dr, Migration};
 use datalib_etl_macros::CasEdgeRow;
+use datalib_etl_sqlite_mirror::MirrorIndex;
 use datalib_sql::{sql, sql_id, Sql};
 use sqlx::SqliteConnection;
 
@@ -94,6 +95,23 @@ pub fn full_ddl() -> Vec<String> {
     out
 }
 
+/// The indexes the render reads msgstore's tables by, beyond their keys:
+/// a chat's messages, and a message's reactions. The mirror copies no
+/// index of the phone's, so it makes these each time it fills a table
+/// (`MirrorOptions::indexes`).
+pub const MSGSTORE_INDEXES: &[MirrorIndex] = &[
+    MirrorIndex {
+        name: "message_by_chat_row_id",
+        table: "message",
+        columns: &["chat_row_id"],
+    },
+    MirrorIndex {
+        name: "message_add_on_by_parent",
+        table: "message_add_on",
+        columns: &["parent_message_row_id"],
+    },
+];
+
 /// The raw store's migration ladder (etl/README.md §"The migration
 /// ladder").
 pub const LADDER: &[Migration] = &[
@@ -106,6 +124,16 @@ pub const LADDER: &[Migration] = &[
         version: 2,
         name: "the indexes no statement reads are dropped",
         apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
+    },
+    Migration {
+        version: 3,
+        name: "the indexes the render reads msgstore's tables by are made",
+        apply: |conn| {
+            Box::pin(datalib_etl_sqlite_mirror::create_indexes(
+                conn,
+                MSGSTORE_INDEXES,
+            ))
+        },
     },
 ];
 

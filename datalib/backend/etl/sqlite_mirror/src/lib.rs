@@ -18,7 +18,7 @@ pub mod plan;
 
 pub use ingest::{fetch, FetchOptions};
 pub use mirror::{
-    open_mirror, open_sqlite, run, run_or_report, snapshot, MirrorOptions, MirrorStats,
-    NothingToMirror, Snapshot, TableCollides,
+    create_indexes, open_mirror, open_sqlite, run, run_or_report, snapshot, MirrorIndex,
+    MirrorOptions, MirrorStats, NothingToMirror, Snapshot, TableCollides,
 };
 pub use plan::{KeyOrigin, TableKind};

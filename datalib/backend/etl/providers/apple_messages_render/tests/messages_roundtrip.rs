@@ -16,7 +16,8 @@ use datalib_etl_apple_messages::processor::mirror_options;
 use datalib_etl_apple_messages_config::AppleMessagesConfig;
 use datalib_etl_apple_messages_render::render::{chat_uuid, render, Dropped, Rendered};
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::inputs::RawRange;
+use datalib_etl_render::inputs::{RawRange, RenderUnit};
+use datalib_etl_render::pages::PageSize;
 use datalib_etl_render::section::join;
 use datalib_etl_sqlite_mirror::mirror;
 use datalib_schema::edges::EdgeKind;
@@ -83,6 +84,14 @@ impl Fixture {
     /// One render pass: the documents it emitted, the chats it named
     /// with nothing (gone), and what it consumed and dropped.
     async fn render(&self, cursor: Option<&str>) -> (Vec<RenderedDocument>, Vec<String>, Rendered) {
+        self.render_in_pages(cursor, PageSize::DEFAULT).await
+    }
+
+    async fn render_in_pages(
+        &self,
+        cursor: Option<&str>,
+        size: PageSize,
+    ) -> (Vec<RenderedDocument>, Vec<String>, Rendered) {
         let (raw, cursor) = (self.raw.clone(), cursor.map(str::to_string));
         tokio::task::spawn_blocking(move || {
             let stale = HashSet::new();
@@ -92,22 +101,29 @@ impl Fixture {
                 stale: Some(&stale),
             };
             let mut docs = Vec::new();
-            let mut on_doc = |md: RenderedDocument| {
-                docs.push(md);
-                Ok(())
-            };
-            let rendered =
-                render(&raw, "messages", &Progress::noop(), range, &mut on_doc).expect("render");
-            let written: HashSet<&str> = rendered
-                .outcome
-                .render_units
+            let mut units: Vec<RenderUnit> = Vec::new();
+            let rendered = render(
+                &raw,
+                "messages",
+                &Progress::noop(),
+                range,
+                size,
+                &mut |md: RenderedDocument| {
+                    docs.push(md);
+                    Ok(())
+                },
+                &mut |page: &[RenderUnit]| {
+                    units.extend_from_slice(page);
+                    Ok(())
+                },
+            )
+            .expect("render");
+            let written: HashSet<&str> = units
                 .iter()
                 .filter(|b| !b.inputs.is_empty())
                 .map(|b| b.key.as_str())
                 .collect();
-            let gone: Vec<String> = rendered
-                .outcome
-                .render_units
+            let gone: Vec<String> = units
                 .iter()
                 .filter(|b| b.inputs.is_empty() && !written.contains(b.key.as_str()))
                 .map(|b| b.key.clone())
@@ -116,6 +132,17 @@ impl Fixture {
         })
         .await
         .expect("render joined")
+    }
+
+    /// The `ROWID`s of `chat.db`'s rows that `sql` selects.
+    async fn ids(&self, sql: &'static str) -> Result<Vec<i64>> {
+        let pool = mirror::open_sqlite(&self.db, false).await?;
+        let rows: Vec<i64> = Sql::dynamic(test_sql_id!(), sql)
+            .query_scalar()
+            .fetch_all(&pool)
+            .await?;
+        pool.close().await;
+        Ok(rows)
     }
 }
 
@@ -163,7 +190,7 @@ async fn bodies_tapbacks_and_attachments_render() -> Result<()> {
 
     let (docs, gone, rendered) = fx.render(None).await;
     assert!(gone.is_empty());
-    assert_eq!(rendered.outcome.new_head.as_deref(), Some(first.as_str()));
+    assert_eq!(rendered.new_head.as_deref(), Some(first.as_str()));
     assert_eq!(
         rendered.dropped,
         vec![],
@@ -341,7 +368,7 @@ async fn a_second_run_renders_only_what_moved() -> Result<()> {
     .await?;
     let second = fx.ingest().await?.expect("a new message commits");
     let (docs, gone, rendered) = fx.render(Some(&first)).await;
-    assert_eq!(rendered.outcome.new_head.as_deref(), Some(second.as_str()));
+    assert_eq!(rendered.new_head.as_deref(), Some(second.as_str()));
     assert!(gone.is_empty());
     assert_eq!(
         docs.len(),
@@ -389,7 +416,7 @@ async fn a_store_the_mirror_never_filled_renders_nothing() -> Result<()> {
 
     let (docs, gone, rendered) = fx.render(None).await;
     assert!(docs.is_empty() && gone.is_empty(), "{docs:?} {gone:?}");
-    assert_eq!(rendered.outcome.new_head, None);
+    assert_eq!(rendered.new_head, None);
 
     fx.ingest().await?.expect("first ingest commits");
     let (docs, _, _) = fx.render(None).await;
@@ -402,21 +429,11 @@ async fn a_store_the_mirror_never_filled_renders_nothing() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_message_in_no_chat_is_reported() -> Result<()> {
     let fx = Fixture::new();
-    let ids = |sql: &'static str| {
-        let db = fx.db.clone();
-        async move {
-            let pool = mirror::open_sqlite(&db, false).await?;
-            let rows: Vec<i64> = Sql::dynamic(test_sql_id!(), sql)
-                .query_scalar()
-                .fetch_all(&pool)
-                .await?;
-            pool.close().await;
-            anyhow::Ok(rows)
-        }
-    };
-    let joins = ids("SELECT message_id FROM chat_message_join ORDER BY message_id").await?;
+    let joins = fx
+        .ids("SELECT message_id FROM chat_message_join ORDER BY message_id")
+        .await?;
     let (unjoined, misjoined) = (joins[0], joins[1]);
-    let no_such_chat = ids("SELECT max(ROWID) + 100 FROM chat").await?[0];
+    let no_such_chat = fx.ids("SELECT max(ROWID) + 100 FROM chat").await?[0];
     fx.edit(&[
         // chat.db declares the join's foreign key; only a damaged copy
         // gets past it.
@@ -511,5 +528,87 @@ async fn an_inline_reply_is_a_reply_edge_to_its_threads_first_message() -> Resul
         "{:?}",
         doc.edges
     );
+    Ok(())
+}
+
+const BRIDGE_MESSAGES: &str = "SELECT message_id FROM chat_message_join WHERE chat_id = 2";
+
+/// A pass that re-renders one chat reads that chat's messages and no
+/// other's, so what it holds follows what changed rather than the whole
+/// database. Reading every message and then narrowing, as the render
+/// once did, reads Riker's too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_narrowed_pass_reads_only_the_messages_of_the_chats_it_renders() -> Result<()> {
+    let fx = Fixture::new();
+    let first = fx.ingest().await?.expect("first ingest commits");
+    fx.edit(&["UPDATE message SET is_read = 0 WHERE ROWID = 5"])
+        .await?;
+    fx.ingest().await?.expect("a read flag commits");
+    let bridge = fx.ids(BRIDGE_MESSAGES).await?.len() as u64;
+    let all = fx.ids("SELECT ROWID FROM message").await?.len() as u64;
+    assert!(bridge > 0 && bridge < all, "{bridge} of {all}");
+
+    let recording = datalib_sql_work::record_under(&fx.raw);
+    let (docs, _, _) = fx.render(Some(&first)).await;
+    let ran = recording.take();
+    assert_eq!(docs.len(), 1, "only the bridge crew's chat moved");
+    let bodies_read: u64 = ran
+        .iter()
+        .filter(|r| r.sql.contains("attributedBody"))
+        .map(|r| r.work.rows)
+        .sum();
+    assert_eq!(bodies_read, bridge, "{ran:#?}");
+    Ok(())
+}
+
+/// Each document by its uuid, with everything it holds.
+fn by_document(docs: &[RenderedDocument]) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = docs
+        .iter()
+        .map(|d| (d.document_uuid.clone(), format!("{:?}", d)))
+        .collect();
+    out.sort();
+    out
+}
+
+/// Rendered a chat a page, the documents are the ones a single page
+/// renders.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_a_page_renders_what_one_page_does() -> Result<()> {
+    let fx = Fixture::new();
+    fx.ingest().await?.expect("first ingest commits");
+    let (whole, _, _) = fx.render(None).await;
+    let one_chat = PageSize {
+        render_units: 1,
+        ..PageSize::DEFAULT
+    };
+    let (paged, _, _) = fx.render_in_pages(None, one_chat).await;
+    assert_eq!(whole.len(), 2);
+    assert_eq!(by_document(&paged), by_document(&whole));
+    Ok(())
+}
+
+/// A message a damaged `chat.db` joins to two chats is the later chat's,
+/// once, even when the two are on different pages: one item cannot be in
+/// two documents.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_in_two_chats_renders_once_in_the_later() -> Result<()> {
+    const READY: &str = "Captain, the away team is ready.";
+    let fx = Fixture::new();
+    fx.edit(&[
+        "INSERT INTO chat_message_join (chat_id, message_id, message_date) VALUES (2, 1, 0)",
+    ])
+    .await?;
+    fx.ingest().await?.expect("first ingest commits");
+    let one_chat = PageSize {
+        render_units: 1,
+        ..PageSize::DEFAULT
+    };
+    for size in [PageSize::DEFAULT, one_chat] {
+        let (docs, _, rendered) = fx.render_in_pages(None, size).await;
+        assert_eq!(rendered.dropped, vec![]);
+        assert!(!pages(&docs, RIKER).contains(READY), "{size:?}");
+        assert!(pages(&docs, BRIDGE).contains(READY), "{size:?}");
+    }
     Ok(())
 }

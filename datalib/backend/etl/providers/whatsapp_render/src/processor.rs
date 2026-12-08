@@ -44,13 +44,20 @@ impl SourceRender for WhatsappRender {
     }
 
     async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
-        use crate::render::{parse, render_all};
-        let parsed = parse(raw_path, ctx.name, ctx.raw_range())
-            .with_context(|| format!("whatsapp parse {}", raw_path.display()))?;
-        let Some(parsed) = parsed else {
+        let rendered = crate::render::render(
+            raw_path,
+            ctx.name,
+            ctx.progress,
+            ctx.raw_range(),
+            ctx.page_size,
+            &mut |md| ctx.emit_doc(md),
+            &mut |units| ctx.declare_render_units(units),
+        )
+        .with_context(|| format!("whatsapp render {}", raw_path.display()))?;
+        let Some(rendered) = rendered else {
             return Ok("no msgstore mirrored yet".into());
         };
-        let dropped: Vec<ProblemRow> = parsed
+        let dropped: Vec<ProblemRow> = rendered
             .dropped
             .iter()
             .map(|d| {
@@ -79,21 +86,12 @@ impl SourceRender for WhatsappRender {
                 render_version: self.render_version(),
             },
             &people_profile(),
-            || Ok(directory(ctx.name, &parsed.people)),
+            || Ok(directory(ctx.name, &rendered.people)),
         )?;
-        let mut on_doc = |md| ctx.emit_doc(md);
-        let (consumed, render_units) = render_all(
-            &parsed.chats,
-            &parsed.commit,
-            raw_path,
-            ctx.name,
-            ctx.progress,
-            ctx.raw_range(),
-            ctx.page_size.bytes,
-            &mut on_doc,
-        )
-        .context("whatsapp render_all")?;
-        ctx.finish(&render_units, consumed.as_deref())?;
-        Ok("rendered".into())
+        ctx.consumed(&rendered.new_head);
+        Ok(format!(
+            "rendered={} skipped={}",
+            rendered.rendered, rendered.skipped
+        ))
     }
 }

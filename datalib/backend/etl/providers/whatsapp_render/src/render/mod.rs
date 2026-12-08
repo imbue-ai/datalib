@@ -11,5 +11,4 @@ pub mod people;
 #[allow(clippy::module_inception)]
 pub mod render;
 
-pub use parse::parse;
-pub use render::{render_all, RENDER_VERSION};
+pub use render::{render, Rendered, RENDER_VERSION};
