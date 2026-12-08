@@ -74,5 +74,12 @@ pub fn insert_head<T: BulkUpsertable>() -> (String, usize) {
 /// per column the row struct declares, for [`BulkUpsertable::bind_into`].
 pub fn insert_sql<T: BulkUpsertable>() -> String {
     let (head, n) = insert_head::<T>();
-    format!("{head} VALUES ({})", vec!["?"; n].join(", "))
+    let mut placeholders = String::with_capacity(n * 3);
+    for i in 0..n {
+        if i > 0 {
+            placeholders.push_str(", ");
+        }
+        placeholders.push('?');
+    }
+    format!("{head} VALUES ({placeholders})")
 }
