@@ -60,6 +60,10 @@ invocation is a local event with no upstream identity.
 `payload` is content and stays on the object table. `fetched_at_utc`,
 `attempt_count`, `last_attempt_at_utc`, `last_error`, `volatile_payload`
 and `tz_offset` go in `<table>_bookkeeping` (see `bookkeeping_ddl_for`).
+`attempt_count` counts the syncs that tried a record, not the writes:
+a write adds one only when the sidecar's `last_attempt_at_utc` is not
+already this sync's now, so a fetch whose content, held version and
+loss are three writes counts once (`attempt_count_after`).
 A failed attempt is also a row in the store's `problems` table (next
 section), keyed `<table>:<id>`, an error when the record has never
 fetched and a warning when an earlier fetch left a copy; a successful
