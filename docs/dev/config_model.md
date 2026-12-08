@@ -225,6 +225,10 @@ package's programs by its path under the data root, in its `command`;
   cores (`datalib_step/lib/src/embed_images.rs`). What it reads:
   1. **A `lightroom` source:** one preview of each photo, the smallest
      Lightroom drew at least 1,024 px long, turned as Lightroom shows it.
+     **An `apple_photos` source:** the largest JPEG Photos drew of each
+     photo in the library its render's `library_path` names, the photo
+     as Photos shows it (about 1,000 px long) where Photos drew one,
+     else its small picture of the original (about 500 px).
   2. **A `markdown` source, an `email` source, or a chat source whose
      messages carry files** (`beeper`, `chatgpt`, `claude`,
      `claude_code`, `codex`, `discord`, `facebook`, `google_takeout`,
@@ -234,7 +238,7 @@ package's programs by its path under the data root, in its `command`;
      is read out of the stored message it is a part of. One no longer
      than 128 pixels on its long side (an icon, a custom emoji, a
      tracking pixel) is left out.
-  A photo with no preview, an image the blob store does not hold, and
+  A photo with no picture, an image the blob store does not hold, and
   one the model cannot read are each a problem on its document.
 - The search is the exception to "a step writes its own tree": each
   source's `embed` writes its chunks and their vectors, and each

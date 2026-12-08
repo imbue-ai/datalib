@@ -1502,13 +1502,15 @@ export function setSearchSteps(text: string, group: string, asked: SearchIndexin
 }
 
 /// The source types whose pictures an `embed_images` step reads: a
-/// Lightroom catalog's previews, and the images a chat source's messages,
+/// Lightroom catalog's previews, the JPEGs an Apple Photos library drew of
+/// its photos, and the images a chat source's messages,
 /// a Markdown folder's notes or a mailbox's emails carry in their blob
 /// store. Mirrors
 /// `datalib_step_lib::embed_images` and the renders that fill
 /// `row_images`; hand-kept in step with them.
 export const PICTURE_TYPES = [
   "lightroom",
+  "apple_photos",
   "markdown",
   "beeper",
   "chatgpt",

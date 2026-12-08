@@ -268,7 +268,10 @@ async fn each_photo_is_embedded_once_per_render() {
         ),
         (6, 2, 1, 2)
     );
-    assert_eq!(done.unreachable, [gone.display().to_string()]);
+    assert_eq!(
+        done.unreachable,
+        [Unreachable::Catalog(gone.display().to_string())]
+    );
     let held = filed(root.path()).await;
     assert_eq!(held.len(), 5, "nothing filed for the unreachable catalog");
     assert_eq!(
@@ -558,7 +561,7 @@ fn lightroom(node: &str, catalog: Option<&str>, image: i64) -> Listed {
         node_uuid: node.into(),
         picture: OWN_PICTURE.into(),
         document_uuid: format!("doc-of-{node}"),
-        at: Where::Lightroom(Pictures::Lightroom {
+        at: Where::Photo(Pictures::Lightroom {
             catalog: catalog.map(str::to_string),
             image_id_local: image,
             file_uuid: file_uuid(1),
@@ -583,6 +586,19 @@ fn render_of(edges: &[i64], orientation: Option<&str>) -> Render {
     }
 }
 
+fn apple(node: &str, library: Option<&str>, uuid: &str) -> Listed {
+    Listed {
+        node_uuid: node.into(),
+        picture: OWN_PICTURE.into(),
+        document_uuid: format!("doc-of-{node}"),
+        at: Where::Photo(Pictures::ApplePhotos {
+            library: library.map(str::to_string),
+            directory: "1".into(),
+            uuid: uuid.into(),
+        }),
+    }
+}
+
 /// A picture as `picture_of` says it is: its words, or why there is none.
 fn said(picture: Option<Picture>) -> Option<Result<String, String>> {
     picture.map(|p| match p {
@@ -592,9 +608,22 @@ fn said(picture: Option<Picture>) -> Option<Result<String, String>> {
 }
 
 /// Guards the size read (the smallest preview the model loses nothing
-/// to), Lightroom's turn, and each reason a photo has no picture.
+/// to), Lightroom's turn, what says a picture Photos drew changed, and
+/// each reason a photo has no picture.
 #[test]
 fn a_listed_picture_is_what_its_reader_finds_now() {
+    let shown = PathBuf::from("/P/Tng.photoslibrary/resources/derivatives/1/A1_1_105_c.jpeg");
+    let drawn = HashMap::from([(
+        "/P/Tng.photoslibrary".to_string(),
+        HashMap::from([(
+            "A1".to_string(),
+            OnDisk {
+                path: shown,
+                len: 5000,
+                modified_ns: 7,
+            },
+        )]),
+    )]);
     let renders: Renders = HashMap::from([(
         "/Ship Log.lrcat".to_string(),
         HashMap::from([
@@ -604,7 +633,13 @@ fn a_listed_picture_is_what_its_reader_finds_now() {
             (4, render_of(&[1512], Some("ZZ"))),
         ]),
     )]);
+    let found = Found {
+        renders,
+        drawn,
+        unreachable: Vec::new(),
+    };
     let here = Some("/Ship Log.lrcat");
+    let library = Some("/P/Tng.photoslibrary");
     let words = |edge: i64, turn: u16| {
         Ok(format!(
             "lightroom:{}-{}-{edge}-{turn}",
@@ -612,7 +647,7 @@ fn a_listed_picture_is_what_its_reader_finds_now() {
             digest(1, 0)
         ))
     };
-    let cases: [(Listed, Option<Result<String, String>>); 8] = [
+    let cases: [(Listed, Option<Result<String, String>>); 12] = [
         (lightroom("a", here, 1), Some(words(1512, 6))),
         (lightroom("b", here, 2), Some(words(320, 1))),
         (
@@ -635,14 +670,30 @@ fn a_listed_picture_is_what_its_reader_finds_now() {
         ),
         (lightroom("g", Some("/not plugged in.lrcat"), 1), None),
         (carried("m", "ab"), Some(Ok("blob:ab".into()))),
+        (
+            apple("h", library, "A1"),
+            Some(Ok("apple_photos:A1_1_105_c.jpeg-5000-7".into())),
+        ),
+        (
+            apple("i", library, "A2"),
+            Some(Err(
+                "Photos has drawn no picture of it in /P/Tng.photoslibrary/resources/derivatives"
+                    .into(),
+            )),
+        ),
+        (
+            apple("j", None, "A1"),
+            Some(Err(
+                "the render step was not told where the Photos library is (`library_path`)".into(),
+            )),
+        ),
+        (
+            apple("k", Some("/not plugged in.photoslibrary"), "A1"),
+            None,
+        ),
     ];
     for (item, want) in cases {
-        assert_eq!(
-            said(picture_of(&item, &renders)),
-            want,
-            "{}",
-            item.node_uuid
-        );
+        assert_eq!(said(picture_of(&item, &found)), want, "{}", item.node_uuid);
     }
 }
 
@@ -678,7 +729,7 @@ fn a_run_reads_only_what_changed_and_drops_what_went() {
     ]
     .into();
 
-    let plan = plan(&listed, &filed, &Renders::new());
+    let plan = plan(&listed, &filed, &Found::default());
     assert_eq!(plan.gone, [went.key()]);
     let unreadable: Vec<(PictureKey, String)> = plan
         .unreadable
@@ -758,6 +809,24 @@ fn a_preview_not_on_disk_is_filed_under_its_render() {
             render: "lightroom:x".into(),
         }
     );
+}
+
+/// A picture Photos drew is turned as its EXIF says; one gone since it
+/// was found is filed as no picture, so the next run looks again.
+#[test]
+fn a_picture_photos_drew_is_read_turned_or_looked_for_again() {
+    let jpeg = turned_jpeg(6, 600);
+    let path = Path::new("/P/1/A1_1_105_c.jpeg");
+    assert_eq!(
+        drawn_read("apple_photos:x".into(), path, Ok(jpeg.clone())),
+        Read::Bytes(Bytes::new("apple_photos:x".into(), jpeg, 6))
+    );
+    let gone = std::io::Error::from(std::io::ErrorKind::NotFound);
+    let Read::Unread { why, render } = drawn_read("apple_photos:x".into(), path, Err(gone)) else {
+        panic!("a file that is gone is not read");
+    };
+    assert_eq!(render, NO_PICTURE);
+    assert!(why.starts_with("read /P/1/A1_1_105_c.jpeg: "), "{why}");
 }
 
 /// Guards the EXIF read against a tag outside 1..=8, which the model
@@ -904,11 +973,16 @@ fn each_picture_not_embedded_is_its_own_problem() {
     .map(|f| (f.key(), f))
     .collect();
 
-    let identity: Vec<(String, Option<String>, Option<String>, Reason)> =
-        problems(&filed, &["/not plugged in.lrcat".to_string()])
-            .into_iter()
-            .map(|p| (p.scope_key, p.item_uuid, p.field, p.reason))
-            .collect();
+    let identity: Vec<(String, Option<String>, Option<String>, Reason)> = problems(
+        &filed,
+        &[
+            Unreachable::Catalog("/not plugged in.lrcat".into()),
+            Unreachable::Library("/not plugged in.photoslibrary".into()),
+        ],
+    )
+    .into_iter()
+    .map(|p| (p.scope_key, p.item_uuid, p.field, p.reason))
+    .collect();
     let some = |s: &str| Some(s.to_string());
     assert_eq!(
         identity,
@@ -918,6 +992,12 @@ fn each_picture_not_embedded_is_its_own_problem() {
             ("doc-of-p1".into(), None, None, Reason::NotDecoded),
             (
                 "listing:previews of /not plugged in.lrcat".into(),
+                None,
+                None,
+                Reason::NoPicture
+            ),
+            (
+                "listing:pictures of /not plugged in.photoslibrary".into(),
                 None,
                 None,
                 Reason::NoPicture

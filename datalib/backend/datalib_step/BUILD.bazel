@@ -237,6 +237,8 @@ rust_test(
     data = glob(["tests/step_tests/snapshots/*.snap"], allow_empty = True) + [
         ":datalib_step",
         "//datalib/backend/dag:datalib_pipeline_bin",
+        "//datalib/backend/etl/providers/apple_photos:tng_library",
+        "//datalib/backend/etl/providers/apple_photos:tng_library/Tng.photoslibrary/database/Photos.sqlite",
         "//datalib/backend/etl/providers/calendar:split_fixture",
         "//datalib/backend/etl/providers/sms_backup_restore:tng_fixture",
         "//datalib/backend/etl/sqlite_mirror:tng_catalog",
@@ -250,6 +252,7 @@ rust_test(
     ],
     edition = "2021",
     env = {
+        "APPLE_PHOTOS_TNG_DB": "$(rootpath //datalib/backend/etl/providers/apple_photos:tng_library/Tng.photoslibrary/database/Photos.sqlite)",
         "CALENDAR_SPLIT_FIXTURE_DIR": "datalib/backend/etl/providers/calendar/tests/fixtures/calendar_split_tng",
         "DATALIB_PIPELINE_BIN": "$(rootpath //datalib/backend/dag:datalib_pipeline_bin)",
         "DATALIB_STEP_BIN": "$(rootpath :datalib_step)",
@@ -264,6 +267,7 @@ rust_test(
         "SMS_FIXTURE_DIR": "datalib/backend/etl/providers/sms_backup_restore/tests/fixtures/sms_backup_restore_tng",
     },
     deps = [
+        "//datalib/backend/datalib_step/lib:datalib_step_lib",
         "//datalib/backend/embedder:datalib_embedder",
         "//datalib/backend/etl/providers/calendar:datalib_etl_calendar",
         "//datalib/backend/etl/providers/file_inventory:datalib_etl_file_inventory",
@@ -274,6 +278,7 @@ rust_test(
         "//datalib/backend/runtime:datalib_runtime",
         "//datalib/backend/search_index:datalib_search_index",
         "//datalib/backend/sql:datalib_sql",
+        "@datalib_crates//:anyhow",
         "@datalib_crates//:flate2",
         "@datalib_crates//:insta",
         "@datalib_crates//:rustix",

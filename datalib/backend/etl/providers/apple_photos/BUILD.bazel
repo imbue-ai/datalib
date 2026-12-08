@@ -1,13 +1,20 @@
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 
 # A small, Photos-shaped library fixture: a `.photoslibrary` bundle with
-# only its `database/Photos.sqlite`, minted by Python for the reasons
-# //datalib/backend/etl/sqlite_mirror:tng_catalog gives (a Rust tool here
-# cannot produce a plain SQLite file).
+# its `database/Photos.sqlite` and three of the JPEGs Photos draws, minted
+# by Python for the reasons //datalib/backend/etl/sqlite_mirror:tng_catalog
+# gives (a Rust tool here cannot produce a plain SQLite file). A test
+# names the database by its own label, `:tng_library/Tng.photoslibrary/
+# database/Photos.sqlite`.
 genrule(
     name = "tng_library",
-    outs = ["tng_library/Tng.photoslibrary/database/Photos.sqlite"],
-    cmd = "$(execpath //tests/fixtures:make_apple_photos_library) $@",
+    outs = [
+        "tng_library/Tng.photoslibrary/database/Photos.sqlite",
+        "tng_library/Tng.photoslibrary/resources/derivatives/1/1A2B3C4D-0001-4000-8000-000000000001_1_105_c.jpeg",
+        "tng_library/Tng.photoslibrary/resources/derivatives/masters/1/1A2B3C4D-0001-4000-8000-000000000001_4_5005_c.jpeg",
+        "tng_library/Tng.photoslibrary/resources/derivatives/masters/1/1A2B3C4D-0002-4000-8000-000000000002_4_5005_c.jpeg",
+    ],
+    cmd = "$(execpath //tests/fixtures:make_apple_photos_library) $(location tng_library/Tng.photoslibrary/database/Photos.sqlite)",
     tools = ["//tests/fixtures:make_apple_photos_library"],
     visibility = ["//datalib:__subpackages__"],
 )
@@ -42,10 +49,13 @@ rust_test(
     size = "small",
     srcs = ["tests/photos_roundtrip.rs"],
     crate_name = "photos_roundtrip",
-    data = [":tng_library"],
+    data = [
+        ":tng_library",
+        ":tng_library/Tng.photoslibrary/database/Photos.sqlite",
+    ],
     edition = "2021",
     env = {
-        "APPLE_PHOTOS_TNG_DB": "$(rootpath :tng_library)",
+        "APPLE_PHOTOS_TNG_DB": "$(rootpath :tng_library/Tng.photoslibrary/database/Photos.sqlite)",
     },
     deps = [
         ":datalib_etl_apple_photos",

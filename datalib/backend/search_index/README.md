@@ -149,7 +149,8 @@ page reaches its `In:` line when the page itself next changes.
 
 **A picture is embedded as an image, by the node it is of.** A
 source's `embed_images` step reads the pictures the grid index lists
-for it: a Lightroom photo's preview (`source_photos`), or an image a
+for it: a Lightroom photo's preview or the JPEG an Apple Photos
+library drew of a photo (`source_photos`), or an image a
 message, an email or a note carries (`row_images`, read from the
 source's blob store, an email's out of the stored message). It hands the model each one's bytes and how to turn them, and
 keeps the vector under the blake3 of those bytes and that turn, in the
@@ -159,7 +160,8 @@ image is scaled to). `search_images` files each picture by its node and
 which of the node's pictures it is (`picture`: `""` for a photo, which
 is its own one picture, else the blob's blake3), with the document it
 is in, the words its reader used for what it read (for Lightroom, the
-render, its size and its turn; for a blob, its hash), and either that
+render, its size and its turn; for Apple Photos, the file's name, size
+and modification time; for a blob, its hash), and either that
 hash or why the model did not take it. A picture whose words have not
 changed is not read again; the same bytes under two nodes are embedded
 once. A picture is not cut into chunks: one picture, one vector. A

@@ -84,7 +84,9 @@ impl Function {
             Function::EmbedImages => {
                 "Embed a source's pictures for search by meaning, in the space its text is \
                  embedded in: a Lightroom source's photos, each read from the preview \
-                 Lightroom drew of it, and the images its messages, notes or emails carry, each \
+                 Lightroom drew of it; an Apple Photos source's, each read from the JPEG \
+                 Photos drew of it in the library its render's `library_path` names; and \
+                 the images its messages, notes or emails carry, each \
                  read from its blob store or the stored email it is a part of, those no longer \
                  than 128 pixels on their long side left out. Slower than `embed`, about \
                  ten seconds a picture on \
