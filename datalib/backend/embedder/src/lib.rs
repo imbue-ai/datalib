@@ -12,6 +12,8 @@ use std::sync::OnceLock;
 
 use anyhow::{bail, Context, Result};
 use datalib_env::DATALIB_EMBED_THREADS;
+pub use datalib_image_decode::DECODES;
+use datalib_image_decode::{Decoded, Rgb, Turned};
 
 mod ffi {
     use std::ffi::c_char;
@@ -100,6 +102,16 @@ mod ffi {
             e: *mut Embedder,
             bytes: *const u8,
             len: usize,
+            orientation: i32,
+            out: *mut f32,
+            err: *mut c_char,
+            err_len: usize,
+        ) -> i32;
+        pub fn dl_embedder_embed_rgb(
+            e: *mut Embedder,
+            rgb: *const u8,
+            nx: u32,
+            ny: u32,
             orientation: i32,
             out: *mut f32,
             err: *mut c_char,
@@ -482,9 +494,20 @@ impl Embedder {
     }
 
     /// The embedding of one encoded image, in the same space as a text's,
-    /// shown turned as EXIF's `orientation` says ([`turn_rgb`]).
+    /// shown turned as EXIF's `orientation` says ([`turn_rgb`]). llama.cpp
+    /// decodes JPEG, PNG, GIF and BMP; `datalib_image_decode` the rest it
+    /// can ([`datalib_image_decode::DECODES`]).
     pub fn embed_image(&mut self, bytes: &[u8], orientation: u16) -> Result<Image> {
         check_orientation(orientation)?;
+        match datalib_image_decode::decode(bytes) {
+            Decoded::NotOurs => self.embed_encoded(bytes, orientation),
+            Decoded::Refused(why) => Ok(Image::NotDecoded { why }),
+            Decoded::Pixels(rgb, Turned::AsStored) => self.embed_rgb(&rgb, orientation),
+            Decoded::Pixels(rgb, Turned::AsShown) => self.embed_rgb(&rgb, 1),
+        }
+    }
+
+    fn embed_encoded(&mut self, bytes: &[u8], orientation: u16) -> Result<Image> {
         let mut out = vec![0f32; self.dim];
         let mut err = [0 as c_char; 256];
         let rc = unsafe {
@@ -506,6 +529,43 @@ impl Embedder {
             }),
             _ => bail!("embed an image of {} bytes: {}", bytes.len(), message(&err)),
         }
+    }
+
+    fn embed_rgb(&mut self, rgb: &Rgb, orientation: u16) -> Result<Image> {
+        if rgb.pixels.len() != 3 * rgb.width as usize * rgb.height as usize {
+            bail!(
+                "{} bytes for {}x{} pixels of three bytes",
+                rgb.pixels.len(),
+                rgb.width,
+                rgb.height
+            );
+        }
+        let mut out = vec![0f32; self.dim];
+        let mut err = [0 as c_char; 256];
+        let rc = unsafe {
+            ffi::dl_embedder_embed_rgb(
+                self.raw.as_ptr(),
+                rgb.pixels.as_ptr(),
+                rgb.width,
+                rgb.height,
+                i32::from(orientation),
+                out.as_mut_ptr(),
+                err.as_mut_ptr(),
+                err.len(),
+            )
+        };
+        if rc <= 0 {
+            bail!(
+                "embed an image of {}x{} pixels: {}",
+                rgb.width,
+                rgb.height,
+                message(&err)
+            );
+        }
+        Ok(Image::Embedded {
+            vector: out,
+            tokens: usize::try_from(rc)?,
+        })
     }
 
     pub fn embed_tokens(&mut self, tokens: &[i32]) -> Result<Vec<f32>> {

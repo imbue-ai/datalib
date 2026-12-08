@@ -120,10 +120,15 @@ PNG and a GIF), rather than by `embedding_facts`.
   `mmproj-embeddinggemma-2-Q8_0.gguf` (`datalib_runtime::models::
   IMAGE_PROJECTOR`, 555 MB) onto the embedder's device; `embed_image`
   then takes an image's encoded bytes. A text embed never loads it.
-- **JPEG, PNG, GIF and BMP are decoded**, by llama.cpp's bundled
-  stb_image. Anything else, WebP, HEIC and AVIF among it, comes back as
-  `Image::NotDecoded`, with nothing run to try (llama.cpp would hand
-  WebP to ffmpeg, which this build leaves out).
+- **JPEG, PNG, GIF and BMP are decoded by llama.cpp's bundled
+  stb_image; WebP, and on a mac HEIC and AVIF, by
+  `datalib_image_decode`** (`DECODES` names them), whose pixels go to
+  the shim's `dl_embedder_embed_rgb`. A WebP gives the vector of its
+  pixels as a BMP, to the bit. Anything else, HEIC and AVIF on Linux
+  among it, comes back as `Image::NotDecoded`, with nothing run to try
+  (llama.cpp would hand WebP to ffmpeg, which this build leaves out).
+  ImageIO turns a HEIC or an AVIF as it is shown, so its orientation is
+  not applied again.
 - **Every image is scaled, up or down, to fill 280 tokens**
   (`datalib_runtime::models::IMAGE_TOKENS`, the reference processor's
   `max_soft_tokens`, which a caller passes to `open_images`), its

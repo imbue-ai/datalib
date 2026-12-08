@@ -20,7 +20,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use datalib_apple_photos_derivatives::drawn;
-use datalib_embedder::{Device, Embedder, Image};
+use datalib_embedder::{Device, Embedder, Image, DECODES};
 use datalib_etl::progress::Progress;
 use datalib_etl::stop::StopFlag;
 use datalib_lightroom_previews::{Previews, Render};
@@ -350,7 +350,10 @@ fn plan<'a>(
             continue;
         };
         let words = picture.words();
-        if filed.get(&item.key()).is_some_and(|f| f.render == words) {
+        if filed
+            .get(&item.key())
+            .is_some_and(|f| f.render == filed_as(&words, &f.embedded))
+        {
             continue;
         }
         match picture {
@@ -463,9 +466,20 @@ fn settle(
                 Err(why.clone())
             }
         };
-        filings.push(filing(item, render.clone(), embedded));
+        let render = filed_as(render, &embedded);
+        filings.push(filing(item, render, embedded));
     }
     (filings, tally)
+}
+
+/// The `render` a picture of `words` is filed under. One the model could
+/// not decode is filed under the formats this build decodes too, so a
+/// build that decodes more reads it again.
+fn filed_as(words: &str, embedded: &Result<String, String>) -> String {
+    match embedded {
+        Err(_) if words != NO_PICTURE => format!("{words} decoders:{DECODES}"),
+        _ => words.to_string(),
+    }
 }
 
 fn filing(item: &Listed, render: String, embedded: Result<String, String>) -> FiledImage {

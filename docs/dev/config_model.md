@@ -238,8 +238,10 @@ package's programs by its path under the data root, in its `command`;
      is read out of the stored message it is a part of. One no longer
      than 128 pixels on its long side (an icon, a custom emoji, a
      tracking pixel) is left out.
-  A photo with no picture, an image the blob store does not hold, and
-  one the model cannot read are each a problem on its document.
+  JPEG, PNG, GIF, BMP and WebP are read everywhere, HEIC and AVIF on a
+  mac only (`datalib/backend/embedder/README.md` §"Images"). A photo
+  with no picture, an image the blob store does not hold, and one the
+  model cannot read are each a problem on its document.
 - The search is the exception to "a step writes its own tree": each
   source's `embed` writes its chunks and their vectors, and each
   `embed_images` its pictures' vectors, to the one inference cache,
