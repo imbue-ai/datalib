@@ -164,13 +164,21 @@ async fn garmin_synth_playback_ingest_roundtrip() {
         1
     );
     assert_eq!(
+        count(&raw, test_sql!("SELECT COUNT(*) FROM sync_scope_state")).await,
+        0,
+        "no walk keeps a cursor"
+    );
+    assert_eq!(
         count(
             &raw,
-            test_sql!("SELECT COUNT(*) FROM sync_scope_state WHERE scope LIKE 'garmin:%'")
+            test_sql!(
+                "SELECT COUNT(*) FROM garmin_kept_values \
+                 WHERE name = 'shared_hash_repair:garmin_activity_files' AND value = 'done'"
+            )
         )
         .await,
         1,
-        "no walk keeps a cursor: only the FIT edges' repair mark"
+        "the FIT edges' repair is recorded as done"
     );
     assert_eq!(
         count(

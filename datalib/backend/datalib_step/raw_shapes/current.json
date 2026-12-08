@@ -363,8 +363,8 @@
     ]
   },
   "garmin": {
-    "schema_hash": "f19ffba6598af2e3d472e9a5ececcc74737dfb4a7a00b26f9c316a94413558fa",
-    "schema_version": 1,
+    "schema_hash": "b585967c265e11348e67f9de1dcb88a9fe7f543b9a6a3fb434a5a590a16092cb",
+    "schema_version": 2,
     "shared_schema_version": 3,
     "sql": [
       "CREATE TABLE coverage(scope TEXT NOT NULL, lo TEXT NOT NULL, hi TEXT NOT NULL, PRIMARY KEY(scope, lo))",
@@ -387,6 +387,7 @@
       "CREATE TABLE garmin_items( id TEXT PRIMARY KEY, payload TEXT NULL, kind TEXT NOT NULL, upstream_id TEXT NOT NULL)",
       "CREATE TABLE garmin_items_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX garmin_items_by_kind ON garmin_items(kind)",
+      "CREATE TABLE garmin_kept_values( name TEXT PRIMARY KEY, value TEXT NOT NULL)",
       "CREATE TABLE garmin_weigh_ins( id TEXT PRIMARY KEY, payload TEXT NULL, calendar_date TEXT NULL, timestamp_gmt INTEGER NULL, weight_g REAL NULL, source_type TEXT NULL)",
       "CREATE TABLE garmin_weigh_ins_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX garmin_weigh_ins_by_date ON garmin_weigh_ins(calendar_date)",

@@ -178,13 +178,73 @@ impl ItemRow {
     }
 }
 
+/// `garmin_kept_values` — what the download works out once and keeps
+/// for good: `default_since`, and `shared_hash_repair:<table>`
+/// ([`super::db::RawDb::repair_shared_file_hashes`]). Not in
+/// `sync_scope_state`, whose rows a schema change deletes as cursors.
+pub const KEPT_VALUES_DDL: &str = "CREATE TABLE IF NOT EXISTS garmin_kept_values (
+    name TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+)";
+
 /// The raw store's migration ladder (etl/README.md §"The migration
 /// ladder").
-pub const LADDER: &[Migration] = &[Migration {
-    version: 1,
-    name: "what a row is held for moves to its bookkeeping sidecar",
-    apply: |conn| Box::pin(held_versions_to_the_sidecar(conn)),
-}];
+pub const LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "what a row is held for moves to its bookkeeping sidecar",
+        apply: |conn| Box::pin(held_versions_to_the_sidecar(conn)),
+    },
+    Migration {
+        version: 2,
+        name: "the default window and the repair record move to garmin_kept_values",
+        apply: |conn| Box::pin(kept_values_out_of_scope_state(conn)),
+    },
+];
+
+/// Rung 2. The table is made here rather than left to the DDL: a table
+/// the DDL adds to a store that has others deletes every
+/// `sync_scope_state` row, these two among them, before they could be
+/// moved.
+async fn kept_values_out_of_scope_state(conn: &mut SqliteConnection) -> Result<()> {
+    Sql::ddl(
+        sql_id!("garmin.migrate.create_kept_values"),
+        KEPT_VALUES_DDL,
+    )
+    .query()
+    .execute(&mut *conn)
+    .await?;
+    let has_scope_state: bool = sql!(
+        "garmin.migrate.has_sync_scope_state",
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master \
+         WHERE type = 'table' AND name = 'sync_scope_state')"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await?;
+    if !has_scope_state {
+        return Ok(());
+    }
+    sql!(
+        "garmin.migrate.copy_kept_values_from_scope_state",
+        "INSERT INTO garmin_kept_values (name, value) \
+         SELECT substr(scope, length('garmin:') + 1), token FROM sync_scope_state \
+         WHERE token IS NOT NULL AND (scope = 'garmin:default_since' \
+            OR scope LIKE 'garmin:shared!_hash!_repair:%' ESCAPE '!')"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await?;
+    sql!(
+        "garmin.migrate.delete_kept_values_from_scope_state",
+        "DELETE FROM sync_scope_state WHERE scope = 'garmin:default_since' \
+            OR scope LIKE 'garmin:shared!_hash!_repair:%' ESCAPE '!'"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
 
 /// The columns an earlier build kept the held version in, by table.
 const HELD_COLUMNS: &[(&str, &str)] = &[
@@ -257,6 +317,7 @@ pub fn full_ddl() -> Vec<String> {
         ACTIVITIES_BY_START_INDEX_DDL.to_string(),
         ActivityDetailRow::ddl(),
         datalib_etl_web::coverage::DDL.to_string(),
+        KEPT_VALUES_DDL.to_string(),
     ];
     out.extend(DailyRow::all_ddl());
     out.extend(ItemRow::all_ddl());
