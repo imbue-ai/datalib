@@ -10,7 +10,8 @@ codebase itself, see [`AGENTS.md`](../AGENTS.md).
 From a shell, **`datalib-step help`** is the map: the steps from an
 empty directory to a first sync, each with its command, then
 `datalib-step help <type>` (what a source mirrors, how it signs in, its
-ingest methods) and `datalib-step help <function>` (what a step does).
+ingest methods, what it cannot see and how to check its copy is
+complete; `--full` adds why, and every raw table's columns) and `datalib-step help <function>` (what a step does).
 `datalib-step help docs` lists every doc compiled in, this one among
 them; a link from one to another prints as the command that prints it.
 Every binary's `--help` ends with examples.

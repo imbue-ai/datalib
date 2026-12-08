@@ -219,7 +219,7 @@ fn every_datalib_step_and_datalib_dag_command_in_the_docs_parses() {
 /// what it is for, and each way it might ask for it lands on the same page.
 #[test]
 fn the_overview_names_every_applet_and_the_contacts_app_can_be_asked_for() {
-    let overview = crate::help::page(&[], &[], "abc123").unwrap();
+    let overview = crate::help::page(&[], crate::help::Detail::Summary, &[], "abc123").unwrap();
     for a in datalib_agent_docs::APPLETS {
         assert!(overview.contains(a.name), "{} is missing", a.name);
     }
@@ -229,7 +229,15 @@ fn the_overview_names_every_applet_and_the_contacts_app_can_be_asked_for() {
         "{overview}"
     );
 
-    let page = |word: &str| crate::help::page(&[word.to_string()], &[], "abc123").unwrap();
+    let page = |word: &str| {
+        crate::help::page(
+            &[word.to_string()],
+            crate::help::Detail::Summary,
+            &[],
+            "abc123",
+        )
+        .unwrap()
+    };
     assert_eq!(page("datalib_contacts"), page("contacts-app"));
     assert_eq!(page("photos"), page("applets"));
     assert!(
@@ -249,7 +257,7 @@ fn every_help_topic_the_docs_name_is_a_page() {
         .collect();
     let is_page = |words: &[String]| {
         matches!(words, [one] if commands.contains(one))
-            || crate::help::page(words, &commands, "abc123").is_ok()
+            || crate::help::page(words, crate::help::Detail::Summary, &commands, "abc123").is_ok()
     };
     let mut named: Vec<(String, Vec<String>)> = Vec::new();
     for d in markdown_docs() {
