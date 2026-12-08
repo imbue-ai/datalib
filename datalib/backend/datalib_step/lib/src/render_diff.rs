@@ -352,13 +352,13 @@ pub fn render_diff_source(
             docs += 1;
             progress.metric("documents_rendered_total", &[], docs as i64);
         }
-        page.write(&store)?;
         let known = known_nodes(&to_side, &from_side);
-        let containers = containers_above(&changed, &emitted, &known)?;
-        store
-            .put_nodes(&containers)
-            .context("store the containers above what changed")?;
-        emitted.extend(containers.iter().map(|n| n.uuid().to_string()));
+        for node in containers_above(&changed, &emitted, &known)? {
+            emitted.insert(node.uuid().to_string());
+            page.push(&store, Emitted::Node(node))?;
+        }
+        page.write(&store)
+            .context("store the documents and the containers above what changed")?;
         // Every render unit either side rendered, with what the `to` side
         // read — the declaration a later run's reverse lookup would use,
         // and what the sweep below keys on.

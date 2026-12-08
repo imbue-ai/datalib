@@ -202,9 +202,11 @@ pub(crate) async fn sync(
 ) {
     let rendered = datalib_etl::layout::render_markdown_root(root, SOURCE);
     let gone: Vec<String> = gone.into_iter().map(String::from).collect();
-    let nodes: Vec<RenderedNode> = nodes
+    let nodes: Vec<datalib_etl_render::processor::Emitted> = nodes
         .into_iter()
-        .map(|n| RenderedNode::new(n, Provider::Slack, "Slack", "workspaces and channels", 1))
+        .map(|n| {
+            RenderedNode::new(n, Provider::Slack, "Slack", "workspaces and channels", 1).into()
+        })
         .collect();
     tokio::task::spawn_blocking(move || {
         let store = IndexedMarkdownStore::open(&rendered).expect("open the render store");

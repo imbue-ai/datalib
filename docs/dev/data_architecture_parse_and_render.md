@@ -216,15 +216,15 @@ somewhere downstream:
   rows, edges and problems are written inside one SQL transaction, so a commit
   landing between two documents — a checkpoint, or the end of the run —
   never publishes a fraction of one. The render step writes what it is
-  emitted a page at a time, up to 500 documents or 20,000 grid rows
-  (`emitted_page::EmittedPage`), each table's rows for the whole page in a
-  few statements (`IndexedMarkdownStore::put_documents`), and writes the
-  page before each checkpoint, so a commit never lands inside a page
-  either. The store ends as if each document had been written when it was
-  emitted: a document named twice in a page is written twice, in order,
-  and a node or a document's own problems wait for the documents emitted
-  before them. A render unit's inputs do not wait, since no document
-  write touches `render_inputs`.
+  emitted, documents and nodes alike, a page at a time, up to 500 of
+  them or 20,000 grid rows (`emitted_page::EmittedPage`), each table's
+  rows for the whole page in a few statements
+  (`IndexedMarkdownStore::put_nodes`), and writes the page before each
+  checkpoint, so a commit never lands inside a page either. The store
+  ends as if each had been written when it was emitted: a uuid named
+  twice in a page is written twice, in order, and a document's own
+  problems wait for what was emitted before them. A render unit's inputs
+  do not wait, since no document or node write touches `render_inputs`.
 - **Deletion is expressible.** A `dolt_diff` can name a row that
   *left*, which is how a document a source stops holding reaches the
   grid index as a deletion. Reading whole stores could never see that.
@@ -344,7 +344,7 @@ shared writers apply it for every source:
 - in the store: `grid_index::apply_page` (`apply_one` is a page of one),
   which every write of a document into a render store or the grid index
   goes through
-  (`IndexedMarkdownStore::put_documents` included), takes it through
+  (`IndexedMarkdownStore::put_nodes` included), takes it through
   `names::cleaned`. That strips the rows' kind, source label, author,
   contact, email, phone, account, project, org, channel, subject,
   supplied search terms and the names in its people; each edge's label; each source contact's

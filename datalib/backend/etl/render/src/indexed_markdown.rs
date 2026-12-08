@@ -34,6 +34,7 @@ use datalib_schema::render_inputs::{DDL as RENDER_INPUTS_DDL, INDEX_DDL as RENDE
 use datalib_schema::source_photos::DDL as SOURCE_PHOTOS_DDL;
 
 use crate::grid_index::{RenderedDocument, WriteLock};
+use crate::processor::Emitted;
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_sql::values::fetch as values;
 use datalib_sql::{sql, sql_id, Sql};
@@ -42,7 +43,7 @@ use datalib_sql::{sql, sql_id, Sql};
 pub const STORE_FILE: &str = "indexed_markdown.doltlite_db";
 
 /// What `remove_documents` deletes beside the rows
-/// `grid_index::delete_document_rows` takes, and `put_documents` before it
+/// `grid_index::delete_document_rows` takes, and `put_nodes` before it
 /// writes a page, the set bound as one JSON array.
 const PROBLEMS_OF_DOCUMENTS: Sql = sql!(
     "etl.render.store.read_problems_of_documents",
@@ -143,14 +144,51 @@ fn index_key(
         .map(|hash| datalib_search_index::IndexKey::drawn_now_at(hash, places))
 }
 
+/// Part of a page, all documents or all nodes, that names each uuid once.
+enum Run<'a> {
+    Documents(Vec<&'a RenderedDocument>),
+    Nodes(Vec<&'a crate::grid_index::RenderedNode>),
+}
+
+/// `page` cut, in order, where the kind changes or a uuid comes again.
+fn runs(page: &[Emitted]) -> Vec<Run<'_>> {
+    let is_document = |e: &Emitted| matches!(e, Emitted::Document(_));
+    let mut out = Vec::new();
+    for named_once in crate::grid_index::runs_named_once(page, Emitted::owner) {
+        for run in named_once.chunk_by(|a, b| is_document(a) == is_document(b)) {
+            out.push(if is_document(&run[0]) {
+                Run::Documents(
+                    run.iter()
+                        .filter_map(|e| match e {
+                            Emitted::Document(md) => Some(md),
+                            Emitted::Node(_) => None,
+                        })
+                        .collect(),
+                )
+            } else {
+                Run::Nodes(
+                    run.iter()
+                        .filter_map(|e| match e {
+                            Emitted::Node(n) => Some(n),
+                            Emitted::Document(_) => None,
+                        })
+                        .collect(),
+                )
+            });
+        }
+    }
+    out
+}
+
 /// Replace what the store keeps of each document's sections, and how
 /// each is drawn, for a page whose documents are each named once. The grid
 /// index keeps none, so this is the render store's own write beside
 /// `grid_index::apply_page`. A document read back from the store has no
 /// sections, and keeps the ones it has, as it keeps its layout.
-async fn put_sections(write_lock: &WriteLock, page: &[RenderedDocument]) -> Result<()> {
+async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Result<()> {
     let replaced: Vec<&RenderedDocument> = page
         .iter()
+        .copied()
         .filter(|md| md.rows.is_empty() || !md.sections.is_empty())
         .collect();
     if replaced.is_empty() {
@@ -986,99 +1024,101 @@ impl IndexedMarkdownStore {
     }
 
     /// Store `md`, replacing what the store held for it: a page of one
-    /// ([`Self::put_documents`]).
+    /// ([`Self::put_nodes`]).
     pub fn put_document(&self, md: &RenderedDocument) -> Result<()> {
-        self.put_documents(std::slice::from_ref(md))
+        self.write_runs(&[Run::Documents(vec![md])])
     }
 
-    /// Store a page of documents, each replacing what the store held for
-    /// it, in a few statements a table rather than a few a document: what
-    /// it writes is what writing them one after another, in order, would. A
-    /// document named twice is written twice, the later over the earlier.
-    /// Always: a document whose rows come out unchanged writes identical
-    /// rows, and doltlite's content-addressed tables then carry no diff for
-    /// it; that, and nothing here, is how "unchanged" is decided. A
-    /// document with no rows is removed, and the problems it carries are
-    /// still written in place of those it had.
-    pub fn put_documents(&self, page: &[RenderedDocument]) -> Result<()> {
-        for md in page {
-            if let Some(row) = md
-                .rows
-                .iter()
-                .find(|r| r.is_document && r.item_count.is_none())
-            {
-                bail!(
-                    "document {}: its document row {} has no item_count; \
-                     every renderer says how many things its document holds",
-                    md.document_uuid,
-                    row.uuid
-                );
+    /// Store a page of what a render emits, documents and nodes in no
+    /// document alike, each replacing what the store held under its uuid:
+    /// its earlier self, or what that uuid was before, a document's
+    /// sections going with it. Each table's rows go in a few statements a
+    /// page rather than a few a node, and what is written is what writing
+    /// them one after another, in order, would: a uuid named twice is
+    /// written twice, the later over the earlier. Always: a document whose
+    /// rows come out unchanged writes identical rows, and doltlite's
+    /// content-addressed tables then carry no diff for it; that, and
+    /// nothing here, is how "unchanged" is decided. A document with no
+    /// rows is removed, and the problems it carries are still written in
+    /// place of those it had.
+    pub fn put_nodes(&self, page: &[Emitted]) -> Result<()> {
+        self.write_runs(&runs(page))
+    }
+
+    fn write_runs(&self, runs: &[Run<'_>]) -> Result<()> {
+        for run in runs {
+            let Run::Documents(docs) = run else { continue };
+            for md in docs {
+                if let Some(row) = md
+                    .rows
+                    .iter()
+                    .find(|r| r.is_document && r.item_count.is_none())
+                {
+                    bail!(
+                        "document {}: its document row {} has no item_count; \
+                         every renderer says how many things its document holds",
+                        md.document_uuid,
+                        row.uuid
+                    );
+                }
             }
         }
         self.transaction(|| {
             blocking(async {
-                for run in crate::grid_index::runs_named_once(page, |md| md.document_uuid.as_str())
-                {
-                    crate::grid_index::apply_page(&self.write_lock, run)
-                        .await
-                        .with_context(|| match run {
-                            [md] => format!("apply {}", md.document_uuid),
-                            _ => format!(
-                                "apply a page of {} documents, {} to {}",
-                                run.len(),
-                                run[0].document_uuid,
-                                run[run.len() - 1].document_uuid
-                            ),
-                        })?;
-                    put_sections(&self.write_lock, run).await?;
-                    self.sweep_problems(
-                        &run.iter()
-                            .map(|md| md.document_uuid.as_str())
-                            .collect::<Vec<_>>(),
-                        run.iter().flat_map(|md| &md.problems),
-                    )
-                    .await?;
+                for run in runs {
+                    match run {
+                        Run::Documents(docs) => self.write_documents(docs).await?,
+                        Run::Nodes(nodes) => self.write_nodes(nodes).await?,
+                    }
                 }
                 Ok(())
             })
         })
     }
 
-    /// Store data nodes that own themselves, each replacing what the store
-    /// held under its uuid: its earlier self, or the document that uuid
-    /// was, whose sections go with its rows.
-    pub fn put_nodes(&self, nodes: &[crate::grid_index::RenderedNode]) -> Result<()> {
-        if nodes.is_empty() {
-            return Ok(());
+    async fn write_documents(&self, docs: &[&RenderedDocument]) -> Result<()> {
+        crate::grid_index::apply_page(&self.write_lock, docs)
+            .await
+            .with_context(|| match docs {
+                [md] => format!("apply {}", md.document_uuid),
+                _ => format!(
+                    "apply a page of {} documents, {} to {}",
+                    docs.len(),
+                    docs[0].document_uuid,
+                    docs[docs.len() - 1].document_uuid
+                ),
+            })?;
+        put_sections(&self.write_lock, docs).await?;
+        self.sweep_problems(
+            &docs
+                .iter()
+                .map(|md| md.document_uuid.as_str())
+                .collect::<Vec<_>>(),
+            docs.iter().flat_map(|md| &md.problems),
+        )
+        .await
+    }
+
+    async fn write_nodes(&self, nodes: &[&crate::grid_index::RenderedNode]) -> Result<()> {
+        crate::grid_index::apply_nodes(&self.write_lock, nodes)
+            .await
+            .context("store nodes")?;
+        let set = serde_json::to_string(&nodes.iter().map(|n| n.uuid()).collect::<Vec<_>>())?;
+        let mut guard = self.write_lock.acquire().await?;
+        let conn = guard.conn();
+        for sql in [
+            REMOVED_SECTIONS,
+            REMOVED_DRAWN,
+            REMOVED_FOLDS,
+            REMOVED_SIZES,
+        ] {
+            sql.query()
+                .bind(&set)
+                .execute(&mut **conn)
+                .await
+                .context("remove the sections of what these nodes were")?;
         }
-        self.transaction(|| {
-            blocking(async {
-                crate::grid_index::apply_nodes(&self.write_lock, nodes)
-                    .await
-                    .context("store nodes")?;
-                let set = serde_json::to_string(
-                    &nodes
-                        .iter()
-                        .map(crate::grid_index::RenderedNode::uuid)
-                        .collect::<Vec<_>>(),
-                )?;
-                let mut guard = self.write_lock.acquire().await?;
-                let conn = guard.conn();
-                for sql in [
-                    REMOVED_SECTIONS,
-                    REMOVED_DRAWN,
-                    REMOVED_FOLDS,
-                    REMOVED_SIZES,
-                ] {
-                    sql.query()
-                        .bind(&set)
-                        .execute(&mut **conn)
-                        .await
-                        .context("remove the sections of what these nodes were")?;
-                }
-                Ok(())
-            })
-        })
+        Ok(())
     }
 
     /// Drop documents and nodes, and everything the store keeps of them.
@@ -2679,7 +2719,7 @@ mod tests {
         IndexedMarkdownStore::open(dir).expect("open store")
     }
 
-    /// Every lookup `put_documents` and `remove_documents` make, and the
+    /// Every lookup `put_nodes` and `remove_documents` make, and the
     /// lookup of a render unit's documents at each checkpoint, goes
     /// through an index: without them a full render is quadratic in the
     /// store's size. The render unit lookup scanned `documents` at every
@@ -2992,7 +3032,7 @@ mod tests {
             "channels",
             1,
         );
-        st.put_nodes(&[chan]).unwrap();
+        st.put_nodes(&[chan.into()]).unwrap();
         let rows: i64 = blocking(
             test_sql!(
                 "SELECT count(*) FROM datalib_nodes WHERE uuid = 'chan' AND document_uuid IS NULL"
@@ -3073,7 +3113,7 @@ mod tests {
             "mailboxes",
             7,
         );
-        st.put_nodes(std::slice::from_ref(&label)).unwrap();
+        st.put_nodes(&[label.clone().into()]).unwrap();
         st.put_document(&doc("a", "fp")).unwrap();
         assert_eq!(
             st.documents_for_render_units(&["mailboxes"]).unwrap(),
@@ -3104,7 +3144,7 @@ mod tests {
             .documents_for_render_units(&["mailboxes"])
             .unwrap()
             .is_empty());
-        st.put_nodes(std::slice::from_ref(&label)).unwrap();
+        st.put_nodes(&[label.clone().into()]).unwrap();
         assert_eq!(
             st.all_document_uuids().unwrap(),
             ["a"],
@@ -3263,39 +3303,61 @@ mod tests {
     /// The render store a page leaves, over an earlier run's documents,
     /// written as one page or one document at a time.
     fn paged_store(dir: &Path, by_page: bool) -> serde_json::Value {
-        let earlier = [
-            paged_doc("md-a", &["a-1"], &["p-a-kept", "p-a-gone"]),
-            paged_doc("md-k", &["k-1"], &[]),
-            paged_doc("md-g", &["g-1"], &["p-g"]),
+        let node = |uuid: &str| -> Emitted {
+            crate::grid_index::RenderedNode::new(
+                datalib_schema::data_nodes::DataNodeRow::new(
+                    uuid,
+                    "src",
+                    datalib_schema::kinds::Kind::new("Folder"),
+                )
+                .named(Some(uuid.to_string()))
+                .place(),
+                Provider::Test,
+                "Test",
+                "folders",
+                7,
+            )
+            .into()
+        };
+        let earlier: Vec<Emitted> = vec![
+            paged_doc("md-a", &["a-1"], &["p-a-kept", "p-a-gone"]).into(),
+            paged_doc("md-k", &["k-1"], &[]).into(),
+            paged_doc("md-g", &["g-1"], &["p-g"]).into(),
+            paged_doc("md-x", &["x-1"], &[]).into(),
+            node("md-n"),
         ];
         let st = store(dir).with_now("2026-01-01T00:00:00+00:00");
-        st.put_documents(&earlier).unwrap();
+        st.put_nodes(&earlier).unwrap();
         st.commit("earlier").unwrap();
         st.close();
 
         // A re-render with a section changed and one added, a problem kept
         // and one new; a document read back without sections; one with no
-        // rows left; one named twice; and a new one.
+        // rows left; one named twice; a new one; a node that was a document
+        // and a document that was a node, between the documents.
         let mut a = paged_doc("md-a", &["a-1", "a-2"], &["p-a-kept", "p-a-new"]);
         a.sections[1] = crate::section::Section::keyed("a-1", "<div>a-1 changed</div>\n".into());
         let mut k = paged_doc("md-k", &[], &[]);
         k.sections.clear();
         let mut g = paged_doc("md-g", &[], &["p-g-left"]);
         g.rows.clear();
-        let page = [
-            a,
-            k,
-            g,
-            paged_doc("md-t", &["t-1"], &["p-t-1"]),
-            paged_doc("md-b", &["b-1"], &[]),
-            paged_doc("md-t", &["t-2"], &["p-t-2"]),
+        let page: Vec<Emitted> = vec![
+            a.into(),
+            k.into(),
+            node("md-x"),
+            g.into(),
+            paged_doc("md-t", &["t-1"], &["p-t-1"]).into(),
+            node("n-new"),
+            paged_doc("md-n", &["n-1"], &[]).into(),
+            paged_doc("md-b", &["b-1"], &[]).into(),
+            paged_doc("md-t", &["t-2"], &["p-t-2"]).into(),
         ];
         let st = store(dir).with_now("2026-02-01T00:00:00+00:00");
         if by_page {
-            st.put_documents(&page).unwrap();
+            st.put_nodes(&page).unwrap();
         } else {
-            for md in &page {
-                st.put_document(md).unwrap();
+            for one in &page {
+                st.put_nodes(std::slice::from_ref(one)).unwrap();
             }
         }
         st.commit("the page").unwrap();
@@ -3311,7 +3373,7 @@ mod tests {
 
     /// A page of documents leaves the render store as writing them one
     /// after another does: every table, the problems' first-seen stamps
-    /// among them. Guards `put_documents` against a page that loses a
+    /// among them. Guards `put_nodes` against a page that loses a
     /// document's sections, a named-twice document's order, or the stamps
     /// its problems carry over.
     #[test]
@@ -3332,14 +3394,27 @@ mod tests {
         let sections: BTreeSet<String> = rows("sections", "uuid").into_iter().collect();
         assert_eq!(
             sections,
-            ["a-1", "a-2", "b-1", "k-1", "t-2"].map(String::from).into(),
-            "md-k keeps its sections; md-g's and md-t's first go"
+            ["a-1", "a-2", "b-1", "k-1", "n-1", "t-2"]
+                .map(String::from)
+                .into(),
+            "md-k keeps its sections; md-g's, md-x's and md-t's first go"
         );
         let documents: BTreeSet<String> = rows("documents", "document_uuid").into_iter().collect();
         assert_eq!(
             documents,
-            ["md-a", "md-b", "md-k", "md-t"].map(String::from).into()
+            ["md-a", "md-b", "md-k", "md-n", "md-t"]
+                .map(String::from)
+                .into(),
+            "md-x is a node now, and md-n a document"
         );
+        let in_no_document: BTreeSet<String> = paged["datalib_nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["document_uuid"].is_null())
+            .map(|r| r["uuid"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(in_no_document, ["md-x", "n-new"].map(String::from).into());
         // Each problem by the item it names, with when it was first seen.
         let problems: BTreeMap<String, String> = paged["problems"]
             .as_array()
@@ -3383,6 +3458,7 @@ mod tests {
                     )
                 })
                 .collect();
+            let page: Vec<Emitted> = docs.iter().cloned().map(Emitted::from).collect();
             // Before the store opens: only a connection opened while it
             // records is recorded.
             let recording = datalib_sql_work::record_under(td.path());
@@ -3390,7 +3466,7 @@ mod tests {
             recording.take();
             st.transaction(|| {
                 if by_page {
-                    st.put_documents(&docs)
+                    st.put_nodes(&page)
                 } else {
                     docs.iter().try_for_each(|md| st.put_document(md))
                 }
