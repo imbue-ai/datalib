@@ -576,7 +576,7 @@ One row per message.
 | column | what it holds |
 |---|---|
 | `id` | the message's id (see "Which id is which") |
-| `payload` | the envelope: `id`, `blobId`, `threadId`, `mailboxIds`, `keywords`, `size`, `hasAttachment`, `receivedAt`, `sentAt`, `subject`, `from`, `to`, `cc`, `messageId`, `inReplyTo`, `references`; for a message the Gmail API answered for, also `_source: {"via": "gmail.googleapis.com"}`. JMAP's has no `to`, `cc`, `inReplyTo` or `references`, which the download does not ask for, and has `attachments`, JMAP's list of the message's parts |
+| `payload` | the envelope: `id`, `blobId`, `threadId`, `mailboxIds`, `keywords`, `size`, `hasAttachment`, `receivedAt`, `sentAt`, `subject`, `from`, `to`, `cc`, `messageId`, `inReplyTo`, `references`; for a message the Gmail API answered for, also `_source: {"via": "gmail.googleapis.com"}`; for an mbox message that had an `X-Gmail-Labels:` header, `_source: {"xGmailLabels": {"header", "at"}}`, the header exactly as written and the byte offset it was cut from, since the stored `.eml` leaves it out so that a relabel does not change it. JMAP's has no `to`, `cc`, `inReplyTo` or `references`, which the download does not ask for, and has `attachments`, JMAP's list of the message's parts |
 | `account_id` | the account it belongs to |
 | `thread_id` | its thread: Gmail's thread id in the same padded hex as `id`; JMAP's own thread id; for an mbox message with no `X-GM-THRID`, its own `id` |
 | `message_id` | its `Message-ID:`, without angle brackets |
@@ -631,8 +631,9 @@ do JMAP's `$muted`, an mbox's `Muted` label and Gmail's `is:muted` search.
 ### `email_blobs`
 
 Where each email's `.eml` is in `blobs.sqlite`: one row per email. When
-the bytes of an email change (an mbox or Takeout message relabeled in
-Gmail carries its labels in them), its row is replaced.
+the bytes of an email change, its row is replaced. A relabel in Gmail
+does not change them: an mbox message is stored without its
+`X-Gmail-Labels:` header (see `emails.payload`).
 
 | column | what it holds |
 |---|---|

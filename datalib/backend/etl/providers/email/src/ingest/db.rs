@@ -1140,6 +1140,43 @@ mod tests {
         db.close().await;
     }
 
+    /// The fourteenth rung has every mbox read again, so its messages are
+    /// stored without their labels header; a Takeout seed, which never
+    /// rewrites an email it holds, is left alone.
+    #[tokio::test]
+    async fn the_fourteenth_rung_reads_every_mbox_again() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("m.doltlite_db");
+        {
+            let ddl = full_ddl();
+            let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
+            let pool = dr::open(&path, &ddl).await.unwrap();
+            for sql in [
+                test_sql!("INSERT INTO ingested_files (scope, rel_path, blake3, size_bytes, last_finished_at_utc, tz_offset)
+                 VALUES ('email/mbox_read', 'all.mbox', 'h', 1, '2026-01-01T00:00:00Z', '+00:00'),
+                        ('email/takeout_seed', 'all.mbox', 'h', 1, '2026-01-01T00:00:00Z', '+00:00')"),
+                test_sql!("UPDATE _datalib_meta SET value = '13' WHERE key = 'schema_version'"),
+            ] {
+                sql.query().execute(&pool).await.unwrap();
+            }
+            dr::commit_run(&pool, "the thirteenth rung's rows")
+                .await
+                .unwrap();
+            pool.close().await;
+        }
+
+        let db = RawDb::open(&path)
+            .await
+            .expect("the fourteenth rung carries it");
+        let stamps: Vec<String> = test_sql!("SELECT scope FROM ingested_files")
+            .query_scalar()
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(stamps, ["email/takeout_seed"]);
+        db.close().await;
+    }
+
     /// An email that goes takes its read mark with it.
     #[tokio::test]
     async fn deleting_an_email_deletes_its_read_mark() {
