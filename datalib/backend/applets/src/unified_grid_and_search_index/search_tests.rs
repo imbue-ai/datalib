@@ -220,6 +220,60 @@ async fn a_search_reads_only_the_sources_the_grid_holds() {
     assert!(!near.is_empty(), "the other sources answer by meaning");
 }
 
+/// Which ranked documents a query's terms keep, each asked for one node
+/// it keeps: a term still narrows them to the documents holding such a
+/// node, and none drops them all.
+#[tokio::test]
+async fn the_documents_kept_are_those_holding_a_node_the_terms_keep() {
+    let root = fixture_root();
+    let s = index_over(root.path()).await;
+    let hits = word_hits(&s, &parse_query(QUERY)).await.unwrap();
+    let documents: Vec<String> = hits.iter().map(|(d, _)| d.clone()).collect();
+    let source = search(&s, QUERY, None, 1_000, None).await.rows[0]
+        .source_id
+        .clone();
+
+    let db = datalib_runtime::layout::grid_index_db(root.path());
+    let pool = datalib_etl_render::grid_index::open_for_reading(&db)
+        .await
+        .unwrap()
+        .expect("the fixture has a grid index");
+    let of_source: HashSet<String> =
+        test_sql!("SELECT DISTINCT document_uuid FROM datalib_nodes WHERE source_id = ? AND document_uuid IS NOT NULL")
+            .query_scalar()
+            .bind(&source)
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+            .into_iter()
+            .collect();
+    pool.close().await;
+    let expected: HashSet<String> = documents
+        .iter()
+        .filter(|d| of_source.contains(*d))
+        .cloned()
+        .collect();
+    assert!(
+        !expected.is_empty() && expected.len() < documents.len(),
+        "the hits span {source} and others: {} of {}",
+        expected.len(),
+        documents.len()
+    );
+
+    let all = s
+        .repo
+        .documents_kept(&parse_query(""), &documents)
+        .await
+        .unwrap();
+    assert_eq!(all, documents.iter().cloned().collect());
+    let kept = s
+        .repo
+        .documents_kept(&parse_query(&format!("source:{source}")), &documents)
+        .await
+        .unwrap();
+    assert_eq!(kept, expected);
+}
+
 /// `source:` scopes the ranking, not only the rows the grid keeps: a
 /// source whose hits rank below another source's still answers in full.
 #[tokio::test]

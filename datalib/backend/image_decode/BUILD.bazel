@@ -1,0 +1,32 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# Pictures llama.cpp's own decoder does not read, decoded to RGB pixels
+# for the embedder: WebP everywhere, HEIC and AVIF on macOS through Apple's
+# ImageIO.
+rust_library(
+    name = "datalib_image_decode",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "datalib_image_decode",
+    edition = "2021",
+    visibility = ["//datalib:__subpackages__"],
+    deps = ["@datalib_crates//:image-webp"] + select({
+        "@platforms//os:macos": [
+            "@datalib_crates//:objc2-core-foundation",
+            "@datalib_crates//:objc2-core-graphics",
+            "@datalib_crates//:objc2-image-io",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+# Decodes the TNG fixture's WebP and, on a mac, the HEICs and the AVIF
+# made of it, checked in under testdata/ (`src/lib.rs`'s tests say how).
+rust_test(
+    name = "image_decode_unittests",
+    size = "small",
+    crate = ":datalib_image_decode",
+    data = glob(["testdata/*"]) + [
+        "//datalib/backend/etl/providers/discord:tng_fixture",
+    ],
+    edition = "2021",
+)

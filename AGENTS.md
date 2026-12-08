@@ -390,6 +390,10 @@ datalib/
                    against a golden of the model's reference
                    implementation; README.md has the facts, each a test
                    in `embedding_facts`.
+    image_decode/  `datalib_image_decode`: the pictures llama.cpp does
+                   not decode, to pixels for the embedder: WebP
+                   everywhere, HEIC and AVIF by Apple's ImageIO on a
+                   mac only.
     store_meta/    `_datalib_meta`, the table every store carries naming
                    the build that wrote it and the shape it is in.
     sql/           `Sql`, `sql!` and `sql_id!`: every statement Datalib
