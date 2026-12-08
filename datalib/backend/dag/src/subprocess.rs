@@ -363,7 +363,7 @@ pub(crate) async fn run_subprocess(
         }
     };
     #[cfg(unix)]
-    let target = ();
+    let target = Target;
     #[cfg(windows)]
     let target = job;
     let _pid_guard = child
@@ -800,9 +800,11 @@ fn read_stdout_line(step: &str, line: &str) -> StdoutLine {
 // ── Child registry + signal forwarding ───────────────────────────────
 
 /// What reaches a running step and everything it started: on Unix its
-/// pid, which is its process group's id; on Windows its Job Object.
+/// process group, whose id is the step's pid, so nothing more is kept;
+/// on Windows its Job Object.
 #[cfg(unix)]
-type Target = ();
+#[derive(Clone)]
+struct Target;
 #[cfg(windows)]
 type Target = std::sync::Arc<crate::job::Job>;
 
