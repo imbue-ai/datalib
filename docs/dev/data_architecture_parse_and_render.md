@@ -215,7 +215,16 @@ somewhere downstream:
 - **A document lands whole or not at all.** Its `documents` row, grid
   rows, edges and problems are written inside one SQL transaction, so a commit
   landing between two documents — a checkpoint, or the end of the run —
-  never publishes a fraction of one.
+  never publishes a fraction of one. The render step writes what it is
+  emitted a page at a time, up to 500 documents or 20,000 grid rows
+  (`emitted_page::EmittedPage`), each table's rows for the whole page in a
+  few statements (`IndexedMarkdownStore::put_documents`), and writes the
+  page before each checkpoint, so a commit never lands inside a page
+  either. The store ends as if each document had been written when it was
+  emitted: a document named twice in a page is written twice, in order,
+  and a node or a document's own problems wait for the documents emitted
+  before them. A render unit's inputs do not wait, since no document
+  write touches `render_inputs`.
 - **Deletion is expressible.** A `dolt_diff` can name a row that
   *left*, which is how a document a source stops holding reaches the
   grid index as a deletion. Reading whole stores could never see that.
@@ -335,7 +344,7 @@ shared writers apply it for every source:
 - in the store: `grid_index::apply_page` (`apply_one` is a page of one),
   which every write of a document into a render store or the grid index
   goes through
-  (`IndexedMarkdownStore::put_document` included), takes it through
+  (`IndexedMarkdownStore::put_documents` included), takes it through
   `names::cleaned`. That strips the rows' kind, source label, author,
   contact, email, phone, account, project, org, channel, subject,
   supplied search terms and the names in its people; each edge's label; each source contact's
@@ -1224,7 +1233,8 @@ cost little next to rendering it.
 What a page bounds is the reading side. On a synthetic Slack store of
 240k threads a cold render peaked at 0.7–1.3 GB paged, against
 2.6–3.5 GB reading everything first, in the same time. What is left is
-mostly the writer: doltlite holds each table's pending edits in memory
+mostly the writer: the render step holds up to a page of the documents
+it was handed until it writes them (above), and doltlite holds each table's pending edits in memory
 until they reach 64 MB or the SQL transaction commits, and each
 connection keeps a 64 MiB page cache. Committing the SQL transaction
 more often trims the peak but leaves more pages that later checkpoints

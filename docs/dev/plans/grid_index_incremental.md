@@ -2,8 +2,8 @@
 
 *Proposal (2026-11-26). Order step 1, the keywords as their own part,
 is built (`grid_index::Part`). Step 2 is built for the grid pass and the
-keyword index (`grid_index::apply_page`, `LOAD_PAGE`); the render store
-still writes a document at a time through it. Step 3 is built
+keyword index (`grid_index::apply_page`, `LOAD_PAGE`), and for the
+render store (`IndexedMarkdownStore::put_documents`, issue #2303). Step 3 is built
 (`Part::Contacts`, `contact_cursors`). No real library has been measured. Every number comes from
 one real library's rebuild that day: 21 sources, 257k documents, 1.23M
 grid rows. The step's own statement counts (`sql_*_total` in

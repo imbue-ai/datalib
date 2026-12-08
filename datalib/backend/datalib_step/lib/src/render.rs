@@ -19,6 +19,7 @@ use datalib_schema::render_cursor::RenderCursorRow;
 use crate::events::{Emitter, OutputClaim};
 use crate::planned_source::{PlannedSource, Processors};
 use crate::source::StepEnv;
+use datalib_etl_render::emitted_page::EmittedPage;
 use datalib_etl_render::indexed_markdown::{blocking, Holdings, IndexedMarkdownStore, WHOLE_TABLE};
 use datalib_sql::sql;
 
@@ -353,9 +354,12 @@ pub fn render_source(
     // The documents between two checkpoints share one SQL transaction
     // (the batch), and each is written whole inside it — rows, edges,
     // markdown and problems together — so a commit landing between
-    // two documents never publishes a fraction of one. The providers
-    // hand us a `RenderedDocument` through `ctx.emit_doc`, the same
-    // value `grid_index::apply_one` consumes.
+    // two documents never publishes a fraction of one. They are written
+    // a page at a time (`EmittedPage`), and the page is written before
+    // each seal, so a seal never splits one. The providers hand us a
+    // `RenderedDocument` through `ctx.emit_doc`, the same value
+    // `grid_index::apply_page` consumes.
+    let page = Mutex::new(EmittedPage::default());
     store.begin_batch()?;
     let mut on_doc = |out: Emitted| -> Result<()> {
         let write_started = std::time::Instant::now();
@@ -366,24 +370,18 @@ pub fn render_source(
         if let Some(render_unit) = out.render_unit_key() {
             emitted_under.insert(render_unit.to_string());
         }
-        match &out {
-            Emitted::Document(md) => {
-                store
-                    .put_document(md)
-                    .with_context(|| format!("store document {}", md.document_uuid))?;
-                docs += 1;
-                progress.metric("documents_rendered_total", &[], docs as i64);
-            }
-            Emitted::Node(node) => store
-                .put_nodes(std::slice::from_ref(node))
-                .with_context(|| format!("store node {}", node.uuid()))?,
+        if let Emitted::Document(_) = &out {
+            docs += 1;
+            progress.metric("documents_rendered_total", &[], docs as i64);
         }
+        page.lock().unwrap().push(&store, out)?;
         // What a consumer reading a checkpoint may see is a document
         // this run is about to sweep. That is stale, not torn: the
         // sweep's deletions reach the consumer through the same diff
         // on its next pass.
         checkpointer.wrote(1);
         if checkpointer.should_seal() {
+            page.lock().unwrap().write(&store)?;
             store.commit_batch()?;
             let sealed =
                 store.commit(&format!("render {name}: checkpoint at {docs} document(s)"))?;
@@ -442,8 +440,10 @@ pub fn render_source(
     };
     // Entity-scoped problems land in the open batch beside the
     // documents, so a checkpoint carries them and a failed processor's
-    // rollback takes them with it.
+    // rollback takes them with it. A document's own problems are swept
+    // with it, so the documents emitted before them are written first.
     let mut on_problems = |scope: &ReadScope, rows: &[ProblemRow]| -> Result<()> {
+        page.lock().unwrap().write(&store)?;
         match scope {
             ReadScope::Whole(tables) => store
                 .put_entity_problems(tables, rows)
@@ -484,6 +484,15 @@ pub fn render_source(
     // A failed processor takes the open batch with it: what it wrote
     // since the last checkpoint is neither complete nor described by
     // any cursor, and the next run renders it again.
+    let ran = ran.and_then(|()| {
+        let write_started = std::time::Instant::now();
+        page.into_inner().unwrap().write(&store)?;
+        writing_micros.fetch_add(
+            write_started.elapsed().as_micros() as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        Ok(())
+    });
     if let Err(e) = ran {
         let _ = store.rollback_batch();
         return Err(e);

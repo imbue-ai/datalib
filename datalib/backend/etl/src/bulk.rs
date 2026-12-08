@@ -191,7 +191,7 @@ where
 /// The row-struct write contract. Re-exported so the `RawTable` /
 /// `WirePayloadRow` / `CasEdgeRow` derives can name it as
 /// `::datalib_etl::bulk::BulkUpsertable` from any provider crate.
-pub use datalib_table::{insert_sql, BulkUpsertable};
+pub use datalib_table::{insert_head, insert_sql, BulkUpsertable};
 
 pub async fn bulk_upsert_in_tx<T: BulkUpsertable>(
     tx: &mut Transaction<'_, Sqlite>,

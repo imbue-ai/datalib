@@ -27,17 +27,10 @@ use super::{
 pub(super) async fn apply_page(write_lock: &WriteLock, page: &[RenderedDocument]) -> Result<usize> {
     let cleaned: Vec<_> = page.iter().map(crate::names::cleaned).collect();
     let mut rows = 0;
-    let mut run: Vec<&RenderedDocument> = Vec::new();
-    let mut in_run: HashSet<&str> = HashSet::new();
-    for md in cleaned.iter().map(|md| &**md) {
-        if !in_run.insert(md.document_uuid.as_str()) {
-            rows += apply_run(write_lock, &run).await?;
-            run.clear();
-            in_run = HashSet::from([md.document_uuid.as_str()]);
-        }
-        run.push(md);
+    for run in super::runs_named_once(&cleaned, |md| md.document_uuid.as_str()) {
+        let run: Vec<&RenderedDocument> = run.iter().map(|md| &**md).collect();
+        rows += apply_run(write_lock, &run).await?;
     }
-    rows += apply_run(write_lock, &run).await?;
     Ok(rows)
 }
 

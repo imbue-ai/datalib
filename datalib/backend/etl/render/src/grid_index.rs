@@ -3041,6 +3041,26 @@ fn run_stamp(now_override: Option<&str>) -> datalib_time::StoredStamp {
     }
 }
 
+/// `items` cut, in order, into runs in which no uuid repeats: a run ends
+/// just before the item whose uuid it already holds. Writing the runs one
+/// after another writes what writing the items one at a time does.
+pub(crate) fn runs_named_once<T>(items: &[T], uuid: impl Fn(&T) -> &str) -> Vec<&[T]> {
+    let mut runs = Vec::new();
+    let mut start = 0;
+    let mut in_run: HashSet<&str> = HashSet::new();
+    for (i, item) in items.iter().enumerate() {
+        if !in_run.insert(uuid(item)) {
+            runs.push(&items[start..i]);
+            start = i;
+            in_run = HashSet::from([uuid(item)]);
+        }
+    }
+    if start < items.len() {
+        runs.push(&items[start..]);
+    }
+    runs
+}
+
 fn first_repeated<'a>(uuids: &[&'a str]) -> Option<&'a str> {
     let mut seen = HashSet::with_capacity(uuids.len());
     uuids.iter().copied().find(|u| !seen.insert(*u))

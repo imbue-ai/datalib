@@ -955,18 +955,18 @@ each start of the loop converts every source's CAS before any render
 runs, since an ingest's `--prepare` opens its raw store and its CAS
 with it when the store is older than this build.
 
-**Filenames dedupe on the content hash, not on the derived name** (for
-the bytes render writes beside a page). A blob's
-rendered filename has a content-addressed stem and an extension derived from
-*this ref's* metadata, so one payload reaching the bundle under two refs with
-different metadata derives two names and gets written twice — a Google
-Calendar invite arrives once as an inline `text/calendar` part and once as a
-named `.ics` attachment. Collapsing on `blake3` generalizes where collapsing
-on the derived name does not: an `application/octet-stream` ref paired with a
-`report.pdf` ref collapses too. The winner is picked by a total order over
-the candidate names (prefer one with an extension, then lexicographically
-smallest), never by `HashMap` iteration order, which would make the rendered
-tree nondeterministic.
+**A page names one payload one way, chosen by its content hash**
+(`BlobBundle::filename_for`). A blob's name has a content-addressed stem
+and an extension derived from *this ref's* metadata, so one payload
+reaching the bundle under two refs with different metadata derives two
+names — a Google Calendar invite arrives once as an inline
+`text/calendar` part and once as a named `.ics` attachment. Collapsing
+on `blake3` generalizes where collapsing on the derived name does not:
+an `application/octet-stream` ref paired with a `report.pdf` ref
+collapses too. The winner is picked by a total order over the candidate
+names (prefer one with an extension, then lexicographically smallest),
+never by `HashMap` iteration order, which would make the rendered page
+nondeterministic.
 
 ## A document's remote media
 

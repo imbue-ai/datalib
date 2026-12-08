@@ -13,6 +13,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
 use datalib_etl_render::diff::{diff_document, Counts};
+use datalib_etl_render::emitted_page::EmittedPage;
 use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
 use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
 use datalib_etl_render::processor::{Emitted, Input, RenderCtx, RenderProcessor, RenderUnitEnd};
@@ -298,6 +299,7 @@ pub fn render_diff_source(
     let uuids: BTreeSet<&String> = to_side.docs.keys().chain(from_side.docs.keys()).collect();
     store.begin_batch()?;
     let written = (|| -> Result<()> {
+        let mut page = EmittedPage::default();
         for uuid in uuids {
             let to = to_side.docs.get(uuid);
             let from = from_side.docs.get(uuid);
@@ -345,13 +347,12 @@ pub fn render_diff_source(
                 images: Vec::new(),
                 problems: base.md.problems.clone(),
             };
-            store
-                .put_document(&doc)
-                .with_context(|| format!("store diff document {}", doc.document_uuid))?;
             emitted.insert(doc.document_uuid.clone());
+            page.push(&store, Emitted::Document(doc))?;
             docs += 1;
             progress.metric("documents_rendered_total", &[], docs as i64);
         }
+        page.write(&store)?;
         let known = known_nodes(&to_side, &from_side);
         let containers = containers_above(&changed, &emitted, &known)?;
         store
