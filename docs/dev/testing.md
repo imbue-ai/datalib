@@ -787,6 +787,14 @@ applet `run` starts hands them over through its log; with `--http` they
 are read from the root's run store afterwards. Lines written outside any
 query, chiefly the warm-up's, are kept apart.
 
+`--rankings N` keeps, for each query, every ranking the search merged
+(`/search`'s `rankings=`, docs/user/applets.md), so another way of merging
+them can be scored offline without asking again. Run it with `--modes 0`:
+meaning's rankings then go below the cutoff, and the search as it opens
+is that run with meaning cut at 0.65. Asked for its first 1,000, which is
+as deep as the search merges, the rankings reproduce the search's own
+order exactly.
+
 `first-pages` asks a different question: how long a person waits for the first
 page of a search that sorts many rows with no index to help, by size, author or
 title, say. It asks each of the eval set's `orderings` from a freshly started

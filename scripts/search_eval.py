@@ -352,9 +352,13 @@ def connect(
     return Gateway(args.http, root) if args.http else Applet(args.applet, root, tz)
 
 
-def search(get: Callable[[str], Any], q: str, mode: str, depth: int) -> dict[str, Any]:
+def search(
+    get: Callable[[str], Any], q: str, mode: str, depth: int, rankings: int = 0
+) -> dict[str, Any]:
     asked = q if mode == "on" else f"{q} semantic:{mode}"
     params = {"q": asked, "limit": str(depth)}
+    if rankings:
+        params["rankings"] = str(rankings)
     return read_answer(get, "/search?" + urllib.parse.urlencode(params))
 
 
@@ -393,6 +397,8 @@ def read_answer(get: Callable[[str], Any], path: str) -> dict[str, Any]:
         for r in answer.get("rows", [])
     ]
     out: dict[str, Any] = {"ms": took, "total": answer.get("total", 0), "rows": rows}
+    if answer.get("rankings"):
+        out["rankings"] = answer["rankings"]
     if problems:
         out["error"] = "; ".join(problems)
     return out
@@ -624,7 +630,7 @@ def run(args: argparse.Namespace) -> None:
                     a = (
                         ask_as_app(server.get, q)
                         if m == APP
-                        else search(server.get, q, m, args.depth)
+                        else search(server.get, q, m, args.depth, args.rankings)
                     )
                     a["rank"] = rank_of(t, a.get("rows", []))
                     # An `exact` target missed by a hit on its page still
@@ -1427,6 +1433,13 @@ def main() -> None:
     )
     r.add_argument(
         "--depth", type=int, default=20, help="rows to read from each answer"
+    )
+    r.add_argument(
+        "--rankings",
+        type=int,
+        default=0,
+        help="also keep each ranking the search fused, its first this many "
+        "documents with their places and scores, for trying other fusions",
     )
     r.add_argument("--only", help="target ids to run, comma-separated")
     r.add_argument(
