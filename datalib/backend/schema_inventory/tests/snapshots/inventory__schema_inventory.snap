@@ -578,7 +578,6 @@ emails
     payload
     account_id
     thread_id
-    blob_id
     message_id
     in_reply_to
     references_header
