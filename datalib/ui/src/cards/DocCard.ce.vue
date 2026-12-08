@@ -51,10 +51,24 @@ import { problemLabel, severityWord, shownProblems } from "./problems";
 import { ensureFrontend } from "./frontendRegistry";
 import { photoCardSource } from "./photos";
 import { parsePhoto } from "@/uri";
-import { TOPIC_EDGE_HOVER, type CardCtx, type EdgeHoverPayload } from "./types";
+import { PHOTOS_APP, setApplet } from "@/config/builtinApplets";
+import {
+  TOPIC_CONFIG_WRITTEN,
+  TOPIC_EDGE_HOVER,
+  type CardCtx,
+  type EdgeHoverPayload,
+} from "./types";
 
-const { allowRemote, checkKeys, checkRemote, fetchDocument, fetchDocumentBody, deleteRemoteAllow } =
-  useApi();
+const {
+  allowRemote,
+  checkKeys,
+  checkRemote,
+  fetchConfig,
+  fetchDocument,
+  fetchDocumentBody,
+  deleteRemoteAllow,
+  saveConfig,
+} = useApi();
 
 const props = defineProps<{
   ctx: CardCtx;
@@ -718,6 +732,36 @@ onBeforeUnmount(() => unsubscribeLive?.());
 
 const photoId = computed(() => (chat.value?.image ? parsePhoto(chat.value.image) : null));
 
+// Once an applet serves photos, a photo shown as a page becomes its card,
+// whether the button below added the applet or the config gained it
+// another way. A preview is the list's to redraw.
+const photoCard = computed(() =>
+  photoId.value && !props.preview ? photoCardSource(photoId.value) : null,
+);
+watch(photoCard, (source) => {
+  if (source) props.ctx.host.setSource(source);
+});
+
+const photosAppletState = ref<"idle" | "adding" | "added">("idle");
+const photosAppletError = ref<string | null>(null);
+
+async function addPhotosApplet() {
+  photosAppletState.value = "adding";
+  photosAppletError.value = null;
+  try {
+    const cfg = await fetchConfig();
+    if (!cfg.exists) throw new Error("This library has no config.toml to add it to.");
+    const res = await saveConfig(setApplet(cfg.text, PHOTOS_APP, true));
+    if (!res.ok) throw new Error(res.error ?? "config.toml refused the photos applet.");
+    props.ctx.bus.publish(TOPIC_CONFIG_WRITTEN, null);
+    photosAppletState.value = "added";
+    await ensureFrontend();
+  } catch (e) {
+    photosAppletState.value = "idle";
+    photosAppletError.value = (e as Error).message;
+  }
+}
+
 // Chrome title: generic while nothing is loaded (the uuid means
 // nothing to a human), the document's own name once the fetch lands.
 watch(
@@ -893,8 +937,24 @@ watch(
           </li>
         </ul>
         <div class="doc-body">
-          <p v-if="photoId" class="empty">
-            This is a photo. Add the photos applet to the config to see it.
+          <p v-if="photoId" class="empty photo-applet-missing">
+            <template v-if="photosAppletState === 'added'">
+              Added the photos applet. The photo shows here once it has started.
+            </template>
+            <template v-else>
+              This is a photo. Add the photos applet to the config to see it.
+              <button
+                type="button"
+                class="remote-action"
+                :disabled="photosAppletState === 'adding'"
+                @click="addPhotosApplet"
+              >
+                Add the photos applet
+              </button>
+            </template>
+            <span v-if="photosAppletError" class="remote-banner-error">{{
+              photosAppletError
+            }}</span>
           </p>
           <ChatBody
             :pieces="chat.pieces"
@@ -1167,6 +1227,13 @@ watch(
 }
 .remote-banner-error {
   color: var(--datalib-error-fg);
+}
+.photo-applet-missing .remote-action {
+  margin-left: 0.4rem;
+}
+.photo-applet-missing .remote-banner-error {
+  display: block;
+  margin-top: 0.4rem;
 }
 .outgoing-edges {
   /* The doc-level outgoing edges list sits above the rendered body
