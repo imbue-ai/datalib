@@ -86,6 +86,69 @@ pub fn synthesize(raw: &[u8], msg: &Message<'_>, facts: &TransportFacts) -> Valu
     envelope
 }
 
+/// The `X-Gmail-Labels:` header a Takeout writes into each message, kept
+/// out of the stored `.eml` so a relabel in Gmail leaves its bytes alone.
+/// `at` is the byte offset it was cut from and `header` its lines exactly,
+/// folds and line endings included, so [`with_labels_header`] gives back
+/// the message as exported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LabelsHeader {
+    pub at: usize,
+    pub header: String,
+}
+
+const LABELS_HEADER: &[u8] = b"x-gmail-labels:";
+
+/// `raw` without its first `X-Gmail-Labels:` header, and that header. A
+/// message without one, or whose header is not UTF-8, comes back whole.
+pub fn without_labels_header(raw: &[u8]) -> (std::borrow::Cow<'_, [u8]>, Option<LabelsHeader>) {
+    let mut at = 0;
+    while let Some(end) = line_end(raw, at) {
+        let line = &raw[at..end];
+        if line == b"\n" || line == b"\r\n" {
+            break;
+        }
+        if line.len() >= LABELS_HEADER.len()
+            && line[..LABELS_HEADER.len()].eq_ignore_ascii_case(LABELS_HEADER)
+        {
+            let mut stop = end;
+            while raw.get(stop).is_some_and(|b| *b == b' ' || *b == b'\t') {
+                stop = line_end(raw, stop).unwrap_or(raw.len());
+            }
+            let Ok(header) = std::str::from_utf8(&raw[at..stop]) else {
+                break;
+            };
+            let mut stripped = Vec::with_capacity(raw.len() - (stop - at));
+            stripped.extend_from_slice(&raw[..at]);
+            stripped.extend_from_slice(&raw[stop..]);
+            let header = LabelsHeader {
+                at,
+                header: header.to_string(),
+            };
+            return (std::borrow::Cow::Owned(stripped), Some(header));
+        }
+        at = end;
+    }
+    (std::borrow::Cow::Borrowed(raw), None)
+}
+
+/// The message as exported: `stripped` with `header` put back where it was.
+pub fn with_labels_header(stripped: &[u8], header: &LabelsHeader) -> Vec<u8> {
+    let mut out = Vec::with_capacity(stripped.len() + header.header.len());
+    out.extend_from_slice(&stripped[..header.at]);
+    out.extend_from_slice(header.header.as_bytes());
+    out.extend_from_slice(&stripped[header.at..]);
+    out
+}
+
+/// One past the `\n` ending the line that starts at `at`.
+fn line_end(raw: &[u8], at: usize) -> Option<usize> {
+    raw.get(at..)?
+        .iter()
+        .position(|b| *b == b'\n')
+        .map(|i| at + i + 1)
+}
+
 /// The most a preview holds: what RFC 8621 allows a JMAP server's.
 const PREVIEW_CHARS: usize = 256;
 /// Asked of the parser in bytes, and before white space collapses, so
@@ -636,6 +699,42 @@ Message-ID: <labels@enterprise.ufp>\r\n\r\nbody\r\n";
             header("X-Gmail-Labels").as_deref(),
             Some("Archived,Category Updates,\r\n =?UTF-8?Q?Caf=C3=A9?=,Opened")
         );
+    }
+
+    /// The labels header comes out whole, fold included, and goes back
+    /// where it was: the stored bytes put back together are the message
+    /// as the Takeout wrote it.
+    #[test]
+    fn the_labels_header_comes_out_and_goes_back() {
+        let raw: &[u8] = b"X-GM-THRID: 1853466712473707184\r\n\
+X-Gmail-Labels: Archived,Category Updates,\r\n =?UTF-8?Q?Caf=C3=A9?=,Opened\r\n\
+Message-ID: <labels@enterprise.ufp>\r\n\r\nX-Gmail-Labels: in the body\r\n";
+        let (stored, header) = without_labels_header(raw);
+        let header = header.expect("the header");
+        assert_eq!(
+            &*stored,
+            b"X-GM-THRID: 1853466712473707184\r\n\
+Message-ID: <labels@enterprise.ufp>\r\n\r\nX-Gmail-Labels: in the body\r\n"
+        );
+        assert_eq!(
+            header,
+            LabelsHeader {
+                at: 33,
+                header: "X-Gmail-Labels: Archived,Category Updates,\r\n =?UTF-8?Q?Caf=C3=A9?=,Opened\r\n"
+                    .into(),
+            }
+        );
+        assert_eq!(with_labels_header(&stored, &header), raw);
+    }
+
+    /// Only a header is taken: a message without one, its line in the
+    /// body included, is stored as it came.
+    #[test]
+    fn a_message_without_the_labels_header_is_stored_whole() {
+        let raw: &[u8] = b"Subject: Away team\n\nX-Gmail-Labels: Inbox\n";
+        let (stored, header) = without_labels_header(raw);
+        assert_eq!(&*stored, raw);
+        assert_eq!(header, None);
     }
 
     /// mail-parser 0.11 dropped the line after a one-letter zone, so a

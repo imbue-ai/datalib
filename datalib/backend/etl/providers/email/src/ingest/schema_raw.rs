@@ -658,6 +658,11 @@ pub const LADDER: &[Migration] = &[
         name: "an email keeps one .eml edge, and its blob id is its payload's",
         apply: |conn| Box::pin(keep_one_eml_edge_per_email(conn)),
     },
+    Migration {
+        version: 14,
+        name: "every mbox is read again, to keep its labels out of the stored .eml",
+        apply: |conn| Box::pin(forget_mbox_read_stamps(conn)),
+    },
 ];
 
 /// The edge an email's `blob_id` named is its `.eml`; one a relabel left
@@ -734,12 +739,23 @@ async fn add_muted_to_read_marks(conn: &mut SqliteConnection) -> anyhow::Result<
         .await?;
     }
     dr::run_statements(&mut *conn, &MUTED_INTO_READ_MARKS).await?;
-    let has_stamps: bool = sql!("email.migrate_muted.has_ingested_files", "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ingested_files')").query_scalar()
+    forget_mbox_read_stamps(conn).await
+}
+
+/// The next run reads every mbox through again. The ladder runs before an
+/// open adds the tables the shape declares, so a store from before the
+/// stamps' table was in it has none to forget.
+async fn forget_mbox_read_stamps(conn: &mut SqliteConnection) -> anyhow::Result<()> {
+    let has_stamps: bool = sql!(
+        "email.migrate.has_ingested_files",
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ingested_files')"
+    )
+    .query_scalar()
     .fetch_one(&mut *conn)
     .await?;
     if has_stamps {
         sql!(
-            "email.migrate_muted.forget_read_scope_stamps",
+            "email.migrate.forget_mbox_read_stamps",
             "DELETE FROM ingested_files WHERE scope = ?"
         )
         .query()

@@ -53,6 +53,11 @@ that shape is written down. The download side writes through it
   any more, as when a migration renamed the ref, so an old name stops
   answering the bytes it held; a key of an edge table the store does
   not have is left alone.
+  Bytes leave the table only when their download says nothing needs
+  them: the edge row is gone and the store can make the bytes again (an
+  mbox `.eml` stored with Gmail's labels header). Then the key goes after
+  the next seal, and its bytes with it unless another key holds them
+  (`datalib_etl::blob_cas::forget`).
   An edge that keys a third party's file by the URL it is fetched from
   (an image a document loads from another host) is named
   `<source>_remote_media`

@@ -937,6 +937,16 @@ connection runs `synchronous=FULL` so that order survives a power cut.
 `RunCtx::run_store` is handed the CAS only so the session closes it,
 whichever way the run ends.
 
+**Bytes leave the CAS only when the store can make them again.** A
+download that drops an edge row whose bytes it can rebuild from what the
+store keeps hands the key to `Sealer::forget_once_sealed`; the session
+deletes it from `refs`, with the bytes no other key holds
+(`blob_cas::forget`), after the next seal has filled the keys, so no
+reader of the sealed store finds a row naming bytes that are gone. The
+one such download is mbox's, for a `.eml` an older build stored with
+Gmail's labels header (`providers/email/INGEST.md`). Every other byte
+the CAS was given stays, named or not.
+
 **Nothing resets the CAS.** Delete `blobs.sqlite` and reset the ingest
 step together; deleting the file alone leaves edge rows naming bytes
 that are gone, and the download will not refetch them. A render reports
