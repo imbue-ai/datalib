@@ -5,7 +5,11 @@
 
 #include "embedder.h"
 
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <dlfcn.h>
+#endif
 
 #include <algorithm>
 #include <cstdio>
@@ -114,6 +118,26 @@ void untrack(dl_embedder *e) {
 
 const char kFreedAtExit[] = "the process is exiting; its model is freed";
 
+// A shared library opened only to learn whether it loads, and why not.
+#ifdef _WIN32
+void *open_library(const char *path, bool now) {
+    (void)now;
+    return (void *)LoadLibraryA(path);
+}
+void close_library(void *handle) { FreeLibrary((HMODULE)handle); }
+const char *open_error() {
+    static thread_local char why[64];
+    snprintf(why, sizeof why, "LoadLibrary failed: error %lu", GetLastError());
+    return why;
+}
+#else
+void *open_library(const char *path, bool now) {
+    return dlopen(path, (now ? RTLD_NOW : RTLD_LAZY) | RTLD_LOCAL);
+}
+void close_library(void *handle) { dlclose(handle); }
+const char *open_error() { return dlerror(); }
+#endif
+
 }  // namespace
 
 extern "C" {
@@ -127,13 +151,13 @@ ggml_backend_dev_t gpu() {
 int32_t dl_embedder_load_module(const char *path, char *err, size_t err_len) {
     // ggml_backend_load logs a failure without saying why; the loader does.
     // Asked first, a module that will not load never starts ggml.
-    void *probe = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    void *probe = open_library(path, true);
     if (!probe) {
-        const char *why = dlerror();
+        const char *why = open_error();
         set_err(err, err_len, why ? why : "dlopen failed");
         return -1;
     }
-    dlclose(probe);
+    close_library(probe);
     init_once();
     ggml_backend_reg_t reg = ggml_backend_load(path);
     if (!reg) {
@@ -144,9 +168,9 @@ int32_t dl_embedder_load_module(const char *path, char *err, size_t err_len) {
 }
 
 int32_t dl_embedder_can_load(const char *name) {
-    void *handle = dlopen(name, RTLD_LAZY | RTLD_LOCAL);
+    void *handle = open_library(name, false);
     if (!handle) return 0;
-    dlclose(handle);
+    close_library(handle);
     return 1;
 }
 

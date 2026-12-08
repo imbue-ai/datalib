@@ -17,8 +17,24 @@ const STAGED_BINARIES: &[&str] = &[
     "binaries/datalib-doltlite",
 ];
 
+/// What `tauri.windows.conf.json` lists instead, staged by
+/// stage-windows.sh: no curl shims and no `latchkey` yet
+/// (docs/dev/windows.md).
+const STAGED_WINDOWS_BINARIES: &[&str] = &[
+    "binaries/datalib-http.exe",
+    "binaries/datalib-pipeline.exe",
+    "binaries/datalib-step.exe",
+    "binaries/datalib-applet.exe",
+    "binaries/datalib-migrate-config.exe",
+    "binaries/datalib-doltlite.exe",
+];
+
 fn main() {
-    for staged in STAGED_BINARIES {
+    let staged_binaries = match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("windows") => STAGED_WINDOWS_BINARIES,
+        _ => STAGED_BINARIES,
+    };
+    for staged in staged_binaries {
         let staged = Path::new(staged);
 
         // Tauri validates `bundle.resources` paths at compile time, but the

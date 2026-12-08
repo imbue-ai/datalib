@@ -77,7 +77,7 @@ pub struct DoltRepo {
 /// until it is noticed.
 struct Reader {
     pool: SqlitePool,
-    grid: u64,
+    grid: datalib_runtime::file_id::FileId,
 }
 
 /// One request's read of the index: a transaction on the read-only
@@ -617,8 +617,7 @@ impl DoltRepo {
     /// The reader's one connection; `None` while there is no index file.
     async fn acquire(&self) -> Result<Option<sqlx::pool::PoolConnection<sqlx::Sqlite>>, RepoError> {
         let internal = |what: &str, e: sqlx::Error| RepoError::Internal(format!("{what}: {e}"));
-        use std::os::unix::fs::MetadataExt;
-        let Ok(grid) = std::fs::metadata(&self.db_path).map(|m| m.ino()) else {
+        let Ok(grid) = datalib_runtime::file_id::FileId::of(&self.db_path) else {
             return Ok(None);
         };
         let mut slot = self.pool.lock().await;

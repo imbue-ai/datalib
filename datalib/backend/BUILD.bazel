@@ -65,9 +65,8 @@ filegroup(
         # `datalib_etl_web::latchkey::curl_router` — and the router
         # finds the impersonator as its `curl-impersonate` sibling. Both
         # are prebuilt (docs/dev/curl_impersonate.md) and already carry
-        # their public names.
-        "//third-party/latchkey-curl-shims:latchkey_curl_router",
-        "//third-party/latchkey-curl-shims:curl_impersonate",
+        # their public names. None is built for Windows yet
+        # (docs/dev/windows.md), which the `select` below leaves out.
         # HTTP backend with the Vite-built UI embedded via rust-embed
         # (see datalib/backend/http/src/embed.rs). Single binary
         # serves the full search experience given a data root path —
@@ -106,7 +105,13 @@ filegroup(
         # Python"). Under `lib/`, because install.sh links every top-level
         # executable onto the PATH. None on the musl platforms.
         "//third-party/doltlite:shipped_library",
-    ],
+    ] + select({
+        "@platforms//os:windows": [],
+        "//conditions:default": [
+            "//third-party/latchkey-curl-shims:latchkey_curl_router",
+            "//third-party/latchkey-curl-shims:curl_impersonate",
+        ],
+    }),
     visibility = ["//visibility:public"],
 )
 

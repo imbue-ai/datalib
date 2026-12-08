@@ -24,7 +24,10 @@ rust_library(
     deps = [
         "@datalib_crates//:tempfile",
         "@datalib_crates//:url",
-    ],
+    ] + select({
+        "@platforms//os:windows": ["@datalib_crates//:windows-sys"],
+        "//conditions:default": [],
+    }),
 )
 
 rust_test(

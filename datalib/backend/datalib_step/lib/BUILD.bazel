@@ -50,7 +50,6 @@ rust_library(
         "@datalib_crates//:futures",
         "@datalib_crates//:imagesize",
         "@datalib_crates//:kamadak-exif",
-        "@datalib_crates//:rustix",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:shlex",
@@ -58,7 +57,12 @@ rust_library(
         "@datalib_crates//:strum",
         "@datalib_crates//:tokio",
         "@datalib_crates//:tracing",
-    ],
+    ] + select({
+        "@platforms//os:windows": ["@datalib_crates//:windows-sys"],
+        "//conditions:default": [
+            "@datalib_crates//:rustix",
+        ],
+    }),
 )
 
 rust_test(

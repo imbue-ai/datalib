@@ -309,8 +309,7 @@ pub fn serve(socket: std::path::PathBuf, params: &serde_json::Value) -> Result<(
         .unwrap_or_else(|| "slack".to_string());
     let tree_path = std::path::PathBuf::from(&tree);
 
-    let listener = std::os::unix::net::UnixListener::bind(&socket)
-        .with_context(|| format!("listen on {}", socket.display()))?;
+    let listener = crate::listen_blocking(&socket)?;
     let gate = crate::gate::Gate::from_env()?;
     tracing::info!(socket = %socket.display(), tree = %tree, "listening");
     // Written and listening, in that order — now the gateway may look.
@@ -326,7 +325,7 @@ pub fn serve(socket: std::path::PathBuf, params: &serde_json::Value) -> Result<(
 }
 
 fn handle(
-    mut stream: std::os::unix::net::UnixStream,
+    mut stream: impl Read + Write,
     tree: &Path,
     workspace: &str,
     gate: &crate::gate::Gate,

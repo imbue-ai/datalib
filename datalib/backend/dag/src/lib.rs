@@ -11,6 +11,8 @@ pub mod disk_space;
 pub mod events;
 pub mod graph;
 pub mod heavy_statements;
+#[cfg(windows)]
+mod job;
 pub mod memory;
 mod network_attempts;
 mod problems_relay;

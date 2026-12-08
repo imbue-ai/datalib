@@ -1,13 +1,17 @@
 //! `StepRun::Subprocess` execution.
 
 use std::collections::BTreeMap;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::Arc;
 
 use anyhow::Context;
-use process_wrap::tokio::{CommandWrap, ProcessGroup};
+use process_wrap::tokio::CommandWrap;
+#[cfg(unix)]
+use process_wrap::tokio::ProcessGroup;
+#[cfg(unix)]
 use rustix::process::{Pid, Signal};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
@@ -26,6 +30,7 @@ use datalib_step_protocol::{Covered, Line, Problem};
 /// `datalib_parent_watch::ENV_VAR`. Deliberately not stdin: a step is an
 /// arbitrary program, and one that reads stdin expecting `/dev/null`'s
 /// immediate end-of-file would block forever on a pipe nobody writes to.
+#[cfg(unix)]
 const PARENT_PIPE_FD: libc::c_int = 3;
 
 /// The verb `datalib-pipeline compact` sends (`--compact` or `--collect`), to a step whose
@@ -243,65 +248,93 @@ pub(crate) async fn run_subprocess(
     let named = params.map(env_vars_named_in).unwrap_or_default();
     datalib_env::inherit_only(cmd.as_std_mut(), datalib_env::Child::Step, &named);
 
-    // Every step is handed the runner's pipe, and reading EOF on it is
-    // how a step notices a runner that died without running any code — a
-    // SIGKILL, an abort, the OOM killer — the one case `kill_children`
-    // cannot reach. A step that wants that watches the descriptor named
-    // by `DATALIB_PARENT_PIPE` (`datalib_parent_watch::exit_with_parent`
-    // does it in one call); a step that ignores it just carries one extra
-    // open descriptor, which costs nothing.
-    //
-    // Not on stdin, though `Stdio::piped()` is how the pipe gets made: a
-    // step is an arbitrary program, and one that reads stdin expecting
-    // the immediate end-of-file `/dev/null` gives would block forever on
-    // a pipe nobody writes to. The child moves the pipe to
-    // `PARENT_PIPE_FD` and restores `/dev/null` on stdin before exec, so
-    // a step that reads stdin sees exactly what it always did.
-    //
-    // The write end stays on the child handle: take it and the step reads
-    // EOF at once and exits, believing the runner is already gone.
-    cmd.env(datalib_parent_watch::ENV_VAR, PARENT_PIPE_FD.to_string())
-        .stdin(Stdio::piped());
-    let devnull = std::ffi::CString::new("/dev/null").expect("no interior nul");
-    // Safety: only async-signal-safe calls may run between fork and exec.
-    // `dup2`, `open` and `close` are; the `CString` is allocated above,
-    // before the fork, and only its pointer is read here.
-    unsafe {
-        cmd.as_std_mut().pre_exec(move || {
-            if libc::dup2(0, PARENT_PIPE_FD) < 0 {
-                return Err(std::io::Error::last_os_error());
+    #[cfg(unix)]
+    let mut child = {
+        // Every step is handed the runner's pipe, and reading EOF on it is
+        // how a step notices a runner that died without running any code — a
+        // SIGKILL, an abort, the OOM killer — the one case `kill_children`
+        // cannot reach. A step that wants that watches the descriptor named
+        // by `DATALIB_PARENT_PIPE` (`datalib_parent_watch::exit_with_parent`
+        // does it in one call); a step that ignores it just carries one extra
+        // open descriptor, which costs nothing.
+        //
+        // Not on stdin, though `Stdio::piped()` is how the pipe gets made: a
+        // step is an arbitrary program, and one that reads stdin expecting
+        // the immediate end-of-file `/dev/null` gives would block forever on
+        // a pipe nobody writes to. The child moves the pipe to
+        // `PARENT_PIPE_FD` and restores `/dev/null` on stdin before exec, so
+        // a step that reads stdin sees exactly what it always did.
+        //
+        // The write end stays on the child handle: take it and the step reads
+        // EOF at once and exits, believing the runner is already gone.
+        cmd.env(datalib_parent_watch::ENV_VAR, PARENT_PIPE_FD.to_string())
+            .stdin(Stdio::piped());
+        let devnull = std::ffi::CString::new("/dev/null").expect("no interior nul");
+        // Safety: only async-signal-safe calls may run between fork and exec.
+        // `dup2`, `open` and `close` are; the `CString` is allocated above,
+        // before the fork, and only its pointer is read here.
+        unsafe {
+            cmd.as_std_mut().pre_exec(move || {
+                if libc::dup2(0, PARENT_PIPE_FD) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                let null = libc::open(devnull.as_ptr(), libc::O_RDONLY);
+                if null < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                if libc::dup2(null, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                if null != 0 {
+                    libc::close(null);
+                }
+                Ok(())
+            });
+        }
+        // Its own process group, so a signal aimed at the step reaches what
+        // the step spawned. A step is often a wrapper around something else
+        // — a download runs `latchkey curl` under node — and a `kill(pid)` the step
+        // does not forward leaves that grandchild running after the runner
+        // is gone. The cost is that a terminal's Ctrl-C does not reach
+        // steps directly, which changes nothing: `interrupt_children` is
+        // how the runner forwards it.
+        //
+        // `ProcessGroup::leader()` makes the step its group's leader, so the
+        // group's id *is* the step's pid — which is what lets
+        // `signal_children` reach a whole step from a pid alone. Its child
+        // wrapper also reaps the rest of the group after the step exits,
+        // which a bare `setpgid` does not.
+        CommandWrap::from(cmd)
+            .wrap(ProcessGroup::leader())
+            .spawn()
+            .with_context(|| format!("spawn {prog:?}"))
+            .map_err(internal)?
+    };
+    // Windows: a Job Object instead of a process group and a parent pipe
+    // (`crate::job`). The step starts suspended, so nothing of it runs
+    // before it is in the job; stdin is the null device, as on Unix.
+    #[cfg(windows)]
+    let (mut child, job) = {
+        cmd.stdin(Stdio::null())
+            .creation_flags(crate::job::CREATE_SUSPENDED);
+        let mut child = CommandWrap::from(cmd)
+            .spawn()
+            .with_context(|| format!("spawn {prog:?}"))
+            .map_err(internal)?;
+        let held = match (child.process_handle(), child.id()) {
+            (Some(handle), Some(pid)) => crate::job::Job::hold(handle, pid),
+            _ => Err(std::io::Error::other("the started step has no process handle")),
+        };
+        match held {
+            Ok(job) => (child, std::sync::Arc::new(job)),
+            Err(e) => {
+                let _ = child.start_kill();
+                return Err(internal(
+                    anyhow::Error::new(e).context(format!("hold {prog:?} in a job object")),
+                ));
             }
-            let null = libc::open(devnull.as_ptr(), libc::O_RDONLY);
-            if null < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            if libc::dup2(null, 0) < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            if null != 0 {
-                libc::close(null);
-            }
-            Ok(())
-        });
-    }
-    // Its own process group, so a signal aimed at the step reaches what
-    // the step spawned. A step is often a wrapper around something else
-    // — a download runs `latchkey curl` under node — and a `kill(pid)` the step
-    // does not forward leaves that grandchild running after the runner
-    // is gone. The cost is that a terminal's Ctrl-C does not reach
-    // steps directly, which changes nothing: `interrupt_children` is
-    // how the runner forwards it.
-    //
-    // `ProcessGroup::leader()` makes the step its group's leader, so the
-    // group's id *is* the step's pid — which is what lets
-    // `signal_children` reach a whole step from a pid alone. Its child
-    // wrapper also reaps the rest of the group after the step exits,
-    // which a bare `setpgid` does not.
-    let mut child = CommandWrap::from(cmd)
-        .wrap(ProcessGroup::leader())
-        .spawn()
-        .with_context(|| format!("spawn {prog:?}"))
-        .map_err(internal)?;
+        }
+    };
     let report = crate::network_attempts::record(
         ctx.data_root.clone(),
         ctx.step_id.clone(),
@@ -327,7 +360,13 @@ pub(crate) async fn run_subprocess(
             None
         }
     };
-    let _pid_guard = child.id().map(RegisteredChild::new);
+    #[cfg(unix)]
+    let target = ();
+    #[cfg(windows)]
+    let target = job;
+    let _pid_guard = child
+        .id()
+        .map(|pid| RegisteredChild::new(pid, target.clone()));
     let memory = child
         .id()
         .map(|pid| crate::memory::MemoryWatch::start(pid, &ctx.step_id, sink));
@@ -337,11 +376,12 @@ pub(crate) async fn run_subprocess(
     // alive the group's id cannot be reused, so a signal reaches only them.
     let stop_task = child.id().map(|pid| {
         let mut stop = ctx.stop.clone();
+        let target = target.clone();
         tokio::spawn(async move {
             stop.requested().await;
-            for (after, signal) in stop_ladder(stop.grace) {
+            for (after, rung) in stop_ladder(stop.grace) {
                 tokio::time::sleep(after).await;
-                signal_group(pid, signal);
+                stop_step(pid, &target, rung);
             }
         })
     });
@@ -757,18 +797,25 @@ fn read_stdout_line(step: &str, line: &str) -> StdoutLine {
 
 // ── Child registry + signal forwarding ───────────────────────────────
 
-static CHILD_PIDS: std::sync::Mutex<Option<std::collections::HashSet<u32>>> =
+/// What reaches a running step and everything it started: on Unix its
+/// pid, which is its process group's id; on Windows its Job Object.
+#[cfg(unix)]
+type Target = ();
+#[cfg(windows)]
+type Target = std::sync::Arc<crate::job::Job>;
+
+static CHILD_PIDS: std::sync::Mutex<Option<std::collections::HashMap<u32, Target>>> =
     std::sync::Mutex::new(None);
 
 struct RegisteredChild(u32);
 
 impl RegisteredChild {
-    fn new(pid: u32) -> Self {
+    fn new(pid: u32, target: Target) -> Self {
         CHILD_PIDS
             .lock()
             .unwrap()
             .get_or_insert_with(Default::default)
-            .insert(pid);
+            .insert(pid, target);
         Self(pid)
     }
 }
@@ -781,11 +828,21 @@ impl Drop for RegisteredChild {
     }
 }
 
+/// How hard a stopped step is asked to stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rung {
+    /// SIGINT on Unix, so it stops at its next consistent point
+    /// (`step_protocol.md` § Signals). Windows has no way to ask a process
+    /// with no console, so there the step's job is ended at once.
+    Interrupt,
+    /// SIGKILL, or ending the job.
+    Kill,
+}
+
 /// SIGINT every running step and what it spawned, so each exits
-/// `stopped`.
+/// `stopped`; on Windows, end each one's job.
 pub fn interrupt_children() {
-    #[cfg(unix)]
-    signal_children(Signal::INT);
+    signal_children(Rung::Interrupt);
 }
 
 /// SIGKILL every running step and what it spawned. For the exits
@@ -795,41 +852,54 @@ pub fn interrupt_children() {
 ///
 /// A runner that is itself SIGKILLed never reaches this. What covers
 /// that is the other end: each step holds a pipe from the runner and
-/// stops itself when it reads EOF, so this is the tidy path rather than
-/// the only one.
+/// stops itself when it reads EOF (on Windows, the closed job handle
+/// ends it), so this is the tidy path rather than the only one.
 pub fn kill_children() {
-    #[cfg(unix)]
-    signal_children(Signal::KILL);
+    signal_children(Rung::Kill);
 }
 
-#[cfg(unix)]
-fn signal_children(signal: Signal) {
-    let pids: Vec<u32> = CHILD_PIDS
+fn signal_children(rung: Rung) {
+    let targets: Vec<(u32, Target)> = CHILD_PIDS
         .lock()
         .unwrap()
         .as_ref()
-        .map(|s| s.iter().copied().collect())
+        .map(|s| s.iter().map(|(pid, t)| (*pid, t.clone())).collect())
         .unwrap_or_default();
-    for pid in pids {
-        signal_group(pid, signal);
+    for (pid, target) in targets {
+        stop_step(pid, &target, rung);
     }
 }
 
-/// What a stopped step is sent, and how long after the previous signal:
+/// What a stopped step is sent, and how long after the previous rung:
 /// SIGINT at once, so it stops at its next consistent point
 /// (`step_protocol.md` § Signals), and SIGKILL once `grace` has passed,
 /// for one that ignored it. Both to the group, so what the step spawned
 /// goes too.
-fn stop_ladder(grace: std::time::Duration) -> [(std::time::Duration, Signal); 2] {
+fn stop_ladder(grace: std::time::Duration) -> [(std::time::Duration, Rung); 2] {
     [
-        (std::time::Duration::ZERO, Signal::INT),
-        (grace, Signal::KILL),
+        (std::time::Duration::ZERO, Rung::Interrupt),
+        (grace, Rung::Kill),
     ]
+}
+
+#[cfg(unix)]
+fn stop_step(pid: u32, _target: &Target, rung: Rung) {
+    let signal = match rung {
+        Rung::Interrupt => Signal::INT,
+        Rung::Kill => Signal::KILL,
+    };
+    signal_group(pid, signal);
+}
+
+#[cfg(windows)]
+fn stop_step(_pid: u32, job: &Target, _rung: Rung) {
+    job.end();
 }
 
 /// The step's process *group*, not the step: `spawn` gives each one a
 /// group of its own, so its id is the step's pid and this reaches
 /// whatever the step spawned as well as the step.
+#[cfg(unix)]
 fn signal_group(pid: u32, signal: Signal) {
     // A group that has just exited answers ESRCH, which says nothing new.
     if let Some(group) = i32::try_from(pid).ok().and_then(Pid::from_raw) {

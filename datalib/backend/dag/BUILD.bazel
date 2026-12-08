@@ -29,7 +29,6 @@ rust_library(
         "//datalib/backend/cli_help:datalib_cli_help",
         "//datalib/backend/config:datalib_config",
         "//datalib/backend/metrics:datalib_metrics",
-        "//datalib/backend/parent_watch:datalib_parent_watch",
         "//datalib/backend/env:datalib_env",
         "//datalib/backend/runs:datalib_runs",
         "//datalib/backend/runtime:datalib_runtime",
@@ -45,9 +44,7 @@ rust_library(
         "@datalib_crates//:blake3",
         "@datalib_crates//:clap",
         "@datalib_crates//:futures",
-        "@datalib_crates//:libc",
         "@datalib_crates//:process-wrap",
-        "@datalib_crates//:rustix",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:shlex",
@@ -55,7 +52,15 @@ rust_library(
         "@datalib_crates//:tokio",
         "@datalib_crates//:tracing",
         "@datalib_crates//:uuid",
-    ],
+    ] + select({
+        "@platforms//os:windows": ["@datalib_crates//:windows-sys"],
+        # The parent pipe and process groups (src/subprocess.rs).
+        "//conditions:default": [
+            "//datalib/backend/parent_watch:datalib_parent_watch",
+            "@datalib_crates//:libc",
+            "@datalib_crates//:rustix",
+        ],
+    }),
 )
 
 rust_test(

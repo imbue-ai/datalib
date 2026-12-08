@@ -465,6 +465,19 @@ rust.repository_set(
     ],
     target_triple = "x86_64-unknown-linux-musl",
 )
+# Windows x86_64, cross-built from the x86_64 Linux runner: Rust's
+# `gnullvm` target is the LLVM MinGW environment the hermetic LLVM
+# toolchain below targets for Windows (its C and C++ half: doltlite,
+# llama.cpp, every build script's native code). `--config=windows-x86_64`
+# in .bazelrc selects it; docs/dev/windows.md says what it builds.
+rust.repository_set(
+    name = "rust_linux_x86_64",
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:windows",
+    ],
+    target_triple = "x86_64-pc-windows-gnullvm",
+)
 rust.repository_set(
     name = "rust_linux_aarch64",
     edition = RUST_EDITION,
@@ -564,6 +577,7 @@ llvm_toolchain.exec(arch = "x86_64", os = "linux")
 llvm_toolchain.exec(arch = "aarch64", os = "linux")
 llvm_toolchain.target(arch = "x86_64", os = "linux")
 llvm_toolchain.target(arch = "aarch64", os = "linux")
+llvm_toolchain.target(arch = "x86_64", os = "windows")
 use_repo(llvm_toolchain, "llvm_toolchains")
 
 register_toolchains("@llvm_toolchains//:all")
