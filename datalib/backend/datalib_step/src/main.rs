@@ -210,11 +210,6 @@ enum Cmd {
         /// function (`embed`) or one of these commands (`probe`). None: the
         /// overview.
         topic: Vec<String>,
-        /// For a source type: print its whole page (why each limitation
-        /// holds, every raw table's columns, example queries) in place of
-        /// the summary.
-        #[arg(long)]
-        full: bool,
     },
     /// One source's config stanzas: for each of its ingest methods, the
     /// least a config needs and one that sets every option, with how to
@@ -448,7 +443,7 @@ const INTERRUPT_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 async fn main() {
     let cli = Cli::parse();
     match &cli.cmd {
-        Cmd::Help { topic, full } => std::process::exit(print_help(topic, *full)),
+        Cmd::Help { topic } => std::process::exit(print_help(topic)),
         Cmd::Markdown {
             data_root,
             source,
@@ -1086,7 +1081,7 @@ fn version_through_runtime(mut cmd: std::process::Command) -> Result<String> {
 
 // Links in the docs it prints point at the commit this binary was built
 // from, so they show the docs that describe it.
-fn print_help(topic: &[String], full: bool) -> i32 {
+fn print_help(topic: &[String]) -> i32 {
     let mut cmd = Cli::command();
     cmd.build();
     if let [name] = topic {
@@ -1101,12 +1096,7 @@ fn print_help(topic: &[String], full: bool) -> i32 {
         .filter(|name| name != "help")
         .collect();
     let git_ref = datalib_runtime::build_id::git_hash().unwrap_or_else(|| "main".to_string());
-    let detail = if full {
-        help::Detail::Full
-    } else {
-        help::Detail::Summary
-    };
-    print_page(help::page(topic, detail, &commands, &git_ref))
+    print_page(help::page(topic, &commands, &git_ref))
 }
 
 #[allow(clippy::disallowed_macros)]
