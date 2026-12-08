@@ -14,9 +14,9 @@ use sqlx::{Row, SqlitePool};
 use crate::redact::Redactor;
 use crate::{
     is_terminal, runs_path, LiveState, Retention, INDEXES, INVOCATIONS_BY_START,
-    INVOCATIONS_BY_STEP, INVOCATION_METRICS_BY_NAME, INVOCATION_SAMPLES_BY_NAME, LOG_BY_INVOCATION,
-    METRICS_BY_NAME, METRIC_SAMPLES_BY_NAME, PROCESSES_BY_INVOCATION, PROCESSES_BY_RUN,
-    REQUESTS_BY_REQUEST, RUNS_BY_START, SCHEMA_VERSION,
+    INVOCATIONS_BY_STEP, INVOCATION_METRICS_BY_NAME, INVOCATION_SAMPLES_BY_NAME,
+    INVOCATION_SAMPLES_BY_TIME, LOG_BY_INVOCATION, METRICS_BY_NAME, METRIC_SAMPLES_BY_NAME,
+    PROCESSES_BY_INVOCATION, PROCESSES_BY_RUN, REQUESTS_BY_REQUEST, RUNS_BY_START, SCHEMA_VERSION,
 };
 use anyhow::Context as _;
 use app_schema::runs::{
@@ -434,6 +434,7 @@ const UPGRADES: &[(i32, &[&str])] = &[
             INVOCATION_SAMPLES_BY_NAME,
         ],
     ),
+    (16, &[INVOCATION_SAMPLES_BY_TIME]),
 ];
 
 /// `true` when the file carries this build's schema, running the
@@ -1168,20 +1169,34 @@ async fn read_snapshot(pool: &SqlitePool, id: Option<&str>) -> Result<Snapshot, 
     // runner writes and the ETA reads: a series this query missed would
     // not fail, it would make the estimate count a whole run as taken
     // off inside the window. By step, whichever invocation took them: a
-    // consumer's queue moves between its invocations too.
+    // consumer's queue moves between its invocations too. Each series'
+    // labels are found one seek at a time (`MIN(labels) … labels > ?`), and
+    // its value at the window's start by one more, so the read costs the
+    // same however many samples older invocations left.
     let queue_history = sql!(
         "runs.latest_progress_samples",
-        "WITH s AS ( \
-           SELECT invocation_id, NULL AS run_id, step, name, labels, ts_utc, tz_offset, value \
-           FROM invocation_metric_samples INDEXED BY invocation_samples_by_name \
-           WHERE name IN (?3, ?4, ?5, ?6, ?7) AND step IN (SELECT value FROM json_each(?1))) \
-         SELECT invocation_id, run_id, step, name, labels, ts_utc, tz_offset, value FROM ( \
-           SELECT *, ROW_NUMBER() OVER (PARTITION BY step, name, labels ORDER BY ts_utc DESC) AS rn \
-           FROM s WHERE ts_utc <= ?2) \
-         WHERE rn = 1 \
+        "WITH RECURSIVE wanted(name, step) AS ( \
+           SELECT n.column1, s.value FROM (VALUES (?3), (?4), (?5), (?6), (?7)) n, json_each(?1) s), \
+         series(name, step, labels) AS ( \
+           SELECT name, step, (SELECT MIN(labels) FROM invocation_metric_samples \
+               INDEXED BY invocation_samples_by_name WHERE name = w.name AND step = w.step) \
+             FROM wanted w \
+           UNION ALL \
+           SELECT name, step, (SELECT MIN(labels) FROM invocation_metric_samples \
+               INDEXED BY invocation_samples_by_name \
+               WHERE name = series.name AND step = series.step AND labels > series.labels) \
+             FROM series WHERE labels IS NOT NULL) \
+         SELECT s.invocation_id, NULL AS run_id, s.step, s.name, s.labels, s.ts_utc, s.tz_offset, \
+           s.value \
+         FROM series n JOIN invocation_metric_samples s ON s.rowid = ( \
+           SELECT rowid FROM invocation_metric_samples INDEXED BY invocation_samples_by_name \
+           WHERE name = n.name AND step = n.step AND labels = n.labels AND ts_utc <= ?2 \
+           ORDER BY ts_utc DESC LIMIT 1) \
          UNION ALL \
-         SELECT invocation_id, run_id, step, name, labels, ts_utc, tz_offset, value \
-           FROM s WHERE ts_utc > ?2 \
+         SELECT invocation_id, NULL, step, name, labels, ts_utc, tz_offset, value \
+           FROM invocation_metric_samples INDEXED BY invocation_samples_by_time \
+           WHERE name IN (?3, ?4, ?5, ?6, ?7) AND ts_utc > ?2 \
+             AND step IN (SELECT value FROM json_each(?1)) \
          ORDER BY step, name, labels, ts_utc"
     )
     .query()

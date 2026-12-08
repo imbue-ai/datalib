@@ -117,7 +117,7 @@ impl Default for Retention {
 /// gets the rungs above it in `store.rs`'s `UPGRADES` applied in order,
 /// in place; one at a version with no rung, newer ones included, is
 /// emptied and remade.
-pub const SCHEMA_VERSION: i32 = 16;
+pub const SCHEMA_VERSION: i32 = 17;
 
 /// The indexes, beside the tables' own DDL. `log.seq` is the rowid, so
 /// a reader tailing "everything after N" needs no timestamp arithmetic;
@@ -138,6 +138,7 @@ pub const INDEXES: &[&str] = &[
     REQUESTS_BY_REQUEST,
     INVOCATION_METRICS_BY_NAME,
     INVOCATION_SAMPLES_BY_NAME,
+    INVOCATION_SAMPLES_BY_TIME,
 ];
 
 /// For retention, which removes a run's processes with the run.
@@ -182,3 +183,9 @@ pub const INVOCATION_METRICS_BY_NAME: &str = "CREATE INDEX IF NOT EXISTS \
      invocation_metrics_by_name ON invocation_metrics (name, step, labels)";
 pub const INVOCATION_SAMPLES_BY_NAME: &str = "CREATE INDEX IF NOT EXISTS \
      invocation_samples_by_name ON invocation_metric_samples (name, step, labels, ts_utc)";
+
+/// For a snapshot's last two minutes of a few metrics, on every Manage
+/// refresh: by name, then time, so the read walks only the samples taken
+/// in the window.
+pub const INVOCATION_SAMPLES_BY_TIME: &str = "CREATE INDEX IF NOT EXISTS \
+     invocation_samples_by_time ON invocation_metric_samples (name, ts_utc)";
