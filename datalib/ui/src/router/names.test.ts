@@ -1,32 +1,36 @@
 import { describe, expect, it } from "vitest";
 import { linkOfPath, pathOfLink, routeOfLink } from "./names";
 
-const PAGE = "00000000-0000-8000-a000-000000000001";
-const SECTION = "0190a5e1-0000-7000-8000-00000000000c";
+const MESSAGE = "0190a5e1-0000-7000-8000-00000000000c";
 const NODE = "00000000-0000-8000-a000-000000000003";
 const HERE = "9b1d0000-0000-4000-8000-0000000000aa";
 const THERE = "9b1d0000-0000-4000-8000-0000000000bb";
 
 describe("the fixed address of a name", () => {
-  it("is the link after /name/, query and fragment kept", () => {
-    const link = `datalib:doc/${PAGE}?library=${HERE}#${SECTION}`;
+  it("is the link after /name/, query kept", () => {
+    const link = `datalib:node/Ten-Forward-${MESSAGE}?library=${HERE}`;
     const path = pathOfLink(link);
-    expect(path).toBe(`/name/doc/${PAGE}?library=${HERE}#${SECTION}`);
+    expect(path).toBe(`/name/node/Ten-Forward-${MESSAGE}?library=${HERE}`);
     expect(linkOfPath(path!)).toBe(link);
   });
 
   it("is no other path", () => {
     expect(linkOfPath("/chat/abc")).toBeNull();
-    expect(linkOfPath("/names/doc/x")).toBeNull();
+    expect(linkOfPath("/names/node/x")).toBeNull();
     expect(pathOfLink("mailto:riker@enterprise.org")).toBeNull();
   });
 });
 
 describe("what a link opens", () => {
-  it("opens a page at its section in the library it names", () => {
-    expect(routeOfLink(`datalib:doc/${PAGE}?library=${HERE}#${SECTION}`, HERE)).toEqual({
-      open: { kind: "doc", page: PAGE, section: SECTION },
+  it("opens a message, its page's title before it, in the library it names", () => {
+    expect(routeOfLink(`datalib:node/Ten-Forward-${MESSAGE}?library=${HERE}`, HERE)).toEqual({
+      open: { kind: "node", id: MESSAGE },
     });
+  });
+
+  /// `doc` is no kind of name: a page is named by its node.
+  it("refuses a doc link", () => {
+    expect(routeOfLink(`datalib:doc/${NODE}`, HERE)).toHaveProperty("refused");
   });
 
   it("opens a name with no library in this one", () => {

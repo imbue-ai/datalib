@@ -388,7 +388,7 @@ async fn a_file_that_comes_or_goes_renders_the_notes_that_name_it() {
         .find(|n| n.id == "Captain's log.md")
         .unwrap();
     let page = join(&note::render_note(SOURCE, log, None, &loaded.vault).sections);
-    assert!(page.contains("planet [Deneb IV](<datalib:doc/"), "{page}");
+    assert!(page.contains("planet [Deneb IV](<datalib:node/"), "{page}");
 
     let spot = loaded
         .notes

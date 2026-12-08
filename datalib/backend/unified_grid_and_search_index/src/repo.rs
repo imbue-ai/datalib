@@ -65,12 +65,12 @@ pub trait IndexRepo: Send + Sync {
         limit: usize,
     ) -> Result<crate::places::PlacesPage, RepoError>;
 
-    /// What the sources said of the rows of `documents` and of `rows`
-    /// that a person's annotations say too (`crate::source_said`).
+    /// What the sources said of `nodes`, and of every row of those that
+    /// are documents, that a person's annotations say too
+    /// (`crate::source_said`).
     async fn said_by_sources(
         &self,
-        documents: &[String],
-        rows: &[String],
+        nodes: &[String],
     ) -> Result<Vec<crate::source_said::SourceSaid>, RepoError>;
 
     /// The sources that hold places at their top, by id.

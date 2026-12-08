@@ -674,7 +674,7 @@ mod tests {
         (routes(app.clone()), app)
     }
 
-    const THREAD: &str = "datalib:doc/7d000000-0000-4000-8000-000000000001";
+    const THREAD: &str = "datalib:node/7d000000-0000-4000-8000-000000000001";
 
     /// The whole loop over the routes: a person makes nested labels,
     /// files, rates, picks and comments; `POST /about` answers all of it;

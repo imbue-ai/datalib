@@ -645,7 +645,7 @@ fn home_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String
                 Some(datalib_uri::Name::Node { id }) if labels.contains_key(&id) => {
                     Some(format!("the label {}", labels[&id]))
                 }
-                Some(datalib_uri::Name::Node { id } | datalib_uri::Name::Doc { page: id, .. }) => {
+                Some(datalib_uri::Name::Node { id }) => {
                     datalib_sql::test_sql!(
                         "SELECT source_id || ' ' || kind || ' ' || coalesce(name, '') \
                      FROM datalib_nodes WHERE uuid = ?"

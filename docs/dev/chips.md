@@ -51,8 +51,8 @@ backend writes a handle's URI with `Handle::to_uri`, which
 `datalib_uri::Name::Handle` writes too. Every other kind is written by
 `datalib_uri::Name` and `ui/src/uri.ts`: one of your contacts is
 `datalib:contact/<id>`, a group `datalib:group/<id>`, a step
-`datalib:step/<step id>`, a document `datalib:doc/<uuid>` and a node of
-a source's tree `datalib:node/<uuid>`. Whoever a contact's page is about
+`datalib:step/<step id>`, and a node `datalib:node/<uuid>`: a
+document, a message or heading in one, or a place of a source's tree. Whoever a contact's page is about
 is `datalib:contact_page/<page>`
 (`datalib_contact_schema::contact_page_uri`, `contactPageFromUri`).
 `chipLinks.js` is plain JavaScript and reads its kinds itself
@@ -259,12 +259,12 @@ A grid draws a chip from an `identity` typed cell,
   the Source cell's id. The search and problems grids' Source column
   is one (`Sources::identity` sets `entity` for every source the
   config declares).
-- **A document**: the cell's `entity` is its `datalib:doc/<uuid>`, its
+- **A node**: the cell's `entity` is its `datalib:node/<uuid>`, its
   `label` the document's name (its document row's, the heading its page
   opens with, or "Untitled document"), its `icon` and `detail` its
   source's mark and name. The search grid's Name cell on a document's
-  row is one, and so is the last chip of the In cell on a row inside a
-  document; so is the problems grid's Document column
+  row is one, and so is every chip of the In cell, the places a row is
+  in and the document it is in; so is the problems grid's Document column
   (`columns.rs::document_identity`, the names read beside the rows by
   `dolt_repo.rs::documents_as_nodes`). It
   is drawn by `documentChip.ts::documentCell` whether or not the grid
@@ -398,22 +398,26 @@ opens the person's page, and its menu copies the name and adds them.
 
 ## A document
 
-**A rendered document is a chip by its title**, named by its
-`datalib:doc/<uuid>` (`ui/src/cards/documentChip.ts`). Unlike a person,
+**A rendered document, or any node, is a chip by its title**, named by
+its `datalib:node/<uuid>` (`ui/src/cards/documentChip.ts`). A message
+in a document and a place are drawn the same way. Unlike a person,
 a group or a step it has **no resolver**: the producer sends the title,
 and a title changes only when the document is rendered again, which
 changes the index row the producer read it from. So a grid draws it
 from the cell alone, and a new search shows the new title.
 
-- **look**: the title, led by its source's mark; "From Work Slack" and
-  the URI on hover.
-- **double-click**: the document's card. In the search and problems
-  grids it opens beside the grid at the row's own section, as clicking
-  the row does.
+- **look**: the title, led by its source's mark; what the producer
+  says of it ("#bridge, Slack Channel") and the URI on hover.
+- **double-click**: asks the index what the node is
+  (`router/cardOfName.ts`): a page opens as its document's card, a row
+  of a page as the page at that row, anything else as its node card. In
+  the search and problems grids the chip of the row's own document
+  opens beside the grid at the row's own section, as clicking the row
+  does.
 - **right-click**: Open “<title>”; Copy ID (the uuid), the title, or
   Copy title and link, which puts a link on the clipboard —
-  `<a href="datalib:doc/<uuid>?library=<id>">Captain's log</a>` for
-  whatever pastes rich text, `Captain's log (datalib:doc/<uuid>?library=<id>)`
+  `<a href="datalib:node/<uuid>?library=<id>">Captain's log</a>` for
+  whatever pastes rich text, `Captain's log (datalib:node/<uuid>?library=<id>)`
   as plain text. The link carries the library it is in, and the desktop
   app opens it from any other app
   ([`datalib/backend/uri/README.md`](../../datalib/backend/uri/README.md)). The rest of the title
@@ -667,7 +671,7 @@ provider to carry the handle on its system events; a search for
 everything beneath a node at any depth (a node chip's "Everything in":
 `at:` is what is directly in it); a place's chip in the search field,
 where `at:` shows its id; a node
-chip anywhere but the Library card; a document chip in a rendered page (a `datalib:doc/` link in
+chip anywhere but the Library card; a document chip in a rendered page (a `datalib:node/` link in
 markdown is not marked as one yet, and would need a resolver for its
 title) or in the search field; a search when a document chip is
 dragged (`datalib_document_id:` could name it); and the title bar's

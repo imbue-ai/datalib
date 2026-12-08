@@ -78,7 +78,7 @@ describe("outlinkOf", () => {
 describe("copies", () => {
   it("copies the title with the document's datalib name", () => {
     expect(documentCopyText(CHAT)).toBe(
-      "Risa Survey Briefing (datalib:doc/4c1e7b20-0000-4000-8000-000000009a07)",
+      "Risa Survey Briefing (datalib:node/4c1e7b20-0000-4000-8000-000000009a07)",
     );
   });
 
