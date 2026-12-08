@@ -471,18 +471,15 @@ async fn a_sync_rate_limited_by_slack_waits_and_completes() {
 async fn a_sync_through_slacks_faults_ends_with_a_whole_mirror() {
     let fakes = Fakes::start(&BTreeMap::from([(SLACK, seed())])).expect("the fakes serve");
     fakes
-        .mark_faulted_phase(
+        .mark_phase_with_faults(
             "faulted",
-            &BTreeMap::from([(
-                SLACK,
-                json!({
-                    "after_requests": 2,
-                    "rate_limit_episode_every": 9,
-                    "rate_limit_episode_seconds": 1,
-                    "transient_error_every": 4,
-                    "unreadable_every": 6,
-                }),
-            )]),
+            &json!({ SLACK: {
+                "after_requests": 2,
+                "rate_limit_episode_every": 9,
+                "rate_limit_episode_seconds": 1,
+                "transient_error_every": 4,
+                "unreadable_every": 6,
+            } }),
         )
         .unwrap();
     let out = tempfile::tempdir().unwrap();
@@ -518,16 +515,13 @@ async fn a_sync_through_slacks_faults_ends_with_a_whole_mirror() {
 async fn a_rate_limit_episode_is_waited_out_for_its_retry_after() {
     let fakes = Fakes::start(&BTreeMap::from([(SLACK, seed())])).expect("the fakes serve");
     fakes
-        .mark_faulted_phase(
+        .mark_phase_with_faults(
             "faulted",
-            &BTreeMap::from([(
-                SLACK,
-                json!({
-                    "after_requests": 2,
-                    "rate_limit_episode_every": 8,
-                    "rate_limit_episode_seconds": 3,
-                }),
-            )]),
+            &json!({ SLACK: {
+                "after_requests": 2,
+                "rate_limit_episode_every": 8,
+                "rate_limit_episode_seconds": 3,
+            } }),
         )
         .unwrap();
     let out = tempfile::tempdir().unwrap();

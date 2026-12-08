@@ -174,12 +174,9 @@ async fn a_window_keeps_only_the_events_in_its_days() {
 async fn a_rate_limit_episode_is_waited_out_for_its_retry_after() {
     let fakes = Fakes::start(&BTreeMap::from([(GOOGLE, seed())])).expect("the fakes serve");
     fakes
-        .mark_faulted_phase(
+        .mark_phase_with_faults(
             "faulted",
-            &BTreeMap::from([(
-                GOOGLE,
-                json!({"rate_limit_episode_every": 2, "rate_limit_episode_seconds": 3}),
-            )]),
+            &json!({ GOOGLE: {"rate_limit_episode_every": 2, "rate_limit_episode_seconds": 3} }),
         )
         .unwrap();
     let store = tempfile::tempdir().unwrap();
@@ -202,10 +199,7 @@ async fn a_rate_limit_episode_is_waited_out_for_its_retry_after() {
 async fn a_backend_error_is_sent_again_and_the_sync_completes() {
     let fakes = Fakes::start(&BTreeMap::from([(GOOGLE, seed())])).expect("the fakes serve");
     fakes
-        .mark_faulted_phase(
-            "faulted",
-            &BTreeMap::from([(GOOGLE, json!({"transient_error_every": 2}))]),
-        )
+        .mark_phase_with_faults("faulted", &json!({ GOOGLE: {"transient_error_every": 2} }))
         .unwrap();
     let store = tempfile::tempdir().unwrap();
 

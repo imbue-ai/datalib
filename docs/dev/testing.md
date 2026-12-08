@@ -495,7 +495,7 @@ Starfleet workspace and let the fake answer as the real one would: Linear
 validates every query against Linear's own public schema, each service
 keeps the real one's rate limits, and an update between two syncs is
 what a later sync has to notice. A test may also mark a phase with a
-fault schedule per service (`Fakes::mark_faulted_phase`): from that mark
+fault schedule per service (`Fakes::mark_phase_with_faults`): from that mark
 the service answers every Nth request with its own rate limit refusal
 and `Retry-After`, its own transient server error, or an HTML error page
 with a 503. That is how the retries of the shared HTTP loop

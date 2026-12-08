@@ -265,12 +265,9 @@ async fn problems(db: &RawDb) -> Vec<(String, String, String)> {
 async fn a_sync_past_linears_request_limit_waits_out_the_retry_after_and_completes() {
     let fakes = Fakes::start(&BTreeMap::from([(LINEAR, seed())])).expect("the fakes serve");
     fakes
-        .mark_faulted_phase(
+        .mark_phase_with_faults(
             "faulted",
-            &BTreeMap::from([(
-                LINEAR,
-                json!({"rate_limit_episode_every": 5, "rate_limit_episode_seconds": 3}),
-            )]),
+            &json!({ LINEAR: {"rate_limit_episode_every": 5, "rate_limit_episode_seconds": 3} }),
         )
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
@@ -294,10 +291,7 @@ async fn a_sync_past_linears_request_limit_waits_out_the_retry_after_and_complet
 async fn an_internal_server_error_is_sent_again_and_the_sync_completes() {
     let fakes = Fakes::start(&BTreeMap::from([(LINEAR, seed())])).expect("the fakes serve");
     fakes
-        .mark_faulted_phase(
-            "faulted",
-            &BTreeMap::from([(LINEAR, json!({"transient_error_every": 7}))]),
-        )
+        .mark_phase_with_faults("faulted", &json!({ LINEAR: {"transient_error_every": 7} }))
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let db = RawDb::open(&ingest::db_path_for(dir.path())).await.unwrap();
@@ -326,10 +320,7 @@ async fn an_internal_server_error_is_sent_again_and_the_sync_completes() {
 async fn an_html_error_page_is_sent_again_and_the_sync_completes() {
     let fakes = Fakes::start(&BTreeMap::from([(LINEAR, seed())])).expect("the fakes serve");
     fakes
-        .mark_faulted_phase(
-            "faulted",
-            &BTreeMap::from([(LINEAR, json!({"unreadable_every": 7}))]),
-        )
+        .mark_phase_with_faults("faulted", &json!({ LINEAR: {"unreadable_every": 7} }))
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let db = RawDb::open(&ingest::db_path_for(dir.path())).await.unwrap();
@@ -368,12 +359,9 @@ async fn an_internal_server_error_that_persists_is_given_up_after_three_sends() 
     let last = clean.last().expect("the clean sync made requests").clone();
 
     fakes
-        .mark_faulted_phase(
+        .mark_phase_with_faults(
             "failing",
-            &BTreeMap::from([(
-                LINEAR,
-                json!({"after_requests": clean.len() - 1, "transient_error_every": 1}),
-            )]),
+            &json!({ LINEAR: {"after_requests": clean.len() - 1, "transient_error_every": 1} }),
         )
         .unwrap();
     let dir = tempfile::tempdir().unwrap();

@@ -343,12 +343,9 @@ async fn mail_arriving_after_the_first_sync_is_read_from_the_history_with_its_of
 async fn a_rate_limit_episode_is_waited_out_for_its_retry_after() {
     let fakes = Fakes::start(&BTreeMap::from([(GOOGLE, seed())])).expect("the fakes serve");
     fakes
-        .mark_faulted_phase(
+        .mark_phase_with_faults(
             "faulted",
-            &BTreeMap::from([(
-                GOOGLE,
-                json!({"rate_limit_episode_every": 4, "rate_limit_episode_seconds": 3}),
-            )]),
+            &json!({ GOOGLE: {"rate_limit_episode_every": 4, "rate_limit_episode_seconds": 3} }),
         )
         .unwrap();
     let root = tempfile::tempdir().unwrap();
@@ -377,12 +374,9 @@ async fn a_rate_limit_episode_is_waited_out_for_its_retry_after() {
 async fn a_backend_error_and_an_html_error_page_are_sent_again() {
     let fakes = Fakes::start(&BTreeMap::from([(GOOGLE, seed())])).expect("the fakes serve");
     fakes
-        .mark_faulted_phase(
+        .mark_phase_with_faults(
             "faulted",
-            &BTreeMap::from([(
-                GOOGLE,
-                json!({"after_requests": 1, "transient_error_every": 4, "unreadable_every": 6}),
-            )]),
+            &json!({ GOOGLE: {"after_requests": 1, "transient_error_every": 4, "unreadable_every": 6} }),
         )
         .unwrap();
     let root = tempfile::tempdir().unwrap();

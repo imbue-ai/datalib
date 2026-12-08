@@ -406,14 +406,13 @@ impl Fakes {
     /// Marks the phase every request from now on is logged in, with no
     /// service faulted in it.
     pub fn mark_phase(&self, name: &str) -> Result<()> {
-        self.mark_faulted_phase(name, &BTreeMap::new())
+        self.mark_phase_with_faults(name, &serde_json::json!({}))
     }
 
-    /// Marks the phase every request from now on is logged in, each service
-    /// `faults` names misbehaving on its schedule (`faults.mjs` in the
-    /// launcher), counted from this mark. A service it leaves out is not
-    /// faulted, whatever an earlier mark gave it.
-    pub fn mark_faulted_phase(&self, name: &str, faults: &BTreeMap<&str, Value>) -> Result<()> {
+    /// Marks a phase in which each service `faults` names misbehaves on the
+    /// schedule given there, counted from this mark. The next mark replaces
+    /// every schedule.
+    pub fn mark_phase_with_faults(&self, name: &str, faults: &Value) -> Result<()> {
         let body = serde_json::json!({"name": name, "faults": faults}).to_string();
         let text = curl(&[
             "-X",
