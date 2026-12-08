@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use datalib_embedder::{Device, Embedder, Image};
+use datalib_image_decode::{Decoded, Turned};
 use datalib_runtime::models::IMAGE_TOKENS;
 use datalib_search_index::prompt as format;
 use serde_json::Value;
@@ -291,8 +292,8 @@ fn each_caption_is_nearest_its_image() {
     }
 }
 
-/// An 8×8 lossless WebP. llama.cpp hands WebP to ffmpeg, which this build
-/// leaves out, so it is not decoded, and nothing is run to try.
+/// An 8×8 lossless WebP, which llama.cpp does not decode and
+/// `datalib_image_decode` does.
 const WEBP: &[u8] = &[
     0x52, 0x49, 0x46, 0x46, 0x1e, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x4c,
     0x11, 0x00, 0x00, 0x00, 0x2f, 0x07, 0xc0, 0x01, 0x00, 0x07, 0x50, 0x8f, 0x22, 0xd7, 0xa3, 0xff,
@@ -304,7 +305,7 @@ fn bytes_that_are_no_image_it_decodes_are_not_decoded() {
     let mut embedder = open_with_images();
     for bytes in [
         &b"not an image at all"[..],
-        WEBP,
+        &WEBP[..24],
         &image_bytes(&images()[0])[..200],
     ] {
         assert!(
@@ -317,6 +318,26 @@ fn bytes_that_are_no_image_it_decodes_are_not_decoded() {
             &bytes[..8]
         );
     }
+}
+
+/// A WebP was filed as not decoded, since llama.cpp hands WebP to
+/// ffmpeg, which this build leaves out. It is decoded by
+/// `datalib_image_decode` and embedded as its pixels are: the vector of
+/// the same pixels as a BMP, to the bit.
+#[test]
+fn a_webp_is_embedded_as_its_pixels_are() {
+    let Decoded::Pixels(rgb, Turned::AsStored) = datalib_image_decode::decode(WEBP) else {
+        panic!("the WebP did not decode");
+    };
+    let mut embedder = open_with_images();
+    let webp = embedded(embedder.embed_image(WEBP, 1).unwrap()).0;
+    let as_bmp = embedded(
+        embedder
+            .embed_image(&bmp(&rgb.pixels, rgb.width, rgb.height), 1)
+            .unwrap(),
+    )
+    .0;
+    assert_eq!(webp, as_bmp);
 }
 
 /// A 24-bit BMP of `rgb`, `w` by `h` pixels, top row first: a format the

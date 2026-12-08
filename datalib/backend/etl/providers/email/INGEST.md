@@ -392,7 +392,8 @@ are identical downstream.
 
 The RFC 5322 `.eml` is the **complete backup** of a message: body, headers and
 every MIME part, attachments included. It is stored in the shared per-source
-CAS keyed by `blob_id`, and everything else is metadata around it.
+CAS, its edge in `email_blobs` named by the `blobId` in the email's
+payload, and everything else is metadata around it.
 
 Concretely, there is no `email_attachments` table. The parts inside an `.eml`
 are reachable by mail-parsing the bytes at render time, so we don't download
@@ -540,6 +541,15 @@ every other provider's attachment edge. That keeps `emails` single-writer, so
 re-upserting a changed envelope (flag or move churn) never clobbers a stored
 hash.
 
+An email has one edge, for the `blobId` its payload names. Its bytes can
+change under the same id: an mbox or Takeout message relabeled in Gmail
+comes back with another `X-Gmail-Labels:` header, so another blake3, and
+an Apple Mail message whose file Mail rewrote does too. The transaction
+that writes the new edge deletes the email's other edges, with their
+sidecar rows and their `email_blobs:` problems
+(`db::drop_superseded_eml_edges_in_tx`). Rung 13 did the same to a store
+from before, keeping the edge the dropped `emails.blob_id` named.
+
 ### Where a thread sits
 
 A thread sits in its account, a place, and is filed under every mailbox
@@ -586,5 +596,5 @@ filter keeps for a change no document shows.
 | `thread_members` | JMAP and Gmail API modes under a label filter: a row per message in the account, keyed by upstream's id, naming its `threads` row; see "Whole threads" |
 | `email_mailboxes`, `email_keywords` | N:M join tables with a synthesized `id` PK, refreshed delete-then-insert per email upsert; no sidecars. Indexed on `email_id`, which that delete and render's load both look up by, and on the other side (`mailbox_id`, `keyword`). `email_keywords` never holds `$seen` |
 | `read_marks` | one row per email: whether it was read (`read`) and whether its thread is muted (`muted`), keyed by the email's id; written with the email, gone with it |
-| `email_blobs` | CAS edge carrying the `.eml` `blake3`, NULL until the bytes land |
+| `email_blobs` | CAS edge carrying the `.eml` `blake3`, NULL until the bytes land; one per email, indexed on `email_id` |
 | `ingested_files` | the shared per-file stamps (`datalib_etl_files`): `email/mbox_read` (an mbox read through), `email/takeout_seed` (a Takeout seeded beside `gmail`) and `email/apple_mail` (Mail's message files); JMAP writes none |

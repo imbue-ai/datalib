@@ -296,11 +296,14 @@ fresh is the mirror?".
 
 The download's own markers, one per scope it names. A marker is one of
 two kinds, never both: upstream's own token, or a time Datalib took.
+Every row is a cursor, and all of them are deleted when a build adds
+or recreates a table in the store, so the next run walks from the
+start.
 
 | column | what it holds |
 |---|---|
 | `scope` | what the marker is for, in the download's own spelling |
-| `token` | upstream's value, exactly as given: a JMAP state, a Gmail history id, a Google sync token, the labels a book was listed under, a marker such as Garmin's `done` or its first day |
+| `token` | upstream's value, exactly as given: a JMAP state, a Gmail history id, a Google sync token; or the labels a Google address book's sync token was taken under, which goes with that token |
 | `last_seen_at_utc` | a time Datalib took, in UTC: when a listing was last read whole, or the earliest day a Gmail listing reached |
 | `tz_offset` | that time's offset |
 
@@ -443,8 +446,9 @@ asks whether a message is in the inbox.
   `threads.email_count` (what the mirror holds) can be less than
   `threads.upstream_email_count` (what the service has), and that is a
   thread held in part.
-- **`emails.blob_id` is not the CAS key for JMAP** (it is JMAP's own
-  blob id). Always go through `email_blobs.blake3`.
+- **An email's blob id is not the CAS key for JMAP** (it is JMAP's own
+  blob id). Always go through `email_blobs.blake3`, joined on
+  `email_blobs.email_id`.
 - **`emails.preview` is for showing, not for searching or quoting.**
   Gmail's snippet and a JMAP server's preview are cut where the service
   chose and may skip part of the message, and it is NULL for a message
@@ -499,7 +503,7 @@ Three checks, in this order.
    SELECT count(*) AS emls_missing
      FROM emails e
     WHERE NOT EXISTS (SELECT 1 FROM email_blobs b
-                       WHERE b.blob_id = e.blob_id AND b.blake3 IS NOT NULL);
+                       WHERE b.email_id = e.id AND b.blake3 IS NOT NULL);
    ```
 
    Whether the listing itself has finished: with no label filter,
@@ -575,7 +579,6 @@ One row per message.
 | `payload` | the envelope: `id`, `blobId`, `threadId`, `mailboxIds`, `keywords`, `size`, `hasAttachment`, `receivedAt`, `sentAt`, `subject`, `from`, `to`, `cc`, `messageId`, `inReplyTo`, `references`; for a message the Gmail API answered for, also `_source: {"via": "gmail.googleapis.com"}`. JMAP's has no `to`, `cc`, `inReplyTo` or `references`, which the download does not ask for, and has `attachments`, JMAP's list of the message's parts |
 | `account_id` | the account it belongs to |
 | `thread_id` | its thread: Gmail's thread id in the same padded hex as `id`; JMAP's own thread id; for an mbox message with no `X-GM-THRID`, its own `id` |
-| `blob_id` | the id of its `.eml`: blake3 of the bytes for Gmail, mbox and Apple Mail, JMAP's own blob id for JMAP |
 | `message_id` | its `Message-ID:`, without angle brackets |
 | `in_reply_to` | its `In-Reply-To:`, without angle brackets; NULL for JMAP (read the `.eml`) |
 | `references_header` | its `References:`, space-separated, without angle brackets; NULL for JMAP |
@@ -627,13 +630,15 @@ do JMAP's `$muted`, an mbox's `Muted` label and Gmail's `is:muted` search.
 
 ### `email_blobs`
 
-Where each email's `.eml` is in `blobs.sqlite`.
+Where each email's `.eml` is in `blobs.sqlite`: one row per email. When
+the bytes of an email change (an mbox or Takeout message relabeled in
+Gmail carries its labels in them), its row is replaced.
 
 | column | what it holds |
 |---|---|
 | `id` | `<email id>#<blob id>` |
 | `email_id` | the `emails.id` |
-| `blob_id` | the `emails.blob_id` |
+| `blob_id` | the id of its `.eml`, as `emails.payload ->> '$.blobId'` spells it: blake3 of the bytes for Gmail, mbox and Apple Mail, JMAP's own blob id for JMAP |
 | `blake3` | the `cas_objects.blake3` holding the bytes; NULL until they are stored, or when the message was over the size limit |
 
 ### `email_remote_media`
@@ -3818,7 +3823,7 @@ the store.
 Days of a metric that have settled (more than `refresh_days`, 7 by
 default, ago) but are not held at their settle date. `:since` is the
 window's start: the config's `since`, else the value of
-`garmin:default_since` in `sync_scope_state`. Days within the last week
+`default_since` in `garmin_kept_values`. Days within the last week
 are re-fetched every run anyway. The boundary day can differ by one
 from the run's, which uses the local date:
 
@@ -3964,6 +3969,16 @@ every run and pruned to them.
 | `payload` | the entry, JSONB |
 | `kind` | `personal_records`, `gear`, `badges`, `workouts` or `goals` (active goals only) |
 | `upstream_id` | Garmin's id for it: `id`, `gearPk` or `uuid`, `badgeId` or `badgeUuid`, `workoutId`, `id` or `goalId` |
+
+### `garmin_kept_values`
+
+What the download works out once and keeps for good, one row each.
+Unlike `sync_scope_state`, a schema change leaves these alone.
+
+| column | what it holds |
+|---|---|
+| `name` | `default_since`, or `shared_hash_repair:<table>` |
+| `value` | for `default_since`, the window's first day (`YYYY-MM-DD`) when the config sets no `since`: a year before the first run. For `shared_hash_repair:garmin_activity_files` or `…:garmin_wellness_files`, `done`: the file edges an earlier build gave another record's hash have been cleared once, to be fetched again |
 
 ### `coverage`
 

@@ -200,3 +200,68 @@ mod tests {
         assert_eq!(check_comment("  "), None);
     }
 }
+
+/// What a store's annotations come to once each retired `datalib:doc`
+/// target names its node: the rows to write with their new target, and
+/// the rows to drop because their slot now holds two.
+#[derive(Debug, Default, PartialEq)]
+pub struct Retargeted {
+    pub write: Vec<AnnotationRow>,
+    pub drop: Vec<String>,
+}
+
+/// Moves every `datalib:doc` target to the node it named. A document's
+/// node may already hold a rating, a pick or a filing under the same
+/// label, so a slot left holding two keeps one: a person's word over an
+/// agent's, then the one said last. Comments are all kept.
+pub fn retarget_retired_docs(rows: Vec<AnnotationRow>) -> Result<Retargeted, String> {
+    let mut moved = std::collections::BTreeSet::new();
+    let mut all = Vec::with_capacity(rows.len());
+    for mut row in rows {
+        if let Some(node) = datalib_uri::retired_doc_as_node(&row.target) {
+            row.target = node?;
+            moved.insert(row.annotation_uuid.clone());
+        }
+        all.push(row);
+    }
+    let mut slots: std::collections::BTreeMap<_, Vec<&AnnotationRow>> = Default::default();
+    for row in all.iter().filter(|r| r.kind.one_per_thing()) {
+        slots
+            .entry((&row.target, row.kind, &row.label_uuid))
+            .or_default()
+            .push(row);
+    }
+    let mut drop = std::collections::BTreeSet::new();
+    for held in slots.values().filter(|held| held.len() > 1) {
+        let kept = held
+            .iter()
+            .max_by_key(|r| standing(r))
+            .map(|r| &r.annotation_uuid);
+        drop.extend(
+            held.iter()
+                .map(|r| &r.annotation_uuid)
+                .filter(|uuid| Some(*uuid) != kept)
+                .cloned(),
+        );
+    }
+    Ok(Retargeted {
+        write: all
+            .into_iter()
+            .filter(|r| moved.contains(&r.annotation_uuid) && !drop.contains(&r.annotation_uuid))
+            .collect(),
+        drop: drop.into_iter().collect(),
+    })
+}
+
+/// Which of two rows in one slot stands: a person's word, then the one
+/// said last, then (for a tie) the larger uuid.
+fn standing(row: &AnnotationRow) -> (bool, &str, &str) {
+    let said_last = [&row.edited_at_utc, &row.reviewed_at_utc]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .chain([row.decided_at_utc.as_str()])
+        .max()
+        .unwrap_or_default();
+    (Held::of(row).settled, said_last, &row.annotation_uuid)
+}

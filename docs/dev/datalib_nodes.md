@@ -589,6 +589,7 @@ Two nullable measurements. What each one measures is decided per
 |---|---|---|
 | pdf.PDF Document | — | 1 |
 | markdown.Note | — | 1 |
+| markdown.Heading | — | — |
 | any chat-common conversation row | the sum of its items' `byte_size` | its messages: what a person or an assistant said |
 | any chat-common message row | the body's UTF-8 length | 1; — for a tool call, a tool result or a system note |
 | any chat-common reaction row | — | how many reacted, on a row that counts reactors without naming them ("3 people"); — on one person's |
@@ -661,7 +662,8 @@ photo's own coordinates are in its `NormalizedPhoto` (`source_photos`). `place:<
 **A photo is drawn by the `photos` applet.** The applet draws the photo
 from the `NormalizedPhoto` its document carries in `source_photos`
 (`datalib_photo_schema`), which the index copies whole. `/doc/<uuid>` answers such a document with its
-`image`, and the document card hands it to the applet's card. What
+`image` and no page, and the document card draws the applet's view of
+the photo as its body, under the same title bar as any document. What
 search reads of it is its one section, a summary listing its title,
 caption, file, time taken, keywords, people, albums, place and rating
 (`lightroom_render/src/photo.rs::summary`): the keyword index and the

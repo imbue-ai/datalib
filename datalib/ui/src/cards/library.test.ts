@@ -136,7 +136,8 @@ describe("treeChip", () => {
 
   /** A link draws the chip of what it names; a gone one draws as text. */
   it("draws a link as what it names", () => {
-    expect(treeChip(link)).toMatchObject({ kind: "node", id: PLACE, name: "#bridge" });
+    expect(treeChip(link)).toMatchObject({ kind: "node", id: PLACE, name: "#bridge", doc: null });
+    expect(treeChip({ ...link, doc: PLACE })).toMatchObject({ kind: "node", doc: PLACE });
     expect(treeChip({ ...link, target: "datalib:group/slack" })).toMatchObject({
       kind: "group",
       uri: "datalib:group/slack",
@@ -194,7 +195,7 @@ describe("what a node shows beside the tree", () => {
 
   it("shows a link as what it names, a folder as nothing", () => {
     expect(nodeOpts(link)).toEqual({ node: node(PLACE), name: "#bridge" });
-    expect(nodeOpts({ ...link, target: `datalib:doc/${PLACE}` })).toEqual({
+    expect(nodeOpts({ ...link, doc: PLACE })).toEqual({
       node: node(PLACE),
       name: "#bridge",
       doc: PLACE,
@@ -216,7 +217,7 @@ describe("what a node shows beside the tree", () => {
   /** What the path route says to show where the tree stops: a thread as
    *  its place's document, a contact as itself, else the node it reached. */
   it("shows what the tree does not list at its place", () => {
-    expect(shownAt(place, `datalib:doc/${FOLDER}`)).toEqual({
+    expect(shownAt(place, node(FOLDER))).toEqual({
       node: node(PLACE),
       name: "#bridge",
       doc: FOLDER,
@@ -333,19 +334,20 @@ describe("a pinned node", () => {
 
 describe("a thing's canonical location", () => {
   /** What the tree route takes to find where a thing lives: anything with
-   *  a place in the tree, a document by its page. */
+   *  a place in the tree, a page by its node, whatever title it carries. */
   it("takes a name of the tree", () => {
     for (const name of [
       "datalib:group/slack",
       "datalib:step/slack/ingest",
       CONTACTS_APPLET,
       node(PLACE),
-      `datalib:doc/Ten-Forward-${PLACE}`,
+      `datalib:node/Ten-Forward-${PLACE}`,
       contact,
     ]) {
       expect(isTreeName(name), name).toBe(true);
     }
     for (const name of [
+      `datalib:doc/${PLACE}`,
       "datalib:group/../x",
       "datalib:contact/riker",
       "source:slack",

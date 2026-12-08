@@ -1,7 +1,9 @@
-// The photos applet's card: with a photo's uuid, that photo at full size
-// with its details; without one, a contact sheet of every photo, newest
-// taken first, each opening its own card. Everything drawn from the
-// applet's routes is text set as text; nothing is parsed as HTML.
+// The photos applet's card: without a photo's uuid, a contact sheet of
+// every photo, newest taken first, each opening its document card; with
+// one, that photo at full size with its details, which the document card
+// draws as the photo's body under its title bar (`DocCard.ce.vue`).
+// Everything drawn from the applet's routes is text set as text; nothing
+// is parsed as HTML.
 
 const ID = /^[A-Za-z0-9._][A-Za-z0-9._-]*$/;
 const UUID = /^[0-9a-fA-F-]{1,64}$/;
@@ -16,7 +18,7 @@ export default function photos(appletId, uuid) {
     throw new Error("photos takes a photo's uuid as its second argument");
   }
   const base = `/applet/${encodeURIComponent(appletId)}`;
-  const cardOf = (id) => `comp.${appletId}.photos(${JSON.stringify(appletId)}, ${JSON.stringify(id)})`;
+  const documentOf = (id) => `documentView(${JSON.stringify(id)})`;
   const search = (q) => `searchView(${JSON.stringify({ q })})`;
   const quoted = (v) => `"${String(v).replace(/"/g, "")}"`;
 
@@ -31,11 +33,10 @@ export default function photos(appletId, uuid) {
       .ph-tile span { position: absolute; left: 0; right: 0; bottom: 0; padding: 2px 5px; font-size: 11px; background: #0008; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .ph-more { margin: 8px; cursor: pointer; text-decoration: underline; opacity: .7; }
       .ph-frame { position: relative; display: inline-block; max-width: 100%; }
-      .ph-frame img { max-width: 100%; max-height: 70vh; display: block; }
+      .ph-frame img { max-width: 100%; display: block; }
       .ph-face { position: absolute; border: 2px solid #ffd54a; border-radius: 3px; box-sizing: border-box; }
       .ph-face span { position: absolute; top: 100%; left: 0; font-size: 11px; background: #000a; color: #fff; padding: 0 4px; white-space: nowrap; }
       .ph-body { padding: 10px 12px; }
-      .ph-title { font-size: 16px; font-weight: 600; margin-bottom: 4px; }
       .ph-caption { white-space: pre-wrap; margin-bottom: 8px; }
       .ph-row { display: flex; gap: 8px; padding: 2px 0; }
       .ph-k { opacity: .55; min-width: 90px; }
@@ -87,7 +88,7 @@ export default function photos(appletId, uuid) {
           img.alt = p.title;
           img.src = `${base}/photo/${encodeURIComponent(p.uuid)}/image?size=thumb`;
           tile.append(img, el("span", "", p.title));
-          tile.addEventListener("click", () => ctx.host.openCards(cardOf(p.uuid)));
+          tile.addEventListener("click", () => ctx.host.openCards(documentOf(p.uuid)));
           grid.appendChild(tile);
         }
         if (data.next_offset !== null && data.next_offset !== undefined) {
@@ -129,7 +130,6 @@ export default function photos(appletId, uuid) {
       });
 
       const body = el("div", "ph-body");
-      body.appendChild(el("div", "ph-title", title));
       if (p.caption) body.appendChild(el("div", "ph-caption", p.caption));
       const row = (label, ...values) => {
         const r = el("div", "ph-row");

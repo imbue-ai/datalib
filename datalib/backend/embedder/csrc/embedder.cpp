@@ -472,48 +472,43 @@ int32_t dl_embedder_turn_rgb(const uint8_t *rgb, uint32_t nx, uint32_t ny, int32
     return 0;
 }
 
-int32_t dl_embedder_embed_image(dl_embedder *e, const uint8_t *bytes, size_t len, int32_t orientation,
-                                float *out, char *err, size_t err_len) {
-    std::lock_guard<std::mutex> one(e->mu);
+static bool ready_for_images(dl_embedder *e, char *err, size_t err_len) {
     if (!e->model) {
         set_err(err, err_len, kFreedAtExit);
-        return -1;
+        return false;
     }
     if (!e->images) {
         set_err(err, err_len, "no image projector: call dl_embedder_open_images first");
-        return -1;
+        return false;
     }
-    mtmd_helper_bitmap_wrapper decoded =
-        mtmd_helper_bitmap_init_from_buf(e->images, bytes, len, false, mtmd_helper_init_opt_default());
-    if (decoded.video_ctx) mtmd_helper_video_free(decoded.video_ctx);
-    if (!decoded.bitmap || mtmd_bitmap_is_audio(decoded.bitmap)) {
-        if (decoded.bitmap) mtmd_bitmap_free(decoded.bitmap);
-        set_err(err, err_len, "the bytes are not an image llama.cpp decodes (JPEG, PNG, GIF, BMP)");
-        return -2;
-    }
+    return true;
+}
+
+// Embeds bitmap, as stored, turned as EXIF's orientation says; frees it.
+// The caller holds e->mu.
+static int32_t embed_bitmap(dl_embedder *e, mtmd_bitmap *bitmap, int32_t orientation, float *out, char *err,
+                            size_t err_len) {
     if (orientation != 1) {
-        // stb_image reads no EXIF, so the pixels come out as stored; the
-        // caller says how they are shown.
-        const uint32_t nx = mtmd_bitmap_get_nx(decoded.bitmap), ny = mtmd_bitmap_get_ny(decoded.bitmap);
+        const uint32_t nx = mtmd_bitmap_get_nx(bitmap), ny = mtmd_bitmap_get_ny(bitmap);
         std::vector<uint8_t> shown((size_t)nx * ny * 3);
         uint32_t w = 0, h = 0;
-        const int32_t turned = dl_embedder_turn_rgb(mtmd_bitmap_get_data(decoded.bitmap), nx, ny,
-                                                    orientation, shown.data(), &w, &h);
-        mtmd_bitmap_free(decoded.bitmap);
+        const int32_t turned =
+            dl_embedder_turn_rgb(mtmd_bitmap_get_data(bitmap), nx, ny, orientation, shown.data(), &w, &h);
+        mtmd_bitmap_free(bitmap);
         if (turned != 0) {
             set_err(err, err_len, "an orientation that is not one of EXIF's 1 to 8");
             return -1;
         }
-        decoded.bitmap = mtmd_bitmap_init(w, h, shown.data());
+        bitmap = mtmd_bitmap_init(w, h, shown.data());
     }
     // The prompt is the image alone; mtmd frames it with the model's
     // image-begin and image-end tokens, and add_special with BOS and EOS.
     mtmd_input_chunks *chunks = mtmd_input_chunks_init();
     const char *marker = mtmd_default_marker();
     mtmd_input_text text{marker, std::strlen(marker), true, true};
-    const mtmd_bitmap *one_image = decoded.bitmap;
+    const mtmd_bitmap *one_image = bitmap;
     const int32_t tokenized = mtmd_tokenize(e->images, chunks, &text, &one_image, 1);
-    mtmd_bitmap_free(decoded.bitmap);
+    mtmd_bitmap_free(bitmap);
     if (tokenized != 0) {
         mtmd_input_chunks_free(chunks);
         set_err(err, err_len, "llama.cpp could not cut the image into the model's tokens");
@@ -591,6 +586,34 @@ int32_t dl_embedder_embed_image(dl_embedder *e, const uint8_t *bytes, size_t len
     }
     std::memcpy(out, pooled, sizeof(float) * (size_t)llama_model_n_embd_out(e->model));
     return (int32_t)n;
+}
+
+int32_t dl_embedder_embed_image(dl_embedder *e, const uint8_t *bytes, size_t len, int32_t orientation,
+                                float *out, char *err, size_t err_len) {
+    std::lock_guard<std::mutex> one(e->mu);
+    if (!ready_for_images(e, err, err_len)) return -1;
+    mtmd_helper_bitmap_wrapper decoded =
+        mtmd_helper_bitmap_init_from_buf(e->images, bytes, len, false, mtmd_helper_init_opt_default());
+    if (decoded.video_ctx) mtmd_helper_video_free(decoded.video_ctx);
+    if (!decoded.bitmap || mtmd_bitmap_is_audio(decoded.bitmap)) {
+        if (decoded.bitmap) mtmd_bitmap_free(decoded.bitmap);
+        set_err(err, err_len, "the bytes are not an image llama.cpp decodes (JPEG, PNG, GIF, BMP)");
+        return -2;
+    }
+    // stb_image reads no EXIF, so the pixels come out as stored; the
+    // caller says how they are shown.
+    return embed_bitmap(e, decoded.bitmap, orientation, out, err, err_len);
+}
+
+int32_t dl_embedder_embed_rgb(dl_embedder *e, const uint8_t *rgb, uint32_t nx, uint32_t ny, int32_t orientation,
+                              float *out, char *err, size_t err_len) {
+    std::lock_guard<std::mutex> one(e->mu);
+    if (!ready_for_images(e, err, err_len)) return -1;
+    if (nx == 0 || ny == 0) {
+        set_err(err, err_len, "an image with no pixels");
+        return -1;
+    }
+    return embed_bitmap(e, mtmd_bitmap_init(nx, ny, rgb), orientation, out, err, err_len);
 }
 
 }  // extern "C"

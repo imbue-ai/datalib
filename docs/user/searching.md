@@ -115,7 +115,7 @@ An id, an address or a number with its country code typed as free text
 role, newest first. A source's own id for a record counts too, where it is
 a uuid, dashed or not, and so does a link that ends in one: paste a Notion
 page's link to find the page, or a link a 🔗 in the document viewer
-copied (`datalib:doc/…`) to find that document or message. A source id
+copied (`datalib:node/…`) to find that document or message. A source id
 that is not a uuid, such as a Gmail id, is not read this way; search for
 it with `id:` (below).
 

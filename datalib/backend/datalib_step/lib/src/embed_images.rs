@@ -3,8 +3,8 @@
 //! of two things the grid index lists for the source:
 //!
 //! 1. a photo's own picture (`source_photos`): a Lightroom photo's
-//!    preview, read through `datalib_lightroom_previews`, or the JPEG an
-//!    Apple Photos library drew of it (`datalib_apple_photos_derivatives`);
+//!    preview or the JPEG an Apple Photos library drew of it, found
+//!    through `datalib_photo_pictures`;
 //! 2. an image a message or a note carries (`row_images`), read from the
 //!    blob store that keeps it, or from the stored email it is a part of.
 //!
@@ -16,14 +16,14 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use datalib_apple_photos_derivatives::drawn;
-use datalib_embedder::{Device, Embedder, Image};
+use datalib_embedder::{Device, Embedder, Image, DECODES};
 use datalib_etl::progress::Progress;
 use datalib_etl::stop::StopFlag;
-use datalib_lightroom_previews::{Previews, Render};
+pub use datalib_photo_pictures::Unreachable;
+use datalib_photo_pictures::{best_first, Drawn, Found, Lookup};
 use datalib_photo_schema::Pictures;
 use datalib_runtime::layout;
 use datalib_schema::row_images::PartOf;
@@ -221,7 +221,11 @@ async fn embed_into<E: EmbedImage>(
 ) -> Result<Done> {
     let model = datalib_search_index::image_key();
     let filed = cache.images(&model, group).await?;
-    let mut found = on_disk(&listed).await?;
+    let mut found = Found::of_many(listed.iter().filter_map(|p| match &p.at {
+        Where::Photo(pictures) => Some(pictures),
+        Where::Blob(_) => None,
+    }))
+    .await?;
     let unreachable = std::mem::take(&mut found.unreachable);
     let plan = plan(&listed, &filed, &found);
     cache.delete_images(group, &plan.gone).await?;
@@ -350,7 +354,10 @@ fn plan<'a>(
             continue;
         };
         let words = picture.words();
-        if filed.get(&item.key()).is_some_and(|f| f.render == words) {
+        if filed
+            .get(&item.key())
+            .is_some_and(|f| f.render == filed_as(&words, &f.embedded))
+        {
             continue;
         }
         match picture {
@@ -363,15 +370,6 @@ fn plan<'a>(
         unreadable,
         owed,
     }
-}
-
-/// Where a source keeps its pictures, when it is not on this computer.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Unreachable {
-    /// A Lightroom catalog with no `Previews.lrdata` beside it.
-    Catalog(String),
-    /// An Apple Photos library.
-    Library(String),
 }
 
 /// What a batch counted.
@@ -463,9 +461,20 @@ fn settle(
                 Err(why.clone())
             }
         };
-        filings.push(filing(item, render.clone(), embedded));
+        let render = filed_as(render, &embedded);
+        filings.push(filing(item, render, embedded));
     }
     (filings, tally)
+}
+
+/// The `render` a picture of `words` is filed under. One the model could
+/// not decode is filed under the formats this build decodes too, so a
+/// build that decodes more reads it again.
+fn filed_as(words: &str, embedded: &Result<String, String>) -> String {
+    match embedded {
+        Err(_) if words != NO_PICTURE => format!("{words} decoders:{DECODES}"),
+        _ => words.to_string(),
+    }
 }
 
 fn filing(item: &Listed, render: String, embedded: Result<String, String>) -> FiledImage {
@@ -586,15 +595,8 @@ pub fn picture_hash(bytes: &[u8], orientation: u16) -> String {
 /// What a picture is now.
 #[derive(Debug)]
 enum Picture {
-    /// One size of the render `previews.db` names current, and EXIF's
-    /// turn for it.
-    Preview {
-        render: Render,
-        level: datalib_lightroom_previews::Level,
-        orientation: u16,
-    },
-    /// A JPEG Apple Photos drew.
-    Drawn(OnDisk),
+    /// One its photo's app drew.
+    Drawn(Drawn),
     /// A blob store's.
     Blob(Kept),
     /// There is none to read, and why.
@@ -606,23 +608,7 @@ impl Picture {
     /// handed the model the same way.
     fn words(&self) -> String {
         match self {
-            Picture::Preview {
-                render,
-                level,
-                orientation,
-            } => format!(
-                "lightroom:{}-{}-{}-{orientation}",
-                render.uuid, render.digest, level.long_edge
-            ),
-            Picture::Drawn(file) => format!(
-                "apple_photos:{}-{}-{}",
-                file.path
-                    .file_name()
-                    .map(|n| n.to_string_lossy())
-                    .unwrap_or_default(),
-                file.len,
-                file.modified_ns
-            ),
+            Picture::Drawn(drawn) => drawn.words(),
             Picture::Blob(kept) => format!("blob:{}", kept.blake3),
             Picture::Missing(_) => NO_PICTURE.to_string(),
         }
@@ -631,19 +617,7 @@ impl Picture {
     /// Its bytes, turn and hash, or why there are none to hand the model.
     async fn read(&self, blobs: &mut BlobStores) -> Result<Read> {
         Ok(match self {
-            Picture::Preview {
-                render,
-                level,
-                orientation,
-            } => preview_read(
-                self.words(),
-                level.long_edge,
-                *orientation,
-                datalib_lightroom_previews::bytes(render, *level).await?,
-            ),
-            Picture::Drawn(file) => {
-                drawn_read(self.words(), &file.path, tokio::fs::read(&file.path).await)
-            }
+            Picture::Drawn(drawn) => drawn_read(self.words(), drawn, drawn.bytes().await),
             Picture::Blob(kept) => blob_read(self.words(), kept, blobs.bytes(kept).await?),
             Picture::Missing(why) => Read::Unread {
                 why: why.clone(),
@@ -653,30 +627,25 @@ impl Picture {
     }
 }
 
-/// A preview's bytes, `None` when the size Lightroom names is not on
-/// disk. Filed under its render either way, so a missing file is not
-/// looked for again until Lightroom draws another.
-fn preview_read(render: String, long_edge: i64, orientation: u16, bytes: Option<Vec<u8>>) -> Read {
+/// A picture its photo's app drew, turned as the app says, else as its
+/// EXIF says. One not on disk is filed under its words, so it is not
+/// looked for again until the app draws another; one that cannot be read
+/// is filed as [`NO_PICTURE`], so the next run reads it again.
+fn drawn_read(words: String, drawn: &Drawn, bytes: Result<Option<Vec<u8>>>) -> Read {
     match bytes {
-        None => Read::Unread {
-            why: format!("the preview Lightroom names, {long_edge} px across, is not on disk"),
-            render,
-        },
-        Some(bytes) => Read::Bytes(Bytes::new(render, bytes, orientation)),
-    }
-}
-
-/// A JPEG Photos drew, as EXIF says to turn it. One gone since it was
-/// found, or that cannot be read, is filed as [`NO_PICTURE`], so the next
-/// run looks for it again.
-fn drawn_read(render: String, path: &Path, bytes: std::io::Result<Vec<u8>>) -> Read {
-    match bytes {
-        Ok(bytes) => {
-            let orientation = exif_orientation(&bytes);
-            Read::Bytes(Bytes::new(render, bytes, orientation))
+        Ok(Some(bytes)) => {
+            let orientation = match drawn.orientation() {
+                Ok(Some(orientation)) => orientation,
+                _ => exif_orientation(&bytes),
+            };
+            Read::Bytes(Bytes::new(words, bytes, orientation))
         }
+        Ok(None) => Read::Unread {
+            why: format!("{drawn}, is not on disk"),
+            render: words,
+        },
         Err(e) => Read::Unread {
-            why: format!("read {}: {e}", path.display()),
+            why: format!("{e:#}"),
             render: NO_PICTURE.into(),
         },
     }
@@ -720,165 +689,19 @@ fn picture_of(item: &Listed, found: &Found) -> Option<Picture> {
         Where::Photo(pictures) => pictures,
         Where::Blob(kept) => return Some(Picture::Blob(kept.clone())),
     };
-    match pictures {
-        Pictures::Lightroom {
-            catalog,
-            image_id_local,
-            ..
-        } => preview_of(catalog.as_deref(), *image_id_local, &found.renders),
-        Pictures::ApplePhotos { library, uuid, .. } => {
-            let Some(library) = library else {
-                return Some(Picture::Missing(
-                    "the render step was not told where the Photos library is \
-                     (`library_path`)"
-                        .into(),
-                ));
+    Some(match found.lookup(pictures) {
+        Lookup::Unreachable => return None,
+        Lookup::Missing(why) => Picture::Missing(why),
+        Lookup::Drawn(drawn) => {
+            let Some(best) = best_first(&drawn, PREVIEW_LONG_EDGE).into_iter().next() else {
+                return Some(Picture::Missing("its app lists no picture of it".into()));
             };
-            let by_asset = found.drawn.get(library.as_str())?;
-            Some(match by_asset.get(uuid) {
-                Some(file) => Picture::Drawn(file.clone()),
-                None => Picture::Missing(format!(
-                    "Photos has drawn no picture of it in {library}/resources/derivatives"
-                )),
-            })
+            match best.orientation() {
+                Err(why) => Picture::Missing(why),
+                Ok(_) => Picture::Drawn(best.clone()),
+            }
         }
-    }
-}
-
-fn preview_of(catalog: Option<&str>, image_id_local: i64, renders: &Renders) -> Option<Picture> {
-    let Some(catalog) = catalog else {
-        return Some(Picture::Missing(
-            "the photo's record names no Lightroom catalog".into(),
-        ));
-    };
-    let by_image = renders.get(catalog)?;
-    let Some(render) = by_image.get(&image_id_local) else {
-        return Some(Picture::Missing(
-            "Lightroom has drawn no preview of it".into(),
-        ));
-    };
-    let Some(level) =
-        datalib_lightroom_previews::smallest_at_least(&render.levels, PREVIEW_LONG_EDGE)
-    else {
-        return Some(Picture::Missing(
-            "Lightroom's preview of it lists no size".into(),
-        ));
-    };
-    let code = render.orientation.as_deref().unwrap_or("AB");
-    let Some(orientation) = datalib_lightroom_previews::exif_orientation(code) else {
-        return Some(Picture::Missing(format!(
-            "Lightroom turns it by {code:?}, a code this does not know"
-        )));
-    };
-    Some(Picture::Preview {
-        render: render.clone(),
-        level,
-        orientation,
     })
-}
-
-/// Each reachable catalog's renders, by image.
-type Renders = HashMap<String, HashMap<i64, Render>>;
-
-/// A file found on disk, and what says whether it changed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct OnDisk {
-    path: PathBuf,
-    len: u64,
-    modified_ns: u128,
-}
-
-/// What a run found on disk of its photos' pictures.
-#[derive(Debug, Default)]
-struct Found {
-    renders: Renders,
-    /// Each reachable Photos library's largest picture of each asset that
-    /// has one, by `ZUUID`.
-    drawn: HashMap<String, HashMap<String, OnDisk>>,
-    unreachable: Vec<Unreachable>,
-}
-
-/// Every catalog's current renders, each catalog's `previews.db` read
-/// once, and the largest picture each Photos library drew of each photo.
-async fn on_disk(listed: &[Listed]) -> Result<Found> {
-    let mut found = Found::default();
-    let photos = listed.iter().filter_map(|p| match &p.at {
-        Where::Photo(pictures) => Some(pictures),
-        Where::Blob(_) => None,
-    });
-    let mut catalogs = std::collections::BTreeSet::new();
-    let mut libraries: std::collections::BTreeMap<&str, Vec<(&str, &str)>> = Default::default();
-    for pictures in photos {
-        match pictures {
-            Pictures::Lightroom {
-                catalog: Some(catalog),
-                ..
-            } => {
-                catalogs.insert(catalog.as_str());
-            }
-            Pictures::ApplePhotos {
-                library: Some(library),
-                directory,
-                uuid,
-            } => libraries
-                .entry(library.as_str())
-                .or_default()
-                .push((directory.as_str(), uuid.as_str())),
-            Pictures::Lightroom { catalog: None, .. }
-            | Pictures::ApplePhotos { library: None, .. } => {}
-        }
-    }
-    for catalog in catalogs {
-        let Some(previews) = Previews::open(Path::new(catalog)).await? else {
-            found
-                .unreachable
-                .push(Unreachable::Catalog(catalog.to_string()));
-            continue;
-        };
-        let every = previews.every_render().await;
-        previews.close().await;
-        found.renders.insert(catalog.to_string(), every?);
-    }
-    for (library, assets) in libraries {
-        if !tokio::fs::metadata(library).await.is_ok_and(|m| m.is_dir()) {
-            found
-                .unreachable
-                .push(Unreachable::Library(library.to_string()));
-            continue;
-        }
-        let mut by_asset = HashMap::new();
-        for (directory, uuid) in assets {
-            let drawn = drawn(Path::new(library), directory, uuid);
-            if let Some(file) = first_file(&drawn.largest_first()).await {
-                by_asset.insert(uuid.to_string(), file);
-            }
-        }
-        found.drawn.insert(library.to_string(), by_asset);
-    }
-    Ok(found)
-}
-
-/// The first of `paths` that is a file.
-async fn first_file(paths: &[&Path]) -> Option<OnDisk> {
-    for path in paths {
-        let Ok(meta) = tokio::fs::metadata(path).await else {
-            continue;
-        };
-        if !meta.is_file() {
-            continue;
-        }
-        let modified_ns = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_nanos());
-        return Some(OnDisk {
-            path: path.to_path_buf(),
-            len: meta.len(),
-            modified_ns,
-        });
-    }
-    None
 }
 
 /// The pictures the grid index lists for `group`: its photos, then the

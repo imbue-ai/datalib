@@ -25,8 +25,8 @@ pub use datalib_etl::doltlite_raw::db_path_for;
 
 use super::schema_raw::{
     full_ddl, join_dm_user_ids, parse_dm_user_ids, saved_item_key, slack_message_key,
-    slack_thread_key, split_read_mark, BookmarkRow, BotRow, ChannelReadStateRow, ChannelRow,
-    CustomEmojiImageRow, CustomEmojiRow, InvolvingRow, MessageRow, SavedItemRow,
+    slack_thread_key, split_read_mark, thread_version, BookmarkRow, BotRow, ChannelReadStateRow,
+    ChannelRow, CustomEmojiImageRow, CustomEmojiRow, InvolvingRow, MessageRow, SavedItemRow,
     SlackAttachmentRow, UserRow, WorkspaceRow, BOT_VOLATILE_PATHS, CHANNEL_VOLATILE_PATHS, LADDER,
     MESSAGE_VOLATILE_PATHS, READ_STATE_VOLATILE_PATHS, THREADS, USER_VOLATILE_PATHS,
 };
@@ -585,17 +585,20 @@ impl RawDb {
         Ok(out)
     }
 
-    /// The threads of `channel_id` with replies, each at the version its
-    /// stored root lists: the root's `latest_reply`, keyed like the root.
-    /// Every stored root is listed, not only the ones this run's walk
-    /// returned, so a root stored by a run that died before its replies
-    /// is owed.
+    /// The threads of `channel_id`, each at the version its stored root
+    /// lists ([`thread_version`]), keyed like the root: every root with
+    /// replies, and every root whose thread is held, so that one whose
+    /// last reply was deleted is read once more and loses it. Every stored
+    /// root is listed, not only the ones this run's walk returned, so a
+    /// root stored by a run that died before its replies is owed.
     pub async fn threads_listed(&self, channel_id: &str) -> Result<Vec<Listed>> {
-        let rows: Vec<(String, Option<String>)> = sql!(
+        let rows: Vec<(String, Option<String>, Option<i64>)> = sql!(
             "slack.list_threads_of_channel",
-            "SELECT id, json_extract(payload, '$.latest_reply') FROM messages \
+            "SELECT id, json_extract(payload, '$.latest_reply'), \
+                    json_extract(payload, '$.reply_count') FROM messages \
              WHERE channel_id = ? AND is_thread_root = 1 \
-               AND json_extract(payload, '$.reply_count') > 0 \
+               AND (json_extract(payload, '$.reply_count') > 0 \
+                    OR EXISTS (SELECT 1 FROM threads_bookkeeping b WHERE b.id = messages.id)) \
              ORDER BY ts"
         )
         .query_as()
@@ -605,7 +608,9 @@ impl RawDb {
         .with_context(|| format!("list the threads of {channel_id}"))?;
         Ok(rows
             .into_iter()
-            .map(|(key, latest_reply)| Listed::new(key, latest_reply))
+            .map(|(key, latest_reply, reply_count)| {
+                Listed::new(key, thread_version(latest_reply.as_deref(), reply_count))
+            })
             .collect())
     }
 
@@ -1867,21 +1872,23 @@ mod tests {
     }
 
     /// A read of the thread returning its root copy and no reply, held
-    /// at `latest_reply`: what the loop does for a thread that came
+    /// at the version a root with `replies` replies, the newest at
+    /// `latest_reply`, lists: what the loop does for a thread that came
     /// whole.
-    async fn read_thread(db: &RawDb, ts: &str, latest_reply: &str) {
+    async fn read_thread(db: &RawDb, ts: &str, replies: i64, latest_reply: Option<&str>) {
         let key = slack_message_key("T1", "C1", ts);
+        let version = thread_version(latest_reply, Some(replies));
         let fetched = Fetched {
-            listed: Listed::new(key.clone(), Some(latest_reply)),
+            listed: Listed::new(key.clone(), version.clone()),
             outcome: Outcome::Got(Thread {
-                rows: vec![root(ts, 2, Some(latest_reply))],
+                rows: vec![root(ts, replies as u64, latest_reply)],
             }),
         };
         let mut tx = db.pool().begin().await.unwrap();
         db.store_threads(&mut tx, std::slice::from_ref(&fetched), &now())
             .await
             .unwrap();
-        datalib_etl_web::owed::hold(&mut tx, THREADS, &key, Some(latest_reply), &now())
+        datalib_etl_web::owed::hold(&mut tx, THREADS, &key, version.as_deref(), &now())
             .await
             .unwrap();
         tx.commit().await.unwrap();
@@ -1906,13 +1913,49 @@ mod tests {
         .unwrap();
         assert_eq!(owed_threads(&db).await, ["1.0", "6.0"]);
 
-        read_thread(&db, "1.0", "3.0").await;
+        read_thread(&db, "1.0", 2, Some("3.0")).await;
         assert_eq!(owed_threads(&db).await, ["6.0"]);
 
         db.upsert_messages(&[root("1.0", 3, Some("4.0"))], &now())
             .await
             .unwrap();
         assert_eq!(owed_threads(&db).await, ["1.0", "6.0"]);
+    }
+
+    /// Deleting a reply other than the newest leaves `latest_reply` where
+    /// it was and lowers `reply_count`, and deleting the last one leaves
+    /// the root with neither: each makes the thread owed once more, so its
+    /// read drops the deleted reply. A root that never had replies is
+    /// never owed.
+    #[tokio::test]
+    async fn a_thread_that_lost_a_reply_is_owed_until_it_is_read_again() {
+        let d = tempfile::tempdir().unwrap();
+        let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
+        db.upsert_messages(&[root("1.0", 2, Some("3.0")), root("5.0", 0, None)], &now())
+            .await
+            .unwrap();
+        read_thread(&db, "1.0", 2, Some("3.0")).await;
+        assert!(owed_threads(&db).await.is_empty());
+
+        db.upsert_messages(&[root("1.0", 1, Some("3.0"))], &now())
+            .await
+            .unwrap();
+        assert_eq!(owed_threads(&db).await, ["1.0"]);
+        read_thread(&db, "1.0", 1, Some("3.0")).await;
+        assert!(owed_threads(&db).await.is_empty());
+
+        let mut emptied = root("1.0", 0, None);
+        emptied
+            .payload
+            .as_object_mut()
+            .unwrap()
+            .remove("reply_count");
+        db.upsert_messages(std::slice::from_ref(&emptied), &now())
+            .await
+            .unwrap();
+        assert_eq!(owed_threads(&db).await, ["1.0"]);
+        read_thread(&db, "1.0", 0, None).await;
+        assert!(owed_threads(&db).await.is_empty());
     }
 
     /// A failed read is an attempt on the thread's own row, so storing
@@ -1946,7 +1989,7 @@ mod tests {
         assert_eq!(problems().await, ["threads:T1#C1#1.0"]);
         assert_eq!(owed_threads(&db).await, ["1.0"]);
 
-        read_thread(&db, "1.0", "3.0").await;
+        read_thread(&db, "1.0", 2, Some("3.0")).await;
         assert!(problems().await.is_empty());
         assert!(owed_threads(&db).await.is_empty());
     }

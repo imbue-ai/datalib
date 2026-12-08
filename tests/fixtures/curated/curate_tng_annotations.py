@@ -13,14 +13,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 
 def nth(a, q, n=0):
-    """The `datalib:doc/` name of the `n`th row the search answers for
+    """The `datalib:node/` name of the `n`th row the search answers for
     `q`, newest first, as the app's search box answers it."""
     found = a.call(
         "unified_grid_and_search_index",
         "GET",
         f"/search?q={urllib.parse.quote(q)}&limit={n + 1}",
     )
-    return f"datalib:doc/{found['rows'][n]['uuid']}"
+    return f"datalib:node/{found['rows'][n]['uuid']}"
 
 
 def annotate(a):

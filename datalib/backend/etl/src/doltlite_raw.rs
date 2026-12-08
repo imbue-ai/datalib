@@ -257,13 +257,19 @@ pub const SYNC_RUNS_DDL: &str = "CREATE TABLE IF NOT EXISTS sync_runs (
     summary TEXT NULL
 )";
 
-/// What a download keeps between runs under one scope key, one of two
-/// kinds and never both:
+/// Where a download resumes from, under one scope key, one of two kinds
+/// and never both:
 /// - `token`: upstream's own value, kept exactly as given — a JMAP state,
-///   a Gmail history id, a Google sync token, a label selection, a
-///   marker such as Garmin's `done` ([`upsert_scope_token`]);
+///   a Gmail history id, a Google sync token — or the labels a Google
+///   sync token was taken under, which goes with it
+///   ([`upsert_scope_token`]);
 /// - `last_seen_at_utc` with `tz_offset`: a time Datalib took, such as
 ///   when a listing was last swept ([`upsert_scope_stamp`]).
+///
+/// Every row is a cursor: [`clear_cursors`] deletes them all when a table
+/// of the store is created or recreated. A value a download works out
+/// once and keeps for good goes in a table of its own (Garmin's
+/// `garmin_kept_values`).
 pub const SYNC_SCOPE_STATE_DDL: &str = "CREATE TABLE IF NOT EXISTS sync_scope_state (
     scope TEXT PRIMARY KEY,
     token TEXT NULL,
@@ -3822,7 +3828,8 @@ pub async fn upsert_scope_stamp<'e>(
 }
 
 /// Keep upstream's own value under `scope`, exactly as given: a delta
-/// token, a selection, a marker. It is never read as a time.
+/// token, or the selection it was taken under. It is never read as a
+/// time.
 pub async fn upsert_scope_token<'e>(
     db: impl sqlx::SqliteExecutor<'e>,
     scope: &str,

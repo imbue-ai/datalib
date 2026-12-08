@@ -576,15 +576,21 @@ async fn embed_on_modal(
             "this machine is not signed in to Modal"
         ));
     }
-    let mut driver = (on_modal.driver)()?;
-    driver.options.slice = modal::slice_for(owed, driver.options.sandboxes, driver.options.slice);
+    let driver = (on_modal.driver)()?;
+    let expected: Duration = by_doc
+        .values()
+        .flat_map(|(_, chunks)| chunks)
+        .map(|f| modal::expected_work(chunk_bytes(f)))
+        .sum();
+    let mut slicer = modal::Slicer::new(expected, driver.options.sandboxes, driver.options.slicing);
     tracing::info!(
         owed,
         threshold,
         image = %driver.options.image,
         gpu = %driver.options.gpu,
         sandboxes = driver.options.sandboxes,
-        slice = driver.options.slice,
+        expected_secs = expected.as_secs(),
+        slice_secs = slicer.budget.as_secs(),
         "embedding on Modal: {owed} chunks owed, at least `{}` of {threshold}",
         modal::PARAM
     );
@@ -609,18 +615,29 @@ async fn embed_on_modal(
                 if stop.requested() {
                     break 'docs;
                 }
-                let Some(prompts) = prompts_for(&doc, &by_doc[doc.document_uuid.as_str()])? else {
+                let filed = &by_doc[doc.document_uuid.as_str()];
+                let Some(prompts) = prompts_for(&doc, filed)? else {
                     left_for_next_pass += 1;
                     continue;
                 };
-                for (hash, prompt) in prompts {
+                for ((hash, prompt), chunk) in prompts.into_iter().zip(&filed.1) {
                     prompt_bytes += prompt.len();
+                    let mut lines = modal::request_line(&hash, &prompt);
+                    if let Some(slice) = slicer.push(chunk_bytes(chunk)) {
+                        lines.push_str(&modal::slice_end_line(&slice));
+                    }
                     stdin
-                        .write_all(modal::request_line(&hash, &prompt).as_bytes())
+                        .write_all(lines.as_bytes())
                         .await
                         .context("write to the Modal driver")?;
                 }
             }
+        }
+        if let Some(slice) = slicer.finish() {
+            stdin
+                .write_all(modal::slice_end_line(&slice).as_bytes())
+                .await
+                .context("write to the Modal driver")?;
         }
         stdin.shutdown().await.ok();
         Ok::<_, anyhow::Error>((left_for_next_pass, prompt_bytes))
@@ -748,6 +765,11 @@ async fn embed_on_modal(
         prompt_bytes,
         ..done
     })
+}
+
+/// How long a chunk is, in bytes of its document's text.
+fn chunk_bytes(filed: &FiledChunk) -> usize {
+    filed.chunk.end.saturating_sub(filed.chunk.start)
 }
 
 /// `(hash, prompt)` for each of `owed`'s chunks of `doc`, made from the
@@ -1648,7 +1670,7 @@ mod tests {
                 self.node.display().to_string(),
                 self.embed_prompts.display().to_string(),
             ];
-            options.slice = 2;
+            options.slicing.most_prompts = 2;
             options.sandboxes = sandboxes;
             // Pauses of 1, 2, 4 ms and so on, six of them.
             options.pause_ms = 1;
@@ -2085,6 +2107,74 @@ mod tests {
         );
     }
 
+    /// Chunks of uneven length, the long ones first, cut into slices of
+    /// about equal expected work: the slices of long chunks hold fewer of
+    /// them. Cut by count, eight to a slice, the first two slices would
+    /// carry 2.3 times the work of the last two.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn uneven_chunks_go_out_in_slices_of_about_equal_work() {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        let long = "Plasma conduit readings logged. ".repeat(95);
+        for i in 0..8 {
+            one_doc(root, GROUP, &format!("a-{i}"), &format!("Deck {i}. {long}"));
+        }
+        for i in 0..24 {
+            let text = format!("Tea, Earl Grey, hot, {i:02}.");
+            one_doc(root, GROUP, &format!("b-{i:02}"), &text);
+        }
+        update(root).await;
+        assert_eq!(unembedded(root, GROUP).await, 32);
+        let fake = FakeModal::new();
+        let mut on_modal = fake.modal_with(0, true, &[], 4);
+        let driver = on_modal.driver;
+        on_modal.driver = Box::new(move || {
+            let mut driver = driver()?;
+            // A test's prompts are a second or two of work in all.
+            driver.options.slicing = modal::Slicing {
+                least: Duration::ZERO,
+                ..modal::Slicing::T4
+            };
+            Ok(driver)
+        });
+        let done = embed_with(
+            root,
+            GROUP,
+            four_bytes,
+            never_opened,
+            Some(on_modal),
+            &Progress::noop(),
+            &StopFlag::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(done.embedded, 32);
+
+        let slices: Vec<(usize, Duration)> = fake
+            .sandboxes()
+            .iter()
+            .map(|s| {
+                let bytes: Vec<usize> = serde_json::from_value(s["promptBytes"].clone()).unwrap();
+                let work = bytes.iter().map(|&b| modal::expected_work(b)).sum();
+                (bytes.len(), work)
+            })
+            .collect();
+        assert_eq!(slices.len(), 4, "one slice a Sandbox: {slices:?}");
+        assert_eq!(slices.iter().map(|s| s.0).sum::<usize>(), 32);
+        let counts = || slices.iter().map(|s| s.0);
+        let works = || slices.iter().map(|s| s.1.as_secs_f64());
+        let fewest = counts().min().unwrap();
+        assert!(
+            counts().max().unwrap() >= 2 * fewest,
+            "the slices' prompts are uneven: {slices:?}"
+        );
+        let lightest = works().fold(f64::MAX, f64::min);
+        assert!(
+            works().fold(0.0, f64::max) < 1.5 * lightest,
+            "the slices' work is about equal: {slices:?}"
+        );
+    }
+
     /// Runs five chunks, a slice of two at a time, over the stand-in with
     /// `env` set.
     async fn embed_five(fake: &FakeModal, env: &[(&str, &str)]) -> Result<Done> {
@@ -2290,8 +2380,7 @@ mod tests {
         const SLICES: usize = 20;
         let fake = FakeModal::new();
         let modal = fake.modal_with(0, true, &[], SLICES);
-        let mut driver = (modal.driver)().unwrap();
-        driver.options.slice = 1;
+        let driver = (modal.driver)().unwrap();
         let mut child = driver.command().unwrap().spawn().unwrap();
         let mut stdin = child.stdin.take().unwrap();
         let mut stdout = child.stdout.take().unwrap();
@@ -2299,8 +2388,13 @@ mod tests {
         // A hash longer than a pipe holds, so every answer's write fills it.
         let long = "h".repeat(128 * 1024);
         for i in 0..SLICES {
-            let line = modal::request_line(&format!("{i:02}{long}"), "tea");
-            stdin.write_all(line.as_bytes()).await.unwrap();
+            let mut lines = modal::request_line(&format!("{i:02}{long}"), "tea");
+            lines.push_str(&modal::slice_end_line(&modal::Slice {
+                prompts: 1,
+                chunk_bytes: 3,
+                expected: modal::expected_work(3),
+            }));
+            stdin.write_all(lines.as_bytes()).await.unwrap();
         }
         drop(stdin);
 

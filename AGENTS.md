@@ -362,13 +362,17 @@ datalib/
                    and answer, alone.
     migrate_config/ `datalib-migrate-config`: rewrites a config in any
                    retired shape into the current one.
+    photo_pictures/ `datalib_photo_pictures`: the pictures a photo's own
+                   app drew of it, for every source of photos: which are
+                   on this computer, which to read for a size, their
+                   bytes. The photos applet and `embed_images` link it.
     apple_photos_derivatives/ `datalib_apple_photos_derivatives`: where an
                    Apple Photos library keeps the JPEGs it draws of a
-                   photo. The photos applet and `embed_images` link it.
+                   photo. Only `photo_pictures` links it.
     lightroom_previews/ `datalib_lightroom_previews`: a Lightroom catalog's
                    own previews, read-only: which render `previews.db`
-                   names current, its sizes, its turn and its JPEG. The
-                   photos applet and `embed_images` link it.
+                   names current, its sizes, its turn and its JPEG. Only
+                   `photo_pictures` links it.
     lightroom_retime/ `datalib-lightroom-retime`: applies a file of
                    capture-time edits to a Lightroom catalog, the one
                    thing here that writes a catalog. Not shipped.
@@ -390,6 +394,10 @@ datalib/
                    against a golden of the model's reference
                    implementation; README.md has the facts, each a test
                    in `embedding_facts`.
+    image_decode/  `datalib_image_decode`: the pictures llama.cpp does
+                   not decode, to pixels for the embedder: WebP
+                   everywhere, HEIC and AVIF by Apple's ImageIO on a
+                   mac only.
     store_meta/    `_datalib_meta`, the table every store carries naming
                    the build that wrote it and the shape it is in.
     sql/           `Sql`, `sql!` and `sql_id!`: every statement Datalib

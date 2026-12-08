@@ -1,14 +1,14 @@
 //! A Lightroom Classic catalog's own previews: which render `previews.db`
 //! says is current for a photo, the sizes it was drawn at, how to turn its
-//! pixels, and the JPEG of one size. The photos applet draws them, and
-//! `embed_images` embeds them. Where Lightroom keeps them:
+//! pixels, and the JPEG of one size, read through
+//! `datalib_photo_pictures`. Where Lightroom keeps them:
 //! `etl/providers/lightroom/INGEST.md` § "The previews".
 
 mod read;
 
 use std::path::{Path, PathBuf};
 
-pub use read::{bytes, current_render, Previews};
+pub use read::{bytes, Previews};
 
 /// One size of a render, as `previews.db`'s `PyramidLevel` lists it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,11 +62,6 @@ pub fn smallest_at_least(levels: &[Level], long_edge: i64) -> Option<Level> {
         .min_by_key(|l| l.long_edge)
         .or_else(|| levels.iter().max_by_key(|l| l.long_edge))
         .copied()
-}
-
-/// The largest size of a render.
-pub fn largest(levels: &[Level]) -> Option<Level> {
-    levels.iter().max_by_key(|l| l.long_edge).copied()
 }
 
 /// `<a>/<abcd>/<uuid>-<digest>`, the stem both preview formats share.
@@ -200,9 +195,7 @@ mod tests {
         assert_eq!(at_least(321), Some(2));
         assert_eq!(at_least(1024), Some(3));
         assert_eq!(at_least(4000), Some(3));
-        assert_eq!(largest(&levels).map(|l| l.level), Some(3));
         assert_eq!(smallest_at_least(&[], 1), None);
-        assert_eq!(largest(&[]), None);
     }
 
     fn section(name: &str, data: &[u8], pad: usize) -> Vec<u8> {

@@ -351,30 +351,26 @@ fn unnegated(clause: String) -> String {
     clause.replacen("rowid NOT IN ", "rowid IN ", 1)
 }
 
-/// The rows what a person said is about: a document's rows, a row
-/// itself, what is directly in or filed under a place, and every row with
-/// one of a person's handles in any part; each arm only where it has
+/// The rows what a person said is about: a node itself, the rows of a
+/// node that is a document, what is directly in or filed under a node
+/// that is a place, and every row with one of a person's handles in any
+/// part; each arm only where it has
 /// anything, so a search asks only of the indexes it needs.
 fn said_clause(set: &str, rows: &SaidRows) -> (String, Vec<String>) {
     let json = |v: &[String]| serde_json::Value::from(v.to_vec()).to_string();
     let mut arms: Vec<String> = Vec::new();
     let mut bound: Vec<String> = Vec::new();
-    if !rows.documents.is_empty() {
-        arms.push("document_uuid IN (SELECT value FROM json_each(?))".to_string());
-        bound.push(json(&rows.documents));
-    }
-    if !rows.rows.is_empty() {
-        arms.push("uuid IN (SELECT value FROM json_each(?))".to_string());
-        bound.push(json(&rows.rows));
-    }
-    if !rows.places.is_empty() {
+    if !rows.nodes.is_empty() {
         arms.push(
-            "(place_uuid IN (SELECT value FROM json_each(?)) OR document_uuid IN \
+            "(uuid IN (SELECT value FROM json_each(?)) \
+              OR document_uuid IN (SELECT value FROM json_each(?)) \
+              OR place_uuid IN (SELECT value FROM json_each(?)) \
+              OR document_uuid IN \
              (SELECT node_uuid FROM node_filings INDEXED BY node_filings_by_under \
               WHERE under_uuid IN (SELECT value FROM json_each(?))))"
                 .to_string(),
         );
-        bound.extend([json(&rows.places), json(&rows.places)]);
+        bound.extend(std::iter::repeat_n(json(&rows.nodes), 4));
     }
     if !rows.handles.is_empty() {
         let people: Vec<SearchTermKind> =

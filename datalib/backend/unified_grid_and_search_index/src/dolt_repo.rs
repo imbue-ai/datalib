@@ -1213,8 +1213,7 @@ impl IndexRepo for DoltRepo {
 
     async fn said_by_sources(
         &self,
-        documents: &[String],
-        rows: &[String],
+        nodes: &[String],
     ) -> Result<Vec<crate::source_said::SourceSaid>, RepoError> {
         let Some(mut at) = self.pinned().await? else {
             return Ok(Vec::new());
@@ -1222,8 +1221,7 @@ impl IndexRepo for DoltRepo {
         let json = |v: &[String]| serde_json::Value::from(v.to_vec()).to_string();
         let found: Vec<(i64, String, String)> = crate::source_said::SOURCE_SAID_SQL
             .query_as()
-            .bind(json(documents))
-            .bind(json(rows))
+            .bind(json(nodes))
             .bind(crate::source_said::kind_codes())
             .fetch_all(&mut *at.tx)
             .await
@@ -1753,26 +1751,34 @@ impl IndexRepo for DoltRepo {
         let (where_sql, params) = build_where(&q);
         let wanted = serde_json::to_string(document_uuids)
             .map_err(|e| RepoError::Internal(format!("encode document ids: {e}")))?;
-        let among = "document_uuid IN (SELECT value FROM json_each(?))";
-        let clause = if where_sql.is_empty() {
-            format!(" WHERE {among}")
-        } else {
-            format!("{where_sql} AND {among}")
+        let also = match where_sql.strip_prefix(" WHERE ") {
+            Some(clauses) => format!(" AND {clauses}"),
+            None if where_sql.is_empty() => String::new(),
+            None => {
+                return Err(RepoError::Internal(format!(
+                    "build_where wrote no leading WHERE: {where_sql}"
+                )))
+            }
         };
+        // Each document asks for one node it keeps and stops there: a
+        // conversation holds hundreds, and 1000 ranked ones read half a
+        // million index entries when every node was read.
         // Audited: as `matching` — a literal table name and `build_where`'s
-        // static column names; every value is bound, the ids last.
+        // static column names; every value is bound, the ids first.
         let mut query = Sql::dynamic(
             sql_id!("unified_grid_and_search_index.list_kept_documents"),
             format!(
-                "SELECT DISTINCT document_uuid FROM {}{clause}",
+                "SELECT e.value FROM json_each(?) e WHERE EXISTS \
+                 (SELECT 1 FROM {} WHERE document_uuid = e.value{also})",
                 at.datalib_nodes
             ),
         )
-        .query_as::<(String,)>();
+        .query_as::<(String,)>()
+        .bind(wanted);
         for p in &params {
             query = query.bind(p);
         }
-        match query.bind(wanted).fetch_all(&mut *at.tx).await {
+        match query.fetch_all(&mut *at.tx).await {
             Ok(rows) => Ok(rows.into_iter().map(|(d,)| d).collect()),
             Err(e) => Err(RepoError::Internal(e.to_string())),
         }

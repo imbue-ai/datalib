@@ -745,10 +745,9 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
     }
 }
 
-/// A result opens through its link: a message links to its page at itself,
-/// the page's own row to the page alone.
+/// A result's link is its own node's name, a message's as a page's.
 #[tokio::test]
-async fn a_row_links_to_its_page_at_the_row() {
+async fn a_row_links_to_its_own_node() {
     let tmp = tempfile::tempdir().unwrap();
     render_cast(tmp.path()).await;
     let s = index_over(tmp.path()).await;
@@ -758,10 +757,11 @@ async fn a_row_links_to_its_page_at_the_row() {
         (row.document_uuid.clone().unwrap(), row.link.clone())
     };
     let (page, link) = link_of("riker-email");
-    assert_eq!(link, Some(format!("datalib:doc/{page}#riker-email")));
+    assert_eq!(page, "riker-thread", "the email is in its thread's page");
+    assert_eq!(link, Some("datalib:node/riker-email".to_string()));
     let (page, link) = link_of("riker-thread");
     assert_eq!(page, "riker-thread", "the thread is its own page");
-    assert_eq!(link, Some(format!("datalib:doc/{page}")));
+    assert_eq!(link, Some("datalib:node/riker-thread".to_string()));
 }
 
 /// Picard's number as each kind of source hands it over, each in its own

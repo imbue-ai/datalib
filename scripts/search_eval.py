@@ -421,18 +421,8 @@ def rank_of(target: dict[str, Any], rows: list[dict[str, Any]]) -> int | None:
     return None
 
 
-DOC = "datalib:doc/"
 SECTION_RE = re.compile(r'data-section-uuid="([^"]+)"')
 WORD_RE = re.compile(r"[a-z0-9]{4,}")
-
-
-def section_of(row: dict[str, Any]) -> str:
-    """The section a row's link opens at (`datalib:doc/<page>#<section>`),
-    else the row itself, for an answer from a build without links."""
-    link = row.get("link") or ""
-    if link.startswith(DOC):
-        return link.partition("#")[2] or row.get("document_uuid") or row["uuid"]
-    return row["uuid"]
 
 
 TAG_RE = re.compile(r"</?[A-Za-z!][^>]*>")
@@ -516,7 +506,7 @@ def landing(
     shown = set(WORD_RE.findall(row["snippet"].lower()))
     out: dict[str, Any] = {"section": None, "off": None}
     if not whole_page:
-        section = section_of(row)
+        section = row["uuid"]
         out["section"] = section == target["uuid"]
         out["off"] = (
             abs(order.index(section) - order.index(target["uuid"]))

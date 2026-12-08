@@ -237,7 +237,6 @@ pub fn rows_spec() -> RowsSpec {
         document: DocumentLink {
             fields: &["document_uuid"],
             anchor: ProblemRowColumn::ItemUuid.as_str(),
-            link: None,
         },
         free_text: free_text_of::<ProblemRow>(),
     }
@@ -1340,7 +1339,7 @@ mod tests {
         let doc = view.document_ref.as_ref().unwrap();
         assert_eq!(
             (doc.label.as_str(), doc.entity.as_deref()),
-            ("Captain's log", Some("datalib:doc/md-1"))
+            ("Captain's log", Some("datalib:node/md-1"))
         );
         assert_eq!(view.severity_chip[0].kind, ChipKind::Warning);
         assert_eq!(view.severity_chip[0].text, "WARN");

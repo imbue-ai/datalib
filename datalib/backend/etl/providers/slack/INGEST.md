@@ -157,6 +157,32 @@ walk cut off). The marker is dropped the first time a listing shows
 the channel open again; from then on the usual rules walk it, and if
 Slack archives it again, what was posted in between is read once more.
 
+### A channel the config stops covering
+
+A channel the run has been mirroring can stop matching what the config
+walks between two syncs, in two ways:
+
+1. Slack archives it, and `archived` is off.
+2. The account leaves it, and `all_channels` is off, so only channels
+   the account is a member of are walked.
+
+The next run's listing records the change (`is_archived`, `is_member`),
+keeps what the copy holds of the channel, and does not walk it again.
+So what was posted in it after the last sync and before the change is
+never mirrored. For a channel the account left, that includes what was
+posted while the account could still read it.
+`a_channel_archived_between_syncs_is_marked_and_its_last_messages_are_not_read`
+and `a_channel_the_account_left_keeps_its_copy_and_is_no_longer_walked`
+in `datalib/backend/etl/fake_services/` hold the run to this.
+
+**This is intended.** The config says which channels to read now, and a
+channel that no longer matches it is not read, even to finish what was
+posted before the change. The alternative would be one last walk of
+such a channel, up to the change: the read an archived channel gets
+when `archived` is on (above). For a channel the account left it could
+not always work anyway, since Slack stops serving a private channel's
+history to an account that left it.
+
 ### Which conversations a run walks
 
 Asking a conversation's history whether it has anything new costs a
@@ -343,7 +369,7 @@ nothing to remember in between.
 | Kind | Wanted | Held | Owed |
 |---|---|---|---|
 | a channel's history | everything from `since` on | the `coverage` spans of scope `history:<channel>` | the gaps reaching down to what `client.counts` says is its newest message ([which conversations a run walks](#which-conversations-a-run-walks)) |
-| a thread's replies | each stored root's `latest_reply` | `held_version` in the thread's sidecar | a root with replies whose thread is not held at that version |
+| a thread's replies | each stored root's `latest_reply` and `reply_count` | `held_version` in the thread's sidecar | a root with replies, or a root whose thread is held, that is not held at that version |
 | reply time, searched | everything from `since` to half an hour ago | the `coverage` spans of scope `replies:<channel>` | the gaps |
 | a file's bytes | an edge in `slack_attachments`, written with its message | the edge's `blake3`, and the fetch that landed it | an edge with no `blake3`, when `media` is on |
 
@@ -377,9 +403,12 @@ A span's ends are `ts`es padded to one width (`ts_key`), so they sort as
 instants do. The TNG fixtures' stardate `ts`es have an eleventh digit.
 
 **Threads.** At the start of the walk, `RawDb::threads_listed` lists
-every stored root with replies at the `latest_reply` its payload
-carries, and `datalib_etl_web::owed` subtracts the threads held at that
-version (`held_version` in `threads_bookkeeping`, keyed like the root).
+every stored root with replies, and every stored root whose thread is
+held, at the version its payload carries: its `latest_reply` and
+`reply_count`, or none when it lists no reply
+(`schema_raw::thread_version`). Then `datalib_etl_web::owed` subtracts
+the threads held at that version (`held_version` in
+`threads_bookkeeping`, keyed like the root).
 It is a query over every stored root, not over the roots this run
 happened to list, so a root stored by a run that died before its replies
 is owed. Each history page then adds the threads its own roots owe. A
@@ -522,10 +551,15 @@ as they go: they write a few small pages each.
 
 ## Noticing a deleted message
 
-Slack never tells us a message was deleted. There is no tombstone and no
-"what changed since" endpoint — a deleted message just stops appearing in
-`conversations.history`. The only way to see one go is to re-ask for a
-stretch of history we already mirrored and compare.
+Slack never tells us a message was deleted. There is no "what changed
+since" endpoint — a deleted message just stops appearing in
+`conversations.history`. The one exception is a thread root that had
+replies: Slack leaves a tombstone in its place, a message at the same
+`ts` from `USLACKBOT` with subtype `tombstone` and text "This message
+was deleted.", still heading the thread. Re-reading the root stores the
+tombstone over our copy of it, and the replies stay. Otherwise the only
+way to see a message go is to re-ask for a stretch of history we already
+mirrored and compare.
 
 We do that in two places. Outside them, a deletion is invisible to us,
 and that is worth knowing before you rely on it.
@@ -572,21 +606,29 @@ from last year stays in our copy indefinitely.
 
 ### Thread replies: when the thread is re-fetched anyway
 
-A thread is read again when its root lists a `latest_reply` other than
-the one it is held at (`owed` compares them for equality).
-`conversations.replies` hands back the whole thread, so
-a reply we hold that is missing from it was deleted, and we drop it in
-the transaction that stores the thread.
+A thread is read again when its root lists a version other than the one
+it is held at (`owed` compares them for equality): its `latest_reply`
+and its `reply_count`. `conversations.replies` hands back the whole
+thread, so a reply we hold that is missing from it was deleted, and we
+drop it in the transaction that stores the thread.
 
-The catch: **deleting a reply other than the newest does not make a
-thread look stale.** The root's `latest_reply` stays where it was. So
-such a deletion is noticed the next time somebody posts in that thread,
-and not before. Deleting the newest reply moves `latest_reply`
-*backwards*, which no longer equals the held version, so the thread is
-read again once history lists the root again: inside the refresh window,
-at its next re-read. Outside the window nothing lists the root, and the
-reply search looks only for replies newer than the stored
-`latest_reply`, so there too it waits for the next post.
+So a deleted reply is noticed once history lists its root again: inside
+the refresh window, at its next re-read. Deleting the newest reply moves
+`latest_reply` backwards; deleting any reply lowers `reply_count`;
+deleting the only one leaves a root that lists neither. The last is why
+a root whose thread is held is listed even when it counts no reply: its
+thread is read once more, loses the reply, and is held at no version,
+which the root then matches. Outside the window nothing lists the root,
+and the reply search looks only for replies newer than the stored
+`latest_reply`, so a deletion there waits for the next post in the
+thread.
+
+The `reply_count` joined the version later than `latest_reply`. A thread
+held by an earlier build is held at a bare `latest_reply`, which no root
+matches, so the first run of this build reads every thread with replies
+once more. Nothing carries the old versions over: that run costs one
+`conversations.replies` call per thread, and leaves every thread held at
+its new version.
 
 ### A page that claims more and gives no cursor
 

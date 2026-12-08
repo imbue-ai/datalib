@@ -4,6 +4,9 @@ use datalib_photo_schema::{Exposure, MediaKind, NormalizedPhoto, Original, Place
 use datalib_sql::test_sql;
 use sqlx::sqlite::SqlitePoolOptions;
 
+use datalib_lightroom_previews::{Level, Render};
+use datalib_photo_pictures::OnDisk;
+
 use super::*;
 
 const GROUP: &str = "lr";
@@ -577,7 +580,7 @@ fn render_of(edges: &[i64], orientation: Option<&str>) -> Render {
         levels: edges
             .iter()
             .enumerate()
-            .map(|(i, e)| datalib_lightroom_previews::Level {
+            .map(|(i, e)| Level {
                 level: i as i64 + 1,
                 long_edge: *e,
             })
@@ -617,14 +620,17 @@ fn a_listed_picture_is_what_its_reader_finds_now() {
         "/P/Tng.photoslibrary".to_string(),
         HashMap::from([(
             "A1".to_string(),
-            OnDisk {
-                path: shown,
-                len: 5000,
-                modified_ns: 7,
-            },
+            vec![Drawn::ApplePhotos {
+                file: OnDisk {
+                    path: shown,
+                    len: 5000,
+                    modified_ns: 7,
+                },
+                as_shown: true,
+            }],
         )]),
     )]);
-    let renders: Renders = HashMap::from([(
+    let renders = HashMap::from([(
         "/Ship Log.lrcat".to_string(),
         HashMap::from([
             (1, render_of(&[320, 1512, 2048], Some("BC"))),
@@ -697,12 +703,13 @@ fn a_listed_picture_is_what_its_reader_finds_now() {
     }
 }
 
-fn filed_as(item: &Listed, render: &str) -> (PictureKey, FiledImage) {
+fn filed_under(item: &Listed, render: &str) -> (PictureKey, FiledImage) {
     (item.key(), filing(item, render.into(), Ok("vector".into())))
 }
 
 /// Guards the one rule that keeps a run from reading every picture again:
-/// a picture filed under the words it has now is not read.
+/// a picture filed under the words it has now is not read, and one the
+/// model could not decode, only under this build's decoders.
 #[test]
 fn a_run_reads_only_what_changed_and_drops_what_went() {
     let same = carried("m1", "aa");
@@ -711,6 +718,8 @@ fn a_run_reads_only_what_changed_and_drops_what_went() {
     let no_catalog = lightroom("p1", None, 1);
     let no_catalog_filed = lightroom("p2", None, 2);
     let unplugged = lightroom("p3", Some("/not plugged in.lrcat"), 1);
+    let not_decoded_here = carried("m4", "dd");
+    let not_decoded_before = carried("m5", "ee");
     let listed = vec![
         same.clone(),
         lost_before.clone(),
@@ -718,14 +727,21 @@ fn a_run_reads_only_what_changed_and_drops_what_went() {
         no_catalog.clone(),
         no_catalog_filed.clone(),
         unplugged.clone(),
+        not_decoded_here.clone(),
+        not_decoded_before.clone(),
     ];
     let went = carried("m9", "ff");
+    let not_decoded = |item: &Listed, render: String| {
+        (item.key(), filing(item, render, Err("not decoded".into())))
+    };
     let filed: HashMap<PictureKey, FiledImage> = [
-        filed_as(&same, "blob:aa"),
-        filed_as(&lost_before, NO_PICTURE),
-        filed_as(&no_catalog_filed, NO_PICTURE),
-        filed_as(&unplugged, "lightroom:old"),
-        filed_as(&went, "blob:ff"),
+        filed_under(&same, "blob:aa"),
+        filed_under(&lost_before, NO_PICTURE),
+        filed_under(&no_catalog_filed, NO_PICTURE),
+        filed_under(&unplugged, "lightroom:old"),
+        filed_under(&went, "blob:ff"),
+        not_decoded(&not_decoded_here, format!("blob:dd decoders:{DECODES}")),
+        not_decoded(&not_decoded_before, "blob:ee decoders:jpeg".into()),
     ]
     .into();
 
@@ -738,7 +754,11 @@ fn a_run_reads_only_what_changed_and_drops_what_went() {
         .collect();
     assert_eq!(unreadable, [(no_catalog.key(), NO_PICTURE.to_string())]);
     let owed: Vec<PictureKey> = plan.owed.iter().map(|(i, _)| i.key()).collect();
-    assert_eq!(owed, [lost_before.key(), new.key()]);
+    assert_eq!(
+        owed,
+        [lost_before.key(), new.key(), not_decoded_before.key()],
+        "a picture a build that decoded less could not take is read again"
+    );
 }
 
 /// Guards the size floor and the EXIF turn: a blob's bytes are handed
@@ -800,10 +820,19 @@ fn a_blob_is_read_by_its_size_and_turn() {
     assert_eq!(sideways.hash, picture_hash(&sideways.bytes, 6));
 }
 
+/// A preview Lightroom names that is not on disk is filed under its
+/// render, so it is not looked for again until Lightroom draws another.
 #[test]
 fn a_preview_not_on_disk_is_filed_under_its_render() {
+    let preview = Drawn::Lightroom {
+        render: render_of(&[1512], Some("BC")),
+        level: Level {
+            level: 1,
+            long_edge: 1512,
+        },
+    };
     assert_eq!(
-        preview_read("lightroom:x".into(), 1512, 6, None),
+        drawn_read("lightroom:x".into(), &preview, Ok(None)),
         Read::Unread {
             why: "the preview Lightroom names, 1512 px across, is not on disk".into(),
             render: "lightroom:x".into(),
@@ -811,22 +840,44 @@ fn a_preview_not_on_disk_is_filed_under_its_render() {
     );
 }
 
-/// A picture Photos drew is turned as its EXIF says; one gone since it
-/// was found is filed as no picture, so the next run looks again.
+/// A picture is turned as Lightroom says, else as its EXIF says; one that
+/// cannot be read is filed as no picture, so the next run reads it again.
 #[test]
-fn a_picture_photos_drew_is_read_turned_or_looked_for_again() {
+fn a_drawn_picture_is_read_turned_or_looked_for_again() {
     let jpeg = turned_jpeg(6, 600);
-    let path = Path::new("/P/1/A1_1_105_c.jpeg");
-    assert_eq!(
-        drawn_read("apple_photos:x".into(), path, Ok(jpeg.clone())),
-        Read::Bytes(Bytes::new("apple_photos:x".into(), jpeg, 6))
-    );
-    let gone = std::io::Error::from(std::io::ErrorKind::NotFound);
-    let Read::Unread { why, render } = drawn_read("apple_photos:x".into(), path, Err(gone)) else {
-        panic!("a file that is gone is not read");
+    let photos = Drawn::ApplePhotos {
+        file: OnDisk {
+            path: PathBuf::from("/P/1/A1_1_105_c.jpeg"),
+            len: 1,
+            modified_ns: 1,
+        },
+        as_shown: true,
     };
-    assert_eq!(render, NO_PICTURE);
-    assert!(why.starts_with("read /P/1/A1_1_105_c.jpeg: "), "{why}");
+    assert_eq!(
+        drawn_read("apple_photos:x".into(), &photos, Ok(Some(jpeg.clone()))),
+        Read::Bytes(Bytes::new("apple_photos:x".into(), jpeg.clone(), 6))
+    );
+    let preview = Drawn::Lightroom {
+        render: render_of(&[1512], Some("DA")),
+        level: Level {
+            level: 1,
+            long_edge: 1512,
+        },
+    };
+    assert_eq!(
+        drawn_read("lightroom:x".into(), &preview, Ok(Some(jpeg.clone()))),
+        Read::Bytes(Bytes::new("lightroom:x".into(), jpeg, 8)),
+        "Lightroom's turn, not the bytes' own"
+    );
+    let unreadable = Err(anyhow::anyhow!("read /P/1/A1_1_105_c.jpeg: denied"));
+    let Read::Unread { why, render } = drawn_read("apple_photos:x".into(), &photos, unreadable)
+    else {
+        panic!("a file that cannot be read is not read");
+    };
+    assert_eq!(
+        (why.as_str(), render.as_str()),
+        ("read /P/1/A1_1_105_c.jpeg: denied", NO_PICTURE)
+    );
 }
 
 /// Guards the EXIF read against a tag outside 1..=8, which the model
@@ -935,7 +986,11 @@ fn what_the_model_made_files_each_picture_under_its_hash() {
         [
             ("m1", "blob:a", Ok("a".to_string())),
             ("m2", "blob:a", Ok("a".to_string())),
-            ("m3", "blob:webp", Err("a WebP".to_string())),
+            (
+                "m3",
+                &*format!("blob:webp decoders:{DECODES}"),
+                Err("a WebP".to_string())
+            ),
         ]
     );
     assert_eq!(
