@@ -283,6 +283,7 @@ fn search(args: SearchArgs) -> Result<()> {
         among: None,
         within: args.within,
         tab: args.tab,
+        rankings: None,
     };
     let unanswered = match unified_grid_and_search_index::search_once(args.data_root, params) {
         Ok(answer) => {

@@ -36,8 +36,9 @@ message that does not; a thread every message of which says "breach" is
 not found at all.
 
 Every filter is applied before anything is ranked. The words are ranked
-two ways, and the two lists merged, documents that rank well in both
-first:
+by what a document says and by what it means, and the two lists merged:
+a document near the top of both comes first, and the closest in meaning
+comes before one that only holds your words:
 
 - **By their words:** a conversation matches when one of its messages holds
   every word, and opens at that message. A page (a document, a calendar, a

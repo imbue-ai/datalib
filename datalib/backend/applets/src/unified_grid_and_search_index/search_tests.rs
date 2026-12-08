@@ -687,10 +687,66 @@ async fn a_search_naming_a_tab_is_refused() {
         among: None,
         within: None,
         tab: Some("words".to_string()),
+        rankings: None,
     };
     let r = super::answer_search(&s, params).await;
     assert!(r.rows.is_empty());
     assert!(r.refused[0].contains("semantic:off"), "{:?}", r.refused);
+}
+
+/// `rankings=` answers each ranking the search fused, as fusion read it,
+/// so a fusion can be tried offline: every row the search answers is in
+/// one of them, each is in rank order, and only the words ranking says
+/// which of its queries found a document.
+#[tokio::test]
+async fn a_search_asked_for_its_rankings_answers_each_one_fused() {
+    let root = fixture_root();
+    let s = index_over(root.path()).await;
+    let params = super::SearchParams {
+        q: Some(format!("{QUERY} semantic:0")),
+        limit: Some(1_000),
+        offset: None,
+        sort: None,
+        through: None,
+        among: None,
+        within: None,
+        tab: None,
+        rankings: Some(1_000),
+    };
+    let r = super::answer_search(&s, params).await;
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    let rankings = r.rankings.expect("asked for, and the query has free text");
+    assert!(!rankings.words.is_empty() && !rankings.text.is_empty());
+    for (name, ranking) in [
+        ("words", &rankings.words),
+        ("text", &rankings.text),
+        ("pictures", &rankings.pictures),
+    ] {
+        let places: Vec<usize> = ranking.iter().map(|x| x.rank).collect();
+        assert_eq!(places, (1..=ranking.len()).collect::<Vec<_>>(), "{name}");
+        assert!(
+            ranking.windows(2).all(|w| w[0].score >= w[1].score),
+            "{name} is not best first"
+        );
+        assert!(
+            ranking
+                .iter()
+                .all(|x| x.words.is_some() == (name == "words")),
+            "{name}: a tier where there should be none, or none where there should be"
+        );
+    }
+    let ranked: HashSet<&str> = [&rankings.words, &rankings.text, &rankings.pictures]
+        .into_iter()
+        .flatten()
+        .map(|x| x.document_uuid.as_str())
+        .collect();
+    for row in &r.rows {
+        let document = row.document_uuid.as_deref().unwrap_or(&row.uuid);
+        assert!(ranked.contains(document), "{document} is in no ranking");
+    }
+
+    let plain = search(&s, QUERY, None, 10, None).await;
+    assert!(plain.rankings.is_none(), "only when asked");
 }
 
 /// The fixture's documents whose keyword index holds `fts` (an FTS5

@@ -96,11 +96,13 @@ by uuid.
 3. **Meaning ranks documents** (`meaning_ranking`), unless `semantic:off`:
    the query is embedded once and scored by cosine against every chunk
    vector of the kept documents, and separately against every picture
-   vector, each down to the one cutoff: two rankings, the text's and the
-   pictures'. A document with pictures is placed at its nearest
+   vector, each down to the one cutoff. The two are one ranking
+   (`nearest_first`): each document once, at the nearer of its text and
+   its pictures, so a document whose picture is nearer is placed at that
    picture's row.
-4. **The three are fused** by reciprocal rank (`fuse`), words first, one
-   entry a document, and cut at `RANK_DEPTH`.
+4. **Words and meaning are fused** by weighted reciprocal rank (`fuse`),
+   words first, one entry a document, and cut at `RANK_DEPTH`
+   (§"How the rankings are fused").
 5. **Each document shown opens on one of its rows** (`land`): the
    message its hit named where the terms keep it, and it is quoted from
    that row's text.
@@ -110,6 +112,50 @@ keep are cached under the query and the grid index's commit, so the next
 page slices what the first one ranked; a list ranked by free text also
 under the inference cache's file as it was, so an `embed` or
 `embed_images` that files new vectors is read by the next search.
+
+## How the rankings are fused
+
+A document scores, over the rankings it is in, the sum of
+`weight / (K + rank)`, with ranks from 1: the words' weight is 0.75,
+meaning's 1, and `K` is 5 (`FUSED_WEIGHT`). It is shown with the words'
+hit when the words found it, and a tie keeps the words' document first.
+
+Rank, not score, because the two scores are not on one scale: BM25 is
+unbounded and depends on the query's words, and EmbeddingGemma 2's
+cosines are bunched. On the library below, a description's own photo
+scored 0.67 to 0.83 against it, and a query about something else found
+its nearest photo at 0.68 at the median. A rank means the same whatever
+the model.
+
+The two numbers were chosen on a private set of about 600 queries against
+one real library (`scripts/search_eval.py run --modes 0 --rankings 1000`
+keeps every ranking of each query, so a fusion can be scored offline):
+three quarters of its targets to choose them, the rest to check them, and
+47 queries written without looking at what any model returned. Against
+the equal weights and `K` of 60 the search had before:
+
+| queries | before: MRR@10, found first | after |
+|---|---|---|
+| the held-out quarter, 162 | 0.44, 31% | 0.62, 49% |
+| written blind, 47 | 0.31, 15% | 0.63, 51% |
+| a picture's description, 21 | 0.74, 52% | 0.92, 86% |
+| in another language than the document, 56 | 0.22, 2% | 0.54, 41% |
+| a few of the document's own words, 130 | 0.49, 37% | 0.46, 30% |
+| words and a filter, 131 | 0.78, 69% | 0.75, 65% |
+
+The last two rows are the price: a document a few typed words were
+copied from now and then falls to second or third behind one that means
+them.
+
+Before, the top of each ranking scored `1/61` and a tie went to the words,
+so a question asked in other words than its answer lost to any document
+holding one of them; and with ranks counting so evenly, a long document
+that sat in both lists, far down each, beat the best match by meaning.
+Two things tried did no better on the held-out queries: fusing the
+scores themselves (BM25 over the query's best, plus the cosine above a
+floor) lost the questions in another language, whose cosines run low,
+and keeping pictures a ranking of their own, at any weight, traded the
+pictures' queries against everyone else's.
 
 ## The statements, and what each reads
 
