@@ -581,7 +581,7 @@ runner starts each step as its own process-group leader, so
 On Windows there is no fd 3, and `DATALIB_PARENT_PIPE` is unset: the
 runner starts each step in a Job Object, which ends the step and every
 process it started when the runner goes, however it went
-([`windows.md`](windows.md)).
+(`docs/dev/windows.md` in the source tree).
 
 ## stderr: logging
 
@@ -903,7 +903,7 @@ discards what you wrote after your last commit. The kill reaches
 anything still in your process group, even once you have exited, so
 stop your children before you exit. On Windows the runner sends no
 signal: a stop ends the step's Job Object, and every process in it, at
-once ([`windows.md`](windows.md)).
+once (`docs/dev/windows.md` in the source tree).
 
 `datalib-step` does this on SIGINT or SIGTERM: its fetch loops stop
 before the next unit of work (a channel, a conversation, a batch of
