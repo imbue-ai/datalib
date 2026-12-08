@@ -28,7 +28,6 @@ rust_library(
         "@datalib_crates//:anyhow",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
-        "@datalib_crates//:tokio",
         "@datalib_crates//:tracing",
     ],
 )
@@ -39,6 +38,8 @@ rust_test(
     crate = ":datalib_etl_whatsapp_render",
     edition = "2021",
     deps = [
+        "//datalib/backend/sql_work:datalib_sql_work",
         "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
     ],
 )

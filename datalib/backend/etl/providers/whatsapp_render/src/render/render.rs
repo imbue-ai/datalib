@@ -1,22 +1,29 @@
-//! WhatsApp render — thin adapter over
-//! [`datalib_etl_chat_common::render::render_all`].
+//! WhatsApp render: which chats a pass renders, and the pages it reads
+//! them in, through chat-common's renderer.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, Result};
 
+use datalib_contact_schema::NormalizedContact;
+use datalib_etl::blob_cas::{self, BlobCas};
 use datalib_etl::doltlite_raw;
+use datalib_etl::pin::Pin;
 use datalib_etl::progress::Progress;
 use datalib_etl_chat_common::TextFormat;
 use datalib_etl_chat_common::{
     render::{ChatRenderer, RenderProfile, RenderUnit, RenderUnits},
-    render_batched_at, BlobsAt, NormalizedChat,
+    render_batched, ChatBlobs, NormalizedChat,
 };
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
+use datalib_etl_render::pages::{block_on, pages_of_rows, PageSize};
 use datalib_schema::providers::Provider;
 use datalib_sql::{sql_id, Sql};
+use sqlx::SqlitePool;
+
+use super::parse::{ChatRow, Dropped, Msgstore};
 
 /// Bump when the rendered markdown / datalib_nodes layout changes enough
 /// that we need every existing WhatsApp doc rebuilt. v6: the raw store
@@ -66,107 +73,179 @@ fn profile() -> RenderProfile {
     }
 }
 
-/// Render every chat. `raw_dir` finds the doltlite db: the diff scan
-/// reads it, and the chats' attachment bytes are read from it at
-/// `commit`, the one `parse` built `chats` from.
-///
-/// Returns the raw commit the render consumed — what the render step
-/// records as the cursor, or `None` when there was no store to pin — and
-/// every chat rendered with the documents considered for it.
-#[allow(clippy::too_many_arguments)]
-pub fn render_all(
-    chats: &[NormalizedChat],
-    commit: &str,
+/// What one pass rendered, what it read, and what it had to leave out.
+pub struct Rendered {
+    pub rendered: usize,
+    /// Chats left alone: nothing they read changed.
+    pub skipped: usize,
+    /// The commit the pass read.
+    pub new_head: String,
+    pub dropped: Vec<Dropped>,
+    /// Everyone the phone's address book lists, one per handle.
+    pub people: Vec<NormalizedContact>,
+}
+
+/// What a message's row and the item built from it come to: a guess at
+/// a short text, not a measurement. It turns a page's byte budget into a
+/// count of messages, which the index on `chat_row_id` answers without
+/// reading one.
+const MESSAGE_BYTES: u64 = 1024;
+
+/// Renders the chats this pass has to, a page at a time; `None` when no
+/// backup has been mirrored to render. `on_render_units` is called with
+/// each page's render units before the next page is read; its first call
+/// names, with no inputs, every chat the pass looked for, so the ones it
+/// finds gone or empty lose their documents.
+pub fn render(
     raw_dir: &Path,
     source_id: &str,
     progress: &Progress,
     range: RawRange<'_>,
-    blob_bytes: u64,
+    size: PageSize,
     on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
-) -> Result<(Option<String>, RenderUnits)> {
-    // Incremental gate: with a cursor, ask doltlite which chats changed
-    // between that hash and the pinned commit, join the render units the
-    // driver found stale through their declared inputs, and skip the
-    // rest. Cold start (no cursor) renders every chat.
+    on_render_units: &mut dyn FnMut(&[RenderUnit]) -> Result<()>,
+) -> Result<Option<Rendered>> {
     let db_path = doltlite_raw::db_path_for(raw_dir);
-    let scan = tokio::task::block_in_place(|| match tokio::runtime::Handle::try_current() {
-        Ok(h) => h.block_on(scan_diff(&db_path, range)),
-        Err(_) => tokio::runtime::Runtime::new()?.block_on(scan_diff(&db_path, range)),
-    })?;
-    tracing::info!(
-        source = source_id,
-        scan_elapsed_ms = scan.elapsed.map(|d| d.as_millis() as u64),
-        changed_chats = scan
-            .changed
-            .as_ref()
-            .map(|c| c.live.len() as i64)
-            .unwrap_or(-1),
-        gone_chats = scan
-            .changed
-            .as_ref()
-            .map(|c| c.gone.len() as i64)
-            .unwrap_or(-1),
-        cold_start = scan.changed.is_none(),
-        "[render] whatsapp dolt_diff scan"
-    );
-    let render = range.narrow(scan.changed.as_ref().map(|c| &c.live));
-    let filtered = render.as_ref().map(|live| {
-        chats
-            .iter()
-            .filter(|chat| live.contains(&chat.id))
-            .cloned()
-            .collect::<Vec<_>>()
-    });
-    // Every named JID, live or gone: every backup is a full snapshot
-    // (the mirror drops and refills), so a chat the diff named that
-    // HEAD no longer carries is one the phone deleted, and declaring
-    // it with nothing is what removes its documents.
-    let named: Vec<String> = render
-        .iter()
-        .flatten()
-        .chain(scan.changed.iter().flat_map(|c| c.gone.iter()))
-        .cloned()
-        .collect();
-    let to_render: &[NormalizedChat] = filtered.as_deref().unwrap_or(chats);
-    let profile = profile();
-    let blob_step = datalib_etl::blob_cas::step_of_tree(raw_dir);
-    let mut renderer = ChatRenderer::new(
-        &profile,
-        source_id,
-        &blob_step,
-        to_render.iter().map(|c| c.render_units.len()).sum(),
-        progress,
-        on_doc_complete,
-    );
-    let at = BlobsAt {
-        db_path: db_path.clone(),
-        commit: commit.to_string(),
+    if !db_path.exists() {
+        return Ok(None);
+    }
+    // No commit means nothing has been committed to render, which is
+    // emptiness rather than a reason to read the working set.
+    let Some(reader) = block_on(doltlite_raw::open_reader(&db_path, range.pin))
+        .with_context(|| format!("open {}", db_path.display()))?
+    else {
+        return Ok(None);
     };
-    render_batched_at(
-        &at,
-        &|_: &NormalizedChat| ATTACHMENTS_PROJECTION_SQL,
-        &mut renderer,
-        to_render,
-        blob_bytes,
-    )?;
-    let summary = renderer.finish();
-    // Named chats first, with no documents: one the diff named whose
-    // messages all went builds no chat, and chat-common never sees it.
-    // The rendered ones follow and replace that.
-    let mut render_units: RenderUnits = named
-        .into_iter()
-        .map(|key| RenderUnit {
-            key,
-            inputs: Vec::new(),
-        })
-        .collect();
-    render_units.extend(summary.render_units);
-    Ok((scan.head, render_units))
+    let cas = match block_on(blob_cas::open_cas_for_render(&db_path)) {
+        Ok(cas) => cas,
+        Err(e) => {
+            block_on(reader.close());
+            return Err(e.context(format!("open the blob store beside {}", db_path.display())));
+        }
+    };
+    let blob_step = blob_cas::step_of_tree(raw_dir);
+    let pass = Pass {
+        pool: reader.pool(),
+        cas: cas.as_ref(),
+        source_id,
+        blob_step: &blob_step,
+        progress,
+        range,
+        size,
+    };
+    let rendered = pass.run(reader.pin(), on_doc_complete, on_render_units);
+    // Closed, not dropped, on the error path too: the next open of this
+    // store is a second connection until this one is actually gone.
+    block_on(async {
+        reader.close().await;
+        if let Some(cas) = cas {
+            cas.close().await;
+        }
+    });
+    rendered
+}
+
+struct Pass<'a> {
+    pool: &'a SqlitePool,
+    cas: Option<&'a BlobCas>,
+    source_id: &'a str,
+    blob_step: &'a str,
+    progress: &'a Progress,
+    range: RawRange<'a>,
+    size: PageSize,
+}
+
+impl Pass<'_> {
+    fn run(
+        &self,
+        pin: &Pin,
+        on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
+        on_render_units: &mut dyn FnMut(&[RenderUnit]) -> Result<()>,
+    ) -> Result<Option<Rendered>> {
+        let Some(store) = block_on(Msgstore::load(self.pool))? else {
+            return Ok(None);
+        };
+        let drops = block_on(store.drops(self.pool))?;
+        // With a cursor, ask doltlite which chats changed between that
+        // commit and the pinned one, and join the chats the driver found
+        // stale through their declared inputs. Cold start renders every
+        // chat.
+        let changed = match self.range.cursor {
+            Some(from) => {
+                let from = Pin::at(from).context("render cursor")?;
+                let started = std::time::Instant::now();
+                let changed = block_on(changed_chats(self.pool, &from, pin))?;
+                tracing::info!(
+                    source = self.source_id,
+                    scan_elapsed_ms = started.elapsed().as_millis() as u64,
+                    changed_chats = changed.live.len(),
+                    gone_chats = changed.gone.len(),
+                    "[render] whatsapp dolt_diff scan"
+                );
+                Some(changed)
+            }
+            None => None,
+        };
+        let wanted = self.range.narrow(changed.as_ref().map(|c| &c.live));
+        // Every chat named, live or gone, with no documents first: every
+        // backup is a full snapshot (the mirror drops and refills), so a
+        // chat the diff named that the pinned commit no longer carries is
+        // one the phone deleted, and one whose messages all went builds
+        // no chat. The rendered ones follow and replace that.
+        let named: RenderUnits = wanted
+            .iter()
+            .flatten()
+            .chain(changed.iter().flat_map(|c| c.gone.iter()))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|key| RenderUnit {
+                key: key.clone(),
+                inputs: Vec::new(),
+            })
+            .collect();
+        on_render_units(&named)?;
+
+        let render: Vec<&ChatRow> = store
+            .chats
+            .iter()
+            .filter(|c| wanted.as_ref().is_none_or(|w| w.contains(&c.jid)))
+            .collect();
+        let counts = block_on(store.message_counts(self.pool, &render))?;
+        let weights: Vec<u64> = render
+            .iter()
+            .map(|c| counts.get(&c.rowid).copied().unwrap_or(0))
+            .collect();
+        let profile = profile();
+        let mut renderer = ChatRenderer::new(
+            &profile,
+            self.source_id,
+            self.blob_step,
+            render.len(),
+            self.progress,
+            on_doc_complete,
+        );
+        let projection = |_: &NormalizedChat| ATTACHMENTS_PROJECTION_SQL;
+        let blobs = ChatBlobs::new(self.pool, self.cas, &projection);
+        for page in pages_of_rows(&weights, MESSAGE_BYTES, self.size) {
+            let chats =
+                block_on(store.load_page(self.pool, self.source_id, &render[page], &drops))?;
+            render_batched(&mut renderer, &chats, &blobs, self.size.bytes)?;
+            on_render_units(&renderer.take_render_units())?;
+        }
+        Ok(Some(Rendered {
+            rendered: renderer.finish().docs_rendered,
+            skipped: store.chats.len() - render.len(),
+            new_head: pin.commit().to_string(),
+            dropped: drops.dropped,
+            people: store.people(self.source_id),
+        }))
+    }
 }
 
 /// SQL projection resolving an attachment's `ref_id` — the path of a
 /// file the store holds — to its CAS entry, for the file's size and
-/// type. Consumed by `BlobBundle::load_many`, a batch of chats at a time.
+/// type. Consumed by `BlobBundle::load_many`, a batch of a page's chats
+/// at a time.
 /// A row exists only for a file the scan actually saw, so a
 /// half-extracted `Media/` tree simply yields no bytes.
 const ATTACHMENTS_PROJECTION_SQL: &str = "
@@ -184,15 +263,6 @@ struct ChangedChats {
     gone: Vec<String>,
 }
 
-struct DiffScan {
-    /// `None` is "no filter — render everything" (cold start).
-    changed: Option<ChangedChats>,
-    /// `None` means HEAD could not be read (non-doltlite sqlite); the
-    /// cursor stays unwritten and next run is another cold start.
-    head: Option<String>,
-    elapsed: Option<std::time::Duration>,
-}
-
 /// The tables whose rows carry a `chat_row_id`, and the ones that reach
 /// a chat through a `message` or `message_add_on` rowid. Every mirrored
 /// table is a rowid graph, so "which chat did this row belong to" is a
@@ -203,42 +273,6 @@ const MESSAGE_ROWID_TABLES: &[&str] = &["message_text", "message_media"];
 /// Ones a backup from an older WhatsApp may not have; a table the pinned
 /// commit lacks has no rows to have changed.
 const OPTIONAL_MESSAGE_ROWID_TABLES: &[&str] = &["message_location", "message_call_log"];
-
-/// Ask doltlite what changed since the cursor, resolved to chat JIDs.
-async fn scan_diff(db_path: &Path, range: RawRange<'_>) -> Result<DiffScan> {
-    let reader = datalib_etl::doltlite_raw::open_reader(db_path, range.pin).await?;
-    let head = reader.as_ref().map(|r| r.pin().clone());
-
-    // Both refs, or neither: with no commit to scan *to* there is nothing
-    // committed to diff against, and cold-starting is the only honest answer.
-    // Scanning to the pinned hash rather than to the symbolic `HEAD` keeps
-    // this diff and the reads that follow it naming one commit even while a
-    // producer is still committing — see `datalib_etl::pin`.
-    let scan = match (range.cursor, head.as_ref()) {
-        (Some(from), Some(to)) => {
-            let from = datalib_etl::pin::Pin::at(from).context("render cursor")?;
-            let started = std::time::Instant::now();
-            let pool = reader.as_ref().expect("a head means a reader").pool();
-            let changed = changed_chats(pool, &from, to).await?;
-            DiffScan {
-                changed: Some(changed),
-                head: Some(to.commit().to_string()),
-                elapsed: Some(started.elapsed()),
-            }
-        }
-        _ => DiffScan {
-            changed: None,
-            head: head.as_ref().map(|p| p.commit().to_string()),
-            elapsed: None,
-        },
-    };
-    if let Some(reader) = reader {
-        reader.close().await;
-    }
-    Ok(scan)
-}
-
-type Pin = datalib_etl::pin::Pin;
 
 async fn changed_chats(pool: &sqlx::SqlitePool, from: &Pin, to: &Pin) -> Result<ChangedChats> {
     let mut chat_rowids: HashSet<i64> = HashSet::new();
@@ -410,19 +444,31 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::parse::parse;
     use datalib_etl::doltlite_raw::{commit_run, has_dolt_extensions, open_migrating};
+    use datalib_etl_chat_common::NormalizedChat;
 
     /// The raw store as the download opens it, its ladder climbed.
     async fn open_doltlite(
         db_path: &std::path::Path,
         ddl: &[&str],
     ) -> anyhow::Result<sqlx::SqlitePool> {
-        open_migrating(db_path, ddl, datalib_etl_whatsapp::schema_raw::LADDER).await
+        let pool = open_migrating(db_path, ddl, datalib_etl_whatsapp::schema_raw::LADDER).await?;
+        // The mirror makes these as it fills msgstore's tables; here the
+        // DDL made the tables.
+        for index in datalib_etl_whatsapp::schema_raw::MSGSTORE_INDEXES {
+            if doltlite_raw::table_exists(&pool, index.table).await? {
+                Sql::dynamic(test_sql_id!(), index.create_sql())
+                    .query()
+                    .execute(&pool)
+                    .await?;
+            }
+        }
+        Ok(pool)
     }
     use sqlx::sqlite::SqlitePool;
 
-    use datalib_sql::test_sql;
+    use datalib_sql::{test_sql, test_sql_id};
+
     /// The slice of msgstore's schema render reads, as the mirror engine
     /// would lay it down (rowid keys, rowid foreign keys), and the tables
     /// the provider keeps beside it.
@@ -668,7 +714,6 @@ mod tests {
     /// holds, say nothing.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn rows_parse_drops_and_media_it_lacks_are_reported() {
-        use crate::render::parse::Dropped;
         use datalib_schema::problems::Reason;
 
         let td = tempfile::tempdir().expect("tempdir");
@@ -732,18 +777,7 @@ mod tests {
         commit_run(&pool, "seed").await.expect("commit_run");
         pool.close().await;
 
-        let parsed = tokio::task::spawn_blocking(move || {
-            let range = RawRange {
-                cursor: None,
-                pin: None,
-                stale: None,
-            };
-            parse(&raw_dir, "test", range)
-                .expect("parse")
-                .expect("a mirrored store")
-        })
-        .await
-        .expect("spawn_blocking joined");
+        let parsed = parsed(&raw_dir).await;
 
         let mut dropped: Vec<String> = parsed.dropped.iter().map(Dropped::entity_id).collect();
         dropped.sort();
@@ -821,18 +855,7 @@ mod tests {
         commit_run(&pool, "seed").await.expect("commit_run");
         pool.close().await;
 
-        let parsed = tokio::task::spawn_blocking(move || {
-            let range = RawRange {
-                cursor: None,
-                pin: None,
-                stale: None,
-            };
-            parse(&raw_dir, "test", range)
-                .expect("parse")
-                .expect("a mirrored store")
-        })
-        .await
-        .expect("spawn_blocking joined");
+        let parsed = parsed(&raw_dir).await;
 
         let kinds: Vec<_> = parsed.chats[0].render_units[0]
             .items
@@ -1021,13 +1044,7 @@ mod tests {
         commit_run(&pool, "seed").await.expect("commit_run");
         pool.close().await;
 
-        let parsed = tokio::task::spawn_blocking(move || {
-            parse(&raw_dir, "test", RawRange::cold())
-                .expect("parse")
-                .expect("a mirrored store")
-        })
-        .await
-        .expect("spawn_blocking joined");
+        let parsed = parsed(&raw_dir).await;
 
         let items = &parsed.chats[0].render_units[0].items;
         let drawn: Vec<(ItemKind, Option<&str>, Option<&str>)> = items
@@ -1120,6 +1137,102 @@ mod tests {
         assert_eq!(docs, [chat], "one document, the chat's own");
     }
 
+    /// A store with Picard's chat of one message and Riker's of three,
+    /// committed, and the pool still open on it.
+    async fn two_chats(raw_dir: &Path) -> SqlitePool {
+        let db_path = doltlite_raw::db_path_for(raw_dir);
+        let pool = open_doltlite(&db_path, &as_strs(&msgstore_ddl()))
+            .await
+            .expect("open doltlite");
+        for q in [
+            test_sql!("SELECT dolt_config('user.name', 'datalib-test')"),
+            test_sql!("SELECT dolt_config('user.email', 'test@datalib.local')"),
+        ] {
+            q.query().execute(&pool).await.expect("dolt_config");
+        }
+        seed_chat(&pool, 1, "picard@s.whatsapp.net", "k_p1", "Engage.").await;
+        seed_chat(&pool, 2, "riker@s.whatsapp.net", "k_r1", "Aye, sir.").await;
+        test_sql!(
+            "INSERT INTO message (_id, chat_row_id, key_id, from_me, timestamp, message_type, \
+            text_data, sort_id) VALUES \
+            (3, 2, 'k_r2', 1, 1700000001000, 0, 'Shields up.', 2), \
+            (4, 2, 'k_r3', 0, 1700000002000, 0, 'Red alert.', 3)"
+        )
+        .query()
+        .execute(&pool)
+        .await
+        .expect("seed");
+        commit_run(&pool, "seed").await.expect("commit_run");
+        pool
+    }
+
+    /// A pass a change to one chat narrows reads that chat's messages
+    /// and no other's, by the index on `chat_row_id`. Reading every
+    /// message and then narrowing, as the render once did, reads Riker's
+    /// three as well as Picard's one.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_narrowed_pass_reads_only_the_messages_of_the_chats_it_renders() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let raw_dir = td.path().join("raw");
+        std::fs::create_dir_all(&raw_dir).expect("mkdir raw");
+        two_chats(&raw_dir).await.close().await;
+        let (docs, _, cursor) = render_capture(&raw_dir, None).await;
+        assert_eq!(docs.len(), 2);
+        let cursor = cursor.expect("a cursor");
+
+        let db_path = doltlite_raw::db_path_for(&raw_dir);
+        let pool = open_doltlite(&db_path, &as_strs(&msgstore_ddl()))
+            .await
+            .expect("reopen");
+        test_sql!("UPDATE message SET text_data = 'Make it so.' WHERE _id = 1")
+            .query()
+            .execute(&pool)
+            .await
+            .expect("edit Picard's");
+        commit_run(&pool, "edit").await.expect("commit_run");
+        pool.close().await;
+
+        let recording = datalib_sql_work::record_under(&raw_dir);
+        let (docs, _, _) = render_capture(&raw_dir, Some(&cursor)).await;
+        let ran = recording.take();
+        assert_eq!(
+            docs,
+            [super::super::ids::chat("test", "picard@s.whatsapp.net").uuid]
+        );
+        let bodies_read: u64 = ran
+            .iter()
+            .filter(|r| r.sql.contains("text_data"))
+            .map(|r| r.work.rows)
+            .sum();
+        assert_eq!(bodies_read, 1, "{ran:#?}");
+    }
+
+    /// Rendered a chat a page, the documents are the ones a single page
+    /// renders.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_chat_a_page_renders_what_one_page_does() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let raw_dir = td.path().join("raw");
+        std::fs::create_dir_all(&raw_dir).expect("mkdir raw");
+        two_chats(&raw_dir).await.close().await;
+        let by_document = |docs: Vec<RenderedDocument>| {
+            let mut out: Vec<(String, String)> = docs
+                .into_iter()
+                .map(|d| (d.document_uuid.clone(), format!("{d:?}")))
+                .collect();
+            out.sort();
+            out
+        };
+        let (whole, _, _) = render_in_pages(&raw_dir, None, PageSize::DEFAULT).await;
+        let one_chat = PageSize {
+            render_units: 1,
+            ..PageSize::DEFAULT
+        };
+        let (paged, _, _) = render_in_pages(&raw_dir, None, one_chat).await;
+        assert_eq!(whole.len(), 2);
+        assert_eq!(by_document(paged), by_document(whole));
+    }
+
     /// One jid, chat and message, all sharing `rowid` — the shape the
     /// mirror engine lays down from a real msgstore.
     async fn seed_chat(pool: &SqlitePool, rowid: i64, chat_jid: &str, key_id: &str, text: &str) {
@@ -1155,16 +1268,57 @@ mod tests {
         .expect("insert message");
     }
 
+    /// What a pass reads before it renders: every chat that holds a
+    /// message, all on one page, and the rows it drops.
+    struct Parsed {
+        chats: Vec<NormalizedChat>,
+        dropped: Vec<Dropped>,
+    }
+
+    async fn parsed(raw_dir: &Path) -> Parsed {
+        let db_path = doltlite_raw::db_path_for(raw_dir);
+        let reader = doltlite_raw::open_reader(&db_path, None)
+            .await
+            .expect("open the reader")
+            .expect("a commit");
+        let pool = reader.pool();
+        let store = Msgstore::load(pool)
+            .await
+            .expect("load")
+            .expect("a mirrored store");
+        let drops = store.drops(pool).await.expect("drops");
+        let page: Vec<&ChatRow> = store.chats.iter().collect();
+        let chats = store
+            .load_page(pool, "test", &page, &drops)
+            .await
+            .expect("load the page");
+        reader.close().await;
+        Parsed {
+            chats,
+            dropped: drops.dropped,
+        }
+    }
+
     /// Rendered document uuids, the chat JIDs reported gone, and the
     /// commit the render consumed.
     async fn render_capture(
         raw_dir: &Path,
         cursor: Option<&str>,
     ) -> (Vec<String>, Vec<String>, Option<String>) {
+        let (docs, gone, head) = render_in_pages(raw_dir, cursor, PageSize::DEFAULT).await;
+        let uuids = docs.into_iter().map(|d| d.document_uuid).collect();
+        (uuids, gone, head)
+    }
+
+    async fn render_in_pages(
+        raw_dir: &Path,
+        cursor: Option<&str>,
+        size: PageSize,
+    ) -> (Vec<RenderedDocument>, Vec<String>, Option<String>) {
         let raw_dir = raw_dir.to_path_buf();
         let cursor = cursor.map(str::to_string);
-        // parse + render are sync but call into tokio::task::block_in_place,
-        // so we have to push the whole thing off the test's reactor thread.
+        // The render is sync and blocks on the store, so it runs off the
+        // test's reactor thread.
         tokio::task::spawn_blocking(move || {
             // What the driver hands a provider whose declared inputs are
             // all unchanged: the cursor, and an empty stale set.
@@ -1174,42 +1328,42 @@ mod tests {
                 pin: None,
                 stale: Some(&stale),
             };
-            let Some(parsed) = parse(&raw_dir, "test", range).expect("parse") else {
-                return (Vec::new(), Vec::new(), None);
-            };
-            let mut emitted: Vec<String> = Vec::new();
-            let progress = datalib_etl::progress::Progress::noop();
-            let mut on_complete =
-                |md: datalib_etl_render::grid_index::RenderedDocument| -> Result<()> {
-                    emitted.push(md.document_uuid);
-                    Ok(())
-                };
-            let (consumed, render_units) = render_all(
-                &parsed.chats,
-                &parsed.commit,
+            let mut emitted: Vec<RenderedDocument> = Vec::new();
+            let mut units: Vec<RenderUnit> = Vec::new();
+            let rendered = render(
                 &raw_dir,
                 "test",
-                &progress,
+                &Progress::noop(),
                 range,
-                1,
-                &mut on_complete,
+                size,
+                &mut |md| {
+                    emitted.push(md);
+                    Ok(())
+                },
+                &mut |page| {
+                    units.extend_from_slice(page);
+                    Ok(())
+                },
             )
-            .expect("render_all");
+            .expect("render");
+            let Some(rendered) = rendered else {
+                return (Vec::new(), Vec::new(), None);
+            };
             // A chat declared with nothing and never rendered is one the
             // run found gone, reported here as the JID it was named by.
-            let rendered: HashSet<&str> = render_units
+            let rendered_keys: HashSet<&str> = units
                 .iter()
                 .filter(|b| !b.inputs.is_empty())
                 .map(|b| b.key.as_str())
                 .collect();
-            let mut gone: Vec<String> = render_units
+            let mut gone: Vec<String> = units
                 .iter()
-                .filter(|b| b.inputs.is_empty() && !rendered.contains(b.key.as_str()))
+                .filter(|b| b.inputs.is_empty() && !rendered_keys.contains(b.key.as_str()))
                 .map(|b| b.key.clone())
                 .collect();
             gone.sort();
             gone.dedup();
-            (emitted, gone, consumed)
+            (emitted, gone, Some(rendered.new_head))
         })
         .await
         .expect("spawn_blocking joined")

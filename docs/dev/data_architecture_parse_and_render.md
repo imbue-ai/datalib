@@ -1198,10 +1198,14 @@ the next, so nothing about a render unit outlives its page. Only the small
 tables every render unit looks up (users, channels, accounts, mailboxes)
 are read whole, up front. Email renders this way, and so do Slack,
 Discord and Granola (`datalib_etl_chat_common::render_paged`),
-Claude Code and Codex (`datalib_etl_agent_sessions_render::render_paged`)
-and Apple Messages. The last three size a page by how many rows it
-holds, counted from an index without reading one
-(`pages::pages_of_rows`). The other renders still read their rows whole
+Claude Code and Codex (`datalib_etl_agent_sessions_render::render_paged`),
+Apple Messages and WhatsApp. The last four size a page by how many rows
+it holds, counted from an index without reading one
+(`pages::pages_of_rows`). A source mirrored from SQLite has only the
+indexes its keys make, so one whose render reads a table by another
+column names that index for the mirror to make
+(`sqlite_mirror::MirrorOptions::indexes`): WhatsApp reads a chat's
+messages by `message.chat_row_id`. The other renders still read their rows whole
 ([#1959](https://github.com/imbue-ai/datalib/issues/1959) lists them).
 
 Blob bytes are the larger part of most stores, and a render that still
