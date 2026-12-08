@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use anyhow::{Context, Result};
+use datalib_core::repo::RepoError;
 use datalib_unified_grid_and_search_index::query::parse_query;
 use datalib_uri::Name;
 
@@ -136,7 +137,10 @@ async fn items_at(
     place: &str,
     below: &BTreeSet<String>,
 ) -> Result<BTreeSet<(String, String)>> {
-    let lookup = |e| anyhow::anyhow!("read what at:{place} finds: {e}");
+    let lookup = |e: RepoError| {
+        e.into_anyhow()
+            .context(format!("read what at:{place} finds"))
+    };
     let found = s
         .repo
         .ordered_uuids(&parse_query(&format!("at:{place}")), &[], &[])

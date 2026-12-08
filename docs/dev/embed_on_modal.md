@@ -142,11 +142,28 @@ step's side is `datalib_step/lib/src/modal.rs` and `embed_on_modal` in
 `datalib_step/lib/src/search_index.rs`.
 
 - **The step reads what is owed from the inference cache**, as it does locally, and
-  writes those prompts to the driver's stdin as it reads the documents.
-  The driver cuts them into slices: what is owed spread over every
-  Sandbox allowed, but at least 256 prompts, so a Sandbox's start is not
-  most of what it is paid for, and at most 4,096, a minute or two of a
-  T4 (`modal::slice_for`).
+  writes those prompts to the driver's stdin as it reads the documents,
+  with a line after each slice that ends it; the driver cuts where those
+  lines say.
+- **Slices are cut by the work they are expected to take, not by how
+  many prompts they hold** (`modal::Slicer`). A prompt is expected to
+  take a T4 40 ms, and 18.4 µs for each byte of its chunk (§ "Through
+  the step, at scale"). The cache knows every owed chunk's length, so the
+  step adds up what the run owes before it reads any text, and each
+  slice gets an equal share of it over every Sandbox allowed:
+  1. at least a minute of work, so the 4 to 7 s a Sandbox spends between
+     being placed and embedding stays under a tenth of what it is paid
+     for;
+  2. at most 8 minutes, so a slice that runs 1.6 times its estimate, the
+     fit's worst miss, still ends inside the Sandbox's 15;
+  3. at most 4,096 prompts, whatever their length, since its answer, some
+     8 KB a prompt, is read back as one file.
+
+  Every slice but the last holds at least its share, so a run makes no
+  more slices than it has Sandboxes unless a bound says otherwise. The
+  estimate is a T4's: on another GPU (`DATALIB_MODAL_GPU`) the shares
+  stay equal and only the bounds are off. The driver logs each slice's
+  bytes and expected time beside how long it took.
 - **One Sandbox per slice**, from the `-cuda` image with a T4, under the
   Modal App `datalib-embed`, as many at once as
   `DATALIB_STEP_MODAL_MAX_SANDBOXES` allows. Modal's own limit for the
@@ -329,7 +346,46 @@ prompts average 243 tokens; a library's longer chunks share a call less,
 and gain less. Splitting a run over many Sandboxes costs the same
 GPU-seconds as one and divides the wait, plus each one's start.
 
-**Through the step.** `datalib-step` 0.55.0 sent the TNG fixture's 74
+**Through the step, at scale.** A real library's upgrade to 0.60.0
+re-embedded every chunk of its sources on T4 Sandboxes, slices then cut
+by count: what was owed spread over 100 Sandboxes, 256 to 4,096 prompts
+a slice. Over ten of them, 1.04M prompts and 1.0 GB of prompt text in
+501 slices, each slice's time from placement to its answer read back
+fits 40 ms a prompt and 18.4 µs a byte, with no fixed part to speak of
+(least squares over the sources' totals). The source whose Sandboxes
+waited on their host's name (§ "How the step drives Modal") is left out.
+
+| prompts | bytes a prompt | slices | Sandbox time | the fit |
+|---|---|---|---|---|
+| 607,441 | 1,233 | 149 | 38,249 s | 1.00 |
+| 321,445 | 372 | 100 | 15,122 s | 1.00 |
+| 70,967 | 1,247 | 100 | 4,137 s | 1.08 |
+| 11,594 | 656 | 46 | 943 s | 0.64 |
+| 6,475 | 1,392 | 26 | 467 s | 0.91 |
+| 6,096 | 1,311 | 24 | 523 s | 0.75 |
+| 4,180 | 289 | 17 | 213 s | 0.89 |
+| 4,004 | 2,515 | 16 | 431 s | 0.80 |
+| 3,113 | 1,655 | 13 | 230 s | 0.95 |
+| 2,450 | 1,113 | 10 | 143 s | 1.04 |
+
+"The fit" is its estimate over what was measured. A prompt costs as
+much as some 2,200 bytes of text besides its own, so in a chat source
+of 300-byte messages nearly nine tenths of the time goes by the count.
+Slices of 41 to 164 prompts took 7 to 14 s, of which 4 to 7 s went
+before the first prompt was embedded.
+
+By count, the largest source's slices of 4,096 prompts took 95 to
+571 s, and the run waited on the slowest: 588 s from the first Sandbox
+placed to the last answer. Its 38,249 s of Sandbox time over 100
+Sandboxes is 382 s each.
+
+Every source's Sandboxes were placed 2 to 5 s after its run asked,
+except the first source to run on the new image, whose 100 were placed
+together 54 s after: the account pulling the image, once, before Modal
+places any Sandbox and starts to bill. How many Sandboxes a run makes
+does not change it.
+
+**Through the step, first measured.** `datalib-step` 0.55.0 sent the TNG fixture's 74
 owed `claude-api` chunks to one T4 Sandbox: 108.9 s, nearly all of it
 the Sandbox's start on an account that had not pulled the image, about
 $0.02 at list price. Against the fixture's own vectors the worst cosine
