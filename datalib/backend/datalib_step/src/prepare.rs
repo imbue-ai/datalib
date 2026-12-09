@@ -601,7 +601,16 @@ pub(crate) async fn pinned_raw(
         .prefix(".pinned-")
         .tempdir_in(scratch_in)
         .context("a scratch directory for the pinned commits")?;
-    let scratch = copy.path().join("ingest");
+    // The copy's last two folders are the tree's own, `<group>/<function>`:
+    // a blob store names its step by them, and a render links each blob
+    // under that step, so a link drawn from the copy names the source's
+    // tree, which holds the same bytes.
+    let step = tree
+        .parent()
+        .and_then(Path::file_name)
+        .zip(tree.file_name())
+        .with_context(|| format!("{} is not `<group>/<function>`", tree.display()))?;
+    let scratch = copy.path().join(step.0).join(step.1);
     copy_tree(tree, &scratch)?;
     let mut migrated = Vec::new();
     for commit in [from, to] {
