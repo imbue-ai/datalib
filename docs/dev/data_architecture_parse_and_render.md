@@ -901,8 +901,8 @@ Two tables in the render store, both written by the driver
   conversation can render as several documents (a session and each of
   its sub-agents' transcripts), and the inputs belong to the
   conversation.
-  `documents.render_unit_key` is the link back: the render unit each document
-  came from. A render unit may hold inputs and no document or node: one
+  `node_renders.render_unit_key` is the link back: the render unit each
+  node, a document included, came from. A render unit may hold inputs and no document or node: one
   that read whole tables and found nothing to emit this time (ChatGPT's
   projects and custom GPTs, Notion's databases and unmirrored pages, a
   calendar's card for its account, when its `accounts` row has no
