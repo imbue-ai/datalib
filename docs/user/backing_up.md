@@ -76,14 +76,15 @@ trying ([A source that no longer downloads](../dev/config_model.md#a-source-that
 
 ## An encrypted library
 
-A library the desktop app made with **Encrypt it** (macOS) is a folder
-holding `library.sparsebundle`, the encrypted disk image the library
-lives in, and `unlock.json`, which lets this Mac open it with your
-fingerprint or login password. Close the library or quit the app, then
-copy the whole folder: the copy stays encrypted. `unlock.json` works
-only on the Mac that made it, so on another Mac the copy opens only
-with the recovery key the app showed you: double-click
-`library.sparsebundle` in Finder and type it.
+A library the desktop app made with **Encrypt it** (macOS) is a
+`.datalib` folder holding `library.sparsebundle`, the encrypted disk
+image the library lives in, and `unlock.json`, which lets this Mac open
+it with your fingerprint or login password. Close the library or quit
+the app, then copy the whole folder: the copy stays encrypted.
+`unlock.json` works only on the Mac that made it, so on another Mac the
+copy opens only with the recovery key the app showed you: in Finder,
+Control-click the library, choose **Show Package Contents**,
+double-click `library.sparsebundle` and type the key.
 
 A smaller backup, as above, would copy files out of the open volume,
 unencrypted; copy the whole folder instead.

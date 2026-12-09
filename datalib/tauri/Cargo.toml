@@ -61,6 +61,10 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFBase", "CFData", "CFDictionary", "CFError", "CFNumber", "CFString"] }
 objc2-security = { version = "0.3", default-features = false, features = ["std", "SecBase", "SecKey", "SecItem", "SecAccessControl"] }
 objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "LAContext"] }
+# "Open a library…" chooses a folder or a `.datalib` package in one panel
+# (`pick_library`), which tauri-plugin-dialog does not offer. Already in
+# the lock under it.
+rfd = { version = "0.17", default-features = false }
 
 [dev-dependencies]
 # `src/launcher.rs`'s unit tests. Also already in the lock.

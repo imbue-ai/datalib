@@ -222,12 +222,20 @@ fn launcher_resolve(app: AppHandle, input: String, protect: bool) -> serde_json:
 /// The folder a new library would go in: a name or a path in the
 /// libraries folder, or a plain name in the protected one.
 fn new_library_root(app: &AppHandle, input: &str, protect: bool) -> Option<PathBuf> {
+    let parent = if protect {
+        protected::libraries_dir(&protected_container(app)?)
+    } else {
+        libraries_dir(app)
+    };
+    resolve_new_in(app, input, protect, &parent)
+}
+
+fn resolve_new_in(app: &AppHandle, input: &str, protect: bool, parent: &Path) -> Option<PathBuf> {
     if protect {
-        let container = protected_container(app)?;
-        return protected::resolve_name(input, &protected::libraries_dir(&container));
+        return protected::resolve_name(input, parent).map(launcher::with_extension);
     }
     let home = home_dir(app).unwrap_or_default();
-    launcher::resolve_new(input, &home, &libraries_dir(app))
+    launcher::resolve_new(input, &home, parent)
 }
 
 /// Make the library the field names and open it on its Dashboard: the
@@ -259,12 +267,7 @@ async fn launcher_create(
     } else {
         libraries_dir(&app)
     };
-    let root = if protect {
-        protected::resolve_name(&input, &parent)
-    } else {
-        launcher::resolve_new(&input, &home, &parent)
-    }
-    .ok_or(refused)?;
+    let root = resolve_new_in(&app, &input, protect, &parent).ok_or(refused)?;
     let shown = launcher::tilde(&root, &home);
     match launcher::classify(&root) {
         launcher::Target::Library => {
@@ -318,18 +321,18 @@ fn launcher_open_new(app: AppHandle, path: String) -> Result<(), String> {
     Ok(())
 }
 
-/// The native folder picker, for the new-library field: the chosen
-/// folder comes back as text for the field, and nothing is created
-/// until Create.
+/// The native folder picker, for the new-library field: the library the
+/// field names, in the chosen folder, comes back as text for the field,
+/// and nothing is created until Create.
 #[tauri::command]
-async fn launcher_choose_folder(app: AppHandle) -> Option<String> {
+async fn launcher_choose_folder(app: AppHandle, input: String) -> Option<String> {
     let home = home_dir(&app).unwrap_or_default();
     app.dialog()
         .file()
-        .set_title("Choose a folder for the new library")
+        .set_title("Choose where the new library goes")
         .blocking_pick_folder()
         .and_then(|choice| choice.into_path().ok())
-        .map(|root| launcher::tilde(&root, &home))
+        .map(|folder| launcher::tilde(&launcher::library_in(&folder, &input), &home))
 }
 
 /// Open a library the launcher listed. The path is checked rather than
@@ -353,19 +356,49 @@ fn launcher_open(app: AppHandle, path: String) -> Result<(), String> {
 /// canceled, so the page knows nothing is opening.
 #[tauri::command]
 async fn launcher_pick(app: AppHandle) -> Result<bool, String> {
+    let Some(root) = pick_library(&app)? else {
+        return Ok(false);
+    };
+    if launcher::opening(&root, None) == launcher::Opening::NotAFolder {
+        return Err(format!("{} is a file, not a library.", root.display()));
+    }
+    tauri::async_runtime::spawn(boot(app, root, false, None));
+    Ok(true)
+}
+
+/// A `.datalib` folder is a package, which a panel choosing folders
+/// alone greys out as a file, so on macOS the panel chooses either.
+/// Blocking.
+#[cfg(target_os = "macos")]
+fn pick_library(app: &AppHandle) -> Result<Option<PathBuf>, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let picked = rfd::AsyncFileDialog::new()
+            .set_title("Open a library")
+            .pick_file_or_folder();
+        std::thread::spawn(move || {
+            let _ = tx.send(tauri::async_runtime::block_on(picked));
+        });
+    })
+    .map_err(|e| e.to_string())?;
+    let picked = rx.recv().map_err(|e| e.to_string())?;
+    Ok(picked.map(|handle| handle.path().to_path_buf()))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn pick_library(app: &AppHandle) -> Result<Option<PathBuf>, String> {
     let Some(choice) = app
         .dialog()
         .file()
         .set_title("Open a library folder")
         .blocking_pick_folder()
     else {
-        return Ok(false);
+        return Ok(None);
     };
-    let root = choice
+    choice
         .into_path()
-        .map_err(|e| format!("unusable folder selection: {e}"))?;
-    tauri::async_runtime::spawn(boot(app, root, false, None));
-    Ok(true)
+        .map(Some)
+        .map_err(|e| format!("unusable folder selection: {e}"))
 }
 
 /// Take a library off the list; its folder is not touched. One in the
@@ -391,6 +424,9 @@ async fn launcher_delete(app: AppHandle, path: String) -> Result<bool, String> {
         return Err("Only a library in the Datalib folder can be deleted from here.".into());
     }
     let name = launcher::display_name(&root);
+    let folder_name = root
+        .file_name()
+        .map_or_else(|| name.clone(), |n| n.to_string_lossy().into_owned());
     let in_use = || {
         let server_root = launcher::server_root(&root);
         let unlocked = launcher::is_encrypted_library(&root) && encrypted::is_attached(&server_root);
@@ -445,7 +481,7 @@ async fn launcher_delete(app: AppHandle, path: String) -> Result<bool, String> {
         delete_keychain_item(&real_root).map_err(|item_error| {
             format!(
                 "{name} is deleted, but its keychain item could not be removed ({item_error}). \
-                 Remove “Datalib Latchkey - {name}” in Keychain Access."
+                 Remove “Datalib Latchkey - {folder_name}” in Keychain Access."
             )
         })?;
     } else {
@@ -493,8 +529,10 @@ fn launcher_open_folder(app: AppHandle, path: String) -> Result<(), String> {
         return Err(format!("{} is not a library.", root.display()));
     }
     refuse_if_protected(&app, &root, "Finder")?;
+    // Named, since a `.datalib` folder left to the OS opens in Datalib.
+    let file_manager = cfg!(target_os = "macos").then_some("Finder");
     app.opener()
-        .open_path(path, None::<&str>)
+        .open_path(path, file_manager)
         .map_err(|e| e.to_string())
 }
 
@@ -661,8 +699,9 @@ fn unlock_encrypted(app: &AppHandle, library: &Path) -> anyhow::Result<()> {
             secure_enclave::UnsealError::Canceled => anyhow::Error::new(StillLocked),
             secure_enclave::UnsealError::Failed(why) => anyhow::anyhow!(
                 "could not unlock it with this Mac's Secure Enclave: {why}. A library \
-                 made on another Mac opens with its recovery key: double-click \
-                 {} in Finder and type the key.",
+                 made on another Mac opens with its recovery key: in Finder, Control-click \
+                 the library, choose Show Package Contents, double-click {} and type the \
+                 key.",
                 launcher::ENCRYPTED_VOLUME
             ),
         })?;
@@ -1022,9 +1061,12 @@ fn main() {
             let links = handle.clone();
             app.deep_link().on_open_url(move |event| {
                 for url in event.urls() {
-                    open_link(&links, url.as_str());
+                    open_url(&links, &url);
                 }
             });
+            // What the app was launched to open reaches the plugin before
+            // this listener exists, so it is only kept, not handed on.
+            let launched_with = app.deep_link().get_current().ok().flatten();
             // A data root supplied non-interactively (positional arg or
             // `$DATALIB_DATA_ROOT`) skips the launcher and boots
             // straight into it — mirrors `datalib_http_bin <root>`
@@ -1032,9 +1074,12 @@ fn main() {
             // libraries screen asks which library to open.
             match explicit_data_root() {
                 Some(root) => {
-                    tauri::async_runtime::spawn(boot(handle, root, false, None));
+                    tauri::async_runtime::spawn(boot(handle.clone(), root, false, None));
                 }
                 None => show_launcher(&handle)?,
+            }
+            for url in launched_with.unwrap_or_default() {
+                open_url(&handle, &url);
             }
             Ok(())
         })
@@ -1224,6 +1269,18 @@ async fn boot(app: AppHandle, root: PathBuf, init: bool, then: Option<deep_link:
 
 // --- `datalib:` links from other apps (src/deep_link.rs) -----------------
 
+/// On macOS the deep-link plugin hands on every URL the app is asked to
+/// open: a `datalib:` link, and a `file:` URL for a `.datalib` folder
+/// double-clicked in Finder (`fileAssociations` in `tauri.conf.json`).
+fn open_url(app: &AppHandle, url: &Url) {
+    match url.to_file_path() {
+        // macOS names a folder with a trailing `/`, which collecting the
+        // components drops, so the path matches the recent list's.
+        Ok(folder) => open_folder(app, folder.components().collect()),
+        Err(()) => open_link(app, url.as_str()),
+    }
+}
+
 /// Show `raw` in the open library, or in the one it names once the person
 /// agrees to open it. Any app or page can hand the OS a `datalib:` link,
 /// so a link never closes or opens a library unasked.
@@ -1251,7 +1308,9 @@ fn open_link(app: &AppHandle, raw: &str) {
     let open_server_root = open.as_deref().map(launcher::server_root);
     match deep_link::plan(&link, open_server_root.as_deref(), &known) {
         deep_link::Plan::Here => show_link(app, &link),
-        deep_link::Plan::Open(root) => ask_to_open(app, launcher::library_of(&root), open, link),
+        deep_link::Plan::Open(root) => {
+            ask_to_open(app, launcher::library_of(&root), open, Some(link))
+        }
         deep_link::Plan::NoSuchLibrary => tell(
             app,
             "That link is for another library",
@@ -1284,15 +1343,52 @@ fn show_link(app: &AppHandle, link: &deep_link::Link) {
     }
 }
 
-fn ask_to_open(app: &AppHandle, root: PathBuf, open: Option<PathBuf>, link: deep_link::Link) {
+/// Open `folder`, a library double-clicked in Finder. One library is open
+/// at a time, so closing another asks first.
+fn open_folder(app: &AppHandle, folder: PathBuf) {
+    let open = app
+        .state::<DataRoot>()
+        .0
+        .lock()
+        .expect("data root lock")
+        .clone();
+    match launcher::opening(&folder, open.as_deref()) {
+        launcher::Opening::AlreadyOpen => {
+            if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+                let _ = window.set_focus();
+            }
+        }
+        launcher::Opening::Open if open.is_some() => ask_to_open(app, folder, open, None),
+        launcher::Opening::Open => {
+            tauri::async_runtime::spawn(boot(app.clone(), folder, false, None));
+        }
+        launcher::Opening::NotAFolder => tell(
+            app,
+            "Datalib cannot open that",
+            format!("{} is not a library folder.", folder.display()),
+        ),
+    }
+}
+
+/// Close the open library, if any, and open `root`, at `link` when one
+/// asked for it, once the person says so.
+fn ask_to_open(
+    app: &AppHandle,
+    root: PathBuf,
+    open: Option<PathBuf>,
+    link: Option<deep_link::Link>,
+) {
     let name = launcher::display_name(&root);
+    let from = link
+        .as_ref()
+        .map(|_| format!("The link is from the library “{name}”. "))
+        .unwrap_or_default();
     let message = match &open {
         Some(open) => format!(
-            "The link is from the library “{name}”. Opening it closes “{}”, whose syncing \
-             stops until you open it again.",
+            "{from}Opening it closes “{}”, whose syncing stops until you open it again.",
             launcher::display_name(open)
         ),
-        None => format!("The link is from the library “{name}”."),
+        None => from.trim_end().to_string(),
     };
     let app = app.clone();
     app.dialog()
@@ -1315,7 +1411,7 @@ fn ask_to_open(app: &AppHandle, root: PathBuf, open: Option<PathBuf>, link: deep
                     );
                 }
             }
-            tauri::async_runtime::spawn(boot(app, root, false, Some(link)));
+            tauri::async_runtime::spawn(boot(app, root, false, link));
         });
 }
 
