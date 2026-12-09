@@ -107,10 +107,10 @@ merge conflict waiting to happen.
 ## Keep a forward path for existing data
 
 **A data root that works today should still work after an upgrade.**
-Datalib is alpha and we don't promise stable bytes at rest yet, but we
-are aiming to, so treat every existing store and config as something
-the next build has to carry forward. A raw store may hold what upstream
-has since deleted; re-downloading is not a free undo.
+Datalib is beta, and we aim never to make a person re-download a
+source after an upgrade, so treat every existing store and config as
+something the next build has to carry forward. A raw store may hold
+what upstream has since deleted; re-downloading is not a free undo.
 
 When you find a name that lies or a shape that fights you, still fix
 it properly — then bring the existing data along:
@@ -136,7 +136,9 @@ it properly — then bring the existing data along:
   nothing (`datalib/backend/store_diff/README.md`).
 
 Where no migration can be written, a reset (`datalib-pipeline reset
-<data_root> <step>`) is the last resort; say so, and why, in the commit message.
+<data_root> <step>`) is the last resort. A reset of an ingest step makes
+everyone who upgrades download that source again, which breaks the aim
+above; say so, and why, in the commit message.
 Keep a compatibility path, too, where the input comes from a
 **person** rather than from our own code — a filter somebody typed
 into the search bar lives in their fingers and in their saved queries,
