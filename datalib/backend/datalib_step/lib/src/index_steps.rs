@@ -54,8 +54,13 @@ fn ensure_fetching(
     models: &[datalib_runtime::models::PinnedModel],
     fetch: datalib_embedding_models::Fetch,
 ) -> Result<Vec<PathBuf>> {
-    let outcomes = datalib_embedding_models::ensure_models(dir, models, fetch)
-        .with_context(|| format!("provision the embedding model in {}", dir.display()))?;
+    let outcomes = datalib_embedding_models::ensure_models(
+        datalib_embedding_models::HUGGINGFACE,
+        dir,
+        models,
+        fetch,
+    )
+    .with_context(|| format!("provision the embedding model in {}", dir.display()))?;
     let missing = datalib_embedding_models::missing(models, &outcomes);
     if !missing.is_empty() {
         anyhow::bail!(

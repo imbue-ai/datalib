@@ -12,6 +12,7 @@ pub mod events;
 pub mod graph;
 pub mod heavy_statements;
 pub mod memory;
+pub mod needed_files;
 mod network_attempts;
 mod problems_relay;
 pub mod runs_sink;

@@ -131,7 +131,8 @@ verbs = ["reset"]
   line, flushed as it is written. Clones share one writer and a line is
   written whole under a lock, so threads may print at once. `event`
   takes any `Event` (`metric`, `progress_length`, `progress_inc`,
-  `progress_message`, `log`, `hint`, `checkpoint`, `capabilities`), and
+  `progress_message`, `log`, `hint`, `checkpoint`, `capabilities`,
+  `needs_file`), and
   each has a method of its own; `problem` and `covered` print the
   problem lines (`problems`); `outcome` prints the last line.
 - **`Outcome`**: the outputs with their versions and rows, the failure

@@ -63,6 +63,7 @@ fn every_closed_set_reads_back_what_it_writes() {
     check_set(problems::Outcome::ALL);
     check_set(Reason::ALL);
     check_set(ScopeKind::ALL);
+    check_set(FileSource::ALL);
     assert_eq!(
         <Reason as strum::VariantArray>::VARIANTS,
         Reason::ALL,
@@ -116,7 +117,18 @@ fn one_of_each_event() -> Vec<Event> {
             streams_output: false,
             version: Some("ae2d52f0".into()),
         },
+        Event::NeedsFile(needed_file()),
     ]
+}
+
+fn needed_file() -> NeededFile {
+    NeededFile {
+        from: FileSource::Huggingface,
+        repo: "ggml-org/embeddinggemma-2-GGUF".into(),
+        revision: "6ea3e3a309d12a4779cfda98b8c19800d2d5da71".into(),
+        file: "embeddinggemma-2-Q8_0.gguf".into(),
+        sha256: "2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09135".into(),
+    }
 }
 
 /// `Event::NAMES` is what `read_line` recognizes, so it must name every
@@ -247,6 +259,7 @@ fn the_documents_example_lines_read() {
         r#"{"event":"checkpoint","step":"me","version":"a1b2c3","rows":340}"#,
         r#"{"event":"capabilities","step":"me","streams_output":true}"#,
         r#"{"event":"capabilities","step":"me","version":"ae2d52f0"}"#,
+        r#"{"event":"needs_file","step":"me","from":"huggingface","repo":"ggml-org/embeddinggemma-2-GGUF","revision":"6ea3e3a309d12a4779cfda98b8c19800d2d5da71","file":"embeddinggemma-2-Q8_0.gguf","sha256":"2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09135"}"#,
     ] {
         assert!(matches!(read_line(line), Ok(Line::Event { .. })), "{line}");
     }
@@ -299,6 +312,10 @@ fn what_is_not_a_protocol_line() {
         (r#"{"event":"outcome","failure":"bored"}"#, "outcome"),
         (r#"{"event":"problem","stage":"fetch"}"#, "problem"),
         (r#"{"event":"covered","kind":"some"}"#, "covered"),
+        (
+            r#"{"event":"needs_file","step":"me","from":"github","repo":"o/m","revision":"r","file":"f","sha256":"s"}"#,
+            "needs_file",
+        ),
     ] {
         assert_eq!(read_line(line).unwrap_err().event, event, "{line}");
     }

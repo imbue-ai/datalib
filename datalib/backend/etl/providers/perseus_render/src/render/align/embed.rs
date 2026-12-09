@@ -17,19 +17,19 @@ const REVISION: &str = "5e3e29ece1d63029baa226f11105b1e8277c4f07";
 
 /// The model's three files. The weights' sha256 is HuggingFace's LFS oid
 /// for the blob; the two small files were hashed after download.
-const CONFIG: PinnedModel = PinnedModel {
+const CONFIG: PinnedModel<'static> = PinnedModel {
     repo: REPO,
     revision: REVISION,
     file: "config.json",
     sha256: "257eaf6fc45aa72a3e0b19dc257d2557f37718524424eab217a83acb8a28bfeb",
 };
-const TOKENIZER: PinnedModel = PinnedModel {
+const TOKENIZER: PinnedModel<'static> = PinnedModel {
     repo: REPO,
     revision: REVISION,
     file: "tokenizer.json",
     sha256: "67cf6361f5ffb48cc2068a82be13b63abbba1b7f84f226b1083257a7befe0a49",
 };
-const WEIGHTS: PinnedModel = PinnedModel {
+const WEIGHTS: PinnedModel<'static> = PinnedModel {
     repo: REPO,
     revision: REVISION,
     file: "model.safetensors",
@@ -116,6 +116,7 @@ fn provision() -> Result<[PathBuf; 3]> {
     let dir = datalib_embedding_models::models_dir()?;
     let files = [CONFIG, TOKENIZER, WEIGHTS];
     let outcomes = datalib_embedding_models::ensure_models(
+        datalib_embedding_models::HUGGINGFACE,
         &dir,
         &files,
         datalib_embedding_models::Fetch::from_env(),

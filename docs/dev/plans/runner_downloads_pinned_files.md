@@ -1,6 +1,6 @@
 # Plan: the runner downloads what a step needs
 
-**Status: proposed 2026-12-09; PR 1 in progress.** Under review as a Claude
+**Status: proposed 2026-12-09; PR 1 landed (#2408), PR 2 in progress.** Under review as a Claude
 Doc, which is the source of truth:
 <https://claude.ai/artifact/D1PsetzCtEaHW9D6WuCQnf>. Change the doc,
 then export its tab over this file.
