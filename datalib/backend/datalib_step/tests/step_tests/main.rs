@@ -16,6 +16,7 @@ mod item_table;
 mod lightroom_time_zone;
 mod lost_listing;
 mod markdown_command;
+mod needs_file;
 mod no_op_ingest;
 mod offline;
 mod probe;

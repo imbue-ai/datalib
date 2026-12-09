@@ -22,9 +22,10 @@ mod time_series;
 // The modules that name no provider, in their own crate so a provider
 // change recompiles only the modules above (`lib/src/lib.rs`).
 use datalib_step_lib::{
-    compact, config_backup, embed_prompts, embedding_map, events, exit_watchdog, function, hints,
-    index_steps, index_text, ingest, markdown, modal, planned_source, published, render,
-    render_diff, source, source_type, step_entry, topo_sort_config, unified_grid_and_search_index,
+    compact, config_backup, embed_images, embed_prompts, embedding_map, events, exit_watchdog,
+    function, hints, index_steps, index_text, ingest, markdown, modal, planned_source, published,
+    render, render_diff, source, source_type, step_entry, topo_sort_config,
+    unified_grid_and_search_index,
 };
 
 #[cfg(test)]
@@ -1165,7 +1166,7 @@ fn embed_prompts_cli(
     batching: Option<datalib_embedder::Batching>,
 ) -> anyhow::Result<usize> {
     let open = move || {
-        // The pinned model is sha256-verified as it is put in place; a file
+        // The pinned model is sha256-verified where it is found; a file
         // named by path is hashed here, so its key says what it is.
         let (model, key) = match model {
             Some(file) => {
@@ -1175,10 +1176,7 @@ fn embed_prompts_cli(
             None => {
                 let dir = datalib_embedding_models::models_dir()?;
                 (
-                    index_steps::ensure_embed_model(
-                        &dir,
-                        datalib_embedding_models::Fetch::from_env(),
-                    )?,
+                    index_steps::embed_model(&dir)?,
                     datalib_search_index::model_key(),
                 )
             }

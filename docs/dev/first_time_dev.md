@@ -345,8 +345,9 @@ Design notes:
   projector (~555 MB) are shared across data roots in
   `~/.cache/datalib/models` (`$XDG_CACHE_HOME/datalib/models` when that
   is set), each at `<repo>/<revision>/<file>`. `DATALIB_MODELS_DIR`
-  names another folder; `datalib-step pull-models` fetches both ahead of
-  time.
+  names another folder. The runner downloads each before the first run
+  of a step whose `--prepare` names it, and `datalib-step pull-models`
+  downloads both ahead of time.
 
 ### Manual integration tests (live provider APIs)
 

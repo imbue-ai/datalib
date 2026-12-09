@@ -1,7 +1,8 @@
-//! Provision pinned model files (`datalib_runtime::models::PinnedModel`):
-//! verify what is on disk by sha256, fetch what is missing or wrong from
-//! the pinned revision, and leave each at its place in the models folder
-//! (`PinnedModel::relative_path`).
+//! Pinned model files (`datalib_runtime::models::PinnedModel`) at their
+//! place in the models folder (`PinnedModel::relative_path`), checked by
+//! sha256. [`find`] only reads, for a step or an applet; [`ensure_models`]
+//! downloads what is missing or wrong, for the runner and `datalib-step
+//! pull-models`.
 //!
 //! A machine where something else staged the models sets
 //! `DATALIB_MODELS_NO_FETCH=1` (`Fetch::from_env`), and an absent
@@ -97,6 +98,52 @@ pub fn in_place(models_dir: &Path, model: &PinnedModel) -> Result<bool> {
     let present = fs::metadata(&path).map(|m| m.is_file()).unwrap_or(false);
     Ok(present && verified(&path, model.sha256)?)
 }
+
+/// Each of `models` at its place in `models_dir`, verified, in order. It
+/// fetches nothing: a step or an applet reads a model the runner put in
+/// place, and one that is absent or not the pinned bytes is a
+/// [`NotInPlace`].
+pub fn find(models_dir: &Path, models: &[PinnedModel]) -> Result<Vec<PathBuf>> {
+    let mut absent = Vec::new();
+    for model in models {
+        if !in_place(models_dir, model)? {
+            absent.push(model.file.to_string());
+        }
+    }
+    if !absent.is_empty() {
+        return Err(NotInPlace {
+            dir: models_dir.to_path_buf(),
+            files: absent,
+        }
+        .into());
+    }
+    Ok(models
+        .iter()
+        .map(|m| models_dir.join(m.relative_path()))
+        .collect())
+}
+
+/// Pinned files [`find`] did not find in place with their sha256.
+#[derive(Debug)]
+pub struct NotInPlace {
+    pub dir: PathBuf,
+    pub files: Vec<String>,
+}
+
+impl std::fmt::Display for NotInPlace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} not in {} with the pinned sha256. The runner downloads a file a step's \
+             `--prepare` names before the step runs, and `datalib-step pull-models` downloads \
+             the embedding model by hand",
+            self.files.join(", "),
+            self.dir.display()
+        )
+    }
+}
+
+impl std::error::Error for NotInPlace {}
 
 /// The file names of the models `outcomes` reported `Missing`, for a
 /// log line.
@@ -388,5 +435,38 @@ mod tests {
         assert_eq!(outcomes, [Outcome::Verified, Outcome::Missing]);
         assert_eq!(missing(&models, &outcomes), ["absent.gguf"]);
         assert!(!dir.path().join("o/absent").exists());
+    }
+
+    /// A step reads its models and never downloads them: `find` answers
+    /// the paths of files in place, and names every file that is absent
+    /// or holds other bytes, writing nothing.
+    #[test]
+    fn find_reads_and_names_what_is_not_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let pin = |file| PinnedModel {
+            repo: "o/m",
+            revision: "r",
+            file,
+            sha256: HELLO_SHA,
+        };
+        let [good, wrong, absent] = [pin("good.bin"), pin("wrong.bin"), pin("absent.bin")];
+        for (model, bytes) in [(good, &b"hello"[..]), (wrong, &b"jello"[..])] {
+            let path = dir.path().join(model.relative_path());
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, bytes).unwrap();
+        }
+        assert_eq!(
+            find(dir.path(), &[good]).unwrap(),
+            [dir.path().join("o/m/r/good.bin")]
+        );
+        let err = find(dir.path(), &[good, wrong, absent]).unwrap_err();
+        let not = err.downcast_ref::<NotInPlace>().expect("a NotInPlace");
+        assert_eq!(not.files, ["wrong.bin", "absent.bin"]);
+        assert!(!dir.path().join(absent.relative_path()).exists());
+        assert_eq!(
+            fs::read(dir.path().join(wrong.relative_path())).unwrap(),
+            b"jello",
+            "the wrong file is left as it was"
+        );
     }
 }

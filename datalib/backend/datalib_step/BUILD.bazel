@@ -271,6 +271,7 @@ rust_test(
         "//datalib/backend/embedder:datalib_embedder",
         "//datalib/backend/etl/providers/calendar:datalib_etl_calendar",
         "//datalib/backend/etl/providers/file_inventory:datalib_etl_file_inventory",
+        "//datalib/backend/etl/providers/perseus_render:datalib_etl_perseus_render",
         "//datalib/backend/etl/providers/slack:datalib_etl_slack",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/render:datalib_etl_render",

@@ -214,7 +214,7 @@ _E2E_ENV = {
     "DATALIB_TEST_E2E_MATERIALIZE_RLOC": "$(rlocationpath //tests/fixtures:materialize_tng_root)",
     "DATALIB_TEST_E2E_EMBED_MODEL_RLOC": "$(rlocationpath //third-party/embedding_models:embeddinggemma)",
     # run_e2e.sh lays the embedding model out as the models folder; this
-    # keeps anything from fetching a model that folder lacks, so a
+    # keeps the runner from downloading a model that folder lacks, so a
     # missing one fails rather than downloads. Inherited by everything
     # run_e2e.sh spawns.
     "DATALIB_MODELS_NO_FETCH": "1",
