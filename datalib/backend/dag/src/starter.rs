@@ -14,7 +14,7 @@ pub const STARTER_CONFIG: &str = r##"# A datalib-pipeline config: the steps to r
 #   [[steps]]
 #   id      = "weather/fetch"            # the directory it writes
 #   command = "./bin/fetch-weather.sh"   # the program, split shell-style
-#   network = "any"                      # left out, it reaches nothing
+#   network = "any"                      # the default; "none" allows no internet socket
 #
 #   [[steps]]
 #   id      = "weather/chart"
