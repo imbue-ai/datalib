@@ -36,6 +36,8 @@ pub(super) struct ModelGate(Arc<Inner>);
 
 struct Inner {
     root: PathBuf,
+    /// Why there is none, when nothing names a models folder.
+    models_dir: Result<PathBuf, String>,
     state: Mutex<State>,
     changed: Condvar,
 }
@@ -50,9 +52,13 @@ enum State {
 }
 
 impl ModelGate {
-    pub(super) fn new(root: &Path) -> Self {
+    /// The gate for a search of `root`, whose models are in `models_dir`
+    /// (`datalib_embedding_models::models_dir`). With no models folder, a
+    /// search by meaning says why and a search by words still answers.
+    pub(super) fn new(root: &Path, models_dir: Result<PathBuf>) -> Self {
         Self(Arc::new(Inner {
             root: root.to_path_buf(),
+            models_dir: models_dir.map_err(|e| format!("{e:#}")),
             state: Mutex::new(State::Idle),
             changed: Condvar::new(),
         }))
@@ -157,26 +163,29 @@ impl Inner {
     }
 
     fn provision(&self) {
-        let dir = match link_models(&self.root) {
-            Ok(Some(dir)) => dir,
-            Ok(None) => return self.set(State::Idle),
-            Err(e) => return self.set(State::Failed(format!("{e:#}"))),
-        };
-        let embedded = ensure(&dir, EMBED_MODELS).and_then(|missing| {
-            anyhow::ensure!(
-                missing.is_empty(),
-                "{} is not in {} and fetching is switched off ({})",
-                missing.join(", "),
-                dir.display(),
-                datalib_embedding_models::NO_FETCH_ENV
-            );
-            Ok(())
-        });
+        if !datalib_runtime::layout::grid_index_db(&self.root).exists() {
+            tracing::info!("no grid index yet; nothing searches by meaning until the first sync");
+            return self.set(State::Idle);
+        }
+        let embedded = self
+            .models_dir
+            .clone()
+            .map_err(anyhow::Error::msg)
+            .and_then(|dir| ensure(&dir, EMBED_MODELS).map(|missing| (dir, missing)))
+            .and_then(|(dir, missing)| {
+                anyhow::ensure!(
+                    missing.is_empty(),
+                    "{} is not in {} and fetching is switched off ({})",
+                    missing.join(", "),
+                    dir.display(),
+                    datalib_embedding_models::NO_FETCH_ENV
+                );
+                Ok(dir)
+            });
         match embedded {
-            Ok(()) => self.set(State::Verified(dir)),
+            Ok(dir) => self.set(State::Verified(dir)),
             Err(e) => {
                 tracing::error!(
-                    dir = %dir.display(),
                     error = %format!("{e:#}"),
                     "could not provision the embedding model; nothing searches by meaning until it is in place"
                 );
@@ -200,17 +209,6 @@ fn ensure<'a>(
     Ok(datalib_embedding_models::missing(models, &outcomes))
 }
 
-/// The directory the pinned models belong in for `root`. None when there
-/// is nothing to search: no grid index means no sync has run, and no
-/// search to warm.
-fn link_models(root: &Path) -> Result<Option<PathBuf>> {
-    if !datalib_runtime::layout::grid_index_db(root).exists() {
-        tracing::info!("no grid index yet; nothing searches by meaning until the first sync");
-        return Ok(None);
-    }
-    Ok(Some(datalib_embedding_models::models_dir_for(root)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,14 +229,14 @@ mod tests {
     /// directory at all.
     #[test]
     fn no_directory_while_the_models_are_being_provisioned() {
-        let gate = ModelGate::new(Path::new("/nonexistent"));
+        let gate = ModelGate::new(Path::new("/nonexistent"), Ok("/nonexistent/models".into()));
         *gate.0.lock() = State::Provisioning;
         assert!(not_ready(&gate).contains("still being fetched"));
     }
 
     #[test]
     fn a_failed_provision_says_why_and_is_tried_again() {
-        let gate = ModelGate::new(Path::new("/nonexistent"));
+        let gate = ModelGate::new(Path::new("/nonexistent"), Ok("/nonexistent/models".into()));
         *gate.0.lock() = State::Failed("the network is down".into());
         let why = not_ready(&gate);
         assert!(why.contains("the network is down"), "{why}");
@@ -251,11 +249,29 @@ mod tests {
     /// answer rather than an error.
     #[test]
     fn a_search_waits_for_a_provision_that_finishes() {
-        let gate = ModelGate::new(Path::new("/nonexistent"));
+        let gate = ModelGate::new(Path::new("/nonexistent"), Ok("/nonexistent/models".into()));
         *gate.0.lock() = State::Provisioning;
         let inner = gate.0.clone();
         std::thread::spawn(move || inner.set(State::Verified("/models".into())));
         let dir = gate.dir(Instant::now() + Duration::from_secs(30)).unwrap();
         assert_eq!(dir, Path::new("/models"));
+    }
+
+    /// With nowhere to keep the models (no `HOME`, as under a Bazel
+    /// genrule), the applet still starts and serves searches by words; a
+    /// search by meaning says why it cannot answer.
+    #[test]
+    fn with_no_models_folder_a_search_by_meaning_says_why() {
+        let root = tempfile::tempdir().unwrap();
+        let index = datalib_runtime::layout::grid_index_db(root.path());
+        std::fs::create_dir_all(index.parent().unwrap()).unwrap();
+        std::fs::write(&index, b"").unwrap();
+        let gate = ModelGate::new(
+            root.path(),
+            Err(anyhow::anyhow!("nowhere to keep the models")),
+        );
+        gate.provision_now();
+        let why = not_ready(&gate);
+        assert!(why.contains("nowhere to keep the models"), "{why}");
     }
 }

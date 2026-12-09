@@ -59,8 +59,11 @@ sh_binary(
         "//datalib/backend/applets:datalib_applet",
         "//tests/fixtures:materialize_tng_root",
         "//tests/fixtures/curated:tng",
+        "//third-party/embedding_models:embeddinggemma",
     ] + DEV_RUNTIME_DATA,
-    env = DEV_RUNTIME_ENV,
+    env = DEV_RUNTIME_ENV | {
+        "DEV_TNG_EMBED_MODEL_RLOC": "$(rlocationpath //third-party/embedding_models:embeddinggemma)",
+    },
     deps = ["@bazel_tools//tools/bash/runfiles"],
 )
 
