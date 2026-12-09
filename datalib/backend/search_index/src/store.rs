@@ -175,7 +175,8 @@ impl Index {
             let rows: Vec<(String, String, u32)> = sql!(
                 "search_index.store.list_documents_in_set",
                 "SELECT d.document_uuid, d.text_hash_blake3, d.text_version FROM json_each(?1) j \
-                   JOIN search_documents d ON d.document_uuid = j.value WHERE d.source_id = ?2"
+                   JOIN search_documents d INDEXED BY sqlite_autoindex_search_documents_1 \
+                     ON d.document_uuid = j.value WHERE d.source_id = ?2"
             )
             .query_as()
             .bind(serde_json::to_string(batch)?)
