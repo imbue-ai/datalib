@@ -154,7 +154,7 @@ def main(only: str = "", force: bool = False):
         faces,
         Faces().draw.starmap([(wanted[i]["prompt"], wanted[i]["seed"]) for i in faces]),
     ):
-        story.images[image_id].file.write_bytes(picture)
+        story.images[image_id].drawn.write_bytes(picture)
         made[image_id] = wanted[image_id]
         print(f"drew {image_id}")
     write_made(made)
@@ -181,7 +181,7 @@ def main(only: str = "", force: bool = False):
             )
         )
     for image_id, picture in zip(scenes, Scenes().draw.starmap(args)):
-        story.images[image_id].file.write_bytes(picture)
+        story.images[image_id].drawn.write_bytes(picture)
         made[image_id] = wanted[image_id]
         print(f"drew {image_id}")
     write_made(made)

@@ -76,8 +76,18 @@ class Image:
     height: int
 
     @property
-    def file(self) -> Path:
+    def drawn(self) -> Path:
+        """Where `make_images.py` puts the picture once it has drawn it."""
         return HERE / "images" / f"{self.id}.jpg"
+
+    @property
+    def file(self) -> Path:
+        """The picture, or until it is drawn, the placeholder every face or
+        every scene shares."""
+        if self.drawn.exists():
+            return self.drawn
+        kind = "face" if self.id.startswith("avatar_") else "scene"
+        return HERE / "images" / f"placeholder_{kind}.jpg"
 
 
 @dataclass

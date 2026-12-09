@@ -74,7 +74,7 @@ index:
 | `story/*.toml` | what happened, one `[[beat]]` per message, photograph, walk or event, one file per volume |
 | `chapters.toml` | when each chapter of the novel begins in the story's time, and what its label says |
 | `images.toml` | each scene's prompt, and the people whose faces it is drawn from |
-| `images/` | the pictures: `avatar_<person>.jpg` and `<scene>.jpg`, and `made.toml` once `make_images.py` has run |
+| `images/` | the pictures `make_images.py` has drawn, `avatar_<person>.jpg` and `<scene>.jpg`, with `made.toml`; and the two placeholders a picture not yet drawn uses |
 | `novel/` | the novel as Markdown, written by `novel_from_gutenberg.py` |
 | `story.py` | reads and checks all of the above; every other script reads the story through it |
 | `pictures.py` | what each picture is drawn from: model, seed and whole prompt |
@@ -123,9 +123,11 @@ Apache 2.0. `images/made.toml` records what each picture was drawn from.
 modal run examples/pride_and_prejudice/make_images.py
 ```
 
-**Until it has run, every picture is a placeholder:** a parchment card
-with the picture's name and the start of its prompt. The `making_of` note shows each picture with
-the prompt it is drawn from, and says which are still placeholders.
+**Until it has run, every picture is a placeholder:** every face is
+`images/placeholder_face.jpg` and every scene `images/placeholder_scene.jpg`,
+a parchment card saying it is not drawn yet. The `making_of` note shows
+each picture with the prompt it is drawn from, and says which are still
+placeholders.
 
 ## The novel
 
