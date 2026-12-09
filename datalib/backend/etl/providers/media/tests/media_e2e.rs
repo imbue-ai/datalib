@@ -1263,8 +1263,8 @@ async fn a_file_that_would_not_open_is_a_row_until_it_does() -> Result<()> {
     assert_eq!(
         problem_keys(&h.db).await?,
         [
-            "record:media_files:music/untagged_hum.mp3",
-            "record:media_playlists:playlists/bridge_ambience.m3u",
+            "media_files:music/untagged_hum.mp3",
+            "media_playlists:playlists/bridge_ambience.m3u",
         ]
     );
     let n: i64 = test_sql!(
@@ -1283,7 +1283,7 @@ async fn a_file_that_would_not_open_is_a_row_until_it_does() -> Result<()> {
     h.scan().await?;
     assert_eq!(
         problem_keys(&h.db).await?,
-        ["listing:files", "record:media_files:music/untagged_hum.mp3"]
+        ["listing:files", "media_files:music/untagged_hum.mp3"]
     );
     std::fs::remove_file(&media)?;
     std::fs::rename(&aside, &media)?;
@@ -1361,7 +1361,7 @@ async fn a_path_the_scan_passed_over_keeps_its_row() -> Result<()> {
     .query_scalar()
     .fetch_all(h.db.pool())
     .await?;
-    assert!(warned.contains(&"record:files:music/ode_to_spot.mp3".to_string()));
+    assert!(warned.contains(&"files:music/ode_to_spot.mp3".to_string()));
 
     let evicted = h.root.join("music/ode_to_spot.mp3");
     let size = std::fs::metadata(&evicted)?.len();
@@ -1427,7 +1427,7 @@ async fn cloud_placeholders_are_one_warning_with_a_count() -> Result<()> {
 /// it were gone, and said nothing. It keeps the row and says so.
 #[tokio::test]
 async fn a_playlist_too_large_to_read_keeps_its_row_and_says_so() -> Result<()> {
-    const KEY: &str = "record:media_playlists:playlists/bridge_ambience.m3u";
+    const KEY: &str = "media_playlists:playlists/bridge_ambience.m3u";
     let h = Harness::on_a_copy().await?;
     h.scan().await?;
     let stored = test_sql!(
@@ -1487,10 +1487,7 @@ async fn a_file_that_will_not_open_is_its_own_row_and_deletes_go_on() -> Result<
     let s = s?;
     assert_eq!(s.removed, 1, "the deleted playlist goes: {s:?}");
     assert!(files(&h.db).await?.contains_key("music/untagged_hum.mp3"));
-    assert_eq!(
-        problem_keys(&h.db).await?,
-        ["record:files:music/untagged_hum.mp3"]
-    );
+    assert_eq!(problem_keys(&h.db).await?, ["files:music/untagged_hum.mp3"]);
 
     h.scan().await?;
     assert_eq!(problem_keys(&h.db).await?, Vec::<String>::new());

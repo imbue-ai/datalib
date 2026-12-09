@@ -29,7 +29,6 @@ fn thread_uuid(account_id: &str, thread_id: &str) -> String {
 }
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
-use datalib_etl_render::section::join;
 
 /// The part behind each part address `md` links, as the server answers
 /// it from the `.eml`s in the blob store at `cas`. Panics on an address
@@ -195,7 +194,7 @@ async fn star_trek_mbox_lands_envelope_rows_and_joins() {
 
     // .eml bytes are in the CAS keyed by the email_blobs edge's blake3
     // (which mbox sets to the .eml's content hash at flush time).
-    let blake3: Option<String> = test_sql!("SELECT blake3 FROM email_blobs WHERE email_id = ?")
+    let blake3: Option<String> = test_sql!("SELECT blake3 FROM email_blobs WHERE owner_id = ?")
         .query_scalar()
         .bind(&hayes.id)
         .fetch_one(db.pool())
@@ -448,7 +447,7 @@ async fn star_trek_mbox_renders_through_render_all() {
             .iter()
             .find(|d| d.document_uuid == tuid)
             .unwrap_or_else(|| panic!("no rendered doc for {tuid}"));
-        join(&doc.sections)
+        doc.markdown()
     };
 
     // The briefing thread links its attachment inside the stored `.eml`,
@@ -548,7 +547,7 @@ async fn an_email_keeps_the_offset_its_date_was_written_in() {
     let [doc] = docs.as_slice() else {
         panic!("expected one document, got {}", docs.len());
     };
-    let md = join(&doc.sections);
+    let md = doc.markdown();
     assert!(
         md.contains("class=\"msg-ts\" datetime=\"2026-01-05T09:00:00+01:00\""),
         "the header lost the email's offset:\n{md}"

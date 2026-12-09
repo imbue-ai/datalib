@@ -255,7 +255,6 @@ pub fn write_page(
         source_id: source_id.to_string(),
         // Not the raw HEAD: it moves on every ingest, and a row whose
         // content did not change may carry nothing per-run.
-        upstream_cursor: None,
         render_unit_key: Some(m_uuid.to_string()),
         render_version,
         rows,
@@ -354,8 +353,6 @@ fn render_markdown(
         .name("name", &title)
         .text_if("created_at", earliest.and_then(iso).as_deref())
         .text_if("modified_at", latest.and_then(iso).as_deref());
-    out.push_str(&front.draw());
-
     out.push_str(
         &Title {
             suffix: None,

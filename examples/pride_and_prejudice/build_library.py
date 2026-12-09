@@ -96,9 +96,6 @@ network = "any"
 
 # What the build leaves under the root that a library has no use for.
 BUILD_ONLY = (
-    # Where a step looks for the shared models when a Bazel action gives
-    # it no HOME (`datalib_embedding_models::shared_models_dir`).
-    ".cache",
     "bindir",
     "dag.toml",
     "fingerprint_cache",

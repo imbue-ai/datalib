@@ -26,6 +26,9 @@ one example (`Drift`). `table_drift` does the same for one table and
 passes over the columns the caller names, which the upgrade test uses
 for `problems` and their wall-clock stamps; `keys_moved` names each row
 of a table that moved, by a key, which the bake uses for `problems`.
+`payloads_moved` reads the payloads one table held at the first commit
+and another holds at the second, which the upgrade test compares for a
+table a rung renamed (its `RENAMED`).
 
 The two commits may be of one file, compared there, or of two: a diff
 resolves a commit only in its own chunk store, so both files are

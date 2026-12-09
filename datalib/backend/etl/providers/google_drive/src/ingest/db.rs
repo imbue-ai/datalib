@@ -76,12 +76,12 @@ impl RawDb {
     pub async fn held_images(&self, file_ids: &[&str]) -> Result<HeldImages> {
         let rows: Vec<(String, String, String, String)> = sql!(
             "google_drive.list_held_images",
-            "SELECT c.file_id, c.native_revision_id, p.part, p.blake3 \
+            "SELECT c.file_id, c.native_revision_id, p.name, p.blake3 \
              FROM captures c INDEXED BY captures_by_file \
-             JOIN capture_parts p INDEXED BY capture_parts_by_capture_id ON p.capture_id = c.id \
+             JOIN capture_parts p INDEXED BY capture_parts_by_owner_id ON p.owner_id = c.id \
              WHERE c.file_id IN (SELECT value FROM json_each(?)) \
                AND c.native_revision_id IS NOT NULL \
-               AND p.part LIKE 'image:%' AND p.blake3 IS NOT NULL"
+               AND p.name LIKE 'image:%' AND p.blake3 IS NOT NULL"
         )
         .query_as()
         .bind(serde_json::to_string(file_ids)?)
@@ -111,8 +111,8 @@ pub async fn store_captures(
         .flat_map(|c| c.parts.iter().map(move |p| (c, p)))
         .map(|(c, p)| CapturePartRow {
             id: format!("{}#{}", c.row.row.id, p.name),
-            capture_id: c.row.row.id.clone(),
-            part: p.name.clone(),
+            owner_id: c.row.row.id.clone(),
+            name: p.name.clone(),
             blake3: match &p.body {
                 Body::Held(blake3) => Some(blake3.clone()),
                 Body::Declined => None,
@@ -265,8 +265,8 @@ pub async fn store_revision_exports(
         .iter()
         .map(|e| RevisionExportRow {
             id: e.id.clone(),
-            revision_id: e.revision_id.clone(),
-            part: e.part.clone(),
+            owner_id: e.revision_id.clone(),
+            name: e.part.clone(),
             blake3: stored.get(&e.id).cloned(),
         })
         .collect();

@@ -8,32 +8,25 @@ use datalib_time::IsoOffsetTimestamp;
 use serde_json::Value;
 use sqlx::{Row, Sqlite, Transaction};
 
-use datalib_etl::bulk::{bulk_upsert, bulk_upsert_entity_in_tx, bulk_upsert_in_tx};
-use datalib_etl_forge_ingest_common::{load_self_identity, prune_children, row_payload};
+use datalib_etl::bulk::{bulk_upsert_entity_in_tx, bulk_upsert_in_tx};
+use datalib_etl_forge_ingest_common::{numeric_id, prune_children, row_payload};
 
 pub use datalib_etl::doltlite_raw::db_path_for;
 
 use super::schema_raw::{
-    full_ddl, IssueCommentRow, PrReviewCommentRow, PrReviewRow, PullRequestRow, SelfIdentityRow,
-    LADDER,
+    full_ddl, IssueCommentRow, PrReviewCommentRow, PrReviewRow, PullRequestRow, LADDER,
 };
 use datalib_sql::{sql, sql_id, Sql};
 
 datalib_etl::raw_db!(pub RawDb: CasEntityStore, full_ddl(), LADDER);
 
 impl RawDb {
-    // ── self_identity ───────────────────────────────────────────────
-
-    pub async fn upsert_self_identity(
-        &self,
-        payload: &Value,
-        now: &IsoOffsetTimestamp,
-    ) -> Result<()> {
-        bulk_upsert(self.pool(), &[SelfIdentityRow::from_payload(payload)?], now).await
-    }
-
-    pub async fn load_self_identity(&self) -> Result<Option<Value>> {
-        load_self_identity(self.pool()).await
+    /// `GET /user`.
+    pub async fn store_account(&self, payload: &Value, now: &IsoOffsetTimestamp) -> Result<()> {
+        let id = numeric_id(payload, "/user response")?;
+        let mut tx = self.pool().begin().await.context("begin account tx")?;
+        datalib_etl::account::write(&mut tx, &id, payload, None, now).await?;
+        tx.commit().await.context("commit account tx")
     }
 
     // ── pull_requests ───────────────────────────────────────────────
@@ -152,7 +145,7 @@ impl RawDb {
             "github.remote_media.list_unheld_pull_requests",
             "SELECT DISTINCT p.id, p.repo_full_name, p.pr_number, \
                     json_extract(json(p.payload), '$.created_at') \
-               FROM github_remote_media r JOIN pull_requests p ON p.id = r.pull_request_id \
+               FROM github_remote_media r JOIN pull_requests p ON p.id = r.owner_id \
               WHERE r.blake3 IS NULL"
         )
         .query_as()
@@ -207,7 +200,7 @@ pub struct LoadedChild {
 /// named by their keys, so the render reads no blob.
 #[derive(Clone, Default)]
 pub struct LoadedRaw {
-    pub self_identity: Option<Value>,
+    pub account: Option<Value>,
     pub pull_requests: Vec<LoadedPullRequest>,
     pub issue_comments: Vec<LoadedChild>,
     pub pr_reviews: Vec<LoadedChild>,
@@ -223,7 +216,9 @@ pub fn block_on_load_all(db_path: &Path) -> Result<LoadedRaw> {
         tokio::runtime::Handle::current().block_on(async move {
             let db = RawDb::open(&path).await?;
             Ok::<_, anyhow::Error>(LoadedRaw {
-                self_identity: db.load_self_identity().await?,
+                account: datalib_etl::account::load(db.pool())
+                    .await?
+                    .map(|(_, me)| me),
                 pull_requests: db.load_pull_requests().await?,
                 issue_comments: db.load_children("issue_comments").await?,
                 pr_reviews: db.load_children("pr_reviews").await?,
@@ -240,16 +235,20 @@ mod tests {
 
     use datalib_sql::test_sql;
     #[tokio::test]
-    async fn self_identity_round_trips() {
+    async fn the_account_round_trips() {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("g.doltlite_db")).await.unwrap();
-        db.upsert_self_identity(
+        db.store_account(
             &json!({"id": 42, "login": "octocat"}),
             &IsoOffsetTimestamp::now_local(),
         )
         .await
         .unwrap();
-        let me = db.load_self_identity().await.unwrap().expect("self");
+        let (id, me) = datalib_etl::account::load(db.pool())
+            .await
+            .unwrap()
+            .expect("the account");
+        assert_eq!(id, me["id"].to_string());
         assert_eq!(me["id"], 42);
         assert_eq!(me["login"], "octocat");
     }

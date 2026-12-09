@@ -8,7 +8,6 @@ use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
-use datalib_etl_render::section::join;
 use datalib_etl_sms_backup_restore::ingest::{self, db_path_for, FetchOptions, RawDb};
 use datalib_etl_sms_backup_restore_render::render;
 use datalib_sql::{test_sql, test_sql_id, Sql};
@@ -178,7 +177,7 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
 
         let all_md: String = docs
             .iter()
-            .map(|d| join(&d.sections))
+            .map(|d| d.markdown())
             .collect::<Vec<_>>()
             .join("\n");
 
@@ -464,7 +463,7 @@ fn a_file_that_will_not_parse_is_a_problem_until_it_does() -> Result<()> {
     rt.block_on(async {
         let db = RawDb::open(&db_path_for(&raw_dir)).await?;
         let unparsed = vec![(
-            "file:sms_backup_restore/xml:sms-2369040112000.xml".to_string(),
+            "ingested_files:sms_backup_restore/xml:sms-2369040112000.xml".to_string(),
             "error".to_string(),
         )];
         fetch_dir(&db, &input, &cache).await?;
@@ -512,7 +511,7 @@ fn an_xml_file_that_is_no_export_is_a_problem() -> Result<()> {
     rt.block_on(async {
         let db = RawDb::open(&db_path_for(&raw_dir)).await?;
         let foreign = vec![(
-            "file:sms_backup_restore/xml:sms-2369040112000.xml".to_string(),
+            "ingested_files:sms_backup_restore/xml:sms-2369040112000.xml".to_string(),
             "warning".to_string(),
         )];
         let first = fetch_dir(&db, &input, &cache).await?;
@@ -734,10 +733,9 @@ fn a_backup_that_is_recognizably_nothing_deletes_nothing() -> Result<()> {
             assert_eq!(s.removed, 0, "{what} deleted messages");
             assert_eq!(messages(&db).await?, 7, "{what} deleted messages");
             assert!(
-                problems(&db)
-                    .await?
-                    .iter()
-                    .any(|(k, _)| k == "file:sms_backup_restore/xml:sms-2369041512000.xml"),
+                problems(&db).await?.iter().any(
+                    |(k, _)| k == "ingested_files:sms_backup_restore/xml:sms-2369041512000.xml"
+                ),
                 "{what} is a problem on the file"
             );
         }
@@ -951,10 +949,7 @@ fn a_backup_that_will_not_open_holds_deletions_back() -> Result<()> {
         let keys: Vec<String> = problems(&db).await?.into_iter().map(|(k, _)| k).collect();
         assert_eq!(
             keys,
-            [
-                "listing:removed_records",
-                "record:files:calls-2369041512000.xml"
-            ]
+            ["listing:removed_records", "files:calls-2369041512000.xml"]
         );
 
         let caught_up = fetch_dir(&db, &input, &cache).await?;
@@ -1049,7 +1044,7 @@ fn render_from(
 
 /// The messages a document draws unread, by their wrappers.
 fn unread_in(doc: &RenderedDocument) -> Vec<String> {
-    let md = join(&doc.sections);
+    let md = doc.markdown();
     md.split(r#"<div id="m-"#)
         .skip(1)
         .filter(|s| s.split('>').next().unwrap().contains(" unread"))
@@ -1219,7 +1214,7 @@ fn rung_2_rekeys_every_message_by_reading_every_backup_again() -> Result<()> {
         for sql in [
             test_sql!("UPDATE sms_messages SET id = 'old-' || id"),
             test_sql!("UPDATE read_marks SET id = 'old-' || id"),
-            test_sql!("UPDATE sms_attachments SET message_id = 'old-' || message_id"),
+            test_sql!("UPDATE sms_attachments SET owner_id = 'old-' || owner_id"),
             test_sql!("UPDATE _datalib_meta SET value = '1' WHERE key = 'schema_version'"),
         ] {
             sql.query().execute(db.pool()).await?;
@@ -1238,7 +1233,7 @@ fn rung_2_rekeys_every_message_by_reading_every_backup_again() -> Result<()> {
         assert_eq!(marks(&db).await?, held);
         let stale: i64 = test_sql!(
             "SELECT (SELECT count(*) FROM read_marks WHERE id LIKE 'old-%') \
-                  + (SELECT count(*) FROM sms_attachments WHERE message_id LIKE 'old-%')"
+                  + (SELECT count(*) FROM sms_attachments WHERE owner_id LIKE 'old-%')"
         )
         .query_scalar()
         .fetch_one(db.pool())

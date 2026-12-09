@@ -155,7 +155,7 @@ async fn a_scan_stores_each_note_under_its_path() {
     );
     let images = h
         .query(test_sql!(
-            "SELECT path || ' ' || blake3 FROM markdown_attachments ORDER BY path"
+            "SELECT name || ' ' || blake3 FROM markdown_attachments ORDER BY name"
         ))
         .await;
     let paths: Vec<&str> = images
@@ -193,11 +193,14 @@ async fn a_scan_stores_each_note_under_its_path() {
     let medical = &loaded.notes[5];
     assert!(medical.text.contains("38\u{FFFD}C"), "{}", medical.text);
     let problems = h.query(test_sql!("SELECT scope_key FROM problems")).await;
-    assert_eq!(problems, ["file:markdown/files:Sickbay/Medical log.md"]);
+    assert_eq!(
+        problems,
+        ["ingested_files:markdown/files:Sickbay/Medical log.md"]
+    );
 
     let (_, root) = loaded.scan.clone().unwrap();
     let log = note::render_note(SOURCE, &loaded.notes[2], Some(&root), &loaded.vault);
-    let page = join(&log.sections);
+    let page = log.markdown();
     assert!(page.contains("source_path: \"Captain's log.md\""), "{page}");
     assert!(page.contains("```yaml\ntags: [log, enterprise]"), "{page}");
     assert!(
@@ -299,7 +302,7 @@ async fn a_deleted_image_leaves_the_store() {
     assert_eq!((s.removed, s.errors), (1, 0), "{s:?}");
     let left = h
         .query(test_sql!(
-            "SELECT path FROM markdown_attachments WHERE path = 'Attachments/warp_core.webp'"
+            "SELECT name FROM markdown_attachments WHERE name = 'Attachments/warp_core.webp'"
         ))
         .await;
     assert!(left.is_empty(), "{left:?}");

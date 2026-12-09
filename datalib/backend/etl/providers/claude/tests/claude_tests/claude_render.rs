@@ -7,7 +7,6 @@ use datalib_etl_claude::ingest::export::{ingest, IngestOptions};
 use datalib_etl_claude_render::render::parse::parse;
 use datalib_etl_claude_render::render::render::render_all;
 use datalib_etl_render::inputs::RawRange;
-use datalib_etl_render::section::join;
 
 fn fixture_dir() -> PathBuf {
     if let Ok(d) = std::env::var("CLAUDE_FIXTURE_DIR") {
@@ -91,7 +90,7 @@ async fn renders_tng_fixture() {
 
     let md: BTreeMap<&str, String> = docs
         .iter()
-        .map(|d| (d.document_uuid.as_str(), join(&d.sections)))
+        .map(|d| (d.document_uuid.as_str(), d.markdown()))
         .collect();
     let mut bundle = String::new();
     for (uuid, body) in &md {

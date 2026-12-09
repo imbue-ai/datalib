@@ -1418,8 +1418,8 @@ impl Fetcher<Eml> for EmlDownload<'_> {
                 let job = self.jobs.get(&f.listed.key)?;
                 Some(EmlBlobRow {
                     id: f.listed.key.clone(),
-                    email_id: job.email_id.clone(),
-                    blob_id: job.blob_id.clone(),
+                    owner_id: job.email_id.clone(),
+                    name: job.blob_id.clone(),
                     blake3: stored.get(f.listed.key.as_str()).cloned(),
                 })
             })

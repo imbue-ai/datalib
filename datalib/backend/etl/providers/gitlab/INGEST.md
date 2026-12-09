@@ -13,7 +13,7 @@ differs is below.
 
 | table | endpoint |
 |---|---|
-| `self_identity` | `/user` |
+| `account` | `/user` |
 | `merge_requests` | `/projects/{id}/merge_requests/{iid}` |
 | `discussions` | `/projects/{id}/merge_requests/{iid}/discussions` |
 | `listed_change_requests` | every MR a listing named, at the `updated_at` it gave |

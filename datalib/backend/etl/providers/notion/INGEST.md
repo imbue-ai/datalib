@@ -12,7 +12,7 @@ mirror default to the whole workspace with no configured starting point.
 `GET /v1/users/me` answers `type: "bot"` for a PAT and for an internal
 integration alike; `bot.owner.type` is what tells them apart — `user`
 for a PAT, `workspace` for an integration. Each run stores the answer
-in `self_identity`, and render makes the PAT's owner (`bot.owner.user`)
+in `account`, and render makes the PAT's owner (`bot.owner.user`)
 the account's card under `People`, by the address Notion gives for them,
 else by their user id. An integration's token is the workspace's, so
 its source has no account card.
@@ -426,8 +426,8 @@ one as the end of a listing would silently truncate.
 | `comments` | one row per comment, with `page_id` and `discussion_id` | — (written with its page's listing) |
 | `comment_anchors` | the text a block-anchored comment hangs off | read once |
 | `users` | display names: from a people property, `GET /v1/users/{id}`, or a comment's name for its author | read once |
-| `self_identity` | one row, `me`: `GET /v1/users/me` as the last run heard it | every run |
-| `notion_attachments` | CAS edge, `ref_id` = the slot, written with the body | its bytes, once |
+| `account` | one row, the bot's user id: `GET /v1/users/me` as the last run heard it | every run |
+| `notion_attachments` | CAS edge, `name` = the slot, written with the body | its bytes, once |
 | `tree` | each page, database and block a page sits under: kind, title, parent; in roots mode each page under a root and what sits above it (§"What a roots run keeps") | read once; a page's with the page, a database's again when search lists it |
 | `listed_pages` | roots mode only: each page under a root, or held, at the `last_edited_time` the walk down or the search listed it at | — |
 | `coverage` | the stretch of edit times the search has read, scope `search` (`roots` in roots mode) | — |
@@ -554,10 +554,16 @@ its documents go. The resume cursor is the `render_cursor` row in the
 render store, written in the same transaction as the last document of
 the run.
 
-What this narrows is the **render** — writing files, building
-`datalib_nodes`, hashing — which is where the cost is. It does not narrow
-the read: the store's rows are still walked once and filtered in
-memory.
+It narrows the read too. Before reading any payload, render reads the
+lookups every page needs (users, anchors, `tree`) and the columns that
+say which thread each comment is in, and decides which render units it
+renders. It then reads those a page of render units at a time
+(`NotionPass` in `notion_render`'s `render/parse.rs`). For each run of
+render units it reads their `pages` and `page_markdown` rows, their
+threads' comments by id, and the `pages` row of the page each thread is
+on, for the title. A run that renders every render unit lists
+the page ids and thread ids and reads them the same way, so what render
+holds at once is a page of render units, not the workspace.
 
 ## Deletions
 
@@ -572,7 +578,7 @@ threads are separate documents with separate `document_uuid`s:
   resolved away while its page survived.
 
 Both ask the store rather than inferring from what the parse returned.
-`load_pages` filters on `payload IS NOT NULL`, so a page missing from a
+Render reads only rows whose `payload IS NOT NULL`, so a page missing from a
 parse result may simply be one whose body has not arrived yet; deleting
 on that reading would destroy a live document.
 

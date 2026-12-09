@@ -203,7 +203,7 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
 
     assert_eq!(rendered_docs.len(), 1, "expected one rendered doc");
     let doc = &rendered_docs[0];
-    let md = join(&doc.sections);
+    let md = doc.markdown();
     // Signal uses the shared `Title` helper, which renders an
     // HTML-in-markdown `<h1 class="page-title">` block (not a
     // markdown `# …` line) so the Vue side can hook a copy-id button
@@ -738,14 +738,14 @@ async fn a_phone_switch_keeps_every_message_and_its_bytes() -> Result<()> {
         came_and_went.extend(rows);
     }
     assert_eq!(came_and_went, [], "the switch added or removed rows");
-    let (ref_id, blake3): (String, Option<String>) =
-        test_sql!("SELECT ref_id, blake3 FROM chat_item_attachments WHERE id = ?")
+    let (name, blake3): (String, Option<String>) =
+        test_sql!("SELECT name, blake3 FROM chat_item_attachments WHERE id = ?")
             .query_as()
             .bind(&edge)
             .fetch_one(db.pool())
             .await?;
     db.close().await;
-    assert_eq!(ref_id, media_name);
+    assert_eq!(name, media_name);
     assert_eq!(
         blake3.as_deref(),
         Some(datalib_etl::blob_cas::blake3_hex(TINY_PNG).as_str())
@@ -766,7 +766,7 @@ async fn a_phone_switch_keeps_every_message_and_its_bytes() -> Result<()> {
         &datalib_etl::blob_cas::step_of_tree(&store),
         &Progress::noop(),
         &mut |doc| {
-            mds.push(join(&doc.sections));
+            mds.push(doc.markdown());
             Ok(())
         },
         1,
@@ -1238,10 +1238,7 @@ async fn the_newest_backup_gone_from_the_folder_leaves_head_alone() -> Result<()
     assert_eq!(texts(&store).await?.len(), 2);
     assert_eq!(
         problems(&store).await?,
-        [(
-            format!("record:ingested_backups:{gone}"),
-            "error".to_string()
-        )]
+        [(format!("ingested_backups:{gone}"), "error".to_string())]
     );
     Ok(())
 }
@@ -1268,14 +1265,8 @@ async fn a_backup_that_will_not_open_is_a_problem_and_the_rest_are_read() -> Res
     assert_eq!(
         problems(&store).await?,
         [
-            (
-                format!("record:ingested_backups:{broken}"),
-                "error".to_string()
-            ),
-            (
-                format!("record:ingested_backups:{unsynced}"),
-                "error".to_string()
-            ),
+            (format!("ingested_backups:{broken}"), "error".to_string()),
+            (format!("ingested_backups:{unsynced}"), "error".to_string()),
         ]
     );
 
@@ -1284,10 +1275,7 @@ async fn a_backup_that_will_not_open_is_a_problem_and_the_rest_are_read() -> Res
     fetch_once(&snapshots, &store, &cache).await?;
     assert_eq!(
         problems(&store).await?,
-        [(
-            format!("record:ingested_backups:{broken}"),
-            "error".to_string()
-        )]
+        [(format!("ingested_backups:{broken}"), "error".to_string())]
     );
     Ok(())
 }
@@ -1331,8 +1319,8 @@ async fn a_link_in_the_backup_folder_is_not_followed() -> Result<()> {
     let item = ingest::schema_raw::chat_item_id_recipe(BRIDGE, PICARD, 12442118400000);
     let mut want = vec![
         format!("chat_item_attachments:{item}#0"),
-        format!("record:ingested_backups:{linked}"),
-        format!("record:ingested_backups:{part_linked}"),
+        format!("ingested_backups:{linked}"),
+        format!("ingested_backups:{part_linked}"),
     ];
     want.sort();
     let got: Vec<String> = problems(&store)
@@ -1480,7 +1468,7 @@ async fn render_signal(
 
 /// The messages a document draws unread, by their wrappers.
 fn unread_in(doc: &RenderedDocument) -> Vec<String> {
-    let md = join(&doc.sections);
+    let md = doc.markdown();
     md.split(r#"<div id="m-"#)
         .skip(1)
         .filter(|s| s.split('>').next().unwrap().contains(" unread"))

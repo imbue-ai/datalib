@@ -232,6 +232,19 @@ impl Event {
                 streams_output,
                 version,
             },
+            Wire::NeedsFile(file) => Event::Log {
+                step,
+                level: LogLevel::Info,
+                msg: format!(
+                    "needs {} from {} at {}",
+                    file.file, file.repo, file.revision
+                ),
+                ts: None,
+                stream: None,
+                target: Some("datalib_dag::needed_files".into()),
+                thread: None,
+                fields: None,
+            },
         }
     }
 }

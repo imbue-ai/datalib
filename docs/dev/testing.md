@@ -319,13 +319,14 @@ it work in the CI image:
 
 * **The embedding model is a bazel input.** A build action
   (`//third-party/embedding_models`) fetches it into the remote cache, and
-  it reaches the materializer and the fixture's index genrules as
-  runfiles; the image has no `/root/.cache/qmd/models`. The e2e suite
-  runs on the runner itself, so its runfiles *are* downloaded before it
-  starts — which is why `materialize_tng_root` carries the embedding
-  model alone: it is all a search loads, and the other two pins are
-  1.8 GB. The suite sets `DATALIB_MODELS_NO_FETCH` so the applet reports
-  a missing model absent instead of fetching it into the fixture root.
+  it reaches the e2e suite and the fixture's index genrules as runfiles;
+  the image has no `/root/.cache/datalib/models`. The e2e suite runs on
+  the runner itself, so its runfiles *are* downloaded before it starts,
+  which is why it takes the embedding model alone: it is all a search
+  loads. `run_e2e.sh` links it into a models folder of its own and
+  names that folder in `DATALIB_MODELS_DIR`, and sets
+  `DATALIB_MODELS_NO_FETCH` so the runner fails a step whose model is
+  missing instead of downloading it.
 * **`--test_env=PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright`.**
   GitHub forces `HOME=/github/home` for container steps, while the image
   bakes its browsers under `/root`; without the flag `run_e2e.sh`'s

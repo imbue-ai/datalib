@@ -55,15 +55,15 @@ impl SourceRender for GoogleTakeoutRender {
         let (kind, message) = match table {
             t if t == ChatMessageRow::TABLE => (KIND_MESSAGE, id),
             t if t == ChatAttachmentRow::TABLE => {
-                (KIND_MESSAGE, ChatAttachmentRow::owning_id_of(id)?)
+                (KIND_MESSAGE, ChatAttachmentRow::owner_id_of(id)?)
             }
             t if t == VoiceMessageRow::TABLE => (KIND_VOICE_MESSAGE, id),
             t if t == VoiceAttachmentRow::TABLE => {
-                (KIND_VOICE_MESSAGE, VoiceAttachmentRow::owning_id_of(id)?)
+                (KIND_VOICE_MESSAGE, VoiceAttachmentRow::owner_id_of(id)?)
             }
             t if t == GeminiActivityRow::TABLE => (KIND_GEMINI_PROMPT, id),
             t if t == GeminiAttachmentRow::TABLE => {
-                (KIND_GEMINI_PROMPT, GeminiAttachmentRow::owning_id_of(id)?)
+                (KIND_GEMINI_PROMPT, GeminiAttachmentRow::owner_id_of(id)?)
             }
             t if t == YoutubeWatchRow::TABLE => (KIND_YOUTUBE_WATCH, id),
             t if t == YoutubeSubscriptionRow::TABLE => (KIND_YOUTUBE_SUBSCRIPTION, id),

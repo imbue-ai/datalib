@@ -35,8 +35,8 @@ export type AboveNode = {
 
 export type SearchRow = {
   uuid: string;
-  // FK into the documents table: the rendered document the row is part
-  // of. What `{UNIFIED_GRID_AND_SEARCH_INDEX}/doc/{document_uuid}` is
+  // The uuid of the rendered document the row is part of, its own
+  // `is_document` row. What `{UNIFIED_GRID_AND_SEARCH_INDEX}/doc/{document_uuid}` is
   // asked for when the user clicks a row in the preview pane.
   document_uuid: string | null;
   message_index: number | null;
@@ -205,7 +205,7 @@ export type RowsResponse<Row> = RowsSpec & {
 export type SearchResponse = RowsResponse<SearchRow> & { query_echo: QueryEcho };
 
 // Rendered markdown is write-only output. The backend ships the body verbatim
-// (frontmatter stripped) and the UI runs markdown-it on it. Per-section
+// (it holds no front matter) and the UI runs markdown-it on it. Per-section
 // scrolling/highlighting uses the `<div data-section-uuid="…">`
 // wrappers the renderer emits (one per message, plus nested ones for
 // tool_use / tool_result / thinking blocks). The attribute value is

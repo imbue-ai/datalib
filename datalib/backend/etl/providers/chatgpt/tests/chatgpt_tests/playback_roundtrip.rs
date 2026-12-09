@@ -70,7 +70,7 @@ async fn chatgpt_synth_playback_extract_roundtrip() {
 
     // Verify what landed in the DB matches the input snapshot.
     let raw = block_on_load_all(&db_path_for(&out_db)).expect("load db");
-    let me = raw.me.expect("me row present");
+    let me = raw.account.expect("the account");
     assert_eq!(me["id"], "u-1");
     assert_eq!(me["email"], "x@y.test");
 

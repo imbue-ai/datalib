@@ -87,10 +87,6 @@ rust_test(
         "APPLET_BIN": "$(rootpath :datalib_applet)",
         "LIGHTROOM_INDEX_RLOC": "$(rlocationpath //tests/fixtures:ingested_lightroom/index.sqlite)",
         "INSTA_WORKSPACE_ROOT": ".",
-        # Nothing here fetches the embedding model: a root that holds none,
-        # in a test or in an applet binary a test starts, fails rather than
-        # downloading 300 MB into the cache under `HOME` (TEST_TMPDIR).
-        "DATALIB_MODELS_NO_FETCH": "1",
     },
     deps = [
         "//datalib/backend/agent_docs:datalib_agent_docs",

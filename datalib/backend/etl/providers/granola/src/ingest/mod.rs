@@ -35,8 +35,7 @@ use sqlx::{Sqlite, Transaction};
 pub use db::{db_path_for, RawDb};
 pub use mcp::McpError;
 
-use db::Stamp;
-use schema_raw::{AccountT, MeetingsT, TranscriptsT, ACCOUNT_ROW, MEETINGS};
+use schema_raw::{MeetingsT, TranscriptsT, MEETINGS};
 use wire::{MeetingAnswer, TranscriptAnswer, Unavailable};
 
 /// The most meetings `search_meetings` answers in one page.
@@ -185,13 +184,7 @@ impl Ctx<'_> {
             serde_json::from_str(&text).context("get_account_info answered something not JSON")?;
         let now = self.now.clone();
         let tx = self.writes.tx().await?;
-        db::write::<AccountT>(
-            tx,
-            &[(ACCOUNT_ROW.to_string(), account)],
-            Stamp::FirstSeen,
-            &now,
-        )
-        .await?;
+        db::write_account(tx, &account, &now).await?;
         self.writes.wrote(1).await
     }
 
@@ -446,8 +439,8 @@ impl Fetcher<Meeting> for Meetings<'_> {
                 }
             }
         }
-        db::write::<MeetingsT>(tx, &meetings, Stamp::Fetched, self.now).await?;
-        db::write::<TranscriptsT>(tx, &transcripts, Stamp::Fetched, self.now).await?;
+        db::write::<MeetingsT>(tx, &meetings, self.now).await?;
+        db::write::<TranscriptsT>(tx, &transcripts, self.now).await?;
         Ok(())
     }
 

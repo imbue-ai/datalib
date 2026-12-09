@@ -143,10 +143,10 @@ pub struct Outcome {
 }
 
 /// The bundle key a chat's media is looked up under.
-const MEDIA_PROJECTION: &str = "SELECT DISTINCT uri AS ref_id, blake3, \
-            NULL AS content_type, uri AS upstream_name \
-     FROM media_blobs INDEXED BY media_blobs_by_uri \
-     WHERE uri IN ({placeholders}) AND blake3 IS NOT NULL";
+const MEDIA_PROJECTION: &str = "SELECT DISTINCT name AS ref_id, blake3, \
+            NULL AS content_type, name AS upstream_name \
+     FROM media_blobs INDEXED BY media_blobs_by_name \
+     WHERE name IN ({placeholders}) AND blake3 IS NOT NULL";
 
 /// What a render reads besides [`ALL_TABLES`], and what the download keeps
 /// for itself.

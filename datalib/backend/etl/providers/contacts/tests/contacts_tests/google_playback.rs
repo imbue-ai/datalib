@@ -696,7 +696,7 @@ async fn a_restamped_contact_is_not_an_update() {
     const RENDERED: Sql = test_sql!(
         "SELECT id || json(payload) || addressbook_id || resource_name \
          || display_name FROM google_people \
-         UNION ALL SELECT id || person_id || photo_source || blake3 FROM google_photos"
+         UNION ALL SELECT id || owner_id || name || blake3 FROM google_photos"
     );
     run(&tapes[0], &store).await;
     let before = strings(&store, RENDERED).await;
@@ -889,7 +889,7 @@ async fn the_steps_download_gives_every_photo_its_key() {
 
     let db = RawDb::open(&db_path_for(&store)).await.unwrap();
     let stored: Vec<String> =
-        test_sql!("SELECT photo_source FROM google_photos WHERE blake3 IS NOT NULL ORDER BY 1")
+        test_sql!("SELECT name FROM google_photos WHERE blake3 IS NOT NULL ORDER BY 1")
             .query_scalar()
             .fetch_all(db.pool())
             .await

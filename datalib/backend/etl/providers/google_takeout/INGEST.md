@@ -154,7 +154,7 @@ The export is private, and its problems table should be safe to read.
 word; an entry by its size, never by its text. The render's rows give a
 value's JSON shape (`string(12 chars)`, `object{a,b}`). The rows the
 shared file walk writes are the exception: a file that will not open
-is keyed `record:files:<path>`, and a walk error's `listing:files` row
+is keyed `files:<path>`, and a walk error's `listing:files` row
 starts with the path it stopped at, both by the path under `Takeout/`.
 
 ## A feed that fails costs only itself
@@ -223,7 +223,7 @@ or stamped with its problem. Each kind is a `problems` row:
   reading the file again is the only way to add one. A real export can
   name audio and images it does not hold, and only a new export can add
   them.
-- **A file that will not open** is `record:files:<path>`. It is there,
+- **A file that will not open** is `files:<path>`. It is there,
   so a Maps photo whose sidecar will not open keeps its row.
 - **Nothing is deleted** when a walk had errors (`listing:files`)
   or, for Voice, when files were removed or rewritten but one could not

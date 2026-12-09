@@ -15,7 +15,7 @@ use datalib_time::IsoOffsetTimestamp;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
 use crate::file_changes_scan::{FileScanCursor, Listing, ScannedFile};
-use datalib_sql::{sql, sql_id, Sql};
+use datalib_sql::sql;
 
 /// The cursor table. One row per `(scope, root-relative path)`.
 ///
@@ -77,8 +77,8 @@ pub async fn record_file(
 /// [`record_file`], and what this read of the file could not use: a
 /// record that would not parse, one with no key. The file is stamped, so
 /// nothing reads it again until it changes; its problem is a row keyed
-/// `file:<scope>:<rel>` that only the next stamp of it rewrites and only
-/// [`delete_file_stamp`] drops. `None` is a clean read and clears the row.
+/// by its `ingested_files` row, `ingested_files:<scope>:<rel>`, that only
+/// the next stamp of it rewrites and only [`delete_file_stamp`] drops. `None` is a clean read and clears the row.
 pub async fn record_file_with_problem(
     tx: &mut Transaction<'_, Sqlite>,
     scope: &str,
@@ -122,7 +122,7 @@ pub async fn delete_file_stamp(
     scope: &str,
     rel: &str,
 ) -> Result<()> {
-    take_file_problem(tx, &file_problem_key(scope, rel)).await?;
+    datalib_etl::download_problems::take_fetch_problem(tx, &file_problem_key(scope, rel)).await?;
     sql!(
         "etl.files.checkpoint.delete_ingested_file",
         "DELETE FROM ingested_files WHERE scope = ? AND rel_path = ?"
@@ -137,43 +137,7 @@ pub async fn delete_file_stamp(
 }
 
 fn file_problem_key(scope: &str, rel: &str) -> String {
-    format!("{FILE_PROBLEM_PREFIX}{scope}:{rel}")
-}
-
-/// The sweep key's prefix of every row [`record_file_with_problem`] writes.
-pub const FILE_PROBLEM_PREFIX: &str = "file:";
-
-/// Delete one file's problem row, returning it.
-async fn take_file_problem(
-    tx: &mut Transaction<'_, Sqlite>,
-    key: &str,
-) -> Result<Option<datalib_problems::ProblemRow>> {
-    use datalib_problems::{ProblemRow, ScopeKind};
-    let earlier = sql!(
-        "etl.files.checkpoint.find_file_problem",
-        "SELECT * FROM problems INDEXED BY problems_by_scope \
-         WHERE scope_kind = ? AND scope_key = ?"
-    )
-    .query()
-    .bind(ScopeKind::Entity.as_str())
-    .bind(key)
-    .fetch_optional(&mut **tx)
-    .await
-    .with_context(|| format!("read the problem of {key}"))?
-    .map(|r| ProblemRow::from_row(&r))
-    .transpose()?;
-    sql!(
-        "etl.files.checkpoint.delete_file_problem",
-        "DELETE FROM problems INDEXED BY problems_by_scope \
-         WHERE scope_kind = ? AND scope_key = ?"
-    )
-    .query()
-    .bind(ScopeKind::Entity.as_str())
-    .bind(key)
-    .execute(&mut **tx)
-    .await
-    .with_context(|| format!("clear the problem of {key}"))?;
-    Ok(earlier)
+    datalib_etl::download_problems::record_key(INGESTED_FILES_TABLE, &format!("{scope}:{rel}"))
 }
 
 /// Set or clear one file's problem row, stamped by `ProblemRow::stamped`.
@@ -184,38 +148,13 @@ async fn replace_file_problem(
     problem: Option<(datalib_problems::Outcome, datalib_problems::Problem)>,
     now: &IsoOffsetTimestamp,
 ) -> Result<()> {
-    use datalib_etl::bulk::BulkUpsertable as _;
-    use datalib_problems::{ProblemRow, Scope, Stage};
+    use datalib_etl::download_problems::{take_fetch_problem, write_fetch_problem};
     let key = file_problem_key(scope, rel);
-    let earlier = take_file_problem(tx, &key).await?;
-    let Some((outcome, problem)) = problem else {
-        return Ok(());
-    };
-    let (now, tz_offset) = now.to_utc_and_offset();
-    let row = ProblemRow::new(
-        datalib_problems::step_source(),
-        Stage::Fetch,
-        Scope::Entity(&key),
-        None,
-        outcome,
-        problem,
-        None,
-    )
-    .stamped(earlier.as_ref(), &now, Some(&tz_offset));
-    let sql = Sql::dynamic(
-        sql_id!("etl.files.checkpoint.insert_file_problem"),
-        datalib_etl::bulk::insert_sql::<ProblemRow>(),
-    );
-    // Audited: `sql` is built from `ProblemRow`'s associated consts, never
-    // from row data; all values bound.
-    row.bind_into(sql.query())
-        .execute(&mut **tx)
-        .await
-        .with_context(|| format!("record the problem of {key}"))?;
-    if row.is_news(earlier.as_ref()) {
-        datalib_problems::note_recorded([&row]);
+    let earlier = take_fetch_problem(tx, &key).await?;
+    match problem {
+        Some(problem) => write_fetch_problem(tx, &key, problem, earlier.as_ref(), now).await,
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// [`delete_file_stamp`] for several paths, in a transaction of its own: for a
@@ -323,7 +262,7 @@ where
 /// `DELETE FROM ingested_files WHERE scope = ?`. Use from a provider's
 /// `reset` path when wiping per-feed state.
 pub async fn clear_scope(pool: &SqlitePool, scope: &str) -> Result<()> {
-    delete_problems_under(pool, &format!("{FILE_PROBLEM_PREFIX}{scope}:")).await?;
+    delete_problems_under(pool, &file_problem_key(scope, "")).await?;
     sql!(
         "etl.files.checkpoint.delete_files_of_scope",
         "DELETE FROM ingested_files WHERE scope = ?"
@@ -337,7 +276,8 @@ pub async fn clear_scope(pool: &SqlitePool, scope: &str) -> Result<()> {
 }
 
 pub async fn clear_scope_prefix(pool: &SqlitePool, prefix: &str) -> Result<()> {
-    delete_problems_under(pool, &format!("{FILE_PROBLEM_PREFIX}{prefix}")).await?;
+    let under = datalib_etl::download_problems::record_key(INGESTED_FILES_TABLE, prefix);
+    delete_problems_under(pool, &under).await?;
     sql!(
         "etl.files.checkpoint.delete_files_under_scope_prefix",
         "DELETE FROM ingested_files WHERE scope LIKE ?"
@@ -528,7 +468,10 @@ mod tests {
         let first = file_problems(&e.pool).await;
         assert_eq!(
             first.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
-            ["file:p/feed:a.mbox", "file:p/feed:b.mbox"]
+            [
+                "ingested_files:p/feed:a.mbox",
+                "ingested_files:p/feed:b.mbox"
+            ]
         );
 
         stamp(&e, "p/feed", a, Some("message 3 would not parse")).await;

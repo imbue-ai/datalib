@@ -68,23 +68,17 @@ impl MovedImages {
     }
 }
 
-/// `record_blobs`: a record's ref to bytes in the blob store, and their
-/// hash, by the transcript the record is in. The ref names the record.
+/// `record_blobs`: a record's ref to bytes in the blob store (`name`,
+/// which names the record), by the transcript the record is in
+/// (`owner_id`).
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "record_blobs")]
 pub struct RecordBlobRow {
     pub id: String,
-    pub transcript_id: String,
-    pub ref_id: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
-
-/// What `render` reads a batch of transcripts' refs through
-/// (`BlobBundle::load_many`).
-pub const RECORD_BLOBS_PROJECTION: &str = "
-    SELECT ref_id, blake3, NULL AS content_type, NULL AS upstream_name
-      FROM record_blobs INDEXED BY record_blobs_by_ref_id
-     WHERE ref_id IN ({placeholders}) AND blake3 IS NOT NULL";
 
 /// Puts `blobs`' bytes in `cas`, which commits them at once, then
 /// writes their edges on `conn`, whose transaction commits them with the
@@ -113,20 +107,20 @@ pub async fn store(
     for (i, b) in blobs.iter().enumerate() {
         let row = RecordBlobRow {
             id: RecordBlobRow::pk_recipe(&b.transcript_id, &b.ref_id),
-            transcript_id: b.transcript_id.clone(),
-            ref_id: b.ref_id.clone(),
+            owner_id: b.transcript_id.clone(),
+            name: b.ref_id.clone(),
             blake3: keys.get(&i).cloned(),
         };
         sql!(
             "etl.agent_sessions.upsert_record_blob",
-            "INSERT INTO record_blobs (id, transcript_id, ref_id, blake3) VALUES (?, ?, ?, ?)
+            "INSERT INTO record_blobs (id, owner_id, name, blake3) VALUES (?, ?, ?, ?)
              ON CONFLICT(id) DO UPDATE SET blake3 = excluded.blake3
              WHERE blake3 IS NOT excluded.blake3"
         )
         .query()
         .bind(&row.id)
-        .bind(&row.transcript_id)
-        .bind(&row.ref_id)
+        .bind(&row.owner_id)
+        .bind(&row.name)
         .bind(&row.blake3)
         .execute(&mut *conn)
         .await

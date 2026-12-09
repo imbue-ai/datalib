@@ -353,7 +353,7 @@ async fn read_contacts(src: &mut SqliteConnection) -> Result<Vec<(String, String
 
 /// Register every media file in `wa_media_files`, one row per path, and make
 /// sure its bytes are in the sibling blob CAS. Render joins
-/// `message_media.file_path` → `wa_media_files.relative_path`, and a page
+/// `message_media.file_path` → `wa_media_files.name`, and a page
 /// links the file by that path's key.
 ///
 /// **`relative_path` is relative to the backup root, not to `Media/`.** That is
@@ -478,8 +478,8 @@ async fn mirror_media_files(
         kept.extend(
             sql!(
                 "whatsapp.find_media_file_by_path",
-                "SELECT relative_path, blake3 FROM wa_media_files \
-                  WHERE relative_path = ? AND blake3 IS NOT NULL"
+                "SELECT name, blake3 FROM wa_media_files \
+                  WHERE name = ? AND blake3 IS NOT NULL"
             )
             .query_as()
             .bind(format!("{MEDIA_DIR}/{rel}"))
@@ -537,13 +537,13 @@ async fn insert_media_file(
 ) -> Result<()> {
     sql!(
         "whatsapp.insert_media_file",
-        "INSERT OR IGNORE INTO wa_media_files (id, folder, relative_path, blake3) \
+        "INSERT OR IGNORE INTO wa_media_files (id, owner_id, name, blake3) \
          VALUES (?, ?, ?, ?)"
     )
     .query()
     .bind(&row.id)
-    .bind(&row.folder)
-    .bind(&row.relative_path)
+    .bind(&row.owner_id)
+    .bind(&row.name)
     .bind(&row.blake3)
     .execute(&mut **tx)
     .await?;
@@ -600,7 +600,7 @@ mod tests {
 
     /// The media registry and msgstore have to spell an attachment's path
     /// the same way, because render's only link between a message and its
-    /// bytes is `message_media.file_path = wa_media_files.relative_path`.
+    /// bytes is `message_media.file_path = wa_media_files.name`.
     /// Registering the path below `Media/` made that join match nothing, so
     /// every WhatsApp attachment rendered as "(not yet fetched)" while its
     /// bytes sat in the CAS.
@@ -636,12 +636,11 @@ mod tests {
         .await
         .expect("mirror media");
 
-        let paths: Vec<String> =
-            test_sql!("SELECT relative_path FROM wa_media_files ORDER BY relative_path")
-                .query_scalar()
-                .fetch_all(db.pool())
-                .await
-                .expect("read wa_media_files");
+        let paths: Vec<String> = test_sql!("SELECT name FROM wa_media_files ORDER BY name")
+            .query_scalar()
+            .fetch_all(db.pool())
+            .await
+            .expect("read wa_media_files");
         db.close().await;
 
         // Exactly the string msgstore stores in `message_media.file_path`.
@@ -674,7 +673,7 @@ mod tests {
         .await
         .expect("ingest beside msgstore");
         let rows: Vec<(String, String)> =
-            test_sql!("SELECT relative_path, blake3 FROM wa_media_files ORDER BY relative_path")
+            test_sql!("SELECT name, blake3 FROM wa_media_files ORDER BY name")
                 .query_as()
                 .fetch_all(db.pool())
                 .await
@@ -733,17 +732,16 @@ mod tests {
         }
 
         let db = RawDb::open(&path).await.expect("the first rung carries it");
-        let rows: Vec<(String, String, String, Option<String>)> = test_sql!(
-            "SELECT id, folder, relative_path, blake3 FROM wa_media_files ORDER BY relative_path"
-        )
-        .query_as()
-        .fetch_all(db.pool())
-        .await
-        .expect("read wa_media_files");
+        let rows: Vec<(String, String, String, Option<String>)> =
+            test_sql!("SELECT id, owner_id, name, blake3 FROM wa_media_files ORDER BY name")
+                .query_as()
+                .fetch_all(db.pool())
+                .await
+                .expect("read wa_media_files");
         db.close().await;
         let as_registered = |rel: &str, hash: &str| {
             let r = WaMediaFileRow::new(rel, hash);
-            (r.id, r.folder, r.relative_path, r.blake3)
+            (r.id, r.owner_id, r.name, r.blake3)
         };
         assert_eq!(
             rows,
@@ -840,7 +838,7 @@ mod tests {
     }
 
     async fn registry(db: &RawDb) -> Vec<String> {
-        test_sql!("SELECT relative_path FROM wa_media_files ORDER BY relative_path")
+        test_sql!("SELECT name FROM wa_media_files ORDER BY name")
             .query_scalar()
             .fetch_all(db.pool())
             .await
@@ -961,19 +959,15 @@ mod tests {
         )
         .await
         .expect("ingest beside msgstore");
-        let paths: Vec<String> =
-            test_sql!("SELECT relative_path FROM wa_media_files ORDER BY relative_path")
-                .query_scalar()
-                .fetch_all(db.pool())
-                .await
-                .expect("read registry");
+        let paths: Vec<String> = test_sql!("SELECT name FROM wa_media_files ORDER BY name")
+            .query_scalar()
+            .fetch_all(db.pool())
+            .await
+            .expect("read registry");
         assert_eq!(paths, ["Media/WhatsApp Images/IMG-0010.jpg"]);
         assert_eq!(
             problems(&db).await,
-            vec![(
-                "record:media:WhatsApp Images/IMG-0010.jpg".into(),
-                "error".into()
-            )]
+            vec![("media:WhatsApp Images/IMG-0010.jpg".into(), "error".into())]
         );
         set_mode(&locked, 0o644);
         mirror_beside_msgstore(
@@ -1042,7 +1036,7 @@ mod tests {
         assert_eq!(
             problems(&db).await,
             vec![(
-                "record:wa_media_files:Media/WhatsApp Images/IMG-1701.jpg".into(),
+                "wa_media_files:Media/WhatsApp Images/IMG-1701.jpg".into(),
                 "error".into()
             )]
         );

@@ -57,7 +57,6 @@ genrule(
         "//tests/fixtures:ingested/search_index.sqlite",
         "//tests/fixtures:ingested/time_series.tar",
         "//tests/fixtures:lay_tng_root.sh",
-        "//third-party/embedding_models:embeddinggemma",
     ],
     outs = ["datalib_curated.tar"],
     tools = [
@@ -76,7 +75,6 @@ genrule(
         "$(execpath //tests/fixtures:ingested/time_series.tar)",
         "$(execpath //tests/fixtures:ingested/config_body.toml)",
         "$(execpath //tests/fixtures:ingested/library.tar)",
-        "$(execpath //third-party/embedding_models:embeddinggemma)",
         # The one file of the file_inventory fixture its tree is found by.
         "$$(printf '%s\\n' $(execpaths //datalib/backend/etl/providers/file_inventory:tng_fixture) | grep '/[.]file_inventory[.]toml$$')",
     ]),

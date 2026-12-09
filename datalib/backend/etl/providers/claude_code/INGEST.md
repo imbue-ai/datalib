@@ -88,8 +88,8 @@ entities store, not in its record
 tables"). The download decodes each one, takes its base64 out of the
 record and writes `datalib_ref` in its place: `<record uuid>/image<n>`,
 counting the record's images in order. **`record_blobs`** maps each such
-ref to its bytes' hash, `(id, transcript_id, ref_id, blake3)`, filed
-under the record's transcript so that the render's diff re-draws the
+ref (`name`) to its bytes' hash, filed under the record's transcript
+(`owner_id`) so that the render's diff re-draws the
 transcript when one changes, as it does for a record. The bytes
 commit to the blob store before the records that name them commit, so
 a reader never finds a ref without its bytes. An image whose base64
@@ -130,7 +130,7 @@ sync goes on (the shared walk in `datalib_etl_agent_sessions`, which
 
 - **Lines stepped over inside a file** — not JSON, no `type`, a
   content record with no `uuid` — are one row for the file, keyed
-  `file:claude_code/sessions:<path>`, saying how many and which came
+  `ingested_files:claude_code/sessions:<path>`, saying how many and which came
   first. The file is stamped, so the row stands until the file changes
   and is read again, or is gone from a walk that read the whole tree
   (its stamp goes then too; the rows read from it stay). **The last line is never counted**: a transcript is
@@ -139,8 +139,8 @@ sync goes on (the shared walk in `datalib_etl_agent_sessions`, which
   keeps it. Bytes that are not UTF-8 are read as U+FFFD and said in the
   same row, so one stray byte does not cost the whole file.
 - **A file that could not be opened** is
-  `record:claude_code/sessions:<path>` when the walk could not open it
-  to hash it, and `record:transcripts:<path>` when the walk could and the
+  `claude_code/sessions:<path>` when the walk could not open it
+  to hash it, and `transcripts:<path>` when the walk could and the
   read after it failed.
   It is left unstamped, so every sync tries it again and the row goes
   when one reads it. A sync that cannot see the file at all — it is under

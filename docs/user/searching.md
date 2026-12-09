@@ -403,9 +403,9 @@ every group with its count, then each group's rows a page at a time.
 
 ## When the search says no
 
-A part of the search that cannot answer costs that part, not the rest: while
-the embedding model is still downloading on a first launch, you still get what
-your words match, with a line above the results saying what is missing,
+A part of the search that cannot answer costs that part, not the rest: until
+the embedding model is on this machine (the first sync of a source searched by
+meaning downloads it), you still get what your words match, with a line above the results saying what is missing,
 `query_echo.partial`.
 
 The answer's `refused` says why a query was not run: a key the search

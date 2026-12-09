@@ -1219,13 +1219,9 @@ fn entity_items(
         .collect())
 }
 
-/// The raw `(table, id)` a download's problem names: `table:id` from a
-/// fetch attempt, `record:table:id` from a record it could not reach.
+/// The raw `(table, id)` a download's problem names, `<table>:<id>`.
 fn raw_entity(scope_key: &str) -> Option<(&str, &str)> {
-    scope_key
-        .strip_prefix(datalib_etl::download_problems::RECORD_PREFIX)
-        .unwrap_or(scope_key)
-        .split_once(':')
+    scope_key.split_once(':')
 }
 
 /// The entity scopes of the raw store's fetch problems at `commit` (HEAD
@@ -1568,7 +1564,6 @@ mod plan_tests {
                 text_hash_blake3: None,
                 document_uuid: uuid.to_string(),
                 source_id: "src".into(),
-                upstream_cursor: None,
                 render_unit_key: render_unit_key.map(String::from),
                 render_version: 5,
                 rows: vec![row],
@@ -1628,7 +1623,7 @@ mod plan_tests {
         .unwrap();
         let entities: Vec<String> = [
             "things:kept",
-            "record:things:kept",
+            "things:kept",
             "things:swept",
             "things:never-rendered",
             "others:kept",
@@ -1644,7 +1639,7 @@ mod plan_tests {
             items,
             [
                 ("things:kept".to_string(), "kept".to_string()),
-                ("record:things:kept".to_string(), "kept".to_string()),
+                ("things:kept".to_string(), "kept".to_string()),
             ]
         );
     }
@@ -1909,7 +1904,6 @@ mod stale_tree_tests {
                 text_hash_blake3: None,
                 document_uuid: chat_uuid.to_string(),
                 source_id: "claude_web".into(),
-                upstream_cursor: None,
                 render_unit_key: None,
                 render_version: version,
                 rows: vec![row],

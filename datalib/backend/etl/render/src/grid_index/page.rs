@@ -83,28 +83,7 @@ pub(super) async fn apply_nodes<N: Borrow<RenderedNode>>(
         return Ok(());
     }
     let rows: Vec<RenderedNodeRow> = nodes.iter().map(|n| n.row()).collect();
-    values(
-        conn,
-        sql_id!("etl.render.grid.insert_node_renders"),
-        "INSERT INTO node_renders \
-         (uuid, source_id, provider, source_label, renderer_version, render_unit_key, \
-          diff_status)",
-        7,
-        "",
-        &rows,
-        |q, r| {
-            q.bind(&r.uuid)
-                .bind(&r.source_id)
-                .bind(&r.provider)
-                .bind(&r.source_label)
-                .bind(&r.renderer_version)
-                .bind(&r.render_unit_key)
-                .bind(&r.diff_status)
-        },
-    )
-    .await
-    .context("insert rendered nodes")?;
-    Ok(())
+    insert_node_renders(conn, &rows).await
 }
 
 /// What a run of documents, each named once, writes: the checks every
@@ -639,75 +618,62 @@ async fn put_images(
     Ok(())
 }
 
-/// Each document's `documents` row. What the grid shows of a document is
-/// on its document row, which [`check`] made sure it has.
+/// Each document's `node_renders` row, in a render store; the index keeps
+/// a document as its rows alone. What the grid shows of a document is on
+/// its document row, which [`check`] made sure it has.
 async fn put_documents(
     conn: &mut SqliteConnection,
     store: Store,
     kept: &[&RenderedDocument],
     documents: &str,
 ) -> Result<()> {
-    sql!(
-        "etl.render.grid.delete_documents_of_page",
-        "DELETE FROM documents WHERE document_uuid IN (SELECT value FROM json_each(?))"
-    )
-    .query()
-    .bind(documents)
-    .execute(&mut *conn)
-    .await
-    .context("delete prior documents rows")?;
+    if store == Store::Index {
+        return Ok(());
+    }
     for sql in store.delete_node_owners() {
         sql.query()
             .bind(documents)
             .execute(&mut *conn)
             .await
-            .context("delete the nodes these documents now are")?;
+            .context("delete what the render knew of these documents")?;
     }
     let rows = kept
         .iter()
-        .map(|md| {
-            let text_hash_blake3 = if md.sections.is_empty() {
+        .map(|md| RenderedNodeRow {
+            uuid: md.document_uuid.clone(),
+            renderer_version: Some(format!("{RENDERER_VERSION}.{}", md.render_version)),
+            render_unit_key: md.render_unit_key.clone(),
+            text_hash_blake3: if md.sections.is_empty() {
                 md.text_hash_blake3.clone()
             } else {
                 Some(crate::section::text_hash_blake3(&md.sections))
-            };
-            DocumentsRow {
-                md,
-                version: format!("{RENDERER_VERSION}.{}", md.render_version),
-                text_hash_blake3,
-                front: (!md.front.is_empty()).then(|| md.front.to_json()),
-            }
+            },
+            front: (!md.front.is_empty()).then(|| md.front.to_json()),
         })
         .collect::<Vec<_>>();
+    insert_node_renders(conn, &rows).await
+}
+
+async fn insert_node_renders(conn: &mut SqliteConnection, rows: &[RenderedNodeRow]) -> Result<()> {
     values(
         conn,
-        sql_id!("etl.render.grid.insert_documents_rows"),
-        "INSERT INTO documents \
-         (document_uuid, source_id, upstream_cursor, renderer_version, render_unit_key, \
-          text_hash_blake3, front)",
-        7,
+        sql_id!("etl.render.grid.insert_node_renders"),
+        "INSERT INTO node_renders \
+         (uuid, renderer_version, render_unit_key, text_hash_blake3, front)",
+        5,
         "",
-        &rows,
+        rows,
         |q, r| {
-            q.bind(&r.md.document_uuid)
-                .bind(&r.md.source_id)
-                .bind(r.md.upstream_cursor.as_deref())
-                .bind(&r.version)
-                .bind(&r.md.render_unit_key)
+            q.bind(&r.uuid)
+                .bind(&r.renderer_version)
+                .bind(&r.render_unit_key)
                 .bind(&r.text_hash_blake3)
                 .bind(&r.front)
         },
     )
     .await
-    .context("insert documents rows")?;
+    .context("insert node_renders rows")?;
     Ok(())
-}
-
-struct DocumentsRow<'a> {
-    md: &'a RenderedDocument,
-    version: String,
-    text_hash_blake3: Option<String>,
-    front: Option<String>,
 }
 
 #[cfg(test)]

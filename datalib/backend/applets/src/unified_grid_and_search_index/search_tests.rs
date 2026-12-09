@@ -350,21 +350,6 @@ async fn the_map_matches_the_documents_the_grid_finds() {
     }
 }
 
-/// `qmd_vsearch:` and `qmd:` are older spellings of free text, kept for the
-/// searches saved with them: each answers as the bare words do.
-#[tokio::test]
-async fn the_old_spellings_of_free_text_answer_as_free_text() {
-    let root = fixture_root();
-    let s = index_over(root.path()).await;
-    let word = "warp";
-    let bare = search(&s, word, None, 1_000, None).await;
-    for q in [format!("qmd_vsearch:{word}"), format!("qmd:{word}")] {
-        let r = search(&s, &q, None, 1_000, None).await;
-        assert_eq!(search_error(&r), None, "{q}");
-        assert_eq!(uuids(&r), uuids(&bare), "{q}");
-    }
-}
-
 /// Structured terms alone light up the map without a search index, which
 /// a root no keyword pass has run on shows.
 #[tokio::test]
@@ -700,15 +685,19 @@ async fn nonsense_finds_little_rather_than_everything() {
     );
 }
 
-/// The first launch downloads the embedding model, and a search then must
-/// not lose its word matches to it, nor hide why meaning is missing.
+/// Until the first sync of a source searched by meaning downloads the
+/// embedding model, a search must not lose its word matches to it, nor
+/// hide why meaning is missing.
 #[tokio::test]
 async fn a_search_keeps_its_words_when_meaning_cannot_answer_and_says_so() {
     let root = fixture_root();
     let mut s = index_over(root.path()).await;
     let elsewhere = tempfile::tempdir().unwrap();
     s.local_embedder = std::sync::Arc::new(super::local_embedder::LocalEmbedder::new(
-        std::sync::Arc::new(super::models::ModelGate::new(elsewhere.path())),
+        std::sync::Arc::new(super::models::ModelGate::new(
+            elsewhere.path(),
+            Ok(elsewhere.path().join("models")),
+        )),
         std::time::Duration::from_millis(1),
     ));
 

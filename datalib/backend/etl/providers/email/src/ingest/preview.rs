@@ -26,7 +26,7 @@ pub(crate) async fn fill_from_held_bytes(
     let unfilled: Vec<(String, String)> = sql!(
         "email.preview.list_emails_missing_preview",
         "SELECT e.id, b.blake3 FROM emails e
-         JOIN email_blobs b ON b.email_id = e.id
+         JOIN email_blobs b ON b.owner_id = e.id
          WHERE e.preview IS NULL AND b.blake3 IS NOT NULL"
     )
     .query_as()

@@ -1,8 +1,10 @@
 //! The forward scan that narrows notion's render: which page and
 //! thread render units a change names, through the rows still there.
 
+use datalib_etl::progress::Progress;
 use datalib_etl_notion::ingest::db::{CommentUpsert, PageMarkdownUpsert, PageUpsert, RawDb};
-use datalib_etl_notion_render::render::parse_api_dir;
+use datalib_etl_notion_render::render::render::render_notion;
+use datalib_etl_notion_render::render::{parse_api_dir, NotionPass};
 use datalib_etl_render::inputs::RawRange;
 use datalib_sql::test_sql;
 use serde_json::json;
@@ -290,6 +292,107 @@ async fn a_thread_whose_last_comment_went_is_the_drivers_to_name() {
         parsed.comments.is_empty(),
         "nothing left to render under it"
     );
+}
+
+fn uuid(n: usize) -> String {
+    format!("{n:08x}-1111-2222-3333-444444444444")
+}
+
+fn comment(id: &str, discussion: &str, page_id: &str) -> CommentUpsert {
+    CommentUpsert {
+        id: id.into(),
+        discussion_id: Some(discussion.into()),
+        page_id: Some(page_id.into()),
+        payload: serde_json::to_string(&json!({
+            "id": id, "discussion_id": discussion,
+            "rich_text": [{"plain_text": format!("comment {id}")}],
+        }))
+        .unwrap(),
+        ..Default::default()
+    }
+}
+
+/// A run narrowed to one edited page reads that page's row and body and
+/// no other page's: the pages and bodies were once read whole on every
+/// run, whatever the diff named.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_narrowed_run_reads_only_the_changed_pages_rows() {
+    let d = tempdir().unwrap();
+    let f = d.path().join("notion.doltlite_db");
+    let many: Vec<String> = (0..12).map(uuid).collect();
+    let edited = &many[3];
+    let db = RawDb::open(&f).await.unwrap();
+    store_pages(&db, &many.iter().map(|id| page(id)).collect::<Vec<_>>()).await;
+    let bodies: Vec<_> = many.iter().map(|id| body(id, "# page\n")).collect();
+    store_bodies(&db, &bodies).await;
+    let head = commit(&db, "seed").await;
+    store_bodies(&db, &[body(edited, "# page\n\nnew paragraph\n")]).await;
+    commit(&db, "edit one").await;
+    db.close().await;
+    let none: HashSet<String> = HashSet::new();
+
+    let recording = datalib_sql_work::record_under(d.path());
+    let parsed = parse_api_dir(&f, warm(&head, &none)).unwrap();
+    let ran = recording.take();
+    assert_eq!(parsed.render, Some(set(&[edited])));
+    let rows_read = |what: &str| -> u64 {
+        ran.iter()
+            .filter(|r| r.sql.contains(what))
+            .map(|r| r.work.rows)
+            .sum()
+    };
+    assert_eq!(
+        rows_read("json(payload) AS payload FROM pages"),
+        1,
+        "{ran:#?}"
+    );
+    assert_eq!(rows_read("markdown FROM page_markdown"), 1, "{ran:#?}");
+}
+
+/// Rendered one render unit a page — a thread apart from its page — the
+/// documents are the ones a single page renders.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_render_unit_a_page_renders_what_one_page_does() {
+    let d = tempdir().unwrap();
+    let f = d.path().join("notion.doltlite_db");
+    let db = RawDb::open(&f).await.unwrap();
+    store_pages(&db, &[page(A), page(B)]).await;
+    store_bodies(&db, &[body(A, "# A\n"), body(B, "# B\n")]).await;
+    store_comments(&db, A, &[comment("c1", "d1", A), comment("c2", "d1", A)]).await;
+    store_comments(&db, B, &[comment("c3", "d2", B)]).await;
+    commit(&db, "seed").await;
+    db.close().await;
+
+    let render_all = |page: usize| {
+        let f = f.clone();
+        async move {
+            let mut pass = NotionPass::open(&f, RawRange::cold(), page).await.unwrap();
+            let mut docs: Vec<(String, String)> = Vec::new();
+            let mut pages = 0;
+            while pass.next_page().await.unwrap() {
+                pages += 1;
+                render_notion(
+                    &pass.parsed,
+                    "notion",
+                    "step",
+                    &Progress::noop(),
+                    &mut |d| {
+                        docs.push((d.document_uuid.clone(), format!("{d:?}")));
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            }
+            pass.close().await;
+            docs.sort();
+            (pages, docs)
+        }
+    };
+    let (one_pages, one) = render_all(usize::MAX).await;
+    let (many_pages, paged) = render_all(1).await;
+    assert_eq!((one_pages, many_pages), (1, 4), "two pages and two threads");
+    assert_eq!(one.len(), 4);
+    assert_eq!(paged, one);
 }
 
 fn titled(id: &str, title: &str, edited: &str, parent: serde_json::Value) -> PageUpsert {

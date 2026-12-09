@@ -46,6 +46,21 @@ def lay_down(library: Path, into: Path) -> Path:
     return root
 
 
+def stage_embed_model(models: Path) -> None:
+    """Link the build's copy of the embedding model into `models` at the
+    `<repo>/<revision>/<file>` its output path ends with. Every `embed`
+    names the model from `--prepare`, and the runner checks it is in place
+    before the step runs, even when there is nothing left to embed; with
+    fetching off, this is the copy it finds."""
+    given = os.environ["INGESTED_TNG_EMBED_MODEL"]
+    _, sep, relative = given.partition("embedding_models/models/")
+    if not sep:
+        raise AssertionError(f"not a pinned model's output: {given}")
+    link = models / relative
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(Path(given).resolve())
+
+
 def strings(value: object) -> list[str]:
     """Every string in a config value, at any depth."""
     if isinstance(value, str):
@@ -75,6 +90,8 @@ class LibrarySyncTest(unittest.TestCase):
         laid.mkdir()
         cls.root = lay_down(LIBRARY, laid)
         cls.cache = Path(cls.tmp.name) / "fingerprint_cache"
+        cls.models = Path(cls.tmp.name) / "models"
+        stage_embed_model(cls.models)
         cls.config = tomllib.loads((cls.root / "config.toml").read_text())
         cls.stores_before = cls.raw_stores()
         cls.rows_before = cls.datalib_nodes()
@@ -94,6 +111,7 @@ class LibrarySyncTest(unittest.TestCase):
             **os.environ,
             "PATH": f"{BIN_DIR}:{os.environ.get('PATH', '')}",
             "DATALIB_CACHE_DIR": str(cls.cache),
+            "DATALIB_MODELS_DIR": str(cls.models),
             "DATALIB_MODELS_NO_FETCH": "1",
         }
         proc = subprocess.run(

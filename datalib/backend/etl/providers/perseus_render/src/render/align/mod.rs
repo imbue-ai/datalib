@@ -12,6 +12,19 @@ use crate::render::parse::ParsedPerseus;
 pub use embed::Embedder;
 pub use split::Sentence;
 
+/// The pinned files a render with `config` may read: the model, when it
+/// aligns any pair. Its `--prepare` names them, and the runner puts them
+/// in place before it runs.
+pub fn needed_files(
+    config: &datalib_etl_perseus_config::PerseusRenderConfig,
+) -> &'static [datalib_runtime::models::PinnedModel<'static>] {
+    if config.alignment_pairs.is_empty() {
+        &[]
+    } else {
+        &embed::PINNED_FILES
+    }
+}
+
 /// One aligned grouping inside a section: indices into edition a's
 /// sentence split ↔ indices into edition b's.
 #[derive(Debug, Clone, PartialEq, Eq)]

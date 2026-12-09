@@ -36,7 +36,7 @@ pub fn emit_people(ctx: &RenderCtx<'_>, me: Option<&Value>) -> Result<()> {
         ctx,
         &Containers {
             render_unit_key: PEOPLE_RENDER_UNIT,
-            reads: &["self_identity"],
+            reads: &[datalib_etl::account::TABLE],
             provider: Provider::Notion,
             source_label: SOURCE_LABEL,
             render_version: RENDER_VERSION,

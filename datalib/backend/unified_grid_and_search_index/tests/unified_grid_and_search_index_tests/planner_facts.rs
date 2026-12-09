@@ -175,7 +175,7 @@ async fn an_or_of_two_keys_beside_a_flag_reads_the_flags_index() {
 async fn two_sets_one_index_covers_are_tried_in_pairs() {
     let db = unranked().await;
     let pairs = "SELECT document_uuid FROM datalib_nodes INDEXED BY nodes_by_author \
-         WHERE source_id = 'x' AND document_uuid IN (SELECT document_uuid FROM documents) \
+         WHERE source_id = 'x' AND document_uuid IN (SELECT document_uuid FROM node_filings) \
          AND author_handle IN (SELECT value FROM json_each('[\"a\"]'))";
     let plan = explain(&db, pairs, &[]).await;
     assert!(

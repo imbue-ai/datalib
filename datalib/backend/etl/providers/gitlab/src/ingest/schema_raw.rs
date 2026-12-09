@@ -1,11 +1,10 @@
 //! Raw-store schema for the GitLab provider.
 
+use datalib_etl::account::{self, AccountRow};
 use datalib_etl::blob_cas::CasEdgeRow;
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
-use datalib_etl_forge_ingest_common::{
-    media, numeric_id, opt_str, rung_listed_minus_held, LISTED_DDL,
-};
+use datalib_etl_forge_ingest_common::{media, opt_str, rung_listed_minus_held, LISTED_DDL};
 use datalib_etl_macros::{CasEdgeRow, WirePayloadRow};
 use datalib_sql::sql;
 use serde_json::Value;
@@ -13,7 +12,7 @@ use serde_json::Value;
 /// Names of the entity tables, in the order they should be iterated
 /// for full-table operations (truncate, full-DDL composition, etc.).
 pub const DATA_TABLES: &[&str] = &[
-    "self_identity",
+    account::TABLE,
     "merge_requests",
     "discussions",
     ATTACHMENTS,
@@ -31,8 +30,8 @@ pub const REMOTE_MEDIA: &str = "gitlab_remote_media";
 #[cas_edge_row(table = "gitlab_attachments")]
 pub struct GitlabAttachmentRow {
     pub id: String,
-    pub merge_request_id: String,
-    pub url: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -43,12 +42,12 @@ pub struct GitlabAttachmentRow {
 #[cas_edge_row(table = "gitlab_remote_media")]
 pub struct GitlabRemoteMediaRow {
     pub id: String,
-    pub merge_request_id: String,
-    pub url: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
-/// Per-fetch volatile fields split out of the `self_identity` content
+/// Per-fetch volatile fields split out of the `account` content
 /// payload into its sidecar (see
 /// [`datalib_etl::doltlite_raw::split_volatile`]). `GET /user` answers
 /// with `local_time` — the clock in the user's timezone at the instant
@@ -56,32 +55,7 @@ pub struct GitlabRemoteMediaRow {
 /// row in this table differ on every single sync, forever. The
 /// timezone it is rendered in *is* information and stays; the reading
 /// of the clock is not.
-pub const SELF_IDENTITY_VOLATILE_PATHS: &[dr::VolatilePath] = &[&["local_time"]];
-
-/// `self_identity` — the authenticated GitLab user (the result of
-/// `GET /user`), one row per account the source has signed in as.
-/// Nothing removes a row.
-#[derive(Debug, Clone, WirePayloadRow)]
-#[wire_payload_row(table = "self_identity")]
-pub struct SelfIdentityRow {
-    pub id_and_payload: WirePayload,
-    pub username: Option<String>,
-    pub web_url: Option<String>,
-}
-
-impl SelfIdentityRow {
-    pub fn from_payload(payload: &Value) -> anyhow::Result<Self> {
-        let id = numeric_id(payload, "/user response")?;
-        Ok(Self {
-            id_and_payload: WirePayload {
-                id,
-                payload: serde_json::to_string(payload)?,
-            },
-            username: opt_str(payload, "username"),
-            web_url: opt_str(payload, "web_url"),
-        })
-    }
-}
+pub const ACCOUNT_VOLATILE_PATHS: &[dr::VolatilePath] = &[&["local_time"]];
 
 /// `merge_requests` — one row per discovered merge request.
 #[derive(Debug, Clone, WirePayloadRow)]
@@ -231,6 +205,11 @@ pub const LADDER: &[Migration] = &[
         name: "the indexes no statement reads are dropped",
         apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
     },
+    Migration {
+        version: 4,
+        name: "self_identity becomes account",
+        apply: |conn| Box::pin(account::carry_into_account(conn, "self_identity")),
+    },
 ];
 
 /// Rung 3.
@@ -246,7 +225,7 @@ const UNREAD_INDEXES: [dr::Statement; 1] = [dr::Statement {
 /// produced by the shared layer.
 pub fn full_ddl() -> Vec<String> {
     let mut out: Vec<String> = vec![
-        SelfIdentityRow::ddl(),
+        AccountRow::ddl(),
         MergeRequestRow::ddl(),
         DiscussionRow::ddl(),
         DISCUSSIONS_BY_MR_INDEX_DDL.to_string(),
@@ -266,7 +245,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn self_identity(local_time: &str) -> serde_json::Value {
+    fn account(local_time: &str) -> serde_json::Value {
         json!({
             "id": 20370006,
             "username": "thadd3us",
@@ -281,9 +260,8 @@ mod tests {
     #[test]
     fn the_clock_does_not_move_the_content_payload() {
         let (early, early_volatile) =
-            dr::split_volatile(&self_identity("5:13 AM"), SELF_IDENTITY_VOLATILE_PATHS);
-        let (late, late_volatile) =
-            dr::split_volatile(&self_identity("5:18 AM"), SELF_IDENTITY_VOLATILE_PATHS);
+            dr::split_volatile(&account("5:13 AM"), ACCOUNT_VOLATILE_PATHS);
+        let (late, late_volatile) = dr::split_volatile(&account("5:18 AM"), ACCOUNT_VOLATILE_PATHS);
 
         assert_eq!(early, late, "local_time reached the content payload");
         assert_ne!(

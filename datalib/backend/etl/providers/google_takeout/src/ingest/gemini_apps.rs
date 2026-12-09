@@ -344,8 +344,8 @@ async fn flush(
     acc.flush(db.pool(), db.cas(), now, |owning, ref_id, blake3| {
         GeminiAttachmentRow {
             id: GeminiAttachmentRow::pk_recipe(owning, ref_id),
-            activity_id: owning.to_string(),
-            attachment: ref_id.to_string(),
+            owner_id: owning.to_string(),
+            name: ref_id.to_string(),
             blake3: blake3.map(str::to_string),
         }
     })
@@ -362,7 +362,7 @@ async fn retry_unfetched_attachments(
 ) -> Result<usize> {
     let unfetched: Vec<(String, String)> = sql!(
         "google_takeout.list_gemini_attachments_unfetched",
-        "SELECT activity_id, attachment FROM gemini_attachments WHERE blake3 IS NULL"
+        "SELECT owner_id, name FROM gemini_attachments WHERE blake3 IS NULL"
     )
     .query_as()
     .fetch_all(db.pool())

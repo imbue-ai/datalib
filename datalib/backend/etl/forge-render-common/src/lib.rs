@@ -163,9 +163,6 @@ pub struct Parsed {
 /// The render unit every repository or project is emitted under.
 pub const CONTAINERS_RENDER_UNIT: &str = "repositories";
 
-/// The raw table naming the signed-in account, which its card reads.
-pub const ACCOUNT_TABLE: &str = "self_identity";
-
 impl Parsed {
     /// Narrow to what changed since the cursor. A change request's row
     /// id is its render unit key, so a changed one names itself — gone or
@@ -242,7 +239,7 @@ pub fn containers(parsed: &Parsed, stanza: &str) -> Vec<DataNodeRow> {
 
 /// The signed-in user's card under the source's `People`, marked as the
 /// account, so search reads its handle as `me`. Its own render unit
-/// reads [`ACCOUNT_TABLE`] whole: a change to the profile renders this
+/// reads the `account` table whole: a change to the profile renders this
 /// card and no change request.
 pub fn emit_people(
     ctx: &RenderCtx<'_>,
@@ -255,7 +252,7 @@ pub fn emit_people(
         ctx,
         &Containers {
             render_unit_key: PEOPLE_RENDER_UNIT,
-            reads: &[ACCOUNT_TABLE],
+            reads: &[datalib_etl::account::TABLE],
             provider: profile.provider,
             source_label: profile.source_label,
             render_version: profile.render_version,
@@ -311,7 +308,6 @@ pub fn render_all(
             text_hash_blake3: None,
             document_uuid: cr.uuid.clone(),
             source_id: stanza.to_string(),
-            upstream_cursor: None,
             render_unit_key: Some(cr.row_id.clone()),
             render_version: profile.render_version,
             rows,

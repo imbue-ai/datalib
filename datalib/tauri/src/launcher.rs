@@ -1,6 +1,7 @@
 //! The libraries screen's decisions, with no Tauri in them: which
 //! libraries it lists, and where a new one goes.
 
+use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
 /// How many recent roots the libraries screen remembers. Enough to cover
@@ -10,6 +11,33 @@ pub const MAX_RECENTS: usize = 8;
 
 /// The name a person's first library gets, inside [`libraries_dir`].
 pub const DEFAULT_NAME: &str = "Default";
+
+/// The extension a library's folder gets, so that Finder shows it as one
+/// item and opens it with Datalib (`fileAssociations` in
+/// `tauri.conf.json`). A library made before it is a folder like any
+/// other and still opens.
+pub const EXTENSION: &str = "datalib";
+
+pub fn has_extension(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION))
+}
+
+/// The folder a new library named `path` goes in: `path` with the
+/// extension, unless it has it already or is a library as it is, which
+/// a name typed for one made before the extension still finds.
+pub fn with_extension(path: PathBuf) -> PathBuf {
+    if has_extension(&path) || is_library(&path) {
+        return path;
+    }
+    let Some(name) = path.file_name() else {
+        return path;
+    };
+    let mut name = name.to_os_string();
+    name.push(".");
+    name.push(EXTENSION);
+    path.with_file_name(name)
+}
 
 pub fn recents_file(home: &Path) -> PathBuf {
     home.join(".datalib").join("recent-roots.json")
@@ -333,7 +361,7 @@ pub fn libraries(recents_file: &Path, libraries_dirs: &[PathBuf]) -> Vec<Library
 /// What the new-library field starts with: the default library's name
 /// until there is one, then nothing.
 pub fn suggested_name(libraries_dir: &Path) -> &'static str {
-    if libraries_dir.join(DEFAULT_NAME).exists() {
+    if with_extension(libraries_dir.join(DEFAULT_NAME)).exists() {
         ""
     } else {
         DEFAULT_NAME
@@ -341,8 +369,8 @@ pub fn suggested_name(libraries_dir: &Path) -> &'static str {
 }
 
 /// The folder a new-library field names. A plain name is a library in
-/// `libraries_dir`; `/…` and `~/…` are taken as they are. `None` for an
-/// empty field.
+/// `libraries_dir`; `/…` and `~/…` are taken as they are. Either gets
+/// the extension ([`with_extension`]). `None` for an empty field.
 pub fn resolve_new(input: &str, home: &Path, libraries_dir: &Path) -> Option<PathBuf> {
     let t = input.trim();
     if t.is_empty() {
@@ -351,14 +379,54 @@ pub fn resolve_new(input: &str, home: &Path, libraries_dir: &Path) -> Option<Pat
     if t == "~" {
         return Some(home.to_path_buf());
     }
-    if let Some(rest) = t.strip_prefix("~/") {
-        return Some(home.join(rest));
+    let p = match t.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None if Path::new(t).is_absolute() => PathBuf::from(t),
+        None => libraries_dir.join(t),
+    };
+    Some(with_extension(p))
+}
+
+/// The library "Create elsewhere…" puts in the folder it picked: named as
+/// the field names it, or [`DEFAULT_NAME`] when the field names nothing.
+pub fn library_in(folder: &Path, input: &str) -> PathBuf {
+    let typed = Path::new(input.trim())
+        .file_name()
+        .filter(|n| *n != "~")
+        .map(Path::new);
+    let name = typed.map_or(OsStr::new(DEFAULT_NAME), |n| match has_extension(n) {
+        true => n.file_stem().unwrap_or(n.as_os_str()),
+        false => n.as_os_str(),
+    });
+    with_extension(folder.join(name))
+}
+
+/// What opening `folder` from another app does: a library double-clicked
+/// in Finder, or named to `open`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opening {
+    /// It is the library open now.
+    AlreadyOpen,
+    /// Open it, as the screen's "Open…" would: an empty folder gets the
+    /// app's first-run screen.
+    Open,
+    /// Not a folder, or not there.
+    NotAFolder,
+}
+
+pub fn opening(folder: &Path, open: Option<&Path>) -> Opening {
+    if !folder.is_dir() {
+        return Opening::NotAFolder;
     }
-    let p = Path::new(t);
-    if p.is_absolute() {
-        return Some(p.to_path_buf());
+    let same = |open: &Path| match (open.canonicalize(), folder.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => open == folder,
+    };
+    if open.is_some_and(same) {
+        Opening::AlreadyOpen
+    } else {
+        Opening::Open
     }
-    Some(libraries_dir.join(t))
 }
 
 /// What is at the folder a new library would go in.
@@ -422,11 +490,15 @@ pub fn summary(root: &Path) -> Option<serde_json::Value> {
     serde_json::from_str(&text).ok()
 }
 
-/// What to call a root in a list: its own folder name, falling back to
-/// the whole path for a root at a filesystem's top level.
+/// What to call a root in a list: its own folder name without the
+/// extension, falling back to the whole path for a root at a
+/// filesystem's top level.
 pub fn display_name(root: &Path) -> String {
-    root.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
+    let name = match has_extension(root) {
+        true => root.file_stem(),
+        false => root.file_name(),
+    };
+    name.map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| root.to_string_lossy().into_owned())
 }
 
@@ -857,6 +929,30 @@ mod tests {
         assert_eq!(library_of(&dir.join("Plain")), dir.join("Plain"));
     }
 
+    /// An encrypted library made today: its volume, its unlock file and the
+    /// folder the volume is attached at, all inside the `.datalib` folder.
+    #[test]
+    fn an_encrypted_library_goes_in_a_folder_with_the_extension() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let dir = libraries_dir(&home);
+        let secret = resolve_new("Secret", &home, &dir).unwrap();
+        assert_eq!(secret, dir.join("Secret.datalib"));
+        make_encrypted(&secret);
+        assert!(is_library(&secret));
+        assert_eq!(display_name(&secret), "Secret");
+        assert_eq!(server_root(&secret), secret.join("data"));
+        assert_eq!(library_of(&secret.join("data")), secret);
+        assert_eq!(resolve_new("Secret", &home, &dir), Some(secret.clone()));
+        assert_eq!(
+            paths(&libraries(
+                &tmp.path().join("none.json"),
+                std::slice::from_ref(&dir)
+            )),
+            vec![secret]
+        );
+    }
+
     /// Only both files make one: a folder holding a disk image of its own
     /// is somebody's, not a library.
     #[test]
@@ -887,6 +983,8 @@ mod tests {
             DEFAULT_NAME,
             "deleted, so offered again"
         );
+        make_root(&dir.join("Default.datalib"));
+        assert_eq!(suggested_name(&dir), "");
     }
 
     #[test]
@@ -894,19 +992,95 @@ mod tests {
         let home = Path::new("/Users/x");
         let dir = Path::new("/Users/x/Datalib");
         assert_eq!(resolve_new("  ", home, dir), None);
-        assert_eq!(resolve_new("Work", home, dir), Some(dir.join("Work")));
+        assert_eq!(
+            resolve_new("Work", home, dir),
+            Some(dir.join("Work.datalib"))
+        );
         assert_eq!(
             resolve_new(" Photo archive ", home, dir),
-            Some(dir.join("Photo archive"))
+            Some(dir.join("Photo archive.datalib"))
+        );
+        assert_eq!(
+            resolve_new("Work.datalib", home, dir),
+            Some(dir.join("Work.datalib")),
+            "typed with the extension, it gets no second one"
+        );
+        assert_eq!(
+            resolve_new("Work.Datalib", home, dir),
+            Some(dir.join("Work.Datalib"))
         );
         assert_eq!(
             resolve_new("~/Work/datalib", home, dir),
-            Some(home.join("Work/datalib"))
+            Some(home.join("Work/datalib.datalib"))
         );
         assert_eq!(resolve_new("~", home, dir), Some(home.to_path_buf()));
         assert_eq!(
             resolve_new("/Volumes/Archive/lib", home, dir),
-            Some(PathBuf::from("/Volumes/Archive/lib"))
+            Some(PathBuf::from("/Volumes/Archive/lib.datalib"))
+        );
+    }
+
+    /// A library made before the extension is found by the name it has,
+    /// not offered a second folder beside it.
+    #[test]
+    fn a_name_finds_a_library_made_without_the_extension() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let dir = libraries_dir(&home);
+        make_root(&dir.join("Work"));
+        assert_eq!(resolve_new("Work", &home, &dir), Some(dir.join("Work")));
+        assert_eq!(classify(&dir.join("Work")), Target::Library);
+        assert_eq!(
+            resolve_new("Play", &home, &dir),
+            Some(dir.join("Play.datalib"))
+        );
+        let elsewhere = tmp.path().join("old");
+        make_root(&elsewhere);
+        assert_eq!(
+            resolve_new(&elsewhere.to_string_lossy(), &home, &dir),
+            Some(elsewhere)
+        );
+    }
+
+    #[test]
+    fn create_elsewhere_puts_the_named_library_in_the_folder_picked() {
+        let picked = Path::new("/Volumes/Archive");
+        for (field, made) in [
+            ("", "Default.datalib"),
+            ("  ", "Default.datalib"),
+            ("~", "Default.datalib"),
+            ("Work", "Work.datalib"),
+            ("Work.datalib", "Work.datalib"),
+            ("~/Datalib/Photos", "Photos.datalib"),
+            ("/Users/x/Mail.datalib", "Mail.datalib"),
+        ] {
+            assert_eq!(library_in(picked, field), picked.join(made), "{field:?}");
+        }
+    }
+
+    /// A library opened from Finder: the open one only comes to the
+    /// front, however its path is spelled.
+    #[test]
+    fn opening_a_folder_from_another_app() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = tmp.path().join("Work.datalib");
+        make_root(&lib);
+        let other = tmp.path().join("Play.datalib");
+        std::fs::create_dir_all(&other).unwrap();
+        let file = tmp.path().join("notes.datalib");
+        std::fs::write(&file, "x").unwrap();
+
+        assert_eq!(opening(&lib, None), Opening::Open);
+        assert_eq!(opening(&lib, Some(&lib)), Opening::AlreadyOpen);
+        assert_eq!(
+            opening(&tmp.path().join(".").join("Work.datalib"), Some(&lib)),
+            Opening::AlreadyOpen
+        );
+        assert_eq!(opening(&other, Some(&lib)), Opening::Open);
+        assert_eq!(opening(&file, None), Opening::NotAFolder);
+        assert_eq!(
+            opening(&tmp.path().join("gone.datalib"), None),
+            Opening::NotAFolder
         );
     }
 
@@ -943,6 +1117,9 @@ mod tests {
     #[test]
     fn a_root_is_listed_under_its_folder_name() {
         assert_eq!(display_name(Path::new("/a/b/Work Library")), "Work Library");
+        assert_eq!(display_name(Path::new("/a/b/Work.datalib")), "Work");
+        assert_eq!(display_name(Path::new("/a/b/v1.2.datalib")), "v1.2");
+        assert_eq!(display_name(Path::new("/a/b/v1.2")), "v1.2");
         assert_eq!(display_name(Path::new("/")), "/");
     }
 

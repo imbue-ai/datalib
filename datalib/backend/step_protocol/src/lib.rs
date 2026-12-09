@@ -21,7 +21,7 @@ mod tree_version;
 mod tests;
 
 pub use emit::Emitter;
-pub use event::{Event, LogLevel};
+pub use event::{Event, FileSource, LogLevel, NeededFile};
 pub use invocation::{Invocation, InvocationError, ParamsError, Read, Verb};
 pub use outcome::{FailureKind, Outcome, Output, StoreBytes, CANCELLED_EXIT_CODE};
 pub use problems::{Covered, Problem};

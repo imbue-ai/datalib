@@ -127,7 +127,7 @@ fn render_one(
     let contact = &doc.contact;
 
     let photo = contact.photo.as_ref().and_then(photo_address);
-    let sections = render_markdown(profile, doc, photo.as_deref());
+    let sections = render_markdown(doc, photo.as_deref());
 
     let mut problems: Vec<ProblemRow> = doc
         .problems
@@ -157,10 +157,6 @@ fn render_one(
         text_hash_blake3: None,
         document_uuid: m_uuid.clone(),
         source_id: source_id.to_string(),
-        upstream_cursor: contact
-            .modified_at
-            .clone()
-            .or_else(|| contact.created_at.clone()),
         render_unit_key: Some(m_uuid.clone()),
         render_version: profile.render_version,
         rows: row.into_iter().collect(),
@@ -435,22 +431,16 @@ fn front(profile: &ContactRenderProfile, doc: &ContactDoc) -> Front {
         .text_if("modified_at", contact.modified_at.as_deref())
 }
 
-fn render_markdown(
-    profile: &ContactRenderProfile,
-    doc: &ContactDoc,
-    photo: Option<&str>,
-) -> Vec<Section> {
+fn render_markdown(doc: &ContactDoc, photo: Option<&str>) -> Vec<Section> {
     let m_uuid = &doc.doc_uuid;
     let contact = &doc.contact;
-    let frontmatter = Section::unkeyed(front(profile, doc).draw());
-
     // The page body — the head, the fields, a group's members — is the
     // one section the contact's grid row names.
     let mut out = String::with_capacity(1024);
     out.push_str(&head(doc, photo));
     out.push_str(&fields(contact));
     out.push_str(&members(doc));
-    vec![frontmatter, Section::keyed(m_uuid, out)]
+    vec![Section::keyed(m_uuid, out)]
 }
 
 /// The top of the page: the photo, the person as a chip (by a handle, else
@@ -842,12 +832,14 @@ mod tests {
 
     #[test]
     fn markdown_has_a_head_and_a_field_list() {
-        let sections = render_markdown(&mk_profile(), &mk_contact(), None);
-        assert_eq!(sections[0].uuid, None, "frontmatter belongs to no row");
+        let sections = render_markdown(&mk_contact(), None);
         assert_eq!(
-            sections[1].uuid.as_deref(),
-            Some(mk_contact().doc_uuid.as_str()),
-            "the body is the contact's section"
+            sections
+                .iter()
+                .map(|s| s.uuid.as_deref())
+                .collect::<Vec<_>>(),
+            [Some(mk_contact().doc_uuid.as_str())],
+            "the page is the contact's one section"
         );
         let md = join(&sections);
         assert!(
@@ -865,7 +857,12 @@ mod tests {
             md.contains("<p class=\"contact-role\">Captain | USS Enterprise · Starfleet</p>"),
             "{md}"
         );
-        assert!(md.contains("provider: linkedin"));
+        assert!(front(&mk_profile(), &mk_contact())
+            .facts()
+            .iter()
+            .any(|f| f.key == "provider"
+                && f.value
+                    == datalib_etl_render::front_matter::FrontValue::Plain("linkedin".into())));
     }
 
     /// The person leads the page as their chip, by the handle the grid's
@@ -878,7 +875,7 @@ mod tests {
             ContactHandle::phone(Some("cell".into()), "+1 202 555 0101"),
             ContactHandle::email(Some("work".into()), "jlp@enterprise.test"),
         ];
-        let md = join(&render_markdown(&mk_profile(), &doc, None));
+        let md = join(&render_markdown(&doc, None));
         assert!(
             md.contains(
                 "# [Jean-Luc Picard](mailto:jlp@enterprise.test \"Jean-Luc Picard <jlp@enterprise.test>\")"
@@ -896,7 +893,7 @@ mod tests {
         doc.contact.handles = vec![ContactHandle::of(
             Handle::facebook_name("Jean-Luc Picard").unwrap(),
         )];
-        let md = join(&render_markdown(&mk_profile(), &doc, None));
+        let md = join(&render_markdown(&doc, None));
         assert!(
             md.contains("# [Jean-Luc Picard](datalib:handle/facebook/name/Jean-Luc%20Picard "),
             "{md}"
@@ -921,15 +918,8 @@ mod tests {
         contact.contact.details = vec![Detail::new(MARKUP, MARKUP)];
         contact.contact.note = Some("# not a heading\n\n| not a cell".to_string());
         contact.contact.photo = Some(Photo::Url("https://e.invalid/a\"b.png".to_string()));
-        let md = join(&render_markdown(
-            &mk_profile(),
-            &contact,
-            Some("blobs/p.png"),
-        ));
-        let (_, body) = md
-            .split_once("---\n\n")
-            .expect("front matter, then the body");
-        assert!(!body.contains("<script>"), "{md}");
+        let md = join(&render_markdown(&contact, Some("blobs/p.png")));
+        assert!(!md.contains("<script>"), "{md}");
         assert!(
             md.contains("![&lt;script&gt;x&lt;/script&gt; &amp; co\\]](blobs/p.png)"),
             "{md}"
@@ -956,7 +946,7 @@ mod tests {
             md.contains("<dd><a href=\"https://e.invalid/a&quot;b.png\">https://e.invalid/a\"b.png</a></dd>"),
             "{md}"
         );
-        let fields = body
+        let fields = md
             .split_once("<dl class=\"contact-fields\">")
             .and_then(|(_, rest)| rest.split_once("</dl>"))
             .map(|(dl, _)| dl)
@@ -1165,7 +1155,7 @@ mod tests {
         doc.contact.names = vec!["Kalita".into()];
         doc.contact.handles = vec![ContactHandle::phone(None, "(555) 010-1234")];
         let heading = |doc: &ContactDoc| {
-            let md = join(&render_markdown(&mk_profile(), doc, None));
+            let md = join(&render_markdown(doc, None));
             let line = md.lines().find(|l| l.starts_with("# ")).unwrap();
             line.to_string()
         };
@@ -1188,7 +1178,7 @@ mod tests {
         let mut doc = mk_contact();
         doc.contact.members = vec!["Will Riker".into(), "Q".into()];
         doc.member_handles = vec![Handle::email("riker@enterprise.org"), None];
-        let md = join(&render_markdown(&mk_profile(), &doc, None));
+        let md = join(&render_markdown(&doc, None));
         assert!(
             md.contains(
                 "## Members\n\n\

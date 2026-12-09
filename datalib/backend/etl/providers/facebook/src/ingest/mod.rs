@@ -427,7 +427,7 @@ async fn store_media(
     now: &IsoOffsetTimestamp,
     summary: &mut FetchSummary,
 ) -> Result<()> {
-    let mut known = load_blake3_index(db.pool(), MediaBlobRow::TABLE, MediaBlobRow::REF_COLUMN)
+    let mut known = load_blake3_index::<MediaBlobRow>(db.pool())
         .await
         .context("load media_blobs index")?;
     let mut acc = CasEdgeAccumulator::new();
@@ -503,7 +503,7 @@ async fn flush_media(
     acc.flush(db.pool(), cas, now, |owning, uri, blake3| MediaBlobRow {
         id: MediaBlobRow::pk_recipe(owning, uri),
         owner_id: owning.to_string(),
-        uri: uri.to_string(),
+        name: uri.to_string(),
         blake3: blake3.map(str::to_string),
     })
     .await

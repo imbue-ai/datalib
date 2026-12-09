@@ -184,7 +184,7 @@ fn stores() -> Vec<(&'static str, Vec<String>)> {
             "unified_grid_and_search_index/grid",
             portable(&[
                 datalib_schema::datalib_nodes::DDL,
-                datalib_schema::documents::DDL,
+                datalib_schema::node_renders::DDL,
                 datalib_schema::edges::DDL,
                 datalib_schema::problems::DDL,
                 datalib_schema::source_cursors::DDL,

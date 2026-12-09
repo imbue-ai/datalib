@@ -256,7 +256,8 @@ What that means for Datalib today:
   holds an encrypted disk image, and every copy of it, in a backup or a
   cloud folder, is unreadable without its key. You are shown a recovery
   key once; keep it, since it is what opens the library on another Mac
-  (double-click `library.sparsebundle` in Finder and type it). On this
+  (in Finder, Control-click the library, choose **Show Package
+  Contents**, double-click `library.sparsebundle` and type it). On this
   Mac, opening the library asks for your fingerprint or your login
   password. **While it is open, it protects nothing:** the library is
   then an ordinary folder to every program running as you. Closing
@@ -642,8 +643,8 @@ faster.
   the SQL store at `<data_root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`,
   then each source's words into the keyword search beside them.
 - An `embed` step per source: the embeddings of that source's part of
-  search, which let a search match on meaning. The first `embed`
-  downloads its model (about 310 MB) once. **The first embed is slow**
+  search, which let a search match on meaning. Before the first
+  `embed` runs, Datalib downloads its model (about 310 MB) once. **The first embed is slow**
   on a CPU, roughly 5–10 minutes per thousand chunks. It is resumable,
   so Ctrl-C and re-run is safe, and one source's `embed` can be turned
   off with the switch on its row of the Manage tab without touching

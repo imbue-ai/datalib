@@ -29,7 +29,7 @@ use datalib_sql::test_sql;
 /// than one that was not. What the MR sidecar holds is compared on its
 /// own: the next run decides what to fetch from it.
 const TABLES: &[&str] = &[
-    "self_identity",
+    "account",
     "merge_requests",
     "discussions",
     "listed_change_requests",

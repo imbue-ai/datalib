@@ -335,11 +335,97 @@ pub struct RecordProblem {
     pub severity: datalib_problems::Severity,
 }
 
-/// The sweep key's prefix of a per-record row: every row
-/// [`report_records`] writes, and only those, so a run's report
-/// replaces the last one's whole and a record that fetches this time
-/// stops being a problem.
-pub const RECORD_PREFIX: &str = "record:";
+/// The `scope_key` of a problem about one record, whoever reports it:
+/// the raw table and the record's id in it, `<table>:<id>`.
+pub fn record_key(table: &str, id: &str) -> String {
+    format!("{table}:{id}")
+}
+
+/// Delete the fetch problem keyed `key`, returning it so the row that
+/// replaces it can keep its stamps ([`write_fetch_problem`]).
+pub async fn take_fetch_problem(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    key: &str,
+) -> anyhow::Result<Option<datalib_problems::ProblemRow>> {
+    use anyhow::Context as _;
+    use datalib_problems::{ProblemRow, ScopeKind, Stage};
+    let earlier = sql!(
+        "etl.download_problems.find_fetch_problem",
+        "SELECT * FROM problems INDEXED BY problems_by_scope \
+         WHERE scope_kind = ? AND scope_key = ? AND stage = ?"
+    )
+    .query()
+    .bind(ScopeKind::Entity.as_str())
+    .bind(key)
+    .bind(Stage::Fetch.as_str())
+    .fetch_optional(&mut **tx)
+    .await
+    .with_context(|| format!("read the fetch problem of {key}"))?
+    .map(|r| ProblemRow::from_row(&r))
+    .transpose()?;
+    sql!(
+        "etl.download_problems.delete_fetch_problem",
+        "DELETE FROM problems INDEXED BY problems_by_scope \
+         WHERE scope_kind = ? AND scope_key = ? AND stage = ?"
+    )
+    .query()
+    .bind(ScopeKind::Entity.as_str())
+    .bind(key)
+    .bind(Stage::Fetch.as_str())
+    .execute(&mut **tx)
+    .await
+    .with_context(|| format!("clear the fetch problem of {key}"))?;
+    Ok(earlier)
+}
+
+/// Write the fetch problem keyed `key`, stamped against the row
+/// [`take_fetch_problem`] took from under it.
+pub async fn write_fetch_problem(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    key: &str,
+    (outcome, problem): (datalib_problems::Outcome, datalib_problems::Problem),
+    earlier: Option<&datalib_problems::ProblemRow>,
+    now: &datalib_time::IsoOffsetTimestamp,
+) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+    use datalib_problems::{ProblemRow, Scope, Stage};
+    use datalib_table::BulkUpsertable as _;
+    let (now, tz_offset) = now.to_utc_and_offset();
+    let row = ProblemRow::new(
+        datalib_problems::step_source(),
+        Stage::Fetch,
+        Scope::Entity(key),
+        None,
+        outcome,
+        problem,
+        None,
+    )
+    .stamped(earlier, &now, Some(&tz_offset));
+    let sql = Sql::dynamic(
+        sql_id!("etl.download_problems.insert_fetch_problem"),
+        crate::bulk::insert_sql::<ProblemRow>(),
+    );
+    // Audited: `sql` is built from `ProblemRow`'s associated consts,
+    // never from row data; all values bound.
+    row.bind_into(sql.query())
+        .execute(&mut **tx)
+        .await
+        .with_context(|| format!("record the fetch problem of {key}"))?;
+    if row.is_news(earlier) {
+        datalib_problems::note_recorded([&row]);
+    }
+    Ok(())
+}
+
+/// What became of a record a download did not get: still in the mirror
+/// as an earlier fetch left it, or not in the mirror at all.
+pub fn not_fetched_outcome(held_before: bool) -> datalib_problems::Outcome {
+    if held_before {
+        datalib_problems::Outcome::Ok
+    } else {
+        datalib_problems::Outcome::Dropped
+    }
+}
 
 impl RecordProblem {
     pub fn new(table: &str, id: &str, detail: impl Into<String>) -> Self {
@@ -363,7 +449,7 @@ impl RecordProblem {
     }
 
     fn key(&self) -> String {
-        format!("{RECORD_PREFIX}{}:{}", self.table, self.id)
+        record_key(&self.table, &self.id)
     }
 }
 
@@ -434,13 +520,13 @@ pub(crate) fn run_prefixes() -> Vec<String> {
 }
 
 pub(crate) fn record_rows(problems: &[RecordProblem]) -> Vec<Row> {
-    use datalib_problems::{Outcome, Problem};
+    use datalib_problems::Problem;
     problems
         .iter()
         .map(|p| {
             (
                 p.key(),
-                Outcome::Dropped,
+                not_fetched_outcome(false),
                 Problem::explained(p.reason, None, &p.detail).severity(p.severity),
             )
         })
@@ -448,7 +534,7 @@ pub(crate) fn record_rows(problems: &[RecordProblem]) -> Vec<Row> {
 }
 
 pub(crate) fn record_prefix(table: &str) -> String {
-    format!("{RECORD_PREFIX}{table}:")
+    record_key(table, "")
 }
 
 pub(crate) fn skipped_rows(part: &str, skipped: &[SkippedRecord]) -> Vec<Row> {
@@ -483,9 +569,9 @@ pub(crate) fn silent_rows(silent: &[SilentEntry]) -> Vec<Row> {
         .collect()
 }
 
-/// What a download's row is about, in words, read off its sweep key:
-/// the listing, phase, configured entry or record it names. `None` for
-/// a key no download writes.
+/// What a download's row is about, in words, read off its key: the
+/// listing, phase, configured entry or record it names. `None` for a key
+/// no download writes.
 pub fn about(scope_key: &str) -> Option<String> {
     let listing = RunProblemKind::Listing.key_prefix();
     let phase = RunProblemKind::Phase.key_prefix();
@@ -502,15 +588,12 @@ pub fn about(scope_key: &str) -> Option<String> {
     if let Some(name) = scope_key.strip_prefix(SILENT_PREFIX) {
         return Some(format!("config entry {name}"));
     }
-    if let Some(rest) = scope_key.strip_prefix(RECORD_PREFIX) {
-        let (table, id) = rest.split_once(':')?;
-        return Some(format!("{table} record {id}"));
-    }
     if let Some(rest) = scope_key.strip_prefix(SKIPPED_PREFIX) {
         let (part, _) = rest.split_once(':')?;
         return Some(format!("an entry in {part}, skipped"));
     }
-    None
+    let (table, id) = scope_key.split_once(':')?;
+    Some(format!("{table} record {id}"))
 }
 
 pub(crate) const CONFIG_SWEEP: &str = CONFIG_PREFIX;
@@ -737,7 +820,7 @@ mod tests {
             detail: "nothing since Tuesday".into(),
         }]);
         assert_eq!(about(&silent[0].0).as_deref(), Some("config entry porch"));
-        assert_eq!(about("users:u1"), None, "not a download's key");
+        assert_eq!(about("render_store"), None, "not a download's key");
     }
 
     /// A refusal a run remembered and did not ask again is `info`,

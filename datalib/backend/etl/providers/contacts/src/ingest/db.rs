@@ -323,7 +323,7 @@ impl RawDb {
                 ),
                 sql!(
                     "contacts.upsert_contacts_in_tx.delete_contact_photos",
-                    "DELETE FROM contact_photos WHERE contact_id = ?"
+                    "DELETE FROM contact_photos WHERE owner_id = ?"
                 ),
             ] {
                 sql.query()
@@ -386,7 +386,7 @@ impl RawDb {
                 ),
                 sql!(
                     "contacts.delete_contact.delete_contact_photos",
-                    "DELETE FROM contact_photos WHERE contact_id = ?"
+                    "DELETE FROM contact_photos WHERE owner_id = ?"
                 ),
             ] {
                 sql.query()
@@ -446,7 +446,7 @@ impl RawDb {
                 ),
                 sql!(
                     "contacts.delete_contacts_by_uid.delete_contact_photos",
-                    "DELETE FROM contact_photos WHERE contact_id = ?"
+                    "DELETE FROM contact_photos WHERE owner_id = ?"
                 ),
             ] {
                 sql.query()
@@ -593,7 +593,7 @@ impl RawDb {
         let mut photos: HashMap<String, BTreeMap<usize, String>> = HashMap::new();
         for (contact_id, card, blake3) in sql!(
             "contacts.load_card_photos",
-            "SELECT contact_id, card, blake3 FROM contact_photos"
+            "SELECT owner_id, name, blake3 FROM contact_photos"
         )
         .query_as::<(String, i64, String)>()
         .fetch_all(&self.pool)
@@ -674,7 +674,7 @@ const ADDRESSBOOK_CATEGORIES: &str = "DELETE FROM contact_categories \
      INDEXED BY contact_categories_by_contact WHERE contact_id IN \
      (SELECT id FROM contacts INDEXED BY contacts_by_href WHERE addressbook_id = ?)";
 const ADDRESSBOOK_PHOTOS: &str = "DELETE FROM contact_photos \
-     INDEXED BY contact_photos_by_contact WHERE contact_id IN \
+     INDEXED BY contact_photos_by_owner_id WHERE owner_id IN \
      (SELECT id FROM contacts INDEXED BY contacts_by_href WHERE addressbook_id = ?)";
 
 #[cfg(test)]
@@ -979,7 +979,7 @@ mod tests {
     }
 
     async fn photos(db: &RawDb) -> Vec<(String, i64, String)> {
-        test_sql!("SELECT contact_id, card, blake3 FROM contact_photos ORDER BY id")
+        test_sql!("SELECT owner_id, name, blake3 FROM contact_photos ORDER BY id")
             .query_as()
             .fetch_all(db.pool())
             .await

@@ -148,17 +148,15 @@ pub const COWORK_EVENTS_OWNED_BY: OwnedBy<'static> = OwnedBy {
     column: "session_id",
 };
 
-/// `claude_attachments` — N:M edge between one conversation's
-/// attachment slot and a `cas_objects` blob, written with the
-/// conversation that names the file. `blake3` is null until the CAS
-/// write lands; an edge without bytes is what the attachment loop owes.
-/// Universal CAS-edge shape; see [`datalib_etl::blob_cas::CasEdgeRow`].
+/// `claude_attachments` — a file a conversation or a Cowork task
+/// (`owner_id`) names by its `file_uuid` (`name`), written with its
+/// owner. An edge without bytes is what the attachment loop owes.
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "claude_attachments")]
 pub struct ConversationAttachmentRow {
     pub id: String,
-    pub conversation_uuid: String,
-    pub file_uuid: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -171,8 +169,8 @@ pub struct ConversationAttachmentRow {
 #[cas_edge_row(table = "claude_remote_media")]
 pub struct ClaudeRemoteMediaRow {
     pub id: String,
-    pub conversation_uuid: String,
-    pub url: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -367,7 +365,7 @@ async fn held_into_the_sidecar(conn: &mut sqlx::SqliteConnection) -> anyhow::Res
     .await?;
     sql!("claude.migrate.insert_held_attachment_bookkeeping", "INSERT INTO claude_attachments_bookkeeping (id, attempt_count, fetched_at_utc, held_version) \
          SELECT a.id, 0, ?, b.held_version FROM claude_attachments a \
-         JOIN conversations_bookkeeping b ON b.id = a.conversation_uuid \
+         JOIN conversations_bookkeeping b ON b.id = a.owner_id \
          WHERE a.blake3 IS NOT NULL \
             OR a.id IN (SELECT substr(scope_key, length('claude_attachments:') + 1) FROM problems \
                         WHERE scope_kind = ? AND reason = ? AND scope_key LIKE 'claude_attachments:%') \

@@ -71,8 +71,7 @@ The `unified_grid_and_search_index` step (`build_grid_index` in
 `datalib/backend/etl/render/src/grid_index.rs`) copies the rows of
 those stores into the grid index. It asks each store for the `dolt_diff` between the
 commit the index last consumed (`source_cursors`) and the store's HEAD,
-applies each changed document's rows, and copies its `documents` row
-across. It reads and writes them a page of 500 documents at a time
+applies each changed document's rows. It reads and writes them a page of 500 documents at a time
 (`LOAD_PAGE`), each table's rows in a few multi-row statements
 (`grid_index::apply_page`), so a source read whole costs memory for one
 page, not for the source. The cursor keeps that commit's tree too, so when the store's
@@ -430,17 +429,20 @@ way only:
 
 1. **As a row of a document** (`RenderedDocument::rows`).
    `DatalibNodeBuilder::node` builds a row from a node, so where a row
-   sits and what finds it are written once. The document's record is its
-   `documents` row.
+   sits and what finds it are written once. A document is a node too:
+   exactly one of its rows says `is_document`, and that row's uuid is
+   the document's, or the render store refuses the document.
 2. **On its own** (`RenderCtx::emit_containers`, `emit_node`), for a node
-   in no document. Its record is its `node_renders` row, as a
-   document's is its `documents` row: which source and render unit made
-   it, under which version; and the provider, label and, on a diff
-   group's node, `diff_status` its row takes, which a document takes
-   from its own row. Only the render store keeps `node_renders`: the
-   index writes the node's row from it when it applies the node. Its
-   render unit removes it by not emitting it again, as a thread deleted
-   upstream goes.
+   in no document.
+
+Either way the render store keeps one `node_renders` row for the node,
+a document or not: which render unit made it and under which version,
+and for a document the hash of its text and its front matter. What the
+grid shows of it — its source, provider, label, `diff_status` — is on
+its own row and nowhere else. Only the render store keeps
+`node_renders`; the index keeps a node as its rows alone. A render unit
+removes a node by not emitting it again, as a thread deleted upstream
+goes.
 
 A document carries no copy of what is above it: its own row points at
 its parent, which is emitted on its own or is a document of its own (a
@@ -536,7 +538,7 @@ of it as plain text on one line (`PREVIEW_CHARS`), which is the grid's
 Contents cell; and
 `body_hash_blake3`, blake3 of the whole body, so a change past the
 preview still changes the row. (A document's own text, its sections end
-to end, has a hash of its own: `documents.text_hash_blake3`.) The body itself is not stored — the rendered
+to end, has a hash of its own: its `node_renders.text_hash_blake3`.) The body itself is not stored — the rendered
 markdown holds it, and the search index of that markdown is how free
 text finds it.
 

@@ -68,13 +68,13 @@ pub struct SmsCallRow {
 }
 
 /// `sms_attachments` — per-provider CAS edge for MMS part blobs.
-/// Owning entity: the message id. Ref: `{message_id}/{partname}`.
+/// `owner_id` is the message's id and `name` `{message_id}/{partname}`.
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "sms_attachments")]
 pub struct SmsAttachmentRow {
     pub id: String,
-    pub message_id: String,
-    pub ref_name: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 

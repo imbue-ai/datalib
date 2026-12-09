@@ -28,7 +28,7 @@ pub struct EdgeRow {
     /// src_anchor_uuid is set), so a click resolves back to the edge.
     #[col(sql = "VARCHAR(96)")]
     pub edge_uuid: String,
-    /// FK into `documents.document_uuid` — the rendered document the
+    /// The uuid of the rendered document the
     /// source anchor lives in. A re-render of that document replaces its
     /// edges, found by this column.
     #[col(sql = "VARCHAR(96)")]
@@ -40,7 +40,7 @@ pub struct EdgeRow {
     /// sub-section span the renderer wraps specifically for this edge).
     #[col(sql = "VARCHAR(96)")]
     pub src_anchor_uuid: Option<String>,
-    /// FK into `documents.document_uuid` — the rendered document the
+    /// The uuid of the rendered document the
     /// destination anchor lives in. Cross-document edges have dst != src;
     /// same-document edges (allowed) have dst == src.
     #[col(sql = "VARCHAR(96)")]

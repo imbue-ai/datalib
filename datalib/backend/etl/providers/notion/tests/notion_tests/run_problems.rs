@@ -624,6 +624,7 @@ async fn the_account_is_stored_and_not_hearing_it_is_one_row() {
     run(&tape, &store, &[BRIDGE]).await.unwrap();
     assert!(problems(&store).await.is_empty());
     let db = RawDb::open(&store).await.unwrap();
-    assert_eq!(db.load_self_identity().await.unwrap(), Some(me()));
+    let account = datalib_etl::account::load(db.pool()).await.unwrap();
+    assert_eq!(account.map(|(_, me)| me), Some(me()));
     db.close().await;
 }

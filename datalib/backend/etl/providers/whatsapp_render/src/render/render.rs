@@ -249,11 +249,11 @@ impl Pass<'_> {
 /// A row exists only for a file the scan actually saw, so a
 /// half-extracted `Media/` tree simply yields no bytes.
 const ATTACHMENTS_PROJECTION_SQL: &str = "
-    SELECT relative_path AS ref_id, blake3,
+    SELECT name AS ref_id, blake3,
            NULL AS content_type,
-           relative_path AS upstream_name
-      FROM wa_media_files INDEXED BY wa_media_files_by_relative_path
-     WHERE relative_path IN ({placeholders}) AND blake3 IS NOT NULL";
+           name AS upstream_name
+      FROM wa_media_files INDEXED BY wa_media_files_by_name
+     WHERE name IN ({placeholders}) AND blake3 IS NOT NULL";
 
 /// What changed between two commits, as chat JIDs: the ones HEAD still
 /// carries (re-render) and the ones it does not (gone upstream).
@@ -312,7 +312,7 @@ async fn changed_chats(pool: &sqlx::SqlitePool, from: &Pin, to: &Pin) -> Result<
     }
     // A media file arriving after its message (a `Media/` tree copied on a
     // later run) changes only the registry; find its messages by path.
-    let paths = diff_column::<String>(pool, "wa_media_files", "relative_path", from, to).await?;
+    let paths = diff_column::<String>(pool, "wa_media_files", "name", from, to).await?;
     for pin in [to, from] {
         message_rowids
             .extend(in_list::<String, i64>(pool, MESSAGE_BY_PATH_SQL, &paths, pin).await?);
@@ -754,7 +754,7 @@ mod tests {
                 (5, 'Media/WhatsApp Images/IMG-STARGAZER.jpg', 'image/jpeg')"
             ),
             test_sql!(
-                "INSERT INTO wa_media_files (id, folder, relative_path, blake3) VALUES \
+                "INSERT INTO wa_media_files (id, owner_id, name, blake3) VALUES \
                 ('Media/WhatsApp Images#Media/WhatsApp Images/IMG-STARGAZER.jpg', \
                  'Media/WhatsApp Images', 'Media/WhatsApp Images/IMG-STARGAZER.jpg', \
                  '5ea85bd0fc9b4b9c5ef4d8a1a7c2e3f405b6c7d8e9fa0b1c2d3e4f5a6b7c8d9e')"

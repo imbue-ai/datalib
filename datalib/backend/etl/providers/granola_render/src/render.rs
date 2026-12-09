@@ -13,7 +13,7 @@ use datalib_etl_chat_common::types::{
     RecipientRole, UpstreamRef,
 };
 use datalib_etl_chat_common::{render_paged, Layout, Page, PageEnd, PagedChats, TextFormat};
-use datalib_etl_granola::ingest::schema_raw::{ACCOUNT, ACCOUNT_ROW, MEETINGS, TRANSCRIPTS};
+use datalib_etl_granola::ingest::schema_raw::{ACCOUNT, MEETINGS, TRANSCRIPTS};
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::escape_md_block;
 use datalib_etl_render::inputs::Inputs;
@@ -181,7 +181,9 @@ pub fn build_chat(
     let inputs = Inputs::default();
     inputs.read(MEETINGS.table, &held.id);
     inputs.read(TRANSCRIPTS.table, &held.id);
-    inputs.read(ACCOUNT.table, ACCOUNT_ROW);
+    if let Some(account) = account {
+        inputs.read(ACCOUNT.table, account);
+    }
     Some(chat_of(source_id, account, &m, &turns, &inputs))
 }
 

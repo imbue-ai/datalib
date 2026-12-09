@@ -976,21 +976,6 @@ pub async fn prune_children(
     Ok(gone.len())
 }
 
-/// The account the store was synced as: its one `self_identity` row.
-pub async fn load_self_identity(pool: &SqlitePool) -> Result<Option<Value>> {
-    let row = sql!(
-        "etl.forge_ingest_common.read_self_identity",
-        "SELECT id, json(payload) AS payload FROM self_identity \
-         WHERE payload IS NOT NULL ORDER BY id LIMIT 1"
-    )
-    .query()
-    .fetch_optional(pool)
-    .await
-    .context("select self_identity")?;
-    let Some(row) = row else { return Ok(None) };
-    row_payload(&row).map(Some).context("self_identity")
-}
-
 /// A loaded row's `payload` column, parsed. Every query that loads one
 /// keeps only rows with a payload, so a `NULL` here, like a payload that
 /// does not parse, is an error naming the row's `id`.
@@ -1276,38 +1261,21 @@ mod tests {
     const UNPARSEABLE: &str = r#"{"login": "picard", "warp": 1e999}"#;
 
     /// A stored payload that would not parse read as no row at all, so
-    /// the forge renders lost the record and the self identity without
-    /// a word.
+    /// the forge renders lost the record without a word.
     #[tokio::test]
     async fn a_payload_that_does_not_parse_is_an_error_not_a_missing_row() {
         let d = tempfile::tempdir().unwrap();
-        let ddl =
-            ["CREATE TABLE IF NOT EXISTS self_identity (id TEXT PRIMARY KEY, payload TEXT NULL)"];
+        let ddl = ["CREATE TABLE IF NOT EXISTS t (id TEXT PRIMARY KEY, payload TEXT NULL)"];
         let pool = datalib_etl::doltlite_raw::open(&d.path().join("f.doltlite_db"), &ddl)
             .await
             .unwrap();
-        test_sql!("INSERT INTO self_identity (id, payload) VALUES ('me', ?)")
-            .query()
-            .bind(r#"{"login": "picard"}"#)
-            .execute(&pool)
-            .await
-            .unwrap();
-        let me = load_self_identity(&pool)
-            .await
-            .unwrap()
-            .expect("a parsed self");
-        assert_eq!(me["login"], "picard");
-
-        test_sql!("UPDATE self_identity SET payload = ?")
+        test_sql!("INSERT INTO t (id, payload) VALUES ('r1', ?)")
             .query()
             .bind(UNPARSEABLE)
             .execute(&pool)
             .await
             .unwrap();
-        let err = load_self_identity(&pool).await.unwrap_err();
-        assert!(format!("{err:#}").contains("row me"), "{err:#}");
-
-        let row = test_sql!("SELECT id, json(payload) AS payload FROM self_identity")
+        let row = test_sql!("SELECT id, json(payload) AS payload FROM t")
             .query()
             .fetch_one(&pool)
             .await

@@ -213,6 +213,16 @@ export DATALIB_HTTP_BIN="$BACKEND_BIN_RUNFILE"
 MATERIALIZE_RUNFILE="$(need_runfile "${DATALIB_TEST_E2E_MATERIALIZE_RLOC:-}" -x)"
 export DATALIB_TEST_E2E_MATERIALIZE_TNG_ROOT="$MATERIALIZE_RUNFILE"
 
+# The models folder every backend's search by meaning loads the embedding
+# model from: the model linked in at the `<repo>/<revision>/<file>` its
+# runfiles path ends with. Writable, because verifying the model writes a
+# stamp beside it.
+EMBED_MODEL_RUNFILE="$(need_runfile "${DATALIB_TEST_E2E_EMBED_MODEL_RLOC:-}" -f)"
+export DATALIB_MODELS_DIR="$DATALIB_TEST_E2E_RUN_DIR/models"
+EMBED_MODEL_AT="$DATALIB_MODELS_DIR/${DATALIB_TEST_E2E_EMBED_MODEL_RLOC#*/embedding_models/models/}"
+mkdir -p "$(dirname "$EMBED_MODEL_AT")"
+ln -s "$EMBED_MODEL_RUNFILE" "$EMBED_MODEL_AT"
+
 # Resolve the step host so the sync spec can name it as a step's
 # `command:`. The fixture data root is a temp dir with nothing on PATH,
 # so an absolute path is the only way a step can be spawned there —

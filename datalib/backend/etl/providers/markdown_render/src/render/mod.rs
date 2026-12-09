@@ -175,7 +175,7 @@ async fn forward_keys(
     }
     for row in db.attachments(&modified_images).await? {
         names.extend(link_spellings(name_in_key(&row.id)));
-        names.extend(link_spellings(name_in_key(&row.path)));
+        names.extend(link_spellings(name_in_key(&row.name)));
     }
     names.sort();
     names.dedup();

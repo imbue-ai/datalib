@@ -368,9 +368,9 @@ deletes nothing at all (§"When part of a scan fails").
 covers all three, the placeholder as a sparse file (a size and no
 blocks).
 
-A file over `max_bytes` is a `record:files:<path>` warning until it is read,
+A file over `max_bytes` is a `files:<path>` warning until it is read,
 whether or not an earlier scan stored it. A playlist over 16 MiB is not read as one, keeps
-the row it has, and is a `record:media_playlists:<path>` warning.
+the row it has, and is a `media_playlists:<path>` warning.
 
 ## Interrupting a scan
 
@@ -397,7 +397,7 @@ The scan goes on, and what it could not do is a `problems` row:
 
 - **An entry the walk could not read** is a `listing:files` row, and
   **that scan deletes nothing**; **a file the walk could not open** is
-  `record:files:<path>`, and stops no other deletion. Why, for
+  `files:<path>`, and stops no other deletion. Why, for
   every file-backed source:
   [`etl/files/README.md`](../../files/README.md#answering-did-it-change-for-a-file-backed-source).
   The next clean walk deletes what is really gone and clears the
@@ -405,8 +405,8 @@ The scan goes on, and what it could not do is a `problems` row:
   (`a_walk_with_errors_deletes_nothing`,
   `a_file_that_will_not_open_is_its_own_row_and_deletes_go_on`).
 - **A media file that would not open or parse** after the walk hashed it is
-  `record:media_files:<path>`, and **a playlist that would not read**
-  `record:media_playlists:<path>`; either keeps the rows an earlier scan
+  `media_files:<path>`, and **a playlist that would not read**
+  `media_playlists:<path>`; either keeps the rows an earlier scan
   wrote. An item that never identified is not in `media_items`, so every
   scan tries it again, and the row goes with the first that succeeds.
 

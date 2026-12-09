@@ -760,78 +760,42 @@ pub fn derive_cas_edge_row(input: TokenStream) -> TokenStream {
 
 fn expand_cas_edge_row(input: DeriveInput) -> syn::Result<TokenStream2> {
     let struct_name = input.ident.clone();
-    let (table, owning_index) = parse_cas_edge_table_attr(&input.attrs, &struct_name)?;
+    let (table, owner_index) = parse_cas_edge_table_attr(&input.attrs, &struct_name)?;
     let fields = collect_named_fields(&input)?;
-    if fields.len() != 4 {
+    let shape = [
+        ("id", false),
+        ("owner_id", false),
+        ("name", false),
+        ("blake3", true),
+    ];
+    let wrong = fields.len() != shape.len()
+        || fields.iter().zip(shape).any(|(field, (name, nullable))| {
+            field.ident.as_ref().is_none_or(|i| i != name)
+                || if nullable {
+                    !is_option_string(&field.ty)
+                } else {
+                    !is_plain_string(&field.ty)
+                }
+        });
+    if wrong {
         return Err(syn::Error::new_spanned(
             &struct_name,
-            "CasEdgeRow requires exactly 4 fields: id, <owning>, <ref>, blake3",
-        ));
-    }
-    let id_field = fields[0];
-    let owning_field = fields[1];
-    let ref_field = fields[2];
-    let blake3_field = fields[3];
-
-    // Field-name discipline: first must be `id`, last must be
-    // `blake3`. The middle two carry the column names.
-    let id_ident = id_field.ident.as_ref().expect("named field");
-    let blake3_ident = blake3_field.ident.as_ref().expect("named field");
-    if id_ident != "id" {
-        return Err(syn::Error::new_spanned(
-            id_field,
-            "CasEdgeRow's first field must be named `id`",
-        ));
-    }
-    if blake3_ident != "blake3" {
-        return Err(syn::Error::new_spanned(
-            blake3_field,
-            "CasEdgeRow's last field must be named `blake3`",
-        ));
-    }
-    if !is_plain_string(&id_field.ty) {
-        return Err(syn::Error::new_spanned(
-            &id_field.ty,
-            "CasEdgeRow's `id` field must be `String`",
-        ));
-    }
-    if !is_option_string(&blake3_field.ty) {
-        return Err(syn::Error::new_spanned(
-            &blake3_field.ty,
-            "CasEdgeRow's `blake3` field must be `Option<String>`",
-        ));
-    }
-    if !is_plain_string(&owning_field.ty) {
-        return Err(syn::Error::new_spanned(
-            &owning_field.ty,
-            "CasEdgeRow's owning-FK field must be `String`",
-        ));
-    }
-    if !is_plain_string(&ref_field.ty) {
-        return Err(syn::Error::new_spanned(
-            &ref_field.ty,
-            "CasEdgeRow's ref-id field must be `String`",
+            "CasEdgeRow requires exactly these fields, in this order: \
+             id: String, owner_id: String, name: String, blake3: Option<String>",
         ));
     }
 
-    let owning_ident = owning_field.ident.as_ref().expect("named field");
-    let ref_ident = ref_field.ident.as_ref().expect("named field");
-    let owning_name = owning_ident.to_string();
-    let ref_name = ref_ident.to_string();
-
-    let table_lit = LitStr::new(&table, proc_macro2::Span::call_site());
-    let owning_lit = LitStr::new(&owning_name, proc_macro2::Span::call_site());
-    let ref_lit = LitStr::new(&ref_name, proc_macro2::Span::call_site());
-    let by_ref_lit = LitStr::new(
-        &format!("{table}_by_{ref_name}"),
-        proc_macro2::Span::call_site(),
-    );
-    let by_owning = if owning_index {
-        let lit = LitStr::new(
-            &format!("{table}_by_{owning_name}"),
-            proc_macro2::Span::call_site(),
-        );
-        quote! { ::std::option::Option::Some(#lit) }
+    let lit = |s: &str| LitStr::new(s, proc_macro2::Span::call_site());
+    let table_lit = lit(&table);
+    let by_name = lit(&format!("{table}_by_name"));
+    let blob_projection = lit(&format!(
+        "SELECT name AS ref_id, blake3, NULL AS content_type, NULL AS upstream_name \
+         FROM {table} INDEXED BY {table}_by_name \
+         WHERE name IN ({{placeholders}}) AND blake3 IS NOT NULL"
+    ));
+    let by_owner_id = if owner_index {
+        let index = lit(&format!("{table}_by_owner_id"));
+        quote! { ::std::option::Option::Some(#index) }
     } else {
         quote! { ::std::option::Option::None }
     };
@@ -839,11 +803,11 @@ fn expand_cas_edge_row(input: DeriveInput) -> syn::Result<TokenStream2> {
     Ok(quote! {
         impl ::datalib_etl::bulk::BulkUpsertable for #struct_name {
             const TABLE: &'static str = #table_lit;
-            const TYPED_COLUMNS: &'static [&'static str] = &[#owning_lit, #ref_lit, "blake3"];
+            const TYPED_COLUMNS: &'static [&'static str] = &["owner_id", "name", "blake3"];
             const PAYLOAD_COLUMN: ::std::option::Option<&'static str> = ::std::option::Option::None;
 
             fn id(&self) -> &str {
-                &self.#id_ident
+                &self.id
             }
 
             fn bind_into<'q>(
@@ -858,23 +822,22 @@ fn expand_cas_edge_row(input: DeriveInput) -> syn::Result<TokenStream2> {
                 ::sqlx::Sqlite,
                 ::sqlx::sqlite::SqliteArguments,
             > {
-                q.bind(&self.#id_ident)
-                    .bind(&self.#owning_ident)
-                    .bind(&self.#ref_ident)
-                    .bind(self.#blake3_ident.as_deref())
+                q.bind(&self.id)
+                    .bind(&self.owner_id)
+                    .bind(&self.name)
+                    .bind(self.blake3.as_deref())
             }
         }
 
         impl ::datalib_etl::blob_cas::CasEdgeRow for #struct_name {
-            const OWNING_COLUMN: &'static str = #owning_lit;
-            const REF_COLUMN: &'static str = #ref_lit;
-            const BY_OWNING_INDEX: ::std::option::Option<&'static str> = #by_owning;
-            const BY_REF_INDEX: &'static str = #by_ref_lit;
+            const BY_OWNER_ID: ::std::option::Option<&'static str> = #by_owner_id;
+            const BY_NAME: &'static str = #by_name;
+            const BLOB_PROJECTION: &'static str = #blob_projection;
         }
     })
 }
 
-/// The table, and whether the owning column gets an index.
+/// The table, and whether `owner_id` gets an index.
 fn parse_cas_edge_table_attr(
     attrs: &[Attribute],
     struct_name: &Ident,
@@ -884,26 +847,26 @@ fn parse_cas_edge_table_attr(
             continue;
         }
         let mut table: Option<String> = None;
-        let mut owning_index = true;
+        let mut owner_index = true;
         attr.parse_nested_meta(|meta| {
             if meta.path.is_ident("table") {
                 let lit: LitStr = meta.value()?.parse()?;
                 table = Some(lit.value());
                 Ok(())
-            } else if meta.path.is_ident("owning_index") {
+            } else if meta.path.is_ident("owner_index") {
                 let lit: syn::LitBool = meta.value()?.parse()?;
-                owning_index = lit.value;
+                owner_index = lit.value;
                 Ok(())
             } else {
                 Err(meta.error(
-                    "unknown #[cas_edge_row(...)] key; supported keys: `table`, `owning_index`",
+                    "unknown #[cas_edge_row(...)] key; supported keys: `table`, `owner_index`",
                 ))
             }
         })?;
         let table = table.ok_or_else(|| {
             syn::Error::new_spanned(attr, "#[cas_edge_row(table = \"...\")] is required")
         })?;
-        return Ok((table, owning_index));
+        return Ok((table, owner_index));
     }
     Err(syn::Error::new_spanned(
         struct_name,
@@ -924,7 +887,7 @@ fn is_option_string(ty: &Type) -> bool {
 /// Derive the portable `CREATE TABLE` surface (`DDL` + `TABLES` +
 /// `COLUMNS` module consts) for a hand-written *presentation* row
 /// struct — the denormalized tables that back the grid / UI
-/// (`datalib_nodes`, `edges`, `documents`).
+/// (`datalib_nodes`, `edges`, `node_renders`).
 #[proc_macro_derive(PortableTable, attributes(portable_table, col, derived))]
 pub fn derive_portable_table(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);

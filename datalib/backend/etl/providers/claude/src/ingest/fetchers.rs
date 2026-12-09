@@ -326,7 +326,7 @@ impl Files<'_> {
     async fn one(&self, key: &str) -> Result<Outcome<Blob>, BatchError> {
         let ctx = self.0;
         let (Some(conv_uuid), Some((_, file_uuid))) = (
-            ConversationAttachmentRow::owning_id_of(key),
+            ConversationAttachmentRow::owner_id_of(key),
             key.rsplit_once('#'),
         ) else {
             return Ok(Outcome::Failed(format!("{key}: not an attachment key")));

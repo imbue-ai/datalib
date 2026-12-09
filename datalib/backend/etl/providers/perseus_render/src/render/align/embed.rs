@@ -1,39 +1,44 @@
 //! Ancient-Greek-BERT sentence embedder via candle-transformers.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use candle_core::{DType, Device, Tensor};
 use candle_nn::VarBuilder;
 use candle_transformers::models::bert::{BertModel, Config, DTYPE};
+use datalib_runtime::models::PinnedModel;
 use tokenizers::Tokenizer;
 
-/// HuggingFace model ID, pinned to one commit: `resolve/main/…` is a
-/// moving pointer, and a re-upload would change every alignment score
-/// without a diff anywhere in this tree.
-pub const MODEL_ID: &str = "pranaydeeps/Ancient-Greek-BERT";
-pub const MODEL_REVISION: &str = "5e3e29ece1d63029baa226f11105b1e8277c4f07";
+const REPO: &str = "pranaydeeps/Ancient-Greek-BERT";
+/// One commit: `resolve/main/…` is a moving pointer, and a re-upload
+/// would change every alignment score without a diff anywhere in this tree.
+const REVISION: &str = "5e3e29ece1d63029baa226f11105b1e8277c4f07";
 
-/// sha256 of each file at [`MODEL_REVISION`]: the weights' digest is
-/// HuggingFace's LFS oid for the blob (which is its sha256), the two
-/// small files were hashed after download. Checked on every load: a copy
-/// that hashes wrong is fetched again, and a fetch that hashes wrong is
-/// refused (`datalib_fetch::download_verified`).
-const PINNED_FILES: &[(&str, &str)] = &[
-    (
-        "config.json",
-        "257eaf6fc45aa72a3e0b19dc257d2557f37718524424eab217a83acb8a28bfeb",
-    ),
-    (
-        "tokenizer.json",
-        "67cf6361f5ffb48cc2068a82be13b63abbba1b7f84f226b1083257a7befe0a49",
-    ),
-    (
-        "model.safetensors",
-        "380c4da303a7a9fdac71c16f166d67633bcb258dfb0cf9c0a94e4af9bcdd0fc1",
-    ),
-];
+/// The model's three files. The weights' sha256 is HuggingFace's LFS oid
+/// for the blob; the two small files were hashed after download.
+const CONFIG: PinnedModel<'static> = PinnedModel {
+    repo: REPO,
+    revision: REVISION,
+    file: "config.json",
+    sha256: "257eaf6fc45aa72a3e0b19dc257d2557f37718524424eab217a83acb8a28bfeb",
+};
+const TOKENIZER: PinnedModel<'static> = PinnedModel {
+    repo: REPO,
+    revision: REVISION,
+    file: "tokenizer.json",
+    sha256: "67cf6361f5ffb48cc2068a82be13b63abbba1b7f84f226b1083257a7befe0a49",
+};
+const WEIGHTS: PinnedModel<'static> = PinnedModel {
+    repo: REPO,
+    revision: REVISION,
+    file: "model.safetensors",
+    sha256: "380c4da303a7a9fdac71c16f166d67633bcb258dfb0cf9c0a94e4af9bcdd0fc1",
+};
+
+/// Every file an alignment reads, which the render's `--prepare` names
+/// for the runner to put in place.
+pub const PINNED_FILES: [PinnedModel<'static>; 3] = [CONFIG, TOKENIZER, WEIGHTS];
 
 #[derive(Clone)]
 pub struct Embedder {
@@ -49,15 +54,7 @@ struct EmbedderInner {
 impl Embedder {
     pub async fn load() -> Result<Self> {
         let device = Device::Cpu;
-        let dir = model_dir()?;
-        let [config_path, tokenizer_path, weights_path] =
-            tokio::task::spawn_blocking(move || -> Result<[PathBuf; 3]> {
-                Ok([
-                    fetch(&dir, "config.json")?,
-                    fetch(&dir, "tokenizer.json")?,
-                    fetch(&dir, "model.safetensors")?,
-                ])
-            })
+        let [config_path, tokenizer_path, weights_path] = tokio::task::spawn_blocking(provision)
             .await
             .context("join the model fetch")??;
 
@@ -117,27 +114,14 @@ impl Embedder {
     }
 }
 
-/// `models/<MODEL_ID>/<MODEL_REVISION>/` in the machine cache, shared by
-/// every data root on this host.
-fn model_dir() -> Result<PathBuf> {
-    let cache = datalib_runtime::cache::cache_dir()
-        .context("neither $XDG_CACHE_HOME nor $HOME is set: nowhere to keep the model")?;
-    Ok(cache.join("models").join(MODEL_ID).join(MODEL_REVISION))
-}
-
-fn fetch(dir: &Path, file: &str) -> Result<PathBuf> {
-    let want = PINNED_FILES
-        .iter()
-        .find(|(name, _)| *name == file)
-        .map(|(_, sha)| *sha)
-        .with_context(|| format!("{file} has no pinned sha256"))?;
-    let path = dir.join(file);
-    if path.is_file() && datalib_fetch::sha256_file(&path)? == want {
-        return Ok(path);
-    }
-    std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
-    let url = format!("https://huggingface.co/{MODEL_ID}/resolve/{MODEL_REVISION}/{file}");
-    datalib_fetch::download_verified("[perseus-model]", &url, want, &path)
-        .with_context(|| format!("fetch {MODEL_ID}@{MODEL_REVISION}/{file}"))?;
-    Ok(path)
+/// The model's files in the models folder every data root on this host
+/// shares, where the runner put them, sha256-verified.
+fn provision() -> Result<[PathBuf; 3]> {
+    let dir = datalib_embedding_models::models_dir()?;
+    let paths = datalib_embedding_models::find(&dir, &PINNED_FILES)
+        .with_context(|| format!("read {REPO}@{REVISION}"))?;
+    let [config, tokenizer, weights]: [PathBuf; 3] = paths
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("find answers one path per file"))?;
+    Ok([config, tokenizer, weights])
 }

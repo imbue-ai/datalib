@@ -138,7 +138,7 @@ async fn renders_a_page_with_one_plot_per_quantity_then_skips_until_data_lands()
         3
     );
 
-    let md = join(&doc.sections);
+    let md = doc.markdown();
 
     // One chart per quantity present in the store, and the cumulative
     // meter on a chart of its own so it doesn't flatten per-sample
@@ -201,7 +201,7 @@ async fn renders_a_page_with_one_plot_per_quantity_then_skips_until_data_lands()
     assert_eq!(cursor_2.as_deref(), Some(cursor.as_str()));
     assert_eq!(emitted.len(), 1);
     assert_eq!(
-        join(&emitted[0].sections),
+        emitted[0].markdown(),
         md_1,
         "an unchanged store must render the same page, so the store records no change"
     );

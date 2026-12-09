@@ -55,7 +55,7 @@ impl SourceRender for ClaudeRender {
         let conversation = if table == ConversationRow::TABLE || table == CoworkSessionRow::TABLE {
             id
         } else if table == ConversationAttachmentRow::TABLE {
-            ConversationAttachmentRow::owning_id_of(id)?
+            ConversationAttachmentRow::owner_id_of(id)?
         } else {
             return None;
         };

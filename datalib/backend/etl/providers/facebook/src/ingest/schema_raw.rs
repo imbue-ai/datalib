@@ -42,15 +42,15 @@ pub const LADDER: &[Migration] = &[Migration {
     apply: |conn| Box::pin(super::migrate::messenger_tables(conn)),
 }];
 
-/// `media_blobs` — the CAS edge from a record to each media file it
-/// references by `uri`. Owning entity: the record's row id. Ref: the
-/// export-relative `uri` exactly as the JSON spells it.
+/// `media_blobs` — the CAS edge from a record (`owner_id`, its row id)
+/// to each media file it references, named by the export-relative `uri`
+/// exactly as the JSON spells it (`name`).
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "media_blobs")]
 pub struct MediaBlobRow {
     pub id: String,
     pub owner_id: String,
-    pub uri: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 

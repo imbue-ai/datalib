@@ -1,7 +1,7 @@
 //! Content-addressable blob store + per-render-unit attachment bundle.
 //!
 //! Bytes live once in `cas_objects`, keyed by blake3; each provider declares
-//! its own `(owning_id, ref_id, blake3)` edge table. Download fills a bundle,
+//! its own `(owner_id, name, blake3)` edge table. Download fills a bundle,
 //! parse loads every document's bundle in one pass, and render consumes an
 //! already-loaded bag of bytes. See the crate README.
 //!
@@ -1106,45 +1106,33 @@ impl BlobCas {
 
 // Per-provider CAS-edge tables — shared shape
 
-/// The shape every per-provider CAS edge table follows. One row per
-/// `(owning_id, ref_id)` pair, recording the CAS `blake3` for the
-/// bytes that the upstream's `ref_id` resolved to.
-/// One CAS edge table: the edge and the ref column of a key in the blob
-/// store's `refs`.
+/// One blob edge table of a raw store, by name. Every edge table has the
+/// columns `id`, `owner_id`, `name` and `blake3` ([`CasEdgeRow`]), and
+/// its `name` is a key in the blob store's `refs`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edge {
     pub table: String,
-    pub ref_column: String,
 }
 
-/// Every CAS edge table of the raw store `raw`. Each is made by
-/// [`CasEdgeRow::all_ddl`], which gives it one shape: four columns, `id`,
-/// the owning record, the ref and `blake3`, the check that `blake3` is a
-/// hash, and an index `<table>_by_<ref>` over the ref. The check is what
-/// only that DDL writes: Garmin's `garmin_activity_files` has the columns
-/// and the index, over a `file_kind` every activity shares, and is no
-/// edge. That shape is what names one, so no source lists its own.
+/// Every blob edge table of the raw store `raw`: each table whose DDL
+/// carries the check [`CasEdgeRow::ddl`] gives `blake3` and that has the
+/// index `<table>_by_name`. Garmin's `garmin_*_files` have an edge's
+/// columns over a `name` every activity shares, and an older store's
+/// carry the check too, but no such index, so they are no edge.
 pub async fn edges_of(raw: &SqlitePool) -> Result<Vec<Edge>> {
-    let found: Vec<(String, String)> = sql!(
+    let found: Vec<String> = sql!(
         "etl.blob_cas.list_edge_tables",
-        "SELECT m.name, c.name FROM sqlite_master m, pragma_table_info(m.name) c
-          WHERE m.type = 'table' AND c.cid = 2
-            AND m.sql LIKE '%blake3 IS NULL OR length(blake3) = 64%'
-            AND (SELECT count(*) FROM pragma_table_info(m.name)) = 4
-            AND (SELECT name FROM pragma_table_info(m.name) WHERE cid = 0) = 'id'
-            AND (SELECT name FROM pragma_table_info(m.name) WHERE cid = 3) = 'blake3'
+        "SELECT m.name FROM sqlite_master m
+          WHERE m.type = 'table' AND m.sql LIKE '%blake3 IS NULL OR length(blake3) = 64%'
             AND EXISTS (SELECT 1 FROM sqlite_master i
-                         WHERE i.type = 'index' AND i.name = m.name || '_by_' || c.name)
+                         WHERE i.type = 'index' AND i.name = m.name || '_by_name')
           ORDER BY m.name"
     )
-    .query_as()
+    .query_scalar()
     .fetch_all(raw)
     .await
     .context("find the store's CAS edge tables")?;
-    Ok(found
-        .into_iter()
-        .map(|(table, ref_column)| Edge { table, ref_column })
-        .collect())
+    Ok(found.into_iter().map(|table| Edge { table }).collect())
 }
 
 /// Pairs per statement, and per page of a full read: one bound JSON
@@ -1192,15 +1180,14 @@ pub async fn sync_refs(
                 moved += drop_unnamed_refs(raw, cas, edge).await?;
             }
             Since::Between { from, to } => {
-                // Audited: the names are the store's own, read from its schema
+                // Audited: the table is the store's own, read from its schema
                 // by `edges_of`, and quoted.
                 let changed: Vec<(String, String)> = Sql::dynamic(
                     sql_id!("etl.blob_cas.list_changed_held_refs"),
                     format!(
-                        "SELECT {r}, to_blake3 FROM {t}
+                        "SELECT to_name, to_blake3 FROM {}
                           WHERE from_ref = ? AND to_ref = ? AND to_blake3 IS NOT NULL",
-                        r = quote_ident(&format!("to_{}", edge.ref_column)),
-                        t = quote_ident(&format!("dolt_diff_{}", edge.table))
+                        quote_ident(&format!("dolt_diff_{}", edge.table))
                     ),
                 )
                 .query_as()
@@ -1218,23 +1205,22 @@ pub async fn sync_refs(
     Ok(moved)
 }
 
-/// One page of `edge`'s held refs past `after`, in ref order, by the
-/// `(ref, blake3)` index every edge table has.
+/// One page of `edge`'s held names past `after`, in name order, by the
+/// `(name, blake3)` index every edge table has.
 async fn held_refs_after(
     raw: &SqlitePool,
     edge: &Edge,
     after: &str,
 ) -> Result<Vec<(String, String)>> {
-    // Audited: the names are the store's own, read from its schema by
+    // Audited: the table is the store's own, read from its schema by
     // `edges_of`, and quoted.
     Sql::dynamic(
         sql_id!("etl.blob_cas.list_held_refs_page"),
         format!(
-            "SELECT {r}, blake3 FROM {t} INDEXED BY {i}
-              WHERE {r} > ? AND blake3 IS NOT NULL ORDER BY {r} LIMIT ?",
-            r = quote_ident(&edge.ref_column),
+            "SELECT name, blake3 FROM {t} INDEXED BY {i}
+              WHERE name > ? AND blake3 IS NOT NULL ORDER BY name LIMIT ?",
             t = quote_ident(&edge.table),
-            i = quote_ident(&format!("{}_by_{}", edge.table, edge.ref_column)),
+            i = quote_ident(&format!("{}_by_name", edge.table)),
         ),
     )
     .query_as()
@@ -1253,15 +1239,14 @@ async fn drop_unnamed_refs(raw: &SqlitePool, cas: &SqlitePool, edge: &Edge) -> R
     let mut dropped = 0;
     let mut after = String::new();
     loop {
-        // Audited: the names are the store's own, read from its schema by
+        // Audited: the table is the store's own, read from its schema by
         // `edges_of`, and quoted.
         let named: Vec<String> = Sql::dynamic(
             sql_id!("etl.blob_cas.list_named_refs_page"),
             format!(
-                "SELECT DISTINCT {r} FROM {t} INDEXED BY {i} WHERE {r} > ? ORDER BY {r} LIMIT ?",
-                r = quote_ident(&edge.ref_column),
+                "SELECT DISTINCT name FROM {t} INDEXED BY {i} WHERE name > ? ORDER BY name LIMIT ?",
                 t = quote_ident(&edge.table),
-                i = quote_ident(&format!("{}_by_{}", edge.table, edge.ref_column)),
+                i = quote_ident(&format!("{}_by_name", edge.table)),
             ),
         )
         .query_scalar()
@@ -1361,124 +1346,91 @@ pub async fn forget(cas: &SqlitePool, unneeded: &[Unneeded]) -> Result<u64> {
     Ok(gone)
 }
 
+/// A blob edge table's row: `id`, `owner_id` (the row or folder that
+/// owns the file), `name` (the owner's name for the file, and its key in
+/// the blob store's `refs`) and `blake3`, NULL until the bytes are
+/// stored. `#[derive(CasEdgeRow)]` refuses any other fields.
 pub trait CasEdgeRow: crate::bulk::BulkUpsertable {
-    /// SQL column name carrying the owning-entity FK
-    /// (e.g. `conversation_id`, `message_uuid`, `chat_item_id`).
-    const OWNING_COLUMN: &'static str;
-    /// SQL column name carrying the upstream ref id
-    /// (e.g. `file_id`, `file_uuid`, `ref_id`).
-    const REF_COLUMN: &'static str;
-    /// `<table>_by_<owning column>`, or `None` for a table nothing looks
-    /// up by owner (`#[cas_edge_row(owning_index = false)]`).
-    const BY_OWNING_INDEX: Option<&'static str>;
-    /// `<table>_by_<ref column>`, which [`edges_of`] finds the table by.
-    const BY_REF_INDEX: &'static str;
-    /// The owning column and its index, for a prune or a delete by
-    /// owner. Naming it on a table with no owner index fails to build.
-    const OWNED_BY: crate::prune::OwnedBy<'static> = match Self::BY_OWNING_INDEX {
+    /// `<table>_by_owner_id`, or `None` for a table nothing looks up by
+    /// owner (`#[cas_edge_row(owner_index = false)]`).
+    const BY_OWNER_ID: Option<&'static str>;
+    /// `<table>_by_name`, over `(name, blake3)`.
+    const BY_NAME: &'static str;
+    /// What [`BlobBundle::load_many`] reads a batch of names' bytes
+    /// through, each bundle keyed by its name.
+    const BLOB_PROJECTION: &'static str;
+    /// `owner_id` and its index, for a prune or a delete by owner.
+    /// Naming it on a table with no owner index fails to build.
+    const OWNED_BY: crate::prune::OwnedBy<'static> = match Self::BY_OWNER_ID {
         Some(index) => crate::prune::OwnedBy {
             index,
-            column: Self::OWNING_COLUMN,
+            column: "owner_id",
         },
-        None => panic!("this edge table has no index on its owning column"),
+        None => panic!("this edge table has no index on owner_id"),
     };
 
-    /// `CREATE TABLE IF NOT EXISTS …` for this edge table. Same shape
-    /// for every provider — `id` PK, owning FK NOT NULL, ref NOT
-    /// NULL, blake3 nullable hex.
     fn ddl() -> String {
         format!(
-            "CREATE TABLE IF NOT EXISTS {table} (
-    id      TEXT PRIMARY KEY,
-    {owning} TEXT NOT NULL,
-    {ref_c}  TEXT NOT NULL,
-    blake3  TEXT NULL,
+            "CREATE TABLE IF NOT EXISTS {} (
+    id       TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    name     TEXT NOT NULL,
+    blake3   TEXT NULL,
     CHECK (blake3 IS NULL OR length(blake3) = 64)
 )",
-            table = Self::TABLE,
-            owning = Self::OWNING_COLUMN,
-            ref_c = Self::REF_COLUMN,
-        )
-    }
-
-    fn by_owning_index_ddl() -> Option<String> {
-        Self::BY_OWNING_INDEX.map(|index| {
-            format!(
-                "CREATE INDEX IF NOT EXISTS {index} ON {table}({owning})",
-                table = Self::TABLE,
-                owning = Self::OWNING_COLUMN,
-            )
-        })
-    }
-
-    /// Index on `(ref_column, blake3)` — supports the download's skip-check
-    /// "have we ever stored this ref's bytes" without a full scan.
-    fn by_ref_index_ddl() -> String {
-        format!(
-            "CREATE INDEX IF NOT EXISTS {index} ON {table}({ref_c}, blake3)",
-            index = Self::BY_REF_INDEX,
-            table = Self::TABLE,
-            ref_c = Self::REF_COLUMN,
+            Self::TABLE
         )
     }
 
     fn all_ddl() -> Vec<String> {
+        let table = Self::TABLE;
         let mut out = vec![Self::ddl()];
-        out.extend(Self::by_owning_index_ddl());
-        out.push(Self::by_ref_index_ddl());
+        out.extend(
+            Self::BY_OWNER_ID
+                .map(|index| format!("CREATE INDEX IF NOT EXISTS {index} ON {table}(owner_id)")),
+        );
+        out.push(format!(
+            "CREATE INDEX IF NOT EXISTS {} ON {table}(name, blake3)",
+            Self::BY_NAME
+        ));
         out
     }
 
-    /// Synthesized primary key recipe: `"{owning_id}#{ref_id}"`.
-    /// Universal across all four providers, so it lives here once.
-    fn pk_recipe(owning_id: &str, ref_id: &str) -> String {
-        format!("{owning_id}#{ref_id}")
+    /// The row's `id`: `"{owner_id}#{name}"`.
+    fn pk_recipe(owner_id: &str, name: &str) -> String {
+        format!("{owner_id}#{name}")
     }
 
-    /// The owning id back out of a [`pk_recipe`](Self::pk_recipe) key.
-    /// An owning id may hold `#` (Slack's does); a ref id must not.
-    fn owning_id_of(pk: &str) -> Option<&str> {
-        pk.rsplit_once('#').map(|(owning, _)| owning)
+    /// The owner back out of a [`pk_recipe`](Self::pk_recipe) key. An
+    /// owner may hold `#` (Slack's does); a name must not.
+    fn owner_id_of(pk: &str) -> Option<&str> {
+        pk.rsplit_once('#').map(|(owner, _)| owner)
     }
 }
 
-// Per-provider CAS-edge index loader
-
-/// Snapshot a per-provider CAS edge table as a `(ref_id → blake3)`
-/// in-memory map. Loaded once at the start of `fetch()` so the
-/// per-file "have we got these bytes yet?" check is a HashMap hit
-/// instead of a SQLite round trip per file.
-pub async fn load_blake3_index(
+/// Every name of the edge table `E` that holds its bytes, with their
+/// hash. Loaded once at the start of a download, so the per-file "have
+/// we got these bytes yet?" check is a map lookup.
+pub async fn load_blake3_index<E: CasEdgeRow>(
     pool: &SqlitePool,
-    table: &str,
-    ref_id_column: &str,
 ) -> Result<HashMap<String, String>> {
-    let sql = Sql::dynamic(
+    // Audited: the table and index are the derive's `&'static str`s.
+    let rows: Vec<(String, String)> = Sql::dynamic(
         sql_id!("etl.blob_cas.list_edge_hashes_by_ref"),
         format!(
-            "SELECT {ref_id_column} AS ref_id, blake3 FROM {table} \
-          WHERE blake3 IS NOT NULL"
+            "SELECT name, blake3 FROM {} INDEXED BY {} WHERE blake3 IS NOT NULL",
+            E::TABLE,
+            E::BY_NAME
         ),
-    );
-    // Audited for injection per sqlx 0.9's `SqlSafeStr` bound: `table` and
-    // `ref_id_column` are interpolated as bare identifiers, so they must stay
-    // literals. All three callers pass `&'static str` (claude/slack/chatgpt
-    // attachment tables); do not pass user input here.
-    let rows = sql
-        .query()
-        .fetch_all(pool)
-        .await
-        .with_context(|| format!("load_blake3_index {table}.{ref_id_column}"))?;
+    )
+    .query_as()
+    .fetch_all(pool)
+    .await
+    .with_context(|| format!("load the held names of {}", E::TABLE))?;
     let mut out: HashMap<String, String> = HashMap::with_capacity(rows.len());
-    for r in &rows {
-        let Ok(ref_id) = r.try_get::<String, _>("ref_id") else {
-            continue;
-        };
-        let Ok(blake3) = r.try_get::<String, _>("blake3") else {
-            continue;
-        };
-        if !ref_id.is_empty() && !blake3.is_empty() {
-            out.entry(ref_id).or_insert(blake3);
+    for (name, blake3) in rows {
+        if !name.is_empty() {
+            out.entry(name).or_insert(blake3);
         }
     }
     Ok(out)
@@ -2476,7 +2428,7 @@ mod tests {
     }
 
     /// What a seal publishes is a key: a store's edge tables are found by
-    /// their shape, and an edge that holds its bytes makes `(edge, ref)`
+    /// their check and their index, and an edge that holds its bytes makes `(edge, ref)`
     /// answer them through the blob store's own reader; one
     /// without bytes answers nothing; a second sync moves nothing, and
     /// bytes replaced under the same ref move the key.
@@ -2487,18 +2439,21 @@ mod tests {
             &dir.path().join("x.doltlite_db"),
             &[
                 "CREATE TABLE IF NOT EXISTS file_edges \
-               (id TEXT PRIMARY KEY, owner TEXT NOT NULL, file_id TEXT NOT NULL, blake3 TEXT NULL, \
+               (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, \
                CHECK (blake3 IS NULL OR length(blake3) = 64))",
-                "CREATE INDEX IF NOT EXISTS file_edges_by_file_id ON file_edges(file_id, blake3)",
+                "CREATE INDEX IF NOT EXISTS file_edges_by_name ON file_edges(name, blake3)",
             ],
         )
         .await
         .unwrap();
         for look_alike in [
             "CREATE TABLE not_an_edge (id TEXT PRIMARY KEY, a TEXT, b TEXT, blake3 TEXT)",
-            // Garmin's activity files: the columns and the index, no check.
-            "CREATE TABLE kinds (id TEXT PRIMARY KEY, owner TEXT, kind TEXT, blake3 TEXT)",
-            "CREATE INDEX kinds_by_kind ON kinds(kind, blake3)",
+            "CREATE TABLE kinds (id TEXT PRIMARY KEY, owner_id TEXT, name TEXT, blake3 TEXT)",
+            "CREATE INDEX kinds_by_name ON kinds(name, blake3)",
+            // An older store's Garmin activity files: the check, no index.
+            "CREATE TABLE activity_files (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, \
+             name TEXT NOT NULL, blake3 TEXT NULL, CHECK (blake3 IS NULL OR length(blake3) = 64))",
+            "CREATE INDEX activity_files_by_owner_id ON activity_files(owner_id)",
         ] {
             Sql::dynamic(test_sql_id!(), look_alike)
                 .query()
@@ -2510,16 +2465,15 @@ mod tests {
         assert_eq!(
             edges,
             [Edge {
-                table: "file_edges".into(),
-                ref_column: "file_id".into()
+                table: "file_edges".into()
             }],
-            "the edge table, by its shape, its check and its ref index; no look-alike"
+            "the edge table, by its check and its index; no look-alike"
         );
         let cas_path = dir.path().join(datalib_blob_store::BLOBS_DB);
         let cas = BlobCas::open(&cas_path).await.unwrap();
         let tea = cas.put(b"tea", Some("text/plain")).await.unwrap();
         for (id, file, blake3) in [("m1#F1", "F1", Some(&tea)), ("m2#F2", "F2", None)] {
-            test_sql!("INSERT INTO file_edges (id, owner, file_id, blake3) VALUES (?, 'm', ?, ?)")
+            test_sql!("INSERT INTO file_edges (id, owner_id, name, blake3) VALUES (?, 'm', ?, ?)")
                 .query()
                 .bind(id)
                 .bind(file)
@@ -2548,7 +2502,7 @@ mod tests {
         assert_eq!(read("F2").await.unwrap(), None);
 
         let coffee = cas.put(b"coffee", Some("text/plain")).await.unwrap();
-        test_sql!("UPDATE file_edges SET blake3 = ? WHERE file_id = 'F1'")
+        test_sql!("UPDATE file_edges SET blake3 = ? WHERE name = 'F1'")
             .query()
             .bind(&coffee)
             .execute(&raw)
@@ -2616,9 +2570,9 @@ mod tests {
             &dir.path().join("x.doltlite_db"),
             &[
                 "CREATE TABLE IF NOT EXISTS file_edges \
-               (id TEXT PRIMARY KEY, owner TEXT NOT NULL, file_id TEXT NOT NULL, blake3 TEXT NULL, \
+               (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, \
                CHECK (blake3 IS NULL OR length(blake3) = 64))",
-                "CREATE INDEX IF NOT EXISTS file_edges_by_file_id ON file_edges(file_id, blake3)",
+                "CREATE INDEX IF NOT EXISTS file_edges_by_name ON file_edges(name, blake3)",
             ],
         )
         .await
@@ -2628,7 +2582,7 @@ mod tests {
         let cas = BlobCas::open(&cas_path).await.unwrap();
         let tea = cas.put(b"tea", Some("text/plain")).await.unwrap();
         for (id, file) in [("m1#old", "old"), ("m2#kept", "kept"), ("m3#zz", "zz")] {
-            test_sql!("INSERT INTO file_edges (id, owner, file_id, blake3) VALUES (?, 'm', ?, ?)")
+            test_sql!("INSERT INTO file_edges (id, owner_id, name, blake3) VALUES (?, 'm', ?, ?)")
                 .query()
                 .bind(id)
                 .bind(file)
@@ -2647,8 +2601,8 @@ mod tests {
             .await
             .unwrap();
         for change in [
-            test_sql!("UPDATE file_edges SET id = 'm1#new', file_id = 'new' WHERE file_id = 'old'"),
-            test_sql!("DELETE FROM file_edges WHERE file_id = 'zz'"),
+            test_sql!("UPDATE file_edges SET id = 'm1#new', name = 'new' WHERE name = 'old'"),
+            test_sql!("DELETE FROM file_edges WHERE name = 'zz'"),
         ] {
             change.query().execute(&raw).await.unwrap();
         }

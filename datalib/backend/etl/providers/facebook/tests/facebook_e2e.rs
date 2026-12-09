@@ -6,10 +6,12 @@ use std::fs;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
+use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::progress::Progress;
 use datalib_etl_facebook::ingest::schema_raw::{
-    ALBUMS_TABLE, COMMENTS_TABLE, COMMENT_EDITS_TABLE, FRIENDS_TABLE, MESSENGER_MESSAGES_TABLE,
-    MESSENGER_THREADS_TABLE, POSTS_TABLE, POST_EDITS_TABLE, PROFILE_TABLE, REACTIONS_TABLE,
+    MediaBlobRow, ALBUMS_TABLE, COMMENTS_TABLE, COMMENT_EDITS_TABLE, FRIENDS_TABLE,
+    MESSENGER_MESSAGES_TABLE, MESSENGER_THREADS_TABLE, POSTS_TABLE, POST_EDITS_TABLE,
+    PROFILE_TABLE, REACTIONS_TABLE,
 };
 use datalib_etl_facebook::ingest::{self, db_path_for, FetchOptions, RawDb};
 use datalib_etl_facebook_render::ids;
@@ -253,7 +255,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
                     })
                 })
                 .unwrap_or_else(|| panic!("conversation {name} rendered"));
-            (d, join(&d.sections))
+            (d, d.markdown())
         };
         let (riker, md) = conversation("William Riker");
         assert!(
@@ -374,7 +376,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
         // A post on another page edited after it was posted says so.
         assert!(
             docs.iter()
-                .any(|d| join(&d.sections).contains("*Edited <time datetime=\"2369-")),
+                .any(|d| d.markdown().contains("*Edited <time datetime=\"2369-")),
             "the edited post carries its note"
         );
 
@@ -394,7 +396,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
             .any(|r| r.kind == "Facebook Post Version"));
         let gone = docs
             .iter()
-            .find(|d| join(&d.sections).contains("Away team to Risa"))
+            .find(|d| d.markdown().contains("Away team to Risa"))
             .expect("the edit of a deleted post is a post of its own");
         let md = join(&gone.sections);
         assert!(md.contains("a post the export no longer has"), "{md}");
@@ -540,7 +542,7 @@ async fn a_uri_through_a_link_in_the_export_stores_nothing() {
 
     e.sync().await;
 
-    let edges: Vec<Option<String>> = test_sql!("SELECT blake3 FROM media_blobs WHERE uri = ?")
+    let edges: Vec<Option<String>> = test_sql!("SELECT blake3 FROM media_blobs WHERE name = ?")
         .query_scalar()
         .bind(LEAK)
         .fetch_all(e.db.pool())
@@ -812,7 +814,7 @@ async fn a_file_named_again_after_a_flush_takes_the_key_its_bytes_went_in_under(
         "read once, not again after the flush: {s:?}"
     );
     let edges: Vec<(String, Option<String>)> =
-        test_sql!("SELECT owner_id, blake3 FROM media_blobs WHERE uri = ? ORDER BY owner_id")
+        test_sql!("SELECT owner_id, blake3 FROM media_blobs WHERE name = ? ORDER BY owner_id")
             .query_as()
             .bind(SHARED)
             .fetch_all(e.db.pool())
@@ -912,7 +914,7 @@ async fn messenger_conversations_land_as_threads_and_messages() {
     );
 
     // The photo's edge is owned by the message that sent it.
-    let owners: Vec<String> = test_sql!("SELECT owner_id FROM media_blobs WHERE uri = ?")
+    let owners: Vec<String> = test_sql!("SELECT owner_id FROM media_blobs WHERE name = ?")
         .query_scalar()
         .bind(RIKER_PHOTO)
         .fetch_all(e.db.pool())
@@ -933,7 +935,7 @@ async fn a_store_from_before_the_messenger_tables_is_migrated_on_open() {
 
     const OLD_TABLE: &str = "your_facebook_activity_messages_inbox_williamriker_1000000001_message";
     const OLD_ID: &str = "0b4e2f1a-0000-5000-8000-000000000001";
-    const KEPT_BLAKE3: &str = "the-bytes-an-earlier-run-stored";
+    const KEPT_BLAKE3: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("export");
     copy_tree(&fixture(), &root);
@@ -951,9 +953,7 @@ async fn a_store_from_before_the_messenger_tables_is_migrated_on_open() {
         let pool = dr::open(&path, &[]).await.unwrap();
         for ddl in [
             dr::wire_payload_table_ddl(OLD_TABLE, &[]),
-            "CREATE TABLE media_blobs (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, \
-             uri TEXT NOT NULL, blake3 TEXT NULL)"
-                .to_string(),
+            MediaBlobRow::ddl(),
             dr::bookkeeping_ddl_for("media_blobs"),
             datalib_etl_files::file_checkpoint::INGESTED_FILES_DDL.to_string(),
         ] {
@@ -974,7 +974,7 @@ async fn a_store_from_before_the_messenger_tables_is_migrated_on_open() {
         .execute(&pool)
         .await
         .unwrap();
-        test_sql!("INSERT INTO media_blobs (id, owner_id, uri, blake3) VALUES (?, ?, ?, ?)")
+        test_sql!("INSERT INTO media_blobs (id, owner_id, name, blake3) VALUES (?, ?, ?, ?)")
             .query()
             .bind(&old_edge)
             .bind(OLD_ID)
@@ -1055,7 +1055,7 @@ async fn a_store_from_before_the_messenger_tables_is_migrated_on_open() {
     .unwrap();
     assert_eq!(rows(&db, MESSENGER_MESSAGES_TABLE).await.len(), 25);
     let photo_edges: Vec<Option<String>> =
-        test_sql!("SELECT blake3 FROM media_blobs WHERE uri = ?")
+        test_sql!("SELECT blake3 FROM media_blobs WHERE name = ?")
             .query_scalar()
             .bind(RIKER_PHOTO)
             .fetch_all(db.pool())

@@ -17,6 +17,30 @@ crate::closed_set! {
     }
 }
 
+crate::closed_set! {
+    /// Where the runner downloads a [`NeededFile`] from.
+    pub enum FileSource {
+        /// `https://huggingface.co/<repo>/resolve/<revision>/<file>`.
+        Huggingface = "huggingface",
+    }
+}
+
+/// A file a step's runs read, which its `--prepare` names and the runner
+/// puts in place before each run (`step_protocol.md` §"Prepare"). It names
+/// a pin, never a URL or a path: the runner builds both from these fields.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NeededFile {
+    pub from: FileSource,
+    /// `<owner>/<name>`.
+    pub repo: String,
+    /// The commit, as 40 hex digits.
+    pub revision: String,
+    /// The file's path in the repo.
+    pub file: String,
+    /// Of the file's bytes, as 64 hex digits.
+    pub sha256: String,
+}
+
 /// One line a step prints while it runs, other than `problem`,
 /// `covered` and `outcome`, which have types of their own.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -76,6 +100,9 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         version: Option<String>,
     },
+    /// A file the step's runs read. Printed by `--prepare`, once per file;
+    /// the runner ignores it from a run.
+    NeedsFile(NeededFile),
 }
 
 impl Event {
@@ -89,6 +116,7 @@ impl Event {
         "hint",
         "checkpoint",
         "capabilities",
+        "needs_file",
     ];
 
     /// A `log` event with only a level and a message.

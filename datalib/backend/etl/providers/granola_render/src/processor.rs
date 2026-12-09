@@ -55,7 +55,7 @@ impl SourceRender for GranolaRender {
         else {
             return Ok("rendered".into());
         };
-        let mut unparsed = store.unparsed.clone();
+        let mut unparsed = Vec::new();
         let rendered = render_store(
             &store,
             ctx.name,

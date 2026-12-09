@@ -149,10 +149,10 @@ enforced. An install that ships what it runs says so by setting
 the URL it wanted and the switch, so a missing piece shows up as a
 failed step rather than as a download. The docker image sets it, and every
 child process is handed it (`datalib_env`). `DATALIB_MODELS_NO_FETCH`
-(`DATALIB_QMD_MODELS_NO_FETCH` is read as the same) is a narrower
-switch: the embedding models only, reported as missing
-rather than refused, for a test root that stages the one model it
-loads.
+is a narrower switch: the pinned models the runner downloads for a step
+and `datalib-step pull-models` downloads, reported as missing rather
+than refused, for a test root that stages the one model it loads. The
+runner then fails a run whose model is missing.
 
 ## The CUDA module
 

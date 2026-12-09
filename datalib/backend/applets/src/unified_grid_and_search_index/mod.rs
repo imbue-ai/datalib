@@ -40,7 +40,6 @@ mod sql;
 mod stored_text;
 pub(crate) mod warm;
 
-use body_pieces::body_pieces;
 use datalib_columns::Identity;
 use datalib_etl_render::indexed_markdown::{DocumentPage, PageAsk};
 use datalib_etl_render::section::Node;
@@ -134,9 +133,9 @@ pub fn search_once(root: PathBuf, p: SearchParams) -> Result<SearchResponse> {
         .context("build tokio runtime")?;
     rt.block_on(async move {
         let s = if embeds(&parse_query(p.q.as_deref().unwrap_or_default())) {
-            open_with_models_verified(root).await?
+            open_with_models_verified(root, datalib_embedding_models::models_dir()?).await?
         } else {
-            let models = models::ModelGate::new(&root);
+            let models = models::ModelGate::new(&root, datalib_embedding_models::models_dir());
             Index::open(root, models, ONE_SEARCH_DEADLINE).await?
         };
         Ok(answer_search(&s, p).await)
@@ -162,7 +161,7 @@ pub fn tree_once(root: PathBuf, contents: TreeContents) -> Result<String> {
         .build()
         .context("build tokio runtime")?;
     rt.block_on(async move {
-        let models = models::ModelGate::new(&root);
+        let models = models::ModelGate::new(&root, datalib_embedding_models::models_dir());
         let s = Index::open(root, models, ONE_SEARCH_DEADLINE).await?;
         let config = columns::Sources::read(&s.root);
         library_tree::text(&s, &config, contents).await
@@ -174,13 +173,13 @@ pub fn tree_once(root: PathBuf, contents: TreeContents) -> Result<String> {
 /// given a cold start's budget rather than a served request's.
 ///
 /// Nothing warms the model for a one-off search, so one that embeds its
-/// text waits for it here, however long a first download takes, rather
+/// text waits for it here, however long its first hash takes, rather
 /// than at the embedder's deadline. The tests open this way too, so they
 /// cannot drift from what the applet does: a test that built the gate
 /// itself and left it `Idle` would make its *first search* the thing that
 /// verified a 300 MB model inside `EMBED_DEADLINE`.
-async fn open_with_models_verified(root: PathBuf) -> Result<Index> {
-    let models = models::ModelGate::new(&root);
+async fn open_with_models_verified(root: PathBuf, models_dir: PathBuf) -> Result<Index> {
+    let models = models::ModelGate::new(&root, Ok(models_dir));
     let gate = models.clone();
     tokio::task::spawn_blocking(move || gate.provision_now())
         .await
@@ -219,9 +218,8 @@ pub fn serve(socket: PathBuf, params: &serde_json::Value) -> Result<()> {
         .build()
         .context("build tokio runtime")?;
     rt.block_on(async move {
-        // Warm the shared model cache before the first search rather
-        // than during it.
-        let models = models::ModelGate::new(&root);
+        // Warm the model before the first search rather than during it.
+        let models = models::ModelGate::new(&root, datalib_embedding_models::models_dir());
         models.warm();
         let state = Index::open(root, models.clone(), EMBED_DEADLINE).await?;
         tokio::spawn(warm::keep_warm(state.clone(), models, params));
@@ -430,7 +428,7 @@ impl SearchResponse {
 }
 
 /// Response shape for `/applet/unified_grid_and_search_index/doc/{document_uuid}`:
-/// the rendered markdown minus the YAML frontmatter, as one `body` or, asked
+/// the rendered markdown, which holds no front matter, as one `body` or, asked
 /// with `?pieces=true`, as the renderer's `pieces`, each message its own.
 /// Per-message scrolling uses the `<div id="m-{uuid}" data-section-uuid="…">`
 /// wrappers the renderer draws.
@@ -1174,7 +1172,8 @@ type Ranking = Vec<(String, results::Hit)>;
 ///
 /// A part that fails costs that part and says so, since the rest are still
 /// true matches and search by meaning has a model to wait for: the first
-/// launch downloads it. With nothing else to show, the failure is the answer.
+/// sync of a source searched by meaning downloads it. With nothing else to
+/// show, the failure is the answer.
 async fn fused_ranking(s: &Index, parsed: &ParsedQuery) -> Result<Answer, SearchFailure> {
     let (words, meaning) = tokio::join!(words_ranking(s, parsed), meaning_ranking(s, parsed));
     let mut failed: Option<SearchFailure> = None;
@@ -2151,7 +2150,6 @@ async fn document(
             .remove(&document)
             .map(|doc| DocumentPage {
                 sections: doc.sections,
-                from_top: true,
                 ..Default::default()
             })),
     }))
@@ -2168,7 +2166,7 @@ async fn document(
         // A picture's document is drawn by its applet, not from a page.
         _ if meta.image.is_some() => (Vec::new(), None, None),
         Some(page) => (
-            body_pieces(page.sections, page.from_top),
+            datalib_etl_render::section::nodes(page.sections),
             page.before,
             page.after,
         ),
@@ -2342,7 +2340,6 @@ mod tests {
             text_hash_blake3: None,
             document_uuid: row.uuid.clone(),
             source_id: source,
-            upstream_cursor: None,
             render_unit_key: None,
             render_version: 1,
             rows: vec![row],
@@ -2444,7 +2441,7 @@ mod tests {
         let uuid = "00000000-0000-4000-8000-0000000000d1";
         let class = || "msg msg--claude".to_string();
         let sections = vec![
-            Section::unkeyed("---\nname: \"Ten Forward\"\n---\n\n# Ten Forward\n\n".into()),
+            Section::unkeyed("# Ten Forward\n\n".into()),
             Section::fold_open("tool-group", "🛠 1 tool step"),
             Section::boxed(
                 "m1",
@@ -2454,15 +2451,14 @@ mod tests {
             Section::fold_close(),
             Section::boxed("m2", class(), "Make it so.\n\n"),
         ];
-        let body = datalib_etl_render::section::join(&sections)
-            .strip_prefix("---\nname: \"Ten Forward\"\n---\n")
-            .map(str::to_string);
+        let body = Some(datalib_etl_render::section::join(&sections));
         let mut doc = own_document(
             document_row(uuid, "2026-01-01T00:00:00Z", "Chat")
                 .build()
                 .unwrap(),
         );
         doc.sections = sections.clone();
+        doc.front = datalib_etl_render::front_matter::Front::new().name("name", "Ten Forward");
         render_and_index(root, vec![doc.clone()]).await;
 
         let s = index_over(root).await;
@@ -2478,7 +2474,7 @@ mod tests {
                 Node::Piece {
                     uuid: None,
                     class: None,
-                    md: "\n# Ten Forward\n\n".into()
+                    md: "# Ten Forward\n\n".into()
                 },
                 Node::Fold {
                     fold: "tool-group".into(),
@@ -2490,7 +2486,7 @@ mod tests {
                 },
                 boxed("m2", "Make it so.\n\n"),
             ],
-            "front matter dropped, a message what is inside its box, a fold around its pieces"
+            "no front matter, a message what is inside its box, a fold around its pieces"
         );
         let Json(whole) = document(
             State(s.clone()),
@@ -2499,15 +2495,12 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(
-            whole.body, body,
-            "the body is the document, front matter dropped"
-        );
+        assert_eq!(whole.body, body, "the body is the document");
         assert_eq!(Some(body_pieces::joined(&got)), body);
         assert_eq!(whole.pieces, None, "pieces only when asked");
 
         let mut since = doc.clone();
-        since.sections = vec![Section::unkeyed("---\n---\n\nrewritten since\n".into())];
+        since.sections = vec![Section::unkeyed("rewritten since\n".into())];
         let store = datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(
             &datalib_etl::layout::render_markdown_root(root, &doc.source_id),
         )
@@ -2528,7 +2521,7 @@ mod tests {
 
         render_and_index(root, vec![since]).await;
         let got = pieces_of(&s, uuid).await;
-        assert_eq!(body_pieces::joined(&got), "\nrewritten since\n");
+        assert_eq!(body_pieces::joined(&got), "rewritten since\n");
     }
 
     /// Agents and scripts were taught the route's first name, so
@@ -3659,7 +3652,7 @@ mod tests {
     pub(super) async fn index_over(root: &std::path::Path) -> Index {
         let mut s = Index::open(
             root.to_path_buf(),
-            models::ModelGate::new(root),
+            models::ModelGate::new(root, Ok(datalib_search_fixture::models_dir())),
             ONE_SEARCH_DEADLINE,
         )
         .await
@@ -3687,7 +3680,10 @@ mod tests {
                         .spawn(|| {
                             tokio::runtime::Runtime::new()
                                 .expect("a runtime to verify the model on")
-                                .block_on(open_with_models_verified(root.path().to_path_buf()))
+                                .block_on(open_with_models_verified(
+                                    root.path().to_path_buf(),
+                                    datalib_search_fixture::models_dir(),
+                                ))
                         })
                         .join()
                         .expect("verifying the model panicked")
@@ -3999,7 +3995,7 @@ mod tests {
     }
 
     /// A hit shows the words it matched; one that matched nothing readable
-    /// (front matter, markup) keeps the row's own opening words rather
+    /// (markup alone) keeps the row's own opening words rather
     /// than blanking the Contents cell.
     #[test]
     fn a_hit_shows_its_words_unless_it_has_none() {

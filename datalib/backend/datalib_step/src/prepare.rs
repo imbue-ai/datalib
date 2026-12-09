@@ -20,8 +20,15 @@ use datalib_store_meta::Meta;
 use crate::events::{Emitter, OutputClaim};
 use crate::function::Function;
 use crate::source::StepEnv;
+use crate::source_type::SourceType;
+use datalib_runtime::models::PinnedModel;
 
 pub async fn run(env: &StepEnv, data_root: &Path, emitter: &Emitter) -> Result<Vec<OutputClaim>> {
+    for pin in needed_files(env, crate::source::params_from_env)? {
+        emitter
+            .needs_file(&pin)
+            .context("print a needs_file line")?;
+    }
     let tree = data_root.join(&env.step);
     if env.function == Function::Ingest {
         return prepare_raw_store(env, &tree, emitter).await;
@@ -86,6 +93,35 @@ pub async fn run(env: &StepEnv, data_root: &Path, emitter: &Emitter) -> Result<V
         }
     }
     Ok(Vec::new())
+}
+
+/// The pinned files this step's runs read, which `--prepare` names for
+/// the runner to put in place before each run: a step never downloads
+/// them itself. `params` is read only by a render that may need one.
+fn needed_files(
+    env: &StepEnv,
+    params: impl FnOnce() -> Result<serde_json::Value>,
+) -> Result<Vec<PinnedModel<'static>>> {
+    Ok(match env.function {
+        Function::Embed => datalib_runtime::models::EMBED_MODELS.to_vec(),
+        Function::EmbedImages => crate::embed_images::IMAGE_MODELS.to_vec(),
+        Function::RenderMarkdown => {
+            let (source_type, params) = if env.is_diff_group() {
+                let (_, params) = crate::render_diff::split_params(params()?)?;
+                (env.diff_source_type()?, params)
+            } else {
+                (env.source_type()?, params()?)
+            };
+            if SourceType::parse(source_type) != Some(SourceType::Perseus) {
+                return Ok(Vec::new());
+            }
+            let config: datalib_etl_perseus_config::PerseusRenderConfig =
+                serde_json::from_value(params)
+                    .context("parse the params as a perseus render config")?;
+            datalib_etl_perseus_render::render::align::needed_files(&config).to_vec()
+        }
+        _ => Vec::new(),
+    })
 }
 
 /// Earlier builds marked each render tree and the index tree with a
@@ -565,6 +601,97 @@ pub(crate) async fn require_raw_shape(raw_db: &Path, source_type: &str) -> Resul
     datalib_store_meta::require(raw_db, step.as_deref(), meta.as_ref(), &want)
 }
 
+/// The raw tree a diff group reads, and the two commits it reads there.
+/// Both pinned commits hold this build's shape: the source's own tree, at
+/// the commits the config names. Otherwise a copy of the tree, made in a
+/// temporary directory that lives as long as this value, holding each
+/// pinned commit brought to this build's shape the way the prepare pass
+/// brings a head, since that pass never touches the commits before it.
+pub(crate) struct PinnedRaw {
+    pub tree: PathBuf,
+    pub from: String,
+    pub to: String,
+    _copy: Option<tempfile::TempDir>,
+}
+
+pub(crate) async fn pinned_raw(
+    tree: &Path,
+    source_type: &str,
+    from: &str,
+    to: &str,
+    scratch_in: &Path,
+) -> Result<PinnedRaw> {
+    let want = raw_shape(source_type).await?;
+    let db = entities_db(tree);
+    if shape_at(&db, from).await? == Some(want.clone()) && shape_at(&db, to).await? == Some(want) {
+        return Ok(PinnedRaw {
+            tree: tree.to_path_buf(),
+            from: from.to_string(),
+            to: to.to_string(),
+            _copy: None,
+        });
+    }
+    std::fs::create_dir_all(scratch_in)
+        .with_context(|| format!("make {}", scratch_in.display()))?;
+    let copy = tempfile::Builder::new()
+        .prefix(".pinned-")
+        .tempdir_in(scratch_in)
+        .context("a scratch directory for the pinned commits")?;
+    // The copy's last two folders are the tree's own, `<group>/<function>`:
+    // a blob store names its step by them, and a render links each blob
+    // under that step, so a link drawn from the copy names the source's
+    // tree, which holds the same bytes.
+    let step = tree
+        .parent()
+        .and_then(Path::file_name)
+        .zip(tree.file_name())
+        .with_context(|| format!("{} is not `<group>/<function>`", tree.display()))?;
+    let scratch = copy.path().join(step.0).join(step.1);
+    copy_tree(tree, &scratch)?;
+    let mut migrated = Vec::new();
+    for commit in [from, to] {
+        datalib_etl::doltlite_raw::rewind_copy_to(&entities_db(&scratch), commit).await?;
+        crate::dispatch::migrate(source_type, &scratch)
+            .await
+            .with_context(|| format!("bring commit {commit} to this build's shape"))?;
+        let head = datalib_etl::doltlite_raw::head_commit_at_path(&entities_db(&scratch))
+            .await?
+            .with_context(|| format!("the copy at {commit} has no commit"))?;
+        migrated.push(head);
+    }
+    let [from, to] = <[String; 2]>::try_from(migrated).expect("two commits");
+    Ok(PinnedRaw {
+        tree: scratch,
+        from,
+        to,
+        _copy: Some(copy),
+    })
+}
+
+async fn shape_at(db: &Path, commit: &str) -> Result<Option<datalib_store_meta::Shape>> {
+    let reader = datalib_etl::doltlite_raw::open_reader(db, Some(commit))
+        .await?
+        .with_context(|| format!("{} holds no table at {commit}", db.display()))?;
+    let meta = datalib_store_meta::read(reader.pool()).await;
+    reader.close().await;
+    Ok(meta?.map(|m| m.shape()))
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    std::fs::create_dir_all(to).with_context(|| format!("make {}", to.display()))?;
+    for entry in std::fs::read_dir(from).with_context(|| format!("list {}", from.display()))? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target)
+                .with_context(|| format!("copy {}", entry.path().display()))?;
+        }
+    }
+    Ok(())
+}
+
 /// The source's own migration, then its older problems named, then the
 /// keys of what it holds.
 async fn bring_raw_store_up_to_date(source_type: &str, group: &str, tree: &Path) -> Result<()> {
@@ -727,7 +854,6 @@ mod tests {
     use strum::VariantArray;
 
     use super::*;
-    use crate::source_type::SourceType;
 
     use datalib_sql::{test_sql, test_sql_id, Sql};
     const SHAPES_DIR: &str = "datalib/backend/datalib_step/raw_shapes";
@@ -1507,7 +1633,7 @@ mod tests {
         .unwrap();
         let db = datalib_etl_render::indexed_markdown::path_for(&tree);
         let pool = plain_pool(&db).await;
-        test_sql!("DROP INDEX documents_by_render_unit")
+        test_sql!("DROP INDEX node_renders_by_render_unit")
             .query()
             .execute(&pool)
             .await
@@ -1535,7 +1661,7 @@ mod tests {
         let pool = plain_pool(&db).await;
         let made: i64 = test_sql!(
             "SELECT count(*) FROM sqlite_master WHERE type = 'index' \
-             AND name = 'documents_by_render_unit'"
+             AND name = 'node_renders_by_render_unit'"
         )
         .query_scalar()
         .fetch_one(&pool)

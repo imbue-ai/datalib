@@ -19,15 +19,16 @@ use sqlx::SqliteConnection;
 
 pub const MEDIA_FILES: &str = "beeper_media_files";
 
-/// One row per file copied out of `media/`, by its path under it,
-/// `<server>/<media id>`: the `mxc://` id an attachment names maps onto
-/// that path (render's `media_path`), and the path is the file's key.
+/// One row per file copied out of `media/`, by its path under it (`name`),
+/// `<server>/<media id>`, its server the `owner_id`: the `mxc://` id an
+/// attachment names maps onto that path (render's `media_path`), and the
+/// path is the file's key.
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "beeper_media_files")]
 pub struct MediaFileRow {
     pub id: String,
-    pub server: String,
-    pub rel_path: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -36,8 +37,8 @@ impl MediaFileRow {
         let server = server_of(rel_path);
         Self {
             id: Self::id_of(rel_path),
-            server: server.to_string(),
-            rel_path: rel_path.to_string(),
+            owner_id: server.to_string(),
+            name: rel_path.to_string(),
             blake3: Some(blake3.to_string()),
         }
     }
@@ -115,7 +116,7 @@ async fn media_files_become_edges(conn: &mut SqliteConnection) -> Result<()> {
     }
     sql!(
         "beeper.migrate_media_files_copy",
-        "INSERT INTO beeper_media_files (id, server, rel_path, blake3)
+        "INSERT INTO beeper_media_files (id, owner_id, name, blake3)
          SELECT CASE WHEN instr(rel_path, '/') > 0
                      THEN substr(rel_path, 1, instr(rel_path, '/') - 1)
                      ELSE rel_path END || '#' || rel_path,
@@ -307,7 +308,7 @@ async fn copy_media(db: &RawDb, media_root: &Path, found: &RunProblems) -> Resul
     }
     let held: HashSet<String> = sql!(
         "beeper.list_media_paths",
-        "SELECT rel_path FROM beeper_media_files"
+        "SELECT name FROM beeper_media_files"
     )
     .query_scalar()
     .fetch_all(db.pool())
@@ -372,13 +373,13 @@ async fn store_media(db: &RawDb, files: Vec<(String, Vec<u8>)>) -> Result<usize>
         let row = MediaFileRow::new(rel, &keys[rel.as_str()]);
         sql!(
             "beeper.insert_media_file",
-            "INSERT OR IGNORE INTO beeper_media_files (id, server, rel_path, blake3) \
+            "INSERT OR IGNORE INTO beeper_media_files (id, owner_id, name, blake3) \
              VALUES (?, ?, ?, ?)"
         )
         .query()
         .bind(&row.id)
-        .bind(&row.server)
-        .bind(&row.rel_path)
+        .bind(&row.owner_id)
+        .bind(&row.name)
         .bind(&row.blake3)
         .execute(&mut *tx)
         .await
@@ -436,17 +437,16 @@ mod tests {
         let db = RawDb::open(&path)
             .await
             .expect("the second rung carries it");
-        let rows: Vec<(String, String, String, Option<String>)> = test_sql!(
-            "SELECT id, server, rel_path, blake3 FROM beeper_media_files ORDER BY rel_path"
-        )
-        .query_as()
-        .fetch_all(db.pool())
-        .await
-        .unwrap();
+        let rows: Vec<(String, String, String, Option<String>)> =
+            test_sql!("SELECT id, owner_id, name, blake3 FROM beeper_media_files ORDER BY name")
+                .query_as()
+                .fetch_all(db.pool())
+                .await
+                .unwrap();
         db.close().await;
         let as_copied = |rel: &str, hash: &str| {
             let r = MediaFileRow::new(rel, hash);
-            (r.id, r.server, r.rel_path, r.blake3)
+            (r.id, r.owner_id, r.name, r.blake3)
         };
         assert_eq!(
             rows,

@@ -25,7 +25,7 @@ pub struct Ask<'a> {
 pub fn run_cli(root: &Path, ask: &Ask<'_>) -> i32 {
     let stdout = std::io::stdout();
     let written = if ask.chunks {
-        tokenizer(root).and_then(|t| {
+        tokenizer().and_then(|t| {
             let ends = |text: &str| t.ends(text);
             write(root, ask, Some(&ends), &mut stdout.lock())
         })
@@ -41,10 +41,10 @@ pub fn run_cli(root: &Path, ask: &Ask<'_>) -> i32 {
     }
 }
 
-/// The model's tokenizer, which cuts the chunks, from where the steps keep
-/// the model for this root. Read-only: it fetches nothing.
-fn tokenizer(root: &Path) -> Result<datalib_embedder::Tokenizer> {
-    let model = crate::search_index::model_file(&datalib_embedding_models::models_dir_for(root));
+/// The model's tokenizer, which cuts the chunks, from the models folder.
+/// Read-only: it fetches nothing.
+fn tokenizer() -> Result<datalib_embedder::Tokenizer> {
+    let model = crate::search_index::model_file(&datalib_embedding_models::models_dir()?);
     anyhow::ensure!(
         model.is_file(),
         "{} is missing; `datalib-step pull-models` puts it in place",

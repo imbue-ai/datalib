@@ -4,12 +4,19 @@
 # it, and a free port.
 
 # The library a run opens: the argument, else the one the desktop app
-# opens first. A leading `~` is expanded here because a quoted argument
-# reaches us with it intact.
+# makes first, `Default.datalib`, or `Default` where an earlier build made
+# it without the extension. A leading `~` is expanded here because a
+# quoted argument reaches us with it intact.
 dev_library_root() {
   local arg="${1:-}"
   case "$arg" in
-    "")    echo "$HOME/Datalib/Default" ;;
+    "")
+      if [[ -d "$HOME/Datalib/Default" && ! -e "$HOME/Datalib/Default.datalib" ]]; then
+        echo "$HOME/Datalib/Default"
+      else
+        echo "$HOME/Datalib/Default.datalib"
+      fi
+      ;;
     "~")   echo "$HOME" ;;
     "~/"*) echo "$HOME/${arg#\~/}" ;;
     *)     echo "$arg" ;;

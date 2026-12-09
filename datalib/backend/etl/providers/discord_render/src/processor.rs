@@ -54,7 +54,7 @@ impl SourceRender for DiscordRender {
     fn item_of_entity(&self, source_id: &str, table: &str, id: &str) -> Option<String> {
         let key = match table {
             MESSAGES => id,
-            ATTACHMENTS => DiscordAttachmentRow::owning_id_of(id)?,
+            ATTACHMENTS => DiscordAttachmentRow::owner_id_of(id)?,
             _ => return None,
         };
         let (_, message) = split_message_key(key)?;

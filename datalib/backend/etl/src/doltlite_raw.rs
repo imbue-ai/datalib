@@ -354,7 +354,199 @@ pub const SHARED_LADDER: &[Migration] = &[
         name: "a fetched record's sidecar keeps its offset in tz_offset",
         apply: |conn| Box::pin(put_fetch_offsets_back(conn)),
     },
+    Migration {
+        version: 4,
+        name: "a record's problem is keyed <table>:<id> and dropped unless a fetch of it is held",
+        apply: |conn| Box::pin(one_key_and_outcome_per_record(conn)),
+    },
+    Migration {
+        version: 5,
+        name: "every blob edge table names its owner owner_id and its file name",
+        apply: |conn| Box::pin(name_edge_columns(conn)),
+    },
 ];
+
+/// Rung 4. A problem about one record was keyed `<table>:<id>` by a
+/// fetch attempt, `record:<table>:<id>` by a run's report, and
+/// `file:<scope>:<rel>` by a file read with a problem, whose row is
+/// `ingested_files`'s. Each is `<table>:<id>` now, its id minted again.
+/// And a record declined on purpose, with no fetch of it held, was `ok`
+/// though the mirror lacks it; it is `dropped`.
+async fn one_key_and_outcome_per_record(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    use crate::bulk::BulkUpsertable as _;
+    use crate::download_problems::record_key;
+    use datalib_problems::{Outcome, ProblemRow, ScopeKind, Stage};
+    let has_problems: bool = sql!(
+        "etl.doltlite_raw.has_problems_table",
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'problems')"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await?;
+    if !has_problems {
+        return Ok(());
+    }
+    let insert = Sql::dynamic(
+        sql_id!("etl.doltlite_raw.migrate_insert_rekeyed_problem"),
+        crate::bulk::insert_sql::<ProblemRow>(),
+    );
+    for (old, table) in [("record:", None), ("file:", Some("ingested_files"))] {
+        let end = crate::key_range::prefix_end(old).context("a prefix with an end")?;
+        let rows = sql!(
+            "etl.doltlite_raw.list_problems_under_old_record_prefix",
+            "SELECT * FROM problems WHERE scope_kind = ? AND scope_key >= ? AND scope_key < ? \
+             ORDER BY problem_uuid"
+        )
+        .query()
+        .bind(ScopeKind::Entity.as_str())
+        .bind(old)
+        .bind(&end)
+        .fetch_all(&mut *conn)
+        .await?;
+        for r in &rows {
+            let row = ProblemRow::from_row(r)?;
+            let rest = &row.scope_key[old.len()..];
+            let key = table.map_or_else(|| rest.to_string(), |t| record_key(t, rest));
+            let new = row.clone().rekeyed(&key);
+            sql!(
+                "etl.doltlite_raw.migrate_delete_problems_by_uuid",
+                "DELETE FROM problems WHERE problem_uuid IN (?, ?)"
+            )
+            .query()
+            .bind(&row.problem_uuid)
+            .bind(&new.problem_uuid)
+            .execute(&mut *conn)
+            .await?;
+            // Audited: built from `ProblemRow`'s consts; every value bound.
+            new.bind_into(insert.query())
+                .execute(&mut *conn)
+                .await
+                .with_context(|| format!("rekey the problem of {}", row.scope_key))?;
+        }
+    }
+    let sidecars: Vec<String> = sql!(
+        "etl.doltlite_raw.list_sidecars_with_fetch_stamps",
+        "SELECT m.name FROM sqlite_master m \
+         WHERE m.type = 'table' AND m.name LIKE '%\\_bookkeeping' ESCAPE '\\' \
+           AND EXISTS(SELECT 1 FROM pragma_table_info(m.name) WHERE name = 'fetched_at_utc') \
+         ORDER BY m.name"
+    )
+    .query_scalar()
+    .fetch_all(&mut *conn)
+    .await?;
+    for sidecar in sidecars {
+        let table = &sidecar[..sidecar.len() - "_bookkeeping".len()];
+        let prefix = record_key(table, "");
+        let end = crate::key_range::prefix_end(&prefix).context("a prefix with an end")?;
+        // Audited: the sidecar's name is quoted; it came from the catalog.
+        Sql::dynamic(
+            sql_id!("etl.doltlite_raw.migrate_drop_declined_records_not_held"),
+            format!(
+                "UPDATE problems SET outcome = ? \
+                 WHERE scope_kind = ? AND stage = ? AND outcome = ? \
+                   AND scope_key >= ? AND scope_key < ? \
+                   AND NOT EXISTS (SELECT 1 FROM {} b \
+                       WHERE b.id = substr(problems.scope_key, ?) AND b.fetched_at_utc IS NOT NULL)",
+                quote_ident(&sidecar)
+            ),
+        )
+        .query()
+        .bind(Outcome::Dropped.as_str())
+        .bind(ScopeKind::Entity.as_str())
+        .bind(Stage::Fetch.as_str())
+        .bind(Outcome::Ok.as_str())
+        .bind(&prefix)
+        .bind(&end)
+        .bind(prefix.len() as i64 + 1)
+        .execute(&mut *conn)
+        .await
+        .with_context(|| format!("drop the declined records of {table} not held"))?;
+    }
+    Ok(())
+}
+
+/// Rung 5. A blob edge table (four columns, `id` first, `blake3` last
+/// with its hash check) named its owner and its name for the file as its
+/// source chose: Slack's `(message_uuid, file_id)`, Notion's `(page_id,
+/// ref_id)`. Each becomes `(owner_id, name)`.
+async fn name_edge_columns(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    let edges: Vec<(String, String, String)> = sql!(
+        "etl.doltlite_raw.list_edges_with_their_own_column_names",
+        "SELECT m.name, o.name, n.name
+           FROM sqlite_master m, pragma_table_info(m.name) o, pragma_table_info(m.name) n
+          WHERE m.type = 'table' AND m.sql LIKE '%blake3 IS NULL OR length(blake3) = 64%'
+            AND (SELECT count(*) FROM pragma_table_info(m.name)) = 4
+            AND (SELECT name FROM pragma_table_info(m.name) WHERE cid = 0) = 'id'
+            AND (SELECT name FROM pragma_table_info(m.name) WHERE cid = 3) = 'blake3'
+            AND o.cid = 1 AND n.cid = 2
+            AND (o.name != 'owner_id' OR n.name != 'name')
+          ORDER BY m.name"
+    )
+    .query_as()
+    .fetch_all(&mut *conn)
+    .await
+    .context("find the edge tables to rename the columns of")?;
+    for (table, owner, name) in edges {
+        rename_columns(conn, &table, &[(&owner, "owner_id"), (&name, "name")]).await?;
+    }
+    Ok(())
+}
+
+/// Renames each `(from, to)` column of `table`, in order, that it still
+/// has under `from`, and drops every index made on it, since an index is
+/// named for its columns: the open after the ladder makes the ones this
+/// build declares. A rung reads none of `table`'s indexes after this.
+pub async fn rename_columns(
+    conn: &mut sqlx::SqliteConnection,
+    table: &str,
+    renames: &[(&str, &str)],
+) -> Result<()> {
+    let mut columns: Vec<String> = sql!(
+        "etl.doltlite_raw.list_columns_to_rename",
+        "SELECT name FROM pragma_table_info(?)"
+    )
+    .query_scalar()
+    .bind(table)
+    .fetch_all(&mut *conn)
+    .await
+    .with_context(|| format!("list the columns of {table}"))?;
+    let indexes: Vec<String> = sql!(
+        "etl.doltlite_raw.list_made_indexes",
+        "SELECT name FROM pragma_index_list(?) WHERE origin = 'c' ORDER BY name"
+    )
+    .query_scalar()
+    .bind(table)
+    .fetch_all(&mut *conn)
+    .await
+    .with_context(|| format!("list the indexes of {table}"))?;
+    let quoted = quote_ident(table);
+    let mut statements = vec![];
+    for (from, to) in renames.iter().filter(|(from, to)| from != to) {
+        if let Some(column) = columns.iter_mut().find(|c| c == from) {
+            *column = to.to_string();
+            let (from, to) = (quote_ident(from), quote_ident(to));
+            statements.push(format!("ALTER TABLE {quoted} RENAME COLUMN {from} TO {to}"));
+        }
+    }
+    let statements = statements.into_iter().chain(
+        indexes
+            .iter()
+            .map(|i| format!("DROP INDEX {}", quote_ident(i))),
+    );
+    for statement in statements {
+        // Audited: every name is quoted, and came from the store's catalog
+        // or a rung's literals.
+        Sql::dynamic(
+            sql_id!("etl.doltlite_raw.migrate_rename_columns"),
+            statement.clone(),
+        )
+        .query()
+        .execute(&mut *conn)
+        .await
+        .with_context(|| format!("rename {table}'s columns: {statement}"))?;
+    }
+    Ok(())
+}
 
 /// Rung 3. A fetch with no error bound three values to four
 /// placeholders, so its sidecar holds the writer's offset in
@@ -1579,16 +1771,17 @@ pub async fn column_exists(pool: &SqlitePool, table: &str, column: &str) -> Resu
         .any(|c| c.name == column))
 }
 
-/// Whether the store has `table`, for a reader of a store whose tables
-/// vary with what upstream had — a mirrored file from an older app.
-pub async fn table_exists(pool: &SqlitePool, table: &str) -> Result<bool> {
+/// Whether the store has `table`: for a reader of a store whose tables
+/// vary with what upstream had (a mirrored file from an older app), or a
+/// rung.
+pub async fn table_exists<'e>(db: impl sqlx::SqliteExecutor<'e>, table: &str) -> Result<bool> {
     let n: i64 = sql!(
         "etl.doltlite_raw.find_table_by_name",
         "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?"
     )
     .query_scalar()
     .bind(table)
-    .fetch_one(pool)
+    .fetch_one(db)
     .await
     .with_context(|| format!("look for table {table}"))?;
     Ok(n > 0)
@@ -2681,6 +2874,29 @@ pub async fn collect_garbage(db_path: &Path) -> Result<bool> {
     Ok(true)
 }
 
+/// Put a copy of a raw store back at `commit`: its writer branch, its
+/// working set and `main` all name that commit, so the next writer's open
+/// climbs the ladders from the shape that commit holds. Only for a copy no
+/// one else reads: every reader of `main` would be moved back with it.
+pub async fn rewind_copy_to(db_path: &Path, commit: &str) -> Result<()> {
+    let pool = open_bare(db_path).await?;
+    let result = async {
+        sql!(
+            "etl.doltlite_raw.rewind_copy_to_commit",
+            "SELECT dolt_reset('--hard', ?)"
+        )
+        .query()
+        .bind(commit)
+        .execute(&pool)
+        .await
+        .context("dolt_reset --hard")?;
+        publish_to_main(&pool).await
+    }
+    .await;
+    pool.close().await;
+    result.with_context(|| format!("rewind {} to {commit}", db_path.display()))
+}
+
 /// The writer's open with no schema work: the lock, the working set
 /// discarded and a stranded seal published, and nothing else. For a
 /// caller that is not the store's owner and so knows neither its DDL nor
@@ -3014,11 +3230,10 @@ impl NotFetched<'_> {
 }
 
 /// The `problems` row behind a failed attempt, or its absence behind a
-/// successful one. A failure on a record that has never fetched is a
-/// dropped record — an error; one on a record that fetched before
-/// leaves the earlier copy in place, and is a warning: what the reader
-/// sees is stale, not missing. A skip is `Ok` and a `Warning` whatever
-/// came before: nothing failed, but the file is not in the mirror.
+/// successful one. Its outcome is `dropped` unless an earlier fetch is
+/// held ([`crate::download_problems::not_fetched_outcome`]); it is an
+/// error only when a fetch failed and nothing is held, since what a
+/// reader sees is then missing rather than stale or declined.
 async fn record_fetch_problem(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     table: &str,
@@ -3026,41 +3241,13 @@ async fn record_fetch_problem(
     result: Option<NotFetched<'_>>,
     now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
-    use crate::bulk::BulkUpsertable;
-    use datalib_problems::{
-        Outcome, Problem, ProblemRow, Reason, Scope, ScopeKind, Severity, Stage,
-    };
-    let entity_id = format!("{table}:{id}");
-    let earlier = sql!(
-        "etl.doltlite_raw.find_fetch_problem_of_entity",
-        "SELECT * FROM problems INDEXED BY problems_by_scope \
-         WHERE scope_kind = ? AND scope_key = ? AND stage = ?"
-    )
-    .query()
-    .bind(ScopeKind::Entity.as_str())
-    .bind(&entity_id)
-    .bind(Stage::Fetch.as_str())
-    .fetch_optional(&mut **tx)
-    .await
-    .with_context(|| format!("read the fetch problem of {entity_id}"))?
-    .map(|r| ProblemRow::from_row(&r))
-    .transpose()?;
-    sql!(
-        "etl.doltlite_raw.delete_fetch_problem_of_entity",
-        "DELETE FROM problems INDEXED BY problems_by_scope \
-         WHERE scope_kind = ? AND scope_key = ? AND stage = ?"
-    )
-    .query()
-    .bind(ScopeKind::Entity.as_str())
-    .bind(&entity_id)
-    .bind(Stage::Fetch.as_str())
-    .execute(&mut **tx)
-    .await
-    .with_context(|| format!("clear the fetch problem of {entity_id}"))?;
+    use crate::download_problems::{not_fetched_outcome, record_key, take_fetch_problem};
+    use datalib_problems::{Problem, Reason, Severity};
+    let key = record_key(table, id);
+    let earlier = take_fetch_problem(tx, &key).await?;
     let Some(not_fetched) = result else {
         return Ok(());
     };
-    let err = not_fetched.detail();
     // An earlier successful fetch — the sidecar's `fetched_at_utc`,
     // which every table has, payload-bearing or CAS edge — means the
     // reader still has something, just not the latest. The row above
@@ -3076,40 +3263,22 @@ async fn record_fetch_problem(
         .bind(id)
         .fetch_optional(&mut **tx)
         .await
-        .with_context(|| format!("probe {entity_id} for an earlier fetch"))?
+        .with_context(|| format!("probe {key} for an earlier fetch"))?
         .unwrap_or(false);
-    let (outcome, severity, reason) = match not_fetched {
-        NotFetched::Skipped { reason, .. } => (Outcome::Ok, Severity::Warning, reason),
-        NotFetched::Failed(_) if fetched_before => {
-            (Outcome::Ok, Severity::Warning, Reason::FetchFailed)
-        }
-        NotFetched::Failed(_) => (Outcome::Dropped, Severity::Error, Reason::FetchFailed),
+    let (severity, reason) = match not_fetched {
+        NotFetched::Skipped { reason, .. } => (Severity::Warning, reason),
+        NotFetched::Failed(_) if fetched_before => (Severity::Warning, Reason::FetchFailed),
+        NotFetched::Failed(_) => (Severity::Error, Reason::FetchFailed),
     };
-    let (now, tz_offset) = now.to_utc_and_offset();
-    let row = ProblemRow::new(
-        datalib_problems::step_source(),
-        Stage::Fetch,
-        Scope::Entity(&entity_id),
-        None,
-        outcome,
-        Problem::explained(reason, None, err).severity(severity),
-        None,
+    let problem = Problem::explained(reason, None, not_fetched.detail()).severity(severity);
+    crate::download_problems::write_fetch_problem(
+        tx,
+        &key,
+        (not_fetched_outcome(fetched_before), problem),
+        earlier.as_ref(),
+        now,
     )
-    .stamped(earlier.as_ref(), &now, Some(&tz_offset));
-    let sql = Sql::dynamic(
-        sql_id!("etl.doltlite_raw.insert_fetch_problem"),
-        crate::bulk::insert_sql::<ProblemRow>(),
-    );
-    // Audited: `sql` is built from `ProblemRow`'s associated consts,
-    // never from row data; all values bound.
-    row.bind_into(sql.query())
-        .execute(&mut **tx)
-        .await
-        .with_context(|| format!("record the fetch problem of {entity_id}"))?;
-    if row.is_news(earlier.as_ref()) {
-        datalib_problems::note_recorded([&row]);
-    }
-    Ok(())
+    .await
 }
 
 /// The single chokepoint a provider calls once its own
@@ -3814,6 +3983,71 @@ pub async fn load_payloads_with_id(pool: &SqlitePool, table: &str) -> Result<Vec
         .fetch_all(pool)
         .await
         .with_context(|| format!("select {table} id+payloads"))?;
+    decode_id_payloads(table, &rows)
+}
+
+/// [`load_payloads_with_id`] for the rows `ids` names alone, by id: what
+/// a render that pages reads for one page of render units. An id no row
+/// holds, or whose payload is null, is absent.
+pub async fn load_payloads_with_id_in(
+    pool: &SqlitePool,
+    table: &str,
+    ids: &[String],
+) -> Result<Vec<(String, Value)>> {
+    let sql = Sql::dynamic(
+        sql_id!("etl.doltlite_raw.list_payloads_of_ids"),
+        format!(
+            "SELECT id, json(payload) AS payload FROM {table} \
+              WHERE id IN (SELECT value FROM json_each(?1)) AND payload IS NOT NULL ORDER BY id"
+        ),
+    );
+    // Audited: `table` is an identifier the caller names; the ids are
+    // one bound array.
+    let rows = sql
+        .query()
+        .bind(serde_json::to_string(ids)?)
+        .fetch_all(pool)
+        .await
+        .with_context(|| format!("select {table} payloads by id"))?;
+    decode_id_payloads(table, &rows)
+}
+
+/// The payloads of every row of `table` keyed `{parent}#…` under one of
+/// `parents`, by id: a table whose rows belong to another's, and say so
+/// in their key, read for one page of parents by ranges of its key.
+pub async fn load_payloads_under(
+    pool: &SqlitePool,
+    table: &str,
+    parents: &[String],
+) -> Result<Vec<(String, Value)>> {
+    let sql = Sql::dynamic(
+        sql_id!("etl.doltlite_raw.list_payloads_under_parents"),
+        // `$` is the character after `#`, so the range is every key that
+        // starts with the parent and `#`. `CROSS JOIN` keeps the parents
+        // the outer loop, each a range of the key; SQLite's planner would
+        // otherwise walk the table.
+        format!(
+            "SELECT t.id, json(t.payload) AS payload \
+               FROM json_each(?1) p CROSS JOIN {table} t \
+                 ON t.id > p.value || '#' AND t.id < p.value || '$' \
+              WHERE t.payload IS NOT NULL ORDER BY t.id"
+        ),
+    );
+    // Audited: `table` is an identifier the caller names; the parents are
+    // one bound array.
+    let rows = sql
+        .query()
+        .bind(serde_json::to_string(parents)?)
+        .fetch_all(pool)
+        .await
+        .with_context(|| format!("select {table} payloads under their parents"))?;
+    decode_id_payloads(table, &rows)
+}
+
+fn decode_id_payloads(
+    table: &str,
+    rows: &[sqlx::sqlite::SqliteRow],
+) -> Result<Vec<(String, Value)>> {
     rows.iter()
         .map(|r| {
             let id: String = r.try_get("id")?;
@@ -4799,9 +5033,10 @@ mod tests {
     }
 
     /// A record the config told us not to fetch is not a failure. It
-    /// reads `warning` / `ok` with the rule's own reason, where a failure
-    /// on a never-fetched record reads `error` / `dropped` — and it
-    /// stays in `failed_ids`, where a provider's retry finds it.
+    /// reads `warning` with the rule's own reason, where a failure on a
+    /// never-fetched record reads `error`; both are `dropped`, since the
+    /// mirror lacks it. It stays in `failed_ids`, where a provider's
+    /// retry finds it.
     #[tokio::test]
     async fn a_skip_the_config_asked_for_is_not_a_failed_fetch() {
         use datalib_problems::{Reason, Severity};
@@ -4830,7 +5065,7 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(row.get::<String, _>(0), Severity::Warning.as_str());
-        assert_eq!(row.get::<String, _>(1), "ok", "nothing failed");
+        assert_eq!(row.get::<String, _>(1), "dropped", "not in the mirror");
         assert_eq!(row.get::<String, _>(2), Reason::OverSizeLimit.as_str());
         assert_eq!(row.get::<String, _>(3), "size 25107330 > limit 5000000");
 
@@ -5644,6 +5879,135 @@ mod tests {
         pool.close().await;
     }
 
+    /// Rung 4: a record's problem written as `record:<table>:<id>` or
+    /// `file:<scope>:<rel>` is keyed `<table>:<id>` with the id a fetch
+    /// attempt mints for that key today, and a declined record with no
+    /// fetch held turns `dropped`. A held one, and a listing's row, stay.
+    #[tokio::test]
+    async fn the_shared_ladder_keys_a_records_problem_one_way() {
+        let d = tempdir().unwrap();
+        let p = d.path().join("raw.doltlite_db");
+        {
+            let pool = open_test(&p).await;
+            for sql in [
+                test_sql!(
+                    "INSERT INTO widgets_bookkeeping (id, fetched_at_utc, attempt_count) \
+                     VALUES ('declined', NULL, 1), ('held', '2369-04-14T09:00:00+00:00', 2)"
+                ),
+                test_sql!(
+                    "INSERT INTO problems (problem_uuid, source_id, stage, severity, outcome, \
+                     reason, scope_kind, scope_key, sample, first_seen_at_utc, changed_at_utc) \
+                     VALUES \
+                     ('p1', '', 'fetch', 'error', 'dropped', 'fetch_failed', 'entity', \
+                      'record:widgets:w9', 'HTTP 500', '2369-04-01', '2369-04-01'), \
+                     ('p2', '', 'fetch', 'warning', 'dropped', 'undeserializable', 'entity', \
+                      'file:tng/notes:Bridge.md', 'bad', '2369-04-01', '2369-04-01'), \
+                     ('p3', '', 'fetch', 'warning', 'ok', 'over_size_limit', 'entity', \
+                      'widgets:declined', 'big', '2369-04-01', '2369-04-01'), \
+                     ('p4', '', 'fetch', 'warning', 'ok', 'not_found', 'entity', \
+                      'widgets:held', 'gone', '2369-04-01', '2369-04-01'), \
+                     ('p5', '', 'fetch', 'error', 'dropped', 'fetch_failed', 'entity', \
+                      'listing:widgets', 'HTTP 500', '2369-04-01', '2369-04-01')"
+                ),
+                test_sql!(
+                    "UPDATE _datalib_meta SET value = '3' WHERE key = 'shared_schema_version'"
+                ),
+            ] {
+                sql.query().execute(&pool).await.unwrap();
+            }
+            commit_run(&pool, "an earlier build").await.unwrap();
+            pool.close().await;
+        }
+
+        let pool = open_test(&p).await;
+        let rows = || async {
+            test_sql!("SELECT scope_key, outcome, problem_uuid FROM problems ORDER BY scope_key")
+                .query_as::<(String, String, String)>()
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+        };
+        let migrated = rows().await;
+        let keys: Vec<(&str, &str)> = migrated
+            .iter()
+            .map(|(k, o, _)| (k.as_str(), o.as_str()))
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                ("ingested_files:tng/notes:Bridge.md", "dropped"),
+                ("listing:widgets", "dropped"),
+                ("widgets:declined", "dropped"),
+                ("widgets:held", "ok"),
+                ("widgets:w9", "dropped"),
+            ]
+        );
+        let now = datalib_time::parse_strict("2369-04-15T09:00:00+02:00").unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        record_object_error(&mut tx, "widgets", "w9", "HTTP 500", &now)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let w9 = |rows: &[(String, String, String)]| {
+            rows.iter()
+                .filter(|(k, _, _)| k == "widgets:w9")
+                .map(|(_, _, uuid)| uuid.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            w9(&rows().await),
+            w9(&migrated),
+            "the id a fetch mints today"
+        );
+        pool.close().await;
+    }
+
+    /// A diff group compares two commits of a raw store, and one made
+    /// before an upgrade holds the older shape. A copy rewound to it climbs
+    /// this build's ladder on the next open, from that commit's rows.
+    #[tokio::test]
+    async fn a_copy_rewound_to_an_older_commit_climbs_the_ladder_from_it() {
+        let d = tempdir().unwrap();
+        let p = d.path().join("raw.doltlite_db");
+        let older = {
+            let pool = open_test(&p).await;
+            for sql in [
+                test_sql!(
+                    "INSERT INTO problems (problem_uuid, source_id, stage, severity, outcome, \
+                     reason, scope_kind, scope_key, sample, first_seen_at_utc, changed_at_utc) \
+                     VALUES ('p1', '', 'fetch', 'error', 'dropped', 'fetch_failed', 'entity', \
+                     'record:widgets:w9', 'HTTP 500', '2369-04-01', '2369-04-01')"
+                ),
+                test_sql!(
+                    "UPDATE _datalib_meta SET value = '3' WHERE key = 'shared_schema_version'"
+                ),
+            ] {
+                sql.query().execute(&pool).await.unwrap();
+            }
+            let older = commit_run(&pool, "an earlier build")
+                .await
+                .unwrap()
+                .unwrap();
+            pool.close().await;
+            older
+        };
+        open_test(&p).await.close().await;
+        let migrated = head_commit_at_path(&p).await.unwrap().unwrap();
+        assert_ne!(migrated, older, "the open climbed the ladder");
+
+        rewind_copy_to(&p, &older).await.unwrap();
+        assert_eq!(head_commit_at_path(&p).await.unwrap().unwrap(), older);
+        let pool = open_test(&p).await;
+        let keys: Vec<String> = test_sql!("SELECT scope_key FROM problems")
+            .query_scalar()
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+        assert_eq!(keys, ["widgets:w9"]);
+        assert_ne!(head_commit_at_path(&p).await.unwrap().unwrap(), older);
+    }
+
     /// A store from before the shared ladder holds `problems` with
     /// `last_seen_at_utc`. Without the rung a raw store would refuse to
     /// open and a render store would rebuild the table empty; with it,
@@ -5712,6 +6076,91 @@ mod tests {
             );
             pool.close().await;
         }
+    }
+
+    /// A blob edge table an older build made, its columns named by its
+    /// source, comes out of the shared ladder as `(owner_id, name)` with
+    /// its rows and this build's indexes; a table without the hash check
+    /// keeps its names.
+    #[tokio::test]
+    async fn the_shared_ladder_names_every_edge_tables_owner_and_name() {
+        const OLD: [&str; 6] = [
+            "CREATE TABLE IF NOT EXISTS slack_attachments (id TEXT PRIMARY KEY, \
+             message_uuid TEXT NOT NULL, file_id TEXT NOT NULL, blake3 TEXT NULL, \
+             CHECK (blake3 IS NULL OR length(blake3) = 64))",
+            "CREATE INDEX IF NOT EXISTS slack_attachments_by_message_uuid \
+             ON slack_attachments(message_uuid)",
+            "CREATE INDEX IF NOT EXISTS slack_attachments_by_file_id \
+             ON slack_attachments(file_id, blake3)",
+            // The owner was already `owner_id` (Facebook's), and the table
+            // has no index on it.
+            "CREATE TABLE IF NOT EXISTS media_blobs (id TEXT PRIMARY KEY, \
+             owner_id TEXT NOT NULL, uri TEXT NOT NULL, blake3 TEXT NULL, \
+             CHECK (blake3 IS NULL OR length(blake3) = 64))",
+            "CREATE INDEX IF NOT EXISTS media_blobs_by_uri ON media_blobs(uri, blake3)",
+            "CREATE TABLE IF NOT EXISTS kinds (id TEXT PRIMARY KEY, \
+             activity_id TEXT NOT NULL, file_kind TEXT NOT NULL, blake3 TEXT NULL)",
+        ];
+        let new = OLD.map(|ddl| {
+            ddl.replace("message_uuid", "owner_id")
+                .replace("file_id", "name")
+                .replace("uri", "name")
+        });
+        let new: Vec<&str> = new.iter().map(String::as_str).collect();
+        let d = tempdir().unwrap();
+        let p = d.path().join("raw.doltlite_db");
+        {
+            let pool = open(&p, &OLD).await.unwrap();
+            for row in [
+                test_sql!("INSERT INTO slack_attachments VALUES ('m1#F1', 'm1', 'F1', NULL)"),
+                test_sql!("INSERT INTO media_blobs VALUES ('p1#a.jpg', 'p1', 'a.jpg', NULL)"),
+                test_sql!("INSERT INTO kinds VALUES ('a1#fit', 'a1', 'fit', NULL)"),
+                test_sql!(
+                    "UPDATE _datalib_meta SET value = '4' WHERE key = 'shared_schema_version'"
+                ),
+            ] {
+                row.query().execute(&pool).await.unwrap();
+            }
+            commit_run(&pool, "rows").await.unwrap();
+            pool.close().await;
+        }
+
+        let pool = open(&p, &new).await.unwrap();
+        let rows: Vec<(String, String)> = test_sql!(
+            "SELECT owner_id, name FROM slack_attachments \
+             UNION ALL SELECT owner_id, name FROM media_blobs"
+        )
+        .query_as()
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            rows,
+            [("m1".into(), "F1".into()), ("p1".into(), "a.jpg".into())]
+        );
+        let indexes: Vec<String> = test_sql!(
+            "SELECT name FROM sqlite_master WHERE type = 'index' \
+             AND sql IS NOT NULL AND tbl_name IN ('slack_attachments', 'media_blobs') ORDER BY name"
+        )
+        .query_scalar()
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            indexes,
+            [
+                "media_blobs_by_name",
+                "slack_attachments_by_name",
+                "slack_attachments_by_owner_id"
+            ]
+        );
+        let kept: String = test_sql!("SELECT file_kind FROM kinds")
+            .query_scalar()
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(kept, "fit", "a table with no hash check is no edge");
+        pool.close().await;
     }
 
     /// A rename the reconcile would refuse goes through when the owner

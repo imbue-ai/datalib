@@ -865,7 +865,7 @@ pub(crate) async fn keep_searched(root: &Path, searched: &[String]) -> Result<us
 
 /// Where the pinned embedding model is, once provisioned.
 pub fn model_file(models_dir: &Path) -> PathBuf {
-    models_dir.join(datalib_runtime::models::EMBED_MODELS[0].cache_name())
+    models_dir.join(datalib_runtime::models::EMBED_MODELS[0].relative_path())
 }
 
 #[cfg(test)]
@@ -913,7 +913,6 @@ mod tests {
             text_hash_blake3: None,
             document_uuid: uuid.to_string(),
             source_id: group.to_string(),
-            upstream_cursor: None,
             render_unit_key: None,
             render_version: 1,
             rows: vec![row],
@@ -1458,7 +1457,7 @@ mod tests {
         .await
         .unwrap();
         for sql in [
-            test_sql!("ALTER TABLE documents DROP COLUMN text_hash_blake3"),
+            test_sql!("ALTER TABLE node_renders DROP COLUMN text_hash_blake3"),
             test_sql!(
                 "UPDATE _datalib_meta SET value = 'an-older-shape' WHERE key = 'schema_hash'"
             ),
@@ -1497,9 +1496,12 @@ mod tests {
             ),
             Section::unkeyed("Page 2: the replicator manual\n".into()),
         ];
-        tea.rows[0].author = Some("Will Riker".into());
-        tea.rows[0].uuid = "m1".into();
-        tea.rows[0].created_at = Some("2026-03-03T14:05:00-08:00".into());
+        let mut message = tea.rows[0].clone();
+        message.uuid = "m1".into();
+        message.is_document = false;
+        message.author = Some("Will Riker".into());
+        message.created_at = Some("2026-03-03T14:05:00-08:00".into());
+        tea.rows.push(message);
         commit(root, &[tea], &[]);
 
         let docs = draw_batch(root, GROUP, vec!["d-tea".into()]).await.unwrap();

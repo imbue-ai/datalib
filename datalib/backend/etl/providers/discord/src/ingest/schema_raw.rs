@@ -3,6 +3,8 @@
 //! keeps. Ids are Discord's own, unique across the service, so a table's
 //! key is the object's id; a message's is its channel's and its own.
 
+use datalib_etl::account::AccountRow;
+pub use datalib_etl::account::TABLE as ACCOUNT;
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
 use datalib_etl_macros::{CasEdgeRow, WirePayloadRow};
@@ -10,7 +12,6 @@ use serde_json::{Map, Value};
 
 use super::snowflake;
 
-pub const ACCOUNT: &str = "account";
 pub const USERS: &str = "users";
 pub const GUILDS: &str = "guilds";
 pub const MEMBERS: &str = "members";
@@ -61,13 +62,6 @@ pub fn is_thread(channel: &Value) -> bool {
     THREADS.contains(&channel_type(channel))
 }
 
-/// `account`: the signed-in account, one row.
-#[derive(Debug, Clone, WirePayloadRow)]
-#[wire_payload_row(table = "account")]
-pub struct AccountRow {
-    pub id_and_payload: WirePayload,
-}
-
 /// `users`: everyone a stored message or direct message names, as Discord
 /// last showed them.
 #[derive(Debug, Clone, WirePayloadRow)]
@@ -116,14 +110,14 @@ pub struct MessageRow {
     pub channel_id: String,
 }
 
-/// `discord_attachments`: the edge from a message to each file it
-/// carries; `blake3` null until the bytes are held.
+/// `discord_attachments`: the edge from a message (`owner_id`, its
+/// key) to each file it carries (`name`, Discord's attachment id).
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "discord_attachments")]
 pub struct DiscordAttachmentRow {
     pub id: String,
-    pub message_key: String,
-    pub attachment_id: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -136,7 +130,7 @@ pub const ROLES_BY_GUILD_INDEX_DDL: &str =
 /// The edges with no bytes, and no others: a page's are found by its
 /// messages, and every one is a walk of what is owed alone.
 pub const ATTACHMENTS_OWED_INDEX_DDL: &str = "CREATE INDEX IF NOT EXISTS discord_attachments_owed \
-     ON discord_attachments(message_key) WHERE blake3 IS NULL";
+     ON discord_attachments(owner_id) WHERE blake3 IS NULL";
 
 /// `{channel}#{message}`, the message's id at a fixed width, so a
 /// channel's messages are one range of the table in the order they were

@@ -95,8 +95,8 @@ filegroup(
 # Materialize a datalib data root from :ingested_tng and its search index
 # into a caller-provided directory. One script for `//datalib:dev_tng`
 # (interactive eyeballing) and the UI e2e suite (fixture setup), so the
-# two can't drift apart. It carries the embedding model, which a search
-# by meaning loads, and nothing else a root would fetch.
+# two can't drift apart. It carries no model: each of the two lays the
+# embedding model out in a models folder of its own.
 sh_binary(
     name = "materialize_tng_root",
     srcs = ["materialize_tng_root.sh"],
@@ -114,7 +114,6 @@ sh_binary(
         # binary's runfiles path keeps that resolvable without a
         # `binary_dir` or a PATH assumption.
         "//datalib/backend/applets:datalib_applet",
-        "//third-party/embedding_models:embeddinggemma",
     ],
     visibility = ["//visibility:public"],
     deps = ["@bazel_tools//tools/bash/runfiles"],
@@ -823,7 +822,6 @@ genrule(
         "//datalib/backend/etl/providers/file_inventory:tng_fixture",
         "//datalib/docker:demo/applets.toml",
         "//tests/fixtures/curated:tng",
-        "//third-party/embedding_models:embeddinggemma",
     ],
     outs = ["sample/star_trek_tng_demo_library.zip"],
     tools = [":make_sample_library"],
@@ -840,7 +838,6 @@ genrule(
         "$(execpath ingested/time_series.tar)",
         "$(execpath ingested/config_body.toml)",
         "$(execpath ingested/library.tar)",
-        "$(execpath //third-party/embedding_models:embeddinggemma)",
         # The one file of the file_inventory fixture its tree is found by.
         "$$(printf '%s\\n' $(execpaths //datalib/backend/etl/providers/file_inventory:tng_fixture) | grep '/[.]file_inventory[.]toml$$')",
     ]),
@@ -968,7 +965,9 @@ py_test(
     data = [
         ":materialize_tng_root",
         "//datalib/backend:bin",
+        "//third-party/embedding_models:embeddinggemma",
     ],
+    env = _TNG_EMBED_MODEL_ENV,
     main = "library_sync_test.py",
 )
 
@@ -986,6 +985,8 @@ py_test(
     data = [
         ":sample_library",
         "//datalib/backend:bin",
+        "//third-party/embedding_models:embeddinggemma",
     ],
+    env = _TNG_EMBED_MODEL_ENV,
     main = "library_sync_test.py",
 )
