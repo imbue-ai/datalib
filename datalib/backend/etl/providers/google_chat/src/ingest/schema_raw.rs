@@ -69,6 +69,9 @@ pub struct GoogleChatAttachmentRow {
 
 pub const MEMBERS_BY_SPACE_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS members_by_space ON members(space)";
+/// A space's messages, which render reads a space at a time.
+pub const MESSAGES_BY_SPACE_INDEX_DDL: &str =
+    "CREATE INDEX IF NOT EXISTS messages_by_space ON messages(space, id)";
 pub const MESSAGES_BY_NAME_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS messages_by_name ON messages(name)";
 /// The edges with no bytes, and no others: a page's are found by its
@@ -189,6 +192,7 @@ pub fn full_ddl() -> Vec<String> {
         MEMBERS_BY_SPACE_INDEX_DDL.to_string(),
         UserRow::ddl(),
         MessageRow::ddl(),
+        MESSAGES_BY_SPACE_INDEX_DDL.to_string(),
         MESSAGES_BY_NAME_INDEX_DDL.to_string(),
         datalib_etl_web::coverage::DDL.to_string(),
     ];

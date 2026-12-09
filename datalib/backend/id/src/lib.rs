@@ -93,6 +93,9 @@ pub enum IdNamespace {
     Garmin,
     Github,
     Gitlab,
+    /// Google Chat's resource names: a space's id, and a message's id
+    /// within it.
+    GoogleChat,
     /// Drive's file ids, and the comment ids each file mints.
     GoogleDrive,
     /// Granola's meeting ids (UUIDs it mints for each note).

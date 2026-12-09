@@ -1,0 +1,560 @@
+//! A Google Chat space as the shared chat model: one document per space,
+//! group chat or direct message, its messages in time order. A reply in
+//! a thread points at the thread's first message.
+
+use std::collections::{BTreeMap, HashMap};
+
+use anyhow::{Context, Result};
+use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
+use datalib_etl::blob_cas::BlobBundle;
+use datalib_etl::progress::Progress;
+use datalib_etl_chat_common::render::{ChatRenderer, RenderProfile};
+use datalib_etl_chat_common::types::{
+    AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
+    NormalizedDoc, NormalizedReaction, UpstreamRef,
+};
+use datalib_etl_chat_common::{render_paged, FileKey, Page, PageEnd, PagedChats, TextFormat};
+use datalib_etl_contact_common::{people_node, ContactDoc, ContactRenderProfile};
+use datalib_etl_google_chat::ingest::schema_raw::{GoogleChatAttachmentRow, MEMBERS, USERS};
+use datalib_etl_render::grid_index::RenderedDocument;
+use datalib_etl_render::html::{escape_md_block, escape_md_inline};
+use datalib_etl_render::pages::{PageSize, RenderUnitPages};
+use datalib_handle::Handle;
+use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::providers::Provider;
+use serde_json::Value;
+
+use crate::ids;
+use crate::store::{text, Conversation, Member, Message, Shared, Space, Store};
+
+/// Bump when the rendered output changes in a way that must invalidate
+/// stale documents.
+pub const RENDER_VERSION: u32 = 1;
+
+/// Spaces read at once: a busy space is a great many messages, so far
+/// fewer than the shared page of render units.
+const SPACES_PER_PAGE: usize = 20;
+
+pub const SOURCE_LABEL: &str = "Google Chat";
+
+pub fn profile() -> RenderProfile {
+    RenderProfile {
+        stamp_precision: ids::STAMP_PRECISION,
+        provider: Provider::GoogleChat,
+        source_label: SOURCE_LABEL.to_string(),
+        chat_kind: datalib_etl_chat_common::kinds::GOOGLE_CHAT,
+        message_kind: datalib_etl_chat_common::kinds::GOOGLE_CHAT_MESSAGE,
+        reaction_kind: datalib_etl_chat_common::kinds::GOOGLE_CHAT_REACTION,
+        chat_entity_kind: ids::KIND_SPACE,
+        render_version: RENDER_VERSION,
+        text_format: TextFormat::Markdown,
+        layout: datalib_etl_chat_common::Layout::Chat,
+        remote_media: None,
+    }
+}
+
+/// Renders every space `store` hands out, a page at a time; `on_page` is
+/// called with how each page ended before the next is read.
+pub fn render_store(
+    store: &Store,
+    source_id: &str,
+    size: PageSize,
+    progress: &Progress,
+    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
+    on_page: &mut dyn FnMut(PageEnd) -> Result<()>,
+) -> Result<()> {
+    tracing::info!(
+        source = source_id,
+        spaces = store.conversations,
+        cold_start = store.render.is_none(),
+        "[render] google_chat dolt_diff scan"
+    );
+    let profile = profile();
+    let mut renderer = ChatRenderer::new(
+        &profile,
+        source_id,
+        &store.blob_step,
+        store.conversations,
+        progress,
+        on_doc_complete,
+    );
+    let pages = store.pages(size.render_units.min(SPACES_PER_PAGE));
+    let chats = Chats { store, source_id };
+    render_paged(&chats, pages, size.bytes, &mut renderer, on_page).context("google_chat render")
+}
+
+struct Chats<'a> {
+    store: &'a Store,
+    source_id: &'a str,
+}
+
+impl PagedChats for Chats<'_> {
+    type Conversation = Conversation;
+
+    fn next_page(&self, pages: &mut RenderUnitPages) -> Result<Option<Page<Conversation>>> {
+        self.store.next_page(pages)
+    }
+
+    fn attachment_bytes(&self, c: &Conversation) -> u64 {
+        c.attachment_bytes()
+    }
+
+    fn load_blobs(&self, batch: &[&Conversation]) -> Result<Vec<Conversation>> {
+        self.store.load_blobs(batch)
+    }
+
+    fn chat(&self, c: &Conversation) -> NormalizedChat {
+        build_chat(&self.store.shared, c, self.source_id)
+    }
+
+    fn blobs<'c>(&self, c: &'c Conversation) -> &'c BlobBundle {
+        &c.blobs
+    }
+}
+
+/// Where a space opens in Google Chat on the web.
+fn link(space: &Space) -> Option<String> {
+    let id = space.name.strip_prefix("spaces/")?;
+    let kind = if space.direct { "dm" } else { "room" };
+    Some(format!("https://chat.google.com/{kind}/{id}"))
+}
+
+fn ms(created: u64) -> Option<i64> {
+    i64::try_from(created / 1000).ok()
+}
+
+/// What building one space's messages looks up.
+struct Building<'a> {
+    source_id: &'a str,
+    /// The space's members, by user name.
+    members: HashMap<&'a str, &'a Member>,
+    users: &'a BTreeMap<String, String>,
+    /// The first message of each thread, by the thread's name.
+    starters: HashMap<&'a str, &'a Message>,
+}
+
+fn thread_of(m: &Message) -> Option<&str> {
+    m.raw.pointer("/thread/name").and_then(Value::as_str)
+}
+
+fn is_reply(m: &Message) -> bool {
+    m.raw.get("threadReply").and_then(Value::as_bool) == Some(true)
+}
+
+fn build_chat(shared: &Shared, c: &Conversation, source_id: &str) -> NormalizedChat {
+    let space = shared.spaces.get(&c.space).cloned().unwrap_or(Space {
+        name: c.space.clone(),
+        ..Default::default()
+    });
+    let members: HashMap<&str, &Member> = shared
+        .members
+        .get(&c.space)
+        .into_iter()
+        .flatten()
+        .map(|m| (m.user.as_str(), m))
+        .collect();
+    let mut starters: HashMap<&str, &Message> = HashMap::new();
+    for m in &c.messages {
+        if let Some(thread) = thread_of(m).filter(|_| !is_reply(m)) {
+            starters.entry(thread).or_insert(m);
+        }
+    }
+    let b = Building {
+        source_id,
+        members,
+        users: &shared.users,
+        starters,
+    };
+    for m in &c.messages {
+        if let Some(user) = m.raw.pointer("/sender/name").and_then(Value::as_str) {
+            c.inputs.read(USERS, user);
+        }
+    }
+    let named_after = match &space.display {
+        Some(_) => Vec::new(),
+        None => b.named_after(&c.messages),
+    };
+    let display = match (&space.display, named_after.is_empty()) {
+        (Some(name), _) => name.clone(),
+        (None, false) => {
+            let names: Vec<&str> = named_after.iter().map(|p| p.shown.as_str()).collect();
+            names.join(", ")
+        }
+        (None, true) => c.space.clone(),
+    };
+    let id = ids::space(source_id, &c.space);
+    NormalizedChat {
+        named_after,
+        id: c.space.clone(),
+        containers: Vec::new(),
+        filed_under: Vec::new(),
+        chat_uuid: id.uuid.clone(),
+        display,
+        title: space.display.clone(),
+        author: None,
+        external_id: Some(id.natural_key),
+        source_url: link(&space),
+        upstream_account: None,
+        render_units: vec![NormalizedDoc {
+            orphan_reactions: Vec::new(),
+            document_uuid: id.uuid,
+            source_ref: None,
+            items: c.messages.iter().map(|m| b.item(m)).collect(),
+        }],
+        // Each member's card is under `People` ([`directory`]).
+        account_handles: Vec::new(),
+        inputs: c.inputs.declared(),
+    }
+}
+
+impl Building<'_> {
+    /// Who a person is: their membership's name and address where the
+    /// space lists them, else the name Google gave the sender, which for
+    /// a deleted account is "Deleted User" with no address.
+    fn person(&self, user: &str) -> (String, Option<Handle>) {
+        let member = self.members.get(user);
+        let handle = member
+            .and_then(|m| m.email.as_deref())
+            .and_then(Handle::email);
+        let shown = member
+            .and_then(|m| m.display.clone())
+            .or_else(|| self.users.get(user).cloned())
+            .unwrap_or_else(|| user.to_string());
+        (shown, handle)
+    }
+
+    /// The people a space with no name is named after: its members, or
+    /// where it lists none (a direct message with a deleted account
+    /// refuses to), whoever sent its messages.
+    fn named_after(&self, messages: &[Message]) -> Vec<NamedPerson> {
+        let senders = messages
+            .iter()
+            .filter_map(|m| m.raw.pointer("/sender/name")?.as_str());
+        let users: std::collections::BTreeSet<&str> = match self.members.is_empty() {
+            true => senders.collect(),
+            false => self.members.keys().copied().collect(),
+        };
+        let mut out: Vec<NamedPerson> = users
+            .into_iter()
+            .map(|user| {
+                let (shown, handle) = self.person(user);
+                NamedPerson { shown, handle }
+            })
+            .collect();
+        out.sort_by(|a, b| a.shown.cmp(&b.shown));
+        out
+    }
+
+    fn author(&self, raw: &Value) -> (String, AuthorKind, Option<Handle>) {
+        match raw.pointer("/sender/name").and_then(Value::as_str) {
+            Some(user) => {
+                let (shown, handle) = self.person(user);
+                (shown, AuthorKind::Named, handle)
+            }
+            None => ("Unknown".to_string(), AuthorKind::Unknown, None),
+        }
+    }
+
+    fn item(&self, m: &Message) -> NormalizedChatItem {
+        let raw = &m.raw;
+        let name = m.name();
+        let date_ms = ms(m.created);
+        let id = ids::message(self.source_id, name, date_ms);
+        let (author_display, author_kind, author_handle) = self.author(raw);
+        let starter = thread_of(m)
+            .filter(|_| is_reply(m))
+            .and_then(|t| self.starters.get(t))
+            .copied();
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(first) = starter {
+            let (who, _, _) = self.author(&first.raw);
+            parts.push(format!(
+                "↪ *In the thread {} started*",
+                escape_md_inline(&who)
+            ));
+        }
+        // Google's own markup (`*bold*`, `_italic_`) reads as markdown's.
+        parts.extend(text(raw, "/text").map(|t| escape_md_block(&t)));
+        let body = parts.join("\n\n");
+        let attachments: Vec<NormalizedAttachment> = raw
+            .get("attachment")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(attachment)
+            .collect();
+        let kind = match attachments.is_empty() {
+            true => ItemKind::Text,
+            false => ItemKind::Attachment,
+        };
+        NormalizedChatItem {
+            message_uuid: id.uuid.clone(),
+            reply_to: starter.map(|s| ids::message(self.source_id, s.name(), ms(s.created)).uuid),
+            recipients: Vec::new(),
+            mentions: self.mentions(raw),
+            author_handle,
+            author_display,
+            author_kind,
+            date_ms,
+            // Google writes every time in UTC, naming no clock.
+            date_offset_secs: None,
+            text: (!body.is_empty()).then_some(body),
+            kind,
+            attachments,
+            reactions: self.reactions(name, date_ms, raw),
+            labels: Vec::new(),
+            system_note: None,
+            source_url: None,
+            kind_label: None,
+            source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
+            is_aside: false,
+            branch: Vec::new(),
+            unread: false,
+            replies: None,
+            problems: Vec::new(),
+        }
+    }
+
+    /// The people the text mentions, where the space says who they are.
+    fn mentions(&self, raw: &Value) -> Vec<Handle> {
+        let listed = raw.get("annotations").and_then(Value::as_array);
+        let mut out: Vec<Handle> = listed
+            .into_iter()
+            .flatten()
+            .filter_map(|a| a.pointer("/userMention/user/name")?.as_str())
+            .filter_map(|user| self.person(user).1)
+            .collect();
+        out.dedup();
+        out
+    }
+
+    /// One reaction for each emoji, everyone's together: Google counts who
+    /// reacted and names nobody.
+    fn reactions(&self, name: &str, date_ms: Option<i64>, raw: &Value) -> Vec<NormalizedReaction> {
+        let listed = raw.get("emojiReactionSummaries").and_then(Value::as_array);
+        listed
+            .into_iter()
+            .flatten()
+            .filter_map(|r| {
+                let emoji = text(r, "/emoji/unicode")
+                    .or_else(|| text(r, "/emoji/customEmoji/emojiName"))
+                    .or_else(|| text(r, "/emoji/customEmoji/uid"))?;
+                let count = r.get("reactionCount").and_then(Value::as_u64).unwrap_or(1);
+                let id = ids::reaction(self.source_id, name, &emoji, date_ms);
+                Some(NormalizedReaction {
+                    reaction_uuid: id.uuid,
+                    reactor_handle: None,
+                    reactor_display: match count {
+                        1 => "1 person".to_string(),
+                        n => format!("{n} people"),
+                    },
+                    reactor_kind: AuthorKind::NoAuthor,
+                    count: u32::try_from(count).unwrap_or(u32::MAX),
+                    emoji,
+                    image: None,
+                    date_ms,
+                    source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
+                })
+            })
+            .collect()
+    }
+}
+
+/// A file a person uploaded is kept, by its resource name; a Drive file
+/// is a link to it.
+fn attachment(file: &Value) -> NormalizedAttachment {
+    let uploaded = text(file, "/attachmentDataRef/resourceName");
+    let drive = text(file, "/driveDataRef/driveFileId")
+        .map(|id| format!("https://drive.google.com/open?id={id}"));
+    NormalizedAttachment {
+        href: None,
+        file_name: text(file, "/contentName"),
+        mime_type: text(file, "/contentType"),
+        byte_len: None,
+        source_url: drive,
+        ref_id: uploaded.clone(),
+        key: uploaded.map(FileKey::of::<GoogleChatAttachmentRow>),
+    }
+}
+
+/// What the directory reads, whole.
+pub const PEOPLE_READ: &[&str] = &[MEMBERS];
+
+/// The source's `People`, and a card there for every member with an
+/// address: the name and the address their memberships give.
+pub fn directory(source_id: &str, shared: &Shared) -> (Vec<DataNodeRow>, Vec<ContactDoc>) {
+    let people = people_node(source_id, ids::people(source_id).uuid);
+    let mut by_handle: BTreeMap<String, NormalizedContact> = BTreeMap::new();
+    for member in shared.members.values().flatten() {
+        let Some(handle) = member.email.as_deref().and_then(Handle::email) else {
+            continue;
+        };
+        let contact = by_handle
+            .entry(handle.as_str().to_string())
+            .or_insert_with(|| {
+                let mut c = NormalizedContact::new(source_id, handle.as_str(), ContactKind::Person);
+                c.handles.push(ContactHandle::of(handle.clone()));
+                c
+            });
+        if let Some(name) = &member.display {
+            if !contact.names.contains(name) {
+                contact.names.push(name.clone());
+            }
+        }
+    }
+    let cards = by_handle
+        .into_values()
+        .map(|contact| ContactDoc {
+            doc_uuid: ids::user(source_id, &contact.key).uuid,
+            contact,
+            group_label: "People".to_string(),
+            address_book: Some(people.clone()),
+            groups: Vec::new(),
+            member_handles: Vec::new(),
+            upstream_account: None,
+            inputs: Vec::new(),
+            problems: Vec::new(),
+        })
+        .collect();
+    (vec![people], cards)
+}
+
+pub fn people_profile() -> ContactRenderProfile {
+    ContactRenderProfile {
+        provider: Provider::GoogleChat,
+        source_label: SOURCE_LABEL.to_string(),
+        contact_kind: datalib_etl_contact_common::kinds::CONTACT,
+        contact_entity_kind: ids::KIND_USER,
+        render_version: RENDER_VERSION,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use datalib_etl_render::inputs::Inputs;
+    use serde_json::json;
+
+    const BRIDGE: &str = "spaces/AAAABridge";
+    const DM: &str = "spaces/YarDM0001";
+
+    fn member(user: &str, name: &str, email: &str) -> Member {
+        Member {
+            user: user.to_string(),
+            display: Some(name.to_string()),
+            email: Some(email.to_string()),
+        }
+    }
+
+    fn shared() -> Shared {
+        let mut s = Shared::default();
+        s.spaces.insert(
+            BRIDGE.into(),
+            Space {
+                name: BRIDGE.into(),
+                display: Some("Bridge Officers".into()),
+                direct: false,
+            },
+        );
+        s.spaces.insert(
+            DM.into(),
+            Space {
+                name: DM.into(),
+                display: None,
+                direct: true,
+            },
+        );
+        s.members.insert(
+            BRIDGE.into(),
+            vec![
+                member(
+                    "users/1701",
+                    "Jean-Luc Picard",
+                    "picard@enterprise.starfleet",
+                ),
+                member("users/1702", "William Riker", "riker@enterprise.starfleet"),
+            ],
+        );
+        s.users.insert("users/1705".into(), "Deleted User".into());
+        s
+    }
+
+    fn message(space: &str, n: u64, user: &str, text: &str, thread: &str) -> Message {
+        let name = format!("{space}/messages/m{n}.m{n}");
+        Message {
+            key: format!("{space}#{n:020}#m{n}.m{n}"),
+            created: n * 1_000_000,
+            raw: json!({"name": name, "sender": {"name": user, "type": "HUMAN"}, "text": text,
+                        "thread": {"name": format!("{space}/threads/{thread}")}}),
+        }
+    }
+
+    fn chat(space: &str, messages: Vec<Message>) -> NormalizedChat {
+        let c = Conversation {
+            space: space.to_string(),
+            messages,
+            blobs: BlobBundle::default(),
+            inputs: Inputs::default(),
+        };
+        build_chat(&shared(), &c, "src")
+    }
+
+    #[test]
+    fn a_reply_in_a_thread_points_at_its_first_message() {
+        let mut reply = message(BRIDGE, 2, "users/1702", "Aye.", "t1");
+        reply.raw["threadReply"] = json!(true);
+        let c = chat(
+            BRIDGE,
+            vec![message(BRIDGE, 1, "users/1701", "Engage.", "t1"), reply],
+        );
+        assert_eq!(c.display, "Bridge Officers");
+        let items = &c.render_units[0].items;
+        assert_eq!(items[1].reply_to.as_ref(), Some(&items[0].message_uuid));
+        assert!(items[1]
+            .text
+            .as_deref()
+            .unwrap()
+            .starts_with("↪ *In the thread Jean-Luc Picard started*"));
+        let riker = Handle::email("riker@enterprise.starfleet");
+        assert_eq!(items[1].author_handle, riker);
+    }
+
+    /// A deleted account keeps the name Google gives it and no address,
+    /// so it never becomes anyone's contact.
+    #[test]
+    fn a_deleted_account_is_named_as_google_names_it_and_linked_to_nobody() {
+        let c = chat(
+            DM,
+            vec![message(DM, 1, "users/1705", "Drill at 0800.", "t9")],
+        );
+        let item = &c.render_units[0].items[0];
+        assert_eq!(item.author_display, "Deleted User");
+        assert_eq!(item.author_handle, None);
+        assert_eq!(c.display, "Deleted User", "named after who wrote in it");
+        let (_, cards) = directory("src", &shared());
+        assert_eq!(cards.len(), 2);
+    }
+
+    #[test]
+    fn reactions_are_counted_and_drive_files_are_links() {
+        let mut m = message(BRIDGE, 1, "users/1701", "Look.", "t1");
+        m.raw["emojiReactionSummaries"] = json!([{"emoji": {"unicode": "🖖"}, "reactionCount": 2}]);
+        m.raw["attachment"] = json!([
+            {"contentName": "log.txt", "contentType": "text/plain",
+             "attachmentDataRef": {"resourceName": "AAAABridge/log-txt"}},
+            {"contentName": "Schematics", "driveDataRef": {"driveFileId": "1Warp"}}]);
+        let c = chat(BRIDGE, vec![m]);
+        let item = &c.render_units[0].items[0];
+        assert_eq!(item.reactions[0].reactor_display, "2 people");
+        assert_eq!(item.reactions[0].count, 2);
+        assert_eq!(
+            item.attachments[0].key.as_ref().unwrap().file,
+            "AAAABridge/log-txt"
+        );
+        assert_eq!(
+            item.attachments[1].source_url.as_deref(),
+            Some("https://drive.google.com/open?id=1Warp")
+        );
+        assert!(item.attachments[1].key.is_none());
+    }
+}

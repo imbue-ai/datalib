@@ -143,22 +143,21 @@ is what the walk's spans are made of.
    `media` is on (default). A Drive file a message links is kept as its
    Drive id and a link, not fetched: that needs Drive's scope.
 
-**Render** uses chat-common. chat-common has no layout that nests replies
-under their parent, so the documents follow the space's threading:
-
-- a space whose `spaceThreadingState` is `THREADED_MESSAGES` gets one
-  document per thread, its first message and its replies in time order,
-  as Slack's channels do;
-- every other space, direct messages among them, is one document of its
-  messages in time order, paged as Discord's channels are; a reply made
-  in a thread (`threadReply`) points at the thread's first message
-  through `reply_to`.
+**Render** uses chat-common, and draws a space as a Takeout's Google Chat
+is drawn: one document per space, group chat or direct message, its
+messages in time order. A reply in a thread (`threadReply`) points at the
+thread's first message through `reply_to`, and says whose thread it is in.
+chat-common has no layout that nests replies under their parent; a
+document per thread, as Slack's channels have, is left for later.
 
 A sender is named by their membership's `displayName` and linked by their
 membership's `email` (an `email:` handle); a sender with no membership, the
-deleted account among them, keeps the name the message gives ("Deleted
-User") and no handle. Reactions come as `reactionSummaries`, an emoji and a
-count with no reactor, drawn as Slack draws a count-only reaction.
+deleted account among them, keeps the name Google gives it ("Deleted
+User") and no handle. A space with no name is named after its members, or,
+where it lists none, after who wrote in it. Reactions come as
+`emojiReactionSummaries`, an emoji and a count with no reactor, drawn as
+Slack draws a count-only reaction. Each member with an address gets a card
+under the source's `People`.
 
 How a run's events, re-reads and prunes are kept follows what the other
 sources do:
