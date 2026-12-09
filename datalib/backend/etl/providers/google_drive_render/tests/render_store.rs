@@ -174,23 +174,27 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         row.sample,
         "Not Google Docs, so not searchable: 1 spreadsheet"
     );
-    assert_eq!(
-        listing.docs.keys().collect::<Vec<_>>(),
-        vec![DOC],
-        "a Sheet does not render"
-    );
-    let capture = &listing.captures[DOC];
+    assert_eq!(listing.docs, vec![DOC], "a Sheet does not render");
+    assert_eq!(listing.others, vec![SHEET]);
+    let account = store::account(&db)
+        .await
+        .unwrap()
+        .expect("the owner marked me");
+    assert_eq!(account.handle.as_str(), "email:picard@enterprise.test");
+    assert_eq!(account.name.as_deref(), Some("Jean-Luc Picard"));
+    let page = store::load_page(&db, &listing.docs).await.unwrap();
+    let capture = &page.captures[DOC];
     let native = store::native(&db, DOC, capture).await.unwrap().unwrap();
     let inputs = Inputs::default();
     let md = render_doc(
         "drive",
         &DocInput {
             file_id: DOC,
-            entry: &listing.docs[DOC],
+            entry: &page.entries[DOC],
             capture,
             native: Ok(&native),
             blob_step: "drive/ingest",
-            comments: &listing.comments[DOC],
+            comments: &page.comments[DOC],
             places: &listing.places,
         },
         &inputs,
@@ -434,4 +438,144 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
             (Some(thread), Some(file), folder),
         ]
     );
+}
+
+fn a_comment(text: &str) -> Value {
+    json!({"id": "AAA", "createdTime": "2364-03-02T10:00:00.000Z",
+           "author": {"displayName": "Geordi La Forge", "me": false},
+           "content": text})
+}
+
+/// Docs `0Log0` … `0Log{n-1}`, each captured with a comment, committed;
+/// returns the store's path and the commit.
+async fn many_docs(dir: &std::path::Path, n: usize) -> (std::path::PathBuf, String) {
+    let store_path = dir.join("ingest").join("entities.doltlite_db");
+    std::fs::create_dir_all(store_path.parent().unwrap()).unwrap();
+    let db = RawDb::open(&store_path).await.unwrap();
+    let docs: Vec<Capture> = (0..n)
+        .map(|i| {
+            capture(
+                &format!("0Log{i}"),
+                store::DOC_MIME,
+                Vec::new(),
+                vec![("AAA", a_comment("Sensors confirm."))],
+            )
+        })
+        .collect();
+    let mut tx = db.pool().begin().await.unwrap();
+    store_captures(
+        &mut tx,
+        &docs.iter().collect::<Vec<_>>(),
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let head = commit_run(db.pool(), "seed").await.unwrap().unwrap();
+    db.close().await;
+    (store_path, head)
+}
+
+/// A run narrowed to one Doc whose comment changed reads that Doc's
+/// listing entry and comment and no other's: the entries and comments
+/// were once read whole on every run, whatever the diff named.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_narrowed_run_reads_only_the_changed_docs_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store_path, head) = many_docs(dir.path(), 10).await;
+    let db = RawDb::open(&store_path).await.unwrap();
+    let edited = capture(
+        "0Log3",
+        store::DOC_MIME,
+        Vec::new(),
+        vec![("AAA", a_comment("Sensors confirm. Shields up."))],
+    );
+    let mut tx = db.pool().begin().await.unwrap();
+    store_captures(
+        &mut tx,
+        &[&edited],
+        &datalib_time::IsoOffsetTimestamp::now_local(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    commit_run(db.pool(), "a comment edited").await.unwrap();
+    db.close().await;
+
+    let recording = datalib_sql_work::record_under(dir.path());
+    let db = RawDb::open_reader(&store_path, None)
+        .await
+        .unwrap()
+        .expect("committed");
+    let none = std::collections::HashSet::new();
+    let warm = RawRange {
+        cursor: Some(&head),
+        pin: None,
+        stale: Some(&none),
+    };
+    let listing = store::load(&db, warm).await.unwrap();
+    let page = store::load_page(&db, &listing.docs).await.unwrap();
+    let ran = recording.take();
+    db.close().await;
+    assert_eq!(listing.docs, vec!["0Log3"]);
+    assert_eq!(page.comments["0Log3"].len(), 1);
+    let payloads_read = |table: &str| -> u64 {
+        ran.iter()
+            .filter(|r| {
+                r.sql
+                    .contains(&format!("json(payload) AS payload FROM {table}"))
+                    || r.sql.contains(&format!("JOIN {table} t"))
+            })
+            .map(|r| r.work.rows)
+            .sum()
+    };
+    assert_eq!(payloads_read("files"), 1, "{ran:#?}");
+    assert_eq!(payloads_read("comments"), 1, "{ran:#?}");
+}
+
+/// A Doc read in a page of its own renders what it renders read in a
+/// page with others: nothing a page reads for one Doc reaches another.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_doc_a_page_renders_what_one_page_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store_path, _) = many_docs(dir.path(), 3).await;
+    let db = RawDb::open_reader(&store_path, None)
+        .await
+        .unwrap()
+        .expect("committed");
+    let listing = store::load(&db, RawRange::cold()).await.unwrap();
+    assert_eq!(listing.docs, vec!["0Log0", "0Log1", "0Log2"]);
+    let render = |page: &store::DocPage, file: &str| {
+        let capture = &page.captures[file];
+        format!(
+            "{:?}",
+            render_doc(
+                "drive",
+                &DocInput {
+                    file_id: file,
+                    entry: &page.entries[file],
+                    capture,
+                    native: Err(&datalib_schema::problems::Problem::field(
+                        "native",
+                        datalib_schema::problems::Reason::BlobMissing,
+                        "none in this test",
+                    )),
+                    blob_step: "drive/ingest",
+                    comments: &page.comments[file],
+                    places: &listing.places,
+                },
+                &Inputs::default(),
+            )
+            .unwrap()
+        )
+    };
+    let whole = store::load_page(&db, &listing.docs).await.unwrap();
+    for file in &listing.docs {
+        let alone = store::load_page(&db, std::slice::from_ref(file))
+            .await
+            .unwrap();
+        assert_eq!(alone.entries.len(), 1);
+        assert_eq!(render(&alone, file), render(&whole, file));
+    }
+    db.close().await;
 }

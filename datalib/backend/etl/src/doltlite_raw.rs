@@ -3814,6 +3814,71 @@ pub async fn load_payloads_with_id(pool: &SqlitePool, table: &str) -> Result<Vec
         .fetch_all(pool)
         .await
         .with_context(|| format!("select {table} id+payloads"))?;
+    decode_id_payloads(table, &rows)
+}
+
+/// [`load_payloads_with_id`] for the rows `ids` names alone, by id: what
+/// a render that pages reads for one page of render units. An id no row
+/// holds, or whose payload is null, is absent.
+pub async fn load_payloads_with_id_in(
+    pool: &SqlitePool,
+    table: &str,
+    ids: &[String],
+) -> Result<Vec<(String, Value)>> {
+    let sql = Sql::dynamic(
+        sql_id!("etl.doltlite_raw.list_payloads_of_ids"),
+        format!(
+            "SELECT id, json(payload) AS payload FROM {table} \
+              WHERE id IN (SELECT value FROM json_each(?1)) AND payload IS NOT NULL ORDER BY id"
+        ),
+    );
+    // Audited: `table` is an identifier the caller names; the ids are
+    // one bound array.
+    let rows = sql
+        .query()
+        .bind(serde_json::to_string(ids)?)
+        .fetch_all(pool)
+        .await
+        .with_context(|| format!("select {table} payloads by id"))?;
+    decode_id_payloads(table, &rows)
+}
+
+/// The payloads of every row of `table` keyed `{parent}#…` under one of
+/// `parents`, by id: a table whose rows belong to another's, and say so
+/// in their key, read for one page of parents by ranges of its key.
+pub async fn load_payloads_under(
+    pool: &SqlitePool,
+    table: &str,
+    parents: &[String],
+) -> Result<Vec<(String, Value)>> {
+    let sql = Sql::dynamic(
+        sql_id!("etl.doltlite_raw.list_payloads_under_parents"),
+        // `$` is the character after `#`, so the range is every key that
+        // starts with the parent and `#`. `CROSS JOIN` keeps the parents
+        // the outer loop, each a range of the key; SQLite's planner would
+        // otherwise walk the table.
+        format!(
+            "SELECT t.id, json(t.payload) AS payload \
+               FROM json_each(?1) p CROSS JOIN {table} t \
+                 ON t.id > p.value || '#' AND t.id < p.value || '$' \
+              WHERE t.payload IS NOT NULL ORDER BY t.id"
+        ),
+    );
+    // Audited: `table` is an identifier the caller names; the parents are
+    // one bound array.
+    let rows = sql
+        .query()
+        .bind(serde_json::to_string(parents)?)
+        .fetch_all(pool)
+        .await
+        .with_context(|| format!("select {table} payloads under their parents"))?;
+    decode_id_payloads(table, &rows)
+}
+
+fn decode_id_payloads(
+    table: &str,
+    rows: &[sqlx::sqlite::SqliteRow],
+) -> Result<Vec<(String, Value)>> {
     rows.iter()
         .map(|r| {
             let id: String = r.try_get("id")?;

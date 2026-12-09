@@ -1202,8 +1202,14 @@ tables every render unit looks up (users, channels, accounts, mailboxes)
 are read whole, up front. Email renders this way, and so do Slack,
 Discord and Granola (`datalib_etl_chat_common::render_paged`),
 Claude Code and Codex (`datalib_etl_agent_sessions_render::render_paged`),
-Apple Messages and WhatsApp. The last four size a page by how many rows
-it holds, counted from an index without reading one
+Apple Messages, WhatsApp, Notion and Google Drive. Notion's render
+units are pages and comment threads, and Google Drive's are Docs; each
+lists their ids, or takes the diff's, and hands them out with
+`RenderUnitPages::listed`. Where every key of a table starts with the
+render unit's id and `#` (a Drive file's comments, a capture's parts),
+a page reads those rows as a range of the key
+(`doltlite_raw::load_payloads_under`). Claude Code, Codex, Apple Messages and WhatsApp size a page
+by how many rows it holds, counted from an index without reading one
 (`pages::pages_of_rows`). A source mirrored from SQLite has only the
 indexes its keys make, so one whose render reads a table by another
 column names that index for the mirror to make
