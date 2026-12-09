@@ -17,7 +17,7 @@ use datalib_obs::status_line;
 use datalib_runtime::models::PinnedModel;
 
 pub use datalib_fetch::sha256_file;
-pub use datalib_runtime::models::PINNED_MODELS;
+pub use datalib_runtime::models::{HUGGINGFACE, PINNED_MODELS};
 
 const TAG: &str = "[models]";
 
@@ -75,23 +75,32 @@ impl Fetch {
 /// pinned sha256 when this returns `Ok` — unless `fetch` is `Never`,
 /// in which case the ones that are not come back as `Outcome::Missing`
 /// and the caller decides. A file that hashes wrong is said so on
-/// stderr and re-fetched; a fetch that hashes wrong is an error, never
-/// a file left behind.
+/// stderr and re-fetched from `host` ([`HUGGINGFACE`] but in a test); a
+/// fetch that hashes wrong is an error, never a file left behind.
 pub fn ensure_models(
+    host: &str,
     models_dir: &Path,
     models: &[PinnedModel],
     fetch: Fetch,
 ) -> Result<Vec<Outcome>> {
     let mut out = Vec::with_capacity(models.len());
     for model in models {
-        out.push(ensure_one(models_dir, model, fetch)?);
+        out.push(ensure_one(host, models_dir, model, fetch)?);
     }
     Ok(out)
 }
 
+/// Whether `model` is at its place in `models_dir` with the pinned
+/// sha256, fetching nothing and saying nothing.
+pub fn in_place(models_dir: &Path, model: &PinnedModel) -> Result<bool> {
+    let path = models_dir.join(model.relative_path());
+    let present = fs::metadata(&path).map(|m| m.is_file()).unwrap_or(false);
+    Ok(present && verified(&path, model.sha256)?)
+}
+
 /// The file names of the models `outcomes` reported `Missing`, for a
 /// log line.
-pub fn missing<'a>(models: &'a [PinnedModel], outcomes: &[Outcome]) -> Vec<&'a str> {
+pub fn missing<'a>(models: &[PinnedModel<'a>], outcomes: &[Outcome]) -> Vec<&'a str> {
     models
         .iter()
         .zip(outcomes)
@@ -100,7 +109,7 @@ pub fn missing<'a>(models: &'a [PinnedModel], outcomes: &[Outcome]) -> Vec<&'a s
         .collect()
 }
 
-fn ensure_one(models_dir: &Path, model: &PinnedModel, fetch: Fetch) -> Result<Outcome> {
+fn ensure_one(host: &str, models_dir: &Path, model: &PinnedModel, fetch: Fetch) -> Result<Outcome> {
     let path = models_dir.join(model.relative_path());
     let present = fs::metadata(&path).map(|m| m.is_file()).unwrap_or(false);
     if present && verified(&path, model.sha256)? {
@@ -142,7 +151,7 @@ fn ensure_one(models_dir: &Path, model: &PinnedModel, fetch: Fetch) -> Result<Ou
     );
     let dir = path.parent().context("a model's path names a folder")?;
     fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
-    datalib_fetch::download_verified(TAG, &model.url(), model.sha256, &path)?;
+    datalib_fetch::download_verified(TAG, &model.url(host), model.sha256, &path)?;
     write_stamp(&path, model.sha256)?;
     Ok(if present {
         Outcome::Replaced
@@ -375,7 +384,7 @@ mod tests {
         let present = dir.path().join(models[0].relative_path());
         fs::create_dir_all(present.parent().unwrap()).unwrap();
         fs::write(&present, b"hello").unwrap();
-        let outcomes = ensure_models(dir.path(), &models, Fetch::Never).unwrap();
+        let outcomes = ensure_models(HUGGINGFACE, dir.path(), &models, Fetch::Never).unwrap();
         assert_eq!(outcomes, [Outcome::Verified, Outcome::Missing]);
         assert_eq!(missing(&models, &outcomes), ["absent.gguf"]);
         assert!(!dir.path().join("o/absent").exists());

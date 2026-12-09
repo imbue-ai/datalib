@@ -93,6 +93,9 @@ pub struct Runner {
     /// How long the loop hears no announcement before it looks at its
     /// store anyway (`supervisor::announce`).
     pub backstop: Duration,
+    /// Where the files a step's `--prepare` names go, and where they come
+    /// from (`crate::needed_files`).
+    pub models: Arc<crate::needed_files::Models>,
 }
 
 impl Runner {
@@ -108,7 +111,13 @@ impl Runner {
             stop_grace: crate::step::STOP_GRACE,
             reload: None,
             backstop: datalib_supervisor_store::announce::BACKSTOP,
+            models: Arc::new(crate::needed_files::Models::from_env()),
         }
+    }
+
+    pub fn models(mut self, models: crate::needed_files::Models) -> Self {
+        self.models = Arc::new(models);
+        self
     }
 
     pub fn stop_on(mut self, rx: tokio::sync::watch::Receiver<bool>) -> Self {
@@ -789,7 +798,8 @@ fn rows_of(seals: impl Iterator<Item = Seal>) -> u64 {
 }
 
 /// One attempt at a step: one process, or one call of an in-process step.
-/// Whether it is tried again is the tick's to say.
+/// Whether it is tried again is the tick's to say. The files the step's
+/// `--prepare` named, `needs`, are put in place first.
 pub(crate) async fn invoke(
     run: &StepRun,
     ctx: StepCtx,
@@ -797,11 +807,15 @@ pub(crate) async fn invoke(
     retry: &RetryPolicy,
     sink: &Arc<dyn EventSink>,
     child_env: &BTreeMap<String, String>,
+    needs: Option<(&crate::needed_files::Models, &crate::needed_files::Needs)>,
 ) -> Result<StepOutcome, StepError> {
     sink.emit(&Event::StepStart {
         step: ctx.step_id.clone(),
         attempt,
     });
+    if let Some((models, needs)) = needs {
+        crate::needed_files::put_in_place(&ctx.step_id, models, needs, &ctx.progress).await?;
+    }
     let res = match run {
         StepRun::InProcess(f) => f(ctx.clone()).await,
         StepRun::Subprocess {
@@ -893,6 +907,7 @@ mod tests {
                         needs_rerun: false,
                         store_bytes: None,
                         warnings: Vec::new(),
+                        needs_files: Vec::new(),
                     })
                 }
             }),
@@ -1057,6 +1072,7 @@ mod tests {
                         needs_rerun: false,
                         store_bytes: None,
                         warnings: Vec::new(),
+                        needs_files: Vec::new(),
                     })
                 }
             }),
@@ -1102,6 +1118,7 @@ mod tests {
                     needs_rerun: false,
                     store_bytes: None,
                     warnings: Vec::new(),
+                    needs_files: Vec::new(),
                 })
             }),
         )
@@ -1137,6 +1154,7 @@ mod tests {
                             needs_rerun: false,
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }
@@ -1251,6 +1269,7 @@ mod tests {
                             needs_rerun: false,
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -1410,6 +1429,7 @@ mod tests {
                             needs_rerun: false,
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -1502,6 +1522,7 @@ mod tests {
                             needs_rerun: false,
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -1561,6 +1582,7 @@ mod tests {
                     needs_rerun: false,
                     store_bytes: None,
                     warnings: Vec::new(),
+                    needs_files: Vec::new(),
                 })
             }),
         );
@@ -1656,6 +1678,7 @@ mod tests {
                         needs_rerun: false,
                         store_bytes: None,
                         warnings: Vec::new(),
+                        needs_files: Vec::new(),
                     })
                 }),
             )
@@ -1745,6 +1768,7 @@ mod tests {
                             needs_rerun: false,
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -1914,6 +1938,7 @@ mod tests {
                             needs_rerun: false,
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -2163,6 +2188,7 @@ mod tests {
                             needs_rerun: false,
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -2274,6 +2300,7 @@ mod tests {
                     needs_rerun: false,
                     store_bytes: None,
                     warnings: Vec::new(),
+                    needs_files: Vec::new(),
                 })
             }),
         )
@@ -2307,6 +2334,7 @@ mod tests {
                             needs_rerun: false,
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -2371,6 +2399,7 @@ mod tests {
                         needs_rerun: false,
                         store_bytes: None,
                         warnings: Vec::new(),
+                        needs_files: Vec::new(),
                     })
                 }
             }),
@@ -2427,6 +2456,7 @@ mod tests {
                             needs_rerun: false,
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -2507,6 +2537,7 @@ mod tests {
                             needs_rerun: false,
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -2565,6 +2596,7 @@ mod tests {
                         needs_rerun: false,
                         store_bytes: None,
                         warnings: Vec::new(),
+                        needs_files: Vec::new(),
                     })
                 }),
             )
@@ -2657,6 +2689,7 @@ mod tests {
                             needs_rerun: false,
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -2689,6 +2722,7 @@ mod tests {
                             needs_rerun: false,
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -2787,6 +2821,7 @@ mod tests {
                             needs_rerun: false,
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }
@@ -3720,6 +3755,7 @@ mod tests {
                         needs_rerun: false,
                         store_bytes: None,
                         warnings: Vec::new(),
+                        needs_files: Vec::new(),
                     })
                 }),
             )

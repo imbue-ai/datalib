@@ -534,6 +534,7 @@ async fn main() {
             let dir = dir.clone();
             tokio::task::spawn_blocking(move || {
                 datalib_embedding_models::ensure_models(
+                    datalib_embedding_models::HUGGINGFACE,
                     &dir,
                     datalib_runtime::models::PINNED_MODELS,
                     datalib_embedding_models::Fetch::from_env(),

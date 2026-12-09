@@ -199,9 +199,10 @@ impl Inner {
 /// on, and answers the ones still not there.
 fn ensure<'a>(
     dir: &Path,
-    models: &'a [datalib_runtime::models::PinnedModel],
+    models: &[datalib_runtime::models::PinnedModel<'a>],
 ) -> Result<Vec<&'a str>> {
     let outcomes = datalib_embedding_models::ensure_models(
+        datalib_embedding_models::HUGGINGFACE,
         dir,
         models,
         datalib_embedding_models::Fetch::from_env(),

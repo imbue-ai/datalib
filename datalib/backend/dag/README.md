@@ -418,6 +418,14 @@ is nothing to do. What the process reports is one of four things:
    start whose `--prepare` does not refuse turns it back on. A step a
    person turned off keeps its switch.
 
+Beside its outcome, a step's `--prepare` may name files its runs read,
+one `needs_file` line each (`docs/dev/step_protocol.md` § "Files your
+runs read"). The loop keeps what each step named for as long as it
+runs, and before each of the step's runs it puts every file in the
+models folder, downloading what is missing (`needed_files.rs`). A run
+whose files cannot be put in place, because the line names a pin the
+runner refuses or the download failed, fails without starting.
+
 A step whose `--prepare` fails costs that step only, and the other
 steps' `--prepare` still run. For `datalib-step`'s own steps, a store is read only in this
 build's shape (`datalib/backend/store_meta/README.md`). A store whose
