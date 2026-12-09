@@ -31,8 +31,10 @@ data in and never writes anything back to a source.
 
 ## What it's for
 
-- **Search and annotate all your data in one place.** One search box
-  reads every source at once, by words or by meaning
+- **Gather, organize, search and annotate all your data in one place.**
+  Your mail, chats, documents and photos from every service come into
+  one folder on your computer. One search box reads every source at
+  once, by words or by meaning
   ([Searching your mirror](docs/user/searching.md)). On anything it
   finds you can add labels, stars and comments, and you can file it
   into folders of your own ([the Annotations app](docs/user/annotations_app.md)).
