@@ -325,9 +325,6 @@ pub struct DocumentPage {
     pub sections: Vec<crate::section::SpelledSection>,
     pub before: Option<i64>,
     pub after: Option<i64>,
-    /// The page starts at the document's first piece, where its front
-    /// matter is.
-    pub from_top: bool,
 }
 
 type Pieces = (
@@ -1796,7 +1793,6 @@ impl IndexedMarkdownStore {
                 sections: spelled(&pieces),
                 before: w.before,
                 after: w.after,
-                from_top: w.first == 0,
             }))
         })
     }
@@ -1826,11 +1822,42 @@ impl IndexedMarkdownStore {
         })
     }
 
-    /// [`Self::document`] as one string: the document's markdown.
+    /// The document's markdown: its front matter drawn
+    /// ([`crate::front_matter::Front::draw`]), then [`Self::document`]'s
+    /// pieces joined. The store keeps the front matter as facts, never in
+    /// a piece's text.
     pub fn document_text(&self, document_uuid: &str) -> Result<Option<String>> {
-        Ok(self
-            .document(document_uuid)?
-            .map(|sections| sections.into_iter().map(|s| s.md).collect()))
+        let Some(sections) = self.document(document_uuid)? else {
+            return Ok(None);
+        };
+        let mut text = self
+            .front(document_uuid)?
+            .map(|front| front.head())
+            .unwrap_or_default();
+        text.extend(sections.into_iter().map(|s| s.md));
+        Ok(Some(text))
+    }
+
+    /// A document's front matter, `None` when its renderer handed none.
+    fn front(&self, document_uuid: &str) -> Result<Option<crate::front_matter::Front>> {
+        let json: Option<String> = blocking(async {
+            sql!(
+                "etl.render.store.read_document_front",
+                "SELECT front FROM documents WHERE document_uuid = ?"
+            )
+            .query_scalar()
+            .bind(document_uuid)
+            .fetch_optional(&self.pool)
+            .await
+            .context("read a document's front matter")
+        })?
+        .flatten();
+        json.map(|j| {
+            crate::front_matter::Front::from_json(&j).with_context(|| {
+                format!("document {document_uuid}'s front matter is not this build's")
+            })
+        })
+        .transpose()
     }
 
     /// Every document the store can spell, by id, as its markdown.
@@ -2598,7 +2625,6 @@ impl IndexedMarkdownStore {
                 out.push(RenderedDocument {
                     document_uuid: md.document_uuid.clone(),
                     source_id: md.source_id.clone(),
-                    upstream_cursor: md.upstream_cursor.clone(),
                     render_unit_key: md.render_unit_key.clone(),
                     render_version,
                     rows,
@@ -2918,7 +2944,6 @@ mod tests {
             text_hash_blake3: None,
             document_uuid: document_uuid.to_string(),
             source_id: "src".into(),
-            upstream_cursor: None,
             render_unit_key: None,
             render_version: 7,
             rows: vec![row(document_uuid, document_uuid)],
@@ -4440,8 +4465,7 @@ mod tests {
 
     /// A document read a page at a time, from the start and on by each
     /// page's cursor, is the document whole: every piece once and in order,
-    /// a fold never cut, and the front matter only on the first page. A
-    /// page around a piece holds it; back from the last page reads the same
+    /// and a fold never cut. A page around a piece holds it; back from the last page reads the same
     /// pieces again.
     #[test]
     fn a_document_reads_the_same_a_page_at_a_time() {
@@ -4476,7 +4500,6 @@ mod tests {
             [2, 5, 1],
             "title and a; the fold whole and d; e"
         );
-        assert!(pages[0].from_top && !pages[1].from_top);
         assert_eq!(pages.iter().map(text).collect::<String>(), join(&sections));
 
         let around = page(PageAsk::At("c".into()));

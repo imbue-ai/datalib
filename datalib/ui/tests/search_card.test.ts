@@ -38,8 +38,8 @@ describe("markWords", () => {
   it("marks nothing when only filters were typed", () => {
     expect(markWords("anything", "kind:chat")).toEqual([{ text: "anything", hit: false }]);
   });
-  it("marks the words a meaning-only predicate carries", () => {
-    expect(markWords("warp core", 'qmd_vsearch:"warp core"').filter((p) => p.hit)).toHaveLength(2);
+  it("marks the words of a quoted phrase", () => {
+    expect(markWords("warp core", '"warp core"').filter((p) => p.hit)).toHaveLength(2);
   });
   it("finds free text among filter words", () => {
     expect(freeText("kind:chat  warp   -author:q core")).toBe("warp core");

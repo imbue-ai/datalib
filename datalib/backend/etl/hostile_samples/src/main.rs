@@ -40,7 +40,6 @@ use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html;
 use datalib_etl_render::inputs::Inputs;
 use datalib_etl_render::message::MessageHeader;
-use datalib_etl_render::section::join;
 use datalib_etl_render::title::Title;
 use datalib_etl_slack_render::render::mrkdwn::{to_commonmark, Labels};
 use datalib_schema::providers::Provider;
@@ -202,7 +201,7 @@ fn header_and_title() -> Vec<Document> {
 /// Each document as `(name, markdown)`, named by its family and uuid.
 fn named(docs: Vec<RenderedDocument>, family: &str) -> Vec<(String, String)> {
     docs.into_iter()
-        .map(|d| (format!("{family}: {}", d.document_uuid), join(&d.sections)))
+        .map(|d| (format!("{family}: {}", d.document_uuid), d.markdown()))
         .collect()
 }
 

@@ -865,7 +865,7 @@ pub(crate) async fn keep_searched(root: &Path, searched: &[String]) -> Result<us
 
 /// Where the pinned embedding model is, once provisioned.
 pub fn model_file(models_dir: &Path) -> PathBuf {
-    models_dir.join(datalib_runtime::models::EMBED_MODELS[0].cache_name())
+    models_dir.join(datalib_runtime::models::EMBED_MODELS[0].relative_path())
 }
 
 #[cfg(test)]
@@ -913,7 +913,6 @@ mod tests {
             text_hash_blake3: None,
             document_uuid: uuid.to_string(),
             source_id: group.to_string(),
-            upstream_cursor: None,
             render_unit_key: None,
             render_version: 1,
             rows: vec![row],

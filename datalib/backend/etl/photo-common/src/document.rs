@@ -45,7 +45,7 @@ pub struct PhotoDoc {
 pub struct Built {
     pub photo: NormalizedPhoto,
     pub row: Option<DatalibNode>,
-    /// What identifies it; drawn nowhere, since it has no file.
+    /// What identifies it, drawn only at the head of an export.
     pub front: Front,
     pub section: Section,
     pub problems: Vec<ProblemRow>,
@@ -88,7 +88,6 @@ pub fn document(
         text_hash_blake3: None,
         document_uuid: built.photo.uuid.clone(),
         source_id: built.photo.source_id.clone(),
-        upstream_cursor: None,
         render_unit_key: Some(render_unit.to_string()),
         render_version,
         rows: row.into_iter().collect(),

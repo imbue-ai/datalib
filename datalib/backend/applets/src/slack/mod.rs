@@ -510,7 +510,6 @@ mod tests {
                 text_hash_blake3: None,
                 document_uuid: md.to_string(),
                 source_id: "slack".into(),
-                upstream_cursor: None,
                 render_unit_key: None,
                 render_version: 1,
                 rows,

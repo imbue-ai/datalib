@@ -69,8 +69,8 @@ precisely because being wrong here is cheap to correct.
 ### The render-store contract
 
 After download, we run transformations for display and indexing —
-render to markdown with YAML frontmatter, index the documents for
-search, derive `datalib_nodes` for the UI.
+render to markdown, index the documents for search, derive
+`datalib_nodes` for the UI.
 
 The cross-provider contract is the **render store**: one doltlite
 database per source, at
@@ -85,7 +85,9 @@ database per source, at
     an identical row. Its `front` is the document's front
     matter as its renderer handed it: facts in order
     (`etl/render/src/front_matter.rs`'s `Front`), which one function
-    draws as the YAML block the document opens with. It says what the
+    draws as the YAML block an exported file opens with. This column is
+    the only place the store keeps it: no piece's text holds it, so
+    nothing that reads a document has a block to cut off. It says what the
     document is (its `name`, which is its row's, its provider, its ids,
     its times as `created_at` and `modified_at`; and where chat-common
     cut the name to a heading's length, the whole line as `title`, the
@@ -126,23 +128,23 @@ database per source, at
     order the box draws them, since those columns hold more than the
     box shows.
     Any other piece is kept whole and marked `framed`, so whatever reads
-    it draws nothing around it; a piece that is layout alone (front
-    matter, a `<details>` opener) the renderer marks as frame, and
-    `sections` has no row for it. A renderer that keeps its whole page as one piece keeps
-    its front matter at the start of it. The search index draws its text
+    it draws nothing around it; a piece that is layout alone (a
+    `<details>` opener) the renderer marks as frame, and `sections` has
+    no row for it. The search index draws its text
     from it (`search_index/src/text.rs`): each item as an envelope line
     (who, to whom, when), its labels and its body; a page, a document
     whose first piece is framed, as a line of the facts worth searching
     for from its front matter (`documents.front`: the source, the kind,
     the repository …), then each framed piece as the words
-    a person reads, without its front matter, tags, link targets or
-    escapes. The grid index does not copy it
+    a person reads, without tags, link targets or escapes. The grid index does not copy it
     ([`documents_to_blocks.md`](plans/documents_to_blocks.md)
     §"Store the body, format on read").
   - `drawings` — each frame piece whole: the layout between items.
-    With `sections` it spells the document byte for byte
+    With `sections` it spells the document's body byte for byte
     (`IndexedMarkdownStore::document`), which is the one copy of what a
-    document looks like: the viewer and `datalib-step markdown` read it.
+    document looks like: the viewer reads it, and `datalib-step
+    markdown` writes it after the front matter drawn from `front`
+    (`IndexedMarkdownStore::document_text`).
     A search's quote reads only the `sections` row of the item the hit
     landed on (`IndexedMarkdownStore::item_texts`).
   - `document_sizes` — how many bytes of text its `sections` hold, a
@@ -164,8 +166,9 @@ database per source, at
   - `render_inputs` and `render_cursor` — what each render unit was rendered
     from, and how far into the raw store the last run got (§5).
 
-The human artifact is markdown with YAML frontmatter, spelled from the
-store; `datalib-step markdown` writes it out as `.md` files for whoever
+The human artifact is markdown, spelled from the store: the YAML front
+matter drawn from `documents.front`, then the pieces. `datalib-step
+markdown` writes it out as `.md` files for whoever
 wants them. A file is linked by its key,
 `/data/<group>/<function>/ref/<edge table>/<ref>`, whether or not its
 source's blob store holds it yet, which `datalib-http` answers once it
@@ -364,8 +367,8 @@ bumps its own version only for its own change.
 Front matter is YAML, and a value from upstream goes through
 `datalib_etl_render::front_matter::yaml_scalar`, which JSON-quotes it,
 so a line break, a quote or a `---` inside cannot end the line or the
-block. The applet strips front matter at the first line that is `---`
-by itself.
+block. It is drawn only into an exported file, never into a piece, so
+neither the viewer nor the search index has a block to find and cut.
 
 ### One section cannot reach the next
 
@@ -387,7 +390,7 @@ text.** Upstream text can contain any bytes, the wrapper's included,
 but it cannot move where one piece ends and the next begins. A renderer
 hands its document over as `Section`s (`etl/render/src/section.rs`):
 keyed pieces, one per message, each keyed by its `data-section-uuid`,
-and unkeyed ones (the front matter and title, the `<details>` opener
+and unkeyed ones (the title, the `<details>` opener
 and closer around a run of tool steps). Joined in order they are the
 document. A message is drawn in its **box**, `<div id="m-{uuid}"
 data-section-uuid="{uuid}" class="…">`, and every renderer draws it

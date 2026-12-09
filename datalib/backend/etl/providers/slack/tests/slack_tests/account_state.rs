@@ -357,7 +357,7 @@ fn render_threads(
         },
         &datalib_etl::progress::Progress::noop(),
         &mut |doc| {
-            let md: String = doc.sections.iter().map(|s| s.md.as_str()).collect();
+            let md: String = doc.markdown();
             let root = ["status report", "second", "third"]
                 .into_iter()
                 .find(|t| md.contains(&format!("name: \"{t}")))

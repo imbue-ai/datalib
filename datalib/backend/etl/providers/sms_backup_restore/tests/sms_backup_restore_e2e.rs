@@ -8,7 +8,6 @@ use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
-use datalib_etl_render::section::join;
 use datalib_etl_sms_backup_restore::ingest::{self, db_path_for, FetchOptions, RawDb};
 use datalib_etl_sms_backup_restore_render::render;
 use datalib_sql::{test_sql, test_sql_id, Sql};
@@ -178,7 +177,7 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
 
         let all_md: String = docs
             .iter()
-            .map(|d| join(&d.sections))
+            .map(|d| d.markdown())
             .collect::<Vec<_>>()
             .join("\n");
 
@@ -1049,7 +1048,7 @@ fn render_from(
 
 /// The messages a document draws unread, by their wrappers.
 fn unread_in(doc: &RenderedDocument) -> Vec<String> {
-    let md = join(&doc.sections);
+    let md = doc.markdown();
     md.split(r#"<div id="m-"#)
         .skip(1)
         .filter(|s| s.split('>').next().unwrap().contains(" unread"))

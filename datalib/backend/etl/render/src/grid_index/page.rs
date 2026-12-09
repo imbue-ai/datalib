@@ -683,15 +683,13 @@ async fn put_documents(
         conn,
         sql_id!("etl.render.grid.insert_documents_rows"),
         "INSERT INTO documents \
-         (document_uuid, source_id, upstream_cursor, renderer_version, render_unit_key, \
-          text_hash_blake3, front)",
-        7,
+         (document_uuid, source_id, renderer_version, render_unit_key, text_hash_blake3, front)",
+        6,
         "",
         &rows,
         |q, r| {
             q.bind(&r.md.document_uuid)
                 .bind(&r.md.source_id)
-                .bind(r.md.upstream_cursor.as_deref())
                 .bind(&r.version)
                 .bind(&r.md.render_unit_key)
                 .bind(&r.text_hash_blake3)

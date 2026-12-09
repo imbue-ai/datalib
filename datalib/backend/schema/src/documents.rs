@@ -28,12 +28,6 @@ pub struct DocumentRow {
     /// is mutable and two groups may share one.
     #[col(sql = "VARCHAR(64)")]
     pub source_id: String,
-    /// The source's own mark of the version the document was rendered
-    /// from: a calendar event's or a contact's `modified_at`. Nothing reads
-    /// it to decide whether a document changed. NULL for every other
-    /// source.
-    #[col(sql = "VARCHAR(64)")]
-    pub upstream_cursor: Option<String>,
     /// Opaque version string for the renderer that produced the document.
     /// Bumping this value (typically when the markdown layout or
     /// templating changes) forces a global re-render on the next run.

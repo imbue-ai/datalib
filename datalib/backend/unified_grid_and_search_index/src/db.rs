@@ -590,7 +590,12 @@ mod tests {
     /// and the ranked search's predicates on a table that is not ranked.
     #[test]
     fn a_table_refuses_the_keys_it_lacks() {
-        for q in ["before:2025-01-01", "is:document", "qmd:tea", "author:worf"] {
+        for q in [
+            "before:2025-01-01",
+            "is:document",
+            "semantic:dense",
+            "author:worf",
+        ] {
             let why = ParsedQuery::<EntryColumn>::parse(q).refusal();
             let key = q.split(':').next().unwrap();
             assert!(

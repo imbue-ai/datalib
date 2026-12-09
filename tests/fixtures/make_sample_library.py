@@ -41,10 +41,9 @@ HEADER = """\
 """
 
 # What `lay_tng_root.sh` lays down for a test's root that a person's
-# library has no use for: a link to the embedding model in the build's
-# own tree, which the app fetches on first use, and a folder for the
-# `file_inventory` scanner that no source of the library reads.
-NOT_SHIPPED = ("unified_grid_and_search_index/models", "file_inventory_scan")
+# library has no use for: a folder for the `file_inventory` scanner that
+# no source of the library reads.
+NOT_SHIPPED = ("file_inventory_scan",)
 
 
 def portable_config(config_body, applets_toml):
@@ -100,7 +99,7 @@ def pack(root, out):
 def main(out, curated_tar, applets_toml, lay, *lay_args):
     # lay_tng_root.sh's arguments after the root: the applet, then the
     # index, the cache (its vectors files beside it), the three archives,
-    # the config, the model and the scanner's folder.
+    # the config and the scanner's folder.
     config_body = lay_args[5]
     work = tempfile.mkdtemp(prefix="sample_library.")
     try:

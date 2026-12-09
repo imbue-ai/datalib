@@ -15,8 +15,6 @@ use datalib_etl::progress::Progress;
 use datalib_handle::Handle;
 use datalib_schema::providers::Provider;
 
-use datalib_etl_render::section::join;
-
 use crate::render::{render_all, ContactRenderProfile};
 use crate::types::ContactDoc;
 
@@ -171,7 +169,7 @@ pub fn write_samples(out_dir: &Path) -> Result<Vec<String>> {
         &Progress::default(),
         &mut |doc| {
             let path = out_dir.join(format!("{}.md", doc.document_uuid));
-            std::fs::write(&path, join(&doc.sections))?;
+            std::fs::write(&path, doc.markdown())?;
             paths.push(path.display().to_string());
             Ok(())
         },
