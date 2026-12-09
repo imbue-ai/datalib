@@ -243,7 +243,8 @@ link. It is drawn as `<span class="file-missing">name — why</span>`,
 such as `holodeck.mov — 3.0 GiB, not downloaded`. Datalib's viewer draws
 a key that is not held the same way, and its right-click menu offers to
 fetch the file: the source's next download fetches it despite its size
-limit, where the source fetches one file on request (Slack, Discord).
+limit, where the source fetches one file on request (Slack, Discord, Google
+Chat).
 
 A key whose table's name ends in `_remote_media` is a third party's
 image, and its ref is the URL its sender wrote. The download fetches it
