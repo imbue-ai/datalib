@@ -243,6 +243,41 @@ async fn drift_on(pool: &SqlitePool, before: &StoreAt, after: &StoreAt) -> Resul
     Ok(findings)
 }
 
+/// The payloads `from` held at `before` and those `to` holds at `after`,
+/// each sorted: equal when a rung moved the rows to another table or
+/// gave them other keys, and kept what they say.
+pub async fn payloads_moved(
+    before: &StoreAt,
+    after: &StoreAt,
+    from: &str,
+    to: &str,
+) -> Result<(Vec<String>, Vec<String>)> {
+    let tmp = tempfile::tempdir().context("a scratch dir")?;
+    let pool = pool_for(before, after, tmp.path()).await?;
+    let mut read = Vec::new();
+    for (table, commit) in [(from, &before.commit), (to, &after.commit)] {
+        // Audited: the commit is hex (`Commit`), and the table name is the
+        // caller's constant.
+        read.push(
+            Sql::dynamic(
+                sql_id!("store_diff.list_payloads_at"),
+                format!(
+                    "SELECT json(payload) FROM \"dolt_at_{table}\"('{commit}') \
+                     WHERE payload IS NOT NULL ORDER BY 1"
+                ),
+            )
+            .query_scalar()
+            .fetch_all(&pool)
+            .await
+            .with_context(|| format!("{}#{table}: its payloads at {commit}", after.name)),
+        );
+    }
+    pool.close().await;
+    let after_payloads = read.pop().expect("two reads")?;
+    let before_payloads = read.pop().expect("two reads")?;
+    Ok((before_payloads, after_payloads))
+}
+
 /// How `table` differs between the two commits, passing over the columns
 /// named in `ignoring` as well as [`COMMIT_COLUMNS`] and known stamp
 /// leaks; `None` when it does not. Both commits must have the table.

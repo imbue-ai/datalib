@@ -45,9 +45,9 @@ authenticate as when more than one is stored for the service
 
 | table                 | one row per                | columns beside `id` + `payload`                     |
 |-----------------------|----------------------------|-----------------------------------------------------|
-| `me`                  | account                    | `email`, `name`                                     |
+| `account`             | account                    |                                                     |
 | `conversations`       | conversation               | `title`, `update_time`                              |
-| `chatgpt_attachments` | (conversation, attachment) | `conversation_id`, `file_id`, `blake3`              |
+| `chatgpt_attachments` | (conversation, attachment) | `owner_id`, `name`, `blake3`                        |
 | `ingested_files`      | file of the export, as last read whole | `scope`, `rel_path`, `blake3` (`file_checkpoint`) |
 
 `conversations_by_gizmo` indexes each conversation's
@@ -72,10 +72,10 @@ identically to itself:
   model, with the conversation's `update_time` unmoved. A row stored
   before it moved keeps the list in its payload until that conversation
   is fetched again, which changes the row once.
-- The account's `first_name` in `/me` is in `me_bookkeeping`'s
-  `volatile_payload` (`ME_VOLATILE_PATHS`): `/me` answers it on some
+- The account's `first_name` in `/me` is in `account_bookkeeping`'s
+  `volatile_payload` (`ACCOUNT_VOLATILE_PATHS`): `/me` answers it on some
   calls and null on others for the same account. Every conversation
-  reads the `me` row, so in the payload the flip would re-render every
+  reads the `account` row, so in the payload the flip would re-render every
   conversation on most syncs. Render never reads it.
 
 A message id is unique within its
@@ -290,7 +290,7 @@ the API walk writes, and makes no request, so no rate limit applies:
   (`an_export_renders_every_message_but_tool_and_system_ones`). The API
   fills them in when it next fetches the conversation, which it does only
   once the conversation changes.
-- **The account.** `user.json` becomes the `me` row when the store has
+- **The account.** `user.json` becomes the `account` row when the store has
   none. An export of an account other than the one the store holds is
   refused before anything is written, since its prune would empty the
   mirror.

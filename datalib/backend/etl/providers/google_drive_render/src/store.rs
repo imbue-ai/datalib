@@ -293,7 +293,7 @@ pub async fn load_page(db: &RawDb, files: &[String]) -> Result<DocPage> {
     // `capture_parts`' key.
     for row in sql!(
         "google_drive_render.list_parts_of_captures",
-        "SELECT p.id, p.capture_id, p.part, p.blake3 \
+        "SELECT p.id, p.owner_id, p.name, p.blake3 \
            FROM json_each(?1) c CROSS JOIN capture_parts p \
              ON p.id > c.value || '#' AND p.id < c.value || '$' \
           ORDER BY p.id"
@@ -304,10 +304,10 @@ pub async fn load_page(db: &RawDb, files: &[String]) -> Result<DocPage> {
     .await
     .context("read a page's capture_parts")?
     {
-        let capture: String = row.try_get("capture_id")?;
+        let capture: String = row.try_get("owner_id")?;
         parts.entry(capture).or_default().push((
             row.try_get("id")?,
-            row.try_get("part")?,
+            row.try_get("name")?,
             row.try_get("blake3")?,
         ));
     }

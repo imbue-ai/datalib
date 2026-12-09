@@ -24,11 +24,11 @@ use datalib_sql::{sql, sql_id, Sql};
 
 /// Maps a file's id to its bytes in the CAS, for a batch of conversations.
 pub const ATTACHMENTS_PROJECTION_SQL: &str = "
-    SELECT attachment_id AS ref_id, MAX(blake3) AS blake3,
+    SELECT name AS ref_id, MAX(blake3) AS blake3,
            NULL AS content_type, NULL AS upstream_name
-      FROM discord_attachments INDEXED BY discord_attachments_by_attachment_id
-     WHERE attachment_id IN ({placeholders}) AND blake3 IS NOT NULL
-     GROUP BY attachment_id";
+      FROM discord_attachments INDEXED BY discord_attachments_by_name
+     WHERE name IN ({placeholders}) AND blake3 IS NOT NULL
+     GROUP BY name";
 
 const UNIT_KEY: KeyColumn = KeyColumn {
     table: MESSAGES,
@@ -127,7 +127,7 @@ const CHANGED_SQL: &str = "
         UNION
         SELECT m.channel_id
           FROM dolt_diff_discord_attachments d
-          JOIN messages m ON m.id = coalesce(d.to_message_key, d.from_message_key)
+          JOIN messages m ON m.id = coalesce(d.to_owner_id, d.from_owner_id)
          WHERE d.from_ref = ?1 AND d.to_ref = ?2 AND d.diff_type != 'unchanged')
      WHERE channel_id IS NOT NULL";
 
@@ -240,7 +240,7 @@ fn text(v: &Value, key: &str) -> Option<String> {
 
 async fn shared(pool: &SqlitePool, unparsed: &mut Vec<Unparsed>) -> Result<Shared> {
     let mut out = Shared::default();
-    for (id, v) in rows(pool, ACCOUNT, unparsed).await? {
+    if let Some((id, v)) = datalib_etl::account::load(pool).await? {
         let name = datalib_etl_discord::user_label(
             text(&v, "global_name").as_deref(),
             text(&v, "username").as_deref(),

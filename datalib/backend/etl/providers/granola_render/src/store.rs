@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use datalib_etl::blob_cas::step_of_store as blob_step_of;
 use datalib_etl::doltlite_raw::{scan_render_units, DiffScanSpec};
 use datalib_etl_chat_common::Page;
-use datalib_etl_granola::ingest::schema_raw::{ACCOUNT, ACCOUNT_ROW, MEETINGS, TRANSCRIPTS};
+use datalib_etl_granola::ingest::schema_raw::{MEETINGS, TRANSCRIPTS};
 use datalib_etl_granola::ingest::{db_path_for, RawDb};
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::pages::{block_on, KeyColumn, RenderUnitPages};
@@ -58,13 +58,13 @@ pub struct Store {
     db: RawDb,
     /// The step whose tree this store is in.
     pub blob_step: String,
-    /// The address the account signs in as, from `get_account_info`.
+    /// The address the account signs in as, from `get_account_info`:
+    /// the account row's id.
     pub account: Option<String>,
     /// The meetings to render, by id, or `None` for every one.
     pub render: Option<HashSet<String>>,
     pub new_head: Option<String>,
     pub meetings: usize,
-    pub unparsed: Vec<Unparsed>,
 }
 
 /// The store under `path`, open at the driver's commit. `None` when there
@@ -98,7 +98,6 @@ struct Parts {
     render: Option<HashSet<String>>,
     new_head: Option<String>,
     meetings: usize,
-    unparsed: Vec<Unparsed>,
 }
 
 impl Parts {
@@ -110,7 +109,6 @@ impl Parts {
             render: self.render,
             new_head: self.new_head,
             meetings: self.meetings,
-            unparsed: self.unparsed,
         }
     }
 }
@@ -145,8 +143,9 @@ async fn prepare(db: &RawDb, range: RawRange<'_>) -> Result<Parts> {
         (None, None) => None,
     };
     let render = range.narrow(forward.as_ref());
-    let mut unparsed = Vec::new();
-    let account = account(pool, &mut unparsed).await?;
+    let account = datalib_etl::account::load(pool)
+        .await?
+        .map(|(email, _)| email);
     let meetings = match &render {
         Some(render) => render.len(),
         None => meeting_ids(pool).await?.len(),
@@ -156,7 +155,6 @@ async fn prepare(db: &RawDb, range: RawRange<'_>) -> Result<Parts> {
         render,
         new_head: scan.new_head,
         meetings,
-        unparsed,
     })
 }
 
@@ -166,28 +164,6 @@ async fn meeting_ids(pool: &SqlitePool) -> Result<Vec<String>> {
         .fetch_all(pool)
         .await
         .context("list meetings")
-}
-
-async fn account(pool: &SqlitePool, unparsed: &mut Vec<Unparsed>) -> Result<Option<String>> {
-    let payload: Option<Option<String>> = sql!(
-        "granola_render.read_account_payload",
-        "SELECT json(payload) FROM account WHERE id = ?"
-    )
-    .query_scalar()
-    .bind(ACCOUNT_ROW)
-    .fetch_optional(pool)
-    .await
-    .context("read the account")?;
-    let Some(payload) = payload.flatten() else {
-        return Ok(None);
-    };
-    match serde_json::from_str::<Value>(&payload) {
-        Ok(v) => Ok(v.get("email").and_then(Value::as_str).map(String::from)),
-        Err(_) => {
-            unparsed.push(Unparsed::new(ACCOUNT.table, ACCOUNT_ROW, &payload));
-            Ok(None)
-        }
-    }
 }
 
 impl Store {

@@ -121,7 +121,7 @@ async fn attachment(out: &Path) -> Attachment {
     let (blake3, severity, reason): (Option<String>, Option<String>, Option<String>) = test_sql!(
         "SELECT a.blake3, p.severity, p.reason FROM slack_attachments a \
              LEFT JOIN problems p ON p.scope_key = 'slack_attachments:' || a.id \
-             WHERE a.file_id = ?"
+             WHERE a.name = ?"
     )
     .query_as()
     .bind(FILE_ID)
@@ -344,7 +344,7 @@ fn later_message_with_the_same_file() -> Value {
 /// Every edge to the file, with its hash.
 async fn edges(out: &Path) -> Vec<(String, Option<String>)> {
     let db = RawDb::open(&db_path_for(out)).await.unwrap();
-    let rows = test_sql!("SELECT id, blake3 FROM slack_attachments WHERE file_id = ? ORDER BY id")
+    let rows = test_sql!("SELECT id, blake3 FROM slack_attachments WHERE name = ? ORDER BY id")
         .query_as()
         .bind(FILE_ID)
         .fetch_all(db.pool())

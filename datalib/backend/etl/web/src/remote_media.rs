@@ -24,7 +24,7 @@ use anyhow::{Context, Result};
 use app_schema::remote_media::allow::RemoteMediaAllowRow;
 use app_schema::remote_media::{covering, Kept, Loading};
 use async_trait::async_trait;
-use datalib_etl::blob_cas::{BlobCas, CasEdgeRow};
+use datalib_etl::blob_cas::{load_blake3_index, BlobCas, CasEdgeRow};
 use datalib_etl::control::DownloadControl;
 use datalib_etl::processor::RunCtx;
 use datalib_etl::raw_store::Sealer;
@@ -154,7 +154,7 @@ async fn drain<E: CasEdgeRow>(
     if owed.is_empty() || o.control.stop.requested() {
         return Ok(s);
     }
-    let held: HeldFiles = Mutex::new(held_urls::<E>(o.pool).await?);
+    let held: HeldFiles = Mutex::new(load_blake3_index::<E>(o.pool).await?);
     let fetcher = MediaFetcher::<E> {
         cas: o.cas,
         urls: owed
@@ -207,14 +207,12 @@ async fn drain<E: CasEdgeRow>(
 /// `edge id → (owner, URL)` of each listed reference the store does not
 /// hold.
 async fn unheld<E: CasEdgeRow>(pool: &SqlitePool) -> Result<BTreeMap<String, (String, String)>> {
-    // Audited: the table and columns are `E`'s literals.
+    // Audited: the table is `E`'s literal.
     let rows = Sql::dynamic(
         sql_id!("etl_web.remote_media.list_unheld"),
         format!(
-            "SELECT id, {o} AS owner, {r} AS url FROM {t} WHERE blake3 IS NULL",
-            t = E::TABLE,
-            o = E::OWNING_COLUMN,
-            r = E::REF_COLUMN,
+            "SELECT id, owner_id AS owner, name AS url FROM {} WHERE blake3 IS NULL",
+            E::TABLE
         ),
     )
     .query()
@@ -252,25 +250,6 @@ fn allowed(
         }
     }
     out
-}
-
-/// `URL → blake3` of every reference held, under any owner.
-async fn held_urls<E: CasEdgeRow>(pool: &SqlitePool) -> Result<HashMap<String, String>> {
-    // Audited: the table and column are `E`'s literals.
-    let rows = Sql::dynamic(
-        sql_id!("etl_web.remote_media.list_held"),
-        format!(
-            "SELECT {r} AS url, blake3 FROM {t} WHERE blake3 IS NOT NULL",
-            t = E::TABLE,
-            r = E::REF_COLUMN,
-        ),
-    )
-    .query()
-    .fetch_all(pool)
-    .await?;
-    rows.iter()
-        .map(|r| Ok((r.try_get("url")?, r.try_get("blake3")?)))
-        .collect()
 }
 
 struct MediaFetcher<'a, E> {

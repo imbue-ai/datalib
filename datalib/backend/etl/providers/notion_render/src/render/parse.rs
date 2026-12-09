@@ -219,7 +219,9 @@ async fn plan(db: &RawDb, range: RawRange<'_>, page: usize) -> Result<NotionPass
             user_emails: db.load_user_emails().await?,
             anchor_text: db.load_comment_anchors().await?,
             tree: db.load_tree().await?,
-            me: db.load_self_identity().await?,
+            me: datalib_etl::account::load(db.pool())
+                .await?
+                .map(|(_, me)| me),
             head: Some(pin.commit().to_string()),
             ..ParsedNotion::default()
         },

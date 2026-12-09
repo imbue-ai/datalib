@@ -806,9 +806,9 @@ pub async fn migrate_from_cursors(conn: &mut SqliteConnection) -> Result<()> {
     if has("problems").fetch_one(&mut *conn).await? {
         steps.extend([
             "INSERT OR IGNORE INTO listed_messages (id)
-             SELECT substr(scope_key, length('record:gmail_messages:') + 1) FROM problems
-             WHERE instr(scope_key, 'record:gmail_messages:') = 1",
-            "DELETE FROM problems WHERE instr(scope_key, 'record:gmail_messages:') = 1",
+             SELECT substr(scope_key, length('gmail_messages:') + 1) FROM problems
+             WHERE instr(scope_key, 'gmail_messages:') = 1",
+            "DELETE FROM problems WHERE instr(scope_key, 'gmail_messages:') = 1",
         ]);
     }
     if has("sync_scope_state").fetch_one(&mut *conn).await? {

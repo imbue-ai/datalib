@@ -53,29 +53,6 @@ pub struct FileRef {
 }
 
 impl RawDb {
-    // ── `me` ────────────────────────────────────────────────────────
-
-    pub async fn load_me(&self) -> Result<Option<Value>> {
-        let row = sql!(
-            "chatgpt.read_me",
-            "SELECT id, json(payload) AS payload FROM me ORDER BY id LIMIT 1"
-        )
-        .query()
-        .fetch_optional(self.pool())
-        .await
-        .context("select me")?;
-        let Some(row) = row else { return Ok(None) };
-        let payload: Option<String> = row.try_get("payload").context("me payload")?;
-        payload
-            .map(|s| {
-                serde_json::from_str(&s).with_context(|| {
-                    let id: String = row.try_get("id").unwrap_or_default();
-                    format!("me {id}: the payload does not parse")
-                })
-            })
-            .transpose()
-    }
-
     // ── what the store lists ───────────────────────────────────────
 
     /// Every attachment a stored conversation names, at the version its
@@ -86,8 +63,8 @@ impl RawDb {
         let rows: Vec<(String, Option<String>)> = sql!(
             "chatgpt.list_attachments_with_held_version",
             "SELECT a.id, b.held_version FROM chatgpt_attachments a \
-             LEFT JOIN conversations_bookkeeping b ON b.id = a.conversation_id \
-             ORDER BY a.conversation_id, a.file_id"
+             LEFT JOIN conversations_bookkeeping b ON b.id = a.owner_id \
+             ORDER BY a.owner_id, a.name"
         )
         .query_as()
         .fetch_all(self.pool())
@@ -106,7 +83,7 @@ impl RawDb {
         sql!(
             "chatgpt.find_blake3_by_file_id",
             "SELECT blake3 FROM chatgpt_attachments \
-             WHERE file_id = ? AND blake3 IS NOT NULL LIMIT 1"
+             WHERE name = ? AND blake3 IS NOT NULL LIMIT 1"
         )
         .query_scalar()
         .bind(file_id)
@@ -237,7 +214,7 @@ impl RawDb {
             let id = ConversationAttachmentRow::pk_recipe(&c.id, &f.id);
             sql!(
                 "chatgpt.insert_attachment_edge",
-                "INSERT INTO chatgpt_attachments (id, conversation_id, file_id, blake3) \
+                "INSERT INTO chatgpt_attachments (id, owner_id, name, blake3) \
                  VALUES (?, ?, ?, NULL) ON CONFLICT(id) DO NOTHING"
             )
             .query()
@@ -367,12 +344,12 @@ pub struct LoadedConversation {
     pub fetched_at_utc: Option<String>,
 }
 
-/// The `me` row and every conversation, as [`block_on_load_all`] returns
+/// The account and every conversation, as [`block_on_load_all`] returns
 /// them. It carries no attachment bytes: render's `parse` loads a per-doc
 /// [`BlobBundle`] for each conversation, keeping render fully sync.
 #[derive(Clone, Default)]
 pub struct LoadedRaw {
-    pub me: Option<Value>,
+    pub account: Option<Value>,
     pub conversations: Vec<LoadedConversation>,
 }
 
@@ -388,7 +365,9 @@ pub fn block_on_load_all(db_path: &Path) -> Result<LoadedRaw> {
         tokio::runtime::Handle::current().block_on(async move {
             let db = RawDb::open(&path).await?;
             Ok::<_, anyhow::Error>(LoadedRaw {
-                me: db.load_me().await?,
+                account: datalib_etl::account::load(db.pool())
+                    .await?
+                    .map(|(_, me)| me),
                 conversations: db.load_conversations().await?,
             })
         })
@@ -416,60 +395,6 @@ mod tests {
     use serde_json::json;
 
     use datalib_sql::test_sql;
-    #[tokio::test]
-    async fn me_round_trips() {
-        use crate::ingest::schema_raw::MeRow;
-        use datalib_etl::bulk::bulk_upsert_in_tx;
-        use datalib_etl::doltlite_raw::WirePayload;
-        let d = tempfile::tempdir().unwrap();
-        let db = RawDb::open(&d.path().join("c.doltlite_db")).await.unwrap();
-        let me = json!({"id": "u1", "email": "x@y", "name": "X Y"});
-        let mut tx = db.pool().begin().await.unwrap();
-        bulk_upsert_in_tx(
-            &mut tx,
-            &[MeRow {
-                id_and_payload: WirePayload {
-                    id: "u1".into(),
-                    payload: serde_json::to_string(&me).unwrap(),
-                },
-                email: Some("x@y".into()),
-                name: Some("X Y".into()),
-            }],
-            &datalib_time::parse_strict("2026-06-11T00:00:00-07:00").unwrap(),
-        )
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
-        let loaded = db.load_me().await.unwrap().expect("me present");
-        assert_eq!(loaded["id"], "u1");
-        assert_eq!(loaded["email"], "x@y");
-    }
-
-    /// A stored `me` that would not parse read as no account, which
-    /// skips the check that keeps one account's export from pruning
-    /// another's conversations. `1e999` passes SQLite's `json()` and
-    /// overflows serde_json's f64.
-    #[tokio::test]
-    async fn a_me_that_does_not_parse_is_an_error() {
-        let d = tempfile::tempdir().unwrap();
-        let db = RawDb::open(&d.path().join("c.doltlite_db")).await.unwrap();
-        test_sql!(r#"INSERT INTO me (id, payload) VALUES ('u1', '{"id": "u1"}')"#)
-            .query()
-            .execute(db.pool())
-            .await
-            .unwrap();
-        let me = db.load_me().await.unwrap().expect("a parsed me");
-        assert_eq!(me["id"], "u1");
-
-        test_sql!(r#"UPDATE me SET payload = '{"id": "u1", "warp": 1e999}'"#)
-            .query()
-            .execute(db.pool())
-            .await
-            .unwrap();
-        let err = db.load_me().await.unwrap_err();
-        assert!(format!("{err:#}").contains("u1"), "{err:#}");
-    }
-
     fn conversation(id: &str, files: &[&str]) -> Conversation {
         Conversation {
             id: id.into(),
@@ -562,13 +487,11 @@ mod tests {
         let listed = |db: &RawDb| {
             let pool = db.pool().clone();
             async move {
-                test_sql!(
-                    "SELECT conversation_id || ' ' || url FROM chatgpt_remote_media ORDER BY url"
-                )
-                .query_scalar::<String>()
-                .fetch_all(&pool)
-                .await
-                .unwrap()
+                test_sql!("SELECT owner_id || ' ' || name FROM chatgpt_remote_media ORDER BY name")
+                    .query_scalar::<String>()
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap()
             }
         };
         for (payload, want) in [

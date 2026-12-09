@@ -68,6 +68,11 @@ async fn rung_1_names_each_image_part_by_its_file() {
         .execute(&pool)
         .await
         .unwrap();
+        test_sql!("UPDATE _datalib_meta SET value = '3' WHERE key = 'shared_schema_version'")
+            .query()
+            .execute(&pool)
+            .await
+            .unwrap();
         datalib_etl::doltlite_raw::commit_run(&pool, "rung 0's rows")
             .await
             .unwrap();
@@ -83,7 +88,7 @@ async fn rung_1_names_each_image_part_by_its_file() {
     let new_id = format!("1Picard#12#{part}");
     assert_eq!(
         strings(test_sql!(
-            "SELECT id || '|' || part FROM capture_parts ORDER BY part"
+            "SELECT id || '|' || name FROM capture_parts ORDER BY name"
         ))
         .await,
         [
@@ -178,7 +183,7 @@ async fn rung_3_names_each_native_and_export_part_by_its_file() {
     let row = |owner: &str, part: String| format!("{owner}#{part}|{part}");
     assert_eq!(
         strings(test_sql!(
-            "SELECT id || '|' || part FROM capture_parts ORDER BY id"
+            "SELECT id || '|' || name FROM capture_parts ORDER BY id"
         ))
         .await,
         [
@@ -190,7 +195,7 @@ async fn rung_3_names_each_native_and_export_part_by_its_file() {
     );
     assert_eq!(
         strings(test_sql!(
-            "SELECT id || '|' || part FROM revision_exports ORDER BY id"
+            "SELECT id || '|' || name FROM revision_exports ORDER BY id"
         ))
         .await,
         [

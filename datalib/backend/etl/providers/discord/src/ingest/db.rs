@@ -95,10 +95,20 @@ macro_rules! simple_write {
     };
 }
 
-simple_write!(write_account, AccountRow, split_account);
 simple_write!(write_users, UserRow, split_user);
 simple_write!(write_guilds, GuildRow, split_guild);
 simple_write!(write_member, MemberRow, split_member);
+
+/// `/users/@me`, as the account.
+pub async fn write_account(
+    tx: &mut Tx<'_>,
+    id: &str,
+    me: &Value,
+    now: &IsoOffsetTimestamp,
+) -> Result<()> {
+    let (base, volatile) = split_account(me);
+    datalib_etl::account::write(tx, id, &base, volatile.as_ref(), now).await
+}
 
 /// A server's roles, the ones it no longer has deleted: the listing is
 /// not paged.
@@ -205,7 +215,7 @@ pub async fn write_messages(
     for (id, message_key, attachment_id) in &edges {
         sql!(
             "discord.insert_attachment_edge",
-            "INSERT INTO discord_attachments (id, message_key, attachment_id) VALUES (?, ?, ?) \
+            "INSERT INTO discord_attachments (id, owner_id, name) VALUES (?, ?, ?) \
              ON CONFLICT(id) DO NOTHING"
         )
         .query()
@@ -267,11 +277,11 @@ pub async fn prune_messages(
         sql!(
             "discord.prune_messages.delete_discord_attachments_bookkeeping",
             "DELETE FROM discord_attachments_bookkeeping WHERE id IN (SELECT id FROM \
-         discord_attachments WHERE message_key IN (SELECT value FROM json_each(?)))"
+         discord_attachments WHERE owner_id IN (SELECT value FROM json_each(?)))"
         ),
         sql!(
             "discord.prune_messages.delete_discord_attachments",
-            "DELETE FROM discord_attachments WHERE message_key IN (SELECT value FROM json_each(?))"
+            "DELETE FROM discord_attachments WHERE owner_id IN (SELECT value FROM json_each(?))"
         ),
         sql!(
             "discord.prune_messages.delete_messages_bookkeeping",
@@ -386,32 +396,10 @@ pub struct OwedFile {
 #[derive(sqlx::FromRow)]
 struct OwedRow {
     id: String,
-    message_key: String,
-    attachment_id: String,
+    owner_id: String,
+    name: String,
     payload: Option<String>,
     volatile: Option<String>,
-}
-
-/// Deletes the `account` row, and its sidecar, of any account but `id`:
-/// the table holds one row, the account signed in now.
-pub async fn delete_other_accounts(tx: &mut Tx<'_>, id: &str) -> Result<()> {
-    for sql in [
-        sql!(
-            "discord.forget_other_accounts.delete_account_bookkeeping",
-            "DELETE FROM account_bookkeeping WHERE id <> ?"
-        ),
-        sql!(
-            "discord.forget_other_accounts.delete_account",
-            "DELETE FROM account WHERE id <> ?"
-        ),
-    ] {
-        sql.query()
-            .bind(id)
-            .execute(&mut **tx)
-            .await
-            .context("delete the account signed in before")?;
-    }
-    Ok(())
 }
 
 /// The edges with no bytes: those of `message_keys`, or every one.
@@ -419,11 +407,11 @@ pub async fn owed_files(
     tx: &mut Tx<'_>,
     message_keys: Option<&[String]>,
 ) -> Result<BTreeMap<String, OwedFile>> {
-    const OWED: &str = "SELECT a.id, a.message_key, a.attachment_id, \
+    const OWED: &str = "SELECT a.id, a.owner_id, a.name, \
                 json(m.payload) AS payload, json(b.volatile_payload) AS volatile \
          FROM discord_attachments a INDEXED BY discord_attachments_owed \
-         LEFT JOIN messages m ON m.id = a.message_key \
-         LEFT JOIN messages_bookkeeping b ON b.id = a.message_key \
+         LEFT JOIN messages m ON m.id = a.owner_id \
+         LEFT JOIN messages_bookkeeping b ON b.id = a.owner_id \
          WHERE a.blake3 IS NULL";
     // Audited: `OWED` is the constant above, and what it is asked for is bound.
     let rows: Vec<OwedRow> = match message_keys {
@@ -436,7 +424,7 @@ pub async fn owed_files(
         Some(keys) => {
             let sql = Sql::dynamic(
                 sql_id!("discord.list_owed_files_of_messages"),
-                format!("{OWED} AND a.message_key IN (SELECT value FROM json_each(?1))"),
+                format!("{OWED} AND a.owner_id IN (SELECT value FROM json_each(?1))"),
             );
             sql.query_as()
                 .bind(serde_json::to_string(keys)?)
@@ -447,7 +435,7 @@ pub async fn owed_files(
     .context("list the files with no bytes")?;
     let mut out = BTreeMap::new();
     for row in rows {
-        let Some((channel, message)) = split_message_key(&row.message_key) else {
+        let Some((channel, message)) = split_message_key(&row.owner_id) else {
             continue;
         };
         let parse = |s: Option<String>| s.and_then(|s| serde_json::from_str::<Value>(&s).ok());
@@ -458,7 +446,7 @@ pub async fn owed_files(
         };
         let file = files_of(&message_value)
             .into_iter()
-            .find(|f| id_of(f) == Some(row.attachment_id.as_str()))
+            .find(|f| id_of(f) == Some(row.name.as_str()))
             .cloned()
             .unwrap_or(Value::Null);
         out.insert(
@@ -477,8 +465,8 @@ pub async fn owed_files(
 pub async fn held_files(tx: &mut Tx<'_>) -> Result<HashMap<String, String>> {
     let rows: Vec<(String, String)> = sql!(
         "discord.list_held_files",
-        "SELECT attachment_id, MAX(blake3) FROM discord_attachments \
-         WHERE blake3 IS NOT NULL GROUP BY attachment_id"
+        "SELECT name, MAX(blake3) FROM discord_attachments \
+         WHERE blake3 IS NOT NULL GROUP BY name"
     )
     .query_as()
     .fetch_all(&mut **tx)

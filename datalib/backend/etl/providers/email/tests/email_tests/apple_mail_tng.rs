@@ -190,11 +190,11 @@ async fn the_tng_mail_folder_is_copied_and_rendered() {
     assert_eq!(
         problems,
         [
-            ("phase:apple_mail_files".to_string(), "warning".to_string()),
             (
-                format!("record:emails:{}", id(GMAIL, "report")),
+                format!("emails:{}", id(GMAIL, "report")),
                 "warning".to_string()
             ),
+            ("phase:apple_mail_files".to_string(), "warning".to_string()),
         ]
     );
 

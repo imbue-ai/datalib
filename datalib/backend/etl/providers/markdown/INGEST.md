@@ -42,7 +42,7 @@ read it, and so does an `.ignore` file anywhere in the tree.
 |---|---|---|
 | `markdown_files` | the path under the folder, slash-separated (`Bridge/Warp core.md`) | `blake3` and `size` of the bytes read, `modified_at` (the file's mtime, ending `Z`: a filesystem stamp names no clock), and `text`, the whole file |
 | `markdown_scan_meta` | the source's id | `abs_root`, the folder as the config names it, `~` expanded; render builds the link to each note's file from it: `file://` for an absolute folder, `datalib:file/` for one named relative to the library |
-| `markdown_attachments` | `<folder>#<path>` | an image's `path` under the folder and the `blake3` its bytes are under in `blobs.sqlite`, the blob store beside this one |
+| `markdown_attachments` | `<folder>#<path>` | an image's path under the folder (`name`), its folder (`owner_id`) and the `blake3` its bytes are under in `blobs.sqlite`, the blob store beside this one |
 | `ingested_files` | `(scope, rel_path)` | the cursor: each file's hash when it was last stored |
 
 The two note tables have the usual `_bookkeeping` sidecar;
@@ -68,13 +68,13 @@ since deleted from the folder.
 - **A walk error** (a folder that will not list) is a `listing:files`
   row, and that scan deletes nothing.
 - **A file over `max_bytes`** (16 MiB unless set) is not read and is a
-  `record:files:<path>` warning; it keeps whatever row an earlier scan
+  `files:<path>` warning; it keeps whatever row an earlier scan
   stored for it.
-- **A file that will not open** is `record:files:<path>`; it is not
+- **A file that will not open** is `files:<path>`; it is not
   stamped, so every scan tries it again, and the scan that reads it
   clears the row.
 - **A file that is not UTF-8** is stored with each byte that is not
-  replaced by U+FFFD, and a `file:markdown/files:<path>` row saying from
+  replaced by U+FFFD, and a `ingested_files:markdown/files:<path>` row saying from
   which byte. The row stays until the file changes.
 
 ## What it does not do

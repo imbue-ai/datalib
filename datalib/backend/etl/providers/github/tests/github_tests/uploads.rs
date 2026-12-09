@@ -135,13 +135,12 @@ async fn an_upload_is_fetched_through_its_signed_copy_and_another_host_waits() {
     assert_eq!(
         query(
             &out,
-            test_sql!("SELECT pull_request_id, url FROM github_attachments WHERE blake3 IS NULL")
+            test_sql!("SELECT owner_id, name FROM github_attachments WHERE blake3 IS NULL")
         )
         .await,
         [(pr.clone(), upload.clone())]
     );
-    let remote =
-        test_sql!("SELECT pull_request_id, url FROM github_remote_media WHERE blake3 IS NULL");
+    let remote = test_sql!("SELECT owner_id, name FROM github_remote_media WHERE blake3 IS NULL");
     assert_eq!(
         query(&out, remote).await,
         [(pr.clone(), "https://cdn.example/far.png".to_string())]
@@ -153,13 +152,12 @@ async fn an_upload_is_fetched_through_its_signed_copy_and_another_host_waits() {
     assert_eq!(
         query(
             &out,
-            test_sql!("SELECT url, blake3 FROM github_attachments")
+            test_sql!("SELECT name, blake3 FROM github_attachments")
         )
         .await,
         [(upload, blake3::hash(SHOT).to_hex().to_string())]
     );
-    let remote =
-        test_sql!("SELECT pull_request_id, url FROM github_remote_media WHERE blake3 IS NULL");
+    let remote = test_sql!("SELECT owner_id, name FROM github_remote_media WHERE blake3 IS NULL");
     assert_eq!(
         query(&out, remote).await.len(),
         1,

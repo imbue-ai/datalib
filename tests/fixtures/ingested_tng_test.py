@@ -214,9 +214,9 @@ PDFS_WITH_NO_TEXT = (
     "that do not decode). One is holodeck/scanned_blueprint.pdf"
 )
 PDF_THAT_WILL_NOT_IDENTIFY = (
-    "7b765789-41e7-536c-9392-2facf510901a"
+    "e34ff8cb-e1ee-5d43-830a-1c652ae990a2"
     "|error|fetch|entity"
-    "|record:pdf_paths:holodeck/corrupt.pdf"
+    "|pdf_paths:holodeck/corrupt.pdf"
     "|||fetch_failed|classify: Invalid PDF structure"
 )
 # The TNG backup keeps the message row of a photo deleted off the phone;
@@ -395,8 +395,8 @@ DISCORD_UNKNOWN_TYPE = (
     "|type|uncovered_type|a message of type 99, shown as its text alone"
 )
 NOTE_NOT_UTF8 = (
-    "d3dc99ba-fbca-531b-a1de-c138bdd5b810"
-    "|warning|fetch|entity|file:markdown/files:Sickbay/Medical log.md"
+    "5f31f72e-81b3-586c-8d7c-83ba9aa903d9"
+    "|warning|fetch|entity|ingested_files:markdown/files:Sickbay/Medical log.md"
     "||text|coercion_failed"
     "|not UTF-8 from byte 50: each byte that is not is stored as U+FFFD"
 )
@@ -1437,7 +1437,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         (shield,) = self._query(
             self.workspace / "slack" / "ingest" / "entities.doltlite_db",
             "SELECT COALESCE(blake3, '') FROM slack_attachments "
-            "WHERE file_id = 'F_DELTA_SHIELD';",
+            "WHERE name = 'F_DELTA_SHIELD';",
         )
         self.assertTrue(
             self._blob_held("slack/ingest", shield),
@@ -1831,7 +1831,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._query(
                 signal,
                 "SELECT c.recipient_id || '|' || a.id || '|' || (a.blake3 IS NOT NULL) "
-                "FROM chat_item_attachments a JOIN chat_items i ON i.id = a.chat_item_id "
+                "FROM chat_item_attachments a JOIN chat_items i ON i.id = a.owner_id "
                 "JOIN chats c ON c.id = i.chat_id;",
             ),
             [

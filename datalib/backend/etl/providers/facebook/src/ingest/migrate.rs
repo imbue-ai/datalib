@@ -138,7 +138,7 @@ async fn move_edges(
     let has_sidecar = table_exists(conn, &sidecar).await?;
     let edges: Vec<(String, String, Option<String>)> = sql!(
         "facebook.migrate.list_media_edges_of_owner",
-        "SELECT id, uri, blake3 FROM media_blobs WHERE owner_id = ?"
+        "SELECT id, name, blake3 FROM media_blobs WHERE owner_id = ?"
     )
     .query_as()
     .bind(old_owner)
@@ -159,7 +159,7 @@ async fn move_edges(
             let new_edge = MediaBlobRow::pk_recipe(new_owner, &uri);
             sql!(
                 "facebook.migrate.upsert_moved_media_edge",
-                "INSERT INTO media_blobs (id, owner_id, uri, blake3) VALUES (?, ?, ?, ?) \
+                "INSERT INTO media_blobs (id, owner_id, name, blake3) VALUES (?, ?, ?, ?) \
                  ON CONFLICT(id) DO UPDATE SET blake3 = excluded.blake3"
             )
             .query()

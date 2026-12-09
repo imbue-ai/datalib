@@ -166,7 +166,7 @@ async fn a_store_holding_base64_opens_with_its_images_in_the_blob_store() {
     assert_eq!(
         strings(
             pool,
-            test_sql!("SELECT transcript_id || ' ' || ref_id || ' ' || blake3 FROM record_blobs")
+            test_sql!("SELECT owner_id || ' ' || name || ' ' || blake3 FROM record_blobs")
         )
         .await,
         [format!("picard r-1/image0 {png}")]
@@ -217,7 +217,7 @@ async fn a_store_opens_with_the_remote_media_its_records_load_listed() {
         strings(
             db.pool(),
             test_sql!(
-                "SELECT transcript_id || ' ' || url FROM record_remote_media \
+                "SELECT owner_id || ' ' || name FROM record_remote_media \
                  WHERE blake3 IS NULL ORDER BY id"
             )
         )

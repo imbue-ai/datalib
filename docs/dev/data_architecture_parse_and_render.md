@@ -1310,6 +1310,18 @@ How the step gets there (`datalib_step/lib/src/render_diff.rs`):
   so opening the diff walks straight down to what changed, and a parent
   neither side knows fails the step by name. A document's filings (a
   chat filed under a label besides its parent) are not carried.
+- **A commit made before an upgrade is read through a copy.** An upgrade
+  brings a raw store's latest commit to this build's shape and leaves
+  the commits before it as they were written. When either pinned commit
+  records another shape in its `_datalib_meta`, the step copies the
+  source's raw tree into a temporary folder inside its own, moves the
+  copy back to each pinned commit in turn and runs the source's
+  migration there, the one the prepare pass runs on a head
+  (`prepare::pinned_raw`). Both sides then render from the copy's two
+  migrated commits. The render store still records the commits the
+  config names, and the copy is deleted when the step ends, so each run
+  migrates again: a diff across an upgrade costs a copy of the raw tree
+  and two migrations every time it renders.
 
 What a diff therefore cannot show:
 

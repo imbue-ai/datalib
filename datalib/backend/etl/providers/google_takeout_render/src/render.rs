@@ -63,14 +63,6 @@ use datalib_sql::{sql_id, Sql};
 /// v17: each chat's render unit is its raw key, not its document uuid.
 pub const RENDER_VERSION: u32 = 17;
 
-/// Projection for `BlobBundle::load_many` over the Voice CAS edge: the
-/// `ref_name` (attachment filename) is the bundle key; `content_type`
-/// falls back to `cas_objects` (we don't store it on the edge).
-const VOICE_BLOB_PROJECTION: &str = "SELECT ref_name AS ref_id, blake3, \
-            NULL AS content_type, NULL AS upstream_name \
-     FROM voice_attachments INDEXED BY voice_attachments_by_ref_name \
-     WHERE ref_name IN ({placeholders}) AND blake3 IS NOT NULL";
-
 fn profile() -> RenderProfile {
     RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
@@ -104,26 +96,26 @@ fn voice_profile() -> RenderProfile {
 }
 
 /// A Chat attachment edge's row id is the bundle key; its name is its
-/// ref less the message it is under.
+/// name less the message it is under.
 const CHAT_BLOB_PROJECTION: &str = "SELECT id AS ref_id, blake3, \
             NULL AS content_type, \
-            substr(attachment, length(message_id) + 2) AS upstream_name \
+            substr(name, length(owner_id) + 2) AS upstream_name \
      FROM chat_attachments \
      WHERE id IN ({placeholders}) AND blake3 IS NOT NULL";
 
 /// The Gemini attachment edge's row id is the bundle key; its name is
-/// its ref less the activity it is under.
+/// its name less the activity it is under.
 const GEMINI_BLOB_PROJECTION: &str = "SELECT id AS ref_id, blake3, \
             NULL AS content_type, \
-            substr(attachment, length(activity_id) + 2) AS upstream_name \
+            substr(name, length(owner_id) + 2) AS upstream_name \
      FROM gemini_attachments \
      WHERE id IN ({placeholders}) AND blake3 IS NOT NULL";
 
 /// A Maps photo's media is its edge's; the photo's id is the bundle key.
-const MAPS_PHOTO_BLOB_PROJECTION: &str = "SELECT photo_id AS ref_id, blake3, \
-            NULL AS content_type, file AS upstream_name \
-     FROM maps_photo_files INDEXED BY maps_photo_files_by_photo_id \
-     WHERE photo_id IN ({placeholders}) AND blake3 IS NOT NULL";
+const MAPS_PHOTO_BLOB_PROJECTION: &str = "SELECT owner_id AS ref_id, blake3, \
+            NULL AS content_type, name AS upstream_name \
+     FROM maps_photo_files INDEXED BY maps_photo_files_by_owner_id \
+     WHERE owner_id IN ({placeholders}) AND blake3 IS NOT NULL";
 
 /// Every row one pass reads off the store. Attachment bytes are not
 /// among them: render reads those a batch of chats at a time.
@@ -294,7 +286,7 @@ fn blob_projection(chat: &NormalizedChat) -> &'static str {
     match chat.id.as_str() {
         feeds::GEMINI => GEMINI_BLOB_PROJECTION,
         feeds::MAPS => MAPS_PHOTO_BLOB_PROJECTION,
-        id if is_voice(id) => VOICE_BLOB_PROJECTION,
+        id if is_voice(id) => VoiceAttachmentRow::BLOB_PROJECTION,
         _ => CHAT_BLOB_PROJECTION,
     }
 }
@@ -430,7 +422,7 @@ async fn scan_diff(
                                 THEN substr(m.id, 1, instr(m.id, '/') - 1)
                                 ELSE m.id END
                       FROM dolt_diff_chat_attachments a
-                      JOIN chat_messages m ON m.id = coalesce(a.to_message_id, a.from_message_id)
+                      JOIN chat_messages m ON m.id = coalesce(a.to_owner_id, a.from_owner_id)
                      WHERE a.from_ref = ?1 AND a.to_ref = ?2 AND a.diff_type != 'unchanged'
                     UNION
                     SELECT CASE WHEN instr(m.id, '/') > 0
@@ -446,7 +438,7 @@ async fn scan_diff(
                     UNION
                     SELECT 'voice:' || m.conversation_key
                       FROM dolt_diff_voice_attachments d
-                      JOIN voice_messages m ON m.id = coalesce(d.to_message_id, d.from_message_id)
+                      JOIN voice_messages m ON m.id = coalesce(d.to_owner_id, d.from_owner_id)
                      WHERE d.from_ref = ?1 AND d.to_ref = ?2 AND d.diff_type != 'unchanged'
                     UNION
                     SELECT 'feed:gemini' FROM dolt_diff_gemini_activity

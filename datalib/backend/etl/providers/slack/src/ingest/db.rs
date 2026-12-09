@@ -1035,14 +1035,14 @@ impl RawDb {
 
     // ── attachments (per-provider CAS edge) ─────────────────────────
 
-    /// Snapshot `(file_id → blake3)` for every attachment whose bytes
+    /// Snapshot `(file id → blake3)` for every attachment whose bytes
     /// have ever landed in the CAS. Called once at the start of a
     /// fetch run so the per-file "have we got these bytes yet?"
     /// check is a HashMap hit instead of a SQLite round trip queued
     /// behind preceding multi-MB CAS commits on the single-connection
     /// doltlite pool.
     pub async fn load_attachment_blake3s(&self) -> Result<HashMap<String, String>> {
-        datalib_etl::blob_cas::load_blake3_index(self.pool(), "slack_attachments", "file_id").await
+        datalib_etl::blob_cas::load_blake3_index::<SlackAttachmentRow>(self.pool()).await
     }
 
     /// The files of `channel_id` whose bytes the store does not hold: an
@@ -1130,11 +1130,11 @@ impl RawDb {
             let sql = Sql::dynamic(
                 sql_id!("slack.read_file_objects_of_attachments"),
                 format!(
-                    "SELECT a.id, a.message_uuid, json(f.value) AS file \
+                    "SELECT a.id, a.owner_id, json(f.value) AS file \
                  FROM slack_attachments a \
-                 JOIN messages m ON m.id = a.message_uuid \
+                 JOIN messages m ON m.id = a.owner_id \
                  JOIN json_each(m.payload, '$.files') f \
-                   ON json_extract(f.value, '$.id') = a.file_id \
+                   ON json_extract(f.value, '$.id') = a.name \
                  WHERE a.id IN ({}) ORDER BY a.id",
                     vec!["?"; chunk.len()].join(",")
                 ),
@@ -1358,7 +1358,7 @@ async fn write_messages(
             let id = SlackAttachmentRow::pk_recipe(message_uuid, file_id);
             sql!(
                 "slack.insert_attachment_edge",
-                "INSERT INTO slack_attachments (id, message_uuid, file_id) VALUES (?, ?, ?) \
+                "INSERT INTO slack_attachments (id, owner_id, name) VALUES (?, ?, ?) \
                  ON CONFLICT(id) DO NOTHING"
             )
             .query()
@@ -2136,7 +2136,7 @@ mod tests {
         assert!(db.files_listed("T1", "C10").await.unwrap().is_empty());
 
         let hash = "a".repeat(64);
-        test_sql!("UPDATE slack_attachments SET blake3 = ? WHERE file_id = 'F1'")
+        test_sql!("UPDATE slack_attachments SET blake3 = ? WHERE name = 'F1'")
             .query()
             .bind(&hash)
             .execute(db.pool())

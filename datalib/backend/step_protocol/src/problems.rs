@@ -96,8 +96,9 @@ crate::closed_set! {
         /// A limit in the config said not to fetch this record. Nothing
         /// failed, but the record is not in the mirror.
         OverSizeLimit = "over_size_limit",
-        /// A configured entry (a label, a channel) that upstream does not
-        /// have; reported every run until the config is corrected.
+        /// What was asked for is not there: a configured entry (a label,
+        /// a channel) upstream does not have, or a file a record names
+        /// that is missing from the export or the folder.
         NotFound = "not_found",
         /// A configured entry that exists and this credential cannot read.
         Forbidden = "forbidden",

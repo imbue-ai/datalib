@@ -598,7 +598,7 @@ mod tests {
         assert_eq!(
             problems,
             [(
-                "record:media_files:red_alert.jpg".to_string(),
+                "media_files:red_alert.jpg".to_string(),
                 "panicked: a parser met bytes it did not expect".to_string()
             )]
         );

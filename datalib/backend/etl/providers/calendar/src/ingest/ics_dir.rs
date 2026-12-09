@@ -458,7 +458,7 @@ mod tests {
         assert_eq!(
             e.problems().await,
             [(
-                "file:calendar/ics:Bridge.ics".to_string(),
+                "ingested_files:calendar/ics:Bridge.ics".to_string(),
                 "no_identity".to_string()
             )]
         );

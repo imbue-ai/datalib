@@ -95,7 +95,7 @@ async fn held(db_path: &Path, blake3: &str) -> (bool, i64) {
 async fn edges_of_the_email(db_path: &Path) -> (Vec<(String, Option<String>)>, i64) {
     let db = RawDb::open(db_path).await.unwrap();
     let edges: Vec<(String, Option<String>)> =
-        test_sql!("SELECT id, blake3 FROM email_blobs WHERE email_id = ? ORDER BY id")
+        test_sql!("SELECT id, blake3 FROM email_blobs WHERE owner_id = ? ORDER BY id")
             .query_as()
             .bind(EMAIL_ID)
             .fetch_all(db.pool())
@@ -236,7 +236,7 @@ async fn a_labelled_eml_an_older_build_stored_goes_once_read_again() {
         .execute(db.pool())
         .await
         .unwrap();
-    test_sql!("UPDATE email_blobs SET id = ?1, blob_id = ?3, blake3 = ?3 WHERE email_id = ?2")
+    test_sql!("UPDATE email_blobs SET id = ?1, name = ?3, blake3 = ?3 WHERE owner_id = ?2")
         .query()
         .bind(&new_id)
         .bind(EMAIL_ID)

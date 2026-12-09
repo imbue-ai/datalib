@@ -12,7 +12,7 @@ mirror default to the whole workspace with no configured starting point.
 `GET /v1/users/me` answers `type: "bot"` for a PAT and for an internal
 integration alike; `bot.owner.type` is what tells them apart — `user`
 for a PAT, `workspace` for an integration. Each run stores the answer
-in `self_identity`, and render makes the PAT's owner (`bot.owner.user`)
+in `account`, and render makes the PAT's owner (`bot.owner.user`)
 the account's card under `People`, by the address Notion gives for them,
 else by their user id. An integration's token is the workspace's, so
 its source has no account card.
@@ -426,8 +426,8 @@ one as the end of a listing would silently truncate.
 | `comments` | one row per comment, with `page_id` and `discussion_id` | — (written with its page's listing) |
 | `comment_anchors` | the text a block-anchored comment hangs off | read once |
 | `users` | display names: from a people property, `GET /v1/users/{id}`, or a comment's name for its author | read once |
-| `self_identity` | one row, `me`: `GET /v1/users/me` as the last run heard it | every run |
-| `notion_attachments` | CAS edge, `ref_id` = the slot, written with the body | its bytes, once |
+| `account` | one row, the bot's user id: `GET /v1/users/me` as the last run heard it | every run |
+| `notion_attachments` | CAS edge, `name` = the slot, written with the body | its bytes, once |
 | `tree` | each page, database and block a page sits under: kind, title, parent; in roots mode each page under a root and what sits above it (§"What a roots run keeps") | read once; a page's with the page, a database's again when search lists it |
 | `listed_pages` | roots mode only: each page under a root, or held, at the `last_edited_time` the walk down or the search listed it at | — |
 | `coverage` | the stretch of edit times the search has read, scope `search` (`roots` in roots mode) | — |

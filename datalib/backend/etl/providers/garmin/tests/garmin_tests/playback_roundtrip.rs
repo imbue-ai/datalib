@@ -224,7 +224,7 @@ async fn garmin_synth_playback_ingest_roundtrip() {
         .unwrap();
         let pool = datalib_pin::open_reader(&db_path_for(&raw)).await.unwrap();
         let row =
-            test_sql!("SELECT blake3 FROM garmin_activity_files WHERE activity_id = '17010414002'")
+            test_sql!("SELECT blake3 FROM garmin_activity_files WHERE owner_id = '17010414002'")
                 .query()
                 .fetch_one(&pool)
                 .await

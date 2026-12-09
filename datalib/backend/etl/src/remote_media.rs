@@ -220,11 +220,9 @@ pub async fn list<E: CasEdgeRow>(
         Sql::dynamic(
             sql_id!("etl.remote_media.insert"),
             format!(
-                "INSERT INTO {t} (id, {o}, {r}, blake3) VALUES (?, ?, ?, NULL) \
+                "INSERT INTO {} (id, owner_id, name, blake3) VALUES (?, ?, ?, NULL) \
                  ON CONFLICT(id) DO NOTHING",
-                t = E::TABLE,
-                o = E::OWNING_COLUMN,
-                r = E::REF_COLUMN,
+                E::TABLE
             ),
         )
         .query()

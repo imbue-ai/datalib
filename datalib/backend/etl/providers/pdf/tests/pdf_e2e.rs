@@ -708,11 +708,11 @@ async fn a_document_that_will_not_identify_is_a_row_until_it_does() -> Result<()
     let rows = problems(&h).await?;
     let rows: Vec<_> = rows
         .into_iter()
-        .filter(|r| r.0.starts_with("record:"))
+        .filter(|r| r.0.starts_with("pdf_paths:"))
         .collect();
     assert_eq!(
         rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
-        ["record:pdf_paths:holodeck/corrupt.pdf"]
+        ["pdf_paths:holodeck/corrupt.pdf"]
     );
     assert!(rows[0].1.starts_with("classify: "), "{}", rows[0].1);
     assert!(
@@ -742,10 +742,7 @@ async fn an_unseen_document_keeps_its_row() -> Result<()> {
     std::os::unix::fs::symlink(h.root.join("nowhere.pdf"), &corrupt)?;
     h.scan().await?;
     let keys: Vec<String> = problem_keys(&h).await?;
-    assert_eq!(
-        keys,
-        ["listing:files", "record:pdf_paths:holodeck/corrupt.pdf"]
-    );
+    assert_eq!(keys, ["listing:files", "pdf_paths:holodeck/corrupt.pdf"]);
     Ok(())
 }
 
@@ -764,10 +761,7 @@ async fn a_walk_with_errors_drops_no_path() -> Result<()> {
     h.scan().await?;
     assert_eq!(paths(&h).await?, before);
     let keys: Vec<String> = problem_keys(&h).await?;
-    assert_eq!(
-        keys,
-        ["listing:files", "record:pdf_paths:holodeck/corrupt.pdf"]
-    );
+    assert_eq!(keys, ["listing:files", "pdf_paths:holodeck/corrupt.pdf"]);
 
     std::fs::remove_file(&dead)?;
     h.scan().await?;
@@ -775,7 +769,7 @@ async fn a_walk_with_errors_drops_no_path() -> Result<()> {
     assert!(!after.contains(&"engineering/hull_survey.pdf".to_string()));
     assert_eq!(after.len(), before.len() - 1);
     let keys: Vec<String> = problem_keys(&h).await?;
-    assert_eq!(keys, ["record:pdf_paths:holodeck/corrupt.pdf"]);
+    assert_eq!(keys, ["pdf_paths:holodeck/corrupt.pdf"]);
     Ok(())
 }
 
@@ -801,7 +795,7 @@ async fn a_file_over_max_bytes_keeps_its_path() -> Result<()> {
 /// when the file shrinks and when the file goes.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_over_max_bytes_says_so_until_it_is_read() -> Result<()> {
-    const OVER: &str = "record:files:captains_log_v2.pdf";
+    const OVER: &str = "files:captains_log_v2.pdf";
     let h = Harness::on_a_copy();
 
     // `captains_log_v2.pdf` is the one fixture over 1900 bytes.

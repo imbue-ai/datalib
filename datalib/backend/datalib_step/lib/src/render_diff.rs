@@ -38,6 +38,11 @@ use crate::source::StepEnv;
 pub struct DiffPair {
     pub from: String,
     pub to: String,
+    /// Where each side is read: `from` and `to`, unless a pinned commit is
+    /// in an older shape and the step read a copy brought to this build's
+    /// (`reading_at`).
+    pub read_from: String,
+    pub read_to: String,
     /// The most documents either side may render before the step
     /// fails instead — for a pair a person expected to be small and is
     /// not. `params.diff.max_documents`, else [`DEFAULT_MAX_DOCUMENTS`].
@@ -73,6 +78,16 @@ impl std::error::Error for DiffTooLarge {}
 
 fn too_large(e: &anyhow::Error) -> Option<&DiffTooLarge> {
     e.chain().find_map(|c| c.downcast_ref::<DiffTooLarge>())
+}
+
+impl DiffPair {
+    pub fn reading_at(self, read_from: String, read_to: String) -> Self {
+        Self {
+            read_from,
+            read_to,
+            ..self
+        }
+    }
 }
 
 /// Take `diff` out of the step's params; what is left is the source
@@ -116,9 +131,12 @@ pub fn split_params(mut params: serde_json::Value) -> Result<(DiffPair, serde_js
             })?;
         Ok(value.to_string())
     };
+    let (from, to) = (commit("from")?, commit("to")?);
     let pair = DiffPair {
-        from: commit("from")?,
-        to: commit("to")?,
+        read_from: from.clone(),
+        read_to: to.clone(),
+        from,
+        to,
         max_documents,
     };
     anyhow::ensure!(
@@ -265,8 +283,8 @@ pub fn render_diff_source(
         &data_root,
         &now,
         &progress,
-        Some(&pair.from),
-        &pair.to,
+        Some(&pair.read_from),
+        &pair.read_to,
         &none_stale,
         pair.max_documents,
     )
@@ -277,8 +295,8 @@ pub fn render_diff_source(
         &data_root,
         &now,
         &progress,
-        Some(&pair.to),
-        &pair.from,
+        Some(&pair.read_to),
+        &pair.read_from,
         &none_stale,
         pair.max_documents,
     )
@@ -707,6 +725,8 @@ mod tests {
             DiffPair {
                 from: "a".into(),
                 to: "b".into(),
+                read_from: "a".into(),
+                read_to: "b".into(),
                 max_documents: DEFAULT_MAX_DOCUMENTS,
             }
         );

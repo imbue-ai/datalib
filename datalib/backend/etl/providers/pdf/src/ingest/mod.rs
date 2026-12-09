@@ -410,7 +410,7 @@ mod tests {
         assert_eq!(
             problems,
             [(
-                "record:pdf_paths:red_alert.pdf".to_string(),
+                "pdf_paths:red_alert.pdf".to_string(),
                 "panicked: a parser met bytes it did not expect".to_string()
             )]
         );
@@ -509,7 +509,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(problems.len(), 1);
-        assert_eq!(problems[0].0, "record:pdf_paths:crafted.pdf");
+        assert_eq!(problems[0].0, "pdf_paths:crafted.pdf");
         assert!(
             problems[0].1.contains("more than 1024 bytes"),
             "{}",

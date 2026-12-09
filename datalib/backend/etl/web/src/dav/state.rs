@@ -305,7 +305,7 @@ pub async fn finish_listing(
 /// rows have no etag) is listed at that etag and held at it, with its
 /// attempts carried over, so nothing is fetched again. What the old
 /// `dav_unstored` table named is listed with no etag and not held, so
-/// it is asked for next run; its `record:` problem rows go, since the
+/// it is asked for next run; its `<table>:<id>` problem rows go, since the
 /// next attempt writes the row that stands for it now. `collection_col`
 /// is `table`'s column naming the collection.
 pub async fn adopt(
@@ -400,7 +400,7 @@ pub async fn adopt(
             "DELETE FROM problems WHERE instr(scope_key, ?) = 1"
         )
         .query()
-        .bind(format!("record:{table}:"))
+        .bind(datalib_etl::download_problems::record_key(table, ""))
         .execute(&mut *conn)
         .await?;
     }

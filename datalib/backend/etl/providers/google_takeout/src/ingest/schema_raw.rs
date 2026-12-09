@@ -78,15 +78,15 @@ pub struct MapsPhotoRow {
 }
 
 /// `maps_photo_files` — per-provider CAS edge for a Maps photo's media.
-/// Owning entity: `photo_id`, the photo's row. Ref: `file`, the media's
-/// name in `Maps/Photos and videos/`, which is also the photo's id; a
-/// page links the media by that key.
+/// `owner_id` is the photo's row and `name` the media's name in
+/// `Maps/Photos and videos/`, which is also the photo's id; a page links
+/// the media by that key.
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "maps_photo_files")]
 pub struct MapsPhotoFileRow {
     pub id: String,
-    pub photo_id: String,
-    pub file: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -95,8 +95,8 @@ impl MapsPhotoFileRow {
         use datalib_etl::blob_cas::CasEdgeRow as _;
         Self {
             id: Self::pk_recipe(photo_id, photo_id),
-            photo_id: photo_id.to_string(),
-            file: photo_id.to_string(),
+            owner_id: photo_id.to_string(),
+            name: photo_id.to_string(),
             blake3: blake3.map(str::to_string),
         }
     }
@@ -189,8 +189,8 @@ pub struct ChatMessageRow {
 }
 
 /// `chat_attachments` — per-provider CAS edge for attachments
-/// referenced by chat messages. Owning entity: `message_id`. Ref:
-/// `attachment`, `<message_id>/<export_name>` ([`Self::attachment`]):
+/// referenced by chat messages. `owner_id` is the message's row and
+/// `name` `<message_id>/<export_name>` ([`Self::attachment`]):
 /// the filename Takeout used to land the bytes alongside
 /// `messages.json` repeats across groups, so the message makes it the
 /// file's own, and a page links it by that key.
@@ -198,8 +198,8 @@ pub struct ChatMessageRow {
 #[cas_edge_row(table = "chat_attachments")]
 pub struct ChatAttachmentRow {
     pub id: String,
-    pub message_id: String,
-    pub attachment: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -227,16 +227,16 @@ pub struct GeminiActivityRow {
 }
 
 /// `gemini_attachments` — per-provider CAS edge for files Gemini
-/// surfaced inline in a cell. Owning entity: `activity_id`. Ref:
-/// `attachment`, `<activity_id>/<filename>` ([`Self::attachment`]): the
+/// surfaced inline in a cell. `owner_id` is the cell's row and `name`
+/// `<activity_id>/<filename>` ([`Self::attachment`]): the
 /// sibling file the cell's anchor pointed at, whose name a later export
 /// can give another file, as the activity attaches it.
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "gemini_attachments")]
 pub struct GeminiAttachmentRow {
     pub id: String,
-    pub activity_id: String,
-    pub attachment: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -369,7 +369,7 @@ async fn maps_photo_media_becomes_an_edge(conn: &mut sqlx::SqliteConnection) -> 
     let mut statements = MapsPhotoFileRow::all_ddl();
     statements.push(dr::bookkeeping_ddl_for(MapsPhotoFileRow::TABLE));
     statements.push(
-        "INSERT INTO maps_photo_files (id, photo_id, file, blake3) \
+        "INSERT INTO maps_photo_files (id, owner_id, name, blake3) \
          SELECT id || '#' || id, id, id, blake3 FROM maps_photos WHERE length(blake3) = 64"
             .to_string(),
     );
@@ -403,36 +403,32 @@ async fn maps_photo_media_becomes_an_edge(conn: &mut sqlx::SqliteConnection) -> 
     Ok(())
 }
 
-/// The two edges whose ref was a file name that repeats: the table, its
-/// owning column, and the column the ref was in.
-const OWNER_KEYED: &[(&str, &str, &str)] = &[
-    ("chat_attachments", "message_id", "export_name"),
-    ("gemini_attachments", "activity_id", "filename"),
-];
+/// The two edges whose name was a file name that repeats.
+const OWNER_KEYED: [&str; 2] = ["chat_attachments", "gemini_attachments"];
 
 /// A Chat attachment's ref was its export name, which another group's
 /// file can share, and a Gemini one's its file name, which a later export
 /// can give another file; a key named by either could resolve to another
-/// file's bytes. Each becomes `attachment`, `<owner>/<name>`
+/// file's bytes. Each name becomes `<owner>/<name>`
 /// ([`ChatAttachmentRow::attachment`]), with the row id, its sidecar row
-/// and its problem rows moved to the id that makes.
+/// and its problem rows moved to the id that makes. The shared ladder has
+/// already named the columns `owner_id` and `name`, so a row is still
+/// to move while its name does not start with its owner.
 async fn attachments_keyed_by_owner(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
     use anyhow::Context as _;
     let has_problems = table_exists(conn, "problems").await?;
-    for (table, owner, old) in OWNER_KEYED {
-        if !column_exists(conn, table, old).await? {
+    for table in OWNER_KEYED {
+        if !table_exists(conn, table).await? {
             continue;
         }
-        let new_id = format!("a.{owner} || '#' || a.{owner} || '/' || a.attachment");
-        let mut statements = vec![
-            format!("DROP INDEX IF EXISTS {table}_by_{old}"),
-            format!("ALTER TABLE {table} RENAME COLUMN {old} TO attachment"),
-        ];
+        let new_id = "a.owner_id || '#' || a.owner_id || '/' || a.name";
+        let unmoved = "substr(name, 1, length(owner_id) + 1) != owner_id || '/'";
+        let mut statements = vec![];
         if table_exists(conn, &format!("{table}_bookkeeping")).await? {
             statements.push(format!(
                 "UPDATE {table}_bookkeeping \
                     SET id = (SELECT {new_id} FROM {table} a WHERE a.id = {table}_bookkeeping.id) \
-                  WHERE id IN (SELECT id FROM {table})"
+                  WHERE id IN (SELECT id FROM {table} WHERE {unmoved})"
             ));
         }
         if has_problems {
@@ -440,13 +436,14 @@ async fn attachments_keyed_by_owner(conn: &mut sqlx::SqliteConnection) -> anyhow
                 "UPDATE problems \
                     SET scope_key = (SELECT '{table}:' || {new_id} FROM {table} a \
                                       WHERE '{table}:' || a.id = problems.scope_key) \
-                  WHERE scope_key IN (SELECT '{table}:' || id FROM {table})"
+                  WHERE scope_key IN (SELECT '{table}:' || id FROM {table} WHERE {unmoved})"
             ));
         }
         statements.push(format!(
             "UPDATE {table} \
-                SET attachment = {owner} || '/' || attachment, \
-                    id = {owner} || '#' || {owner} || '/' || attachment"
+                SET name = owner_id || '/' || name, \
+                    id = owner_id || '#' || owner_id || '/' || name \
+              WHERE {unmoved}"
         ));
         for statement in statements {
             // Audited: tables and columns from `OWNER_KEYED`, literals.
@@ -553,7 +550,6 @@ async fn read_again(conn: &mut sqlx::SqliteConnection, scopes: &[&str]) -> anyho
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_etl::bulk::BulkUpsertable;
 
     use datalib_sql::{test_sql_id, Sql};
     #[test]
@@ -636,20 +632,5 @@ mod tests {
             );
         }
         assert!(blob.contains("ingested_files"));
-    }
-
-    #[test]
-    fn cas_edge_columns_match_design() {
-        assert_eq!(ChatAttachmentRow::TABLE, "chat_attachments");
-        assert_eq!(GeminiAttachmentRow::TABLE, "gemini_attachments");
-        // TYPED_COLUMNS for a CasEdgeRow are (owning, ref, blake3).
-        assert_eq!(
-            ChatAttachmentRow::TYPED_COLUMNS,
-            &["message_id", "attachment", "blake3"]
-        );
-        assert_eq!(
-            GeminiAttachmentRow::TYPED_COLUMNS,
-            &["activity_id", "attachment", "blake3"]
-        );
     }
 }

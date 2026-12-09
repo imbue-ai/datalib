@@ -96,7 +96,7 @@ async fn maps_photo_lands_row_and_blob() {
     assert_eq!(rows.len(), 1);
     // Its media's edge holds the hash of the JPEG bytes.
     let blake3: Option<String> =
-        test_sql!("SELECT blake3 FROM maps_photo_files WHERE photo_id = ?")
+        test_sql!("SELECT blake3 FROM maps_photo_files WHERE owner_id = ?")
             .query_scalar()
             .bind("2026-06-04-tenfwd.jpg")
             .fetch_one(db.pool())
@@ -207,8 +207,8 @@ async fn google_chat_lands_groups_users_messages_and_attachments() {
         vec!["DM EMPTYdm01", "DM TNG-BRIDGE", "Space AAAATenFwd"]
     );
     let stored: Vec<String> = test_sql!(
-        "SELECT substr(attachment, length(message_id) + 2) AS name FROM chat_attachments \
-         WHERE message_id = 'AAAATenFwd/N1/N2' AND blake3 IS NOT NULL ORDER BY name"
+        "SELECT substr(name, length(owner_id) + 2) AS name FROM chat_attachments \
+         WHERE owner_id = 'AAAATenFwd/N1/N2' AND blake3 IS NOT NULL ORDER BY name"
     )
     .query_scalar()
     .fetch_all(db.pool())
@@ -216,12 +216,13 @@ async fn google_chat_lands_groups_users_messages_and_attachments() {
     .unwrap();
     assert_eq!(stored, ["nexus notes", "nexus-draft.txt"]);
     // The fetched attachment's edge row has the CAS blake3 set.
-    let blake3: Option<String> =
-        test_sql!("SELECT blake3 FROM chat_attachments WHERE attachment = message_id || '/course-laid-in.txt'")
-            .query_scalar()
-            .fetch_one(db.pool())
-            .await
-            .unwrap();
+    let blake3: Option<String> = test_sql!(
+        "SELECT blake3 FROM chat_attachments WHERE name = owner_id || '/course-laid-in.txt'"
+    )
+    .query_scalar()
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
     let blake3 = blake3.expect("blake3 set");
     let bytes: Vec<u8> = test_sql!("SELECT bytes FROM cas_objects WHERE blake3 = ?")
         .query_scalar()
@@ -242,8 +243,8 @@ async fn a_chat_attachment_is_found_under_the_name_google_wrote() {
     let (_work, _summary, db_path) = run_all().await;
     let db = RawDb::open(&db_path).await.unwrap();
     let rows: Vec<(String, Option<String>)> = test_sql!(
-        "SELECT substr(attachment, length(message_id) + 2) AS name, blake3 FROM chat_attachments \
-         WHERE message_id = 'TNG-BRIDGE/T3/T3' ORDER BY name"
+        "SELECT substr(name, length(owner_id) + 2) AS name, blake3 FROM chat_attachments \
+         WHERE owner_id = 'TNG-BRIDGE/T3/T3' ORDER BY name"
     )
     .query_as()
     .fetch_all(db.pool())
@@ -291,8 +292,8 @@ async fn a_voice_picture_is_found_under_the_name_google_cut() {
     let (_work, _summary, db_path) = run_all().await;
     let db = RawDb::open(&db_path).await.unwrap();
     let stored: Vec<String> = test_sql!(
-        "SELECT ref_name FROM voice_attachments \
-         WHERE ref_name LIKE 'Reginald E Barclay%' AND blake3 IS NOT NULL"
+        "SELECT name FROM voice_attachments \
+         WHERE name LIKE 'Reginald E Barclay%' AND blake3 IS NOT NULL"
     )
     .query_scalar()
     .fetch_all(db.pool())
@@ -338,7 +339,7 @@ async fn voice_pictures_cut_to_one_name_are_not_guessed() {
             .await
             .unwrap();
     let stored: i64 =
-        test_sql!("SELECT count(*) FROM voice_attachments WHERE ref_name LIKE 'Ensign Ro Laren%'")
+        test_sql!("SELECT count(*) FROM voice_attachments WHERE name LIKE 'Ensign Ro Laren%'")
             .query_scalar()
             .fetch_one(db.pool())
             .await
@@ -412,7 +413,7 @@ async fn gemini_apps_stores_every_file_a_cell_names() {
 
     let db = RawDb::open(&e.db_path).await.unwrap();
     let rows: Vec<(String, Option<String>)> = test_sql!(
-        "SELECT substr(attachment, length(activity_id) + 2) AS name, blake3 \
+        "SELECT substr(name, length(owner_id) + 2) AS name, blake3 \
              FROM gemini_attachments ORDER BY name"
     )
     .query_as()
@@ -1837,13 +1838,12 @@ async fn a_voice_file_whose_name_leaves_its_type_out_is_read_by_its_markup() {
     // A cut-short voicemail's link names its recording in full, and the
     // recording on disk is cut short like the record.
     let db = RawDb::open(&e.db_path).await.unwrap();
-    let audio: Vec<(String, Option<String>)> = test_sql!(
-        "SELECT ref_name, blake3 FROM voice_attachments WHERE ref_name LIKE '% - Voi.mp3'"
-    )
-    .query_as()
-    .fetch_all(db.pool())
-    .await
-    .unwrap();
+    let audio: Vec<(String, Option<String>)> =
+        test_sql!("SELECT name, blake3 FROM voice_attachments WHERE name LIKE '% - Voi.mp3'")
+            .query_as()
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
     db.close().await;
     assert_eq!(audio.len(), 1, "{audio:?}");
     assert!(audio[0].1.is_some(), "{audio:?}");
@@ -2080,7 +2080,7 @@ async fn a_voice_file_that_will_not_open_holds_deletions_back() {
     let keys = e.keys().await;
     assert_eq!(
         keys,
-        ["listing:removed_records", "record:files:Voice/Bills.html"],
+        ["listing:removed_records", "files:Voice/Bills.html"],
         "{keys:?}"
     );
 
@@ -2359,6 +2359,12 @@ async fn rung_6_keys_attachments_by_owner_and_maps_media_by_file() {
                 test_sql!("UPDATE _datalib_meta SET value = '5' WHERE key = 'schema_version'"),
                 vec![],
             ),
+            (
+                test_sql!(
+                    "UPDATE _datalib_meta SET value = '3' WHERE key = 'shared_schema_version'"
+                ),
+                vec![],
+            ),
         ] {
             let mut q = sql.query();
             for b in binds {
@@ -2379,7 +2385,7 @@ async fn rung_6_keys_attachments_by_owner_and_maps_media_by_file() {
     };
     assert_eq!(
         strings(test_sql!(
-            "SELECT id || '|' || attachment || '|' || blake3 FROM chat_attachments"
+            "SELECT id || '|' || name || '|' || blake3 FROM chat_attachments"
         ))
         .await,
         [format!("G/M1#G/M1/bridge.png|G/M1/bridge.png|{h1}")]
@@ -2397,14 +2403,14 @@ async fn rung_6_keys_attachments_by_owner_and_maps_media_by_file() {
     );
     assert_eq!(
         strings(test_sql!(
-            "SELECT id || '|' || attachment || '|' || blake3 FROM gemini_attachments"
+            "SELECT id || '|' || name || '|' || blake3 FROM gemini_attachments"
         ))
         .await,
         [format!("A1#A1/image.png|A1/image.png|{h2}")]
     );
     assert_eq!(
         strings(test_sql!(
-            "SELECT id || '|' || photo_id || '|' || file || '|' || blake3 FROM maps_photo_files"
+            "SELECT id || '|' || owner_id || '|' || name || '|' || blake3 FROM maps_photo_files"
         ))
         .await,
         [format!("tenfwd.jpg#tenfwd.jpg|tenfwd.jpg|tenfwd.jpg|{h3}")]

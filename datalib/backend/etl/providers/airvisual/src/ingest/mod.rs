@@ -134,7 +134,7 @@ pub fn identify(dev: &AirvisualDevice, info: &DeviceInfo) -> Result<Identity> {
     Ok(Identity { id, name })
 }
 
-/// The raw table a file's `record:` problem row names; the id is
+/// The raw table a file's `<table>:<id>` problem row names; the id is
 /// `<device>/<path under its folder>`.
 pub const FILES_TABLE: &str = "airvisual_files";
 
@@ -1203,7 +1203,7 @@ mod tests {
         let s = fetch(opts(&e, kitchen(&e))).await.unwrap();
         assert_eq!((s.errors, s.samples), (1, 1), "the other file still landed");
         let rows = problems(e.db.pool()).await;
-        let key = "file:airvisual/export/KITCHEN01:archive1/202501_AirVisual_values.txt";
+        let key = "ingested_files:airvisual/export/KITCHEN01:archive1/202501_AirVisual_values.txt";
         assert_eq!(keys(&rows), [key]);
         assert!(rows[0].1.contains("no Timestamp column"), "{rows:?}");
 
@@ -1287,7 +1287,7 @@ mod tests {
         assert_eq!(tz.as_deref(), Some("Europe/Zurich"));
         assert_eq!(
             keys(&problems(e.db.pool()).await),
-            ["record:airvisual_files:KITCHEN01/latest_config_measurements.json"]
+            ["airvisual_files:KITCHEN01/latest_config_measurements.json"]
         );
 
         std::fs::write(&json, latest_json("KITCHEN01", "kitchen")).unwrap();
@@ -1304,7 +1304,7 @@ mod tests {
         let json = e.root.join(LATEST_JSON);
         std::fs::write(&json, r#"{"serial_number": "KITCH"#).unwrap();
         fetch(opts(&e, kitchen(&e))).await.unwrap();
-        let row = "record:airvisual_files:KITCHEN01/latest_config_measurements.json";
+        let row = "airvisual_files:KITCHEN01/latest_config_measurements.json";
         assert_eq!(keys(&problems(e.db.pool()).await), [row]);
 
         let away = e.root.with_file_name("airvisual-away");
@@ -1341,7 +1341,7 @@ mod tests {
         let rows = problems(e.db.pool()).await;
         assert_eq!(
             keys(&rows),
-            ["file:airvisual/export/KITCHEN01:archive1/202501_AirVisual_values.txt"]
+            ["ingested_files:airvisual/export/KITCHEN01:archive1/202501_AirVisual_values.txt"]
         );
         assert!(rows[0].1.contains("line 3"), "{rows:?}");
 

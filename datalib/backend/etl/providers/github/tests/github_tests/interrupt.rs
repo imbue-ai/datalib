@@ -31,7 +31,7 @@ use datalib_sql::test_sql;
 /// than one that was not. What the PR sidecar holds is compared on its
 /// own: the next run decides what to fetch from it.
 const TABLES: &[&str] = &[
-    "self_identity",
+    "account",
     "pull_requests",
     "issue_comments",
     "pr_reviews",

@@ -138,9 +138,9 @@ is not done yet, and is the reason `path` is the home rather than `sessions/`.
 A sync that cannot read part of the home goes on and leaves a
 `problems` row, the same way `claude_code` does (its INGEST.md
 §"When part of a read fails"; the walk is shared): lines stepped over
-inside a rollout are one `file:codex/<dir>:<path>` row per file, a
+inside a rollout are one `ingested_files:codex/<dir>:<path>` row per file, a
 torn last line excepted; a rollout that would not open is
-`record:codex/<dir>:<path>` (or `record:transcripts:<dir>/<path>` when
+`record:codex/<dir>:<path>` (or `transcripts:<dir>/<path>` when
 the walk opened it and the read after failed); an entry the walk could
 not read is
 `listing:codex/<dir>`. A missing `sessions/` fails a first sync and is

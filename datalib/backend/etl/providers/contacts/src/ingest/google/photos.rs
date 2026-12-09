@@ -65,8 +65,8 @@ pub(super) fn row(person_id: &str, person: &Value) -> Option<GooglePhotoRow> {
         .join("/");
     Some(GooglePhotoRow {
         id: GooglePhotoRow::pk_recipe(person_id, &photo_source),
-        person_id: person_id.to_string(),
-        photo_source,
+        owner_id: person_id.to_string(),
+        name: photo_source,
         blake3: None,
     })
 }

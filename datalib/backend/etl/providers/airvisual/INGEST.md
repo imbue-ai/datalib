@@ -220,18 +220,18 @@ that failed, and is a row in the store's `problems` table:
 | a device folder that is missing or empty, usually a share that is not mounted; one that could not be read at all; one with no serial | `listing:device <name or path>` | the next run that reads it |
 | a clock that cannot be trusted (§ "A device's clock") | `listing:clock <serial>` | the next run that finds nothing wrong with it |
 | entries the walk of a folder could not read | `listing:files <serial>` | the next run whose walk is clean |
-| a history file that would not read, or a `latest_config_measurements.json` that would not read or parse | `record:airvisual_files:<serial>/<path>` | the next run that reads it |
-| a history file that would not parse, or lines in one that could not be used | `file:airvisual/export/<serial>:<path>` | the file changes and is read again |
+| a history file that would not read, or a `latest_config_measurements.json` that would not read or parse | `airvisual_files:<serial>/<path>` | the next run that reads it |
+| a history file that would not parse, or lines in one that could not be used | `ingested_files:airvisual/export/<serial>:<path>` | the file changes and is read again |
 
 A history file that would not read gets no `ingested_files` row, so
 every run tries it again, and every run reads every device; the first
 three kinds are therefore replaced whole at the end of each run,
-except that a device the run could not read keeps the `record:` rows it
+except that a device the run could not read keeps the `<table>:<id>` rows it
 had (when a device cannot even say which serial it is, every serial the
 run did not read keeps them). A file that read but would not parse would not parse next
 time either, so its `ingested_files` row is written with its problem
 row, and it is read again only once it changes. A run told to stop adds
-the rows it found before the stop and clears only the `record:` rows of
+the rows it found before the stop and clears only the `<table>:<id>` rows of
 the devices it read. A description that will not parse leaves the
 device row as it was rather than blanking its model, firmware and
 timezone.

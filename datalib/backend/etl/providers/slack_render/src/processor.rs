@@ -58,7 +58,7 @@ impl SourceRender for SlackRender {
         let message_key = if table == MessageRow::TABLE || table == THREADS {
             id
         } else if table == SlackAttachmentRow::TABLE {
-            SlackAttachmentRow::owning_id_of(id)?
+            SlackAttachmentRow::owner_id_of(id)?
         } else {
             return None;
         };

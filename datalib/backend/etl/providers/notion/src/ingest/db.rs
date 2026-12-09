@@ -322,15 +322,6 @@ pub struct AnchorListed {
     pub page_id: Option<String>,
 }
 
-/// One `notion_attachments` row as render reads it.
-#[derive(Debug, Clone)]
-pub struct AttachmentRow {
-    pub id: String,
-    pub page_id: String,
-    pub ref_id: String,
-    pub blake3: Option<String>,
-}
-
 impl RawDb {
     // ── what each table lists for the next ─────────────────────────────
 
@@ -673,7 +664,7 @@ impl RawDb {
         sql!(
             "notion.find_blake3_of_slot",
             "SELECT blake3 FROM notion_attachments \
-             WHERE ref_id = ? AND blake3 IS NOT NULL LIMIT 1"
+             WHERE name = ? AND blake3 IS NOT NULL LIMIT 1"
         )
         .query_scalar()
         .bind(slot)
@@ -682,9 +673,9 @@ impl RawDb {
         .context("look a slot up in the attachment edges")
     }
 
-    /// Whether the CAS holds bytes for `ref_id` under any page.
-    pub async fn blob_exists(&self, ref_id: &str) -> Result<bool> {
-        Ok(self.blake3_of_slot(ref_id).await?.is_some())
+    /// Whether the CAS holds bytes for `slot` under any page.
+    pub async fn blob_exists(&self, slot: &str) -> Result<bool> {
+        Ok(self.blake3_of_slot(slot).await?.is_some())
     }
 
     // ── writes, in the transaction the caller holds ────────────────────
@@ -882,8 +873,12 @@ impl RawDb {
         let mut keep: HashSet<String> = HashSet::new();
         for slot in slots {
             let id = NotionAttachmentRow::pk_recipe(&body.id, slot);
-            sql!("notion.insert_attachment_edge", "INSERT INTO notion_attachments (id, page_id, ref_id, blake3) VALUES (?, ?, ?, NULL)
-                 ON CONFLICT(id) DO NOTHING").query()
+            sql!(
+                "notion.insert_attachment_edge",
+                "INSERT INTO notion_attachments (id, owner_id, name, blake3) VALUES (?, ?, ?, NULL)
+                 ON CONFLICT(id) DO NOTHING"
+            )
+            .query()
             .bind(&id)
             .bind(&body.id)
             .bind(slot)
@@ -921,7 +916,7 @@ impl RawDb {
         let rows: Vec<(String, Option<String>)> = sql!(
             "notion.remote_media.list_unheld_pages",
             "SELECT DISTINCT t.id, t.created_time
-               FROM notion_remote_media r JOIN tree t ON t.id = r.page_id
+               FROM notion_remote_media r JOIN tree t ON t.id = r.owner_id
               WHERE r.blake3 IS NULL"
         )
         .query_as()
@@ -1065,35 +1060,17 @@ impl RawDb {
         Ok(())
     }
 
-    /// `/users/me` as Notion answered it this run.
-    pub async fn store_self_identity(&self, me: &Value) -> Result<()> {
-        sql!(
-            "notion.upsert_self_identity",
-            "INSERT INTO self_identity (id, payload) VALUES ('me', jsonb(?))
-             ON CONFLICT(id) DO UPDATE SET payload = excluded.payload"
-        )
-        .query()
-        .bind(me.to_string())
-        .execute(self.pool())
-        .await
-        .context("upsert self_identity")?;
-        Ok(())
+    /// `/users/me` as Notion answered it this run: a personal access
+    /// token answers as a bot owned by a person (`bot.owner.user`), who
+    /// is the account.
+    pub async fn store_account(&self, me: &Value, now: &IsoOffsetTimestamp) -> Result<()> {
+        let id = me["id"].as_str().context("/users/me names no id")?;
+        let mut tx = self.pool().begin().await.context("begin account tx")?;
+        datalib_etl::account::write(&mut tx, id, me, None, now).await?;
+        tx.commit().await.context("commit account tx")
     }
 
     // ── what render reads ──────────────────────────────────────────────
-
-    pub async fn load_self_identity(&self) -> Result<Option<Value>> {
-        let payload: Option<String> = sql!(
-            "notion.load_self_identity",
-            "SELECT json(payload) FROM self_identity WHERE id = 'me'"
-        )
-        .query_scalar()
-        .fetch_optional(self.pool())
-        .await
-        .context("select self_identity")?
-        .flatten();
-        Ok(payload.and_then(|p| serde_json::from_str(&p).ok()))
-    }
 
     pub async fn load_pages(&self) -> Result<Vec<Value>> {
         dr::load_payloads(self.pool(), PAGES).await
@@ -1293,22 +1270,22 @@ impl RawDb {
 
     /// Every `notion_attachments` row, bytes fetched or not: a page
     /// declares them all, so the fetch landing re-renders it.
-    pub async fn load_attachments(&self) -> Result<Vec<AttachmentRow>> {
-        let rows = sql!(
+    pub async fn load_attachments(&self) -> Result<Vec<NotionAttachmentRow>> {
+        let rows: Vec<(String, String, String, Option<String>)> = sql!(
             "notion.load_attachments",
-            "SELECT id, page_id, ref_id, blake3 FROM notion_attachments ORDER BY page_id, ref_id"
+            "SELECT id, owner_id, name, blake3 FROM notion_attachments ORDER BY owner_id, name"
         )
-        .query()
+        .query_as()
         .fetch_all(self.pool())
         .await
         .context("select notion_attachments for render")?;
         Ok(rows
             .into_iter()
-            .map(|r| AttachmentRow {
-                id: r.try_get("id").unwrap_or_default(),
-                page_id: r.try_get("page_id").unwrap_or_default(),
-                ref_id: r.try_get("ref_id").unwrap_or_default(),
-                blake3: r.try_get("blake3").ok().flatten(),
+            .map(|(id, owner_id, name, blake3)| NotionAttachmentRow {
+                id,
+                owner_id,
+                name,
+                blake3,
             })
             .collect())
     }
@@ -1549,7 +1526,7 @@ mod tests {
         let edges = |db: &RawDb| {
             let pool = db.pool().clone();
             async move {
-                test_sql!("SELECT ref_id FROM notion_attachments ORDER BY ref_id")
+                test_sql!("SELECT name FROM notion_attachments ORDER BY name")
                     .query_scalar::<String>()
                     .fetch_all(&pool)
                     .await
@@ -1614,7 +1591,7 @@ mod tests {
         let edges = |db: &RawDb| {
             let pool = db.pool().clone();
             async move {
-                test_sql!("SELECT url FROM notion_remote_media ORDER BY url")
+                test_sql!("SELECT name FROM notion_remote_media ORDER BY name")
                     .query_scalar::<String>()
                     .fetch_all(&pool)
                     .await

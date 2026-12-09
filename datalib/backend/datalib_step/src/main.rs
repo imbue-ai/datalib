@@ -882,14 +882,27 @@ async fn run_function(
         Function::RenderMarkdown if env.is_diff_group() => {
             let raw_rel = env.raw_store_rel()?;
             let (pair, params) = render_diff::split_params(params)?;
+            let source_type = env.diff_source_type()?;
+            let pinned = prepare::pinned_raw(
+                &data_root.join(&raw_rel),
+                source_type,
+                &pair.from,
+                &pair.to,
+                &data_root.join(&env.step),
+            )
+            .await?;
+            let pair = pair.reading_at(pinned.from.clone(), pinned.to.clone());
             let planned = dispatch::plan(
-                env.diff_source_type()?,
+                source_type,
                 planned_source::Phase::Render,
                 &env.group,
-                data_root.join(&raw_rel),
+                pinned.tree.clone(),
                 params,
             )?;
-            render_diff::run(planned, &env, data_root, now, emitter, control, &pair).await
+            let res =
+                render_diff::run(planned, &env, data_root, now, emitter, control, &pair).await;
+            drop(pinned);
+            res
         }
         Function::RenderMarkdown => {
             let raw_rel = env.raw_store_rel()?;

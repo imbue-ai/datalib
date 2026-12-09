@@ -760,9 +760,9 @@ mod tests {
             &dir.path().join("entities.doltlite_db"),
             &[
                 "CREATE TABLE IF NOT EXISTS file_edges \
-               (id TEXT PRIMARY KEY, owner TEXT NOT NULL, file_id TEXT NOT NULL, blake3 TEXT NULL, \
+               (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, \
                CHECK (blake3 IS NULL OR length(blake3) = 64))",
-                "CREATE INDEX IF NOT EXISTS file_edges_by_file_id ON file_edges(file_id, blake3)",
+                "CREATE INDEX IF NOT EXISTS file_edges_by_name ON file_edges(name, blake3)",
             ],
         )
         .await
@@ -802,9 +802,9 @@ mod tests {
             &dir.path().join("entities.doltlite_db"),
             &[
                 "CREATE TABLE IF NOT EXISTS file_edges \
-               (id TEXT PRIMARY KEY, owner TEXT NOT NULL, file_id TEXT NOT NULL, blake3 TEXT NULL, \
+               (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, \
                CHECK (blake3 IS NULL OR length(blake3) = 64))",
-                "CREATE INDEX IF NOT EXISTS file_edges_by_file_id ON file_edges(file_id, blake3)",
+                "CREATE INDEX IF NOT EXISTS file_edges_by_name ON file_edges(name, blake3)",
             ],
         )
         .await

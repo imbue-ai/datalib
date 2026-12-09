@@ -612,5 +612,5 @@ filter keeps for a change no document shows.
 | `thread_members` | JMAP and Gmail API modes under a label filter: a row per message in the account, keyed by upstream's id, naming its `threads` row; see "Whole threads" |
 | `email_mailboxes`, `email_keywords` | N:M join tables with a synthesized `id` PK, refreshed delete-then-insert per email upsert; no sidecars. Indexed on `email_id`, which that delete and render's load both look up by, and on the other side (`mailbox_id`, `keyword`). `email_keywords` never holds `$seen` |
 | `read_marks` | one row per email: whether it was read (`read`) and whether its thread is muted (`muted`), keyed by the email's id; written with the email, gone with it |
-| `email_blobs` | CAS edge carrying the `.eml` `blake3`, NULL until the bytes land; one per email, indexed on `email_id` |
+| `email_blobs` | CAS edge carrying the `.eml` `blake3`, NULL until the bytes land; one per email (`owner_id`), named by its blob id (`name`) |
 | `ingested_files` | the shared per-file stamps (`datalib_etl_files`): `email/mbox_read` (an mbox read through), `email/takeout_seed` (a Takeout seeded beside `gmail`) and `email/apple_mail` (Mail's message files); JMAP writes none |

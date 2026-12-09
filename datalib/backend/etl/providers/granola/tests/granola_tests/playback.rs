@@ -128,7 +128,7 @@ async fn a_first_sync_mirrors_every_meeting_of_yours_and_its_transcript() {
         "no transcript, so none was asked for"
     );
 
-    let account = payload(&store, "account", "me").await.unwrap();
+    let account = payload(&store, "account", tape::PICARD).await.unwrap();
     assert_eq!(account["email"], tape::PICARD);
     assert!(account.get("sign_out_url").is_none(), "{account}");
     assert!(account.get("current_time").is_none(), "volatile: {account}");
