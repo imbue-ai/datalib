@@ -56,8 +56,16 @@ message is still listed and its messages still read:
   `GET /v1/{space}/spaceEvents` answer 403 "Permission denied … or the
   resource doesn't exist".
 - Google Chat's own web page for it shows "Deleted User" and never loads
-  the messages, so the mirror may be the only place they can still be
-  read.
+  the messages.
+- **Takeout leaves it out.** A Takeout export of the same account, made
+  more than two years after the message was sent, has no folder for this
+  direct message, although it has one for each direct message that was
+  active by then. Takeout and the API name a direct message by the same
+  id (`Groups/DM <id>` and `spaces/<id>`), so the absence is not a
+  renaming.
+
+So the API is the only way left to read such a conversation, in Google's
+own app or in an export.
 
 So a 403 on `spaceEvents` for a listed space is not a failure: the source
 keeps the space, lists its messages instead of reading its changes, and
