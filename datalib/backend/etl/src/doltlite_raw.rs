@@ -3854,10 +3854,12 @@ pub async fn load_payloads_under(
     let sql = Sql::dynamic(
         sql_id!("etl.doltlite_raw.list_payloads_under_parents"),
         // `$` is the character after `#`, so the range is every key that
-        // starts with the parent and `#`.
+        // starts with the parent and `#`. `CROSS JOIN` keeps the parents
+        // the outer loop, each a range of the key; SQLite's planner would
+        // otherwise walk the table.
         format!(
             "SELECT t.id, json(t.payload) AS payload \
-               FROM json_each(?1) p JOIN {table} t \
+               FROM json_each(?1) p CROSS JOIN {table} t \
                  ON t.id > p.value || '#' AND t.id < p.value || '$' \
               WHERE t.payload IS NOT NULL ORDER BY t.id"
         ),
