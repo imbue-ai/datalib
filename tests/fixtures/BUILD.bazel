@@ -1,7 +1,7 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary")
 load("@py_pip//:requirements.bzl", "requirement")
-load("@rules_python//python:defs.bzl", "py_binary", "py_test")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load(":tng_source.bzl", "tng_source")
 
@@ -11,10 +11,16 @@ TEXT_VECTORS = "vectors.embeddinggemma-2-Q8_0.7aa6dd56.1.f16"
 
 PICTURE_VECTORS = "vectors.embeddinggemma-2-Q8_0.49656034.1.f16"
 
+# The fixture's own clock (README.md §"Conventions"), which a sync of the
+# TNG library runs at.
+TNG_NOW = "2369-04-15T00:00:00+00:00"
+
 # `lay_tng_root.sh` and `quiet.sh` are exported for the genrule that
-# makes the curated stores, `//tests/fixtures/curated:tng`.
+# makes the curated stores, `//tests/fixtures/curated:tng`;
+# `library_sync_test.py` for the example libraries' tests under //examples.
 exports_files([
     "lay_tng_root.sh",
+    "library_sync_test.py",
     "quiet.sh",
 ])
 
@@ -44,8 +50,9 @@ exports_files([
         ("make_apple_messages_db", []),
         ("make_beeper_texts", []),
         ("make_lightroom_catalog", []),
-        ("make_sample_library", []),
+        ("make_sample_library", ["library_builder.py"]),
         ("run_sync_pipeline", [
+            "library_builder.py",
             "make_beeper_texts.py",
             "sync_drivers.py",
         ]),
@@ -54,6 +61,17 @@ exports_files([
         ("tar_rendered", []),
     ]
 ]
+
+# What every made-up library shares on its way from fixture files to a
+# library a person opens (library_builder.py): the TNG corpus's tools and
+# the example libraries under //examples take it.
+py_library(
+    name = "library_builder",
+    srcs = ["library_builder.py"],
+    imports = ["."],
+    visibility = ["//visibility:public"],
+    deps = ["//tests/fixtures/curated:curated_client"],
+)
 
 # The Photos library's generator copies the Library of Congress pictures
 # beside it in as the JPEGs Photos draws (loc_photos/README.md).
@@ -539,6 +557,7 @@ py_test(
         "2369-04-15T00:00:00+00:00",
     ] + _TNG_FIXTURE_ARGS,
     data = [
+        "library_builder.py",
         "make_beeper_texts.py",
         "run_sync_pipeline.py",
         "sync_drivers.py",
@@ -579,6 +598,7 @@ py_test(
         "2369-04-15T00:00:00+00:00",
     ] + _TNG_FIXTURE_ARGS,
     data = [
+        "library_builder.py",
         "make_beeper_texts.py",
         "run_sync_pipeline.py",
         "sync_drivers.py",
@@ -903,6 +923,7 @@ py_test(
         "$(rootpath //datalib/backend/http:datalib_http_bin)",
     ],
     data = [
+        "library_builder.py",
         "make_beeper_texts.py",
         "run_sync_pipeline.py",
         "sync_drivers.py",
@@ -938,15 +959,17 @@ build_test(
 py_test(
     name = "tng_library_test",
     size = "medium",
-    srcs = ["tng_library_test.py"],
+    srcs = ["library_sync_test.py"],
     args = [
         "$(rootpath :materialize_tng_root)",
         "$(rootpath //datalib/backend:bin)",
+        TNG_NOW,
     ],
     data = [
         ":materialize_tng_root",
         "//datalib/backend:bin",
     ],
+    main = "library_sync_test.py",
 )
 
 # The same, over the sample library a release publishes, unpacked as a
@@ -954,14 +977,15 @@ py_test(
 py_test(
     name = "sample_library_test",
     size = "medium",
-    srcs = ["tng_library_test.py"],
+    srcs = ["library_sync_test.py"],
     args = [
         "$(rootpath :sample_library)",
         "$(rootpath //datalib/backend:bin)",
+        TNG_NOW,
     ],
     data = [
         ":sample_library",
         "//datalib/backend:bin",
     ],
-    main = "tng_library_test.py",
+    main = "library_sync_test.py",
 )

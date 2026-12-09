@@ -95,7 +95,10 @@ rust_binary(
     name = "search_prompts",
     srcs = ["tools/search_prompts.rs"],
     edition = "2021",
-    visibility = ["//tests/fixtures:__pkg__"],
+    visibility = [
+        "//examples/pride_and_prejudice:__pkg__",
+        "//tests/fixtures:__pkg__",
+    ],
     deps = [
         ":datalib_search_index",
         "//datalib/backend/embedder:datalib_embedder",
@@ -112,7 +115,10 @@ rust_binary(
     name = "cache_vectors",
     srcs = ["tools/cache_vectors.rs"],
     edition = "2021",
-    visibility = ["//tests/fixtures:__pkg__"],
+    visibility = [
+        "//examples/pride_and_prejudice:__pkg__",
+        "//tests/fixtures:__pkg__",
+    ],
     deps = [
         ":datalib_search_index",
         "@datalib_crates//:anyhow",

@@ -171,6 +171,16 @@ from pathlib import Path
 # script's own directory off `sys.path`.
 sys.path.insert(0, str(Path(__file__).parent))
 import make_beeper_texts
+from library_builder import (
+    ExtraGroup,
+    Source,
+    config_texts,
+    run,
+    stage,
+    step,
+    step_bindir,
+    synthesize,
+)
 from sync_drivers import PROGRAM_AND_LOCKS, CliDriver, HttpDriver, point_playback
 
 # Public fixture AEP — the signal-tng fixture is generated and
@@ -240,30 +250,12 @@ NOTION_ROOTS = (
 # library down writes the real place (`materialize_tng_root.sh`).
 INPUTS = "@INPUTS@"
 
-# Source types whose data is also time series
-# (`SourceType::renders_time_series` in datalib-step). Each gets a
-# `render_time_series` step, and the time-series index reads them all,
-# so the materialized root has a Time series card to open.
-TIME_SERIES_TYPES = {"garmin", "yolink", "airvisual"}
-# The types whose events have occurrences, which a `render_occurrences`
-# step lists: `SourceType::renders_occurrences`. The wizard gives every
-# such source one (`setOccurrencesStep` in `ui/src/config/sourceSteps.ts`).
-OCCURRENCE_TYPES = {"calendar"}
 # The TNG calendars' events are dated 2026, while the pipeline's clock is
 # 2369 and the window is counted from it, so with the default window they
 # list nothing (and the rule follower stops at 2200 besides,
 # `calendar-common/src/recur.rs`). Reaching back 126,000 days, to 2024,
 # lists them.
 OCCURRENCE_PARAMS = {"days_back": 126_000}
-
-# The DAG config's free-space floor. The default, steps held under 10 GB
-# free, guards a person's library; this one is a few MB, and under the
-# default a machine with less than 10 GB free could not build it. Below
-# this floor the build fails naming it (`sync_drivers.held_for_disk`).
-# The materialized root keeps the default, as any root a person makes does.
-DISK_FLOOR = """[disk_space]
-pause_below_bytes = "200 MB"
-resume_at_bytes = "300 MB\""""
 
 
 @dataclass
@@ -384,24 +376,9 @@ def prepare(argv: list[str]) -> Prepared:
     _stage_embed_model(workspace)
 
     # A source that reads files reads a copy of them at
-    # `inputs/<source>/` (READ_WHERE_THEY_LIE), and the config names it
-    # relative to the data root, which a step runs in. A store that
-    # records the path then holds no folder of the build's own. The copies
-    # are real files and writable, as a person's are: a sandbox's inputs
-    # are read-only links, and some readers follow none. A second run over
-    # this workspace finds them as the first left them, as a re-sync would.
+    # `inputs/<source>/` (READ_WHERE_THEY_LIE, `library_builder.stage`).
     def staged(name: str, fixture: Path, as_name: str | None = None) -> Path:
-        rel = Path("inputs") / name / (as_name or fixture.name)
-        dest = workspace / rel
-        if not dest.exists():
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            if fixture.is_dir():
-                shutil.copytree(fixture, dest)
-            else:
-                shutil.copyfile(fixture, dest)
-            for p in [dest, *dest.rglob("*")]:
-                p.chmod(p.stat().st_mode | 0o200)
-        return rel
+        return stage(workspace, name, fixture, as_name)
 
     # Contacts are ingested twice: once from the checked-in address
     # books, once after `carddav_tng_v2/` is copied over them, so the
@@ -571,117 +548,40 @@ def prepare(argv: list[str]) -> Prepared:
     print(f"[run_sync_pipeline] synth → {playback}", flush=True)
     step_env = {**own_cache_env, "DATALIB_DAG_DATA_ROOT": str(workspace)}
     for name, (type_str, synth_input, _extract_input) in sources.items():
-        source: dict = {"fixture_path": str(synth_input)}
-        playback.mkdir(exist_ok=True)
-        params_file = playback / f"synthesize-{name}.params.json"
-        params_file.write_text(json.dumps(source))
-        _run(
-            [
-                str(step_bin),
-                "synthesize",
-                type_str,
-                "--name",
-                name,
-                "--params-file",
-                str(params_file),
-                "--out",
-                str(playback),
-            ],
-            env=step_env,
-        )
+        synthesize(step_bin, name, type_str, synth_input, playback, step_env, _log)
 
     # Slack's second sync replays a second capture — the workspace one
     # sync later, with one channel changed — from a playback tree of its
     # own, because a tape is keyed by its request and the incremental
     # request the resume scan makes can have only one answer per tree.
     playback_v2 = workspace / "playback_v2"
-    playback_v2.mkdir(exist_ok=True)
     slack_v2 = slack_fx.parent / "slack_api_v2"
-    params_file = playback_v2 / "synthesize-slack.params.json"
-    params_file.write_text(json.dumps({"fixture_path": str(slack_v2)}))
-    _run(
-        [
-            str(step_bin),
-            "synthesize",
-            "slack",
-            "--name",
-            "slack",
-            "--params-file",
-            str(params_file),
-            "--out",
-            str(playback_v2),
-        ],
-        env=step_env,
-    )
+    synthesize(step_bin, "slack", "slack", slack_v2, playback_v2, step_env, _log)
 
     # ── DAG config: a download+render pair per source, plus the index
     # fan-in. The `embed` steps are left out here:
     # `:ingested_tng_search_index` builds the search index separately.
     notion_roots = _notion_roots(notion_fx)
-
-    def step(
-        group: str, function: str, command: str, reads: str | None, lock: str | None
-    ) -> str:
-        """A `[[steps]]` header and its keys, as `datalib-step examples`
-        writes one: the id, the command, and the `network`, `reads` and
-        `locks` the runner does not infer (docs/dev/config_model.md)."""
-        fetches = function in ("ingest", "embed") or (
-            function == "render_markdown" and command.endswith(" perseus")
-        )
-        network = "any" if fetches else "none"
-        text = (
-            f'[[steps]]\nid = "{group}/{function}"\ncommand = "{command}"'
-            f'\nnetwork = "{network}"'
-        )
-        if reads:
-            text += f'\nreads = "{reads}"'
-        if lock:
-            text += f'\nlocks = ["{lock}"]'
-        return text
-
-    def run(function: str, type_str: str = "") -> str:
-        return f"datalib-step run {function} {type_str}".rstrip()
-
-    preamble = PROGRAM_AND_LOCKS
-    steps: list[str] = []
-    root_entries: list[str] = []
     ingest_ids: list[str] = []
-    time_series_groups: set[str] = set()
+    built: list[Source] = []
     for name, (type_str, _synth_input, extract_input) in sources.items():
-        # Per-phase params, as a TOML inline table. The source name
-        # isn't in either — each step takes it from its group. Ingest gets
-        # the provider config subtree; render gets only the render-side
-        # knobs (most sources: none).
-        params = _toml_value(
-            _source_config(
-                type_str,
-                extract_input,
-                notion_roots=notion_roots,
-                beeper_data_dir=beeper_data_dir.relative_to(workspace),
-                signal_snapshot_root=signal_snapshot_root.relative_to(workspace),
-                whatsapp_dir=whatsapp_dir.relative_to(workspace),
-            )
+        # The ingest's params; the source name isn't in them — each step
+        # takes it from its group. A source whose store this harness
+        # pre-seeded has no ingest step, so its render declares no inputs,
+        # which also makes it a fringe step the runner always runs.
+        params = _source_config(
+            type_str,
+            extract_input,
+            notion_roots=notion_roots,
+            beeper_data_dir=beeper_data_dir.relative_to(workspace),
+            signal_snapshot_root=signal_snapshot_root.relative_to(workspace),
+            whatsapp_dir=whatsapp_dir.relative_to(workspace),
         )
-        render_params = _render_config(type_str, extract_input)
-        render_params_line = (
-            f"\nparams = {_toml_value(render_params)}" if render_params else ""
-        )
-        # One group per source; each step's id is `<group>/<function>`,
-        # the tree it writes, and its command names the function and the
-        # group's type to `datalib-step`.
-        group_block = f"""[[groups]]
-id = "{name}"
-type = "{type_str}"
-
-"""
-        ingest_head = step(name, "ingest", run("ingest", type_str), None, None)
-
         # The library's own ingest: a source that reads files where they
         # lie reads its copy under the library's inputs; any other is
-        # kept, publishing what its raw store holds.
-        reads_files = name in READ_WHERE_THEY_LIE
-        # A kept source's path names its folder under the inputs too, where
-        # nothing is: as a person's does once the export is gone.
+        # kept, publishing what its raw store holds. A kept source's path
+        # names its folder under the inputs too, where nothing is: as a
+        # person's does once the export is gone.
         inputs_dir = Path(INPUTS) / name
         library_source = _source_config(
             type_str,
@@ -693,159 +593,56 @@ type = "{type_str}"
         )
         if name in PRESEEDED_RAW:
             library_source = _kept_yolink(yolink_spec)
-        if not reads_files:
+        if name not in READ_WHERE_THEY_LIE:
             library_source.setdefault("common", {})["download"] = False
-        # In the library every source has a download, if only a kept one,
-        # so each render reads it.
-        library_inputs_line = f'\ninputs = ["{name}/ingest"]'
-        # A source whose store this harness pre-seeded has no ingest
-        # step to name, so its render declares no inputs — which also
-        # makes it a fringe step the runner always runs.
-        inputs_line = "" if name in PRESEEDED_RAW else f'\ninputs = ["{name}/ingest"]'
         if name not in PRESEEDED_RAW:
             ingest_ids.append(f"{name}/ingest")
-        render_block = step(
-            name,
-            "render_markdown",
-            run("render_markdown", type_str),
-            "files" if type_str == "perseus" else "pinned",
-            None,
-        )
-        series_block = ""
-        if type_str in TIME_SERIES_TYPES:
-            time_series_groups.add(name)
-            series_block = "\n\n" + step(
-                name,
-                "render_time_series",
-                run("render_time_series", type_str),
-                "pinned",
-                None,
+        built.append(
+            Source(
+                id=name,
+                type=type_str,
+                params=None if name in PRESEEDED_RAW else params,
+                library_params=library_source,
+                render_params=_render_config(type_str, extract_input),
             )
-        occurrences_block = ""
-        if type_str in OCCURRENCE_TYPES:
-            occurrences_block = (
-                "\n\n"
-                + step(
-                    name,
-                    "render_occurrences",
-                    run("render_occurrences", type_str),
-                    "pinned",
-                    None,
-                )
-                + f"\nparams = {_toml_value(OCCURRENCE_PARAMS)}"
-            )
-        steps.append(
-            group_block
-            + ("" if name in PRESEEDED_RAW else _ingest_block(ingest_head, params))
-            + render_block
-            + inputs_line
-            + render_params_line
-            + (series_block + inputs_line if series_block else "")
-            + (occurrences_block + inputs_line if occurrences_block else "")
-        )
-        root_entries.append(
-            group_block
-            + _ingest_block(ingest_head, _toml_value(library_source))
-            + render_block
-            + library_inputs_line
-            + render_params_line
-            + (series_block + library_inputs_line if series_block else "")
-            + (occurrences_block + library_inputs_line if occurrences_block else "")
         )
 
-    def config_texts(
+    def texts(
         diffs: dict[str, tuple[str, str]], count: int | None = None
     ) -> tuple[str, str]:
         """The config with the first `count` sources (all by default),
         and a diff group per source whose two commits are known. A diff
         group is `type = "diff"`; its one step is `render_markdown`
         reading the source's ingest tree, its command naming the source's
-        type, and the fan-in names it like any render step. Two texts: the DAG's own,
-        and the TNG library's, which `main` writes as `config_body.toml`:
-        there every source's ingest reads the library's copy of its files
-        or keeps what it has."""
-        names = list(sources)[:count]
-        blocks = [preamble, DISK_FLOOR] + steps[: len(names)]
-        root_blocks = [preamble] + root_entries[: len(names)]
-        # How `datalib-step` is told each group's type: a diff group's
-        # steps also name the type of the source they compare.
-        type_args = {n: sources[n][0] for n in names}
-        rendered = [f'"{n}/render_markdown"' for n in names]
+        type, and the fan-in names it like any render step. Two texts: the
+        DAG's own, and the TNG library's, which `main` writes as
+        `config_body.toml`: there every source's ingest reads the
+        library's copy of its files or keeps what it has."""
+        extras = []
         for source_id, (from_commit, to_commit) in diffs.items():
             group = DIFF_GROUPS[source_id]
-            type_args[group] = f"diff --source-type {sources[source_id][0]}"
+            type_arg = f"diff --source-type {sources[source_id][0]}"
             group_block = f'[[groups]]\nid = "{group}"\ntype = "diff"\n\n' + step(
                 group,
                 "render_markdown",
-                run("render_markdown", type_args[group]),
+                run("render_markdown", type_arg),
                 "pinned",
                 None,
             )
             params_line = (
                 f'params.diff = {{ from = "{from_commit}", to = "{to_commit}" }}'
             )
-            diff_block = (
-                f'{group_block}\ninputs = ["{source_id}/ingest"]\n{params_line}'
-            )
-            blocks.append(diff_block)
-            root_blocks.append(diff_block)
-            rendered.append(f'"{group}/render_markdown"')
-        # The fan-ins read every source by pattern, as the starter config
-        # and the app's config upgrade write them.
-        groups = [r.strip('"').split("/")[0] for r in rendered]
-        series = [g for g in groups if g in time_series_groups]
-        grid_list = '"*/render_markdown"'
-        blocks.append(
-            f"""[[groups]]
-id = "unified_grid_and_search_index"
-
-{step("unified_grid_and_search_index", "unified_grid_and_search_index", run("unified_grid_and_search_index"), "pinned", "index")}
-inputs = [{grid_list}]"""
-        )
-        # The time-series index reads every source's `render_time_series`.
-        # Declared here, so the app's config upgrade (which adds it to a
-        # config without one) leaves this config as written.
-        series_index = (
-            f"""[[groups]]
-id = "unified_time_series_index"
-name = "Time Series Index"
-
-{step("unified_time_series_index", "time_series_index", run("time_series_index"), "pinned", "index")}
-inputs = ["*/render_time_series"]"""
-            if series
-            else ""
-        )
-        if series_index:
-            blocks.append(series_index)
-        dag_text = "\n\n".join(blocks) + "\n"
-        # Everything the library's config needs but `data_root`, the
-        # applets and where its inputs are, which only the one laying it
-        # down knows.
-        root_blocks.append(
-            f"""[[groups]]
-id = "unified_grid_and_search_index"
-name = "Grid and Search Index"
-
-{step("unified_grid_and_search_index", "unified_grid_and_search_index", run("unified_grid_and_search_index"), "pinned", "index")}
-inputs = [{grid_list}]"""
-        )
-        # Each source cuts its documents into chunks and embeds them.
-        # The index arrives pre-built here too.
-        if series_index:
-            root_blocks.append(series_index)
-        for group in groups:
-            root_blocks.append(
-                step(
-                    group, "embed", run("embed", type_args[group]), "files", "embedder"
+            extras.append(
+                ExtraGroup(
+                    group,
+                    type_arg,
+                    f'{group_block}\ninputs = ["{source_id}/ingest"]\n{params_line}',
                 )
-                + '\ninputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]'
             )
-        root_text = "\n\n".join(root_blocks) + "\n"
-        return dag_text, root_text
+        return config_texts(PROGRAM_AND_LOCKS, built[:count], extras, OCCURRENCE_PARAMS)
 
-    # Step commands resolve `datalib-step` via PATH; bazel names the
-    # binary `datalib_step`, so stage a dash-named symlink dir and hand
-    # it to the runner as --binary-dir.
+    # Step commands resolve `datalib-step` via PATH, which the runner is
+    # handed as --binary-dir (`library_builder.step_bindir`).
     #
     # `//datalib/backend:bin` stages exactly this layout, and everywhere
     # else that needed a bindir now depends on it instead of hand-rolling
@@ -860,11 +657,7 @@ inputs = [{grid_list}]"""
     # silent: coverage for the two most important binaries in the tree
     # just reads zero, with nothing failing. Worth ~6 lines only if
     # someone verifies a before/after `tools/run_coverage.sh` run.
-    bindir = workspace / "bindir"
-    bindir.mkdir(exist_ok=True)
-    step_link = bindir / "datalib-step"
-    if not step_link.exists():
-        step_link.symlink_to(step_bin)
+    bindir = step_bindir(workspace, step_bin)
 
     # Anthropic extract reads users.json from `export_dir` (== input_path
     # in our wiring) — that file is a bulk-export artifact, not an HTTP
@@ -899,7 +692,7 @@ inputs = [{grid_list}]"""
         env=pipeline_env,
         sources=list(sources),
         ingest_ids=ingest_ids,
-        config_texts=config_texts,
+        config_texts=texts,
         reset=reset,
         carddav_work=workspace / carddav_work,
         carddav_v2=carddav_v2,
@@ -962,7 +755,7 @@ def main() -> int:
 
 
 # Every file of the notes folder is last modified at 1980-01-01T00:00:00
-# UTC, the time `make_sample_library.py` gives every entry of the sample
+# UTC, the time `library_builder.pack_library` gives every entry of the sample
 # library's zip (`ZIP_EPOCH`): a note's date is its file's, and a library
 # unpacked from the zip with its files' times kept then holds the dates
 # the bake stored. A checkout's own file times would differ every bake.
@@ -1077,9 +870,9 @@ def _latest_problem_counts(
     finally:
         con.close()
     out: dict[str, dict[str, int]] = {}
-    for step, labels, value in rows:
-        if step in steps:
-            out.setdefault(step, {}).setdefault(labels, value)
+    for step_id, labels, value in rows:
+        if step_id in steps:
+            out.setdefault(step_id, {}).setdefault(labels, value)
     return out
 
 
@@ -1113,34 +906,6 @@ def _ingest_commit(workspace: Path, source_id: str) -> str:
     if m is None:
         raise SystemExit(f"no entities commit in {version!r} for {step}")
     return m.group(1)
-
-
-def _toml_value(v: object) -> str:
-    """Serialize a JSON-shaped value as a single-line TOML value.
-
-    The params blobs here are plain dict/list/str/bool/int/float trees
-    (they came from JSON), so an inline table is enough and keeps each
-    step to one `params = …` line. Python ships a TOML *reader*
-    (tomllib) but no writer, and this is not worth a third-party dep.
-    Note JSON is not TOML: object keys need bare/quoted-key syntax and
-    `=` rather than `:`, and there is no null.
-    """
-    if isinstance(v, bool):
-        # Before int — bool is a subclass of int.
-        return "true" if v else "false"
-    if isinstance(v, (int, float)):
-        return repr(v)
-    if isinstance(v, str):
-        return json.dumps(v)  # TOML basic strings escape like JSON's
-    if isinstance(v, list):
-        return "[" + ", ".join(_toml_value(x) for x in v) + "]"
-    if isinstance(v, dict):
-        return (
-            "{"
-            + ", ".join(f"{json.dumps(k)} = {_toml_value(x)}" for k, x in v.items())
-            + "}"
-        )
-    raise TypeError(f"no TOML spelling for {type(v).__name__}: {v!r}")
 
 
 def _source_config(
@@ -1297,13 +1062,6 @@ def _source_config(
     return source
 
 
-def _ingest_block(head: str, params: str) -> str:
-    return f"""{head}
-params = {params}
-
-"""
-
-
 def _kept_yolink(spec: Path) -> dict:
     """YoLink's method for the library, where its download is kept: the
     spec's devices, each under ids that say they are fake. The method
@@ -1350,8 +1108,12 @@ def _notion_roots(notion_fx: Path) -> list[str]:
     return list(NOTION_ROOTS)
 
 
-def _run(argv: list[str], env: dict[str, str] | None = None) -> None:
+def _log(argv: list[str]) -> None:
     print("[run_sync_pipeline] $", " ".join(argv), flush=True)
+
+
+def _run(argv: list[str], env: dict[str, str] | None = None) -> None:
+    _log(argv)
     subprocess.run(argv, check=True, env=env)
 
 

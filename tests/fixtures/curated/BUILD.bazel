@@ -1,4 +1,4 @@
-load("@rules_python//python:defs.bzl", "py_binary")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 
 # The TNG corpus's curated stores: what Picard and an agent say about the
@@ -19,15 +19,26 @@ filegroup(
     visibility = ["//datalib:__subpackages__"],
 )
 
+# The client of the applets' routes, for every library's curation.
+py_library(
+    name = "curated_client",
+    srcs = ["curated_client.py"],
+    imports = ["."],
+    visibility = ["//visibility:public"],
+)
+
 py_binary(
     name = "make_curated",
     srcs = [
         "curate_tng.py",
         "curate_tng_annotations.py",
-        "curated_client.py",
         "make_curated.py",
     ],
     main = "make_curated.py",
+    deps = [
+        ":curated_client",
+        "//tests/fixtures:library_builder",
+    ],
 )
 
 # `datalib_curated.tar`: the stores, under `datalib_curated/`. The

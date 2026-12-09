@@ -499,6 +499,8 @@ datalib/
 tests/fixtures/  the TNG fixture pipeline: it syncs the providers' TNG
                source data (each kept in its provider's tests/fixtures/)
                into the cached `ingested/` artifact.
+examples/      made-up libraries built from a story with the same tools
+               (`pride_and_prejudice/`: Elizabeth Bennet's).
 docs/          dev/ architecture notes; user/ guides; dev/plans/; assets/ images
                only the docs use (the README grid shares the UI's marks).
 third-party/   vendored upstream code.
@@ -820,8 +822,9 @@ uv export --no-emit-project --no-emit-workspace --format requirements-txt -o req
 ```
 
 then add `requirement("newpkg")` to the relevant `BUILD.bazel`. Python is
-only used for fixture / test tooling and scripts; nothing that ships is
-Python but the one standard-library module in `datalib/reader/`.
+only used for fixture / test tooling, the example libraries' builds and
+scripts; nothing that ships is Python but the one standard-library
+module in `datalib/reader/`.
 
 A version bump also changes the wheel hashes `MODULE.bazel.lock` keeps
 under `facts`, and a local build can keep the old ones: Bazel's hidden

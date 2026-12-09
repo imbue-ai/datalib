@@ -90,7 +90,12 @@ the same library, synced at image build
 
 [`run_sync_pipeline.py`](run_sync_pipeline.py) turns every fixture into
 a source in one data root, writes a config with a download step and a
-render step for each, and syncs it. A fixture gets in one of four ways:
+render step for each, and syncs it. What it shares with every other made-up
+library on the way from fixture files to a library a person opens (the
+config, staging the inputs, the playback tapes, packing the zip, curating
+through the applets' routes) is [`library_builder.py`](library_builder.py),
+which `make_sample_library.py`, `curated/` and the example libraries
+under [`examples/`](../../examples/) take too. A fixture gets in one of four ways:
 
 - **Recorded API answers.** For a source that talks to a web service,
   `datalib-step synthesize <type>` reads the fixture and writes the
@@ -301,6 +306,7 @@ can agree by luck.
 | each provider's own tests | its parse and render snapshots, over its own fixture |
 | `//datalib/ui:e2e_test` | the Playwright suite, against a root from `materialize_tng_root` |
 | `//datalib/backend/curated_overlay:tng_overlay_test` | Picard's curated stores laid over the root `materialize_tng_root` builds: those this build's routes make ([`curated/`](curated/)`:tng`), whose every contact, merge, `me`, label, star, thumb, comment, mute and *Home* link fits the corpus; and each set a release left (`curated/shapes/`), which this build must bring to the same shape ([`curated_overlay/README.md`](../../datalib/backend/curated_overlay/README.md)) |
+| `:tng_library_test` | the root `materialize_tng_root` lays down syncs as a person's library would: every source that reads files reads the library's own copy, the first sync runs every step and leaves the grid's rows as the fixture build made them, and a second sync redoes nothing ([`library_sync_test.py`](library_sync_test.py), which each library under [`examples/`](../../examples/) runs too) |
 | `:sample_library_test` | the same as `:tng_library_test`, over the sample library a release publishes, unpacked as a person unpacks it: its config's paths are relative to the library ([`make_sample_library.py`](make_sample_library.py)) |
 | `//datalib/backend/dag:sample_upgrade_test` | each sample library, this build's and each release's, synced by this build, holds what this build makes from the same inputs from nothing, compared store by store ([`store_diff/README.md`](../../datalib/backend/store_diff/README.md)) |
 | `:sync_drivers_test` | both sync drivers fail at once, naming the floor, when the loop holds their steps for disk space |

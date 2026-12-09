@@ -1,7 +1,8 @@
-"""The TNG library syncs: what `materialize_tng_root.sh` lays down for
-`dev_tng` and the Playwright suite, and the sample library a release
-publishes (`:sample_library`, unpacked as a person unpacks it), are each
-a library a person could press Sync on.
+"""A made-up library syncs: what `materialize_tng_root.sh` lays down for
+`dev_tng` and the Playwright suite, the sample library a release
+publishes (`:sample_library`, unpacked as a person unpacks it), and each
+library under //examples are each a library a person could press Sync
+on.
 
 Each source that reads files reads the library's own copy of them under
 `inputs/`; every other source keeps what its raw store holds
@@ -24,12 +25,12 @@ import unittest
 import zipfile
 from pathlib import Path
 
-# The fixture's own clock (tests/fixtures/README.md §"Conventions").
-NOW = "2369-04-15T00:00:00+00:00"
-
-# `materialize_tng_root`, or the sample library's archive.
+# `materialize_tng_root`, or a library's archive; the shipped binaries;
+# and the library's own clock (for TNG, tests/fixtures/README.md
+# §"Conventions").
 LIBRARY: Path
 BIN_DIR: Path
+NOW: str
 
 
 def lay_down(library: Path, into: Path) -> Path:
@@ -66,7 +67,7 @@ def outcomes_of(stdout: str) -> dict[str, str]:
     return out
 
 
-class TngLibraryTest(unittest.TestCase):
+class LibrarySyncTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.tmp = tempfile.TemporaryDirectory()
@@ -101,7 +102,7 @@ class TngLibraryTest(unittest.TestCase):
                 "sync",
                 str(cls.root),
                 "--by",
-                "tng_library_test",
+                "library_sync_test",
                 "--now",
                 NOW,
             ],
@@ -211,5 +212,6 @@ class TngLibraryTest(unittest.TestCase):
 if __name__ == "__main__":
     LIBRARY = Path(sys.argv[1]).resolve()
     BIN_DIR = Path(sys.argv[2]).resolve()
-    del sys.argv[1:3]
+    NOW = sys.argv[3]
+    del sys.argv[1:4]
     unittest.main()
