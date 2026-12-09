@@ -14,6 +14,7 @@ use axum::{
     Router,
 };
 mod body_pieces;
+mod cells;
 pub(crate) mod columns;
 mod grouping;
 mod home;
@@ -258,6 +259,7 @@ fn routes() -> Router<Index> {
         .route("/said_by_sources", post(said_by_sources))
         .route("/people/contacts", get(people_list::contact_counts))
         .route("/people/unfiled", get(people_list::unfiled))
+        .route("/cells", get(cells::handler))
         .route("/embedding_map", get(map::handler))
         .route("/embedding_map/matches", get(map::matches_handler))
         .route("/problems", get(problems::handler))

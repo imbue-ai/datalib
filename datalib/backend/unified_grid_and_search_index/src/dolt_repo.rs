@@ -1503,6 +1503,48 @@ impl IndexRepo for DoltRepo {
             .await
     }
 
+    async fn cell_counts(
+        &self,
+        q: &ParsedQuery,
+        resolution: datalib_h3::Resolution,
+        ranges: Option<&[std::ops::RangeInclusive<i64>]>,
+        among: Option<&[String]>,
+    ) -> Result<Vec<(i64, i64)>, RepoError> {
+        if ranges.is_some_and(|r| r.is_empty()) || among.is_some_and(|a| a.is_empty()) {
+            return Ok(Vec::new());
+        }
+        let Some(mut at) = self.pinned().await? else {
+            return Ok(Vec::new());
+        };
+        let q = at.read_at(q).await?;
+        let among = among
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|e| RepoError::Internal(format!("encode row ids: {e}")))?;
+        let (sql, params) = crate::db::cell_counts_sql(
+            at.datalib_nodes,
+            &q,
+            datalib_h3::parent_bits(resolution),
+            ranges,
+            among.as_deref(),
+        );
+        // Audited: a literal table and index name, integers computed from
+        // H3 cells, `build_where`'s static column names; every value is
+        // bound.
+        let mut query = Sql::dynamic(
+            sql_id!("unified_grid_and_search_index.count_rows_by_cell"),
+            sql,
+        )
+        .query_as::<(i64, i64)>();
+        for p in &params {
+            query = query.bind(p);
+        }
+        query
+            .fetch_all(&mut *at.tx)
+            .await
+            .map_err(|e| RepoError::Internal(format!("count rows by cell: {e}")))
+    }
+
     async fn rows_by_uuids(&self, uuids: &[String]) -> Result<Vec<SearchRow>, RepoError> {
         if uuids.is_empty() {
             return Ok(Vec::new());

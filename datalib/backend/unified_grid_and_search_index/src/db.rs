@@ -223,6 +223,64 @@ pub fn matching_sql(
     )
 }
 
+/// The index every count by cell walks.
+pub const CELLS_INDEX: &str = "nodes_by_h3";
+
+/// How many located rows `q`'s structured terms keep in each cell at the
+/// resolution `bits` round to, and the values to bind. A row's cell is
+/// its stored finest cell with the bits applied, so nothing is stored per
+/// resolution. With `ranges`, only rows inside them are read, one walk of
+/// [`CELLS_INDEX`] per range; with `among`, only the rows whose uuids the
+/// one bound JSON array names.
+pub fn cell_counts_sql(
+    datalib_nodes: &str,
+    q: &ParsedQuery<DatalibNodeColumn>,
+    bits: datalib_h3::ParentBits,
+    ranges: Option<&[std::ops::RangeInclusive<i64>]>,
+    among: Option<&str>,
+) -> (String, Vec<String>) {
+    let (where_sql, filter_params) = build_where(q);
+    let filter = where_sql
+        .strip_prefix(" WHERE ")
+        .map(|clauses| format!(" AND {clauses}"))
+        .unwrap_or_default();
+    let col = DatalibNodeColumn::H3.as_str();
+    let wheres: Vec<String> = match ranges {
+        None => vec![format!("{col} IS NOT NULL")],
+        Some(ranges) => ranges
+            .iter()
+            .map(|r| format!("{col} BETWEEN {} AND {}", r.start(), r.end()))
+            .collect(),
+    };
+    let mut params = Vec::new();
+    let arms: Vec<String> = wheres
+        .iter()
+        .map(|w| {
+            let mut arm = format!(
+                "SELECT ({col} & {keep}) | {set} AS cell, COUNT(*) AS n \
+                 FROM {datalib_nodes} INDEXED BY {CELLS_INDEX} WHERE {w}",
+                keep = bits.keep,
+                set = bits.set,
+            );
+            if let Some(uuids) = among {
+                arm.push_str(" AND uuid IN (SELECT value FROM json_each(?))");
+                params.push(uuids.to_string());
+            }
+            arm.push_str(&filter);
+            params.extend(filter_params.iter().cloned());
+            arm.push_str(" GROUP BY cell");
+            arm
+        })
+        .collect();
+    (
+        format!(
+            "SELECT cell, SUM(n) FROM ({}) GROUP BY cell",
+            arms.join(" UNION ALL ")
+        ),
+        params,
+    )
+}
+
 fn documents_and_sources_only(q: &ParsedQuery<DatalibNodeColumn>) -> bool {
     q.documents() == Some(true)
         && q.terms.iter().all(|t| match t.field {
@@ -528,11 +586,12 @@ pub(crate) fn vals_holding(val_id: &str, typed: &str) -> (String, String) {
 /// whose location is in its ranges (datalib/backend/h3/README.md). The
 /// bounds are integers we computed, so they go into the SQL as written.
 fn cell_clause<C>(key: &TermsKey, term: &FilterTerm<C>) -> Option<String> {
-    let cell = datalib_h3::parse(&term.value)?;
+    let cell = || datalib_h3::parse(&term.value);
     let ranges = match key.cells {
         Cells::AsTerm => return None,
-        Cells::Inside => vec![datalib_h3::finest_range(cell)],
-        Cells::Near => datalib_h3::neighbourhood_ranges(cell),
+        Cells::Inside => vec![datalib_h3::finest_range(cell()?)],
+        Cells::Near => datalib_h3::neighbourhood_ranges(cell()?),
+        Cells::Box => datalib_h3::box_ranges(&datalib_h3::parse_box(&term.value)?),
     };
     let col = DatalibNodeColumn::H3.as_str();
     let any = ranges
@@ -543,7 +602,7 @@ fn cell_clause<C>(key: &TermsKey, term: &FilterTerm<C>) -> Option<String> {
     Some(if term.negate {
         format!("({col} IS NULL OR NOT ({any}))")
     } else {
-        // Seven ORed ranges, which nothing tells SQLite keep very few rows:
+        // A few ORed ranges, which nothing tells SQLite keep very few rows:
         // it would walk the newest-first index instead.
         format!("likelihood(({any}), 0.001)")
     })

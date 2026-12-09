@@ -26,6 +26,7 @@ rust_binary(
         "//datalib/backend/embedder:datalib_embedder",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/handle:datalib_handle",
+        "//datalib/backend/h3:datalib_h3",
         "//datalib/backend/obs:datalib_obs",
         "//datalib/backend/photo_pictures:datalib_photo_pictures",
         "//datalib/backend/parent_watch:datalib_parent_watch",

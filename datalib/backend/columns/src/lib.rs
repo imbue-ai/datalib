@@ -202,6 +202,8 @@ pub enum KeyValues {
     Node,
     /// A date or a moment, `before:` and `after:`.
     Stamp,
+    /// A box of longitude and latitude, `west,south,east,north`: `bbox:`.
+    Box,
 }
 
 /// The document a row opens: the first of `fields` the row has a value

@@ -610,6 +610,54 @@ export async function fetchMapMatches(q: string, signal?: AbortSignal): Promise<
   return new Set(r.document_uuids);
 }
 
+// --- the places map ----------------------------------------------------------
+/// One H3 cell and how many of a search's rows are located in it.
+export type MapCell = {
+  cell: string;
+  count: number;
+  lat: number;
+  lng: number;
+  /// Corners, `[lat, lng]`.
+  boundary: [number, number][];
+};
+
+export type CellsResponse = {
+  resolution: number;
+  /// `[west, south, east, north]` the cells were read over.
+  covered: [number, number, number, number];
+  /// Box areas, in km², that pick the same resolution.
+  holds_km2: [number, number];
+  cells: MapCell[];
+  total: number;
+  /// Free text placed only its best matches.
+  ranked: boolean;
+  errors?: string[];
+};
+
+/// How many rows `q` holds in each H3 cell over a box of the map, at the
+/// resolution the box picks, moved by `detail`.
+export async function fetchCells(
+  q: string,
+  box: { west: number; south: number; east: number; north: number },
+  detail: number,
+  signal?: AbortSignal,
+): Promise<CellsResponse> {
+  const params = new URLSearchParams({
+    q,
+    west: String(box.west),
+    south: String(box.south),
+    east: String(box.east),
+    north: String(box.north),
+  });
+  if (detail) params.set("detail", String(detail));
+  const r = await getJson<CellsResponse>(
+    `${UNIFIED_GRID_AND_SEARCH_INDEX}/cells?${params.toString()}`,
+    signal,
+  );
+  for (const e of r.errors ?? []) pushToast(e);
+  return r;
+}
+
 // --- search index state ----------------------------------------------------
 export type DocIndexState = {
   indexed: boolean | null;
@@ -785,7 +833,7 @@ export type SearchKeySpec = {
 /// `datalib_columns::KeyValues`: what decides how a value is offered and
 /// drawn. A source, group or step is drawn as its chip.
 export type KeyValues = {
-  kind: "text" | "words" | "source" | "group" | "step" | "stamp" | "person" | "node";
+  kind: "text" | "words" | "source" | "group" | "step" | "stamp" | "person" | "node" | "box";
   words?: string[];
 };
 
