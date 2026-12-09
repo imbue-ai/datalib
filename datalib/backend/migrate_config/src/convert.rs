@@ -164,9 +164,9 @@ pub enum Retired {
     /// A `datalib-step` `[[programs]]` entry whose verbs leave out `check`
     /// (`check_verb.rs`).
     UncheckedParams,
-    /// Steps none of which names its `network` (`step_network.rs`).
+    /// A step that does not name its `network` (`step_network.rs`).
     NoStepNetwork,
-    /// Applets none of which names its `network` (`applet_network.rs`).
+    /// An applet that does not name its `network` (`applet_network.rs`).
     NoAppletNetwork,
 }
 

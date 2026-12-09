@@ -12,7 +12,6 @@ use datalib_etl_email_render::render::ids;
 use datalib_etl_email_render::render::parse::{EmailThreadRenderUnit, Shared};
 use datalib_etl_email_render::render::render::{render_all, OutlinkFormat};
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::section::join;
 use serde_json::json;
 
 const EML_E1: &str = "From: Alice <a@x.test>\r\n\
@@ -95,7 +94,7 @@ fn only_page(docs: &[RenderedDocument]) -> String {
     let [doc] = docs else {
         panic!("expected exactly one document, got {}", docs.len())
     };
-    join(&doc.sections)
+    doc.markdown()
 }
 
 /// The decoded bytes of the attachment `make_loaded` lists.

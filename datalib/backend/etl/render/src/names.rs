@@ -51,7 +51,6 @@ pub(crate) fn cleaned(md: &RenderedDocument) -> Cow<'_, RenderedDocument> {
     Cow::Owned(RenderedDocument {
         document_uuid: md.document_uuid.clone(),
         source_id: md.source_id.clone(),
-        upstream_cursor: md.upstream_cursor.clone(),
         render_unit_key: md.render_unit_key.clone(),
         render_version: md.render_version,
         rows,
@@ -228,7 +227,6 @@ mod tests {
         RenderedDocument {
             document_uuid: "md-1".into(),
             source_id: "src".into(),
-            upstream_cursor: None,
             render_unit_key: None,
             render_version: 1,
             rows: vec![row],
@@ -246,7 +244,7 @@ mod tests {
 
     fn row() -> DatalibNodeBuilder {
         DatalibNode::builder()
-            .uuid("row-1")
+            .uuid("md-1")
             .provider(Provider::Test)
             .kind(datalib_schema::kinds::Kind::new("Event"))
             .source_label("Test")

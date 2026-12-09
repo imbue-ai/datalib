@@ -89,7 +89,7 @@ fn render(raw: &Path, range: RawRange<'_>) -> (Option<HashSet<String>>, Option<S
         },
         &datalib_etl::progress::Progress::noop(),
         &mut |doc| {
-            let md: String = doc.sections.iter().map(|s| s.md.as_str()).collect();
+            let md: String = doc.markdown();
             if md.contains("name: \"status report") {
                 thread = Some(md);
             }

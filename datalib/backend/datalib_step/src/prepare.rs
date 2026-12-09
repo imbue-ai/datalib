@@ -1507,7 +1507,7 @@ mod tests {
         .unwrap();
         let db = datalib_etl_render::indexed_markdown::path_for(&tree);
         let pool = plain_pool(&db).await;
-        test_sql!("DROP INDEX documents_by_render_unit")
+        test_sql!("DROP INDEX node_renders_by_render_unit")
             .query()
             .execute(&pool)
             .await
@@ -1535,7 +1535,7 @@ mod tests {
         let pool = plain_pool(&db).await;
         let made: i64 = test_sql!(
             "SELECT count(*) FROM sqlite_master WHERE type = 'index' \
-             AND name = 'documents_by_render_unit'"
+             AND name = 'node_renders_by_render_unit'"
         )
         .query_scalar()
         .fetch_one(&pool)

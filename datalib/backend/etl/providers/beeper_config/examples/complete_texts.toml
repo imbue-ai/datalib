@@ -19,7 +19,7 @@ media = true         # copy the app's cached media into blobs; false keeps the
 [[steps]]
 id = "beeper/render_markdown"
 command = "datalib-step run render_markdown beeper"
-network = "none"
+network = "any"
 inputs = ["beeper/ingest"]
 reads = "pinned"
 

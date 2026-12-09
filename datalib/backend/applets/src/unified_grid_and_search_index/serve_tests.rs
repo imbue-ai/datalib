@@ -16,7 +16,10 @@ fn applet_bin() -> Command {
     // Absolute, because the gateway starts the applet in the data root.
     let bin = std::env::var("APPLET_BIN").expect("APPLET_BIN from the BUILD rule");
     let mut cmd = Command::new(std::fs::canonicalize(bin).expect("the applet binary"));
-    cmd.env_remove(super::DATA_ROOT_ENV);
+    cmd.env_remove(super::DATA_ROOT_ENV).env(
+        datalib_runtime::models::MODELS_DIR_ENV,
+        datalib_search_fixture::models_dir(),
+    );
     cmd
 }
 

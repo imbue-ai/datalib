@@ -82,7 +82,7 @@ pub struct SourceTemplate {
 
 /// What one function's step runs, and the `reads`, `locks` and `network`
 /// the wizard writes on it. A manifest writes either the command alone or
-/// a table; left out, `network` is `"none"`, as on a `[[steps]]` entry.
+/// a table; left out, `network` is `"any"`, as on a `[[steps]]` entry.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(from = "StepCommandSpelling")]
 pub struct StepCommand {
@@ -121,7 +121,7 @@ impl From<StepCommandSpelling> for StepCommand {
                 command,
                 reads: None,
                 locks: Vec::new(),
-                network: Network::None,
+                network: Network::Any,
             },
             StepCommandSpelling::Table(t) => StepCommand {
                 command: t.command,
@@ -135,7 +135,7 @@ impl From<StepCommandSpelling> for StepCommand {
 
 /// An applet a package source brings. `id` is the applet's name within the
 /// source; the config's id is composed from the source's and this. Left
-/// out, `network` is `"none"`, as on an `[[applets]]` entry.
+/// out, `network` is `"any"`, as on an `[[applets]]` entry.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppletTemplate {

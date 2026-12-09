@@ -518,7 +518,7 @@ async fn a_remote_image_a_message_loads_is_listed_and_drawn_by_its_key() {
         STANZA,
         &Progress::default(),
         &mut |doc| {
-            bodies.push(join(&doc.sections));
+            bodies.push(doc.markdown());
             Ok(())
         },
         &mut |_| Ok(()),

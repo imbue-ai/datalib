@@ -2,8 +2,8 @@
 //! the render store keeps of it (docs/dev/plans/documents_to_blocks.md,
 //! step 3b). An item is its envelope line (who, to whom, when), then its
 //! body. A page, a document whose first piece is kept whole, opens with a
-//! line of the facts its front matter holds, then its pieces without their
-//! front matter. A body and a piece alike are drawn as the words a person
+//! line of the facts its front matter holds, then its pieces. A body and a
+//! piece alike are drawn as the words a person
 //! reads: no tags, link targets or escapes. Plain on purpose: a change here re-embeds every chunk it
 //! touches, so nothing for show goes in, and [`INDEX_TEXT_VERSION`] moves
 //! with every change to what is drawn.
@@ -112,14 +112,9 @@ pub fn head(pieces: &[Piece], facts: &Facts) -> Option<String> {
 
 /// A document's pieces as the sections the index takes.
 pub fn draw(pieces: &[Piece], facts: &Facts) -> Vec<IndexSection> {
-    let mut drawn: Vec<IndexSection> = pieces
-        .iter()
-        .enumerate()
-        .map(|(i, p)| draw_one(p, i == 0))
-        .collect();
+    let mut drawn: Vec<IndexSection> = pieces.iter().map(draw_one).collect();
     if let Some(line) = head(pieces, facts) {
-        // A page whose opening piece was its front matter alone opens its
-        // first piece with words instead, so the facts share its chunk.
+        // On the first piece with words, so the facts share its chunk.
         let at = drawn.iter().position(|s| !s.text.is_empty()).unwrap_or(0);
         let opening = &mut drawn[at];
         opening.text = format!("{line}\n\n{}", opening.text);
@@ -175,16 +170,11 @@ fn facts_line(facts: &Facts) -> String {
         .join("\n")
 }
 
-fn draw_one(piece: &Piece, first: bool) -> IndexSection {
+fn draw_one(piece: &Piece) -> IndexSection {
     if piece.framed {
-        let text = if first {
-            without_front_matter(&piece.text)
-        } else {
-            &piece.text
-        };
         return IndexSection {
             uuid: piece.uuid.clone(),
-            text: words(text),
+            text: words(&piece.text),
             lead: None,
         };
     }
@@ -300,14 +290,6 @@ fn words(text: &str) -> String {
 fn is_table_rule(line: &str) -> bool {
     let t = line.trim();
     t.starts_with('|') && t.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))
-}
-
-/// The YAML block a rendered document opens with, cut off: the facts line
-/// says what of it is worth reading.
-fn without_front_matter(text: &str) -> &str {
-    text.strip_prefix("---\n")
-        .and_then(|rest| rest.find("\n---\n").map(|end| &rest[end + 5..]))
-        .unwrap_or(text)
 }
 
 /// Markdown as its text. A link says its text

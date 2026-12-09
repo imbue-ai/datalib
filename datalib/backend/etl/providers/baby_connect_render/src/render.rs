@@ -140,7 +140,7 @@ pub fn build(
         source_id,
         doc: &id,
         in_kid,
-        sections: vec![Section::unkeyed(head(&front, &id, &title, zone))],
+        sections: vec![Section::unkeyed(head(&id, &title, zone))],
         rows: Vec::new(),
         problems: Vec::new(),
         stamps: Vec::new(),
@@ -195,7 +195,6 @@ pub fn build(
         text_hash_blake3: None,
         document_uuid: id.uuid.clone(),
         source_id: source_id.to_string(),
-        upstream_cursor: None,
         render_unit_key: Some(kid.to_string()),
         render_version: RENDER_VERSION,
         rows,
@@ -219,8 +218,8 @@ fn front(id: &Identity, title: &str, kid: &str) -> Front {
         .text("kid_id", kid)
 }
 
-fn head(front: &Front, id: &Identity, title: &str, zone: Option<&NamedZone>) -> String {
-    let mut s = front.draw();
+fn head(id: &Identity, title: &str, zone: Option<&NamedZone>) -> String {
+    let mut s = String::new();
     s.push_str(
         &Title {
             text: title,

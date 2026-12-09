@@ -203,7 +203,7 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
 
     assert_eq!(rendered_docs.len(), 1, "expected one rendered doc");
     let doc = &rendered_docs[0];
-    let md = join(&doc.sections);
+    let md = doc.markdown();
     // Signal uses the shared `Title` helper, which renders an
     // HTML-in-markdown `<h1 class="page-title">` block (not a
     // markdown `# …` line) so the Vue side can hook a copy-id button
@@ -766,7 +766,7 @@ async fn a_phone_switch_keeps_every_message_and_its_bytes() -> Result<()> {
         &datalib_etl::blob_cas::step_of_tree(&store),
         &Progress::noop(),
         &mut |doc| {
-            mds.push(join(&doc.sections));
+            mds.push(doc.markdown());
             Ok(())
         },
         1,
@@ -1468,7 +1468,7 @@ async fn render_signal(
 
 /// The messages a document draws unread, by their wrappers.
 fn unread_in(doc: &RenderedDocument) -> Vec<String> {
-    let md = join(&doc.sections);
+    let md = doc.markdown();
     md.split(r#"<div id="m-"#)
         .skip(1)
         .filter(|s| s.split('>').next().unwrap().contains(" unread"))

@@ -44,7 +44,7 @@ wellness_files = false     # each day's wellness FIT bundle (one zip a day, sens
 [[steps]]
 id = "garmin/render_markdown"
 command = "datalib-step run render_markdown garmin"
-network = "none"
+network = "any"
 inputs = ["garmin/ingest"]
 reads = "pinned"
 
@@ -52,6 +52,6 @@ reads = "pinned"
 [[steps]]
 id = "garmin/render_time_series"
 command = "datalib-step run render_time_series garmin"
-network = "none"
+network = "any"
 inputs = ["garmin/ingest"]
 reads = "pinned"

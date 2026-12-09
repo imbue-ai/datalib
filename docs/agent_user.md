@@ -104,9 +104,9 @@ End-to-end setup walkthrough:
 `id`, a `name`, a `type`), one `[[steps]]` table per step with its `id`
 (`<group>/<function>`, the tree it writes), its `command`
 (`datalib-step run <function> <type>` for datalib's own steps),
-`inputs` naming the steps it reads by that id, and `network`: `"any"`
-for a step that reaches the internet, or `"none"`, the default, for
-one the runner starts unable to open any internet socket. Datalib's steps also
+`inputs` naming the steps it reads by that id, and `network`: `"any"`,
+the default, for a step that may reach whatever the machine does, or
+`"none"` for one the runner starts unable to open any internet socket. Datalib's steps also
 write the `reads` and `locks` they need, and the file lists the verbs
 `datalib-step` takes in a `[[programs]]` entry; `datalib-step examples`
 writes all of it for you.
@@ -717,9 +717,10 @@ doc](dev/contacts.md) § "The contacts app".
   executable can be a pipeline step: declare it in `config.toml` with
   `command`/`inputs`/`params`, and the runner feeds it
   flags + env vars and (optionally) parses NDJSON progress/outcome
-  events from its stdout. A step whose entry says no `network`, or
-  `network = "none"`, cannot open an internet socket, and nor can any
-  program it starts: write `network = "any"` on one that downloads.
+  events from its stdout. A step whose entry says
+  `network = "none"` cannot open an internet socket, and nor can any
+  program it starts; one that says `"any"`, or says nothing, reaches
+  whatever the machine does.
   A plain shell script works; adopting more of
   the protocol buys incrementality, live progress, and retry
   classification. **Read
@@ -804,7 +805,7 @@ document.
   — their input is a remote service). `select step, started_at_utc from
   invocations where outcome is null` is what is running now.
 - **A step fails with "Operation not permitted" on a connection**: its
-  entry says `network = "none"`, or says nothing, so the runner started
+  entry says `network = "none"`, so the runner started
   it unable to open an internet socket. Each refused attempt is an
   error line in the step's log and a `network_refused` row in the
   `problems` table of `<data_root>/<step id>/sandbox.sqlite`, which the

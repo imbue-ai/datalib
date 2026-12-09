@@ -14,6 +14,7 @@ use datalib_etl_google_drive::ingest::schema_raw::FILES;
 use datalib_etl_google_drive::ingest::{db_path_for, RawDb};
 use datalib_etl_google_drive_config::GoogleDriveRenderConfig;
 use datalib_etl_render::inputs::{Inputs, RenderUnit};
+use datalib_etl_render::pages::RenderUnitPages;
 use datalib_etl_render::processor::{
     plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
 };
@@ -108,18 +109,12 @@ fn emit_people(ctx: &RenderCtx<'_>, account: Option<&Account>) -> Result<()> {
     )
 }
 
+/// The folders and the account's card, then the Docs a page at a time,
+/// each page's render units declared before the next is read.
 async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>, blob_step: &str) -> Result<String> {
     let head = db.pin().map(|p| p.commit().to_string());
     let listing = store::load(db, ctx.raw_range()).await?;
-    let mut work: Vec<(String, store::Capture)> = listing
-        .captures
-        .iter()
-        .map(|(file, capture)| (file.clone(), capture.clone()))
-        .collect();
-    work.sort_by(|a, b| a.0.cmp(&b.0));
     ctx.progress.set_length(Some(listing.docs.len() as u64));
-
-    let mut render_units: Vec<RenderUnit> = Vec::new();
     ctx.emit_containers(
         &Containers {
             render_unit_key: FOLDERS_RENDER_UNIT,
@@ -130,34 +125,46 @@ async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>, blob_step: &str) -> Result<
         },
         || Ok(listing.places.containers(ctx.name, &listing.rendered_docs)),
     )?;
-    emit_people(ctx, listing.account.as_ref())?;
-    for (file_id, capture) in work {
-        ctx.progress.inc(1);
-        let native = store::native(db, &file_id, &capture).await?;
-        let inputs = Inputs::default();
-        let comments: &[(String, serde_json::Value)] = match listing.comments.get(&file_id) {
-            Some(c) => c,
-            None => &[],
-        };
-        let md = render_doc(
-            ctx.name,
-            &DocInput {
-                file_id: &file_id,
-                entry: &listing.docs[&file_id],
-                capture: &capture,
-                native: native.as_ref(),
-                blob_step,
-                comments,
-                places: &listing.places,
-            },
-            &inputs,
-        )?;
-        ctx.emit_doc(md)
-            .with_context(|| format!("store the document for {file_id}"))?;
-        render_units.push(RenderUnit {
-            key: file_id,
-            inputs: inputs.declared(),
-        });
+    emit_people(ctx, store::account(db).await?.as_ref())?;
+    let mut rendered = 0;
+    let mut pages =
+        RenderUnitPages::listed(listing.docs.iter().cloned(), ctx.page_size.render_units);
+    while let Some(files) = pages.next(db.pool()).await? {
+        let page = store::load_page(db, &files).await?;
+        let mut render_units: Vec<RenderUnit> = Vec::with_capacity(files.len());
+        for file_id in files {
+            ctx.progress.inc(1);
+            let (Some(entry), Some(capture)) =
+                (page.entries.get(&file_id), page.captures.get(&file_id))
+            else {
+                anyhow::bail!("{file_id} is a captured Doc at this commit and read without its entry or capture");
+            };
+            let native = store::native(db, &file_id, capture).await?;
+            let inputs = Inputs::default();
+            let comments: &[(String, serde_json::Value)] =
+                page.comments.get(&file_id).map_or(&[], Vec::as_slice);
+            let md = render_doc(
+                ctx.name,
+                &DocInput {
+                    file_id: &file_id,
+                    entry,
+                    capture,
+                    native: native.as_ref(),
+                    blob_step,
+                    comments,
+                    places: &listing.places,
+                },
+                &inputs,
+            )?;
+            ctx.emit_doc(md)
+                .with_context(|| format!("store the document for {file_id}"))?;
+            render_units.push(RenderUnit {
+                key: file_id,
+                inputs: inputs.declared(),
+            });
+        }
+        ctx.declare_render_units(&render_units)?;
+        rendered += render_units.len();
     }
     let not_docs: Vec<_> = listing
         .not_docs_row(ctx.name, RENDER_VERSION)
@@ -166,11 +173,7 @@ async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>, blob_step: &str) -> Result<
     ctx.report_entity_problems(&ReadScope::Whole(vec![crate::store::NOT_DOCS]), &not_docs)?;
     // A file that is not a Doc, or a Doc with no capture, renders nothing,
     // and is excluded so that whatever document it had is deleted.
-    let no_capture = listing
-        .docs
-        .keys()
-        .filter(|id| !listing.captures.contains_key(*id));
-    for id in listing.others.iter().chain(no_capture) {
+    for id in &listing.others {
         ctx.exclude_render_unit(id)?;
     }
     // A file whose listing entry is gone: its document is deleted once its
@@ -182,7 +185,8 @@ async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>, blob_step: &str) -> Result<
         .filter(|id| !listing.listed.contains(*id))
         .collect();
     ctx.declare_empty(gone.iter().map(|s| s.as_str()))?;
-    let rendered = render_units.len();
-    ctx.finish(&render_units, head.as_deref())?;
+    if let Some(head) = &head {
+        ctx.consumed(head);
+    }
     Ok(format!("rendered {rendered} Doc(s)"))
 }

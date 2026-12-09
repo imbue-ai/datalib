@@ -28,6 +28,7 @@ rust_library(
         "//datalib/backend/app_schema:app_schema",
         "//datalib/backend/cli_help:datalib_cli_help",
         "//datalib/backend/config:datalib_config",
+        "//datalib/backend/embedding_models:datalib_embedding_models",
         "//datalib/backend/metrics:datalib_metrics",
         "//datalib/backend/parent_watch:datalib_parent_watch",
         "//datalib/backend/env:datalib_env",
@@ -243,6 +244,7 @@ rust_test(
     deps = [
         "//datalib/backend/curated_overlay:datalib_curated_overlay",
         "//datalib/backend/migrate_config:datalib_migrate_config",
+        "//datalib/backend/runtime:datalib_runtime",
         "@datalib_crates//:runfiles",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:tempfile",

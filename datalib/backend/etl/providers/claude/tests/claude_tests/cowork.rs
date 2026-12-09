@@ -11,7 +11,6 @@ use datalib_etl_claude::synthesize::ClaudeSynth;
 use datalib_etl_claude_render::render::parse::parse;
 use datalib_etl_claude_render::render::render::render_all;
 use datalib_etl_render::inputs::RawRange;
-use datalib_etl_render::section::join;
 use datalib_etl_web::http::HttpResponse;
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::{write_fixture, Synthesizer};
@@ -102,7 +101,7 @@ async fn a_cowork_task_renders_as_a_conversation() {
                 .any(|r| r.upstream_id.as_deref() == Some(ROSTER))
         })
         .expect("the Cowork task rendered a document");
-    let md = join(&doc.sections);
+    let md = doc.markdown();
     assert!(
         !md.contains("system-reminder"),
         "what the app attached to a prompt stays out of the page"

@@ -26,6 +26,6 @@ whole_threads = false   # keep only the messages under these labels; default tru
 [[steps]]
 id = "email/render_markdown"
 command = "datalib-step run render_markdown email"
-network = "none"
+network = "any"
 inputs = ["email/ingest"]
 reads = "pinned"

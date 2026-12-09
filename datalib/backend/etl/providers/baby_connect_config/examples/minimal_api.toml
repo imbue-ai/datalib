@@ -18,7 +18,7 @@ network = "any"
 [[steps]]
 id = "baby_connect/render_markdown"
 command = "datalib-step run render_markdown baby_connect"
-network = "none"
+network = "any"
 inputs = ["baby_connect/ingest"]
 reads = "pinned"
 

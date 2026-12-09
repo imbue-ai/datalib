@@ -14,7 +14,7 @@ pub mod parse;
 #[allow(clippy::module_inception)]
 pub mod render;
 
-/// The render version stamped onto each doc's `documents` row, defined by the
+/// The render version stamped onto each doc's `node_renders` row, defined by the
 /// renderer (which drives chat-common) and re-exported here as
 /// `render::RENDER_VERSION`.
 pub use render::RENDER_VERSION;

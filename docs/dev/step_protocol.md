@@ -29,7 +29,7 @@ name = "Weather at SFO"
 [[steps]]
 id = "weather/ingest"
 command = "fetch-weather --station KSFO"   # split shell-style
-network = "any"                            # it fetches; left out, "none"
+network = "any"                            # it fetches; left out, "any" too
 env = { WEATHER_DEBUG = "1" }              # extra child environment
 [steps.params]                             # arbitrary TOML, yours
 units = "metric"
@@ -47,7 +47,7 @@ reads it.
 | --- | --- |
 | `id` | the directory `<data_root>/<id>/`; only this step writes there, and no two ids are equal or nested |
 | `command` | required: the argv, below |
-| `network` | `"none"` (the default) or `"any"`: with `"none"` the step's process, and every process it starts, cannot open an internet socket, even to `localhost`, and such a call fails with `EPERM` and is reported as an error problem in the step's `sandbox.sqlite` ([config model](config_model.md) § "What a step may reach: `network`") |
+| `network` | `"any"` (the default) or `"none"`: with `"none"` the step's process, and every process it starts, cannot open an internet socket, even to `localhost`, and such a call fails with `EPERM` and is reported as an error problem in the step's `sandbox.sqlite` ([config model](config_model.md) § "What a step may reach: `network`") |
 | `inputs` | the ids of the steps it reads: it waits for each one's first output and runs again when one's version moves |
 | `params` | any TOML, handed to the step as JSON in `DATALIB_DAG_PARAMS`; at most 64 KiB |
 | `env` | variables added to the step's environment |
@@ -728,6 +728,47 @@ step decides, and says which of these it did in its outcome line:
 {"event":"outcome","needs_rerun":true,"outputs":[]}
 ```
 
+### Files your runs read
+
+A step whose runs read a file they do not make, such as a model, names
+it from `--prepare` with one `needs_file` line per file, and the runner
+puts the file in place before each run. A step held to no network
+(`network = "none"`) then gets the file without one:
+
+```json
+{"event":"needs_file","step":"me","from":"huggingface","repo":"ggml-org/embeddinggemma-2-GGUF","revision":"6ea3e3a309d12a4779cfda98b8c19800d2d5da71","file":"embeddinggemma-2-Q8_0.gguf","sha256":"2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09135"}
+```
+
+The line names a pin, never a URL or a path:
+
+1. **`from`** is where the file comes from. `huggingface` is the only
+   one: the runner downloads
+   `https://huggingface.co/<repo>/resolve/<revision>/<file>`.
+2. **`repo`** is `<owner>/<name>`, **`revision`** a commit (40 hex
+   digits), **`file`** the file's path in the repo, and **`sha256`** the
+   digest of its bytes (64 hex digits). Every part of `repo` and `file`
+   is made of letters, digits, `-`, `_` and `.`, and none is `.` or `..`.
+3. **The file goes at `<models folder>/<repo>/<revision>/<file>`.** The
+   models folder is `$DATALIB_MODELS_DIR` when that is set, else
+   `models/` in Datalib's cache folder: `$XDG_CACHE_HOME/datalib/models`,
+   or `~/.cache/datalib/models`. Your step is handed the same three
+   variables the runner has, so it finds the file at the same path.
+
+Before each run, the runner checks that each file is there with its
+sha256, hashing it again only when its size or modification time has
+changed since the runner last hashed it. It downloads a file that is
+missing or hashes wrong, and the step's progress line says so while it
+downloads. The run starts once every file is in place. It fails without
+starting, naming the file, when the line is one the runner will not
+download (a `revision` that is not a commit, a `file` with `..` in it)
+or the download fails; the next run tries again. With
+`DATALIB_MODELS_NO_FETCH=1` set, the runner downloads nothing, and a
+missing file fails the run.
+
+The runner reads `needs_file` from `--prepare` only, and keeps what each
+step named until it exits. In Rust, `Emitter::needs_file` prints the
+line.
+
 `datalib-step` decides for each store it keeps by comparing the store's
 `_datalib_meta` with this build's, so a store already in shape costs one
 read. An ingest whose raw store is older first says it is updating the
@@ -916,7 +957,7 @@ reads its tree runs after every sync):
 [[steps]]
 id = "notes/ingest"
 command = "sh -c 'mkdir -p notes/ingest && cp -R \"$HOME/notes/.\" notes/ingest/'"
-network = "none"
+network = "any"
 ```
 
 A Python step using inputs, progress and an outcome, which opens each

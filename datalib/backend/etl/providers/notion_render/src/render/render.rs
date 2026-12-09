@@ -7,7 +7,7 @@
 //! and the download step stores it whole. This resolves each attachment
 //! slot to its address in the source's blob store, turns Notion's
 //! dialect into the CommonMark the viewer reads (`enhanced.rs`), and
-//! writes it out under the front matter and title every document has.
+//! writes it out under the title every document has.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -325,7 +325,7 @@ fn thread_sections(
     let front = Front::new()
         .name("name", name)
         .plain("source_label", "Notion");
-    let mut out = front.draw();
+    let mut out = String::new();
     // A comment names the block it hangs off and carries no quote of
     // it, so without this the thread opens with no indication of what
     // it is about.
@@ -414,15 +414,11 @@ pub fn unmirrored_pages(stanza: &str, tree: &HashMap<String, TreeRow>) -> Vec<Re
             .render();
             out.push_str(&breadcrumb(&page_id, lookup, stanza));
             out.push_str(NOT_MIRRORED);
-            let sections = vec![
-                Section::frame(front.draw()),
-                Section::keyed(&node.uuid, out),
-            ];
+            let sections = vec![Section::keyed(&node.uuid, out)];
             Some(RenderedDocument {
                 text_hash_blake3: None,
                 document_uuid: node.uuid.clone(),
                 source_id: stanza.to_string(),
-                upstream_cursor: None,
                 render_unit_key: Some(tree::RENDER_UNIT.to_string()),
                 render_version: RENDER_VERSION,
                 rows,
@@ -460,7 +456,6 @@ pub fn render_notion(
         .iter()
         .filter_map(|p| p.get("id").and_then(|v| v.as_str()).map(|id| (id, p)))
         .collect();
-    progress.set_length(Some((docs.pages.len() + docs.threads.len()) as u64));
 
     for doc in &docs.pages {
         let PageDocument {
@@ -508,13 +503,12 @@ pub fn render_notion(
             .iter()
             .find(|r| r.is_document)
             .map_or(document_uuid.as_str(), |r| r.uuid.as_str());
-        let sections = vec![Section::frame(front.draw()), Section::keyed(page_row, out)];
+        let sections = vec![Section::keyed(page_row, out)];
 
         on_doc_complete(RenderedDocument {
             text_hash_blake3: None,
             document_uuid: document_uuid.clone(),
             source_id: stanza.to_string(),
-            upstream_cursor: None,
             render_unit_key: Some(page_uuid.clone()),
             render_version: RENDER_VERSION,
             rows,
@@ -568,7 +562,6 @@ pub fn render_notion(
             text_hash_blake3: None,
             document_uuid: document_uuid.clone(),
             source_id: stanza.to_string(),
-            upstream_cursor: None,
             render_unit_key: Some(discussion_uuid.clone()),
             render_version: RENDER_VERSION,
             rows,
@@ -860,10 +853,9 @@ mod tests {
     }
 
     /// A page's text is one block, keyed by the page's own row, so a hit on
-    /// the page lands on it; its front matter is layout, which the store
-    /// keeps as drawn and the search draws nothing from.
+    /// the page lands on it.
     #[test]
-    fn a_page_is_one_block_keyed_by_its_row_inside_its_front_matter() {
+    fn a_page_is_one_block_keyed_by_its_row() {
         let parsed = ParsedNotion {
             pages: vec![top_page("Bridge")],
             tree: [top_row("Bridge")].into_iter().collect(),
@@ -879,9 +871,8 @@ mod tests {
             .iter()
             .map(|s| (s.uuid.as_deref(), s.kept == Kept::Frame))
             .collect();
-        assert_eq!(shape, [(None, true), (Some(row.uuid.as_str()), false)]);
-        assert!(page.sections[0].md.starts_with("---\n"), "front matter");
-        assert!(page.sections[1].md.contains("Bridge"), "the title and text");
+        assert_eq!(shape, [(Some(row.uuid.as_str()), false)]);
+        assert!(page.sections[0].md.contains("Bridge"), "the title and text");
     }
 
     /// A run that names a page writes that page alone.
@@ -1063,9 +1054,7 @@ mod tests {
                        "display_name": {"resolved_name": MARKUP},
                        "rich_text": [{"plain_text": MARKUP}]});
         let md = thread_markdown("notion", "Handbook", &[&c], Some(MARKUP), &|_| None);
-        let (_, body) = md
-            .split_once("---\n\n")
-            .expect("front matter, then the body");
+        let body = md.as_str();
         assert!(!body.contains("<script>"), "{md}");
         assert!(body.starts_with(&format!("> {escaped}\n")), "{md}");
         assert!(

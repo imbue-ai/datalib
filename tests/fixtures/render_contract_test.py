@@ -642,7 +642,7 @@ class RenderContractTest(unittest.TestCase):
     # ── the render store, logically ─────────────────────────────────
 
     _DUMPED_TABLES = (
-        "documents",
+        "node_renders",
         "datalib_nodes",
         "edges",
         "problems",
@@ -788,8 +788,9 @@ class RenderContractTest(unittest.TestCase):
                 f"SELECT '#declared'; SELECT COUNT(*) FROM render_inputs "
                 f"WHERE input_table = '{table}'; "
                 f"SELECT '#render_units'; {render_units_sql}; "
-                f"SELECT '#documents'; SELECT COUNT(*) FROM documents "
-                f"WHERE render_unit_key IN ({render_units_sql}); "
+                f"SELECT '#documents'; SELECT COUNT(*) FROM node_renders r "
+                "JOIN datalib_nodes g ON g.uuid = r.uuid AND g.is_document = 1 "
+                f"WHERE r.render_unit_key IN ({render_units_sql}); "
                 "SELECT '#log'; SELECT message FROM dolt_log() ORDER BY date DESC LIMIT 1;",
             )
         )

@@ -30,9 +30,29 @@ fn copy_writable(var: &str, to: &Path) {
     std::fs::set_permissions(to, perms).expect("chmod");
 }
 
+/// A models folder (`datalib_runtime::models::models_dir`) holding the
+/// Bazel-fetched embedding model, one per test process. The model is
+/// linked in, not copied, and the folder is writable, because verifying
+/// the model writes a stamp beside it.
+pub fn models_dir() -> PathBuf {
+    static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = tempfile::tempdir().expect("a models folder");
+        let at = dir
+            .path()
+            .join(datalib_runtime::models::EMBED_MODELS[0].relative_path());
+        std::fs::create_dir_all(at.parent().expect("a model's folder")).expect("mkdir");
+        std::os::unix::fs::symlink(runfile_from_env("SEARCH_FIXTURE_EMBED_MODEL_RLOC"), &at)
+            .expect("link the model");
+        dir
+    })
+    .path()
+    .to_path_buf()
+}
+
 /// The fixture's rendered documents, grid index, search index and
-/// vectors, under `dst`, with the embedding model where a search of `dst`
-/// looks for it (`datalib_embedding_models::models_dir_for`).
+/// vectors, under `dst`. A search of it embeds its query with the model
+/// in [`models_dir`].
 pub fn materialize_root(dst: &Path) {
     let status = Command::new("tar")
         .arg("-xf")
@@ -55,13 +75,6 @@ pub fn materialize_root(dst: &Path) {
         &datalib_runtime::layout::inference_cache_db(dst),
     )
     .expect("copy the inference cache and its vectors file");
-    let models = datalib_runtime::layout::unified_grid_and_search_index_dir(dst).join("models");
-    std::fs::create_dir_all(&models).expect("mkdir models");
-    std::os::unix::fs::symlink(
-        runfile_from_env("SEARCH_FIXTURE_EMBED_MODEL_RLOC"),
-        models.join(datalib_runtime::models::EMBED_MODELS[0].cache_name()),
-    )
-    .expect("link the model");
 }
 
 /// The fixture's grid index as its sync left it, before any search

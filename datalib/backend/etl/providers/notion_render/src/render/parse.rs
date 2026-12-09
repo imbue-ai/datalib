@@ -6,8 +6,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::Result;
-use datalib_etl_notion::ingest::db::{db_path_for, RawDb, TreeRow};
+use datalib_etl_notion::ingest::db::{db_path_for, CommentKey, RawDb, TreeRow};
 use datalib_etl_render::inputs::{changed_rows, RawRange};
+use datalib_etl_render::pages::RenderUnitPages;
 use serde_json::Value;
 
 /// Every table a page or a thread reads; the forward scan diffs each.
@@ -20,15 +21,18 @@ const TABLES: [&str; 6] = [
     "tree",
 ];
 
+/// What a render reads. The lookups every page reads are whole; the
+/// pages, bodies and comments are one page of render units at a time
+/// ([`NotionPass::next_page`]).
 #[derive(Clone, Default)]
 pub struct ParsedNotion {
-    /// The pages to render, and the page of every thread to render — a
-    /// thread reads its page's title. `render` tells the two apart.
+    /// This page's pages, and the page of every thread on it — a thread
+    /// reads its page's title. `render` tells the two apart.
     pub pages: Vec<Value>,
-    /// Page bodies as Notion rendered them, keyed by page id. Attachment
-    /// URLs are already slots, not signed links.
+    /// This page's page bodies as Notion rendered them, keyed by page id.
+    /// Attachment URLs are already slots, not signed links.
     pub markdown_by_page: HashMap<String, String>,
-    /// The comments of every thread to render, `page_id` injected.
+    /// The comments of every thread on this page, `page_id` injected.
     pub comments: Vec<Value>,
     /// `user_id -> display name`. Notion resolves comment authors on
     /// the comment itself, so this is for the places it does not: a
@@ -48,8 +52,8 @@ pub struct ParsedNotion {
     pub me: Option<Value>,
     /// The commit everything was read at.
     pub head: Option<String>,
-    /// The render units to render — page ids and discussion ids; `None`
-    /// renders everything.
+    /// The render units on this page — page ids and discussion ids;
+    /// `None` renders every one the fields above hold.
     pub render: Option<HashSet<String>>,
 }
 
@@ -59,83 +63,186 @@ impl ParsedNotion {
     }
 }
 
-pub fn parse_api_dir(path: &Path, range: RawRange<'_>) -> Result<ParsedNotion> {
-    let db_path = db_path_for(path);
-    if !db_path.exists() {
-        return Ok(ParsedNotion::default());
+/// One render pass over the store: the lookups, which render units it
+/// renders, and the store open to read them a page at a time. Closed
+/// with [`NotionPass::close`], on the error path too.
+pub struct NotionPass {
+    db: Option<RawDb>,
+    pub parsed: ParsedNotion,
+    /// The render units the diff narrowed the pass to; `None` renders
+    /// every page and thread.
+    pub narrowed: Option<HashSet<String>>,
+    units: RenderUnitPages,
+    unit_count: usize,
+    /// Each thread's comments, as `(comment id, the page it was listed
+    /// under)`, in id order.
+    threads: HashMap<String, Vec<(String, Option<String>)>>,
+}
+
+impl NotionPass {
+    /// Reads what every page looks up and decides what renders; no page,
+    /// body or comment payload is read. A store with nothing committed
+    /// renders nothing.
+    pub async fn open(path: &Path, range: RawRange<'_>, page: usize) -> Result<Self> {
+        let db_path = db_path_for(path);
+        let db = if db_path.exists() {
+            RawDb::open_reader(&db_path, range.pin).await?
+        } else {
+            None
+        };
+        let Some(db) = db else {
+            return Ok(NotionPass {
+                db: None,
+                parsed: ParsedNotion::default(),
+                narrowed: None,
+                units: RenderUnitPages::listed(Vec::new(), page),
+                unit_count: 0,
+                threads: HashMap::new(),
+            });
+        };
+        match plan(&db, range, page).await {
+            Ok(mut pass) => {
+                pass.db = Some(db);
+                Ok(pass)
+            }
+            Err(e) => {
+                db.close().await;
+                Err(e)
+            }
+        }
     }
-    tokio::task::block_in_place(|| {
-        tokio::runtime::Handle::current().block_on(async move {
-            let Some(db) = RawDb::open_reader(&db_path, range.pin).await? else {
-                return Ok(ParsedNotion::default());
-            };
-            let parsed = load(&db, range).await;
+
+    /// How many render units the pass renders, gone ones included.
+    pub fn unit_count(&self) -> usize {
+        self.unit_count
+    }
+
+    /// Reads the next page of render units into `parsed`, dropping the
+    /// last; `false` once every one has been read.
+    pub async fn next_page(&mut self) -> Result<bool> {
+        let Some(db) = self.db.as_ref() else {
+            return Ok(false);
+        };
+        let Some(keys) = self.units.next(db.pool()).await? else {
+            return Ok(false);
+        };
+        let mut comment_ids: Vec<String> = Vec::new();
+        let mut listed_under: HashMap<String, String> = HashMap::new();
+        for key in &keys {
+            for (id, page_id) in self.threads.get(key).into_iter().flatten() {
+                comment_ids.push(id.clone());
+                if let Some(page_id) = page_id {
+                    listed_under.insert(id.clone(), page_id.clone());
+                }
+            }
+        }
+        let comments: Vec<Value> = db
+            .load_comments_in(&comment_ids)
+            .await?
+            .into_iter()
+            .map(|(id, mut c)| {
+                if let (Some(obj), Some(pid)) = (c.as_object_mut(), listed_under.get(&id)) {
+                    obj.entry("page_id").or_insert(Value::String(pid.clone()));
+                }
+                c
+            })
+            .collect();
+        let mut page_ids: Vec<String> = keys.clone();
+        page_ids.extend(listed_under.into_values());
+        page_ids.sort();
+        page_ids.dedup();
+        self.parsed.pages = db.load_pages_in(&page_ids).await?;
+        self.parsed.markdown_by_page = db.load_page_markdown_in(&keys).await?.into_iter().collect();
+        self.parsed.comments = comments;
+        self.parsed.render = Some(keys.into_iter().collect());
+        Ok(true)
+    }
+
+    pub async fn close(self) {
+        if let Some(db) = self.db {
             db.close().await;
-            parsed
-        })
+        }
+    }
+}
+
+pub fn parse_api_dir(path: &Path, range: RawRange<'_>) -> Result<ParsedNotion> {
+    datalib_etl_render::pages::block_on(async {
+        let mut pass = NotionPass::open(path, range, usize::MAX).await?;
+        let read = pass.next_page().await;
+        let mut parsed = std::mem::take(&mut pass.parsed);
+        parsed.render = pass.narrowed.take();
+        pass.close().await;
+        read?;
+        Ok(parsed)
     })
 }
 
-async fn load(db: &RawDb, range: RawRange<'_>) -> Result<ParsedNotion> {
+async fn plan(db: &RawDb, range: RawRange<'_>, page: usize) -> Result<NotionPass> {
     let pin = db.pin().expect("open_reader returns a pinned handle");
     let changed = changed_rows(db.pool(), range, pin, &TABLES).await?;
+    let comment_keys = db.load_comment_keys().await?;
+    let forward = match changed {
+        Some(changed) => {
+            let authored = match changed.get("users") {
+                Some(users) if !users.is_empty() => {
+                    let users: Vec<String> = users.iter().cloned().collect();
+                    db.pages_authored_by(&users).await?
+                }
+                _ => Vec::new(),
+            };
+            Some(forward_render_units(&changed, &comment_keys, authored))
+        }
+        None => None,
+    };
+    let narrowed = range.narrow(forward.as_ref());
 
-    let user_names = db.load_user_names().await?;
-    let user_emails = db.load_user_emails().await?;
-    let anchor_text = db.load_comment_anchors().await?;
-    let tree = db.load_tree().await?;
-    let me = datalib_etl::account::load(db.pool())
-        .await?
-        .map(|(_, me)| me);
-    let mut pages = db.load_pages().await?;
-    let mut page_markdown = db.load_page_markdown().await?;
-    let comments = db.load_comments().await?;
-
-    let forward = changed.map(|changed| forward_render_units(&changed, &pages, &comments));
-    let render = range.narrow(forward.as_ref());
-    let renders = |render_unit: &str| render.as_ref().is_none_or(|r| r.contains(render_unit));
-
-    let comments: Vec<Value> = comments
-        .into_iter()
-        .filter(|(c, _)| discussion_of(c).is_some_and(renders))
-        .map(|(mut c, page_id)| {
-            if let (Some(obj), Some(pid)) = (c.as_object_mut(), page_id) {
-                obj.entry("page_id").or_insert(Value::String(pid));
-            }
-            c
-        })
-        .collect();
-    let thread_pages: HashSet<&str> = comments
-        .iter()
-        .filter_map(|c| c.get("page_id").and_then(Value::as_str))
-        .collect();
-    pages.retain(|p| id_of(p).is_some_and(|id| renders(id) || thread_pages.contains(id)));
-    page_markdown.retain(|(id, _)| renders(id));
-
-    Ok(ParsedNotion {
-        pages,
-        markdown_by_page: page_markdown.into_iter().collect(),
-        comments,
-        user_names,
-        user_emails,
-        anchor_text,
-        tree,
-        me,
-        head: Some(pin.commit().to_string()),
-        render,
+    let mut threads: HashMap<String, Vec<(String, Option<String>)>> = HashMap::new();
+    for c in comment_keys {
+        if let Some(d) = c.discussion_id {
+            threads.entry(d).or_default().push((c.id, c.page_id));
+        }
+    }
+    let units: Vec<String> = match &narrowed {
+        Some(keys) => keys.iter().cloned().collect(),
+        None => {
+            let mut all = db.list_page_ids().await?;
+            all.extend(threads.keys().cloned());
+            all
+        }
+    };
+    let unit_count = units.len();
+    let units = RenderUnitPages::listed(units, page);
+    Ok(NotionPass {
+        db: None,
+        parsed: ParsedNotion {
+            user_names: db.load_user_names().await?,
+            user_emails: db.load_user_emails().await?,
+            anchor_text: db.load_comment_anchors().await?,
+            tree: db.load_tree().await?,
+            me: datalib_etl::account::load(db.pool())
+                .await?
+                .map(|(_, me)| me),
+            head: Some(pin.commit().to_string()),
+            ..ParsedNotion::default()
+        },
+        unit_count,
+        narrowed,
+        units,
+        threads,
     })
 }
 
 /// The render units the changed rows name, through the rows still there: a
 /// row that went names nothing here, and the render unit that read it is
 /// the driver's to find. A page names its threads too, which read its
-/// title. A `tree` row names the render unit the databases and unmirrored
-/// pages are emitted under, which has read nothing yet if the store held
-/// no page when it last rendered.
+/// title; a changed user names the pages it created or last edited
+/// (`authored`). A `tree` row names the render unit the databases and
+/// unmirrored pages are emitted under, which has read nothing yet if the
+/// store held no page when it last rendered.
 fn forward_render_units(
     changed: &HashMap<String, HashSet<String>>,
-    pages: &[Value],
-    comments: &[(Value, Option<String>)],
+    comments: &[CommentKey],
+    authored: Vec<String>,
 ) -> HashSet<String> {
     let mut out: HashSet<String> = HashSet::new();
     let of = |table: &str| changed.get(table);
@@ -144,53 +251,31 @@ fn forward_render_units(
             out.extend(ids.iter().cloned());
         }
     }
-    for (c, page_id) in comments {
-        let Some(discussion) = discussion_of(c) else {
+    for c in comments {
+        let Some(discussion) = c.discussion_id.as_deref() else {
             continue;
         };
         let on_changed_page = of("pages")
-            .zip(page_id.as_deref())
+            .zip(c.page_id.as_deref())
             .is_some_and(|(ids, pid)| ids.contains(pid));
-        let changed_itself = of("comments")
-            .zip(id_of(c))
-            .is_some_and(|(ids, id)| ids.contains(id));
+        let changed_itself = of("comments").is_some_and(|ids| ids.contains(&c.id));
         let anchor_moved = of("comment_anchors")
-            .zip(parent_block_of(c))
+            .zip(c.parent_block.as_deref())
             .is_some_and(|(ids, block)| ids.contains(block));
         if on_changed_page || changed_itself || anchor_moved {
             out.insert(discussion.to_string());
         }
     }
-    if let Some(users) = of("users") {
-        for p in pages {
-            let authored = ["created_by", "last_edited_by"]
-                .iter()
-                .filter_map(|k| p.get(k).and_then(|v| v.get("id")).and_then(Value::as_str))
-                .any(|uid| users.contains(uid));
-            if let (true, Some(id)) = (authored, id_of(p)) {
-                out.insert(id.to_string());
-            }
-        }
-    }
+    out.extend(authored);
     if of("tree").is_some_and(|ids| !ids.is_empty()) {
         out.insert(super::tree::RENDER_UNIT.to_string());
     }
     out
 }
 
-fn id_of(v: &Value) -> Option<&str> {
-    v.get("id").and_then(Value::as_str)
-}
-
 /// Whether the page was in Notion's trash when last fetched.
 pub fn in_trash(page: &Value) -> bool {
     page.get("in_trash").and_then(Value::as_bool) == Some(true)
-}
-
-fn discussion_of(c: &Value) -> Option<&str> {
-    c.get("discussion_id")
-        .and_then(Value::as_str)
-        .filter(|d| !d.is_empty())
 }
 
 /// The block a comment hangs off, when it hangs off one.

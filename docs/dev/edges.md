@@ -6,7 +6,7 @@ inside documents. A renderer returns a document's outgoing edges on
 beside its rows, and the `unified_grid_and_search_index` step copies
 them into the grid index,
 `<root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`,
-beside `datalib_nodes` and `documents`. The row is the `EdgeRow` struct in
+beside `datalib_nodes`. The row is the `EdgeRow` struct in
 `datalib/backend/schema/src/edges.rs`.
 
 ## Data model

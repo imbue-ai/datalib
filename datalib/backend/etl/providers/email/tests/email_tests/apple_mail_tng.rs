@@ -13,7 +13,6 @@ use datalib_etl_email_render::render::parse::open;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::pages::PageSize;
-use datalib_etl_render::section::join;
 use datalib_sql::{test_sql, Sql};
 
 const GMAIL: &str = "apple_mail_1f0b8a52";
@@ -217,7 +216,7 @@ async fn the_tng_mail_folder_is_copied_and_rendered() {
     assert_eq!(docs.len(), 8, "one page per thread");
     let page_with = |needle: &str| -> String {
         docs.iter()
-            .map(|d| join(&d.sections))
+            .map(|d| d.markdown())
             .find(|md| md.contains(needle))
             .unwrap_or_else(|| panic!("no page mentions {needle}"))
     };

@@ -160,7 +160,6 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
         doc: RenderedDocument {
             document_uuid: doc_id.uuid.clone(),
             source_id: source_id.to_string(),
-            upstream_cursor: None,
             render_unit_key: Some(doc_id.uuid.clone()),
             render_version: RENDER_VERSION,
             rows: rows_out,
@@ -188,7 +187,7 @@ fn front(doc_id: &datalib_id::Identity) -> Front {
 }
 
 fn head(doc_id: &datalib_id::Identity) -> String {
-    let mut s = front(doc_id).draw();
+    let mut s = String::new();
     s.push_str(
         &Title {
             text: TITLE,

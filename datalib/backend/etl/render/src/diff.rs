@@ -136,7 +136,7 @@ const WRAP_CLOSE: &str = "</div>\n\n";
 /// one only in `to` is wrapped as added, one only in `from` is put
 /// back where it was and wrapped as removed, one on both sides whose
 /// bytes differ is wrapped as modified with the words that changed
-/// marked inside. An unkeyed section — frontmatter, a `<details>`
+/// marked inside. An unkeyed section — a title, a `<details>`
 /// wrapper — is structure rather than content and comes through from
 /// `to` as it is.
 pub fn diff_sections(from: &[Section], to: &[Section]) -> Vec<Section> {

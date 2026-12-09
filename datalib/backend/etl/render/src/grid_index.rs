@@ -33,7 +33,6 @@ use datalib_schema::datalib_nodes::{
     DatalibNode, DDL as DATALIB_NODES_DDL, INDEXES as DATALIB_NODES_INDEXES,
 };
 use datalib_schema::diff_status::DiffStatus;
-use datalib_schema::documents::DDL as DOCUMENTS_TABLE_DDL;
 use datalib_schema::edges::{EdgeKind, EdgeRow, DDL as EDGES_DDL, EDGE_KINDS_DDL};
 use datalib_schema::node_filings::{FilingRow, DDL as FILINGS_DDL};
 use datalib_schema::node_renders::RenderedNodeRow;
@@ -321,9 +320,6 @@ impl Drop for WriteLockGuard<'_> {
         self.owner.total_hold_ns.fetch_add(held, Ordering::Relaxed);
     }
 }
-
-/// One row per document (`datalib_schema::documents`).
-pub const DOCUMENTS_DDL: &str = DOCUMENTS_TABLE_DDL[0].1;
 
 /// Stats emitted on every load run. Stable shape, so a web UI can poll or
 /// stream it without per-provider branches.
@@ -628,8 +624,18 @@ fn indexes() -> impl Iterator<Item = &'static str> {
         .chain(DOCUMENT_LOOKUP_INDEXES.iter().copied())
         .chain(contact_records::INDEXES.iter().copied())
         .chain(step_problems::INDEXES.iter().copied())
-        .chain([AUTHORS_INDEX, AUTHOR_NUMBERS_INDEX, ROW_IMAGES_BY_SOURCE])
+        .chain([
+            AUTHORS_INDEX,
+            AUTHOR_NUMBERS_INDEX,
+            ROW_IMAGES_BY_SOURCE,
+            DOCUMENTS_BY_SOURCE,
+        ])
 }
+
+/// Each pass lists every document by its source ([`INDEXED_DOCUMENTS`]):
+/// one entry a document, where `nodes_by_source_id` has one a row.
+pub const DOCUMENTS_BY_SOURCE: &str = "CREATE INDEX IF NOT EXISTS documents_by_source \
+     ON datalib_nodes (source_id, uuid) WHERE is_document = 1";
 
 /// A source's `embed_images` lists the images its rows carry; only the
 /// index's.
@@ -694,7 +700,6 @@ fn datalib_nodes_ddl() -> &'static str {
 /// [`Part::Grid`]'s tables.
 fn grid_ddl() -> impl Iterator<Item = &'static str> {
     std::iter::once(datalib_nodes_ddl())
-        .chain(std::iter::once(DOCUMENTS_DDL))
         .chain(EDGES_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(std::iter::once(EDGE_KINDS_DDL))
         .chain(FILINGS_DDL.iter().map(|(_table, ddl)| *ddl))
@@ -1390,7 +1395,7 @@ pub async fn version(pool: &SqlitePool) -> Result<Option<String>> {
         .context("read the grid index's generation")
 }
 
-/// The index side of `documents.renderer_version` (`"<index>.<render>"`).
+/// The index side of `node_renders.renderer_version` (`"<index>.<render>"`).
 /// Bump when the rendered documents' layout changes for every provider at
 /// once: every document's version then differs from its store's.
 pub const RENDERER_VERSION: &str = "rust-v3";
@@ -1403,12 +1408,6 @@ pub struct RenderedDocument {
     /// Never empty: a document that names no source is refused
     /// ([`misfiled`]).
     pub source_id: String,
-    /// The source's own mark of the version this document was rendered
-    /// from (a calendar event's or a contact's `modified_at`), stored in
-    /// the `documents` row's `upstream_cursor` column. Nothing reads it
-    /// to decide whether a document changed. `None` when the provider has
-    /// no such mark.
-    pub upstream_cursor: Option<String>,
     /// The render unit this document was rendered from — the same key the
     /// provider declares through `RenderCtx::declare_render_unit`. Every
     /// renderer sets it; only tests leave it `None`.
@@ -1425,8 +1424,8 @@ pub struct RenderedDocument {
     /// The `text_hash_blake3` the store holds for this document, when it is
     /// read back; `None` from a renderer, whose sections give it.
     pub text_hash_blake3: Option<String>,
-    /// Its front matter as facts: what its first section draws, kept as
-    /// data (`documents.front`).
+    /// Its front matter as facts (`node_renders.front`), which no section
+    /// draws: an export draws it ahead of them ([`RenderedDocument::markdown`]).
     pub front: crate::front_matter::Front,
     /// Outgoing edges (`src_document_uuid == document_uuid`). Empty for
     /// renderers that don't emit edges; the DELETE still runs, so stale rows
@@ -1453,6 +1452,15 @@ pub struct RenderedDocument {
 }
 
 impl RenderedDocument {
+    /// The document as `datalib-step markdown` writes it: its front
+    /// matter, then its sections joined
+    /// ([`crate::indexed_markdown::IndexedMarkdownStore::document_text`]).
+    pub fn markdown(&self) -> String {
+        let mut out = self.front.head();
+        out.push_str(&crate::section::join(&self.sections));
+        out
+    }
+
     /// Each row of the document as the node it is.
     pub fn nodes(&self) -> Vec<DataNodeRow> {
         self.rows.iter().map(DataNodeRow::of_row).collect()
@@ -1525,38 +1533,36 @@ impl RenderedNode {
     pub fn row(&self) -> RenderedNodeRow {
         RenderedNodeRow {
             uuid: self.node.uuid.clone(),
-            source_id: self.node.source_id.clone(),
-            provider: self.provider.as_str().to_string(),
-            source_label: self.source_label.clone(),
-            renderer_version: format!("{RENDERER_VERSION}.{}", self.render_version),
-            render_unit_key: self.render_unit_key.clone(),
-            diff_status: self.diff_status.map(|s| s.as_str().to_string()),
+            renderer_version: Some(format!("{RENDERER_VERSION}.{}", self.render_version)),
+            render_unit_key: Some(self.render_unit_key.clone()),
+            text_hash_blake3: None,
+            front: None,
         }
     }
 
-    /// Read back from a render store: its `node_renders` row and the node
-    /// its row is.
-    /// `None` for a provider tag or a `diff_status` this build does not
-    /// know.
-    pub fn from_rows(row: RenderedNodeRow, node: DataNodeRow) -> Option<Self> {
-        let diff_status = match row.diff_status.as_deref() {
+    /// Read back from a render store: its `node_renders` row and its own
+    /// `datalib_nodes` row, which says its provider, label and
+    /// `diff_status`. `None` for a provider tag or a `diff_status` this
+    /// build does not know.
+    pub fn from_rows(row: RenderedNodeRow, grid: &DatalibNode) -> Option<Self> {
+        let diff_status = match grid.diff_status.as_deref() {
             None => None,
             Some(s) => Some(DiffStatus::parse(s)?),
         };
         Some(RenderedNode {
             diff_status,
-            provider: Provider::parse(&row.provider)?,
-            render_version: row
-                .renderer_version
-                .rsplit('.')
-                .next()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0),
-            source_label: row.source_label,
-            render_unit_key: row.render_unit_key,
-            node,
+            provider: Provider::parse(&grid.provider)?,
+            render_version: render_version_of(row.renderer_version.as_deref()).unwrap_or(0),
+            source_label: grid.source_label.clone(),
+            render_unit_key: row.render_unit_key.unwrap_or_default(),
+            node: DataNodeRow::of_row(grid),
         })
     }
+}
+
+/// The render's half of a stored `renderer_version` (`"<index>.<render>"`).
+pub(crate) fn render_version_of(stored: Option<&str>) -> Option<u32> {
+    stored?.rsplit('.').next()?.parse().ok()
 }
 
 /// Why a document cannot be indexed: it names no source, or it holds a
@@ -2726,7 +2732,8 @@ async fn load_source(
 /// changed.
 const INDEXED_DOCUMENTS: Sql = sql!(
     "etl.render.grid.list_documents_by_source",
-    "SELECT source_id, document_uuid FROM documents \
+    "SELECT source_id, uuid AS document_uuid FROM datalib_nodes INDEXED BY documents_by_source \
+      WHERE is_document = 1 \
      UNION ALL SELECT n.source_id, n.uuid AS document_uuid \
       FROM datalib_nodes n INDEXED BY nodes_by_document \
       WHERE n.document_uuid IS NULL"
@@ -2905,14 +2912,11 @@ pub(crate) const DELETE_DOCUMENTS: &[Sql] = &[
         "etl.render.grid.delete_row_images_of_documents",
         "DELETE FROM row_images WHERE document_uuid IN (SELECT value FROM json_each(?))"
     ),
-    sql!(
-        "etl.render.grid.delete_documents_rows",
-        "DELETE FROM documents WHERE document_uuid IN (SELECT value FROM json_each(?))"
-    ),
 ];
 
-/// What removes the record of a node emitted on its own, which only a
-/// render store keeps: the index keeps a node as its grid row alone.
+/// What removes what the render knew of a node, a document or a node in no
+/// document, which only a render store keeps: the index keeps a node as its
+/// grid row alone.
 const RENDER_NODE_DELETES: &[Sql] = &[sql!(
     "etl.render.store.delete_node_renders",
     "DELETE FROM node_renders WHERE uuid IN (SELECT value FROM json_each(?))"
@@ -2966,11 +2970,10 @@ impl Removed {
     }
 }
 
-/// The rows the documents own: their grid rows, their outgoing edges and
-/// their `documents` rows; and the nodes they hold: as `node_rows` says,
-/// the rows of those that are no row of a document, and in a render store
-/// the `node_renders` row of a node emitted on its own, since a uuid is
-/// a document's or such a node's, never both. Not
+/// The rows the documents own: their grid rows and their outgoing edges;
+/// and the nodes they hold: as `node_rows` says, the rows of those that are
+/// no row of a document; and in a render store each uuid's `node_renders`
+/// row, a document's or a node's. Not
 /// their `problems`, which say why a document is the way it is and outlive
 /// one that ends with nothing.
 pub(crate) async fn delete_document_rows(
@@ -3012,14 +3015,19 @@ pub(crate) async fn delete_document_rows(
 }
 
 /// The one row that is the document — the chat/thread/PR/page row, the
-/// renderer having said so with `is_document`. Anything but exactly one
-/// is a renderer bug, and a bug here is one the grid cannot show, so it
-/// fails the render rather than guessing which row was meant.
+/// renderer having said so with `is_document` — whose uuid is the
+/// document's: a document is a node, named by its uuid like any other.
+/// Anything else is a renderer bug, and a bug here is one the grid cannot
+/// show, so it fails the render rather than guessing which row was meant.
 fn document_row<'a>(rows: &'a [DatalibNode], document_uuid: &str) -> Result<&'a DatalibNode> {
     let mut documents = rows.iter().filter(|r| r.is_document);
     let (first, second) = (documents.next(), documents.next());
     match (first, second) {
-        (Some(row), None) => Ok(row),
+        (Some(row), None) if row.uuid == document_uuid => Ok(row),
+        (Some(row), None) => bail!(
+            "document {document_uuid}: its document row has the uuid {}, not the document's",
+            row.uuid
+        ),
         (None, _) => bail!(
             "document {document_uuid}: none of its {} rows is marked is_document",
             rows.len()
@@ -3405,7 +3413,6 @@ mod write_lock_tests {
             text_hash_blake3: None,
             document_uuid: uuid.clone(),
             source_id: "test".into(),
-            upstream_cursor: None,
             render_unit_key: None,
             render_version: 1,
             rows: vec![row],
@@ -3482,13 +3489,13 @@ mod write_lock_tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        let md_n: i64 = test_sql!("SELECT COUNT(*) FROM documents")
+        let md_n: i64 = test_sql!("SELECT COUNT(*) FROM datalib_nodes WHERE is_document = 1")
             .query_scalar()
             .fetch_one(&pool)
             .await
             .unwrap();
         assert_eq!(grid_n as usize, TOTAL, "datalib_nodes row count");
-        assert_eq!(md_n as usize, TOTAL, "documents row count");
+        assert_eq!(md_n as usize, TOTAL, "document row count");
 
         let m = write_lock.metrics();
         assert_eq!(m.acquisitions as usize, TOTAL, "acquisitions");
@@ -3544,7 +3551,7 @@ mod write_lock_tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        let md_n: i64 = test_sql!("SELECT COUNT(*) FROM documents")
+        let md_n: i64 = test_sql!("SELECT COUNT(*) FROM datalib_nodes WHERE is_document = 1")
             .query_scalar()
             .fetch_one(&pool)
             .await
@@ -3553,7 +3560,7 @@ mod write_lock_tests {
             grid_n as usize, TOTAL,
             "datalib_nodes row count after COMMIT"
         );
-        assert_eq!(md_n as usize, TOTAL, "documents row count after COMMIT");
+        assert_eq!(md_n as usize, TOTAL, "document row count after COMMIT");
 
         let m = write_lock.metrics();
         assert_eq!(m.acquisitions as usize, TOTAL, "acquisitions");
@@ -3590,13 +3597,12 @@ mod write_lock_tests {
         assert_eq!(grid_n, 0, "ROLLBACK must leave datalib_nodes untouched");
     }
 
-    /// A document re-rendered with every row rejected keeps no
-    /// `documents` row: before this, the old render's title, timestamps
-    /// and `render_unit_key` outlived the rows they described. Found by the
-    /// contract harness on a gitlab merge request re-keyed under another
-    /// render unit whose rows all failed `created_at`.
+    /// A document re-rendered with every row rejected keeps none of its
+    /// old rows. Found by the contract harness on a gitlab merge request
+    /// re-keyed under another render unit whose rows all failed
+    /// `created_at`, whose old render outlived it.
     #[tokio::test]
-    async fn a_document_re_rendered_with_no_rows_loses_its_documents_row() {
+    async fn a_document_re_rendered_with_no_rows_keeps_none_of_them() {
         let dir = tempdir().unwrap();
         let pool = open_pool(&dir.path().join("empty.doltlite_db"), 2).await;
         super::init_schema(&pool).await.expect("init_schema");
@@ -3612,17 +3618,6 @@ mod write_lock_tests {
         let inserted = apply_one(&lock, &moved).await.unwrap();
         assert_eq!(inserted, 0);
 
-        let render_units: Vec<Option<String>> =
-            test_sql!("SELECT render_unit_key FROM documents WHERE document_uuid = ?")
-                .query_scalar()
-                .bind(&md.document_uuid)
-                .fetch_all(&pool)
-                .await
-                .unwrap();
-        assert!(
-            render_units.is_empty(),
-            "no documents row, old render unit or new: {render_units:?}"
-        );
         let grid_n: i64 = test_sql!("SELECT COUNT(*) FROM datalib_nodes")
             .query_scalar()
             .fetch_one(&pool)
@@ -3662,11 +3657,11 @@ mod shape_tests {
     use crate::grid_index::open_index;
 
     use datalib_sql::test_sql;
-    async fn holding_one_document(db: &Path) -> SqlitePool {
+    async fn holding_one_filing(db: &Path) -> SqlitePool {
         let pool = open_index(db).await.unwrap();
         test_sql!(
-            "INSERT INTO documents (document_uuid, source_id) \
-             VALUES ('md-1', 'claude_web')"
+            "INSERT INTO node_filings (document_uuid, node_uuid, under_uuid) \
+             VALUES ('md-1', 'md-1', 'folder-1')"
         )
         .query()
         .execute(&pool)
@@ -3675,8 +3670,8 @@ mod shape_tests {
         pool
     }
 
-    async fn documents(pool: &SqlitePool) -> i64 {
-        test_sql!("SELECT count(*) FROM documents")
+    async fn filings(pool: &SqlitePool) -> i64 {
+        test_sql!("SELECT count(*) FROM node_filings")
             .query_scalar()
             .fetch_one(pool)
             .await
@@ -3690,7 +3685,7 @@ mod shape_tests {
     async fn an_index_in_another_shape_is_made_new() {
         let dir = tempdir().unwrap();
         let db = dir.path().join("db.sqlite");
-        let pool = holding_one_document(&db).await;
+        let pool = holding_one_filing(&db).await;
         test_sql!("UPDATE _datalib_meta SET value = 'older' WHERE key = 'schema_hash'")
             .query()
             .execute(&pool)
@@ -3699,7 +3694,7 @@ mod shape_tests {
         crate::grid_index::close_index(pool).await.unwrap();
 
         let pool = open_index(&db).await.unwrap();
-        assert_eq!(documents(&pool).await, 0);
+        assert_eq!(filings(&pool).await, 0);
     }
 
     fn inode(path: &Path) -> u64 {
@@ -3715,7 +3710,7 @@ mod shape_tests {
     async fn an_index_in_another_shape_is_a_new_file() {
         let dir = tempdir().unwrap();
         let db = dir.path().join("db.sqlite");
-        let pool = holding_one_document(&db).await;
+        let pool = holding_one_filing(&db).await;
         crate::grid_index::close_index(pool).await.unwrap();
         let kept = inode(&db);
         let pool = open_index(&db).await.unwrap();
@@ -3734,7 +3729,7 @@ mod shape_tests {
             kept,
             "an index in another shape was emptied in place"
         );
-        assert_eq!(documents(&pool).await, 0);
+        assert_eq!(filings(&pool).await, 0);
         drop(old);
         crate::grid_index::close_index(pool).await.unwrap();
     }
@@ -3894,7 +3889,7 @@ mod shape_tests {
     async fn a_change_of_every_part_takes_the_keyword_index_with_it() {
         let dir = tempdir().unwrap();
         let db = dir.path().join("db.sqlite");
-        let pool = holding_one_document(&db).await;
+        let pool = holding_one_filing(&db).await;
         let search = datalib_search_index::Index::open(&db).await.unwrap();
         search.put(&[search_doc("md-1")]).await.unwrap();
         search.close().await;
@@ -3903,7 +3898,7 @@ mod shape_tests {
         crate::grid_index::close_index(pool).await.unwrap();
 
         let pool = open_index(&db).await.unwrap();
-        assert_eq!(documents(&pool).await, 0);
+        assert_eq!(filings(&pool).await, 0);
         crate::grid_index::close_index(pool).await.unwrap();
         assert!(keyword_documents(&db).await.is_empty());
     }
@@ -3963,7 +3958,7 @@ mod shape_tests {
     async fn a_change_of_the_keyword_tables_keeps_the_grid() {
         let dir = tempdir().unwrap();
         let db = dir.path().join("db.sqlite");
-        let pool = holding_one_document(&db).await;
+        let pool = holding_one_filing(&db).await;
         let search = datalib_search_index::Index::open(&db).await.unwrap();
         let many: Vec<_> = (0..2000).map(|i| search_doc(&format!("md-{i}"))).collect();
         search.put(&many).await.unwrap();
@@ -3977,7 +3972,7 @@ mod shape_tests {
         crate::grid_index::close_index(pool).await.unwrap();
 
         let pool = open_index(&db).await.unwrap();
-        assert_eq!(documents(&pool).await, 1, "the grid's rows went");
+        assert_eq!(filings(&pool).await, 1, "the grid's rows went");
         assert_compacted(&pool).await;
         assert_eq!(generation(&pool).await, before + 1);
         let meta = datalib_store_meta::read(&pool).await.unwrap().unwrap();
@@ -3996,13 +3991,13 @@ mod shape_tests {
     async fn a_change_of_the_grid_tables_keeps_the_keywords() {
         let dir = tempdir().unwrap();
         let db = dir.path().join("db.sqlite");
-        let pool = holding_one_document(&db).await;
+        let pool = holding_one_filing(&db).await;
         // Enough rows that dropping them frees more pages than making the
         // tables again takes back.
         test_sql!(
             "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000) \
-             INSERT INTO documents (document_uuid, source_id) \
-             SELECT 'md-many-' || i || hex(randomblob(48)), 'claude_web' FROM n"
+             INSERT INTO node_filings (document_uuid, node_uuid, under_uuid) \
+             SELECT 'md-many-' || i || hex(randomblob(48)), 'n', 'folder-1' FROM n"
         )
         .query()
         .execute(&pool)
@@ -4027,7 +4022,7 @@ mod shape_tests {
         crate::grid_index::close_index(pool).await.unwrap();
 
         let pool = open_index(&db).await.unwrap();
-        assert_eq!(documents(&pool).await, 0);
+        assert_eq!(filings(&pool).await, 0);
         let cursors: i64 = test_sql!("SELECT count(*) FROM source_cursors")
             .query_scalar()
             .fetch_one(&pool)
@@ -4055,7 +4050,7 @@ mod shape_tests {
     async fn a_file_from_before_the_parts_in_this_shape_is_kept() {
         let dir = tempdir().unwrap();
         let db = dir.path().join("db.sqlite");
-        let pool = holding_one_document(&db).await;
+        let pool = holding_one_filing(&db).await;
         test_sql!("DELETE FROM _datalib_meta WHERE key LIKE 'schema_hash.%'")
             .query()
             .execute(&pool)
@@ -4065,7 +4060,7 @@ mod shape_tests {
         let kept = inode(&db);
         let pool = open_index(&db).await.unwrap();
         assert_eq!(inode(&db), kept);
-        assert_eq!(documents(&pool).await, 1);
+        assert_eq!(filings(&pool).await, 1);
         let meta = datalib_store_meta::read(&pool).await.unwrap().unwrap();
         assert_eq!(
             meta.parts.len(),
@@ -4085,7 +4080,7 @@ mod shape_tests {
     async fn an_index_from_before_the_problems_part_gains_it_in_place() {
         let dir = tempdir().unwrap();
         let db = dir.path().join("db.sqlite");
-        let pool = holding_one_document(&db).await;
+        let pool = holding_one_filing(&db).await;
         for statement in [
             test_sql!("DROP TABLE step_problems"),
             test_sql!("DROP TABLE step_problem_reads"),
@@ -4099,7 +4094,7 @@ mod shape_tests {
         assert!(crate::grid_index::empty_moved_parts(&db).await.unwrap());
         assert_eq!(inode(&db), kept, "the file was rewritten");
         let pool = open_index(&db).await.unwrap();
-        assert_eq!(documents(&pool).await, 1);
+        assert_eq!(filings(&pool).await, 1);
         let held: i64 = test_sql!("SELECT count(*) FROM step_problems")
             .query_scalar()
             .fetch_one(&pool)
@@ -4117,7 +4112,7 @@ mod shape_tests {
     async fn a_keyword_reader_waits_only_for_the_keyword_tables() {
         let dir = tempdir().unwrap();
         let db = dir.path().join("db.sqlite");
-        let pool = holding_one_document(&db).await;
+        let pool = holding_one_filing(&db).await;
         crate::grid_index::record_shape(&pool, &crate::grid_index::shape_without_indexes())
             .await
             .unwrap();
@@ -4142,13 +4137,13 @@ mod shape_tests {
     async fn a_grid_batch_holds_the_file_from_its_start() {
         let dir = tempdir().unwrap();
         let db = dir.path().join("db.sqlite");
-        let pool = holding_one_document(&db).await;
+        let pool = holding_one_filing(&db).await;
         let search = datalib_search_index::Index::open(&db).await.unwrap();
         let lock = crate::grid_index::WriteLock::for_index(pool.clone());
         lock.begin_transaction().await.unwrap();
         {
             let mut guard = lock.acquire().await.unwrap();
-            let n: i64 = test_sql!("SELECT count(*) FROM documents")
+            let n: i64 = test_sql!("SELECT count(*) FROM node_filings")
                 .query_scalar()
                 .fetch_one(&mut **guard.conn())
                 .await
@@ -4167,7 +4162,7 @@ mod shape_tests {
             );
             {
                 let mut guard = lock.acquire().await.unwrap();
-                test_sql!("DELETE FROM documents")
+                test_sql!("DELETE FROM node_filings")
                     .query()
                     .execute(&mut **guard.conn())
                     .await
@@ -4176,7 +4171,7 @@ mod shape_tests {
             lock.commit_transaction().await.unwrap();
             put.await.unwrap();
         }
-        assert_eq!(documents(&pool).await, 0);
+        assert_eq!(filings(&pool).await, 0);
         assert_eq!(search.indexed("claude_web").await.unwrap().len(), 1);
         search.close().await;
         crate::grid_index::close_index(pool).await.unwrap();
@@ -4186,11 +4181,11 @@ mod shape_tests {
     async fn an_index_in_this_shape_is_kept() {
         let dir = tempdir().unwrap();
         let db = dir.path().join("db.sqlite");
-        let pool = holding_one_document(&db).await;
+        let pool = holding_one_filing(&db).await;
         crate::grid_index::close_index(pool).await.unwrap();
 
         let pool = open_index(&db).await.unwrap();
-        assert_eq!(documents(&pool).await, 1);
+        assert_eq!(filings(&pool).await, 1);
     }
 
     /// An index whose tables are this build's and whose indexes are not is
@@ -4203,7 +4198,7 @@ mod shape_tests {
     async fn only_moved_indexes_are_made_and_no_recorded_shape_is_made_new() {
         let dir = tempdir().unwrap();
         let db = dir.path().join("db.sqlite");
-        let pool = holding_one_document(&db).await;
+        let pool = holding_one_filing(&db).await;
         let indexes_of = |pool: SqlitePool| async move {
             let made: Vec<(String, String)> = test_sql!(
                 "SELECT name, sql FROM sqlite_master \
@@ -4233,7 +4228,7 @@ mod shape_tests {
         crate::grid_index::close_index(pool).await.unwrap();
 
         let pool = open_index(&db).await.unwrap();
-        assert_eq!(documents(&pool).await, 1, "kept");
+        assert_eq!(filings(&pool).await, 1, "kept");
         let meta = datalib_store_meta::read(&pool).await.unwrap().unwrap();
         assert_eq!(meta.shape(), crate::grid_index::shape());
         assert_eq!(indexes_of(pool.clone()).await, new);
@@ -4245,7 +4240,7 @@ mod shape_tests {
             .unwrap();
         crate::grid_index::close_index(pool).await.unwrap();
         let pool = open_index(&db).await.unwrap();
-        assert_eq!(documents(&pool).await, 0, "made new");
+        assert_eq!(filings(&pool).await, 0, "made new");
         crate::grid_index::close_index(pool).await.unwrap();
     }
 }
@@ -4359,7 +4354,6 @@ mod source_cursor_tests {
             document_uuid: uuid.to_string(),
             source_id: source.to_string(),
             // Fingerprint follows the text, the way a renderer's does.
-            upstream_cursor: None,
             render_unit_key: None,
             render_version: 1,
             rows: vec![row],
@@ -4449,40 +4443,6 @@ mod source_cursor_tests {
             .await
             .unwrap();
         assert_eq!(index_row_count(&pool).await, 2);
-    }
-
-    /// The hash of a document's text goes from the renderer through the
-    /// render store to the index, for the search index to tell a changed
-    /// document by.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_documents_hash_reaches_the_index() {
-        use crate::section::{join, Section};
-        let td = tempdir().unwrap();
-        let root = td.path();
-        let pool = index_pool(root).await;
-        let mut d = doc("ten-forward", "md-s", "two messages");
-        d.sections = vec![
-            Section::unkeyed("---\n---\n\n# Ten Forward\n\n".into()),
-            Section::keyed(
-                "m1",
-                "<div data-section-uuid=\"m1\">\n\nTea, Earl Grey\n\n</div>\n\n".into(),
-            ),
-        ];
-        render(root, "ten-forward", &[d.clone()]);
-        build_grid_index(&pool, root, |_: &str| {}, None)
-            .await
-            .unwrap();
-        let hash: Option<String> =
-            test_sql!("SELECT text_hash_blake3 FROM documents WHERE document_uuid = 'md-s'")
-                .query_scalar()
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        let text = join(&d.sections);
-        assert_eq!(
-            hash,
-            Some(blake3::hash(text.as_bytes()).to_hex().to_string())
-        );
     }
 
     /// A source taken out of the graph leaves the index with its cursor,
@@ -4869,8 +4829,8 @@ mod source_cursor_tests {
 
     async fn rows_of(pool: &SqlitePool, source: &str) -> Vec<String> {
         test_sql!(
-            "SELECT g.uuid FROM datalib_nodes g JOIN documents m USING (document_uuid) \
-              WHERE m.source_id = ? ORDER BY g.uuid"
+            "SELECT uuid FROM datalib_nodes \
+              WHERE source_id = ? AND document_uuid IS NOT NULL ORDER BY uuid"
         )
         .query_scalar()
         .bind(source)

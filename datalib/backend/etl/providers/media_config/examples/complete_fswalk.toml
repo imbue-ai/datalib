@@ -29,6 +29,6 @@ path = "~/Music"  # the folder to scan
 [[steps]]
 id = "media/render_markdown"
 command = "datalib-step run render_markdown media"
-network = "none"
+network = "any"
 inputs = ["media/ingest"]
 reads = "pinned"

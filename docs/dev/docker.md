@@ -29,14 +29,12 @@ security model the walkthrough's bind-mount rules rest on.
   ([`runtime_fetch.md`](runtime_fetch.md) § "When anything may be
   fetched");
 - the embedding model (about 310 MB) and its image projector (about
-  555 MB), put in `/root/.cache/qmd/models` by `datalib-step
+  555 MB), put in `/root/.cache/datalib/models` by `datalib-step
   pull-models` at build time from their pinned HuggingFace revision and
   sha256-verified, so search by meaning, of text and of pictures, works
-  with nothing fetched (§"The embedding models"). The query-expansion
-  and reranker models are pinned too but nothing loads them, so nothing
-  fetches or ships them. The models are Google's EmbeddingGemma 2, under
-  Apache 2.0, and its notice, with the license's text, is beside them,
-  `/root/.cache/qmd/models/NOTICE`
+  with nothing fetched (§"The embedding models"). The models are
+  Google's EmbeddingGemma 2, under Apache 2.0, and its notice, with the
+  license's text, is beside them, `/root/.cache/datalib/models/NOTICE`
   ([`third-party/embedding_models/NOTICE`](../../third-party/embedding_models/NOTICE)),
   and the same text in the tarball's `licenses/gemma/NOTICE`;
 - the demo data library at `/opt/datalib/demo`, the TNG library,
@@ -135,9 +133,12 @@ the CUDA build nor fails with it. Each release carries its digest as
 
 **The models sit below the release too, in a layer of their own.** The
 Dockerfile's `models` stage unpacks `datalib-step` from the tarball and
-runs `datalib-step pull-models --models-dir
-/models-root/root/.cache/qmd/models`, which fetches the text model and
-its image projector (`datalib_runtime::models::SHIPPED_MODELS`). The
+runs `datalib-step pull-models` with `XDG_CACHE_HOME` set to
+`/models-root/root/.cache`, which fetches the text model and its image
+projector (`datalib_runtime::models::PINNED_MODELS`) into
+`datalib/models` there. The stage takes whichever `*/models` folder the
+binary filled, because a pull request's `cuda` workflow builds the image
+from the last release's binaries, which may keep the models in another. The
 stage then gives every entry under `/models-root` a time in 1970, uid
 and gid 1000, and mode 0755 or 0644, and runs `pull-models` once more
 so that the stamp it keeps beside each model names that time. The next
@@ -288,9 +289,9 @@ the runtime under `/opt/datalib` are root's and read-only to it.
 
 Its home stays `/root`, which is only a path: every `docker run` a
 person has written mounts `/root/.latchkey`, and the image puts the
-embedding model in `/root/.cache/qmd/models`, the shared cache
-(`datalib_embedding_models::shared_models_dir`) every data root reads
-under that home.
+embedding model in `/root/.cache/datalib/models`, the models folder
+(`datalib_runtime::models::models_dir`) every data root reads under that
+home.
 
 uid 1000 is the first user on most Linux desktops, so a folder such a
 user mounts is already writable. Docker Desktop on macOS maps ownership

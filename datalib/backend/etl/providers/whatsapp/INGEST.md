@@ -250,7 +250,7 @@ key_env_var = "WHATSAPP_BACKUP_DECRYPTION_KEY"  # the variable holding the key
 [[steps]]
 id = "whatsapp/render_markdown"
 command = "datalib-step run render_markdown whatsapp"
-network = "none"
+network = "any"
 inputs = ["whatsapp/ingest"]
 reads = "pinned"
 ```

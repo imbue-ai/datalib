@@ -255,7 +255,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
                     })
                 })
                 .unwrap_or_else(|| panic!("conversation {name} rendered"));
-            (d, join(&d.sections))
+            (d, d.markdown())
         };
         let (riker, md) = conversation("William Riker");
         assert!(
@@ -376,7 +376,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
         // A post on another page edited after it was posted says so.
         assert!(
             docs.iter()
-                .any(|d| join(&d.sections).contains("*Edited <time datetime=\"2369-")),
+                .any(|d| d.markdown().contains("*Edited <time datetime=\"2369-")),
             "the edited post carries its note"
         );
 
@@ -396,7 +396,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
             .any(|r| r.kind == "Facebook Post Version"));
         let gone = docs
             .iter()
-            .find(|d| join(&d.sections).contains("Away team to Risa"))
+            .find(|d| d.markdown().contains("Away team to Risa"))
             .expect("the edit of a deleted post is a post of its own");
         let md = join(&gone.sections);
         assert!(md.contains("a post the export no longer has"), "{md}");

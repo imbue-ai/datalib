@@ -532,7 +532,7 @@ async fn render_emits_markdown_with_page_anchors_matching_datalib_nodes() -> Res
     // page row's uuid must appear as a section anchor in its markdown,
     // or row→preview navigation silently breaks (see `etl::section`).
     for m in &emitted {
-        let body = join(&m.sections);
+        let body = m.markdown();
         assert!(body.contains("provider: pdf"), "frontmatter missing");
         let page_rows: Vec<_> = m.rows.iter().filter(|r| r.kind == "PDF Page").collect();
         assert!(!page_rows.is_empty(), "a rendered doc must have pages");
@@ -612,7 +612,7 @@ async fn scanned_documents_are_recorded_but_not_rendered() -> Result<()> {
 
     // No emitted document may come from the image-only fixture.
     for m in &emitted {
-        let body = join(&m.sections);
+        let body = m.markdown();
         assert!(
             !body.contains("scanned_blueprint"),
             "the scanned fixture must not render until OCR lands"
@@ -1006,7 +1006,7 @@ async fn a_document_whose_file_changed_since_the_download_is_a_stand_in() -> Res
         "{}",
         doc.problems[0].sample
     );
-    let page = join(&doc.sections);
+    let page = doc.markdown();
     assert!(
         page.contains("has changed since the last sync read it"),
         "{page}"

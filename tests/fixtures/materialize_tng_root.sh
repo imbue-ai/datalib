@@ -29,5 +29,4 @@ exec "$lay" "$OUT_ROOT" \
   "$(rlocation _main/tests/fixtures/ingested/time_series.tar)" \
   "$(rlocation _main/tests/fixtures/ingested/config_body.toml)" \
   "$(rlocation _main/tests/fixtures/ingested/library.tar)" \
-  "$(rlocation _main/third-party/embedding_models/hf_ggml-org_embeddinggemma-2-Q8_0.gguf)" \
   "$(rlocation _main/datalib/backend/etl/providers/file_inventory/tests/fixtures/file_inventory_tng/.file_inventory.toml)"
