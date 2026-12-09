@@ -748,8 +748,9 @@ message it belongs under, so `WHERE thread_root_uuid = <root id>`
 gives a whole thread, root included. A reply that was also sent to the
 channel is stored as a reply. A root's payload carries Slack's
 `reply_count` and `latest_reply`; the mirror holds every reply up to
-`latest_reply` when the root's `threads_bookkeeping.held_version`
-equals it.
+`latest_reply` when the root's `threads_bookkeeping.held_version` is
+`<latest_reply>/<reply_count>` from that payload (`12604001100.001100/3`),
+so a deleted reply, which lowers the count, moves it too.
 
 **What has been mirrored: `coverage`.** "No messages in this channel
 on Tuesday" and "Tuesday was never fetched" look the same in
@@ -807,7 +808,8 @@ SELECT EXISTS (SELECT 1 FROM coverage c, q
 ```
 
 This does not say a thread's replies are held; that is the root's
-`threads_bookkeeping.held_version` against its `latest_reply` (above).
+`threads_bookkeeping.held_version` against its `latest_reply` and
+`reply_count` (above).
 
 **What is not mirrored**: anything before `since`; direct messages,
 unless the source sets `dms = true`; for up to a day, the newest
@@ -829,9 +831,9 @@ by default), or when its thread is read again. The window is not
 re-read in a DM closed in the sidebar, which only the daily check of
 closed DMs reads, nor in an archived channel already read. A reply's
 edit, reaction or deletion is seen only when its thread is read again,
-which happens only when the root's `latest_reply` changes: when someone
-replies, or when the newest reply is deleted and the root is inside the
-window. A reply also sent to the channel is the exception: the
+which happens only when the root's `latest_reply` or `reply_count`
+changes: when someone replies, or when a reply is deleted and the root
+is inside the window. A reply also sent to the channel is the exception: the
 channel's history lists it, so it is seen like a top-level message.
 
 **Set aside from the payload** (in `volatile_payload`): a user's
@@ -880,7 +882,7 @@ Run each against `<data_root>/<id>/ingest/entities.doltlite_db` with
    ```
 
 3. **Threads owed.** A thread is held when its sidecar has a landed
-   fetch at the root's current `latest_reply`. The query agents use is
+   fetch at the root's current `latest_reply` and `reply_count`. The query agents use is
    right, as the download computes it; grouped by conversation it also
    names where they are. It counts threads in every stored conversation,
    including ones no longer mirrored (a channel taken out of `channels`),
@@ -894,7 +896,9 @@ Run each against `<data_root>/<id>/ingest/entities.doltlite_db` with
     WHERE m.is_thread_root = 1
       AND json_extract(m.payload, '$.reply_count') > 0
       AND (b.fetched_at_utc IS NULL
-           OR b.held_version IS NOT json_extract(m.payload, '$.latest_reply'))
+           OR b.held_version IS NOT
+                json_extract(m.payload, '$.latest_reply') || '/' ||
+                json_extract(m.payload, '$.reply_count'))
     GROUP BY m.channel_id;
    ```
 
@@ -1022,7 +1026,8 @@ One row per message, top-level or reply.
 
 One row per thread whose replies the download has read. How far it
 read is `held_version` on `threads_bookkeeping`: the root's
-`latest_reply` when it last read the thread whole.
+`latest_reply` and `reply_count` when it last read the thread whole,
+written `<latest_reply>/<reply_count>`.
 
 | column | what it holds |
 |---|---|
@@ -3394,7 +3399,7 @@ newest message its listing named.
 | column | what it holds |
 |---|---|
 | `scope` | `history:<channel id>` or `threads:<channel id>` |
-| `lo` | the oldest message id in the stretch, padded to 20 digits |
+| `lo` | where the stretch starts, padded to 20 digits: the oldest message id read, or, where the walk reached the bottom, the floor it walked to (`since` as an id; 20 zeros with no `since`) |
 | `hi` | the newest message id in the stretch, padded to 20 digits |
 
 ## Facebook (`facebook`)
