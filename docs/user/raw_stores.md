@@ -257,10 +257,10 @@ document.
 | `source_id` | the source's id, its group |
 | `stage` | which stage found it: `fetch` in a raw store |
 | `severity` | `error`, `warning` or `info` |
-| `outcome` | what became of the record: `dropped` (not in the mirror), `nulled` (in it, missing something), `ok` |
+| `outcome` | what became of the record: `dropped` (not in the mirror), `nulled` (in it, missing something), `ok` (in it as an earlier fetch left it, or nothing was lost). A record a download did not get is `dropped` unless an earlier fetch of it is held, whatever the reason |
 | `reason` | why: `fetch_failed`, `over_size_limit`, `not_found`, `forbidden`, … |
 | `scope_kind` | `entity` in a raw store |
-| `scope_key` | what it is about: mostly `<table>:<id>` for a record (`emails:018f…`), `listing:…` for a listing, `phase:…` for a part of the run; some sources write other forms (`record:<table>:<id>`, `config:<setting>:<value>`, `file:…`), and each source's section says which of its rows mean something is missing |
+| `scope_key` | what it is about: `<table>:<id>` for a record (`emails:018f…`); `ingested_files:<scope>:<path>` for a file read with a problem; `<scan>:<path>` for a file a scan found and could not read (`files:Bridge.md`); `listing:…` for a listing, `phase:…` for a part of the run, `config:<setting>:<value>` for a configured entry. Each source's section says which of its rows mean something is missing |
 | `item_uuid` | empty here; the grid index's copy of the row (table `step_problems`, which the app's problems list reads) fills it with the record's grid row, from what render recorded |
 | `field` | the field it is about, when it is one field |
 | `path` | where in the payload, as a JSON pointer, when known |
@@ -1205,10 +1205,10 @@ Open the raw store with
      with no id, so no calendar was deleted this run.
    - `listing:meetings` (Calendly): the meeting listing failed part
      way; nothing was dropped.
-   - `listing:ics <file>`, `listing:files`, `record:files:<file>`
+   - `listing:ics <file>`, `listing:files`, `files:<file>`
      (`.ics`): a file could not be read or walked; its calendar is as
      the last good read left it.
-   - `file:calendar/ics:<file>` (`.ics`): events with no `UID` were
+   - `ingested_files:calendar/ics:<file>` (`.ics`): events with no `UID` were
      left out of that file.
    - `phase:multiget <calendar>` (CalDAV), `phase:invitees` (Calendly):
      the fetching gave up for this run; the rest is still owed.
@@ -1949,7 +1949,7 @@ read. What can be checked is `problems`:
 SELECT scope_key, severity, sample, changed_at_utc
   FROM problems
  WHERE scope_key LIKE 'phase:%'
-    OR scope_key LIKE 'record:beeper_media_files:%'
+    OR scope_key LIKE 'beeper_media_files:%'
  ORDER BY changed_at_utc DESC;
 ```
 
@@ -1960,7 +1960,7 @@ SELECT scope_key, severity, sample, changed_at_utc
   alone: the app's data directory could not be listed.
 - `phase:media`: some folders under `media/` would not list, so files
   under them were not copied.
-- `record:beeper_media_files:<path>`: one cached file would not read.
+- `beeper_media_files:<path>`: one cached file would not read.
 
 A row stays until a later run does the same thing without failing. A
 missing `index.db` fails the step outright and writes nothing. Chats
@@ -2077,7 +2077,7 @@ How to tell whether a `contacts` copy is complete:
      repeated failures; the rest are owed.
    - `config:addressbooks:<name>`: a configured name no address book
      has.
-   - `listing:vcf <path>`, `record:files:<path>`, `listing:files`: a
+   - `listing:vcf <path>`, `files:<path>`, `listing:files`: a
      `.vcf` file that could not be read or parsed, or a folder that could
      not be walked (nothing is deleted on a run with a walk error).
 
@@ -2893,10 +2893,10 @@ changed, and nothing is fetched over the network.
 SELECT severity, scope_key, sample FROM problems ORDER BY scope_key;
 ```
 
-- `file:claude_code/sessions:<path>` — lines inside that file were
+- `ingested_files:claude_code/sessions:<path>` — lines inside that file were
   skipped (not JSON, no `type`, or a content line with no `uuid`); the
   rest of the file is in the copy. It stays until the file changes.
-- `record:claude_code/sessions:<path>` and `record:transcripts:<path>`
+- `claude_code/sessions:<path>` and `transcripts:<path>`
   — a file that could not be opened or read; nothing of its latest
   content is in the copy. Every sync tries it again.
 - `listing:claude_code/sessions` — the folder could not be walked in
@@ -3062,10 +3062,10 @@ changed, and nothing is fetched over the network.
 SELECT severity, scope_key, sample FROM problems ORDER BY scope_key;
 ```
 
-- `file:codex/sessions:<path>` (or `file:codex/archived_sessions:…`) —
+- `ingested_files:codex/sessions:<path>` (or `ingested_files:codex/archived_sessions:…`) —
   lines inside that rollout were skipped (not JSON, or no `type`); the
   rest of it is in the copy. It stays until the file changes.
-- `record:codex/sessions:<path>` and `record:transcripts:sessions/<path>`
+- `codex/sessions:<path>` and `transcripts:sessions/<path>`
   — a rollout that could not be opened or read; nothing of its latest
   content is in the copy. Every sync tries it again.
 - `listing:codex/sessions` — the folder could not be walked in full, or
@@ -3638,7 +3638,7 @@ SELECT diff_type, from_id, to_id, to_entries, to_size
 
 ### Is the copy complete?
 
-`file_inventory` keeps no record of anything owed: every scan walks the whole tree, so the copy is complete as of the last scan except for the entries that scan could not read. Each of those is one row in `problems`, keyed `record:files:<path>` or `record:dirs:<path>`, and the row is replaced by the next scan's verdict (it goes once the entry reads):
+`file_inventory` keeps no record of anything owed: every scan walks the whole tree, so the copy is complete as of the last scan except for the entries that scan could not read. Each of those is one row in `problems`, keyed `files:<path>` or `dirs:<path>`, and the row is replaced by the next scan's verdict (it goes once the entry reads):
 
 ```sql
 SELECT scope_key, sample, changed_at_utc
@@ -4822,7 +4822,7 @@ run status to read. Check three things.
    | `phase:<feed>` | that whole feed failed this run (an error, or a file in a layout the reader does not know); nothing of it was stored, deleted or marked read |
    | `listing:files` | the export could not be walked in full (a link, an entry that would not list); nothing was deleted this run |
    | `listing:removed_records` | Voice files were removed or rewritten but one would not read; no Voice record was deleted |
-   | `record:files:<path>` | a file of the export would not open |
+   | `files:<path>` | a file of the export would not open |
    | `skipped:<feed>:<hash>` | an entry read and not stored, or a file that would not read or parse; `sample` says which |
    | `skipped:unread_files:<hash>` (warning) | a kind of file no feed of this source reads |
    | `chat_attachments:…`, `gemini_attachments:…` | an attachment the export does not hold (`not_found`; for Chat, also one whose name matches several numbered files, `x.jpg` and `x(1).jpg`, with nothing saying which is its) or that would not read |
@@ -5214,10 +5214,10 @@ SELECT severity, scope_key, sample FROM problems ORDER BY scope_key;
   Its readings may be at the wrong real time.
 - `listing:files <serial>`: some entries of the folder could not be
   read.
-- `record:airvisual_files:<serial>/<path>`: a history file, or
+- `airvisual_files:<serial>/<path>`: a history file, or
   `latest_config_measurements.json`, that could not be read. It is
   tried again every sync.
-- `file:airvisual/export/<serial>:<path>`: a history file that would
+- `ingested_files:airvisual/export/<serial>:<path>`: a history file that would
   not parse, or lines in it that could not be used, or columns in it
   that are not stored. It stays until the file changes.
 
@@ -5416,12 +5416,12 @@ record of which backups are held.
    - `phase:source`: the live catalog was refused (no table in it, the
      filters matched none, or a table named like one the store keeps);
      the copy is as the sync before left it.
-   - `record:lightroom_snapshots:<entry name>`: a backup that would not
+   - `lightroom_snapshots:<entry name>`: a backup that would not
      mirror (a zip that will not open, a folder holding two catalogs, a
      name that does not start with a date), or the newest held backup is
      gone from the folder. Every sync tries it again.
    - `listing:backups`: part of the backups folder could not be walked;
-     `record:backups:<path>`: a file in it could not be read.
+     `backups:<path>`: a file in it could not be read.
 
    A sync that failed outright (a missing `catalog.path`, a backups
    folder that is not mounted or holds no backups) records nothing here
@@ -5589,7 +5589,7 @@ SELECT scope_key, severity, reason, sample, changed_at_utc
   limit without saying how long to wait, or Linear kept failing). What
   it fetched is kept. Cleared by the next sync that ends without
   stopping early.
-- `record:issues:<issue id>`: that issue is stored, but its history
+- `issues:<issue id>`: that issue is stored, but its history
   past the first 50 entries did not all come. This row is never
   cleared on its own; whether it still holds, look at the issue's
   `issue_history` rows.
@@ -6011,17 +6011,17 @@ sync with no problems the store matches the folder. Read `problems`:
 SELECT scope_key, severity, outcome, sample
   FROM problems
  WHERE scope_key = 'listing:files'
-    OR scope_key LIKE 'record:files:%'
+    OR scope_key LIKE 'files:%'
     OR scope_key LIKE 'file:markdown/files:%';
 ```
 
 - `listing:files`: a folder would not list. That scan deleted nothing,
   so notes deleted from the folder may still be in the copy.
-- `record:files:<path>`: a file that would not open (severity `error`;
+- `files:<path>`: a file that would not open (severity `error`;
   its note is missing or out of date, and every sync tries it again), or
   a file over `max_bytes` (severity `warning`, reason
   `over_size_limit`; it keeps whatever text an earlier sync stored).
-- `file:markdown/files:<path>`: a file that is not UTF-8, stored with
+- `ingested_files:markdown/files:<path>`: a file that is not UTF-8, stored with
   replaced bytes (outcome `nulled`). It stays until the file changes.
 
 Every stored note and image has a stamp in `ingested_files`. A note
@@ -6155,9 +6155,9 @@ SELECT scope_key, severity, sample
 ```
 
 - `listing:files`: the walk could not read part of the folder. That scan deleted nothing, so files deleted since may still be in the copy.
-- `record:files:<path>`: a file that could not be opened to hash it (severity `error`), or one over `max_bytes` and not read (severity `warning`).
-- `record:media_files:<path>`: a file hashed but whose item could not be read. It has no `media_files` row unless an earlier scan wrote one, and is tried again every scan.
-- `record:media_playlists:<path>`: a playlist that would not read (`error`) or is over 16 MiB (`warning`); it keeps the row an earlier scan wrote.
+- `files:<path>`: a file that could not be opened to hash it (severity `error`), or one over `max_bytes` and not read (severity `warning`).
+- `media_files:<path>`: a file hashed but whose item could not be read. It has no `media_files` row unless an earlier scan wrote one, and is tried again every scan.
+- `media_playlists:<path>`: a playlist that would not read (`error`) or is over 16 MiB (`warning`); it keeps the row an earlier scan wrote.
 - `skipped:cloud_placeholders:<hash>`, severity `warning`: one row for all the online-only files not read; the sample gives the count and names one.
 
 `sync_runs` stays empty for this source. A scan commits once, at its end, and only when something changed; the newest commit (`SELECT date, message FROM dolt_log() LIMIT 1`) has the message `download <source id>: …` followed by the scan's counts, `dataless_skipped=…`, `removed=…` and `errors=…` among them.
@@ -6682,8 +6682,8 @@ SELECT scope_key, severity, sample
 ```
 
 - `listing:files`: the walk could not read part of the tree. That scan deleted nothing, so files deleted since may still be in the copy; the sample names the first entry that failed and how many did.
-- `record:pdf_paths:<path>`: a PDF that could not be read or classified, or was refused by the expansion limits. It is not in the copy (or keeps the row an earlier scan wrote, if it could not be opened).
-- `record:files:<path>`, severity `warning`: a file over `max_bytes`, not read.
+- `pdf_paths:<path>`: a PDF that could not be read or classified, or was refused by the expansion limits. It is not in the copy (or keeps the row an earlier scan wrote, if it could not be opened).
+- `files:<path>`, severity `warning`: a file over `max_bytes`, not read.
 - `skipped:documents_without_text:<hash>`, severity `warning`: one row for all the documents that are stored but not searchable; the sample gives the count and names one. The query under "The documents that are not searchable" lists them.
 
 The render step keeps its own `problems` in the render store (a document whose file changed since the sync, a document missing parts of itself); those are not in this file.
@@ -6867,7 +6867,7 @@ Datalib keeps no record of what is owed: there is no `held_version`,
     ORDER BY scope_key;
    ```
 
-   - `record:ingested_backups:<folder name>`: that backup was not read
+   - `ingested_backups:<folder name>`: that backup was not read
      (half copied, corrupt, or wrong key), or it is the newest one read
      and is gone from the folder, so the copy is stuck on it.
    - `phase:frames`: part of the newest backup read would not decode.
@@ -7077,10 +7077,10 @@ otherwise.
 
    What the `scope_key` prefixes mean:
 
-   - `file:sms_backup_restore/xml:<path>` with `outcome = 'dropped'`: that backup file did not parse, or is XML but not a backup, so none of its records are in the copy. With `outcome = 'nulled'` (a warning): the file is read, but some MMS parts in it held no media.
+   - `ingested_files:sms_backup_restore/xml:<path>` with `outcome = 'dropped'`: that backup file did not parse, or is XML but not a backup, so none of its records are in the copy. With `outcome = 'nulled'` (a warning): the file is read, but some MMS parts in it held no media.
    - `listing:file <path>`: the file could not be opened; it is read again on the next run.
    - `listing:files`: the folder walk hit an entry it could not read, or a link, which it does not follow. Nothing was deleted that run.
-   - `record:files:<path>`: a file the scan found and could not open.
+   - `files:<path>`: a file the scan found and could not open.
    - `listing:removed_records`: files were removed or rewritten but some file could not be read, so no deletion was made; the copy may still hold messages that no backup holds.
    - `sms_attachments:<id>`: one MMS part whose bytes did not decode; the message is there without it.
 
@@ -7491,8 +7491,8 @@ Two questions remain.
      are as an earlier sync left them.
    - `listing:media`: part of `Media/` could not be listed; the media
      registry was kept whole rather than refilled.
-   - `record:media:<path under Media/>` and
-     `record:wa_media_files:Media/<path>`: one media file whose bytes
+   - `media:<path under Media/>` and
+     `wa_media_files:Media/<path>`: one media file whose bytes
      could not be read; its message shows a placeholder.
 
    A wrong key or a backup that will not decrypt fails the sync before

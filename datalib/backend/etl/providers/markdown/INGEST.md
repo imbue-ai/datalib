@@ -68,13 +68,13 @@ since deleted from the folder.
 - **A walk error** (a folder that will not list) is a `listing:files`
   row, and that scan deletes nothing.
 - **A file over `max_bytes`** (16 MiB unless set) is not read and is a
-  `record:files:<path>` warning; it keeps whatever row an earlier scan
+  `files:<path>` warning; it keeps whatever row an earlier scan
   stored for it.
-- **A file that will not open** is `record:files:<path>`; it is not
+- **A file that will not open** is `files:<path>`; it is not
   stamped, so every scan tries it again, and the scan that reads it
   clears the row.
 - **A file that is not UTF-8** is stored with each byte that is not
-  replaced by U+FFFD, and a `file:markdown/files:<path>` row saying from
+  replaced by U+FFFD, and a `ingested_files:markdown/files:<path>` row saying from
   which byte. The row stays until the file changes.
 
 ## What it does not do

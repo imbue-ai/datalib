@@ -361,18 +361,8 @@ impl ProblemRow {
         problem: Problem,
         render_version: Option<u32>,
     ) -> Self {
-        let problem_uuid = datalib_id::problem_id(
-            source_id,
-            stage.as_str(),
-            scope.kind().as_str(),
-            scope.key(),
-            item_uuid,
-            problem.field.as_deref(),
-            problem.reason.as_str(),
-            problem.rule.as_deref(),
-        );
         Self {
-            problem_uuid,
+            problem_uuid: String::new(),
             source_id: source_id.to_string(),
             stage,
             severity: problem
@@ -394,6 +384,33 @@ impl ProblemRow {
             upstream_entity_kind: None,
             upstream_id: None,
             upstream_account: None,
+        }
+        .minted()
+    }
+
+    /// This row about `scope_key` instead, its id minted again.
+    pub fn rekeyed(self, scope_key: &str) -> Self {
+        Self {
+            scope_key: scope_key.to_string(),
+            ..self
+        }
+        .minted()
+    }
+
+    fn minted(self) -> Self {
+        let problem_uuid = datalib_id::problem_id(
+            &self.source_id,
+            self.stage.as_str(),
+            self.scope_kind.as_str(),
+            &self.scope_key,
+            self.item_uuid.as_deref(),
+            self.field.as_deref(),
+            self.reason.as_str(),
+            self.rule.as_deref(),
+        );
+        Self {
+            problem_uuid,
+            ..self
         }
     }
 

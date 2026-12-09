@@ -101,7 +101,7 @@ written whole. Two reasons this works:
 
 **An entry the walk found and could not read keeps its rows.** A
 folder that will not list, a child that will not `stat`, a file that
-will not hash or a link that will not read is a `record:` problem
+will not hash or a link that will not read is a `<table>:<id>` problem
 row, and its row and every row beneath it stay as the last scan wrote
 them (`WalkerError::keeps_rows`). Without that, a folder that failed to
 list would read as a folder emptied. The folder's own row stays too;
@@ -316,7 +316,7 @@ part of any tree-hash; see §"Stamping policy".
   list, a file that would not stat or hash, a link that would not read,
   a name that is not UTF-8, an `.file_inventory.toml` that would not parse,
   a folder the stamping pass could not stamp — is a `problems` row
-  keyed `record:files:<id>` or `record:dirs:<id>`, and the rest of the
+  keyed `files:<id>` or `dirs:<id>`, and the rest of the
   scan goes on. Every scan re-walks the whole tree, so its rows replace
   the last scan's and an entry that reads cleanly drops off. The
   `file_inventory_phase_breakdown` event still counts them (`stat_errors`,

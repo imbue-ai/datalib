@@ -26,7 +26,7 @@ use schema_raw::{MarkdownFileRow, MarkdownScanMetaRow};
 /// The cursor's scope in `ingested_files`.
 pub const CHECKPOINT_SCOPE: &str = "markdown/files";
 
-/// The `record:` table a file the scan could not read is reported under,
+/// The `<table>:<id>` table a file the scan could not read is reported under,
 /// the one `file_changes_scan` reports its own under.
 const FILES: &str = "files";
 

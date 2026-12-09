@@ -3313,7 +3313,7 @@ into Linear (`uploads.linear.app` links) are not copied.
   history entries; the rest are fetched separately. If that fetch
   fails, the issue is still stored as up to date, so later syncs do not
   try again until its `updatedAt` moves, and the problem row it left
-  (`record:issues:<issue id>`) is never cleared, even after a later
+  (`issues:<issue id>`) is never cleared, even after a later
   fetch succeeds. Cause: Datalib's own implementation.
 - **A first sync of a large workspace takes minutes, not hours.**
   Measured: 10,551 issues, 12,247 comments and 56,161 history entries

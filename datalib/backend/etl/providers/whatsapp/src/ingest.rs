@@ -970,10 +970,7 @@ mod tests {
         assert_eq!(paths, ["Media/WhatsApp Images/IMG-0010.jpg"]);
         assert_eq!(
             problems(&db).await,
-            vec![(
-                "record:media:WhatsApp Images/IMG-0010.jpg".into(),
-                "error".into()
-            )]
+            vec![("media:WhatsApp Images/IMG-0010.jpg".into(), "error".into())]
         );
         set_mode(&locked, 0o644);
         mirror_beside_msgstore(
@@ -1042,7 +1039,7 @@ mod tests {
         assert_eq!(
             problems(&db).await,
             vec![(
-                "record:wa_media_files:Media/WhatsApp Images/IMG-1701.jpg".into(),
+                "wa_media_files:Media/WhatsApp Images/IMG-1701.jpg".into(),
                 "error".into()
             )]
         );

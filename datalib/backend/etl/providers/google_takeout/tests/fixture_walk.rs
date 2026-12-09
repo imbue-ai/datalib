@@ -2080,7 +2080,7 @@ async fn a_voice_file_that_will_not_open_holds_deletions_back() {
     let keys = e.keys().await;
     assert_eq!(
         keys,
-        ["listing:removed_records", "record:files:Voice/Bills.html"],
+        ["listing:removed_records", "files:Voice/Bills.html"],
         "{keys:?}"
     );
 

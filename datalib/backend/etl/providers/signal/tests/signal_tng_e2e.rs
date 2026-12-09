@@ -1238,10 +1238,7 @@ async fn the_newest_backup_gone_from_the_folder_leaves_head_alone() -> Result<()
     assert_eq!(texts(&store).await?.len(), 2);
     assert_eq!(
         problems(&store).await?,
-        [(
-            format!("record:ingested_backups:{gone}"),
-            "error".to_string()
-        )]
+        [(format!("ingested_backups:{gone}"), "error".to_string())]
     );
     Ok(())
 }
@@ -1268,14 +1265,8 @@ async fn a_backup_that_will_not_open_is_a_problem_and_the_rest_are_read() -> Res
     assert_eq!(
         problems(&store).await?,
         [
-            (
-                format!("record:ingested_backups:{broken}"),
-                "error".to_string()
-            ),
-            (
-                format!("record:ingested_backups:{unsynced}"),
-                "error".to_string()
-            ),
+            (format!("ingested_backups:{broken}"), "error".to_string()),
+            (format!("ingested_backups:{unsynced}"), "error".to_string()),
         ]
     );
 
@@ -1284,10 +1275,7 @@ async fn a_backup_that_will_not_open_is_a_problem_and_the_rest_are_read() -> Res
     fetch_once(&snapshots, &store, &cache).await?;
     assert_eq!(
         problems(&store).await?,
-        [(
-            format!("record:ingested_backups:{broken}"),
-            "error".to_string()
-        )]
+        [(format!("ingested_backups:{broken}"), "error".to_string())]
     );
     Ok(())
 }
@@ -1331,8 +1319,8 @@ async fn a_link_in_the_backup_folder_is_not_followed() -> Result<()> {
     let item = ingest::schema_raw::chat_item_id_recipe(BRIDGE, PICARD, 12442118400000);
     let mut want = vec![
         format!("chat_item_attachments:{item}#0"),
-        format!("record:ingested_backups:{linked}"),
-        format!("record:ingested_backups:{part_linked}"),
+        format!("ingested_backups:{linked}"),
+        format!("ingested_backups:{part_linked}"),
     ];
     want.sort();
     let got: Vec<String> = problems(&store)

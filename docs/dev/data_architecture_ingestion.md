@@ -780,7 +780,7 @@ Distinctions every provider should try to follow.
   |---|---|---|
   | listing, phase | `listing:<name>`, `phase:<name>` | `fetch` returned `Ok`, was not stopped, and did not call `.cut_short()` (or `.gave_up(…)`, which cuts short): then this run's set replaces the last run's. A run that was cut short or returned `Err` adds its rows and clears none. A failure reported after a stop is dropped, since every request after a stop fails at once. |
   | config | `config:<setting>:<value>` | the run called `.config(set)`, an empty set included, and was not stopped. Call it once every entry has been looked up, and not at all in a run that could not look. |
-  | record | `record:<table>:<id>` | the run said which records of the table it tried: `.records_tried_all(table)` (ignored after a stop), or `.records_tried_all_but(table, untried)` for a run that knows what it did not reach: paths under a folder it could not list (`file_changes_scan::Scan::unseen`), ids a budget left for next time. With neither, failures are added and nothing clears. |
+  | record | `<table>:<id>` | the run said which records of the table it tried: `.records_tried_all(table)` (ignored after a stop), or `.records_tried_all_but(table, untried)` for a run that knows what it did not reach: paths under a folder it could not list (`file_changes_scan::Scan::unseen`), ids a budget left for next time. With neither, failures are added and nothing clears. |
   | skipped | `skipped:<part>:<hash>` | the part (a feed, a file) called `.skipped(part, set)`: it read its input this run. A part that read nothing says nothing. |
   | silent | `silent:<name>` | the run called `.silent(set)`. |
 

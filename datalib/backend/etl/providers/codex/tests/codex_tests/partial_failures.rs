@@ -135,7 +135,10 @@ async fn what_a_run_could_not_read_is_a_row_until_it_reads() {
     assert_eq!(
         rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
         [
-            format!("file:codex/sessions:{}", &BAD_ROLLOUT["sessions/".len()..]),
+            format!(
+                "ingested_files:codex/sessions:{}",
+                &BAD_ROLLOUT["sessions/".len()..]
+            ),
             "listing:codex/sessions".to_string(),
         ],
         "the fixture's own non-JSON line is its last, so it is not a row"
@@ -188,7 +191,7 @@ async fn a_rollout_that_will_not_open_is_a_row_until_it_reads() {
     );
     env.cache.restamp_for_test(&path).await.unwrap();
     let s = env.fetch().await.unwrap();
-    let row = format!("record:transcripts:sessions/{victim}");
+    let row = format!("transcripts:sessions/{victim}");
     assert_eq!(s.unreadable, 1);
     assert_eq!(env.problem_keys().await, std::slice::from_ref(&row));
 

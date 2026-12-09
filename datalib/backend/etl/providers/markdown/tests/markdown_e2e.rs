@@ -193,7 +193,10 @@ async fn a_scan_stores_each_note_under_its_path() {
     let medical = &loaded.notes[5];
     assert!(medical.text.contains("38\u{FFFD}C"), "{}", medical.text);
     let problems = h.query(test_sql!("SELECT scope_key FROM problems")).await;
-    assert_eq!(problems, ["file:markdown/files:Sickbay/Medical log.md"]);
+    assert_eq!(
+        problems,
+        ["ingested_files:markdown/files:Sickbay/Medical log.md"]
+    );
 
     let (_, root) = loaded.scan.clone().unwrap();
     let log = note::render_note(SOURCE, &loaded.notes[2], Some(&root), &loaded.vault);
