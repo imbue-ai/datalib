@@ -28,7 +28,7 @@ pub struct AboveNode {
 pub struct SearchRow {
     /// Stable per-row identifier; equals the `uuid` column of `datalib_nodes`.
     pub uuid: String,
-    /// FK into the `documents` table: the document this row is in. The UI
+    /// The uuid of the document this row is in, its own `is_document` row. The UI
     /// opens it by this when the row is clicked
     /// (`/applet/unified_grid_and_search_index/doc/{document_uuid}`).
     pub document_uuid: Option<String>,

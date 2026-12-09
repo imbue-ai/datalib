@@ -89,7 +89,7 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
         ("f-fail", None),
     ] {
         test_sql!(
-            "INSERT INTO claude_attachments (id, conversation_uuid, file_uuid, blake3) \
+            "INSERT INTO claude_attachments (id, owner_id, name, blake3) \
              VALUES (?, 'c-picard', ?, ?)"
         )
         .query()
@@ -232,7 +232,7 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
         strings(
             pool,
             test_sql!(
-                "SELECT conversation_uuid || ' ' || url FROM claude_remote_media \
+                "SELECT owner_id || ' ' || name FROM claude_remote_media \
                  WHERE blake3 IS NULL"
             )
         )
@@ -345,7 +345,7 @@ async fn cowork_events_keyed_by_id_open_keyed_by_session() {
     assert_eq!(
         strings(
             pool,
-            test_sql!("SELECT conversation_uuid || ' ' || url FROM claude_remote_media")
+            test_sql!("SELECT owner_id || ' ' || name FROM claude_remote_media")
         )
         .await,
         ["cse-picard https://cdn.example/v.png"],

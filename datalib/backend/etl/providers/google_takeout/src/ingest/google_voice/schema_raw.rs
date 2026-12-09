@@ -56,14 +56,14 @@ pub struct VoiceGreetingRow {
 }
 
 /// `voice_attachments` — per-provider CAS edge for blobs referenced by
-/// voice messages (MMS images, voicemail/recording audio). Owning
-/// entity: the message id. Ref: the attachment's filename.
+/// voice messages (MMS images, voicemail/recording audio). `owner_id` is
+/// the message's id and `name` the attachment's filename.
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "voice_attachments")]
 pub struct VoiceAttachmentRow {
     pub id: String,
-    pub message_id: String,
-    pub ref_name: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 

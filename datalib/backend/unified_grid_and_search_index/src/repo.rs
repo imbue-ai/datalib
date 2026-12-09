@@ -184,8 +184,8 @@ pub trait IndexRepo: Send + Sync {
     /// `chat/{document_uuid}` route takes.
     async fn chat_meta(&self, document_uuid: &str) -> Result<Option<ChatMeta>, RepoError>;
 
-    /// Where each of `document_uuids` is kept, keyed by
-    /// `documents.document_uuid`. A document of a source the grid index
+    /// Where each of `document_uuids` is kept, keyed by the document's
+    /// uuid. A document of a source the grid index
     /// has not read is left out.
     async fn document_stores(
         &self,

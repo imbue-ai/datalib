@@ -16,14 +16,6 @@ use datalib_sql::sql;
 use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 
-/// SQL projection from Signal's `chat_item_attachments` edge to its
-/// CAS blake3. Render reads a batch of render units' bytes through it.
-pub(crate) const ATTACHMENTS_PROJECTION_SQL: &str = "
-    SELECT ref_id, blake3,
-           NULL AS content_type, NULL AS upstream_name
-      FROM chat_item_attachments INDEXED BY chat_item_attachments_by_ref_id
-     WHERE ref_id IN ({placeholders}) AND blake3 IS NOT NULL";
-
 /// Result of the dolt_diff scan: the chats we need to re-render, the
 /// current HEAD hash to stamp into the next cursor, and how long the
 /// diff query took. All three travel together so `render` can write
@@ -153,7 +145,7 @@ pub struct ParsedChatItem {
 pub struct ParsedAttachment {
     /// Its `chat_item_attachments` row.
     pub row_id: String,
-    /// The row's `ref_id`: the media name the bytes were stored under,
+    /// The row's `name`: the media name the bytes were stored under,
     /// which may be an older snapshot's when this one carried none.
     pub ref_id: String,
     pub content_type: Option<String>,
@@ -439,7 +431,7 @@ async fn scan_diff(
                     SELECT chat_items.chat_id
                       FROM dolt_diff_chat_item_attachments ca
                       JOIN chat_items
-                        ON chat_items.id = coalesce(ca.to_chat_item_id, ca.from_chat_item_id)
+                        ON chat_items.id = coalesce(ca.to_owner_id, ca.from_owner_id)
                      WHERE ca.from_ref = ?1 AND ca.to_ref = ?2
                        AND ca.diff_type != 'unchanged'
                 )
@@ -506,9 +498,9 @@ async fn load_render_units(
     .context("read chat_items")?;
     let edges: HashMap<String, String> = sql!(
         "signal_render.list_attachments_of_chats",
-        "SELECT a.id, a.ref_id
+        "SELECT a.id, a.name
            FROM chat_item_attachments a
-           JOIN chat_items i ON i.id = a.chat_item_id
+           JOIN chat_items i ON i.id = a.owner_id
           WHERE i.chat_id IN (SELECT value FROM json_each(?))"
     )
     .query_as()

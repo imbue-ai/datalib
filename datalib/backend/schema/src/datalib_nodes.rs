@@ -200,7 +200,7 @@ pub struct DatalibNode {
     /// hash, so this is what lets a row be taken back to the provider.
     ///
     /// With `upstream_entity_kind`, `upstream_account`, `created_at_utc`
-    /// and the document's `documents.source_id` this is the whole
+    /// and the row's `source_id` this is the whole
     /// `entity_id` recipe minus the provider, so
     /// `entity_id(provider, source_id, upstream_account, upstream_entity_kind, upstream_id, stamp) == uuid`
     /// holds by construction, with `stamp` the row's `created_at_utc` or

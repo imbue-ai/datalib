@@ -8,8 +8,23 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use datalib_store_diff::content::{content_drift, table_drift, Drift, StoreAt};
+use datalib_store_diff::content::{content_drift, payloads_moved, table_drift, Drift, StoreAt};
 use datalib_store_diff::{grid_index, plain};
+
+/// The tables a rung renamed, and their names now.
+const RENAMED: &[(&str, &str)] = &[("me", "account"), ("self_identity", "account")];
+
+/// Whether `table`, gone from the store, was renamed with every payload
+/// it held.
+fn renamed(before: &StoreAt, after: &StoreAt, table: &str) -> bool {
+    RENAMED.iter().any(|(from, to)| {
+        *from == table && {
+            let (held, holds) =
+                block_on(payloads_moved(before, after, from, to)).expect("read the payloads");
+            held == holds
+        }
+    })
+}
 
 /// Every sync runs at the corpus's own "now" (`tests/fixtures/README.md`),
 /// so what a step stamps from the run's clock is the same in both
@@ -362,7 +377,8 @@ fn every_sample_library_upgrades_to_what_this_build_makes_afresh() {
 
         // What a carried store held, it still holds. A rung of its ladder
         // may rename keys, which removes as many rows as it adds; what the
-        // renamed rows mean is the rung's own test's to check.
+        // renamed rows mean is the rung's own test's to check. A rung may
+        // rename a table, which holds every payload it held.
         for (before, height) in &kept_before {
             let after = head(&upgraded, &before.name);
             let climbed = ladder_height(&upgraded, &before.name) > *height;
@@ -375,6 +391,7 @@ fn every_sample_library_upgrades_to_what_this_build_makes_afresh() {
                         modified: 0,
                         ..
                     } if climbed && added == removed => {}
+                    Drift::Gone { ref table, .. } if climbed && renamed(before, &after, table) => {}
                     lost => findings.push(format!("{sample}: the upgrade lost rows: {lost}")),
                 }
             }

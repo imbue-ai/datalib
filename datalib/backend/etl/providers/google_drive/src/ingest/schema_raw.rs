@@ -118,7 +118,8 @@ impl CaptureRow {
 }
 
 /// `capture_parts` — the bytes of one capture in the CAS, keyed
-/// `{capture_id}#{part}`. `part` is one of:
+/// `{owner_id}#{name}`, `owner_id` being the `captures` row's id. `name`
+/// is one of:
 ///
 /// - `native:<file id>` ([`native_part`]): the native API's JSON,
 ///   gzipped, with its image links taken out. Google signs each link
@@ -129,7 +130,7 @@ impl CaptureRow {
 /// - `image:<file id><JSON pointer>` ([`image_part`]): an image the
 ///   native JSON points at, by the file and where it points from.
 ///
-/// A part is also its key in the blob store, `…/ref/capture_parts/
+/// A name is also its key in the blob store, `…/ref/capture_parts/
 /// <part>`, so each names its file. Two captures of one file share each
 /// key: a sync points it at the newer capture's bytes, but the pass over
 /// every key an upgrade makes may point it at either.
@@ -142,14 +143,14 @@ impl CaptureRow {
 #[cas_edge_row(table = "capture_parts")]
 pub struct CapturePartRow {
     pub id: String,
-    pub capture_id: String,
-    pub part: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
 /// `revision_exports` — Drive's export of one listed revision in the CAS,
-/// keyed `{revision_id}#{part}`, `revision_id` being the `revisions`
-/// row's id and `part` `export:<file id>:<revision>.<ext>`
+/// keyed `{owner_id}#{name}`, `owner_id` being the `revisions` row's id
+/// and `name` `export:<file id>:<revision>.<ext>`
 /// ([`revision_export_part`]), the key in the blob store. Fetched through the revision's `exportLinks`
 /// once: a revision's content does not change, so an edge is held at no
 /// version and never asked for again. `blake3` is NULL for a revision
@@ -159,8 +160,8 @@ pub struct CapturePartRow {
 #[cas_edge_row(table = "revision_exports")]
 pub struct RevisionExportRow {
     pub id: String,
-    pub revision_id: String,
-    pub part: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -265,38 +266,38 @@ async fn image_parts_name_their_file(conn: &mut sqlx::SqliteConnection) -> anyho
         return Ok(());
     }
     let has_problems = table_exists(conn, "problems").await?;
-    let new_part = "'image:' || (SELECT c.file_id FROM captures c WHERE c.id = p.capture_id) \
-                    || substr(p.part, 7)";
+    let new_part = "'image:' || (SELECT c.file_id FROM captures c WHERE c.id = p.owner_id) \
+                    || substr(p.name, 7)";
     let statements = [
         (
             datalib_sql::sql_id!("google_drive.rung_image_parts_bookkeeping"),
             format!(
                 "UPDATE capture_parts_bookkeeping \
-                    SET id = (SELECT p.capture_id || '#' || {new_part} FROM capture_parts p \
+                    SET id = (SELECT p.owner_id || '#' || {new_part} FROM capture_parts p \
                                WHERE p.id = capture_parts_bookkeeping.id) \
-                  WHERE id IN (SELECT id FROM capture_parts WHERE part LIKE 'image:/%')"
+                  WHERE id IN (SELECT id FROM capture_parts WHERE name LIKE 'image:/%')"
             ),
         ),
         (
             datalib_sql::sql_id!("google_drive.rung_image_parts_problems"),
             format!(
                 "UPDATE problems \
-                    SET scope_key = (SELECT 'capture_parts:' || p.capture_id || '#' || {new_part} \
+                    SET scope_key = (SELECT 'capture_parts:' || p.owner_id || '#' || {new_part} \
                                        FROM capture_parts p \
                                       WHERE 'capture_parts:' || p.id = problems.scope_key) \
                   WHERE scope_key IN (SELECT 'capture_parts:' || id FROM capture_parts \
-                                       WHERE part LIKE 'image:/%')"
+                                       WHERE name LIKE 'image:/%')"
             ),
         ),
         (
             datalib_sql::sql_id!("google_drive.rung_image_parts"),
             "UPDATE capture_parts AS p \
-                SET part = 'image:' || (SELECT c.file_id FROM captures c WHERE c.id = p.capture_id) \
-                           || substr(p.part, 7), \
-                    id = p.capture_id || '#image:' \
-                         || (SELECT c.file_id FROM captures c WHERE c.id = p.capture_id) \
-                         || substr(p.part, 7) \
-              WHERE p.part LIKE 'image:/%'"
+                SET name = 'image:' || (SELECT c.file_id FROM captures c WHERE c.id = p.owner_id) \
+                           || substr(p.name, 7), \
+                    id = p.owner_id || '#image:' \
+                         || (SELECT c.file_id FROM captures c WHERE c.id = p.owner_id) \
+                         || substr(p.name, 7) \
+              WHERE p.name LIKE 'image:/%'"
                 .to_string(),
         ),
     ];
@@ -353,37 +354,37 @@ const CAPTURE_PARTS_NAME_THEIR_FILE: [dr::Statement; 3] = [
     dr::Statement {
         what: "renaming the sidecar rows of native and export parts",
         sql: "UPDATE capture_parts_bookkeeping
-                 SET id = (SELECT p.capture_id || '#'
-                                  || CASE WHEN p.part = 'native.json.gz' THEN 'native:' || c.file_id
-                                          ELSE 'export:' || c.file_id || substr(p.part, 7) END
-                             FROM capture_parts p JOIN captures c ON c.id = p.capture_id
+                 SET id = (SELECT p.owner_id || '#'
+                                  || CASE WHEN p.name = 'native.json.gz' THEN 'native:' || c.file_id
+                                          ELSE 'export:' || c.file_id || substr(p.name, 7) END
+                             FROM capture_parts p JOIN captures c ON c.id = p.owner_id
                             WHERE p.id = capture_parts_bookkeeping.id)
                WHERE id IN (SELECT id FROM capture_parts
-                             WHERE part = 'native.json.gz' OR part LIKE 'export.%')",
+                             WHERE name = 'native.json.gz' OR name LIKE 'export.%')",
     },
     dr::Statement {
         what: "renaming the problems of native and export parts",
         sql: "UPDATE problems
-                 SET scope_key = (SELECT 'capture_parts:' || p.capture_id || '#'
-                                         || CASE WHEN p.part = 'native.json.gz'
+                 SET scope_key = (SELECT 'capture_parts:' || p.owner_id || '#'
+                                         || CASE WHEN p.name = 'native.json.gz'
                                                  THEN 'native:' || c.file_id
-                                                 ELSE 'export:' || c.file_id || substr(p.part, 7) END
-                                    FROM capture_parts p JOIN captures c ON c.id = p.capture_id
+                                                 ELSE 'export:' || c.file_id || substr(p.name, 7) END
+                                    FROM capture_parts p JOIN captures c ON c.id = p.owner_id
                                    WHERE 'capture_parts:' || p.id = problems.scope_key)
                WHERE scope_key IN (SELECT 'capture_parts:' || id FROM capture_parts
-                                    WHERE part = 'native.json.gz' OR part LIKE 'export.%')",
+                                    WHERE name = 'native.json.gz' OR name LIKE 'export.%')",
     },
     dr::Statement {
         what: "naming native and export parts by their file",
         sql: "UPDATE capture_parts AS p
-                 SET part = (SELECT CASE WHEN p.part = 'native.json.gz' THEN 'native:' || c.file_id
-                                         ELSE 'export:' || c.file_id || substr(p.part, 7) END
-                               FROM captures c WHERE c.id = p.capture_id),
-                     id = p.capture_id || '#'
-                          || (SELECT CASE WHEN p.part = 'native.json.gz' THEN 'native:' || c.file_id
-                                          ELSE 'export:' || c.file_id || substr(p.part, 7) END
-                                FROM captures c WHERE c.id = p.capture_id)
-               WHERE p.part = 'native.json.gz' OR p.part LIKE 'export.%'",
+                 SET name = (SELECT CASE WHEN p.name = 'native.json.gz' THEN 'native:' || c.file_id
+                                         ELSE 'export:' || c.file_id || substr(p.name, 7) END
+                               FROM captures c WHERE c.id = p.owner_id),
+                     id = p.owner_id || '#'
+                          || (SELECT CASE WHEN p.name = 'native.json.gz' THEN 'native:' || c.file_id
+                                          ELSE 'export:' || c.file_id || substr(p.name, 7) END
+                                FROM captures c WHERE c.id = p.owner_id)
+               WHERE p.name = 'native.json.gz' OR p.name LIKE 'export.%'",
     },
 ];
 
@@ -393,28 +394,28 @@ const REVISION_EXPORTS_NAME_THEIR_REVISION: [dr::Statement; 3] = [
     dr::Statement {
         what: "renaming the sidecar rows of revision exports",
         sql: "UPDATE revision_exports_bookkeeping
-                 SET id = (SELECT r.revision_id || '#export:' || replace(r.revision_id, '#', ':')
-                                  || substr(r.part, 7)
+                 SET id = (SELECT r.owner_id || '#export:' || replace(r.owner_id, '#', ':')
+                                  || substr(r.name, 7)
                              FROM revision_exports r WHERE r.id = revision_exports_bookkeeping.id)
-               WHERE id IN (SELECT id FROM revision_exports WHERE part LIKE 'export.%')",
+               WHERE id IN (SELECT id FROM revision_exports WHERE name LIKE 'export.%')",
     },
     dr::Statement {
         what: "renaming the problems of revision exports",
         sql: "UPDATE problems
-                 SET scope_key = (SELECT 'revision_exports:' || r.revision_id || '#export:'
-                                         || replace(r.revision_id, '#', ':') || substr(r.part, 7)
+                 SET scope_key = (SELECT 'revision_exports:' || r.owner_id || '#export:'
+                                         || replace(r.owner_id, '#', ':') || substr(r.name, 7)
                                     FROM revision_exports r
                                    WHERE 'revision_exports:' || r.id = problems.scope_key)
                WHERE scope_key IN (SELECT 'revision_exports:' || id FROM revision_exports
-                                    WHERE part LIKE 'export.%')",
+                                    WHERE name LIKE 'export.%')",
     },
     dr::Statement {
         what: "naming revision exports by their revision",
         sql: "UPDATE revision_exports
-                 SET part = 'export:' || replace(revision_id, '#', ':') || substr(part, 7),
-                     id = revision_id || '#export:' || replace(revision_id, '#', ':')
-                          || substr(part, 7)
-               WHERE part LIKE 'export.%'",
+                 SET name = 'export:' || replace(owner_id, '#', ':') || substr(name, 7),
+                     id = owner_id || '#export:' || replace(owner_id, '#', ':')
+                          || substr(name, 7)
+               WHERE name LIKE 'export.%'",
     },
 ];
 

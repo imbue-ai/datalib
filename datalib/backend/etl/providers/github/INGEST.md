@@ -7,7 +7,7 @@ their conversation from `api.github.com` into one doltlite raw store,
 
 | table | endpoint |
 |---|---|
-| `self_identity` | `/user` |
+| `account` | `/user` |
 | `pull_requests` | `/repos/{repo}/pulls/{n}` |
 | `issue_comments` | `/repos/{repo}/issues/{n}/comments` |
 | `pr_reviews` | `/repos/{repo}/pulls/{n}/reviews` |

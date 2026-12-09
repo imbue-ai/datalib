@@ -194,7 +194,7 @@ async fn star_trek_mbox_lands_envelope_rows_and_joins() {
 
     // .eml bytes are in the CAS keyed by the email_blobs edge's blake3
     // (which mbox sets to the .eml's content hash at flush time).
-    let blake3: Option<String> = test_sql!("SELECT blake3 FROM email_blobs WHERE email_id = ?")
+    let blake3: Option<String> = test_sql!("SELECT blake3 FROM email_blobs WHERE owner_id = ?")
         .query_scalar()
         .bind(&hayes.id)
         .fetch_one(db.pool())

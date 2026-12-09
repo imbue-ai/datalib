@@ -903,12 +903,12 @@ series or occurrences.
 
 The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`,
 with file bytes in `blobs.sqlite` beside it. Conversations are in
-`conversations`, the account in `me`.
+`conversations`, the account in `account`.
 
 Two things agents get wrong:
 
-- **"Me"** is every message whose `author.role` is `user`; `me` holds
-  the account.
+- **"Me"** is every message whose `author.role` is `user`; `account`
+  holds the account.
 - **A conversation is a tree, not a list.** `payload -> '$.mapping'` is
   an object of nodes keyed by id. Follow each node's `parent` back from
   `current_node` to read the branch the page shows; a conversation
@@ -2200,7 +2200,6 @@ latchkey auth set github -H "Authorization: Bearer $(pbpaste)"
 - **The copy holds the conversation, not the code.** It keeps each pull request's record as `GET /repos/{repo}/pulls/{n}` returns it (title, body, state, branches, head and base commits, labels, requested reviewers) and its three comment lists. It does not keep the diff, the changed files, the commits, CI checks or statuses. An image uploaded to GitHub in a description or comment is downloaded with the pull request; an image on another host is downloaded only once you let it load in the app; any other attached file is not downloaded, and the text keeps its link. The rendered document does not show reactions or labels. The cause is Datalib's own implementation. Nothing changes it.
 - **When a search answers more results than it can return, part of a scope may never be listed.** GitHub's search returns at most 1,000 results. The download then searches again below the oldest result, until the scope is covered. That cannot get past more than 1,000 pull requests that share one `updated_at` to the second. Those are left unlisted, a `listing:search <scope>` warning says so, and each run tries again. The cause is the service's API (the search's 1,000-result cap).
 - **A search that GitHub answers with `incomplete_results` counts as not done.** Whatever it listed is kept, and the next run searches the same stretch again. A `listing:search <scope>` row says so. The cause is the service's API.
-- **If the source is ever signed in as a second GitHub account, the rendered documents may treat the wrong account as "you".** The store keeps one `self_identity` row per account it has signed in as, and nothing removes a row. Render takes the row with the lowest id. The cause is Datalib's own implementation: an accidental limitation. A reset of the source clears it.
 
 ### Reading the copy
 
@@ -2208,7 +2207,7 @@ One rendered document per pull request, holding its description, reviews, genera
 
 The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`. `pull_requests` holds one row per pull request. Its comments are in `issue_comments`, `pr_reviews` and `pr_review_comments`, each joined to it on `(repo_full_name, pr_number)`.
 
-To tell "you" from others, use the `self_identity` row. Its `login` is the account that synced, and each comment's `user_login` is its author. A review comment's `pull_request_review_id` and `in_reply_to_id` are integers, but every table's `id` is text. Compare them with a `CAST`, as in the queries in the raw store section.
+To tell "you" from others, use the `account` row. Its payload's `login` is the account that synced, and each comment's `user_login` is its author. A review comment's `pull_request_review_id` and `in_reply_to_id` are integers, but every table's `id` is text. Compare them with a `CAST`, as in the queries in the raw store section.
 
 ## GitLab
 
@@ -2234,8 +2233,7 @@ latchkey auth set gitlab -H "PRIVATE-TOKEN: $(pbpaste)"
 - **A merge request that GitLab no longer serves is kept as it was last fetched.** This happens when GitLab answers 404 or 410, for example because the project was deleted or the token lost access. The merge request leaves the list of merge requests to fetch, and no later sync asks for it again. The cause is Datalib's own implementation.
 - **GitLab's system notes are stored but not rendered.** These include approvals, pushed commits, label and draft changes, and "resolved" events. The raw store keeps every note GitLab returns. The rendered document leaves out every note GitLab marks `system`, so an approval does not show there. The cause is Datalib's own implementation (a deliberate choice: those notes are GitLab's audit log). To see them, read the raw store.
 - **The copy holds the conversation, not the code.** It keeps each merge request's record as `GET /projects/{id}/merge_requests/{iid}` returns it and its discussions. It does not keep the diff, the changed files, the commits, pipelines or the approval state. An image, audio or video file uploaded to GitLab in a description or note is downloaded with the merge request; an image on another host is downloaded only once you let it load in the app; any other uploaded file is not downloaded, and the text keeps its link. Unsubmitted draft review comments are not read. The cause is Datalib's own implementation (besides the uploads, only those two endpoints are read). Nothing changes it.
-- **Avatar links are not stored exactly as sent.** A numeric `v=` parameter is removed from every `avatar_url`, so that a changed avatar version alone is not counted as a change. The `local_time` field of your own user record is moved to `self_identity_bookkeeping.volatile_payload`. The cause is Datalib's own implementation (deliberate).
-- **If the source is ever signed in as a second GitLab account, the rendered documents may treat the wrong account as "you".** The store keeps one `self_identity` row per account it has signed in as, and nothing removes a row. Render takes the row with the lowest id. The cause is Datalib's own implementation: an accidental limitation. A reset of the source clears it.
+- **Avatar links are not stored exactly as sent.** A numeric `v=` parameter is removed from every `avatar_url`, so that a changed avatar version alone is not counted as a change. The `local_time` field of your own user record is moved to `account_bookkeeping.volatile_payload`. The cause is Datalib's own implementation (deliberate).
 
 ### Reading the copy
 
@@ -2243,7 +2241,7 @@ One rendered document per merge request, with its description and its discussion
 
 The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`. `merge_requests` holds one row per merge request. Its notes are not in a table of their own. Each `discussions` row is one thread, and the thread's notes are in the row's `payload` under `notes`, joined to the merge request on `(project_full_path, mr_iid)`. Use `json_each(payload, '$.notes')` to read them one by one, and skip notes whose `system` is true to get what a person wrote.
 
-To tell "you" from others, use the `self_identity` row. Its `username` is the account that synced, and each note's `author.username` in the payload is its author.
+To tell "you" from others, use the `account` row. Its payload's `username` is the account that synced, and each note's `author.username` in the payload is its author.
 
 ## Gmail
 
@@ -2770,7 +2768,7 @@ file with a long history then fetches every revision.
 - Each Doc sits under its folders, named, from `My Drive` or its shared drive down. A Doc in several folders sits in the one with the lowest folder id and is filed under the others, and under each folder a shortcut to it is in. A Doc in no folder the account can see (most Docs shared with it) sits in the folder its shortcut is in.
 - No time series and no occurrences.
 - The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`, beside `blobs.sqlite`. `files` holds each file's Drive listing entry; `captures` one row per stored version; `capture_parts` points at the bytes (the native JSON, gzipped, the images, the exports) in `blobs.sqlite`; `comments` and `revisions` hang off a file by `file_id`.
-- **Google's own content is not in `entities.doltlite_db`.** It is a gzipped JSON blob in `blobs.sqlite`, found through `capture_parts` with `part = 'native:<file id>'`. The newest version is the capture with the highest `CAST(version AS INTEGER)`.
+- **Google's own content is not in `entities.doltlite_db`.** It is a gzipped JSON blob in `blobs.sqlite`, found through `capture_parts` with `name = 'native:<file id>'`. The newest version is the capture with the highest `CAST(version AS INTEGER)`.
 - "Me": a file's `owners`, `lastModifyingUser` or `sharingUser` entry with `"me": true` is the account; a comment's `author.me` likewise.
 
 ## Google Takeout
@@ -3425,7 +3423,7 @@ into Linear (`uploads.linear.app` links) are not copied.
   history entries; the rest are fetched separately. If that fetch
   fails, the issue is still stored as up to date, so later syncs do not
   try again until its `updatedAt` moves, and the problem row it left
-  (`record:issues:<issue id>`) is never cleared, even after a later
+  (`issues:<issue id>`) is never cleared, even after a later
   fetch succeeds. Cause: Datalib's own implementation.
 - **A first sync of a large workspace takes minutes, not hours.**
   Measured: 10,551 issues, 12,247 comments and 56,161 history entries

@@ -26,11 +26,11 @@ use datalib_sql::{sql, sql_id, Sql};
 /// each part inside its stored `.eml`. `DISTINCT` because several emails
 /// can edge to the same `.eml` blob.
 const EML_PROJECTION_SQL: &str = "
-    SELECT DISTINCT blob_id AS ref_id, blake3,
+    SELECT DISTINCT name AS ref_id, blake3,
            'message/rfc822' AS content_type,
            NULL AS upstream_name
-      FROM email_blobs INDEXED BY email_blobs_by_blob_id
-     WHERE blob_id IN ({placeholders}) AND blake3 IS NOT NULL";
+      FROM email_blobs INDEXED BY email_blobs_by_name
+     WHERE name IN ({placeholders}) AND blake3 IS NOT NULL";
 
 /// A page is the threads of a run of `thread_id`s: every account's
 /// emails under one id land in the same page.

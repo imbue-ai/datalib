@@ -565,6 +565,97 @@ pub(crate) async fn require_raw_shape(raw_db: &Path, source_type: &str) -> Resul
     datalib_store_meta::require(raw_db, step.as_deref(), meta.as_ref(), &want)
 }
 
+/// The raw tree a diff group reads, and the two commits it reads there.
+/// Both pinned commits hold this build's shape: the source's own tree, at
+/// the commits the config names. Otherwise a copy of the tree, made in a
+/// temporary directory that lives as long as this value, holding each
+/// pinned commit brought to this build's shape the way the prepare pass
+/// brings a head, since that pass never touches the commits before it.
+pub(crate) struct PinnedRaw {
+    pub tree: PathBuf,
+    pub from: String,
+    pub to: String,
+    _copy: Option<tempfile::TempDir>,
+}
+
+pub(crate) async fn pinned_raw(
+    tree: &Path,
+    source_type: &str,
+    from: &str,
+    to: &str,
+    scratch_in: &Path,
+) -> Result<PinnedRaw> {
+    let want = raw_shape(source_type).await?;
+    let db = entities_db(tree);
+    if shape_at(&db, from).await? == Some(want.clone()) && shape_at(&db, to).await? == Some(want) {
+        return Ok(PinnedRaw {
+            tree: tree.to_path_buf(),
+            from: from.to_string(),
+            to: to.to_string(),
+            _copy: None,
+        });
+    }
+    std::fs::create_dir_all(scratch_in)
+        .with_context(|| format!("make {}", scratch_in.display()))?;
+    let copy = tempfile::Builder::new()
+        .prefix(".pinned-")
+        .tempdir_in(scratch_in)
+        .context("a scratch directory for the pinned commits")?;
+    // The copy's last two folders are the tree's own, `<group>/<function>`:
+    // a blob store names its step by them, and a render links each blob
+    // under that step, so a link drawn from the copy names the source's
+    // tree, which holds the same bytes.
+    let step = tree
+        .parent()
+        .and_then(Path::file_name)
+        .zip(tree.file_name())
+        .with_context(|| format!("{} is not `<group>/<function>`", tree.display()))?;
+    let scratch = copy.path().join(step.0).join(step.1);
+    copy_tree(tree, &scratch)?;
+    let mut migrated = Vec::new();
+    for commit in [from, to] {
+        datalib_etl::doltlite_raw::rewind_copy_to(&entities_db(&scratch), commit).await?;
+        crate::dispatch::migrate(source_type, &scratch)
+            .await
+            .with_context(|| format!("bring commit {commit} to this build's shape"))?;
+        let head = datalib_etl::doltlite_raw::head_commit_at_path(&entities_db(&scratch))
+            .await?
+            .with_context(|| format!("the copy at {commit} has no commit"))?;
+        migrated.push(head);
+    }
+    let [from, to] = <[String; 2]>::try_from(migrated).expect("two commits");
+    Ok(PinnedRaw {
+        tree: scratch,
+        from,
+        to,
+        _copy: Some(copy),
+    })
+}
+
+async fn shape_at(db: &Path, commit: &str) -> Result<Option<datalib_store_meta::Shape>> {
+    let reader = datalib_etl::doltlite_raw::open_reader(db, Some(commit))
+        .await?
+        .with_context(|| format!("{} holds no table at {commit}", db.display()))?;
+    let meta = datalib_store_meta::read(reader.pool()).await;
+    reader.close().await;
+    Ok(meta?.map(|m| m.shape()))
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    std::fs::create_dir_all(to).with_context(|| format!("make {}", to.display()))?;
+    for entry in std::fs::read_dir(from).with_context(|| format!("list {}", from.display()))? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target)
+                .with_context(|| format!("copy {}", entry.path().display()))?;
+        }
+    }
+    Ok(())
+}
+
 /// The source's own migration, then its older problems named, then the
 /// keys of what it holds.
 async fn bring_raw_store_up_to_date(source_type: &str, group: &str, tree: &Path) -> Result<()> {

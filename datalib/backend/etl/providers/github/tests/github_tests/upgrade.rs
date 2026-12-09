@@ -9,9 +9,9 @@
 use datalib_etl::bulk::bulk_upsert;
 use datalib_etl::doltlite_raw::{self as dr, WirePayloadRow as _};
 use datalib_etl_github::ingest::schema_raw::{
-    full_ddl, pr_pk, IssueCommentRow, PrReviewCommentRow, PrReviewRow, PullRequestRow,
-    SelfIdentityRow, ATTACHMENTS, ISSUE_COMMENTS_BY_PR_INDEX_DDL, LADDER,
-    PR_REVIEWS_BY_PR_INDEX_DDL, PR_REVIEW_COMMENTS_BY_PR_INDEX_DDL, REMOTE_MEDIA,
+    full_ddl, pr_pk, IssueCommentRow, PrReviewCommentRow, PrReviewRow, PullRequestRow, ATTACHMENTS,
+    ISSUE_COMMENTS_BY_PR_INDEX_DDL, LADDER, PR_REVIEWS_BY_PR_INDEX_DDL,
+    PR_REVIEW_COMMENTS_BY_PR_INDEX_DDL, REMOTE_MEDIA,
 };
 use datalib_etl_github::ingest::{db_path_for, RawDb};
 use datalib_etl_web::owed;
@@ -47,7 +47,9 @@ async fn a_store_from_before_the_listing_opens_holding_what_it_had() {
     let path = db_path_for(d.path());
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let mut ddl = vec![
-        SelfIdentityRow::ddl(),
+        "CREATE TABLE IF NOT EXISTS self_identity (id TEXT PRIMARY KEY, payload TEXT NULL, \
+         login TEXT NULL, html_url TEXT NULL)"
+            .to_string(),
         PullRequestRow::ddl(),
         PULL_REQUESTS_BY_REPO_INDEX_DDL.to_string(),
         IssueCommentRow::ddl(),
@@ -277,7 +279,7 @@ async fn a_store_opens_with_the_images_its_pull_requests_load_listed() {
     assert_eq!(
         strings(
             db.pool(),
-            test_sql!("SELECT pull_request_id || ' ' || url FROM github_attachments")
+            test_sql!("SELECT owner_id || ' ' || name FROM github_attachments")
         )
         .await,
         [format!("{pr} {upload}")]
@@ -285,7 +287,7 @@ async fn a_store_opens_with_the_images_its_pull_requests_load_listed() {
     assert_eq!(
         strings(
             db.pool(),
-            test_sql!("SELECT pull_request_id || ' ' || url FROM github_remote_media")
+            test_sql!("SELECT owner_id || ' ' || name FROM github_remote_media")
         )
         .await,
         [format!("{pr} https://cdn.example/bridge.png")]

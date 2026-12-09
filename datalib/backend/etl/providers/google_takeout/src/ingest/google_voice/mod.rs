@@ -241,8 +241,8 @@ pub async fn ingest(
             found.now(),
             |owning, ref_id, blake3| VoiceAttachmentRow {
                 id: VoiceAttachmentRow::pk_recipe(owning, ref_id),
-                message_id: owning.to_string(),
-                ref_name: ref_id.to_string(),
+                owner_id: owning.to_string(),
+                name: ref_id.to_string(),
                 blake3: blake3.map(str::to_string),
             },
         )

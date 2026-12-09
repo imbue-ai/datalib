@@ -71,7 +71,7 @@ playback tape, is the same every time) and reads every answer;
 
 ## What one run does
 
-1. **The account.** `get_account_info`, stored as `account` row `me`
+1. **The account.** `get_account_info`, stored as the `account` row
    only when it changed: its `current_time` goes to the sidecar, and its
    `sign_out_url` is never stored.
 2. **The listing.** `search_meetings` with `from_date` (`since`, or
@@ -130,7 +130,7 @@ development has the old ids.
 
 | table | keyed by | payload |
 |---|---|---|
-| `account` | always `me` | `get_account_info`'s JSON, less `sign_out_url`; `current_time` in the sidecar |
+| `account` | its `email` | `get_account_info`'s JSON, less `sign_out_url`; `current_time` in the sidecar |
 | `meetings` | the meeting's id | `{"meeting": "<meeting …>…</meeting>"}`, verbatim |
 | `transcripts` | the meeting's id | `{"pages": [...]}`, every page as answered |
 

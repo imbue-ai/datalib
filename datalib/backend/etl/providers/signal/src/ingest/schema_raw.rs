@@ -1,5 +1,6 @@
 //! Raw-store schema for the Signal provider.
 
+use datalib_etl::account::{self, AccountRow};
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
 use datalib_etl::read_marks::ReadMarkRow;
@@ -9,19 +10,12 @@ use datalib_sql::{sql, sql_id, Sql};
 /// Names of the entity tables, in the order they should be iterated
 /// for full-table operations (truncate, full-DDL composition, etc.).
 pub const DATA_TABLES: &[&str] = &[
-    "account",
+    account::TABLE,
     "recipients",
     "chats",
     "chat_items",
     "chat_item_attachments",
 ];
-
-/// `account` — exactly one row holding the Signal account proto frame.
-#[derive(Debug, Clone, WirePayloadRow)]
-#[wire_payload_row(table = "account")]
-pub struct AccountRow {
-    pub id_and_payload: WirePayload,
-}
 
 /// `recipients` — one row per Signal recipient (peer / group), keyed by
 /// [`keys::recipient_key`](super::keys::recipient_key). The payload is
@@ -60,15 +54,14 @@ pub struct ChatItemRow {
 pub const CHAT_ITEMS_BY_CHAT_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS chat_items_by_chat ON chat_items(chat_id, date_sent)";
 
-/// `chat_item_attachments` — the universal CAS-edge shape between one chat
-/// item's attachment slot and a `cas_objects` blob. `ref_id` is Signal's
-/// `media_name`, indexed for the skip-check.
+/// `chat_item_attachments` — one attachment slot of a chat item:
+/// `owner_id` is the `chat_items.id`, `name` Signal's `media_name`.
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "chat_item_attachments")]
 pub struct ChatItemAttachmentRow {
     pub id: String,
-    pub chat_item_id: String,
-    pub ref_id: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 

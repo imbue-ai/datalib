@@ -289,7 +289,7 @@ async fn a_crafted_pdf_is_refused_before_it_costs_what_it_asks_for() {
             most / MIB
         );
         let keys: Vec<&str> = problems.iter().map(|(key, _)| key.as_str()).collect();
-        assert_eq!(keys, [format!("record:pdf_paths:{name}")], "{name}");
+        assert_eq!(keys, [format!("pdf_paths:{name}")], "{name}");
         assert!(
             problems[0].1.contains("so the file was not read"),
             "{name}: {}",

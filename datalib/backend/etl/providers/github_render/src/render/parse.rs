@@ -72,7 +72,9 @@ async fn read_everything(
 )> {
     let pin = db.pin().expect("open_reader returns a pinned handle");
     let raw = LoadedRaw {
-        self_identity: db.load_self_identity().await?,
+        account: datalib_etl::account::load(db.pool())
+            .await?
+            .map(|(_, me)| me),
         pull_requests: db.load_pull_requests().await?,
         issue_comments: db.load_children("issue_comments").await?,
         pr_reviews: db.load_children("pr_reviews").await?,
@@ -107,7 +109,7 @@ fn pr_pk(repo: &str, num: u32) -> String {
 
 pub fn parse_loaded(source_id: &str, raw: LoadedRaw) -> Parsed {
     let mut out = Parsed {
-        account: raw.self_identity.as_ref().and_then(|me| {
+        account: raw.account.as_ref().and_then(|me| {
             Some(Account {
                 handle: Handle::github(&opt_str(me, "login")?)?,
                 name: opt_str(me, "name"),

@@ -6,17 +6,18 @@
 //! cursor.
 
 use anyhow::Result;
-use datalib_etl::blob_cas::BlobBundle;
+use datalib_etl::blob_cas::{BlobBundle, CasEdgeRow as _};
 use datalib_etl::progress::Progress;
 use datalib_etl_chat_common::render::{ChatRenderer, RenderUnits};
 use datalib_etl_chat_common::TextFormat;
 use datalib_etl_chat_common::{render_batched_at, NormalizedChat};
 use datalib_etl_chat_common::{RenderProfile, RenderSummary as ChatSummary};
 use datalib_etl_render::grid_index::RenderedDocument;
+use datalib_etl_signal::ingest::schema_raw::ChatItemAttachmentRow;
 use datalib_schema::providers::Provider;
 
 use super::normalize::{to_chats, Unrendered};
-use super::parse::{ParsedSignal, ATTACHMENTS_PROJECTION_SQL};
+use super::parse::ParsedSignal;
 
 /// Bump when Signal's own contribution to the rendered output changes.
 /// The shared layout has its own number — see
@@ -118,7 +119,7 @@ pub fn render_all(
     match &parsed.blobs_at {
         Some(at) => render_batched_at(
             at,
-            &|_: &NormalizedChat| ATTACHMENTS_PROJECTION_SQL,
+            &|_: &NormalizedChat| ChatItemAttachmentRow::BLOB_PROJECTION,
             &mut renderer,
             &chats,
             blob_bytes,

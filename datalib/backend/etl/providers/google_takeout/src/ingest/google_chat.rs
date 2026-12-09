@@ -225,8 +225,8 @@ pub async fn ingest(
         found.now(),
         |owning, ref_id, blake3| ChatAttachmentRow {
             id: ChatAttachmentRow::pk_recipe(owning, ref_id),
-            message_id: owning.to_string(),
-            attachment: ref_id.to_string(),
+            owner_id: owning.to_string(),
+            name: ref_id.to_string(),
             blake3: blake3.map(str::to_string),
         },
     )
@@ -356,8 +356,8 @@ async fn retry_unfetched_attachments(
 ) -> Result<()> {
     let unfetched: Vec<(String, String, String)> = sql!(
         "google_takeout.list_chat_attachments_unfetched",
-        "SELECT a.message_id, a.attachment, m.group_id \
-         FROM chat_attachments a JOIN chat_messages m ON m.id = a.message_id \
+        "SELECT a.owner_id, a.name, m.group_id \
+         FROM chat_attachments a JOIN chat_messages m ON m.id = a.owner_id \
          WHERE a.blake3 IS NULL"
     )
     .query_as()

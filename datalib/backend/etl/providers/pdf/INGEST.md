@@ -29,7 +29,7 @@ A scan truncates `pdf_paths` once the walk is done and rebuilds it, so
 deletions fall out; content already in `pdf_documents` is not
 identified again. A file over `max_bytes` is there and not read, so it
 keeps the path row the last scan wrote, if one did, and is a
-`record:files:<path>` warning until it is read. Once the paths are rebuilt
+`files:<path>` warning until it is read. Once the paths are rebuilt
 after a clean walk, a document no path names goes with its bookkeeping
 (`documents_removed`); a file moved within the tree is named at its new
 path by then and keeps its document.
@@ -49,14 +49,14 @@ The scan goes on, and what it could not do is a `problems` row:
 - **A walk error** (an entry the walk could not read) leaves a
   `listing:files` row, and **that scan does not truncate `pdf_paths`**:
   what it saw is upserted over what was there and nothing falls out.
-  **A file that would not open** is `record:pdf_paths:<path>`; it keeps its
+  **A file that would not open** is `pdf_paths:<path>`; it keeps its
   path row and prevents no other deletion. These are the rules of
   [`file_changes_scan`](../../files/README.md#answering-did-it-change-for-a-file-backed-source).
   The next clean walk truncates as usual and clears the listing row
   (`a_walk_with_errors_drops_no_path`); a file's row goes the scan that
   opens it.
 - **A document that would not identify** is
-  `record:pdf_paths:<path>`, with what the parser said. It is retried
+  `pdf_paths:<path>`, with what the parser said. It is retried
   every scan (above), and the scan that identifies it clears the row; a
   scan that cannot see it (under an entry its walk could not read) keeps
   it.
@@ -93,7 +93,7 @@ and no limit and inflates fonts, CMaps and forms without one. So
 [`src/ingest/expansion.rs`](src/ingest/expansion.rs) measures a file before
 either parser reads it: `identify` here and `convert` in render, which also
 catches a document identified by an earlier build. Past a limit, the file is
-refused and is a `record:pdf_paths:<path>` problem saying why; the rest of the
+refused and is a `pdf_paths:<path>` problem saying why; the rest of the
 tree syncs. It is measured again each scan, like any file that did not identify.
 
 | what is measured | limit | why that much |

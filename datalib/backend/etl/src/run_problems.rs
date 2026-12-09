@@ -329,7 +329,10 @@ impl RunProblems {
 
     /// This run tried every record of `table`, so a row of an earlier
     /// run that is not among this run's failures is one that fetched.
-    /// A stopped run did not try them all, and clears none.
+    /// A stopped run did not try them all, and clears none. Every row
+    /// keyed `<table>:` is cleared, a fetch attempt's included, so a
+    /// table's records are reported here or through
+    /// `record_object_attempt`, never both.
     pub fn records_tried_all(&self, table: &str) {
         self.changed()
             .records
@@ -726,10 +729,7 @@ mod tests {
         .await;
         assert_eq!(
             keys(&pool).await,
-            [
-                "record:contacts:/dav/worf.vcf",
-                "record:media_files:holodeck/b.mp4"
-            ]
+            ["contacts:/dav/worf.vcf", "media_files:holodeck/b.mp4"]
         );
 
         // A stopped run did not try them all.
@@ -739,7 +739,7 @@ mod tests {
         assert_eq!(keys(&pool).await.len(), 2);
 
         run(&pool, |p| p.records_tried_all("media_files")).await;
-        assert_eq!(keys(&pool).await, ["record:contacts:/dav/worf.vcf"]);
+        assert_eq!(keys(&pool).await, ["contacts:/dav/worf.vcf"]);
         pool.close().await;
     }
 
@@ -768,12 +768,12 @@ mod tests {
             rows,
             [
                 (
-                    "record:gmail_messages:1a0b".to_string(),
+                    "gmail_messages:1a0b".to_string(),
                     Severity::Error.as_str().to_string(),
                     "HTTP 404".to_string()
                 ),
                 (
-                    "record:gmail_messages:1a0c".to_string(),
+                    "gmail_messages:1a0c".to_string(),
                     Severity::Error.as_str().to_string(),
                     "HTTP 500".to_string()
                 ),

@@ -215,8 +215,8 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
     acc.flush(db.pool(), db.cas(), &now, |owning, ref_id, blake3| {
         SmsAttachmentRow {
             id: SmsAttachmentRow::pk_recipe(owning, ref_id),
-            message_id: owning.to_string(),
-            ref_name: ref_id.to_string(),
+            owner_id: owning.to_string(),
+            name: ref_id.to_string(),
             blake3: blake3.map(str::to_string),
         }
     })

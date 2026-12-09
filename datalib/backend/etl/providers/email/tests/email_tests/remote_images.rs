@@ -263,7 +263,7 @@ async fn an_image_the_retired_proxy_kept_is_taken_from_its_copy() {
 
     let db = RawDb::open(&db_path).await.unwrap();
     let blake3: Option<String> =
-        datalib_sql::test_sql!("SELECT blake3 FROM email_remote_media WHERE url = ?")
+        datalib_sql::test_sql!("SELECT blake3 FROM email_remote_media WHERE name = ?")
             .query_scalar()
             .bind(&written)
             .fetch_one(db.pool())
@@ -315,7 +315,7 @@ async fn a_kept_row_whose_file_is_gone_is_fetched_from_its_host() {
 
     let db = RawDb::open(&db_path).await.unwrap();
     let blake3: Option<String> =
-        datalib_sql::test_sql!("SELECT blake3 FROM email_remote_media WHERE url = ?")
+        datalib_sql::test_sql!("SELECT blake3 FROM email_remote_media WHERE name = ?")
             .query_scalar()
             .bind(&shield)
             .fetch_one(db.pool())

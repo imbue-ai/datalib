@@ -137,7 +137,7 @@ the two tables this provider authors; they sit in the same store as the
 mirrored tables and survive the engine's per-run drop because they are
 named in `MirrorOptions::sidecar_tables`.
 
-`wa_media_files.relative_path` is anchored at the backup root, with the
+`wa_media_files.name` is anchored at the backup root, with the
 `Media/` prefix, because that is exactly how `message_media.file_path`
 spells it and the join is the only thing linking a message to its bytes.
 The table is an edge of the blob store's, one row per path (rung 1 of
@@ -158,8 +158,8 @@ and every run tries them again:
 | msgstore decrypts to a database with no table in it | `phase:source` | every mirrored table, which a refill from nothing would have emptied (the engine's refusal: [lightroom/INGEST.md](../lightroom/INGEST.md#a-source-with-nothing-in-it-is-refused)) |
 | `wa.db` will not decrypt or read | `phase:wa.db contacts` | the stored `wa_db_contacts` |
 | part of `Media/` will not list | `listing:media` | the whole registry: it is not dropped and refilled that run, since a file the walk could not see is not gone |
-| a media file will not open to be hashed | `record:media:<path under Media/>` | its registry row; the refill goes on for every other file |
-| a media file's bytes will not read | `record:wa_media_files:<relative_path>` | its registry row, so the message names the file and says it is not fetched |
+| a media file will not open to be hashed | `media:<path under Media/>` | its registry row; the refill goes on for every other file |
+| a media file's bytes will not read | `wa_media_files:<relative_path>` | its registry row, so the message names the file and says it is not fetched |
 
 A backup folder can be made by anyone (`etl/files/README.md` § "An
 export can be made by anyone"), so no symbolic link below the folder a
@@ -172,7 +172,7 @@ with `Media/` not walked, one at `wa.db` is `phase:wa.db contacts`, and
 one at msgstore fails the step.
 
 A run reads again every file whose bytes the CAS lacks, so the
-`record:` rows are replaced whole each run that walks `Media/`; a run
+`<table>:<id>` rows are replaced whole each run that walks `Media/`; a run
 without `Media/` leaves them as they were.
 
 ## What render does with it

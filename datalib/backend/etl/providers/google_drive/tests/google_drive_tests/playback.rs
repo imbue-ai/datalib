@@ -63,7 +63,7 @@ async fn scalar(db: &RawDb, sql: Sql) -> i64 {
 }
 
 async fn parts_of(db: &RawDb, capture: &str) -> Vec<(String, Option<String>)> {
-    test_sql!("SELECT part, blake3 FROM capture_parts WHERE capture_id = ? ORDER BY part")
+    test_sql!("SELECT name, blake3 FROM capture_parts WHERE owner_id = ? ORDER BY name")
         .query_as()
         .bind(capture)
         .fetch_all(db.pool())
@@ -976,7 +976,7 @@ async fn an_image_is_stored_with_the_type_its_response_names() {
 
     let db = open(&store).await;
     let blake3: String =
-        test_sql!("SELECT blake3 FROM capture_parts WHERE capture_id = ? AND part LIKE 'image:%'")
+        test_sql!("SELECT blake3 FROM capture_parts WHERE owner_id = ? AND name LIKE 'image:%'")
             .query_scalar()
             .bind(format!("{DECK}#30"))
             .fetch_one(db.pool())
@@ -1090,7 +1090,7 @@ async fn exports_follow_each_kinds_list() {
 
     let db = open(&store).await;
     let exports: Vec<String> =
-        test_sql!("SELECT id FROM capture_parts WHERE part LIKE 'export:%' ORDER BY id")
+        test_sql!("SELECT id FROM capture_parts WHERE name LIKE 'export:%' ORDER BY id")
             .query_scalar()
             .fetch_all(db.pool())
             .await
@@ -1122,7 +1122,7 @@ async fn the_default_keeps_the_json_and_fetches_no_odf() {
     assert_eq!(
         scalar(
             &db,
-            test_sql!("SELECT COUNT(*) FROM capture_parts WHERE part LIKE 'export:%'")
+            test_sql!("SELECT COUNT(*) FROM capture_parts WHERE name LIKE 'export:%'")
         )
         .await,
         0
@@ -1134,7 +1134,7 @@ async fn the_default_keeps_the_json_and_fetches_no_odf() {
     assert_eq!(
         scalar(
             &db,
-            test_sql!("SELECT COUNT(*) FROM capture_parts WHERE part LIKE 'native:%'")
+            test_sql!("SELECT COUNT(*) FROM capture_parts WHERE name LIKE 'native:%'")
         )
         .await,
         3
@@ -1187,7 +1187,7 @@ async fn each_parts_key_answers_its_own_files_bytes() {
         &store,
         "capture_parts",
         test_sql!(
-            "SELECT id, part, blake3 FROM capture_parts WHERE blake3 IS NOT NULL ORDER BY id"
+            "SELECT id, name, blake3 FROM capture_parts WHERE blake3 IS NOT NULL ORDER BY id"
         ),
     )
     .await;
@@ -1210,7 +1210,7 @@ async fn each_parts_key_answers_its_own_files_bytes() {
         &store,
         "revision_exports",
         test_sql!(
-            "SELECT id, part, blake3 FROM revision_exports WHERE blake3 IS NOT NULL ORDER BY id"
+            "SELECT id, name, blake3 FROM revision_exports WHERE blake3 IS NOT NULL ORDER BY id"
         ),
     )
     .await;

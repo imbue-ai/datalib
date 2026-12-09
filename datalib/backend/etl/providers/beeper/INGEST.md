@@ -120,7 +120,7 @@ again.
 | the data directory, which will not list | `phase:megabridge` |
 | a `megabridge.db` that will not read | `phase:megabridge local-<bridge>`; its earlier rows stay |
 | `media/` entries that will not list | `phase:media` |
-| a cached file that will not read | `record:beeper_media_files:<path>` |
+| a cached file that will not read | `beeper_media_files:<path>` |
 
 ## Three Beeper runtimes, two covered
 

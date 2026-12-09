@@ -39,7 +39,7 @@ use datalib_etl_web::owed::{self, Fetcher, Listed, Loop};
 use serde::Serialize;
 use serde_json::json;
 
-pub use db::{db_path_for, AttachmentRow, RawDb};
+pub use db::{db_path_for, RawDb};
 pub use official::{NotionOfficialClient, NotionOfficialError};
 
 use fetchers::{
@@ -373,7 +373,7 @@ impl Ctx<'_> {
     async fn account(&self) -> Result<()> {
         match self.client.get_user("me").await {
             Ok(me) => {
-                self.db.store_self_identity(&me).await?;
+                self.db.store_account(&me, self.found.now()).await?;
                 self.wrote(1).await;
             }
             Err(e) if e.ends_the_run() => return Err(run_over(e)),

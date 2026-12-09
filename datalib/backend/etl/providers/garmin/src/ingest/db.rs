@@ -250,31 +250,21 @@ impl RawDb {
         wellness_files: bool,
         now: &IsoOffsetTimestamp,
     ) -> Result<()> {
-        for (on, table, owner, what) in [
-            (
-                activity_files,
-                "garmin_activity_files",
-                "activity_id",
-                "activity",
-            ),
-            (
-                wellness_files,
-                "garmin_wellness_files",
-                "calendar_date",
-                "day",
-            ),
+        for (on, table, what) in [
+            (activity_files, "garmin_activity_files", "activity"),
+            (wellness_files, "garmin_wellness_files", "day"),
         ] {
             let marker = format!("{REPAIRED_PREFIX}{table}");
             if !on || self.kept(&marker).await?.is_some() {
                 continue;
             }
-            // Audited: `table` and `owner` are literals from the list above.
+            // Audited: `table` is a literal from the list above.
             let ids: Vec<String> = Sql::dynamic(
                 sql_id!("garmin.find_file_edges_sharing_blake3"),
                 format!(
                     "SELECT id FROM {table} WHERE blake3 IN \
                  (SELECT blake3 FROM {table} WHERE blake3 IS NOT NULL \
-                  GROUP BY blake3 HAVING COUNT(DISTINCT {owner}) > 1) ORDER BY id"
+                  GROUP BY blake3 HAVING COUNT(DISTINCT owner_id) > 1) ORDER BY id"
                 ),
             )
             .query_scalar()

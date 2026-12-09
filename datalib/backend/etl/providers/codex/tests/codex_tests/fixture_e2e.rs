@@ -87,7 +87,7 @@ async fn the_tng_fixture_ingests_and_renders() {
     let png = datalib_etl::blob_cas::blake3_hex(b"\x89PNG\r\n\x1a\n");
     let gif = datalib_etl::blob_cas::blake3_hex(b"GIF89a");
     let blob_of: std::collections::HashMap<String, String> =
-        test_sql!("SELECT ref_id, blake3 FROM record_blobs")
+        test_sql!("SELECT name, blake3 FROM record_blobs")
             .query_as()
             .fetch_all(pool)
             .await
@@ -95,8 +95,8 @@ async fn the_tng_fixture_ingests_and_renders() {
             .into_iter()
             .collect();
     let edges: Vec<(String, String, String)> = test_sql!(
-        "SELECT transcript_id, substr(ref_id, instr(ref_id, '/') + 1), blake3 \
-         FROM record_blobs ORDER BY transcript_id, ref_id"
+        "SELECT owner_id, substr(name, instr(name, '/') + 1), blake3 \
+         FROM record_blobs ORDER BY owner_id, name"
     )
     .query_as()
     .fetch_all(pool)

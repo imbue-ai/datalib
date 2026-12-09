@@ -404,8 +404,8 @@ impl Msgstore {
             "SELECT m.message_row_id, m.file_path, m.mime_type, m.file_size, \
                     m.media_caption, m.media_name, f.blake3 \
                FROM message_media m \
-               LEFT JOIN wa_media_files f INDEXED BY wa_media_files_by_relative_path \
-                 ON f.relative_path = m.file_path \
+               LEFT JOIN wa_media_files f INDEXED BY wa_media_files_by_name \
+                 ON f.name = m.file_path \
               WHERE m.message_row_id IN (SELECT value FROM json_each(?1)) \
               ORDER BY m.message_row_id"
         )

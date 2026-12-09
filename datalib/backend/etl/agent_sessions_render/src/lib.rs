@@ -37,7 +37,7 @@ pub const TRANSCRIPT_RENDER_UNITS_SQL: &str = "
           FROM dolt_diff_transcripts
          WHERE from_ref = ?1 AND to_ref = 'HEAD' AND diff_type != 'unchanged'
         UNION
-        SELECT coalesce(to_transcript_id, from_transcript_id)
+        SELECT coalesce(to_owner_id, from_owner_id)
           FROM dolt_diff_record_blobs
          WHERE from_ref = ?1 AND to_ref = 'HEAD' AND diff_type != 'unchanged'
     )

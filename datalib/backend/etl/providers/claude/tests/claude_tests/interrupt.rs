@@ -476,8 +476,8 @@ async fn cowork_tasks_follow_the_listing() {
     );
     let db = later.open(&store).await.unwrap();
     let pictures: Vec<(String, bool)> = test_sql!(
-        "SELECT conversation_uuid, blake3 IS NOT NULL FROM claude_attachments \
-         WHERE conversation_uuid LIKE 'cse_%'"
+        "SELECT owner_id, blake3 IS NOT NULL FROM claude_attachments \
+         WHERE owner_id LIKE 'cse_%'"
     )
     .query_as()
     .fetch_all(db.pool())

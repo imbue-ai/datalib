@@ -101,7 +101,7 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
         .execute(&pool)
         .await
         .unwrap();
-    test_sql!("INSERT INTO notion_attachments (id, page_id, ref_id, blake3) VALUES (?, ?, ?, ?)")
+    test_sql!("INSERT INTO notion_attachments (id, owner_id, name, blake3) VALUES (?, ?, ?, ?)")
         .query()
         .bind(&edge_a)
         .bind(BRIDGE)
@@ -110,7 +110,7 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
         .execute(&pool)
         .await
         .unwrap();
-    test_sql!("INSERT INTO notion_attachments (id, page_id, ref_id) VALUES (?, ?, ?)")
+    test_sql!("INSERT INTO notion_attachments (id, owner_id, name) VALUES (?, ?, ?)")
         .query()
         .bind(&edge_b)
         .bind(BRIDGE)
@@ -298,7 +298,9 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
     assert_eq!(
         strings(
             pool,
-            test_sql!("SELECT page_id || ' ' || url FROM notion_remote_media WHERE blake3 IS NULL")
+            test_sql!(
+                "SELECT owner_id || ' ' || name FROM notion_remote_media WHERE blake3 IS NULL"
+            )
         )
         .await,
         [format!("{BRIDGE} https://cdn.example/viewscreen.png")],

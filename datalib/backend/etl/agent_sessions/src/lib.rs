@@ -23,10 +23,7 @@ use datalib_etl_files::file_changes_scan;
 use datalib_etl_files::file_checkpoint;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
 
-pub use blobs::{
-    move_stored_images, ImageRung, MovedImages, RecordBlobRow, SessionBlob,
-    RECORD_BLOBS_PROJECTION, REF_KEY,
-};
+pub use blobs::{move_stored_images, ImageRung, MovedImages, RecordBlobRow, SessionBlob, REF_KEY};
 pub use remote_media::{RecordRemoteMediaRow, TranscriptMedia, REMOTE_MEDIA};
 
 /// The two tables every agent-session raw store keeps: `transcripts`,

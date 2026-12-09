@@ -21,14 +21,6 @@ use datalib_etl_chatgpt::ingest::image_asset_file_id;
 use datalib_etl_chatgpt::ingest::schema_raw::ConversationAttachmentRow;
 use datalib_sql::sql;
 
-/// SQL projection that maps a ChatGPT `file_id` to its CAS blake3.
-/// Render reads a batch of conversations' bytes through it.
-pub(crate) const ATTACHMENTS_PROJECTION_SQL: &str = "
-    SELECT file_id AS ref_id, blake3,
-           NULL AS content_type, NULL AS upstream_name
-      FROM chatgpt_attachments INDEXED BY chatgpt_attachments_by_file_id
-     WHERE file_id IN ({placeholders}) AND blake3 IS NOT NULL";
-
 #[derive(Debug, Clone)]
 pub struct OAAccountRow {
     pub account_id: String,
@@ -554,9 +546,9 @@ async fn parse_open(
     let pool = reader.pool().clone();
     let pin = reader.pin().clone();
 
-    // Load `me` + `conversations` payloads (filtered if Phase 1
+    // Load the account and the conversations (filtered if Phase 1
     // narrowed the set).
-    let (me_row_id, me) = load_me_payload(&pool).await?;
+    let (account_id, account) = datalib_etl::account::load(&pool).await?.unzip();
     let mut unparsed: Vec<Unparsed> = Vec::new();
     let all_convs = load_conversations(&pool, &mut unparsed).await?;
     let scan = scan_diff(&pool, range, &pin).await?;
@@ -570,7 +562,7 @@ async fn parse_open(
     };
 
     let raw = LoadedRaw {
-        me,
+        account,
         conversations: filtered,
     };
 
@@ -591,9 +583,9 @@ async fn parse_open(
         .map(|conv| collect_attachment_ref_ids(&conv.upstream_payload))
         .collect();
     for (conv, refs) in parsed.conversations.iter_mut().zip(&refs_by_conv) {
-        // Every page's account column comes off the one `me` row.
-        if let Some(me_id) = &me_row_id {
-            conv.inputs.read("me", me_id);
+        // Every page's account column comes off the account row.
+        if let Some(id) = &account_id {
+            conv.inputs.read(datalib_etl::account::TABLE, id);
         }
         for file_id in refs {
             conv.inputs.read(
@@ -650,24 +642,6 @@ fn collect_attachment_ref_ids(payload: &Value) -> Vec<String> {
         }
     }
     out
-}
-
-/// The `me` row's primary key and payload, or neither.
-async fn load_me_payload(pool: &SqlitePool) -> Result<(Option<String>, Option<Value>)> {
-    let row = sql!(
-        "chatgpt_render.read_me",
-        "SELECT id, json(payload) AS payload FROM me ORDER BY id LIMIT 1"
-    )
-    .query()
-    .fetch_optional(pool)
-    .await
-    .context("select me")?;
-    let Some(row) = row else {
-        return Ok((None, None));
-    };
-    let id: Option<String> = row.try_get("id").context("me id")?;
-    let s: Option<String> = row.try_get("payload").context("me payload")?;
-    Ok((id, s.and_then(|t| serde_json::from_str::<Value>(&t).ok())))
 }
 
 async fn load_conversations(
@@ -733,7 +707,7 @@ async fn scan_diff(
                       FROM dolt_diff_conversations
                      WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                     UNION
-                    SELECT coalesce(to_conversation_id, from_conversation_id)
+                    SELECT coalesce(to_owner_id, from_owner_id)
                       FROM dolt_diff_chatgpt_attachments
                      WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                 )
@@ -753,7 +727,7 @@ async fn scan_diff(
 /// the doltlite DB.
 pub fn parse_loaded(raw: LoadedRaw) -> ParsedChatGPTApi {
     let mut out = ParsedChatGPTApi::default();
-    let account_id = if let Some(me) = raw.me.as_ref() {
+    let account_id = if let Some(me) = raw.account.as_ref() {
         let id_opt = me.get("id").and_then(Value::as_str).map(String::from);
         if let Some(id) = id_opt.clone() {
             out.accounts.push(OAAccountRow {

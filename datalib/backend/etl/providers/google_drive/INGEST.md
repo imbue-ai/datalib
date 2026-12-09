@@ -253,8 +253,8 @@ DL=bazel-bin/third-party/doltlite/doltlite
 # Each file's versions, newest first, and what each capture holds
 $DL -readonly entities.doltlite_db "
   SELECT c.file_id, c.version, c.modified_time,
-         (SELECT group_concat(p.part, ' ') FROM capture_parts p
-           WHERE p.capture_id = c.id AND p.part NOT LIKE 'image:%') AS parts
+         (SELECT group_concat(p.name, ' ') FROM capture_parts p
+           WHERE p.owner_id = c.id AND p.name NOT LIKE 'image:%') AS parts
   FROM captures c ORDER BY c.file_id, CAST(c.version AS INTEGER) DESC"
 # Files by kind and name
 $DL -readonly entities.doltlite_db "

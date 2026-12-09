@@ -2,7 +2,7 @@
 //! its secrets dropped and its volatile fields split into the sidecar.
 
 use anyhow::{Context, Result};
-use datalib_etl::bulk::{bulk_upsert_first_seen_in_tx, bulk_upsert_in_tx};
+use datalib_etl::bulk::bulk_upsert_in_tx;
 use datalib_etl::doltlite_raw::{self as dr};
 use datalib_time::IsoOffsetTimestamp;
 use serde_json::Value;
@@ -14,15 +14,17 @@ pub use datalib_etl::doltlite_raw::db_path_for;
 
 datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl(), LADDER);
 
-/// How a write stamps the sidecar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Stamp {
-    /// The record changed: stamp the fetch.
-    Fetched,
-    /// A record every run asks for whether or not it changed (the
-    /// account): stamp the first time only, so an unchanged one commits
-    /// nothing.
-    FirstSeen,
+/// `get_account_info`'s answer, as the account.
+pub async fn write_account(
+    tx: &mut Transaction<'_, Sqlite>,
+    record: &Value,
+    now: &IsoOffsetTimestamp,
+) -> Result<()> {
+    let (base, volatile) = dr::split_volatile(&canonical(ACCOUNT, record), ACCOUNT.volatile);
+    let email = base["email"]
+        .as_str()
+        .context("get_account_info names no email")?;
+    datalib_etl::account::write(tx, email, &base, volatile.as_ref(), now).await
 }
 
 /// `record` without the fields `kind` never keeps.
@@ -36,11 +38,11 @@ pub fn canonical(kind: Kind, record: &Value) -> Value {
     record
 }
 
-/// Writes `(id, record)` pairs into `T`'s table in `tx`.
+/// Writes `(id, record)` pairs, each fetched now, into `T`'s table in
+/// `tx`.
 pub async fn write<T: Table>(
     tx: &mut Transaction<'_, Sqlite>,
     records: &[(String, Value)],
-    stamp: Stamp,
     now: &IsoOffsetTimestamp,
 ) -> Result<usize> {
     let kind = T::KIND;
@@ -55,10 +57,7 @@ pub async fn write<T: Table>(
         }
         rows.push(Row::new(id.clone(), payload));
     }
-    match stamp {
-        Stamp::Fetched => bulk_upsert_in_tx(tx, &rows, now).await?,
-        Stamp::FirstSeen => bulk_upsert_first_seen_in_tx(tx, &rows, now).await?,
-    }
+    bulk_upsert_in_tx(tx, &rows, now).await?;
     let pairs: Vec<(&str, &Value)> = volatile.iter().map(|(id, v)| (id.as_str(), v)).collect();
     dr::set_volatile_payloads_in_tx(tx, kind.table, &pairs).await?;
     Ok(rows.len())

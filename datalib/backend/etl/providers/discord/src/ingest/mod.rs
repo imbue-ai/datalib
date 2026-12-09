@@ -207,8 +207,7 @@ impl Ctx<'_> {
         };
         let now = self.opts.now.clone();
         let tx = self.writes.tx().await?;
-        db::write_account(tx, &[(&id, &me)], &now).await?;
-        db::delete_other_accounts(tx, &id).await?;
+        db::write_account(tx, &id, &me, &now).await?;
         db::write_users(tx, &[(&id, &me)], &now).await?;
         self.writes.wrote(2).await?;
         Ok(Some(id))

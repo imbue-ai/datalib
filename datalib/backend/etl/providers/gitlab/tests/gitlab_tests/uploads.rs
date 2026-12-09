@@ -116,13 +116,12 @@ async fn an_upload_is_fetched_from_the_api_and_another_host_waits() {
     assert_eq!(
         rows(
             &raw,
-            test_sql!("SELECT merge_request_id, url FROM gitlab_attachments WHERE blake3 IS NULL")
+            test_sql!("SELECT owner_id, name FROM gitlab_attachments WHERE blake3 IS NULL")
         )
         .await,
         [(mr.clone(), upload.clone())]
     );
-    let remote =
-        test_sql!("SELECT merge_request_id, url FROM gitlab_remote_media WHERE blake3 IS NULL");
+    let remote = test_sql!("SELECT owner_id, name FROM gitlab_remote_media WHERE blake3 IS NULL");
     assert_eq!(
         rows(&raw, remote).await,
         [(mr, "https://cdn.example/far.png".to_string())]
@@ -133,13 +132,12 @@ async fn an_upload_is_fetched_from_the_api_and_another_host_waits() {
     assert_eq!(
         rows(
             &raw,
-            test_sql!("SELECT url, blake3 FROM gitlab_attachments")
+            test_sql!("SELECT name, blake3 FROM gitlab_attachments")
         )
         .await,
         [(upload, blake3::hash(CORE).to_hex().to_string())]
     );
-    let remote =
-        test_sql!("SELECT merge_request_id, url FROM gitlab_remote_media WHERE blake3 IS NULL");
+    let remote = test_sql!("SELECT owner_id, name FROM gitlab_remote_media WHERE blake3 IS NULL");
     assert_eq!(
         rows(&raw, remote).await.len(),
         1,

@@ -7,6 +7,7 @@
 // what lets the derive's own test live next to the trait it implements.
 extern crate self as datalib_etl;
 
+pub mod account;
 pub mod blob_cas;
 pub mod bulk;
 pub mod checkpointer;

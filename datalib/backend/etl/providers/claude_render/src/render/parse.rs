@@ -19,14 +19,6 @@ use datalib_etl_claude::ingest::db::{
 use datalib_etl_claude::ingest::normalize::normalize_to_export_shape;
 use datalib_etl_claude::ingest::schema_raw::ConversationAttachmentRow;
 
-/// SQL projection that maps an Anthropic `file_uuid` to its CAS
-/// blake3. Render reads a batch of conversations' bytes through it.
-pub(crate) const ATTACHMENTS_PROJECTION_SQL: &str = "
-    SELECT file_uuid AS ref_id, blake3,
-           NULL AS content_type, NULL AS upstream_name
-      FROM claude_attachments INDEXED BY claude_attachments_by_file_uuid
-     WHERE file_uuid IN ({placeholders}) AND blake3 IS NOT NULL";
-
 #[derive(Debug, Clone)]
 pub struct AccountRow {
     pub account_uuid: String,
@@ -574,7 +566,7 @@ async fn scan_diff(
                       FROM dolt_diff_conversations
                      WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                     UNION
-                    SELECT coalesce(to_conversation_uuid, from_conversation_uuid)
+                    SELECT coalesce(to_owner_id, from_owner_id)
                       FROM dolt_diff_claude_attachments
                      WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                     UNION

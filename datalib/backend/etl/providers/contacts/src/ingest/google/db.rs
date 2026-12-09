@@ -179,7 +179,7 @@ impl RawDb {
             "SELECT ph.id, json(p.payload) AS payload,
                     json(b.volatile_payload) AS volatile
                FROM google_photos ph
-               JOIN google_people p ON p.id = ph.person_id
+               JOIN google_people p ON p.id = ph.owner_id
                LEFT JOIN google_people_bookkeeping b ON b.id = p.id
               WHERE p.addressbook_id = ? ORDER BY ph.id"
         )
@@ -295,7 +295,7 @@ impl RawDb {
                     ph.id AS photo_id, ph.blake3 AS photo_blake3
                FROM google_people p
                LEFT JOIN google_people_bookkeeping b ON b.id = p.id
-               LEFT JOIN google_photos ph ON ph.person_id = p.id
+               LEFT JOIN google_photos ph ON ph.owner_id = p.id
               ORDER BY p.id"
         )
         .query()
@@ -354,8 +354,8 @@ async fn list_photos(
     let keep: HashSet<&str> = listed.iter().map(|p| p.id.as_str()).collect();
     let stored: Vec<String> = sql!(
         "contacts.google.list_photo_ids_of_people",
-        "SELECT id FROM google_photos INDEXED BY google_photos_by_person_id \
-         WHERE person_id IN (SELECT value FROM json_each(?))"
+        "SELECT id FROM google_photos INDEXED BY google_photos_by_owner_id \
+         WHERE owner_id IN (SELECT value FROM json_each(?))"
     )
     .query_scalar()
     .bind(serde_json::to_string(people)?)
