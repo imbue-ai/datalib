@@ -190,7 +190,7 @@ impl Forge for Github<'_> {
     }
 
     async fn store_self(&self, me: &Value) -> Result<()> {
-        self.db.upsert_self_identity(me, self.now).await
+        self.db.store_account(me, self.now).await
     }
 
     async fn search(

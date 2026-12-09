@@ -110,7 +110,7 @@ mod tests {
             Some(conversation.clone())
         );
         assert_eq!(item("conversations", "c1"), Some(conversation));
-        assert_eq!(item("me", "u1"), None);
+        assert_eq!(item("account", "u1"), None);
         assert_eq!(item("chatgpt_attachments", "no-separator"), None);
     }
 }

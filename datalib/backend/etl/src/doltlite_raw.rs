@@ -1771,16 +1771,17 @@ pub async fn column_exists(pool: &SqlitePool, table: &str, column: &str) -> Resu
         .any(|c| c.name == column))
 }
 
-/// Whether the store has `table`, for a reader of a store whose tables
-/// vary with what upstream had — a mirrored file from an older app.
-pub async fn table_exists(pool: &SqlitePool, table: &str) -> Result<bool> {
+/// Whether the store has `table`: for a reader of a store whose tables
+/// vary with what upstream had (a mirrored file from an older app), or a
+/// rung.
+pub async fn table_exists<'e>(db: impl sqlx::SqliteExecutor<'e>, table: &str) -> Result<bool> {
     let n: i64 = sql!(
         "etl.doltlite_raw.find_table_by_name",
         "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?"
     )
     .query_scalar()
     .bind(table)
-    .fetch_one(pool)
+    .fetch_one(db)
     .await
     .with_context(|| format!("look for table {table}"))?;
     Ok(n > 0)

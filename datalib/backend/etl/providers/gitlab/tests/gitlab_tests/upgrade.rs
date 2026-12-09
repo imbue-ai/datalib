@@ -9,7 +9,7 @@
 use datalib_etl::bulk::bulk_upsert;
 use datalib_etl::doltlite_raw::{self as dr, WirePayloadRow as _};
 use datalib_etl_gitlab::ingest::schema_raw::{
-    full_ddl, mr_pk_recipe, DiscussionRow, MergeRequestRow, SelfIdentityRow, ATTACHMENTS,
+    full_ddl, mr_pk_recipe, DiscussionRow, MergeRequestRow, ATTACHMENTS,
     DISCUSSIONS_BY_MR_INDEX_DDL, LADDER, REMOTE_MEDIA,
 };
 use datalib_etl_gitlab::ingest::{db_path_for, RawDb};
@@ -45,7 +45,9 @@ async fn a_store_from_before_the_listing_opens_holding_what_it_had() {
     let path = db_path_for(d.path());
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let mut ddl = vec![
-        SelfIdentityRow::ddl(),
+        "CREATE TABLE IF NOT EXISTS self_identity (id TEXT PRIMARY KEY, payload TEXT NULL, \
+         username TEXT NULL, web_url TEXT NULL)"
+            .to_string(),
         MergeRequestRow::ddl(),
         MERGE_REQUESTS_BY_PROJ_INDEX_DDL.to_string(),
         DiscussionRow::ddl(),

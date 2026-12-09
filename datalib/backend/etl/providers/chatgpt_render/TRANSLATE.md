@@ -59,7 +59,7 @@ scoped to the group, never ChatGPT's own ids passed through
 conversation, `{conversation}#{message}`; the next section says why.
 The document keeps ChatGPT's conversation id
 as `external_id` and links back to `https://chatgpt.com/c/<id>`. The
-account is the login's email, from the `me` table.
+account is the login's email, from the `account` table.
 
 ### A message id is not unique across conversations
 

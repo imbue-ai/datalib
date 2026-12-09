@@ -3,6 +3,8 @@
 //! keeps. Ids are Discord's own, unique across the service, so a table's
 //! key is the object's id; a message's is its channel's and its own.
 
+use datalib_etl::account::AccountRow;
+pub use datalib_etl::account::TABLE as ACCOUNT;
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
 use datalib_etl_macros::{CasEdgeRow, WirePayloadRow};
@@ -10,7 +12,6 @@ use serde_json::{Map, Value};
 
 use super::snowflake;
 
-pub const ACCOUNT: &str = "account";
 pub const USERS: &str = "users";
 pub const GUILDS: &str = "guilds";
 pub const MEMBERS: &str = "members";
@@ -59,13 +60,6 @@ pub fn is_thread_parent(channel: &Value) -> bool {
 
 pub fn is_thread(channel: &Value) -> bool {
     THREADS.contains(&channel_type(channel))
-}
-
-/// `account`: the signed-in account, one row.
-#[derive(Debug, Clone, WirePayloadRow)]
-#[wire_payload_row(table = "account")]
-pub struct AccountRow {
-    pub id_and_payload: WirePayload,
 }
 
 /// `users`: everyone a stored message or direct message names, as Discord

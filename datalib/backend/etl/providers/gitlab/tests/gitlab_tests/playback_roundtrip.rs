@@ -99,7 +99,7 @@ async fn gitlab_synth_playback_extract_roundtrip() {
     assert_eq!(parsed.change_requests[0].number as u64, iid);
 
     let raw = block_on_load_all(&db_path_for(&out_db)).expect("load db");
-    let me = raw.self_identity.expect("self identity present");
+    let me = raw.account.expect("the account");
     assert_eq!(me["id"], 7);
     assert_eq!(me["username"], "tt");
 

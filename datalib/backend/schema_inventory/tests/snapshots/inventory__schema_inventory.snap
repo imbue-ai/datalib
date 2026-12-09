@@ -53,6 +53,18 @@ beeper_media_files
     blake3
 
 == chatgpt/raw ==
+account
+    id
+    payload
+account_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
 chatgpt_attachments
     id
     owner_id
@@ -102,20 +114,6 @@ ingested_files
     size_bytes
     last_finished_at_utc
     tz_offset
-me
-    id
-    payload
-    email
-    name
-me_bookkeeping
-    id
-    fetched_at_utc
-    attempt_count
-    last_attempt_at_utc
-    last_error
-    volatile_payload
-    tz_offset
-    held_version
 
 == claude/raw ==
 claude_attachments
@@ -694,6 +692,18 @@ scan_meta_bookkeeping
     held_version
 
 == github/raw ==
+account
+    id
+    payload
+account_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
 coverage
     scope
     lo
@@ -813,12 +823,12 @@ pull_requests_bookkeeping
     volatile_payload
     tz_offset
     held_version
-self_identity
+
+== gitlab/raw ==
+account
     id
     payload
-    login
-    html_url
-self_identity_bookkeeping
+account_bookkeeping
     id
     fetched_at_utc
     attempt_count
@@ -827,8 +837,6 @@ self_identity_bookkeeping
     volatile_payload
     tz_offset
     held_version
-
-== gitlab/raw ==
 coverage
     scope
     lo
@@ -896,20 +904,6 @@ merge_requests
     updated_at
     merged_at
 merge_requests_bookkeeping
-    id
-    fetched_at_utc
-    attempt_count
-    last_attempt_at_utc
-    last_error
-    volatile_payload
-    tz_offset
-    held_version
-self_identity
-    id
-    payload
-    username
-    web_url
-self_identity_bookkeeping
     id
     fetched_at_utc
     attempt_count
@@ -1291,6 +1285,18 @@ media_visual
     audio_codec
 
 == notion/raw ==
+account
+    id
+    payload
+account_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
 comment_anchors
     id
     page_id
@@ -1393,18 +1399,6 @@ pages
     url
     payload
 pages_bookkeeping
-    id
-    fetched_at_utc
-    attempt_count
-    last_attempt_at_utc
-    last_error
-    volatile_payload
-    tz_offset
-    held_version
-self_identity
-    id
-    payload
-self_identity_bookkeeping
     id
     fetched_at_utc
     attempt_count

@@ -1,5 +1,6 @@
 //! Raw-store schema for the Signal provider.
 
+use datalib_etl::account::{self, AccountRow};
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
 use datalib_etl::read_marks::ReadMarkRow;
@@ -9,19 +10,12 @@ use datalib_sql::{sql, sql_id, Sql};
 /// Names of the entity tables, in the order they should be iterated
 /// for full-table operations (truncate, full-DDL composition, etc.).
 pub const DATA_TABLES: &[&str] = &[
-    "account",
+    account::TABLE,
     "recipients",
     "chats",
     "chat_items",
     "chat_item_attachments",
 ];
-
-/// `account` — exactly one row holding the Signal account proto frame.
-#[derive(Debug, Clone, WirePayloadRow)]
-#[wire_payload_row(table = "account")]
-pub struct AccountRow {
-    pub id_and_payload: WirePayload,
-}
 
 /// `recipients` — one row per Signal recipient (peer / group), keyed by
 /// [`keys::recipient_key`](super::keys::recipient_key). The payload is

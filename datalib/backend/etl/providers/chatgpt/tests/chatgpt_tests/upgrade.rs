@@ -5,7 +5,7 @@
 
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr, WirePayloadRow as _};
-use datalib_etl_chatgpt::ingest::schema_raw::{ConversationAttachmentRow, ConversationRow, MeRow};
+use datalib_etl_chatgpt::ingest::schema_raw::{ConversationAttachmentRow, ConversationRow};
 use datalib_etl_chatgpt::ingest::{db_path_for, RawDb};
 use datalib_etl_web::owed::{self, Listed};
 use datalib_problems::Reason;
@@ -30,7 +30,12 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
     let d = tempfile::tempdir().unwrap();
     let path = db_path_for(d.path());
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let mut ddl = vec![MeRow::ddl(), ConversationRow::ddl()];
+    let mut ddl = vec![
+        "CREATE TABLE IF NOT EXISTS me (id TEXT PRIMARY KEY, payload TEXT NULL, email TEXT NULL, \
+         name TEXT NULL)"
+            .to_string(),
+        ConversationRow::ddl(),
+    ];
     ddl.extend(ConversationAttachmentRow::all_ddl());
     for table in ["me", "conversations", "chatgpt_attachments"] {
         ddl.push(old_bookkeeping_ddl(table));

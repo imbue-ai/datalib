@@ -1060,35 +1060,17 @@ impl RawDb {
         Ok(())
     }
 
-    /// `/users/me` as Notion answered it this run.
-    pub async fn store_self_identity(&self, me: &Value) -> Result<()> {
-        sql!(
-            "notion.upsert_self_identity",
-            "INSERT INTO self_identity (id, payload) VALUES ('me', jsonb(?))
-             ON CONFLICT(id) DO UPDATE SET payload = excluded.payload"
-        )
-        .query()
-        .bind(me.to_string())
-        .execute(self.pool())
-        .await
-        .context("upsert self_identity")?;
-        Ok(())
+    /// `/users/me` as Notion answered it this run: a personal access
+    /// token answers as a bot owned by a person (`bot.owner.user`), who
+    /// is the account.
+    pub async fn store_account(&self, me: &Value, now: &IsoOffsetTimestamp) -> Result<()> {
+        let id = me["id"].as_str().context("/users/me names no id")?;
+        let mut tx = self.pool().begin().await.context("begin account tx")?;
+        datalib_etl::account::write(&mut tx, id, me, None, now).await?;
+        tx.commit().await.context("commit account tx")
     }
 
     // ── what render reads ──────────────────────────────────────────────
-
-    pub async fn load_self_identity(&self) -> Result<Option<Value>> {
-        let payload: Option<String> = sql!(
-            "notion.load_self_identity",
-            "SELECT json(payload) FROM self_identity WHERE id = 'me'"
-        )
-        .query_scalar()
-        .fetch_optional(self.pool())
-        .await
-        .context("select self_identity")?
-        .flatten();
-        Ok(payload.and_then(|p| serde_json::from_str(&p).ok()))
-    }
 
     pub async fn load_pages(&self) -> Result<Vec<Value>> {
         dr::load_payloads(self.pool(), PAGES).await

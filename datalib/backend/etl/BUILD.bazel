@@ -53,6 +53,7 @@ rust_test(
     crate = ":datalib_etl",
     edition = "2021",
     deps = [
+        "//datalib/backend/id:datalib_id",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tracing-subscriber",
     ],

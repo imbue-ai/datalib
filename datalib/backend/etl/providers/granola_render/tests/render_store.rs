@@ -8,8 +8,8 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use datalib_etl::doltlite_raw::commit_run;
-use datalib_etl_granola::ingest::db::{self, Stamp};
-use datalib_etl_granola::ingest::schema_raw::{AccountT, MeetingsT, TranscriptsT, ACCOUNT_ROW};
+use datalib_etl_granola::ingest::db;
+use datalib_etl_granola::ingest::schema_raw::{MeetingsT, TranscriptsT};
 use datalib_etl_granola::ingest::RawDb;
 use datalib_etl_granola_render::render::build_chat;
 use datalib_etl_granola_render::store::{self, Held, Store};
@@ -38,18 +38,11 @@ async fn put(db: &RawDb, meetings: Vec<(String, Value)>, transcripts: Vec<(Strin
     let now = IsoOffsetTimestamp::now_local();
     let mut tx = db.pool().begin().await.unwrap();
     let account = json!({"email": PICARD, "mcp_plan": "paid"});
-    db::write::<AccountT>(
-        &mut tx,
-        &[(ACCOUNT_ROW.into(), account)],
-        Stamp::FirstSeen,
-        &now,
-    )
-    .await
-    .unwrap();
-    db::write::<MeetingsT>(&mut tx, &meetings, Stamp::Fetched, &now)
+    db::write_account(&mut tx, &account, &now).await.unwrap();
+    db::write::<MeetingsT>(&mut tx, &meetings, &now)
         .await
         .unwrap();
-    db::write::<TranscriptsT>(&mut tx, &transcripts, Stamp::Fetched, &now)
+    db::write::<TranscriptsT>(&mut tx, &transcripts, &now)
         .await
         .unwrap();
     tx.commit().await.unwrap();

@@ -6,37 +6,25 @@
 //! edge at the version its conversation is held at. No table carries a
 //! stamp of its own.
 
+use datalib_etl::account::{self, AccountRow};
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
 use datalib_etl_macros::{CasEdgeRow, WirePayloadRow};
 use datalib_sql::{sql, sql_id, Sql};
 
-pub const ME: &str = "me";
 pub const CONVERSATIONS: &str = "conversations";
 pub const ATTACHMENTS: &str = "chatgpt_attachments";
 pub const REMOTE_MEDIA: &str = "chatgpt_remote_media";
 
 /// Names of the entity tables, in the order they should be iterated
 /// for full-table operations (truncate, full-DDL composition, etc.).
-pub const DATA_TABLES: &[&str] = &[ME, CONVERSATIONS, ATTACHMENTS, REMOTE_MEDIA];
-
-/// `me` — the upstream `/backend-api/me` response.
-///
-/// One row per ChatGPT account. We keep `email` and `name` denormalized
-/// for cheap predicate queries; the full response stays in `payload`.
-#[derive(Debug, Clone, WirePayloadRow)]
-#[wire_payload_row(table = "me")]
-pub struct MeRow {
-    pub id_and_payload: WirePayload,
-    pub email: Option<String>,
-    pub name: Option<String>,
-}
+pub const DATA_TABLES: &[&str] = &[account::TABLE, CONVERSATIONS, ATTACHMENTS, REMOTE_MEDIA];
 
 /// `/me` answers `first_name` on some calls and null on others for the
-/// same account, and every conversation reads the `me` row, so in the
-/// payload the flip would re-render every conversation on most syncs.
-/// Render never reads it.
-pub const ME_VOLATILE_PATHS: &[dr::VolatilePath] = &[&["first_name"]];
+/// same account, and every conversation reads the `account` row, so in
+/// the payload the flip would re-render every conversation on most
+/// syncs. Render never reads it.
+pub const ACCOUNT_VOLATILE_PATHS: &[dr::VolatilePath] = &[&["first_name"]];
 
 /// `conversations` — one row per ChatGPT conversation id. `update_time`
 /// is the detail endpoint's, JSON-encoded; what the listing named is
@@ -122,6 +110,11 @@ pub const LADDER: &[Migration] = &[
         name: "the indexes no statement reads are dropped",
         apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
     },
+    Migration {
+        version: 4,
+        name: "me becomes account",
+        apply: |conn| Box::pin(account::carry_into_account(conn, "me")),
+    },
 ];
 
 /// Rung 3.
@@ -188,7 +181,7 @@ async fn held_into_the_sidecar(conn: &mut sqlx::SqliteConnection) -> anyhow::Res
 
 pub fn full_ddl() -> Vec<String> {
     let mut out: Vec<String> = vec![
-        MeRow::ddl(),
+        AccountRow::ddl(),
         ConversationRow::ddl(),
         CONVERSATIONS_BY_GIZMO_INDEX_DDL.to_string(),
     ];

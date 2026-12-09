@@ -22,8 +22,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use chrono::DateTime;
-use datalib_etl::bulk::bulk_upsert_in_tx;
-use datalib_etl::doltlite_raw::{self as dr, WirePayload};
+use datalib_etl::account;
+use datalib_etl::doltlite_raw as dr;
 use datalib_etl::download_problems::{ignored_beside, DownloadProblem};
 use datalib_etl::download_run::DownloadRun;
 use datalib_etl::run_problems::{self, RunProblems};
@@ -38,13 +38,10 @@ use tokio::time::sleep;
 use tracing::{info, info_span, instrument, Instrument};
 
 pub use api::{ChatGPTClient, ChatGPTError};
-use datalib_sql::sql;
 pub use db::{db_path_for, Conversation, FileRef, LoadedConversation, LoadedRaw, RawDb};
 use export::ExportFiles;
 use fetchers::{Attachments, Conversations};
-use schema_raw::{
-    MeRow, ATTACHMENTS, CONVERSATIONS, CONVERSATION_VOLATILE_PATHS, ME_VOLATILE_PATHS,
-};
+use schema_raw::{ACCOUNT_VOLATILE_PATHS, ATTACHMENTS, CONVERSATIONS, CONVERSATION_VOLATILE_PATHS};
 
 /// Between listing pages. ChatGPT doesn't appear to throttle us at any
 /// polite rate; 100ms keeps us from looking like a tight loop.
@@ -192,13 +189,9 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
     });
     let export = opts.export.as_deref().map(ExportFiles::open).transpose()?;
     let run = DownloadRun::start(&found, db.pool(), &run_config).await?;
-    let held = db.load_me().await?;
+    let held = account::load(db.pool()).await?;
     let client = ChatGPTClient::with_latchkey(opts.latchkey.clone())
-        .holding_account(
-            held.as_ref()
-                .and_then(|me| me["id"].as_str())
-                .map(String::from),
-        )
+        .holding_account(held.map(|(id, _)| id))
         .renewing_by_browser_login();
     let ctx = Ctx {
         client: &client,
@@ -540,7 +533,7 @@ async fn phases(ctx: &Ctx<'_>, s: &mut FetchSummary) -> Result<()> {
     if let Some(export) = ctx.export {
         export.check_account(&me)?;
     }
-    upsert_me(ctx, &me).await?;
+    store_account(ctx, &me).await?;
     info!(
         event = "chatgpt_me",
         email = me.get("email").and_then(|v| v.as_str()).unwrap_or(""),
@@ -631,48 +624,15 @@ fn current(held: &owed::Held, listed: &Option<String>) -> bool {
             && matches!((secs(&held.version), secs(listed)), (Some(h), Some(l)) if h >= l))
 }
 
-async fn upsert_me(ctx: &Ctx<'_>, payload: &Value) -> Result<()> {
+async fn store_account(ctx: &Ctx<'_>, payload: &Value) -> Result<()> {
     let id = payload
         .get("id")
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow::anyhow!("/me response missing id"))?;
-    let now = ctx.found.now();
-    let (base, volatile) = dr::split_volatile(payload, ME_VOLATILE_PATHS);
-    let row = MeRow {
-        id_and_payload: WirePayload {
-            id: id.to_string(),
-            payload: serde_json::to_string(&base).context("serialize /me")?,
-        },
-        email: payload
-            .get("email")
-            .and_then(Value::as_str)
-            .map(String::from),
-        name: payload
-            .get("name")
-            .and_then(Value::as_str)
-            .map(String::from),
-    };
-    let mut tx = ctx.db.pool().begin().await.context("begin upsert_me tx")?;
-    bulk_upsert_in_tx(&mut tx, &[row], now).await?;
-    let volatile = volatile
-        .as_ref()
-        .map(serde_json::to_string)
-        .transpose()
-        .context("serialize /me's volatile fields")?;
-    sql!(
-        "chatgpt.upsert_me_volatile_fields",
-        "INSERT INTO me_bookkeeping (id, attempt_count, volatile_payload) \
-         VALUES (?, 0, jsonb(?)) \
-         ON CONFLICT(id) DO UPDATE SET volatile_payload = excluded.volatile_payload"
-    )
-    .query()
-    .bind(id)
-    .bind(volatile)
-    .execute(&mut *tx)
-    .await
-    .context("store /me's volatile fields")?;
-    tx.commit().await.context("commit upsert_me tx")?;
-    Ok(())
+    let (base, volatile) = dr::split_volatile(payload, ACCOUNT_VOLATILE_PATHS);
+    let mut tx = ctx.db.pool().begin().await.context("begin account tx")?;
+    account::write(&mut tx, id, &base, volatile.as_ref(), ctx.found.now()).await?;
+    tx.commit().await.context("commit account tx")
 }
 
 /// One conversation as the detail endpoint answered it, ready to store.

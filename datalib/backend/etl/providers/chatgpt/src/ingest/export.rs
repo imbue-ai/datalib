@@ -12,9 +12,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use anyhow::{bail, Context, Result};
+use datalib_etl::account;
 use datalib_etl::blob_cas::{CasEdgeRow as _, CasInsert};
-use datalib_etl::bulk::bulk_upsert_first_seen_in_tx;
-use datalib_etl::doltlite_raw::WirePayload;
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl_files::file_changes_scan::{self, Changes, Scan, ScanOptions};
 use datalib_etl_files::file_checkpoint;
@@ -26,7 +25,7 @@ use tracing::{info, instrument};
 
 use super::db::{FileRef, RawDb};
 use super::export_archive::ExportArchive;
-use super::schema_raw::{ConversationAttachmentRow, MeRow, ATTACHMENTS, CONVERSATIONS};
+use super::schema_raw::{ConversationAttachmentRow, ATTACHMENTS, CONVERSATIONS};
 use super::{attachment_targets, parse_conversation, version_of};
 
 /// Attachment bytes read before they are written: a few large files at
@@ -189,11 +188,11 @@ fn read_conversations(archive: &mut ExportArchive) -> Result<Vec<Value>> {
 /// An export of one account read into a store holding another would
 /// prune every conversation the store holds.
 async fn check_account(db: &RawDb, user: Option<&Value>) -> Result<()> {
-    let (Some(user), Some(held)) = (user, db.load_me().await?) else {
+    let (Some(user), Some((ours, _))) = (user, account::load(db.pool()).await?) else {
         return Ok(());
     };
-    let (theirs, ours) = (user["id"].as_str(), held["id"].as_str());
-    if ours.is_some() && theirs != ours {
+    let theirs = user["id"].as_str();
+    if theirs != Some(ours.as_str()) {
         bail!(
             "this export is of account {theirs:?}, and this source holds {ours:?}; \
              add a new source for that account's export"
@@ -234,13 +233,14 @@ async fn conversations_in_one_tx(
         listed.iter().map(|(l, _)| l.key.as_str()),
     )
     .await?;
-    let has_me = db.load_me().await?.is_some();
+    let has_account = account::load(db.pool()).await?.is_some();
 
     let now = found.now().clone();
     opts.progress.set_length(Some(listed.len() as u64));
     let mut tx = db.pool().begin().await.context("begin export ingest tx")?;
-    if let (Some(user), false) = (user, has_me) {
-        bulk_upsert_first_seen_in_tx(&mut tx, &[me_row(user)?], &now).await?;
+    if let (Some(user), false) = (user, has_account) {
+        let id = user["id"].as_str().context("user.json names no id")?;
+        account::write(&mut tx, id, user, None, &now).await?;
     }
     let keeps = |h: &owed::Held, version: &Option<String>| match opts.reading {
         Reading::Snapshot => h.satisfies(version),
@@ -312,18 +312,6 @@ async fn conversations_in_one_tx(
         summary.kept_deleted_upstream,
     );
     Ok(files)
-}
-
-fn me_row(user: &Value) -> Result<MeRow> {
-    let str_at = |k: &str| user.get(k).and_then(Value::as_str).map(String::from);
-    Ok(MeRow {
-        id_and_payload: WirePayload {
-            id: str_at("id").unwrap_or_default(),
-            payload: serde_json::to_string(user).context("serialize user.json")?,
-        },
-        email: str_at("email"),
-        name: str_at("name"),
-    })
 }
 
 /// Every attachment edge the store owes, its bytes taken from the
@@ -594,7 +582,10 @@ mod tests {
         let s = ingest(opts(&db, ex.path(), &cache)).await.unwrap();
         assert_eq!((s.conversations, s.new_blobs, s.not_in_export), (2, 1, 0));
         assert_eq!(ids(&db).await, ["c1", "c2"]);
-        assert_eq!(db.load_me().await.unwrap().unwrap()["id"], "user-data");
+        assert_eq!(
+            account::load(db.pool()).await.unwrap().unwrap().0,
+            "user-data"
+        );
 
         let listed = vec![
             Listed::new("c1", Some("1710959331")),

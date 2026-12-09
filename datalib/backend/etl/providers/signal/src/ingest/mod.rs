@@ -29,7 +29,7 @@ use tracing::info;
 use backups::{Found, Top, LEDGER};
 use datalib_sql::sql;
 pub use db::{db_path_for, RawDb};
-pub use schema_raw::{AccountRow, ChatItemRow, ChatRow, RecipientRow};
+pub use schema_raw::{ChatItemRow, ChatRow, RecipientRow};
 
 pub const DEFAULT_AEP_ENV: &str = datalib_env::SIGNAL_BACKUP_PASSPHRASE;
 
@@ -342,7 +342,7 @@ async fn read_snapshot(
     // bulk upsert at the end — every table by the same path. Attachment
     // bytes are decrypted during the frame walk but their CAS and entity writes
     // are batched through `PendingAttachments`.
-    let mut accounts: Vec<AccountRow> = Vec::new();
+    let mut account: Option<backup::AccountData> = None;
     let mut recipients: Vec<RecipientRow> = Vec::new();
     let mut chats: Vec<ChatRow> = Vec::new();
     let mut chat_items: Vec<ChatItemRow> = Vec::new();
@@ -367,15 +367,7 @@ async fn read_snapshot(
             }
         };
         match &frame.item {
-            Some(backup::frame::Item::Account(a)) => {
-                let payload = serde_json::to_string(a).context("serialize account frame")?;
-                accounts.push(AccountRow {
-                    id_and_payload: datalib_etl::doltlite_raw::WirePayload {
-                        id: "self".to_string(),
-                        payload,
-                    },
-                });
-            }
+            Some(backup::frame::Item::Account(a)) => account = Some(a.clone()),
             Some(backup::frame::Item::Recipient(r)) => {
                 let id = keys.add_recipient(r);
                 let (identifier, name) = recipient_pretty(r);
@@ -456,14 +448,17 @@ async fn read_snapshot(
     // left alone after, so a day's commit holds only what that day changed.
     let read_whole = undecoded.is_empty();
     let mut tx = db.pool().begin().await.context("begin snapshot tx")?;
-    bulk_upsert_first_seen_in_tx(&mut tx, &accounts, now).await?;
+    if let Some(account) = &account {
+        // A backup names no id for its own account; `self` is the key
+        // `keys::recipient_key` gives the recipient that is the account.
+        datalib_etl::account::write(&mut tx, "self", account, None, now).await?;
+    }
     bulk_upsert_first_seen_in_tx(&mut tx, &recipients, now).await?;
     bulk_upsert_first_seen_in_tx(&mut tx, &chats, now).await?;
     bulk_upsert_first_seen_in_tx(&mut tx, &chat_items, now).await?;
     read_marks::write(&mut tx, &marks).await?;
     if read_whole {
         let kept = [
-            (AccountRow::TABLE, ids_of(&accounts)),
             (RecipientRow::TABLE, ids_of(&recipients)),
             (ChatRow::TABLE, ids_of(&chats)),
             (ChatItemRow::TABLE, ids_of(&chat_items)),

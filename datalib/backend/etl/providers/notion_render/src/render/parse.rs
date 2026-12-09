@@ -84,7 +84,9 @@ async fn load(db: &RawDb, range: RawRange<'_>) -> Result<ParsedNotion> {
     let user_emails = db.load_user_emails().await?;
     let anchor_text = db.load_comment_anchors().await?;
     let tree = db.load_tree().await?;
-    let me = db.load_self_identity().await?;
+    let me = datalib_etl::account::load(db.pool())
+        .await?
+        .map(|(_, me)| me);
     let mut pages = db.load_pages().await?;
     let mut page_markdown = db.load_page_markdown().await?;
     let comments = db.load_comments().await?;

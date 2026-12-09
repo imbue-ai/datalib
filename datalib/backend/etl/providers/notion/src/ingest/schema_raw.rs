@@ -10,8 +10,9 @@
 //! `last_edited_time` they were read for, a user or a commented block at
 //! no version (read once). No table carries a stamp of its own.
 
+use datalib_etl::account::{self, AccountRow};
 use datalib_etl::blob_cas::CasEdgeRow as _;
-use datalib_etl::doltlite_raw::{self as dr, Migration};
+use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayloadRow as _};
 use datalib_etl::remote_media::{self, Text};
 use datalib_etl_macros::CasEdgeRow;
 use datalib_sql::{sql, sql_id, Sql};
@@ -22,7 +23,6 @@ pub const PAGE_COMMENTS: &str = "page_comments";
 pub const COMMENTS: &str = "comments";
 pub const COMMENT_ANCHORS: &str = "comment_anchors";
 pub const USERS: &str = "users";
-pub const SELF_IDENTITY: &str = "self_identity";
 pub const ATTACHMENTS: &str = "notion_attachments";
 pub const REMOTE_MEDIA: &str = "notion_remote_media";
 pub const TREE: &str = "tree";
@@ -36,7 +36,7 @@ pub const DATA_TABLES: &[&str] = &[
     COMMENTS,
     COMMENT_ANCHORS,
     USERS,
-    SELF_IDENTITY,
+    account::TABLE,
     ATTACHMENTS,
     REMOTE_MEDIA,
     TREE,
@@ -134,17 +134,6 @@ pub const COMMENTS_PAGE_INDEX_DDL: &str =
 pub const USERS_DDL: &str = "CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
     name TEXT NULL,
-    payload TEXT NULL
-)";
-
-/// `self_identity` — who the token acts as: `GET /v1/users/me`, as the
-/// last run had it answered. A personal access token answers as a bot
-/// owned by a person (`bot.owner.user`), who is the account.
-///
-/// PK choice: the one row is keyed `me`, so a token that comes to act
-/// as someone else replaces it.
-pub const SELF_IDENTITY_DDL: &str = "CREATE TABLE IF NOT EXISTS self_identity (
-    id TEXT PRIMARY KEY,
     payload TEXT NULL
 )";
 
@@ -354,6 +343,16 @@ pub const LADDER: &[Migration] = &[
         version: 5,
         name: "the indexes no statement reads are dropped",
         apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
+    },
+    Migration {
+        version: 6,
+        name: "self_identity becomes account, keyed by the bot's id",
+        apply: |conn| {
+            Box::pin(async move {
+                account::carry_into_account(conn, "self_identity").await?;
+                account::rekey_me(conn, "id").await
+            })
+        },
     },
 ];
 
@@ -642,7 +641,7 @@ pub fn full_ddl() -> Vec<String> {
         COMMENTS_PAGE_INDEX_DDL.to_string(),
         COMMENT_ANCHORS_DDL.to_string(),
         USERS_DDL.to_string(),
-        SELF_IDENTITY_DDL.to_string(),
+        AccountRow::ddl(),
         TREE_DDL.to_string(),
         LISTED_PAGES_DDL.to_string(),
         datalib_etl_web::coverage::DDL.to_string(),

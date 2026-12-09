@@ -34,7 +34,7 @@ const FILES: &str = "https://files.example.test";
 /// The `_bookkeeping` sidecars and `problems` are left out: a run that
 /// was cut off has more attempts than one that was not. What the
 /// sidecars hold is compared on its own ([`HELD`]).
-const TABLES: &[&str] = &["me", "conversations", "chatgpt_attachments"];
+const TABLES: &[&str] = &["account", "conversations", "chatgpt_attachments"];
 const HELD: &[&str] = &["conversations", "chatgpt_attachments"];
 
 async fn dump_held(pool: &sqlx::SqlitePool) -> Result<String> {

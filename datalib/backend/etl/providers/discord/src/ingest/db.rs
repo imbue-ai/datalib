@@ -95,10 +95,20 @@ macro_rules! simple_write {
     };
 }
 
-simple_write!(write_account, AccountRow, split_account);
 simple_write!(write_users, UserRow, split_user);
 simple_write!(write_guilds, GuildRow, split_guild);
 simple_write!(write_member, MemberRow, split_member);
+
+/// `/users/@me`, as the account.
+pub async fn write_account(
+    tx: &mut Tx<'_>,
+    id: &str,
+    me: &Value,
+    now: &IsoOffsetTimestamp,
+) -> Result<()> {
+    let (base, volatile) = split_account(me);
+    datalib_etl::account::write(tx, id, &base, volatile.as_ref(), now).await
+}
 
 /// A server's roles, the ones it no longer has deleted: the listing is
 /// not paged.
@@ -390,28 +400,6 @@ struct OwedRow {
     name: String,
     payload: Option<String>,
     volatile: Option<String>,
-}
-
-/// Deletes the `account` row, and its sidecar, of any account but `id`:
-/// the table holds one row, the account signed in now.
-pub async fn delete_other_accounts(tx: &mut Tx<'_>, id: &str) -> Result<()> {
-    for sql in [
-        sql!(
-            "discord.forget_other_accounts.delete_account_bookkeeping",
-            "DELETE FROM account_bookkeeping WHERE id <> ?"
-        ),
-        sql!(
-            "discord.forget_other_accounts.delete_account",
-            "DELETE FROM account WHERE id <> ?"
-        ),
-    ] {
-        sql.query()
-            .bind(id)
-            .execute(&mut **tx)
-            .await
-            .context("delete the account signed in before")?;
-    }
-    Ok(())
 }
 
 /// The edges with no bytes: those of `message_keys`, or every one.

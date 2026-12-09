@@ -144,7 +144,13 @@ async fn a_me_that_moves_only_first_name_leaves_the_row_alone() {
         write_json(&api.join("me.json"), &me(first_name));
         sync(&api, &playback, &out_db).await;
         let db = RawDb::open(&db_path_for(&out_db)).await.unwrap();
-        stored.push(db.load_me().await.unwrap().expect("me is stored"));
+        stored.push(
+            datalib_etl::account::load(db.pool())
+                .await
+                .unwrap()
+                .expect("the account")
+                .1,
+        );
         db.close().await;
     }
     assert_eq!(stored[0], stored[1], "only first_name moved");

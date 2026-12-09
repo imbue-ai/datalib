@@ -240,7 +240,7 @@ fn text(v: &Value, key: &str) -> Option<String> {
 
 async fn shared(pool: &SqlitePool, unparsed: &mut Vec<Unparsed>) -> Result<Shared> {
     let mut out = Shared::default();
-    for (id, v) in rows(pool, ACCOUNT, unparsed).await? {
+    if let Some((id, v)) = datalib_etl::account::load(pool).await? {
         let name = datalib_etl_discord::user_label(
             text(&v, "global_name").as_deref(),
             text(&v, "username").as_deref(),

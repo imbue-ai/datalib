@@ -327,6 +327,20 @@ the files and settings match the stamp, the run skips the read.
 | `last_finished_at_utc` | when the sync whose read took it in was asked for, in UTC |
 | `tz_offset` | the offset for that stamp |
 
+### `account`
+
+The account a source signs in as, in a store that has one: ChatGPT,
+Discord, GitHub, GitLab, Granola, Notion and Signal. One row; a run
+signed in as another account replaces it. Each source's section says
+what its `id` and `payload` are. The `accounts` tables of `email`,
+`calendar` and `contacts` are something else: every mail or server
+account the source reads, which can be several.
+
+| column | what it holds |
+|---|---|
+| `id` | upstream's id for the account |
+| `payload` | what upstream answered when asked who the account is (JSONB) |
+
 ## Gmail, Fastmail, Apple Mail and mbox (`email`)
 
 Every way into mail writes one schema. Fastmail and other JMAP
@@ -2305,7 +2319,7 @@ returns in no fixed order (`safe_urls`, `blocked_urls`,
 `disabled_tool_ids`, `plugin_ids`) are sorted, and each message's
 `metadata.model_switcher_deny` is set aside (below). A conversation
 from a data export is the export's entry stored the same way; it lacks
-tool and system messages and every node's `children`. `me` is the
+tool and system messages and every node's `children`. `account` is the
 answer of `/backend-api/me`, or the export's `user.json`.
 
 **Which id is which:**
@@ -2314,11 +2328,11 @@ answer of `/backend-api/me`, or the export's `user.json`.
 |---|---|
 | a conversation id (`https://chatgpt.com/c/<id>`) | `conversations.id`, `chatgpt_attachments.owner_id` |
 | a message id | a key of `conversations.payload -> '$.mapping'`, and that node's `message.id`; unique only within one conversation |
-| the account id `user-…` | `me.id` |
+| the account id `user-…` | `account.id` |
 | a file id `file-…` | `chatgpt_attachments.name`; `id` of an entry in a message's `metadata.attachments`, or the end of an image part's `asset_pointer` |
 | a Project or custom GPT id `g-…` | `$.gizmo_id` in a conversation's payload (a Project's starts `g-p-`) |
 
-**Me.** `me` holds the account. A message whose `author.role` is `user`
+**Me.** `account` holds the account. A message whose `author.role` is `user`
 is the account's; `assistant` is ChatGPT, and `tool` and `system` are
 the machinery's.
 
@@ -2440,16 +2454,10 @@ only an `export` table writes no `sync_runs` row; there, a row in
 `ingested_files` with scope `chatgpt:export` means the last read of the
 export finished whole.
 
-### `me`
+### `account`
 
-The account the store mirrors: one row.
-
-| column | what it holds |
-|---|---|
-| `id` | the account id, `user-…` |
-| `payload` | `/backend-api/me`'s answer, or the export's `user.json`, without `first_name` |
-| `email` | the account's email address |
-| `name` | the account's name |
+`id` is the account id, `user-…`; `payload` is `/backend-api/me`'s
+answer, or the export's `user.json`, without `first_name`.
 
 ### `conversations`
 
@@ -3306,12 +3314,9 @@ to its newest message that `coverage` does not hold.
 
 ### `account`
 
-The signed-in account, one row.
-
-| column | what it holds |
-|---|---|
-| `id` | the account's user id |
-| `payload` | Discord's `/users/@me` answer: the account's id, names, avatar, `email`, `phone` and `locale`; the rest of the answer, how it signs in included, is set aside |
+`id` is the account's user id; `payload` is Discord's `/users/@me`
+answer: the account's id, names, avatar, `email`, `phone` and `locale`;
+the rest of the answer, how it signs in included, is set aside.
 
 ### `users`
 
@@ -4002,7 +4007,7 @@ end (above).
 
 GitHub's objects are kept as its REST API returned them, unchanged. Each table's `payload` is one object from one endpoint:
 
-- `self_identity`: from `GET /user`;
+- `account`: from `GET /user`;
 - `pull_requests`: from `GET /repos/{repo}/pulls/{n}`;
 - `issue_comments`: from `GET /repos/{repo}/issues/{n}/comments`;
 - `pr_reviews`: from `GET /repos/{repo}/pulls/{n}/reviews`;
@@ -4014,21 +4019,21 @@ No field is set aside in `volatile_payload`.
 
 | you have | it is in the mirror as |
 |---|---|
-| a repository `owner/name` | `repo_full_name` on every table but `self_identity` |
+| a repository `owner/name` | `repo_full_name` on every table but `account` |
 | a pull request's number | `pr_number`; the `pull_requests.id` is `<owner>/<name>#<number>` |
 | a pull request's own numeric id | `json_extract(payload, '$.id')` on `pull_requests` |
 | an issue comment's id (`#issuecomment-<id>` in a link) | `issue_comments.id`, as text |
 | a review's id (`#pullrequestreview-<id>`) | `pr_reviews.id`, as text; `pr_review_comments.pull_request_review_id`, as an integer |
 | a review comment's id (`#discussion_r<id>`) | `pr_review_comments.id`, as text; `in_reply_to_id` on the replies to it, as an integer |
-| a user's login | `self_identity.login`; `user_login` on comments and reviews; `json_extract(payload, '$.user.login')` on `pull_requests` |
+| a user's login | `json_extract(payload, '$.login')` on `account`; `user_login` on comments and reviews; `json_extract(payload, '$.user.login')` on `pull_requests` |
 
-**Who "me" is.** `self_identity.login` is the account the source signs in as. There is one row per account it has ever signed in as; there is normally exactly one.
+**Who "me" is.** `account` is the account the source signs in as.
 
 ```sql
 -- Pull requests I opened.
 SELECT p.id, p.state, json_extract(p.payload, '$.title') AS title
-  FROM pull_requests p, self_identity s
- WHERE json_extract(p.payload, '$.user.login') = s.login;
+  FROM pull_requests p, account a
+ WHERE json_extract(p.payload, '$.user.login') = json_extract(a.payload, '$.login');
 ```
 
 **One pull request's whole conversation, in time order:**
@@ -4115,16 +4120,10 @@ More than one span, or a non-empty `lo`, is a stretch still to search. A missing
 
 The newest `sync_runs` row's `status` says how the last run ended. It is `partial` when a search or the fetch loop ended early. A run with `api.pull_requests` set searches nothing, so neither query above covers the pull requests it names.
 
-### `self_identity`
+### `account`
 
-One row per GitHub account the source has signed in as.
-
-| column | what it holds |
-|---|---|
-| `id` | the account's numeric user id, as text |
-| `payload` | GitHub's `GET /user` answer |
-| `login` | the account's login |
-| `html_url` | its profile page on github.com |
+`id` is the account's numeric user id, as text; `payload` is GitHub's
+`GET /user` answer.
 
 ### `pull_requests`
 
@@ -4245,9 +4244,9 @@ The stretches of `updated_at` each search has looked at whole. Every pull reques
 
 ## GitLab (`gitlab`)
 
-GitLab's objects are kept as its REST API (v4) returned them, with two exceptions. A numeric `v=` parameter is removed from every `avatar_url`. Your own user record's `local_time` is moved to `self_identity_bookkeeping.volatile_payload`. Each table's `payload` is one object from one endpoint:
+GitLab's objects are kept as its REST API (v4) returned them, with two exceptions. A numeric `v=` parameter is removed from every `avatar_url`. Your own user record's `local_time` is moved to `account_bookkeeping.volatile_payload`. Each table's `payload` is one object from one endpoint:
 
-- `self_identity`: from `GET /user`;
+- `account`: from `GET /user`;
 - `merge_requests`: from `GET /projects/{id}/merge_requests/{iid}`;
 - `discussions`: one discussion from `GET /projects/{id}/merge_requests/{iid}/discussions`, with its `notes` array inside.
 
@@ -4261,15 +4260,15 @@ GitLab's objects are kept as its REST API (v4) returned them, with two exception
 | a merge request's global numeric id | `json_extract(payload, '$.id')` on `merge_requests` |
 | a discussion's id (40 hex characters) | `discussions.discussion_id`; the row's `id` is `<path>!<iid>#<discussion id>` |
 | a note's id (`#note_<id>` in a link) | inside a `discussions` payload, `$.notes[*].id` |
-| a user's username | `self_identity.username`; `$.author.username` in a merge request's or a note's payload |
+| a user's username | `$.username` in `account`'s payload; `$.author.username` in a merge request's or a note's payload |
 
-**Who "me" is.** `self_identity.username` is the account the source signs in as. There is one row per account it has ever signed in as; there is normally exactly one.
+**Who "me" is.** `account` is the account the source signs in as.
 
 ```sql
 -- Merge requests I opened.
 SELECT m.id, m.state, json_extract(m.payload, '$.title') AS title
-  FROM merge_requests m, self_identity s
- WHERE json_extract(m.payload, '$.author.username') = s.username;
+  FROM merge_requests m, account a
+ WHERE json_extract(m.payload, '$.author.username') = json_extract(a.payload, '$.username');
 ```
 
 **One merge request's notes, in time order, without GitLab's system notes:**
@@ -4343,16 +4342,10 @@ More than one span, or a non-empty `lo`, is a stretch still to list. A missing l
 
 The newest `sync_runs` row's `status` says how the last run ended. It is `partial` when a list or the fetch loop ended early. A run with `api.merge_requests` set lists nothing, so neither query above covers the merge requests it names.
 
-### `self_identity`
+### `account`
 
-One row per GitLab account the source has signed in as.
-
-| column | what it holds |
-|---|---|
-| `id` | the account's numeric user id, as text |
-| `payload` | GitLab's `GET /user` answer, without `local_time` |
-| `username` | the account's username |
-| `web_url` | its profile page |
+`id` is the account's numeric user id, as text; `payload` is GitLab's
+`GET /user` answer, without `local_time`.
 
 ### `merge_requests`
 
@@ -5114,12 +5107,10 @@ date and offset; `Microphone` is the recorder's side of the call and
 
 ### `account`
 
-The account the source signs in as, from `get_account_info`.
-
-| column | what it holds |
-|---|---|
-| `id` | always `me` |
-| `payload` | `email`, `mcp_plan`, `active_workspace`, `workspaces`, `mcp_note_access`, `timezone`; without `sign_out_url`, and with `current_time` in the sidecar |
+`get_account_info` names no id, so `id` is the account's `email`.
+`payload` is that answer: `email`, `mcp_plan`, `active_workspace`,
+`workspaces`, `mcp_note_access`, `timezone`; without `sign_out_url`,
+and with `current_time` in the sidecar.
 
 ### `meetings`
 
@@ -6533,17 +6524,12 @@ One row per user a page, a people property or a comment names, read once.
 | `name` | their name: from the user object, a people property, or a comment's `display_name`; NULL when nothing named them |
 | `payload` | the user object (JSONB); NULL when Notion would not show it and no people property carried it |
 
-### `self_identity`
+### `account`
 
-One row, keyed `me`: who the token acts as, `GET /v1/users/me`, as the
-last run heard it. For a personal access token it is a bot owned by a
-person, `$.bot.owner.user`, who is the account; an internal
-integration's is owned by the workspace.
-
-| column | what it holds |
-|---|---|
-| `id` | `me` |
-| `payload` | the answer (JSONB) |
+Who the token acts as: `payload` is `GET /v1/users/me`'s answer, as the
+last run heard it, and `id` is that bot user's id. For a personal access
+token the bot is owned by a person, `$.bot.owner.user`, who is the
+account; an internal integration's is owned by the workspace.
 
 ### `tree`
 
@@ -6897,13 +6883,9 @@ Datalib keeps no record of what is owed: there is no `held_version`,
 
 ### `account`
 
-One row: the account's own settings and profile, from the backup's
-account frame.
-
-| column | what it holds |
-|---|---|
-| `id` | always `self` |
-| `payload` | the backup's account frame (JSONB): profile name, username, settings |
+A backup names no id for its own account, so `id` is always `self`, the
+key `recipients` gives the account too. `payload` is the backup's
+account frame: profile name, username, settings.
 
 ### `recipients`
 

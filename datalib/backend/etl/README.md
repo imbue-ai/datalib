@@ -55,6 +55,14 @@ of the key and carries no order
 `sync_runs` is the one exception, and uses `AUTOINCREMENT INTEGER`: a sync
 invocation is a local event with no upstream identity.
 
+**The account a source signs in as** is one table every such source
+shares, `account` (`account.rs`): one row keyed by upstream's id for
+the account, its payload what upstream answered, written by
+`account::write`, which deletes any other, and read by `account::load`.
+A source keeps no account table of its own. A table of every mail or
+server account a source reads (email's, calendar's and contacts'
+`accounts`) is not this: it can hold several.
+
 ## Bookkeeping lives in a sidecar table
 
 `payload` is content and stays on the object table. `fetched_at_utc`,
@@ -640,6 +648,11 @@ since a store may not hold the table; a new store is created at the
 top. Its first rung renamed `problems.last_seen_at_utc` to
 `changed_at_utc`. The test is the owner ladder's shape, once per kind
 of store (`the_shared_ladder_carries_problems_across_its_rename`).
+
+**A rung that moves a record** to another table or key moves its
+`problems` rows with it: each is keyed `<table>:<id>`, and
+`ProblemRow::rekeyed` mints its id again from the new key
+(`account::carry_into_account` and `account::rekey_me`).
 
 A rung that adds a table the download fills from upstream creates the
 table itself and fills it from what the store already holds (contacts'

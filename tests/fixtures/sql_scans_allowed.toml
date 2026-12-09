@@ -1147,11 +1147,6 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download loads every hash it holds at its start, so asking whether it already has a file's bytes is a lookup in memory, not a statement per file."
 
 [[scan]]
-statement = "/* sql:etl.prune.list_ids_in_scope */ SELECT id FROM account"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
 statement = "/* sql:facebook.list_table_ids */ SELECT id FROM ads_information_story_views_in_past_7_days"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
@@ -1297,22 +1292,12 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:chatgpt.read_me */ SELECT id, json(payload) AS payload FROM me ORDER BY id LIMIT 1"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:chatgpt_render.read_me */ SELECT id, json(payload) AS payload FROM me ORDER BY id LIMIT 1"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
 statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM personal_information_profile_information_profile_information WHERE payload IS NOT NULL ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "A render reads this lookup table whole on every pass to name what it draws: one row per profile, few beside the documents."
 
 [[scan]]
-statement = "/* sql:etl.forge_ingest_common.read_self_identity */ SELECT id, json(payload) AS payload FROM self_identity WHERE payload IS NOT NULL ORDER BY id LIMIT 1"
+statement = "/* sql:etl.account.read */ SELECT id, json(payload) FROM account WHERE payload IS NOT NULL ORDER BY id LIMIT 1"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads one row: the account's own identity, a table of one."
 
@@ -1467,11 +1452,6 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run: it walks a partial index holding the owed edges alone, and it wants every one of them."
 
 [[scan]]
-statement = "/* sql:discord_render.list_payloads */ SELECT id, json(payload) FROM account WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "One row."
-
-[[scan]]
 statement = "/* sql:discord_render.list_payloads */ SELECT id, json(payload) FROM channels WHERE payload IS NOT NULL ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "A render reads this lookup table whole on every pass to name what it draws: one row per channel, thread and direct message, few beside the messages."
@@ -1492,12 +1472,12 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "A render reads this lookup table whole on every pass to name what it draws: one row per person a message names, few beside the messages."
 
 [[scan]]
-statement = "/* sql:discord.forget_other_accounts.delete_account */ DELETE FROM account WHERE id <> ?"
+statement = "/* sql:etl.account.delete_others */ DELETE FROM account WHERE id <> ?"
 files = ["*/ingest/entities.doltlite_db"]
 why = "One row, or two as another account signs in."
 
 [[scan]]
-statement = "/* sql:discord.forget_other_accounts.delete_account_bookkeeping */ DELETE FROM account_bookkeeping WHERE id <> ?"
+statement = "/* sql:etl.account.delete_other_sidecars */ DELETE FROM account_bookkeeping WHERE id <> ?"
 files = ["*/ingest/entities.doltlite_db"]
 why = "One row, or two as another account signs in."
 

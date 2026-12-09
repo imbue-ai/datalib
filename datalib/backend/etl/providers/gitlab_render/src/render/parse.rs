@@ -65,7 +65,9 @@ async fn read_everything(
 )> {
     let pin = db.pin().expect("open_reader returns a pinned handle");
     let raw = LoadedRaw {
-        self_identity: db.load_self_identity().await?,
+        account: datalib_etl::account::load(db.pool())
+            .await?
+            .map(|(_, me)| me),
         merge_requests: db.load_merge_requests().await?,
         discussions: db.load_discussions().await?,
     };
@@ -92,7 +94,7 @@ fn project(source_id: &str, mr: &Value, path: &str) -> Container {
 
 pub fn parse_loaded(source_id: &str, raw: LoadedRaw) -> Parsed {
     let mut out = Parsed {
-        account: raw.self_identity.as_ref().and_then(|me| {
+        account: raw.account.as_ref().and_then(|me| {
             let host = opt_str(me, "web_url")?;
             let host = host.split_once("://")?.1.split('/').next()?;
             Some(Account {
