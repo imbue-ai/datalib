@@ -6,8 +6,9 @@
 
   It lists the libraries, each with what the server last wrote down
   about it (sources, size, last sync), and makes a new one from a name
-  or a folder. A plain name is a library in ~/Datalib, and the first
-  one's name is filled in for you.
+  or a folder. A plain name is a library in ~/Datalib, the folder it
+  makes is named with `.datalib`, and the first one's name is filled in
+  for you.
 
   This is the ONLY page the shell bundles. Once a library is chosen the
   same window loads the spawned `datalib-http`'s page, which serves the
@@ -472,7 +473,7 @@
           <div class="titles">
             <h1>Your libraries</h1>
           </div>
-          <button class="btn" id="pick">Open a folder…</button>
+          <button class="btn" id="pick">Open…</button>
           <button class="btn primary" id="new" aria-expanded="false" aria-controls="pop">
             New library
           </button>
@@ -518,8 +519,9 @@
           <p>
             This key opens the library on any Mac, without your fingerprint. You need
             it if this Mac is lost or replaced, or to open a backup elsewhere: in Finder,
-            double-click <code>library.sparsebundle</code> in the library's folder and type
-            the key. It is shown only now, and Datalib keeps no other copy.
+            Control-click the library, choose Show Package Contents, double-click
+            <code>library.sparsebundle</code> and type the key. It is shown only now, and
+            Datalib keeps no other copy.
           </p>
           <div class="key" id="recovery-key"></div>
           <div class="row">
@@ -818,7 +820,7 @@
       });
       $("choose").addEventListener("click", async () => {
         try {
-          const chosen = await invoke("launcher_choose_folder");
+          const chosen = await invoke("launcher_choose_folder", { input: $("name").value });
           if (chosen) {
             $("name").value = chosen;
             await resolveField();

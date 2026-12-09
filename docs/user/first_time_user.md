@@ -256,7 +256,8 @@ What that means for Datalib today:
   holds an encrypted disk image, and every copy of it, in a backup or a
   cloud folder, is unreadable without its key. You are shown a recovery
   key once; keep it, since it is what opens the library on another Mac
-  (double-click `library.sparsebundle` in Finder and type it). On this
+  (in Finder, Control-click the library, choose **Show Package
+  Contents**, double-click `library.sparsebundle` and type it). On this
   Mac, opening the library asks for your fingerprint or your login
   password. **While it is open, it protects nothing:** the library is
   then an ordinary folder to every program running as you. Closing

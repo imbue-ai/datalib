@@ -21,7 +21,10 @@ already synced by that release.
    That makes one folder, `star_trek_tng_demo_library.datalib/`, which
    is the library.
 2. Open the folder:
-   - **The desktop app:** choose it in the launcher's folder picker.
+   - **The desktop app:** double-click it in Finder, or choose it with
+     **Open…** on the libraries screen. Finder shows a `.datalib`
+     folder as one item; Control-click it and choose **Show Package
+     Contents** to see the files inside.
    - **The command line:**
      `datalib-http star_trek_tng_demo_library.datalib`, which opens it in
      your browser.
