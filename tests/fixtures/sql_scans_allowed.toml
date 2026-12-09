@@ -1579,11 +1579,6 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the render reads every card, and this is each card's photo hash, at most one row a card, once a pass."
 
 [[scan]]
-statement = "/* sql:google_drive_render.list_capture_parts */ SELECT id, owner_id, name, blake3 FROM capture_parts"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
 statement = "/* sql:etl.blob_cas.list_edge_hashes_by_ref */ SELECT name, blake3 FROM email_blobs INDEXED BY email_blobs_by_name WHERE blake3 IS NOT NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download loads every hash it holds at its start, so asking whether it already has a file's bytes is a lookup in memory, not a statement per file."
