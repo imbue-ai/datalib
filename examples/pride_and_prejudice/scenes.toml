@@ -9,7 +9,8 @@
 # `at` is a day, or a time with its offset; `place` is a place's id in
 # cast.toml, or a `{ name, lat, lon }` of its own. A chapter that moves
 # to another day or place has a `[[chapter.scene]]` for each move: a
-# `### title` heading put before the paragraph that `starts` with those
+# `### <chapter>.<k> <title>` heading, k counting from 2 (the chapter's
+# own heading is its first scene), put before the paragraph that `starts` with those
 # words (curly quotes read as straight ones, a leading `>` or quote mark
 # skipped), with its own `at` and `place`. Austen gives few dates; these
 # follow the chronology chapters.toml keeps for the story, and the

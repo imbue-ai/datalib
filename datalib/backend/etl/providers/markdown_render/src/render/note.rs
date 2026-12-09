@@ -19,7 +19,7 @@ use datalib_uri::file_link;
 
 use super::headings;
 use super::links::{rewrite, Vault};
-use super::markers::{self, Markers};
+use super::markers;
 use super::RENDER_VERSION;
 
 pub const PROVIDER: Provider = Provider::Markdown;
@@ -65,14 +65,12 @@ pub fn folder_nodes(source_id: &str, note_paths: &[String]) -> Vec<DataNodeRow> 
 /// A note's text cut at its headings: a section for what comes before
 /// its first heading and one for each heading on, each drawn alone with
 /// its links pointed at what they name; a row for each heading, in the
-/// note; the images the links name, by their BLAKE3; and the markers
-/// at the top of the text before the first heading, which are the note's.
+/// note; and the images the links name, by their BLAKE3.
 #[derive(Default)]
 struct Body {
     sections: Vec<Section>,
     headings: Vec<DatalibNode>,
     images: BTreeSet<String>,
-    markers: Markers,
 }
 
 /// The latitude and longitude of a marked place, or `None` and a problem
@@ -123,9 +121,6 @@ fn cut_body(
         let drawn = rewrite(text.trim_end(), &note.id, vault);
         out.images.extend(drawn.images);
         let drawn = close_open_blocks(&drawn.text);
-        if heading.is_none() {
-            out.markers = markers::read(text);
-        }
         let section = match heading {
             None if i == last => Section::unkeyed(format!("{drawn}\n")),
             None => Section::unkeyed(format!("{drawn}\n\n")),
@@ -257,16 +252,6 @@ pub fn render_note(
         &mut problems,
     );
     sections.extend(body.sections);
-    // A document's date is the earliest moment in it: its own, else its
-    // earliest heading's.
-    let created_at = body.markers.date.or_else(|| {
-        body.headings
-            .iter()
-            .filter_map(|h| Some((h.derived_created_at_utc()?, h.created_at.clone()?)))
-            .min()
-            .map(|(_, at)| at)
-    });
-    let place = place_of(body.markers.place, source_id, note, &id.uuid, &mut problems);
     let images = body
         .images
         .into_iter()
@@ -285,8 +270,6 @@ pub fn render_note(
         .is_document(true)
         .item_count(Some(1))
         .modified_at(note.modified_at.clone())
-        .created_at(created_at)
-        .geo(place)
         .body(format!("{title}\n{}", note.text))
         .source_url(url)
         .document_uuid(Some(id.uuid.clone()))
@@ -606,7 +589,7 @@ mod tests {
         assert_eq!(
             rows,
             vec![
-                (Some("Log"), Some("2364-04-12T09:00:00+01:00"), false),
+                (Some("Log"), None, false),
                 (Some("Stardate 41153.7"), Some("2364-04-13T15:45:00Z"), true),
                 (Some("Before"), Some("2364-04-12T09:00:00+01:00"), false),
                 (Some("Undated"), None, false),
@@ -627,9 +610,11 @@ mod tests {
         assert!(join(&log.sections).contains("date:: 2364-04-13T15:45"));
     }
 
-    /// The text before the first heading dates and places the note itself.
+    /// A note is a document, which is created no later than its file
+    /// was modified: a date a note is about, written atop it or under a
+    /// heading, dates no more than that heading.
     #[test]
-    fn the_lines_atop_a_note_date_and_place_it() {
+    fn the_note_itself_takes_no_date_or_place() {
         let log = render_note(
             "notes",
             &note(
@@ -639,11 +624,8 @@ mod tests {
             None,
             &Vault::default(),
         );
-        assert_eq!(
-            log.rows[0].created_at.as_deref(),
-            Some("2364-04-13T00:00:00Z")
-        );
-        assert!(log.rows[0].h3.is_some());
+        assert_eq!(log.rows[0].created_at, None);
+        assert!(log.rows[0].h3.is_none());
         assert_eq!(
             log.rows[1].created_at.as_deref(),
             Some("2364-04-14T00:00:00Z")

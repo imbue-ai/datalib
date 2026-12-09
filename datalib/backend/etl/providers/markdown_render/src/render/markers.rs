@@ -1,4 +1,4 @@
-//! When and where a note or one of its headings is about, from the lines
+//! When and where a heading of a note is about, from the lines
 //! an Obsidian user writes directly under it: Dataview's inline field
 //! `date:: 1811-11-26T20:00+00:00`, and Map View's inline location
 //! `[Netherfield](geo:51.8199,-0.1717)`, a `geo:` URI (RFC 5870).

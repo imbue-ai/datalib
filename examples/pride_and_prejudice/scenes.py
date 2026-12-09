@@ -1,6 +1,8 @@
 """The library's copy of the novel: `novel/`, with each chapter's date
 and place from scenes.toml written under its heading, and a `###`
-heading before each scene that moves to another day or place. The
+heading before each scene that moves to another day or place,
+numbered after its chapter (`### 52.2 Mrs. Gardiner's letter`; the
+chapter's own heading is its first scene). The
 lines are the ones Obsidian's Dataview (`date:: …`) and Map View
 (`[name](geo:lat,lon)`) read, and Datalib's Markdown render reads them
 too."""
@@ -97,7 +99,7 @@ def mark_volume(text: str, scenes: dict[int, list[Scene]]) -> str:
         first, *later = scenes[n]
         paragraphs = body.strip("\n").split("\n\n")
         at = 0
-        for s in later:
+        for number, s in enumerate(later, start=2):
             hits = [
                 i
                 for i, p in enumerate(paragraphs)
@@ -112,7 +114,7 @@ def mark_volume(text: str, scenes: dict[int, list[Scene]]) -> str:
                 raise SystemExit(f"scenes.toml: chapter {n}'s scenes are out of order")
             at = hits[0]
             paragraphs[at] = "\n\n".join(
-                [f"### {s.title}", "\n".join(markers(s)), paragraphs[at]]
+                [f"### {n}.{number} {s.title}", "\n".join(markers(s)), paragraphs[at]]
             )
         out.append(
             "\n\n".join([heading, "\n".join(markers(first)), *paragraphs]) + "\n\n"

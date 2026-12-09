@@ -166,15 +166,20 @@ date:: 1811-11-26T20:00+00:00
 ```
 
 A chapter that moves to another day or place gets a `###` heading,
-with its own two lines, before the paragraph where the move happens:
-Chapter 52 goes from Longbourn to Mrs. Gardiner's letter from
-Gracechurch Street and back. Each volume's front matter has an empty
+with its own two lines, before the paragraph where the move happens.
+The heading is numbered after its chapter, the chapter's own heading
+being its first scene: Chapter 52 goes from Longbourn to `### 52.2
+Mrs. Gardiner's letter` from Gracechurch Street and back to `### 52.3
+In the copse`. A heading is the anchor a link names, in Obsidian
+(`[[Volume III#52.2 Mrs. Gardiner's letter]]`) and in Datalib (the
+heading's own node), so the number keeps every scene's anchor distinct
+and in reading order. Each volume's front matter has an empty
 `locations:` key, which is what Map View looks for before it reads a
 note's `geo:` links.
 
 Datalib's Markdown render reads the same two lines
 ([`getting_your_data.md`](../../docs/user/getting_your_data.md)
-§"When and where a note or a heading is about"): each heading's row gets
+§"When and where a heading is about"): each heading's row gets
 the date and the place. So a search with no words, sorted by date,
 puts each chapter and scene among the messages of its day, and the note
 still reads as one book from beginning to end. `place:` and `near:`
