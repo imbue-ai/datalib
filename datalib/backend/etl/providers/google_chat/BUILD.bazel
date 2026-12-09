@@ -1,0 +1,35 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+rust_library(
+    name = "datalib_etl_google_chat",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "datalib_etl_google_chat",
+    edition = "2021",
+    proc_macro_deps = [
+        "//datalib/backend/etl/macros:datalib_etl_macros",
+        "@datalib_crates//:async-trait",
+    ],
+    visibility = ["//datalib:__subpackages__"],
+    deps = [
+        "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/etl/providers/google_chat_config:datalib_etl_google_chat_config",
+        "//datalib/backend/etl/web:datalib_etl_web",
+        "//datalib/backend/problems:datalib_problems",
+        "//datalib/backend/runtime:datalib_runtime",
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/time:datalib_time",
+        "@datalib_crates//:anyhow",
+        "@datalib_crates//:chrono",
+        "@datalib_crates//:serde",
+        "@datalib_crates//:serde_json",
+        "@datalib_crates//:sqlx",
+        "@datalib_crates//:thiserror",
+    ],
+)
+
+rust_test(
+    name = "google_chat_unittests",
+    size = "small",
+    crate = ":datalib_etl_google_chat",
+    edition = "2021",
+)
