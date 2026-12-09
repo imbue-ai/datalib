@@ -1,11 +1,19 @@
 """`sql_scans_test.check` refuses a scan the allowlist does not name, and an
 entry naming a statement that no longer scans, so the list can only shrink
-as statements are fixed.
+as statements are fixed. The same holds for a statement with no name, a
+search by an index the statement does not name, an index nothing reads and
+a package that writes `problems` itself.
 """
 
 import unittest
 
-from sql_scans_test import check, unnamed_problems
+from sql_scans_test import (
+    check,
+    problems_writer_problems,
+    unnamed_index_problems,
+    unnamed_problems,
+    unread_index_problems,
+)
 
 SCAN = "SELECT id FROM t WHERE v = ?"
 GONE = "SELECT id FROM t WHERE w = ?"
@@ -85,6 +93,64 @@ class Check(unittest.TestCase):
         reasons, and nothing noticed."""
         [error] = check([row(SCAN)], {"scan": [entry(SCAN), entry(SCAN)]})
         self.assertIn("two entries", error)
+
+    def test_a_search_by_an_index_the_statement_does_not_name_fails(self):
+        unnamed = {
+            **row("/* sql:slack.list */ SELECT id FROM messages WHERE channel_id = ?"),
+            "searches": ["messages_by_channel"],
+        }
+        [error] = unnamed_index_problems([unnamed], {})
+        self.assertIn("messages_by_channel", error)
+        named = {
+            **row(
+                "/* sql:slack.list */ SELECT id FROM messages INDEXED BY messages_by_channel"
+            ),
+            "searches": ["messages_by_channel"],
+        }
+        self.assertEqual(unnamed_index_problems([named], {}), [])
+        listed: dict[str, object] = {
+            "index_unnamed": [{"name": r"slack\..*", "why": "a reason"}]
+        }
+        self.assertEqual(unnamed_index_problems([unnamed], listed), [])
+        [stale] = unnamed_index_problems([named], listed)
+        self.assertIn("matches nothing", stale)
+
+    def test_an_index_nothing_reads_fails_unless_listed(self):
+        indexes = [
+            {"store": "*/ingest/s.db", "index": "t_by_a", "read": True},
+            {"store": "*/ingest/s.db", "index": "t_by_b", "read": False},
+        ]
+        [error] = unread_index_problems(indexes, {})
+        self.assertIn("t_by_b", error)
+        listed: dict[str, object] = {
+            "index_unread": [
+                {"store": r"\*/ingest/s\.db", "index": "t_by_b", "why": "app"}
+            ]
+        }
+        self.assertEqual(unread_index_problems(indexes, listed), [])
+        indexes[1]["read"] = True
+        [stale] = unread_index_problems(indexes, listed)
+        self.assertIn("no index the sync leaves unread", stale)
+
+    def test_a_package_that_writes_problems_itself_fails_unless_listed(self):
+        shared = {
+            **row(
+                "/* sql:etl.download_problems.insert_problem */ INSERT INTO problems"
+            ),
+            "writes": ["problems"],
+        }
+        own = {
+            **row("/* sql:garmin.delete_daily_problems */ DELETE FROM problems"),
+            "writes": ["problems"],
+        }
+        listed: dict[str, object] = {
+            "problems_writer": [{"package": "etl", "why": "shared"}]
+        }
+        self.assertEqual(problems_writer_problems([shared], listed), [])
+        [error] = problems_writer_problems([shared, own], listed)
+        self.assertIn("`garmin`", error)
+        [stale] = problems_writer_problems([], listed)
+        self.assertIn("writes no `problems` table any more", stale)
 
 
 if __name__ == "__main__":

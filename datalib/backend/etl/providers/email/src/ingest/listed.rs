@@ -358,7 +358,8 @@ pub async fn recount_threads(pool: &SqlitePool, now: &IsoOffsetTimestamp) -> Res
     let stale: BTreeSet<(String, String)> = sql!(
         "email.listed.find_threads_to_recount",
         "SELECT account_id, id FROM threads t WHERE upstream_email_count IS NOT
-            (SELECT nullif(count(*), 0) FROM thread_members m WHERE m.thread_id = t.id)"
+            (SELECT nullif(count(*), 0) FROM thread_members m INDEXED BY thread_members_by_thread
+              WHERE m.thread_id = t.id)"
     )
     .query_as()
     .fetch_all(&mut *tx)
@@ -520,7 +521,8 @@ pub(super) async fn rebuild_threads_in_tx(
         let sql = Sql::dynamic(
             sql_id!("email.listed.count_upstream_emails_of_thread"),
             if thread_index_whole(tx).await? {
-                "SELECT nullif(count(*), 0) FROM thread_members WHERE thread_id = ?"
+                "SELECT nullif(count(*), 0) FROM thread_members INDEXED BY thread_members_by_thread \
+                 WHERE thread_id = ?"
             } else {
                 "SELECT upstream_email_count FROM threads WHERE id = ?"
             },

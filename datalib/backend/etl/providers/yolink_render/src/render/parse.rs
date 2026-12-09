@@ -130,7 +130,8 @@ async fn load_devices(pool: &SqlitePool) -> Result<Vec<DeviceRow>> {
     let rows = sql!(
         "yolink_render.list_devices_with_last_reading",
         "SELECT d.id, d.kind, d.start_ms, d.family_device_id, \
-                (SELECT MAX(r.ts_ms) FROM yolink_readings r WHERE r.device_name = d.id) \
+                (SELECT MAX(r.ts_ms) FROM yolink_readings r INDEXED BY yolink_readings_by_device_ts \
+                  WHERE r.device_name = d.id) \
                 AS last_ts_ms \
            FROM yolink_devices d ORDER BY d.id"
     )

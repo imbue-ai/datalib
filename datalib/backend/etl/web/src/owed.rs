@@ -977,7 +977,7 @@ mod tests {
         assert!(gave_up.contains("2 left"), "{gave_up}");
         let phases = found.run_problems();
         assert_eq!(phases.len(), 1);
-        assert_eq!(phases[0].key(), "phase:things");
+        assert_eq!(phases[0].key().as_str(), "phase:things");
         assert!(phases[0].detail.contains("2 left"), "{}", phases[0].detail);
         assert_eq!(problems(&pool).await.len(), 2);
 

@@ -923,6 +923,28 @@ the table stays small. A statement that reads only the catalog
 what the fixture sync runs: the server's routes and the applets'
 searches are not in it.
 
+The plan gives three more things, which the same test checks against
+the same file:
+
+1. **Every index a plan searches by is named in the statement**
+   (`INDEXED BY`), other than a table's own key
+   (`datalib/backend/etl/README.md` §"Name the index"). An
+   `[[index_unnamed]]` entry exempts statements by name, with a reason;
+   there are none.
+2. **Every index is read.** `sql_scans.py` also lists every index each
+   store the sync opened declares, but the unique ones, in
+   `ingested/store_indexes.jsonl`, and whether a statement on a store
+   there searched it, walked it or named it. An index nothing reads
+   fails until it is dropped with a rung or has an `[[index_unread]]`
+   entry saying what reads it: the app, or a path the fixture does not
+   take. An entry whose reason starts "Suspect:" names one nobody has
+   found a reader for.
+3. **Only shared code writes a store's `problems` table.** A statement
+   that writes it from a package the `[[problems_writer]]` entries do
+   not list fails, so a source cannot key a problem its own way
+   (`datalib/backend/etl/README.md` §"Problems stay in the step that
+   found them").
+
 The plan is read with no values bound, and that makes it wrong two
 ways. A `LIKE` or `GLOB` whose pattern is a parameter reads as a scan,
 though once a pattern is bound SQLite seeks its literal prefix: write

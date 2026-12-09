@@ -426,7 +426,7 @@ impl RunProblems {
             }
             out.extend(rows::run_rows(&state.run));
             for (table, records) in &state.records {
-                let prefix = rows::record_prefix(table);
+                let prefix = rows::ProblemKey::records_of(table);
                 match &records.tried {
                     Tried::OnlyTheFailed => {}
                     Tried::All if stopped => {}

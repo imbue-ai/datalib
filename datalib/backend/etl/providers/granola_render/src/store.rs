@@ -21,6 +21,7 @@ use sqlx::SqlitePool;
 const UNIT_KEY: KeyColumn = KeyColumn {
     table: MEETINGS.table,
     column: "id",
+    index: "sqlite_autoindex_meetings_1",
 };
 
 /// The meetings whose row or transcript changed. A meeting and its

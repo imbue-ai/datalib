@@ -230,7 +230,7 @@ mod tests {
         assert_eq!(walk.errors.len(), 1, "{:?}", walk.errors);
         let problems = walk.walk_problems();
         assert_eq!(problems.len(), 1);
-        assert_eq!(problems[0].key(), "listing:files");
+        assert_eq!(problems[0].key().as_str(), "listing:files");
     }
 
     /// A folder in an export that links out of it: what is out there is not

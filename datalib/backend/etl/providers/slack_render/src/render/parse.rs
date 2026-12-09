@@ -54,6 +54,7 @@ const CONVERSATIONS_SQL: Sql = sql!(
 const THREAD_KEY: KeyColumn = KeyColumn {
     table: "messages",
     column: "thread_root_uuid",
+    index: "messages_by_thread",
 };
 
 /// Result of the dolt_diff scan.
@@ -700,7 +701,7 @@ async fn load_messages_for_threads(
         "slack_render.load_messages_of_threads",
         "SELECT id, team_id, channel_id, ts, thread_ts, is_thread_root, user_id,
                 json(payload) AS payload, thread_root_uuid
-           FROM messages
+           FROM messages INDEXED BY messages_by_thread
           WHERE payload IS NOT NULL
             AND thread_root_uuid IN (SELECT value FROM json_each(?))
           ORDER BY thread_root_uuid, ts"

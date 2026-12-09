@@ -257,12 +257,13 @@ pub async fn rekey_name_keyed_mailboxes(conn: &mut sqlx::SqliteConnection) -> an
                 "UPDATE emails SET payload = jsonb(json(jsonb_set(
                      jsonb_remove(payload, '$.mailboxIds.\"' || ?1 || '\"'),
                      '$.mailboxIds.\"' || ?2 || '\"', json('true'))))
-                 WHERE id IN (SELECT email_id FROM email_mailboxes WHERE mailbox_id = ?1)"
+                 WHERE id IN (SELECT email_id FROM email_mailboxes \
+                   INDEXED BY email_mailboxes_by_mailbox WHERE mailbox_id = ?1)"
             ),
             sql!(
                 "email.migrate_mailbox_blake3.rekey_email_mailboxes",
-                "UPDATE email_mailboxes SET id = email_id || '#' || ?2, mailbox_id = ?2
-                 WHERE mailbox_id = ?1"
+                "UPDATE email_mailboxes INDEXED BY email_mailboxes_by_mailbox \
+                 SET id = email_id || '#' || ?2, mailbox_id = ?2 WHERE mailbox_id = ?1"
             ),
         ] {
             statement

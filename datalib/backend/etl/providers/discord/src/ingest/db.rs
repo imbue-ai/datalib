@@ -135,12 +135,12 @@ pub async fn write_roles(
     for sql in [
         sql!(
             "discord.write_roles.delete_roles_bookkeeping",
-            "DELETE FROM roles_bookkeeping WHERE id IN (SELECT id FROM roles \
+            "DELETE FROM roles_bookkeeping WHERE id IN (SELECT id FROM roles INDEXED BY roles_by_guild \
          WHERE guild_id = ?1 AND id NOT IN (SELECT value FROM json_each(?2)))"
         ),
         sql!(
             "discord.write_roles.delete_roles",
-            "DELETE FROM roles WHERE guild_id = ?1 AND id NOT IN (SELECT value FROM json_each(?2))"
+            "DELETE FROM roles INDEXED BY roles_by_guild WHERE guild_id = ?1 AND id NOT IN (SELECT value FROM json_each(?2))"
         ),
     ] {
         sql.query()
@@ -329,7 +329,7 @@ pub async fn stored_threads(
     let rows: Vec<(String, Option<String>)> = sql!(
         "discord.list_threads_with_last_message",
         "SELECT c.id, json_extract(b.volatile_payload, '$.last_message_id') \
-         FROM channels c LEFT JOIN channels_bookkeeping b ON b.id = c.id \
+         FROM channels c INDEXED BY channels_by_parent LEFT JOIN channels_bookkeeping b ON b.id = c.id \
          WHERE c.parent_id IN (SELECT value FROM json_each(?)) AND c.kind IN (10, 11, 12) \
          ORDER BY c.id"
     )
@@ -369,7 +369,7 @@ pub async fn stored_payload(
 pub async fn stored_roles(tx: &mut Tx<'_>, guild_id: &str) -> Result<Vec<Value>> {
     let payloads: Vec<Option<String>> = sql!(
         "discord.list_roles_of_server",
-        "SELECT json(payload) FROM roles WHERE guild_id = ? ORDER BY id"
+        "SELECT json(payload) FROM roles INDEXED BY roles_by_guild WHERE guild_id = ? ORDER BY id"
     )
     .query_scalar()
     .bind(guild_id)

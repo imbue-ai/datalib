@@ -37,6 +37,7 @@ const EML_PROJECTION_SQL: &str = "
 const THREAD_KEY: KeyColumn = KeyColumn {
     table: "emails",
     column: "thread_id",
+    index: "emails_by_thread",
 };
 
 /// Under a label filter, a mailbox added, removed, renamed or moved can
@@ -758,7 +759,7 @@ async fn load_render_units(
         "SELECT id, account_id, thread_id, payload ->> '$.blobId' AS blob_id, message_id,
                 in_reply_to, references_header,
                 received_at, sent_at, size, subject, from_json, to_json, cc_json, has_attachment
-           FROM emails
+           FROM emails INDEXED BY emails_by_thread
           WHERE thread_id IN (SELECT value FROM json_each(?))
           ORDER BY thread_id, received_at, id"
     )
@@ -831,7 +832,7 @@ async fn load_render_units(
 
     let mailbox_rows = sql!(
         "email_render.load_mailboxes_of_emails",
-        "SELECT id, email_id, mailbox_id FROM email_mailboxes
+        "SELECT id, email_id, mailbox_id FROM email_mailboxes INDEXED BY email_mailboxes_by_email
           WHERE email_id IN (SELECT value FROM json_each(?))"
     )
     .query()
@@ -854,7 +855,7 @@ async fn load_render_units(
 
     let keyword_rows = sql!(
         "email_render.load_keywords_of_emails",
-        "SELECT id, email_id, keyword FROM email_keywords
+        "SELECT id, email_id, keyword FROM email_keywords INDEXED BY email_keywords_by_email
           WHERE email_id IN (SELECT value FROM json_each(?))"
     )
     .query()

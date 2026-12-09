@@ -46,12 +46,12 @@ pub const STORE_FILE: &str = "indexed_markdown.doltlite_db";
 /// writes a page, the set bound as one JSON array.
 const PROBLEMS_OF_DOCUMENTS: Sql = sql!(
     "etl.render.store.read_problems_of_documents",
-    "SELECT * FROM problems \
+    "SELECT * FROM problems INDEXED BY problems_by_scope \
      WHERE scope_kind = ? AND scope_key IN (SELECT value FROM json_each(?))"
 );
 const REMOVED_PROBLEMS: Sql = sql!(
     "etl.render.store.delete_problems_of_documents",
-    "DELETE FROM problems \
+    "DELETE FROM problems INDEXED BY problems_by_scope \
      WHERE scope_kind = ? AND scope_key IN (SELECT value FROM json_each(?))"
 );
 const REMOVED_SECTIONS: Sql = sql!(
@@ -999,7 +999,7 @@ impl IndexedMarkdownStore {
                 "SELECT DISTINCT renderer_version FROM node_renders \
                  WHERE renderer_version IS NOT NULL \
                    AND uuid NOT IN ( \
-                       SELECT scope_key FROM problems \
+                       SELECT scope_key FROM problems INDEXED BY problems_by_scope \
                         WHERE scope_kind = ? AND stage = ? AND reason IN (?, ?))"
             )
             .query()
@@ -1307,7 +1307,8 @@ impl IndexedMarkdownStore {
             let mut out = Vec::new();
             for chunk in inputs.chunks(datalib_etl::bulk::SQL_CHUNK / 2) {
                 let mut sql = String::from(
-                    "SELECT input_table, input_id, render_unit_key FROM render_inputs \
+                    "SELECT input_table, input_id, render_unit_key \
+                     FROM render_inputs INDEXED BY render_inputs_by_input \
                      WHERE (input_table, input_id) IN (",
                 );
                 for (i, _) in chunk.iter().enumerate() {
@@ -1361,7 +1362,11 @@ impl IndexedMarkdownStore {
             let tables: BTreeSet<&str> = changed.iter().map(|i| i.table.as_str()).collect();
             for table in tables {
                 out.extend(
-                    sql!("etl.render.store.list_units_reading_whole_table", "SELECT DISTINCT render_unit_key FROM render_inputs WHERE input_table = ? AND input_id = ?").query_scalar::<String>()
+                    sql!(
+                        "etl.render.store.list_units_reading_whole_table",
+                        "SELECT DISTINCT render_unit_key FROM render_inputs INDEXED BY render_inputs_by_input \
+                         WHERE input_table = ? AND input_id = ?"
+                    ).query_scalar::<String>()
                     .bind(table)
                     .bind(WHOLE_TABLE)
                     .fetch_all(&mut **guard.conn())
@@ -1371,7 +1376,8 @@ impl IndexedMarkdownStore {
             }
             for chunk in changed.chunks(datalib_etl::bulk::SQL_CHUNK / 2) {
                 let mut sql = String::from(
-                    "SELECT DISTINCT render_unit_key FROM render_inputs WHERE (input_table, input_id) IN (",
+                    "SELECT DISTINCT render_unit_key FROM render_inputs INDEXED BY render_inputs_by_input \
+                     WHERE (input_table, input_id) IN (",
                 );
                 for (i, _) in chunk.iter().enumerate() {
                     if i > 0 {
@@ -2395,14 +2401,14 @@ impl IndexedMarkdownStore {
                 .iter()
                 .map(|p| {
                     (
-                        "SELECT * FROM problems \
+                        "SELECT * FROM problems INDEXED BY problems_by_scope \
                      WHERE scope_kind = ? AND INSTR(scope_key, ?) = 1",
                         p.as_str(),
                     )
                 })
                 .chain(entities.iter().map(|e| {
                     (
-                        "SELECT * FROM problems \
+                        "SELECT * FROM problems INDEXED BY problems_by_scope \
                      WHERE scope_kind = ? AND scope_key = ?",
                         *e,
                     )
@@ -2412,9 +2418,11 @@ impl IndexedMarkdownStore {
                 let delete = Sql::dynamic(
                     sql_id!("etl.render.store.delete_entity_problems"),
                     if select.contains("INSTR") {
-                        "DELETE FROM problems WHERE scope_kind = ? AND INSTR(scope_key, ?) = 1"
+                        "DELETE FROM problems INDEXED BY problems_by_scope \
+                         WHERE scope_kind = ? AND INSTR(scope_key, ?) = 1"
                     } else {
-                        "DELETE FROM problems WHERE scope_kind = ? AND scope_key = ?"
+                        "DELETE FROM problems INDEXED BY problems_by_scope \
+                         WHERE scope_kind = ? AND scope_key = ?"
                     },
                 );
                 for r in Sql::dynamic(sql_id!("etl.render.store.read_entity_problems"), select)
@@ -2566,7 +2574,7 @@ impl IndexedMarkdownStore {
                 &self.pool,
                 sql!(
                     "etl.render.store.read_back_datalib_nodes",
-                    "SELECT * FROM datalib_nodes \
+                    "SELECT * FROM datalib_nodes INDEXED BY nodes_by_document \
                   WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
                   ORDER BY document_uuid, uuid"
                 ),
@@ -2579,7 +2587,7 @@ impl IndexedMarkdownStore {
                 &self.pool,
                 sql!(
                     "etl.render.store.read_back_edges",
-                    "SELECT * FROM edges \
+                    "SELECT * FROM edges INDEXED BY edges_by_src_document \
                   WHERE src_document_uuid IN (SELECT value FROM json_each(?1)) \
                   ORDER BY src_document_uuid, edge_uuid"
                 ),

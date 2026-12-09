@@ -356,7 +356,7 @@ impl RawDb {
     ) -> Result<HashMap<String, serde_json::Value>> {
         let rows: Vec<(String, String)> = sql!(
             "calendar.list_google_event_payloads",
-            "SELECT event_id, json(payload) FROM google_events WHERE calendar_id = ?"
+            "SELECT event_id, json(payload) FROM google_events INDEXED BY google_events_by_calendar WHERE calendar_id = ?"
         )
         .query_as()
         .bind(calendar_id)

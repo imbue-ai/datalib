@@ -11,6 +11,7 @@
 use std::collections::HashSet;
 
 use anyhow::{Context, Result};
+use datalib_etl::download_problems::ProblemKey;
 use datalib_time::IsoOffsetTimestamp;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
@@ -136,8 +137,8 @@ pub async fn delete_file_stamp(
     Ok(())
 }
 
-fn file_problem_key(scope: &str, rel: &str) -> String {
-    datalib_etl::download_problems::record_key(INGESTED_FILES_TABLE, &format!("{scope}:{rel}"))
+fn file_problem_key(scope: &str, rel: &str) -> ProblemKey {
+    ProblemKey::record(INGESTED_FILES_TABLE, &format!("{scope}:{rel}"))
 }
 
 /// Set or clear one file's problem row, stamped by `ProblemRow::stamped`.
@@ -262,7 +263,7 @@ where
 /// `DELETE FROM ingested_files WHERE scope = ?`. Use from a provider's
 /// `reset` path when wiping per-feed state.
 pub async fn clear_scope(pool: &SqlitePool, scope: &str) -> Result<()> {
-    delete_problems_under(pool, &file_problem_key(scope, "")).await?;
+    delete_problems_under(pool, file_problem_key(scope, "").as_str()).await?;
     sql!(
         "etl.files.checkpoint.delete_files_of_scope",
         "DELETE FROM ingested_files WHERE scope = ?"
@@ -276,7 +277,7 @@ pub async fn clear_scope(pool: &SqlitePool, scope: &str) -> Result<()> {
 }
 
 pub async fn clear_scope_prefix(pool: &SqlitePool, prefix: &str) -> Result<()> {
-    let under = datalib_etl::download_problems::record_key(INGESTED_FILES_TABLE, prefix);
+    let under = format!("{}{prefix}", ProblemKey::records_of(INGESTED_FILES_TABLE));
     delete_problems_under(pool, &under).await?;
     sql!(
         "etl.files.checkpoint.delete_files_under_scope_prefix",

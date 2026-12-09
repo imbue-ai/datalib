@@ -1,11 +1,21 @@
-"""Every statement the TNG fixture sync runs that walks a whole table or
-index is allowed by `sql_scans_allowed.toml`, with a reason, and every entry there
-is still needed. And every statement it runs carries its name
-(`datalib/backend/sql`), but the few SQLite and doltlite run on their own,
-which the same file lists by shape. A fixture's tables are a few rows each, so a scan costs
-nothing here: this checks the plan, which a real library pays for.
+"""Checks on every statement the TNG fixture sync runs, against
+`sql_scans_allowed.toml`, where each exception has a reason and every entry
+is still needed:
 
-Usage: sql_scans_test.py <ingested/sql_scans.jsonl> <sql_scans_allowed.toml>
+1. A statement that walks a whole table or index is allowed there.
+2. A statement carries its name (`datalib/backend/sql`), but the few SQLite
+   and doltlite run on their own, which the file lists by shape.
+3. A statement names each index its plan searches by (`INDEXED BY`), other
+   than a table's own key.
+4. Every index a store the sync opens declares is read by some statement,
+   or the file says what reads it.
+5. Only the packages the file names write a store's `problems` table.
+
+A fixture's tables are a few rows each, so a scan costs nothing here: this
+checks the plan, which a real library pays for.
+
+Usage: sql_scans_test.py <ingested/sql_scans.jsonl> <ingested/store_indexes.jsonl>
+       <sql_scans_allowed.toml>
 """
 
 import json
@@ -36,6 +46,7 @@ def stanza(statement: str, files: list[str]) -> str:
 
 # How a statement Datalib wrote opens (`datalib_sql::tag`).
 NAMED = re.compile(r"^/\* sql:\S+ \*/ ")
+NAMED_INDEX = re.compile(r"\bINDEXED\s+BY\s+[\"`\[]?(\w+)", re.IGNORECASE)
 
 
 def unnamed_problems(
@@ -74,6 +85,134 @@ def unnamed_problems(
                 "an [[unnamed]] entry matches nothing the sync runs any more. Take it "
                 f"out of tests/fixtures/sql_scans_allowed.toml:\n{e['like']}"
             )
+    return errors
+
+
+def reasons(allowed: dict[str, object], section: str) -> list[dict[str, object]]:
+    entries = allowed.get(section, [])
+    assert isinstance(entries, list)
+    return [e for e in entries if isinstance(e, dict)]
+
+
+def no_reason(entries: list[dict[str, object]], section: str) -> list[str]:
+    return [
+        f"a [[{section}]] entry gives no reason: {e}"
+        for e in entries
+        if not str(e.get("why", "")).strip()
+    ]
+
+
+def name_of(statement: str) -> str:
+    m = NAMED.match(statement)
+    return m.group(0)[len("/* sql:") : -len(" */ ")] if m else ""
+
+
+def unnamed_index_problems(
+    recorded: list[dict[str, object]], allowed: dict[str, object]
+) -> list[str]:
+    """A statement whose plan searches by an index it does not name; and an
+    exemption nothing matches any more."""
+    entries = reasons(allowed, "index_unnamed")
+    errors = no_reason(entries, "index_unnamed")
+    used = [False] * len(entries)
+    for row in recorded:
+        statement = str(row["statement"])
+        searches = row.get("searches", [])
+        assert isinstance(searches, list)
+        named = {n.lower() for n in NAMED_INDEX.findall(statement)}
+        missing = [i for i in searches if str(i).lower() not in named]
+        if not missing:
+            continue
+        hits = [
+            i
+            for i, e in enumerate(entries)
+            if re.fullmatch(str(e["name"]), name_of(statement))
+        ]
+        for i in hits:
+            used[i] = True
+        if not hits:
+            errors.append(
+                f"a statement searches by {', '.join(map(str, missing))} without naming "
+                "it. Add `INDEXED BY <index>` after the table, so it fails loudly if "
+                'the index goes (datalib/backend/etl/README.md §"Name the index"):\n'
+                f"{statement}"
+            )
+    for e, u in zip(entries, used, strict=True):
+        if not u:
+            errors.append(
+                "an [[index_unnamed]] entry matches nothing that searches by an unnamed "
+                f"index any more. Take it out of tests/fixtures/sql_scans_allowed.toml:\n"
+                f"{e['name']}"
+            )
+    return errors
+
+
+def unread_index_problems(
+    indexes: list[dict[str, object]], allowed: dict[str, object]
+) -> list[str]:
+    """An index nothing in the sync reads and the file does not explain; and
+    an entry that matches no unread index any more. An entry's `store` and
+    `index` are regular expressions the whole name matches."""
+    entries = reasons(allowed, "index_unread")
+    errors = no_reason(entries, "index_unread")
+    used = [False] * len(entries)
+    for row in indexes:
+        if row["read"]:
+            continue
+        store, index = str(row["store"]), str(row["index"])
+        hits = [
+            i
+            for i, e in enumerate(entries)
+            if re.fullmatch(str(e["store"]), store)
+            and re.fullmatch(str(e["index"]), index)
+        ]
+        for i in hits:
+            used[i] = True
+        if not hits:
+            errors.append(
+                f"no statement the sync runs reads the index {index} in {store}. Drop "
+                "it with a rung on its store's ladder, or add it to "
+                "tests/fixtures/sql_scans_allowed.toml as an [[index_unread]] entry "
+                "saying what reads it."
+            )
+    for e, u in zip(entries, used, strict=True):
+        if not u:
+            errors.append(
+                "an [[index_unread]] entry matches no index the sync leaves unread any "
+                f"more. Take it out of tests/fixtures/sql_scans_allowed.toml: {e['index']} "
+                f"in {e['store']}"
+            )
+    return errors
+
+
+def problems_writer_problems(
+    recorded: list[dict[str, object]], allowed: dict[str, object]
+) -> list[str]:
+    """A statement that writes a `problems` table from a package the file
+    does not list; and a listed package that writes none any more."""
+    entries = reasons(allowed, "problems_writer")
+    errors = no_reason(entries, "problems_writer")
+    packages = {str(e["package"]) for e in entries}
+    writing = set()
+    for row in recorded:
+        writes = row.get("writes", [])
+        assert isinstance(writes, list)
+        if "problems" not in writes:
+            continue
+        statement = str(row["statement"])
+        package = name_of(statement).split(".")[0]
+        writing.add(package)
+        if package not in packages:
+            errors.append(
+                f"the package `{package}` writes a `problems` table itself. A problem "
+                "goes in through `datalib_problems` (datalib/backend/etl/README.md "
+                f'§"Problems stay in the step that found them"):\n{statement}'
+            )
+    for package in sorted(packages - writing):
+        errors.append(
+            f"a [[problems_writer]] entry names `{package}`, which writes no `problems` "
+            "table any more. Take it out of tests/fixtures/sql_scans_allowed.toml."
+        )
     return errors
 
 
@@ -132,17 +271,24 @@ def check(recorded: list[dict[str, object]], allowed: dict[str, object]) -> list
     return errors
 
 
-def main(recorded_path: Path, allowed_path: Path) -> int:
-    recorded = [
-        json.loads(line)
-        for line in recorded_path.read_text().splitlines()
-        if line.strip()
-    ]
+def lines(path: Path) -> list[dict[str, object]]:
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def main(recorded_path: Path, indexes_path: Path, allowed_path: Path) -> int:
+    recorded = lines(recorded_path)
+    indexes = lines(indexes_path)
     if not recorded:
         print("the census recorded nothing: is DATALIB_SQL_CENSUS reaching the sync?")
         return 1
     allowed = tomllib.loads(allowed_path.read_text())
-    errors = check(recorded, allowed) + unnamed_problems(recorded, allowed)
+    errors = (
+        check(recorded, allowed)
+        + unnamed_problems(recorded, allowed)
+        + unnamed_index_problems(recorded, allowed)
+        + unread_index_problems(indexes, allowed)
+        + problems_writer_problems(recorded, allowed)
+    )
     for error in errors:
         print(error, end="\n\n")
     scanning = sum(1 for row in recorded if row["scans"])
@@ -151,4 +297,4 @@ def main(recorded_path: Path, allowed_path: Path) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(Path(sys.argv[1]), Path(sys.argv[2])))
+    sys.exit(main(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])))

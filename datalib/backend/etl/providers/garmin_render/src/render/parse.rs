@@ -279,6 +279,7 @@ async fn load_activities(pool: &SqlitePool, unparsed: &mut Vec<Unparsed>) -> Res
         "garmin_render.list_activities_with_details",
         "SELECT a.id, json(a.payload) AS listing, json(d.payload) AS detail, \
                 (SELECT f.blake3 FROM garmin_activity_files f \
+                  INDEXED BY garmin_activity_files_by_owner_id \
                   WHERE f.owner_id = a.id AND f.blake3 IS NOT NULL \
                   ORDER BY f.id LIMIT 1) AS fit \
            FROM garmin_activities a LEFT JOIN garmin_activity_details d ON d.id = a.id \
@@ -369,7 +370,7 @@ async fn load_days(pool: &SqlitePool, unparsed: &mut Vec<Unparsed>) -> Result<Da
                 let rows: Vec<(String, Option<String>)> = sql!(
                     "garmin_render.list_daily_text_field",
                     "SELECT calendar_date, CAST(json_extract(json(payload), ?) AS TEXT) \
-                       FROM garmin_daily WHERE metric = ?"
+                       FROM garmin_daily INDEXED BY garmin_daily_by_metric_date WHERE metric = ?"
                 )
                 .query_as()
                 .bind(path)
@@ -387,7 +388,7 @@ async fn load_days(pool: &SqlitePool, unparsed: &mut Vec<Unparsed>) -> Result<Da
                 let rows: Vec<(String, Option<f64>)> = sql!(
                     "garmin_render.list_daily_number_field",
                     "SELECT calendar_date, CAST(json_extract(json(payload), ?) AS REAL) \
-                       FROM garmin_daily WHERE metric = ?"
+                       FROM garmin_daily INDEXED BY garmin_daily_by_metric_date WHERE metric = ?"
                 )
                 .query_as()
                 .bind(path)
@@ -405,7 +406,8 @@ async fn load_days(pool: &SqlitePool, unparsed: &mut Vec<Unparsed>) -> Result<Da
                 if readiness.is_none() {
                     let rows: Vec<(String, String, Option<String>)> = sql!(
                         "garmin_render.list_training_readiness",
-                        "SELECT id, calendar_date, json(payload) FROM garmin_daily \
+                        "SELECT id, calendar_date, json(payload) \
+           FROM garmin_daily INDEXED BY garmin_daily_by_metric_date \
                           WHERE metric = 'training_readiness'"
                     )
                     .query_as()
@@ -443,7 +445,8 @@ async fn load_days(pool: &SqlitePool, unparsed: &mut Vec<Unparsed>) -> Result<Da
         "SELECT calendar_date, \
                 json_extract(json(payload), '$.wellnessStartTimeGmt'), \
                 json_extract(json(payload), '$.wellnessStartTimeLocal') \
-           FROM garmin_daily WHERE metric = 'daily_summary'"
+           FROM garmin_daily INDEXED BY garmin_daily_by_metric_date \
+          WHERE metric = 'daily_summary'"
     )
     .query_as()
     .fetch_all(pool)
@@ -491,6 +494,8 @@ mod tests {
             "CREATE TABLE garmin_activity_details (id TEXT PRIMARY KEY, payload TEXT)",
             "CREATE TABLE garmin_activity_files (id TEXT PRIMARY KEY, owner_id TEXT, blake3 TEXT)",
             "CREATE TABLE garmin_items (id TEXT PRIMARY KEY, kind TEXT, upstream_id TEXT, payload TEXT)",
+            "CREATE INDEX garmin_daily_by_metric_date ON garmin_daily (metric, calendar_date)",
+            "CREATE INDEX garmin_activity_files_by_owner_id ON garmin_activity_files (owner_id)",
         ];
         let pool = datalib_etl::doltlite_raw::open(&dir.join("g.doltlite_db"), &ddl)
             .await
