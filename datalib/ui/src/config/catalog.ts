@@ -1903,6 +1903,94 @@ export const CATALOG: CatalogEntry[] = [
       },
     ],
   },
+  {
+    type: "google_chat",
+    method: "api",
+    label: "Google Chat",
+    blurb: "Copy the spaces, group chats and direct messages on a Google account.",
+    keywords: ["google", "chat", "hangouts", "spaces", "dms", "messages", "workspace"],
+    kind: "api",
+    icon: "google_chat",
+    defaultName: "google_chat",
+    nameHint: "Work Chat",
+    wizard: true,
+    intro:
+      "Each space becomes a document you can read and search. The sign-in only reads, and " +
+      "later syncs read just what changed.",
+    credentialService: "google-chat",
+    canProbe: true,
+    sections: [
+      {
+        heading: "Which spaces?",
+        answers: [
+          { label: "Every space, group chat and direct message I'm in" },
+          { label: "Only the spaces I choose", fields: ["api.spaces"] },
+        ],
+      },
+      {
+        heading: "How far back?",
+        answers: [
+          { label: "Everything", help: "Google Chat hands over 100 messages at a time." },
+          { label: "Only messages since a date I choose", fields: ["api.since"] },
+        ],
+      },
+      { heading: "Files people shared", fields: ["api.media", "common.blob_size_limit_bytes"] },
+    ],
+    fields: [
+      {
+        kind: "text",
+        latchkey: true,
+        target: "latchkey_settings.account",
+        label: "Google account",
+        help: "Which stored Google login to copy. Leave it empty if only one is stored.",
+      },
+      {
+        kind: "string_list",
+        probe: "conversations",
+        target: "api.spaces",
+        label: "Spaces",
+        help: "A space's name, or a link to it as the address bar shows it.",
+      },
+      {
+        kind: "date",
+        target: "api.since",
+        label: "Start date",
+        help: "Choosing an earlier date later brings in the older messages on the next sync.",
+      },
+      {
+        kind: "bool",
+        target: "api.media",
+        label: "Download them",
+        default: true,
+        help: "Off keeps each file's name and details, without the file. A Drive file stays a link.",
+      },
+      {
+        kind: "bytes",
+        target: "common.blob_size_limit_bytes",
+        requires: "api.media",
+        label: "Skip files bigger than",
+        default: 5_000_000,
+        help: "Clear the number for no limit; raising it later brings in the files it skipped.",
+      },
+      {
+        kind: "int",
+        target: "api.refresh_every_minutes",
+        label: "Read edits and deletions every (minutes)",
+        help:
+          "How long after a quiet space's edits, reactions and deletions were last read before " +
+          "a sync reads them again. A space with a new message has them read on the same sync. " +
+          "Empty is 360; 0 reads them every sync.",
+      },
+      {
+        kind: "int",
+        target: "api.list_every_hours",
+        label: "List members every (hours)",
+        help:
+          "How long after a space's members were last listed before a sync lists them again. " +
+          "Empty is 6; 0 lists them every sync.",
+      },
+    ],
+  },
   // ── the `contacts` variants ───────────────────────────────────────
   //
   // Like `calendar`: one type, an entry per way in, keyed on its method

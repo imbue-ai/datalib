@@ -43,6 +43,9 @@ the light and dark backgrounds.
   - `garmin.svg`: the Simple Icons mark is Garmin's black wordmark,
     unreadable at 18px. This is the delta from it on its own, in Garmin
     blue.
+  - `google_chat.svg`: on neither set. This is the product icon Google
+    serves (`productlogos/chat_2020q4/v8/192px.svg` on fonts.gstatic.com),
+    cropped to a square around the mark.
   - `google_contacts.svg`: on neither set. This is the product icon Google
     serves (`productlogos/contacts_2022/v2/192px.svg` on fonts.gstatic.com),
     cropped to a square around the mark.

@@ -2,20 +2,20 @@
 # empty `api` table copies every space you are in, direct messages included,
 # and only reads.
 [[groups]]
-id = "google-chat"
+id = "google_chat"
 name = "Google Chat"
 type = "google_chat"
 
 [[steps]]
-id = "google-chat/ingest"
+id = "google_chat/ingest"
 command = "datalib-step run ingest google_chat"
 network = "any"
 
 [steps.params.api]
 
 [[steps]]
-id = "google-chat/render_markdown"
+id = "google_chat/render_markdown"
 command = "datalib-step run render_markdown google_chat"
 network = "none"
-inputs = ["google-chat/ingest"]
+inputs = ["google_chat/ingest"]
 reads = "pinned"

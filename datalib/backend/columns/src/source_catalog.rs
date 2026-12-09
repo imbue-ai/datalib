@@ -23,6 +23,7 @@ struct Entry {
 const CATALOG: &[Entry] = &[
     e("slack", None, "Slack", Some("slack")),
     e("discord", None, "Discord", Some("discord")),
+    e("google_chat", None, "Google Chat", Some("google_chat")),
     e("claude", Some("api"), "Claude", Some("claude")),
     e("claude", Some("export"), "Claude (export)", Some("claude")),
     e(
