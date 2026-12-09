@@ -15,9 +15,13 @@ use datalib_etl_chat_common::types::{
 };
 use datalib_etl_chat_common::{render_paged, FileKey, Page, PageEnd, PagedChats, TextFormat};
 use datalib_etl_contact_common::{people_node, ContactDoc, ContactRenderProfile};
-use datalib_etl_google_chat::ingest::schema_raw::{GoogleChatAttachmentRow, MEMBERS, USERS};
+use datalib_etl_google_chat::ingest::schema_raw::{
+    GoogleChatAttachmentRow, MEMBERS, SPACES, USERS,
+};
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{escape_md_block, escape_md_inline};
+use datalib_etl_render::indexed_markdown::WHOLE_TABLE;
+use datalib_etl_render::inputs::Inputs;
 use datalib_etl_render::pages::{PageSize, RenderUnitPages};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::DataNodeRow;
@@ -128,7 +132,9 @@ struct Building<'a> {
     source_id: &'a str,
     /// The space's members, by user name.
     members: HashMap<&'a str, &'a Member>,
+    anywhere: &'a BTreeMap<String, Member>,
     users: &'a BTreeMap<String, String>,
+    inputs: &'a Inputs,
     /// The first message of each thread, by the thread's name.
     starters: HashMap<&'a str, &'a Message>,
 }
@@ -162,9 +168,15 @@ fn build_chat(shared: &Shared, c: &Conversation, source_id: &str) -> NormalizedC
     let b = Building {
         source_id,
         members,
+        anywhere: &shared.anywhere,
         users: &shared.users,
+        inputs: &c.inputs,
         starters,
     };
+    c.inputs.read(SPACES, &c.space);
+    for member in b.members.values() {
+        c.inputs.read(MEMBERS, &member.id);
+    }
     for m in &c.messages {
         if let Some(user) = m.raw.pointer("/sender/name").and_then(Value::as_str) {
             c.inputs.read(USERS, user);
@@ -209,10 +221,19 @@ fn build_chat(shared: &Shared, c: &Conversation, source_id: &str) -> NormalizedC
 
 impl Building<'_> {
     /// Who a person is: their membership's name and address where the
-    /// space lists them, else the name Google gave the sender, which for
-    /// a deleted account is "Deleted User" with no address.
+    /// space lists them, or another space does; else the name Google gave
+    /// the sender, which for a deleted account is "Deleted User" with no
+    /// address. A space that refuses its members (a direct message with a
+    /// deleted account) lists nobody.
     fn person(&self, user: &str) -> (String, Option<Handle>) {
-        let member = self.members.get(user);
+        let member = self.members.get(user).copied().or_else(|| {
+            let found = self.anywhere.get(user);
+            // Not found, they may join a space later: any membership is
+            // then an input.
+            let row = found.map_or(WHOLE_TABLE, |m| m.id.as_str());
+            self.inputs.read(MEMBERS, row);
+            found
+        });
         let handle = member
             .and_then(|m| m.email.as_deref())
             .and_then(Handle::email);
@@ -432,7 +453,6 @@ pub fn people_profile() -> ContactRenderProfile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_etl_render::inputs::Inputs;
     use serde_json::json;
 
     const BRIDGE: &str = "spaces/AAAABridge";
@@ -440,6 +460,7 @@ mod tests {
 
     fn member(user: &str, name: &str, email: &str) -> Member {
         Member {
+            id: format!("spaces/AAAA/members/{user}"),
             user: user.to_string(),
             display: Some(name.to_string()),
             email: Some(email.to_string()),
@@ -476,6 +497,7 @@ mod tests {
             ],
         );
         s.users.insert("users/1705".into(), "Deleted User".into());
+        s.index_people();
         s
     }
 
@@ -520,17 +542,45 @@ mod tests {
     }
 
     /// A deleted account keeps the name Google gives it and no address,
-    /// so it never becomes anyone's contact.
+    /// so it never becomes anyone's contact. The account's own messages
+    /// there keep their address, from its membership of another space,
+    /// though the space lists nobody.
     #[test]
     fn a_deleted_account_is_named_as_google_names_it_and_linked_to_nobody() {
         let c = chat(
             DM,
-            vec![message(DM, 1, "users/1705", "Drill at 0800.", "t9")],
+            vec![
+                message(DM, 1, "users/1705", "Drill at 0800.", "t9"),
+                message(DM, 2, "users/1701", "Make it a surprise.", "t10"),
+            ],
         );
-        let item = &c.render_units[0].items[0];
-        assert_eq!(item.author_display, "Deleted User");
-        assert_eq!(item.author_handle, None);
-        assert_eq!(c.display, "Deleted User", "named after who wrote in it");
+        let items = &c.render_units[0].items;
+        assert_eq!(items[0].author_display, "Deleted User");
+        assert_eq!(items[0].author_handle, None);
+        assert_eq!(items[1].author_display, "Jean-Luc Picard");
+        let picard = Handle::email("picard@enterprise.starfleet");
+        assert_eq!(items[1].author_handle, picard);
+        assert_eq!(
+            c.display, "Deleted User, Jean-Luc Picard",
+            "named after who wrote in it"
+        );
+        let inputs: Vec<(String, String)> = c
+            .inputs
+            .iter()
+            .filter(|i| i.table == MEMBERS)
+            .map(|i| (i.table.clone(), i.id.clone()))
+            .collect();
+        assert_eq!(
+            inputs,
+            [
+                (MEMBERS.to_string(), "*".to_string()),
+                (
+                    MEMBERS.to_string(),
+                    "spaces/AAAA/members/users/1701".to_string()
+                ),
+            ],
+            "the membership it read, and every one for the person found in none"
+        );
         let (_, cards) = directory("src", &shared());
         assert_eq!(cards.len(), 2);
     }

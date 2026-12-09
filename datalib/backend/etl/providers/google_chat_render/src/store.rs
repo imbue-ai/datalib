@@ -47,6 +47,8 @@ pub struct Space {
 /// A space's member, as its membership names them.
 #[derive(Debug, Clone)]
 pub struct Member {
+    /// Its row in `members`.
+    pub id: String,
     pub user: String,
     pub display: Option<String>,
     pub email: Option<String>,
@@ -60,6 +62,19 @@ pub struct Shared {
     pub members: BTreeMap<String, Vec<Member>>,
     /// The name Google gave each sender, by user name (`users/<id>`).
     pub users: BTreeMap<String, String>,
+    /// One membership of each person, from any space: who a sender is
+    /// in a space that does not list them.
+    pub anywhere: BTreeMap<String, Member>,
+}
+
+impl Shared {
+    pub fn index_people(&mut self) {
+        for member in self.members.values().flatten() {
+            self.anywhere
+                .entry(member.user.clone())
+                .or_insert_with(|| member.clone());
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -264,6 +279,7 @@ async fn shared(pool: &SqlitePool, unparsed: &mut Vec<Unparsed>) -> Result<Share
             continue;
         };
         let member = Member {
+            id: id.clone(),
             user,
             display: text(&v, "/member/displayName"),
             email: text(&v, "/member/email"),
@@ -276,6 +292,7 @@ async fn shared(pool: &SqlitePool, unparsed: &mut Vec<Unparsed>) -> Result<Share
     for (id, v) in rows(pool, USERS, unparsed).await? {
         out.users.extend(text(&v, "/displayName").map(|n| (id, n)));
     }
+    out.index_people();
     Ok(out)
 }
 
