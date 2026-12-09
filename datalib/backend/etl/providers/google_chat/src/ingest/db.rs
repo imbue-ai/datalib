@@ -216,15 +216,15 @@ pub async fn write_messages(
     let senders: Vec<&Value> = senders.into_values().collect();
     write_users(tx, &senders, now).await?;
     write(tx, &rows, &volatile, stamp, now).await?;
-    for (id, message_key, resource) in &edges {
+    for (id, owner, resource) in &edges {
         sql!(
             "google_chat.insert_attachment_edge",
-            "INSERT INTO google_chat_attachments (id, message_key, resource_name) \
+            "INSERT INTO google_chat_attachments (id, owner_id, name) \
              VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING"
         )
         .query()
         .bind(id)
-        .bind(message_key)
+        .bind(owner)
         .bind(resource)
         .execute(&mut **tx)
         .await
@@ -302,12 +302,12 @@ async fn delete_messages(tx: &mut Tx<'_>, keys: &[String]) -> Result<()> {
         sql!(
             "google_chat.delete_messages.delete_attachments_bookkeeping",
             "DELETE FROM google_chat_attachments_bookkeeping WHERE id IN (SELECT id FROM \
-             google_chat_attachments WHERE message_key IN (SELECT value FROM json_each(?)))"
+             google_chat_attachments WHERE owner_id IN (SELECT value FROM json_each(?)))"
         ),
         sql!(
             "google_chat.delete_messages.delete_attachments",
             "DELETE FROM google_chat_attachments \
-             WHERE message_key IN (SELECT value FROM json_each(?))"
+             WHERE owner_id IN (SELECT value FROM json_each(?))"
         ),
         sql!(
             "google_chat.delete_messages.delete_messages_bookkeeping",
@@ -341,7 +341,7 @@ pub struct OwedFile {
 #[derive(sqlx::FromRow)]
 struct OwedRow {
     id: String,
-    resource_name: String,
+    name: String,
     payload: Option<String>,
 }
 
@@ -354,9 +354,9 @@ pub async fn owed_files(
         None => {
             sql!(
                 "google_chat.list_owed_files",
-                "SELECT a.id, a.resource_name, json(m.payload) AS payload \
+                "SELECT a.id, a.name, json(m.payload) AS payload \
                  FROM google_chat_attachments a INDEXED BY google_chat_attachments_owed \
-                 LEFT JOIN messages m ON m.id = a.message_key \
+                 LEFT JOIN messages m ON m.id = a.owner_id \
                  WHERE a.blake3 IS NULL"
             )
             .query_as()
@@ -366,10 +366,10 @@ pub async fn owed_files(
         Some(keys) => {
             sql!(
                 "google_chat.list_owed_files_of_messages",
-                "SELECT a.id, a.resource_name, json(m.payload) AS payload \
+                "SELECT a.id, a.name, json(m.payload) AS payload \
                  FROM google_chat_attachments a INDEXED BY google_chat_attachments_owed \
-                 LEFT JOIN messages m ON m.id = a.message_key \
-                 WHERE a.blake3 IS NULL AND a.message_key IN (SELECT value FROM json_each(?1))"
+                 LEFT JOIN messages m ON m.id = a.owner_id \
+                 WHERE a.blake3 IS NULL AND a.owner_id IN (SELECT value FROM json_each(?1))"
             )
             .query_as()
             .bind(serde_json::to_string(keys)?)
@@ -392,14 +392,14 @@ pub async fn owed_files(
             .find(|a| {
                 a.pointer("/attachmentDataRef/resourceName")
                     .and_then(Value::as_str)
-                    == Some(row.resource_name.as_str())
+                    == Some(row.name.as_str())
             })
             .cloned()
             .unwrap_or(Value::Null);
         out.insert(
             row.id,
             OwedFile {
-                resource_name: row.resource_name,
+                resource_name: row.name,
                 attachment,
             },
         );
@@ -411,8 +411,8 @@ pub async fn owed_files(
 pub async fn held_files(tx: &mut Tx<'_>) -> Result<HashMap<String, String>> {
     let rows: Vec<(String, String)> = sql!(
         "google_chat.list_held_files",
-        "SELECT resource_name, MAX(blake3) FROM google_chat_attachments \
-         WHERE blake3 IS NOT NULL GROUP BY resource_name"
+        "SELECT name, MAX(blake3) FROM google_chat_attachments \
+         WHERE blake3 IS NOT NULL GROUP BY name"
     )
     .query_as()
     .fetch_all(&mut **tx)

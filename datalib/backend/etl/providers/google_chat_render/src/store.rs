@@ -24,11 +24,11 @@ use datalib_sql::{sql, sql_id, Sql};
 /// Maps a file's resource name to its bytes in the CAS, for a batch of
 /// spaces.
 pub const ATTACHMENTS_PROJECTION_SQL: &str = "
-    SELECT resource_name AS ref_id, MAX(blake3) AS blake3,
+    SELECT name AS ref_id, MAX(blake3) AS blake3,
            NULL AS content_type, NULL AS upstream_name
-      FROM google_chat_attachments INDEXED BY google_chat_attachments_by_resource_name
-     WHERE resource_name IN ({placeholders}) AND blake3 IS NOT NULL
-     GROUP BY resource_name";
+      FROM google_chat_attachments INDEXED BY google_chat_attachments_by_name
+     WHERE name IN ({placeholders}) AND blake3 IS NOT NULL
+     GROUP BY name";
 
 const UNIT_KEY: KeyColumn = KeyColumn {
     table: MESSAGES,
@@ -151,7 +151,7 @@ const CHANGED_SQL: &str = "
          WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
         UNION
         SELECT substr(k, 1, instr(k, '#') - 1) AS space
-          FROM (SELECT coalesce(to_message_key, from_message_key) AS k
+          FROM (SELECT coalesce(to_owner_id, from_owner_id) AS k
                   FROM dolt_diff_google_chat_attachments
                  WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'))
      WHERE space IS NOT NULL AND space != ''";

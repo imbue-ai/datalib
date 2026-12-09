@@ -61,7 +61,7 @@ impl SourceRender for GoogleChatRender {
     fn item_of_entity(&self, source_id: &str, table: &str, id: &str) -> Option<String> {
         let key = match table {
             MESSAGES => id,
-            ATTACHMENTS => GoogleChatAttachmentRow::owning_id_of(id)?,
+            ATTACHMENTS => GoogleChatAttachmentRow::owner_id_of(id)?,
             _ => return None,
         };
         message_of(source_id, key)

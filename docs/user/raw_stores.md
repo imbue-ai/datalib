@@ -4449,7 +4449,7 @@ since 1970, padded to 20 digits, so they sort as times do.
 | a person | `users.id`, `members.user`, a message's `$.sender.name` |
 | a membership | `members.id` |
 | a message's name | `messages.name`; the row's `id` is `<space>#<createTime in microseconds, padded to 20 digits>#<message id>` |
-| a file a person uploaded | `google_chat_attachments.resource_name`, a message's `$.attachment[*].attachmentDataRef.resourceName` |
+| a file a person uploaded | `google_chat_attachments.name`, a message's `$.attachment[*].attachmentDataRef.resourceName` |
 
 **Me** is not named: Google Chat's API says nothing of who is signed
 in. In a direct message, `members` lists you and the other person.
@@ -4597,8 +4597,8 @@ are in `blobs.sqlite`. A Drive file a message links has no row.
 | column | what it holds |
 |---|---|
 | `id` | `<message key>#<resource name>` |
-| `message_key` | the `messages.id` |
-| `resource_name` | the file's `attachmentDataRef.resourceName`, which `/v1/media/{resourceName}` serves |
+| `owner_id` | the `messages.id` |
+| `name` | the file's `attachmentDataRef.resourceName`, which `/v1/media/{resourceName}` serves |
 | `blake3` | the `cas_objects.blake3` holding the bytes; NULL until they are stored, or when `media` is off or the file is over the size limit and nobody asked for it |
 
 ### `coverage`

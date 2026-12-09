@@ -54,16 +54,17 @@ pub struct MessageRow {
     pub name: String,
 }
 
-/// `google_chat_attachments`: the edge from a message to each file a
-/// person uploaded to it, by the file's `attachmentDataRef.resourceName`;
-/// `blake3` null until the bytes are held. A Drive file a message links
+/// `google_chat_attachments`: the edge from a message (`owner_id`, its
+/// key) to each file a person uploaded to it (`name`, the file's
+/// `attachmentDataRef.resourceName`); `blake3` null until the bytes are
+/// held. A Drive file a message links
 /// has no edge.
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "google_chat_attachments")]
 pub struct GoogleChatAttachmentRow {
     pub id: String,
-    pub message_key: String,
-    pub resource_name: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -78,7 +79,7 @@ pub const MESSAGES_BY_NAME_INDEX_DDL: &str =
 /// messages, and every one is a walk of what is owed alone.
 pub const ATTACHMENTS_OWED_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS google_chat_attachments_owed \
-     ON google_chat_attachments(message_key) WHERE blake3 IS NULL";
+     ON google_chat_attachments(owner_id) WHERE blake3 IS NULL";
 
 /// `{space}#{createTime}#{message id}`, the time at a fixed width.
 pub fn message_key(space: &str, created: u64, message_id: &str) -> String {

@@ -459,16 +459,16 @@
     ]
   },
   "google_chat": {
-    "schema_hash": "958c0f24788e97c294059d6ad06988cffcbed9766fe0bfedd28b34c585f53a01",
+    "schema_hash": "6e170b2d03c50f67d574eabbf16c5f7e4898de0ed715a801083096d682ce8961",
     "schema_version": 0,
-    "shared_schema_version": 3,
+    "shared_schema_version": 5,
     "sql": [
       "CREATE TABLE coverage(scope TEXT NOT NULL, lo TEXT NOT NULL, hi TEXT NOT NULL, PRIMARY KEY(scope, lo))",
-      "CREATE TABLE google_chat_attachments( id TEXT PRIMARY KEY, message_key TEXT NOT NULL, resource_name TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE TABLE google_chat_attachments( id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
       "CREATE TABLE google_chat_attachments_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
-      "CREATE INDEX google_chat_attachments_by_message_key ON google_chat_attachments(message_key)",
-      "CREATE INDEX google_chat_attachments_by_resource_name ON google_chat_attachments(resource_name, blake3)",
-      "CREATE INDEX google_chat_attachments_owed ON google_chat_attachments(message_key) WHERE blake3 IS NULL",
+      "CREATE INDEX google_chat_attachments_by_name ON google_chat_attachments(name, blake3)",
+      "CREATE INDEX google_chat_attachments_by_owner_id ON google_chat_attachments(owner_id)",
+      "CREATE INDEX google_chat_attachments_owed ON google_chat_attachments(owner_id) WHERE blake3 IS NULL",
       "CREATE TABLE members( id TEXT PRIMARY KEY, payload TEXT NULL, space TEXT NOT NULL, user TEXT NULL)",
       "CREATE TABLE members_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX members_by_space ON members(space)",

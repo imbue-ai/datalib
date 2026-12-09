@@ -1674,12 +1674,12 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "A full render pages through every space, by design; a narrowed pass names its spaces."
 
 [[scan]]
-statement = "/* sql:google_chat.list_held_files */ SELECT resource_name, MAX(blake3) FROM google_chat_attachments WHERE blake3 IS NOT NULL GROUP BY resource_name"
+statement = "/* sql:google_chat.list_held_files */ SELECT name, MAX(blake3) FROM google_chat_attachments WHERE blake3 IS NOT NULL GROUP BY name"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download loads every hash it holds at its start, so asking whether it already has a file's bytes is a lookup in memory, not a statement per file."
 
 [[scan]]
-statement = "/* sql:google_chat.list_owed_files */ SELECT a.id, a.resource_name, json(m.payload) AS payload FROM google_chat_attachments a INDEXED BY google_chat_attachments_owed LEFT JOIN messages m ON m.id = a.message_key WHERE a.blake3 IS NULL"
+statement = "/* sql:google_chat.list_owed_files */ SELECT a.id, a.name, json(m.payload) AS payload FROM google_chat_attachments a INDEXED BY google_chat_attachments_owed LEFT JOIN messages m ON m.id = a.owner_id WHERE a.blake3 IS NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run: it walks a partial index holding the owed edges alone, and it wants every one of them."
 
