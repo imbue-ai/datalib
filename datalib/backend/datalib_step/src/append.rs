@@ -240,9 +240,9 @@ pub fn unified_index_block() -> String {
          [[applets]]\ngroup = \"{g}\"\nid = \"{g}\"\ncommand = \"datalib-applet {g}\"\n\
          network = \"any\"\n\n\
          [[applets]]\ngroup = \"{g}\"\nid = \"datalib_contacts\"\n\
-         command = \"datalib-applet datalib_contacts\"\nnetwork = \"none\"\n\n\
+         command = \"datalib-applet datalib_contacts\"\nnetwork = \"any\"\n\n\
          [[applets]]\ngroup = \"{g}\"\nid = \"datalib_annotations\"\n\
-         command = \"datalib-applet datalib_annotations\"\nnetwork = \"none\"\n",
+         command = \"datalib-applet datalib_annotations\"\nnetwork = \"any\"\n",
         step_entry::entry(
             g,
             Function::UnifiedGridAndSearchIndex,
@@ -260,7 +260,7 @@ fn time_series_index_block() -> String {
         "# ── the time-series index: every source's time series, in one list ──\n\
          [[groups]]\nid = \"{g}\"\nname = \"Time Series Index\"\n\n{}\n\
          [[applets]]\ngroup = \"{g}\"\nid = \"{g}\"\ncommand = \"datalib-applet {g}\"\n\
-         network = \"none\"\n",
+         network = \"any\"\n",
         step_entry::entry(
             g,
             Function::TimeSeriesIndex,

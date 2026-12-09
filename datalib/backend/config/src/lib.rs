@@ -245,6 +245,7 @@ impl Reads {
 
 /// What a step's process may reach over the network. The runner holds the
 /// process and everything it starts to it (`datalib/backend/step_sandbox`).
+/// Left out, `any`: the hold is something a config asks for.
 #[derive(
     Debug,
     Clone,
@@ -263,9 +264,9 @@ impl Reads {
 pub enum Network {
     /// Nothing: it cannot open an internet socket, loopback included, or
     /// look up a name. Unix sockets and pipes still work.
-    #[default]
     None,
     /// Whatever the machine reaches.
+    #[default]
     Any,
 }
 
@@ -432,7 +433,7 @@ pub struct AppletEntry {
     #[serde(default)]
     pub env: BTreeMap<String, String>,
     /// What it may reach over the network, as a step's `network`. Left
-    /// out, nothing.
+    /// out, anything.
     #[serde(default)]
     pub network: Network,
 }
@@ -481,7 +482,7 @@ pub struct StepEntry {
     /// When it may start on inputs still being written. `None` is
     /// [`StartWhen::OnEachSeal`].
     pub start: Option<StartWhen>,
-    /// What it may reach over the network. Left out, nothing.
+    /// What it may reach over the network. Left out, anything.
     pub network: Network,
 }
 
@@ -2116,30 +2117,30 @@ mod tests {
         }
     }
 
-    /// A step that does not say gets no network: a forgotten line is the
-    /// safe one.
+    /// A step that does not say reaches anything: the network hold is
+    /// asked for with `network = "none"`.
     #[test]
-    fn a_step_that_names_no_network_gets_none() {
+    fn a_step_that_names_no_network_gets_any() {
         let step = |extra: &str| -> std::result::Result<StepEntry, String> {
             let text = format!("id = \"a/b\"\ncommand = \"prog\"\n{extra}");
             toml::from_str::<StepEntry>(&text).map_err(|e| e.to_string())
         };
-        assert_eq!(step("").unwrap().network, Network::None);
+        assert_eq!(step("").unwrap().network, Network::Any);
         assert_eq!(step("network = \"any\"").unwrap().network, Network::Any);
         assert_eq!(step("network = \"none\"").unwrap().network, Network::None);
         assert!(step("network = \"lan\"").is_err());
     }
 
     /// An applet is held to its `network` as a step is, and left out it
-    /// gets none too.
+    /// reaches anything too.
     #[test]
-    fn an_applet_that_names_no_network_gets_none() {
+    fn an_applet_that_names_no_network_gets_any() {
         let applet = |extra: &str| -> std::result::Result<AppletEntry, String> {
             let text = format!("id = \"a\"\ncommand = \"prog\"\n{extra}");
             toml::from_str::<AppletEntry>(&text).map_err(|e| e.to_string())
         };
-        assert_eq!(applet("").unwrap().network, Network::None);
-        assert_eq!(applet("network = \"any\"").unwrap().network, Network::Any);
+        assert_eq!(applet("").unwrap().network, Network::Any);
+        assert_eq!(applet("network = \"none\"").unwrap().network, Network::None);
         assert!(applet("network = \"lan\"").is_err());
     }
 

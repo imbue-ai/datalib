@@ -73,9 +73,9 @@ command = "bin/weather-chart"
   locks the step holds, and `network`, `"any"` for a step that reaches
   the network. The wizard writes `reads`, `locks` and `network` on the
   step as the table gives them; with no `reads`, a step that has inputs
-  gets `reads = "pinned"`, and with no `network` it gets `"none"`, so
-  its program can open no internet socket (`config_model.md`
-  §"What a step may reach").
+  gets `reads = "pinned"`, and with no `network` it gets `"any"`; a
+  table that says `network = "none"` has its program held to no
+  internet socket (`config_model.md` §"What a step may reach").
 - **`locks`**: each lock a command names, with its slots. A lock a
   command names and `locks` does not is refused. Adding a source writes
   a `[[locks]]` entry with these slots for each lock its steps hold that
@@ -99,8 +99,8 @@ command = "bin/weather-chart"
   applet's name within the source (letters, digits, `_`); the config's
   id is `<group>_<id>` in lower case. The applet gets `source = "<group>"` in its
   params, so it knows which source's trees to read. `network` is
-  written on its entry as on a step's, `"none"` when left out, so an
-  applet that fetches anything says `network = "any"`. `applets.md` is
+  written on its entry as on a step's, `"any"` when left out, so an
+  applet that fetches nothing may say `network = "none"`. `applets.md` is
   the contract, which an applet now answers on a unix socket rather
   than a port; the command's first word is a path inside the package,
   as for a step.

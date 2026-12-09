@@ -51,7 +51,7 @@ list_every_hours = 6           # list roles and threads at most this often; defa
 [[steps]]
 id = "discord/render_markdown"
 command = "datalib-step run render_markdown discord"
-network = "none"
+network = "any"
 inputs = ["discord/ingest"]
 reads = "pinned"
 

@@ -21,7 +21,7 @@ path = "~/Downloads/calendar-export"  # the folder; each `.ics` file in it is on
 [[steps]]
 id = "calendar/render_markdown"
 command = "datalib-step run render_markdown calendar"
-network = "none"
+network = "any"
 inputs = ["calendar/ingest"]
 reads = "pinned"
 
@@ -42,7 +42,7 @@ locks = ["embedder"]
 [[steps]]
 id = "calendar/render_occurrences"
 command = "datalib-step run render_occurrences calendar"
-network = "none"
+network = "any"
 inputs = ["calendar/ingest"]
 reads = "pinned"
 

@@ -29,7 +29,7 @@ path = "~/Downloads/airvisual-export/ten-forward"
 [[steps]]
 id = "airvisual/render_markdown"
 command = "datalib-step run render_markdown airvisual"
-network = "none"
+network = "any"
 inputs = ["airvisual/ingest"]
 reads = "pinned"
 
@@ -37,6 +37,6 @@ reads = "pinned"
 [[steps]]
 id = "airvisual/render_time_series"
 command = "datalib-step run render_time_series airvisual"
-network = "none"
+network = "any"
 inputs = ["airvisual/ingest"]
 reads = "pinned"
