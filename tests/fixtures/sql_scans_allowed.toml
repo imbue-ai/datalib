@@ -272,24 +272,29 @@ files = ["*/supervisor.sqlite"]
 why = "steps holds one row per configured step, and a sync request asks this for at most three seconds while it waits to be taken on."
 
 [[scan]]
-statement = "/* sql:whatsapp_render.list_messages */ SELECT _id, chat_row_id, key_id, from_me, sender_jid_row_id, timestamp, message_type, text_data FROM message ORDER BY chat_row_id, sort_id, timestamp, key_id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
 statement = "/* sql:whatsapp_render.list_jids */ SELECT _id, coalesce(raw_string, user || '@' || server) AS jid FROM jid"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
+statement = "/* sql:whatsapp_render.list_messages_in_no_chat */ SELECT _id, chat_row_id, message_type FROM message WHERE (chat_row_id IS NULL OR chat_row_id NOT IN (SELECT value FROM json_each(?1))) AND NOT (chat_row_id IS -1 AND key_id IS '-1') ORDER BY _id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Finds the messages no page shows from their keys, reading no text: the whole table once a pass, so the problems it reports stay whole for `message` (READ_WHOLE)."
+
+[[scan]]
+statement = "/* sql:whatsapp_render.list_messages_with_an_earlier_twin */ SELECT _id, jid, key_id, from_me FROM ( SELECT m._id, coalesce(j.raw_string, j.user || '@' || j.server) AS jid, m.key_id, m.from_me, row_number() OVER ( PARTITION BY coalesce(j.raw_string, j.user || '@' || j.server), m.key_id, m.from_me ORDER BY m.chat_row_id, m.sort_id, m.timestamp, m.key_id, m._id) AS n FROM message m JOIN chat c ON c._id = m.chat_row_id JOIN jid j ON j._id = c.jid_row_id) WHERE n > 1 ORDER BY _id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Finds the messages that share a natural key with an earlier one from their keys, reading no text: the whole table once a pass, so the problems it reports stay whole for `message` (READ_WHOLE)."
+
+[[scan]]
+statement = "/* sql:whatsapp_render.list_reactions_no_page_shows */ SELECT _id, chat_row_id, parent_message_row_id, parent_kept FROM ( SELECT a._id, a.chat_row_id, a.parent_message_row_id, coalesce(p._id IS NOT NULL AND p.chat_row_id IN (SELECT value FROM json_each(?1)) AND p._id NOT IN (SELECT value FROM json_each(?2)), 0) AS parent_kept FROM message_add_on a JOIN message_add_on_reaction r ON r.message_add_on_row_id = a._id LEFT JOIN message p ON p._id = a.parent_message_row_id WHERE a.parent_message_row_id IS NOT NULL) WHERE NOT parent_kept OR chat_row_id IS NULL OR chat_row_id NOT IN (SELECT value FROM json_each(?1)) ORDER BY _id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Finds the reactions no page shows from their keys: the whole of `message_add_on` once a pass, so the problems it reports stay whole for it (READ_WHOLE)."
+
+[[scan]]
 statement = "/* sql:whatsapp_render.list_chats */ SELECT _id, jid_row_id, subject, last_read_message_row_id FROM chat ORDER BY _id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:whatsapp_render.list_reactions */ SELECT a._id, a.chat_row_id, a.key_id, a.from_me, a.sender_jid_row_id, a.parent_message_row_id, a.timestamp, r.reaction FROM message_add_on a JOIN message_add_on_reaction r ON r.message_add_on_row_id = a._id WHERE a.parent_message_row_id IS NOT NULL"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this table whole, payloads included, on every pass and then narrows to what changed; #1959 tracks reading only the changed units' rows."
 
 [[scan]]
 statement = "/* sql:garmin.list_activity_files_without_bytes */ SELECT a.id || '#fit', a.listing_hash FROM garmin_activities a LEFT JOIN garmin_activity_files f ON f.id = a.id || '#fit' WHERE a.listing_hash IS NOT NULL AND f.blake3 IS NULL ORDER BY a.start_time_gmt DESC, a.id"
@@ -908,11 +913,6 @@ why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
 statement = "/* sql:whatsapp_render.list_lid_to_jid_map */ SELECT lid_row_id, jid_row_id FROM jid_map"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:whatsapp_render.list_message_media_with_blake3 */ SELECT m.message_row_id, m.file_path, m.mime_type, m.file_size, m.media_caption, m.media_name, f.blake3 FROM message_media m LEFT JOIN wa_media_files f ON f.relative_path = m.file_path"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
@@ -1565,16 +1565,6 @@ why = "The SQLite mirror copies each table of the source file whole on every run
 statement = "/* sql:etl.sqlite_mirror.rebuild_copy_rows */ INSERT INTO main.\"message_location\" (\"message_row_id\", \"chat_row_id\", \"latitude\", \"longitude\", \"place_name\", \"place_address\", \"url\", \"live_location_share_duration\", \"live_location_sequence_number\", \"live_location_final_latitude\", \"live_location_final_longitude\", \"live_location_final_timestamp\", \"map_download_status\") SELECT \"message_row_id\", \"chat_row_id\", \"latitude\", \"longitude\", \"place_name\", \"place_address\", \"url\", \"live_location_share_duration\", \"live_location_sequence_number\", \"live_location_final_latitude\", \"live_location_final_longitude\", \"live_location_final_timestamp\", \"map_download_status\" FROM \"datalib_mirror_src\".\"message_location\""
 files = ["*/ingest/entities.doltlite_db"]
 why = "The SQLite mirror copies each table of the source file whole on every run that finds the file changed, by design (`etl/sqlite_mirror`)."
-
-[[scan]]
-statement = "/* sql:whatsapp_render.list_calls */ SELECT m.message_row_id, c._id AS call_id, coalesce(j.raw_string, j.user || '@' || j.server) AS peer_jid, c.jid_row_id, c.video_call, c.duration, c.group_jid_row_id FROM message_call_log m JOIN call_log c ON c._id = m.call_log_row_id LEFT JOIN jid j ON j._id = c.jid_row_id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:whatsapp_render.list_locations */ SELECT message_row_id, latitude, longitude, live_location_final_latitude, live_location_final_longitude, place_name, place_address, url FROM message_location"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
 statement = "/* sql:markdown.list_notes */ SELECT id, blake3, size, modified_at, text FROM markdown_files ORDER BY id"

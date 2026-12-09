@@ -19,7 +19,7 @@ path = "~/Downloads/claude-code-backup/projects"  # a copy of another machine's
 [[steps]]
 id = "claude_code/render_markdown"
 command = "datalib-step run render_markdown claude_code"
-network = "none"
+network = "any"
 inputs = ["claude_code/ingest"]
 reads = "pinned"
 

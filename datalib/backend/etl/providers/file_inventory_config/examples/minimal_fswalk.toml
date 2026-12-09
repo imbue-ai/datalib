@@ -18,6 +18,6 @@ path = "~/Documents/starfleet"
 [[steps]]
 id = "file_inventory/render_markdown"
 command = "datalib-step run render_markdown file_inventory"
-network = "none"
+network = "any"
 inputs = ["file_inventory/ingest"]
 reads = "pinned"

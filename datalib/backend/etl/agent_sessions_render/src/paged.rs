@@ -8,7 +8,6 @@
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
-use std::ops::Range;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -20,7 +19,7 @@ use datalib_etl_chat_common::render::{ChatRenderer, RenderProfile};
 use datalib_etl_chat_common::types::NormalizedChat;
 use datalib_etl_chat_common::{ChatBlobs, RenderTarget};
 use datalib_etl_render::inputs::{RawRange, RenderUnit, RenderUnits};
-use datalib_etl_render::pages::{batches, PageSize};
+use datalib_etl_render::pages::{pages_of_rows, PageSize};
 use datalib_schema::data_nodes::DataNodeRow;
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -289,7 +288,10 @@ fn render_open<S: SessionRender>(
     let blobs = ChatBlobs::new(pool, cas, &projection);
     let reading = ReadClock::default();
     let mut total = PageTimes::default();
-    for (n, page) in pages(&weights, size).into_iter().enumerate() {
+    for (n, page) in pages_of_rows(&weights, RECORD_BYTES, size)
+        .into_iter()
+        .enumerate()
+    {
         let page = &plan.render[page];
         let ids: Vec<&str> = page.iter().map(|(id, _)| id.as_str()).collect();
         let ids = serde_json::to_string(&ids)?;
@@ -386,23 +388,6 @@ fn plan(
         render,
         gone,
     }
-}
-
-/// `weights` (records per transcript) cut into pages of at most
-/// `size.bytes` worth of records and `size.render_units` transcripts. One
-/// transcript over the budget is a page of its own.
-fn pages(weights: &[u64], size: PageSize) -> Vec<Range<usize>> {
-    let per_page = size.render_units.max(1);
-    let mut out = Vec::new();
-    for batch in batches(weights, (size.bytes / RECORD_BYTES).max(1)) {
-        let mut start = batch.start;
-        while start < batch.end {
-            let end = (start + per_page).min(batch.end);
-            out.push(start..end);
-            start = end;
-        }
-    }
-    out
 }
 
 /// How many records each of `transcripts` has, from `by_transcript`, an
@@ -581,18 +566,5 @@ mod tests {
             s(0),
             "a clock that runs ahead of the wall leaves nothing, not a panic"
         );
-    }
-
-    #[test]
-    fn pages_hold_a_budget_of_records_and_a_count_of_transcripts() {
-        let size = PageSize {
-            render_units: 2,
-            bytes: 10 * RECORD_BYTES,
-        };
-        assert_eq!(
-            pages(&[4, 4, 4, 1, 1, 1, 1, 30, 0], size),
-            vec![0..2, 2..4, 4..6, 6..7, 7..8, 8..9]
-        );
-        assert!(pages(&[], size).is_empty());
     }
 }

@@ -29,7 +29,7 @@ path = "~/Documents/Notes"  # the folder to scan, and everything under it
 [[steps]]
 id = "markdown/render_markdown"
 command = "datalib-step run render_markdown markdown"
-network = "none"
+network = "any"
 inputs = ["markdown/ingest"]
 reads = "pinned"
 

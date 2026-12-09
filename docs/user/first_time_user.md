@@ -476,7 +476,7 @@ api = {}
 [[steps]]
 id = "claude/render_markdown"
 command = "datalib-step run render_markdown claude"
-network = "none"
+network = "any"
 inputs = ["claude/ingest"]
 reads = "pinned"
 
@@ -494,7 +494,7 @@ id = "unified_grid_and_search_index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
-network = "none"
+network = "any"
 inputs = ["*/render_markdown"]
 reads = "pinned"
 locks = ["index"]

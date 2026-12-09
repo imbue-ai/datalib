@@ -223,7 +223,23 @@ mod tests {
             let lookup = ("example.com", 443).to_socket_addrs().is_ok();
             out.push(outcome("lookup", lookup));
         }
+        #[cfg(target_os = "linux")]
+        out.push(format!("seccomp-filters {}", seccomp_filters()));
         out
+    }
+
+    /// How many seccomp filters hold this process, by
+    /// `/proc/self/status` (Linux 5.9).
+    #[cfg(target_os = "linux")]
+    fn seccomp_filters() -> u32 {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        status
+            .lines()
+            .find_map(|l| l.strip_prefix("Seccomp_filters:"))
+            .unwrap_or_else(|| panic!("no Seccomp_filters line in:\n{status}"))
+            .trim()
+            .parse()
+            .unwrap()
     }
 
     /// Not a test: the body each sandboxed child runs, started by
@@ -381,6 +397,51 @@ mod tests {
             assert!(ran.out.contains(line), "want {line:?} in:\n{}", ran.out);
         }
         assert!(ran.attempts.lock().unwrap().is_empty());
+    }
+
+    /// A step or an applet with the network gets no hold at all, under
+    /// any setting, so a kernel that refuses one (gVisor, on Modal) still
+    /// starts it: its command is left as written, and nothing is
+    /// installed in the child or watched.
+    #[test]
+    fn a_step_with_any_network_is_not_held_at_all() {
+        let args = ["run".to_string()];
+        for outer in [Outer::No, Outer::RefusesNetwork] {
+            for holds in [Holds::On, Holds::Off] {
+                let hold = Hold::new(Network::Any, outer, holds).unwrap();
+                assert!(hold.imp.is_none(), "{outer:?} {holds:?}");
+                assert_eq!(
+                    hold.argv("prog".into(), &args),
+                    (OsString::from("prog"), vec![OsString::from("run")]),
+                    "{outer:?} {holds:?}"
+                );
+            }
+        }
+    }
+
+    /// The same seen from inside the child on Linux: a step with the
+    /// network, or any step with the holds off, runs under exactly the
+    /// seccomp filters this process has, and only a held step gets one
+    /// more.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_a_held_step_gets_a_seccomp_filter() {
+        let mine = seccomp_filters();
+        let filters = |network, holds| {
+            let out = run_child_with(network, holds).out;
+            out.lines()
+                .find_map(|l| l.strip_prefix("seccomp-filters "))
+                .unwrap_or_else(|| panic!("no seccomp-filters line in:\n{out}"))
+                .parse::<u32>()
+                .unwrap()
+        };
+        assert_eq!(filters(Network::Any, Holds::On), mine, "any, holds on");
+        assert_eq!(filters(Network::None, Holds::Off), mine, "none, holds off");
+        assert_eq!(
+            filters(Network::None, Holds::On),
+            mine + 1,
+            "none, holds on"
+        );
     }
 
     /// With the holds off, a step with no network runs as one with the

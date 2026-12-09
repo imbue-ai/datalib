@@ -25,14 +25,14 @@
 # lists the verbs `datalib-step` takes.
 #
 # `network` says what a step may reach: `"any"`, whatever the machine
-# reaches, or `"none"`, the default, under which the runner starts the
-# step so that it and every process it starts can open no internet
-# socket, `localhost` included; each refused attempt is an error line
-# in the step's log and a row in its problems. `ingest` and `embed` write
-# `"any"`: a download reaches its service, and an embed fetches its
-# model the first time and may run on Modal. Every other step here
-# writes `"none"`. An applet's `network` means the same. Changing it
-# re-runs nothing.
+# reaches, which is what a step that leaves the line out gets, or
+# `"none"`, under which the runner starts the step so that it and every
+# process it starts can open no internet socket, `localhost` included;
+# each refused attempt is an error line in the step's log and a row in
+# its problems. Every step here writes `"any"`; `"none"` suits one that
+# only reads the stores, a render or an index, on a machine whose kernel
+# can hold it (`docs/dev/security_posture.md`). An applet's `network`
+# means the same. Changing it re-runs nothing.
 #
 # `params` is per-function — the ingest step carries the provider's
 # config, with where the data comes from as one table whose name is
@@ -131,7 +131,7 @@ since = "2026-06-15"
 [[steps]]
 id = "slack/render_markdown"
 command = "datalib-step run render_markdown slack"
-network = "none"
+network = "any"
 reads = "pinned"
 inputs = ["slack/ingest"]
 
@@ -174,7 +174,7 @@ conv_uuids = ["f6e7d4bb-991e-433d-91f0-e19b2c8a1e37"]
 [[steps]]
 id = "claude/render_markdown"
 command = "datalib-step run render_markdown claude"
-network = "none"
+network = "any"
 reads = "pinned"
 inputs = ["claude/ingest"]
 
@@ -203,7 +203,7 @@ type = "diff"
 [[steps]]
 id = "slack-diff/render_markdown"
 command = "datalib-step run render_markdown diff --source-type slack"
-network = "none"
+network = "any"
 reads = "pinned"
 inputs = ["slack/ingest"]
 [steps.params.diff]
@@ -266,7 +266,7 @@ id = "unified_grid_and_search_index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
-network = "none"
+network = "any"
 reads = "pinned"
 locks = ["index"]
 inputs = ["*/render_markdown"]
@@ -278,7 +278,7 @@ inputs = ["*/render_markdown"]
 [[steps]]
 id = "unified_grid_and_search_index/embedding_map"
 command = "datalib-step run embedding_map"
-network = "none"
+network = "any"
 reads = "files"
 locks = ["index"]
 inputs = ["*/embed"]
@@ -315,7 +315,7 @@ inputs = ["*/embed"]
 group = "slack"
 id = "slack_view"
 command = "datalib-applet slack"
-network = "none"
+network = "any"
 [applets.params]
 tree = "slack/render_markdown"
 workspace = "Slack"
@@ -336,7 +336,7 @@ network = "any"
 group = "unified_grid_and_search_index"
 id = "datalib_contacts"
 command = "datalib-applet datalib_contacts"
-network = "none"
+network = "any"
 
 # The Annotations app: labels, stars, thumbs and comments on anything, the
 # contacts' labels among them. `datalib-step help annotations-app`.
@@ -344,7 +344,7 @@ network = "none"
 group = "unified_grid_and_search_index"
 id = "datalib_annotations"
 command = "datalib-applet datalib_annotations"
-network = "none"
+network = "any"
 
 # Settings `datalib-step` reads, which the runner hands to every step as
 # environment variables.

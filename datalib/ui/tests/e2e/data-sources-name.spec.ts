@@ -222,7 +222,7 @@ test("a step's Edit opens its source, and Rendering brings a hand-removed render
   const text = await editor.inputValue();
   const without = text
     .replace(
-      /\n\[\[steps\]\]\nid = "fetch-only\/render_markdown"\ncommand = "[^"]*"\nnetwork = "none"\ninputs = \["fetch-only\/ingest"\]\nreads = "pinned"\n/,
+      /\n\[\[steps\]\]\nid = "fetch-only\/render_markdown"\ncommand = "[^"]*"\nnetwork = "any"\ninputs = \["fetch-only\/ingest"\]\nreads = "pinned"\n/,
       "\n",
     )
     .replace(/"fetch-only\/render_markdown"(,\s*)?/g, "");

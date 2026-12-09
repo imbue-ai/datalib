@@ -55,6 +55,83 @@ pub struct MirrorOptions {
     /// is the reason to mirror it; `lightroom/INGEST.md` § "A source that
     /// evicts" has the rules.
     pub append_only: bool,
+    /// Indexes the provider's render reads a mirrored table by, made
+    /// each time the table is filled.
+    pub indexes: &'static [MirrorIndex],
+}
+
+/// An index on a mirrored table, over columns that are not its key, so
+/// a render can read the rows of one parent (a chat's messages) without
+/// walking the table. The source's own indexes are not mirrored; a
+/// provider names the ones its render needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MirrorIndex {
+    pub name: &'static str,
+    pub table: &'static str,
+    pub columns: &'static [&'static str],
+}
+
+impl MirrorIndex {
+    pub fn create_sql(&self) -> String {
+        let columns: Vec<String> = self.columns.iter().map(|c| plan::quote_ident(c)).collect();
+        format!(
+            "CREATE INDEX IF NOT EXISTS {} ON {} ({})",
+            plan::quote_ident(self.name),
+            plan::quote_ident(self.table),
+            columns.join(", ")
+        )
+    }
+}
+
+/// Makes each of `indexes` whose table the store holds. One on a table
+/// the store does not hold yet is made by the run that first mirrors it.
+pub async fn create_indexes(conn: &mut SqliteConnection, indexes: &[MirrorIndex]) -> Result<()> {
+    let held = plan::table_names(&mut *conn, "main").await?;
+    for index in indexes
+        .iter()
+        .filter(|ix| held.iter().any(|t| t == ix.table))
+    {
+        create_index(&mut *conn, index).await?;
+    }
+    Ok(())
+}
+
+async fn create_index(conn: &mut SqliteConnection, index: &MirrorIndex) -> Result<()> {
+    // Audited: the names are a provider's `&'static str`s, through
+    // `plan::quote_ident`.
+    Sql::dynamic(
+        sql_id!("etl.sqlite_mirror.create_index"),
+        index.create_sql(),
+    )
+    .query()
+    .execute(&mut *conn)
+    .await
+    .with_context(|| format!("create index {} on {}", index.name, index.table))?;
+    Ok(())
+}
+
+/// Makes the indexes `indexes` names on `spec`'s table, which it has just
+/// filled; an index over a column the mirror leaves out is refused.
+async fn index_table(
+    conn: &mut SqliteConnection,
+    spec: &TableSpec,
+    indexes: &[MirrorIndex],
+) -> Result<()> {
+    for index in indexes.iter().filter(|ix| ix.table == spec.name) {
+        if let Some(missing) = index
+            .columns
+            .iter()
+            .find(|c| !spec.columns.iter().any(|col| col.name == **c))
+        {
+            bail!(
+                "index {} names column {missing:?} of table {:?}, which is not mirrored",
+                index.name,
+                spec.name
+            );
+        }
+        create_index(&mut *conn, index).await?;
+    }
+    Ok(())
 }
 
 impl MirrorOptions {
@@ -74,6 +151,7 @@ impl MirrorOptions {
             gc: false,
             sidecar_tables: Vec::new(),
             append_only: false,
+            indexes: &[],
         }
     }
 
@@ -412,7 +490,7 @@ async fn mirror_attached(
         check_append_keys(&mut *conn, &specs).await?;
         for spec in &specs {
             progress.set_message(&spec.name);
-            stats.rows += append_table(&mut *conn, spec).await?;
+            stats.rows += append_table(&mut *conn, spec, opts.indexes).await?;
             progress.inc(1);
         }
         progress.finish_and_clear();
@@ -436,7 +514,7 @@ async fn mirror_attached(
 
     for spec in &specs {
         progress.set_message(&spec.name);
-        stats.rows += rebuild_table(&mut *conn, spec).await?;
+        stats.rows += rebuild_table(&mut *conn, spec, opts.indexes).await?;
         progress.inc(1);
     }
     progress.finish_and_clear();
@@ -710,7 +788,11 @@ pub fn build_spec(
     })
 }
 
-async fn rebuild_table(conn: &mut SqliteConnection, spec: &TableSpec) -> Result<u64> {
+async fn rebuild_table(
+    conn: &mut SqliteConnection,
+    spec: &TableSpec,
+    indexes: &[MirrorIndex],
+) -> Result<u64> {
     let mut tx = conn
         .begin()
         .await
@@ -739,6 +821,7 @@ async fn rebuild_table(conn: &mut SqliteConnection, spec: &TableSpec) -> Result<
     .execute(&mut *tx)
     .await
     .with_context(|| format!("copy rows into {}", spec.name))?;
+    index_table(&mut tx, spec, indexes).await?;
 
     // Count from the table rather than trusting `rows_affected` on an
     // `INSERT … SELECT`: it is the number the summary reports and the
@@ -787,7 +870,11 @@ async fn check_append_keys(conn: &mut SqliteConnection, specs: &[TableSpec]) -> 
 
 /// Upsert the source's rows into the mirror's table; returns the rows the
 /// table holds.
-async fn append_table(conn: &mut SqliteConnection, spec: &TableSpec) -> Result<u64> {
+async fn append_table(
+    conn: &mut SqliteConnection,
+    spec: &TableSpec,
+    indexes: &[MirrorIndex],
+) -> Result<u64> {
     let held = plan::table_columns(&mut *conn, "main", &spec.name).await?;
     let mut tx = conn
         .begin()
@@ -846,6 +933,7 @@ async fn append_table(conn: &mut SqliteConnection, spec: &TableSpec) -> Result<u
         .execute(&mut *tx)
         .await
         .with_context(|| format!("append rows into {}", spec.name))?;
+    index_table(&mut tx, spec, indexes).await?;
     let n: i64 = Sql::dynamic(
         sql_id!("etl.sqlite_mirror.append_count_rows"),
         format!(

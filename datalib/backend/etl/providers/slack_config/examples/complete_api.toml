@@ -67,7 +67,7 @@ context_after = "+2d"          # walk only this long after each one; unset walks
 [[steps]]
 id = "slack/render_markdown"
 command = "datalib-step run render_markdown slack"
-network = "none"
+network = "any"
 inputs = ["slack/ingest"]
 reads = "pinned"
 

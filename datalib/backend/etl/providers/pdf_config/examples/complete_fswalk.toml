@@ -30,7 +30,7 @@ path = "~/Documents/papers"  # the folder to scan, and everything under it
 [[steps]]
 id = "pdf/render_markdown"
 command = "datalib-step run render_markdown pdf"
-network = "none"
+network = "any"
 inputs = ["pdf/ingest"]
 reads = "pinned"
 

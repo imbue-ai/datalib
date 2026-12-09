@@ -35,7 +35,7 @@ channels = ["chat-qi"]
 [[steps]]
 id = "work-slack/render_markdown"
 command = "datalib-step run render_markdown slack"
-network = "none"
+network = "any"
 inputs = ["work-slack/ingest"]
 reads = "pinned"
 
@@ -45,7 +45,7 @@ id = "unified_grid_and_search_index"       # no type: it mirrors nothing
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
-network = "none"
+network = "any"
 # every source's render
 inputs = ["*/render_markdown"]
 reads = "pinned"
@@ -81,13 +81,13 @@ step outside any group.
 A step of `datalib-step` also writes the `network`, `reads` and `locks`
 it needs, since the runner infers nothing from the program's name:
 
-- **`network`.** `ingest`, `embed` and `embed_images` write
-  `network = "any"`, and so does perseus's `render_markdown`: an ingest
-  reaches its service, or the remote media a person let load; an embed
-  fetches its model the first time and may run on Modal; an
-  `embed_images` fetches its model and image projector the first time;
-  perseus's render fetches its model the first time. Every other step writes `network = "none"`
-  (§"What a step may reach: `network`").
+- **`network`.** Every step writes `network = "any"`, which is also
+  what a step that leaves the line out gets; a person who wants a step
+  held to no internet socket changes it to `"none"` (§"What a step may
+  reach: `network`"). An ingest needs `"any"` to reach its service, an
+  embed or `embed_images` to fetch its model the first time (and an
+  embed to run on Modal), and perseus's render to fetch its model; the
+  other steps only read the stores and work under `"none"`.
 
 - **`reads`.** `ingest` writes none, since it reads nothing. `embed`,
   `embed_images`, `embedding_map` and perseus's
@@ -573,7 +573,10 @@ rules are the dag README's "What keeps steps apart";
 ## What a step may reach: `network`
 
 A step's `network` is `"none"` or `"any"`, and left out it is
-`"none"`. With `"none"`, the runner starts the step's process so that
+`"any"`. Everything Datalib writes (the starter config, the "Add
+source" wizard, a package's entries, `datalib-step examples`) writes
+`"any"`, so the hold is something a person asks for by editing the
+line. With `"none"`, the runner starts the step's process so that
 it, and every process it starts, cannot open an internet socket: not
 to another machine, not to `localhost`. A unix socket still works, and
 so does everything else. A program that tries fails with "Operation
@@ -590,6 +593,10 @@ How the runner holds the process (`datalib/backend/step_sandbox/`):
   runs the program, refuses creating any socket but a unix one, and
   refuses `io_uring_setup`, since an io_uring can create a socket
   without calling `socket`.
+
+A step with `"any"` gets neither: its command starts as written, with
+no `sandbox-exec` and no seccomp filter, so it runs wherever the
+kernel refuses the hold.
 
 Neither needs a privilege, and a program cannot undo either. The
 `--prepare`, `--check` and other verb runs of a step go through the
@@ -958,22 +965,15 @@ the next would put the first back:
     group. Labels on contacts and senders are the Annotations app's, so
     a library that labels its contacts needs it. A config without the
     contacts app is left alone.
-19. Each step's network (`upgrade_step_network`, `step_network.rs`): in
-    a config that has steps and in which no step writes `network`,
-    every step gets the line that keeps it doing what it did before a
-    step that names none reached nothing (§"What a step may reach:
-    `network`"). A `datalib-step` ingest, embed and perseus render get
-    `network = "any"`, as does every step of another program, whose
-    needs the rewrite cannot know; every other `datalib-step` step gets
-    `network = "none"`. A step whose `command` spans lines is refused,
-    naming it.
+19. Each step's network (`upgrade_step_network`, `step_network.rs`):
+    every step that does not write `network` gets `network = "any"`,
+    which is what it reaches without the line (§"What a step may
+    reach: `network`"), so every step in the file says. A step that
+    writes `"none"` keeps it. A step whose `command` spans lines is
+    refused, naming it; it reaches the same either way.
 20. Each applet's network (`upgrade_applet_network`,
-    `applet_network.rs`): in a file that has applets and none writes
-    `network`, each applet gets the `network` that keeps it doing what
-    it did. `datalib-applet unified_grid_and_search_index` gets
-    `network = "any"`, since it fetches the search model, as does an
-    applet of another program; every other `datalib-applet` applet gets
-    `network = "none"`.
+    `applet_network.rs`): the same, for every applet that does not
+    write `network`.
 
 `datalib-migrate-config` is Datalib's own migration tool, and it may
 know `datalib-step`: most of its rewrites are about `datalib-step`'s

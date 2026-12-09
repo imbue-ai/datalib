@@ -19,7 +19,7 @@ path = "~/Downloads/codex-backup"  # a copy of another machine's Codex home, the
 [[steps]]
 id = "codex/render_markdown"
 command = "datalib-step run render_markdown codex"
-network = "none"
+network = "any"
 inputs = ["codex/ingest"]
 reads = "pinned"
 

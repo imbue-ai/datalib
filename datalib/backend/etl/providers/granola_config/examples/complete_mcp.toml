@@ -35,7 +35,7 @@ workspace_notes = true
 [[steps]]
 id = "granola/render_markdown"
 command = "datalib-step run render_markdown granola"
-network = "none"
+network = "any"
 inputs = ["granola/ingest"]
 reads = "pinned"
 

@@ -17,6 +17,6 @@ path = "~/Library/Messages"
 [[steps]]
 id = "apple_messages/render_markdown"
 command = "datalib-step run render_markdown apple_messages"
-network = "none"
+network = "any"
 inputs = ["apple_messages/ingest"]
 reads = "pinned"

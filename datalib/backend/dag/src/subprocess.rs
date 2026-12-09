@@ -2369,6 +2369,57 @@ mod tests {
         );
     }
 
+    /// A step whose `network` is `"any"` starts with no hold at all, so a
+    /// kernel that refuses the seccomp listener (gVisor, on Modal) still
+    /// runs it: it has exactly the runner's seccomp filters, while its
+    /// neighbour with `"none"` has one more.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_step_with_any_network_gets_no_seccomp_filter() {
+        let filters_of = |status: &str| -> u32 {
+            status
+                .lines()
+                .find_map(|l| l.strip_prefix("Seccomp_filters:"))
+                .unwrap_or_else(|| panic!("no Seccomp_filters line in:\n{status}"))
+                .trim()
+                .parse()
+                .unwrap()
+        };
+        let mine = filters_of(&std::fs::read_to_string("/proc/self/status").unwrap());
+        let root = tempfile::tempdir().unwrap();
+        let step = |id: &str, network| {
+            StepSpec::new(
+                id,
+                StepRun::Subprocess {
+                    argv: vec![
+                        "/bin/sh".into(),
+                        "-c".into(),
+                        format!("mkdir -p {id} && cat /proc/self/status > {id}/status"),
+                    ],
+                    env: BTreeMap::new(),
+                    params: None,
+                    network,
+                },
+            )
+        };
+        let g = Graph::build(vec![
+            step("open/ingest", datalib_config::Network::Any),
+            step("held/render_markdown", datalib_config::Network::None),
+        ])
+        .unwrap();
+        let rep = Runner::new(root.path()).run(&g).await.unwrap();
+        assert!(rep.all_ok(), "{rep:#?}");
+        let filters = |id: &str| {
+            filters_of(&std::fs::read_to_string(root.path().join(id).join("status")).unwrap())
+        };
+        assert_eq!(filters("open/ingest"), mine, "network = \"any\"");
+        assert_eq!(
+            filters("held/render_markdown"),
+            mine + 1,
+            "network = \"none\""
+        );
+    }
+
     /// A loop host that records nothing outside the loop's own store.
     struct QuietHost;
     impl crate::supervisor::loop_host::LoopHost for QuietHost {

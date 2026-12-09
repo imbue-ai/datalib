@@ -25,7 +25,7 @@ below, prints this for any backup):
 | --- | --- |
 | tables | 277 plain + 1 virtual (`ai_thread_info_fts`, with 5 shadow tables the engine skips) |
 | keys | 83 tables on `_id INTEGER PRIMARY KEY`, 87 `AUTOINCREMENT`, 5 composite |
-| indexes | **none** — WhatsApp drops every secondary index before backing up; the 27 that remain are the auto-indexes of PRIMARY KEY / UNIQUE constraints |
+| indexes | **none** — WhatsApp drops every secondary index before backing up; the 27 that remain are the auto-indexes of PRIMARY KEY / UNIQUE constraints. The mirror adds the two the render reads by (below) |
 | the graph | `chat.jid_row_id → jid._id`; `message.chat_row_id → chat._id`; `message_text` / `message_media` keyed on `message_row_id`; `message_add_on_reaction` keyed on `message_add_on_row_id` |
 | the body | `message.text_data` only for plain text; captions, link previews and add-ons live in the child tables |
 | attachments | `message_media.file_path` is `Media/WhatsApp Images/IMG-….jpg` — a path under the backup root, into the plaintext `Media/` tree beside `Databases/` |
@@ -177,12 +177,25 @@ without `Media/` leaves them as they were.
 
 ## What render does with it
 
-`whatsapp_render/src/render/parse.rs` loads `jid`, `chat`, `message`,
-`message_media` ⋈ `wa_media_files`, `message_add_on` ⋈
-`message_add_on_reaction`, `message_call_log` ⋈ `call_log`,
-`message_location`, and for names `lid_display_name`, `jid_map` and
-`wa_db_contacts`, off the pinned commit and resolves the rowid graph in
-memory. A message's body is `message.text_data`: `message_text` and
+`whatsapp_render/src/render/parse.rs` reads up front only what every
+chat looks up: `chat`, `jid`, and for names `lid_display_name`,
+`jid_map` and `wa_db_contacts`. It finds from their keys alone, reading
+no message's text, the rows no page will show (a chat with no jid, a
+message in no such chat or a second with one's natural key, a reaction
+to a message no page shows), so their `problems` are whole every pass.
+Then it reads a page of chats at a time: their `message` rows, and
+for those messages `message_media` ⋈ `wa_media_files`,
+`message_call_log` ⋈ `call_log`, `message_location` and
+`message_add_on` ⋈ `message_add_on_reaction`. A page is cut by how many
+messages its chats hold, counted without reading one.
+
+msgstore's own indexes are not in a backup, and the mirror copies only
+keys, so the ingest names two for the mirror to make each time it fills
+the table (`schema_raw::MSGSTORE_INDEXES`): `message_by_chat_row_id`,
+which a page's messages and their count are read by, and
+`message_add_on_by_parent`, which their reactions are. Rung 3 of
+`schema_raw::LADDER` made them on a store mirrored before. A message's
+body is `message.text_data`: `message_text` and
 `message_media.media_caption` are not rendered.
 
 What a message draws as depends on its `message_type` and on which of
@@ -237,7 +250,7 @@ key_env_var = "WHATSAPP_BACKUP_DECRYPTION_KEY"  # the variable holding the key
 [[steps]]
 id = "whatsapp/render_markdown"
 command = "datalib-step run render_markdown whatsapp"
-network = "none"
+network = "any"
 inputs = ["whatsapp/ingest"]
 reads = "pinned"
 ```

@@ -24,7 +24,7 @@ no artifacts: it reads what steps already wrote.
 [[applets]]
 id = "slack_work"
 command = "datalib-applet slack"
-network = "none"
+network = "any"
 [applets.params]
 tree = "slack/render_markdown"
 ```
@@ -48,12 +48,12 @@ a step, but none of latchkey's `LATCHKEY_*` variables.
 
 `network` is what the applet may reach over the network, as for a step
 ([`config_model.md`](config_model.md#what-a-step-may-reach-network)):
-left out it is `"none"`, and the gateway starts the applet so that it
-can open no socket but a unix one, which is all the gateway needs.
-`"any"` lifts that. `datalib-applet unified_grid_and_search_index` is
-written `"any"` because it fetches the search model the first time it
-searches by meaning; every other applet `datalib-applet` serves reaches
-nothing. Each attempt the sandbox refuses is an error line in the
+left out it is `"any"`, and every applet Datalib writes says `"any"`.
+With `"none"` the gateway starts the applet so that it can open no
+socket but a unix one, which is all the gateway needs.
+`datalib-applet unified_grid_and_search_index` needs `"any"` because it
+fetches the search model the first time it searches by meaning; every
+other applet `datalib-applet` serves works under `"none"`. Each attempt the sandbox refuses is an error line in the
 server's log naming the applet, the program and what it tried, as far
 as the platform reports it ([`config_model.md`](config_model.md#what-a-step-may-reach-network)).
 

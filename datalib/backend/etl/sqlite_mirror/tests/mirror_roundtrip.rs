@@ -9,7 +9,7 @@ use sqlx::Row;
 
 use datalib_etl::doltlite_raw as dr;
 use datalib_etl::progress::Progress;
-use datalib_etl_sqlite_mirror::{mirror, MirrorOptions, MirrorStats};
+use datalib_etl_sqlite_mirror::{mirror, MirrorIndex, MirrorOptions, MirrorStats};
 use datalib_sql::{test_sql, test_sql_id, Sql};
 
 /// What `lightroom`'s `skip_xmp` expands to; spelled out here so the
@@ -253,6 +253,71 @@ async fn indexes_and_triggers_are_not_mirrored() -> Result<()> {
         "the mirror keeps tables only — see lib.rs §What generic costs"
     );
     pool.close().await;
+    Ok(())
+}
+
+const BY_FILE_FORMAT: MirrorIndex = MirrorIndex {
+    name: "adobe_images_by_file_format",
+    table: "Adobe_images",
+    columns: &["fileFormat"],
+};
+
+/// An index a provider names is made on its table, and made again by
+/// the next run, which refills the table; a read by its column uses it.
+#[tokio::test]
+async fn an_index_a_provider_names_is_made_each_run() -> Result<()> {
+    let f = Fixture::new();
+    let with_index = || MirrorOptions {
+        indexes: &[BY_FILE_FORMAT],
+        ..f.options()
+    };
+    let plan = "EXPLAIN QUERY PLAN SELECT id_local FROM Adobe_images WHERE fileFormat = 'RAW'";
+    for run in ["first", "second"] {
+        if run == "second" {
+            f.edit_catalog(&[
+                "UPDATE Adobe_images SET rating = 1 WHERE id_global = 'IMAGE-0102-DATA'",
+            ])
+            .await?;
+        }
+        f.ingest_with(with_index()).await?;
+        let pool = f.mirror_pool().await?;
+        let held = scalar_i64(
+            &pool,
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' \
+             AND name = 'adobe_images_by_file_format'",
+        )
+        .await;
+        let steps: Vec<(i64, i64, i64, String)> = Sql::dynamic(test_sql_id!(), plan)
+            .query_as()
+            .fetch_all(&pool)
+            .await?;
+        pool.close().await;
+        assert_eq!(held, 1, "{run} run");
+        assert!(
+            steps
+                .iter()
+                .any(|s| s.3.contains("adobe_images_by_file_format")),
+            "{run} run: {steps:?}"
+        );
+    }
+    Ok(())
+}
+
+/// An index over a column the mirror leaves out cannot be made, and the
+/// run says which.
+#[tokio::test]
+async fn an_index_over_a_column_left_out_is_refused() -> Result<()> {
+    let f = Fixture::new();
+    let opts = MirrorOptions {
+        exclude_columns: vec!["Adobe_images.fileFormat".to_string()],
+        indexes: &[BY_FILE_FORMAT],
+        ..f.options()
+    };
+    let err = f.ingest_with(opts).await.expect_err("refused");
+    assert!(
+        format!("{err:#}").contains("names column \"fileFormat\""),
+        "{err:#}"
+    );
     Ok(())
 }
 
