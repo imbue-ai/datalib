@@ -322,7 +322,7 @@ impl Ctx<'_> {
                 events::read_up_to(&coverage::held(&mut **tx, &events_scope(&space.name)).await?);
             let plan = events::plan(read_to, space.tip, self.now, every);
             let reread_from = match plan {
-                Plan::Reread { from } => Some(from),
+                Plan::Reread { from } => Some(events::reread_start(from)),
                 _ => None,
             };
             let walk = self.walk_of(space, reread_from).await?;
@@ -662,7 +662,8 @@ async fn run_phases(ctx: &mut Ctx<'_>, s: &mut FetchSummary) -> Result<()> {
             Ok(false) | Err(Unread::Later) => {}
             Err(Unread::Refused) => {
                 ctx.owes.insert(space.name.clone(), Owes::Reread { from });
-                rereads.extend(ctx.walk_of(&space, Some(from)).await?);
+                let start = events::reread_start(from);
+                rereads.extend(ctx.walk_of(&space, Some(start)).await?);
             }
         }
     }

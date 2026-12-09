@@ -90,10 +90,19 @@ impl FileFetcher<'_> {
             .and_then(Value::as_str)
             .map(String::from);
         match latchkey_curl(&req).await {
-            Ok(resp) if resp.status == 200 => Ok(Outcome::Got(file(Got::Fetched {
-                bytes: resp.body,
-                content_type,
-            }))),
+            Ok(resp) if resp.status == 200 => {
+                // Google names no size before the bytes come, so the limit
+                // is judged on what came.
+                let size = Some(resp.body.len() as u64);
+                Ok(
+                    owed_files::over_limit(size, limit).unwrap_or(Outcome::Got(file(
+                        Got::Fetched {
+                            bytes: resp.body,
+                            content_type,
+                        },
+                    ))),
+                )
+            }
             Ok(resp) if resp.status == 404 => Ok(Outcome::Gone),
             Ok(resp) => Ok(Outcome::Failed(format!("HTTP {}", resp.status))),
             Err(e @ HttpError::Interrupted { .. }) => Err(BatchError::Batch(e.into())),

@@ -33,3 +33,25 @@ rust_test(
     crate = ":datalib_etl_google_chat",
     edition = "2021",
 )
+
+# Every hermetic Google Chat test in one binary, against playback tapes;
+# the modules are listed in its `main.rs`.
+rust_test(
+    name = "google_chat_tests",
+    srcs = glob(["tests/google_chat_tests/*.rs"]),
+    crate_root = "tests/google_chat_tests/main.rs",
+    edition = "2021",
+    proc_macro_deps = ["@datalib_crates//:async-trait"],
+    deps = [
+        ":datalib_etl_google_chat",
+        "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/etl/providers/google_chat_config:datalib_etl_google_chat_config",
+        "//datalib/backend/etl/web:datalib_etl_web",
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/time:datalib_time",
+        "@datalib_crates//:anyhow",
+        "@datalib_crates//:serde_json",
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+    ],
+)

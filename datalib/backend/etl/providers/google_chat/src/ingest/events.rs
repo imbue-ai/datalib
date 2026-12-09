@@ -13,6 +13,17 @@ const DAY: u64 = 24 * 60 * MINUTE;
 /// no more than this, so a run that takes hours still asks within reach.
 pub const REACH: u64 = 27 * DAY;
 
+/// Where the feed cannot be read, a space's messages are read again from
+/// this long before its changes were last read: an edit or a deletion
+/// mostly touches a recent message, and nothing else finds one.
+pub const REREAD_BEFORE: u64 = 7 * DAY;
+
+/// Where a space's messages are read again from when its feed, last read
+/// up to `from`, cannot be.
+pub fn reread_start(from: u64) -> u64 {
+    from.saturating_sub(REREAD_BEFORE)
+}
+
 /// How far short of the run's start the feed is read, so an event Google
 /// has not yet listed is not left behind a span already covered.
 pub const LAG: u64 = 5 * MINUTE;
@@ -28,8 +39,8 @@ pub enum Plan {
     /// Read the feed after `from`.
     Read { from: u64 },
     /// The feed does not reach back to `from`: read the space's messages
-    /// made since `from` again, and what is stored and not returned was
-    /// deleted.
+    /// made since [`reread_start`] again, and what is stored and not
+    /// returned was deleted.
     Reread { from: u64 },
 }
 
