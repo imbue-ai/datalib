@@ -1,14 +1,12 @@
-//! Provision the pinned GGUF models
-//! (`datalib_runtime::models::PINNED_MODELS`): verify what is on disk by
-//! sha256, fetch what is missing or wrong from the pinned revision, and
-//! leave the files under the names node-llama-cpp gave them, where the
-//! copies qmd downloaded already are.
+//! Provision pinned model files (`datalib_runtime::models::PinnedModel`):
+//! verify what is on disk by sha256, fetch what is missing or wrong from
+//! the pinned revision, and leave each at its place in the models folder
+//! (`PinnedModel::relative_path`).
 //!
-//! A root where something else staged the models sets
+//! A machine where something else staged the models sets
 //! `DATALIB_MODELS_NO_FETCH=1` (`Fetch::from_env`), and an absent
-//! model is then reported rather than downloaded. The e2e fixture is
-//! the case: it stages the embedding model alone, because that is all
-//! the suite loads, and the others are over 2 GB.
+//! model is then reported rather than downloaded. The tests are the case:
+//! they lay out the embedding model alone, because that is all they load.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,37 +21,15 @@ pub use datalib_runtime::models::PINNED_MODELS;
 
 const TAG: &str = "[models]";
 
-/// Where the models are for a search of, or an embed into, the data root
-/// at `root`: its own `unified_grid_and_search_index/models` when it has one (the
-/// test fixtures stage the model there), else the cache every root on
-/// this machine shares ([`shared_models_dir`]).
-pub fn models_dir_for(root: &Path) -> PathBuf {
-    let own = datalib_runtime::layout::unified_grid_and_search_index_dir(root).join("models");
-    if own.is_dir() {
-        own
-    } else {
-        shared_models_dir()
-    }
-}
-
-/// The cache every data root on this machine shares:
-/// `$XDG_CACHE_HOME/qmd/models`, else `~/.cache/qmd/models`. qmd chose the
-/// place, and the models already downloaded there are kept.
-pub fn shared_models_dir() -> PathBuf {
-    models_dir_under(std::env::var_os("XDG_CACHE_HOME"), std::env::var_os("HOME"))
-}
-
-fn models_dir_under(
-    xdg_cache_home: Option<std::ffi::OsString>,
-    home: Option<std::ffi::OsString>,
-) -> PathBuf {
-    if let Some(xdg) = xdg_cache_home {
-        return PathBuf::from(xdg).join("qmd").join("models");
-    }
-    PathBuf::from(home.unwrap_or_else(|| ".".into()))
-        .join(".cache")
-        .join("qmd")
-        .join("models")
+/// The folder every pinned model is kept in (`datalib_runtime::models::models_dir`),
+/// or an error saying why there is none.
+pub fn models_dir() -> Result<PathBuf> {
+    datalib_runtime::models::models_dir().with_context(|| {
+        format!(
+            "neither {}, $XDG_CACHE_HOME nor $HOME is set: nowhere to keep the models",
+            datalib_runtime::models::MODELS_DIR_ENV
+        )
+    })
 }
 
 /// What `ensure_models` did for each model, for the caller's log.
@@ -80,30 +56,23 @@ pub enum Fetch {
 }
 
 pub const NO_FETCH_ENV: &str = "DATALIB_MODELS_NO_FETCH";
-/// [`NO_FETCH_ENV`]'s name while qmd loaded the models, still honoured
-/// for a script or a test runner that sets it.
-pub const RETIRED_NO_FETCH_ENV: &str = "DATALIB_QMD_MODELS_NO_FETCH";
 
 impl Fetch {
     pub fn from_env() -> Self {
-        Self::from_values(
-            std::env::var(NO_FETCH_ENV).ok().as_deref(),
-            std::env::var(RETIRED_NO_FETCH_ENV).ok().as_deref(),
-        )
+        Self::from_value(std::env::var(NO_FETCH_ENV).ok().as_deref())
     }
 
-    /// `Never` when the switch is set to anything but empty or `0`; its
-    /// current name wins over its retired one when both are set.
-    fn from_values(current: Option<&str>, retired: Option<&str>) -> Self {
-        match current.or(retired) {
+    /// `Never` when the switch is set to anything but empty or `0`.
+    fn from_value(switch: Option<&str>) -> Self {
+        match switch {
             Some(v) if !v.is_empty() && v != "0" => Fetch::Never,
             _ => Fetch::Allowed,
         }
     }
 }
 
-/// Every model in `models` is in `models_dir` under its cache name with
-/// the pinned sha256 when this returns `Ok` — unless `fetch` is `Never`,
+/// Every model in `models` is at its place in `models_dir` with the
+/// pinned sha256 when this returns `Ok` — unless `fetch` is `Never`,
 /// in which case the ones that are not come back as `Outcome::Missing`
 /// and the caller decides. A file that hashes wrong is said so on
 /// stderr and re-fetched; a fetch that hashes wrong is an error, never
@@ -113,8 +82,6 @@ pub fn ensure_models(
     models: &[PinnedModel],
     fetch: Fetch,
 ) -> Result<Vec<Outcome>> {
-    fs::create_dir_all(models_dir)
-        .with_context(|| format!("create models dir {}", models_dir.display()))?;
     let mut out = Vec::with_capacity(models.len());
     for model in models {
         out.push(ensure_one(models_dir, model, fetch)?);
@@ -122,7 +89,7 @@ pub fn ensure_models(
     Ok(out)
 }
 
-/// The cache names of the models `outcomes` reported `Missing`, for a
+/// The file names of the models `outcomes` reported `Missing`, for a
 /// log line.
 pub fn missing<'a>(models: &'a [PinnedModel], outcomes: &[Outcome]) -> Vec<&'a str> {
     models
@@ -134,7 +101,7 @@ pub fn missing<'a>(models: &'a [PinnedModel], outcomes: &[Outcome]) -> Vec<&'a s
 }
 
 fn ensure_one(models_dir: &Path, model: &PinnedModel, fetch: Fetch) -> Result<Outcome> {
-    let path = models_dir.join(model.cache_name());
+    let path = models_dir.join(model.relative_path());
     let present = fs::metadata(&path).map(|m| m.is_file()).unwrap_or(false);
     if present && verified(&path, model.sha256)? {
         return Ok(Outcome::Verified);
@@ -169,10 +136,12 @@ fn ensure_one(models_dir: &Path, model: &PinnedModel, fetch: Fetch) -> Result<Ou
     }
     status_line!(
         "{TAG} fetching {} ({} @ {})",
-        model.cache_name(),
+        model.file,
         model.repo,
         &model.revision[..12.min(model.revision.len())]
     );
+    let dir = path.parent().context("a model's path names a folder")?;
+    fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
     datalib_fetch::download_verified(TAG, &model.url(), model.sha256, &path)?;
     write_stamp(&path, model.sha256)?;
     Ok(if present {
@@ -256,46 +225,12 @@ fn write_stamp(path: &Path, sha: &str) -> Result<()> {
 mod tests {
     use super::*;
 
-    /// A test runner or script that still sets the switch's old name keeps
-    /// the models from being fetched; the new name, set either way, wins.
     #[test]
-    fn the_no_fetch_switch_reads_its_old_name_too() {
-        let fetch = Fetch::from_values;
-        assert_eq!(fetch(None, None), Fetch::Allowed);
-        assert_eq!(fetch(Some("1"), None), Fetch::Never);
-        assert_eq!(fetch(None, Some("1")), Fetch::Never);
-        assert_eq!(fetch(Some("0"), Some("1")), Fetch::Allowed);
-        assert_eq!(fetch(Some("1"), Some("0")), Fetch::Never);
-        assert_eq!(fetch(Some(""), None), Fetch::Allowed);
-    }
-
-    /// The shared cache is where qmd kept its models, so the ones it
-    /// downloaded are reused: `$XDG_CACHE_HOME` first, then `$HOME`.
-    #[test]
-    fn the_shared_cache_is_where_qmd_kept_its_models() {
-        assert_eq!(
-            models_dir_under(Some("/x/cache".into()), Some("/home/u".into())),
-            PathBuf::from("/x/cache/qmd/models")
-        );
-        assert_eq!(
-            models_dir_under(None, Some("/home/u".into())),
-            PathBuf::from("/home/u/.cache/qmd/models")
-        );
-        assert_eq!(
-            models_dir_under(None, None),
-            PathBuf::from("./.cache/qmd/models")
-        );
-    }
-
-    /// A root that carries its own models is searched with them; one
-    /// that does not uses the shared cache.
-    #[test]
-    fn a_root_with_its_own_models_uses_them() {
-        let root = tempfile::tempdir().unwrap();
-        assert_eq!(models_dir_for(root.path()), shared_models_dir());
-        let own = root.path().join("unified_grid_and_search_index/models");
-        std::fs::create_dir_all(&own).unwrap();
-        assert_eq!(models_dir_for(root.path()), own);
+    fn the_no_fetch_switch_is_off_unless_set() {
+        assert_eq!(Fetch::from_value(None), Fetch::Allowed);
+        assert_eq!(Fetch::from_value(Some("")), Fetch::Allowed);
+        assert_eq!(Fetch::from_value(Some("0")), Fetch::Allowed);
+        assert_eq!(Fetch::from_value(Some("1")), Fetch::Never);
     }
 
     const HELLO_SHA: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
@@ -306,7 +241,7 @@ mod tests {
     #[test]
     fn verify_stamps_and_rechecks() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("hf_x_model.gguf");
+        let path = dir.path().join("model.gguf");
         fs::write(&path, b"hello").unwrap();
         assert!(!stamp_path(&path).exists());
         assert!(verified(&path, HELLO_SHA).unwrap());
@@ -437,10 +372,12 @@ mod tests {
                 sha256: HELLO_SHA,
             },
         ];
-        fs::write(dir.path().join(models[0].cache_name()), b"hello").unwrap();
+        let present = dir.path().join(models[0].relative_path());
+        fs::create_dir_all(present.parent().unwrap()).unwrap();
+        fs::write(&present, b"hello").unwrap();
         let outcomes = ensure_models(dir.path(), &models, Fetch::Never).unwrap();
         assert_eq!(outcomes, [Outcome::Verified, Outcome::Missing]);
         assert_eq!(missing(&models, &outcomes), ["absent.gguf"]);
-        assert!(!dir.path().join(models[1].cache_name()).exists());
+        assert!(!dir.path().join("o/absent").exists());
     }
 }
