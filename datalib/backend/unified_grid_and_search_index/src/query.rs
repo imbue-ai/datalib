@@ -120,10 +120,8 @@ pub struct ParsedQuery<C: 'static = DatalibNodeColumn> {
     /// AND-ed downstream (tree-zoom).
     pub terms: Vec<FilterTerm<C>>,
     /// The words to rank by, space-separated, with no quotes: every bare,
-    /// quoted and `+` word (`qmd:` and `qmd_vsearch:` being other
-    /// spellings, and `caption:` a phrase). Empty when nothing is to be
-    /// ranked: the filters are
-    /// then listed in order.
+    /// quoted and `+` word (`caption:` being a phrase). Empty when
+    /// nothing is to be ranked: the filters are then listed in order.
     pub free_text: String,
     pub semantic: Semantic,
     refusal: Option<String>,
@@ -152,20 +150,6 @@ impl<C: Column> ParsedQuery<C> {
                             refusal.get_or_insert(why);
                         }
                     }
-                }
-                // `qmd:` and `qmd_vsearch:` are what free text once had to
-                // be spelled as, kept for the saved searches that do. A
-                // search now has one answer, so both are plain free text.
-                datalib_query::Token::Term(t)
-                    if ranked && !t.negate && (t.key == "qmd" || t.key == "qmd_vsearch") =>
-                {
-                    // `qmd:"earl grey"` was a phrase.
-                    let typed = if t.value.contains(char::is_whitespace) {
-                        datalib_query::quote(&t.value)
-                    } else {
-                        t.value
-                    };
-                    free_token(&typed, &mut terms, &mut free_terms);
                 }
                 // `caption:` read a photo's caption from the terms; it is
                 // now in the photo's document, so a saved `caption:` search
@@ -779,16 +763,6 @@ mod tests {
         let q = parse_query("warp - core + \"--\"");
         assert_eq!(q.free_text, "warp core");
         assert!(q.terms.is_empty(), "{:?}", q.terms);
-    }
-
-    /// `qmd:` and `qmd_vsearch:` are free text: a value of several words a
-    /// phrase.
-    #[test]
-    fn qmd_values_are_free_text() {
-        let q = parse_query("qmd:\"earl grey\" source:slack");
-        assert_eq!(q.free_text, "earl grey");
-        assert_eq!(q.terms[0].field, Field::Text);
-        assert_eq!(parse_query("qmd_vsearch:tea").free_text, "tea");
     }
 
     /// A saved `caption:` search is its value as a phrase in the text,

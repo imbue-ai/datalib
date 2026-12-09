@@ -31,7 +31,7 @@ impl LocalEmbedder {
             Some(embedder) => embedder,
             None => {
                 let dir = self.models.dir(Instant::now() + self.deadline)?;
-                let file = dir.join(datalib_runtime::models::EMBED_MODELS[0].cache_name());
+                let file = dir.join(datalib_runtime::models::EMBED_MODELS[0].relative_path());
                 let opened = Embedder::open(&file, Device::Best, 0)
                     .with_context(|| format!("load the search model {}", file.display()))?;
                 tracing::info!(

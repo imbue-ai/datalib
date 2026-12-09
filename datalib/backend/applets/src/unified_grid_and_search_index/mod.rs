@@ -134,9 +134,9 @@ pub fn search_once(root: PathBuf, p: SearchParams) -> Result<SearchResponse> {
         .context("build tokio runtime")?;
     rt.block_on(async move {
         let s = if embeds(&parse_query(p.q.as_deref().unwrap_or_default())) {
-            open_with_models_verified(root).await?
+            open_with_models_verified(root, datalib_embedding_models::models_dir()?).await?
         } else {
-            let models = models::ModelGate::new(&root);
+            let models = models::ModelGate::new(&root, datalib_embedding_models::models_dir());
             Index::open(root, models, ONE_SEARCH_DEADLINE).await?
         };
         Ok(answer_search(&s, p).await)
@@ -162,7 +162,7 @@ pub fn tree_once(root: PathBuf, contents: TreeContents) -> Result<String> {
         .build()
         .context("build tokio runtime")?;
     rt.block_on(async move {
-        let models = models::ModelGate::new(&root);
+        let models = models::ModelGate::new(&root, datalib_embedding_models::models_dir());
         let s = Index::open(root, models, ONE_SEARCH_DEADLINE).await?;
         let config = columns::Sources::read(&s.root);
         library_tree::text(&s, &config, contents).await
@@ -179,8 +179,8 @@ pub fn tree_once(root: PathBuf, contents: TreeContents) -> Result<String> {
 /// cannot drift from what the applet does: a test that built the gate
 /// itself and left it `Idle` would make its *first search* the thing that
 /// verified a 300 MB model inside `EMBED_DEADLINE`.
-async fn open_with_models_verified(root: PathBuf) -> Result<Index> {
-    let models = models::ModelGate::new(&root);
+async fn open_with_models_verified(root: PathBuf, models_dir: PathBuf) -> Result<Index> {
+    let models = models::ModelGate::new(&root, Ok(models_dir));
     let gate = models.clone();
     tokio::task::spawn_blocking(move || gate.provision_now())
         .await
@@ -219,9 +219,8 @@ pub fn serve(socket: PathBuf, params: &serde_json::Value) -> Result<()> {
         .build()
         .context("build tokio runtime")?;
     rt.block_on(async move {
-        // Warm the shared model cache before the first search rather
-        // than during it.
-        let models = models::ModelGate::new(&root);
+        // Warm the model before the first search rather than during it.
+        let models = models::ModelGate::new(&root, datalib_embedding_models::models_dir());
         models.warm();
         let state = Index::open(root, models.clone(), EMBED_DEADLINE).await?;
         tokio::spawn(warm::keep_warm(state.clone(), models, params));
@@ -3659,7 +3658,7 @@ mod tests {
     pub(super) async fn index_over(root: &std::path::Path) -> Index {
         let mut s = Index::open(
             root.to_path_buf(),
-            models::ModelGate::new(root),
+            models::ModelGate::new(root, Ok(datalib_search_fixture::models_dir())),
             ONE_SEARCH_DEADLINE,
         )
         .await
@@ -3687,7 +3686,10 @@ mod tests {
                         .spawn(|| {
                             tokio::runtime::Runtime::new()
                                 .expect("a runtime to verify the model on")
-                                .block_on(open_with_models_verified(root.path().to_path_buf()))
+                                .block_on(open_with_models_verified(
+                                    root.path().to_path_buf(),
+                                    datalib_search_fixture::models_dir(),
+                                ))
                         })
                         .join()
                         .expect("verifying the model panicked")

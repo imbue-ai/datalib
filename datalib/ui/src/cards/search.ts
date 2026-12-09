@@ -5,21 +5,16 @@
 // Also which words of a snippet to mark.
 import { filterToken, isFilterWord, queryWords, unquoteValue } from "@/grid/query";
 
-/// The older spellings of free text, which saved searches may hold.
-const HYBRID = "qmd:";
-const MEANING = "qmd_vsearch:";
 /// `source:`, and `source_id:`, its older spelling a saved query may hold.
 const SOURCE = /^(source|source_id):/;
 
-const carriesText = (w: string) => w.startsWith(HYBRID) || w.startsWith(MEANING);
 const carried = (w: string) => unquoteValue(w.slice(w.indexOf(":") + 1));
 
-/// What `query` ranks: its bare words and what its `qmd:` and
-/// `qmd_vsearch:` predicates carry, quotes off.
+/// What `query` ranks: its bare words, quotes off.
 export function freeText(query: string): string {
   return queryWords(query)
-    .filter((w) => carriesText(w) || !isFilterWord(w))
-    .map((w) => (carriesText(w) ? carried(w) : unquoteValue(w)))
+    .filter((w) => !isFilterWord(w))
+    .map(unquoteValue)
     .filter(Boolean)
     .join(" ");
 }

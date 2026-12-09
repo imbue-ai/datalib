@@ -17,18 +17,16 @@ fn every_sources_index_text_is_this() {
     tar::Archive::new(std::fs::File::open(tarball).unwrap())
         .unpack(td.path())
         .unwrap();
-    // Where the steps keep the model for this root: `--chunks` cuts the
-    // chunks with its tokenizer.
+    // A models folder holding the model: `--chunks` cuts the chunks with
+    // its tokenizer.
     let model =
         std::fs::canonicalize(std::env::var_os("EMBED_MODEL").expect("EMBED_MODEL")).unwrap();
-    let models = td.path().join("root/unified_grid_and_search_index/models");
-    std::fs::create_dir_all(&models).unwrap();
-    std::os::unix::fs::symlink(
-        &model,
-        models.join("hf_ggml-org_embeddinggemma-2-Q8_0.gguf"),
-    )
-    .unwrap();
+    let models = td.path().join("models");
+    let at = models.join(datalib_runtime::models::EMBED_MODELS[0].relative_path());
+    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&model, &at).unwrap();
     let out = Command::new(std::env::var_os("DATALIB_STEP_BIN").expect("DATALIB_STEP_BIN"))
+        .env(datalib_runtime::models::MODELS_DIR_ENV, &models)
         .arg("index-text")
         .arg(td.path().join("root"))
         .arg("--chunks")
