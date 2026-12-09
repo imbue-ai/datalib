@@ -71,6 +71,9 @@ pub const REMOTE_MEDIA_DIR: &str = "remote_media";
 /// `<z>/<x>/<y>.png`. The server fetches one again once its copy is a
 /// week old.
 pub const MAP_TILES_DIR: &str = "map_tiles";
+/// Whether the places map may fetch those tiles at all: `{"on": bool}`,
+/// beside the tiles so that deleting them keeps it.
+pub const MAP_TILES_SETTING: &str = "map_tiles.json";
 /// The run store's own directory, relative to `system/`: the store and
 /// the WAL SQLite keeps beside it are then one tree to whatever
 /// measures disk, and one watch to whatever watches it.
@@ -183,6 +186,10 @@ pub fn remote_media_dir(data_root: &Path) -> PathBuf {
 
 pub fn map_tiles_dir(data_root: &Path) -> PathBuf {
     system_dir(data_root).join(MAP_TILES_DIR)
+}
+
+pub fn map_tiles_setting(data_root: &Path) -> PathBuf {
+    system_dir(data_root).join(MAP_TILES_SETTING)
 }
 
 pub fn library_id_file(data_root: &Path) -> PathBuf {

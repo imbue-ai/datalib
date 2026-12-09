@@ -1,5 +1,6 @@
 //! `GET /api/map_tiles/{z}/{x}/{y}`: one OpenStreetMap tile for the
-//! places map. The copy under `system/map_tiles/` is served while it is
+//! places map, unless the library's switch (`GET`/`PUT /api/map_tiles`,
+//! kept in `system/map_tiles.json`) is off. The copy under `system/map_tiles/` is served while it is
 //! under a week old; otherwise the tile is fetched from
 //! tile.openstreetmap.org through the guarded fetch and kept. The address
 //! is built here from three numbers, never taken from a page, so this
@@ -11,14 +12,14 @@
 //! attribution, which the card draws.
 
 use std::path::{Path as FsPath, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderValue, Response, StatusCode};
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Json};
 use datalib_remote_fetch::RemotePolicy;
+use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
 
 use crate::embed::set_data_headers;
@@ -63,6 +64,47 @@ pub fn is_fresh(fetched: SystemTime, now: SystemTime) -> bool {
     now.duration_since(fetched).is_ok_and(|age| age < KEEP_FOR)
 }
 
+/// Whether the places map may fetch OpenStreetMap's tiles in this
+/// library. On until a person turns it off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Basemap {
+    pub on: bool,
+}
+
+async fn read_basemap(root: &FsPath) -> Result<Basemap, String> {
+    let path = datalib_core::layout::map_tiles_setting(root);
+    match tokio::fs::read(&path).await {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Basemap { on: true }),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+fn unreadable(e: String) -> Response<Body> {
+    tracing::error!(error = %e, "read the map tiles switch");
+    (StatusCode::INTERNAL_SERVER_ERROR, e).into_response()
+}
+
+pub async fn get_basemap(State(s): State<AppState>) -> Response<Body> {
+    match read_basemap(&s.root).await {
+        Ok(b) => Json(b).into_response(),
+        Err(e) => unreadable(e),
+    }
+}
+
+pub async fn put_basemap(State(s): State<AppState>, Json(b): Json<Basemap>) -> Response<Body> {
+    let path = datalib_core::layout::map_tiles_setting(&s.root);
+    let bytes = serde_json::to_vec(&b).expect("a bool serializes");
+    match datalib_runtime::atomic::write(&path, &bytes) {
+        Ok(()) => Json(b).into_response(),
+        Err(e) => {
+            tracing::error!(path = %path.display(), error = %e, "write the map tiles switch");
+            (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response()
+        }
+    }
+}
+
 pub async fn get_tile(
     State(s): State<AppState>,
     Path((z, x, y)): Path<(u32, u32, u32)>,
@@ -70,6 +112,17 @@ pub async fn get_tile(
     let Some(tile) = Tile::new(z, x, y) else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    match read_basemap(&s.root).await {
+        Ok(Basemap { on: true }) => {}
+        Ok(Basemap { on: false }) => {
+            return (
+                StatusCode::FORBIDDEN,
+                "the OpenStreetMap basemap is turned off in this library",
+            )
+                .into_response()
+        }
+        Err(e) => return unreadable(e),
+    }
     let kept = tile.kept_at(&datalib_core::layout::map_tiles_dir(&s.root));
     if let Some(bytes) = fresh_copy(&kept).await {
         return png(bytes);
@@ -109,19 +162,10 @@ async fn fresh_copy(path: &FsPath) -> Option<Vec<u8>> {
     tokio::fs::read(path).await.ok()
 }
 
-/// Write beside, then rename, so a reader never sees half a tile.
 async fn keep(path: &FsPath, bytes: &[u8]) -> std::io::Result<()> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
     let dir = path.parent().expect("a tile's path has a directory");
     tokio::fs::create_dir_all(dir).await?;
-    let temp = dir.join(format!(
-        ".{}-{}-{}.tmp",
-        path.file_name().and_then(|n| n.to_str()).unwrap_or("tile"),
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    tokio::fs::write(&temp, bytes).await?;
-    tokio::fs::rename(&temp, path).await
+    datalib_runtime::atomic::write(path, bytes)
 }
 
 fn png(bytes: Vec<u8>) -> Response<Body> {

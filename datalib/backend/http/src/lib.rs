@@ -307,6 +307,10 @@ fn routes(state: AppState) -> Router {
         )
         .route("/api/remote_media/check", post(remote_media::check))
         // The places map's basemap: one OpenStreetMap tile (map_tiles.rs).
+        .route(
+            "/api/map_tiles",
+            get(map_tiles::get_basemap).put(map_tiles::put_basemap),
+        )
         .route("/api/map_tiles/{z}/{x}/{y}", get(map_tiles::get_tile))
         // Which keys a document names hold bytes (data.rs).
         .route("/api/data/held", post(data::post_held))

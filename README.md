@@ -139,7 +139,8 @@ that opens a browser also loads that service's pages, and may first download
 the browser. A package you add is fetched from the URL you gave it, and runs
 as you. The Places map draws OpenStreetMap under your data, so opening it
 fetches the map tiles for the area you look at from tile.openstreetmap.org,
-which learns that area and your address. The one exception is opt-in: a source you set to embed on Modal sends
+which learns that area and your address; its **OpenStreetMap** switch turns
+that off for the library, and the map then draws the outlines it carries. The one exception is opt-in: a source you set to embed on Modal sends
 its text to your own Modal account, to be embedded there
 ([what leaves the machine for Modal](docs/dev/security_posture.md#what-leaves-the-machine-for-modal)).
 

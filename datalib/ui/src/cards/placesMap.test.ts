@@ -4,18 +4,23 @@ import {
   bboxTerm,
   boxAreaKm2,
   coarserPart,
+  decodeLine,
   decodeState,
   encodeState,
   isDarkColor,
   project,
   stillAnswers,
   tilesInView,
+  toWorld,
   toLngLat,
   toScreen,
   unproject,
   viewBox,
+  worldCopies,
   zoomAt,
+  type Outlines,
 } from "./placesMap";
+import outlinesText from "./basemap/natural_earth.json?raw";
 
 describe("places map", () => {
   it("projects and back", () => {
@@ -124,5 +129,38 @@ describe("places map", () => {
     expect(isDarkColor("#ffffff")).toBe(false);
     expect(isDarkColor("rgba(20, 22, 30, 1)")).toBe(true);
     expect(isDarkColor("rgb(240, 240, 240)")).toBe(false);
+  });
+
+  /// The same line `natural_earth_basemap_test.py` encodes, read back.
+  it("reads an outline back from its first point and steps", () => {
+    expect(decodeLine([-12250, 3775, 10, 5, 10, 0], 100)).toEqual([
+      [-122.5, 37.75],
+      [-122.4, 37.8],
+      [-122.3, 37.8],
+    ]);
+  });
+
+  /// The outlines the card ships decode to places on the globe, and the
+  /// 1:50m land holds about as much as Natural Earth's own count.
+  it("ships outlines that land on the globe", () => {
+    const o = JSON.parse(outlinesText) as Outlines;
+    for (const [name, lines] of Object.entries(o.layers)) {
+      expect(lines.length, name).toBeGreaterThan(100);
+      for (const enc of lines) {
+        for (const [lng, lat] of decodeLine(enc, o.scale)) {
+          expect(Math.abs(lng) <= 180 && Math.abs(lat) <= 90, `${name}: ${lng},${lat}`).toBe(true);
+        }
+      }
+    }
+    const world = toWorld(o);
+    const points = world.land50.reduce((n, l) => n + l.xy.length / 2, 0);
+    expect(points).toBeGreaterThan(50_000);
+    expect(world.land50.every((l) => l.minX >= 0 && l.maxX <= 256)).toBe(true);
+  });
+
+  it("draws as many copies of the world as the map shows", () => {
+    expect(worldCopies({ lng: 0, lat: 0, zoom: 3 }, 800)).toEqual([0]);
+    expect(worldCopies({ lng: 179, lat: 0, zoom: 3 }, 800)).toEqual([0, 256]);
+    expect(worldCopies({ lng: 0, lat: 0, zoom: 0 }, 800)).toEqual([-512, -256, 0, 256, 512]);
   });
 });

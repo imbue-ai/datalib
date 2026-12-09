@@ -222,6 +222,77 @@ export function coarserPart(
   };
 }
 
+/// The offline basemap as `basemap/natural_earth.json` holds it: each
+/// layer's rings or lines, a first point then steps, in `1/scale` degrees
+/// (`scripts/natural_earth_basemap.py`).
+export type Outlines = {
+  scale: number;
+  layers: { land110: number[][]; land50: number[][]; lakes50: number[][]; borders50: number[][] };
+};
+
+/// A ring or line in pixels on the whole world at zoom 0, interleaved
+/// x and y, with the box it fills there, so a frame only scales it and
+/// skips the ones off screen.
+export type WorldLine = {
+  xy: Float64Array;
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+};
+
+export type WorldOutlines = Record<keyof Outlines["layers"], WorldLine[]>;
+
+export function decodeLine(enc: number[], scale: number): [number, number][] {
+  const out: [number, number][] = [];
+  let x = 0;
+  let y = 0;
+  for (let i = 0; i + 1 < enc.length; i += 2) {
+    x += enc[i];
+    y += enc[i + 1];
+    out.push([x / scale, y / scale]);
+  }
+  return out;
+}
+
+export function toWorld(o: Outlines): WorldOutlines {
+  const line = (enc: number[]): WorldLine => {
+    const pts = decodeLine(enc, o.scale);
+    const xy = new Float64Array(pts.length * 2);
+    let [minX, minY, maxX, maxY] = [Infinity, Infinity, -Infinity, -Infinity];
+    pts.forEach(([lng, lat], i) => {
+      const [x, y] = project(lng, lat, 0);
+      xy[2 * i] = x;
+      xy[2 * i + 1] = y;
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+    });
+    return { xy, minX, minY, maxX, maxY };
+  };
+  const l = o.layers;
+  return {
+    land110: l.land110.map(line),
+    land50: l.land50.map(line),
+    lakes50: l.lakes50.map(line),
+    borders50: l.borders50.map(line),
+  };
+}
+
+/// Which copies of the world a `w`-wide map at `v` shows, as offsets in
+/// zoom-0 pixels: one, or more where the map is wider than the world or
+/// straddles the antimeridian.
+export function worldCopies(v: View, w: number): number[] {
+  const k = 2 ** v.zoom;
+  const [cx] = project(v.lng, v.lat, v.zoom);
+  const left = (cx - w / 2) / k;
+  const right = (cx + w / 2) / k;
+  const out: number[] = [];
+  for (let c = Math.floor(left / TILE); c * TILE < right; c++) out.push(c * TILE);
+  return out;
+}
+
 /// Whether a colour as a canvas spells it back (`#rrggbb` or
 /// `rgba(r, g, b, a)`) is dark, so the basemap is drawn inverted under it.
 export function isDarkColor(c: string): boolean {

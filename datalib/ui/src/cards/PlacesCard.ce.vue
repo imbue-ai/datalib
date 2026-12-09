@@ -8,6 +8,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import type { CellsResponse, MapCell } from "@/api";
 import { subscribeLive } from "@/live";
+import { basemapOn, loadBasemap, loadOutlines, setBasemap } from "./basemap";
 import { useApi } from "./cardApi";
 import { isBrowserClick } from "./chatLink";
 import {
@@ -22,6 +23,7 @@ import {
   isDarkColor,
   panBy,
   placeTerm,
+  project,
   shortCount,
   stillAnswers,
   tilesInView,
@@ -29,9 +31,12 @@ import {
   unwrapped,
   viewBox,
   withTerm,
+  worldCopies,
   worldSize,
   zoomAt,
   type View,
+  type WorldLine,
+  type WorldOutlines,
 } from "./placesMap";
 import type { CardCtx } from "./types";
 
@@ -82,8 +87,12 @@ them on screen, and get smaller as you zoom in; <b>Finer</b> and
 <b>Coarser</b> move that by a step.</p>
 <p>The search bar takes the search's grammar. Free text places its best
 matches, not every mention.</p>
-<p>The map underneath is OpenStreetMap's: the app fetches the tiles for
-what you look at from tile.openstreetmap.org and keeps them a week.</p>
+<p>The land, lakes and borders come with the app, from Natural Earth, and
+need no network.</p>
+<p>With <b>OpenStreetMap</b> on, the map underneath is OpenStreetMap's:
+the app fetches the tiles for what you look at from tile.openstreetmap.org,
+which sees that area, and keeps them a week. Turn it off and the app
+fetches nothing; the switch holds for every map in this library.</p>
 <p>Drag to pan, scroll or pinch to zoom, <b>Fit</b> to see everything.
 Hover a hexagon to see what is in it; double-click it to open the search
 narrowed to it (<code>place:&lt;cell&gt;</code>), with a modifier key in a
@@ -243,6 +252,7 @@ function draw() {
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   const [w, h] = size();
   g.clearRect(0, 0, w, h);
+  drawOutlines(g, w, h);
   drawTiles(g, w, h);
   drawGraticule(g, w, h);
   const cells = answer.value?.cells ?? [];
@@ -290,6 +300,76 @@ function draw() {
 }
 
 // --- the basemap ----------------------------------------------------------
+const basemapError = ref<string | null>(null);
+const world = shallowRef<WorldOutlines | null>(null);
+
+/// The outlines the app carries: land, then lakes and the borders between
+/// countries once there is room for them. Under the tiles, so they show
+/// wherever a tile is off, missing or still on its way.
+function drawOutlines(g: CanvasRenderingContext2D, w: number, h: number) {
+  const o = world.value;
+  if (!o) return;
+  const k = 2 ** view.zoom;
+  const [cx, cy] = project(view.lng, view.lat, view.zoom);
+  const ox = w / 2 - cx;
+  const oy = h / 2 - cy;
+  const copies = worldCopies(view, w);
+  const trace = (lines: WorldLine[], close: boolean) => {
+    g.beginPath();
+    for (const c of copies) {
+      for (const l of lines) {
+        if ((l.maxX + c) * k + ox < 0 || (l.minX + c) * k + ox > w) continue;
+        if (l.maxY * k + oy < 0 || l.minY * k + oy > h) continue;
+        const xy = l.xy;
+        g.moveTo((xy[0] + c) * k + ox, xy[1] * k + oy);
+        for (let i = 2; i < xy.length; i += 2) g.lineTo((xy[i] + c) * k + ox, xy[i + 1] * k + oy);
+        if (close) g.closePath();
+      }
+    }
+  };
+  const fg = css("--datalib-fg", dark.matches ? "#eee" : "#1a1a1a");
+  const bg = css("--datalib-bg", dark.matches ? "#111" : "#fff");
+  g.save();
+  g.lineJoin = "round";
+  g.strokeStyle = fg;
+  g.lineWidth = 0.75;
+  trace(view.zoom < 3 ? o.land110 : o.land50, true);
+  g.fillStyle = fg;
+  g.globalAlpha = 0.1;
+  g.fill("evenodd");
+  g.globalAlpha = 0.35;
+  g.stroke();
+  if (view.zoom >= 2) {
+    trace(o.lakes50, true);
+    g.fillStyle = bg;
+    g.globalAlpha = 1;
+    g.fill("evenodd");
+    g.globalAlpha = 0.25;
+    g.stroke();
+    trace(o.borders50, false);
+    g.globalAlpha = 0.3;
+    g.setLineDash([4, 3]);
+    g.stroke();
+  }
+  g.restore();
+}
+
+async function toggleBasemap() {
+  try {
+    await setBasemap(!basemapOn.value);
+    basemapError.value = null;
+  } catch (e) {
+    basemapError.value = (e as Error).message;
+  }
+}
+
+// A tile the server refused while the switch was off is asked for again
+// once it is back on.
+watch(basemapOn, (on) => {
+  if (on) tiles.clear();
+  schedule();
+});
+
 /// The tiles this card has asked for, oldest use first; `null` is one the
 /// server could not give, not asked for again.
 const tiles = new Map<string, HTMLImageElement | null>();
@@ -330,6 +410,7 @@ function askTiles() {
 }
 
 function drawTiles(g: CanvasRenderingContext2D, w: number, h: number) {
+  if (basemapOn.value !== true) return;
   g.save();
   g.fillStyle = css("--datalib-bg", dark.matches ? "#111" : "#fff");
   g.filter = isDarkColor(String(g.fillStyle))
@@ -562,6 +643,18 @@ onMounted(() => {
   view = clampView(view);
   dark.addEventListener("change", onScheme);
   want(true);
+  loadBasemap().catch((e: unknown) => {
+    basemapError.value = (e as Error).message;
+  });
+  loadOutlines().then(
+    (o) => {
+      world.value = o;
+      schedule();
+    },
+    (e: unknown) => {
+      basemapError.value = (e as Error).message;
+    },
+  );
   unsubscribeLive = subscribeLive(
     {
       root: (e) => {
@@ -610,6 +703,20 @@ onBeforeUnmount(() => {
       >
         Search this area
       </button>
+      <button
+        type="button"
+        class="places-switch"
+        :aria-pressed="basemapOn === true"
+        :disabled="basemapOn === null"
+        :title="
+          basemapOn
+            ? 'On: the map underneath is fetched from tile.openstreetmap.org, which sees the area you look at. Click to turn it off for every map in this library.'
+            : 'Off: nothing is fetched from OpenStreetMap. Click to draw its map underneath, for every map in this library.'
+        "
+        @click="toggleBasemap"
+      >
+        OpenStreetMap: {{ basemapOn ? "on" : "off" }}
+      </button>
     </div>
     <div class="places-status">
       <span>{{ summary }}</span>
@@ -617,6 +724,7 @@ onBeforeUnmount(() => {
         {{ detail > 0 ? `${detail} finer` : `${-detail} coarser` }} than the zoom picks
       </span>
       <span v-if="loading" class="places-muted">loading…</span>
+      <span v-if="basemapError" class="places-error">{{ basemapError }}</span>
     </div>
     <div ref="wrap" class="places-canvas-wrap">
       <canvas
@@ -646,12 +754,16 @@ onBeforeUnmount(() => {
         <p>Nothing this search holds has a location here.</p>
       </div>
       <div v-if="loadError" class="places-empty places-error">{{ loadError }}</div>
-      <div class="places-attribution">
+      <div v-if="basemapOn" class="places-attribution">
         ©
         <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener"
           >OpenStreetMap</a
         >
         contributors
+      </div>
+      <div v-else class="places-attribution">
+        Outlines:
+        <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a>
       </div>
     </div>
   </div>
@@ -764,6 +876,10 @@ onBeforeUnmount(() => {
   padding: 24px;
   text-align: center;
   pointer-events: none;
+}
+.places-card button.places-switch[aria-pressed="true"] {
+  border-color: var(--datalib-accent);
+  color: var(--datalib-accent);
 }
 .places-attribution {
   position: absolute;
