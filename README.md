@@ -187,7 +187,7 @@ welcome.
 <table>
   <tr>
     <td align="center" width="16%"><a href="docs/user/getting_your_data.md#facebook"><img src="datalib/ui/src/assets/facebook.svg" width="40" height="40" alt=""><br><b>Facebook</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#google-chat-takeout"><img src="docs/assets/google_chat.svg" width="40" height="40" alt=""><br><b>Google Chat (Takeout)</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#google-chat-takeout"><img src="datalib/ui/src/assets/google_chat.svg" width="40" height="40" alt=""><br><b>Google Chat (Takeout)</b></a></td>
     <td align="center" width="16%"><a href="docs/user/getting_your_data.md#google-takeout"><img src="datalib/ui/src/assets/google_takeout.svg" width="40" height="40" alt=""><br><b>Google Takeout</b></a></td>
     <td align="center" width="16%"><a href="docs/user/getting_your_data.md#google-voice-takeout"><img src="docs/assets/google_voice.png" width="40" height="40" alt=""><br><b>Google Voice (Takeout)</b></a></td>
     <td align="center" width="16%"><a href="docs/user/getting_your_data.md#linkedin"><img src="datalib/ui/src/assets/linkedin.svg" width="40" height="40" alt=""><br><b>LinkedIn</b></a></td>
