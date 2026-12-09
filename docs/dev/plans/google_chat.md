@@ -75,11 +75,80 @@ writes no problem row for it.
 
 1. **Its `INGEST.md`** states every fact in the two sections above, the
    deleted-account case in full.
-2. **Its TNG fixture** has a direct message with a deleted account. For
-   example: Tasha Yar's account is deleted, and her one message to Picard
-   stays readable, sent by "Deleted User", while the space's details,
-   members and events answer 403. The recorded HTTP replies cover all
-   four answers.
+2. **Its TNG fixture** has a direct message with a deleted account:
+   Tasha Yar's account is deleted, and her one message to Picard stays
+   readable, sent by "Deleted User", while the space's details, members
+   and events answer 403. The recorded HTTP replies cover all four
+   answers.
 3. **Incremental sync** reads each space's changes when its last run is
    less than 28 days old and the space answers `spaceEvents`, and lists
    its messages otherwise.
+
+## Design
+
+The source is a `google_chat` group whose `ingest` step runs `datalib-step
+run ingest google_chat` and signs in through latchkey's `google-chat`
+service. It is built like the Discord source (`providers/discord`): three
+crates, the same store rules, the same walk.
+
+**The store** (`<group>/ingest/entities.doltlite_db`), every table
+`(id, payload)` with a `_bookkeeping` sidecar:
+
+| table | key | holds |
+|---|---|---|
+| `spaces` | `spaces/<id>` | each space as listed |
+| `members` | `spaces/<id>/members/<id>` | who is in a space, with their email |
+| `users` | `users/<id>` | each sender as a message names them |
+| `messages` | `spaces/<id>#<createTime key>#<message id>` | messages |
+| `google_chat_attachments` | `<message key>#<attachment name>` | the edge from a message to an uploaded file's bytes |
+| `coverage` | scope, `lo` | what has been read |
+
+A message key holds its `createTime` as microseconds since 1970, padded
+to 17 digits, so a space's messages are one range of the table in the
+order they were sent, as Discord's snowflakes make them. The same number
+is what the walk's spans are made of.
+
+**A run:**
+
+1. Lists the spaces (`GET /v1/spaces`, paged), chosen by `spaces` in the
+   config (names, display names or links; every space when absent).
+   Each listing names the space's `lastActiveTime`, its newest message.
+2. Lists each chosen space's members when that is due
+   (`list_every_hours`, 6), and whenever the change feed reports a
+   membership change. A 403 is the deleted-account case: no problem.
+3. Walks what each space owes of its history, newest first across every
+   space, with `filter=createTime > lo AND createTime <= hi` and
+   `orderBy=createTime desc`, 100 a page, following `pageToken`. A
+   space whose `lastActiveTime` is held costs no request. The walk is
+   Discord's `walk.rs`, over microseconds instead of snowflakes.
+4. Reads each space's changes since the last time it read them
+   (`spaceEvents`, scope `events:<space>` in `coverage`), when the
+   space's `lastActiveTime` moved or `refresh_every_minutes` (360) has
+   passed:
+   - a message created or updated: its payload is in the event, and
+     replaces the stored one;
+   - a message deleted: the stored one goes, with its files' edges;
+   - a reaction created or deleted: the message is read again
+     (`GET /v1/{message}`), once however many reactions it got;
+   - a membership change: the members are listed again.
+
+   When the last read of the changes is more than 28 days old, or the
+   space answers 403, the run re-reads the space's messages from where
+   the changes were last read up to now instead: a message stored in
+   that stretch and not returned was deleted. A space read for the
+   first time has its changes covered up to the time its walk read its
+   newest message.
+5. Fetches the uploaded files of the messages it stored
+   (`GET /v1/media/{resourceName}?alt=media`) into the blob CAS, when
+   `media` is on (default). A Drive file a message links is kept as its
+   Drive id and a link, not fetched: that needs Drive's scope.
+
+**Render** uses chat-common, one document per space. A sender is named by
+their membership's `displayName` and linked by their membership's
+`email` (an `email:` handle); a sender with no membership, the deleted
+account among them, keeps the name the message gives ("Deleted User")
+and no handle. A message's thread replies sit under it, as Slack's do.
+
+**Not in the first version:** custom emoji pictures, read state, pins,
+space sections, an organization's directory (who a `users/<id>` is when
+no membership says), and Drive files' bytes.
