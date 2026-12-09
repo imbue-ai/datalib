@@ -1127,6 +1127,88 @@ impl RawDb {
         Ok(out)
     }
 
+    /// Every page that has a payload, by id: the render units a full
+    /// render renders, read without a payload.
+    pub async fn list_page_ids(&self) -> Result<Vec<String>> {
+        sql!(
+            "notion.list_page_ids",
+            "SELECT id FROM pages WHERE payload IS NOT NULL ORDER BY id"
+        )
+        .query_scalar()
+        .fetch_all(self.pool())
+        .await
+        .context("select page ids")
+    }
+
+    /// The pages `ids` names, each whole; an id no page holds is absent.
+    pub async fn load_pages_in(&self, ids: &[String]) -> Result<Vec<Value>> {
+        let rows = dr::load_payloads_with_id_in(self.pool(), PAGES, ids).await?;
+        Ok(rows.into_iter().map(|(_, page)| page).collect())
+    }
+
+    /// The pages whose payload names one of `users` as its creator or
+    /// last editor: what a user's new name re-renders. Each page's
+    /// payload is read here, in SQL, and none is returned.
+    pub async fn pages_authored_by(&self, users: &[String]) -> Result<Vec<String>> {
+        sql!(
+            "notion.list_pages_authored_by_users",
+            "SELECT id FROM pages \
+              WHERE payload IS NOT NULL \
+                AND (json_extract(payload, '$.created_by.id') IN (SELECT value FROM json_each(?1)) \
+                  OR json_extract(payload, '$.last_edited_by.id') IN (SELECT value FROM json_each(?1))) \
+              ORDER BY id"
+        )
+        .query_scalar()
+        .bind(serde_json::to_string(users)?)
+        .fetch_all(self.pool())
+        .await
+        .context("select the pages users wrote")
+    }
+
+    /// The bodies of the pages `ids` names, as `(page_id, markdown)`.
+    pub async fn load_page_markdown_in(&self, ids: &[String]) -> Result<Vec<(String, String)>> {
+        sql!(
+            "notion.load_page_markdown_of_pages",
+            "SELECT id, markdown FROM page_markdown \
+              WHERE id IN (SELECT value FROM json_each(?1)) AND markdown IS NOT NULL ORDER BY id"
+        )
+        .query_as()
+        .bind(serde_json::to_string(ids)?)
+        .fetch_all(self.pool())
+        .await
+        .context("select a page of page_markdown")
+    }
+
+    /// What says which thread a comment is in and what it hangs off, for
+    /// every comment that has a payload, without the payload.
+    pub async fn load_comment_keys(&self) -> Result<Vec<CommentKey>> {
+        type Row = (String, Option<String>, Option<String>, Option<String>);
+        let rows: Vec<Row> = sql!(
+            "notion.list_comment_keys",
+            "SELECT id, discussion_id, page_id, \
+                    CASE WHEN parent_type = 'block_id' THEN parent_id END \
+               FROM comments WHERE payload IS NOT NULL ORDER BY id"
+        )
+        .query_as()
+        .fetch_all(self.pool())
+        .await
+        .context("select comment keys")?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, discussion_id, page_id, parent_block)| CommentKey {
+                id,
+                discussion_id: discussion_id.filter(|d| !d.is_empty()),
+                page_id,
+                parent_block,
+            })
+            .collect())
+    }
+
+    /// The comments `ids` names, each whole, by id.
+    pub async fn load_comments_in(&self, ids: &[String]) -> Result<Vec<(String, Value)>> {
+        dr::load_payloads_with_id_in(self.pool(), COMMENTS, ids).await
+    }
+
     /// `(user_id, display name)` for every user we resolved.
     pub async fn load_user_names(&self) -> Result<HashMap<String, String>> {
         let rows: Vec<(String, String)> = sql!(
@@ -1230,6 +1312,16 @@ impl RawDb {
             })
             .collect())
     }
+}
+
+/// A comment as a render plans by it: its thread, the page it was
+/// listed under and the block it hangs off, if it hangs off one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommentKey {
+    pub id: String,
+    pub discussion_id: Option<String>,
+    pub page_id: Option<String>,
+    pub parent_block: Option<String>,
 }
 
 /// The stamp a listing saw page `id` at, in `listed_pages`.

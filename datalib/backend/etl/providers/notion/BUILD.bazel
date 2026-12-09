@@ -78,6 +78,7 @@ rust_test(
         "//datalib/backend/etl/web:datalib_etl_web",
         ":datalib_etl_notion",
         "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/sql_work:datalib_sql_work",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:insta",
         "@datalib_crates//:serde_json",

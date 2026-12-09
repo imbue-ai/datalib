@@ -460,7 +460,6 @@ pub fn render_notion(
         .iter()
         .filter_map(|p| p.get("id").and_then(|v| v.as_str()).map(|id| (id, p)))
         .collect();
-    progress.set_length(Some((docs.pages.len() + docs.threads.len()) as u64));
 
     for doc in &docs.pages {
         let PageDocument {
