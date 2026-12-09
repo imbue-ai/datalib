@@ -202,9 +202,9 @@ jobs:
         run: |
           docker pull localhost:5000/datalib:cuda-first
           docker run --rm --entrypoint sh localhost:5000/datalib:cuda-first -c \
-              'ls -la /opt/datalib/lib /usr/local/lib/datalib-cuda/cublas; ls -laR --time-style=+%s /root/.cache/datalib/models; ldd /opt/datalib/lib/libggml-cuda.so | grep -E "cublas|cuda"'
-          # The embedding model's notice, beside the model it covers.
-          docker run --rm --entrypoint grep localhost:5000/datalib:cuda-first -qx \
-              'EmbeddingGemma 2 is licensed under the Apache License, Version 2.0.' \
-              /root/.cache/datalib/models/NOTICE
+              'ls -la /opt/datalib/lib /usr/local/lib/datalib-cuda/cublas; ls -laR --time-style=+%s /root/.cache/*/models; ldd /opt/datalib/lib/libggml-cuda.so | grep -E "cublas|cuda"'
+          # The embedding model's notice, beside the model it covers, in the
+          # models folder of the release's binary this image was built from.
+          docker run --rm --entrypoint sh localhost:5000/datalib:cuda-first -c \
+              "grep -qx 'EmbeddingGemma 2 is licensed under the Apache License, Version 2.0.' /root/.cache/*/models/NOTICE"
           docker history --no-trunc --format '{{.Size}}\t{{.CreatedBy}}' localhost:5000/datalib:cuda-first | cut -c1-160

@@ -133,9 +133,12 @@ the CUDA build nor fails with it. Each release carries its digest as
 
 **The models sit below the release too, in a layer of their own.** The
 Dockerfile's `models` stage unpacks `datalib-step` from the tarball and
-runs `datalib-step pull-models` with `DATALIB_MODELS_DIR` set to
-`/models-root/root/.cache/datalib/models`, which fetches the text model
-and its image projector (`datalib_runtime::models::PINNED_MODELS`). The
+runs `datalib-step pull-models` with `XDG_CACHE_HOME` set to
+`/models-root/root/.cache`, which fetches the text model and its image
+projector (`datalib_runtime::models::PINNED_MODELS`) into
+`datalib/models` there. The stage takes whichever `*/models` folder the
+binary filled, because a pull request's `cuda` workflow builds the image
+from the last release's binaries, which may keep the models in another. The
 stage then gives every entry under `/models-root` a time in 1970, uid
 and gid 1000, and mode 0755 or 0644, and runs `pull-models` once more
 so that the stamp it keeps beside each model names that time. The next
