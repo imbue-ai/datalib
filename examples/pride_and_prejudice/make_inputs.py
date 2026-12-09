@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).parents[2] / "tests" / "fixtures"))
 import make_apple_messages_db
 import make_apple_photos_library
 from pictures import FACE_MODEL, SCENE_MODEL, plan, read_made
+from scenes import write_novel
 from story import Beat, Person, Story, load
 
 UNIX = datetime(1970, 1, 1, tzinfo=UTC)
@@ -604,6 +605,7 @@ def write_all(story: Story, out: Path) -> dict[str, Path]:
         "whatsapp": out / "whatsapp.json",
         "walks": out / "garmin.json",
         "pictures": out / "pictures" / NOTE_TITLE,
+        "novel": out / "novel" / "Pride and Prejudice",
     }
     write_mbox(story, paths["letters"])
     write_vcards(story, paths["address_book"])
@@ -619,6 +621,7 @@ def write_all(story: Story, out: Path) -> dict[str, Path]:
         json.dumps(garmin_spec(story), indent=1, ensure_ascii=False)
     )
     write_pictures_note(story, paths["pictures"])
+    write_novel(story, paths["novel"])
     return paths
 
 

@@ -21,6 +21,7 @@ py_binary(
         "curate.py",
         "make_inputs.py",
         "pictures.py",
+        "scenes.py",
         "story.py",
     ],
     data = STORY + [

@@ -119,7 +119,7 @@ def sources(
     texts = stage(workspace, "texts", paths["texts"].parent)
     photos = stage(workspace, "photos", paths["photos"])
     whatsapp = Path("inputs") / "whatsapp" / "WhatsApp"
-    novel = stage(workspace, "novel", HERE / "novel", as_name="Pride and Prejudice")
+    novel = stage(workspace, "novel", paths["novel"])
     making_of = stage(workspace, "making_of", paths["pictures"])
     # A note's date is its file's, and the library's zip keeps none older
     # than ZIP_EPOCH: so the notes carry that one, before and after a zip.

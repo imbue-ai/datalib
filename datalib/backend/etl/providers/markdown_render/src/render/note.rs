@@ -12,13 +12,14 @@ use datalib_etl_render::title::Title;
 use datalib_id::{IdNamespace, Identity};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::datalib_nodes::DatalibNode;
-use datalib_schema::problems::ProblemRow;
+use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
 use datalib_schema::row_images::RowImage;
 use datalib_uri::file_link;
 
 use super::headings;
 use super::links::{rewrite, Vault};
+use super::markers::{self, Markers};
 use super::RENDER_VERSION;
 
 pub const PROVIDER: Provider = Provider::Markdown;
@@ -64,12 +65,40 @@ pub fn folder_nodes(source_id: &str, note_paths: &[String]) -> Vec<DataNodeRow> 
 /// A note's text cut at its headings: a section for what comes before
 /// its first heading and one for each heading on, each drawn alone with
 /// its links pointed at what they name; a row for each heading, in the
-/// note; and the images the links name, by their BLAKE3.
+/// note; the images the links name, by their BLAKE3; and the markers
+/// at the top of the text before the first heading, which are the note's.
 #[derive(Default)]
 struct Body {
     sections: Vec<Section>,
     headings: Vec<DatalibNode>,
     images: BTreeSet<String>,
+    markers: Markers,
+}
+
+/// The latitude and longitude of a marked place, or `None` and a problem
+/// naming the link that is not one.
+fn place_of(
+    marked: Option<Result<(f64, f64), String>>,
+    source_id: &str,
+    note: &MarkdownFileRow,
+    uuid: &str,
+    problems: &mut Vec<ProblemRow>,
+) -> Option<(f64, f64)> {
+    match marked? {
+        Ok(fix) => Some(fix),
+        Err(written) => {
+            problems.push(ProblemRow::new(
+                source_id,
+                Stage::Render,
+                Scope::Markdown(&note.id),
+                Some(uuid),
+                Outcome::Nulled,
+                Problem::field("location", Reason::CoercionFailed, &written),
+                Some(RENDER_VERSION),
+            ));
+            None
+        }
+    }
 }
 
 /// The note's [`Body`]. A heading's section is boxed under its row's
@@ -94,6 +123,9 @@ fn cut_body(
         let drawn = rewrite(text.trim_end(), &note.id, vault);
         out.images.extend(drawn.images);
         let drawn = close_open_blocks(&drawn.text);
+        if heading.is_none() {
+            out.markers = markers::read(text);
+        }
         let section = match heading {
             None if i == last => Section::unkeyed(format!("{drawn}\n")),
             None => Section::unkeyed(format!("{drawn}\n\n")),
@@ -107,12 +139,16 @@ fn cut_body(
                     .upstream(id.entity_kind, id.natural_key.clone(), None)
                     .sort_key(format!("{index:010}"))
                     .under(in_note);
+                let marked = markers::read(text.split_once('\n').map_or("", |(_, under)| under));
+                let place = place_of(marked.place, source_id, note, &id.uuid, problems);
                 out.headings.extend(
                     DatalibNode::builder()
                         .node(&node)
                         .provider(PROVIDER)
                         .source_label(SOURCE_LABEL)
                         .modified_at(note.modified_at.clone())
+                        .created_at(marked.date)
+                        .geo(place)
                         .message_index(Some(index as i64))
                         .body(text.trim_end().to_string())
                         .document_uuid(in_note.parent_uuid.clone())
@@ -221,6 +257,16 @@ pub fn render_note(
         &mut problems,
     );
     sections.extend(body.sections);
+    // A document's date is the earliest moment in it: its own, else its
+    // earliest heading's.
+    let created_at = body.markers.date.or_else(|| {
+        body.headings
+            .iter()
+            .filter_map(|h| Some((h.derived_created_at_utc()?, h.created_at.clone()?)))
+            .min()
+            .map(|(_, at)| at)
+    });
+    let place = place_of(body.markers.place, source_id, note, &id.uuid, &mut problems);
     let images = body
         .images
         .into_iter()
@@ -239,6 +285,8 @@ pub fn render_note(
         .is_document(true)
         .item_count(Some(1))
         .modified_at(note.modified_at.clone())
+        .created_at(created_at)
+        .geo(place)
         .body(format!("{title}\n{}", note.text))
         .source_url(url)
         .document_uuid(Some(id.uuid.clone()))
@@ -532,6 +580,105 @@ mod tests {
             ]
         );
         assert!(core.problems.is_empty(), "{:?}", core.problems);
+    }
+
+    /// The `date::` and `[place](geo:…)` lines under a heading date and
+    /// place its row, and the note is dated by its earliest heading.
+    #[test]
+    fn the_lines_under_a_heading_date_and_place_it() {
+        let log = render_note(
+            "notes",
+            &note(
+                "Log.md",
+                "## Stardate 41153.7\ndate:: 2364-04-13T15:45\n\
+                 [Farpoint](geo:-12.5,130.8)\n\nArrived.\n\n\
+                 ## Before\n\ndate:: 2364-04-12T09:00+01:00\n\nEarlier.\n\n\
+                 ## Undated\n\nNo date here.\ndate:: 2364-05-01\n",
+            ),
+            None,
+            &Vault::default(),
+        );
+        let rows: Vec<_> = log
+            .rows
+            .iter()
+            .map(|r| (r.name.as_deref(), r.created_at.as_deref(), r.h3.is_some()))
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                (Some("Log"), Some("2364-04-12T09:00:00+01:00"), false),
+                (Some("Stardate 41153.7"), Some("2364-04-13T15:45:00Z"), true),
+                (Some("Before"), Some("2364-04-12T09:00:00+01:00"), false),
+                (Some("Undated"), None, false),
+            ]
+        );
+        assert_eq!(
+            log.rows[1].h3,
+            DatalibNode::builder()
+                .node(&DataNodeRow::new("u", "notes", crate::kinds::HEADING))
+                .provider(PROVIDER)
+                .source_label(SOURCE_LABEL)
+                .geo((-12.5, 130.8))
+                .build()
+                .unwrap()
+                .h3
+        );
+        assert!(log.problems.is_empty(), "{:?}", log.problems);
+        assert!(join(&log.sections).contains("date:: 2364-04-13T15:45"));
+    }
+
+    /// The text before the first heading dates and places the note itself.
+    #[test]
+    fn the_lines_atop_a_note_date_and_place_it() {
+        let log = render_note(
+            "notes",
+            &note(
+                "Log.md",
+                "date:: 2364-04-13\n[Farpoint](geo:-12.5,130.8)\n\n## Later\ndate:: 2364-04-14\n",
+            ),
+            None,
+            &Vault::default(),
+        );
+        assert_eq!(
+            log.rows[0].created_at.as_deref(),
+            Some("2364-04-13T00:00:00Z")
+        );
+        assert!(log.rows[0].h3.is_some());
+        assert_eq!(
+            log.rows[1].created_at.as_deref(),
+            Some("2364-04-14T00:00:00Z")
+        );
+        assert!(log.rows[1].h3.is_none());
+    }
+
+    /// A date or a place that is none is a problem naming what was
+    /// written, and the row keeps no date or place.
+    #[test]
+    fn a_marker_that_is_no_date_or_place_is_a_problem() {
+        let log = render_note(
+            "notes",
+            &note(
+                "Log.md",
+                "## Later\ndate:: the next day\n[Nowhere](geo:95,0)\n",
+            ),
+            None,
+            &Vault::default(),
+        );
+        assert_eq!(log.rows[1].created_at, None);
+        assert_eq!(log.rows[1].h3, None);
+        let mut said: Vec<_> = log
+            .problems
+            .iter()
+            .map(|p| (p.field.as_deref(), p.sample.as_str()))
+            .collect();
+        said.sort();
+        assert_eq!(
+            said,
+            vec![
+                (Some("created_at"), "the next day"),
+                (Some("location"), "[Nowhere](geo:95,0)"),
+            ]
+        );
     }
 
     /// A tag the note leaves open is closed at the note's end, and the

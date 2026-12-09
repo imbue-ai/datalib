@@ -60,6 +60,22 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   note's headings from 1. So a heading is a node like a message is: a
   link names it, and an annotation can be about it. It has no
   `item_count`; the note counts 1 whatever it holds.
+- **A date and a place** come from the lines directly under a heading,
+  before its first line that is neither blank nor one of them
+  (`src/render/markers.rs`): `date:: <when>`, Dataview's inline field,
+  and a link that is only a `geo:` URI, `[Name](geo:<lat>,<lon>)`, the
+  way Obsidian's Map View marks a place in a note (RFC 5870; an altitude
+  and `;` parameters are ignored). The first of each counts. The date
+  is made RFC 3339: a day alone is its first moment, and a time with no
+  offset is on an unknown clock, `Z`. It is the heading row's
+  `created_at`; the place is its `h3`. The same lines at the top of
+  the text before the first heading date and place the note's own row;
+  a note with no date of its own takes its earliest heading's, as a
+  document's date is the earliest moment in it. The lines stay in the
+  page as written. A date the row cannot store is a `created_at`
+  problem from the row's builder; a `geo:` link that is not a latitude
+  and a longitude on the globe is a `location` problem, and the row has
+  no place.
 
 ## Links
 
@@ -107,8 +123,9 @@ or a code span are left as written. A code span is read within
 its line.
 
 The grid row's text is the title and the whole note, which is what the
-keyword search reads. Its date is `modified_at`; there is no
-`created_at`, since a file's mtime is not when the note was written.
+keyword search reads. Its `modified_at` is the file's mtime; its
+`created_at` is the note's marked date, or its earliest heading's, and
+otherwise none, since a file's mtime is not when the note was written.
 
 ## Incrementality
 

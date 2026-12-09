@@ -63,7 +63,7 @@ index:
 | `walks` | Garmin | her walks and a few days' summaries (Darcy's proposal was a high-stress day) |
 | `calendar` | `.ics` | the balls, the visits and the weddings |
 | `address_book` | vCards | everyone, with their faces |
-| `novel` | Markdown | the novel, one note per volume, one heading per chapter |
+| `novel` | Markdown | the novel, one note per volume, one heading per chapter, each dated and placed |
 | `making_of` | Markdown | how every picture was made: each one with its whole prompt |
 
 ## The files
@@ -76,8 +76,10 @@ index:
 | `images.toml` | each scene's prompt, and the people whose faces it is drawn from |
 | `images/` | the pictures `make_images.py` has drawn, `avatar_<person>.jpg` and `<scene>.jpg`, with `made.toml`; and the two placeholders a picture not yet drawn uses |
 | `novel/` | the novel as Markdown, written by `novel_from_gutenberg.py` |
+| `scenes.toml` | when and where each chapter of the novel happens, and the scenes within a chapter that move to another day or place |
 | `story.py` | reads and checks all of the above; every other script reads the story through it |
 | `pictures.py` | what each picture is drawn from: model, seed and whole prompt |
+| `scenes.py` | writes the library's copy of `novel/` with `scenes.toml`'s dates and places in it |
 
 ### A beat
 
@@ -148,3 +150,34 @@ A heading is a node of its own (`datalib:node/<uuid>`), and the link
 opens the note at that heading. The chapter labels file each chapter's
 heading beside the messages from that part of the story, and a link on
 *Home* goes straight to Chapter 43.
+
+### Each chapter's day and place
+
+The library's copy of the novel is `novel/` with `scenes.toml` written
+into it by `scenes.py`. Under each chapter's heading go two lines, the
+date and the place, in the form Obsidian's Dataview and Map View
+plugins read:
+
+```markdown
+## Chapter 18
+
+date:: 1811-11-26T20:00+00:00
+[Netherfield Park, Hertfordshire](geo:51.8205,-0.092)
+```
+
+A chapter that moves to another day or place gets a `###` heading,
+with its own two lines, before the paragraph where the move happens:
+Chapter 52 goes from Longbourn to Mrs. Gardiner's letter from
+Gracechurch Street and back. Each volume's front matter has an empty
+`locations:` key, which is what Map View looks for before it reads a
+note's `geo:` links.
+
+Datalib's Markdown render reads the same two lines
+([`getting_your_data.md`](../../docs/user/getting_your_data.md)
+§"When and where a note or a heading is about"): each heading's row gets
+the date and the place. So a search with no words, sorted by date,
+puts each chapter and scene among the messages of its day, and the note
+still reads as one book from beginning to end. `place:` and `near:`
+find the chapters set at a place. `novel/` itself stays as the script
+wrote it from Project Gutenberg's text; the build stops if a scene's
+`starts` opens no paragraph of its chapter, or more than one.

@@ -5,6 +5,7 @@
 
 pub mod headings;
 pub mod links;
+pub mod markers;
 pub mod note;
 
 use std::collections::{HashMap, HashSet};
@@ -31,7 +32,9 @@ use links::Vault;
 /// v5: each folder a note is in is a node, and a note sits in its folder.
 /// v6: each heading's section is a row in its note, and a link names a
 /// note or a heading by its `datalib:node/…` name.
-pub const RENDER_VERSION: u32 = 6;
+/// v7: a note's or a heading's `date::` and `[place](geo:…)` lines give
+/// its row a date and a place.
+pub const RENDER_VERSION: u32 = 7;
 
 /// The render unit every folder is emitted under. It reads the notes'
 /// paths whole, so a note added, moved or removed anywhere names it.
