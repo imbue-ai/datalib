@@ -767,7 +767,9 @@ missing file fails the run.
 
 The runner reads `needs_file` from `--prepare` only, and keeps what each
 step named until it exits. In Rust, `Emitter::needs_file` prints the
-line.
+line. `datalib-step`'s `embed`, `embed_images`, and a Perseus
+`render_markdown` with `alignment_pairs` print these lines, and their
+runs only read the files.
 
 `datalib-step` decides for each store it keeps by comparing the store's
 `_datalib_meta` with this build's, so a store already in shape costs one

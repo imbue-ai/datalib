@@ -57,7 +57,7 @@ mod tests {
 
     impl VerifiedModels for NotYet {
         fn dir(&self, _deadline: Instant) -> Result<PathBuf> {
-            Err(ModelsNotReady("still being fetched".into()).into())
+            Err(ModelsNotReady("still being verified".into()).into())
         }
     }
 

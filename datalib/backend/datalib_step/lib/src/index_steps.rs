@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use datalib_etl::progress::Progress;
 use datalib_etl::stop::StopFlag;
 
@@ -33,49 +33,16 @@ pub fn groups_from_inputs(inputs: &[String]) -> Vec<String> {
     out.into_iter().collect()
 }
 
-/// The embedding model put in place in the models folder `dir`,
-/// sha256-verified; its path. A no-op once it is.
-pub fn ensure_embed_model(dir: &Path, fetch: datalib_embedding_models::Fetch) -> Result<PathBuf> {
-    let mut paths = ensure_fetching(dir, datalib_runtime::models::EMBED_MODELS, fetch)?;
+/// The embedding model's file in the models folder `dir`, where the
+/// runner put it, sha256-verified.
+pub fn embed_model(dir: &Path) -> Result<PathBuf> {
+    let mut paths = datalib_embedding_models::find(dir, datalib_runtime::models::EMBED_MODELS)?;
     Ok(paths.remove(0))
 }
 
-/// `models` put in place in `dir`, sha256-verified, fetched where
-/// `DATALIB_MODELS_NO_FETCH` allows; their paths.
-pub(crate) fn ensure_in(
-    dir: &Path,
-    models: &[datalib_runtime::models::PinnedModel],
-) -> Result<Vec<PathBuf>> {
-    ensure_fetching(dir, models, datalib_embedding_models::Fetch::from_env())
-}
-
-fn ensure_fetching(
-    dir: &Path,
-    models: &[datalib_runtime::models::PinnedModel],
-    fetch: datalib_embedding_models::Fetch,
-) -> Result<Vec<PathBuf>> {
-    let outcomes = datalib_embedding_models::ensure_models(
-        datalib_embedding_models::HUGGINGFACE,
-        dir,
-        models,
-        fetch,
-    )
-    .with_context(|| format!("provision the embedding model in {}", dir.display()))?;
-    let missing = datalib_embedding_models::missing(models, &outcomes);
-    if !missing.is_empty() {
-        anyhow::bail!(
-            "the embedding model is missing from {} and not fetched ({} is set): {}",
-            dir.display(),
-            datalib_embedding_models::NO_FETCH_ENV,
-            missing.join(", ")
-        );
-    }
-    Ok(models.iter().map(|m| dir.join(m.relative_path())).collect())
-}
-
-/// The pinned model's file, put in place, sha256-verified, the first time
-/// something asks for it, and never before: an embed with nothing to cut
-/// or embed provisions nothing.
+/// The pinned model's file, found and verified the first time something
+/// asks for it, and never before: an embed with nothing to cut or embed
+/// reads nothing.
 #[derive(Clone)]
 pub(crate) struct ModelFile {
     inner: Arc<ModelFileInner>,
@@ -83,7 +50,6 @@ pub(crate) struct ModelFile {
 
 struct ModelFileInner {
     models_dir: PathBuf,
-    fetch: datalib_embedding_models::Fetch,
     path: Mutex<Option<PathBuf>>,
 }
 
@@ -92,13 +58,12 @@ impl ModelFile {
         ModelFile {
             inner: Arc::new(ModelFileInner {
                 models_dir,
-                fetch: datalib_embedding_models::Fetch::from_env(),
                 path: Mutex::new(None),
             }),
         }
     }
 
-    /// Blocks while the model is fetched or verified.
+    /// Blocks while the model is verified.
     pub(crate) fn path(&self) -> Result<PathBuf> {
         let mut path = self
             .inner
@@ -108,7 +73,7 @@ impl ModelFile {
         if let Some(path) = path.as_ref() {
             return Ok(path.clone());
         }
-        let model = ensure_embed_model(&self.inner.models_dir, self.inner.fetch)?;
+        let model = embed_model(&self.inner.models_dir)?;
         *path = Some(model.clone());
         Ok(model)
     }
@@ -216,24 +181,21 @@ mod tests {
         assert_eq!(version_of_reads("{}"), None);
     }
 
-    /// With fetching off, a missing model is an error that says where it
-    /// should be and why it was not fetched, and nothing is written there.
+    /// An embed reads the model and never downloads it: a missing model
+    /// is an error that says where it should be, and nothing is written
+    /// there.
     #[test]
-    fn a_missing_model_with_fetching_off_says_so() {
+    fn a_missing_model_is_an_error_naming_it() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("models");
-        let err = ensure_embed_model(&dir, datalib_embedding_models::Fetch::Never).unwrap_err();
+        let err = embed_model(&dir).unwrap_err();
         let why = format!("{err:#}");
-        assert!(why.contains("the embedding model is missing from"), "{why}");
         assert!(why.contains(&dir.display().to_string()), "{why}");
         assert!(
             why.contains(datalib_runtime::models::EMBED_MODELS[0].file),
             "{why}"
         );
-        let written = std::fs::read_dir(&dir)
-            .map(|d| d.count())
-            .unwrap_or_default();
-        assert_eq!(written, 0, "nothing fetched into {}", dir.display());
+        assert!(!dir.exists(), "nothing written into {}", dir.display());
     }
 
     /// An input is a step id, which is also the tree it writes. The

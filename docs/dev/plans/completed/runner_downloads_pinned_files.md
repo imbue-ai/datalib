@@ -1,9 +1,22 @@
 # Plan: the runner downloads what a step needs
 
-**Status: proposed 2026-12-09; PR 1 landed (#2408), PR 2 in progress.** Under review as a Claude
-Doc, which is the source of truth:
-<https://claude.ai/artifact/D1PsetzCtEaHW9D6WuCQnf>. Change the doc,
-then export its tab over this file.
+**Status: built (2026-12-09), kept as the record of what was decided
+and why.** The three PRs of §"What to build, in order" landed: #2408,
+#2413 and the PR that moved this file here. The Claude Doc it was
+reviewed in (<https://claude.ai/artifact/D1PsetzCtEaHW9D6WuCQnf>) is no
+longer kept up to date. Where the build departed from it:
+
+1. There is no `PinnedModel::path()` or `PinnedModel::needs_file()`.
+   `PinnedModel::relative_path()` is joined to the models folder,
+   `datalib_embedding_models::find` reads a file without downloading it,
+   and `datalib-step`'s `Emitter::needs_file` prints the line, because
+   `datalib_runtime` takes no first-party dependency.
+2. A Perseus `render_markdown` names its files only when its params set
+   `alignment_pairs`; without them it reads no model.
+3. Open question 3 went the recommended way: the search applet only
+   reads. Questions 1, 2, 4 and 5 stay as they were: every config
+   Datalib writes still says `network = "any"`, though the TNG fixture
+   holds its `embed` steps to `"none"`.
 
 ## The problem
 

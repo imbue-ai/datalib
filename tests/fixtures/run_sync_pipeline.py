@@ -631,10 +631,10 @@ def prepare(argv: list[str]) -> Prepared:
         """A `[[steps]]` header and its keys, as `datalib-step examples`
         writes one: the id, the command, and the `network`, `reads` and
         `locks` the runner does not infer (docs/dev/config_model.md)."""
-        fetches = function in ("ingest", "embed") or (
-            function == "render_markdown" and command.endswith(" perseus")
-        )
-        network = "any" if fetches else "none"
+        # Only a download reaches the network. An `embed` reads the model
+        # the runner put in place before it ran (its `--prepare` names it),
+        # so it is held too.
+        network = "any" if function == "ingest" else "none"
         text = (
             f'[[steps]]\nid = "{group}/{function}"\ncommand = "{command}"'
             f'\nnetwork = "{network}"'

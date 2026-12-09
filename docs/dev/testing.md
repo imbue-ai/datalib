@@ -325,8 +325,8 @@ it work in the CI image:
   which is why it takes the embedding model alone: it is all a search
   loads. `run_e2e.sh` links it into a models folder of its own and
   names that folder in `DATALIB_MODELS_DIR`, and sets
-  `DATALIB_MODELS_NO_FETCH` so the applet reports a missing model absent
-  instead of fetching it.
+  `DATALIB_MODELS_NO_FETCH` so the runner fails a step whose model is
+  missing instead of downloading it.
 * **`--test_env=PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright`.**
   GitHub forces `HOME=/github/home` for container steps, while the image
   bakes its browsers under `/root`; without the flag `run_e2e.sh`'s

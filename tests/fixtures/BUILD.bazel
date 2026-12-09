@@ -943,7 +943,9 @@ py_test(
     data = [
         ":materialize_tng_root",
         "//datalib/backend:bin",
+        "//third-party/embedding_models:embeddinggemma",
     ],
+    env = _TNG_EMBED_MODEL_ENV,
 )
 
 # The same, over the sample library a release publishes, unpacked as a
@@ -959,6 +961,8 @@ py_test(
     data = [
         ":sample_library",
         "//datalib/backend:bin",
+        "//third-party/embedding_models:embeddinggemma",
     ],
+    env = _TNG_EMBED_MODEL_ENV,
     main = "tng_library_test.py",
 )

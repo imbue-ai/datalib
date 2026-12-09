@@ -41,6 +41,13 @@ use crate::source::StepEnv;
 /// loses at most this many.
 const BATCH: usize = 8;
 
+/// What an image embed reads: the text model, and its image projector
+/// beside it, in this order.
+pub const IMAGE_MODELS: [datalib_runtime::models::PinnedModel<'static>; 2] = [
+    datalib_runtime::models::EMBED_MODELS[0],
+    datalib_runtime::models::IMAGE_PROJECTOR,
+];
+
 /// The long edge of the preview read. The model scales every picture to
 /// fill 280 tokens of 48-pixel patches, about 800 pixels along each side
 /// of a square and 1,000 along a 3:2 photo's long side, so the smallest
@@ -146,12 +153,8 @@ async fn run_unboxed(
     progress.set_message("embedding pictures");
     let dir = datalib_embedding_models::models_dir()?;
     let open = move || -> Result<Embedder> {
-        let model = crate::index_steps::ensure_in(&dir, datalib_runtime::models::EMBED_MODELS)?;
-        let projector = crate::index_steps::ensure_in(
-            &dir,
-            std::slice::from_ref(&datalib_runtime::models::IMAGE_PROJECTOR),
-        )?;
-        open_embedder(&model[0], &projector[0])
+        let paths = datalib_embedding_models::find(&dir, &IMAGE_MODELS)?;
+        open_embedder(&paths[0], &paths[1])
     };
     let done = embed_images_with(data_root, &env.group, open, &progress, stop).await?;
     if !stop.requested() {
