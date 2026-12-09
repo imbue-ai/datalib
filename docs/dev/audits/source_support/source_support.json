@@ -8989,6 +8989,88 @@
                 "https://github.com/cloud-in-a-bottle/bottled-bridge-core",
                 "https://github.com/cloud-in-a-bottle/messaging-service-spec"
               ]
+            },
+            {
+              "kind": "undocumented_web_api",
+              "name": "WhatsApp Web linked-device protocol (whatsmeow, Baileys)",
+              "docs_url": "https://faq.whatsapp.com/378279804439436/?locale=en_US",
+              "status": "ga",
+              "incremental": "yes",
+              "incremental_how": "a linked device receives every message as it arrives; on linking, the phone sends an encrypted copy of recent history",
+              "write_access": "yes",
+              "write_how": "send, react, edit and delete, as WhatsApp Web does",
+              "auth": "link as a device by scanning a QR code or entering a code from the phone; the client keeps its own keys",
+              "audience": "anyone",
+              "service": "WhatsApp: WhatsApp Web linked-device protocol (whatsmeow, Baileys)",
+              "latchkey": {
+                "support": "not_applicable",
+                "services": [],
+                "notes": "Not an HTTP API: a linked-device session over a WebSocket holds its own keys, which Latchkey cannot put on a request."
+              },
+              "datalib": {
+                "support": "none",
+                "source_type": null,
+                "method": null,
+                "notes": "",
+                "evidence": []
+              },
+              "thin_ice": [
+                {
+                  "kind": "undocumented_api",
+                  "note": "The private protocol of WhatsApp's own web client, worked out by these libraries."
+                },
+                {
+                  "kind": "tos_risk",
+                  "note": "WhatsApp's help: an account 'may be temporarily or permanently banned' for linking an unofficial app."
+                }
+              ],
+              "caveats": [
+                "Only recent history on linking: WhatsApp says not all messages and chats are synced, and Desktop syncs more than Web.",
+                "Up to four linked devices; one is disconnected after 30 days of inactivity.",
+                "A WebSocket carrying the Noise and Signal protocols, end-to-end encrypted, not HTTP requests; the client decrypts everything itself.",
+                "The protocol the mautrix-whatsapp bridge (Beeper, Cloud in a Bottle) speaks, through whatsmeow (Go, MPL-2.0); Baileys (TypeScript; MIT in its package.json, with no licence file) is the other common library."
+              ],
+              "sources": [
+                "https://faq.whatsapp.com/378279804439436/?locale=en_US",
+                "https://faq.whatsapp.com/653480766448040/?locale=en_US",
+                "https://github.com/tulir/whatsmeow",
+                "https://github.com/WhiskeySockets/Baileys"
+              ]
+            },
+            {
+              "kind": "public_api",
+              "name": "Third-party agents (Settings > Agents)",
+              "docs_url": "https://faq.whatsapp.com/378279804439436/?locale=en_US",
+              "status": "beta",
+              "incremental": "no",
+              "incremental_how": "an agent sees only its own chat with the person",
+              "write_access": "partial",
+              "write_how": "the agent replies in its own chat",
+              "auth": "an API key WhatsApp generates for each agent",
+              "audience": "region",
+              "service": "WhatsApp: Third-party agents (Settings > Agents)",
+              "latchkey": {
+                "support": "none",
+                "services": [],
+                "notes": ""
+              },
+              "datalib": {
+                "support": "none",
+                "source_type": null,
+                "method": null,
+                "notes": "",
+                "evidence": []
+              },
+              "thin_ice": [],
+              "caveats": [
+                "Cannot read the person's other chats, groups, contacts or media, so it is no way into their history.",
+                "Chats with an agent are not end-to-end encrypted; a Meta service handles them for the agent.",
+                "Only in some countries; up to five agents (news coverage; WhatsApp's own agent page was not read)."
+              ],
+              "sources": [
+                "https://faq.whatsapp.com/378279804439436/?locale=en_US",
+                "https://9to5mac.com/2026/09/07/whatsapp-will-soon-let-users-chat-with-up-to-five-third-party-ai-agents/"
+              ]
             }
           ]
         }

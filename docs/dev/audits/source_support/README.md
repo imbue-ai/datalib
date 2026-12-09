@@ -99,13 +99,14 @@ mechanisms):
   sit in `config.toml`). Also Beeper's Matrix account, IQAir's device
   and station APIs, and Cursor's Cloud Agents API.
 
-**Missing, but open only to some** (26 mechanisms), so not counted
+**Missing, but open only to some** (27 mechanisms), so not counted
 above: Microsoft's Work IQ MCP and Teams (work accounts), Google's Data
 Portability API and LinkedIn's (the EU and a few other regions),
 Facebook's and Instagram's Graph APIs (App Review; Instagram only for
 business accounts), Reddit's and Evernote's APIs (approval), the
 Claude Code and Codex compliance APIs (enterprise plans), Google Keep's
-API (Workspace) and Lightroom's partner API.
+API (Workspace), Lightroom's partner API, and WhatsApp's third-party
+agents (some countries; an agent sees only its own chat).
 
 **Another way in** (70 mechanisms on 61 products): mostly official MCP
 servers beside a REST or JMAP service Latchkey already has. Google
@@ -131,7 +132,11 @@ Viber, WeChat), and their own exports and APIs were not surveyed.
 Cloud in a Bottle's self-hosted bridges (Signal, WhatsApp, Messenger,
 Instagram) keep each chat in a SQLite store on the person's server and
 answer one HTTP API, its messaging service (a v0.1 draft); only the
-Signal app's repository was public on 2026-12-08.
+Signal app's repository was public on 2026-12-08. WhatsApp Web's own
+linked-device protocol, which those WhatsApp bridges speak, has a row
+of its own: it is not HTTP requests, so Latchkey cannot sign it; a
+newly linked device gets only recent history; and WhatsApp's help says
+linking an unofficial client can get the account banned.
 
 LinkedIn is under Microsoft, which owns it, with the category "social";
 Datalib reads its "Get a copy of your data" export, messages included,
