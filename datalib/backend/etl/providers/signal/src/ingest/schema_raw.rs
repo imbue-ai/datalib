@@ -60,15 +60,14 @@ pub struct ChatItemRow {
 pub const CHAT_ITEMS_BY_CHAT_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS chat_items_by_chat ON chat_items(chat_id, date_sent)";
 
-/// `chat_item_attachments` — the universal CAS-edge shape between one chat
-/// item's attachment slot and a `cas_objects` blob. `ref_id` is Signal's
-/// `media_name`, indexed for the skip-check.
+/// `chat_item_attachments` — one attachment slot of a chat item:
+/// `owner_id` is the `chat_items.id`, `name` Signal's `media_name`.
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "chat_item_attachments")]
 pub struct ChatItemAttachmentRow {
     pub id: String,
-    pub chat_item_id: String,
-    pub ref_id: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 

@@ -236,20 +236,14 @@ pub const THREADS: &str = "threads";
 
 pub const THREADS_DDL: &str = "CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY)";
 
-/// `slack_attachments` — N:M edge between one Slack message's
-/// attachment slot and a `cas_objects` blob. Replaces this provider's
-/// use of the shared `blob_refs` table. Universal CAS-edge shape:
-/// `id` (synth `"{message_uuid}#{file_id}"`), owning FK
-/// (`message_uuid`, indexed so per-thread loads on the render side
-/// stay cheap), upstream ref (`file_id`, also indexed for the
-/// `blake3 IS NOT NULL` skip-check), `blake3` (null until the CAS
-/// write lands). See [`datalib_etl::blob_cas::CasEdgeRow`].
+/// `slack_attachments` — a file a message carries: `owner_id` is the
+/// message's `messages.id`, `name` Slack's file id (`F…`).
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "slack_attachments")]
 pub struct SlackAttachmentRow {
     pub id: String,
-    pub message_uuid: String,
-    pub file_id: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -279,15 +273,15 @@ pub fn custom_emoji_payload(name: &str, value: &str) -> serde_json::Value {
 }
 
 /// The image of a `custom_emoji` row with a `url`: an edge from the
-/// emoji's name to the bytes at that address, fetched by
-/// `datalib_etl_web::remote_media::fetch_own`. A page names the image by
-/// its key, the URL, held or not.
+/// emoji's name (`owner_id`) to the bytes at that address (`name`),
+/// fetched by `datalib_etl_web::remote_media::fetch_own`. A page names
+/// the image by its key, the URL, held or not.
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "custom_emoji_images")]
 pub struct CustomEmojiImageRow {
     pub id: String,
+    pub owner_id: String,
     pub name: String,
-    pub url: String,
     pub blake3: Option<String>,
 }
 

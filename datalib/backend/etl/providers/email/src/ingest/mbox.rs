@@ -1513,8 +1513,8 @@ async fn store_emls(db: &RawDb, batch: &PendingBatch) -> Result<StoredEdges<EmlB
         .cas
         .store(db.cas(), |email_id, blob_id, blake3| EmlBlobRow {
             id: EmlBlobRow::pk_recipe(email_id, blob_id),
-            email_id: email_id.to_string(),
-            blob_id: blob_id.to_string(),
+            owner_id: email_id.to_string(),
+            name: blob_id.to_string(),
             blake3: blake3.map(str::to_string),
         })
         .await
@@ -1534,16 +1534,16 @@ async fn write_eml_edges(
     flush_cas_edges_in_tx(tx, edges.rows, &edges.errors, now).await?;
     let mut copies = Vec::new();
     for row in &rows {
-        let Some(read) = as_read.get(&row.email_id) else {
+        let Some(read) = as_read.get(&row.owner_id) else {
             continue;
         };
         let replaced: Vec<String> = sql!(
             "email.list_replaced_eml_edges_holding",
-            "SELECT blob_id FROM email_blobs INDEXED BY email_blobs_by_email_id
-              WHERE email_id = ? AND id != ? AND blake3 = ?"
+            "SELECT name FROM email_blobs INDEXED BY email_blobs_by_owner_id
+              WHERE owner_id = ? AND id != ? AND blake3 = ?"
         )
         .query_scalar()
-        .bind(&row.email_id)
+        .bind(&row.owner_id)
         .bind(&row.id)
         .bind(read)
         .fetch_all(&mut **tx)
@@ -1556,8 +1556,8 @@ async fn write_eml_edges(
     for (key, blake3) in copies {
         let named: bool = sql!(
             "email.is_eml_key_named",
-            "SELECT EXISTS (SELECT 1 FROM email_blobs INDEXED BY email_blobs_by_blob_id
-                             WHERE blob_id = ?)"
+            "SELECT EXISTS (SELECT 1 FROM email_blobs INDEXED BY email_blobs_by_name
+                             WHERE name = ?)"
         )
         .query_scalar()
         .bind(&key)
@@ -2034,7 +2034,7 @@ mod tests {
         assert_eq!(picard.thread_id, "0000000000000457");
         // The path to the .eml goes emails.id → email_blobs.blake3 →
         // cas_objects.bytes.
-        let blake3: Option<String> = test_sql!("SELECT blake3 FROM email_blobs WHERE email_id = ?")
+        let blake3: Option<String> = test_sql!("SELECT blake3 FROM email_blobs WHERE owner_id = ?")
             .query_scalar()
             .bind(&picard.id)
             .fetch_one(db.pool())

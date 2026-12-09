@@ -309,28 +309,12 @@ impl RawDb {
 
     // ── blob skip-check ────────────────────────────────────────────
 
-    /// `(blob_id, blake3)` for every `.eml` already resolved to CAS bytes.
+    /// `(blob id, blake3)` for every `.eml` already resolved to CAS bytes.
     /// Loaded once per run (`sync_blobs`, the mbox reads), so the per-blob
     /// "do we have this?" decision is a `HashMap` hit rather than a SQLite
     /// round trip.
     pub async fn loaded_blob_ids(&self) -> Result<HashMap<String, String>> {
-        let rows = sql!(
-            "email.list_blobs_with_bytes",
-            "SELECT DISTINCT blob_id, blake3 FROM email_blobs WHERE blake3 IS NOT NULL"
-        )
-        .query()
-        .fetch_all(self.pool())
-        .await
-        .context("loaded_blob_ids")?;
-        let mut out = HashMap::with_capacity(rows.len());
-        for r in rows {
-            let blob_id: String = r.try_get("blob_id").unwrap_or_default();
-            let blake3: String = r.try_get("blake3").unwrap_or_default();
-            if !blob_id.is_empty() && !blake3.is_empty() {
-                out.insert(blob_id, blake3);
-            }
-        }
-        Ok(out)
+        datalib_etl::blob_cas::load_blake3_index::<EmlBlobRow>(self.pool()).await
     }
 }
 
@@ -380,8 +364,8 @@ async fn delete_eml_edges_in_tx(
         "email.delete_problems_of_email_blobs",
         "DELETE FROM problems INDEXED BY problems_by_scope \
          WHERE scope_kind = ?1 AND scope_key IN \
-         (SELECT 'email_blobs:' || id FROM email_blobs INDEXED BY email_blobs_by_email_id \
-           WHERE email_id = ?2 AND id IS NOT ?3)"
+         (SELECT 'email_blobs:' || id FROM email_blobs INDEXED BY email_blobs_by_owner_id \
+           WHERE owner_id = ?2 AND id IS NOT ?3)"
     )
     .query()
     .bind(datalib_problems::ScopeKind::Entity.as_str())
@@ -394,13 +378,13 @@ async fn delete_eml_edges_in_tx(
         sql!(
             "email.delete_email_blobs_bookkeeping",
             "DELETE FROM email_blobs_bookkeeping
-              WHERE id IN (SELECT id FROM email_blobs INDEXED BY email_blobs_by_email_id
-                            WHERE email_id = ?1 AND id IS NOT ?2)"
+              WHERE id IN (SELECT id FROM email_blobs INDEXED BY email_blobs_by_owner_id
+                            WHERE owner_id = ?1 AND id IS NOT ?2)"
         ),
         sql!(
             "email.delete_email_blobs",
-            "DELETE FROM email_blobs INDEXED BY email_blobs_by_email_id
-              WHERE email_id = ?1 AND id IS NOT ?2"
+            "DELETE FROM email_blobs INDEXED BY email_blobs_by_owner_id
+              WHERE owner_id = ?1 AND id IS NOT ?2"
         ),
     ] {
         sql.query()
@@ -421,7 +405,7 @@ pub async fn drop_superseded_eml_edges_in_tx(
     rows: &[EmlBlobRow],
 ) -> Result<()> {
     for row in rows {
-        delete_eml_edges_in_tx(tx, &row.email_id, Some(&row.id)).await?;
+        delete_eml_edges_in_tx(tx, &row.owner_id, Some(&row.id)).await?;
     }
     Ok(())
 }
@@ -443,13 +427,13 @@ pub async fn write_eml_edges_in_tx(
     for row in rows.iter().filter(|r| r.blake3.is_none()) {
         sql!(
             "email.insert_empty_eml_edge",
-            "INSERT INTO email_blobs (id, email_id, blob_id, blake3) VALUES (?, ?, ?, NULL)
+            "INSERT INTO email_blobs (id, owner_id, name, blake3) VALUES (?, ?, ?, NULL)
              ON CONFLICT(id) DO NOTHING"
         )
         .query()
         .bind(&row.id)
-        .bind(&row.email_id)
-        .bind(&row.blob_id)
+        .bind(&row.owner_id)
+        .bind(&row.name)
         .execute(&mut **tx)
         .await
         .with_context(|| format!("write the empty .eml edge {}", row.id))?;
@@ -1072,7 +1056,7 @@ mod tests {
                      ('E2', jsonb('{\"id\":\"E2\",\"blobId\":\"B3\"}'), 'A1', 'T2', 'B3')"
                 ),
                 test_sql!(
-                    "INSERT INTO email_blobs (id, email_id, blob_id, blake3) VALUES
+                    "INSERT INTO email_blobs (id, owner_id, name, blake3) VALUES
                      ('E1#B1', 'E1', 'B1', NULL), ('E1#B2', 'E1', 'B2', NULL),
                      ('E2#B3', 'E2', 'B3', NULL)"
                 ),

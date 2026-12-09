@@ -81,14 +81,14 @@ impl RawDb {
         let mut tx = self.pool().begin().await.context("begin image tx")?;
         sql!(
             "markdown.write_attachment",
-            "INSERT INTO markdown_attachments (id, folder, path, blake3) VALUES (?, ?, ?, ?)
+            "INSERT INTO markdown_attachments (id, owner_id, name, blake3) VALUES (?, ?, ?, ?)
              ON CONFLICT(id) DO UPDATE SET blake3 = excluded.blake3
              WHERE blake3 IS NOT excluded.blake3"
         )
         .query()
         .bind(&row.id)
-        .bind(&row.folder)
-        .bind(&row.path)
+        .bind(&row.owner_id)
+        .bind(&row.name)
         .bind(&row.blake3)
         .execute(&mut *tx)
         .await
@@ -114,8 +114,8 @@ impl RawDb {
             ),
             sql!(
                 "markdown.delete_file.delete_markdown_attachments",
-                "DELETE FROM markdown_attachments INDEXED BY markdown_attachments_by_path
-                  WHERE path = ?"
+                "DELETE FROM markdown_attachments INDEXED BY markdown_attachments_by_name
+                  WHERE name = ?"
             ),
         ] {
             sql.query()
@@ -163,8 +163,8 @@ impl RawDb {
         .context("read markdown_files' paths")?;
         let images = sql!(
             "markdown.list_image_paths",
-            "SELECT path, blake3 FROM markdown_attachments INDEXED BY markdown_attachments_by_path
-              ORDER BY path"
+            "SELECT name, blake3 FROM markdown_attachments INDEXED BY markdown_attachments_by_name
+              ORDER BY name"
         )
         .query_as()
         .fetch_all(self.pool())
@@ -180,7 +180,7 @@ impl RawDb {
         }
         let rows = sql!(
             "markdown.list_attachments_named",
-            "SELECT id, folder, path, blake3 FROM markdown_attachments
+            "SELECT id, owner_id, name, blake3 FROM markdown_attachments
               WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id"
         )
         .query()
@@ -192,8 +192,8 @@ impl RawDb {
             .into_iter()
             .map(|r| MarkdownAttachmentRow {
                 id: r.get("id"),
-                folder: r.get("folder"),
-                path: r.get("path"),
+                owner_id: r.get("owner_id"),
+                name: r.get("name"),
                 blake3: r.get("blake3"),
             })
             .collect())

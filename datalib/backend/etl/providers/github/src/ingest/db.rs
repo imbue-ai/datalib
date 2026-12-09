@@ -152,7 +152,7 @@ impl RawDb {
             "github.remote_media.list_unheld_pull_requests",
             "SELECT DISTINCT p.id, p.repo_full_name, p.pr_number, \
                     json_extract(json(p.payload), '$.created_at') \
-               FROM github_remote_media r JOIN pull_requests p ON p.id = r.pull_request_id \
+               FROM github_remote_media r JOIN pull_requests p ON p.id = r.owner_id \
               WHERE r.blake3 IS NULL"
         )
         .query_as()

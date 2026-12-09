@@ -113,13 +113,13 @@ Attachment bytes are split out of the entity database into a sibling content-add
 - Attachments can be big, and a doltlite store is (purposefully) difficult to erase from: a deleted row stays reachable from the commits before it, so even `dolt_gc()` keeps it ([disk space](/docs/dev/doltlite.md#disk-space-and-dolt_gc)).
 - Someday we might want to share a BLOB store across multiple data sources (Perkeep-style).
 
-A source with attachments has both `<group>/ingest/entities.doltlite_db` (entities + a per-provider edge table mapping `(owning, ref) → blake3`, e.g. `slack_attachments`) and `<group>/ingest/blobs.sqlite` (`cas_objects` keyed by blake3). The code is [`blob_cas.rs`](/datalib/backend/etl/src/blob_cas.rs); why the bytes always commit before the rows naming them is in [`etl/README.md` §"Blob CAS and per-provider edge tables"](/datalib/backend/etl/README.md).
+A source with attachments has both `<group>/ingest/entities.doltlite_db` (entities + a per-provider edge table mapping `(owner_id, name) → blake3`, e.g. `slack_attachments`) and `<group>/ingest/blobs.sqlite` (`cas_objects` keyed by blake3). The code is [`blob_cas.rs`](/datalib/backend/etl/src/blob_cas.rs); why the bytes always commit before the rows naming them is in [`etl/README.md` §"Blob CAS and per-provider edge tables"](/datalib/backend/etl/README.md).
 
 **Per-provider CAS edge tables**
 
-Every provider with attachments owns a small four-column edge table that maps `(owning_id, ref_id) → blake3`. Bytes live in the shared `cas_objects`; the edge table is provider-specific so providers that happen to use the same upstream id format don't collide, and so per-provider semantics (refetch policies, dolt_diff fanout) don't bleed across sources.
+Every provider with attachments owns a small four-column edge table that maps `(owner_id, name) → blake3`. Bytes live in the shared `cas_objects`; the edge table is provider-specific so providers that happen to use the same upstream id format don't collide, and so per-provider semantics (refetch policies, dolt_diff fanout) don't bleed across sources.
 
-The four-column shape is universal — `id` (synth PK `{owning}#{ref}`) + owning FK + ref id + nullable blake3 — so the declaration in `schema_raw.rs` is a single `#[derive(CasEdgeRow)]` struct ([`etl/macros/README.md`](/datalib/backend/etl/macros/README.md)). The render side of the same edge — how a document's attachments are loaded and materialized — is in [`data_architecture_parse_and_render.md`](data_architecture_parse_and_render.md).
+The four-column shape is universal — `id` (synth PK `{owner_id}#{name}`), `owner_id` (the row or folder that owns the file), `name` (the owner's name for it) and a nullable `blake3` — so the declaration in `schema_raw.rs` is a single `#[derive(CasEdgeRow)]` struct ([`etl/macros/README.md`](/datalib/backend/etl/macros/README.md)). The render side of the same edge — how a document's attachments are loaded and materialized — is in [`data_architecture_parse_and_render.md`](data_architecture_parse_and_render.md).
 
 The skip-check ("do we already have these bytes?") is keyed by the **upstream identifier** (known before fetch), not by content hash (only known after). The per-provider edge table is the cache index over the CAS.
 

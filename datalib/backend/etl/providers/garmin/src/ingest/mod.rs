@@ -1178,8 +1178,8 @@ impl Fetcher<Option<Vec<u8>>> for Fits<'_> {
         store_edges(cas, FIT_CONTENT_TYPE, tx, batch, |file_ref, blake3| {
             ActivityFileRow {
                 id: file_ref.to_string(),
-                activity_id: file_owner(file_ref).to_string(),
-                file_kind: FILE_KIND_FIT.to_string(),
+                owner_id: file_owner(file_ref).to_string(),
+                name: FILE_KIND_FIT.to_string(),
                 blake3,
             }
         })
@@ -1230,8 +1230,8 @@ impl Fetcher<Option<Vec<u8>>> for Bundles<'_> {
         store_edges(cas, ZIP_CONTENT_TYPE, tx, batch, |file_ref, blake3| {
             WellnessFileRow {
                 id: file_ref.to_string(),
-                calendar_date: file_owner(file_ref).to_string(),
-                file_kind: FILE_KIND_WELLNESS_ZIP.to_string(),
+                owner_id: file_owner(file_ref).to_string(),
+                name: FILE_KIND_WELLNESS_ZIP.to_string(),
                 blake3,
             }
         })

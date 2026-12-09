@@ -56,7 +56,7 @@ async fn a_store_holding_data_urls_opens_with_its_images_in_the_blob_store() {
     assert_eq!(
         strings(
             pool,
-            test_sql!("SELECT transcript_id || ' ' || ref_id || ' ' || blake3 FROM record_blobs")
+            test_sql!("SELECT owner_id || ' ' || name || ' ' || blake3 FROM record_blobs")
         )
         .await,
         [format!("t1 t1#4/image0 {png}")]

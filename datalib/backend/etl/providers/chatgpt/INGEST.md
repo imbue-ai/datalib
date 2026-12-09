@@ -47,7 +47,7 @@ authenticate as when more than one is stored for the service
 |-----------------------|----------------------------|-----------------------------------------------------|
 | `me`                  | account                    | `email`, `name`                                     |
 | `conversations`       | conversation               | `title`, `update_time`                              |
-| `chatgpt_attachments` | (conversation, attachment) | `conversation_id`, `file_id`, `blake3`              |
+| `chatgpt_attachments` | (conversation, attachment) | `owner_id`, `name`, `blake3`                        |
 | `ingested_files`      | file of the export, as last read whole | `scope`, `rel_path`, `blake3` (`file_checkpoint`) |
 
 `conversations_by_gizmo` indexes each conversation's

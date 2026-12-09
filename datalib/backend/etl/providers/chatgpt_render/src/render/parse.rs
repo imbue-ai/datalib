@@ -21,14 +21,6 @@ use datalib_etl_chatgpt::ingest::image_asset_file_id;
 use datalib_etl_chatgpt::ingest::schema_raw::ConversationAttachmentRow;
 use datalib_sql::sql;
 
-/// SQL projection that maps a ChatGPT `file_id` to its CAS blake3.
-/// Render reads a batch of conversations' bytes through it.
-pub(crate) const ATTACHMENTS_PROJECTION_SQL: &str = "
-    SELECT file_id AS ref_id, blake3,
-           NULL AS content_type, NULL AS upstream_name
-      FROM chatgpt_attachments INDEXED BY chatgpt_attachments_by_file_id
-     WHERE file_id IN ({placeholders}) AND blake3 IS NOT NULL";
-
 #[derive(Debug, Clone)]
 pub struct OAAccountRow {
     pub account_id: String,
@@ -733,7 +725,7 @@ async fn scan_diff(
                       FROM dolt_diff_conversations
                      WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                     UNION
-                    SELECT coalesce(to_conversation_id, from_conversation_id)
+                    SELECT coalesce(to_owner_id, from_owner_id)
                       FROM dolt_diff_chatgpt_attachments
                      WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
                 )

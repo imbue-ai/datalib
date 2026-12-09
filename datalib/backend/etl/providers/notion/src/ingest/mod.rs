@@ -39,7 +39,7 @@ use datalib_etl_web::owed::{self, Fetcher, Listed, Loop};
 use serde::Serialize;
 use serde_json::json;
 
-pub use db::{db_path_for, AttachmentRow, RawDb};
+pub use db::{db_path_for, RawDb};
 pub use official::{NotionOfficialClient, NotionOfficialError};
 
 use fetchers::{

@@ -33,8 +33,8 @@ pub const REMOTE_MEDIA: &str = "github_remote_media";
 #[cas_edge_row(table = "github_attachments")]
 pub struct GithubAttachmentRow {
     pub id: String,
-    pub pull_request_id: String,
-    pub url: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -45,8 +45,8 @@ pub struct GithubAttachmentRow {
 #[cas_edge_row(table = "github_remote_media")]
 pub struct GithubRemoteMediaRow {
     pub id: String,
-    pub pull_request_id: String,
-    pub url: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 

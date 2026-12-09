@@ -25,7 +25,8 @@ use serde_json::Value;
 use sqlx::SqlitePool;
 
 use crate::TRANSCRIPT_RENDER_UNITS_SQL;
-use datalib_etl_agent_sessions::RECORD_BLOBS_PROJECTION;
+use datalib_etl::blob_cas::CasEdgeRow as _;
+use datalib_etl_agent_sessions::RecordBlobRow;
 use datalib_sql::{sql_id, Sql};
 
 /// What a record's JSON comes to on average: 4.3 KB across a 2.2 GB
@@ -284,7 +285,7 @@ fn render_open<S: SessionRender>(
         .map(|(id, _)| counts.get(id).copied().unwrap_or(0))
         .collect();
     let no_blobs = BlobBundle::default();
-    let projection = |_: &NormalizedChat| RECORD_BLOBS_PROJECTION;
+    let projection = |_: &NormalizedChat| RecordBlobRow::BLOB_PROJECTION;
     let blobs = ChatBlobs::new(pool, cas, &projection);
     let reading = ReadClock::default();
     let mut total = PageTimes::default();

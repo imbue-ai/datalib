@@ -22,21 +22,21 @@ use sqlx::SqliteConnection;
 /// Catalog of plaintext media files from the source backup, one row per
 /// file: its bytes live in the sibling CAS under `blake3`, and the file is
 /// keyed by its path, so a page links it at
-/// `/data/<group>/<function>/ref/wa_media_files/<relative_path>` whether or
-/// not it is held. Two files with the same bytes are two rows, one blob.
+/// `/data/<group>/<function>/ref/wa_media_files/<name>` whether or not it
+/// is held. Two files with the same bytes are two rows, one blob.
 ///
-/// `relative_path` is relative to the **backup root**, so it includes the
+/// `name` is the path relative to the **backup root**, so it includes the
 /// `Media/` prefix that msgstore puts on `message_media.file_path`. The
-/// shipped join is `wa_media_files.relative_path = message_media.file_path`
-/// and it only matches because both sides are anchored there. `folder` is
-/// the directory the file sits in, the owning column every edge table
-/// has; nothing looks a file up by it, so it has no index.
+/// shipped join is `wa_media_files.name = message_media.file_path` and it
+/// only matches because both sides are anchored there. `owner_id` is the
+/// directory the file sits in; nothing looks a file up by it, so it has
+/// no index.
 #[derive(Debug, Clone, CasEdgeRow)]
-#[cas_edge_row(table = "wa_media_files", owning_index = false)]
+#[cas_edge_row(table = "wa_media_files", owner_index = false)]
 pub struct WaMediaFileRow {
     pub id: String,
-    pub folder: String,
-    pub relative_path: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -44,8 +44,8 @@ impl WaMediaFileRow {
     pub fn new(relative_path: &str, blake3: &str) -> Self {
         Self {
             id: Self::id_of(relative_path),
-            folder: folder_of(relative_path).to_string(),
-            relative_path: relative_path.to_string(),
+            owner_id: folder_of(relative_path).to_string(),
+            name: relative_path.to_string(),
             blake3: Some(blake3.to_string()),
         }
     }
@@ -189,13 +189,13 @@ async fn media_files_become_edges(conn: &mut SqliteConnection) -> Result<()> {
         let row = WaMediaFileRow::new(&relative_path, &blake3);
         sql!(
             "whatsapp.migrate_media_files_copy",
-            "INSERT OR IGNORE INTO wa_media_files (id, folder, relative_path, blake3)
+            "INSERT OR IGNORE INTO wa_media_files (id, owner_id, name, blake3)
              VALUES (?, ?, ?, ?)"
         )
         .query()
         .bind(&row.id)
-        .bind(&row.folder)
-        .bind(&row.relative_path)
+        .bind(&row.owner_id)
+        .bind(&row.name)
         .bind(&row.blake3)
         .execute(&mut *conn)
         .await

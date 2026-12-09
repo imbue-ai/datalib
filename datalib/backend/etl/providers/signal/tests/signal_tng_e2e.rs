@@ -738,14 +738,14 @@ async fn a_phone_switch_keeps_every_message_and_its_bytes() -> Result<()> {
         came_and_went.extend(rows);
     }
     assert_eq!(came_and_went, [], "the switch added or removed rows");
-    let (ref_id, blake3): (String, Option<String>) =
-        test_sql!("SELECT ref_id, blake3 FROM chat_item_attachments WHERE id = ?")
+    let (name, blake3): (String, Option<String>) =
+        test_sql!("SELECT name, blake3 FROM chat_item_attachments WHERE id = ?")
             .query_as()
             .bind(&edge)
             .fetch_one(db.pool())
             .await?;
     db.close().await;
-    assert_eq!(ref_id, media_name);
+    assert_eq!(name, media_name);
     assert_eq!(
         blake3.as_deref(),
         Some(datalib_etl::blob_cas::blake3_hex(TINY_PNG).as_str())

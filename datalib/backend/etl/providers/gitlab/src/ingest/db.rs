@@ -169,7 +169,7 @@ impl RawDb {
             "gitlab.remote_media.list_unheld_merge_requests",
             "SELECT DISTINCT m.id, m.project_full_path, m.mr_iid, \
                     json_extract(json(m.payload), '$.created_at') \
-               FROM gitlab_remote_media r JOIN merge_requests m ON m.id = r.merge_request_id \
+               FROM gitlab_remote_media r JOIN merge_requests m ON m.id = r.owner_id \
               WHERE r.blake3 IS NULL"
         )
         .query_as()

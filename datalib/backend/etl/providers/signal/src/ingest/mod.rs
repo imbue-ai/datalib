@@ -580,7 +580,7 @@ impl Held {
     async fn load(db: &RawDb) -> Result<Self> {
         let rows: Vec<(String, String, String)> = sql!(
             "signal.list_stored_attachments",
-            "SELECT id, ref_id, blake3 FROM chat_item_attachments WHERE blake3 IS NOT NULL"
+            "SELECT id, name, blake3 FROM chat_item_attachments WHERE blake3 IS NOT NULL"
         )
         .query_as()
         .fetch_all(db.pool())
@@ -616,10 +616,10 @@ fn ingest_attachment(
     summary: &mut FetchSummary,
 ) {
     let attachment_id = schema_raw::chat_item_attachment_id_recipe(chat_item_pk, slot_idx);
-    let row = |ref_id: String| schema_raw::ChatItemAttachmentRow {
+    let row = |name: String| schema_raw::ChatItemAttachmentRow {
         id: attachment_id.clone(),
-        chat_item_id: chat_item_pk.to_string(),
-        ref_id,
+        owner_id: chat_item_pk.to_string(),
+        name,
         blake3: None,
     };
     let (plaintext_hash, local_key) = match locate(att) {
@@ -698,9 +698,9 @@ fn not_stored(
     pending: &mut PendingAttachments,
     summary: &mut FetchSummary,
 ) {
-    if let Some((ref_id, blake3)) = held.by_row.get(&row.id) {
+    if let Some((name, blake3)) = held.by_row.get(&row.id) {
         pending.rows.push(schema_raw::ChatItemAttachmentRow {
-            ref_id: ref_id.clone(),
+            name: name.clone(),
             blake3: Some(blake3.clone()),
             ..row
         });

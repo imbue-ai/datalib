@@ -24,14 +24,14 @@ use super::emoji::Listed;
 use super::{ts_to_iso, Channel, Message, User, Workspace};
 use datalib_sql::{sql, Sql};
 
-/// SQL projection that maps a Slack `file_id` to its CAS blake3.
+/// SQL projection that maps a Slack file id to its CAS blake3.
 /// Used by [`BlobBundle::load_many`] for a batch of threads.
 const ATTACHMENTS_PROJECTION_SQL: &str = "
-    SELECT file_id AS ref_id, MAX(blake3) AS blake3,
+    SELECT name AS ref_id, MAX(blake3) AS blake3,
            NULL AS content_type, NULL AS upstream_name
-      FROM slack_attachments INDEXED BY slack_attachments_by_file_id
-     WHERE file_id IN ({placeholders}) AND blake3 IS NOT NULL
-     GROUP BY file_id";
+      FROM slack_attachments INDEXED BY slack_attachments_by_name
+     WHERE name IN ({placeholders}) AND blake3 IS NOT NULL
+     GROUP BY name";
 
 /// Each channel, found by a seek past the one before it, with the team
 /// its first message names: a run walks one workspace, so every message of
@@ -362,7 +362,7 @@ const CHANGED_MESSAGES_SQL: &str = "
     UNION
     SELECT m.thread_root_uuid
       FROM dolt_diff_slack_attachments d
-      JOIN messages m ON m.id = coalesce(d.to_message_uuid, d.from_message_uuid)
+      JOIN messages m ON m.id = coalesce(d.to_owner_id, d.from_owner_id)
      WHERE d.from_ref = ?1 AND d.to_ref = ?2 AND d.diff_type != 'unchanged'";
 
 /// Phase 1: union over the per-table dolt_diff vtabs to project

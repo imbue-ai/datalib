@@ -43,18 +43,18 @@ pub struct MarkdownScanMetaRow {
     pub abs_root: String,
 }
 
-/// An image under the folder, by its path there: its bytes are in the
-/// blob store beside this one, under `blake3`. A page shows it at its key,
+/// An image under the folder, by its path there (`name`), in its folder
+/// (`owner_id`, `""` at the top, which nothing looks an image up by, so
+/// it has no index): its bytes are in the blob store beside this one,
+/// under `blake3`. A page shows it at its key,
 /// `/data/<group>/ingest/ref/markdown_attachments/<path>`, which names the
 /// path, not where the folder is.
 #[derive(Debug, Clone, PartialEq, Eq, CasEdgeRow)]
-#[cas_edge_row(table = "markdown_attachments", owning_index = false)]
+#[cas_edge_row(table = "markdown_attachments", owner_index = false)]
 pub struct MarkdownAttachmentRow {
     pub id: String,
-    /// The folder the image is in, `""` at the top. Nothing looks an
-    /// image up by it, so it has no index.
-    pub folder: String,
-    pub path: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -63,8 +63,8 @@ impl MarkdownAttachmentRow {
         let folder = path.rsplit_once('/').map_or("", |(dir, _)| dir);
         Self {
             id: Self::pk_recipe(folder, path),
-            folder: folder.to_string(),
-            path: path.to_string(),
+            owner_id: folder.to_string(),
+            name: path.to_string(),
             blake3: Some(blake3),
         }
     }

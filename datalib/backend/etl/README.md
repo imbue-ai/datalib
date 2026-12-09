@@ -609,7 +609,10 @@ each a `Statement { what, sql }`, so the status also says which one
 
 A rung may read the old shape through `dolt_at_<table>('HEAD')` and
 write the new one, and it clears a cursor table itself (`DELETE FROM
-sync_scope_state`) when the change alters what the cursor means. The
+sync_scope_state`) when the change alters what the cursor means. A
+rung that renames columns calls `doltlite_raw::rename_columns`, which
+renames in order each column the table still has under its old name, and drops its
+indexes for the open to make again. The
 test for a rung is always the same shape: build the store at
 `version - 1` by hand, open with the ladder, assert the rows —
 email's `ingest/listed.rs`
@@ -625,8 +628,9 @@ it refuses one that records a schema version above 0, as it refuses one
 a newer build wrote.
 
 **The shared ladder.** A table every store holds rather than one an
-owner declares — `problems`, in every raw and render store, and a raw
-store's `_bookkeeping` sidecars — is
+owner declares — `problems`, in every raw and render store, a raw
+store's `_bookkeeping` sidecars, and the columns every blob edge table
+shares — is
 migrated by the framework's ladder, `doltlite_raw::SHARED_LADDER`,
 counted by `_datalib_meta.shared_schema_version`. Every store
 `doltlite_raw` opens runs that ladder's rungs from the version it
@@ -865,8 +869,12 @@ A source that keeps attachment bytes has two files in its raw directory:
 `entities.doltlite_db` (entities plus that provider's CAS edge table) and
 `blobs.sqlite` (pure CAS). Bytes are keyed by their blake3
 hash and stored exactly once in `cas_objects`; each provider declares its
-own edge table, `(id, <owning>, <ref>, blake3)`, with `#[derive(CasEdgeRow)]`
-([`macros/README.md`](macros/README.md)).
+own edge table, `(id, owner_id, name, blake3)`, with `#[derive(CasEdgeRow)]`
+([`macros/README.md`](macros/README.md)): `owner_id` is the row or folder
+that owns the file and `name` the owner's name for it, which is its key
+in the blob store's `refs`. A raw store's edge tables are the ones whose
+DDL has the `blake3` check that derive writes and that have the index
+`<table>_by_name` (`blob_cas::edges_of`).
 
 **The CAS names bytes itself.** `BlobCas::put_many` takes bytes and the
 caller's own id for them (`CasInsert`), hashes each, and returns, for each id,
@@ -904,7 +912,7 @@ time").
 **A page links an attachment where the CAS holds it, and render never
 copies it.** The CAS's shape is a contract `datalib-http` reads
 (`datalib/backend/blob_store/README.md`): a page links a file by its
-key, `/data/<group>/<function>/ref/<edge table>/<ref>`, held or not, or,
+key, `/data/<group>/<function>/ref/<edge table>/<name>`, held or not, or,
 for a source not on keys yet, at `/data/<group>/<function>/blob/<hash>`
 (`BlobBundle::href_for`), and the server answers either from the file.
 So `load_many` reads each blob's hash, size and type and leaves its
@@ -985,10 +993,10 @@ source's own blob store only once a person lets it load, and the page
 names it by its key either way. A source takes part with four pieces,
 all shared:
 
-1. **An edge table**, `<source>_remote_media (id, <owner>, url,
+1. **An edge table**, `<source>_remote_media (id, owner_id, name,
    blake3)`, a `#[derive(CasEdgeRow)]`, in `full_ddl` with its
    bookkeeping sidecar. The owner is whatever the source writes a text
-   with: a page, a conversation, a transcript.
+   with: a page, a conversation, a transcript; the name is the URL.
 2. **A listing where the text is written**, in the same transaction:
    `remote_media::list::<Edge>(tx, owner, &urls, whole)`. `urls` comes
    from `remote_media::urls(Text::Markdown | Text::Html, text)` for a

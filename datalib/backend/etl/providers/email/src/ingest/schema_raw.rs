@@ -487,18 +487,16 @@ impl EmailKeywordRow {
 
 // ── CAS edge ────────────────────────────────────────────────────────
 
-/// `email_blobs` — CAS edge from an email to its `.eml` bytes: one row
-/// per email, for the `blobId` its payload names, the last `.eml` written
-/// for it. `blake3` is NULL until the blob download pass stores the bytes
-/// and backfills the hash. The universal `(ref, blake3)` index supports
-/// the "have we stored this `.eml`?" skip-check and render's
-/// `blob_id IN (…) AND blake3 IS NOT NULL` projection.
+/// `email_blobs` — CAS edge from an email (`owner_id`) to its `.eml`
+/// bytes, named by the `blobId` its payload names (`name`): one row per
+/// email, the last `.eml` written for it. `blake3` is NULL until the
+/// blob download pass stores the bytes.
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "email_blobs")]
 pub struct EmlBlobRow {
     pub id: String,
-    pub email_id: String,
-    pub blob_id: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -506,8 +504,8 @@ impl EmlBlobRow {
     pub fn new(email_id: &str, blob_id: &str) -> Self {
         Self {
             id: Self::pk_recipe(email_id, blob_id),
-            email_id: email_id.to_string(),
-            blob_id: blob_id.to_string(),
+            owner_id: email_id.to_string(),
+            name: blob_id.to_string(),
             blake3: None,
         }
     }
@@ -515,15 +513,15 @@ impl EmlBlobRow {
 
 /// `email_remote_media` — CAS edge from an email to a remote image its
 /// HTML loads (`datalib_etl::remote_media`), keyed by the URL as it is fetched. One row
-/// per `(email_id, url)`, listed once the email's `.eml` is held;
+/// per email and URL, listed once the email's `.eml` is held;
 /// `blake3` is NULL until a person lets it load and the download fetches
 /// it (`remote_images`).
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "email_remote_media")]
 pub struct RemoteMediaRow {
     pub id: String,
-    pub email_id: String,
-    pub url: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -531,8 +529,8 @@ impl RemoteMediaRow {
     pub fn new(email_id: &str, url: &str) -> Self {
         Self {
             id: Self::pk_recipe(email_id, url),
-            email_id: email_id.to_string(),
-            url: url.to_string(),
+            owner_id: email_id.to_string(),
+            name: url.to_string(),
             blake3: None,
         }
     }
@@ -674,8 +672,8 @@ async fn keep_one_eml_edge_per_email(conn: &mut SqliteConnection) -> anyhow::Res
         "DELETE FROM problems
           WHERE scope_kind = ?
             AND scope_key IN (SELECT 'email_blobs:' || b.id FROM email_blobs b
-                                JOIN emails e ON e.id = b.email_id
-                               WHERE b.blob_id != e.blob_id)"
+                                JOIN emails e ON e.id = b.owner_id
+                               WHERE b.name != e.blob_id)"
     )
     .query()
     .bind(datalib_problems::ScopeKind::Entity.as_str())
@@ -689,14 +687,14 @@ const ONE_EML_EDGE_PER_EMAIL: [dr::Statement; 3] = [
     dr::Statement {
         what: "deleting the sidecar rows of the .eml edges an email no longer names",
         sql: "DELETE FROM email_blobs_bookkeeping
-       WHERE id IN (SELECT b.id FROM email_blobs b JOIN emails e ON e.id = b.email_id
-                     WHERE b.blob_id != e.blob_id)",
+       WHERE id IN (SELECT b.id FROM email_blobs b JOIN emails e ON e.id = b.owner_id
+                     WHERE b.name != e.blob_id)",
     },
     dr::Statement {
         what: "deleting the .eml edges an email no longer names",
         sql: "DELETE FROM email_blobs
-       WHERE id IN (SELECT b.id FROM email_blobs b JOIN emails e ON e.id = b.email_id
-                     WHERE b.blob_id != e.blob_id)",
+       WHERE id IN (SELECT b.id FROM email_blobs b JOIN emails e ON e.id = b.owner_id
+                     WHERE b.name != e.blob_id)",
     },
     dr::Statement {
         what: "dropping emails.blob_id",
@@ -888,7 +886,7 @@ mod tests {
         for sql in [
             test_sql!("DELETE FROM email_mailboxes WHERE email_id = ?"),
             test_sql!("DELETE FROM email_keywords WHERE email_id = ?"),
-            test_sql!("DELETE FROM email_blobs WHERE email_id = ?"),
+            test_sql!("DELETE FROM email_blobs WHERE owner_id = ?"),
             test_sql!(
                 "SELECT id FROM email_mailboxes WHERE email_id IN (SELECT value FROM json_each(?))"
             ),

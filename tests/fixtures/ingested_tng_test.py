@@ -1429,7 +1429,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         (shield,) = self._query(
             self.workspace / "slack" / "ingest" / "entities.doltlite_db",
             "SELECT COALESCE(blake3, '') FROM slack_attachments "
-            "WHERE file_id = 'F_DELTA_SHIELD';",
+            "WHERE name = 'F_DELTA_SHIELD';",
         )
         self.assertTrue(
             self._blob_held("slack/ingest", shield),
@@ -1823,7 +1823,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._query(
                 signal,
                 "SELECT c.recipient_id || '|' || a.id || '|' || (a.blake3 IS NOT NULL) "
-                "FROM chat_item_attachments a JOIN chat_items i ON i.id = a.chat_item_id "
+                "FROM chat_item_attachments a JOIN chat_items i ON i.id = a.owner_id "
                 "JOIN chats c ON c.id = i.chat_id;",
             ),
             [

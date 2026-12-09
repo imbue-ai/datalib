@@ -353,7 +353,7 @@ async fn attachments(
         }
         opts.progress.inc(1);
         let (Some(conv_id), Some((_, file_id))) = (
-            ConversationAttachmentRow::owning_id_of(&edge.key),
+            ConversationAttachmentRow::owner_id_of(&edge.key),
             edge.key.rsplit_once('#'),
         ) else {
             continue;

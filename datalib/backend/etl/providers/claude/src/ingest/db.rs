@@ -292,7 +292,7 @@ async fn list_attachments_in_tx(
         let id = ConversationAttachmentRow::pk_recipe(owner, file_uuid);
         sql!(
             "claude.insert_attachment_edge",
-            "INSERT INTO claude_attachments (id, conversation_uuid, file_uuid, blake3) \
+            "INSERT INTO claude_attachments (id, owner_id, name, blake3) \
              VALUES (?, ?, ?, NULL) ON CONFLICT(id) DO NOTHING"
         )
         .query()
@@ -334,9 +334,9 @@ impl RawDb {
         let rows: Vec<(String, Option<String>)> = sql!(
             "claude.list_attachments_with_held_version",
             "SELECT a.id, coalesce(b.held_version, c.held_version) FROM claude_attachments a \
-             LEFT JOIN conversations_bookkeeping b ON b.id = a.conversation_uuid \
-             LEFT JOIN cowork_sessions_bookkeeping c ON c.id = a.conversation_uuid \
-             ORDER BY a.conversation_uuid, a.file_uuid"
+             LEFT JOIN conversations_bookkeeping b ON b.id = a.owner_id \
+             LEFT JOIN cowork_sessions_bookkeeping c ON c.id = a.owner_id \
+             ORDER BY a.owner_id, a.name"
         )
         .query_as()
         .fetch_all(self.pool())
@@ -355,7 +355,7 @@ impl RawDb {
         sql!(
             "claude.find_blake3_by_file_uuid",
             "SELECT blake3 FROM claude_attachments \
-             WHERE file_uuid = ? AND blake3 IS NOT NULL LIMIT 1"
+             WHERE name = ? AND blake3 IS NOT NULL LIMIT 1"
         )
         .query_scalar()
         .bind(file_uuid)
@@ -1247,13 +1247,11 @@ mod tests {
         let listed = |db: &RawDb| {
             let pool = db.pool().clone();
             async move {
-                test_sql!(
-                    "SELECT conversation_uuid || ' ' || url FROM claude_remote_media ORDER BY url"
-                )
-                .query_scalar::<String>()
-                .fetch_all(&pool)
-                .await
-                .unwrap()
+                test_sql!("SELECT owner_id || ' ' || name FROM claude_remote_media ORDER BY name")
+                    .query_scalar::<String>()
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap()
             }
         };
         for (payload, want) in [

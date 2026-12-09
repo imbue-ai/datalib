@@ -118,7 +118,7 @@ files:
 datalib-doltlite -readonly gmail/ingest/entities.doltlite_db \
   "ATTACH 'file:gmail/ingest/blobs.sqlite?mode=ro' AS cas;
    SELECT e.id, c.content_type, c.byte_len
-     FROM emails e JOIN email_blobs b ON b.email_id = e.id
+     FROM emails e JOIN email_blobs b ON b.owner_id = e.id
      JOIN cas.cas_objects c ON c.blake3 = b.blake3 LIMIT 5"
 ```
 
@@ -449,7 +449,7 @@ asks whether a message is in the inbox.
   thread held in part.
 - **An email's blob id is not the CAS key for JMAP** (it is JMAP's own
   blob id). Always go through `email_blobs.blake3`, joined on
-  `email_blobs.email_id`.
+  `email_blobs.owner_id`.
 - **`emails.preview` is for showing, not for searching or quoting.**
   Gmail's snippet and a JMAP server's preview are cut where the service
   chose and may skip part of the message, and it is NULL for a message
@@ -504,7 +504,7 @@ Three checks, in this order.
    SELECT count(*) AS emls_missing
      FROM emails e
     WHERE NOT EXISTS (SELECT 1 FROM email_blobs b
-                       WHERE b.email_id = e.id AND b.blake3 IS NOT NULL);
+                       WHERE b.owner_id = e.id AND b.blake3 IS NOT NULL);
    ```
 
    Whether the listing itself has finished: with no label filter,
@@ -639,8 +639,8 @@ does not change them: an mbox message is stored without its
 | column | what it holds |
 |---|---|
 | `id` | `<email id>#<blob id>` |
-| `email_id` | the `emails.id` |
-| `blob_id` | the id of its `.eml`, as `emails.payload ->> '$.blobId'` spells it: blake3 of the bytes for Gmail, mbox and Apple Mail, JMAP's own blob id for JMAP |
+| `owner_id` | the `emails.id` |
+| `name` | the id of its `.eml`, as `emails.payload ->> '$.blobId'` spells it: blake3 of the bytes for Gmail, mbox and Apple Mail, JMAP's own blob id for JMAP |
 | `blake3` | the `cas_objects.blake3` holding the bytes; NULL until they are stored, or when the message was over the size limit |
 
 ### `email_remote_media`
@@ -652,8 +652,8 @@ image nobody let load stays here without bytes and is never fetched.
 | column | what it holds |
 |---|---|
 | `id` | `<email id>#<url>` |
-| `email_id` | the `emails.id` |
-| `url` | the URL as it is fetched: absolute, its `&amp;`-style references decoded |
+| `owner_id` | the `emails.id` |
+| `name` | the URL as it is fetched: absolute, its `&amp;`-style references decoded |
 | `blake3` | the `cas_objects.blake3` holding the copy; NULL until a person lets it load and a run fetches it |
 
 ### `email_remote_scans`
@@ -720,7 +720,7 @@ user, bot, channel or message JSON from `users.list`, `bots.info`,
 | a conversation id `C…`, `D…`, `G…` | `channels.id`, `messages.channel_id` |
 | a message's `ts` in a conversation | `messages.ts`; the row's `id` is `<team id>#<channel id>#<ts>` |
 | a thread (its root's `ts`) | `messages.thread_root_uuid`, equal to the root's `messages.id` |
-| a file id `F…` | `slack_attachments.file_id` |
+| a file id `F…` | `slack_attachments.name` |
 
 **A message's permalink**, as Slack's `chat.getPermalink` builds it: on
 the workspace's own host, and for a reply, with the thread it is in.
@@ -1041,8 +1041,8 @@ Which files each message carries, and where their bytes are in
 | column | what it holds |
 |---|---|
 | `id` | `<message id>#<file id>` |
-| `message_uuid` | the `messages.id` |
-| `file_id` | Slack's file id, `F…` |
+| `owner_id` | the `messages.id` |
+| `name` | Slack's file id, `F…` |
 | `blake3` | the `cas_objects.blake3` holding the bytes; NULL until they are stored, or when `media` is off or the file is over the size limit and nobody asked for it |
 
 ### `custom_emoji`
@@ -1064,8 +1064,8 @@ Each custom emoji's image, and where its bytes are in `blobs.sqlite`.
 | column | what it holds |
 |---|---|
 | `id` | `<name>#<url>` |
-| `name` | the `custom_emoji.id` |
-| `url` | the image's address, `custom_emoji.url` |
+| `owner_id` | the `custom_emoji.id` |
+| `name` | the image's address, `custom_emoji.url` |
 | `blake3` | the `cas_objects.blake3` holding the image; NULL until it is fetched |
 
 ### `channel_read_states`
@@ -1909,8 +1909,8 @@ renumbers on a re-index) and the bridge's `message.rowid` are left out.
 | a person (Matrix user id, `@…`) | `participants.id`, `participant_identifiers.participant_id`, `mx_room_messages.senderContactID`, `mx_reactions.senderID` |
 | the network's account | `threads.accountID`; its first part names the bridge (`local-signal_…`, `slackgo.…`, `googlechat`) |
 | Signal's own id for a message | `message.id`, `<sender ACI>\|<sent ms>` |
-| an attachment `mxc://<server>/<id>` | `beeper_media_files.rel_path = '<server>/<id>'` |
-| an on-device attachment `localmxc://<bridge>/<id>` | `beeper_media_files.rel_path = 'localhost<bridge>/<id>'` |
+| an attachment `mxc://<server>/<id>` | `beeper_media_files.name = '<server>/<id>'` |
+| an on-device attachment `localmxc://<bridge>/<id>` | `beeper_media_files.name = 'localhost<bridge>/<id>'` |
 
 The JSON columns (`threads.thread`, `mx_room_messages.message`) are
 stored as text, as the app wrote them, so `json_extract` reads them
@@ -1982,8 +1982,8 @@ it is held. Its size is `cas_objects.byte_len`.
 | column | what it holds |
 |---|---|
 | `id` | `<server>#<rel_path>` |
-| `server` | the first part of the path, the server or `localhost<bridge>` |
-| `rel_path` | the file's path under `media/`, `<server>/<media id>` |
+| `owner_id` | the first part of the path, the server or `localhost<bridge>` |
+| `name` | the file's path under `media/`, `<server>/<media id>` |
 | `blake3` | the hash of its bytes, the key of its row in `blobs.sqlite`'s `cas_objects` |
 
 ## CardDAV, Fastmail, Google and `.vcf` contacts (`contacts`)
@@ -2190,8 +2190,8 @@ source's blob store.
 | column | what it holds |
 |---|---|
 | `id` | `<contact id>#<card>` |
-| `contact_id` | the `contacts.id` |
-| `card` | which card in that row's text, counting from 0: a server's object may hold several |
+| `owner_id` | the `contacts.id` |
+| `name` | which card in that row's text, counting from 0: a server's object may hold several |
 | `blake3` | the hash of the decoded photo, its key in `blobs.sqlite` |
 
 ### `dav_resources`
@@ -2251,8 +2251,8 @@ label name that matches no label. A photo still owed is a row with no
 bytes:
 
 ```sql
-SELECT p.display_name, ph.photo_source
-  FROM google_photos ph JOIN google_people p ON p.id = ph.person_id
+SELECT p.display_name, ph.name
+  FROM google_photos ph JOIN google_people p ON p.id = ph.owner_id
  WHERE ph.blake3 IS NULL;
 ```
 
@@ -2292,8 +2292,8 @@ photo are not kept. The bytes are in `blobs.sqlite`, under
 | column | what it holds |
 |---|---|
 | `id` | `<contact's id>#<source>`, the source being `PROFILE/<id>` or `CONTACT/<id>` |
-| `person_id` | the `google_people.id` |
-| `photo_source` | where Google has the photo from: `PROFILE/<id>` or `CONTACT/<id>` |
+| `owner_id` | the `google_people.id` |
+| `name` | where Google has the photo from: `PROFILE/<id>` or `CONTACT/<id>` |
 | `blake3` | the hash of its bytes in `blobs.sqlite`; NULL until fetched |
 
 ## ChatGPT (`chatgpt`)
@@ -2312,10 +2312,10 @@ answer of `/backend-api/me`, or the export's `user.json`.
 
 | you have | it is in the mirror as |
 |---|---|
-| a conversation id (`https://chatgpt.com/c/<id>`) | `conversations.id`, `chatgpt_attachments.conversation_id` |
+| a conversation id (`https://chatgpt.com/c/<id>`) | `conversations.id`, `chatgpt_attachments.owner_id` |
 | a message id | a key of `conversations.payload -> '$.mapping'`, and that node's `message.id`; unique only within one conversation |
 | the account id `user-…` | `me.id` |
-| a file id `file-…` | `chatgpt_attachments.file_id`; `id` of an entry in a message's `metadata.attachments`, or the end of an image part's `asset_pointer` |
+| a file id `file-…` | `chatgpt_attachments.name`; `id` of an entry in a message's `metadata.attachments`, or the end of an image part's `asset_pointer` |
 | a Project or custom GPT id `g-…` | `$.gizmo_id` in a conversation's payload (a Project's starts `g-p-`) |
 
 **Me.** `me` holds the account. A message whose `author.role` is `user`
@@ -2351,7 +2351,7 @@ SELECT datetime(at, 'unixepoch') AS at, role,
 
 ```sql
 ATTACH 'file:chatgpt/ingest/blobs.sqlite?mode=ro' AS cas;
-SELECT a.conversation_id, a.file_id, o.content_type, o.byte_len
+SELECT a.owner_id, a.name, o.content_type, o.byte_len
   FROM chatgpt_attachments a JOIN cas.cas_objects o ON o.blake3 = a.blake3;
 ```
 
@@ -2414,7 +2414,7 @@ UNION ALL
 SELECT 'files not held', count(*)
   FROM chatgpt_attachments a
   LEFT JOIN chatgpt_attachments_bookkeeping b ON b.id = a.id
-  LEFT JOIN conversations_bookkeeping c ON c.id = a.conversation_id
+  LEFT JOIN conversations_bookkeeping c ON c.id = a.owner_id
  WHERE b.fetched_at_utc IS NULL OR b.held_version IS NOT c.held_version;
 ```
 
@@ -2470,8 +2470,8 @@ to the bytes in `blobs.sqlite`.
 | column | what it holds |
 |---|---|
 | `id` | `<conversation id>#<file id>` |
-| `conversation_id` | the conversation that names it |
-| `file_id` | the file's id, its `sediment://` or `file-service://` prefix removed |
+| `owner_id` | the conversation that names it |
+| `name` | the file's id, its `sediment://` or `file-service://` prefix removed |
 | `blake3` | the hash of its bytes in `blobs.sqlite`; NULL until they land, and for a file chatgpt.com no longer has |
 
 `ingested_files` (§ "What every raw store has") holds, under the scope
@@ -2488,8 +2488,8 @@ without bytes and is never fetched.
 | column | what it holds |
 |---|---|
 | `id` | `<conversation id>#<url>` |
-| `conversation_id` | the conversation that loads it |
-| `url` | the URL as it is fetched: absolute, its `&amp;`-style references decoded, its `#fragment` gone |
+| `owner_id` | the conversation that loads it |
+| `name` | the URL as it is fetched: absolute, its `&amp;`-style references decoded, its `#fragment` gone |
 | `blake3` | the `cas_objects.blake3` holding the copy; NULL until a person lets it load and a run fetches it |
 
 ## Claude (`claude`)
@@ -2523,7 +2523,7 @@ no organization.
 | an organization UUID | `orgs.id`, `conversations.org_uuid`, `projects.org_uuid`, `cowork_sessions.org_uuid` |
 | the account UUID | `users.id` |
 | a Cowork task id `cse_…` (`https://claude.ai/cowork/<id>`) | `cowork_sessions.id`, `cowork_events.session_id` |
-| a file UUID | `claude_attachments.file_uuid`, and `file_uuid` in a message's `files[]` |
+| a file UUID | `claude_attachments.name`, and `file_uuid` in a message's `files[]` |
 
 **Me.** `users` holds the account, and a message whose `sender` is
 `human` is the account's; `assistant` is Claude.
@@ -2575,7 +2575,7 @@ payload as `extracted_content`; claude.ai keeps no file for them.
 
 ```sql
 ATTACH 'file:claude/ingest/blobs.sqlite?mode=ro' AS cas;
-SELECT a.conversation_uuid, a.file_uuid, o.content_type, o.byte_len
+SELECT a.owner_id, a.name, o.content_type, o.byte_len
   FROM claude_attachments a JOIN cas.cas_objects o ON o.blake3 = a.blake3;
 ```
 
@@ -2640,8 +2640,8 @@ UNION ALL
 SELECT 'files not held', count(*)
   FROM claude_attachments a
   LEFT JOIN claude_attachments_bookkeeping b ON b.id = a.id
-  LEFT JOIN conversations_bookkeeping c ON c.id = a.conversation_uuid
-  LEFT JOIN cowork_sessions_bookkeeping s ON s.id = a.conversation_uuid
+  LEFT JOIN conversations_bookkeeping c ON c.id = a.owner_id
+  LEFT JOIN cowork_sessions_bookkeeping s ON s.id = a.owner_id
  WHERE b.fetched_at_utc IS NULL
     OR b.held_version IS NOT coalesce(c.held_version, s.held_version)
 UNION ALL
@@ -2717,8 +2717,8 @@ filled by the `export` method.
 | column | what it holds |
 |---|---|
 | `id` | `<owner id>#<file UUID>` |
-| `conversation_uuid` | the owner: a `conversations.id`, or a `cowork_sessions.id` |
-| `file_uuid` | the file's UUID, as the message names it |
+| `owner_id` | the owner: a `conversations.id`, or a `cowork_sessions.id` |
+| `name` | the file's UUID, as the message names it |
 | `blake3` | the hash of its bytes in `blobs.sqlite`; NULL until they land, and for a file claude.ai no longer has |
 
 ### `projects`
@@ -2800,8 +2800,8 @@ without bytes and is never fetched.
 | column | what it holds |
 |---|---|
 | `id` | `<conversation or session id>#<url>` |
-| `conversation_uuid` | the conversation, or the Cowork task's session id, that loads it |
-| `url` | the URL as it is fetched: absolute, its `&amp;`-style references decoded, its `#fragment` gone |
+| `owner_id` | the conversation, or the Cowork task's session id, that loads it |
+| `name` | the URL as it is fetched: absolute, its `&amp;`-style references decoded, its `#fragment` gone |
 | `blake3` | the `cas_objects.blake3` holding the copy; NULL until a person lets it load and a run fetches it |
 
 ## Claude Code (`claude_code`)
@@ -2956,8 +2956,8 @@ One row per image a line carried, its bytes in `blobs.sqlite`.
 | column | what it holds |
 |---|---|
 | `id` | `<transcript_id>#<ref_id>` |
-| `transcript_id` | the `transcripts.id` of the file the line is in |
-| `ref_id` | the `datalib_ref` the line names the image by: `<records.id>/image<n>`, the line's images counted in order from 0 |
+| `owner_id` | the `transcripts.id` of the file the line is in |
+| `name` | the `datalib_ref` the line names the image by: `<records.id>/image<n>`, the line's images counted in order from 0 |
 | `blake3` | the `cas_objects.blake3` holding the bytes |
 
 ### `record_remote_media`
@@ -2970,8 +2970,8 @@ without bytes and is never fetched.
 | column | what it holds |
 |---|---|
 | `id` | `<transcript_id>#<url>` |
-| `transcript_id` | the `transcripts.id` whose lines load it |
-| `url` | the URL as it is fetched: absolute, its `&amp;`-style references decoded, its `#fragment` gone |
+| `owner_id` | the `transcripts.id` whose lines load it |
+| `name` | the URL as it is fetched: absolute, its `&amp;`-style references decoded, its `#fragment` gone |
 | `blake3` | the `cas_objects.blake3` holding the copy; NULL until a person lets it load and a run fetches it |
 
 ## Codex (`codex`)
@@ -3126,8 +3126,8 @@ One row per image a line carried, its bytes in `blobs.sqlite`.
 | column | what it holds |
 |---|---|
 | `id` | `<transcript_id>#<ref_id>` |
-| `transcript_id` | the thread the line is in, a `transcripts.id` |
-| `ref_id` | the `datalib_ref` the line names the image by: `<records.id>/image<n>`, the line's images counted in order from 0 |
+| `owner_id` | the thread the line is in, a `transcripts.id` |
+| `name` | the `datalib_ref` the line names the image by: `<records.id>/image<n>`, the line's images counted in order from 0 |
 | `blake3` | the `cas_objects.blake3` holding the bytes |
 
 ### `record_remote_media`
@@ -3140,8 +3140,8 @@ without bytes and is never fetched.
 | column | what it holds |
 |---|---|
 | `id` | `<transcript_id>#<url>` |
-| `transcript_id` | the `transcripts.id` whose lines load it |
-| `url` | the URL as it is fetched: absolute, its `&amp;`-style references decoded, its `#fragment` gone |
+| `owner_id` | the `transcripts.id` whose lines load it |
+| `name` | the URL as it is fetched: absolute, its `&amp;`-style references decoded, its `#fragment` gone |
 | `blake3` | the `cas_objects.blake3` holding the copy; NULL until a person lets it load and a run fetches it |
 
 ## Discord (`discord`)
@@ -3170,7 +3170,7 @@ keep a conversation's messages in the order they were sent.
 | a role id | `roles.id` |
 | a channel, thread, forum post or DM id | `channels.id`, `messages.channel_id` |
 | a message id | `$.id` in `messages.payload`; the row's `id` is `<channel id>#<message id padded to 20 digits>` |
-| a file (attachment) id | `discord_attachments.attachment_id` |
+| a file (attachment) id | `discord_attachments.name` |
 
 **Me** is `account.id`. **A message's time** is its payload's
 `timestamp`, or from its id:
@@ -3382,8 +3382,8 @@ where their bytes are in `blobs.sqlite`.
 | column | what it holds |
 |---|---|
 | `id` | `<message key>#<attachment id>` |
-| `message_key` | the `messages.id` |
-| `attachment_id` | Discord's attachment id |
+| `owner_id` | the `messages.id` |
+| `name` | Discord's attachment id |
 | `blake3` | the `cas_objects.blake3` holding the bytes; NULL until they are stored, or when `media` is off or the file is over the size limit and nobody asked for it |
 
 ### `coverage`
@@ -3470,7 +3470,7 @@ millisecond, from the oldest.
 |---|---|
 | a record's `fbid` (reactions, posts on other pages, edits) | `<table>.id` |
 | a Messenger conversation id (the digits ending its folder name, `williamriker_1000000001` → `1000000001`) | `messenger_threads.id`, `json_extract(payload, '$.thread_id')` in both Messenger tables, and the first part of `messenger_messages.id` |
-| an export-relative media path (`uri`) | `media_blobs.uri` |
+| an export-relative media path (`uri`) | `media_blobs.name` |
 | a record that references a media file | `media_blobs.owner_id` = that record's `id` |
 
 Nothing in the export gives a person an id: a person is a name. **"Me"**
@@ -3569,7 +3569,7 @@ two rows and stored once.
 |---|---|
 | `id` | `<owner_id>#<uri>` |
 | `owner_id` | the `id` of the record that names the file, in whichever table it is |
-| `uri` | the file's path relative to the export folder, as the JSON spells it (`your_facebook_activity/posts/media/…`) |
+| `name` | the file's path relative to the export folder, as the JSON spells it (`your_facebook_activity/posts/media/…`) |
 | `blake3` | the hash of the file's bytes in `blobs.sqlite`; NULL when the export did not include the file or it would not read |
 
 ## File inventory (`file_inventory`)
@@ -3721,7 +3721,7 @@ moves whenever the watch syncs, so a device row changes often.
 
 | you have | it is in the mirror as |
 |---|---|
-| an activity id (`activityId`) | `garmin_activities.id`, `garmin_activity_details.id`, `garmin_activity_files.activity_id` (the file row's `id` is `<activity id>#fit`) |
+| an activity id (`activityId`) | `garmin_activities.id`, `garmin_activity_details.id`, `garmin_activity_files.owner_id` (the file row's `id` is `<activity id>#fit`) |
 | a device id (`deviceId`) | `garmin_devices.id` |
 | a weigh-in (`samplePk`) | `garmin_weigh_ins.id` |
 | a metric on a day | `garmin_daily.id` = `<metric>#<YYYY-MM-DD>`, with `metric` and `calendar_date` as columns |
@@ -3949,8 +3949,8 @@ bytes in `blobs.sqlite`.
 | column | what it holds |
 |---|---|
 | `id` | `<activity id>#fit` |
-| `activity_id` | Garmin's `activityId` |
-| `file_kind` | `fit` |
+| `owner_id` | Garmin's `activityId` |
+| `name` | `fit` |
 | `blake3` | the FIT file's key in `cas_objects`; NULL when Garmin had no file (an activity entered by hand) or the download held no readable FIT |
 
 ### `garmin_wellness_files`
@@ -3961,8 +3961,8 @@ One row per day whose wellness bundle was asked for (only with
 | column | what it holds |
 |---|---|
 | `id` | `<YYYY-MM-DD>#wellness_zip` |
-| `calendar_date` | the day |
-| `file_kind` | `wellness_zip` |
+| `owner_id` | the day |
+| `name` | `wellness_zip` |
 | `blake3` | the zip's key in `cas_objects`, as Garmin served it; NULL when Garmin had no bundle that day |
 
 ### `garmin_items`
@@ -4207,8 +4207,8 @@ source's own file, with no one letting it load: GitHub's API answers the same bo
 | column | what it holds |
 |---|---|
 | `id` | `<pull request key>#<url>` |
-| `pull_request_id` | the pull request whose description or comment shows it, keyed as `pull_requests.id` is |
-| `url` | the upload's address as the body names it, made absolute |
+| `owner_id` | the pull request whose description or comment shows it, keyed as `pull_requests.id` is |
+| `name` | the upload's address as the body names it, made absolute |
 | `blake3` | the `cas_objects.blake3` holding the copy; NULL until a run fetches it. A row the bodies no longer name is removed when the pull request is stored again |
 
 ### `github_remote_media`
@@ -4220,8 +4220,8 @@ here without bytes and is never fetched.
 | column | what it holds |
 |---|---|
 | `id` | `<pull request key>#<url>` |
-| `pull_request_id` | the pull request that loads it, keyed as `pull_requests.id` is |
-| `url` | the URL as it is fetched: absolute, its `&amp;`-style references decoded, its `#fragment` gone |
+| `owner_id` | the pull request that loads it, keyed as `pull_requests.id` is |
+| `name` | the URL as it is fetched: absolute, its `&amp;`-style references decoded, its `#fragment` gone |
 | `blake3` | the `cas_objects.blake3` holding the copy; NULL until a person lets it load and a run fetches it |
 
 ### `listed_change_requests`
@@ -4397,8 +4397,8 @@ source's own file, with no one letting it load: from the API's `GET /projects/{i
 | column | what it holds |
 |---|---|
 | `id` | `<merge request key>#<url>` |
-| `merge_request_id` | the merge request whose description or comment shows it, keyed as `merge_requests.id` is |
-| `url` | the upload's address as the body names it, made absolute |
+| `owner_id` | the merge request whose description or comment shows it, keyed as `merge_requests.id` is |
+| `name` | the upload's address as the body names it, made absolute |
 | `blake3` | the `cas_objects.blake3` holding the copy; NULL until a run fetches it. A row the bodies no longer name is removed when the merge request is stored again |
 
 ### `gitlab_remote_media`
@@ -4410,8 +4410,8 @@ here without bytes and is never fetched.
 | column | what it holds |
 |---|---|
 | `id` | `<merge request key>#<url>` |
-| `merge_request_id` | the merge request that loads it, keyed as `merge_requests.id` is |
-| `url` | the URL as it is fetched: absolute, its `&amp;`-style references decoded, its `#fragment` gone |
+| `owner_id` | the merge request that loads it, keyed as `merge_requests.id` is |
+| `name` | the URL as it is fetched: absolute, its `&amp;`-style references decoded, its `#fragment` gone |
 | `blake3` | the `cas_objects.blake3` holding the copy; NULL until a person lets it load and a run fetches it |
 
 ### `listed_change_requests`
@@ -4477,8 +4477,8 @@ images:
 
 ```sql
 SELECT c.file_id, json_extract(f.payload, '$.name') AS name, c.version, c.modified_time,
-       (SELECT group_concat(p.part, ' ') FROM capture_parts p
-         WHERE p.capture_id = c.id AND p.part NOT LIKE 'image:%') AS parts
+       (SELECT group_concat(p.name, ' ') FROM capture_parts p
+         WHERE p.owner_id = c.id AND p.name NOT LIKE 'image:%') AS parts
   FROM captures c JOIN files f ON f.id = c.file_id
  ORDER BY c.file_id, CAST(c.version AS INTEGER) DESC;
 ```
@@ -4488,8 +4488,8 @@ the bytes from `blobs.sqlite` and gunzip them:
 
 ```sql
 SELECT p.blake3
-  FROM captures c JOIN capture_parts p ON p.capture_id = c.id
- WHERE c.file_id = :file_id AND p.part = 'native:' || c.file_id
+  FROM captures c JOIN capture_parts p ON p.owner_id = c.id
+ WHERE c.file_id = :file_id AND p.name = 'native:' || c.file_id
  ORDER BY CAST(c.version AS INTEGER) DESC LIMIT 1;
 ```
 
@@ -4641,8 +4641,8 @@ upgrade makes over every key may point it at either.
 | column | what it holds |
 |---|---|
 | `id` | `<capture id>#<part>` |
-| `capture_id` | the `captures.id` it belongs to |
-| `part` | `native:<file id>` (Google's own JSON for the file, gzipped, its image links taken out), `export:<file id>.<ext>` (`odt`, `ods`, `odp`, `docx`, `xlsx`, `pptx`, `pdf`), or `image:<file id><JSON pointer>` (an image, by its file and where its link was in the native JSON) |
+| `owner_id` | the `captures.id` it belongs to |
+| `name` | `native:<file id>` (Google's own JSON for the file, gzipped, its image links taken out), `export:<file id>.<ext>` (`odt`, `ods`, `odp`, `docx`, `xlsx`, `pptx`, `pdf`), or `image:<file id><JSON pointer>` (an image, by its file and where its link was in the native JSON) |
 | `blake3` | the bytes' hash in `blobs.sqlite`; NULL for an export Google declined (over 10 MB, or download turned off) or an image over 1 GiB |
 
 ### `revisions`
@@ -4662,8 +4662,8 @@ One row per export of an old revision `revision_exports` asked for, fetched once
 | column | what it holds |
 |---|---|
 | `id` | `<revisions.id>#<part>` |
-| `revision_id` | the `revisions.id` it is an export of |
-| `part` | `export:<file id>:<revision id>.<ext>`, also its key in `blobs.sqlite`, `…/ref/revision_exports/<part>` |
+| `owner_id` | the `revisions.id` it is an export of |
+| `name` | `export:<file id>:<revision id>.<ext>`, also its key in `blobs.sqlite`, `…/ref/revision_exports/<part>` |
 | `blake3` | the bytes' hash in `blobs.sqlite`; NULL when Drive no longer has that revision's content, or the download passed 1 GiB |
 
 ### `comments`
@@ -4737,11 +4737,11 @@ it is keyed by gets a new id.
 | a Chat space or DM's id (`AAAA…`) | the last word of `chat_groups.id` (`Space AAAA…`, `DM …`), and the first part of each of its `chat_messages.id` |
 | a Chat export folder name (`Google Chat/Groups/<name>`) | `chat_groups.id`, `chat_messages.group_id` |
 | a Chat user folder (`Google Chat/Users/User <id>`) | `chat_users.id` |
-| a Chat attachment's `export_name` | `chat_attachments.attachment` is `<message id>/<export_name>`; the row's `id` is `<message id>#<attachment>` |
+| a Chat attachment's `export_name` | `chat_attachments.name` is `<message id>/<export_name>`; the row's `id` is `<message id>#<attachment>` |
 | a Voice phone number | `voice_messages.conversation_key` for a one-to-one conversation |
 | a YouTube video id (`watch?v=<id>`) | `youtube_watch_history.video_id` |
 | a YouTube channel id (`UC…`) | `youtube_watch_history.channel_id`, `youtube_subscriptions.id` |
-| a Maps photo's file name in `Maps/Photos and videos/` | `maps_photos.id`, and `maps_photo_files.file` for its media |
+| a Maps photo's file name in `Maps/Photos and videos/` | `maps_photos.id`, and `maps_photo_files.name` for its media |
 | a Saved list, My Maps map or Play Books page | `maps_saved_lists.file`, `my_maps_placemarks.file`, `play_books_annotations.file`, its path under `Takeout/` |
 
 **Who is "me".** Chat: the address in `chat_users`' `user_info.json`.
@@ -4777,9 +4777,9 @@ A Chat message's attachments with their bytes' size:
 ```sh
 datalib-doltlite -readonly google_takeout/ingest/entities.doltlite_db \
   "ATTACH 'file:google_takeout/ingest/blobs.sqlite?mode=ro' AS cas;
-   SELECT a.attachment, c.content_type, c.byte_len
+   SELECT a.name, c.content_type, c.byte_len
      FROM chat_attachments a JOIN cas.cas_objects c ON c.blake3 = a.blake3
-    WHERE a.message_id = 'TNG-BRIDGE/T1/T1'"
+    WHERE a.owner_id = 'TNG-BRIDGE/T1/T1'"
 ```
 
 The channels watched most:
@@ -4836,7 +4836,7 @@ run status to read. Check three things.
    UNION ALL SELECT 'gemini', count(*) FROM gemini_attachments WHERE blake3 IS NULL
    UNION ALL SELECT 'maps_photos', count(*) FROM maps_photos p
               WHERE NOT EXISTS (SELECT 1 FROM maps_photo_files f
-                                 WHERE f.photo_id = p.id AND f.blake3 IS NOT NULL);
+                                 WHERE f.owner_id = p.id AND f.blake3 IS NOT NULL);
    ```
 
    A Voice attachment that is missing, or whose name matches several
@@ -4902,8 +4902,8 @@ whether or not it is held.
 | column | what it holds |
 |---|---|
 | `id` | `<message id>#<attachment>` |
-| `message_id` | the message, `chat_messages.id` |
-| `attachment` | `<message id>/<export_name>`, the file's name as `attached_files[].export_name` gives it under the message that names it, since two groups' files can share a name |
+| `owner_id` | the message, `chat_messages.id` |
+| `name` | `<message id>/<export_name>`, the file's name as `attached_files[].export_name` gives it under the message that names it, since two groups' files can share a name |
 | `blake3` | the key of its bytes in `blobs.sqlite`; NULL when the export does not hold the file, its name matches several numbered files, or it would not read |
 
 ### `gemini_activity`
@@ -4923,8 +4923,8 @@ One file a Gemini entry names: an attached file, a generated image, or a preview
 | column | what it holds |
 |---|---|
 | `id` | `<activity id>#<attachment>` |
-| `activity_id` | the entry, `gemini_activity.id` |
-| `attachment` | `<activity id>/<filename>`, the file's name in `My Activity/Gemini Apps/` under the entry that names it, since a later export can give the name to another file |
+| `owner_id` | the entry, `gemini_activity.id` |
+| `name` | `<activity id>/<filename>`, the file's name in `My Activity/Gemini Apps/` under the entry that names it, since a later export can give the name to another file |
 | `blake3` | the key of its bytes in `blobs.sqlite`; NULL when the export does not hold it or it would not read |
 
 ### `maps_photos`
@@ -4945,8 +4945,8 @@ A Maps photo's media. A page links it by its key,
 | column | what it holds |
 |---|---|
 | `id` | `<file>#<file>` |
-| `photo_id` | the photo, `maps_photos.id` |
-| `file` | the media's file name in `Maps/Photos and videos/`, the same as `photo_id` |
+| `owner_id` | the photo, `maps_photos.id` |
+| `name` | the media's file name in `Maps/Photos and videos/`, the same as `owner_id` |
 | `blake3` | the key of the media's bytes in `blobs.sqlite`; NULL when the media is missing or would not read |
 
 ### `maps_reviews`
@@ -5007,8 +5007,8 @@ One file a Voice record carries: a picture in a text, or a call's recording.
 | column | what it holds |
 |---|---|
 | `id` | `<message id>#<ref_name>` |
-| `message_id` | the record, `voice_messages.id`, or a greeting's `voice_greetings.id` |
-| `ref_name` | the file's name in `Voice/Calls/` (or `Voice/Spam/`, `Voice/Greetings/`) |
+| `owner_id` | the record, `voice_messages.id`, or a greeting's `voice_greetings.id` |
+| `name` | the file's name in `Voice/Calls/` (or `Voice/Spam/`, `Voice/Greetings/`) |
 | `blake3` | the key of its bytes in `blobs.sqlite` |
 
 ### `voice_bills`
@@ -5976,7 +5976,7 @@ time.
 | you have | it is in the mirror as |
 |---|---|
 | a note's path under the folder (`Bridge/Warp core.md`) | `markdown_files.id`; `ingested_files.rel_path` under scope `markdown/files`; the grid row's `upstream_id` |
-| an image's path under the folder (`Attachments/spot.png`) | `markdown_attachments.path`; `ingested_files.rel_path` under scope `markdown/files`; the ref of its key, `/data/<group>/ingest/ref/markdown_attachments/<path>` |
+| an image's path under the folder (`Attachments/spot.png`) | `markdown_attachments.name`; `ingested_files.rel_path` under scope `markdown/files`; the ref of its key, `/data/<group>/ingest/ref/markdown_attachments/<path>` |
 | the folder that was scanned | `markdown_scan_meta.abs_root` |
 | the source's id | `markdown_scan_meta.id` |
 
@@ -6057,8 +6057,8 @@ table. Its bytes are in `blobs.sqlite`, in `cas_objects`, under
 | column | what it holds |
 |---|---|
 | `id` | `<folder>#<path>` |
-| `folder` | the folder the image is in, empty at the top |
-| `path` | the image's path under the folder, slash-separated |
+| `owner_id` | the folder the image is in, empty at the top |
+| `name` | the image's path under the folder, slash-separated |
 | `blake3` | the hash its bytes are stored under |
 
 ### `markdown_scan_meta`
@@ -6287,7 +6287,7 @@ tags such as `<callout>`, `<columns>`, `<details>` and `<table>`), in
 `page_markdown.markdown`. Every Notion file link in a stored body has
 had its signature removed (`https://…/file.pdf` without its
 `X-Amz-…` query), since Notion signs links afresh on every fetch; that
-unsigned link is also the attachment's `ref_id`. `pages.payload` is not
+unsigned link is also the attachment's `name`. `pages.payload` is not
 rewritten, so a cover or icon Notion hosts there is a signed link that
 has long expired.
 
@@ -6295,14 +6295,14 @@ has long expired.
 
 | you have | it is in the mirror as |
 |---|---|
-| a page id (the 32 hex digits at the end of a page's link) | `pages.id`, `page_markdown.id`, `page_comments.id`, `tree.id`, `listed_pages.id`; `page_id` on `comments`, `comment_anchors`, `notion_attachments` |
+| a page id (the 32 hex digits at the end of a page's link) | `pages.id`, `page_markdown.id`, `page_comments.id`, `tree.id`, `listed_pages.id`; `page_id` on `comments` and `comment_anchors`, `owner_id` on `notion_attachments` |
 | a database id | `tree.id` where `kind = 'database'`; `pages.parent_id` of its rows |
 | a data source id | not a column: a row's `payload ->> '$.parent.data_source_id'` |
 | a block id | `tree.id` where `kind = 'block'` (a toggle or column a page sits in); `comments.parent_id` where `parent_type = 'block_id'`; `comment_anchors.id` |
 | a discussion id | `comments.discussion_id` |
 | a comment id | `comments.id` |
 | a user id | `users.id`; `$.created_by.id` and `$.last_edited_by.id` in a page's or a comment's payload |
-| a file in a page's body | `notion_attachments.ref_id` (its unsigned link); the row's `id` is `<page id>#<ref_id>` |
+| a file in a page's body | `notion_attachments.name` (its unsigned link); the row's `id` is `<page id>#<ref_id>` |
 
 **"Me".** The store does not record which user the credential belongs
 to.
@@ -6581,8 +6581,8 @@ One row per file a page's body links, pointing at its bytes in `blobs.sqlite`.
 | column | what it holds |
 |---|---|
 | `id` | `<page id>#<ref_id>` |
-| `page_id` | the page whose body links it |
-| `ref_id` | the file's unsigned link, as it appears in the stored body |
+| `owner_id` | the page whose body links it |
+| `name` | the file's unsigned link, as it appears in the stored body |
 | `blake3` | the bytes' hash in `blobs.sqlite`; NULL until they are fetched |
 
 ### `notion_remote_media`
@@ -6595,8 +6595,8 @@ without bytes and is never fetched.
 | column | what it holds |
 |---|---|
 | `id` | `<page id>#<url>` |
-| `page_id` | the page whose body loads it |
-| `url` | the URL as it is fetched: absolute, its `&amp;`-style references decoded, its `#fragment` gone |
+| `owner_id` | the page whose body loads it |
+| `name` | the URL as it is fetched: absolute, its `&amp;`-style references decoded, its `#fragment` gone |
 | `blake3` | the `cas_objects.blake3` holding the copy; NULL until a person lets it load and a run fetches it |
 
 ### `coverage`
@@ -6836,10 +6836,10 @@ SELECT c.id, r.display_name, r.identifier, count(i.id) AS messages
 as in § "Opening a store"):
 
 ```sql
-SELECT a.id, a.ref_id, c.content_type, c.byte_len
+SELECT a.id, a.name, c.content_type, c.byte_len
   FROM chat_item_attachments a
   LEFT JOIN cas.cas_objects c ON c.blake3 = a.blake3
- WHERE a.chat_item_id = '<message id>';
+ WHERE a.owner_id = '<message id>';
 ```
 
 **Unread messages** (someone else's, not yet read on the phone when the
@@ -6951,8 +6951,8 @@ bytes in `blobs.sqlite`.
 | column | what it holds |
 |---|---|
 | `id` | `<chat_item_id>#<slot>`, the slot counting from 0 in the message's attachment list |
-| `chat_item_id` | the `chat_items.id` it belongs to |
-| `ref_id` | Signal's local media name for the file; for an attachment the backup carried no key for, its own `id` instead |
+| `owner_id` | the `chat_items.id` it belongs to |
+| `name` | Signal's local media name for the file; for an attachment the backup carried no key for, its own `id` instead |
 | `blake3` | the hash of its bytes in `blobs.sqlite`'s `cas_objects`; NULL when no backup read so far held them |
 
 ### `read_marks`
@@ -7006,7 +7006,7 @@ two backups gets the same id.
 | a phone number | `sms_messages.conversation_key`, `sms_calls.conversation_key`, as `+` and digits (`+12025550101`); `address` or `number` in the payload as the backup wrote it |
 | a group MMS's members | `address` in the payload, the numbers joined by `~`; `conversation_key` is their digits run together |
 | an MMS's carrier message id (`m_id`) or transaction id (`tr_id`) | `m_id`, `tr_id` in the payload |
-| an MMS part's file name (`image000000.jpg`) | the end of `sms_attachments.ref_name`, which is `<message id>/<part name>` |
+| an MMS part's file name (`image000000.jpg`) | the end of `sms_attachments.name`, which is `<message id>/<part name>` |
 | a grid row's `upstream_id` | `sms_messages.id` or `sms_calls.id`; a conversation's is `sms:<conversation_key>` |
 
 **Telling "me" from others.** `box_kind = 'sent'` is a message the
@@ -7045,7 +7045,7 @@ SELECT m.id, m.when_ts, a.value ->> '$.address' AS sender
 ```sh
 datalib-doltlite -readonly sms/ingest/entities.doltlite_db \
   "ATTACH 'file:sms/ingest/blobs.sqlite?mode=ro' AS cas;
-   SELECT a.message_id, a.ref_name, c.content_type, c.byte_len
+   SELECT a.owner_id, a.name, c.content_type, c.byte_len
      FROM sms_attachments a JOIN cas.cas_objects c ON c.blake3 = a.blake3"
 ```
 
@@ -7132,8 +7132,8 @@ message to its bytes in `blobs.sqlite`.
 | column | what it holds |
 |---|---|
 | `id` | `<message id>#<ref_name>` |
-| `message_id` | the `sms_messages.id` it belongs to |
-| `ref_name` | `<message id>/<part name>`, the part name as the backup gave it (`image000000.jpg`), or `part<n>.<ext>` where it gave none |
+| `owner_id` | the `sms_messages.id` it belongs to |
+| `name` | `<message id>/<part name>`, the part name as the backup gave it (`image000000.jpg`), or `part<n>.<ext>` where it gave none |
 | `blake3` | the hash its bytes are filed under in `blobs.sqlite`; NULL where the part's base64 did not decode |
 
 ### `read_marks`
@@ -7420,7 +7420,7 @@ source never writes them.
 | a chat's or person's WhatsApp id (`15550100001@s.whatsapp.net`, `…@g.us` for a group, `…@lid` for a linked id) | `jid.raw_string`; `wa_db_contacts.jid` |
 | a chat | `chat._id`, pointing at `jid._id` through `chat.jid_row_id` |
 | a message | `message._id`; its lasting key is `(jid.raw_string, message.key_id, message.from_me)` |
-| an attachment | `message_media.message_row_id` → `message._id`; its file is `message_media.file_path`, the same text as `wa_media_files.relative_path` |
+| an attachment | `message_media.message_row_id` → `message._id`; its file is `message_media.file_path`, the same text as `wa_media_files.name` |
 | a reaction | `message_add_on._id`, its message `message_add_on.parent_message_row_id`; the emoji is `message_add_on_reaction.reaction`, by `message_add_on_row_id` |
 | a linked id's phone number | `jid_map.lid_row_id` → `jid_map.jid_row_id`, both `jid._id` |
 
@@ -7465,7 +7465,7 @@ datalib-doltlite -readonly whatsapp/ingest/entities.doltlite_db \
   "ATTACH 'file:whatsapp/ingest/blobs.sqlite?mode=ro' AS cas;
    SELECT mm.message_row_id, mm.file_path, f.blake3, c.byte_len
      FROM message_media mm
-     LEFT JOIN wa_media_files f ON f.relative_path = mm.file_path
+     LEFT JOIN wa_media_files f ON f.name = mm.file_path
      LEFT JOIN cas.cas_objects c ON c.blake3 = f.blake3 LIMIT 5"
 ```
 
@@ -7543,8 +7543,8 @@ it is held. Its size and type are `cas_objects.byte_len` and
 | column | what it holds |
 |---|---|
 | `id` | `<folder>#<relative_path>` |
-| `folder` | the folder the file is in, `Media/WhatsApp Images` and the like |
-| `relative_path` | the file's path under the backup folder, starting `Media/`, exactly as `message_media.file_path` spells it |
+| `owner_id` | the folder the file is in, `Media/WhatsApp Images` and the like |
+| `name` | the file's path under the backup folder, starting `Media/`, exactly as `message_media.file_path` spells it |
 | `blake3` | the blake3 hash of the bytes, lowercase hex: the key of the bytes in `blobs.sqlite`'s `cas_objects` |
 
 ## YoLink (`yolink`)

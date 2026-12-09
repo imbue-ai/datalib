@@ -222,20 +222,20 @@ pub async fn load(db: &RawDb, range: RawRange<'_>) -> Result<Listing> {
     let mut parts: HashMap<String, Vec<(String, String, Option<String>)>> = HashMap::new();
     for row in sql!(
         "google_drive_render.list_capture_parts",
-        "SELECT id, capture_id, part, blake3 FROM capture_parts"
+        "SELECT id, owner_id, name, blake3 FROM capture_parts"
     )
     .query()
     .fetch_all(db.pool())
     .await
     .context("read capture_parts")?
     {
-        let capture: String = row.try_get("capture_id")?;
+        let capture: String = row.try_get("owner_id")?;
         if !wanted.contains(&capture) {
             continue;
         }
         parts.entry(capture).or_default().push((
             row.try_get("id")?,
-            row.try_get("part")?,
+            row.try_get("name")?,
             row.try_get("blake3")?,
         ));
     }

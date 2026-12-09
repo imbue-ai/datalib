@@ -31,8 +31,8 @@ pub const REMOTE_MEDIA: &str = "gitlab_remote_media";
 #[cas_edge_row(table = "gitlab_attachments")]
 pub struct GitlabAttachmentRow {
     pub id: String,
-    pub merge_request_id: String,
-    pub url: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -43,8 +43,8 @@ pub struct GitlabAttachmentRow {
 #[cas_edge_row(table = "gitlab_remote_media")]
 pub struct GitlabRemoteMediaRow {
     pub id: String,
-    pub merge_request_id: String,
-    pub url: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 

@@ -155,7 +155,7 @@ async fn a_scan_stores_each_note_under_its_path() {
     );
     let images = h
         .query(test_sql!(
-            "SELECT path || ' ' || blake3 FROM markdown_attachments ORDER BY path"
+            "SELECT name || ' ' || blake3 FROM markdown_attachments ORDER BY name"
         ))
         .await;
     let paths: Vec<&str> = images
@@ -302,7 +302,7 @@ async fn a_deleted_image_leaves_the_store() {
     assert_eq!((s.removed, s.errors), (1, 0), "{s:?}");
     let left = h
         .query(test_sql!(
-            "SELECT path FROM markdown_attachments WHERE path = 'Attachments/warp_core.webp'"
+            "SELECT name FROM markdown_attachments WHERE name = 'Attachments/warp_core.webp'"
         ))
         .await;
     assert!(left.is_empty(), "{left:?}");

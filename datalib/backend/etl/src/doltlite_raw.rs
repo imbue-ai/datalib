@@ -359,6 +359,11 @@ pub const SHARED_LADDER: &[Migration] = &[
         name: "a record's problem is keyed <table>:<id> and dropped unless a fetch of it is held",
         apply: |conn| Box::pin(one_key_and_outcome_per_record(conn)),
     },
+    Migration {
+        version: 5,
+        name: "every blob edge table names its owner owner_id and its file name",
+        apply: |conn| Box::pin(name_edge_columns(conn)),
+    },
 ];
 
 /// Rung 4. A problem about one record was keyed `<table>:<id>` by a
@@ -456,6 +461,89 @@ async fn one_key_and_outcome_per_record(conn: &mut sqlx::SqliteConnection) -> Re
         .execute(&mut *conn)
         .await
         .with_context(|| format!("drop the declined records of {table} not held"))?;
+    }
+    Ok(())
+}
+
+/// Rung 5. A blob edge table (four columns, `id` first, `blake3` last
+/// with its hash check) named its owner and its name for the file as its
+/// source chose: Slack's `(message_uuid, file_id)`, Notion's `(page_id,
+/// ref_id)`. Each becomes `(owner_id, name)`.
+async fn name_edge_columns(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    let edges: Vec<(String, String, String)> = sql!(
+        "etl.doltlite_raw.list_edges_with_their_own_column_names",
+        "SELECT m.name, o.name, n.name
+           FROM sqlite_master m, pragma_table_info(m.name) o, pragma_table_info(m.name) n
+          WHERE m.type = 'table' AND m.sql LIKE '%blake3 IS NULL OR length(blake3) = 64%'
+            AND (SELECT count(*) FROM pragma_table_info(m.name)) = 4
+            AND (SELECT name FROM pragma_table_info(m.name) WHERE cid = 0) = 'id'
+            AND (SELECT name FROM pragma_table_info(m.name) WHERE cid = 3) = 'blake3'
+            AND o.cid = 1 AND n.cid = 2
+            AND (o.name != 'owner_id' OR n.name != 'name')
+          ORDER BY m.name"
+    )
+    .query_as()
+    .fetch_all(&mut *conn)
+    .await
+    .context("find the edge tables to rename the columns of")?;
+    for (table, owner, name) in edges {
+        rename_columns(conn, &table, &[(&owner, "owner_id"), (&name, "name")]).await?;
+    }
+    Ok(())
+}
+
+/// Renames each `(from, to)` column of `table`, in order, that it still
+/// has under `from`, and drops every index made on it, since an index is
+/// named for its columns: the open after the ladder makes the ones this
+/// build declares. A rung reads none of `table`'s indexes after this.
+pub async fn rename_columns(
+    conn: &mut sqlx::SqliteConnection,
+    table: &str,
+    renames: &[(&str, &str)],
+) -> Result<()> {
+    let mut columns: Vec<String> = sql!(
+        "etl.doltlite_raw.list_columns_to_rename",
+        "SELECT name FROM pragma_table_info(?)"
+    )
+    .query_scalar()
+    .bind(table)
+    .fetch_all(&mut *conn)
+    .await
+    .with_context(|| format!("list the columns of {table}"))?;
+    let indexes: Vec<String> = sql!(
+        "etl.doltlite_raw.list_made_indexes",
+        "SELECT name FROM pragma_index_list(?) WHERE origin = 'c' ORDER BY name"
+    )
+    .query_scalar()
+    .bind(table)
+    .fetch_all(&mut *conn)
+    .await
+    .with_context(|| format!("list the indexes of {table}"))?;
+    let quoted = quote_ident(table);
+    let mut statements = vec![];
+    for (from, to) in renames.iter().filter(|(from, to)| from != to) {
+        if let Some(column) = columns.iter_mut().find(|c| c == from) {
+            *column = to.to_string();
+            let (from, to) = (quote_ident(from), quote_ident(to));
+            statements.push(format!("ALTER TABLE {quoted} RENAME COLUMN {from} TO {to}"));
+        }
+    }
+    let statements = statements.into_iter().chain(
+        indexes
+            .iter()
+            .map(|i| format!("DROP INDEX {}", quote_ident(i))),
+    );
+    for statement in statements {
+        // Audited: every name is quoted, and came from the store's catalog
+        // or a rung's literals.
+        Sql::dynamic(
+            sql_id!("etl.doltlite_raw.migrate_rename_columns"),
+            statement.clone(),
+        )
+        .query()
+        .execute(&mut *conn)
+        .await
+        .with_context(|| format!("rename {table}'s columns: {statement}"))?;
     }
     Ok(())
 }
@@ -5853,6 +5941,91 @@ mod tests {
             );
             pool.close().await;
         }
+    }
+
+    /// A blob edge table an older build made, its columns named by its
+    /// source, comes out of the shared ladder as `(owner_id, name)` with
+    /// its rows and this build's indexes; a table without the hash check
+    /// keeps its names.
+    #[tokio::test]
+    async fn the_shared_ladder_names_every_edge_tables_owner_and_name() {
+        const OLD: [&str; 6] = [
+            "CREATE TABLE IF NOT EXISTS slack_attachments (id TEXT PRIMARY KEY, \
+             message_uuid TEXT NOT NULL, file_id TEXT NOT NULL, blake3 TEXT NULL, \
+             CHECK (blake3 IS NULL OR length(blake3) = 64))",
+            "CREATE INDEX IF NOT EXISTS slack_attachments_by_message_uuid \
+             ON slack_attachments(message_uuid)",
+            "CREATE INDEX IF NOT EXISTS slack_attachments_by_file_id \
+             ON slack_attachments(file_id, blake3)",
+            // The owner was already `owner_id` (Facebook's), and the table
+            // has no index on it.
+            "CREATE TABLE IF NOT EXISTS media_blobs (id TEXT PRIMARY KEY, \
+             owner_id TEXT NOT NULL, uri TEXT NOT NULL, blake3 TEXT NULL, \
+             CHECK (blake3 IS NULL OR length(blake3) = 64))",
+            "CREATE INDEX IF NOT EXISTS media_blobs_by_uri ON media_blobs(uri, blake3)",
+            "CREATE TABLE IF NOT EXISTS kinds (id TEXT PRIMARY KEY, \
+             activity_id TEXT NOT NULL, file_kind TEXT NOT NULL, blake3 TEXT NULL)",
+        ];
+        let new = OLD.map(|ddl| {
+            ddl.replace("message_uuid", "owner_id")
+                .replace("file_id", "name")
+                .replace("uri", "name")
+        });
+        let new: Vec<&str> = new.iter().map(String::as_str).collect();
+        let d = tempdir().unwrap();
+        let p = d.path().join("raw.doltlite_db");
+        {
+            let pool = open(&p, &OLD).await.unwrap();
+            for row in [
+                test_sql!("INSERT INTO slack_attachments VALUES ('m1#F1', 'm1', 'F1', NULL)"),
+                test_sql!("INSERT INTO media_blobs VALUES ('p1#a.jpg', 'p1', 'a.jpg', NULL)"),
+                test_sql!("INSERT INTO kinds VALUES ('a1#fit', 'a1', 'fit', NULL)"),
+                test_sql!(
+                    "UPDATE _datalib_meta SET value = '4' WHERE key = 'shared_schema_version'"
+                ),
+            ] {
+                row.query().execute(&pool).await.unwrap();
+            }
+            commit_run(&pool, "rows").await.unwrap();
+            pool.close().await;
+        }
+
+        let pool = open(&p, &new).await.unwrap();
+        let rows: Vec<(String, String)> = test_sql!(
+            "SELECT owner_id, name FROM slack_attachments \
+             UNION ALL SELECT owner_id, name FROM media_blobs"
+        )
+        .query_as()
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            rows,
+            [("m1".into(), "F1".into()), ("p1".into(), "a.jpg".into())]
+        );
+        let indexes: Vec<String> = test_sql!(
+            "SELECT name FROM sqlite_master WHERE type = 'index' \
+             AND sql IS NOT NULL AND tbl_name IN ('slack_attachments', 'media_blobs') ORDER BY name"
+        )
+        .query_scalar()
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            indexes,
+            [
+                "media_blobs_by_name",
+                "slack_attachments_by_name",
+                "slack_attachments_by_owner_id"
+            ]
+        );
+        let kept: String = test_sql!("SELECT file_kind FROM kinds")
+            .query_scalar()
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(kept, "fit", "a table with no hash check is no edge");
+        pool.close().await;
     }
 
     /// A rename the reconcile would refuse goes through when the owner

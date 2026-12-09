@@ -88,8 +88,8 @@ entities store, not in its record
 tables"). The download decodes each one, takes its base64 out of the
 record and writes `datalib_ref` in its place: `<record uuid>/image<n>`,
 counting the record's images in order. **`record_blobs`** maps each such
-ref to its bytes' hash, `(id, transcript_id, ref_id, blake3)`, filed
-under the record's transcript so that the render's diff re-draws the
+ref (`name`) to its bytes' hash, filed under the record's transcript
+(`owner_id`) so that the render's diff re-draws the
 transcript when one changes, as it does for a record. The bytes
 commit to the blob store before the records that name them commit, so
 a reader never finds a ref without its bytes. An image whose base64

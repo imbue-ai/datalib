@@ -279,7 +279,7 @@ async fn load_activities(pool: &SqlitePool, unparsed: &mut Vec<Unparsed>) -> Res
         "garmin_render.list_activities_with_details",
         "SELECT a.id, json(a.payload) AS listing, json(d.payload) AS detail, \
                 (SELECT f.blake3 FROM garmin_activity_files f \
-                  WHERE f.activity_id = a.id AND f.blake3 IS NOT NULL \
+                  WHERE f.owner_id = a.id AND f.blake3 IS NOT NULL \
                   ORDER BY f.id LIMIT 1) AS fit \
            FROM garmin_activities a LEFT JOIN garmin_activity_details d ON d.id = a.id \
           ORDER BY a.start_time_gmt, a.id"
@@ -489,7 +489,7 @@ mod tests {
             "CREATE TABLE garmin_daily (id TEXT PRIMARY KEY, calendar_date TEXT, metric TEXT, payload TEXT)",
             "CREATE TABLE garmin_activities (id TEXT PRIMARY KEY, start_time_gmt TEXT, payload TEXT)",
             "CREATE TABLE garmin_activity_details (id TEXT PRIMARY KEY, payload TEXT)",
-            "CREATE TABLE garmin_activity_files (id TEXT PRIMARY KEY, activity_id TEXT, blake3 TEXT)",
+            "CREATE TABLE garmin_activity_files (id TEXT PRIMARY KEY, owner_id TEXT, blake3 TEXT)",
             "CREATE TABLE garmin_items (id TEXT PRIMARY KEY, kind TEXT, upstream_id TEXT, payload TEXT)",
         ];
         let pool = datalib_etl::doltlite_raw::open(&dir.join("g.doltlite_db"), &ddl)

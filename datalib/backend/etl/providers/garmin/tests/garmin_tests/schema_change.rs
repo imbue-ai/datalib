@@ -60,7 +60,7 @@ async fn the_default_window_stays_put_when_a_table_is_recreated() {
 
 const SHARE_THE_RIDES_FIT: Sql = test_sql!(
     "UPDATE garmin_activity_files SET blake3 = \
-     (SELECT blake3 FROM garmin_activity_files WHERE activity_id = '17010414002')"
+     (SELECT blake3 FROM garmin_activity_files WHERE owner_id = '17010414002')"
 );
 
 /// Two activities that share a FIT after the repair really share it.

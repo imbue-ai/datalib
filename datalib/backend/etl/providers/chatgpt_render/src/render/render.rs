@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use anyhow::{Context as _, Result};
-use datalib_etl::blob_cas::BlobBundle;
+use datalib_etl::blob_cas::{BlobBundle, CasEdgeRow as _};
 use datalib_etl::progress::Progress;
 use datalib_etl_chat_common::branches::{reading_order, TreeNode};
 use datalib_etl_chat_common::normalize::{capitalize, iso_to_ms};
@@ -18,6 +18,7 @@ use datalib_etl_chat_common::types::{
     NormalizedDoc, UpstreamRef,
 };
 use datalib_etl_chat_common::{render_batched_at, TextFormat};
+use datalib_etl_chatgpt::ingest::schema_raw::ConversationAttachmentRow;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{escape_md_block, escape_md_inline, md_code_block};
 use datalib_etl_render::sources::{sources_list, Source};
@@ -25,7 +26,6 @@ use datalib_handle::Handle;
 
 use super::parse::{
     shred, OAAttachmentRef, OAContentPartRow, OAMessageRow, ParsedChatGPTApi, ShreddedConversation,
-    ATTACHMENTS_PROJECTION_SQL,
 };
 use datalib_etl_chat_common::kinds as chat_kinds;
 use datalib_etl_chatgpt::ids;
@@ -134,7 +134,7 @@ pub fn render_all(
     match &parsed.blobs_at {
         Some(at) => render_batched_at(
             at,
-            &|_: &NormalizedChat| ATTACHMENTS_PROJECTION_SQL,
+            &|_: &NormalizedChat| ConversationAttachmentRow::BLOB_PROJECTION,
             &mut renderer,
             &chats,
             blob_bytes,

@@ -47,14 +47,6 @@ use datalib_schema::providers::Provider;
 /// v11: each chat's render unit is its raw key, not its document uuid.
 pub const RENDER_VERSION: u32 = 11;
 
-/// Projection for `BlobBundle::load_many` over the SMS CAS edge: the
-/// `ref_name` ({message_id}/{partname}) is the bundle key; `content_type`
-/// falls back to `cas_objects`.
-const SMS_BLOB_PROJECTION: &str = "SELECT ref_name AS ref_id, blake3, \
-            NULL AS content_type, NULL AS upstream_name \
-     FROM sms_attachments INDEXED BY sms_attachments_by_ref_name \
-     WHERE ref_name IN ({placeholders}) AND blake3 IS NOT NULL";
-
 fn profile() -> RenderProfile {
     RenderProfile {
         stamp_precision: ids::STAMP_PRECISION,
@@ -135,7 +127,7 @@ fn render_open(
         // name the conversations it lost, so their documents go.
         anyhow::Ok((build_chats(source_id, &messages, &calls, &marks), scan))
     })?;
-    let projection = |_: &NormalizedChat| SMS_BLOB_PROJECTION;
+    let projection = |_: &NormalizedChat| SmsAttachmentRow::BLOB_PROJECTION;
     let blobs = ChatBlobs::new(db.pool(), Some(db.cas()), &projection);
     render_changed_batched(
         &profile(),

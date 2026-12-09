@@ -38,7 +38,7 @@ expression: dump
     {
       "key": "shared_schema_version",
       "tz_offset": "[redacted]",
-      "value": "4",
+      "value": "5",
       "written_at_utc": "[redacted]"
     },
     {

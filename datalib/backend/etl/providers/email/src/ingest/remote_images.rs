@@ -27,7 +27,7 @@ pub async fn unheld_threads(db: &RawDb, source_id: &str) -> Result<HashMap<Strin
     let rows = sql!(
         "email.remote_images.list_unheld_threads",
         "SELECT DISTINCT e.id, e.account_id, e.thread_id
-           FROM email_remote_media r JOIN emails e ON e.id = r.email_id
+           FROM email_remote_media r JOIN emails e ON e.id = r.owner_id
           WHERE r.blake3 IS NULL"
     )
     .query()
@@ -53,11 +53,11 @@ pub async fn list(db: &RawDb) -> Result<usize> {
     loop {
         let unread = sql!(
             "email.remote_images.list_unread_emls",
-            "SELECT b.email_id, b.blake3 FROM email_blobs b
+            "SELECT b.owner_id, b.blake3 FROM email_blobs b
               WHERE b.blake3 IS NOT NULL
                 AND NOT EXISTS (SELECT 1 FROM email_remote_scans s
-                                 WHERE s.email_id = b.email_id AND s.eml_blake3 = b.blake3)
-              ORDER BY b.email_id LIMIT ?"
+                                 WHERE s.email_id = b.owner_id AND s.eml_blake3 = b.blake3)
+              ORDER BY b.owner_id LIMIT ?"
         )
         .query()
         .bind(SCAN_BATCH)
@@ -69,7 +69,7 @@ pub async fn list(db: &RawDb) -> Result<usize> {
         }
         let mut found: Vec<(String, String, Vec<String>)> = Vec::with_capacity(unread.len());
         for row in &unread {
-            let email_id: String = row.try_get("email_id")?;
+            let email_id: String = row.try_get("owner_id")?;
             let blake3: String = row.try_get("blake3")?;
             let urls = match db.cas().get(&blake3).await? {
                 Some(eml) => urls_of(&eml.bytes),

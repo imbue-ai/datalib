@@ -52,7 +52,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:contacts.google.load_people_with_photos */ SELECT p.id, p.addressbook_id, p.resource_name, json(p.payload) AS payload, json(b.volatile_payload) AS volatile, ph.id AS photo_id, ph.blake3 AS photo_blake3 FROM google_people p LEFT JOIN google_people_bookkeeping b ON b.id = p.id LEFT JOIN google_photos ph ON ph.person_id = p.id ORDER BY p.id"
+statement = "/* sql:contacts.google.load_people_with_photos */ SELECT p.id, p.addressbook_id, p.resource_name, json(p.payload) AS payload, json(b.volatile_payload) AS volatile, ph.id AS photo_id, ph.blake3 AS photo_blake3 FROM google_people p LEFT JOIN google_people_bookkeeping b ON b.id = p.id LEFT JOIN google_photos ph ON ph.owner_id = p.id ORDER BY p.id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
@@ -302,17 +302,17 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download reads what it holds of every activity's file to work out what it owes (`datalib_etl_web::owed`)."
 
 [[scan]]
-statement = "/* sql:chatgpt.list_attachments_with_held_version */ SELECT a.id, b.held_version FROM chatgpt_attachments a LEFT JOIN conversations_bookkeeping b ON b.id = a.conversation_id ORDER BY a.conversation_id, a.file_id"
+statement = "/* sql:chatgpt.list_attachments_with_held_version */ SELECT a.id, b.held_version FROM chatgpt_attachments a LEFT JOIN conversations_bookkeeping b ON b.id = a.owner_id ORDER BY a.owner_id, a.name"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:claude.list_attachments_with_held_version */ SELECT a.id, coalesce(b.held_version, c.held_version) FROM claude_attachments a LEFT JOIN conversations_bookkeeping b ON b.id = a.conversation_uuid LEFT JOIN cowork_sessions_bookkeeping c ON c.id = a.conversation_uuid ORDER BY a.conversation_uuid, a.file_uuid"
+statement = "/* sql:claude.list_attachments_with_held_version */ SELECT a.id, coalesce(b.held_version, c.held_version) FROM claude_attachments a LEFT JOIN conversations_bookkeeping b ON b.id = a.owner_id LEFT JOIN cowork_sessions_bookkeeping c ON c.id = a.owner_id ORDER BY a.owner_id, a.name"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:garmin_render.list_activities_with_details */ SELECT a.id, json(a.payload) AS listing, json(d.payload) AS detail, (SELECT f.blake3 FROM garmin_activity_files f WHERE f.activity_id = a.id AND f.blake3 IS NOT NULL ORDER BY f.id LIMIT 1) AS fit FROM garmin_activities a LEFT JOIN garmin_activity_details d ON d.id = a.id ORDER BY a.start_time_gmt, a.id"
+statement = "/* sql:garmin_render.list_activities_with_details */ SELECT a.id, json(a.payload) AS listing, json(d.payload) AS detail, (SELECT f.blake3 FROM garmin_activity_files f WHERE f.owner_id = a.id AND f.blake3 IS NOT NULL ORDER BY f.id LIMIT 1) AS fit FROM garmin_activities a LEFT JOIN garmin_activity_details d ON d.id = a.id ORDER BY a.start_time_gmt, a.id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Garmin renders as one unit, so any change re-reads every activity; #1959 (case C) tracks a unit per document."
 
@@ -337,7 +337,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:contacts.load_card_photos */ SELECT contact_id, card, blake3 FROM contact_photos"
+statement = "/* sql:contacts.load_card_photos */ SELECT owner_id, name, blake3 FROM contact_photos"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the render reads every card, and this is each card's photo hash, at most one row a card, once a pass."
 
@@ -522,7 +522,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:google_drive_render.list_capture_parts */ SELECT id, capture_id, part, blake3 FROM capture_parts"
+statement = "/* sql:google_drive_render.list_capture_parts */ SELECT id, owner_id, name, blake3 FROM capture_parts"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
@@ -1072,27 +1072,27 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:email.list_blobs_with_bytes */ SELECT DISTINCT blob_id, blake3 FROM email_blobs WHERE blake3 IS NOT NULL"
+statement = "/* sql:etl.blob_cas.list_edge_hashes_by_ref */ SELECT name, blake3 FROM email_blobs INDEXED BY email_blobs_by_name WHERE blake3 IS NOT NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download loads every hash it holds at its start, so asking whether it already has a file's bytes is a lookup in memory, not a statement per file."
 
 [[scan]]
-statement = "/* sql:google_takeout.list_chat_attachments_unfetched */ SELECT a.message_id, a.attachment, m.group_id FROM chat_attachments a JOIN chat_messages m ON m.id = a.message_id WHERE a.blake3 IS NULL"
+statement = "/* sql:google_takeout.list_chat_attachments_unfetched */ SELECT a.owner_id, a.name, m.group_id FROM chat_attachments a JOIN chat_messages m ON m.id = a.owner_id WHERE a.blake3 IS NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download reads what it holds of every attachment to work out what it owes (`datalib_etl_web::owed`)."
 
 [[scan]]
-statement = "/* sql:etl_web.remote_media.list_unheld */ SELECT id, pull_request_id AS owner, url AS url FROM github_attachments WHERE blake3 IS NULL"
+statement = "/* sql:etl_web.remote_media.list_unheld */ SELECT id, owner_id AS owner, name AS url FROM github_attachments WHERE blake3 IS NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download reads every upload it does not hold, to fetch it (`datalib_etl_web::remote_media::fetch_own`). The table has a row per image in a stored change request's bodies, so it stays small."
 
 [[scan]]
-statement = "/* sql:etl_web.remote_media.list_held */ SELECT url AS url, blake3 FROM custom_emoji_images WHERE blake3 IS NOT NULL"
+statement = "/* sql:etl.blob_cas.list_edge_hashes_by_ref */ SELECT name, blake3 FROM custom_emoji_images INDEXED BY custom_emoji_images_by_name WHERE blake3 IS NOT NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: Slack's emoji download reads the images it already holds, so it fetches none twice (`datalib_etl_web::remote_media::fetch_own`). A row per custom emoji the workspace lists: a few thousand at most."
 
 [[scan]]
-statement = "/* sql:etl_web.remote_media.list_unheld */ SELECT id, name AS owner, url AS url FROM custom_emoji_images WHERE blake3 IS NULL"
+statement = "/* sql:etl_web.remote_media.list_unheld */ SELECT id, owner_id AS owner, name AS url FROM custom_emoji_images WHERE blake3 IS NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: Slack's emoji download reads every image it does not hold, to fetch it (`datalib_etl_web::remote_media::fetch_own`). A row per custom emoji the workspace lists: a few thousand at most."
 
@@ -1107,7 +1107,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render, by design: which emoji images are held, read whole into memory beside `custom_emoji`. A row per custom emoji the workspace lists: a few thousand at most."
 
 [[scan]]
-statement = "/* sql:etl_web.remote_media.list_unheld */ SELECT id, merge_request_id AS owner, url AS url FROM gitlab_attachments WHERE blake3 IS NULL"
+statement = "/* sql:etl_web.remote_media.list_unheld */ SELECT id, owner_id AS owner, name AS url FROM gitlab_attachments WHERE blake3 IS NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download reads every upload it does not hold, to fetch it (`datalib_etl_web::remote_media::fetch_own`). The table has a row per image in a stored change request's bodies, so it stays small."
 
@@ -1142,7 +1142,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.blob_cas.list_edge_hashes_by_ref */ SELECT file_id AS ref_id, blake3 FROM slack_attachments WHERE blake3 IS NOT NULL"
+statement = "/* sql:etl.blob_cas.list_edge_hashes_by_ref */ SELECT name, blake3 FROM slack_attachments INDEXED BY slack_attachments_by_name WHERE blake3 IS NOT NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download loads every hash it holds at its start, so asking whether it already has a file's bytes is a lookup in memory, not a statement per file."
 
@@ -1187,7 +1187,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:garmin.find_file_edges_sharing_blake3 */ SELECT id FROM garmin_activity_files WHERE blake3 IN (SELECT blake3 FROM garmin_activity_files WHERE blake3 IS NOT NULL GROUP BY blake3 HAVING COUNT(DISTINCT activity_id) > 1) ORDER BY id"
+statement = "/* sql:garmin.find_file_edges_sharing_blake3 */ SELECT id FROM garmin_activity_files WHERE blake3 IN (SELECT blake3 FROM garmin_activity_files WHERE blake3 IS NOT NULL GROUP BY blake3 HAVING COUNT(DISTINCT owner_id) > 1) ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run: activity files that share a hash, a repair over a table of one row per activity file."
 
@@ -1382,7 +1382,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:signal.list_stored_attachments */ SELECT id, ref_id, blake3 FROM chat_item_attachments WHERE blake3 IS NOT NULL"
+statement = "/* sql:signal.list_stored_attachments */ SELECT id, name, blake3 FROM chat_item_attachments WHERE blake3 IS NOT NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download loads every hash it holds at its start, so asking whether it already has a file's bytes is a lookup in memory, not a statement per file."
 
@@ -1422,7 +1422,7 @@ files = ["*/disk_stats.sqlite"]
 why = "Walks the index from its newest end and stops at the LIMIT, once per start of the server; SQLite marks any walk that starts at one end of an index as a full scan."
 
 [[scan]]
-statement = "/* sql:beeper.list_media_paths */ SELECT rel_path FROM beeper_media_files"
+statement = "/* sql:beeper.list_media_paths */ SELECT name FROM beeper_media_files"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
@@ -1447,7 +1447,7 @@ files = ["*/supervisor.sqlite"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.blob_cas.list_edge_hashes_by_ref */ SELECT uri AS ref_id, blake3 FROM media_blobs WHERE blake3 IS NOT NULL"
+statement = "/* sql:etl.blob_cas.list_edge_hashes_by_ref */ SELECT name, blake3 FROM media_blobs INDEXED BY media_blobs_by_name WHERE blake3 IS NOT NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download loads every hash it holds at its start, so asking whether it already has a file's bytes is a lookup in memory, not a statement per file."
 
@@ -1457,12 +1457,12 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "A full render pages through every conversation, by design; a narrowed pass names its conversations."
 
 [[scan]]
-statement = "/* sql:discord.list_held_files */ SELECT attachment_id, MAX(blake3) FROM discord_attachments WHERE blake3 IS NOT NULL GROUP BY attachment_id"
+statement = "/* sql:discord.list_held_files */ SELECT name, MAX(blake3) FROM discord_attachments WHERE blake3 IS NOT NULL GROUP BY name"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download loads every hash it holds at its start, so asking whether it already has a file's bytes is a lookup in memory, not a statement per file."
 
 [[scan]]
-statement = "/* sql:discord.list_owed_files */ SELECT a.id, a.message_key, a.attachment_id, json(m.payload) AS payload, json(b.volatile_payload) AS volatile FROM discord_attachments a INDEXED BY discord_attachments_owed LEFT JOIN messages m ON m.id = a.message_key LEFT JOIN messages_bookkeeping b ON b.id = a.message_key WHERE a.blake3 IS NULL"
+statement = "/* sql:discord.list_owed_files */ SELECT a.id, a.owner_id, a.name, json(m.payload) AS payload, json(b.volatile_payload) AS volatile FROM discord_attachments a INDEXED BY discord_attachments_owed LEFT JOIN messages m ON m.id = a.owner_id LEFT JOIN messages_bookkeeping b ON b.id = a.owner_id WHERE a.blake3 IS NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run: it walks a partial index holding the owed edges alone, and it wants every one of them."
 
@@ -1532,7 +1532,7 @@ files = ["*/remote_media.doltlite_db"]
 why = "Each ingest run reads every allow row: one row per decision a person made by hand, so the table stays small."
 
 [[scan]]
-statement = "/* sql:email.remote_images.list_unread_emls */ SELECT b.email_id, b.blake3 FROM email_blobs b WHERE b.blake3 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM email_remote_scans s WHERE s.email_id = b.email_id AND s.eml_blake3 = b.blake3) ORDER BY b.email_id LIMIT ?"
+statement = "/* sql:email.remote_images.list_unread_emls */ SELECT b.owner_id, b.blake3 FROM email_blobs b WHERE b.blake3 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM email_remote_scans s WHERE s.email_id = b.owner_id AND s.eml_blake3 = b.blake3) ORDER BY b.owner_id LIMIT ?"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Each email run finds the stored `.eml`s not yet read for remote images. It walks `email_blobs` by email id, one row per email, and stops at the batch size; once every email is read, a run walks the table once and finds none. Each row's check is a primary-key lookup in `email_remote_scans`."
 
@@ -1577,7 +1577,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render pass: every note's path, which a link inside a note is resolved against (markdown_render TRANSLATE.md §\"Links\"). Keys only, no text."
 
 [[scan]]
-statement = "/* sql:markdown.list_image_paths */ SELECT path, blake3 FROM markdown_attachments INDEXED BY markdown_attachments_by_path ORDER BY path"
+statement = "/* sql:markdown.list_image_paths */ SELECT name, blake3 FROM markdown_attachments INDEXED BY markdown_attachments_by_name ORDER BY name"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render pass: every image's path, which a link inside a note is resolved against, and the hash a note records for each image it names, read in the order of the index on `path`."
 

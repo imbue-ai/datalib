@@ -137,7 +137,7 @@ the two tables this provider authors; they sit in the same store as the
 mirrored tables and survive the engine's per-run drop because they are
 named in `MirrorOptions::sidecar_tables`.
 
-`wa_media_files.relative_path` is anchored at the backup root, with the
+`wa_media_files.name` is anchored at the backup root, with the
 `Media/` prefix, because that is exactly how `message_media.file_path`
 spells it and the join is the only thing linking a message to its bytes.
 The table is an edge of the blob store's, one row per path (rung 1 of

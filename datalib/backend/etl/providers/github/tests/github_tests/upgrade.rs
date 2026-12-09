@@ -277,7 +277,7 @@ async fn a_store_opens_with_the_images_its_pull_requests_load_listed() {
     assert_eq!(
         strings(
             db.pool(),
-            test_sql!("SELECT pull_request_id || ' ' || url FROM github_attachments")
+            test_sql!("SELECT owner_id || ' ' || name FROM github_attachments")
         )
         .await,
         [format!("{pr} {upload}")]
@@ -285,7 +285,7 @@ async fn a_store_opens_with_the_images_its_pull_requests_load_listed() {
     assert_eq!(
         strings(
             db.pool(),
-            test_sql!("SELECT pull_request_id || ' ' || url FROM github_remote_media")
+            test_sql!("SELECT owner_id || ' ' || name FROM github_remote_media")
         )
         .await,
         [format!("{pr} https://cdn.example/bridge.png")]

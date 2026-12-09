@@ -270,7 +270,7 @@ async fn a_store_opens_with_the_images_its_merge_requests_load_listed() {
     assert_eq!(
         strings(
             db.pool(),
-            test_sql!("SELECT merge_request_id || ' ' || url FROM gitlab_attachments")
+            test_sql!("SELECT owner_id || ' ' || name FROM gitlab_attachments")
         )
         .await,
         [format!(
@@ -280,7 +280,7 @@ async fn a_store_opens_with_the_images_its_merge_requests_load_listed() {
     assert_eq!(
         strings(
             db.pool(),
-            test_sql!("SELECT merge_request_id || ' ' || url FROM gitlab_remote_media")
+            test_sql!("SELECT owner_id || ' ' || name FROM gitlab_remote_media")
         )
         .await,
         [format!("{mr} https://cdn.example/bridge.png")]

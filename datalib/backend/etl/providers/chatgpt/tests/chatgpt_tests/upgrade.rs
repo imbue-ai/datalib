@@ -57,7 +57,7 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
         ("f-fail", None),
     ] {
         test_sql!(
-            "INSERT INTO chatgpt_attachments (id, conversation_id, file_id, blake3) \
+            "INSERT INTO chatgpt_attachments (id, owner_id, name, blake3) \
              VALUES (?, 'c-picard', ?, ?)"
         )
         .query()
@@ -171,7 +171,7 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
         strings(
             pool,
             test_sql!(
-                "SELECT conversation_id || ' ' || url FROM chatgpt_remote_media \
+                "SELECT owner_id || ' ' || name FROM chatgpt_remote_media \
                  WHERE blake3 IS NULL"
             )
         )

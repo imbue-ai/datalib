@@ -98,36 +98,33 @@ pub struct EmailMailboxRow {
 ## `CasEdgeRow`
 
 `#[cas_edge_row(table = "name")]` is required. The struct must have
-**exactly four named fields, in this order**:
+**exactly these four fields, in this order**, the same in every edge
+table:
 
-1. `id: String` — synthesized PK, `"{owning_id}#{ref_id}"`
-2. `<owning>: String` — owning-entity FK; the column name is read from this
-   field's identifier
-3. `<ref>: String` — upstream ref id; likewise
+1. `id: String` — synthesized PK, `"{owner_id}#{name}"`
+2. `owner_id: String` — the row or folder that owns the file
+3. `name: String` — the owner's name for the file, which is its key in
+   the blob store's `refs`
 4. `blake3: Option<String>` — the CAS hash, NULL until the bytes are stored
-
-The fixed shape is the universal pattern of every per-provider
-attachment-edge table. Validation enforces that `id` is first and `blake3`
-is last; the two middle identifiers become the emitted column names.
 
 ```rust,ignore
 #[derive(CasEdgeRow)]
 #[cas_edge_row(table = "slack_attachments")]
 pub struct SlackAttachmentRow {
     pub id: String,
-    pub message_uuid: String,
-    pub file_id: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 ```
 
 emits the `BulkUpsertable` impl and the `blob_cas::CasEdgeRow` impl with
-`OWNING_COLUMN = "message_uuid"`, `REF_COLUMN = "file_id"` and the names
-of the two indexes, `slack_attachments_by_message_uuid` and
-`slack_attachments_by_file_id`. The trait supplies the rest from those:
+the names of the two indexes, `slack_attachments_by_owner_id` and
+`slack_attachments_by_name`, and `BLOB_PROJECTION`, which
+`BlobBundle::load_many` reads a batch of names' bytes through. The trait supplies the rest from those:
 the table DDL, the indexes and the synth-PK recipe. A table nothing looks
-up by owner leaves the owning column's index out with
-`#[cas_edge_row(table = "…", owning_index = false)]`; naming its
+up by owner leaves the owner's index out with
+`#[cas_edge_row(table = "…", owner_index = false)]`; naming its
 `OWNED_BY` then fails to build.
 
 ## `PortableTable`

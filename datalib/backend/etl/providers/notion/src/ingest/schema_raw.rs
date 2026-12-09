@@ -281,24 +281,20 @@ pub const TREE_UPDATE: &str = "kind = excluded.kind, title = excluded.title, \
     parent_type = excluded.parent_type, parent_id = excluded.parent_id, \
     created_time = excluded.created_time";
 
-/// `notion_attachments` — N:M edge between a page and a `cas_objects`
-/// blob, written with the body that names the file.
+/// `notion_attachments` — a file a page (`owner_id`) holds, written with
+/// the body that names it.
 ///
-/// `ref_id` is the attachment's **slot**: the unsigned URL, query
+/// `name` is the attachment's **slot**: the unsigned URL, query
 /// string discarded. That is the one identifier upstream keeps stable —
 /// the signature rotates hourly and the bytes can be replaced in place
 /// — so it is what both the stored markdown and this edge are keyed on.
-/// `blake3` is null until the CAS write lands; an edge without bytes is
-/// what the attachment loop owes.
-///
-/// PK choice: the synthesized `{owning_id}#{ref_id}` every CAS edge
-/// table uses.
+/// An edge without bytes is what the attachment loop owes.
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "notion_attachments")]
 pub struct NotionAttachmentRow {
     pub id: String,
-    pub page_id: String,
-    pub ref_id: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -311,8 +307,8 @@ pub struct NotionAttachmentRow {
 #[cas_edge_row(table = "notion_remote_media")]
 pub struct NotionRemoteMediaRow {
     pub id: String,
-    pub page_id: String,
-    pub url: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 

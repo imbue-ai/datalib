@@ -69,20 +69,16 @@ pub const CONVERSATIONS_BY_GIZMO_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS conversations_by_gizmo \
      ON conversations (json_extract(payload, '$.gizmo_id'))";
 
-/// `chatgpt_attachments` — N:M edge between one conversation's
-/// attachment slot and a `cas_objects` blob, written with the
-/// conversation that names the file. `blake3` is null until the CAS
-/// write lands; an edge without bytes is what the attachment loop owes.
-/// The per-attachment metadata render needs (file name, mime type)
-/// already lives in `conversations.payload.mapping[*]...`; only the
-/// (file_id → blake3) mapping is here. Universal CAS-edge shape; see
-/// [`datalib_etl::blob_cas::CasEdgeRow`].
+/// `chatgpt_attachments` — a file a conversation (`owner_id`) names by
+/// its file id (`name`), written with the conversation. An edge without
+/// bytes is what the attachment loop owes. The file's name and type
+/// stay in `conversations.payload.mapping[*]...`.
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "chatgpt_attachments")]
 pub struct ConversationAttachmentRow {
     pub id: String,
-    pub conversation_id: String,
-    pub file_id: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -95,8 +91,8 @@ pub struct ConversationAttachmentRow {
 #[cas_edge_row(table = "chatgpt_remote_media")]
 pub struct ChatgptRemoteMediaRow {
     pub id: String,
-    pub conversation_id: String,
-    pub url: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -175,7 +171,7 @@ async fn held_into_the_sidecar(conn: &mut sqlx::SqliteConnection) -> anyhow::Res
     let (now, _) = datalib_time::IsoOffsetTimestamp::now_local().to_utc_and_offset();
     sql!("chatgpt.migrate.insert_held_attachment_bookkeeping", "INSERT INTO chatgpt_attachments_bookkeeping (id, attempt_count, fetched_at_utc, held_version) \
          SELECT a.id, 0, ?, b.held_version FROM chatgpt_attachments a \
-         JOIN conversations_bookkeeping b ON b.id = a.conversation_id \
+         JOIN conversations_bookkeeping b ON b.id = a.owner_id \
          WHERE a.blake3 IS NOT NULL \
             OR a.id IN (SELECT substr(scope_key, length('chatgpt_attachments:') + 1) FROM problems \
                         WHERE scope_kind = ? AND reason = ? AND scope_key LIKE 'chatgpt_attachments:%') \

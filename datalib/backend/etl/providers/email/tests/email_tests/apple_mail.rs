@@ -381,7 +381,7 @@ async fn a_mail_folder_mirrors_and_follows_mails_index() {
     let blobs: Vec<(String,)> = rows(
         work.path(),
         test_sql!(
-            "SELECT blake3 FROM email_blobs WHERE email_id = 'enterprise:report@enterprise.example'"
+            "SELECT blake3 FROM email_blobs WHERE owner_id = 'enterprise:report@enterprise.example'"
         ),
     )
     .await;

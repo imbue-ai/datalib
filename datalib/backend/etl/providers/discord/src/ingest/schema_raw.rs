@@ -116,14 +116,14 @@ pub struct MessageRow {
     pub channel_id: String,
 }
 
-/// `discord_attachments`: the edge from a message to each file it
-/// carries; `blake3` null until the bytes are held.
+/// `discord_attachments`: the edge from a message (`owner_id`, its
+/// key) to each file it carries (`name`, Discord's attachment id).
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "discord_attachments")]
 pub struct DiscordAttachmentRow {
     pub id: String,
-    pub message_key: String,
-    pub attachment_id: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -136,7 +136,7 @@ pub const ROLES_BY_GUILD_INDEX_DDL: &str =
 /// The edges with no bytes, and no others: a page's are found by its
 /// messages, and every one is a walk of what is owed alone.
 pub const ATTACHMENTS_OWED_INDEX_DDL: &str = "CREATE INDEX IF NOT EXISTS discord_attachments_owed \
-     ON discord_attachments(message_key) WHERE blake3 IS NULL";
+     ON discord_attachments(owner_id) WHERE blake3 IS NULL";
 
 /// `{channel}#{message}`, the message's id at a fixed width, so a
 /// channel's messages are one range of the table in the order they were

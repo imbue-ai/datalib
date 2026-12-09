@@ -86,8 +86,8 @@ impl RawDb {
         let rows: Vec<(String, Option<String>)> = sql!(
             "chatgpt.list_attachments_with_held_version",
             "SELECT a.id, b.held_version FROM chatgpt_attachments a \
-             LEFT JOIN conversations_bookkeeping b ON b.id = a.conversation_id \
-             ORDER BY a.conversation_id, a.file_id"
+             LEFT JOIN conversations_bookkeeping b ON b.id = a.owner_id \
+             ORDER BY a.owner_id, a.name"
         )
         .query_as()
         .fetch_all(self.pool())
@@ -106,7 +106,7 @@ impl RawDb {
         sql!(
             "chatgpt.find_blake3_by_file_id",
             "SELECT blake3 FROM chatgpt_attachments \
-             WHERE file_id = ? AND blake3 IS NOT NULL LIMIT 1"
+             WHERE name = ? AND blake3 IS NOT NULL LIMIT 1"
         )
         .query_scalar()
         .bind(file_id)
@@ -237,7 +237,7 @@ impl RawDb {
             let id = ConversationAttachmentRow::pk_recipe(&c.id, &f.id);
             sql!(
                 "chatgpt.insert_attachment_edge",
-                "INSERT INTO chatgpt_attachments (id, conversation_id, file_id, blake3) \
+                "INSERT INTO chatgpt_attachments (id, owner_id, name, blake3) \
                  VALUES (?, ?, ?, NULL) ON CONFLICT(id) DO NOTHING"
             )
             .query()
@@ -562,13 +562,11 @@ mod tests {
         let listed = |db: &RawDb| {
             let pool = db.pool().clone();
             async move {
-                test_sql!(
-                    "SELECT conversation_id || ' ' || url FROM chatgpt_remote_media ORDER BY url"
-                )
-                .query_scalar::<String>()
-                .fetch_all(&pool)
-                .await
-                .unwrap()
+                test_sql!("SELECT owner_id || ' ' || name FROM chatgpt_remote_media ORDER BY name")
+                    .query_scalar::<String>()
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap()
             }
         };
         for (payload, want) in [
