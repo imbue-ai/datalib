@@ -17,7 +17,6 @@ pub mod schema_raw;
 pub mod select;
 pub mod snowflake;
 pub mod visible;
-pub mod walk;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -32,6 +31,7 @@ use datalib_etl_discord_config::{
     DEFAULT_REFRESH_WINDOW_DAYS,
 };
 use datalib_etl_web::coverage::{self, Span};
+use datalib_etl_web::history_walk::{self as walk, Walk};
 use datalib_etl_web::http::{HttpRequest, LatchkeySettings};
 use datalib_etl_web::owed;
 use datalib_etl_web::owed_files::{HeldFiles, SizeLimit};
@@ -48,7 +48,6 @@ use schema_raw::{
     history_scope, is_text, is_thread, is_thread_parent, is_webhook, message_key, threads_scope,
     ATTACHMENTS, MEMBERS,
 };
-use walk::Walk;
 
 /// Files asked for at once. They come from Discord's file host, not its
 /// API, whose requests go one at a time.
