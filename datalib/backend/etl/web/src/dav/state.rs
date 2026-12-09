@@ -400,7 +400,7 @@ pub async fn adopt(
             "DELETE FROM problems WHERE instr(scope_key, ?) = 1"
         )
         .query()
-        .bind(format!("record:{table}:"))
+        .bind(datalib_etl::download_problems::record_key(table, ""))
         .execute(&mut *conn)
         .await?;
     }
