@@ -93,8 +93,8 @@ pub mod once {
     use super::*;
 
     /// What the app did once, when it first opened its store, so it never
-    /// does it again: copy the contacts app's labels (at the commit
-    /// named), make the label *Bookmarks*.
+    /// does it again: make the label *Bookmarks*. An older build also
+    /// copied the contacts app's labels once, at the commit named.
     #[derive(Debug, Clone, PartialEq, Eq, PortableTable)]
     #[portable_table(table = "once", primary_key = "what")]
     pub struct OnceRow {

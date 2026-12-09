@@ -4,7 +4,7 @@
 //! `contact:` value with the handles it reaches, the people suggestions
 //! with the contacts whose name holds what was typed, and the contacts
 //! list's counts and Unfiled tab with who is filed. The Annotations app
-//! reads it too, to follow a merge and to copy the labels this store kept.
+//! reads it too, to follow a merge.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
@@ -14,7 +14,6 @@ use datalib_etl::doltlite_raw;
 
 use crate::{search_in, store_path, ContactSummary};
 use datalib_sql::sql;
-use sqlx::Row;
 
 pub struct ContactsReader {
     reader: doltlite_raw::Reader,
@@ -109,7 +108,7 @@ impl ContactsReader {
             let own: Vec<String> = sql!(
                 "contacts_app.read.list_handles_of_contact",
                 "SELECT handle FROM handles INDEXED BY handles_by_contact \
-                  WHERE contact_id = ? AND (linked_how = 'manual' OR reviewed_at_utc IS NOT NULL)"
+                  WHERE contact_id = ? AND (decided_how = 'manual' OR reviewed_at_utc IS NOT NULL)"
             )
             .query_scalar()
             .bind(&id)
@@ -158,7 +157,7 @@ impl ContactsReader {
         let held: Vec<String> = sql!(
             "contacts_app.read.list_held_handles",
             "SELECT DISTINCT handle FROM handles \
-              WHERE linked_how = 'manual' OR reviewed_at_utc IS NOT NULL"
+              WHERE decided_how = 'manual' OR reviewed_at_utc IS NOT NULL"
         )
         .query_scalar()
         .fetch_all(pool)
@@ -205,40 +204,6 @@ impl ContactsReader {
     /// Contacts whose name contains `q`, as the store's own search.
     pub async fn search(&self, q: &str, limit: u32) -> Result<Vec<ContactSummary>> {
         search_in(self.reader.pool(), q, limit).await
-    }
-
-    /// Every row of the `labels` table the contacts app kept before
-    /// labels moved to the Annotations app, which copies them once
-    /// (`datalib_annotations`'s `copy.rs`). Nothing writes the table now.
-    pub async fn label_rows(&self) -> Result<Vec<crate::schema::labels::LabelRow>> {
-        let rows = sql!(
-            "contacts_app.read.list_label_rows",
-            "SELECT subject, label, applies, decided_how, agent, reason, decided_at_utc, \
-                    reviewed_at_utc, tz_offset, confidence, run FROM labels \
-              ORDER BY subject, label"
-        )
-        .query()
-        .fetch_all(self.reader.pool())
-        .await
-        .context("read the contact labels")?;
-        rows.iter()
-            .map(|r| {
-                let how: String = r.try_get("decided_how")?;
-                Ok(crate::schema::labels::LabelRow {
-                    subject: r.try_get("subject")?,
-                    label: r.try_get("label")?,
-                    applies: r.try_get("applies")?,
-                    decided_how: crate::DecidedHow::parse(&how).unwrap_or(crate::DecidedHow::Agent),
-                    agent: r.try_get("agent")?,
-                    reason: r.try_get("reason")?,
-                    decided_at_utc: r.try_get("decided_at_utc")?,
-                    reviewed_at_utc: r.try_get("reviewed_at_utc")?,
-                    tz_offset: r.try_get("tz_offset")?,
-                    confidence: r.try_get("confidence")?,
-                    run: r.try_get("run")?,
-                })
-            })
-            .collect()
     }
 
     /// The commit this read is of: what a search over its answers is

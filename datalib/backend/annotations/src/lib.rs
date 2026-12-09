@@ -24,7 +24,6 @@ use strum::{EnumString, IntoStaticStr, VariantArray};
 
 use datalib_decided_how::DecidedHow;
 
-mod copy;
 pub mod read;
 pub mod rules;
 pub mod schema;
@@ -159,17 +158,17 @@ pub const MARK: &str = "\u{270a}";
 pub const BOOKMARKS: &str = "Bookmarks";
 const BOOKMARKS_ONCE: &str = "make the label Bookmarks";
 
-/// The uuid of the label a contact label became, minted from its text by
-/// the one rule (`docs/dev/entity_ids.md`): the uuid the Library tree gave
-/// a contact label before the move, so every link and pin naming it keeps
-/// working. A label made since gets a fresh uuid.
-pub fn contact_label_uuid(label: &str) -> String {
+/// The uuid of the label for `role`, minted from its name by the one rule
+/// (`docs/dev/entity_ids.md`), as the Library tree minted the contacts
+/// app's labels, so the label `real` keeps the uuid links and pins to it
+/// name. Any other label gets a fresh uuid.
+fn role_label_uuid(role: Role) -> String {
     datalib_id::Identity::mint(
         datalib_id::IdNamespace::Contacts,
         "datalib_contacts",
         None,
         "label",
-        label.to_string(),
+        role.as_str().to_string(),
         None,
     )
     .uuid
@@ -189,7 +188,10 @@ pub fn target_name(raw: &str) -> Option<String> {
 /// A label as a person or an agent may name it: trimmed, inner
 /// whitespace one space, at most 64 characters, no control characters.
 pub fn label_name(raw: &str) -> Option<String> {
-    datalib_contacts::labels::normalize_label(raw)
+    let label = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let ok =
+        !label.is_empty() && label.chars().count() <= 64 && !label.chars().any(char::is_control);
+    ok.then_some(label)
 }
 
 /// Why a change was refused: something the asker can fix.
@@ -317,14 +319,13 @@ pub struct Store {
 
 impl Store {
     /// Opens the store of `data_root` as its writer. The first open makes
-    /// the label for [`Role::Real`] and the label *Bookmarks*, and copies
-    /// the contacts app's labels (`copy.rs`).
+    /// the label for [`Role::Real`] and the label *Bookmarks*.
     pub async fn open(data_root: &Path) -> Result<Self> {
         let pool =
             doltlite_raw::open_curated(&store_path(data_root), DDL, StoreKind::Annotations, LADDER)
                 .await?;
         let store = Self { pool };
-        if let Err(e) = store.settle_first_open(data_root).await {
+        if let Err(e) = store.settle_first_open().await {
             store.pool.close().await;
             return Err(e);
         }
@@ -335,7 +336,7 @@ impl Store {
         self.pool.close().await;
     }
 
-    async fn settle_first_open(&self, data_root: &Path) -> Result<()> {
+    async fn settle_first_open(&self) -> Result<()> {
         let (now, tz) = now();
         let mut made = Vec::new();
         for role in Role::VARIANTS {
@@ -343,7 +344,7 @@ impl Store {
                 insert_label(
                     &self.pool,
                     &LabelRow {
-                        label_uuid: contact_label_uuid(role.as_str()),
+                        label_uuid: role_label_uuid(*role),
                         name: role.first_name().to_string(),
                         parent_uuid: None,
                         role: Some(*role),
@@ -377,7 +378,7 @@ impl Store {
             self.commit(&format!("annotations: make the label {}", made.join(", ")))
                 .await?;
         }
-        copy::from_contacts_once(&self.pool, data_root).await
+        Ok(())
     }
 
     async fn commit(&self, msg: &str) -> Result<()> {

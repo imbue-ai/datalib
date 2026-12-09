@@ -26,13 +26,13 @@ expression: dump
     {
       "key": "schema_hash",
       "tz_offset": "[redacted]",
-      "value": "77c601a1301ef46044a8528103ba5d7d130b3efbbcf47b41f79f211362a1b872",
+      "value": "6c799545d51d47121a84834274f3cce6c15f65b57372875ecd41479f30bae709",
       "written_at_utc": "[redacted]"
     },
     {
       "key": "schema_version",
       "tz_offset": "[redacted]",
-      "value": "0",
+      "value": "1",
       "written_at_utc": "[redacted]"
     },
     {
@@ -51,22 +51,22 @@ expression: dump
   "mutes": [
     {
       "agent": "tng-curator",
+      "decided_how": "agent",
       "muted_at_utc": "[redacted]",
-      "muted_how": "agent",
       "problem_uuid": "4a7fcf9d-734b-5848-8e07-f0cd6bcd7491",
       "tz_offset": "[redacted]"
     },
     {
       "agent": null,
+      "decided_how": "manual",
       "muted_at_utc": "[redacted]",
-      "muted_how": "manual",
       "problem_uuid": "1860e56d-3cbf-504d-ab0b-df061b1bfe4a",
       "tz_offset": "[redacted]"
     },
     {
       "agent": null,
+      "decided_how": "manual",
       "muted_at_utc": "[redacted]",
-      "muted_how": "manual",
       "problem_uuid": "6df47df9-b6ad-5372-942e-5db5e4d068bb",
       "tz_offset": "[redacted]"
     }

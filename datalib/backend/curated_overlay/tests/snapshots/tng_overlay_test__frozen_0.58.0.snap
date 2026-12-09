@@ -5,29 +5,9 @@ expression: named.apply(&overlay)
 {
   "annotations": {
     "Real": {
-      "in": 1,
-      "out": 1
-    },
-    "senior-staff": [
-      "beeper",
-      "discord",
-      "github",
-      "gitlab",
-      "google-calendar",
-      "google-drive",
-      "google-takeout",
-      "granola",
-      "linkedin",
-      "notion",
-      "signal",
-      "slack",
-      "slack-diff",
-      "sms-backup-restore",
-      "tng_contacts",
-      "tng_contacts-diff",
-      "tng_email",
-      "whatsapp"
-    ]
+      "in": 0,
+      "out": 0
+    }
   },
   "contacts": {
     "Beverly Crusher": {

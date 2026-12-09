@@ -43,7 +43,6 @@ pub fn store_path(data_root: &Path) -> PathBuf {
 
 pub mod add_people;
 pub mod drafts;
-pub mod labels;
 pub mod review;
 pub mod schema;
 
@@ -116,58 +115,20 @@ pub const LADDER: &[Migration] = &[
     },
     Migration {
         version: 4,
-        name: "a group is an ordinary contact, and its members carry its name as a label",
-        apply: |conn| Box::pin(groups_become_labels(conn)),
+        name: "a group is an ordinary contact",
+        apply: |conn| Box::pin(groups_become_contacts(conn)),
+    },
+    Migration {
+        version: 5,
+        name: "labels are the Annotations app's; a link's maker is its decided_how",
+        apply: |conn| Box::pin(drop_labels_and_name_decided_how(conn)),
     },
 ];
 
 /// Rung 4: a contact is anyone the person added, so a group is an
-/// ordinary contact, and what it grouped is a label: each member gets the
-/// group's name as a label, as the person's own, and `members` goes. A
-/// store last opened before `labels` existed has no members to carry (no
-/// route ever added one), and is refused if it has.
-async fn groups_become_labels(conn: &mut sqlx::SqliteConnection) -> Result<()> {
-    let has_labels: Option<i64> = sql!(
-        "contacts_app.migrate.has_labels",
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'labels'"
-    )
-    .query_scalar()
-    .fetch_optional(&mut *conn)
-    .await
-    .context("read whether the store has labels")?;
-    let members: Vec<(String, String, String, String)> = sql!(
-        "contacts_app.migrate.list_members",
-        "SELECT m.member_id, g.name, m.added_at_utc, m.tz_offset \
-           FROM members m JOIN contacts g ON g.contact_id = m.group_id \
-          ORDER BY m.member_id, g.name"
-    )
-    .query_as()
-    .fetch_all(&mut *conn)
-    .await
-    .context("read the group members")?;
-    if !members.is_empty() && has_labels.is_none() {
-        bail!("this contacts store has group members and no labels table to carry them in");
-    }
-    for (member, group, at, tz) in &members {
-        let Some(label) = labels::normalize_label(group) else {
-            bail!("the group {group:?} is no label: rename it, then open the store again");
-        };
-        let label = labels::spelled_as_held(conn, &label).await?;
-        sql!(
-            "contacts_app.migrate.label_a_member",
-            "INSERT OR IGNORE INTO labels (subject, label, applies, decided_how, decided_at_utc, \
-               reviewed_at_utc, tz_offset) VALUES (?, ?, 1, 'manual', ?, ?, ?)"
-        )
-        .query()
-        .bind(contact_subject(member))
-        .bind(&label)
-        .bind(at)
-        .bind(at)
-        .bind(tz)
-        .execute(&mut *conn)
-        .await
-        .context("label a group's member with the group")?;
-    }
+/// ordinary contact, and `members` goes. The labels this rung once gave
+/// each member went with the contacts store's `labels` table (rung 5).
+async fn groups_become_contacts(conn: &mut sqlx::SqliteConnection) -> Result<()> {
     for (stmt, what) in [
         (
             sql!("contacts_app.migrate.drop_members", "DROP TABLE members"),
@@ -184,6 +145,31 @@ async fn groups_become_labels(conn: &mut sqlx::SqliteConnection) -> Result<()> {
         stmt.query().execute(&mut *conn).await.context(what)?;
     }
     Ok(())
+}
+
+/// Rung 5: labels are the Annotations app's, so the contacts store's own
+/// `labels` table goes, and a link says who made it in `decided_how`, as
+/// every curated store does.
+async fn drop_labels_and_name_decided_how(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    for (stmt, what) in [
+        (
+            sql!(
+                "contacts_app.migrate.drop_labels_index",
+                "DROP INDEX IF EXISTS labels_by_label"
+            ),
+            "drop the labels' index",
+        ),
+        (
+            sql!(
+                "contacts_app.migrate.drop_labels",
+                "DROP TABLE IF EXISTS labels"
+            ),
+            "drop the labels",
+        ),
+    ] {
+        stmt.query().execute(&mut *conn).await.context(what)?;
+    }
+    doltlite_raw::rename_columns(conn, "handles", &[("linked_how", "decided_how")]).await
 }
 
 /// The `handles` table as rung 3 writes it, keyed `(handle, contact_id)`.
@@ -551,10 +537,10 @@ pub(crate) async fn search_in(
           WHERE merged_into IS NULL AND name LIKE ? ESCAPE '\\' AND NOT (agent IS NOT NULL \
             AND EXISTS (SELECT 1 FROM handles h INDEXED BY handles_by_contact \
                          WHERE h.contact_id = c.contact_id \
-                           AND h.linked_how = 'agent' AND h.reviewed_at_utc IS NULL) \
+                           AND h.decided_how = 'agent' AND h.reviewed_at_utc IS NULL) \
             AND NOT EXISTS (SELECT 1 FROM handles h INDEXED BY handles_by_contact \
                              WHERE h.contact_id = c.contact_id \
-                               AND (h.linked_how = 'manual' OR h.reviewed_at_utc IS NOT NULL))) \
+                               AND (h.decided_how = 'manual' OR h.reviewed_at_utc IS NOT NULL))) \
           ORDER BY name COLLATE NOCASE LIMIT ?"
     )
     .query()
@@ -764,7 +750,7 @@ impl Store {
         let links = sql!(
             "contacts_app.list_handles_of_contact",
             "SELECT handle, stopped_working_by, label FROM handles INDEXED BY handles_by_contact \
-              WHERE contact_id = ? AND (linked_how = 'manual' OR reviewed_at_utc IS NOT NULL) \
+              WHERE contact_id = ? AND (decided_how = 'manual' OR reviewed_at_utc IS NOT NULL) \
               ORDER BY stopped_working_by IS NOT NULL, handle"
         )
         .query()
@@ -801,7 +787,7 @@ impl Store {
         for h in sql!(
             "contacts_app.list_all_handles",
             "SELECT contact_id, handle, stopped_working_by, label FROM handles \
-              WHERE linked_how = 'manual' OR reviewed_at_utc IS NOT NULL \
+              WHERE decided_how = 'manual' OR reviewed_at_utc IS NOT NULL \
               ORDER BY contact_id, stopped_working_by IS NOT NULL, handle"
         )
         .query()
@@ -1226,10 +1212,10 @@ impl Store {
         .context("read where the survivor's fields end")?;
         for (sql, what) in [
             (
-                "INSERT OR IGNORE INTO handles (handle, contact_id, linked_how, linked_at_utc, \
+                "INSERT OR IGNORE INTO handles (handle, contact_id, decided_how, linked_at_utc, \
                    tz_offset, stopped_working_by, agent, reason, reviewed_at_utc, confidence, run, \
                    label, copied_from_source, copied_from_key) \
-                 SELECT handle, ?2, linked_how, linked_at_utc, tz_offset, stopped_working_by, \
+                 SELECT handle, ?2, decided_how, linked_at_utc, tz_offset, stopped_working_by, \
                    agent, reason, reviewed_at_utc, confidence, run, label, copied_from_source, \
                    copied_from_key FROM handles WHERE contact_id = ?1",
                 "move the links, the survivor's own winning",
@@ -1320,7 +1306,7 @@ async fn holders<'e>(
     sql!(
         "contacts_app.find_handle_holders",
         "SELECT h.contact_id FROM handles h JOIN contacts c USING (contact_id) \
-          WHERE h.handle = ? AND (h.linked_how = 'manual' OR h.reviewed_at_utc IS NOT NULL) \
+          WHERE h.handle = ? AND (h.decided_how = 'manual' OR h.reviewed_at_utc IS NOT NULL) \
           ORDER BY c.name COLLATE NOCASE, h.contact_id"
     )
     .query_scalar()
@@ -1362,7 +1348,7 @@ async fn settle_suggestions(
     let suggested: Vec<String> = sql!(
         "contacts_app.list_suggested_for_handle",
         "SELECT contact_id FROM handles \
-          WHERE handle = ? AND linked_how = 'agent' AND reviewed_at_utc IS NULL"
+          WHERE handle = ? AND decided_how = 'agent' AND reviewed_at_utc IS NULL"
     )
     .query_scalar()
     .bind(h.as_str())
@@ -1553,7 +1539,7 @@ async fn insert_handle(
     let row = HandleRow {
         handle: h.as_str().to_string(),
         contact_id: contact_id.to_string(),
-        linked_how: by.how(),
+        decided_how: by.how(),
         linked_at_utc: now.to_string(),
         tz_offset: tz.to_string(),
         stopped_working_by: None,
@@ -1570,7 +1556,7 @@ async fn insert_handle(
     // upsert for.
     sql!(
         "contacts_app.insert_handle",
-        "INSERT OR REPLACE INTO handles (handle, contact_id, linked_how, linked_at_utc, \
+        "INSERT OR REPLACE INTO handles (handle, contact_id, decided_how, linked_at_utc, \
            tz_offset, stopped_working_by, agent, reason, reviewed_at_utc, confidence, run, \
            label, copied_from_source, copied_from_key) \
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
@@ -1578,7 +1564,7 @@ async fn insert_handle(
     .query()
     .bind(&row.handle)
     .bind(&row.contact_id)
-    .bind(row.linked_how.as_str())
+    .bind(row.decided_how.as_str())
     .bind(&row.linked_at_utc)
     .bind(&row.tz_offset)
     .bind(&row.stopped_working_by)
@@ -1605,10 +1591,10 @@ async fn listed_rows_in(pool: &SqlitePool) -> Result<Vec<sqlx::sqlite::SqliteRow
            FROM contacts c WHERE merged_into IS NULL AND NOT (agent IS NOT NULL \
             AND EXISTS (SELECT 1 FROM handles h INDEXED BY handles_by_contact \
                          WHERE h.contact_id = c.contact_id \
-                           AND h.linked_how = 'agent' AND h.reviewed_at_utc IS NULL) \
+                           AND h.decided_how = 'agent' AND h.reviewed_at_utc IS NULL) \
             AND NOT EXISTS (SELECT 1 FROM handles h INDEXED BY handles_by_contact \
                              WHERE h.contact_id = c.contact_id \
-                               AND (h.linked_how = 'manual' OR h.reviewed_at_utc IS NOT NULL))) \
+                               AND (h.decided_how = 'manual' OR h.reviewed_at_utc IS NOT NULL))) \
           ORDER BY name COLLATE NOCASE, contact_id"
     )
     .query()
@@ -1823,7 +1809,7 @@ mod tests {
         let picard = store.create("Jean-Luc Picard", &[]).await.unwrap();
         for old in ["email:mailto:picard@enterprise.org", "tel:+1123456"] {
             test_sql!(
-                "INSERT INTO handles (handle, contact_id, linked_how, linked_at_utc, tz_offset) \
+                "INSERT INTO handles (handle, contact_id, decided_how, linked_at_utc, tz_offset) \
                  VALUES (?, ?, 'manual', '2364-03-01T09:00:00.000000Z', '+00:00')"
             )
             .query()
@@ -1883,7 +1869,7 @@ mod tests {
             .unwrap();
         let hidden = "email:riker\u{202E}@enterprise.org";
         test_sql!(
-            "INSERT INTO handles (handle, contact_id, linked_how, linked_at_utc, tz_offset) \
+            "INSERT INTO handles (handle, contact_id, decided_how, linked_at_utc, tz_offset) \
              VALUES (?, ?, 'manual', '2364-03-01T09:00:00.000000Z', '+00:00')"
         )
         .query()
@@ -2036,7 +2022,9 @@ mod tests {
     async fn back_to_tables_before_rung_4(pool: &SqlitePool) {
         for sql in [
             test_sql!("ALTER TABLE contacts ADD COLUMN kind TEXT NOT NULL DEFAULT 'person'"),
+            test_sql!("ALTER TABLE handles RENAME COLUMN decided_how TO linked_how"),
             Sql::dynamic(test_sql_id!(), MEMBERS_BEFORE_RUNG_4),
+            Sql::dynamic(test_sql_id!(), LABELS_BEFORE_RUNG_5),
         ] {
             sql.query().execute(pool).await.unwrap();
         }
@@ -2064,14 +2052,52 @@ mod tests {
     PRIMARY KEY (group_id, member_id)
 )";
 
+    /// `handles` and `labels` as every rung before 5 left them: a link
+    /// said who made it in `linked_how`, and the store kept labels.
+    const HANDLES_BEFORE_RUNG_5: &str = "CREATE TABLE IF NOT EXISTS handles (
+    handle TEXT NOT NULL,
+    contact_id TEXT NOT NULL,
+    linked_how TEXT NOT NULL,
+    linked_at_utc TEXT NOT NULL,
+    tz_offset TEXT NOT NULL,
+    stopped_working_by TEXT,
+    agent TEXT,
+    reason TEXT,
+    reviewed_at_utc TEXT,
+    confidence REAL,
+    run TEXT,
+    label TEXT,
+    copied_from_source TEXT,
+    copied_from_key TEXT,
+    PRIMARY KEY (handle, contact_id)
+)";
+    const LABELS_BEFORE_RUNG_5: &str = "CREATE TABLE IF NOT EXISTS labels (
+    subject TEXT NOT NULL,
+    label TEXT NOT NULL,
+    applies INTEGER NOT NULL,
+    decided_how TEXT NOT NULL,
+    agent TEXT,
+    reason TEXT,
+    decided_at_utc TEXT NOT NULL,
+    reviewed_at_utc TEXT,
+    tz_offset TEXT NOT NULL,
+    confidence REAL,
+    run TEXT,
+    PRIMARY KEY (subject, label)
+)";
+
     /// This build's tables as they were before rung `rung`, which is 3 or
     /// 4.
     fn ddl_before(rung: u32) -> Vec<&'static str> {
         let mut out: Vec<&str> = DDL
             .iter()
             .map(|d| {
-                if rung == 3 && d.starts_with("CREATE TABLE IF NOT EXISTS handles ") {
-                    HANDLES_BEFORE_RUNG_3
+                if d.starts_with("CREATE TABLE IF NOT EXISTS handles ") {
+                    if rung == 3 {
+                        HANDLES_BEFORE_RUNG_3
+                    } else {
+                        HANDLES_BEFORE_RUNG_5
+                    }
                 } else if d.starts_with("CREATE TABLE IF NOT EXISTS contacts ") {
                     CONTACTS_BEFORE_RUNG_4
                 } else {
@@ -2080,6 +2106,7 @@ mod tests {
             })
             .collect();
         out.insert(1, MEMBERS_BEFORE_RUNG_4);
+        out.insert(2, LABELS_BEFORE_RUNG_5);
         out
     }
 
@@ -2117,14 +2144,25 @@ mod tests {
         decided_at_utc, reviewed_at_utc, tz_offset) VALUES ('contact:troi', 'away team', 1, \
         'manual', '2364-03-01T09:00:00Z', '2364-03-01T09:00:00Z', '+00:00')";
 
-    /// Rung 4: a group is an ordinary contact, and its members carry its
-    /// name as a label of their own, in the spelling a label of that name
-    /// already has ("away team" for the group "Away team"), which a member
-    /// that had it already keeps as it was; `members` goes.
+    const TROI_LINKED_BY_AN_AGENT: &str = "INSERT INTO handles (handle, contact_id, \
+        linked_how, linked_at_utc, tz_offset, agent) VALUES ('email:troi@enterprise.org', \
+        'troi', 'agent', '2364-03-01T09:00:00Z', '+00:00', 'claude-test')";
+
+    /// Rung 4: a group is an ordinary contact and `members` goes. Rung 5:
+    /// the store's own labels go, and a link's maker is in `decided_how`.
     #[tokio::test]
-    async fn rung_4_makes_a_group_a_contact_and_its_members_a_label() {
+    async fn rungs_4_and_5_make_a_group_a_contact_and_drop_the_labels() {
         let dir = tempfile::tempdir().unwrap();
-        let path = store_at_rung_3(dir.path(), &[AWAY_TEAM, AWAY_MEMBERS, TROI_IS_CREW]).await;
+        let path = store_at_rung_3(
+            dir.path(),
+            &[
+                AWAY_TEAM,
+                AWAY_MEMBERS,
+                TROI_IS_CREW,
+                TROI_LINKED_BY_AN_AGENT,
+            ],
+        )
+        .await;
         let store = Store::open(&path).await.unwrap();
         let names: Vec<String> = store
             .list()
@@ -2141,28 +2179,21 @@ mod tests {
                 "Will Riker Person"
             ]
         );
-        let labels: Vec<String> = test_sql!(
-            "SELECT subject || ' ' || label || ' ' || decided_how || ' ' || decided_at_utc \
-               FROM labels ORDER BY 1"
+        let tables: Vec<String> = test_sql!(
+            "SELECT name FROM sqlite_master WHERE name IN ('members', 'labels', 'labels_by_label')"
         )
         .query_scalar()
         .fetch_all(&store.pool)
         .await
         .unwrap();
-        assert_eq!(
-            labels,
-            [
-                "contact:riker away team manual 2364-03-02T09:00:00Z",
-                "contact:troi away team manual 2364-03-01T09:00:00Z",
-            ]
-        );
-        let tables: Vec<String> =
-            test_sql!("SELECT name FROM sqlite_master WHERE name = 'members'")
+        assert!(tables.is_empty(), "members and labels are gone: {tables:?}");
+        let links: Vec<String> =
+            test_sql!("SELECT handle || ' ' || decided_how || ' ' || agent FROM handles")
                 .query_scalar()
                 .fetch_all(&store.pool)
                 .await
                 .unwrap();
-        assert!(tables.is_empty(), "members is gone");
+        assert_eq!(links, ["email:troi@enterprise.org agent claude-test"]);
         store.close().await;
     }
 

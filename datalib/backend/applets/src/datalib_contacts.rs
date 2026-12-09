@@ -945,7 +945,7 @@ mod tests {
         assert_eq!(got["linked"], 1, "{got}");
         let (_, review) = call(&app, "GET", "/review/items", json!(null)).await;
         let link = &review["items"][0]["links"][0];
-        assert_eq!(link["linked_how"], "agent", "{review}");
+        assert_eq!(link["decided_how"], "agent", "{review}");
         assert_eq!(link["agent"], "claude-test", "{review}");
         assert_eq!(link["reviewed_at_utc"], json!(null), "{review}");
 

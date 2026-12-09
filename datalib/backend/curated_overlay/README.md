@@ -77,8 +77,7 @@ Both go through this crate, in this order:
    It answers with the sources each contact, handle, label, rating,
    thumb, comment and `from:` reaches, each mute's problem and what each
    link names. The TNG test snapshots it for the made stores
-   (`overlay.snap`) and for each frozen set (`frozen_<X.Y.Z>.snap`, which
-   shows, say, 0.58.0's contact labels found as Annotations labels), with
+   (`overlay.snap`) and for each frozen set (`frozen_<X.Y.Z>.snap`), with
    a dump of each made store and the Library tree as the app opens it
    (`library_tree.snap`, `datalib-applet tree`); the bake snapshots the
    same, its tree counted.
@@ -97,7 +96,7 @@ The bake keeps one set, its own, and carries it forward:
 **`changed_by_this_build`** names each store whose rows or shape this
 build changed, leaving out the line naming the build that opened it,
 and each store this build made that is not checked in (an app's first
-open copying from another's store). The bake writes each back over the
+open of a store the set does not hold). The bake writes each back over the
 checked-in file, or beside the others when there is none, as it writes the
 config's upgrade back over `dag.toml`, so the next bake starts from it.
 

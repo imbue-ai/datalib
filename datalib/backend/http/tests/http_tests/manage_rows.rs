@@ -595,7 +595,7 @@ async fn problem_counts_are_the_index_rows_less_the_muted_ones() {
         &store,
         datalib_problem_mutes::DDL,
         datalib_store_meta::StoreKind::ProblemMutes,
-        &[],
+        datalib_problem_mutes::LADDER,
     )
     .await
     .unwrap();

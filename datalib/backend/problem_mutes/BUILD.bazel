@@ -19,6 +19,7 @@ rust_library(
         "//datalib/backend/runtime:datalib_runtime",
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/step_problems:datalib_step_problems",
+        "//datalib/backend/store_meta:datalib_store_meta",
         # For the `BulkUpsertable` impl `PortableTable` generates.
         "//datalib/backend/table:datalib_table",
         "//datalib/backend/time:datalib_time",

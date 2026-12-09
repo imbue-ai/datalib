@@ -8,7 +8,6 @@ rust_library(
     srcs = [
         "src/add_people.rs",
         "src/drafts.rs",
-        "src/labels.rs",
         "src/lib.rs",
         "src/read.rs",
         "src/review.rs",
