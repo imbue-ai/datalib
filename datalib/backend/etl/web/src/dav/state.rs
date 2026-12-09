@@ -103,7 +103,8 @@ pub async fn list(
 pub async fn resources(pool: &SqlitePool, collection: &str) -> Result<Vec<Resource>> {
     let rows: Vec<(String, Option<String>)> = sql!(
         "etl.web.dav.list_resources_of_collection",
-        "SELECT href, etag FROM dav_resources WHERE collection = ? ORDER BY href"
+        "SELECT href, etag FROM dav_resources INDEXED BY dav_resources_by_collection \
+         WHERE collection = ? ORDER BY href"
     )
     .query_as()
     .bind(collection)
@@ -168,16 +169,19 @@ pub async fn delete_collection(tx: &mut Transaction<'_, Sqlite>, collection: &st
             "etl.web.forget_collection.delete_problems",
             "DELETE FROM problems INDEXED BY problems_by_scope \
          WHERE scope_kind = ? AND scope_key IN \
-         (SELECT 'dav_resources:' || id FROM dav_resources WHERE collection = ?)"
+         (SELECT 'dav_resources:' || id FROM dav_resources \
+           INDEXED BY dav_resources_by_collection WHERE collection = ?)"
         ),
         sql!(
             "etl.web.forget_collection.delete_dav_resources_bookkeeping",
             "DELETE FROM dav_resources_bookkeeping WHERE id IN \
-         (SELECT id FROM dav_resources WHERE collection = ?)"
+         (SELECT id FROM dav_resources INDEXED BY dav_resources_by_collection \
+           WHERE collection = ?)"
         ),
         sql!(
             "etl.web.forget_collection.delete_dav_resources",
-            "DELETE FROM dav_resources WHERE collection = ?"
+            "DELETE FROM dav_resources INDEXED BY dav_resources_by_collection \
+             WHERE collection = ?"
         ),
         sql!(
             "etl.web.forget_collection.delete_dav_unconfirmed",
@@ -212,7 +216,8 @@ pub async fn begin_whole(tx: &mut Transaction<'_, Sqlite>, collection: &str) -> 
     sql!(
         "etl.web.dav.insert_unconfirmed_from_listed",
         "INSERT OR IGNORE INTO dav_unconfirmed (collection, href) \
-         SELECT collection, href FROM dav_resources WHERE collection = ?"
+         SELECT collection, href FROM dav_resources INDEXED BY dav_resources_by_collection \
+         WHERE collection = ?"
     )
     .query()
     .bind(collection)
@@ -400,7 +405,9 @@ pub async fn adopt(
             "DELETE FROM problems WHERE instr(scope_key, ?) = 1"
         )
         .query()
-        .bind(datalib_etl::download_problems::record_key(table, ""))
+        .bind(datalib_etl::download_problems::ProblemKey::records_of(
+            table,
+        ))
         .execute(&mut *conn)
         .await?;
     }

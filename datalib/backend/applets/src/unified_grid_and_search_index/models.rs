@@ -1,6 +1,7 @@
 //! Whether the pinned embedding model is in place for a search by meaning.
 //! The query embedder asks here before it loads the model, and loads
-//! nothing until it is verified.
+//! nothing until it is verified. The applet never downloads it: the runner
+//! does, before the first `embed` that makes vectors to search.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
@@ -14,7 +15,7 @@ use datalib_runtime::models::EMBED_MODELS;
 pub(super) trait VerifiedModels: Send + Sync {
     /// The directory holding the verified models, waiting until
     /// `deadline` at most. An error, a [`ModelsNotReady`] when they are
-    /// still being fetched or could not be, fails the query.
+    /// still being verified or are not there, fails the query.
     fn dir(&self, deadline: Instant) -> Result<PathBuf>;
 }
 
@@ -64,8 +65,8 @@ impl ModelGate {
         }))
     }
 
-    /// Verifies, and on a cold cache fetches, the embedding model on a
-    /// thread of its own: a 300 MB download kept off the request path.
+    /// Verifies the embedding model on a thread of its own: the first
+    /// hash of 300 MB, kept off the request path.
     pub(super) fn warm(&self) {
         if self.claim() {
             let inner = self.0.clone();
@@ -119,8 +120,8 @@ impl VerifiedModels for ModelGate {
             let inner = self.0.clone();
             std::thread::spawn(move || inner.provision());
         }
-        if let Some(e) = failed {
-            return Err(ModelsNotReady(failed_because(&e)).into());
+        if let Some(why) = failed {
+            return Err(ModelsNotReady(why).into());
         }
         let state = self.0.lock();
         let (state, _) = self
@@ -135,21 +136,31 @@ impl VerifiedModels for ModelGate {
         let why = match &*state {
             State::Verified(dir) => return Ok(dir.clone()),
             State::Idle => "there is no search index to embed for yet".to_string(),
-            State::Provisioning => "the search model is still being fetched and verified (about \
-                 300 MB the first time); searching by meaning starts once it is in place, and \
-                 searching by words works now"
+            State::Provisioning => "the search model is still being verified (a hash of about \
+                 300 MB, once); searching by meaning starts once it is, and searching by words \
+                 works now"
                 .to_string(),
-            State::Failed(e) => failed_because(e),
+            State::Failed(why) => why.clone(),
         };
         Err(ModelsNotReady(why).into())
     }
 }
 
-fn failed_because(e: &str) -> String {
-    format!(
-        "the search model could not be put in place, so nothing searches by meaning: {e}. \
-         The next search tries again; `datalib-step pull-models` fetches it by hand"
-    )
+/// What a search by meaning says when the model could not be read.
+fn not_ready_because(e: &anyhow::Error) -> String {
+    match e.downcast_ref::<datalib_embedding_models::NotInPlace>() {
+        Some(not) => format!(
+            "the search model is not on this machine yet ({} in {}). The next sync of a source \
+             searched by meaning downloads it, and `datalib-step pull-models` downloads it by \
+             hand; searching by words works now",
+            not.files.join(", "),
+            not.dir.display()
+        ),
+        None => format!(
+            "the search model could not be read, so nothing searches by meaning: {e:#}. The \
+             next search tries again"
+        ),
+    }
 }
 
 impl Inner {
@@ -167,47 +178,22 @@ impl Inner {
             tracing::info!("no grid index yet; nothing searches by meaning until the first sync");
             return self.set(State::Idle);
         }
-        let embedded = self
+        let found = self
             .models_dir
             .clone()
             .map_err(anyhow::Error::msg)
-            .and_then(|dir| ensure(&dir, EMBED_MODELS).map(|missing| (dir, missing)))
-            .and_then(|(dir, missing)| {
-                anyhow::ensure!(
-                    missing.is_empty(),
-                    "{} is not in {} and fetching is switched off ({})",
-                    missing.join(", "),
-                    dir.display(),
-                    datalib_embedding_models::NO_FETCH_ENV
-                );
-                Ok(dir)
-            });
-        match embedded {
+            .and_then(|dir| datalib_embedding_models::find(&dir, EMBED_MODELS).map(|_| dir));
+        match found {
             Ok(dir) => self.set(State::Verified(dir)),
             Err(e) => {
-                tracing::error!(
+                tracing::warn!(
                     error = %format!("{e:#}"),
-                    "could not provision the embedding model; nothing searches by meaning until it is in place"
+                    "the embedding model is not in place; nothing searches by meaning until it is"
                 );
-                self.set(State::Failed(format!("{e:#}")));
+                self.set(State::Failed(not_ready_because(&e)));
             }
         }
     }
-}
-
-/// Verifies `models` in `dir`, fetching what is not there if fetching is
-/// on, and answers the ones still not there.
-fn ensure<'a>(
-    dir: &Path,
-    models: &[datalib_runtime::models::PinnedModel<'a>],
-) -> Result<Vec<&'a str>> {
-    let outcomes = datalib_embedding_models::ensure_models(
-        datalib_embedding_models::HUGGINGFACE,
-        dir,
-        models,
-        datalib_embedding_models::Fetch::from_env(),
-    )?;
-    Ok(datalib_embedding_models::missing(models, &outcomes))
 }
 
 #[cfg(test)]
@@ -225,14 +211,14 @@ mod tests {
         format!("{err:#}")
     }
 
-    /// A search while the models are still downloading must not load an
-    /// unverified copy: until they are verified the gate answers no
+    /// A search while the models are still being verified must not load
+    /// an unverified copy: until they are verified the gate answers no
     /// directory at all.
     #[test]
     fn no_directory_while_the_models_are_being_provisioned() {
         let gate = ModelGate::new(Path::new("/nonexistent"), Ok("/nonexistent/models".into()));
         *gate.0.lock() = State::Provisioning;
-        assert!(not_ready(&gate).contains("still being fetched"));
+        assert!(not_ready(&gate).contains("still being verified"));
     }
 
     #[test]
@@ -256,6 +242,29 @@ mod tests {
         std::thread::spawn(move || inner.set(State::Verified("/models".into())));
         let dir = gate.dir(Instant::now() + Duration::from_secs(30)).unwrap();
         assert_eq!(dir, Path::new("/models"));
+    }
+
+    /// A root with a search index but no model in the models folder, as a
+    /// library copied from another machine is: the gate downloads
+    /// nothing, and a search by meaning says the next sync downloads it.
+    #[test]
+    fn a_missing_model_is_not_downloaded_and_a_search_says_who_will() {
+        let root = tempfile::tempdir().unwrap();
+        let index = datalib_runtime::layout::grid_index_db(root.path());
+        std::fs::create_dir_all(index.parent().unwrap()).unwrap();
+        std::fs::write(&index, b"").unwrap();
+        let models = root.path().join("models");
+        let gate = ModelGate::new(root.path(), Ok(models.clone()));
+        gate.provision_now();
+        let why = not_ready(&gate);
+        assert!(why.contains("not on this machine yet"), "{why}");
+        assert!(why.contains("next sync"), "{why}");
+        assert!(why.contains(EMBED_MODELS[0].file), "{why}");
+        assert!(
+            !models.exists(),
+            "nothing written into {}",
+            models.display()
+        );
     }
 
     /// With nowhere to keep the models (no `HOME`, as under a Bazel

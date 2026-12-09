@@ -685,8 +685,9 @@ async fn nonsense_finds_little_rather_than_everything() {
     );
 }
 
-/// The first launch downloads the embedding model, and a search then must
-/// not lose its word matches to it, nor hide why meaning is missing.
+/// Until the first sync of a source searched by meaning downloads the
+/// embedding model, a search must not lose its word matches to it, nor
+/// hide why meaning is missing.
 #[tokio::test]
 async fn a_search_keeps_its_words_when_meaning_cannot_answer_and_says_so() {
     let root = fixture_root();

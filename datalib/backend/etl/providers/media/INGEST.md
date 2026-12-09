@@ -416,7 +416,8 @@ except a file it did not try: one under an entry its walk could not
 read, or declined as a cloud placeholder, keeps its row. A row's
 `_bookkeeping` sidecar is stamped the first time a scan writes the row
 and left alone after, so scanning an unchanged tree again commits
-nothing (`a_second_scan_of_an_unchanged_tree_commits_nothing`).
+only the run's `sync_runs` row
+(`a_second_scan_of_an_unchanged_tree_commits_only_its_run`).
 
 Reconciliation is a **set difference, not a timestamp sweep**. The
 simpler `DELETE … WHERE last_seen_at <> <this run>` looks equivalent and

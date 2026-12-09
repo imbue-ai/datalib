@@ -597,7 +597,8 @@ impl RawDb {
         let rows: Vec<(String, Option<String>, Option<i64>)> = sql!(
             "slack.list_threads_of_channel",
             "SELECT id, json_extract(payload, '$.latest_reply'), \
-                    json_extract(payload, '$.reply_count') FROM messages \
+                    json_extract(payload, '$.reply_count') \
+             FROM messages INDEXED BY messages_by_channel_ts \
              WHERE channel_id = ? AND is_thread_root = 1 \
                AND (json_extract(payload, '$.reply_count') > 0 \
                     OR EXISTS (SELECT 1 FROM threads_bookkeeping b WHERE b.id = messages.id)) \

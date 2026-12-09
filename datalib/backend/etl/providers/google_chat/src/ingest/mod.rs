@@ -24,7 +24,6 @@ use std::sync::Mutex;
 
 use anyhow::Result;
 use datalib_etl::download_problems::RunProblem;
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::raw_store::{Batch, Sealer};
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl_google_chat_config::{
@@ -610,7 +609,6 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
 
 async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
     let db = opts.db.clone();
-    let run = DownloadRun::start(&found, db.pool(), &serde_json::to_value(&opts.sync)?).await?;
     let floor = match &opts.sync.since {
         Some(since) => {
             let at = datalib_time::TimeBound::absolute(since, &opts.now)?;
@@ -636,7 +634,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
     s.requests = ctx.requests.load(Ordering::Relaxed);
     s.files = ctx.downloaded.load(Ordering::Relaxed);
     let result = ctx.writes.finish_or_roll_back(result).await;
-    run.summarize(&s);
+    found.summarize_run(&s);
     result.map(|()| s)
 }
 

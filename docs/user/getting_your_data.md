@@ -887,8 +887,6 @@ conversation it predates.
   fingerprints are kept, and a run that finds them the same skips it.
   To have it read again, change the file (or point `path` at a new
   export).
-- **With only an `export` table, there are no `sync_runs` rows.** This
-  is Datalib's implementation.
 
 ### Reading the copy
 
@@ -1052,7 +1050,7 @@ drops it from the store.
   raw store keeps all of it. The render step's `max_project_doc_bytes`
   (128 KiB unless set) changes the cut, and a re-render backfills.
 - **With the `export` method, the copy has no attachment bytes, no
-  organization names, no Cowork tasks, and no `sync_runs` rows.** The
+  organization names and no Cowork tasks.** The
   export holds JSON only, and names no organization. The cause is the
   export format. Switching to `api` fills them in for each conversation
   the API fetches again.

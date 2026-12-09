@@ -307,8 +307,8 @@ impl RunProblem {
         )
     }
 
-    pub fn key(&self) -> String {
-        format!("{}{}", self.kind.key_prefix(), self.name)
+    pub fn key(&self) -> ProblemKey {
+        ProblemKey(format!("{}{}", self.kind.key_prefix(), self.name))
     }
 }
 
@@ -335,17 +335,38 @@ pub struct RecordProblem {
     pub severity: datalib_problems::Severity,
 }
 
-/// The `scope_key` of a problem about one record, whoever reports it:
-/// the raw table and the record's id in it, `<table>:<id>`.
-pub fn record_key(table: &str, id: &str) -> String {
-    format!("{table}:{id}")
+/// The `scope_key` of a problem a download writes. Only this module makes
+/// one, so a raw store's problems are keyed in the few shapes it spells:
+/// a record's is `<table>:<id>` ([`ProblemKey::record`]), whoever reports it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ProblemKey(String);
+
+impl ProblemKey {
+    pub fn record(table: &str, id: &str) -> Self {
+        Self(format!("{table}:{id}"))
+    }
+
+    /// The start every [`ProblemKey::record`] key of `table` shares.
+    pub fn records_of(table: &str) -> String {
+        format!("{table}:")
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for ProblemKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
 }
 
 /// Delete the fetch problem keyed `key`, returning it so the row that
 /// replaces it can keep its stamps ([`write_fetch_problem`]).
 pub async fn take_fetch_problem(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    key: &str,
+    key: &ProblemKey,
 ) -> anyhow::Result<Option<datalib_problems::ProblemRow>> {
     use anyhow::Context as _;
     use datalib_problems::{ProblemRow, ScopeKind, Stage};
@@ -356,7 +377,7 @@ pub async fn take_fetch_problem(
     )
     .query()
     .bind(ScopeKind::Entity.as_str())
-    .bind(key)
+    .bind(key.as_str())
     .bind(Stage::Fetch.as_str())
     .fetch_optional(&mut **tx)
     .await
@@ -370,7 +391,7 @@ pub async fn take_fetch_problem(
     )
     .query()
     .bind(ScopeKind::Entity.as_str())
-    .bind(key)
+    .bind(key.as_str())
     .bind(Stage::Fetch.as_str())
     .execute(&mut **tx)
     .await
@@ -382,7 +403,7 @@ pub async fn take_fetch_problem(
 /// [`take_fetch_problem`] took from under it.
 pub async fn write_fetch_problem(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    key: &str,
+    key: &ProblemKey,
     (outcome, problem): (datalib_problems::Outcome, datalib_problems::Problem),
     earlier: Option<&datalib_problems::ProblemRow>,
     now: &datalib_time::IsoOffsetTimestamp,
@@ -394,7 +415,7 @@ pub async fn write_fetch_problem(
     let row = ProblemRow::new(
         datalib_problems::step_source(),
         Stage::Fetch,
-        Scope::Entity(key),
+        Scope::Entity(key.as_str()),
         None,
         outcome,
         problem,
@@ -415,6 +436,58 @@ pub async fn write_fetch_problem(
         datalib_problems::note_recorded([&row]);
     }
     Ok(())
+}
+
+/// The ids of `table`'s records that have a fetch problem.
+pub async fn ids_with_fetch_problems(
+    conn: &mut sqlx::SqliteConnection,
+    table: &str,
+) -> anyhow::Result<Vec<String>> {
+    use anyhow::Context as _;
+    use datalib_problems::{ScopeKind, Stage};
+    let prefix = ProblemKey::records_of(table);
+    let end = crate::key_range::prefix_end(&prefix).context("a prefix with an end")?;
+    let keys: Vec<String> = sql!(
+        "etl.download_problems.list_fetch_problems_of_table",
+        "SELECT scope_key FROM problems INDEXED BY problems_by_scope \
+         WHERE scope_kind = ? AND scope_key >= ? AND scope_key < ? AND stage = ?"
+    )
+    .query_scalar()
+    .bind(ScopeKind::Entity.as_str())
+    .bind(&prefix)
+    .bind(&end)
+    .bind(Stage::Fetch.as_str())
+    .fetch_all(conn)
+    .await
+    .with_context(|| format!("list the fetch problems of {table}"))?;
+    Ok(keys
+        .into_iter()
+        .map(|k| k[prefix.len()..].to_string())
+        .collect())
+}
+
+/// Delete every problem about the records `ids` of `table`, as when the
+/// records themselves go. Returns how many rows went.
+pub async fn delete_record_problems(
+    conn: &mut sqlx::SqliteConnection,
+    table: &str,
+    ids: &[String],
+) -> anyhow::Result<u64> {
+    use anyhow::Context as _;
+    let keys: Vec<ProblemKey> = ids.iter().map(|id| ProblemKey::record(table, id)).collect();
+    let keys: Vec<&str> = keys.iter().map(ProblemKey::as_str).collect();
+    let done = sql!(
+        "etl.download_problems.delete_problems_of_records",
+        "DELETE FROM problems INDEXED BY problems_by_scope \
+         WHERE scope_kind = ? AND scope_key IN (SELECT value FROM json_each(?))"
+    )
+    .query()
+    .bind(datalib_problems::ScopeKind::Entity.as_str())
+    .bind(serde_json::to_string(&keys)?)
+    .execute(conn)
+    .await
+    .with_context(|| format!("delete the problems of {} {table} records", ids.len()))?;
+    Ok(done.rows_affected())
 }
 
 /// What became of a record a download did not get: still in the mirror
@@ -448,8 +521,8 @@ impl RecordProblem {
         }
     }
 
-    fn key(&self) -> String {
-        record_key(&self.table, &self.id)
+    fn key(&self) -> ProblemKey {
+        ProblemKey::record(&self.table, &self.id)
     }
 }
 
@@ -479,7 +552,11 @@ pub struct SilentEntry {
 const SILENT_PREFIX: &str = "silent:";
 
 /// One row to write: its sweep key, what became of the thing, and why.
-pub(crate) type Row = (String, datalib_problems::Outcome, datalib_problems::Problem);
+pub(crate) type Row = (
+    ProblemKey,
+    datalib_problems::Outcome,
+    datalib_problems::Problem,
+);
 
 pub(crate) fn config_rows(problems: &[DownloadProblem]) -> Vec<Row> {
     use datalib_problems::{Outcome, Problem, Reason, Severity};
@@ -492,7 +569,7 @@ pub(crate) fn config_rows(problems: &[DownloadProblem]) -> Vec<Row> {
                 ProblemReason::Ignored => (Reason::Ignored, Outcome::Ok),
             };
             (
-                format!("{CONFIG_PREFIX}{}:{}", p.setting, p.value),
+                ProblemKey(format!("{CONFIG_PREFIX}{}:{}", p.setting, p.value)),
                 outcome,
                 Problem::explained(reason, Some(p.setting.clone()), &p.detail)
                     .severity(Severity::Warning),
@@ -533,17 +610,13 @@ pub(crate) fn record_rows(problems: &[RecordProblem]) -> Vec<Row> {
         .collect()
 }
 
-pub(crate) fn record_prefix(table: &str) -> String {
-    record_key(table, "")
-}
-
 pub(crate) fn skipped_rows(part: &str, skipped: &[SkippedRecord]) -> Vec<Row> {
     skipped
         .iter()
         .map(|s| {
             let hash = blake3::hash(s.entry.as_bytes()).to_hex();
             (
-                format!("{}{}", skipped_prefix(part), &hash[..16]),
+                ProblemKey(format!("{}{}", skipped_prefix(part), &hash[..16])),
                 datalib_problems::Outcome::Dropped,
                 s.problem.clone(),
             )
@@ -561,7 +634,7 @@ pub(crate) fn silent_rows(silent: &[SilentEntry]) -> Vec<Row> {
         .iter()
         .map(|s| {
             (
-                format!("{SILENT_PREFIX}{}", s.name),
+                ProblemKey(format!("{SILENT_PREFIX}{}", s.name)),
                 Outcome::Ok,
                 Problem::explained(Reason::Silent, None, &s.detail).severity(Severity::Warning),
             )
@@ -722,13 +795,13 @@ pub(crate) async fn apply(
         let row = ProblemRow::new(
             datalib_problems::step_source(),
             Stage::Fetch,
-            Scope::Entity(key),
+            Scope::Entity(key.as_str()),
             None,
             *outcome,
             problem.clone(),
             None,
         )
-        .stamped(earlier.get(key), &now, Some(&tz_offset));
+        .stamped(earlier.get(key.as_str()), &now, Some(&tz_offset));
         let sql = Sql::dynamic(
             sql_id!("etl.download_problems.insert_problem"),
             crate::bulk::insert_sql::<ProblemRow>(),
@@ -739,7 +812,7 @@ pub(crate) async fn apply(
             .execute(&mut *tx)
             .await
             .with_context(|| format!("record {key}"))?;
-        if row.is_news(earlier.get(key)) {
+        if row.is_news(earlier.get(key.as_str())) {
             news.push(row);
         }
     }
@@ -804,22 +877,37 @@ mod tests {
             RunProblem::forbidden("org:Acme", long),
             RunProblem::phase("devices", "boom"),
         ]);
-        assert_eq!(about(&runs[0].0).as_deref(), Some("listing org:Acme"));
+        assert_eq!(
+            about(runs[0].0.as_str()).as_deref(),
+            Some("listing org:Acme")
+        );
         assert_eq!(runs[0].2.sample, long);
-        assert_eq!(about(&runs[1].0).as_deref(), Some("the devices phase"));
+        assert_eq!(
+            about(runs[1].0.as_str()).as_deref(),
+            Some("the devices phase")
+        );
         let config = config_rows(&[DownloadProblem::not_found(
             "labels",
             "Work",
             "no such label",
         )]);
-        assert_eq!(about(&config[0].0).as_deref(), Some("config labels: Work"));
+        assert_eq!(
+            about(config[0].0.as_str()).as_deref(),
+            Some("config labels: Work")
+        );
         let records = record_rows(&[RecordProblem::new("messages", "m1", "403")]);
-        assert_eq!(about(&records[0].0).as_deref(), Some("messages record m1"));
+        assert_eq!(
+            about(records[0].0.as_str()).as_deref(),
+            Some("messages record m1")
+        );
         let silent = silent_rows(&[SilentEntry {
             name: "porch".into(),
             detail: "nothing since Tuesday".into(),
         }]);
-        assert_eq!(about(&silent[0].0).as_deref(), Some("config entry porch"));
+        assert_eq!(
+            about(silent[0].0.as_str()).as_deref(),
+            Some("config entry porch")
+        );
         assert_eq!(about("render_store"), None, "not a download's key");
     }
 

@@ -13,7 +13,7 @@ use sqlx::{Sqlite, SqliteConnection, SqlitePool, Transaction};
 
 use crate::bulk::bulk_upsert_first_seen_in_tx;
 use crate::doltlite_raw::{self as dr, quote_ident, WirePayload, WirePayloadRow as _};
-use crate::download_problems::record_key;
+use crate::download_problems::ProblemKey;
 use crate::key_range::prefix_end;
 use datalib_problems::ProblemRow;
 
@@ -153,7 +153,7 @@ async fn rekey_problems(conn: &mut SqliteConnection, from: &str, me: Option<&str
     if !dr::table_exists(&mut *conn, "problems").await? {
         return Ok(());
     }
-    let prefix = record_key(from, "");
+    let prefix = ProblemKey::records_of(from);
     let end = prefix_end(&prefix).context("a prefix with an end")?;
     let rows = sql!(
         "etl.account.list_problems_of_table",
@@ -171,7 +171,7 @@ async fn rekey_problems(conn: &mut SqliteConnection, from: &str, me: Option<&str
             ("me", Some(me)) => me,
             _ => continue,
         };
-        let new = row.clone().rekeyed(&record_key(TABLE, id));
+        let new = row.clone().rekeyed(ProblemKey::record(TABLE, id).as_str());
         sql!(
             "etl.account.rekey_problem",
             "UPDATE OR REPLACE problems SET problem_uuid = ?, scope_key = ? WHERE problem_uuid = ?"

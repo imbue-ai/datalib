@@ -159,7 +159,7 @@ checkout and launch it (macOS):
 
 ```sh
 ./run-app.sh                     # a folder picker chooses the library
-./run-app.sh ~/Datalib/Default   # open this library directly
+./run-app.sh ~/Datalib/Default.datalib   # open this library directly
 ```
 
 It Bazel-builds the bundled binaries, builds the Tauri shell in
@@ -182,8 +182,9 @@ specific ports with `DATALIB_PORT` (Vite) and `DATALIB_BIND`
 (backend). Ctrl-C tears both down.
 
 The data root is the positional arg to `bazelisk run //datalib:dev` (or
-`:serve`), else `~/Datalib/Default`, the library the desktop app opens
-first; `dev_library_root` in
+`:serve`), else `~/Datalib/Default.datalib`, the library the desktop
+app makes first (or `~/Datalib/Default`, where an earlier build made it
+without the extension); `dev_library_root` in
 `datalib/dev_lib.sh` is where both launchers decide it. It is the
 *directory*, not the config file: `datalib-http` takes it as a required
 positional and reads `<root>/config.toml` from inside it.
@@ -344,8 +345,9 @@ Design notes:
   projector (~555 MB) are shared across data roots in
   `~/.cache/datalib/models` (`$XDG_CACHE_HOME/datalib/models` when that
   is set), each at `<repo>/<revision>/<file>`. `DATALIB_MODELS_DIR`
-  names another folder; `datalib-step pull-models` fetches both ahead of
-  time.
+  names another folder. The runner downloads each before the first run
+  of a step whose `--prepare` names it, and `datalib-step pull-models`
+  downloads both ahead of time.
 
 ### Manual integration tests (live provider APIs)
 

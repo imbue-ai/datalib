@@ -405,7 +405,8 @@ async fn put_edges(
 ) -> Result<()> {
     sql!(
         "etl.render.grid.delete_edges_of_page",
-        "DELETE FROM edges WHERE src_document_uuid IN (SELECT value FROM json_each(?))"
+        "DELETE FROM edges INDEXED BY edges_by_src_document \
+         WHERE src_document_uuid IN (SELECT value FROM json_each(?))"
     )
     .query()
     .bind(documents)

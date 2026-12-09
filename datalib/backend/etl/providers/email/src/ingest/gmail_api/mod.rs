@@ -22,7 +22,6 @@ use datalib_etl::bulk::{bulk_upsert_bookkeeping, BulkUpsertable as _};
 use datalib_etl::control::DownloadControl;
 use datalib_etl::doltlite_raw as dr;
 use datalib_etl::download_problems::DownloadProblem;
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::progress::{Progress, RunBar};
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::stop::StopFlag;
@@ -305,30 +304,12 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
 
 async fn sync_account(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
     let db = opts.db.clone();
-
-    // Stamp a `sync_runs` row for this run, the same as every other
-    // live source. It is what the DAG-level run-2 incrementality golden
-    // reads: a source with no row there is reported as file-backed, so
-    // skipping this would make a Gmail incrementality regression
-    // invisible to the golden whose whole job is catching one.
-    let run = DownloadRun::start(
-        &found,
-        db.pool(),
-        &json!({
-            "user_id": opts.config.user_id(),
-            "account": opts.latchkey.account(),
-            "fetch": opts.sections,
-            "message_budget": opts.config.message_budget,
-        }),
-    )
-    .await?;
-
     let result = run_sync(&db, &opts, &found).await;
     // Even on error, record a summary stub so the row has the same
     // fields a successful one does — the defaults populated as far as
     // the run got. Mirrors the JMAP path.
     let summary_for_bookkeeping = result.as_ref().cloned().unwrap_or_default();
-    run.summarize(&summary_for_bookkeeping);
+    found.summarize_run(&summary_for_bookkeeping);
     result
 }
 

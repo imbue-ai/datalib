@@ -53,6 +53,7 @@ pub fn plan(
     for path in crate::methods::drop_inert_params(&mut source) {
         tracing::warn!(source = %name, "`{path}` has no effect; delete it from the config");
     }
+    let params = source.clone();
     // Read before `source` is handed to serde: which of the provider's
     // declared methods these params hold. Judged after `validate`, so a
     // misspelled table is reported as the unknown field it is.
@@ -85,6 +86,7 @@ pub fn plan(
                         raw_path,
                         reach: Some(reach),
                         download_params,
+                        params,
                         processors: if cfg.common.download {
                             Processors::Ingest($dlp::processor::plan_ingest(ctx, cfg)?)
                         } else {
@@ -109,6 +111,7 @@ pub fn plan(
                         reach: None,
                         // Rate-limit bounds are download-only machinery.
                         download_params: Default::default(),
+                        params,
                         processors: Processors::Render($rnp::processor::plan_render(ctx, cfg)?),
                     }
                 }
@@ -138,6 +141,7 @@ pub fn plan(
                         raw_path: cfg.common.raw_path().to_path_buf(),
                         reach: Some(crate::methods::reach_or_refuse(source_type, &held)?),
                         download_params: cfg.common.download_params.clone(),
+                        params,
                         processors: if cfg.common.download {
                             Processors::Ingest($dlp::processor::plan_ingest(ctx, cfg)?)
                         } else {
@@ -156,6 +160,7 @@ pub fn plan(
                         raw_path: cfg.common.raw_path().to_path_buf(),
                         reach: None,
                         download_params: Default::default(),
+                        params,
                         processors: Processors::Render(Vec::new()),
                     }
                 }

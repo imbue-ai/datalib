@@ -231,7 +231,8 @@ it name its index themselves. One source is synced this way:
 | `time_series.tar` | the time-series stores and their index |
 | `config_body.toml` | the library's config: every source, the fan-ins and the embeds, with `@INPUTS@` where `materialize_tng_root` writes where the inputs are |
 | `library.tar` | every source's raw stores, and the copies of the files the synced sources read |
-| `sql_scans.jsonl` | every statement the sync ran, and whether its plan walks a whole table or index, for `sql_scans_test` |
+| `sql_scans.jsonl` | every statement the sync ran: whether its plan walks a whole table or index, the indexes it searches by and the tables it writes, for `sql_scans_test` |
+| `store_indexes.jsonl` | every index each store the sync opened declares, but the unique ones, and whether any statement read it, for `sql_scans_test` |
 
 Four more genrules build the search index over it, in steps that Bazel
 can cache apart, because embedding is the slow one:

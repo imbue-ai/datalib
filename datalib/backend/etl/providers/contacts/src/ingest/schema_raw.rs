@@ -200,8 +200,7 @@ impl ContactRow {
 #[derive(Debug, Clone, PartialEq, Eq, RawTable)]
 #[raw_table(
     table = "contact_group_members",
-    index = "contact_group_members_by_group:group_id",
-    index = "contact_group_members_by_member:member_id"
+    index = "contact_group_members_by_group:group_id"
 )]
 pub struct GroupMemberRow {
     pub id: String,
@@ -250,8 +249,7 @@ impl GroupMemberRow {
 #[derive(Debug, Clone, PartialEq, Eq, RawTable)]
 #[raw_table(
     table = "contact_categories",
-    index = "contact_categories_by_contact:contact_id",
-    index = "contact_categories_by_category:category"
+    index = "contact_categories_by_contact:contact_id"
 )]
 pub struct ContactCategoryRow {
     pub id: String,
@@ -529,6 +527,27 @@ pub const LADDER: &[Migration] = &[
                 "contact_photos",
                 &[("contact_id", "owner_id"), ("card", "name")],
             ))
+        },
+    },
+    Migration {
+        version: 9,
+        name: "no index on a category or a group's member, which nothing reads by",
+        apply: |conn| {
+            Box::pin(async move {
+                for sql in [
+                    sql!(
+                        "contacts.migrate.drop_contact_categories_by_category",
+                        "DROP INDEX IF EXISTS contact_categories_by_category"
+                    ),
+                    sql!(
+                        "contacts.migrate.drop_contact_group_members_by_member",
+                        "DROP INDEX IF EXISTS contact_group_members_by_member"
+                    ),
+                ] {
+                    sql.query().execute(&mut *conn).await?;
+                }
+                Ok(())
+            })
         },
     },
 ];

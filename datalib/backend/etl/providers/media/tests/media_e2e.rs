@@ -175,12 +175,13 @@ async fn assert_metadata_only_variant(db: &RawDb, a: &str, b: &str, scheme: &str
 }
 
 /// Scanning an unchanged tree again, five minutes later, changes
-/// nothing in the store, its sidecars included. Under one `now` a
-/// re-stamped sidecar would hide — the same stamp is written twice — so
-/// the second scan gets a later one. A commit here means a stamp moved,
-/// and the store grows on every sync.
+/// nothing in the store but its own `sync_runs` row, its sidecars
+/// included. Under one `now` a re-stamped sidecar would hide — the same
+/// stamp is written twice — so the second scan gets a later one. Any
+/// other table changed here means a stamp moved, and the store grows on
+/// every sync.
 #[tokio::test]
-async fn a_second_scan_of_an_unchanged_tree_commits_nothing() -> Result<()> {
+async fn a_second_scan_of_an_unchanged_tree_commits_only_its_run() -> Result<()> {
     let h = Harness::new().await?;
     h.scan().await?;
     let first = datalib_etl::doltlite_raw::commit_run(h.db.pool(), "test: first scan").await?;
@@ -190,10 +191,16 @@ async fn a_second_scan_of_an_unchanged_tree_commits_nothing() -> Result<()> {
     })
     .await?;
     let second = datalib_etl::doltlite_raw::commit_run(h.db.pool(), "test: second scan").await?;
-    assert!(first.is_some());
+    let changed = datalib_etl::doltlite_raw::tables_changed(
+        h.db.pool(),
+        &first.expect("the first scan commits"),
+        &second.expect("the second scan commits its run's row"),
+    )
+    .await?;
     assert_eq!(
-        second, None,
-        "scanning an unchanged tree again changes nothing in the store"
+        changed,
+        ["sync_runs"],
+        "scanning an unchanged tree again changes nothing in the store but its run's row"
     );
     Ok(())
 }

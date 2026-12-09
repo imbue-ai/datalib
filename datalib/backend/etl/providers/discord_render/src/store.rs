@@ -33,6 +33,7 @@ pub const ATTACHMENTS_PROJECTION_SQL: &str = "
 const UNIT_KEY: KeyColumn = KeyColumn {
     table: MESSAGES,
     column: "channel_id",
+    index: "messages_by_channel",
 };
 
 #[derive(Debug, Clone)]

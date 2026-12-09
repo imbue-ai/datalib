@@ -149,12 +149,12 @@ pub async fn replace_members(
     for sql in [
         sql!(
             "google_chat.replace_members.delete_members_bookkeeping",
-            "DELETE FROM members_bookkeeping WHERE id IN (SELECT id FROM members \
+            "DELETE FROM members_bookkeeping WHERE id IN (SELECT id FROM members INDEXED BY members_by_space \
              WHERE space = ?1 AND id NOT IN (SELECT value FROM json_each(?2)))"
         ),
         sql!(
             "google_chat.replace_members.delete_members",
-            "DELETE FROM members WHERE space = ?1 AND id NOT IN (SELECT value FROM json_each(?2))"
+            "DELETE FROM members INDEXED BY members_by_space WHERE space = ?1 AND id NOT IN (SELECT value FROM json_each(?2))"
         ),
     ] {
         sql.query()

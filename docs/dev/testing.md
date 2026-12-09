@@ -325,8 +325,8 @@ it work in the CI image:
   which is why it takes the embedding model alone: it is all a search
   loads. `run_e2e.sh` links it into a models folder of its own and
   names that folder in `DATALIB_MODELS_DIR`, and sets
-  `DATALIB_MODELS_NO_FETCH` so the applet reports a missing model absent
-  instead of fetching it.
+  `DATALIB_MODELS_NO_FETCH` so the runner fails a step whose model is
+  missing instead of downloading it.
 * **`--test_env=PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright`.**
   GitHub forces `HOME=/github/home` for container steps, while the image
   bakes its browsers under `/root`; without the flag `run_e2e.sh`'s
@@ -706,9 +706,8 @@ The test makes three pipeline runs, each asserting something different:
 2. **Incremental** — re-runs against the now-populated `data_root` and
    snapshots each source's `sync_runs.summary`, whose `deltas` prove the run
    didn't re-fetch the world. A broken-incrementality regression shows up as
-   `deltas.<table>.added` back at first-run scale. Only the API-backed
-   providers stamp `sync_runs`; file-backed sources record an explicit
-   "no rows" marker, since there is no upstream to be incremental about.
+   `deltas.<table>.added` back at first-run scale. Every download
+   writes its `sync_runs` row, a file-backed one's included.
    It also asserts that no store's `problems` table changed: run 1's
    problems are still standing, and a problem recorded again unchanged
    keeps its row.
@@ -922,6 +921,28 @@ the table stays small. A statement that reads only the catalog
 (`sqlite_master`, `pragma_*`) is allowed by rule. The test sees only
 what the fixture sync runs: the server's routes and the applets'
 searches are not in it.
+
+The plan gives three more things, which the same test checks against
+the same file:
+
+1. **Every index a plan searches by is named in the statement**
+   (`INDEXED BY`), other than a table's own key
+   (`datalib/backend/etl/README.md` §"Name the index"). An
+   `[[index_unnamed]]` entry exempts statements by name, with a reason;
+   there are none.
+2. **Every index is read.** `sql_scans.py` also lists every index each
+   store the sync opened declares, but the unique ones, in
+   `ingested/store_indexes.jsonl`, and whether a statement on a store
+   there searched it, walked it or named it. An index nothing reads
+   fails until it is dropped with a rung or has an `[[index_unread]]`
+   entry saying what reads it: the app, or a path the fixture does not
+   take. An entry whose reason starts "Suspect:" names one nobody has
+   found a reader for.
+3. **Only shared code writes a store's `problems` table.** A statement
+   that writes it from a package the `[[problems_writer]]` entries do
+   not list fails, so a source cannot key a problem its own way
+   (`datalib/backend/etl/README.md` §"Problems stay in the step that
+   found them").
 
 The plan is read with no values bound, and that makes it wrong two
 ways. A `LIKE` or `GLOB` whose pattern is a parameter reads as a scan,

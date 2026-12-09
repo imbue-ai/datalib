@@ -46,6 +46,87 @@ why = "SQLite loading the planner's statistics as it opens a file."
 like = "SELECT length\\(data\\) FROM '\\w+'\\.'\\w+_node' WHERE nodeno = 1"
 why = "SQLite's R-tree module reading its root node's size as it opens an R-tree, here Photos's index of where each photo was taken, which the SQLite mirror reads but does not copy."
 
+# Who writes a store's `problems` table. A problem goes in through shared
+# code, which keys it with `ProblemKey` (datalib/backend/etl), so a
+# source cannot spell a key its own way; sql_scans_test.py refuses a
+# statement from any other package that writes the table.
+
+[[problems_writer]]
+package = "etl"
+why = "The shared download and render code: download_problems, doltlite_raw, bulk, the file checkpoint, DAV, the render store and the grid index. Every source's problems go in through it."
+
+[[problems_writer]]
+package = "step_problems"
+why = "Keeps the problems of a step with no store of its own, in that step's problems.sqlite."
+
+
+# A statement that searches by an index it does not name (`INDEXED BY`)
+# and why that is allowed. `name` is a regular expression the statement's
+# name matches. None yet: every statement the sync runs names its index.
+
+
+# Indexes a store the sync opens declares that no statement the sync runs
+# reads, and what reads them instead. `store` and `index` are regular
+# expressions the whole name matches. An entry whose reason starts
+# "Suspect:" names an index no reader was found for, to drop with a rung
+# once someone has checked the app.
+
+[[index_unread]]
+store = "\\*/unified_grid_and_search_index/db\\.sqlite"
+index = ".*"
+why = "The grid index. The unified_grid_and_search_index applet's grid and search queries read it, and the sync runs none of them. The grid's filters are built from what a person types, so the planner chooses among these (docs/dev/search.md)."
+
+[[index_unread]]
+store = "\\*/runs/runs\\.sqlite"
+index = "invocation_metrics_by_name|log_by_run_step|metric_samples_by_name|metrics_by_name|processes_by_run|log_by_process"
+why = "The run store. datalib-http's run, log and metric views read these; the sync only writes the store."
+
+[[index_unread]]
+store = "\\*/ingest/entities\\.doltlite_db"
+index = "\\w+_by_(name|owner_id)"
+why = "A CAS edge table's two indexes, which the CasEdgeRow derive makes on every edge table: the blob store finds a file by its name, a render finds an owner's files. A fixture with no file in a table, or a render that reads its edges another way, leaves them unread here."
+
+[[index_unread]]
+store = "\\*/ingest/entities\\.doltlite_db"
+index = "addressbooks_by_account|dav_resources_by_collection"
+why = "Read by the CardDAV and CalDAV downloads (contacts.list_account_addressbook_ids, etl.web.dav.*), which the fixture does not run: its contacts are .vcf files."
+
+[[index_unread]]
+store = "\\*/ingest/entities\\.doltlite_db"
+index = "thread_members_by_thread"
+why = "Read by the Gmail API download's thread counts (email.listed.*), which the fixture does not run: its email is an mbox."
+
+[[index_unread]]
+store = "\\*/ingest/entities\\.doltlite_db"
+index = "email_mailboxes_by_mailbox|email_keywords_by_keyword"
+why = "Read when a mailbox is renamed (email.migrate_mailbox_blake3.*) and by email's ladder rungs, which a fixture made from nothing does not run."
+
+[[index_unread]]
+store = "\\*/ingest/entities\\.doltlite_db"
+index = "calendly_events_by_calendar"
+why = "Read when a calendar leaves the config (calendar.delete_event_sidecars_of_calendar), which the fixture does not do."
+
+[[index_unread]]
+store = "\\*/(render_time_series|time_series_index)/time_series\\.doltlite_db"
+index = "time_series_by_id"
+why = "Suspect: no reader found in the tree. The time-series applet reads these stores; check its queries before dropping it."
+
+[[index_unread]]
+store = "\\*/render_occurrences/occurrences\\.doltlite_db"
+index = "occurrences_by_start|occurrences_by_series"
+why = "Suspect: no reader found in the tree. The calendar's occurrences are read by the app; check its queries before dropping them."
+
+[[index_unread]]
+store = "\\*/render_markdown/indexed_markdown\\.doltlite_db"
+index = "entity_items_by_item"
+why = "Suspect: its comment says a document's banner reads it, but no statement in the tree names it or reads entity_items by item_uuid."
+
+[[index_unread]]
+store = "\\*/render_markdown/indexed_markdown\\.doltlite_db"
+index = "source_photos_by_photo"
+why = "Suspect: the photos applet reads source_photos by photo_uuid in the grid index, not in a render store; nothing found reads it here."
+
+
 [[scan]]
 statement = "/* sql:contacts.google.load_contact_groups */ SELECT g.id, g.addressbook_id, g.resource_name, json(g.payload) AS payload, json(b.volatile_payload) AS volatile FROM google_contact_groups g LEFT JOIN google_contact_groups_bookkeeping b ON b.id = g.id ORDER BY g.id"
 files = ["*/ingest/entities.doltlite_db"]
@@ -77,7 +158,7 @@ files = ["*/runs/runs.sqlite"]
 why = "Retention of an older build's runs, as a writer opens and hourly. It walks `runs_by_start` from its newest end to the `max_runs`-th run (100 by default), then deletes below that through the same index. SQLite marks any walk that starts at one end of an index as a full scan, which is what this check reads."
 
 [[scan]]
-statement = "/* sql:runs.delete_invocations_past_max */ DELETE FROM invocations /* walks by design */ WHERE finished_at_utc IS NOT NULL AND invocation_id NOT IN ( SELECT q.invocation_id FROM invocation_requests q WHERE q.request_id IN ( SELECT k.request_id FROM invocation_requests k JOIN invocations i ON i.invocation_id = k.invocation_id GROUP BY k.request_id ORDER BY MAX(i.started_at_utc) DESC LIMIT ?)) RETURNING invocation_id"
+statement = "/* sql:runs.delete_invocations_past_max */ DELETE FROM invocations /* walks by design */ WHERE finished_at_utc IS NOT NULL AND invocation_id NOT IN ( SELECT q.invocation_id FROM invocation_requests q INDEXED BY invocation_requests_by_request WHERE q.request_id IN ( SELECT k.request_id FROM invocation_requests k JOIN invocations i ON i.invocation_id = k.invocation_id GROUP BY k.request_id ORDER BY MAX(i.started_at_utc) DESC LIMIT ?)) RETURNING invocation_id"
 files = ["*/runs/runs.sqlite"]
 why = "Retention of invocations by count, as a writer opens and hourly: it ranks every request by its newest invocation to keep the newest `max_runs`, which reads every link. The store's retention bounds what it reads."
 
@@ -247,17 +328,17 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.render.store.list_renderer_versions */ SELECT DISTINCT renderer_version FROM node_renders WHERE renderer_version IS NOT NULL AND uuid NOT IN ( SELECT scope_key FROM problems WHERE scope_kind = ? AND stage = ? AND reason IN (?…))"
+statement = "/* sql:etl.render.store.list_renderer_versions */ SELECT DISTINCT renderer_version FROM node_renders WHERE renderer_version IS NOT NULL AND uuid NOT IN ( SELECT scope_key FROM problems INDEXED BY problems_by_scope WHERE scope_kind = ? AND stage = ? AND reason IN (?…))"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Twice per render pass: which versions every document and every node in no document carries, so it reads every row of node_renders, which holds no text. The problems it leaves out are read once, as a set."
 
 [[scan]]
-statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT thread_id FROM emails WHERE thread_id IS NOT NULL ORDER BY thread_id LIMIT ?1"
+statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT thread_id FROM emails INDEXED BY emails_by_thread WHERE thread_id IS NOT NULL ORDER BY thread_id LIMIT ?1"
 files = ["*/ingest/entities.doltlite_db"]
 why = "A full render pages through every thread, by design; a narrowed pass names its threads."
 
 [[scan]]
-statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT thread_root_uuid FROM messages WHERE thread_root_uuid IS NOT NULL ORDER BY thread_root_uuid LIMIT ?1"
+statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT thread_root_uuid FROM messages INDEXED BY messages_by_thread WHERE thread_root_uuid IS NOT NULL ORDER BY thread_root_uuid LIMIT ?1"
 files = ["*/ingest/entities.doltlite_db"]
 why = "A full render pages through every thread, by design; a narrowed pass names its threads."
 
@@ -327,17 +408,17 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "A render reads this table whole, payloads included, on every pass and then narrows to what changed; #1959 tracks reading only the changed units' rows."
 
 [[scan]]
-statement = "/* sql:pdf.list_convertible_documents */ SELECT d.blake3 AS blake3, d.title AS title, d.author AS author, d.page_count AS page_count, d.pdf_type AS pdf_type, d.doc_created_at AS doc_created_at, d.doc_modified_at AS doc_modified_at, MIN(p.id) AS rel_path, COUNT(p.id) AS copy_count, GROUP_CONCAT(p.id, char(30)) AS path_ids FROM pdf_documents d JOIN pdf_paths p ON p.blake3 = d.blake3 WHERE d.has_encoding_issues = 0 AND d.page_count > d.ocr_page_count GROUP BY d.blake3 ORDER BY d.blake3"
+statement = "/* sql:pdf.list_convertible_documents */ SELECT d.blake3 AS blake3, d.title AS title, d.author AS author, d.page_count AS page_count, d.pdf_type AS pdf_type, d.doc_created_at AS doc_created_at, d.doc_modified_at AS doc_modified_at, MIN(p.id) AS rel_path, COUNT(p.id) AS copy_count, GROUP_CONCAT(p.id, char(30)) AS path_ids FROM pdf_documents d JOIN pdf_paths p INDEXED BY idx_pdf_paths_blake3 ON p.blake3 = d.blake3 WHERE d.has_encoding_issues = 0 AND d.page_count > d.ocr_page_count GROUP BY d.blake3 ORDER BY d.blake3"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download reads what it holds of every PDF to work out what it owes (`datalib_etl_web::owed`)."
 
 [[scan]]
-statement = "/* sql:yolink_render.list_devices_with_last_reading */ SELECT d.id, d.kind, d.start_ms, d.family_device_id, (SELECT MAX(r.ts_ms) FROM yolink_readings r WHERE r.device_name = d.id) AS last_ts_ms FROM yolink_devices d ORDER BY d.id"
+statement = "/* sql:yolink_render.list_devices_with_last_reading */ SELECT d.id, d.kind, d.start_ms, d.family_device_id, (SELECT MAX(r.ts_ms) FROM yolink_readings r INDEXED BY yolink_readings_by_device_ts WHERE r.device_name = d.id) AS last_ts_ms FROM yolink_devices d ORDER BY d.id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render pass: every device, a few rows; each one's last reading is a seek on `yolink_readings_by_device_ts`."
 
 [[scan]]
-statement = "/* sql:pdf.list_documents_without_text */ SELECT d.page_count, d.ocr_page_count, d.has_encoding_issues, MIN(p.id) AS rel_path FROM pdf_documents d JOIN pdf_paths p ON p.blake3 = d.blake3 GROUP BY d.blake3 ORDER BY rel_path"
+statement = "/* sql:pdf.list_documents_without_text */ SELECT d.page_count, d.ocr_page_count, d.has_encoding_issues, MIN(p.id) AS rel_path FROM pdf_documents d JOIN pdf_paths p INDEXED BY idx_pdf_paths_blake3 ON p.blake3 = d.blake3 GROUP BY d.blake3 ORDER BY rel_path"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
@@ -1339,7 +1420,7 @@ files = ["*/supervisor.sqlite"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT channel_id FROM messages WHERE channel_id IS NOT NULL ORDER BY channel_id LIMIT ?1"
+statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT channel_id FROM messages INDEXED BY messages_by_channel WHERE channel_id IS NOT NULL ORDER BY channel_id LIMIT ?1"
 files = ["*/ingest/entities.doltlite_db"]
 why = "A full render pages through every conversation, by design; a narrowed pass names its conversations."
 
@@ -1399,7 +1480,7 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "The index sums every document's size once a pass that reads a source's store whole (a first index, or a rebuild), which reads every row anyway; the table is two columns, one row a document."
 
 [[scan]]
-statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT id FROM meetings WHERE id IS NOT NULL ORDER BY id LIMIT ?1"
+statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT id FROM meetings INDEXED BY sqlite_autoindex_meetings_1 WHERE id IS NOT NULL ORDER BY id LIMIT ?1"
 files = ["*/ingest/entities.doltlite_db"]
 why = "A full render pages through every meeting, by design; a narrowed pass names its meetings."
 
@@ -1554,7 +1635,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "The SQLite mirror copies each table of the source file whole on every run that finds the file changed, by design (`etl/sqlite_mirror`)."
 
 [[scan]]
-statement = "/* sql:contacts.google.load_people_with_photos */ SELECT p.id, p.addressbook_id, p.resource_name, json(p.payload) AS payload, json(b.volatile_payload) AS volatile, ph.id AS photo_id, ph.blake3 AS photo_blake3 FROM google_people p LEFT JOIN google_people_bookkeeping b ON b.id = p.id LEFT JOIN google_photos ph ON ph.owner_id = p.id ORDER BY p.id"
+statement = "/* sql:contacts.google.load_people_with_photos */ SELECT p.id, p.addressbook_id, p.resource_name, json(p.payload) AS payload, json(b.volatile_payload) AS volatile, ph.id AS photo_id, ph.blake3 AS photo_blake3 FROM google_people p LEFT JOIN google_people_bookkeeping b ON b.id = p.id LEFT JOIN google_photos ph INDEXED BY google_photos_by_owner_id ON ph.owner_id = p.id ORDER BY p.id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
@@ -1569,7 +1650,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:garmin_render.list_activities_with_details */ SELECT a.id, json(a.payload) AS listing, json(d.payload) AS detail, (SELECT f.blake3 FROM garmin_activity_files f WHERE f.owner_id = a.id AND f.blake3 IS NOT NULL ORDER BY f.id LIMIT 1) AS fit FROM garmin_activities a LEFT JOIN garmin_activity_details d ON d.id = a.id ORDER BY a.start_time_gmt, a.id"
+statement = "/* sql:garmin_render.list_activities_with_details */ SELECT a.id, json(a.payload) AS listing, json(d.payload) AS detail, (SELECT f.blake3 FROM garmin_activity_files f INDEXED BY garmin_activity_files_by_owner_id WHERE f.owner_id = a.id AND f.blake3 IS NOT NULL ORDER BY f.id LIMIT 1) AS fit FROM garmin_activities a LEFT JOIN garmin_activity_details d ON d.id = a.id ORDER BY a.start_time_gmt, a.id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Garmin renders as one unit, so any change re-reads every activity; #1959 (case C) tracks a unit per document."
 
@@ -1669,7 +1750,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render pass: every image's path, which a link inside a note is resolved against, and the hash a note records for each image it names, read in the order of the index on `path`."
 
 [[scan]]
-statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT space FROM messages WHERE space IS NOT NULL ORDER BY space LIMIT ?1"
+statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT space FROM messages INDEXED BY messages_by_space WHERE space IS NOT NULL ORDER BY space LIMIT ?1"
 files = ["*/ingest/entities.doltlite_db"]
 why = "A full render pages through every space, by design; a narrowed pass names its spaces."
 

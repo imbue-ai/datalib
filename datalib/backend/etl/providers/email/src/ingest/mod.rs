@@ -25,7 +25,6 @@ use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
 use datalib_etl::blob_cas::{CasEdgeRow as _, CasInsert};
 use datalib_etl::bulk::{bulk_upsert_in_tx, BulkUpsertable as _};
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::progress::{Progress, RunBar};
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl_web::http::LatchkeySettings;
@@ -381,19 +380,6 @@ async fn sync_account(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
         "opened the JMAP session"
     );
 
-    // Stamp the run + a record of the account itself.
-    let run = DownloadRun::start(
-        &found,
-        db.pool(),
-        &json!({
-            "hostname": opts.hostname,
-            "account_id": account_id,
-            "only_mailbox_labels": opts.only_mailbox_labels,
-            "whole_threads": opts.whole_threads,
-        }),
-    )
-    .await?;
-
     let result = run_sync(&db, &session, &account_id, &opts, &bar, &found).await;
     bar.finish();
     // On error we still serialize a partial-summary stub so the row
@@ -401,7 +387,7 @@ async fn sync_account(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
     // type is the same on both paths; on error its fields will simply
     // be the defaults populated up to the failure point.
     let summary_for_bookkeeping = result.as_ref().cloned().unwrap_or_default();
-    run.summarize(&summary_for_bookkeeping);
+    found.summarize_run(&summary_for_bookkeeping);
     result
 }
 

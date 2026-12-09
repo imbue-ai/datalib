@@ -173,7 +173,7 @@ pub fn tree_once(root: PathBuf, contents: TreeContents) -> Result<String> {
 /// given a cold start's budget rather than a served request's.
 ///
 /// Nothing warms the model for a one-off search, so one that embeds its
-/// text waits for it here, however long a first download takes, rather
+/// text waits for it here, however long its first hash takes, rather
 /// than at the embedder's deadline. The tests open this way too, so they
 /// cannot drift from what the applet does: a test that built the gate
 /// itself and left it `Idle` would make its *first search* the thing that
@@ -1172,7 +1172,8 @@ type Ranking = Vec<(String, results::Hit)>;
 ///
 /// A part that fails costs that part and says so, since the rest are still
 /// true matches and search by meaning has a model to wait for: the first
-/// launch downloads it. With nothing else to show, the failure is the answer.
+/// sync of a source searched by meaning downloads it. With nothing else to
+/// show, the failure is the answer.
 async fn fused_ranking(s: &Index, parsed: &ParsedQuery) -> Result<Answer, SearchFailure> {
     let (words, meaning) = tokio::join!(words_ranking(s, parsed), meaning_ranking(s, parsed));
     let mut failed: Option<SearchFailure> = None;

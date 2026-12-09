@@ -267,9 +267,28 @@ impl datalib_etl::progress::ProgressSink for Bar {
     }
 }
 
-async fn commits(work: &Path) -> i64 {
-    let n: Vec<(i64,)> = rows(work, test_sql!("SELECT count(*) FROM dolt_log")).await;
-    n[0].0
+async fn head(work: &Path) -> String {
+    let db = RawDb::open(&work.join("e.doltlite_db")).await.unwrap();
+    let head = datalib_etl::doltlite_raw::head_commit(db.pool())
+        .await
+        .unwrap()
+        .expect("a synced store has a commit");
+    db.close().await;
+    head
+}
+
+/// The tables whose rows moved since `before`.
+async fn changed_since(work: &Path, before: &str) -> Vec<String> {
+    let db = RawDb::open(&work.join("e.doltlite_db")).await.unwrap();
+    let head = datalib_etl::doltlite_raw::head_commit(db.pool())
+        .await
+        .unwrap()
+        .unwrap();
+    let changed = datalib_etl::doltlite_raw::tables_changed(db.pool(), before, &head)
+        .await
+        .unwrap();
+    db.close().await;
+    changed
 }
 
 /// Every problem row, as `<key> <severity>`.
@@ -404,11 +423,11 @@ async fn a_mail_folder_mirrors_and_follows_mails_index() {
         .expect("the report is attached");
     assert_eq!(pdf.decoded().as_ref(), report_pdf().as_slice());
 
-    // Nothing moved: nothing is written.
-    let commits_before = commits(work.path()).await;
+    // Nothing moved in Mail, so nothing but the run's own row moved in
+    // the store.
+    let before = head(work.path()).await;
     let second = sync(&folder, work.path()).await;
-    // Nothing moved in Mail, so nothing moved in the store.
-    assert_eq!(commits(work.path()).await, commits_before);
+    assert_eq!(changed_since(work.path(), &before).await, ["sync_runs"]);
     assert_eq!(second.emails_upserted, 0, "{second:?}");
     assert_eq!(second.emails_unchanged, 3, "{second:?}");
     // The report was not read again, and its missing part is still missing.

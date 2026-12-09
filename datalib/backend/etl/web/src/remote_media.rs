@@ -174,8 +174,12 @@ async fn drain<E: CasEdgeRow>(
         .into_keys()
         .map(|id| Listed::new(id, None::<String>))
         .collect();
-    let drained =
-        run_problems::collecting_sealed(o.pool, &o.control.stop, o.sealer, &o.now, |found| {
+    let drained = run_problems::collecting_after_the_run(
+        o.pool,
+        &o.control.stop,
+        o.sealer,
+        &o.now,
+        |found| {
             let fetcher = &fetcher;
             async move {
                 let the_loop = owed::Loop {
@@ -197,8 +201,9 @@ async fn drain<E: CasEdgeRow>(
                 };
                 owed::drain(&the_loop, listed, fetcher).await
             }
-        })
-        .await?;
+        },
+    )
+    .await?;
     s.fetched = drained.got;
     s.failed = drained.failed;
     Ok(s)

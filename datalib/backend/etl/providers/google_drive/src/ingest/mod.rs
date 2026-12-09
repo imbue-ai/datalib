@@ -35,7 +35,6 @@ use sqlx::{Sqlite, Transaction};
 use datalib_etl::control::DownloadControl;
 use datalib_etl::doltlite_raw::{self as dr, WirePayload};
 use datalib_etl::download_problems::DownloadProblem;
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::progress::Progress;
 use datalib_etl::raw_store::Sealer;
 use datalib_etl::run_problems::{self, RunProblems};
@@ -126,13 +125,12 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     .await
 }
 
-/// The run's own record in `sync_runs`: its config, its summary, and what
-/// it changed in each table, so a run that fetched nothing says so.
+/// The run's summary goes in its `sync_runs` row, beside what it changed
+/// in each table, so a run that fetched nothing says so.
 async fn walk(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
-    let run = DownloadRun::start(&found, opts.db.pool(), &serde_json::to_value(&opts.api)?).await?;
     let mut summary = FetchSummary::default();
     let result = walk_files(&opts, &found, &mut summary).await;
-    run.summarize(&summary);
+    found.summarize_run(&summary);
     result.map(|()| summary)
 }
 

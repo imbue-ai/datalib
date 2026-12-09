@@ -354,7 +354,7 @@ impl RawDb {
     pub async fn blake3_of_file(&self, file_uuid: &str) -> Result<Option<String>> {
         sql!(
             "claude.find_blake3_by_file_uuid",
-            "SELECT blake3 FROM claude_attachments \
+            "SELECT blake3 FROM claude_attachments INDEXED BY claude_attachments_by_name \
              WHERE name = ? AND blake3 IS NOT NULL LIMIT 1"
         )
         .query_scalar()
@@ -408,7 +408,7 @@ impl RawDb {
     ) -> Result<(usize, usize)> {
         let held: i64 = sql!(
             "claude.count_org_conversations",
-            "SELECT COUNT(*) FROM conversations WHERE org_uuid = ?"
+            "SELECT COUNT(*) FROM conversations INDEXED BY conversations_org WHERE org_uuid = ?"
         )
         .query_scalar()
         .bind(org_uuid)
@@ -435,7 +435,7 @@ impl RawDb {
     pub async fn prune_unlisted_stubs(&self, listed: &HashSet<String>) -> Result<usize> {
         let stubs: Vec<String> = sql!(
             "claude.list_conversation_stubs",
-            "SELECT id FROM conversations WHERE org_uuid IS NULL AND payload IS NULL"
+            "SELECT id FROM conversations INDEXED BY conversations_org WHERE org_uuid IS NULL AND payload IS NULL"
         )
         .query_scalar()
         .fetch_all(self.pool())
@@ -637,7 +637,7 @@ impl RawDb {
     ) -> Result<(usize, usize)> {
         let held: i64 = sql!(
             "claude.count_org_cowork_sessions",
-            "SELECT COUNT(*) FROM cowork_sessions WHERE org_uuid = ?"
+            "SELECT COUNT(*) FROM cowork_sessions INDEXED BY cowork_sessions_by_org WHERE org_uuid = ?"
         )
         .query_scalar()
         .bind(org_uuid)

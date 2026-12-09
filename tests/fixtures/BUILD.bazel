@@ -212,6 +212,7 @@ genrule(
         "ingested/config_body.toml",
         "ingested/library.tar",
         "ingested/sql_scans.jsonl",
+        "ingested/store_indexes.jsonl",
     ],
     tools = [
         ":check_build_paths",
@@ -323,7 +324,7 @@ genrule(
         "$(execpath :grid_alone) $(execpath ingested/backend_index.sqlite)",
         # The library's config, for materialize_tng_root.sh to finish.
         "cp $(RULEDIR)/sync_workspace/config_body.toml $(execpath ingested/config_body.toml)",
-        "$(execpath :sql_scans) $(execpath //third-party/doltlite:doltlite) $(RULEDIR)/sync_workspace/sql_census $(RULEDIR)/sync_workspace $(execpath ingested/sql_scans.jsonl)",
+        "$(execpath :sql_scans) $(execpath //third-party/doltlite:doltlite) $(RULEDIR)/sync_workspace/sql_census $(RULEDIR)/sync_workspace $(execpath ingested/sql_scans.jsonl) $(execpath ingested/store_indexes.jsonl)",
         # A sync can end without error and leave a source out of the
         # index; such a fixture must not build, or it is cached.
         " ".join([
@@ -432,18 +433,20 @@ tng_source(
     visibility = ["//visibility:public"],
 )
 
-# Every statement the fixture sync runs whose plan walks a whole table or
-# index is in sql_scans_allowed.toml with a reason (docs/dev/testing.md).
+# The statements the fixture sync runs: their scans, names, indexes and
+# writes of `problems`, against sql_scans_allowed.toml (docs/dev/testing.md).
 py_test(
     name = "sql_scans_test",
     size = "small",
     srcs = ["sql_scans_test.py"],
     args = [
         "$(rootpath ingested/sql_scans.jsonl)",
+        "$(rootpath ingested/store_indexes.jsonl)",
         "$(rootpath sql_scans_allowed.toml)",
     ],
     data = [
         "ingested/sql_scans.jsonl",
+        "ingested/store_indexes.jsonl",
         "sql_scans_allowed.toml",
     ],
 )
@@ -949,7 +952,9 @@ py_test(
     data = [
         ":materialize_tng_root",
         "//datalib/backend:bin",
+        "//third-party/embedding_models:embeddinggemma",
     ],
+    env = _TNG_EMBED_MODEL_ENV,
 )
 
 # The same, over the sample library a release publishes, unpacked as a
@@ -965,6 +970,8 @@ py_test(
     data = [
         ":sample_library",
         "//datalib/backend:bin",
+        "//third-party/embedding_models:embeddinggemma",
     ],
+    env = _TNG_EMBED_MODEL_ENV,
     main = "tng_library_test.py",
 )

@@ -602,6 +602,17 @@ Neither needs a privilege, and a program cannot undo either. The
 `--prepare`, `--check` and other verb runs of a step go through the
 same start, so they are held to the same `network`.
 
+**A step that reads a model may say `"none"`.** `embed`,
+`embed_images`, and a Perseus `render_markdown` with `alignment_pairs`
+read pinned model files and never download them. Each one's
+`--prepare` prints a `needs_file` line per file, and the runner
+downloads what is missing before each run
+([`step_protocol.md`](step_protocol.md) §"Files your runs read"). Two
+cases still reach the network and keep `"any"`: an `embed` that sends
+chunks to Modal (`embed_on_modal_from_n_chunks`), and an `embed` on a
+Linux machine with an NVIDIA GPU, which downloads the CUDA module the
+first time.
+
 **Where the kernel refuses the hold, turn the holds off.** gVisor, which
 Modal's sandboxes run on, accepts no seccomp flag but `TSYNC`, so the
 Linux hold's listener fails with `EINVAL`, and a step or an applet with
@@ -682,9 +693,10 @@ documents and how many are not embedded yet.
 A source's `embed` (input:
 `unified_grid_and_search_index/unified_grid_and_search_index`) cuts its
 documents into chunks with the model's tokenizer, files them in the
-inference cache and fills their vectors; it fetches the model when it
-is missing, and only once it has a document to cut or a chunk to
-embed. Each `embed` reports the chunks of its own source it left
+inference cache and fills their vectors. It reads the model only once
+it has a document to cut or a chunk to embed, and never downloads it:
+its `--prepare` names the model, and the runner downloads it before the
+step runs (§"What a step may reach: `network`"). Each `embed` reports the chunks of its own source it left
 without vectors, as the metric `search_chunks_not_embedded{source=…}`:
 the chunks the cache had no vector for when it began, less those it
 embedded (`datalib_step/lib/src/index_steps.rs`). Nothing of a source's reads a step that reads

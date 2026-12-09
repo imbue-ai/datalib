@@ -1713,7 +1713,9 @@ async fn bulk_insert_email_mailboxes(
     // delete-then-insert: the source-of-truth set for this email
     // comes from this run, not whatever was on disk before.
     for chunk in rows.chunks(SQL_CHUNK) {
-        let mut sql = String::from("DELETE FROM email_mailboxes WHERE email_id IN (");
+        let mut sql = String::from(
+            "DELETE FROM email_mailboxes INDEXED BY email_mailboxes_by_email WHERE email_id IN (",
+        );
         push_placeholder_list(&mut sql, chunk.len());
         sql.push(')');
         // Audited: static template; the only interpolation is a `?,?,?` run sized
@@ -1744,7 +1746,9 @@ async fn bulk_insert_email_keywords(
     rows: &[EmailRow],
 ) -> Result<()> {
     for chunk in rows.chunks(SQL_CHUNK) {
-        let mut sql = String::from("DELETE FROM email_keywords WHERE email_id IN (");
+        let mut sql = String::from(
+            "DELETE FROM email_keywords INDEXED BY email_keywords_by_email WHERE email_id IN (",
+        );
         push_placeholder_list(&mut sql, chunk.len());
         sql.push(')');
         let mut q = Sql::dynamic(sql_id!("email.mbox.clear_keywords_of_emails"), sql).query();
@@ -2126,12 +2130,15 @@ mod tests {
             );
             db.close().await;
         }
-        assert!(commits[0].is_some());
-        assert_eq!(
-            commits[1], None,
-            "reading an unchanged folder again changes nothing in the store"
-        );
+        let (first, second) = (commits[0].clone().unwrap(), commits[1].clone().unwrap());
         let db = RawDb::open(&db_path).await.unwrap();
+        assert_eq!(
+            datalib_etl::doltlite_raw::tables_changed(db.pool(), &first, &second)
+                .await
+                .unwrap(),
+            ["sync_runs"],
+            "reading an unchanged mbox again changes nothing but its run's row"
+        );
         assert_eq!(db.load_emails().await.unwrap().len(), 2);
 
         // The second run reads the file again and stores what it read

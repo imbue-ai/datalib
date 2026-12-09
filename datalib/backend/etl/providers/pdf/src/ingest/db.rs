@@ -198,7 +198,7 @@ impl RawDb {
             "pdf.list_documents_without_text",
             "SELECT d.page_count, d.ocr_page_count, d.has_encoding_issues, MIN(p.id) AS rel_path
                FROM pdf_documents d
-               JOIN pdf_paths p ON p.blake3 = d.blake3
+               JOIN pdf_paths p INDEXED BY idx_pdf_paths_blake3 ON p.blake3 = d.blake3
               GROUP BY d.blake3
               ORDER BY rel_path"
         )
@@ -252,7 +252,7 @@ impl RawDb {
                     COUNT(p.id)   AS copy_count,
                     GROUP_CONCAT(p.id, char(30)) AS path_ids
                FROM pdf_documents d
-               JOIN pdf_paths p ON p.blake3 = d.blake3
+               JOIN pdf_paths p INDEXED BY idx_pdf_paths_blake3 ON p.blake3 = d.blake3
               WHERE d.has_encoding_issues = 0
                 AND d.page_count > d.ocr_page_count
               GROUP BY d.blake3

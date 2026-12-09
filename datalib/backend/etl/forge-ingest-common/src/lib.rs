@@ -24,7 +24,6 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl::download_problems::RunProblem;
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::progress::Progress;
 use datalib_etl::raw_store::Sealer;
 use datalib_etl::run_problems::{self, RunProblems};
@@ -196,8 +195,6 @@ pub struct SyncOptions<'a> {
     /// Seals as change requests land, when the step driver hands one
     /// over.
     pub sealer: Option<&'a Sealer>,
-    /// The run's knobs, as `sync_runs` records them.
-    pub run_config: Value,
 }
 
 pub async fn sync<F: Forge>(
@@ -220,7 +217,6 @@ async fn sync_collecting<F: Forge>(
     opts: SyncOptions<'_>,
     found: RunProblems,
 ) -> Result<F::Summary> {
-    let run = DownloadRun::start(&found, forge.pool(), &opts.run_config).await?;
     let fetcher = ChangeRequests {
         forge,
         client,
@@ -230,7 +226,7 @@ async fn sync_collecting<F: Forge>(
     let result = work(forge, client, &opts, &found, &fetcher).await;
     let mut summary = fetcher.summary.into_inner();
     forge.record_requests(&mut summary, client.request_count());
-    run.summarize(&summary);
+    found.summarize_run(&summary);
     result?;
     Ok(summary)
 }

@@ -33,6 +33,7 @@ pub const ATTACHMENTS_PROJECTION_SQL: &str = "
 const UNIT_KEY: KeyColumn = KeyColumn {
     table: MESSAGES,
     column: "space",
+    index: "messages_by_space",
 };
 
 #[derive(Debug, Clone, Default)]

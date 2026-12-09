@@ -209,8 +209,8 @@
     ]
   },
   "contacts": {
-    "schema_hash": "62925f69ee67f104795c8e2ef97c3e6687e77210b1de51a62221ab70ae4ddfe1",
-    "schema_version": 8,
+    "schema_hash": "daf5925a97573de36e7f8363bcdc0842fd92a20a85425e6bbcec3cee7067489a",
+    "schema_version": 9,
     "shared_schema_version": 5,
     "sql": [
       "CREATE TABLE accounts( id TEXT PRIMARY KEY, server_url TEXT NULL, principal_href TEXT NULL, addressbook_home_set TEXT NULL, login TEXT NULL)",
@@ -219,11 +219,9 @@
       "CREATE TABLE addressbooks_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload TEXT NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE INDEX addressbooks_by_account ON addressbooks(account_id)",
       "CREATE TABLE contact_categories( id TEXT PRIMARY KEY, contact_id TEXT NOT NULL, addressbook_id TEXT NOT NULL, category TEXT NOT NULL)",
-      "CREATE INDEX contact_categories_by_category ON contact_categories(category)",
       "CREATE INDEX contact_categories_by_contact ON contact_categories(contact_id)",
       "CREATE TABLE contact_group_members( id TEXT PRIMARY KEY, group_id TEXT NOT NULL, addressbook_id TEXT NOT NULL, member TEXT NOT NULL, member_id TEXT NULL)",
       "CREATE INDEX contact_group_members_by_group ON contact_group_members(group_id)",
-      "CREATE INDEX contact_group_members_by_member ON contact_group_members(member_id)",
       "CREATE TABLE contact_photos( id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name INTEGER NOT NULL, blake3 TEXT NOT NULL)",
       "CREATE INDEX contact_photos_by_owner_id ON contact_photos(owner_id)",
       "CREATE TABLE contacts( id TEXT PRIMARY KEY, payload TEXT NULL, addressbook_id TEXT NOT NULL, uid TEXT NOT NULL, href TEXT NOT NULL, etag TEXT NULL, display_name TEXT NULL, revision TEXT NULL)",

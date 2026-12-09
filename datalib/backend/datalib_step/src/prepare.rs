@@ -20,8 +20,15 @@ use datalib_store_meta::Meta;
 use crate::events::{Emitter, OutputClaim};
 use crate::function::Function;
 use crate::source::StepEnv;
+use crate::source_type::SourceType;
+use datalib_runtime::models::PinnedModel;
 
 pub async fn run(env: &StepEnv, data_root: &Path, emitter: &Emitter) -> Result<Vec<OutputClaim>> {
+    for pin in needed_files(env, crate::source::params_from_env)? {
+        emitter
+            .needs_file(&pin)
+            .context("print a needs_file line")?;
+    }
     let tree = data_root.join(&env.step);
     if env.function == Function::Ingest {
         return prepare_raw_store(env, &tree, emitter).await;
@@ -86,6 +93,35 @@ pub async fn run(env: &StepEnv, data_root: &Path, emitter: &Emitter) -> Result<V
         }
     }
     Ok(Vec::new())
+}
+
+/// The pinned files this step's runs read, which `--prepare` names for
+/// the runner to put in place before each run: a step never downloads
+/// them itself. `params` is read only by a render that may need one.
+fn needed_files(
+    env: &StepEnv,
+    params: impl FnOnce() -> Result<serde_json::Value>,
+) -> Result<Vec<PinnedModel<'static>>> {
+    Ok(match env.function {
+        Function::Embed => datalib_runtime::models::EMBED_MODELS.to_vec(),
+        Function::EmbedImages => crate::embed_images::IMAGE_MODELS.to_vec(),
+        Function::RenderMarkdown => {
+            let (source_type, params) = if env.is_diff_group() {
+                let (_, params) = crate::render_diff::split_params(params()?)?;
+                (env.diff_source_type()?, params)
+            } else {
+                (env.source_type()?, params()?)
+            };
+            if SourceType::parse(source_type) != Some(SourceType::Perseus) {
+                return Ok(Vec::new());
+            }
+            let config: datalib_etl_perseus_config::PerseusRenderConfig =
+                serde_json::from_value(params)
+                    .context("parse the params as a perseus render config")?;
+            datalib_etl_perseus_render::render::align::needed_files(&config).to_vec()
+        }
+        _ => Vec::new(),
+    })
 }
 
 /// Earlier builds marked each render tree and the index tree with a
@@ -818,7 +854,6 @@ mod tests {
     use strum::VariantArray;
 
     use super::*;
-    use crate::source_type::SourceType;
 
     use datalib_sql::{test_sql, test_sql_id, Sql};
     const SHAPES_DIR: &str = "datalib/backend/datalib_step/raw_shapes";

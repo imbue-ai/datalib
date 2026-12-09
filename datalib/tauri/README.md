@@ -2,7 +2,7 @@
 
 Tauri v2 bin crate (bundle identifier `com.imbue.datalib`). On launch
 the **libraries screen** (`launcher-dist/index.html`) asks which
-library to open — one it lists, an existing folder via the native
+library to open — one it lists, an existing one via the native
 picker, or a new one — and the app then
 spawns the bundled **`datalib-http` binary** — the same binary the
 web packaging runs — on an ephemeral 127.0.0.1 port and opens the main
@@ -46,7 +46,7 @@ never has to resolve the tauri dependency tree. Drive it with cargo/pnpm:
 # DATALIB_COMPILATION_MODE=fastbuild builds quicker and syncs about
 # twice as slowly. From the repo root:
 ./run-app.sh
-./run-app.sh ~/Datalib/Default
+./run-app.sh ~/Datalib/Default.datalib
 
 # Release bundle → target/release/bundle/macos/Datalib.app. The CLI is
 # pinned by package.json + pnpm-lock.yaml here (never `pnpm dlx`, which
@@ -100,8 +100,11 @@ an app reads those.
 Each shows the source
 count, size and last sync that `datalib-http` last wrote to its
 `system/library-summary.json`; one whose folder is gone stays listed as
-not found. A folder icon at the end of each row opens the library's
-folder in Finder (`launcher_open_folder`, for a library only). A
+not found. A library is listed by its folder's name, less `.datalib`
+(below). A folder icon at the end of each row opens the library's
+folder in Finder (`launcher_open_folder`, for a library only), named
+as the app to open it with, since left to macOS a `.datalib` folder
+opens in Datalib. A
 library outside the libraries folder, or one whose folder is gone, can be
 forgotten, with an × left of the icon: it leaves the recent list and its folder is
 left as it is. One in the libraries folder is always listed while it is
@@ -130,10 +133,20 @@ temporary: a TODO in `src/launcher.rs` says when to remove it.
 
 "New library" takes a name or a folder: a
 name is a library in the libraries folder, the first one called
-`Default`; `/…` and `~/…` are taken as they are, and "Create elsewhere…"
-fills one in. A folder that is already a library is opened instead,
-and one with other files in it is refused. The new library's server
-starts with `--init`, so it opens on the Dashboard.
+`Default`; `/…` and `~/…` are taken as they are. Either way the folder
+made is named with `.datalib` (`launcher::resolve_new`), unless what
+was typed already ends in it or is a library already, which a name for
+one made before the extension still finds. "Create elsewhere…" picks
+the folder to put it in and fills in the field's name there
+(`launcher::library_in`). A folder that is already a library is opened
+instead, and one with other files in it is refused. The new library's
+server starts with `--init`, so it opens on the Dashboard.
+
+**Open…** opens a library by its folder. On macOS its panel chooses a
+folder or a file (`pick_library`, which calls `rfd` itself): a
+`.datalib` folder is a package, and a panel that chooses folders alone
+greys it out. A file is refused; any folder opens, and an empty one
+gets the app's first-run screen.
 
 The app's top bar leads back here: "Datalib ✊" closes the
 library and opens this screen, and the library's name opens a menu of
@@ -332,7 +345,7 @@ On macOS, "New library" can make the library encrypted. Its folder then
 holds an encrypted disk image and the file that unlocks it:
 
 ```
-<library>/
+<library>.datalib/
   library.sparsebundle/   the encrypted volume (APFS, AES-256)
   unlock.json             the Secure Enclave key and the sealed passphrase
   data/                   while open, the volume is attached here, and this
@@ -366,8 +379,9 @@ The plan it follows, with what was measured and what is not yet:
   off a store's write. If something still holds a file, the volume stays
   attached and the app says so. Quitting closes it the same way.
 - **On another Mac, or when Touch ID cannot open it,** the recovery key
-  does: double-click `library.sparsebundle` in Finder and type it. Datalib
-  has no field for it yet.
+  does: in Finder, Control-click the library, choose Show Package
+  Contents, double-click `library.sparsebundle` and type it. Datalib has
+  no field for it yet.
 - **Deleting one** moves its folder to the Trash, which is safe: what goes
   there is encrypted. It is refused while the volume is attached.
 - **A library can be both protected and encrypted**: its folder, with
@@ -413,6 +427,19 @@ The plan it follows, with what was measured and what is not yet:
   first need by the steps and the search applet (`datalib_embedding_models`),
   the same as the web packaging — the shell passes nothing besides
   `--no-open` and the `--url-stdout` handshake.
+- **A library's folder is named `<name>.datalib`, and Finder opens it
+  here.** The bundle exports the type `com.imbue.datalib.library`, a
+  package (`bundle.fileAssociations` in `tauri.conf.json`), so Finder
+  shows such a folder as one item with no contents, and a double-click,
+  a drop on the Dock icon or `open <library>.datalib` hands it to the
+  app. Show Package Contents lists its files. macOS sends the folder as
+  a `file:` URL, which `tauri-plugin-deep-link` passes on with the
+  `datalib:` links, and `open_folder` opens it, asking first when it
+  would close another library (`launcher::opening`). A library made
+  before the extension is a plain folder and still opens from the
+  libraries screen. Nothing renames one: a protected library's keychain
+  item is named for its folder, `Datalib Latchkey - Mail.datalib` for a
+  library made now.
 - A `datalib:` link clicked in any other app opens here: the bundle
   registers the scheme (`tauri-plugin-deep-link`, `plugins.deep-link` in
   `tauri.conf.json`), and `src/deep_link.rs` finds the library the link

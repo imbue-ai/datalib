@@ -295,7 +295,8 @@ impl RawDb {
                     ph.id AS photo_id, ph.blake3 AS photo_blake3
                FROM google_people p
                LEFT JOIN google_people_bookkeeping b ON b.id = p.id
-               LEFT JOIN google_photos ph ON ph.owner_id = p.id
+               LEFT JOIN google_photos ph INDEXED BY google_photos_by_owner_id
+                 ON ph.owner_id = p.id
               ORDER BY p.id"
         )
         .query()

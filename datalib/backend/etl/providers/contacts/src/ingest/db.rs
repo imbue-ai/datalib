@@ -315,15 +315,15 @@ impl RawDb {
             for sql in [
                 sql!(
                     "contacts.upsert_contacts_in_tx.delete_contact_group_members",
-                    "DELETE FROM contact_group_members WHERE group_id = ?"
+                    "DELETE FROM contact_group_members INDEXED BY contact_group_members_by_group WHERE group_id = ?"
                 ),
                 sql!(
                     "contacts.upsert_contacts_in_tx.delete_contact_categories",
-                    "DELETE FROM contact_categories WHERE contact_id = ?"
+                    "DELETE FROM contact_categories INDEXED BY contact_categories_by_contact WHERE contact_id = ?"
                 ),
                 sql!(
                     "contacts.upsert_contacts_in_tx.delete_contact_photos",
-                    "DELETE FROM contact_photos WHERE owner_id = ?"
+                    "DELETE FROM contact_photos INDEXED BY contact_photos_by_owner_id WHERE owner_id = ?"
                 ),
             ] {
                 sql.query()
@@ -438,15 +438,15 @@ impl RawDb {
             for sql in [
                 sql!(
                     "contacts.delete_contacts_by_uid.delete_contact_group_members",
-                    "DELETE FROM contact_group_members WHERE group_id = ?"
+                    "DELETE FROM contact_group_members INDEXED BY contact_group_members_by_group WHERE group_id = ?"
                 ),
                 sql!(
                     "contacts.delete_contacts_by_uid.delete_contact_categories",
-                    "DELETE FROM contact_categories WHERE contact_id = ?"
+                    "DELETE FROM contact_categories INDEXED BY contact_categories_by_contact WHERE contact_id = ?"
                 ),
                 sql!(
                     "contacts.delete_contacts_by_uid.delete_contact_photos",
-                    "DELETE FROM contact_photos WHERE owner_id = ?"
+                    "DELETE FROM contact_photos INDEXED BY contact_photos_by_owner_id WHERE owner_id = ?"
                 ),
             ] {
                 sql.query()
@@ -493,7 +493,7 @@ impl RawDb {
     ) -> Result<usize> {
         let stored: Vec<String> = sql!(
             "contacts.list_account_addressbook_ids",
-            "SELECT id FROM addressbooks WHERE account_id = ?"
+            "SELECT id FROM addressbooks INDEXED BY addressbooks_by_account WHERE account_id = ?"
         )
         .query_scalar()
         .bind(account_id)
@@ -529,7 +529,7 @@ impl RawDb {
             ADDRESSBOOK_CATEGORIES,
             ADDRESSBOOK_PHOTOS,
             "DELETE FROM contacts_bookkeeping WHERE id IN \
-             (SELECT id FROM contacts WHERE addressbook_id = ?)",
+             (SELECT id FROM contacts INDEXED BY contacts_by_href WHERE addressbook_id = ?)",
         ] {
             Sql::dynamic(sql_id!("contacts.delete_addressbook_derived_rows"), sql)
                 .query()
@@ -540,7 +540,7 @@ impl RawDb {
         }
         let contacts = sql!(
             "contacts.delete_addressbook_contacts",
-            "DELETE FROM contacts WHERE addressbook_id = ?"
+            "DELETE FROM contacts INDEXED BY contacts_by_href WHERE addressbook_id = ?"
         )
         .query()
         .bind(addressbook_id)
@@ -646,7 +646,7 @@ impl RawDb {
     pub async fn contact_uids(&self, addressbook_id: &str) -> Result<HashSet<String>> {
         let rows = sql!(
             "contacts.list_addressbook_contact_uids",
-            "SELECT uid FROM contacts WHERE addressbook_id = ?"
+            "SELECT uid FROM contacts INDEXED BY contacts_by_href WHERE addressbook_id = ?"
         )
         .query()
         .bind(addressbook_id)

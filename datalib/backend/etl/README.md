@@ -123,8 +123,16 @@ row's own.
 A download mints its rows under its source's id, which `datalib-step`
 names once from its group (`datalib_problems::step_source`); a run first
 mints again, under it, the rows an older build wrote naming none
-(`doltlite_raw::adopt_sourceless_problems`). A download's problem names
-only its raw entity (`<table>:<id>`) and, where it knows them, the
+(`doltlite_raw::adopt_sourceless_problems`). A download writes its rows
+only through this crate: `record_object_*`, `RunProblems`, the file
+checkpoint, and `download_problems::delete_record_problems` when records
+go. Each keys its rows with a `download_problems::ProblemKey`, which only
+`download_problems` makes, so a source cannot spell a key its own way;
+`//tests/fixtures:sql_scans_test` fails on a statement from any other
+package that writes a store's `problems` table
+([`testing.md`](/docs/dev/testing.md) §"A statement that walks a whole
+table needs a reason"). A download's problem names
+only its raw entity (`<table>:<id>`, `ProblemKey::record`) and, where it knows them, the
 upstream record (`upstream_entity_kind`, `upstream_id`,
 `upstream_account`); the grid row it is about is not stored on it.
 Render knows that row: for each record the download's problems name,
@@ -851,6 +859,12 @@ So:
   row it covers, and one that no statement names is easy to forget
   is there. Dropping it changes the store's shape, so it takes a
   `DROP INDEX IF EXISTS` rung on the provider's ladder (below).
+  `//tests/fixtures:sql_scans_test` checks both rules against the
+  statements the fixture sync runs: a search by an index the statement
+  does not name fails, and so does an index no statement reads, unless
+  `tests/fixtures/sql_scans_allowed.toml` says what reads it
+  ([`testing.md`](/docs/dev/testing.md) §"A statement that walks a whole
+  table needs a reason").
 - **Don't reach for `ANALYZE`.** Its statistics are a guess drawn from
   whatever rows a store held when it ran, so two libraries can plan one
   statement two ways, and a plan can change as the rows do. Which index

@@ -174,7 +174,7 @@ impl RawDb {
     pub async fn mailbox_names(&self, account_id: &str) -> Result<BTreeMap<String, String>> {
         let rows: Vec<(String, Option<String>)> = sql!(
             "email.list_mailbox_names_of_account",
-            "SELECT id, name FROM mailboxes WHERE account_id = ?"
+            "SELECT id, name FROM mailboxes INDEXED BY mailboxes_by_account WHERE account_id = ?"
         )
         .query_as()
         .bind(account_id)
@@ -229,7 +229,7 @@ impl RawDb {
     ) -> Result<usize> {
         let held: Vec<String> = sql!(
             "email.prune.list_emails_of_account",
-            "SELECT id FROM emails WHERE account_id = ?"
+            "SELECT id FROM emails INDEXED BY emails_by_account_received WHERE account_id = ?"
         )
         .query_scalar()
         .bind(account_id)
@@ -360,20 +360,18 @@ async fn delete_eml_edges_in_tx(
     email_id: &str,
     keep: Option<&str>,
 ) -> Result<()> {
-    sql!(
-        "email.delete_problems_of_email_blobs",
-        "DELETE FROM problems INDEXED BY problems_by_scope \
-         WHERE scope_kind = ?1 AND scope_key IN \
-         (SELECT 'email_blobs:' || id FROM email_blobs INDEXED BY email_blobs_by_owner_id \
-           WHERE owner_id = ?2 AND id IS NOT ?3)"
+    let edges: Vec<String> = sql!(
+        "email.list_eml_edges_of_email",
+        "SELECT id FROM email_blobs INDEXED BY email_blobs_by_owner_id \
+          WHERE owner_id = ?1 AND id IS NOT ?2"
     )
-    .query()
-    .bind(datalib_problems::ScopeKind::Entity.as_str())
+    .query_scalar()
     .bind(email_id)
     .bind(keep)
-    .execute(&mut **tx)
+    .fetch_all(&mut **tx)
     .await
-    .with_context(|| format!("delete the problems of the .eml edges of email {email_id}"))?;
+    .with_context(|| format!("list the .eml edges of email {email_id}"))?;
+    datalib_etl::download_problems::delete_record_problems(tx, "email_blobs", &edges).await?;
     for sql in [
         sql!(
             "email.delete_email_blobs_bookkeeping",

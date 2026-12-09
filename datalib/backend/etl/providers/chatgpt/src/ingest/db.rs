@@ -82,7 +82,7 @@ impl RawDb {
     pub async fn blake3_of_file(&self, file_id: &str) -> Result<Option<String>> {
         sql!(
             "chatgpt.find_blake3_by_file_id",
-            "SELECT blake3 FROM chatgpt_attachments \
+            "SELECT blake3 FROM chatgpt_attachments INDEXED BY chatgpt_attachments_by_name \
              WHERE name = ? AND blake3 IS NOT NULL LIMIT 1"
         )
         .query_scalar()

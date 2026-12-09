@@ -44,9 +44,11 @@ impl Fixture {
         }
     }
 
-    /// One download and its seal: the commit, `None` when nothing changed.
+    /// One download and its seal: the commit, `None` when nothing changed
+    /// but the run's own `sync_runs` row.
     async fn ingest(&self) -> Result<Option<String>> {
         let db = RawDb::open(&dr::db_path_for(&self.raw)).await?;
+        let before = dr::head_commit(db.pool()).await?;
         let store = &db;
         let fetched = run_problems::collecting(
             db.pool(),
@@ -57,12 +59,12 @@ impl Fixture {
             },
         )
         .await;
-        let commit = match fetched {
-            Ok(_) => dr::commit_run(db.pool(), "test: beeper download").await,
+        let moved = match fetched {
+            Ok(_) => moved_beyond_its_run(&db, before).await,
             Err(e) => Err(e),
         };
         db.close().await;
-        commit
+        moved
     }
 
     fn parse(&self, networks: Option<&[String]>) -> Result<ParsedBeeper> {
@@ -322,9 +324,9 @@ async fn the_bridges_message_ids_are_kept() -> Result<()> {
 }
 
 /// Every run reads the whole cache again, so reading an unchanged one
-/// must leave the store as it was.
+/// must change nothing but its own `sync_runs` row.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_unchanged_cache_read_again_commits_nothing() -> Result<()> {
+async fn an_unchanged_cache_read_again_commits_only_its_run() -> Result<()> {
     let fx = Fixture::new();
     assert!(fx.ingest().await?.is_some());
     assert_eq!(fx.ingest().await?, None);
@@ -350,7 +352,7 @@ async fn what_the_app_evicts_is_kept() -> Result<()> {
 /// The app numbers its messages with a local `id`, and a re-index
 /// numbers them again; a message is its Matrix event in its room.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_reindexed_cache_commits_nothing() -> Result<()> {
+async fn a_reindexed_cache_commits_only_its_run() -> Result<()> {
     let fx = Fixture::new();
     fx.ingest().await?;
     fx.edit_index(&["UPDATE mx_room_messages SET id = id + 1000"])
@@ -561,4 +563,15 @@ async fn a_reply_is_an_edge_to_the_message_it_answers() -> Result<()> {
     );
     assert!(md_of(&docs, "Slack", "").contains("↪ in reply to"));
     Ok(())
+}
+
+async fn moved_beyond_its_run(db: &RawDb, before: Option<String>) -> Result<Option<String>> {
+    let after = dr::commit_run(db.pool(), "test: beeper download")
+        .await?
+        .expect("every run commits its sync_runs row");
+    let moved = match before {
+        None => true,
+        Some(before) => dr::tables_changed(db.pool(), &before, &after).await? != ["sync_runs"],
+    };
+    Ok(moved.then_some(after))
 }

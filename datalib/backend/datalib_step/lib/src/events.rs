@@ -74,6 +74,18 @@ impl Emitter {
         let _ = self.out.problem(problem);
     }
 
+    /// A file this step's runs read, for the runner to put in place
+    /// before each; from `--prepare` alone.
+    pub fn needs_file(&self, pin: &datalib_runtime::models::PinnedModel) -> std::io::Result<()> {
+        self.out.needs_file(&datalib_step_protocol::NeededFile {
+            from: datalib_step_protocol::FileSource::Huggingface,
+            repo: pin.repo.to_string(),
+            revision: pin.revision.to_string(),
+            file: pin.file.to_string(),
+            sha256: pin.sha256.to_string(),
+        })
+    }
+
     /// What this run checked again, so a problem it did not find again goes.
     pub fn covered(&self, covered: &datalib_step_protocol::Covered) {
         let _ = self.out.covered(covered);

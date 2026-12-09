@@ -331,10 +331,10 @@ a day. Ask the record of when the download looked instead:
 
   Read this on `main`. The commit `DATALIB_READS` hands a step is the last
   one whose content moved, so its `sync_runs` stops there, however many
-  syncs have since found nothing. A source with no `sync_runs` rows
-  (Garmin, YoLink, contacts, most that read local files) has
-  `last_success_at_utc` in the loop's record above, which is when the run
-  ended rather than when it began.
+  syncs have since found nothing. Older builds wrote no rows for Garmin,
+  YoLink, contacts and most sources that read local files; until such a
+  store's next sync, `last_success_at_utc` in the loop's record above
+  stands in, which is when the run ended rather than when it began.
 
 - **One Slack conversation:** `checked_at_utc` in `coverage_checked`,
   since a conversation can fall behind the rest of its source. The rule

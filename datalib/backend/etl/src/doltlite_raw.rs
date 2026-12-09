@@ -374,7 +374,7 @@ pub const SHARED_LADDER: &[Migration] = &[
 /// though the mirror lacks it; it is `dropped`.
 async fn one_key_and_outcome_per_record(conn: &mut sqlx::SqliteConnection) -> Result<()> {
     use crate::bulk::BulkUpsertable as _;
-    use crate::download_problems::record_key;
+    use crate::download_problems::ProblemKey;
     use datalib_problems::{Outcome, ProblemRow, ScopeKind, Stage};
     let has_problems: bool = sql!(
         "etl.doltlite_raw.has_problems_table",
@@ -406,7 +406,10 @@ async fn one_key_and_outcome_per_record(conn: &mut sqlx::SqliteConnection) -> Re
         for r in &rows {
             let row = ProblemRow::from_row(r)?;
             let rest = &row.scope_key[old.len()..];
-            let key = table.map_or_else(|| rest.to_string(), |t| record_key(t, rest));
+            let key = table.map_or_else(
+                || rest.to_string(),
+                |t| ProblemKey::record(t, rest).as_str().to_string(),
+            );
             let new = row.clone().rekeyed(&key);
             sql!(
                 "etl.doltlite_raw.migrate_delete_problems_by_uuid",
@@ -436,7 +439,7 @@ async fn one_key_and_outcome_per_record(conn: &mut sqlx::SqliteConnection) -> Re
     .await?;
     for sidecar in sidecars {
         let table = &sidecar[..sidecar.len() - "_bookkeeping".len()];
-        let prefix = record_key(table, "");
+        let prefix = ProblemKey::records_of(table);
         let end = crate::key_range::prefix_end(&prefix).context("a prefix with an end")?;
         // Audited: the sidecar's name is quoted; it came from the catalog.
         Sql::dynamic(
@@ -2648,6 +2651,29 @@ pub async fn resolve_commit(
     .context("find a commit by its tree")
 }
 
+/// Every table whose rows or shape differ between two commits, or that
+/// one has and the other does not, sorted. A run that read an unchanged
+/// input changes `sync_runs` alone; anything else is a stamp the store
+/// mints moving on every sync. `sqlite_sequence`, the counter behind
+/// `sync_runs`' `AUTOINCREMENT`, moves with it and is left out.
+pub async fn tables_changed(pool: &SqlitePool, from: &str, to: &str) -> Result<Vec<String>> {
+    let mut tables: Vec<String> = sql!(
+        "etl.doltlite_raw.list_tables_changed", // A table added or dropped has `''` on the side it is missing from.
+        "SELECT name FROM (SELECT coalesce(nullif(to_table_name, ''), from_table_name) AS name \
+         FROM dolt_diff_summary WHERE from_ref = ? AND to_ref = ? \
+         AND (data_change = 1 OR schema_change = 1)) WHERE name != 'sqlite_sequence'"
+    )
+    .query_scalar()
+    .bind(from)
+    .bind(to)
+    .fetch_all(pool)
+    .await
+    .context("dolt_diff_summary")?;
+    tables.sort();
+    tables.dedup();
+    Ok(tables)
+}
+
 /// The content tables whose rows differ between two commits: every
 /// table that `datalib_history::holds_records` — all but the
 /// `*_bookkeeping` sidecars, [`SHARED_TABLES`] and `ingested_files`,
@@ -3241,9 +3267,9 @@ async fn record_fetch_problem(
     result: Option<NotFetched<'_>>,
     now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
-    use crate::download_problems::{not_fetched_outcome, record_key, take_fetch_problem};
+    use crate::download_problems::{not_fetched_outcome, take_fetch_problem, ProblemKey};
     use datalib_problems::{Problem, Reason, Severity};
-    let key = record_key(table, id);
+    let key = ProblemKey::record(table, id);
     let earlier = take_fetch_problem(tx, &key).await?;
     let Some(not_fetched) = result else {
         return Ok(());

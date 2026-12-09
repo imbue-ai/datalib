@@ -804,10 +804,11 @@ fn a_run_that_fails_before_its_prune_prunes_on_the_next() -> Result<()> {
     })
 }
 
-/// Reading an unchanged export again must leave the store as it was: a
-/// re-stamped sidecar is a commit, and a bigger store, on every sync.
+/// Reading an unchanged export again must leave the store as it was but
+/// for the run's own `sync_runs` row: a re-stamped sidecar is a bigger
+/// store on every sync.
 #[test]
-fn reading_an_unchanged_export_again_commits_nothing() -> Result<()> {
+fn reading_an_unchanged_export_again_commits_only_its_run() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let export = fixture_copy(tmp.path())?;
     let raw_dir = tmp.path().join("raw");
@@ -821,11 +822,19 @@ fn reading_an_unchanged_export_again_commits_nothing() -> Result<()> {
             fetch_dir(&db, &export, &cache).await?;
             commits.push(datalib_etl::doltlite_raw::commit_run(db.pool(), "test").await?);
         }
+        let changed = datalib_etl::doltlite_raw::tables_changed(
+            db.pool(),
+            commits[0].as_deref().expect("the first read commits"),
+            commits[1]
+                .as_deref()
+                .expect("the second commits its run's row"),
+        )
+        .await?;
         db.close().await;
-        assert!(commits[0].is_some());
         assert_eq!(
-            commits[1], None,
-            "reading an unchanged export again changes nothing in the store"
+            changed,
+            ["sync_runs"],
+            "reading an unchanged export again changes nothing in the store but its run's row"
         );
         Ok(())
     })

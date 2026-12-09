@@ -36,6 +36,10 @@ const WEIGHTS: PinnedModel<'static> = PinnedModel {
     sha256: "380c4da303a7a9fdac71c16f166d67633bcb258dfb0cf9c0a94e4af9bcdd0fc1",
 };
 
+/// Every file an alignment reads, which the render's `--prepare` names
+/// for the runner to put in place.
+pub const PINNED_FILES: [PinnedModel<'static>; 3] = [CONFIG, TOKENIZER, WEIGHTS];
+
 #[derive(Clone)]
 pub struct Embedder {
     inner: Arc<EmbedderInner>,
@@ -111,24 +115,13 @@ impl Embedder {
 }
 
 /// The model's files in the models folder every data root on this host
-/// shares, sha256-verified, fetched the first time.
+/// shares, where the runner put them, sha256-verified.
 fn provision() -> Result<[PathBuf; 3]> {
     let dir = datalib_embedding_models::models_dir()?;
-    let files = [CONFIG, TOKENIZER, WEIGHTS];
-    let outcomes = datalib_embedding_models::ensure_models(
-        datalib_embedding_models::HUGGINGFACE,
-        &dir,
-        &files,
-        datalib_embedding_models::Fetch::from_env(),
-    )
-    .with_context(|| format!("put {REPO}@{REVISION} in place"))?;
-    let missing = datalib_embedding_models::missing(&files, &outcomes);
-    anyhow::ensure!(
-        missing.is_empty(),
-        "{REPO}@{REVISION} is missing {} from {} and fetching is off ({})",
-        missing.join(", "),
-        dir.display(),
-        datalib_embedding_models::NO_FETCH_ENV
-    );
-    Ok(files.map(|f| dir.join(f.relative_path())))
+    let paths = datalib_embedding_models::find(&dir, &PINNED_FILES)
+        .with_context(|| format!("read {REPO}@{REVISION}"))?;
+    let [config, tokenizer, weights]: [PathBuf; 3] = paths
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("find answers one path per file"))?;
+    Ok([config, tokenizer, weights])
 }

@@ -170,6 +170,16 @@ async fn head(pool: &SqlitePool) -> String {
         .unwrap()
 }
 
+/// The tables whose rows moved since `before`. A sync with nothing new
+/// commits its own `sync_runs` row and nothing else.
+async fn changed_since(f: &Fixture, before: &str) -> Vec<String> {
+    let pool = f.read().await;
+    let after = head(&pool).await;
+    let changed = dr::tables_changed(&pool, before, &after).await.unwrap();
+    pool.close().await;
+    changed
+}
+
 async fn rating_of_picard(pool: &SqlitePool) -> Option<i64> {
     test_sql!("SELECT rating FROM Adobe_images WHERE id_global = 'IMAGE-0101-PICARD'")
         .query_scalar()
@@ -301,9 +311,9 @@ async fn each_backup_is_a_commit_dated_when_it_was_taken() -> Result<()> {
 }
 
 /// A second sync over the same folder mirrors the newest backup again,
-/// which changes nothing, so it commits nothing.
+/// which changes nothing, so it commits only its run's row.
 #[tokio::test]
-async fn a_folder_with_nothing_new_commits_nothing() -> Result<()> {
+async fn a_folder_with_nothing_new_commits_only_its_run() -> Result<()> {
     let f = Fixture::new();
     f.backup(
         "2021-03-01 0900",
@@ -319,7 +329,7 @@ async fn a_folder_with_nothing_new_commits_nothing() -> Result<()> {
     assert!(run.mirrored.is_empty());
     assert!(run.last.is_some(), "the newest is mirrored again");
     assert_eq!(run.backups_found, 1);
-    assert_eq!(head(&f.read().await).await, before);
+    assert_eq!(changed_since(&f, &before).await, ["sync_runs"]);
     Ok(())
 }
 
@@ -512,7 +522,11 @@ async fn a_changed_filter_mirrors_the_newest_backup_again() -> Result<()> {
 
     let run = f.sync(&narrowed).await?;
     assert!(run.mirrored.is_empty(), "{:?}", run.mirrored);
-    assert_eq!(head(&f.read().await).await, before, "nothing new to commit");
+    assert_eq!(
+        changed_since(&f, &before).await,
+        ["sync_runs"],
+        "nothing new to commit"
+    );
     Ok(())
 }
 
@@ -624,8 +638,8 @@ async fn a_newest_that_cannot_go_back_on_top_is_retried_until_it_does() -> Resul
     pool.close().await;
     f.sync(&options()).await?;
     assert_eq!(
-        head(&f.read().await).await,
-        before,
+        changed_since(&f, &before).await,
+        ["sync_runs"],
         "and nothing more to commit"
     );
     Ok(())
@@ -785,10 +799,10 @@ async fn the_live_catalog_lands_on_top_of_the_backups() -> Result<()> {
     let before = head(&pool).await;
     pool.close().await;
 
-    // Nothing new anywhere: no commit.
+    // Nothing new anywhere: only the run's row is committed.
     let run = f.sync_with(&options(), Some(&live)).await?;
     assert!(run.mirrored.is_empty());
-    assert_eq!(head(&f.read().await).await, before);
+    assert_eq!(changed_since(&f, &before).await, ["sync_runs"]);
     Ok(())
 }
 
@@ -865,10 +879,10 @@ async fn a_changed_filter_reaches_head_through_the_live_catalog() -> Result<()> 
     Ok(())
 }
 
-/// The catalog is mirrored on every sync; unchanged, it commits nothing.
-/// An edit, or a changed filter, lands.
+/// The catalog is mirrored on every sync; unchanged, it commits only
+/// its run's row. An edit, or a changed filter, lands.
 #[tokio::test]
-async fn an_unchanged_catalog_commits_nothing() -> Result<()> {
+async fn an_unchanged_catalog_commits_only_its_run() -> Result<()> {
     let f = Fixture::new();
     let live = f.live(&[]).await;
     let run = f.sync_catalog(&options(), &live).await?;
@@ -877,7 +891,7 @@ async fn an_unchanged_catalog_commits_nothing() -> Result<()> {
 
     let run = f.sync_catalog(&options(), &live).await?;
     assert!(run.live.is_some(), "mirrored again: {run:?}");
-    assert_eq!(head(&f.read().await).await, before);
+    assert_eq!(changed_since(&f, &before).await, ["sync_runs"]);
 
     let live = f.live(&[RERATE]).await;
     let run = f.sync_catalog(&options(), &live).await?;
@@ -953,7 +967,7 @@ async fn backups_are_known_by_their_bytes() -> Result<()> {
         run.mirrored.is_empty() && run.problems.is_empty(),
         "{run:?}"
     );
-    assert_eq!(head(&f.read().await).await, before);
+    assert_eq!(changed_since(&f, &before).await, ["sync_runs"]);
 
     std::fs::remove_dir_all(f.backups().join("2021-03-01 0900 - first backup"))?;
     f.backup(

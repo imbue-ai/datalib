@@ -32,11 +32,13 @@ pub fn block_on<F: std::future::Future>(f: F) -> F::Output {
     tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(f))
 }
 
-/// The raw table and text column whose values are a render's render unit keys.
+/// The raw table and text column whose values are a render's render unit
+/// keys, and the index on that column the walk reads.
 #[derive(Debug, Clone, Copy)]
 pub struct KeyColumn {
     pub table: &'static str,
     pub column: &'static str,
+    pub index: &'static str,
 }
 
 /// The render unit keys a run renders, a page at a time.
@@ -95,17 +97,21 @@ impl RenderUnitPages {
             }
             Keys::Walk { done: true, .. } => Ok(None),
             Keys::Walk { key, after, done } => {
-                let KeyColumn { table, column } = *key;
+                let KeyColumn {
+                    table,
+                    column,
+                    index,
+                } = *key;
                 let keys: Vec<String> = match after {
                     None => {
                         let sql = Sql::dynamic(
                             sql_id!("etl.render.first_page_of_keys"),
                             format!(
-                                "SELECT DISTINCT {column} FROM {table}
+                                "SELECT DISTINCT {column} FROM {table} INDEXED BY {index}
                               WHERE {column} IS NOT NULL ORDER BY {column} LIMIT ?1"
                             ),
                         );
-                        // Audited: `table` and `column` are `&'static str`
+                        // Audited: `table`, `column` and `index` are `&'static str`
                         // at every callsite; the limit is bound.
                         sql.query_scalar().bind(page as i64).fetch_all(pool).await
                     }
@@ -113,7 +119,7 @@ impl RenderUnitPages {
                         let sql = Sql::dynamic(
                             sql_id!("etl.render.next_page_of_keys"),
                             format!(
-                                "SELECT DISTINCT {column} FROM {table}
+                                "SELECT DISTINCT {column} FROM {table} INDEXED BY {index}
                               WHERE {column} > ?1 ORDER BY {column} LIMIT ?2"
                             ),
                         );
@@ -222,6 +228,11 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
+        test_sql!("CREATE INDEX t_by_k ON t (k)")
+            .query()
+            .execute(&pool)
+            .await
+            .unwrap();
         for k in keys {
             test_sql!("INSERT INTO t (k) VALUES (?)")
                 .query()
@@ -259,6 +270,7 @@ mod tests {
         let key = KeyColumn {
             table: "t",
             column: "k",
+            index: "t_by_k",
         };
         assert_eq!(
             drain(RenderUnitPages::walk(key, 2), &pool).await,

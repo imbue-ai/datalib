@@ -15,8 +15,9 @@ with a per-path cursor (`ingested_files`, scope `markdown/files`):
 - **An unchanged file costs a `stat`.** The host's fingerprint cache
   vouches for its hash, the cursor says this source already stored that
   hash, and nothing is read. A second scan of an unchanged folder
-  commits nothing (`a_second_scan_of_an_unchanged_folder_commits_nothing`
-  in `tests/markdown_e2e.rs`).
+  commits only its `sync_runs` row
+  (`a_second_scan_of_an_unchanged_folder_commits_only_its_run` in
+  `tests/markdown_e2e.rs`).
 - **A file whose stat moved is read once**, hashed as it is read. If
   the bytes are what the cursor holds (a `touch`, a sync tool rewriting
   the same text) nothing is written. Otherwise its row is written and

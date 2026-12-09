@@ -48,10 +48,11 @@ question to compute or get wrong.
 
 It looks wasteful and isn't: a table dropped and refilled with the same
 schema and rows is no change to doltlite
-([doltlite.md § Diffs](/docs/dev/doltlite.md#diffs)), so an ingest of an
-unchanged catalog produces **no commit at all** — asserted by
+([doltlite.md § Diffs](/docs/dev/doltlite.md#diffs)), so mirroring an
+unchanged catalog changes **no row at all** — asserted by
 `sqlite_mirror/tests/mirror_roundtrip.rs::unchanged_source_produces_no_commit`,
-which was watched failing against a deliberately broken build.
+which was watched failing against a deliberately broken build. The
+sync's commit then holds its own `sync_runs` row and nothing else.
 
 It also means the ingester never has to know how Lightroom marks rows
 dirty. Whatever the catalog says today becomes HEAD; history
@@ -627,8 +628,9 @@ catalog is; any two commits then diff like any two runs.
 it again, under the filters it was given, as its last commit: the live
 catalog when `catalog.path` is set too, so the backups are the history
 and the catalog is HEAD; otherwise the newest backup. When HEAD already
-is that state the mirror changes nothing and commits nothing, so
-nothing has to be recorded about whether HEAD is behind. That keeps
+is that state the mirror changes nothing, and the sync commits only its
+`sync_runs` row, so nothing has to be recorded about whether HEAD is
+behind. That keeps
 things simple when a backup turns up late, older than what is already
 committed: it is replayed like any other, the history detours back to
 it for one commit, and the next commit returns to the present. A run

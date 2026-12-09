@@ -145,15 +145,17 @@ async fn delete_gone_cache_entries(
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
     let now = opts.now.clone();
+    // Before the run opens its `sync_runs` row, so the row is on the
+    // branch the scan writes.
+    if let Some(branch) = opts.target_doltlite_branch.as_deref() {
+        opts.db.checkout_branch(branch).await?;
+    }
     run_problems::collecting(&pool, &stop, &now, |found| scan_tree(opts, found)).await
 }
 
 async fn scan_tree(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
     let total_start = Instant::now();
     let db = opts.db.clone();
-    if let Some(branch) = opts.target_doltlite_branch.as_deref() {
-        db.checkout_branch(branch).await?;
-    }
 
     // Canonicalize the root before anything keys off it. The
     // fingerprint cache is keyed by ABSOLUTE path — that is what lets
