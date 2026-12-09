@@ -11,7 +11,8 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
 use datalib_columns::{Chip, ChipKind};
-use datalib_problem_mutes::{MuteRow, MutedHow};
+use datalib_decided_how::DecidedHow;
+use datalib_problem_mutes::MuteRow;
 use datalib_unified_grid_and_search_index::problems::Ids;
 use serde::Deserialize;
 use sqlx::sqlite::SqlitePool;
@@ -79,9 +80,9 @@ impl Mutes {
         let s = if n == 1 { "" } else { "s" };
         if muted {
             let how = if agent.is_some() {
-                MutedHow::Agent
+                DecidedHow::Agent
             } else {
-                MutedHow::Manual
+                DecidedHow::Manual
             };
             let now = datalib_time::IsoOffsetTimestamp::now_local().to_rfc3339();
             datalib_problem_mutes::mute(&pool, ids, how, agent, &datalib_time::split_stamp(&now))
@@ -159,9 +160,9 @@ pub fn ids_for(filter: Option<MutedFilter>, mutes: &HashMap<String, MuteRow>) ->
 /// A muted row's chip: who muted it and when, on hover.
 pub fn chip(mute: &MuteRow) -> Chip {
     let who = match (mute.muted_how, mute.agent.as_deref()) {
-        (MutedHow::Agent, Some(agent)) => format!("the agent {agent}"),
-        (MutedHow::Agent, None) => "an agent".to_string(),
-        (MutedHow::Manual, _) => "you".to_string(),
+        (DecidedHow::Agent, Some(agent)) => format!("the agent {agent}"),
+        (DecidedHow::Agent, None) => "an agent".to_string(),
+        (DecidedHow::Manual, _) => "you".to_string(),
     };
     let when = datalib_time::join_stamp(&mute.muted_at_utc, mute.tz_offset.as_deref());
     Chip {

@@ -22,7 +22,7 @@ use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 use strum::{EnumString, IntoStaticStr, VariantArray};
 
-pub use datalib_contacts::DecidedHow;
+use datalib_decided_how::DecidedHow;
 
 mod copy;
 pub mod read;

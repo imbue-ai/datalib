@@ -606,7 +606,7 @@ async fn problem_counts_are_the_index_rows_less_the_muted_ones() {
             fetch_warning.problem_uuid.clone(),
             "a-problem-fixed-since".to_string(),
         ],
-        datalib_problem_mutes::MutedHow::Manual,
+        datalib_decided_how::DecidedHow::Manual,
         None,
         &datalib_time::split_stamp("2026-08-31T10:00:00+01:00"),
     )

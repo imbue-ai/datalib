@@ -413,11 +413,13 @@ async fn one_key_and_outcome_per_record(conn: &mut sqlx::SqliteConnection) -> Re
             let new = row.clone().rekeyed(&key);
             sql!(
                 "etl.doltlite_raw.migrate_delete_problems_by_uuid",
-                "DELETE FROM problems WHERE problem_uuid IN (?, ?)"
+                "DELETE FROM problems WHERE problem_uuid IN (SELECT value FROM json_each(?))"
             )
             .query()
-            .bind(&row.problem_uuid)
-            .bind(&new.problem_uuid)
+            .bind(serde_json::to_string(&[
+                &row.problem_uuid,
+                &new.problem_uuid,
+            ])?)
             .execute(&mut *conn)
             .await?;
             // Audited: built from `ProblemRow`'s consts; every value bound.

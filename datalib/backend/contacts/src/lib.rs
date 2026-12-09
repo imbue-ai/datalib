@@ -410,37 +410,7 @@ fn stored_link(
     link
 }
 
-/// How a link or a label was made: by a person's hand, or
-/// proposed by an agent, which waits for a person to confirm it.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-pub enum DecidedHow {
-    Manual,
-    Agent,
-}
-
-impl DecidedHow {
-    pub fn as_str(self) -> &'static str {
-        self.into()
-    }
-
-    /// `None` for a spelling this build does not know.
-    pub fn parse(s: &str) -> Option<Self> {
-        s.parse().ok()
-    }
-}
+use datalib_decided_how::DecidedHow;
 
 /// Who makes a link or a contact: a person, or an agent giving its
 /// reason, how sure it is and which of its runs this is.
@@ -2390,10 +2360,6 @@ mod tests {
 
     #[test]
     fn strum_spellings_round_trip() {
-        for k in DecidedHow::VARIANTS {
-            assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
-            assert_eq!(DecidedHow::parse(k.as_str()), Some(*k));
-        }
         for k in WhenHeld::VARIANTS {
             assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
             assert_eq!(WhenHeld::parse(k.as_str()), Some(*k));

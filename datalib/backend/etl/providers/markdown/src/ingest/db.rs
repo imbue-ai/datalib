@@ -124,7 +124,8 @@ impl RawDb {
                 .await
                 .context("delete a note or an image")?;
         }
-        datalib_etl::prune::delete_record_problems_in_tx(&mut tx, MARKDOWN_FILES, rel).await?;
+        datalib_etl::download_problems::delete_record_problems(&mut tx, MARKDOWN_FILES, &[rel])
+            .await?;
         file_checkpoint::delete_file_stamp(&mut tx, scope, rel).await?;
         tx.commit().await.context("commit delete tx")?;
         Ok(())

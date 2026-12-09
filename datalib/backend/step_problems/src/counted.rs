@@ -166,13 +166,16 @@ async fn count(pool: &SqlitePool, file: &Path, muted: &str) -> Result<Counted> {
         "step_problems.count_problems_by_whose",
         "SELECT source_id, stage, scope_kind, scope_key = ?, severity, count(*), \
                 count(*) FILTER (WHERE problem_uuid IN (SELECT value FROM json_each(?))) \
-         FROM problems WHERE severity IN (?, ?) GROUP BY 1, 2, 3, 4, 5"
+         FROM problems WHERE severity IN (SELECT value FROM json_each(?)) \
+         GROUP BY 1, 2, 3, 4, 5"
     )
     .query_as()
     .bind(datalib_problems::INDEX_OWN_SCOPE_KEY)
     .bind(muted)
-    .bind(Severity::Error.as_str())
-    .bind(Severity::Warning.as_str())
+    .bind(serde_json::to_string(&[
+        Severity::Error.as_str(),
+        Severity::Warning.as_str(),
+    ])?)
     .fetch_all(pool)
     .await?;
     let mut tallies = Tallies::new();

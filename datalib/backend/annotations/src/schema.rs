@@ -2,7 +2,7 @@
 // table's schema, and its DDL and column list are derived from it
 // (`etl/macros/README.md` § "PortableTable").
 
-use datalib_contacts::DecidedHow;
+use datalib_decided_how::DecidedHow;
 use datalib_etl_macros::PortableTable;
 
 use crate::{AnnotationKind, Role};

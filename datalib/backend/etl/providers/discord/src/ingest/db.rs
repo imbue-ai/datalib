@@ -298,9 +298,7 @@ pub async fn prune_messages(
             .await
             .context("delete what was deleted upstream")?;
     }
-    for key in &gone {
-        datalib_etl::prune::delete_record_problems_in_tx(tx, MESSAGES, key).await?;
-    }
+    datalib_etl::download_problems::delete_record_problems(tx, MESSAGES, &gone).await?;
     Ok(gone.len())
 }
 

@@ -2,13 +2,15 @@
 entry naming a statement that no longer scans, so the list can only shrink
 as statements are fixed. The same holds for a statement with no name, a
 search by an index the statement does not name, an index nothing reads and
-a package that writes `problems` itself.
+a package that writes `problems` itself. A list of `?`s to match is refused
+outright.
 """
 
 import unittest
 
 from sql_scans_test import (
     check,
+    placeholder_list_problems,
     problems_writer_problems,
     unnamed_index_problems,
     unnamed_problems,
@@ -151,6 +153,18 @@ class Check(unittest.TestCase):
         self.assertIn("`garmin`", error)
         [stale] = problems_writer_problems([], listed)
         self.assertIn("writes no `problems` table any more", stale)
+
+    def test_a_list_of_placeholders_to_match_fails(self):
+        one = row(
+            "/* sql:a.b */ SELECT id FROM t WHERE id IN (SELECT value FROM json_each(?))"
+        )
+        listed = row("/* sql:a.c */ SELECT id FROM t WHERE id IN (?…)")
+        pairs = row("/* sql:a.d */ SELECT id FROM t WHERE (a, b) IN ((?…)…)")
+        rows = row("/* sql:a.e */ INSERT INTO t (a, b) VALUES (?…)…")
+        self.assertEqual(placeholder_list_problems([one, rows]), [])
+        errors = placeholder_list_problems([listed, pairs])
+        self.assertEqual(len(errors), 2)
+        self.assertIn("json_each", errors[0])
 
 
 if __name__ == "__main__":

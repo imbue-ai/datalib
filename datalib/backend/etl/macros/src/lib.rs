@@ -791,7 +791,7 @@ fn expand_cas_edge_row(input: DeriveInput) -> syn::Result<TokenStream2> {
     let blob_projection = lit(&format!(
         "SELECT name AS ref_id, blake3, NULL AS content_type, NULL AS upstream_name \
          FROM {table} INDEXED BY {table}_by_name \
-         WHERE name IN ({{placeholders}}) AND blake3 IS NOT NULL"
+         WHERE name IN (SELECT value FROM json_each(?)) AND blake3 IS NOT NULL"
     ));
     let by_owner_id = if owner_index {
         let index = lit(&format!("{table}_by_owner_id"));

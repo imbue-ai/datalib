@@ -171,7 +171,7 @@ pub(crate) async fn from_contacts_once(pool: &SqlitePool, data_root: &Path) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_contacts::DecidedHow;
+    use datalib_decided_how::DecidedHow;
 
     fn contact_label(subject: &str, label: &str, applies: bool) -> ContactLabel {
         ContactLabel {

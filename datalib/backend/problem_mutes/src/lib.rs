@@ -15,10 +15,9 @@ use anyhow::{Context, Result};
 use datalib_etl_macros::PortableTable;
 use datalib_problems::{CountedBy, Severity};
 use datalib_sql::sql;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
-use strum::{EnumString, IntoStaticStr, VariantArray};
 
 pub const APP_DIR: &str = "datalib_problem_mutes";
 pub const STORE_FILE: &str = "mutes.doltlite_db";
@@ -29,37 +28,7 @@ pub fn store_path(data_root: &Path) -> PathBuf {
         .join(STORE_FILE)
 }
 
-/// Who muted a row: a person, or an agent on their behalf, which names
-/// itself.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-pub enum MutedHow {
-    Manual,
-    Agent,
-}
-
-impl MutedHow {
-    pub fn as_str(self) -> &'static str {
-        self.into()
-    }
-
-    /// `None` for a spelling this build does not know.
-    pub fn parse(s: &str) -> Option<Self> {
-        s.parse().ok()
-    }
-}
+use datalib_decided_how::DecidedHow;
 
 pub mod schema {
     use super::*;
@@ -72,7 +41,7 @@ pub mod schema {
         #[col(sql = "TEXT")]
         pub problem_uuid: String,
         #[col(sql = "TEXT", enum)]
-        pub muted_how: MutedHow,
+        pub muted_how: DecidedHow,
         /// The agent that muted it, for a row a person did not.
         #[col(sql = "TEXT")]
         pub agent: Option<String>,
@@ -107,7 +76,7 @@ pub async fn read_all(pool: &SqlitePool) -> Result<HashMap<String, MuteRow>> {
         let how: String = r.try_get("muted_how")?;
         let row = MuteRow {
             problem_uuid: r.try_get("problem_uuid")?,
-            muted_how: MutedHow::parse(&how)
+            muted_how: DecidedHow::parse(&how)
                 .with_context(|| format!("mutes.muted_how: unknown spelling {how:?}"))?,
             agent: r.try_get("agent")?,
             muted_at_utc: r.try_get("muted_at_utc")?,
@@ -123,7 +92,7 @@ pub async fn read_all(pool: &SqlitePool) -> Result<HashMap<String, MuteRow>> {
 pub async fn mute(
     pool: &SqlitePool,
     ids: &[String],
-    how: MutedHow,
+    how: DecidedHow,
     agent: Option<&str>,
     now: &datalib_time::StoredStamp,
 ) -> Result<()> {
@@ -452,19 +421,6 @@ mod tests {
     };
 
     use datalib_sql::{test_sql_id, Sql};
-    /// strum writes the store, serde the wire: two spellings of one value
-    /// would read a stored mute back as unknown.
-    #[test]
-    fn muted_how_spells_the_same_both_ways() {
-        for &v in MutedHow::VARIANTS {
-            assert_eq!(
-                serde_json::to_string(&v).unwrap(),
-                format!("\"{}\"", v.as_str())
-            );
-            assert_eq!(MutedHow::parse(v.as_str()), Some(v));
-        }
-    }
-
     #[test]
     fn a_group_query_names_one_counter_or_one_source() {
         let c = |s: Option<&str>, by| (s.map(str::to_string), by);
@@ -535,14 +491,14 @@ mod tests {
             .unwrap();
         let first = datalib_time::split_stamp("2370-01-01T00:00:00+02:00");
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        mute(&pool, &ids(&["a", "b"]), MutedHow::Manual, None, &first)
+        mute(&pool, &ids(&["a", "b"]), DecidedHow::Manual, None, &first)
             .await
             .unwrap();
         let later = datalib_time::split_stamp("2370-02-01T00:00:00+02:00");
         mute(
             &pool,
             &ids(&["b", "c"]),
-            MutedHow::Agent,
+            DecidedHow::Agent,
             Some("data"),
             &later,
         )
@@ -554,7 +510,7 @@ mod tests {
             all["b"].muted_at_utc, first.utc,
             "muting again says nothing new"
         );
-        assert_eq!(all["b"].muted_how, MutedHow::Manual);
+        assert_eq!(all["b"].muted_how, DecidedHow::Manual);
         assert_eq!(all["c"].agent.as_deref(), Some("data"));
         assert_eq!(all["a"].tz_offset.as_deref(), Some("+02:00"));
         unmute(&pool, &ids(&["a", "z"])).await.unwrap();

@@ -70,23 +70,20 @@ async fn write_part(conn: &mut SqliteConnection, uuids: &[String]) -> Result<usi
     ] {
         sql.query().execute(&mut *conn).await?;
     }
-    for chunk in uuids.chunks(CHUNK) {
-        let p = placeholders(chunk.len(), 1);
-        for sql in [
-            format!(
-                "INSERT OR IGNORE INTO temp.cleared SELECT row_id FROM rows WHERE uuid IN ({p})"
-            ),
-            format!(
-                "INSERT OR IGNORE INTO temp.cleared SELECT rowid FROM datalib_nodes WHERE uuid IN ({p})"
-            ),
-        ] {
-            // Audited: a placeholder per value, every value bound.
-            let mut q = Sql::dynamic(sql_id!("etl.render.terms.stage_cleared_rows"), sql).query();
-            for uuid in chunk {
-                q = q.bind(uuid);
-            }
-            q.execute(&mut *conn).await?;
-        }
+    let uuids_json = serde_json::to_string(uuids)?;
+    for sql in [
+        sql!(
+            "etl.render.terms.stage_cleared_term_rows",
+            "INSERT OR IGNORE INTO temp.cleared SELECT row_id FROM rows \
+             WHERE uuid IN (SELECT value FROM json_each(?))"
+        ),
+        sql!(
+            "etl.render.terms.stage_cleared_grid_rows",
+            "INSERT OR IGNORE INTO temp.cleared SELECT rowid FROM datalib_nodes \
+             WHERE uuid IN (SELECT value FROM json_each(?))"
+        ),
+    ] {
+        sql.query().bind(&uuids_json).execute(&mut *conn).await?;
     }
     for sql in [
         sql!(
@@ -110,23 +107,17 @@ async fn write_part(conn: &mut SqliteConnection, uuids: &[String]) -> Result<usi
     ] {
         sql.query().execute(&mut *conn).await?;
     }
-    for chunk in uuids.chunks(CHUNK) {
-        // Audited: a placeholder per value, every value bound.
-        let sql = Sql::dynamic(
-            sql_id!("etl.render.terms.insert_rows_from_grid"),
-            format!(
-                "INSERT INTO rows (row_id, uuid, doc_row_id, is_document) \
-             SELECT g.rowid, g.uuid, d.rowid, g.is_document FROM datalib_nodes g \
-             LEFT JOIN datalib_nodes d ON d.uuid = g.document_uuid WHERE g.uuid IN ({})",
-                placeholders(chunk.len(), 1)
-            ),
-        );
-        let mut q = sql.query();
-        for uuid in chunk {
-            q = q.bind(uuid);
-        }
-        q.execute(&mut *conn).await?;
-    }
+    sql!(
+        "etl.render.terms.insert_rows_from_grid",
+        "INSERT INTO rows (row_id, uuid, doc_row_id, is_document) \
+         SELECT g.rowid, g.uuid, d.rowid, g.is_document FROM datalib_nodes g \
+         LEFT JOIN datalib_nodes d ON d.uuid = g.document_uuid \
+         WHERE g.uuid IN (SELECT value FROM json_each(?))"
+    )
+    .query()
+    .bind(&uuids_json)
+    .execute(&mut *conn)
+    .await?;
     write_row_people(conn, &rows).await?;
     let terms = every_term(&rows)?;
     for chunk in terms.chunks(CHUNK) {
@@ -425,28 +416,20 @@ async fn rows_by_uuid(
     conn: &mut SqliteConnection,
     uuids: &[String],
 ) -> Result<Vec<SearchTermSource>> {
-    let mut out = Vec::new();
-    for chunk in uuids.chunks(CHUNK) {
-        // Audited: a placeholder per value, every value bound.
-        let sql = Sql::dynamic(
-            sql_id!("etl.render.terms.read_datalib_nodes_for_terms"),
-            format!(
-                "SELECT {} FROM datalib_nodes WHERE uuid IN ({})",
-                SearchTermSource::COLUMNS,
-                placeholders(chunk.len(), 1)
-            ),
-        );
-        let mut q = sql.query_as::<SearchTermSource>();
-        for uuid in chunk {
-            q = q.bind(uuid);
-        }
-        out.extend(
-            q.fetch_all(&mut *conn)
-                .await
-                .context("read changed datalib_nodes")?,
-        );
-    }
-    Ok(out)
+    // Audited: the columns are `SearchTermSource`'s own constant; the
+    // uuids are bound.
+    Sql::dynamic(
+        sql_id!("etl.render.terms.read_datalib_nodes_for_terms"),
+        format!(
+            "SELECT {} FROM datalib_nodes WHERE uuid IN (SELECT value FROM json_each(?))",
+            SearchTermSource::COLUMNS,
+        ),
+    )
+    .query_as::<SearchTermSource>()
+    .bind(serde_json::to_string(uuids)?)
+    .fetch_all(&mut *conn)
+    .await
+    .context("read changed datalib_nodes")
 }
 
 /// Every term of `rows`: what each derives from its columns, then what
@@ -480,12 +463,7 @@ fn every_term(rows: &[SearchTermSource]) -> Result<Vec<(&SearchTermSource, Searc
 const CHUNK: usize = 500;
 
 fn placeholders(rows: usize, per_row: usize) -> String {
-    let one = if per_row == 1 {
-        "?".to_string()
-    } else {
-        format!("({})", vec!["?"; per_row].join(", "))
-    };
-    vec![one; rows].join(", ")
+    vec![format!("({})", vec!["?"; per_row].join(", ")); rows].join(", ")
 }
 
 #[cfg(test)]

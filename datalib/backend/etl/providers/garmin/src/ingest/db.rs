@@ -91,7 +91,7 @@ impl RawDb {
             return Ok(());
         }
         let mut tx = self.pool().begin().await?;
-        delete_ids_in(&mut tx, table, ids).await?;
+        datalib_etl::prune::delete_ids_in_tx(&mut tx, table, ids).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -182,9 +182,9 @@ impl RawDb {
                 .iter()
                 .map(|id| format!("{id}#{FILE_KIND_FIT}"))
                 .collect();
-            delete_ids_in(&mut tx, "garmin_activities", &gone).await?;
-            delete_ids_in(&mut tx, "garmin_activity_details", &gone).await?;
-            delete_ids_in(&mut tx, "garmin_activity_files", &edges).await?;
+            datalib_etl::prune::delete_ids_in_tx(&mut tx, "garmin_activities", &gone).await?;
+            datalib_etl::prune::delete_ids_in_tx(&mut tx, "garmin_activity_details", &gone).await?;
+            datalib_etl::prune::delete_ids_in_tx(&mut tx, "garmin_activity_files", &edges).await?;
             coverage::cover(&mut tx, ACTIVITIES_SCOPE, e.covered.clone()).await?;
         }
         tx.commit().await?;
@@ -351,46 +351,5 @@ async fn keep_in(
     .execute(&mut **tx)
     .await
     .with_context(|| format!("keep the value {name}"))?;
-    Ok(())
-}
-
-async fn delete_ids_in(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    table: &'static str,
-    ids: &[String],
-) -> Result<()> {
-    for chunk in ids.chunks(500) {
-        let placeholders = std::iter::repeat_n("?", chunk.len())
-            .collect::<Vec<_>>()
-            .join(",");
-        for stmt in [
-            format!("DELETE FROM {table} WHERE id IN ({placeholders})"),
-            format!("DELETE FROM {table}_bookkeeping WHERE id IN ({placeholders})"),
-        ] {
-            // Audited: `table` is `&'static str`; every id is bound.
-            let mut q =
-                Sql::dynamic(sql_id!("garmin.delete_rows_and_bookkeeping_by_id"), stmt).query();
-            for id in chunk {
-                q = q.bind(id);
-            }
-            q.execute(&mut **tx).await?;
-        }
-        // A row that is gone cannot fail to fetch any more.
-        // Audited: `placeholders` is a `?,?,?` run sized from the
-        // chunk; every key is bound.
-        let mut q = Sql::dynamic(
-            sql_id!("garmin.delete_entity_problems_by_id"),
-            format!(
-                "DELETE FROM problems INDEXED BY problems_by_scope \
-             WHERE scope_kind = ? AND scope_key IN ({placeholders})"
-            ),
-        )
-        .query()
-        .bind(datalib_problems::ScopeKind::Entity.as_str());
-        for id in chunk {
-            q = q.bind(format!("{table}:{id}"));
-        }
-        q.execute(&mut **tx).await?;
-    }
     Ok(())
 }

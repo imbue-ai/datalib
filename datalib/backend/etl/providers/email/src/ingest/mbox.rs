@@ -21,7 +21,7 @@ use anyhow::{anyhow, Context, Result};
 use datalib_etl::blob_cas::{
     blake3_hex, flush_cas_edges_in_tx, CasEdgeAccumulator, CasEdgeRow as _, StoredEdges, Unneeded,
 };
-use datalib_etl::bulk::{bulk_upsert_entity_in_tx, push_placeholder_list, SQL_CHUNK};
+use datalib_etl::bulk::{bulk_upsert_entity_in_tx, SQL_CHUNK};
 use datalib_etl::control::DownloadControl;
 use datalib_etl::download_problems::{self, RunProblem, SkippedRecord};
 use datalib_etl::progress::Progress;
@@ -1712,22 +1712,17 @@ async fn bulk_insert_email_mailboxes(
 ) -> Result<()> {
     // delete-then-insert: the source-of-truth set for this email
     // comes from this run, not whatever was on disk before.
-    for chunk in rows.chunks(SQL_CHUNK) {
-        let mut sql = String::from(
-            "DELETE FROM email_mailboxes INDEXED BY email_mailboxes_by_email WHERE email_id IN (",
-        );
-        push_placeholder_list(&mut sql, chunk.len());
-        sql.push(')');
-        // Audited: static template; the only interpolation is a `?,?,?` run sized
-        // from the chunk length. Every value is bound.
-        let mut q = Sql::dynamic(sql_id!("email.mbox.clear_mailboxes_of_emails"), sql).query();
-        for r in chunk {
-            q = q.bind(r.id());
-        }
-        q.execute(&mut **tx)
-            .await
-            .context("bulk delete email_mailboxes")?;
-    }
+    let ids = serde_json::to_string(&rows.iter().map(|r| r.id()).collect::<Vec<_>>())?;
+    sql!(
+        "email.mbox.clear_mailboxes_of_emails",
+        "DELETE FROM email_mailboxes INDEXED BY email_mailboxes_by_email \
+         WHERE email_id IN (SELECT value FROM json_each(?))"
+    )
+    .query()
+    .bind(ids)
+    .execute(&mut **tx)
+    .await
+    .context("bulk delete email_mailboxes")?;
     let mut join_rows: Vec<EmailMailboxRow> = Vec::new();
     for r in rows {
         let id = r.id();
@@ -1745,20 +1740,17 @@ async fn bulk_insert_email_keywords(
     tx: &mut Transaction<'_, Sqlite>,
     rows: &[EmailRow],
 ) -> Result<()> {
-    for chunk in rows.chunks(SQL_CHUNK) {
-        let mut sql = String::from(
-            "DELETE FROM email_keywords INDEXED BY email_keywords_by_email WHERE email_id IN (",
-        );
-        push_placeholder_list(&mut sql, chunk.len());
-        sql.push(')');
-        let mut q = Sql::dynamic(sql_id!("email.mbox.clear_keywords_of_emails"), sql).query();
-        for r in chunk {
-            q = q.bind(r.id());
-        }
-        q.execute(&mut **tx)
-            .await
-            .context("bulk delete email_keywords")?;
-    }
+    let ids = serde_json::to_string(&rows.iter().map(|r| r.id()).collect::<Vec<_>>())?;
+    sql!(
+        "email.mbox.clear_keywords_of_emails",
+        "DELETE FROM email_keywords INDEXED BY email_keywords_by_email \
+         WHERE email_id IN (SELECT value FROM json_each(?))"
+    )
+    .query()
+    .bind(ids)
+    .execute(&mut **tx)
+    .await
+    .context("bulk delete email_keywords")?;
     let mut join_rows: Vec<EmailKeywordRow> = Vec::new();
     for r in rows {
         let id = r.id();

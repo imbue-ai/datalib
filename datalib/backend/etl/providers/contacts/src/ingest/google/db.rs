@@ -227,11 +227,14 @@ impl RawDb {
     ) -> Result<Option<String>> {
         let rows: Vec<(String, String)> = sql!(
             "contacts.google.read_sync_token_and_labels",
-            "SELECT scope, token FROM sync_scope_state WHERE scope IN (?, ?) AND token IS NOT NULL"
+            "SELECT scope, token FROM sync_scope_state \
+             WHERE scope IN (SELECT value FROM json_each(?)) AND token IS NOT NULL"
         )
         .query_as()
-        .bind(token_scope(book))
-        .bind(labels_scope(book))
+        .bind(serde_json::to_string(&[
+            token_scope(book),
+            labels_scope(book),
+        ])?)
         .fetch_all(self.pool())
         .await
         .context("select the sync token")?;
@@ -262,11 +265,13 @@ impl RawDb {
     ) -> Result<()> {
         sql!(
             "contacts.google.delete_sync_token",
-            "DELETE FROM sync_scope_state WHERE scope IN (?, ?)"
+            "DELETE FROM sync_scope_state WHERE scope IN (SELECT value FROM json_each(?))"
         )
         .query()
-        .bind(token_scope(book))
-        .bind(labels_scope(book))
+        .bind(serde_json::to_string(&[
+            token_scope(book),
+            labels_scope(book),
+        ])?)
         .execute(&mut **tx)
         .await
         .context("delete the sync token")?;

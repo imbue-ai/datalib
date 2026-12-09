@@ -231,6 +231,7 @@ rust_test(
         "DATALIB_PIPELINE_BIN": "$(rootpath //datalib/backend/dag:datalib_pipeline_bin)",
     },
     deps = [
+        "//datalib/backend/decided_how:datalib_decided_how",
         "//datalib/backend/app_schema:app_schema",
         ":datalib_http",
         "//datalib/backend/blob_store:datalib_blob_store",

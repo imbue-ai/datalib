@@ -171,28 +171,18 @@ impl RawDb {
         if ids.is_empty() {
             return Ok(0);
         }
-        let mut removed = 0u64;
-        let mut tx = self.pool().begin().await.context("begin delete tx")?;
-        // Chunked so a library that lost a hundred thousand files does
-        // not build one statement with a hundred thousand placeholders.
-        for chunk in ids.chunks(datalib_etl::bulk::SQL_CHUNK) {
-            let mut sql = format!("DELETE FROM {table} WHERE {column} IN (");
-            datalib_etl::bulk::push_placeholder_list(&mut sql, chunk.len());
-            sql.push(')');
-            // Audited: `table` and `column` are literals at every callsite; the IN-list
-            // is a placeholder run and every id is bound.
-            let mut q = Sql::dynamic(sql_id!("media.delete_rows_by_column"), sql).query();
-            for id in chunk {
-                q = q.bind(id);
-            }
-            let r = q
-                .execute(&mut *tx)
-                .await
-                .with_context(|| format!("delete from {table}"))?;
-            removed += r.rows_affected();
-        }
-        tx.commit().await.context("commit delete tx")?;
-        Ok(removed)
+        // Audited: `table` and `column` are literals at every callsite; the
+        // ids are bound.
+        let r = Sql::dynamic(
+            sql_id!("media.delete_rows_by_column"),
+            format!("DELETE FROM {table} WHERE {column} IN (SELECT value FROM json_each(?))"),
+        )
+        .query()
+        .bind(serde_json::to_string(ids)?)
+        .execute(self.pool())
+        .await
+        .with_context(|| format!("delete from {table}"))?;
+        Ok(r.rows_affected())
     }
 
     pub async fn write_scan_meta(
