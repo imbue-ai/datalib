@@ -154,8 +154,8 @@ const EVERY_CHILD: &[&str] = &[
     "DATALIB_GIT_HASH",
     "DATALIB_POOL_ACQUIRE_SECS",
     DATALIB_SQL_VALUES,
+    "DATALIB_MODELS_DIR",
     "DATALIB_MODELS_NO_FETCH",
-    "DATALIB_QMD_MODELS_NO_FETCH",
     "DATALIB_NO_FETCH",
     // Bazel's, so a child of a test finds its runfiles and keeps out of
     // the host's caches.

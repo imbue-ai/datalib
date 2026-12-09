@@ -259,13 +259,16 @@ impl Options {
                 )
             }),
             gpu: var(GPU_ENV).unwrap_or_else(|| "T4".to_string()),
-            // The model the image bakes in at build time, named rather than
-            // found through `HOME`, which a Sandbox may set otherwise.
+            // The models folder is found through `XDG_CACHE_HOME`, named here
+            // rather than left to `HOME`, which a Sandbox may set otherwise:
+            // `/root/.cache/datalib/models`, where the image bakes the model
+            // in. The last release's image keeps it in `/root/.cache/qmd/models`
+            // and its binary looks there for the same setting.
             command: [
+                "/usr/bin/env",
+                "XDG_CACHE_HOME=/root/.cache",
                 "/opt/datalib/datalib-step",
                 "embed-prompts",
-                "--models-dir",
-                "/root/.cache/qmd/models",
             ]
             .map(String::from)
             .to_vec(),
@@ -831,10 +834,10 @@ mod tests {
         assert_eq!(
             o.command,
             [
+                "/usr/bin/env",
+                "XDG_CACHE_HOME=/root/.cache",
                 "/opt/datalib/datalib-step",
                 "embed-prompts",
-                "--models-dir",
-                "/root/.cache/qmd/models"
             ]
         );
     }

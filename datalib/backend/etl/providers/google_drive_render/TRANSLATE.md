@@ -118,6 +118,16 @@ render again. It also declares a read of each `folders` and `drives`
 row above it, including a lookup that found no row, so a rename, a move
 or a folder that arrives later renders it again by the reverse lookup.
 
+**What a run reads** (`src/store.rs`). Every run reads each file's id,
+MIME type and `parents`, extracted in SQL, not the listing entry
+itself; which files have a capture, from the `captures_by_file` index;
+the users any listing entry marks `me`, for the account; and
+`folders`, `drives` and `file_parents` whole. The Docs it renders it
+reads a page of render units at a time (`store::load_page`): their
+`files` rows, newest captures and parts and comments, each by its key,
+so what a run holds follows the page size and not the size of the
+Drive. A run narrowed to one Doc reads that one Doc's rows.
+
 **Where a row sits** (`datalib_nodes.md` §"`parent_uuid`…"; `src/tree.rs`).
 The Doc is read together, inside its folder, under the folders above
 that one, each a place of kind `Folder`, named. A file's folders are its

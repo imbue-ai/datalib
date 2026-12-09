@@ -17,4 +17,4 @@ pub mod people;
 pub mod render;
 pub mod tree;
 
-pub use parse::{parse_api_dir, ParsedNotion};
+pub use parse::{parse_api_dir, NotionPass, ParsedNotion};

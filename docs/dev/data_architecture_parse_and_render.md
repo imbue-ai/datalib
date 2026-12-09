@@ -69,23 +69,27 @@ precisely because being wrong here is cheap to correct.
 ### The render-store contract
 
 After download, we run transformations for display and indexing —
-render to markdown with YAML frontmatter, index the documents for
-search, derive `datalib_nodes` for the UI.
+render to markdown, index the documents for search, derive
+`datalib_nodes` for the UI.
 
 The cross-provider contract is the **render store**: one doltlite
 database per source, at
 `<data_root>/<name>/render_markdown/indexed_markdown.doltlite_db`, holding
 
-  - `documents` — one row per rendered document: what only the render
-    knows of it, its `document_uuid`, its `renderer_version` and the
-    `render_unit_key` it was rendered from. What the grid shows of a
-    document (its kind, title, times, provider, item count) is on its
-    document row in `datalib_nodes`, not here. Nothing on it
-    is stamped per run — a re-render of an unchanged document writes
-    an identical row. Its `front` is the document's front
+  - `node_renders` — one row per node the render emitted, a document
+    or a node in no document: what only the render knows of it, the
+    `renderer_version` and the `render_unit_key` it was rendered from,
+    and for a document the hash of its text, `text_hash_blake3`. What the
+    grid shows of a node (its kind, title, times, source, provider, item
+    count) is on its row in `datalib_nodes`, not here, and that row's
+    `is_document` says whether the node is a document. Nothing on it
+    is stamped per run — a re-render of an unchanged node writes
+    an identical row. A document's `front` is its front
     matter as its renderer handed it: facts in order
     (`etl/render/src/front_matter.rs`'s `Front`), which one function
-    draws as the YAML block the document opens with. It says what the
+    draws as the YAML block an exported file opens with. This column is
+    the only place the store keeps it: no piece's text holds it, so
+    nothing that reads a document has a block to cut off. It says what the
     document is (its `name`, which is its row's, its provider, its ids,
     its times as `created_at` and `modified_at`; and where chat-common
     cut the name to a heading's length, the whole line as `title`, the
@@ -126,23 +130,23 @@ database per source, at
     order the box draws them, since those columns hold more than the
     box shows.
     Any other piece is kept whole and marked `framed`, so whatever reads
-    it draws nothing around it; a piece that is layout alone (front
-    matter, a `<details>` opener) the renderer marks as frame, and
-    `sections` has no row for it. A renderer that keeps its whole page as one piece keeps
-    its front matter at the start of it. The search index draws its text
+    it draws nothing around it; a piece that is layout alone (a
+    `<details>` opener) the renderer marks as frame, and `sections` has
+    no row for it. The search index draws its text
     from it (`search_index/src/text.rs`): each item as an envelope line
     (who, to whom, when), its labels and its body; a page, a document
     whose first piece is framed, as a line of the facts worth searching
-    for from its front matter (`documents.front`: the source, the kind,
+    for from its front matter (`node_renders.front`: the source, the kind,
     the repository …), then each framed piece as the words
-    a person reads, without its front matter, tags, link targets or
-    escapes. The grid index does not copy it
+    a person reads, without tags, link targets or escapes. The grid index does not copy it
     ([`documents_to_blocks.md`](plans/documents_to_blocks.md)
     §"Store the body, format on read").
   - `drawings` — each frame piece whole: the layout between items.
-    With `sections` it spells the document byte for byte
+    With `sections` it spells the document's body byte for byte
     (`IndexedMarkdownStore::document`), which is the one copy of what a
-    document looks like: the viewer and `datalib-step markdown` read it.
+    document looks like: the viewer reads it, and `datalib-step
+    markdown` writes it after the front matter drawn from `front`
+    (`IndexedMarkdownStore::document_text`).
     A search's quote reads only the `sections` row of the item the hit
     landed on (`IndexedMarkdownStore::item_texts`).
   - `document_sizes` — how many bytes of text its `sections` hold, a
@@ -164,8 +168,9 @@ database per source, at
   - `render_inputs` and `render_cursor` — what each render unit was rendered
     from, and how far into the raw store the last run got (§5).
 
-The human artifact is markdown with YAML frontmatter, spelled from the
-store; `datalib-step markdown` writes it out as `.md` files for whoever
+The human artifact is markdown, spelled from the store: the YAML front
+matter drawn from `node_renders.front`, then the pieces. `datalib-step
+markdown` writes it out as `.md` files for whoever
 wants them. A file is linked by its key,
 `/data/<group>/<function>/ref/<edge table>/<ref>`, whether or not its
 source's blob store holds it yet, which `datalib-http` answers once it
@@ -212,7 +217,7 @@ somewhere downstream:
 - **A row cannot be unreadable.** A sidecar file could be malformed, and
   the two responses to that (skip it silently; abort the whole load)
   were both bad. There is no file to fail to parse.
-- **A document lands whole or not at all.** Its `documents` row, grid
+- **A document lands whole or not at all.** Its `node_renders` row, grid
   rows, edges and problems are written inside one SQL transaction, so a commit
   landing between two documents — a checkpoint, or the end of the run —
   never publishes a fraction of one. The render step writes what it is
@@ -238,7 +243,7 @@ It also simplifies [§4](#4-data-quality-rules)'s problem sink. Render's
 rows and the record of what was dropped or nulled getting them there
 live in one database with one writer, so they commit in one transaction
 and can never disagree about which run they came from. A document whose
-every row was dropped is stored as no document at all — no `documents`
+every row was dropped is stored as no document at all — no `node_renders`
 row, no sections — and its problem rows are the whole record of it.
 
 ### The markdown is in the store too
@@ -364,8 +369,8 @@ bumps its own version only for its own change.
 Front matter is YAML, and a value from upstream goes through
 `datalib_etl_render::front_matter::yaml_scalar`, which JSON-quotes it,
 so a line break, a quote or a `---` inside cannot end the line or the
-block. The applet strips front matter at the first line that is `---`
-by itself.
+block. It is drawn only into an exported file, never into a piece, so
+neither the viewer nor the search index has a block to find and cut.
 
 ### One section cannot reach the next
 
@@ -387,7 +392,7 @@ text.** Upstream text can contain any bytes, the wrapper's included,
 but it cannot move where one piece ends and the next begins. A renderer
 hands its document over as `Section`s (`etl/render/src/section.rs`):
 keyed pieces, one per message, each keyed by its `data-section-uuid`,
-and unkeyed ones (the front matter and title, the `<details>` opener
+and unkeyed ones (the title, the `<details>` opener
 and closer around a run of tool steps). Joined in order they are the
 document. A message is drawn in its **box**, `<div id="m-{uuid}"
 data-section-uuid="{uuid}" class="…">`, and every renderer draws it
@@ -939,7 +944,7 @@ render units the store says read that row were rendered.
 ### How a run decides what to render
 
 The driver reads the stored cursor and decides a plan. A renderer
-version bump (the tree holds `documents.renderer_version` values the
+version bump (the tree holds `node_renders.renderer_version` values the
 processors no longer declare) or a params change means **everything**;
 otherwise it diffs from the stored commit; with no cursor at all the
 provider reads its whole store, which is not the same as "everything"
@@ -985,8 +990,8 @@ change to doltlite, carries no diff, and is never seen by the index
 answer to a question the store already answers, and a worse one — an
 input hash that leaves out a value resolved at render time skips
 changed documents, and an output hash puts a per-run column on
-`documents`. The rule instead, pinned by
-`documents_carries_no_stamp_and_no_copy_of_its_row` in `datalib_schema`: **nothing
+`node_renders`. The rule instead, pinned by
+`node_renders_carries_no_stamp_and_no_copy_of_its_row` in `datalib_schema`: **nothing
 per-run may be written into a row whose content did not change.**
 
 ### The sweep
@@ -1199,8 +1204,14 @@ tables every render unit looks up (users, channels, accounts, mailboxes)
 are read whole, up front. Email renders this way, and so do Slack,
 Discord, Google Chat and Granola (`datalib_etl_chat_common::render_paged`),
 Claude Code and Codex (`datalib_etl_agent_sessions_render::render_paged`),
-Apple Messages and WhatsApp. The last four size a page by how many rows
-it holds, counted from an index without reading one
+Apple Messages, WhatsApp, Notion and Google Drive. Notion's render
+units are pages and comment threads, and Google Drive's are Docs; each
+lists their ids, or takes the diff's, and hands them out with
+`RenderUnitPages::listed`. Where every key of a table starts with the
+render unit's id and `#` (a Drive file's comments, a capture's parts),
+a page reads those rows as a range of the key
+(`doltlite_raw::load_payloads_under`). Claude Code, Codex, Apple Messages and WhatsApp size a page
+by how many rows it holds, counted from an index without reading one
 (`pages::pages_of_rows`). A source mirrored from SQLite has only the
 indexes its keys make, so one whose render reads a table by another
 column names that index for the mirror to make

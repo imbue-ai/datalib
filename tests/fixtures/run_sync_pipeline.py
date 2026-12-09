@@ -151,10 +151,9 @@ Environment:
                       for a run whose syncs embed. Optional: the
                       fixture's own sync runs no `embed`, which is the
                       one step that reads the model. When given, it is
-                      linked into the root's own
-                      `unified_grid_and_search_index/models/`. Fetching
-                      is turned off either way, so no step reaches
-                      HuggingFace.
+                      linked into a models folder beside the root, which
+                      `DATALIB_MODELS_DIR` names. Fetching is turned off
+                      either way, so no step reaches HuggingFace.
 """
 
 from __future__ import annotations
@@ -291,16 +290,22 @@ class Prepared:
     playback_v2: Path
 
 
-def _stage_embed_model(workspace: Path) -> None:
+def _stage_embed_model(models: Path) -> None:
+    """Link the given model into `models`, at the `<repo>/<revision>/<file>`
+    its Bazel output path ends with, as the binaries look for it."""
     given = os.environ.get("INGESTED_TNG_EMBED_MODEL")
     if not given:
         return
+    _, sep, relative = given.partition("embedding_models/models/")
+    if not sep:
+        raise SystemExit(
+            f"INGESTED_TNG_EMBED_MODEL is not a pinned model's output: {given}"
+        )
     model = Path(given).resolve()
     if not model.is_file():
         raise SystemExit(f"INGESTED_TNG_EMBED_MODEL is not a file: {model}")
-    models = workspace / "unified_grid_and_search_index" / "models"
-    models.mkdir(parents=True, exist_ok=True)
-    link = models / model.name
+    link = models / relative
+    link.parent.mkdir(parents=True, exist_ok=True)
     link.unlink(missing_ok=True)
     link.symlink_to(model)
 
@@ -370,6 +375,7 @@ def prepare(argv: list[str]) -> Prepared:
     own_cache_env = {
         **os.environ,
         "DATALIB_CACHE_DIR": str(workspace / "fingerprint_cache"),
+        "DATALIB_MODELS_DIR": str(workspace / "models"),
         "DATALIB_MODELS_NO_FETCH": "1",
         "DATALIB_SQL_CENSUS": str(census),
         # The runner and the server hand a step only the variables they
@@ -386,7 +392,7 @@ def prepare(argv: list[str]) -> Prepared:
             )
         ),
     }
-    _stage_embed_model(workspace)
+    _stage_embed_model(workspace / "models")
 
     # A source that reads files reads a copy of them at
     # `inputs/<source>/` (READ_WHERE_THEY_LIE), and the config names it

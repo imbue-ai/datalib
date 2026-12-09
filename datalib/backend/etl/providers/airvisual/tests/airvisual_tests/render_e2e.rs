@@ -160,7 +160,7 @@ async fn renders_one_plot_per_quantity_with_data_then_skips_until_data_lands() {
         2
     );
 
-    let md = join(&doc.sections);
+    let md = doc.markdown();
 
     // Only the quantities with data get a chart, each naming the time
     // series it draws, in legend order. The sensor-off sample keeps
@@ -203,10 +203,6 @@ async fn renders_one_plot_per_quantity_with_data_then_skips_until_data_lands() {
         Some(document_uuid(STANZA).as_str()),
         "the page declares itself as one render unit"
     );
-    assert!(
-        doc.upstream_cursor.is_none(),
-        "the raw HEAD is per-run and stays off the row"
-    );
 
     // ---- second render, nothing appended, read at the same commit ----
     let cursor = cursor.expect("a successful render pins the commit it consumed");
@@ -214,7 +210,7 @@ async fn renders_one_plot_per_quantity_with_data_then_skips_until_data_lands() {
     assert_eq!(cursor_2.as_deref(), Some(cursor.as_str()));
     assert_eq!(emitted.len(), 1);
     assert_eq!(
-        join(&emitted[0].sections),
+        emitted[0].markdown(),
         md_1,
         "an unchanged store must render the same page, so the store records no change"
     );

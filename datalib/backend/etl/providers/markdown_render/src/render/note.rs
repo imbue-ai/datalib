@@ -185,7 +185,7 @@ pub fn render_note(
         .plain("document_uuid", &id.uuid)
         .text("source_path", &note.id)
         .text_if("modified_at", note.modified_at.as_deref());
-    let mut head = front.draw();
+    let mut head = String::new();
     head.push_str(
         &Title {
             text: &title,
@@ -248,7 +248,6 @@ pub fn render_note(
         text_hash_blake3: None,
         document_uuid: id.uuid.clone(),
         source_id: source_id.to_string(),
-        upstream_cursor: None,
         render_unit_key: Some(note.id.clone()),
         render_version: RENDER_VERSION,
         rows: row.into_iter().chain(body.headings).collect(),
@@ -315,7 +314,7 @@ mod tests {
         );
         let path = md.front.facts().iter().find(|f| f.key == "source_path");
         assert!(path.is_some(), "{:?}", md.front);
-        let page = join(&md.sections);
+        let page = md.markdown();
         assert!(
             page.contains("source_path: \"Bridge/Warp core.md\""),
             "{page}"

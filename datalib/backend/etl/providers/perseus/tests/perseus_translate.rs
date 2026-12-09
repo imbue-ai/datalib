@@ -25,7 +25,6 @@ fn paragraph_uuid(b: &str, c: &str, s: &str, e: &str) -> String {
 use datalib_etl_perseus_render::render::align::PerseusAlignments;
 use datalib_etl_perseus_render::render::{parse, render};
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::section::join;
 
 const GRC: &str = "perseus-grc2";
 const ENG: &str = "1st1K-eng1";
@@ -92,7 +91,7 @@ fn renders_all_books_chapters_and_editions() {
             .iter()
             .find(|d| d.document_uuid == uuid)
             .unwrap_or_else(|| panic!("no document {uuid}"));
-        join(&doc.sections)
+        doc.markdown()
     };
     page(book_uuid("1"));
 
@@ -179,7 +178,7 @@ fn chapter_doc_carries_chapter_and_section_rows_sharing_document_uuid() {
     assert_eq!(doc_e.rows.len(), 2);
 
     // Each section row's uuid has a matching div anchor in the md.
-    let chapter_md = join(&doc.sections);
+    let chapter_md = doc.markdown();
     for r in doc.rows.iter().skip(1) {
         let needle = format!("data-section-uuid=\"{}\"", r.uuid);
         assert!(

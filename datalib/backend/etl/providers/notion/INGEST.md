@@ -554,10 +554,16 @@ its documents go. The resume cursor is the `render_cursor` row in the
 render store, written in the same transaction as the last document of
 the run.
 
-What this narrows is the **render** — writing files, building
-`datalib_nodes`, hashing — which is where the cost is. It does not narrow
-the read: the store's rows are still walked once and filtered in
-memory.
+It narrows the read too. Before reading any payload, render reads the
+lookups every page needs (users, anchors, `tree`) and the columns that
+say which thread each comment is in, and decides which render units it
+renders. It then reads those a page of render units at a time
+(`NotionPass` in `notion_render`'s `render/parse.rs`). For each run of
+render units it reads their `pages` and `page_markdown` rows, their
+threads' comments by id, and the `pages` row of the page each thread is
+on, for the title. A run that renders every render unit lists
+the page ids and thread ids and reads them the same way, so what render
+holds at once is a page of render units, not the workspace.
 
 ## Deletions
 
@@ -572,7 +578,7 @@ threads are separate documents with separate `document_uuid`s:
   resolved away while its page survived.
 
 Both ask the store rather than inferring from what the parse returned.
-`load_pages` filters on `payload IS NOT NULL`, so a page missing from a
+Render reads only rows whose `payload IS NOT NULL`, so a page missing from a
 parse result may simply be one whose body has not arrived yet; deleting
 on that reading would destroy a live document.
 

@@ -17,6 +17,6 @@ path = "~/Downloads/sms-backup"
 [[steps]]
 id = "sms_backup_restore/render_markdown"
 command = "datalib-step run render_markdown sms_backup_restore"
-network = "none"
+network = "any"
 inputs = ["sms_backup_restore/ingest"]
 reads = "pinned"

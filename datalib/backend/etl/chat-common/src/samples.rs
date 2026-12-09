@@ -17,8 +17,6 @@ use datalib_etl::progress::Progress;
 use datalib_schema::providers::Provider;
 use datalib_time::RecordStampPrecision;
 
-use datalib_etl_render::section::join;
-
 use crate::render::{render_all, RenderProfile, TextFormat, ENTITY_KIND_CONVERSATION};
 use crate::types::{
     AuthorKind, ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem, NormalizedDoc,
@@ -67,7 +65,7 @@ pub fn write_samples(out_dir: &Path) -> Result<Vec<String>> {
         &Progress::noop(),
         &mut |doc| {
             let path = out_dir.join(format!("{}.md", doc.document_uuid));
-            std::fs::write(&path, join(&doc.sections))?;
+            std::fs::write(&path, doc.markdown())?;
             paths.push(path.to_string_lossy().into_owned());
             Ok(())
         },

@@ -18,7 +18,7 @@ path = "~/Downloads/linkedin-export"  # the unzipped export: the folder of CSVs
 [[steps]]
 id = "linkedin/render_markdown"
 command = "datalib-step run render_markdown linkedin"
-network = "none"
+network = "any"
 inputs = ["linkedin/ingest"]
 reads = "pinned"
 

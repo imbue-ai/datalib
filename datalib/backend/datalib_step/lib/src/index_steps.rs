@@ -33,21 +33,11 @@ pub fn groups_from_inputs(inputs: &[String]) -> Vec<String> {
     out.into_iter().collect()
 }
 
-/// Put the embedding model in place, sha256-verified, and return its
-/// directory. A no-op once it is.
-fn provision_embed_model(
-    root: &Path,
-    models_dir: Option<PathBuf>,
-    fetch: datalib_embedding_models::Fetch,
-) -> Result<PathBuf> {
-    let dir = models_dir.unwrap_or_else(|| datalib_embedding_models::models_dir_for(root));
-    ensure_embed_model(&dir, fetch)?;
-    Ok(dir)
-}
-
-/// [`provision_embed_model`] into exactly `dir`.
-pub fn ensure_embed_model(dir: &Path, fetch: datalib_embedding_models::Fetch) -> Result<()> {
-    ensure_fetching(dir, datalib_runtime::models::EMBED_MODELS, fetch).map(|_| ())
+/// The embedding model put in place in the models folder `dir`,
+/// sha256-verified; its path. A no-op once it is.
+pub fn ensure_embed_model(dir: &Path, fetch: datalib_embedding_models::Fetch) -> Result<PathBuf> {
+    let mut paths = ensure_fetching(dir, datalib_runtime::models::EMBED_MODELS, fetch)?;
+    Ok(paths.remove(0))
 }
 
 /// `models` put in place in `dir`, sha256-verified, fetched where
@@ -64,8 +54,13 @@ fn ensure_fetching(
     models: &[datalib_runtime::models::PinnedModel],
     fetch: datalib_embedding_models::Fetch,
 ) -> Result<Vec<PathBuf>> {
-    let outcomes = datalib_embedding_models::ensure_models(dir, models, fetch)
-        .with_context(|| format!("provision the embedding model in {}", dir.display()))?;
+    let outcomes = datalib_embedding_models::ensure_models(
+        datalib_embedding_models::HUGGINGFACE,
+        dir,
+        models,
+        fetch,
+    )
+    .with_context(|| format!("provision the embedding model in {}", dir.display()))?;
     let missing = datalib_embedding_models::missing(models, &outcomes);
     if !missing.is_empty() {
         anyhow::bail!(
@@ -75,7 +70,7 @@ fn ensure_fetching(
             missing.join(", ")
         );
     }
-    Ok(models.iter().map(|m| dir.join(m.cache_name())).collect())
+    Ok(models.iter().map(|m| dir.join(m.relative_path())).collect())
 }
 
 /// The pinned model's file, put in place, sha256-verified, the first time
@@ -87,17 +82,15 @@ pub(crate) struct ModelFile {
 }
 
 struct ModelFileInner {
-    root: PathBuf,
-    models_dir: Option<PathBuf>,
+    models_dir: PathBuf,
     fetch: datalib_embedding_models::Fetch,
     path: Mutex<Option<PathBuf>>,
 }
 
 impl ModelFile {
-    pub(crate) fn new(root: &Path, models_dir: Option<PathBuf>) -> ModelFile {
+    pub(crate) fn new(models_dir: PathBuf) -> ModelFile {
         ModelFile {
             inner: Arc::new(ModelFileInner {
-                root: root.to_path_buf(),
                 models_dir,
                 fetch: datalib_embedding_models::Fetch::from_env(),
                 path: Mutex::new(None),
@@ -115,12 +108,7 @@ impl ModelFile {
         if let Some(path) = path.as_ref() {
             return Ok(path.clone());
         }
-        let models = provision_embed_model(
-            &self.inner.root,
-            self.inner.models_dir.clone(),
-            self.inner.fetch,
-        )?;
-        let model = crate::search_index::model_file(&models);
+        let model = ensure_embed_model(&self.inner.models_dir, self.inner.fetch)?;
         *path = Some(model.clone());
         Ok(model)
     }
@@ -132,20 +120,16 @@ pub fn run_embed<'a>(
     data_root: &'a Path,
     env: &'a StepEnv,
     params: serde_json::Value,
-    models_dir: Option<PathBuf>,
     emitter: &'a Emitter,
     stop: &'a StopFlag,
 ) -> BoxFuture<'a, Result<Vec<OutputClaim>>> {
-    Box::pin(run_embed_unboxed(
-        data_root, env, params, models_dir, emitter, stop,
-    ))
+    Box::pin(run_embed_unboxed(data_root, env, params, emitter, stop))
 }
 
 async fn run_embed_unboxed(
     data_root: &Path,
     env: &StepEnv,
     params: serde_json::Value,
-    models_dir: Option<PathBuf>,
     emitter: &Emitter,
     stop: &StopFlag,
 ) -> Result<Vec<OutputClaim>> {
@@ -155,7 +139,7 @@ async fn run_embed_unboxed(
         .map(crate::search_index::Modal::for_this_process);
     let progress = emitter.progress();
     progress.set_message("embedding");
-    let model = ModelFile::new(data_root, models_dir);
+    let model = ModelFile::new(datalib_embedding_models::models_dir()?);
     let done =
         crate::search_index::embed(data_root, &env.group, model, on_modal, &progress, stop).await?;
     report_left_for_next_pass(&progress, &env.group, done.left_for_next_pass);
@@ -238,12 +222,7 @@ mod tests {
     fn a_missing_model_with_fetching_off_says_so() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("models");
-        let err = provision_embed_model(
-            tmp.path(),
-            Some(dir.clone()),
-            datalib_embedding_models::Fetch::Never,
-        )
-        .unwrap_err();
+        let err = ensure_embed_model(&dir, datalib_embedding_models::Fetch::Never).unwrap_err();
         let why = format!("{err:#}");
         assert!(why.contains("the embedding model is missing from"), "{why}");
         assert!(why.contains(&dir.display().to_string()), "{why}");

@@ -1,45 +1,49 @@
-// The nodes a render emitted on their own, in no document: a folder, a
-// label, an account, a channel. A render unit that stops emitting one
-// removes it, as a thread deleted upstream goes. A document is a node
-// too, with these facts in `documents`.
-// Held by the render store alone: the grid index writes such a node's
-// grid row when it applies the node, and keeps nothing else of it.
+// What only the render knows of each node it emitted, a document or a node
+// in no document (a folder, a label, a channel): which render unit made it,
+// under which version, and for a document the hash of its text and its
+// front matter. What the grid shows of a node is its `datalib_nodes` row,
+// and that row's `is_document` says whether it is a document. A render
+// unit that stops emitting a node removes it, as a thread deleted upstream
+// goes. Held by the render store alone.
 
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
 
-/// What a render unit's sweep and the index ask a node by, as they ask a
-/// document by `documents_by_render_unit`.
+/// What a render unit's sweep and the index ask a node by.
 pub const BY_RENDER_UNIT_INDEX: &str = "CREATE INDEX IF NOT EXISTS node_renders_by_render_unit \
      ON node_renders (render_unit_key)";
 
-/// One node in no document, and what a document's `documents` row
-/// says of its document: which source and render unit made it, under which
-/// version; and the provider, label and, on a diff group's container,
-/// `diff_status` its grid row is written with, which a document takes from
-/// its own row.
+/// One node a render emitted. Nothing here is stamped per run: a re-render
+/// that produces the same node writes the same row, and doltlite's
+/// content-addressed tables then carry no diff for it, which is the whole
+/// of how "unchanged" is decided downstream.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(table = "node_renders", primary_key = "uuid")]
 pub struct RenderedNodeRow {
     /// The node's uuid, and its `datalib_nodes` row's.
     #[col(sql = "VARCHAR(96)")]
     pub uuid: String,
-    #[col(sql = "VARCHAR(64)")]
-    pub source_id: String,
-    /// As `datalib_nodes.provider`.
+    /// `"<index>.<render>"`. NULL on a uuid an earlier build's table named,
+    /// carried so the next render's sweep finds it, until that render
+    /// writes the node again.
     #[col(sql = "VARCHAR(32)")]
-    pub provider: String,
-    /// As `datalib_nodes.source_label`.
-    #[col(sql = "VARCHAR(128)")]
-    pub source_label: String,
-    /// As `documents.renderer_version`: `"<index>.<render>"`.
-    #[col(sql = "VARCHAR(32)")]
-    pub renderer_version: String,
+    pub renderer_version: Option<String>,
+    /// The render unit that emitted it — a conversation, a thread, a page —
+    /// so a render unit that re-renders to fewer nodes can drop the extras.
+    /// NULL on a carried uuid, and on a document its renderer named no
+    /// render unit for, which only tests do.
     #[col(sql = "VARCHAR(256)")]
-    pub render_unit_key: String,
-    /// As `datalib_nodes.diff_status`, for what lies under the node: a diff
-    /// group's container says how the documents below it differ. NULL on
-    /// every real source's node.
-    #[col(sql = "VARCHAR(16)")]
-    pub diff_status: Option<String>,
+    pub render_unit_key: Option<String>,
+    /// A document's text, its sections end to end, as blake3 hex: what the
+    /// search index compares to learn whether it holds this rendering.
+    /// NULL on a node in no document, and from a renderer that declares no
+    /// sections.
+    #[col(sql = "VARCHAR(64)")]
+    pub text_hash_blake3: Option<String>,
+    /// A document's front matter as its renderer handed it, as JSON: its
+    /// keys in order, each with its value
+    /// (`datalib_etl_render::front_matter::Front`). NULL on a node in no
+    /// document.
+    #[col(sql = "TEXT")]
+    pub front: Option<String>,
 }

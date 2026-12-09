@@ -370,6 +370,7 @@ pub(crate) async fn run_subprocess(
     });
 
     let mut outcome: Option<WireOutcome> = None;
+    let mut needs_files = Vec::new();
     let mut relay = Relay::new(ctx.data_root.clone(), &ctx.step_id, extra_env, sink.clone());
     let mut lines = BufReader::new(stdout).lines();
     loop {
@@ -402,6 +403,13 @@ pub(crate) async fn run_subprocess(
                 )));
             }
             StdoutLine::Problem(p) => relay.take_problem(p).await,
+            StdoutLine::NeedsFile(file) => {
+                sink.emit(&Event::from_step(
+                    &ctx.step_id,
+                    datalib_step_protocol::Event::NeedsFile(file.clone()),
+                ));
+                needs_files.push(file);
+            }
             StdoutLine::Covered(c) => relay.take_covered(c),
             // A checkpoint goes to the scheduler, not to the event stream:
             // it is the one event that changes what the runner does next,
@@ -474,6 +482,7 @@ pub(crate) async fn run_subprocess(
             needs_rerun: w.needs_rerun,
             store_bytes: w.store_bytes,
             warnings: w.warnings.clone(),
+            needs_files,
             outputs: w.into_outputs(sink, &ctx.step_id),
             exit: Some(status.into()),
         })
@@ -723,13 +732,19 @@ enum StdoutLine {
     Outcome(WireOutcome),
     /// An `outcome` line that does not read, which fails the step.
     MalformedOutcome(String),
+    NeedsFile(datalib_step_protocol::NeededFile),
 }
 
 /// A line that names no event, or one that does not read as the event
-/// it names, is kept as a log line. A `problem` or `covered` line that
-/// does not read is said at `error`, since what it reported is lost.
+/// it names, is kept as a log line. A `problem`, `covered` or `needs_file`
+/// line that does not read is said at `error`, since what it reported is
+/// lost.
 fn read_stdout_line(step: &str, line: &str) -> StdoutLine {
     match datalib_step_protocol::read_line(line) {
+        Ok(Line::Event {
+            event: datalib_step_protocol::Event::NeedsFile(file),
+            ..
+        }) => StdoutLine::NeedsFile(file),
         Ok(Line::Event { event, .. }) => StdoutLine::Event(Event::from_step(step, event)),
         Ok(Line::Problem(p)) => StdoutLine::Problem(p),
         Ok(Line::Covered(c)) => StdoutLine::Covered(c),
@@ -740,10 +755,13 @@ fn read_stdout_line(step: &str, line: &str) -> StdoutLine {
         Ok(Line::Text) => StdoutLine::Event(unwrap_line(step, Stream::Stdout, line)),
         Err(m) => match m.event.as_str() {
             "outcome" => StdoutLine::MalformedOutcome(m.error),
-            "problem" | "covered" => StdoutLine::Event(Event::Log {
+            "problem" | "covered" | "needs_file" => StdoutLine::Event(Event::Log {
                 step: step.to_string(),
                 level: LogLevel::Error,
-                msg: format!("a problem line that does not read ({}): {line}", m.error),
+                msg: format!(
+                    "a {} line that does not read ({}): {line}",
+                    m.event, m.error
+                ),
                 ts: None,
                 stream: Some(Stream::Stdout),
                 target: Some("datalib_dag::problems_relay".into()),
@@ -923,6 +941,14 @@ mod tests {
             )
         };
         out.problem(&problem).unwrap();
+        let needed = wire::NeededFile {
+            from: wire::FileSource::Huggingface,
+            repo: "o/m".into(),
+            revision: "6ea3e3a309d12a4779cfda98b8c19800d2d5da71".into(),
+            file: "m.gguf".into(),
+            sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824".into(),
+        };
+        out.needs_file(&needed).unwrap();
         let covered = [
             wire::Covered::All,
             wire::Covered::Listings,
@@ -1047,6 +1073,10 @@ mod tests {
         match read.next() {
             Some(StdoutLine::Problem(got)) => assert_eq!(got, problem),
             other => panic!("wanted the problem, read {other:?}"),
+        }
+        match read.next() {
+            Some(StdoutLine::NeedsFile(got)) => assert_eq!(got, needed),
+            other => panic!("wanted the needed file, read {other:?}"),
         }
         for want in covered {
             match read.next() {

@@ -11,7 +11,7 @@ network = "any"
 group = "unified_time_series_index"
 id = "unified_time_series_index"
 command = "datalib-applet unified_time_series_index"
-network = "none"
+network = "any"
 
 # The contacts app, over Picard's curated contacts, which stage_demo.sh
 # lays into `datalib_curated/`.
@@ -19,17 +19,17 @@ network = "none"
 group = "unified_grid_and_search_index"
 id = "datalib_contacts"
 command = "datalib-applet datalib_contacts"
-network = "none"
+network = "any"
 
 # The Annotations app, over the labels on Picard's contacts.
 [[applets]]
 group = "unified_grid_and_search_index"
 id = "datalib_annotations"
 command = "datalib-applet datalib_annotations"
-network = "none"
+network = "any"
 
 # The photos applet, which draws the TNG Photos library's pictures.
 [[applets]]
 id = "photos"
 command = "datalib-applet photos"
-network = "none"
+network = "any"

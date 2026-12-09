@@ -86,7 +86,7 @@ pub fn kept_models() -> Vec<String> {
 /// document under one, and draw it again when either part moves.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct IndexKey {
-    /// What it was drawn from: its rendering's `documents.text_hash_blake3`,
+    /// What it was drawn from: its rendering's `node_renders.text_hash_blake3`,
     /// and where it sits, since a page's text names its places
     /// ([`IndexKey::drawn_now_at`]).
     pub text_hash_blake3: String,

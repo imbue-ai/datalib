@@ -16,7 +16,6 @@ use datalib_etl_beeper_render::render::parse::{parse, ParsedBeeper};
 use datalib_etl_beeper_render::render::{ids, people, render_all, RenderSummary};
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
-use datalib_etl_render::section::join;
 use datalib_etl_sqlite_mirror::mirror;
 use datalib_schema::edges::EdgeKind;
 use datalib_sql::{test_sql, test_sql_id, Sql};
@@ -165,7 +164,7 @@ fn bridged(doc: &RenderedDocument, network: &str) -> bool {
 fn md_of(docs: &[RenderedDocument], network: &str, needle: &str) -> String {
     docs.iter()
         .filter(|d| bridged(d, network))
-        .map(|d| join(&d.sections))
+        .map(|d| d.markdown())
         .find(|md| md.contains(needle))
         .unwrap_or_else(|| panic!("no {network} document holding {needle:?}"))
 }

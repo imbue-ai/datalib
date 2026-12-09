@@ -1,5 +1,5 @@
 // The layout between a rendered document's items, piece by piece: its
-// front matter and title, a `<details>` opener, a line saying a thread is
+// title, a `<details>` opener, a line saying a thread is
 // empty. Every item's piece is drawn from what `sections` keeps of it
 // instead. With `sections` it spells the document byte for byte. Held by
 // the render store alone.

@@ -477,6 +477,11 @@ pub struct StepOutcome {
     /// (`step_protocol.md` § Check). Empty for a run.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// What it names from `--prepare` with `needs_file` lines: the files
+    /// its runs read, which the runner puts in place before each
+    /// (`crate::needed_files`). Ignored from a run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs_files: Vec<datalib_step_protocol::NeededFile>,
     /// How the step's process ended, when it was one (an in-process
     /// step has no exit).
     #[serde(default, skip_serializing_if = "Option::is_none")]

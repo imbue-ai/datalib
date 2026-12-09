@@ -17,6 +17,6 @@ path = "~/Downloads/facebook-export"
 [[steps]]
 id = "facebook/render_markdown"
 command = "datalib-step run render_markdown facebook"
-network = "none"
+network = "any"
 inputs = ["facebook/ingest"]
 reads = "pinned"

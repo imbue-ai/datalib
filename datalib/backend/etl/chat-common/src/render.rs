@@ -465,7 +465,6 @@ fn render_one(
         text_hash_blake3: None,
         document_uuid: doc.document_uuid.clone(),
         source_id: source_id.to_string(),
-        upstream_cursor: None,
         render_unit_key: Some(chat.id.clone()),
         render_version: profile.render_version,
         rows,
@@ -636,8 +635,7 @@ fn render_markdown(
     doc: &NormalizedDoc,
     chat_title: &str,
 ) -> Vec<Section> {
-    let mut s = front(profile, chat, doc).draw();
-
+    let mut s = String::new();
     s.push_str(
         &Title {
             text: chat_title,
@@ -2988,7 +2986,7 @@ mod tests {
     }
 
     /// A document's sections are one per item, each keyed by the item
-    /// it wraps, with the frontmatter and the `<details>` wrappers
+    /// it wraps, with the title and the `<details>` wrappers
     /// unkeyed between them — the shape a diff subtracts by. And their
     /// join is the document: sectioning changed no byte.
     #[test]
@@ -3029,7 +3027,7 @@ mod tests {
             }
         }
         assert!(
-            sections[0].md.starts_with("---\nname:"),
+            sections[0].md.starts_with("<h1 class=\"page-title\""),
             "{}",
             sections[0].md
         );
@@ -3922,8 +3920,9 @@ mod tests {
         let mut chat = mk_chat();
         chat.display = "a\n---\nb".into();
         chat.external_id = Some("e\nname: forged".into());
-        let sections = render_markdown(&test_profile(), &chat, &chat.render_units[0], "t\n---");
-        let front = &sections[0].md;
+        let doc = &chat.render_units[0];
+        let sections = render_markdown(&test_profile(), &chat, doc, "t\n---");
+        let front = front(&test_profile(), &chat, doc).draw() + &join(&sections);
         let lines: Vec<&str> = front.lines().collect();
         let close = lines[1..].iter().position(|l| *l == "---").expect("closes") + 1;
         for line in &lines[1..close] {

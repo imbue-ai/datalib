@@ -20,7 +20,7 @@ brew install uv
 # latchkey through a staged `runtime/` tree (the dev launchers
 # stage one; see "Re-run ingestion" below), never through a host Node.
 # A sync's first `embed` fetches the pinned embedding model,
-# sha256-verified, into the shared cache (`~/.cache/qmd/models`).
+# sha256-verified, into the models folder (`~/.cache/datalib/models`).
 ```
 
 ### Linux iteration via devcontainer
@@ -340,12 +340,12 @@ Design notes:
   model file without its weights, and only when a document needs cutting;
   a chunk filed earlier is shown to the model from its span, with no
   tokenizer (`search_index/src/chunk.rs`).
-- **Models cache**: the embedding model (~310 MB) and its image
+- **Models folder**: the embedding model (~310 MB) and its image
   projector (~555 MB) are shared across data roots in
-  `~/.cache/qmd/models` (`$XDG_CACHE_HOME/qmd/models` when that is set),
-  unless a root has its own `unified_grid_and_search_index/models`.
-  Override with `datalib-step --models-dir`; `datalib-step pull-models`
-  fetches both ahead of time.
+  `~/.cache/datalib/models` (`$XDG_CACHE_HOME/datalib/models` when that
+  is set), each at `<repo>/<revision>/<file>`. `DATALIB_MODELS_DIR`
+  names another folder; `datalib-step pull-models` fetches both ahead of
+  time.
 
 ### Manual integration tests (live provider APIs)
 
@@ -384,7 +384,7 @@ goldens").
 Row shapes are plain Rust structs — no codegen. To add or change a column,
 edit the struct directly:
 
-- render-schema tables (`datalib_nodes` / `edges` / `documents`) in
+- render-schema tables (`datalib_nodes` / `edges` / `node_renders`) in
   `datalib/backend/schema/src/`,
 - app-state tables (`disk_usage` / `disk_free` / `remote_media` and the
   run store's) in `datalib/backend/app_schema/src/`.

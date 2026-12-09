@@ -130,23 +130,21 @@ pub struct Done {
 pub fn run<'a>(
     data_root: &'a Path,
     env: &'a StepEnv,
-    models_dir: Option<PathBuf>,
     emitter: &'a Emitter,
     stop: &'a StopFlag,
 ) -> BoxFuture<'a, Result<Vec<OutputClaim>>> {
-    Box::pin(run_unboxed(data_root, env, models_dir, emitter, stop))
+    Box::pin(run_unboxed(data_root, env, emitter, stop))
 }
 
 async fn run_unboxed(
     data_root: &Path,
     env: &StepEnv,
-    models_dir: Option<PathBuf>,
     emitter: &Emitter,
     stop: &StopFlag,
 ) -> Result<Vec<OutputClaim>> {
     let progress = emitter.progress();
     progress.set_message("embedding pictures");
-    let dir = models_dir.unwrap_or_else(|| datalib_embedding_models::models_dir_for(data_root));
+    let dir = datalib_embedding_models::models_dir()?;
     let open = move || -> Result<Embedder> {
         let model = crate::index_steps::ensure_in(&dir, datalib_runtime::models::EMBED_MODELS)?;
         let projector = crate::index_steps::ensure_in(

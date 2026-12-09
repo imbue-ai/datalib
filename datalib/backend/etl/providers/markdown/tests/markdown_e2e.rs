@@ -197,7 +197,7 @@ async fn a_scan_stores_each_note_under_its_path() {
 
     let (_, root) = loaded.scan.clone().unwrap();
     let log = note::render_note(SOURCE, &loaded.notes[2], Some(&root), &loaded.vault);
-    let page = join(&log.sections);
+    let page = log.markdown();
     assert!(page.contains("source_path: \"Captain's log.md\""), "{page}");
     assert!(page.contains("```yaml\ntags: [log, enterprise]"), "{page}");
     assert!(

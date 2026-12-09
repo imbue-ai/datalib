@@ -13,8 +13,8 @@
 //! packing to the budget. A heading of level one or two
 //! inside a section starts a chunk too, so an edit under one heading moves
 //! only the chunks under it, unless the chunk so far holds less than a
-//! quarter of the budget: then it takes the heading in, so a document's
-//! front matter stays with its title.
+//! quarter of the budget: then it takes the heading in, so a page's facts
+//! line stays with its title.
 //!
 //! The budget is in the model's own tokens, counted by its tokenizer: 900,
 //! qmd's, with 135 of overlap. The model reads 2,048, so a chunk and the
@@ -564,11 +564,11 @@ mod tests {
         assert_eq!(spans(&[&a, &b], 200, 10), [(0, 60, 0, 0), (60, 72, 1, 1)]);
     }
 
-    /// Front matter ahead of the title is too small to stand alone, and a
+    /// A facts line ahead of the title is too small to stand alone, and a
     /// `###`, or a `#` inside a code fence, is no chunk boundary.
     #[test]
     fn small_chunks_deep_headings_and_fenced_lines_take_the_heading_in() {
-        let doc = "---\nname: x\n---\n# Title\ntext\n### Deep\nmore\n```\n# shell comment\n```\n";
+        let doc = "Source: Notion\n\n# Title\ntext\n### Deep\nmore\n```\n# shell comment\n```\n";
         assert_eq!(spans(&[doc], 200, 10), [(0, doc.len(), 0, 0)]);
     }
 

@@ -34,7 +34,6 @@ const AS_THEY_STAND: &[&str] = &[
     "_datalib_meta",
     "account_handles",
     "datalib_nodes",
-    "documents",
     "edge_kinds",
     "edges",
     "names",

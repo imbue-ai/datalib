@@ -220,14 +220,6 @@ async fn dolt_repo_round_trip_search_and_chat_meta() {
         .build()
         .unwrap();
     insert_rows(&writer, &[chat_row("c-1", "chats"), message]).await;
-    test_sql!(
-        "INSERT INTO documents (document_uuid, source_id, renderer_version) \
-         VALUES ('c-1','test','test-v1')"
-    )
-    .query()
-    .execute(&writer)
-    .await
-    .expect("insert a documents row");
     commit(&writer, "rows").await;
 
     let rows = repo.search(&parse_query(""), 100).await.unwrap();
@@ -289,7 +281,7 @@ async fn dolt_repo_round_trip_search_and_chat_meta() {
     );
     test_sql!(
         "INSERT INTO source_cursors (source_id, store_commit, store_tree, indexed_at_utc, \
-         tz_offset) VALUES ('test', 'abc123', NULL, '2026-01-01T00:00:00Z', '+00:00')"
+         tz_offset) VALUES ('chats', 'abc123', NULL, '2026-01-01T00:00:00Z', '+00:00')"
     )
     .query()
     .execute(&writer)
@@ -302,7 +294,7 @@ async fn dolt_repo_round_trip_search_and_chat_meta() {
         [(
             "c-1".to_string(),
             DocumentStore {
-                source_id: "test".to_string(),
+                source_id: "chats".to_string(),
                 commit: "abc123".to_string(),
                 tree: None,
             },
@@ -1136,14 +1128,6 @@ async fn a_committed_problem_is_read_back_by_query_and_by_document() {
     let root = Arc::new(db_path.parent().unwrap().to_path_buf());
     let repo = DoltRepo::open(root.clone()).await.unwrap();
     let writer = writer(&root).await;
-    test_sql!(
-        "INSERT INTO documents (document_uuid, source_id, renderer_version) \
-         VALUES ('md-1','slack','test-v1')"
-    )
-    .query()
-    .execute(&writer)
-    .await
-    .expect("insert a documents row");
     let document = DatalibNode {
         name: Some("Away team".to_string()),
         ..chat_row("md-1", "slack")

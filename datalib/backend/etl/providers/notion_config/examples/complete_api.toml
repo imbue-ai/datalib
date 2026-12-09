@@ -40,7 +40,7 @@ attachments = true       # files attached to pages; default true
 [[steps]]
 id = "notion/render_markdown"
 command = "datalib-step run render_markdown notion"
-network = "none"
+network = "any"
 inputs = ["notion/ingest"]
 reads = "pinned"
 

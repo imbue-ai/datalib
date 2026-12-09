@@ -1,13 +1,16 @@
-//! What a render reads from the `google_drive` raw store at its pin: the
-//! listing entries, each file's newest capture and its parts, the
-//! comments, and the folders, shared drives and file parents, all small
-//! enough to read whole. A Doc's native JSON and its images are read one
-//! file at a time, as it renders.
+//! What a render reads from the `google_drive` raw store at its pin.
+//! Every run reads each file's id, MIME type and parents (not its
+//! payload), which Docs have a capture, the account, and the folders,
+//! shared drives and file parents. The Docs it renders it reads a page at
+//! a time ([`load_page`]): their listing entries, newest captures, parts
+//! and comments, each by key. A Doc's native JSON and its images are read
+//! one file at a time, as it renders.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read as _;
 
 use anyhow::{Context, Result};
+use datalib_etl::doltlite_raw as dr;
 use datalib_etl_contact_common::Account;
 use datalib_etl_google_drive::ingest::api::FOLDER_MIME;
 use datalib_etl_google_drive::ingest::schema_raw::{
@@ -44,13 +47,11 @@ pub const NOT_DOCS: &str = "unrendered_files";
 
 #[derive(Debug, Default)]
 pub struct Listing {
-    /// Every Doc the store holds a listing entry for, by file id.
-    pub docs: HashMap<String, Value>,
-    pub captures: HashMap<String, Capture>,
-    /// Each file's comments, as `(raw key, payload)`.
-    pub comments: HashMap<String, Vec<(String, Value)>>,
+    /// The Docs to render that have a capture, in id order.
+    pub docs: Vec<String>,
     /// Every other file this run looked at: a Sheet, a deck, a listing
-    /// entry with no payload. None of them is a document.
+    /// entry with no payload, a Doc not captured yet. None of them is a
+    /// document.
     pub others: Vec<String>,
     /// How many files of each kind the store lists that no page shows, in
     /// scope or not, by the last word of the MIME type.
@@ -64,9 +65,15 @@ pub struct Listing {
     /// listing entry names: what the folders a Doc is in are worked out
     /// from.
     pub rendered_docs: BTreeMap<String, Vec<String>>,
-    /// The signed-in account, as any listed file names it: the one with
-    /// the smallest address, should two files disagree.
-    pub account: Option<Account>,
+}
+
+/// What a page of Docs reads, by file id.
+#[derive(Debug, Default)]
+pub struct DocPage {
+    pub entries: HashMap<String, Value>,
+    pub captures: HashMap<String, Capture>,
+    /// Each file's comments, as `(raw key, payload)`.
+    pub comments: HashMap<String, Vec<(String, Value)>>,
 }
 
 impl Listing {
@@ -112,15 +119,17 @@ pub fn account_of(entry: &Value) -> Option<Account> {
         .chain(entry.get("lastModifyingUser"))
         .chain(entry.get("sharingUser"))
         .filter(|u| u.get("me").and_then(Value::as_bool) == Some(true))
-        .find_map(|me| {
-            Some(Account {
-                handle: Handle::email(me.get("emailAddress").and_then(Value::as_str)?)?,
-                name: me
-                    .get("displayName")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-            })
-        })
+        .find_map(account_of_me)
+}
+
+fn account_of_me(me: &Value) -> Option<Account> {
+    Some(Account {
+        handle: Handle::email(me.get("emailAddress").and_then(Value::as_str)?)?,
+        name: me
+            .get("displayName")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+    })
 }
 
 /// The file a raw key belongs to: every key is `{file}` or `{file}#…`.
@@ -142,10 +151,21 @@ pub async fn load(db: &RawDb, range: RawRange<'_>) -> Result<Listing> {
         render: range.narrow(forward.as_ref()),
         ..Listing::default()
     };
-    let mut doc_parents: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let captured: HashSet<String> = sql!(
+        "google_drive_render.list_captured_files",
+        "SELECT DISTINCT file_id FROM captures INDEXED BY captures_by_file"
+    )
+    .query_scalar()
+    .fetch_all(db.pool())
+    .await
+    .context("read which files have a capture")?
+    .into_iter()
+    .collect();
     for row in sql!(
-        "google_drive_render.list_files",
-        "SELECT id, json(payload) AS payload FROM files"
+        "google_drive_render.list_files_kinds",
+        "SELECT id, json_extract(payload, '$.mimeType') AS mime, \
+                json_extract(payload, '$.parents') AS parents \
+           FROM files ORDER BY id"
     )
     .query()
     .fetch_all(db.pool())
@@ -153,29 +173,22 @@ pub async fn load(db: &RawDb, range: RawRange<'_>) -> Result<Listing> {
     .context("read files")?
     {
         let id: String = row.try_get("id")?;
+        let mime: Option<String> = row.try_get("mime")?;
+        let parents: Option<String> = row.try_get("parents")?;
         out.listed.insert(id.clone());
-        let entry = row
-            .try_get::<Option<String>, _>("payload")?
-            .and_then(|p| serde_json::from_str::<Value>(&p).ok());
-        if let Some(found) = entry.as_ref().and_then(account_of) {
-            if out
-                .account
-                .as_ref()
-                .is_none_or(|a| found.handle.as_str() < a.handle.as_str())
-            {
-                out.account = Some(found);
-            }
+        let is_doc = mime.as_deref() == Some(DOC_MIME);
+        if is_doc && captured.contains(&id) {
+            let parents = parents
+                .and_then(|p| serde_json::from_str::<Vec<Value>>(&p).ok())
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|p| p.as_str().map(str::to_string))
+                .collect();
+            out.rendered_docs.insert(id.clone(), parents);
         }
-        let mime = entry
-            .as_ref()
-            .and_then(|e| e.get("mimeType"))
-            .and_then(Value::as_str);
-        if mime == Some(DOC_MIME) {
-            let parents = entry.as_ref().map(crate::tree::parents).unwrap_or_default();
-            doc_parents.insert(id.clone(), parents);
-        }
-        if mime != Some(DOC_MIME) && mime != Some(FOLDER_MIME) {
+        if !is_doc && mime.as_deref() != Some(FOLDER_MIME) {
             let kind = mime
+                .as_deref()
                 .unwrap_or("unknown")
                 .rsplit('.')
                 .next()
@@ -185,31 +198,87 @@ pub async fn load(db: &RawDb, range: RawRange<'_>) -> Result<Listing> {
         if !out.renders(&id) {
             continue;
         }
-        match entry {
-            Some(e) if e.get("mimeType").and_then(Value::as_str) == Some(DOC_MIME) => {
-                out.docs.insert(id, e);
-            }
-            _ => out.others.push(id),
+        if is_doc && captured.contains(&id) {
+            out.docs.push(id);
+        } else {
+            out.others.push(id);
         }
     }
+    out.places = places(db).await?;
+    Ok(out)
+}
 
-    let mut newest: HashMap<String, (i64, String)> = HashMap::new();
-    for row in sql!(
-        "google_drive_render.list_captures",
-        "SELECT id, file_id, version FROM captures"
+/// The signed-in account, as any listed file names it: the one with the
+/// smallest address, should two files disagree. Each file's own choice
+/// is its first owner marked `me`, then its last editor, then whoever
+/// shared it.
+pub async fn account(db: &RawDb) -> Result<Option<Account>> {
+    let rows: Vec<(String, String)> = sql!(
+        "google_drive_render.list_users_marked_me",
+        "SELECT file, me FROM ( \
+             SELECT f.id AS file, 0 AS place, CAST(u.key AS INTEGER) AS pos, json(u.value) AS me \
+               FROM files f, json_each(f.payload, '$.owners') u \
+              WHERE json_extract(u.value, '$.me') = 1 \
+             UNION ALL \
+             SELECT id, 1, 0, json(json_extract(payload, '$.lastModifyingUser')) FROM files \
+              WHERE json_extract(payload, '$.lastModifyingUser.me') = 1 \
+             UNION ALL \
+             SELECT id, 2, 0, json(json_extract(payload, '$.sharingUser')) FROM files \
+              WHERE json_extract(payload, '$.sharingUser.me') = 1) \
+          ORDER BY file, place, pos"
     )
-    .query()
+    .query_as()
     .fetch_all(db.pool())
     .await
-    .context("read captures")?
-    {
-        let file: String = row.try_get("file_id")?;
-        if let Some(parents) = doc_parents.remove(&file) {
-            out.rendered_docs.insert(file.clone(), parents);
-        }
-        if !out.docs.contains_key(&file) {
+    .context("read the users files mark as me")?;
+    let mut out: Option<Account> = None;
+    let mut decided: Option<&str> = None;
+    for (file, me) in &rows {
+        if decided == Some(file.as_str()) {
             continue;
         }
+        let Some(found) = serde_json::from_str::<Value>(me)
+            .ok()
+            .as_ref()
+            .and_then(account_of_me)
+        else {
+            continue;
+        };
+        decided = Some(file);
+        if out
+            .as_ref()
+            .is_none_or(|a| found.handle.as_str() < a.handle.as_str())
+        {
+            out = Some(found);
+        }
+    }
+    Ok(out)
+}
+
+/// Each of `files`' listing entry, newest capture with its parts, and
+/// comments, read by key: every key in those tables starts with the file
+/// id, or the capture id, and `#`.
+pub async fn load_page(db: &RawDb, files: &[String]) -> Result<DocPage> {
+    let mut out = DocPage {
+        entries: dr::load_payloads_with_id_in(db.pool(), FILES, files)
+            .await?
+            .into_iter()
+            .collect(),
+        ..DocPage::default()
+    };
+    let mut newest: HashMap<String, (i64, String)> = HashMap::new();
+    for row in sql!(
+        "google_drive_render.list_captures_of_files",
+        "SELECT id, file_id, version FROM captures INDEXED BY captures_by_file \
+          WHERE file_id IN (SELECT value FROM json_each(?1))"
+    )
+    .query()
+    .bind(serde_json::to_string(files)?)
+    .fetch_all(db.pool())
+    .await
+    .context("read a page's captures")?
+    {
+        let file: String = row.try_get("file_id")?;
         let id: String = row.try_get("id")?;
         let version: String = row.try_get("version")?;
         let version: i64 = version.parse().unwrap_or(i64::MIN);
@@ -218,21 +287,24 @@ pub async fn load(db: &RawDb, range: RawRange<'_>) -> Result<Listing> {
             *slot = (version, id);
         }
     }
-    let wanted: HashSet<String> = newest.values().map(|(_, id)| id.clone()).collect();
+    let wanted: Vec<&String> = newest.values().map(|(_, id)| id).collect();
     let mut parts: HashMap<String, Vec<(String, String, Option<String>)>> = HashMap::new();
+    // `CROSS JOIN` keeps the captures the outer loop, each a range of
+    // `capture_parts`' key.
     for row in sql!(
-        "google_drive_render.list_capture_parts",
-        "SELECT id, capture_id, part, blake3 FROM capture_parts"
+        "google_drive_render.list_parts_of_captures",
+        "SELECT p.id, p.capture_id, p.part, p.blake3 \
+           FROM json_each(?1) c CROSS JOIN capture_parts p \
+             ON p.id > c.value || '#' AND p.id < c.value || '$' \
+          ORDER BY p.id"
     )
     .query()
+    .bind(serde_json::to_string(&wanted)?)
     .fetch_all(db.pool())
     .await
-    .context("read capture_parts")?
+    .context("read a page's capture_parts")?
     {
         let capture: String = row.try_get("capture_id")?;
-        if !wanted.contains(&capture) {
-            continue;
-        }
         parts.entry(capture).or_default().push((
             row.try_get("id")?,
             row.try_get("part")?,
@@ -243,28 +315,12 @@ pub async fn load(db: &RawDb, range: RawRange<'_>) -> Result<Listing> {
         let parts = parts.remove(&id).unwrap_or_default();
         out.captures.insert(file, Capture { id, parts });
     }
-
-    for row in sql!(
-        "google_drive_render.list_comments",
-        "SELECT id, file_id, json(payload) AS payload FROM comments"
-    )
-    .query()
-    .fetch_all(db.pool())
-    .await
-    .context("read comments")?
-    {
-        let file: String = row.try_get("file_id")?;
-        if !out.docs.contains_key(&file) {
-            continue;
-        }
-        let id: String = row.try_get("id")?;
-        let payload: Option<String> = row.try_get("payload")?;
-        let Some(payload) = payload else { continue };
-        let comment: Value = serde_json::from_str(&payload)
-            .with_context(|| format!("comments row {id} is not JSON"))?;
-        out.comments.entry(file).or_default().push((id, comment));
+    for (id, comment) in dr::load_payloads_under(db.pool(), COMMENTS, files).await? {
+        out.comments
+            .entry(file_of(&id).to_string())
+            .or_default()
+            .push((id, comment));
     }
-    out.places = places(db).await?;
     Ok(out)
 }
 

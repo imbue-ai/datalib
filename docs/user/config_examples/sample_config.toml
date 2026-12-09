@@ -22,7 +22,7 @@ id = "unified_grid_and_search_index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
-network = "none"
+network = "any"
 reads = "pinned"
 locks = ["index"]
 inputs = ["*/render_markdown"]
@@ -45,7 +45,7 @@ path = "~/backups/Takeout/Mail/All mail Including Spam and Trash.mbox"
 [[steps]]
 id = "gmail-takeout/render_markdown"
 command = "datalib-step run render_markdown email"
-network = "none"
+network = "any"
 reads = "pinned"
 inputs = ["gmail-takeout/ingest"]
 
@@ -100,7 +100,7 @@ channels = ["project-data-liberation"]
 [[steps]]
 id = "slack/render_markdown"
 command = "datalib-step run render_markdown slack"
-network = "none"
+network = "any"
 reads = "pinned"
 inputs = ["slack/ingest"]
 
@@ -135,7 +135,7 @@ network = "any"
 [[steps]]
 id = "claude-api/render_markdown"
 command = "datalib-step run render_markdown claude"
-network = "none"
+network = "any"
 reads = "pinned"
 inputs = ["claude-api/ingest"]
 
@@ -163,7 +163,7 @@ network = "any"
 group = "unified_grid_and_search_index"
 id = "datalib_contacts"
 command = "datalib-applet datalib_contacts"
-network = "none"
+network = "any"
 
 # The Annotations app: labels, stars, thumbs and comments on anything, the
 # contacts' labels among them. `datalib-step help annotations-app`.
@@ -171,7 +171,7 @@ network = "none"
 group = "unified_grid_and_search_index"
 id = "datalib_annotations"
 command = "datalib-applet datalib_annotations"
-network = "none"
+network = "any"
 
 # The verbs `datalib-step` takes (docs/dev/step_protocol.md § Verbs).
 [[programs]]

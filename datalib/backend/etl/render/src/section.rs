@@ -14,9 +14,9 @@ use crate::item::{Item, RowFacts};
 /// One section of a rendered document, in document order. `uuid` is the
 /// section's `data-section-uuid` — a message, a contact — so a row of the
 /// grid names the section it came from; `None` for a section that belongs
-/// to no row: the frontmatter and title, a `<details>` opener around a
-/// run of asides. Concatenated in order, a document's sections are its
-/// `.md` byte for byte ([`join`]).
+/// to no row: the title, a `<details>` opener around a run of asides.
+/// Concatenated in order, a document's sections are its body byte for
+/// byte ([`join`]); an export puts its front matter ahead of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Section {
     pub uuid: Option<String>,
@@ -55,7 +55,7 @@ pub enum Kept {
     Whole,
     /// An item, as the facts its piece is drawn from.
     Item(Box<Item>),
-    /// No section: layout alone (front matter, a `<details>` opener),
+    /// No section: layout alone (a `<details>` opener),
     /// kept whole as its drawing.
     Frame,
 }
@@ -443,7 +443,7 @@ pub fn join(sections: &[Section]) -> String {
 }
 
 /// blake3 of the `.md` a list of sections spells, as hex:
-/// `documents.text_hash_blake3`.
+/// `node_renders.text_hash_blake3`.
 pub fn text_hash_blake3(sections: &[Section]) -> String {
     let mut hasher = blake3::Hasher::new();
     for s in sections {

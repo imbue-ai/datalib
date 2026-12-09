@@ -118,9 +118,12 @@ ENV HOME=/root
 
 # The embedding model and its image projector (about 865 MB), fetched by
 # this release's `datalib-step pull-models` from their pinned HuggingFace
-# revisions and sha256-verified into the shared model cache
-# (`/root/.cache/qmd/models`, the path qmd chose), the same table the
-# `embed` and `embed_images` steps and the search applet check. So search
+# revisions and sha256-verified into the models folder under `HOME`'s
+# `.cache`, `/root/.cache/datalib/models`: the same table the `embed` and
+# `embed_images` steps and the search applet check. The folder under
+# `.cache` is the binary's to choose, so the stage reads back the one it
+# filled: a pull request's `cuda` workflow builds this image from the last
+# release's binaries, which may keep the models in another. So search
 # by meaning, of text and of pictures, works with nothing fetched, here and
 # in a Modal Sandbox, which has no network.
 #
@@ -145,19 +148,21 @@ RUN set -eux; \
         --wildcards '*/datalib-step'; \
     step="$(find /tmp/release -mindepth 2 -maxdepth 2 -name datalib-step -print -quit)"; \
     test -x "$step"; \
-    dir=/models-root/root/.cache/qmd/models; \
-    "$step" pull-models --models-dir "$dir"; \
+    XDG_CACHE_HOME=/models-root/root/.cache "$step" pull-models; \
+    set -- /models-root/root/.cache/*/models; \
+    test "$#" -eq 1 && test -d "$1"; \
+    dir="$1"; \
     # The model is Google's EmbeddingGemma 2, under Apache 2.0, whose text
     # travels with it (the tarball's `licenses/gemma/` holds the same).
     install -m 0644 /tmp/gemma-NOTICE "$dir/NOTICE"; \
     find /models-root -exec touch -h -d @1 {} +; \
-    "$step" pull-models --models-dir "$dir"; \
+    XDG_CACHE_HOME=/models-root/root/.cache "$step" pull-models; \
     find /models-root -exec touch -h -d @1 {} +; \
     chown -R 1000:1000 /models-root/root; \
     find /models-root -type d -exec chmod 0755 {} +; \
     find /models-root -type f -exec chmod 0644 {} +; \
     rm -rf /tmp/release /tmp/gemma-NOTICE; \
-    ls -la --time-style=+%s "$dir"
+    ls -laR --time-style=+%s "$dir"
 
 FROM os AS with-models
 COPY --link --from=models /models-root/ /
@@ -266,7 +271,7 @@ USER datalib
 # missing or wrong model, and fails if it had to hash one again, which
 # every container would then do too.
 RUN DATALIB_NO_FETCH=1 datalib-step pull-models \
-    && test -z "$(find /root/.cache/qmd/models -newermt @2)"
+    && test -z "$(find /root/.cache/*/models -newermt @2)"
 
 # Nothing is fetched at run time: what the image ships is all it runs.
 # Every first-use fetch datalib makes (the embedding model, the Node

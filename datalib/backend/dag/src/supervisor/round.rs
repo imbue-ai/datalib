@@ -588,6 +588,9 @@ impl Runner {
         let mut taking = true;
         let mut stop_rx = self.stop.clone();
         let mut disk = DiskWatch::default();
+        // Step id → the files its `--prepare` named this launch, which
+        // each of its runs finds in place.
+        let mut needs: BTreeMap<String, crate::needed_files::Needs> = BTreeMap::new();
         let mut prepare = match host {
             Some(_) => self.plan_prepare(graph, store).await?,
             None => None,
@@ -985,8 +988,10 @@ impl Runner {
                 let sink = self.sink.clone();
                 let id = graph.steps[i].id.clone();
                 let attempt = start.attempt;
+                let needed = needs.get(&id).cloned().map(|n| (self.models.clone(), n));
                 set.spawn(async move {
-                    let res = invoke(&run, ctx, attempt, &retry, &sink, &child_env).await;
+                    let needed = needed.as_ref().map(|(models, n)| (&**models, n));
+                    let res = invoke(&run, ctx, attempt, &retry, &sink, &child_env, needed).await;
                     Done::Step(id, attempt, res)
                 });
             }
@@ -1167,6 +1172,20 @@ impl Runner {
                                 (pass.job.clone(), pass.ord(&step),
                                     pass.turned_off_before.get(&step).cloned())
                             });
+                            let named = result.as_ref().ok().and_then(|o| {
+                                crate::needed_files::Needs::of(&o.needs_files)
+                            });
+                            match named {
+                                Some(named) => {
+                                    if let Some(why) = named.refusal() {
+                                        tracing::error!(step, "supervisor: {why}");
+                                    }
+                                    needs.insert(step.clone(), named);
+                                }
+                                None => {
+                                    needs.remove(&step);
+                                }
+                            }
                             self.apply_prepare_exit(graph, store, &mut state, &step, at, result).await?;
                             intent_reader.seen = None;
                             saver.save(&state).await?;

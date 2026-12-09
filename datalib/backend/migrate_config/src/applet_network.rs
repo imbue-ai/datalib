@@ -1,47 +1,19 @@
-//! A config from before an applet said what it may reach over the
-//! network. Left out, an applet's `network` is now `"none"`, as a step's
-//! is, so each applet gets the line that keeps it doing what it did:
-//!
-//! - `"any"` for `datalib-applet unified_grid_and_search_index`, which
-//!   fetches the search model the first time it searches by meaning, and
-//!   for an applet of another program, whose needs this cannot know.
-//! - `"none"` for every other `datalib-applet` applet.
-//!
-//! A file is in the old shape when it has an applet and no applet writes
-//! `network`. The edit is `step_network.rs`'s, on `[[applets]]`.
+//! An applet that leaves out `network` reaches whatever the machine does
+//! (`"any"`), as a step does, and every applet this build writes says so.
+//! A file is in the old shape when any applet leaves the line out; each
+//! such applet gets `network = "any"`. The edit is `step_network.rs`'s, on
+//! `[[applets]]`.
 
 use anyhow::Result;
-use datalib_config::Network;
 
 use crate::step_network::{add_network, lacks_network};
 
-/// The `datalib-applet` applets that fetch something.
-const REACHING: &[&str] = &["unified_grid_and_search_index"];
-
-/// `program` as the command splits it, so a path may still carry the
-/// quotes around it.
-fn is_datalib_applet(program: &str) -> bool {
-    let program = program.trim_matches(['\'', '"']);
-    program == "datalib-applet" || program.ends_with("/datalib-applet")
-}
-
-/// What an applet running `command` needs.
-pub fn network_for(command: &str) -> Network {
-    let argv: Vec<&str> = command.split_whitespace().collect();
-    match argv.as_slice() {
-        [program, applet, ..] if is_datalib_applet(program) && !REACHING.contains(applet) => {
-            Network::None
-        }
-        _ => Network::Any,
-    }
-}
-
 pub fn is_retired(text: &str) -> Result<bool> {
-    lacks_network(text, "applets", network_for)
+    lacks_network(text, "applets")
 }
 
 pub fn rewrite(text: &str) -> Result<String> {
-    add_network(text, "applets", network_for)
+    add_network(text, "applets")
 }
 
 #[cfg(test)]
@@ -71,6 +43,11 @@ tree = "lightroom"
 [[applets]]
 id = "mine"
 command = "./system/packages/abc/bin/serve"
+
+[[applets]]
+id = "kept"
+command = "datalib-applet contacts"
+network = "none"
 "#;
 
     fn network_of(text: &str, id: &str) -> Option<String> {
@@ -85,25 +62,27 @@ command = "./system/packages/abc/bin/serve"
             .map(str::to_string)
     }
 
-    /// Each applet keeps the network it had where it needs it, loses it
-    /// where it does not, and a step is left alone. The index applet's id
-    /// is its group's too, so the line must go in the applet's table.
+    /// Every applet that does not name its `network` gets `"any"`, one
+    /// that names `"none"` keeps it, and a step is left alone. The index
+    /// applet's id is its group's too, so the line must go in the applet's
+    /// table.
     #[test]
-    fn each_applet_gets_the_network_it_needs() {
+    fn each_unnamed_applet_gets_any() {
         assert!(is_retired(BEFORE).unwrap());
         let out = rewrite(BEFORE).unwrap();
         for (id, want) in [
             ("unified_grid_and_search_index", "any"),
-            ("photos", "none"),
+            ("photos", "any"),
             ("mine", "any"),
+            ("kept", "none"),
         ] {
             assert_eq!(network_of(&out, id).as_deref(), Some(want), "{id}:\n{out}");
         }
         assert!(
-            out.contains("datalib-applet photos\"  # the photos card\nnetwork = \"none\"\n"),
+            out.contains("datalib-applet photos\"  # the photos card\nnetwork = \"any\"\n"),
             "{out}"
         );
-        assert_eq!(out.matches("network = ").count(), 4, "{out}");
+        assert_eq!(out.matches("network = ").count(), 5, "{out}");
         assert!(!is_retired(&out).unwrap(), "{out}");
     }
 

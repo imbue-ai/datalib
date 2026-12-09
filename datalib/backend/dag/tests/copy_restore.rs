@@ -253,20 +253,23 @@ fn tail(s: &str) -> String {
     lines[lines.len().saturating_sub(40)..].join("\n")
 }
 
-/// A model cache holding the embedding model from the runfiles, made once
-/// per process. A search by meaning loads the model from it; without it,
-/// the applet downloaded 310 MB from HuggingFace on each test's first
+/// A models folder holding the embedding model from the runfiles, made
+/// once per process. A search by meaning loads the model from it; without
+/// it, the applet downloaded 310 MB from HuggingFace on each test's first
 /// search, since the test's `HOME` is its own temp dir.
-fn model_cache() -> PathBuf {
+fn models_dir() -> PathBuf {
     static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
         let dir = temp_dir();
-        let models = dir.path().join("qmd/models");
-        std::fs::create_dir_all(&models).expect("the model cache");
-        let name = "hf_ggml-org_embeddinggemma-2-Q8_0.gguf";
+        let model = datalib_runtime::models::EMBED_MODELS[0].relative_path();
+        let at = dir.path().join(&model);
+        std::fs::create_dir_all(at.parent().expect("a model's folder")).expect("the models folder");
         std::os::unix::fs::symlink(
-            runfile(&format!("third-party/embedding_models/{name}")),
-            models.join(name),
+            runfile(&format!(
+                "third-party/embedding_models/models/{}",
+                model.display()
+            )),
+            &at,
         )
         .expect("link the model");
         dir
@@ -282,7 +285,7 @@ fn answers(library: &Path) -> Value {
     let mut found = serde_json::Map::new();
     for q in QUERIES {
         let out = Command::new(&applet)
-            .env("XDG_CACHE_HOME", model_cache())
+            .env(datalib_runtime::models::MODELS_DIR_ENV, models_dir())
             .env("DATALIB_MODELS_NO_FETCH", "1")
             .arg("search")
             .arg(library)

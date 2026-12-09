@@ -20,7 +20,7 @@ pub const STARTER_CONFIG: &str = r##"# ── the unified grid and search index 
 # `*/render_markdown` is each source's render, those added later too.
 # `command` is the program a step runs, and `datalib-step` is the one
 # Datalib ships: `datalib-step run <function>`. `network` is what the
-# step may reach: "none", or "any" for a step that downloads.
+# step may reach: "any", or "none" to hold it to no internet socket.
 #
 # Sources go above this block: a [[groups]] entry with a `type`, then
 # its steps. The file then reads in the order data flows, each step
@@ -45,7 +45,7 @@ name = "Grid and Search Index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
-network = "none"
+network = "any"
 inputs = ["*/render_markdown"]
 reads = "pinned"
 locks = ["index"]
@@ -60,7 +60,6 @@ locks = ["index"]
 group = "unified_grid_and_search_index"
 id = "unified_grid_and_search_index"
 command = "datalib-applet unified_grid_and_search_index"
-# It fetches the search model the first time it searches by meaning.
 network = "any"
 
 # The contacts app: the contacts a person makes and the handles they
@@ -72,7 +71,7 @@ network = "any"
 group = "unified_grid_and_search_index"
 id = "datalib_contacts"
 command = "datalib-applet datalib_contacts"
-network = "none"
+network = "any"
 
 # The Annotations app: labels a person makes and nests, and the stars,
 # thumbs and comments they give anything, the contacts' labels among
@@ -82,7 +81,7 @@ network = "none"
 group = "unified_grid_and_search_index"
 id = "datalib_annotations"
 command = "datalib-applet datalib_annotations"
-network = "none"
+network = "any"
 "##;
 
 /// Write [`STARTER_CONFIG`] as `root`'s config, creating the root, unless

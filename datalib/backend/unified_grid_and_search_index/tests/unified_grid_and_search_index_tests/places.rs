@@ -122,7 +122,6 @@ pub(crate) fn node_document(node: DataNodeRow, minute: u32) -> RenderedDocument 
         text_hash_blake3: None,
         document_uuid: t.to_string(),
         source_id: SOURCE.to_string(),
-        upstream_cursor: None,
         render_unit_key: None,
         render_version: 1,
         rows: vec![own],

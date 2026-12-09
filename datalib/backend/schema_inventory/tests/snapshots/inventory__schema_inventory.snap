@@ -2217,14 +2217,6 @@ datalib_nodes
     h3
     search_key
     is_place
-documents
-    document_uuid
-    source_id
-    upstream_cursor
-    renderer_version
-    render_unit_key
-    text_hash_blake3
-    front
 edges
     edge_uuid
     src_document_uuid
@@ -2233,6 +2225,12 @@ edges
     dst_anchor_uuid
     label
     kind
+node_renders
+    uuid
+    renderer_version
+    render_unit_key
+    text_hash_blake3
+    front
 problems
     problem_uuid
     source_id

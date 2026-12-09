@@ -68,6 +68,7 @@ rust_library(
         "//datalib/backend/runtime:datalib_runtime",
         "//datalib/backend/search_index:datalib_search_index",
         "@datalib_crates//:runfiles",
+        "@datalib_crates//:tempfile",
     ],
 )
 

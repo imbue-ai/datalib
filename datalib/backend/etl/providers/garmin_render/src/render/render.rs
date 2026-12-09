@@ -151,7 +151,6 @@ impl Out<'_> {
             source_id: self.source_id.to_string(),
             // Not the raw HEAD: it moves on every ingest, and a row whose
             // content did not change may carry nothing per-run.
-            upstream_cursor: None,
             render_unit_key: Some(self.render_unit.clone()),
             render_version: RENDER_VERSION,
             rows,
@@ -187,8 +186,7 @@ fn place(source_id: &str, kind: Kind, m_uuid: &str, rows: &mut [DatalibNode]) {
     }
 }
 
-/// Front matter, and the text every document opens with: the front
-/// matter drawn, then the title.
+/// Front matter, and the text every document opens with: its title.
 fn head(m_uuid: &str, title: &str, created_at: Option<&str>) -> (Front, String) {
     let front = Front::new()
         .plain("document_uuid", m_uuid)
@@ -196,7 +194,6 @@ fn head(m_uuid: &str, title: &str, created_at: Option<&str>) -> (Front, String) 
         .name("name", title)
         .text_if("created_at", created_at);
     let mut out = String::with_capacity(8 * 1024);
-    out.push_str(&front.draw());
     out.push_str(
         &Title {
             suffix: None,
