@@ -53,10 +53,10 @@ fn shown(row: &Map<String, Value>) -> Value {
 /// sync of real accounts into goldens) dumps its stores. `git diff
 /// --word-diff` shows which field of a row moved.
 #[tokio::test]
-async fn snapshot_datalib_nodes_and_documents() {
+async fn snapshot_datalib_nodes() {
     let path = fixture_db_path().canonicalize().expect("the fixture index");
     let dump = dump(&path, |t| match t {
-        "datalib_nodes" | "documents" => Keep::Rows,
+        "datalib_nodes" => Keep::Rows,
         _ => Keep::Nothing,
     })
     .await;
@@ -69,7 +69,6 @@ async fn snapshot_datalib_nodes_and_documents() {
     };
     let snapshot = json!({
         "datalib_nodes": rows("datalib_nodes").map(shown).collect::<Vec<_>>(),
-        "documents": rows("documents").map(shown).collect::<Vec<_>>(),
     });
     insta::assert_snapshot!("fixture_backend_index", store_as_jsonl(&snapshot));
 }

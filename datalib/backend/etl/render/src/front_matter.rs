@@ -115,7 +115,7 @@ impl Front {
         out
     }
 
-    /// As `documents.front` stores it.
+    /// As `node_renders.front` stores it.
     pub fn to_json(&self) -> String {
         serde_json::to_string(self).expect("front matter always serializes")
     }

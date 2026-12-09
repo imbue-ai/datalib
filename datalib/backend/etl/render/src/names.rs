@@ -244,7 +244,7 @@ mod tests {
 
     fn row() -> DatalibNodeBuilder {
         DatalibNode::builder()
-            .uuid("row-1")
+            .uuid("md-1")
             .provider(Provider::Test)
             .kind(datalib_schema::kinds::Kind::new("Event"))
             .source_label("Test")

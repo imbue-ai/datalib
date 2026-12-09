@@ -384,7 +384,7 @@ goldens").
 Row shapes are plain Rust structs — no codegen. To add or change a column,
 edit the struct directly:
 
-- render-schema tables (`datalib_nodes` / `edges` / `documents`) in
+- render-schema tables (`datalib_nodes` / `edges` / `node_renders`) in
   `datalib/backend/schema/src/`,
 - app-state tables (`disk_usage` / `disk_free` / `remote_media` and the
   run store's) in `datalib/backend/app_schema/src/`.

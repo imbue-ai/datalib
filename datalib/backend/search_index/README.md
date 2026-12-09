@@ -56,7 +56,7 @@ would then name the wrong row.
 it on purpose.** Each has one row per document, with its source, text
 hash and text version, and while every source's `embed` is current the
 two agree row for row. The text hash is the rendering's
-`documents.text_hash_blake3` hashed with the names of the places the
+`node_renders.text_hash_blake3` hashed with the names of the places the
 document sits in (`IndexKey::drawn_now_at`), since its text's `In:` line
 names them: a document moved or whose folder is renamed is drawn again
 though its rendering did not change. They record different things: `search_documents`
@@ -93,7 +93,7 @@ postings and no stored copy of the text. `bm25()` works on it;
 `tests/fts_facts.rs` holds each fact on the SQLite we link. One FTS row is
 one section (a message, or a piece of a page), title weighted twice the
 body. The title is on a document's first section: the `title` its
-renderer put in `documents.front` where it wrote one (a name it cut, whole), else its
+renderer put in `node_renders.front` where it wrote one (a name it cut, whole), else its
 row's name (`text::title`).
 
 A conversation matches where one message holds every word, and the hit

@@ -54,7 +54,7 @@ it rendered. What is bought is that two sources over overlapping data
 account it came from — just work, as two sets of rows, with nothing to
 refuse and nothing to merge. Finding the same upstream thing across two
 sources is a query over the backpointer columns, not something the id
-does. Which source a row came from is `documents.source_id`.
+does. Which source a row came from is its `source_id`.
 
 ### The layout: the stamp first, then the hash
 
@@ -189,7 +189,7 @@ from:
 | `upstream_entity_kind` | The `entity_kind` component — the upstream's vocabulary |
 | `upstream_account` | The account the record itself names; NULL when it names none |
 
-Together with `provider` (its own column), `documents.source_id` (the
+Together with `provider` and `source_id` (its own columns: the
 source) and `created_at_utc` (the stamp) that is the entire recipe, so
 `entity_id(provider, source_id, upstream_account, upstream_entity_kind,
 upstream_id, stamp_of(uuid)) == uuid` holds by construction, with

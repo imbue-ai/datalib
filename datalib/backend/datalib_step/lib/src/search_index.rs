@@ -1457,7 +1457,7 @@ mod tests {
         .await
         .unwrap();
         for sql in [
-            test_sql!("ALTER TABLE documents DROP COLUMN text_hash_blake3"),
+            test_sql!("ALTER TABLE node_renders DROP COLUMN text_hash_blake3"),
             test_sql!(
                 "UPDATE _datalib_meta SET value = 'an-older-shape' WHERE key = 'schema_hash'"
             ),
@@ -1496,9 +1496,12 @@ mod tests {
             ),
             Section::unkeyed("Page 2: the replicator manual\n".into()),
         ];
-        tea.rows[0].author = Some("Will Riker".into());
-        tea.rows[0].uuid = "m1".into();
-        tea.rows[0].created_at = Some("2026-03-03T14:05:00-08:00".into());
+        let mut message = tea.rows[0].clone();
+        message.uuid = "m1".into();
+        message.is_document = false;
+        message.author = Some("Will Riker".into());
+        message.created_at = Some("2026-03-03T14:05:00-08:00".into());
+        tea.rows.push(message);
         commit(root, &[tea], &[]);
 
         let docs = draw_batch(root, GROUP, vec!["d-tea".into()]).await.unwrap();

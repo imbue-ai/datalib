@@ -487,7 +487,7 @@ datalib/
                    API token (src/auth.rs): read
                    `<root>/system/api-token`, send
                    `Authorization: Bearer <token>`.
-    schema/        `datalib_nodes`/`edges`/`documents` row structs;
+    schema/        `datalib_nodes`/`edges`/`node_renders` row structs;
     app_schema/    disk usage, remote media, runs; both derive
                    DDL via `#[derive(PortableTable)]`.
   ui/          Vue frontend; every grid is SlickGrid, kept behind a few

@@ -76,13 +76,15 @@ The cross-provider contract is the **render store**: one doltlite
 database per source, at
 `<data_root>/<name>/render_markdown/indexed_markdown.doltlite_db`, holding
 
-  - `documents` — one row per rendered document: what only the render
-    knows of it, its `document_uuid`, its `renderer_version` and the
-    `render_unit_key` it was rendered from. What the grid shows of a
-    document (its kind, title, times, provider, item count) is on its
-    document row in `datalib_nodes`, not here. Nothing on it
-    is stamped per run — a re-render of an unchanged document writes
-    an identical row. Its `front` is the document's front
+  - `node_renders` — one row per node the render emitted, a document
+    or a node in no document: what only the render knows of it, the
+    `renderer_version` and the `render_unit_key` it was rendered from,
+    and for a document the hash of its text, `text_hash_blake3`. What the
+    grid shows of a node (its kind, title, times, source, provider, item
+    count) is on its row in `datalib_nodes`, not here, and that row's
+    `is_document` says whether the node is a document. Nothing on it
+    is stamped per run — a re-render of an unchanged node writes
+    an identical row. A document's `front` is its front
     matter as its renderer handed it: facts in order
     (`etl/render/src/front_matter.rs`'s `Front`), which one function
     draws as the YAML block an exported file opens with. This column is
@@ -134,7 +136,7 @@ database per source, at
     from it (`search_index/src/text.rs`): each item as an envelope line
     (who, to whom, when), its labels and its body; a page, a document
     whose first piece is framed, as a line of the facts worth searching
-    for from its front matter (`documents.front`: the source, the kind,
+    for from its front matter (`node_renders.front`: the source, the kind,
     the repository …), then each framed piece as the words
     a person reads, without tags, link targets or escapes. The grid index does not copy it
     ([`documents_to_blocks.md`](plans/documents_to_blocks.md)
@@ -167,7 +169,7 @@ database per source, at
     from, and how far into the raw store the last run got (§5).
 
 The human artifact is markdown, spelled from the store: the YAML front
-matter drawn from `documents.front`, then the pieces. `datalib-step
+matter drawn from `node_renders.front`, then the pieces. `datalib-step
 markdown` writes it out as `.md` files for whoever
 wants them. A file is linked by its key,
 `/data/<group>/<function>/ref/<edge table>/<ref>`, whether or not its
@@ -215,7 +217,7 @@ somewhere downstream:
 - **A row cannot be unreadable.** A sidecar file could be malformed, and
   the two responses to that (skip it silently; abort the whole load)
   were both bad. There is no file to fail to parse.
-- **A document lands whole or not at all.** Its `documents` row, grid
+- **A document lands whole or not at all.** Its `node_renders` row, grid
   rows, edges and problems are written inside one SQL transaction, so a commit
   landing between two documents — a checkpoint, or the end of the run —
   never publishes a fraction of one. The render step writes what it is
@@ -241,7 +243,7 @@ It also simplifies [§4](#4-data-quality-rules)'s problem sink. Render's
 rows and the record of what was dropped or nulled getting them there
 live in one database with one writer, so they commit in one transaction
 and can never disagree about which run they came from. A document whose
-every row was dropped is stored as no document at all — no `documents`
+every row was dropped is stored as no document at all — no `node_renders`
 row, no sections — and its problem rows are the whole record of it.
 
 ### The markdown is in the store too
@@ -942,7 +944,7 @@ render units the store says read that row were rendered.
 ### How a run decides what to render
 
 The driver reads the stored cursor and decides a plan. A renderer
-version bump (the tree holds `documents.renderer_version` values the
+version bump (the tree holds `node_renders.renderer_version` values the
 processors no longer declare) or a params change means **everything**;
 otherwise it diffs from the stored commit; with no cursor at all the
 provider reads its whole store, which is not the same as "everything"
@@ -988,8 +990,8 @@ change to doltlite, carries no diff, and is never seen by the index
 answer to a question the store already answers, and a worse one — an
 input hash that leaves out a value resolved at render time skips
 changed documents, and an output hash puts a per-run column on
-`documents`. The rule instead, pinned by
-`documents_carries_no_stamp_and_no_copy_of_its_row` in `datalib_schema`: **nothing
+`node_renders`. The rule instead, pinned by
+`node_renders_carries_no_stamp_and_no_copy_of_its_row` in `datalib_schema`: **nothing
 per-run may be written into a row whose content did not change.**
 
 ### The sweep

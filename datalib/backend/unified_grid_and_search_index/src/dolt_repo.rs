@@ -87,7 +87,6 @@ struct At {
     tx: sqlx::Transaction<'static, sqlx::Sqlite>,
     commit: String,
     datalib_nodes: &'static str,
-    documents: &'static str,
     edges: &'static str,
     problems: &'static str,
 }
@@ -665,7 +664,6 @@ impl DoltRepo {
             tx,
             commit,
             datalib_nodes: "datalib_nodes",
-            documents: "documents",
             edges: "edges",
             problems: datalib_etl_render::grid_index::step_problems::TABLE,
         }))
@@ -1989,15 +1987,15 @@ impl IndexRepo for DoltRepo {
         let Some(mut at) = self.pinned().await? else {
             return Ok(out);
         };
-        // Audited: `at.documents` is a literal table name; the set is one
+        // Audited: `at.datalib_nodes` is a literal table name; the set is one
         // bound JSON array.
         let sql = Sql::dynamic(
             sql_id!("unified_grid_and_search_index.find_document_stores"),
             format!(
-                "SELECT m.document_uuid, m.source_id, c.store_commit, c.store_tree FROM {} m \
+                "SELECT m.uuid, m.source_id, c.store_commit, c.store_tree FROM {} m \
              JOIN source_cursors c ON c.source_id = m.source_id \
-             WHERE m.document_uuid IN (SELECT value FROM json_each(?))",
-                at.documents
+             WHERE m.uuid IN (SELECT value FROM json_each(?)) AND m.is_document = 1",
+                at.datalib_nodes
             ),
         );
         let rows: Vec<(String, String, String, Option<String>)> = match sql

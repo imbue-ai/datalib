@@ -4,7 +4,7 @@
 //!
 //! It sits above [`datalib_etl`] rather than inside it because this is
 //! the only side that knows `datalib_schema` — the `datalib_nodes` /
-//! `edges` / `documents` tables the UI reads. A downloader links
+//! `edges` / `node_renders` tables the UI reads. A downloader links
 //! `datalib_etl` and stops there, so moving a `datalib_nodes` column does
 //! not rebuild the code that fetches from Slack.
 
