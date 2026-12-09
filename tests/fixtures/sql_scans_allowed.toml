@@ -749,7 +749,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Notion's render reads which thread each comment is in, every pass, without the payloads; only a page's comments are read whole."
 
 [[scan]]
-statement = "/* sql:notion.list_page_ids */ SELECT id FROM pages WHERE payload IS NOT NULL ORDER BY id"
+statement = "/* sql:notion.list_held_page_ids */ SELECT id FROM pages WHERE payload IS NOT NULL ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "A cold Notion render lists every page it renders, without the payloads, and reads them a page of render units at a time."
 

@@ -1131,7 +1131,7 @@ impl RawDb {
     /// render renders, read without a payload.
     pub async fn list_page_ids(&self) -> Result<Vec<String>> {
         sql!(
-            "notion.list_page_ids",
+            "notion.list_held_page_ids",
             "SELECT id FROM pages WHERE payload IS NOT NULL ORDER BY id"
         )
         .query_scalar()
