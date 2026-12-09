@@ -73,19 +73,6 @@ pub fn reads(function: Function, group_type: Option<&str>) -> Option<&'static st
     }
 }
 
-/// What a step of `function` under a group of `group_type` may reach.
-/// An ingest reaches its service, or the remote media a person let load;
-/// an embed fetches its model the first time and may run on Modal; an
-/// `embed_images` fetches its model and projector the first time; a
-/// perseus render fetches its model the first time.
-pub fn network(function: Function, group_type: Option<&str>) -> Network {
-    match function {
-        Function::Ingest | Function::Embed | Function::EmbedImages => Network::Any,
-        Function::RenderMarkdown if group_type == Some("perseus") => Network::Any,
-        _ => Network::None,
-    }
-}
-
 /// The one lock a step of `function` under a group of `group_type` names,
 /// or `None` for the runner's default.
 pub fn lock(function: Function, group_type: Option<&str>) -> Option<&'static str> {
@@ -103,7 +90,7 @@ pub fn entry(group: &str, function: Function, group_type: Option<&str>, inputs: 
     let mut out = format!(
         "[[steps]]\nid = \"{group}/{function}\"\ncommand = \"{}\"\nnetwork = \"{}\"\n",
         command(function, group_type, None),
-        network(function, group_type).as_str()
+        Network::Any.as_str()
     );
     if function != Function::Ingest {
         let quoted: Vec<String> = inputs.iter().map(|i| format!("\"{i}\"")).collect();

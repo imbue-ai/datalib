@@ -31,14 +31,22 @@ data in and never writes anything back to a source.
 
 Three ways in, from least to most hands-on:
 
-1. **The desktop app** (macOS, Apple Silicon). Download the `.dmg` from
-   the [latest release](https://github.com/imbue-ai/datalib/releases/latest).
-   It asks which folder to keep your data in, then opens the app; you
-   add your first source with **Add source** on the **Manage** tab.
-2. **The command-line tools** (macOS or Linux). One `curl | sh` installs
-   them. The [**first-time user guide**](docs/user/first_time_user.md)
-   walks through install, credentials, the config file, and your first
-   sync.
+1. **The desktop app** (macOS, Apple Silicon).
+   [**Download the `.dmg`**](https://github.com/imbue-ai/datalib/releases/latest/download/Datalib-aarch64-apple-darwin.dmg)
+   of the latest release. It asks which folder to keep your data in,
+   then opens the app; you add your first source with **Add source** on
+   the **Manage** tab.
+2. **The command-line tools** (macOS or Linux). One line installs them:
+
+   ```sh
+   curl -LsSf https://raw.githubusercontent.com/imbue-ai/datalib/main/scripts/install.sh | sh
+   ```
+
+   It picks the build for your machine, checks its hash, and links the
+   tools into `~/.local/bin`. The
+   [**first-time user guide**](docs/user/first_time_user.md) walks
+   through the install's options, credentials, the config file, and
+   your first sync.
 3. **Hand it to your agent.** Point an AI coding agent at this
    repository and ask it to set you up.
    [`docs/agent_user.md`](docs/agent_user.md) is written for an agent
@@ -48,7 +56,7 @@ Three ways in, from least to most hands-on:
 
 Just looking? Every release publishes a
 [**sample library**](docs/user/sample_library.md),
-`star_trek_tng_demo_library.zip`: made-up data from the world of *Star
+[`star_trek_tng_demo_library.zip`](https://github.com/imbue-ai/datalib/releases/latest/download/star_trek_tng_demo_library.zip): made-up data from the world of *Star
 Trek: The Next Generation* across 27 sources, already synced. Unzip it
 and open the folder in the app to try search, the documents, contacts
 and annotations without handing Datalib anything of yours; syncing it

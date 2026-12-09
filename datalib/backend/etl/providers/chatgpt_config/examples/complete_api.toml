@@ -55,7 +55,7 @@ path = "~/Downloads/chatgpt-export.zip"
 [[steps]]
 id = "chatgpt/render_markdown"
 command = "datalib-step run render_markdown chatgpt"
-network = "none"
+network = "any"
 inputs = ["chatgpt/ingest"]
 reads = "pinned"
 

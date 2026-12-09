@@ -16,6 +16,6 @@ network = "any"
 [[steps]]
 id = "gitlab/render_markdown"
 command = "datalib-step run render_markdown gitlab"
-network = "none"
+network = "any"
 inputs = ["gitlab/ingest"]
 reads = "pinned"

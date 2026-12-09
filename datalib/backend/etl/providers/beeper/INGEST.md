@@ -37,7 +37,7 @@ chats.
    [[steps]]
    id = "beeper/render_markdown"
    command = "datalib-step run render_markdown beeper"
-   network = "none"
+   network = "any"
    inputs = ["beeper/ingest"]
    reads = "pinned"
    [steps.params]

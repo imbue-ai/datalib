@@ -35,7 +35,7 @@ since = "2024-01-01"
 [[steps]]
 id = "todoist/render_markdown"
 command = "datalib-step run render_markdown todoist"
-network = "none"
+network = "any"
 inputs = ["todoist/ingest"]
 reads = "pinned"
 

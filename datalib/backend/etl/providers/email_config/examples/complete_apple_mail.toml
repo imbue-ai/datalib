@@ -31,7 +31,7 @@ is_personal = true                               # a personal (not work) account
 [[steps]]
 id = "email/render_markdown"
 command = "datalib-step run render_markdown email"
-network = "none"
+network = "any"
 inputs = ["email/ingest"]
 reads = "pinned"
 

@@ -21,6 +21,6 @@ aep_env_var = "SIGNAL_BACKUP_PASSPHRASE"  # the variable holding the passphrase
 [[steps]]
 id = "signal/render_markdown"
 command = "datalib-step run render_markdown signal"
-network = "none"
+network = "any"
 inputs = ["signal/ingest"]
 reads = "pinned"

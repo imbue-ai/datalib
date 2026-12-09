@@ -44,7 +44,7 @@ file_ids = [               # only these files, as a bare id or a pasted docs.goo
 [[steps]]
 id = "google_drive/render_markdown"
 command = "datalib-step run render_markdown google_drive"
-network = "none"
+network = "any"
 inputs = ["google_drive/ingest"]
 reads = "pinned"
 

@@ -32,7 +32,7 @@ youtube_subscriptions = true       # the channels you subscribe to
 [[steps]]
 id = "google_takeout/render_markdown"
 command = "datalib-step run render_markdown google_takeout"
-network = "none"
+network = "any"
 inputs = ["google_takeout/ingest"]
 reads = "pinned"
 
