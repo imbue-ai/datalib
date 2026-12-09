@@ -1,6 +1,6 @@
-//! The YAML front matter that opens every rendered document. A renderer
-//! hands it as facts ([`Front`]), which the render store keeps and this
-//! module draws; a value from upstream goes through [`yaml_scalar`], so
+//! The YAML front matter that opens every exported document. A renderer
+//! hands it as facts ([`Front`]), which the render store keeps apart from
+//! the document's text, and this module draws; a value from upstream goes through [`yaml_scalar`], so
 //! nothing in it can end its line or the block, and a title through
 //! [`yaml_name`].
 
@@ -85,6 +85,16 @@ impl Front {
         match value {
             Some(v) => self.text(key, v),
             None => self.with(key, FrontValue::Null),
+        }
+    }
+
+    /// What an exported document opens with: the block drawn, or nothing
+    /// for a document with no facts.
+    pub fn head(&self) -> String {
+        if self.is_empty() {
+            String::new()
+        } else {
+            self.draw()
         }
     }
 

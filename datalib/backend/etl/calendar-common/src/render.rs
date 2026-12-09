@@ -84,7 +84,7 @@ fn render_one(
     let start = resolve_start(event, source_id, profile, &mut problems);
 
     let front = front(profile, event, start.as_deref());
-    let sections = render_markdown(profile, event, start.as_deref());
+    let sections = render_markdown(event);
     let in_calendar = Lineage::top().below(&calendar_node(
         source_id,
         &event.calendar_uuid,
@@ -99,7 +99,6 @@ fn render_one(
         text_hash_blake3: None,
         document_uuid: uuid.clone(),
         source_id: source_id.to_string(),
-        upstream_cursor: event.modified_at.clone(),
         render_unit_key: Some(uuid.clone()),
         render_version: profile.render_version,
         rows: row.into_iter().collect(),
@@ -267,14 +266,8 @@ fn front(
         .text_if("modified_at", event.modified_at.as_deref())
 }
 
-fn render_markdown(
-    profile: &CalendarRenderProfile,
-    event: &NormalizedEvent,
-    start_instant: Option<&str>,
-) -> Vec<Section> {
+fn render_markdown(event: &NormalizedEvent) -> Vec<Section> {
     let uuid = &event.event_uuid;
-    let fm = front(profile, event, start_instant).draw();
-
     let mut out = String::with_capacity(2048);
     out.push_str(
         &Title {
@@ -445,7 +438,7 @@ fn render_markdown(
         out.push('\n');
     }
 
-    vec![Section::unkeyed(fm), Section::keyed(uuid, out)]
+    vec![Section::keyed(uuid, out)]
 }
 
 fn build_datalib_node(
@@ -796,10 +789,8 @@ mod tests {
         if let EventShape::Series { changed, .. } = &mut event.shape {
             changed[0].title = Some(format!("moved: {MARKUP}"));
         }
-        let md = join(&render_markdown(&profile(), &event, None));
-        let (_, body) = md
-            .split_once("---\n\n")
-            .expect("front matter, then the body");
+        let md = join(&render_markdown(&event));
+        let body = md.as_str();
         // The one raw copy is the guest chip's title, which markdown-it
         // escapes as the attribute it makes of it (`chip_link`).
         assert_eq!(body.matches("<script>").count(), 1, "{body}");
@@ -866,9 +857,7 @@ mod tests {
         )
         .unwrap();
         let md = join(&docs[0].sections);
-        let (_, body) = md
-            .split_once("---\n\n")
-            .expect("front matter, then the body");
+        let body = md.as_str();
         let description = format!("## Description\n\nAgenda {RLO}evil\n");
         assert!(
             body.contains(&description),
@@ -891,7 +880,7 @@ mod tests {
 
     #[test]
     fn a_series_document_says_how_it_repeats_and_what_changed() {
-        let md = join(&render_markdown(&profile(), &series(), None));
+        let md = join(&render_markdown(&series()));
         assert!(
             md.contains(
                 "| When | <span class=\"time-range\"><time datetime=\"2026-01-05T09:00:00-08:00\""
@@ -999,7 +988,7 @@ mod tests {
                 },
             ],
         }];
-        let md = join(&render_markdown(&profile(), &event, None));
+        let md = join(&render_markdown(&event));
         let section = md
             .split_once("## Booking answers\n\n")
             .expect("an answers section")
@@ -1056,7 +1045,7 @@ mod tests {
             back[0].label.as_deref(),
             Some("Series: Senior staff briefing")
         );
-        let md = join(&render_markdown(&profile(), &moved, None));
+        let md = join(&render_markdown(&moved));
         assert!(
             md.contains(
                 "| Occurrence of | Senior staff briefing, originally <time datetime=\"2026-03-12T09:00:00-07:00\""

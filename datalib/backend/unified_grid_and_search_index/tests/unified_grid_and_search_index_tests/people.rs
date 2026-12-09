@@ -89,7 +89,6 @@ fn document(uuid: &str, contact: Option<NormalizedContact>) -> RenderedDocument 
         text_hash_blake3: None,
         document_uuid: uuid.to_string(),
         source_id: "mail".into(),
-        upstream_cursor: None,
         render_unit_key: None,
         render_version: 1,
         rows: vec![row],

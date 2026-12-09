@@ -40,7 +40,6 @@ mod sql;
 mod stored_text;
 pub(crate) mod warm;
 
-use body_pieces::body_pieces;
 use datalib_columns::Identity;
 use datalib_etl_render::indexed_markdown::{DocumentPage, PageAsk};
 use datalib_etl_render::section::Node;
@@ -430,7 +429,7 @@ impl SearchResponse {
 }
 
 /// Response shape for `/applet/unified_grid_and_search_index/doc/{document_uuid}`:
-/// the rendered markdown minus the YAML frontmatter, as one `body` or, asked
+/// the rendered markdown, which holds no front matter, as one `body` or, asked
 /// with `?pieces=true`, as the renderer's `pieces`, each message its own.
 /// Per-message scrolling uses the `<div id="m-{uuid}" data-section-uuid="…">`
 /// wrappers the renderer draws.
@@ -2151,7 +2150,6 @@ async fn document(
             .remove(&document)
             .map(|doc| DocumentPage {
                 sections: doc.sections,
-                from_top: true,
                 ..Default::default()
             })),
     }))
@@ -2168,7 +2166,7 @@ async fn document(
         // A picture's document is drawn by its applet, not from a page.
         _ if meta.image.is_some() => (Vec::new(), None, None),
         Some(page) => (
-            body_pieces(page.sections, page.from_top),
+            datalib_etl_render::section::nodes(page.sections),
             page.before,
             page.after,
         ),
@@ -2342,7 +2340,6 @@ mod tests {
             text_hash_blake3: None,
             document_uuid: row.uuid.clone(),
             source_id: source,
-            upstream_cursor: None,
             render_unit_key: None,
             render_version: 1,
             rows: vec![row],
@@ -2444,7 +2441,7 @@ mod tests {
         let uuid = "00000000-0000-4000-8000-0000000000d1";
         let class = || "msg msg--claude".to_string();
         let sections = vec![
-            Section::unkeyed("---\nname: \"Ten Forward\"\n---\n\n# Ten Forward\n\n".into()),
+            Section::unkeyed("# Ten Forward\n\n".into()),
             Section::fold_open("tool-group", "🛠 1 tool step"),
             Section::boxed(
                 "m1",
@@ -2454,15 +2451,14 @@ mod tests {
             Section::fold_close(),
             Section::boxed("m2", class(), "Make it so.\n\n"),
         ];
-        let body = datalib_etl_render::section::join(&sections)
-            .strip_prefix("---\nname: \"Ten Forward\"\n---\n")
-            .map(str::to_string);
+        let body = Some(datalib_etl_render::section::join(&sections));
         let mut doc = own_document(
             document_row(uuid, "2026-01-01T00:00:00Z", "Chat")
                 .build()
                 .unwrap(),
         );
         doc.sections = sections.clone();
+        doc.front = datalib_etl_render::front_matter::Front::new().name("name", "Ten Forward");
         render_and_index(root, vec![doc.clone()]).await;
 
         let s = index_over(root).await;
@@ -2478,7 +2474,7 @@ mod tests {
                 Node::Piece {
                     uuid: None,
                     class: None,
-                    md: "\n# Ten Forward\n\n".into()
+                    md: "# Ten Forward\n\n".into()
                 },
                 Node::Fold {
                     fold: "tool-group".into(),
@@ -2490,7 +2486,7 @@ mod tests {
                 },
                 boxed("m2", "Make it so.\n\n"),
             ],
-            "front matter dropped, a message what is inside its box, a fold around its pieces"
+            "no front matter, a message what is inside its box, a fold around its pieces"
         );
         let Json(whole) = document(
             State(s.clone()),
@@ -2499,15 +2495,12 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(
-            whole.body, body,
-            "the body is the document, front matter dropped"
-        );
+        assert_eq!(whole.body, body, "the body is the document");
         assert_eq!(Some(body_pieces::joined(&got)), body);
         assert_eq!(whole.pieces, None, "pieces only when asked");
 
         let mut since = doc.clone();
-        since.sections = vec![Section::unkeyed("---\n---\n\nrewritten since\n".into())];
+        since.sections = vec![Section::unkeyed("rewritten since\n".into())];
         let store = datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(
             &datalib_etl::layout::render_markdown_root(root, &doc.source_id),
         )
@@ -2528,7 +2521,7 @@ mod tests {
 
         render_and_index(root, vec![since]).await;
         let got = pieces_of(&s, uuid).await;
-        assert_eq!(body_pieces::joined(&got), "\nrewritten since\n");
+        assert_eq!(body_pieces::joined(&got), "rewritten since\n");
     }
 
     /// Agents and scripts were taught the route's first name, so
@@ -3999,7 +3992,7 @@ mod tests {
     }
 
     /// A hit shows the words it matched; one that matched nothing readable
-    /// (front matter, markup) keeps the row's own opening words rather
+    /// (markup alone) keeps the row's own opening words rather
     /// than blanking the Contents cell.
     #[test]
     fn a_hit_shows_its_words_unless_it_has_none() {

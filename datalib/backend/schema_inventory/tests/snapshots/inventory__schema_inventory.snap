@@ -2220,7 +2220,6 @@ datalib_nodes
 documents
     document_uuid
     source_id
-    upstream_cursor
     renderer_version
     render_unit_key
     text_hash_blake3

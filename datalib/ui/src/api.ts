@@ -205,7 +205,7 @@ export type RowsResponse<Row> = RowsSpec & {
 export type SearchResponse = RowsResponse<SearchRow> & { query_echo: QueryEcho };
 
 // Rendered markdown is write-only output. The backend ships the body verbatim
-// (frontmatter stripped) and the UI runs markdown-it on it. Per-section
+// (it holds no front matter) and the UI runs markdown-it on it. Per-section
 // scrolling/highlighting uses the `<div data-section-uuid="…">`
 // wrappers the renderer emits (one per message, plus nested ones for
 // tool_use / tool_result / thinking blocks). The attribute value is

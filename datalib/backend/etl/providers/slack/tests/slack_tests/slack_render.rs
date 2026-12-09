@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use datalib_etl_render::section::join;
 use datalib_etl_slack_render::render::ids;
 use insta::{assert_json_snapshot, assert_snapshot};
 
@@ -17,7 +16,7 @@ async fn renders_tng_fixture() {
 
     let md_tree: BTreeMap<&str, String> = docs
         .iter()
-        .map(|d| (d.document_uuid.as_str(), join(&d.sections)))
+        .map(|d| (d.document_uuid.as_str(), d.markdown()))
         .collect();
     let mut bundle = String::new();
     for (uuid, body) in &md_tree {

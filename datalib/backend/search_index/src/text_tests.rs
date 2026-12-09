@@ -95,13 +95,10 @@ fn a_name_that_carries_its_address_names_it_once() {
     );
 }
 
-/// A page as a renderer keeps it: one piece whole, front matter, tags,
-/// links and escapes and all, and the facts its front matter holds.
+/// A page as a renderer keeps it: one piece whole, tags, links and
+/// escapes and all, and the facts its front matter holds.
 fn golden_page() -> (Vec<Piece>, Facts) {
-    let text = "---\ndocument_uuid: 00000000-0000-8000-8000-000000000001\nprovider: calendar\n\
-                kind: Recurring Event\ncalendar: \"Bridge\"\nname: \"Senior staff\"\n\
-                external_id: \"c_1701@group.calendar.test#a1\"\n---\n\n\
-                <h1 class=\"page-title\" data-page-title-uuid=\"p\">Senior staff \
+    let text = "<h1 class=\"page-title\" data-page-title-uuid=\"p\">Senior staff \
                 <a class=\"source-link\" href=\"https://calendar.test/e\" target=\"_blank\">↗</a></h1>\n\n\
                 | | |\n| --- | --- |\n\
                 | When | <span class=\"time-range\"><time datetime=\"2026-03-03T09:00:00-08:00\" \
@@ -155,7 +152,7 @@ fn drawn_golden() -> String {
         .collect()
 }
 
-/// A page was indexed as its rendered markdown: YAML front matter, tags
+/// A page was indexed as its rendered markdown: tags
 /// and their ids, link targets and escapes, half of each chunk on some
 /// pages, and words like `class` and `data` matched every page. It is
 /// drawn as the words a person reads, after a line of the facts worth
@@ -177,18 +174,18 @@ fn a_page_opens_with_its_facts_and_reads_as_its_words() {
     assert_eq!(drawn[0].lead, None);
     assert_eq!(
         drawn[1].text, "---\nnot: front matter\n---\nPage 2 <draft>\n",
-        "only the page's opening piece holds its front matter"
+        "a piece is drawn whole: nothing in its text is front matter"
     );
 }
 
-/// A page whose first piece is its front matter alone: the facts line
-/// stood as a chunk of its own, apart from every word it describes.
+/// A page whose first piece has no words: the facts line stood as a chunk
+/// of its own, apart from every word it describes.
 #[test]
 fn the_facts_open_the_first_piece_with_words() {
     let (_, facts) = golden_page();
     let page = [
         Piece {
-            text: "---\nprovider: calendar\n---\n\n".into(),
+            text: String::new(),
             framed: true,
             ..Piece::default()
         },

@@ -154,7 +154,6 @@ fn render_book(
         text_hash_blake3: None,
         document_uuid: m_uuid.clone(),
         source_id: source_id.to_string(),
-        upstream_cursor: None,
         render_unit_key: Some(render_unit_key(source_id)),
         render_version: RENDER_VERSION,
         rows,
@@ -230,7 +229,6 @@ fn render_chapter(
         text_hash_blake3: None,
         document_uuid: m_uuid.clone(),
         source_id: source_id.to_string(),
-        upstream_cursor: None,
         render_unit_key: Some(render_unit_key(source_id)),
         render_version: RENDER_VERSION,
         rows,
@@ -277,7 +275,7 @@ fn render_book_md(book: &Book) -> (Front, String) {
         .plain("work_urn", WORK_URN)
         .text("book", &book.n)
         .text("name", &title);
-    let md = format!("{}# {title}\n\n", front.draw());
+    let md = format!("# {title}\n\n");
     (front, md)
 }
 
@@ -299,7 +297,7 @@ fn render_chapter_sections(
         .text("chapter", &chapter.n)
         .text("name", &title)
         .text("language", &edition.lang);
-    let head = format!("{}# {}\n\n", front.draw(), escape_md_inline(&title));
+    let head = format!("# {}\n\n", escape_md_inline(&title));
     let mut sections = vec![DocSection::unkeyed(head)];
     let aligned = alignments.is_aligned(&edition.id);
     for sec in &chapter.sections {
@@ -724,9 +722,7 @@ mod tests {
             sections: vec![section("1", &[("perseus-grc2", "<b>x</b> & co.")])],
         };
         let md = render_chapter_md("perseus", &chapter, &ed, &PerseusAlignments::default());
-        let (_, body) = md
-            .split_once("---\n\n")
-            .expect("front matter, then the body");
+        let body = md.as_str();
         assert!(
             !body.contains("<script>") && !body.contains("<b>"),
             "{body}"

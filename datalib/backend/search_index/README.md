@@ -92,8 +92,8 @@ postings and no stored copy of the text. `bm25()` works on it;
 `snippet()` and `highlight()` do not, and nothing uses them.
 `tests/fts_facts.rs` holds each fact on the SQLite we link. One FTS row is
 one section (a message, or a piece of a page), title weighted twice the
-body. The title is on a document's first section: its front matter's
-`title` where its renderer wrote one (a name it cut, whole), else its
+body. The title is on a document's first section: the `title` its
+renderer put in `documents.front` where it wrote one (a name it cut, whole), else its
 row's name (`text::title`).
 
 A conversation matches where one message holds every word, and the hit

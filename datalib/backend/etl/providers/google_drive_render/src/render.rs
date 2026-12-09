@@ -121,7 +121,7 @@ pub fn render_doc(
     let placed = comments::place(&threads, &body.blocks);
 
     let front = file.front();
-    let mut sections = vec![Section::unkeyed(file.head(&front))];
+    let mut sections = vec![Section::unkeyed(file.head())];
     sections.extend(interleave(&body.blocks, &threads, &placed));
 
     let mut problems: Vec<ProblemRow> = Vec::new();
@@ -173,7 +173,6 @@ pub fn render_doc(
         text_hash_blake3: None,
         document_uuid: file.id.uuid.clone(),
         source_id: source_id.to_string(),
-        upstream_cursor: None,
         render_unit_key: Some(file_id.to_string()),
         render_version: RENDER_VERSION,
         rows,
@@ -359,18 +358,14 @@ impl FileFacts {
             .text_if("source_url", self.url.as_deref())
     }
 
-    fn head(&self, front: &Front) -> String {
-        let mut s = front.draw();
-        s.push_str(
-            &Title {
-                text: &self.title,
-                suffix: None,
-                document_uuid: Some(&self.id.uuid),
-                source_url: self.url.as_deref(),
-            }
-            .render(),
-        );
-        s
+    fn head(&self) -> String {
+        Title {
+            text: &self.title,
+            suffix: None,
+            document_uuid: Some(&self.id.uuid),
+            source_url: self.url.as_deref(),
+        }
+        .render()
     }
 
     fn row(
