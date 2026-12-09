@@ -740,7 +740,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "datalib_nodes": self._count(self._index_db, "datalib_nodes"),
             "documents": int(
                 self._scalar(
-                    self._index_db, "SELECT COUNT(*) FROM datalib_nodes WHERE is_document = 1;"
+                    self._index_db,
+                    "SELECT COUNT(*) FROM datalib_nodes WHERE is_document = 1;",
                 )
             ),
         }
@@ -773,7 +774,10 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 self._query(self._index_db, "SELECT uuid FROM datalib_nodes;")
             ),
             "documents": sorted(
-                self._query(self._index_db, "SELECT uuid FROM datalib_nodes WHERE is_document = 1;")
+                self._query(
+                    self._index_db,
+                    "SELECT uuid FROM datalib_nodes WHERE is_document = 1;",
+                )
             ),
         }
 
@@ -999,7 +1003,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "SELECT g.provider, g.uuid, IFNULL(g.upstream_entity_kind, ''), "
             "       IFNULL(g.upstream_id, ''), IFNULL(g.upstream_account, ''), "
             "       IFNULL(g.created_at_utc, ''), m.source_id "
-"FROM datalib_nodes g JOIN datalib_nodes m ON m.uuid = g.document_uuid AND m.is_document = 1 "
+            "FROM datalib_nodes g JOIN datalib_nodes m ON m.uuid = g.document_uuid AND m.is_document = 1 "
             f"WHERE g.provider IN ({_sql_in(EXPECTED_PROVIDERS)}) "
             "ORDER BY g.uuid;",
         )
@@ -2379,7 +2383,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
             [
                 f"{store.parent.parent.name}|{line}"
                 for store in sorted(
-                    self.workspace.glob("*/render_markdown/indexed_markdown.doltlite_db")
+                    self.workspace.glob(
+                        "*/render_markdown/indexed_markdown.doltlite_db"
+                    )
                 )
                 for line in self._query(
                     store,
