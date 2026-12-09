@@ -147,3 +147,28 @@ async fn a_pinned_readers_count_is_its_own_rows() {
     let held = &ran["pin.has_user_table"];
     assert_eq!((held.runs, held.rows), (8, 8), "{ran:#?}");
 }
+
+/// A write that returns its rows counts the rows it returned. Read one
+/// row at a time and dropped after the first, its run ends before it sets
+/// the connection's count of changes, which is still the last write's: a
+/// one-row upsert after a thousand-row insert counted a thousand.
+#[tokio::test]
+async fn a_write_that_returns_rows_counts_what_it_returned() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = store(dir.path()).await;
+    let upsert = sql!(
+        "sql_work.tests.upsert_returning_key",
+        "INSERT INTO t (k, v) VALUES (?, 0) ON CONFLICT (k) DO UPDATE SET v = excluded.v \
+         RETURNING k"
+    );
+    let k: i64 = upsert
+        .query_scalar()
+        .bind(5)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(k, 5);
+    pool.close().await;
+    let upserted = &datalib_sql_work::totals()["sql_work.tests.upsert_returning_key"];
+    assert_eq!(upserted.rows, 1, "{upserted:?}");
+}

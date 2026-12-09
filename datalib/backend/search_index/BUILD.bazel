@@ -86,6 +86,20 @@ rust_test(
     ],
 )
 
+# Filing a change costs what the change does, not what the document holds.
+rust_test(
+    name = "cost_test",
+    size = "small",
+    srcs = ["tests/cost.rs"],
+    edition = "2021",
+    deps = [
+        ":datalib_search_index",
+        "//datalib/backend/sql_work:datalib_sql_work",
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+    ],
+)
+
 # The TNG fixture's search index (`//tests/fixtures:ingested_tng_search_index`
 # and `:ingested_tng_inference_cache`): every document cut into chunks as
 # `embed` cuts them, with each chunk's prompt, then the vectors

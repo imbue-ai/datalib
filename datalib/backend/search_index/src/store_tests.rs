@@ -43,14 +43,15 @@ async fn open() -> (tempfile::TempDir, Index) {
     (dir, index)
 }
 
-/// Each matching section as (document, message), in document order.
+/// Each matching section as (document, message), by document and node.
 async fn hits(index: &Index, query: &str) -> Vec<(String, Option<String>)> {
     sql!(
         "search_index.test.list_fts_hits",
         "SELECT d.document_uuid, s.uuid FROM search_fts f \
            JOIN search_sections s ON s.section_id = f.rowid \
-           JOIN search_documents d ON d.doc_id = s.doc_id \
-          WHERE search_fts MATCH ? ORDER BY d.document_uuid, s.seq"
+           JOIN search_nodes n ON n.node_id = s.node_id \
+           JOIN search_documents d ON d.doc_id = n.doc_id \
+          WHERE search_fts MATCH ? ORDER BY d.document_uuid, n.uuid, s.part"
     )
     .query_as()
     .bind(query)
@@ -102,26 +103,81 @@ async fn a_word_lands_on_the_message_that_says_it() {
     );
 }
 
-#[tokio::test]
-async fn sections_are_byte_spans_of_the_document() {
-    let (_dir, index) = open().await;
-    index.put(&[thread("h1")]).await.unwrap();
-    let sections: Vec<(Option<String>, i64, i64)> = sql!(
-        "search_index.test.list_section_spans",
-        "SELECT uuid, start_byte, end_byte FROM search_sections ORDER BY seq"
+/// A conversation of `n` messages, each an item drawn with an envelope,
+/// under a heading that is no message's.
+fn chat(hash: &str, n: usize) -> IndexDoc {
+    let mut d = doc("c1", hash, "Ten Forward", &[(None, "# Ten Forward\n")]);
+    d.sections.extend((0..n).map(|i| IndexSection {
+        uuid: Some(format!("m{i}")),
+        text: format!("Riker\n\nmessage {i} about the warp core\n\n"),
+        lead: Some("Riker".into()),
+    }));
+    d
+}
+
+/// `(node, part, message)` for every section, by node and part.
+async fn sections(index: &Index) -> Vec<(String, i64, Option<String>)> {
+    sql!(
+        "search_index.test.list_sections_by_node",
+        "SELECT n.uuid, s.part, s.uuid FROM search_sections s \
+           JOIN search_nodes n ON n.node_id = s.node_id ORDER BY n.uuid, s.part"
     )
     .query_as()
     .fetch_all(index.pool())
     .await
-    .unwrap();
-    let m2_end = 11 + 16 + SENTENCE.len() as i64 + 1;
+    .unwrap()
+}
+
+/// A document is filed node by node: the text before the first item is
+/// the document's own node, each item starts one, and a piece that is no
+/// item's stays with the item before it.
+#[tokio::test]
+async fn a_document_is_filed_node_by_node() {
+    let (_dir, index) = open().await;
+    let mut d = chat("h1", 2);
+    d.sections.push(IndexSection {
+        uuid: None,
+        text: "a closing line\n".into(),
+        lead: None,
+    });
+    index.put(&[d]).await.unwrap();
     assert_eq!(
-        sections,
+        sections(&index).await,
         [
-            (None, 0, 11),
-            (Some("m1".into()), 11, 27),
-            (Some("m2".into()), 27, m2_end)
+            ("c1".into(), 0, None),
+            ("m0".into(), 0, Some("m0".into())),
+            ("m1".into(), 0, Some("m1".into())),
+            ("m1".into(), 1, None),
         ]
+    );
+    assert_eq!(hits(&index, "closing").await, [hit("c1", None)]);
+}
+
+/// A message appended to a long conversation writes its own node and
+/// nothing else: every row the thread had keeps its id.
+#[tokio::test]
+async fn an_appended_message_writes_only_its_node() {
+    let (_dir, index) = open().await;
+    index.put(&[chat("h1", 50)]).await.unwrap();
+    let ids = || async {
+        sql!(
+            "search_index.test.list_section_ids",
+            "SELECT section_id FROM search_sections ORDER BY section_id"
+        )
+        .query_scalar::<i64>()
+        .fetch_all(index.pool())
+        .await
+        .unwrap()
+    };
+    let before = ids().await;
+    index.put(&[chat("h2", 51)]).await.unwrap();
+    let after = ids().await;
+    assert_eq!(after.len(), before.len() + 1);
+    assert_eq!(after[..before.len()], before[..], "no row rewritten");
+    assert_eq!(hits(&index, "50").await, [hit("c1", Some("m50"))]);
+    assert_eq!(
+        index.indexed("mail").await.unwrap(),
+        BTreeMap::from([("c1".to_string(), crate::IndexKey::drawn_now("h2"))])
     );
 }
 
@@ -318,7 +374,7 @@ async fn held(
     index: &Index,
 ) -> (
     Vec<(i64, String, String, bool)>,
-    Vec<(i64, i64, i64, Option<String>, i64, i64)>,
+    Vec<(i64, i64, i64, Option<String>)>,
     Vec<Vec<(String, Option<String>)>>,
 ) {
     let docs = sql!(
@@ -332,8 +388,7 @@ async fn held(
     .unwrap();
     let sections = sql!(
         "search_index.test.list_sections_whole",
-        "SELECT section_id, doc_id, seq, uuid, start_byte, end_byte FROM search_sections \
-         ORDER BY section_id"
+        "SELECT section_id, node_id, part, uuid FROM search_sections ORDER BY section_id"
     )
     .query_as()
     .fetch_all(index.pool())
@@ -348,8 +403,8 @@ async fn held(
 
 /// One put of a batch indexes what putting its documents one at a time
 /// does, over an index that already holds some of them: a changed one
-/// keeps its id and has its sections replaced, an unchanged one is left
-/// alone, and new ones are added.
+/// keeps its id and has the nodes that moved replaced, an unchanged one
+/// is left alone, and new ones are added.
 #[tokio::test]
 async fn a_batch_indexes_what_its_documents_one_at_a_time_do() {
     let before = [

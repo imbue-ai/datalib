@@ -53,11 +53,10 @@ async fn main() -> Result<()> {
                     doc.document_uuid
                 );
             }
-            let prompted = doc.prompted(&ends)?;
-            cut.push(ChunkedDoc::from_prompted(doc, &prompted));
-            for p in prompted {
+            for p in doc.prompted(&ends)? {
                 prompts.insert(p.hash, p.prompt);
             }
+            cut.push(ChunkedDoc::cut(doc, &ends)?);
         }
         if cut.len() != held.len() {
             bail!(

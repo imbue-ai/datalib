@@ -1,7 +1,7 @@
 //! The keyword index: tables in the grid index's file (plain SQLite, WAL)
 //! that the `unified_grid_and_search_index` step writes each searched
 //! source's documents into, and search reads beside `datalib_nodes`. They
-//! hold where each message falls in its document and the keyword
+//! hold each document's nodes, each node's sections and their keyword
 //! postings, and never the text. Where each chunk falls, and its vector,
 //! are in the inference cache's file, which each source's `embed` writes
 //! (`chunked.rs`, `cache.rs`). Every table's name starts with
@@ -22,7 +22,7 @@ use sqlx::Row;
 /// The keyword index's tables: a part of the grid index's file
 /// (`grid_index::Part::Keywords`), whose writer makes them, and empties
 /// them alone when they move; [`Index::open`] makes any that are missing.
-pub const DDL: [&str; 6] = [
+pub const DDL: [&str; 7] = [
     // `conversation`: its pieces are messages, each its own utterance, so a
     // word search needs one to hold every word; otherwise it is a page,
     // whose pieces are parts of one thing and may hold the words between
@@ -36,14 +36,24 @@ pub const DDL: [&str; 6] = [
         conversation INTEGER NOT NULL
     )",
     "CREATE INDEX IF NOT EXISTS search_documents_by_source ON search_documents (source_id)",
+    // One row per node of a document ([`crate::IndexNode`]), under the
+    // hash of what its sections were drawn from: a node whose hash is
+    // unchanged keeps its rows.
+    "CREATE TABLE IF NOT EXISTS search_nodes (
+        node_id INTEGER PRIMARY KEY,
+        doc_id INTEGER NOT NULL,
+        uuid TEXT NOT NULL,
+        hash TEXT NOT NULL,
+        UNIQUE (doc_id, uuid)
+    )",
+    // `uuid`: the message's, the row a hit on it lands on; `NULL` for text
+    // that is no message's.
     "CREATE TABLE IF NOT EXISTS search_sections (
         section_id INTEGER PRIMARY KEY,
-        doc_id INTEGER NOT NULL,
-        seq INTEGER NOT NULL,
+        node_id INTEGER NOT NULL,
+        part INTEGER NOT NULL,
         uuid TEXT NULL,
-        start_byte INTEGER NOT NULL,
-        end_byte INTEGER NOT NULL,
-        UNIQUE (doc_id, seq)
+        UNIQUE (node_id, part)
     )",
     // One row per section, rowid = section_id. Contentless: the postings
     // and no copy of the text (fts_facts_test). Each word as written, case
@@ -151,8 +161,9 @@ impl Index {
 
     /// Indexes `docs`, committing after about [`PUT_BYTES`] of their text
     /// so the file's other writers wait seconds, not the whole batch. A
-    /// document already held with the same hash is left alone; a changed
-    /// one has its sections replaced, in one transaction.
+    /// document already held with the same key is left alone; in a changed
+    /// one, each node whose hash moved has its sections replaced, and the
+    /// rest are left as they are, in one transaction.
     pub async fn put(&self, docs: &[IndexDoc]) -> Result<()> {
         let mut rest = docs;
         while !rest.is_empty() {
@@ -293,9 +304,9 @@ impl Index {
 }
 
 /// Indexes `docs` in a few statements: those already held with the same
-/// source and hash are left alone, a changed one has its sections
-/// replaced under the id it had, a new one gets one. `false` when every
-/// one was already held as it is.
+/// source and key are left alone; a changed one keeps the id it had and
+/// the nodes whose hash did not move, and has the others replaced; a new
+/// one gets an id. `false` when nothing was written.
 async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<bool> {
     let held: BTreeMap<String, (i64, String, IndexKey)> = sql!(
         "search_index.store.find_documents_of_batch",
@@ -336,11 +347,6 @@ async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<boo
     if owed.is_empty() {
         return Ok(false);
     }
-    let replaced: Vec<i64> = owed
-        .iter()
-        .filter_map(|d| held.get(&d.document_uuid).map(|(id, _, _)| *id))
-        .collect();
-    clear(conn, &replaced).await?;
     let ids: BTreeMap<String, i64> = datalib_sql::values::fetch(
         conn,
         sql_id!("search_index.store.upsert_documents"),
@@ -364,44 +370,85 @@ async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<boo
     .iter()
     .map(|r| Ok((r.try_get(0)?, r.try_get(1)?)))
     .collect::<Result<_, sqlx::Error>>()?;
-    let mut sections: Vec<Placed> = Vec::new();
+    let held_nodes: Vec<(i64, i64, String, String)> = sql!(
+        "search_index.store.find_nodes_of_batch",
+        "SELECT doc_id, node_id, uuid, hash FROM search_nodes \
+          WHERE doc_id IN (SELECT value FROM json_each(?))"
+    )
+    .query_as()
+    .bind(serde_json::to_string(&ids.values().collect::<Vec<_>>())?)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut held_of: BTreeMap<i64, BTreeMap<String, (i64, String)>> = BTreeMap::new();
+    for (doc_id, node_id, uuid, hash) in held_nodes {
+        held_of
+            .entry(doc_id)
+            .or_default()
+            .insert(uuid, (node_id, hash));
+    }
+    let mut gone: Vec<i64> = Vec::new();
+    let mut nodes: Vec<Drawn> = Vec::new();
     for doc in &owed {
         let doc_id = *ids
             .get(&doc.document_uuid)
             .with_context(|| format!("no id for document {}", doc.document_uuid))?;
-        let mut at = 0i64;
-        for (seq, section) in doc.sections_or_one().iter().enumerate() {
-            let end = at + section.text.len() as i64;
+        let mut held = held_of.remove(&doc_id).unwrap_or_default();
+        for node in doc.nodes() {
+            let hash = node.hash();
+            match held.remove(node.uuid) {
+                Some((_, h)) if h == hash => continue,
+                Some((node_id, _)) => gone.push(node_id),
+                None => {}
+            }
+            nodes.push(Drawn { doc_id, node, hash });
+        }
+        gone.extend(held.into_values().map(|(node_id, _)| node_id));
+    }
+    clear_nodes(conn, &gone).await?;
+    if nodes.is_empty() {
+        return Ok(!gone.is_empty());
+    }
+    let node_ids: BTreeMap<(i64, String), i64> = datalib_sql::values::fetch(
+        conn,
+        sql_id!("search_index.store.insert_nodes"),
+        "INSERT INTO search_nodes (doc_id, uuid, hash)",
+        3,
+        "RETURNING doc_id, uuid, node_id",
+        &nodes,
+        |q, n| q.bind(n.doc_id).bind(n.node.uuid).bind(&n.hash),
+    )
+    .await?
+    .iter()
+    .map(|r| Ok(((r.try_get(0)?, r.try_get(1)?), r.try_get(2)?)))
+    .collect::<Result<_, sqlx::Error>>()?;
+    let mut sections: Vec<Placed> = Vec::new();
+    for n in &nodes {
+        let node_id = *node_ids
+            .get(&(n.doc_id, n.node.uuid.to_string()))
+            .with_context(|| format!("no id for node {}", n.node.uuid))?;
+        for (part, section) in n.node.sections.iter().enumerate() {
             sections.push(Placed {
-                doc_id,
-                seq: seq as i64,
-                uuid: section.uuid.clone(),
-                start: at,
-                end,
-                title: if seq == 0 {
-                    doc.title.clone()
+                node_id,
+                part: part as i64,
+                uuid: section.uuid.as_deref(),
+                // The title is on the document's first section.
+                title: if n.node.frame.opens && part == 0 {
+                    n.node.frame.title
                 } else {
-                    String::new()
+                    ""
                 },
-                text: section.text.clone(),
+                text: &section.text,
             });
-            at = end;
         }
     }
     let section_ids: BTreeMap<(i64, i64), i64> = datalib_sql::values::fetch(
         conn,
         sql_id!("search_index.store.insert_sections"),
-        "INSERT INTO search_sections (doc_id, seq, uuid, start_byte, end_byte)",
-        5,
-        "RETURNING doc_id, seq, section_id",
+        "INSERT INTO search_sections (node_id, part, uuid)",
+        3,
+        "RETURNING node_id, part, section_id",
         &sections,
-        |q, s| {
-            q.bind(s.doc_id)
-                .bind(s.seq)
-                .bind(&s.uuid)
-                .bind(s.start)
-                .bind(s.end)
-        },
+        |q, s| q.bind(s.node_id).bind(s.part).bind(s.uuid),
     )
     .await?
     .iter()
@@ -411,8 +458,8 @@ async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<boo
         .iter()
         .map(|s| {
             let id = *section_ids
-                .get(&(s.doc_id, s.seq))
-                .with_context(|| format!("no id for section {} of document {}", s.seq, s.doc_id))?;
+                .get(&(s.node_id, s.part))
+                .with_context(|| format!("no id for part {} of node {}", s.part, s.node_id))?;
             Ok((id, s))
         })
         .collect::<Result<Vec<_>>>()?;
@@ -423,22 +470,27 @@ async fn put_batch(conn: &mut SqliteConnection, docs: &[IndexDoc]) -> Result<boo
         3,
         "",
         &texts,
-        |q, (id, s)| q.bind(*id).bind(&s.title).bind(&s.text),
+        |q, (id, s)| q.bind(*id).bind(s.title).bind(s.text),
     )
     .await?;
     Ok(true)
 }
 
-/// One section of a document as the index places it: where it falls in
-/// the document, and the words it indexes.
-struct Placed {
+/// A node of a document to index, its hash and its document's id.
+struct Drawn<'a> {
     doc_id: i64,
-    seq: i64,
-    uuid: Option<String>,
-    start: i64,
-    end: i64,
-    title: String,
-    text: String,
+    node: crate::IndexNode<'a>,
+    hash: String,
+}
+
+/// One section of a node as the index places it, and the words it
+/// indexes.
+struct Placed<'a> {
+    node_id: i64,
+    part: i64,
+    uuid: Option<&'a str>,
+    title: &'a str,
+    text: &'a str,
 }
 
 async fn moved(conn: &mut SqliteConnection) -> Result<()> {
@@ -455,16 +507,36 @@ async fn moved(conn: &mut SqliteConnection) -> Result<()> {
 
 /// Everything the index holds for these documents but their `search_documents` rows.
 async fn clear(conn: &mut SqliteConnection, doc_ids: &[i64]) -> Result<()> {
-    let ids = serde_json::to_string(doc_ids)?;
+    let node_ids: Vec<i64> = sql!(
+        "search_index.clear.find_nodes_of_documents",
+        "SELECT node_id FROM search_nodes WHERE doc_id IN (SELECT value FROM json_each(?))"
+    )
+    .query_scalar()
+    .bind(serde_json::to_string(doc_ids)?)
+    .fetch_all(&mut *conn)
+    .await?;
+    clear_nodes(conn, &node_ids).await
+}
+
+/// These nodes and everything the index holds for them.
+async fn clear_nodes(conn: &mut SqliteConnection, node_ids: &[i64]) -> Result<()> {
+    if node_ids.is_empty() {
+        return Ok(());
+    }
+    let ids = serde_json::to_string(node_ids)?;
     for sql in [
         sql!(
             "search_index.clear.delete_search_fts",
             "DELETE FROM search_fts WHERE rowid IN \
-         (SELECT section_id FROM search_sections WHERE doc_id IN (SELECT value FROM json_each(?)))"
+         (SELECT section_id FROM search_sections WHERE node_id IN (SELECT value FROM json_each(?)))"
         ),
         sql!(
             "search_index.clear.delete_search_sections",
-            "DELETE FROM search_sections WHERE doc_id IN (SELECT value FROM json_each(?))"
+            "DELETE FROM search_sections WHERE node_id IN (SELECT value FROM json_each(?))"
+        ),
+        sql!(
+            "search_index.clear.delete_search_nodes",
+            "DELETE FROM search_nodes WHERE node_id IN (SELECT value FROM json_each(?))"
         ),
     ] {
         sql.query().bind(&ids).execute(&mut *conn).await?;

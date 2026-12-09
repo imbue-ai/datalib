@@ -1,0 +1,128 @@
+//! What the search index does to file a change follows the change, not
+//! the document: a message appended to a conversation of 1,000 messages
+//! writes what one appended to a conversation of 10 does, in the keyword
+//! index and in the inference cache. Counted by `datalib_sql_work`, each
+//! statement by its name.
+
+use datalib_search_index::chunk::four_bytes_a_token;
+use datalib_search_index::{ChunkedDoc, Index, IndexDoc, IndexKey, IndexSection, InferenceCache};
+use datalib_sql_work::ByTag;
+
+/// A conversation of `n` messages under a heading that is no message's.
+fn chat(n: usize) -> IndexDoc {
+    let mut sections = vec![IndexSection {
+        uuid: None,
+        text: "# Ten Forward\n".into(),
+        lead: None,
+    }];
+    sections.extend((0..n).map(|i| IndexSection {
+        uuid: Some(format!("m{i}")),
+        text: format!("Riker\n\nmessage {i} about the warp core\n\n"),
+        lead: Some("Riker".into()),
+    }));
+    IndexDoc {
+        source_id: "chat".into(),
+        document_uuid: "c1".into(),
+        key: IndexKey::drawn_now(format!("h{n}")),
+        title: "Ten Forward".into(),
+        head: None,
+        sections,
+    }
+}
+
+/// What the statements did to file one message appended to a
+/// conversation of `n`, by name.
+async fn appending_one_to(n: usize) -> ByTag {
+    datalib_sql_work::budget::start_counting();
+    let dir = tempfile::tempdir().unwrap();
+    let index = Index::open(&dir.path().join("index.sqlite")).await.unwrap();
+    index.put(&[chat(n)]).await.unwrap();
+    let (put, counted) = datalib_sql_work::counted(index.put(&[chat(n + 1)])).await;
+    put.unwrap();
+    index.close().await;
+    counted.expect("this test counts").statements
+}
+
+/// The statement that reads the hashes held for the document's nodes, to
+/// compare each node's against: one small row per node.
+const HELD_HASHES: &str = "search_index.store.find_nodes_of_batch";
+
+/// The rows each statement changed or answered, and the rows it walked,
+/// but [`HELD_HASHES`]'.
+fn rows(by: &ByTag) -> Vec<(String, u64, u64)> {
+    by.iter()
+        .filter(|(name, _)| *name != HELD_HASHES)
+        .map(|(name, w)| (name.clone(), w.rows, w.rows_scanned))
+        .collect()
+}
+
+#[tokio::test]
+async fn an_appended_message_costs_the_same_in_a_long_conversation() {
+    let short = appending_one_to(10).await;
+    let long = appending_one_to(1_000).await;
+    assert!(!short.is_empty(), "nothing was counted");
+    assert_eq!(
+        rows(&long),
+        rows(&short),
+        "\n10 messages:\n{}\n1,000 messages:\n{}",
+        datalib_sql_work::budget::table(&short),
+        datalib_sql_work::budget::table(&long)
+    );
+    assert_eq!(long[HELD_HASHES].rows, 1_001, "one row per node held");
+}
+
+/// What cutting and filing one message appended to a conversation of `n`
+/// did, by name.
+async fn cutting_one_appended_to(n: usize) -> ByTag {
+    datalib_sql_work::budget::start_counting();
+    let dir = tempfile::tempdir().unwrap();
+    let cache = InferenceCache::open(&dir.path().join("cache.sqlite"))
+        .await
+        .unwrap();
+    let model = datalib_search_index::model_key();
+    let first = ChunkedDoc::cut(&chat(n), &four_bytes_a_token).unwrap();
+    cache.file_chunks(&model, &[first]).await.unwrap();
+    let grown = chat(n + 1);
+    let ((), counted) = datalib_sql_work::counted(async {
+        let filed = cache
+            .cut_nodes(&model, std::slice::from_ref(&grown.document_uuid))
+            .await
+            .unwrap();
+        let cut = ChunkedDoc::cut_changed(&grown, &filed["c1"], &four_bytes_a_token).unwrap();
+        assert_eq!(cut.chunks.len(), 1, "one message, one chunk");
+        cache.file_chunks(&model, &[cut]).await.unwrap();
+    })
+    .await;
+    cache.close().await;
+    counted.expect("this test counts").statements
+}
+
+/// The statements that read the nodes filed for the document, one small
+/// row per node: to decide which to cut, and in the filing, to find the
+/// nodes the document no longer has.
+const CUT_HASHES: [&str; 2] = [
+    "search_index.chunks.list_cut_nodes_of_documents",
+    "search_index.chunks.list_cut_nodes_of_document",
+];
+
+#[tokio::test]
+async fn an_appended_message_is_cut_alone_in_a_long_conversation() {
+    let short = cutting_one_appended_to(10).await;
+    let long = cutting_one_appended_to(1_000).await;
+    let but_the_hashes = |by: &ByTag| -> Vec<(String, u64, u64)> {
+        by.iter()
+            .filter(|(name, _)| !CUT_HASHES.contains(&name.as_str()))
+            .map(|(name, w)| (name.clone(), w.rows, w.rows_scanned))
+            .collect()
+    };
+    assert_eq!(
+        but_the_hashes(&long),
+        but_the_hashes(&short),
+        "\n10 messages:\n{}\n1,000 messages:\n{}",
+        datalib_sql_work::budget::table(&short),
+        datalib_sql_work::budget::table(&long)
+    );
+    for name in CUT_HASHES {
+        assert_eq!(long[name].rows, 1_001, "{name}: one row per node filed");
+    }
+}
