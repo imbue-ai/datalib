@@ -565,6 +565,40 @@ pub(crate) async fn require_raw_shape(raw_db: &Path, source_type: &str) -> Resul
     datalib_store_meta::require(raw_db, step.as_deref(), meta.as_ref(), &want)
 }
 
+/// Each commit a diff group pins holds the raw store in this build's
+/// shape, or the diff is refused before any provider reads it. The prepare
+/// pass migrates a store's head and never its history, so a commit made
+/// before an upgrade that changed the shape stays in the older one.
+pub(crate) async fn require_pinned_raw_shape(
+    raw_db: &Path,
+    source_type: &str,
+    commits: [&str; 2],
+) -> Result<()> {
+    let want = raw_shape(source_type).await?;
+    for commit in commits {
+        let reader = datalib_etl::doltlite_raw::open_reader(raw_db, Some(commit))
+            .await?
+            .with_context(|| format!("{} holds no table at {commit}", raw_db.display()))?;
+        let meta = datalib_store_meta::read(reader.pool()).await;
+        reader.close().await;
+        let have = meta?.map(|m| m.shape());
+        anyhow::ensure!(
+            have.as_ref() == Some(&want),
+            "commit {commit} of {} holds the raw store in {} than this build reads: it \
+             was made before an upgrade, and an upgrade brings a store's latest commit \
+             to this build's shape, never its earlier ones. Compare two commits made \
+             since the upgrade",
+            raw_db.display(),
+            if have.is_some() {
+                "another shape"
+            } else {
+                "no recorded shape"
+            },
+        );
+    }
+    Ok(())
+}
+
 /// The source's own migration, then its older problems named, then the
 /// keys of what it holds.
 async fn bring_raw_store_up_to_date(source_type: &str, group: &str, tree: &Path) -> Result<()> {

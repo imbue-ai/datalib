@@ -889,6 +889,13 @@ async fn run_function(
                 data_root.join(&raw_rel),
                 params,
             )?;
+            let raw_db = datalib_etl::doltlite_raw::db_path_for(&planned.raw_path);
+            prepare::require_pinned_raw_shape(
+                &raw_db,
+                planned.source_type.as_str(),
+                [&pair.from, &pair.to],
+            )
+            .await?;
             render_diff::run(planned, &env, data_root, now, emitter, control, &pair).await
         }
         Function::RenderMarkdown => {
