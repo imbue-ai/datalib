@@ -62,6 +62,12 @@ data in and never writes anything back to a source.
   weigh-ins and each activity's heart rate and speed are kept as
   charts and as time series you can query, next to everything else in
   your library ([Time series](docs/dev/time_series.md)).
+- **Viewing data that has no good viewer of its own.** A Facebook or
+  Google Takeout export is a folder of JSON files, a Signal or WhatsApp
+  backup is an encrypted file only the phone app reads, and a Garmin
+  activity is a binary FIT file. Datalib renders each as pages you can
+  read, browse and search: conversations as chats, an activity as a
+  page with its heart rate and speed charted.
 - **Organizing historical documents and media for research.** PDFs,
   photo libraries (Apple Photos, Lightroom) and Markdown notes become
   searchable next to the mail and messages about them, and photos can
