@@ -143,11 +143,34 @@ is what the walk's spans are made of.
    `media` is on (default). A Drive file a message links is kept as its
    Drive id and a link, not fetched: that needs Drive's scope.
 
-**Render** uses chat-common, one document per space. A sender is named by
-their membership's `displayName` and linked by their membership's
-`email` (an `email:` handle); a sender with no membership, the deleted
-account among them, keeps the name the message gives ("Deleted User")
-and no handle. A message's thread replies sit under it, as Slack's do.
+**Render** uses chat-common. chat-common has no layout that nests replies
+under their parent, so the documents follow the space's threading:
+
+- a space whose `spaceThreadingState` is `THREADED_MESSAGES` gets one
+  document per thread, its first message and its replies in time order,
+  as Slack's channels do;
+- every other space, direct messages among them, is one document of its
+  messages in time order, paged as Discord's channels are; a reply made
+  in a thread (`threadReply`) points at the thread's first message
+  through `reply_to`.
+
+A sender is named by their membership's `displayName` and linked by their
+membership's `email` (an `email:` handle); a sender with no membership, the
+deleted account among them, keeps the name the message gives ("Deleted
+User") and no handle. Reactions come as `reactionSummaries`, an emoji and a
+count with no reactor, drawn as Slack draws a count-only reaction.
+
+How a run's events, re-reads and prunes are kept follows what the other
+sources do:
+
+- The span of events read is a `coverage` span (`events:<space>`), as
+  Slack's reply search keeps the times it searched; nothing in
+  `sync_scope_state`. Each page of events is applied, and its span
+  covered, in one transaction.
+- A deleted message goes with its files' edges
+  (`prune::delete_owned_in_tx`), as Discord's `prune_messages` does.
+- A re-read of a stretch covers `events:<space>` over it only once the
+  stretch has been read to its end.
 
 **Not in the first version:** custom emoji pictures, read state, pins,
 space sections, an organization's directory (who a `users/<id>` is when
