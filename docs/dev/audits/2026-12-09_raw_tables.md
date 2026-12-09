@@ -62,7 +62,7 @@ references all resolve.
 Datalib adds to every store is spelled differently from store to store
 (§2), so a reader who has learnt one store cannot predict the next:
 
-- Who owns a blob is named 20 ways.
+- Who owns a blob is named 22 ways, and the file's own name 17 ways.
 - "A record could not be fetched" is written as three different
   `scope_key` shapes.
 - The signed-in account is in a table with one of five names.
@@ -90,7 +90,7 @@ Each was checked against the rows.
 - **`attempt_count` is 1 on every sidecar** after one sync (#2389), in
   Notion's `tree` too.
 - **The Discord account's phone is in `account`** (#2389). A copy also
-  remains, see §1.1.
+  remains, see §1.21.
 - **Drive's blob names are unique per file** (`native:<id>`, #2386). No
   two files share a `refs` row any more.
 - **`emails.blob_id` is gone** (#2382). An email's hash is now written
