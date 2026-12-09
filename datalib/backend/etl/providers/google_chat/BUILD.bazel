@@ -1,5 +1,14 @@
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
+# A TNG account's Google Chat, every answer about it and the file its
+# messages carry, written by //tests/fixtures:make_google_chat_fixtures.py.
+# Read by the central fixture pipeline at //tests/fixtures:ingested_tng.
+filegroup(
+    name = "tng_fixture",
+    srcs = glob(["tests/fixtures/google_chat_tng/**"]),
+    visibility = ["//visibility:public"],
+)
+
 rust_library(
     name = "datalib_etl_google_chat",
     srcs = glob(["src/**/*.rs"]),

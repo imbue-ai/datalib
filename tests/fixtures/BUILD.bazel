@@ -150,6 +150,7 @@ filegroup(
         "//datalib/backend/etl/providers/calendar:tng_fixture",
         "//datalib/backend/etl/providers/google_drive:tng_fixture",
         "//datalib/backend/etl/providers/discord:tng_fixture",
+        "//datalib/backend/etl/providers/google_chat:tng_fixture",
         "//datalib/backend/etl/providers/granola:tng_fixture",
         "//datalib/backend/etl/providers/markdown:tng_fixture",
         "//datalib/backend/etl/providers/apple_photos:tng_library",
@@ -308,7 +309,10 @@ genrule(
             # Apple Photos: a library's database, its bundle two folders
             # up with the pictures Photos draws (arg 34).
             "$(execpath //datalib/backend/etl/providers/apple_photos:tng_library/Tng.photoslibrary/database/Photos.sqlite)",
-            # The server every sync goes through (arg 35).
+            # Google Chat: the account's `world.json` and its file (arg 35,
+            # appended likewise).
+            "datalib/backend/etl/providers/google_chat/tests/fixtures/google_chat_tng",
+            # The server every sync goes through (arg 36).
             "$(execpath //datalib/backend/http:datalib_http_bin)",
         ]),
         # Copy the grid index store out of the workspace.
@@ -367,7 +371,7 @@ genrule(
     visibility = ["//visibility:public"],
 )
 
-# `run_sync_pipeline.py`'s arguments 7–34, as a test passes them: the
+# `run_sync_pipeline.py`'s arguments 7–35, as a test passes them: the
 # fixture trees, and the YoLink maker among them (see its docstring for
 # why the numbering runs as it does).
 _TNG_FIXTURE_ARGS = [
@@ -413,6 +417,8 @@ _TNG_FIXTURE_ARGS = [
     "datalib/backend/etl/providers/markdown/tests/fixtures/markdown_tng",
     # Apple Photos: a library's database, its bundle two folders up (arg 34).
     "$(rootpath //datalib/backend/etl/providers/apple_photos:tng_library/Tng.photoslibrary/database/Photos.sqlite)",
+    # Google Chat: the account's `world.json` and its file (arg 35).
+    "datalib/backend/etl/providers/google_chat/tests/fixtures/google_chat_tng",
 ]
 
 # Sources synced on their own rather than in `:ingested_tng`

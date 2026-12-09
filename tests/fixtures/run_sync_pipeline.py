@@ -128,7 +128,11 @@ Args (positional):
                       File-backed: the bundle is copied under `inputs/`,
                       where the ingest reads it and the photos applet
                       reads its pictures.
-    35: datalib-http binary, optional. Given, every sync goes through a
+    35: google_chat_tng  What a Google Chat account can be answered
+                      (`world.json`) and its messages' file.
+                      `datalib-step synthesize google_chat` expands it
+                      into playback fixtures.
+    36: datalib-http binary, optional. Given, every sync goes through a
                       server on the root, driven over its API the way
                       the web client drives it (`sync_drivers.py`);
                       absent, through `datalib-pipeline`.
@@ -342,7 +346,8 @@ def prepare(argv: list[str]) -> Prepared:
     granola_fx = Path(argv[32]).resolve()
     markdown_fx = Path(argv[33]).resolve()
     photos_library = Path(argv[34]).resolve().parent.parent
-    http_bin = Path(argv[35]).resolve() if len(argv) > 35 else None
+    google_chat_fx = Path(argv[35]).resolve()
+    http_bin = Path(argv[36]).resolve() if len(argv) > 36 else None
 
     data_root.mkdir(parents=True, exist_ok=True)
     # The DAG config + playback fixtures + per-source input dirs all
@@ -547,6 +552,8 @@ def prepare(argv: list[str]) -> Prepared:
         "google-drive": ("google_drive", google_drive_spec, google_drive_spec),
         # The same: replayed, its path unused.
         "discord": ("discord", discord_fx, discord_fx),
+        # The same: replayed, its path unused.
+        "google-chat": ("google_chat", google_chat_fx, google_chat_fx),
         # The same: replayed, its path unused.
         "granola": ("granola", granola_fx, granola_fx),
         # A notes folder, copied with its symbolic links made.

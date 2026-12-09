@@ -1,0 +1,194 @@
+---
+source: datalib/backend/datalib_step/tests/step_tests/index_text.rs
+expression: text
+---
+=== google-chat 00000000-0000-80ed-b25f-9646d30a64aa Beverly Crusher
+--- chunk 0
+title: Beverly Crusher | text: Source: Google Chat
+In: People
+
+# Beverly Crusher <crusher@enterprise.starfleet>
+
+Email:
+
+crusher@enterprise.starfleet
+
+=== google-chat 00000000-0000-8110-a106-17f2d0b627d2 Jean-Luc Picard, William Riker
+--- chunk 0
+title: Jean-Luc Picard, William Riker | text: William Riker <riker@enterprise.starfleet> — Fri 4 Apr 2369 08:00
+
+Captain, a word about the Pegasus?
+
+
+--- chunk 1
+title: Jean-Luc Picard, William Riker | text: Jean-Luc Picard <picard@enterprise.starfleet> — Fri 4 Apr 2369 08:04
+
+My ready room, Number One.
+
+
+=== google-chat 00000000-0000-8174-be6c-e3b78d03e425 William Riker
+--- chunk 0
+title: William Riker | text: Source: Google Chat
+In: People
+
+# William Riker <riker@enterprise.starfleet>
+
+Email:
+
+riker@enterprise.starfleet
+
+=== google-chat 00000000-0000-82f5-9a07-7e4db469f8e5 Senior Staff
+--- chunk 0
+title: Senior Staff | text: Jean-Luc Picard <picard@enterprise.starfleet> — Wed 2 Apr 2369 08:00
+
+Senior staff, the Cardassian border report is due at 1400.
+
+
+--- chunk 1
+title: Senior Staff | text: William Riker <riker@enterprise.starfleet> — Wed 2 Apr 2369 08:05
+
+↪ *In the thread Jean-Luc Picard started*
+
+Away team rotations are posted.
+
+
+--- chunk 2
+title: Senior Staff | text: Deanna Troi <troi@enterprise.starfleet> — Wed 2 Apr 2369 08:09
+
+↪ *In the thread Jean-Luc Picard started*
+
+Several of the crew are anxious about the patrol.
+
+
+--- chunk 3
+title: Senior Staff | text: Geordi La Forge <laforge@enterprise.starfleet> — Wed 2 Apr 2369 08:30
+
+Engineering report attached. Warp core alignment is nominal.
+
+📎 engineering_report.txt — 227 B
+
+
+--- chunk 4
+title: Senior Staff | text: Data <data@enterprise.starfleet> — Wed 2 Apr 2369 08:31
+
+I have reviewed it. The plasma figures are within tolerance.
+
+
+--- chunk 5
+title: Senior Staff | text: Beverly Crusher <crusher@enterprise.starfleet> — Wed 2 Apr 2369 09:00
+
+Sickbay needs the cargo bay 2 schematics before the drill.
+
+📎 Cargo bay 2 schematics — size unknown, not downloaded
+*(source: https://drive.google.com/open?id=1CargoBayTwoSchematics)*
+
+
+--- chunk 6
+title: Senior Staff | text: Jean-Luc Picard <picard@enterprise.starfleet> — Wed 2 Apr 2369 09:01
+
+@Data please prepare the stellar cartography briefing.
+
+
+--- chunk 7
+title: Senior Staff | text: Data <data@enterprise.starfleet> — Wed 2 Apr 2369 09:02
+
+Aye, sir. I will have it by 1230 hours.
+
+
+--- chunk 8
+title: Senior Staff | text: William Riker <riker@enterprise.starfleet> — Thu 3 Apr 2369 08:00
+
+Poker game moved to Thursday.
+
+
+--- chunk 9
+title: Senior Staff | text: Data <data@enterprise.starfleet> — Thu 3 Apr 2369 08:03
+
+↪ *In the thread William Riker started*
+
+I shall bring the cards.
+
+
+--- chunk 10
+title: Senior Staff | text: Geordi La Forge <laforge@enterprise.starfleet> — Thu 3 Apr 2369 08:04
+
+↪ *In the thread William Riker started*
+
+Last time you counted every one of them.
+
+
+=== google-chat 00000000-0000-8379-9522-10170d5c81ea Jean-Luc Picard
+--- chunk 0
+title: Jean-Luc Picard | text: Source: Google Chat
+In: People
+
+# Jean-Luc Picard <picard@enterprise.starfleet>
+
+Email:
+
+picard@enterprise.starfleet
+
+=== google-chat 00000000-0000-8402-ba8d-608b2a79dc99 Data
+--- chunk 0
+title: Data | text: Source: Google Chat
+In: People
+
+# Data <data@enterprise.starfleet>
+
+Email:
+
+data@enterprise.starfleet
+
+=== google-chat 00000000-0000-843c-9287-1bd388089c4f Deleted User, Jean-Luc Picard
+--- chunk 0
+title: Deleted User, Jean-Luc Picard | text: Deleted User — Sat 5 Apr 2369 08:00
+
+Security drill at 0800, Captain.
+
+
+--- chunk 1
+title: Deleted User, Jean-Luc Picard | text: Jean-Luc Picard <picard@enterprise.starfleet> — Sat 5 Apr 2369 08:01
+
+Make it a surprise, Lieutenant.
+
+
+=== google-chat 00000000-0000-8632-83c4-6c881b83c515 Geordi La Forge
+--- chunk 0
+title: Geordi La Forge | text: Source: Google Chat
+In: People
+
+# Geordi La Forge <laforge@enterprise.starfleet>
+
+Email:
+
+laforge@enterprise.starfleet
+
+=== google-chat 00000000-0000-89a0-ae1c-b8cb35351b3d Beverly Crusher, Deanna Troi, Jean-Luc Picard
+--- chunk 0
+title: Beverly Crusher, Deanna Troi, Jean-Luc Picard | text: Beverly Crusher <crusher@enterprise.starfleet> — Thu 3 Apr 2369 14:00
+
+Ten Forward at 1900? Guinan has a new vintage.
+
+
+--- chunk 1
+title: Beverly Crusher, Deanna Troi, Jean-Luc Picard | text: Deanna Troi <troi@enterprise.starfleet> — Thu 3 Apr 2369 14:02
+
+Only if it is chocolate.
+
+
+--- chunk 2
+title: Beverly Crusher, Deanna Troi, Jean-Luc Picard | text: Jean-Luc Picard <picard@enterprise.starfleet> — Thu 3 Apr 2369 14:09
+
+Count me in.
+
+
+=== google-chat 00000000-0000-8e4c-bc7d-1d509bde4808 Deanna Troi
+--- chunk 0
+title: Deanna Troi | text: Source: Google Chat
+In: People
+
+# Deanna Troi <troi@enterprise.starfleet>
+
+Email:
+
+troi@enterprise.starfleet
