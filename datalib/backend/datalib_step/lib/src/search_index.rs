@@ -16,7 +16,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use datalib_embedder::{Device, Embedder};
 use datalib_etl::progress::{Progress, RunBar};
 use datalib_etl::stop::StopFlag;
-use datalib_etl_render::indexed_markdown::{self, IndexedMarkdownStore};
+use datalib_etl_render::indexed_markdown::{self, IndexKeys, IndexedMarkdownStore};
 use datalib_runtime::layout;
 #[cfg(test)]
 use datalib_search_index::text::{self, Piece, INDEX_TEXT_VERSION};
@@ -156,14 +156,19 @@ pub(crate) async fn update_keywords(
     out
 }
 
-/// Where a pass over `store` reads: its commit, and the text version
-/// every document is drawn with. `None` with no store to read.
-fn read_at(store: Option<&IndexedMarkdownStore>) -> Option<ReadAt> {
-    let pin = store?.pin()?;
-    Some(ReadAt {
-        commit: pin.commit().to_string(),
+/// Where a pass over `store` reads: its commit and that commit's tree,
+/// and the text version every document is drawn with. `None` with no
+/// store to read.
+fn read_at(store: Option<&IndexedMarkdownStore>) -> Result<Option<ReadAt>> {
+    let Some((store, pin)) = store.and_then(|s| Some((s, s.pin()?))) else {
+        return Ok(None);
+    };
+    let commit = pin.commit().to_string();
+    Ok(Some(ReadAt {
+        tree: Some(store.tree_of(&commit)?),
+        commit,
         text_version: datalib_search_index::text::INDEX_TEXT_VERSION,
-    })
+    }))
 }
 
 async fn keyword_pass(
@@ -174,23 +179,50 @@ async fn keyword_pass(
     stop: &StopFlag,
 ) -> Result<Done> {
     let mut done = Done::default();
-    let reading = read_at(store.as_deref());
-    if reading.is_some() && index.read_at(group).await? == reading {
-        return Ok(done);
-    }
-    let keys = match &store {
-        None => BTreeMap::new(),
+    let reading = match &store {
+        None => None,
         Some(store) => {
             let store = Arc::clone(store);
-            tokio::task::spawn_blocking(move || store.index_keys())
+            tokio::task::spawn_blocking(move || read_at(Some(&store)))
                 .await
                 .context("render store read panicked")??
+        }
+    };
+    let last = index.read_at(group).await?;
+    if reading.is_some() && last == reading {
+        return Ok(done);
+    }
+    // From the commit the last finished pass read, when it drew the text
+    // as this build does: only the documents the diff since names.
+    let since = last.filter(|at| at.text_version == datalib_search_index::text::INDEX_TEXT_VERSION);
+    let IndexKeys { named, keys } = match &store {
+        None => IndexKeys {
+            named: None,
+            keys: BTreeMap::new(),
+        },
+        Some(store) => {
+            let store = Arc::clone(store);
+            tokio::task::spawn_blocking(move || {
+                store.index_keys_since(
+                    since
+                        .as_ref()
+                        .map(|at| (at.commit.as_str(), at.tree.as_deref())),
+                )
+            })
+            .await
+            .context("render store read panicked")??
         }
     };
     // The commit the last pass read is cleared first, so a pass cut short
     // is never taken for a finished one.
     index.set_read_at(group, None).await?;
-    let indexed = index.indexed(group).await?;
+    let indexed = match &named {
+        None => index.indexed(group).await?,
+        Some(named) => {
+            let named: Vec<String> = named.iter().cloned().collect();
+            index.indexed_in(group, &named).await?
+        }
+    };
     let mut current: BTreeMap<String, IndexKey> = BTreeMap::new();
     for (uuid, key) in keys {
         match key {
@@ -1395,6 +1427,54 @@ mod tests {
             }
         );
         assert_eq!(indexed(root).await.keys().collect::<Vec<_>>(), ["d-tea"]);
+    }
+
+    /// A pass after the first reads the keys of the documents the render
+    /// store's diff since names, not every document's: one changed thread
+    /// of many costs one key and one place lookup.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_later_pass_reads_only_the_documents_that_changed() {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        let docs: Vec<RenderedDocument> = (0..20)
+            .map(|i| rendered_doc(&format!("d{i}"), thread(&format!("Log entry {i}"))))
+            .collect();
+        commit(root, &docs, &[]);
+        update(root).await;
+        let index = Index::open(&layout::grid_index_db(root)).await.unwrap();
+        let last = index
+            .read_at(GROUP)
+            .await
+            .unwrap()
+            .expect("a finished pass");
+        index.close().await;
+
+        commit(
+            root,
+            &[rendered_doc("d7", thread("Log entry 7, amended"))],
+            &["d3".to_string()],
+        );
+        let store = IndexedMarkdownStore::open_for_reading(&render_root(root), None)
+            .unwrap()
+            .unwrap();
+        let since = store
+            .index_keys_since(Some((last.commit.as_str(), last.tree.as_deref())))
+            .unwrap();
+        store.close();
+        assert_eq!(
+            since.named,
+            Some(HashSet::from(["d7".to_string(), "d3".to_string()]))
+        );
+        assert_eq!(since.keys.keys().collect::<Vec<_>>(), ["d7"], "d3 is gone");
+        assert_eq!(
+            update(root).await,
+            Done {
+                put: 1,
+                removed: 1,
+                ..Done::default()
+            }
+        );
+        assert_eq!(indexed(root).await.len(), 19);
     }
 
     /// A document's indexed text names the places it sits in, so a

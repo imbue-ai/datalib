@@ -69,20 +69,24 @@ pub const DDL: [&str; 7] = [
         id INTEGER PRIMARY KEY CHECK (id = 1),
         generation INTEGER NOT NULL
     )",
-    // The render commit and the text version a source's keyword pass last
-    // finished at, so a pass whose source has not moved reads nothing.
+    // The render commit, its tree and the text version a source's keyword
+    // pass last finished at, so a pass whose source has not moved reads
+    // nothing, and one whose source has reads what the diff since names.
     "CREATE TABLE IF NOT EXISTS search_sources (
         source_id TEXT PRIMARY KEY,
         read_at TEXT NOT NULL,
+        read_tree TEXT,
         text_version INTEGER NOT NULL
     )",
 ];
 
-/// Where a source's keyword pass read: the render store's commit, and the
-/// text version it drew every document with.
+/// Where a source's keyword pass read: the render store's commit, its
+/// tree, which names the commit again after a compaction folds the history,
+/// and the text version it drew every document with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadAt {
     pub commit: String,
+    pub tree: Option<String>,
     pub text_version: u32,
 }
 
@@ -157,6 +161,42 @@ impl Index {
                 )
             })
             .collect())
+    }
+
+    /// [`Index::indexed`] of these documents alone: those of them the index
+    /// holds for `source_id`.
+    pub async fn indexed_in(
+        &self,
+        source_id: &str,
+        document_uuids: &[String],
+    ) -> Result<BTreeMap<String, IndexKey>> {
+        let mut out = BTreeMap::new();
+        for batch in document_uuids.chunks(500) {
+            let rows: Vec<(String, String, u32)> = sql!(
+                "search_index.store.list_documents_in_set",
+                "SELECT d.document_uuid, d.text_hash_blake3, d.text_version FROM json_each(?1) j \
+                   JOIN search_documents d ON d.document_uuid = j.value WHERE d.source_id = ?2"
+            )
+            .query_as()
+            .bind(serde_json::to_string(batch)?)
+            .bind(source_id)
+            .fetch_all(&self.pool)
+            .await
+            .context("read the indexed documents")?;
+            out.extend(
+                rows.into_iter()
+                    .map(|(uuid, text_hash_blake3, text_version)| {
+                        (
+                            uuid,
+                            IndexKey {
+                                text_hash_blake3,
+                                text_version,
+                            },
+                        )
+                    }),
+            );
+        }
+        Ok(out)
     }
 
     /// Indexes `docs`, committing after about [`PUT_BYTES`] of their text
@@ -248,17 +288,18 @@ impl Index {
     /// What `source_id`'s last finished keyword pass read, as
     /// [`Index::set_read_at`] wrote it; `None` before its first.
     pub async fn read_at(&self, source_id: &str) -> Result<Option<ReadAt>> {
-        let row: Option<(String, u32)> = sql!(
+        let row: Option<(String, Option<String>, u32)> = sql!(
             "search_index.store.read_pass_position",
-            "SELECT read_at, text_version FROM search_sources WHERE source_id = ?"
+            "SELECT read_at, read_tree, text_version FROM search_sources WHERE source_id = ?"
         )
         .query_as()
         .bind(source_id)
         .fetch_optional(&self.pool)
         .await
         .context("read where the source's keyword pass last read")?;
-        Ok(row.map(|(commit, text_version)| ReadAt {
+        Ok(row.map(|(commit, tree, text_version)| ReadAt {
             commit,
+            tree,
             text_version,
         }))
     }
@@ -270,14 +311,16 @@ impl Index {
             Some(at) => {
                 sql!(
                     "search_index.store.upsert_pass_position",
-                    "INSERT INTO search_sources (source_id, read_at, text_version) \
-                     VALUES (?1, ?2, ?3) \
+                    "INSERT INTO search_sources (source_id, read_at, read_tree, text_version) \
+                     VALUES (?1, ?2, ?3, ?4) \
                  ON CONFLICT (source_id) DO UPDATE \
-                   SET read_at = excluded.read_at, text_version = excluded.text_version"
+                   SET read_at = excluded.read_at, read_tree = excluded.read_tree, \
+                       text_version = excluded.text_version"
                 )
                 .query()
                 .bind(source_id)
                 .bind(&at.commit)
+                .bind(&at.tree)
                 .bind(at.text_version)
                 .execute(&self.pool)
                 .await

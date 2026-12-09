@@ -172,6 +172,55 @@ fn index_key(
         .map(|hash| datalib_search_index::IndexKey::drawn_now_at(hash, places))
 }
 
+/// What a keyword pass reads of a render store ([`IndexedMarkdownStore::index_keys_since`]).
+pub struct IndexKeys {
+    /// The documents whose key may have moved: those still in the store
+    /// are in `keys`, and one that is not has gone. `None` when `keys`
+    /// holds every document's.
+    pub named: Option<HashSet<String>>,
+    pub keys: BTreeMap<String, Option<datalib_search_index::IndexKey>>,
+}
+
+/// The documents whose search key may have moved between two commits: a
+/// document whose row, rows, filings, layout or pieces changed. A place
+/// renamed or moved that documents sit under (a row in no document, or a
+/// document's own row) moves every key below it, and the render store
+/// keeps no index to find them by, so it reads every key. A place added
+/// or removed moves none by itself: a document that sits under it moved,
+/// and is named.
+const SEARCH_DIFF: datalib_etl::doltlite_raw::DiffScanSpec<'static> =
+    datalib_etl::doltlite_raw::DiffScanSpec {
+        fanout_query: Some(
+            "SELECT 1 FROM dolt_diff_datalib_nodes \
+              WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type = 'modified' \
+                AND (to_document_uuid IS NULL OR to_document_uuid = to_uuid) \
+                AND (to_name IS NOT from_name OR to_kind IS NOT from_kind \
+                     OR to_parent_uuid IS NOT from_parent_uuid) \
+              LIMIT 1",
+        ),
+        render_unit_query: "
+            SELECT DISTINCT document_uuid FROM (
+                SELECT coalesce(to_document_uuid, from_document_uuid, to_uuid, from_uuid)
+                         AS document_uuid
+                  FROM dolt_diff_datalib_nodes
+                 WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
+                UNION
+                SELECT coalesce(to_document_uuid, from_document_uuid) AS document_uuid
+                  FROM dolt_diff_node_filings
+                 WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
+                UNION
+                SELECT coalesce(to_uuid, from_uuid) AS document_uuid
+                  FROM dolt_diff_node_renders
+                 WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
+                UNION
+                SELECT coalesce(to_document_uuid, from_document_uuid) AS document_uuid
+                  FROM dolt_diff_sections
+                 WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
+            )
+            WHERE document_uuid IS NOT NULL
+        ",
+    };
+
 /// Part of a page, all documents or all nodes, that names each uuid once.
 enum Run<'a> {
     Documents(Vec<&'a RenderedDocument>),
@@ -1662,7 +1711,64 @@ impl IndexedMarkdownStore {
     /// The key the search index files each document under, by its uuid:
     /// `None` for one with no text kept (`index_key`).
     pub fn index_keys(&self) -> Result<BTreeMap<String, Option<datalib_search_index::IndexKey>>> {
-        let rows = self.document_rows()?;
+        self.keys_of(self.document_rows()?)
+    }
+
+    /// [`Self::index_keys`] of the documents whose key may have moved since
+    /// the keyword pass read `since` (its commit and tree): those the
+    /// diff to this reader's commit names. Every document's, with no
+    /// commit, or when a place documents sit under was renamed or moved,
+    /// which moves the `In:` line of every document below it.
+    pub fn index_keys_since(&self, since: Option<(&str, Option<&str>)>) -> Result<IndexKeys> {
+        let pin = self
+            .pin()
+            .context("the keyword pass reads a pinned reader")?
+            .clone();
+        let from = match since {
+            Some((commit, tree)) => self
+                .resolve_commit(commit, tree)?
+                // Neither is there: the diff below fails on it and says so.
+                .or_else(|| Some(commit.to_string())),
+            None => None,
+        };
+        let scan = blocking(datalib_etl::doltlite_raw::scan_render_units(
+            &self.pool,
+            from.as_deref(),
+            &pin,
+            &SEARCH_DIFF,
+        ))?;
+        let Some(named) = scan.render else {
+            return Ok(IndexKeys {
+                named: None,
+                keys: self.index_keys()?,
+            });
+        };
+        let uuids: Vec<String> = named.iter().cloned().collect();
+        let rows = blocking(async {
+            sql!(
+                "etl.render.store.list_documents_rows_in_set",
+                stored_document!(
+                    "",
+                    "json_each(?) CROSS JOIN node_renders r ON r.uuid = json_each.value",
+                    "ORDER BY r.uuid"
+                )
+            )
+            .query_as()
+            .bind(serde_json::to_string(&uuids)?)
+            .fetch_all(&self.pool)
+            .await
+            .context("read documents")
+        })?;
+        Ok(IndexKeys {
+            named: Some(named),
+            keys: self.keys_of(rows)?,
+        })
+    }
+
+    fn keys_of(
+        &self,
+        rows: Vec<StoredDocument>,
+    ) -> Result<BTreeMap<String, Option<datalib_search_index::IndexKey>>> {
         let uuids: Vec<String> = rows.iter().map(|r| r.document_uuid.clone()).collect();
         let mut places = self.places_of(&uuids)?;
         Ok(rows

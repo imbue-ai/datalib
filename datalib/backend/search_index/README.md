@@ -46,6 +46,20 @@ the generation. A new index starts the generation at a random number,
 so tables emptied and made again never count up to the number a reader
 last saw.
 
+**A keyword pass reads what moved since the last one.** `search_sources`
+keeps, per source, the render store commit its last finished pass read,
+that commit's tree and the text version it drew with. The next pass
+reads the render store's diff since that commit
+(`IndexedMarkdownStore::index_keys_since`) and looks only at the
+documents it names: a document whose row, rows, filings, layout or
+pieces changed. It reads every document's key instead when there is no
+commit to diff from (the first pass, a new text version, a cut-short
+pass), or when a place that documents sit under was renamed or moved,
+since that moves the `In:` line of every document below it and the
+render store keeps no index to find them by. The tree names the commit
+again after a compaction folds the store's history, as the grid
+index's cursor does.
+
 **Rows are named by uuid**, the message's `datalib_nodes.uuid`, not by the
 grid's integer row id. A row removed and written again (a source reset,
 then rendered anew) gets a new row id, and the keyword tables are
@@ -178,9 +192,9 @@ is part of every chunk's prompt. So does a page whose facts change: each
 of a page's chunks opens with them (`text.rs`), `Source:` first, then an
 `In:` line for where the page sits and one for each place it is filed
 under, both read off its render store's tree, then what its front
-matter says (`Kind:`, `Author:`, …). The search index draws a page's text
-again only when the page's own row changes, so a folder renamed above a
-page reaches its `In:` line when the page itself next changes.
+matter says (`Kind:`, `Author:`, …). A folder renamed above a page
+reaches its `In:` line on the next keyword pass
+(`a_document_that_moves_is_put_again`).
 
 **A picture is embedded as an image, by the node it is of.** A
 source's `embed_images` step reads the pictures the grid index lists
