@@ -27,6 +27,34 @@ its own data, in laptop-sized packaging. Hat tips to
 Datalib is an early Imbue project. It is read-only today: it brings
 data in and never writes anything back to a source.
 
+## What it's for
+
+- **Search and annotate all your data in one place.** One search box
+  reads every source at once, by words or by meaning
+  ([Searching your mirror](docs/user/searching.md)). On anything it
+  finds you can add labels, stars and comments, and you can file it
+  into folders of your own ([the Annotations app](docs/user/annotations_app.md)).
+- **Offline backup, and a way out in an emergency.** *Plan your cloud
+  exit strategy before you need it.* If an account is locked, a service
+  shuts down or is sold, or a phone is lost, your copy is still a folder
+  on your own disk. You can read it with no network, and get it out as
+  Markdown or SQLite ([Getting your data out again](#getting-your-data-out-again)).
+  A source can keep its copy of what you delete upstream, so you can
+  clear your history from a service and still have it here
+  ([Keeping what you deleted upstream](docs/dev/deleted_upstream.md)).
+  Datalib recovers what you can *read*: it cannot put the data back
+  into the service, and while it is alpha it should sit beside your
+  other backups, not replace them.
+- **Organizing historical documents and media for research.** PDFs,
+  photo libraries (Apple Photos, Lightroom) and Markdown notes become
+  searchable next to the mail and messages about them, and photos can
+  be searched by what is in them. Labels and folders let you arrange
+  them as the research needs.
+- **Handing down your digital legacy.** A library is one folder, and
+  the Markdown export is plain text that any editor will open decades
+  from now. Much of what is in it was written by other people, so
+  decide what to pass on with that in mind.
+
 ## Get started
 
 Three ways in, from least to most hands-on:
