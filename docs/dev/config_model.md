@@ -591,6 +591,10 @@ How the runner holds the process (`datalib/backend/step_sandbox/`):
   refuses `io_uring_setup`, since an io_uring can create a socket
   without calling `socket`.
 
+A step with `"any"` gets neither: its command starts as written, with
+no `sandbox-exec` and no seccomp filter, so it runs wherever the
+kernel refuses the hold.
+
 Neither needs a privilege, and a program cannot undo either. The
 `--prepare`, `--check` and other verb runs of a step go through the
 same start, so they are held to the same `network`.
