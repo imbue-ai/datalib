@@ -383,8 +383,8 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedDocument {
                 .source_label("Synth")
                 .body(text)
                 .document_uuid(Some(id.to_string()))
-                // The synthetic document's first row stands for it.
-                .is_document(*uuid == doc.rows[0].0)
+                // The parent's own row, named by its uuid, is the document.
+                .is_document(uuid == id)
                 .item_count(Some(1))
                 .build()
                 .expect("row")
@@ -671,7 +671,7 @@ fn try_render_store_at(data_root: &Path, commit: Option<&str>) -> Option<StoreVi
 }
 
 async fn index_docs(pool: &SqlitePool) -> BTreeMap<String, Doc> {
-    let mds = test_sql!("SELECT document_uuid FROM documents WHERE source_id = ?")
+    let mds = test_sql!("SELECT uuid FROM datalib_nodes WHERE source_id = ? AND is_document = 1")
         .query()
         .bind(SOURCE)
         .fetch_all(pool)

@@ -46,6 +46,7 @@ const RANKS: &[(&str, Rank)] = &[
     ("nodes_by_touched", Rank::One),
     ("nodes_by_source_id", Rank::Source),
     ("nodes_by_is_document", Rank::Flag),
+    ("documents_by_source", Rank::Source),
     ("nodes_by_kind", Rank::Many),
     ("nodes_by_diff_status", Rank::Many),
     ("nodes_by_place", Rank::Some),
