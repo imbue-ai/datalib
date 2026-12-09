@@ -18,7 +18,6 @@ use datalib_etl_chatgpt::synthesize::ChatgptSynth;
 use datalib_etl_chatgpt_render::render::parse::parse_loaded;
 use datalib_etl_chatgpt_render::render::render::render_all;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_etl_render::section::join;
 use datalib_etl_web::owed;
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::Synthesizer;
@@ -127,7 +126,7 @@ fn rendered(raw: &Path) -> BTreeMap<String, String> {
         "chatgpt/ingest",
         &datalib_etl::progress::Progress::noop(),
         &mut |doc| {
-            md.insert(doc.document_uuid.clone(), join(&doc.sections));
+            md.insert(doc.document_uuid.clone(), doc.markdown());
             Ok(())
         },
         1,

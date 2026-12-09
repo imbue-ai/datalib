@@ -20,7 +20,6 @@ use datalib_etl_gitlab::processor::plan_ingest;
 use datalib_etl_gitlab_config::{GitlabApiSync, GitlabConfig};
 use datalib_etl_gitlab_render::render::{parse_api_dir, render_gitlab};
 use datalib_etl_render::inputs::RawRange;
-use datalib_etl_render::section::join;
 use datalib_etl_web::playback;
 
 use crate::interrupt::{tape, Edition};
@@ -173,7 +172,7 @@ fn render_each_seal(
             &mut |doc| {
                 written.push((
                     doc.render_unit_key.clone().unwrap_or_default(),
-                    join(&doc.sections),
+                    doc.markdown(),
                 ));
                 Ok(())
             },

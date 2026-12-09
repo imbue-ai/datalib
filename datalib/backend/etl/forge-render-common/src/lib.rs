@@ -311,7 +311,6 @@ pub fn render_all(
             text_hash_blake3: None,
             document_uuid: cr.uuid.clone(),
             source_id: stanza.to_string(),
-            upstream_cursor: None,
             render_unit_key: Some(cr.row_id.clone()),
             render_version: profile.render_version,
             rows,

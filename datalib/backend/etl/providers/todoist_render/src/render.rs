@@ -391,7 +391,6 @@ pub fn build(
         text_hash_blake3: None,
         document_uuid: facts.id.uuid.clone(),
         source_id: source_id.to_string(),
-        upstream_cursor: None,
         render_unit_key: Some(project_id.to_string()),
         render_version: RENDER_VERSION,
         rows,
@@ -547,7 +546,7 @@ fn front(facts: &ProjectFacts, project: Option<&Value>) -> Front {
 }
 
 fn head(facts: &ProjectFacts, project: Option<&Value>) -> String {
-    let mut s = front(facts, project).draw();
+    let mut s = String::new();
     s.push_str(
         &Title {
             text: &facts.name,

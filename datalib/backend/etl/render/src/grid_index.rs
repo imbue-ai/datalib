@@ -1403,12 +1403,6 @@ pub struct RenderedDocument {
     /// Never empty: a document that names no source is refused
     /// ([`misfiled`]).
     pub source_id: String,
-    /// The source's own mark of the version this document was rendered
-    /// from (a calendar event's or a contact's `modified_at`), stored in
-    /// the `documents` row's `upstream_cursor` column. Nothing reads it
-    /// to decide whether a document changed. `None` when the provider has
-    /// no such mark.
-    pub upstream_cursor: Option<String>,
     /// The render unit this document was rendered from — the same key the
     /// provider declares through `RenderCtx::declare_render_unit`. Every
     /// renderer sets it; only tests leave it `None`.
@@ -1425,8 +1419,8 @@ pub struct RenderedDocument {
     /// The `text_hash_blake3` the store holds for this document, when it is
     /// read back; `None` from a renderer, whose sections give it.
     pub text_hash_blake3: Option<String>,
-    /// Its front matter as facts: what its first section draws, kept as
-    /// data (`documents.front`).
+    /// Its front matter as facts (`documents.front`), which no section
+    /// draws: an export draws it ahead of them ([`RenderedDocument::markdown`]).
     pub front: crate::front_matter::Front,
     /// Outgoing edges (`src_document_uuid == document_uuid`). Empty for
     /// renderers that don't emit edges; the DELETE still runs, so stale rows
@@ -1453,6 +1447,15 @@ pub struct RenderedDocument {
 }
 
 impl RenderedDocument {
+    /// The document as `datalib-step markdown` writes it: its front
+    /// matter, then its sections joined
+    /// ([`crate::indexed_markdown::IndexedMarkdownStore::document_text`]).
+    pub fn markdown(&self) -> String {
+        let mut out = self.front.head();
+        out.push_str(&crate::section::join(&self.sections));
+        out
+    }
+
     /// Each row of the document as the node it is.
     pub fn nodes(&self) -> Vec<DataNodeRow> {
         self.rows.iter().map(DataNodeRow::of_row).collect()
@@ -3405,7 +3408,6 @@ mod write_lock_tests {
             text_hash_blake3: None,
             document_uuid: uuid.clone(),
             source_id: "test".into(),
-            upstream_cursor: None,
             render_unit_key: None,
             render_version: 1,
             rows: vec![row],
@@ -4359,7 +4361,6 @@ mod source_cursor_tests {
             document_uuid: uuid.to_string(),
             source_id: source.to_string(),
             // Fingerprint follows the text, the way a renderer's does.
-            upstream_cursor: None,
             render_unit_key: None,
             render_version: 1,
             rows: vec![row],

@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use datalib_etl_chatgpt_render::render::render::render_all;
-use datalib_etl_render::section::join;
 
 use crate::support::parse_through_store;
 
@@ -37,7 +36,7 @@ async fn renders_tng_fixture() {
 
     let md: BTreeMap<&str, String> = docs
         .iter()
-        .map(|d| (d.document_uuid.as_str(), join(&d.sections)))
+        .map(|d| (d.document_uuid.as_str(), d.markdown()))
         .collect();
     let mut bundle = String::new();
     for (uuid, body) in &md {

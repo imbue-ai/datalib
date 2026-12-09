@@ -259,7 +259,6 @@ fn render_one(
     let title = datalib_nodes::display_title(t.title.as_deref(), &t.rel_path);
 
     let front = front(t, &title);
-    let mut body = front.draw();
     let doc_stamp =
         datalib_nodes::document_stamp(t.doc_created_at.as_deref(), t.doc_modified_at.as_deref());
     let page_uuid = |number| datalib_nodes::page(source_id, &t.blake3, number, doc_stamp).uuid;
@@ -267,7 +266,6 @@ fn render_one(
     let (page_rows, problems) = match content {
         Content::Pages(converted) => {
             let (pages, page_rows) = pages_markdown(&title, &converted.pages, page_uuid);
-            sections.push(Section::unkeyed(std::mem::take(&mut body)));
             sections.extend(pages);
             // A warning: the document is here, and short of what the file holds.
             let problems = converted.absent.map(|said| {
@@ -288,14 +286,13 @@ fn render_one(
             (page_rows, problems.into_iter().collect())
         }
         Content::FileChanged => {
-            body.push_str(&format!(
+            sections.push(Section::unkeyed(format!(
                 "# {}
 
 *{FILE_CHANGED}*
 ",
                 escape_name_inline(&title)
-            ));
-            sections.push(Section::unkeyed(std::mem::take(&mut body)));
+            )));
             let problem = ProblemRow::new(
                 source_id,
                 Stage::Render,
@@ -331,7 +328,6 @@ fn render_one(
         text_hash_blake3: None,
         document_uuid: doc_uuid.to_string(),
         source_id: source_id.to_string(),
-        upstream_cursor: None,
         // The render unit is the raw row, not the document: the id carries a
         // stamp the diff cannot see.
         render_unit_key: Some(t.blake3.clone()),

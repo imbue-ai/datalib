@@ -177,7 +177,7 @@ fn pages(docs: &[RenderedDocument], chat_guid: &str) -> String {
         .iter()
         .filter(|d| d.render_unit_key.as_deref() == Some(chat_guid))
     {
-        out.push_str(&join(&doc.sections));
+        out.push_str(&doc.markdown());
     }
     assert!(!out.is_empty(), "no document for {chat_guid}");
     out

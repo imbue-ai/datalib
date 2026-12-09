@@ -131,7 +131,7 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
     );
     assert!(doc.rows.iter().any(|r| r.kind == "Garmin Device"));
 
-    let md = join(&doc.sections);
+    let md = doc.markdown();
     assert!(md.contains(">Garmin — Jean-Luc Picard</h1>"), "{md}");
     assert!(md.contains("**77.6 kg**"), "{md}");
     let chart =
@@ -181,7 +181,7 @@ async fn renders_every_document_then_renders_an_unchanged_store_the_same() {
     let activity_pages: Vec<String> = emitted
         .iter()
         .filter(|d| d.rows.iter().any(|r| r.kind == "Garmin Activity"))
-        .map(|d| join(&d.sections))
+        .map(|d| d.markdown())
         .collect();
     let run_chart = chart(time_series::activity_chart(SOURCE, "17010413001"));
     assert_eq!(

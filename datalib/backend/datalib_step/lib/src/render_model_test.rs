@@ -407,7 +407,6 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedDocument {
         text_hash_blake3: None,
         document_uuid: id.to_string(),
         source_id: SOURCE.into(),
-        upstream_cursor: None,
         render_unit_key: Some(id.to_string()),
         render_version: version,
         rows,

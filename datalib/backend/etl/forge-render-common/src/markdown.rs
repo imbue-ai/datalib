@@ -1,4 +1,4 @@
-//! A change request's one document: front matter, title, description,
+//! A change request's one document: its title, description,
 //! then its reviews, its general conversation and its inline threads.
 //! The description and each comment are markdown their authors wrote and
 //! go in as written, HTML included, each in a message wrapper and a
@@ -35,7 +35,7 @@ pub(crate) fn front(profile: &ForgeProfile, cr: &ChangeRequest) -> Front {
         .text_or_null(profile.to_ref_key, cr.to_ref.as_deref())
 }
 
-/// The document as sections: the frame (front matter, title, the part
+/// The document as sections: the frame (title, the part
 /// headings) unkeyed, and each message keyed by its uuid. Every image a
 /// body loads is named by its key in `blob_step`'s blob store, as the
 /// download listed it.
@@ -57,8 +57,6 @@ pub(crate) fn render(
     };
     let mut sections = Vec::new();
     let mut out = String::new();
-    out.push_str(&front(profile, cr).draw());
-
     let title_text = format!("{} ({}{})", cr.title, profile.number_sigil, cr.number);
     out.push_str(
         &Title {
@@ -355,9 +353,7 @@ pub(crate) mod tests {
     fn a_change_request_in_markup_renders_escaped() {
         let (cr, comment) = sample();
         let md = join(&render(&profile(), &cr, &[&comment], "gh/ingest"));
-        let (_, body) = md
-            .split_once("---\n\n")
-            .expect("front matter, then the body");
+        let body = md.as_str();
         let escaped = "&lt;script&gt;x&lt;/script&gt; &amp; co";
         assert!(!body.contains("<script>"), "{body}");
         assert!(

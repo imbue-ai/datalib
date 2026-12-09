@@ -151,7 +151,6 @@ mod tests {
         const EXPECTED: &str = r#"CREATE TABLE IF NOT EXISTS documents (
     document_uuid VARCHAR(96) NOT NULL,
     source_id VARCHAR(64) NOT NULL,
-    upstream_cursor VARCHAR(64),
     renderer_version VARCHAR(32),
     render_unit_key VARCHAR(256),
     text_hash_blake3 VARCHAR(64),
@@ -170,8 +169,8 @@ mod tests {
     /// Nothing on `documents` may be a per-run stamp: a re-render of an
     /// unchanged document must write an identical row, or doltlite sees
     /// a change and every consumer re-reads it. Nor may it copy what the
-    /// document's own grid row says, which it did on every document
-    /// until the six columns below went.
+    /// document's own grid row or the document's front says, which it did
+    /// on every document until the columns below went.
     #[test]
     fn documents_carries_no_stamp_and_no_copy_of_its_row() {
         let (_, cols) = super::documents::COLUMNS[0];
@@ -185,13 +184,13 @@ mod tests {
             "created_at",
             "modified_at",
             "item_count",
+            "upstream_cursor",
         ] {
             assert!(
                 !cols.contains(&gone),
                 "{gone} is back on documents: {cols:?}"
             );
         }
-        assert!(cols.contains(&"upstream_cursor"), "{cols:?}");
         assert!(cols.contains(&"render_unit_key"), "{cols:?}");
     }
 }
