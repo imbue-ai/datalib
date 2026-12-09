@@ -565,36 +565,84 @@ pub(crate) async fn require_raw_shape(raw_db: &Path, source_type: &str) -> Resul
     datalib_store_meta::require(raw_db, step.as_deref(), meta.as_ref(), &want)
 }
 
-/// Each commit a diff group pins holds the raw store in this build's
-/// shape, or the diff is refused before any provider reads it. The prepare
-/// pass migrates a store's head and never its history, so a commit made
-/// before an upgrade that changed the shape stays in the older one.
-pub(crate) async fn require_pinned_raw_shape(
-    raw_db: &Path,
+/// The raw tree a diff group reads, and the two commits it reads there.
+/// Both pinned commits hold this build's shape: the source's own tree, at
+/// the commits the config names. Otherwise a copy of the tree, made in a
+/// temporary directory that lives as long as this value, holding each
+/// pinned commit brought to this build's shape the way the prepare pass
+/// brings a head, since that pass never touches the commits before it.
+pub(crate) struct PinnedRaw {
+    pub tree: PathBuf,
+    pub from: String,
+    pub to: String,
+    _copy: Option<tempfile::TempDir>,
+}
+
+pub(crate) async fn pinned_raw(
+    tree: &Path,
     source_type: &str,
-    commits: [&str; 2],
-) -> Result<()> {
+    from: &str,
+    to: &str,
+    scratch_in: &Path,
+) -> Result<PinnedRaw> {
     let want = raw_shape(source_type).await?;
-    for commit in commits {
-        let reader = datalib_etl::doltlite_raw::open_reader(raw_db, Some(commit))
+    let db = entities_db(tree);
+    if shape_at(&db, from).await? == Some(want.clone()) && shape_at(&db, to).await? == Some(want) {
+        return Ok(PinnedRaw {
+            tree: tree.to_path_buf(),
+            from: from.to_string(),
+            to: to.to_string(),
+            _copy: None,
+        });
+    }
+    std::fs::create_dir_all(scratch_in)
+        .with_context(|| format!("make {}", scratch_in.display()))?;
+    let copy = tempfile::Builder::new()
+        .prefix(".pinned-")
+        .tempdir_in(scratch_in)
+        .context("a scratch directory for the pinned commits")?;
+    let scratch = copy.path().join("ingest");
+    copy_tree(tree, &scratch)?;
+    let mut migrated = Vec::new();
+    for commit in [from, to] {
+        datalib_etl::doltlite_raw::rewind_copy_to(&entities_db(&scratch), commit).await?;
+        crate::dispatch::migrate(source_type, &scratch)
+            .await
+            .with_context(|| format!("bring commit {commit} to this build's shape"))?;
+        let head = datalib_etl::doltlite_raw::head_commit_at_path(&entities_db(&scratch))
             .await?
-            .with_context(|| format!("{} holds no table at {commit}", raw_db.display()))?;
-        let meta = datalib_store_meta::read(reader.pool()).await;
-        reader.close().await;
-        let have = meta?.map(|m| m.shape());
-        anyhow::ensure!(
-            have.as_ref() == Some(&want),
-            "commit {commit} of {} holds the raw store in {} than this build reads: it \
-             was made before an upgrade, and an upgrade brings a store's latest commit \
-             to this build's shape, never its earlier ones. Compare two commits made \
-             since the upgrade",
-            raw_db.display(),
-            if have.is_some() {
-                "another shape"
-            } else {
-                "no recorded shape"
-            },
-        );
+            .with_context(|| format!("the copy at {commit} has no commit"))?;
+        migrated.push(head);
+    }
+    let [from, to] = <[String; 2]>::try_from(migrated).expect("two commits");
+    Ok(PinnedRaw {
+        tree: scratch,
+        from,
+        to,
+        _copy: Some(copy),
+    })
+}
+
+async fn shape_at(db: &Path, commit: &str) -> Result<Option<datalib_store_meta::Shape>> {
+    let reader = datalib_etl::doltlite_raw::open_reader(db, Some(commit))
+        .await?
+        .with_context(|| format!("{} holds no table at {commit}", db.display()))?;
+    let meta = datalib_store_meta::read(reader.pool()).await;
+    reader.close().await;
+    Ok(meta?.map(|m| m.shape()))
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    std::fs::create_dir_all(to).with_context(|| format!("make {}", to.display()))?;
+    for entry in std::fs::read_dir(from).with_context(|| format!("list {}", from.display()))? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target)
+                .with_context(|| format!("copy {}", entry.path().display()))?;
+        }
     }
     Ok(())
 }

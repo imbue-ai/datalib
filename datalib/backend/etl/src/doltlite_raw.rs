@@ -2874,6 +2874,29 @@ pub async fn collect_garbage(db_path: &Path) -> Result<bool> {
     Ok(true)
 }
 
+/// Put a copy of a raw store back at `commit`: its writer branch, its
+/// working set and `main` all name that commit, so the next writer's open
+/// climbs the ladders from the shape that commit holds. Only for a copy no
+/// one else reads: every reader of `main` would be moved back with it.
+pub async fn rewind_copy_to(db_path: &Path, commit: &str) -> Result<()> {
+    let pool = open_bare(db_path).await?;
+    let result = async {
+        sql!(
+            "etl.doltlite_raw.rewind_copy_to_commit",
+            "SELECT dolt_reset('--hard', ?)"
+        )
+        .query()
+        .bind(commit)
+        .execute(&pool)
+        .await
+        .context("dolt_reset --hard")?;
+        publish_to_main(&pool).await
+    }
+    .await;
+    pool.close().await;
+    result.with_context(|| format!("rewind {} to {commit}", db_path.display()))
+}
+
 /// The writer's open with no schema work: the lock, the working set
 /// discarded and a stranded seal published, and nothing else. For a
 /// caller that is not the store's owner and so knows neither its DDL nor
@@ -5937,6 +5960,52 @@ mod tests {
             "the id a fetch mints today"
         );
         pool.close().await;
+    }
+
+    /// A diff group compares two commits of a raw store, and one made
+    /// before an upgrade holds the older shape. A copy rewound to it climbs
+    /// this build's ladder on the next open, from that commit's rows.
+    #[tokio::test]
+    async fn a_copy_rewound_to_an_older_commit_climbs_the_ladder_from_it() {
+        let d = tempdir().unwrap();
+        let p = d.path().join("raw.doltlite_db");
+        let older = {
+            let pool = open_test(&p).await;
+            for sql in [
+                test_sql!(
+                    "INSERT INTO problems (problem_uuid, source_id, stage, severity, outcome, \
+                     reason, scope_kind, scope_key, sample, first_seen_at_utc, changed_at_utc) \
+                     VALUES ('p1', '', 'fetch', 'error', 'dropped', 'fetch_failed', 'entity', \
+                     'record:widgets:w9', 'HTTP 500', '2369-04-01', '2369-04-01')"
+                ),
+                test_sql!(
+                    "UPDATE _datalib_meta SET value = '3' WHERE key = 'shared_schema_version'"
+                ),
+            ] {
+                sql.query().execute(&pool).await.unwrap();
+            }
+            let older = commit_run(&pool, "an earlier build")
+                .await
+                .unwrap()
+                .unwrap();
+            pool.close().await;
+            older
+        };
+        open_test(&p).await.close().await;
+        let migrated = head_commit_at_path(&p).await.unwrap().unwrap();
+        assert_ne!(migrated, older, "the open climbed the ladder");
+
+        rewind_copy_to(&p, &older).await.unwrap();
+        assert_eq!(head_commit_at_path(&p).await.unwrap().unwrap(), older);
+        let pool = open_test(&p).await;
+        let keys: Vec<String> = test_sql!("SELECT scope_key FROM problems")
+            .query_scalar()
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+        assert_eq!(keys, ["widgets:w9"]);
+        assert_ne!(head_commit_at_path(&p).await.unwrap().unwrap(), older);
     }
 
     /// A store from before the shared ladder holds `problems` with

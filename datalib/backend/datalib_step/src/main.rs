@@ -882,21 +882,27 @@ async fn run_function(
         Function::RenderMarkdown if env.is_diff_group() => {
             let raw_rel = env.raw_store_rel()?;
             let (pair, params) = render_diff::split_params(params)?;
-            let planned = dispatch::plan(
-                env.diff_source_type()?,
-                planned_source::Phase::Render,
-                &env.group,
-                data_root.join(&raw_rel),
-                params,
-            )?;
-            let raw_db = datalib_etl::doltlite_raw::db_path_for(&planned.raw_path);
-            prepare::require_pinned_raw_shape(
-                &raw_db,
-                planned.source_type.as_str(),
-                [&pair.from, &pair.to],
+            let source_type = env.diff_source_type()?;
+            let pinned = prepare::pinned_raw(
+                &data_root.join(&raw_rel),
+                source_type,
+                &pair.from,
+                &pair.to,
+                &data_root.join(&env.step),
             )
             .await?;
-            render_diff::run(planned, &env, data_root, now, emitter, control, &pair).await
+            let pair = pair.reading_at(pinned.from.clone(), pinned.to.clone());
+            let planned = dispatch::plan(
+                source_type,
+                planned_source::Phase::Render,
+                &env.group,
+                pinned.tree.clone(),
+                params,
+            )?;
+            let res =
+                render_diff::run(planned, &env, data_root, now, emitter, control, &pair).await;
+            drop(pinned);
+            res
         }
         Function::RenderMarkdown => {
             let raw_rel = env.raw_store_rel()?;
