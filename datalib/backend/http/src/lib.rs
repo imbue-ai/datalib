@@ -46,6 +46,7 @@ pub mod lock;
 pub mod logging;
 pub mod loop_guard;
 pub mod manage;
+mod map_tiles;
 pub mod oauth_client;
 pub mod packages;
 pub mod plugins;
@@ -305,6 +306,8 @@ fn routes(state: AppState) -> Router {
             axum::routing::delete(remote_media::delete_allow),
         )
         .route("/api/remote_media/check", post(remote_media::check))
+        // The places map's basemap: one OpenStreetMap tile (map_tiles.rs).
+        .route("/api/map_tiles/{z}/{x}/{y}", get(map_tiles::get_tile))
         // Which keys a document names hold bytes (data.rs).
         .route("/api/data/held", post(data::post_held))
         // Component code, addressed by content. Flat across every

@@ -13,15 +13,18 @@ import { isBrowserClick } from "./chatLink";
 import {
   bboxTerm,
   clampView,
+  coarserPart,
   decodeState,
   encodeState,
   fillAlpha,
   fitCells,
   graticuleStep,
+  isDarkColor,
   panBy,
   placeTerm,
   shortCount,
   stillAnswers,
+  tilesInView,
   toScreen,
   unwrapped,
   viewBox,
@@ -79,6 +82,8 @@ them on screen, and get smaller as you zoom in; <b>Finer</b> and
 <b>Coarser</b> move that by a step.</p>
 <p>The search bar takes the search's grammar. Free text places its best
 matches, not every mention.</p>
+<p>The map underneath is OpenStreetMap's: the app fetches the tiles for
+what you look at from tile.openstreetmap.org and keeps them a week.</p>
 <p>Drag to pan, scroll or pinch to zoom, <b>Fit</b> to see everything.
 Hover a hexagon to see what is in it; double-click it to open the search
 narrowed to it (<code>place:&lt;cell&gt;</code>), with a modifier key in a
@@ -238,6 +243,7 @@ function draw() {
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   const [w, h] = size();
   g.clearRect(0, 0, w, h);
+  drawTiles(g, w, h);
   drawGraticule(g, w, h);
   const cells = answer.value?.cells ?? [];
   if (cells.length === 0) return;
@@ -281,6 +287,73 @@ function draw() {
     g.fillStyle = fg;
     g.fillText(label, cx, cy);
   }
+}
+
+// --- the basemap ----------------------------------------------------------
+/// The tiles this card has asked for, oldest use first; `null` is one the
+/// server could not give, not asked for again.
+const tiles = new Map<string, HTMLImageElement | null>();
+const MOST_TILES = 600;
+const TILE_COARSER = 4;
+let tileTimer: ReturnType<typeof setTimeout> | null = null;
+
+/// The tile if it has arrived, marked as just used; when `ask`, asked
+/// for if it has not been.
+function tile(z: number, x: number, y: number, ask: boolean): HTMLImageElement | null {
+  const key = `${z}/${x}/${y}`;
+  const got = tiles.get(key);
+  if (got !== undefined) {
+    tiles.delete(key);
+    tiles.set(key, got);
+    return got && got.complete && got.naturalWidth > 0 ? got : null;
+  }
+  if (!ask) return null;
+  const img = new Image();
+  img.decoding = "async";
+  img.onload = () => schedule();
+  img.onerror = () => tiles.set(key, null);
+  img.src = `/api/map_tiles/${key}`;
+  tiles.set(key, img);
+  while (tiles.size > MOST_TILES) tiles.delete(tiles.keys().next().value!);
+  return null;
+}
+
+/// Ask for the view's tiles once it has held still a moment, so a zoom
+/// through many levels fetches only where it stops.
+function askTiles() {
+  if (tileTimer) clearTimeout(tileTimer);
+  tileTimer = setTimeout(() => {
+    const [w, h] = size();
+    for (const t of tilesInView(view, w, h, window.devicePixelRatio || 1))
+      tile(t.z, t.x, t.y, true);
+  }, 150);
+}
+
+function drawTiles(g: CanvasRenderingContext2D, w: number, h: number) {
+  g.save();
+  g.fillStyle = css("--datalib-bg", dark.matches ? "#111" : "#fff");
+  g.filter = isDarkColor(String(g.fillStyle))
+    ? "invert(1) hue-rotate(180deg) brightness(0.75) contrast(0.85)"
+    : "saturate(0.6)";
+  for (const t of tilesInView(view, w, h, window.devicePixelRatio || 1)) {
+    // A hair over, so neighbours meet without a seam.
+    const size = t.size + 0.5;
+    const img = tile(t.z, t.x, t.y, false);
+    if (img) {
+      g.drawImage(img, t.sx, t.sy, size, size);
+      continue;
+    }
+    for (let up = 1; up <= Math.min(TILE_COARSER, t.z); up++) {
+      const c = coarserPart(t, up);
+      const coarse = tile(c.z, c.x, c.y, false);
+      if (coarse) {
+        g.drawImage(coarse, c.px, c.py, c.part, c.part, t.sx, t.sy, size, size);
+        break;
+      }
+    }
+  }
+  g.restore();
+  askTiles();
 }
 
 function drawGraticule(g: CanvasRenderingContext2D, w: number, h: number) {
@@ -512,7 +585,7 @@ onBeforeUnmount(() => {
   dark.removeEventListener("change", onScheme);
   inflight?.abort();
   if (frame) cancelAnimationFrame(frame);
-  for (const t of [debounce, fetchTimer, sampleTimer, saveTimer]) if (t) clearTimeout(t);
+  for (const t of [debounce, fetchTimer, sampleTimer, saveTimer, tileTimer]) if (t) clearTimeout(t);
 });
 </script>
 
@@ -573,6 +646,13 @@ onBeforeUnmount(() => {
         <p>Nothing this search holds has a location here.</p>
       </div>
       <div v-if="loadError" class="places-empty places-error">{{ loadError }}</div>
+      <div class="places-attribution">
+        ©
+        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener"
+          >OpenStreetMap</a
+        >
+        contributors
+      </div>
     </div>
   </div>
 </template>
@@ -684,6 +764,18 @@ onBeforeUnmount(() => {
   padding: 24px;
   text-align: center;
   pointer-events: none;
+}
+.places-attribution {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  padding: 1px 6px;
+  font-size: 11px;
+  color: var(--datalib-muted, inherit);
+  background: color-mix(in srgb, var(--datalib-bg, #fff) 80%, transparent);
+}
+.places-attribution a {
+  color: inherit;
 }
 .places-error {
   color: var(--datalib-log-error, inherit);

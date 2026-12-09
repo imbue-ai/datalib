@@ -3,10 +3,13 @@ import type { CellsResponse } from "@/api";
 import {
   bboxTerm,
   boxAreaKm2,
+  coarserPart,
   decodeState,
   encodeState,
+  isDarkColor,
   project,
   stillAnswers,
+  tilesInView,
   toLngLat,
   toScreen,
   unproject,
@@ -73,5 +76,53 @@ describe("places map", () => {
     const st = { q: "source:photos", view: { lat: 37.8, lng: -122.4, zoom: 12.5 }, detail: -1 };
     expect(decodeState(encodeState(st))).toEqual(st);
     expect(decodeState("detail=9").detail).toBe(3);
+  });
+
+  /// The tiles laid out cover the whole screen, each where the projection
+  /// puts its corner, and wrap across the antimeridian.
+  it("lays tiles over the screen where the projection puts them", () => {
+    const v = { lng: 179.9, lat: 0, zoom: 3.4 };
+    const tiles = tilesInView(v, 800, 600);
+    expect(tiles.every((t) => t.z === 3)).toBe(true);
+    for (const [x, y] of [
+      [0, 0],
+      [799, 599],
+      [400, 300],
+    ]) {
+      expect(
+        tiles.some((t) => x >= t.sx && x < t.sx + t.size && y >= t.sy && y < t.sy + t.size),
+      ).toBe(true);
+    }
+    for (const t of tiles) {
+      expect(t.x).toBeGreaterThanOrEqual(0);
+      expect(t.x).toBeLessThan(8);
+      // A tile's top-left corner is where its west edge and north edge are.
+      const west = (t.x / 8) * 360 - 180;
+      const [, north] = unproject(0, t.y * 256, 3);
+      const [sx, sy] = toScreen(v, 800, 600, west, north);
+      const off = (((sx - t.sx) % (256 * 2 ** 3.4)) + 256 * 2 ** 3.4) % (256 * 2 ** 3.4);
+      expect(Math.min(off, 256 * 2 ** 3.4 - off)).toBeCloseTo(0, 6);
+      expect(sy).toBeCloseTo(t.sy, 6);
+    }
+    expect(tilesInView({ lng: 0, lat: 0, zoom: 3.4 }, 800, 600, 2)[0].z).toBe(4);
+    expect(tilesInView({ lng: 0, lat: 0, zoom: 21 }, 800, 600)[0].z).toBe(19);
+  });
+
+  it("finds a finer tile's square in a coarser one", () => {
+    expect(coarserPart({ z: 5, x: 13, y: 6 }, 2)).toEqual({
+      z: 3,
+      x: 3,
+      y: 1,
+      px: 64,
+      py: 128,
+      part: 64,
+    });
+  });
+
+  it("tells a dark background from a light one", () => {
+    expect(isDarkColor("#111111")).toBe(true);
+    expect(isDarkColor("#ffffff")).toBe(false);
+    expect(isDarkColor("rgba(20, 22, 30, 1)")).toBe(true);
+    expect(isDarkColor("rgb(240, 240, 240)")).toBe(false);
   });
 });

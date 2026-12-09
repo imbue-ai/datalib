@@ -58,6 +58,7 @@ rust_library(
         "src/manage/spend.rs",
         "src/manage/status.rs",
         "src/manage/summary.rs",
+        "src/map_tiles.rs",
         "src/oauth_client.rs",
         "src/packages.rs",
         "src/plugins.rs",

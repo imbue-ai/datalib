@@ -67,6 +67,10 @@ pub const REMOTE_MEDIA_DB: &str = "remote_media.doltlite_db";
 /// What the server's retired remote-media proxy kept: one file per URL it
 /// fetched, named by its sha256. Nothing writes it; a download reads it.
 pub const REMOTE_MEDIA_DIR: &str = "remote_media";
+/// The map tiles the places map drew, as OpenStreetMap served them:
+/// `<z>/<x>/<y>.png`. The server fetches one again once its copy is a
+/// week old.
+pub const MAP_TILES_DIR: &str = "map_tiles";
 /// The run store's own directory, relative to `system/`: the store and
 /// the WAL SQLite keeps beside it are then one tree to whatever
 /// measures disk, and one watch to whatever watches it.
@@ -175,6 +179,10 @@ pub fn remote_media_db(data_root: &Path) -> PathBuf {
 
 pub fn remote_media_dir(data_root: &Path) -> PathBuf {
     system_dir(data_root).join(REMOTE_MEDIA_DIR)
+}
+
+pub fn map_tiles_dir(data_root: &Path) -> PathBuf {
+    system_dir(data_root).join(MAP_TILES_DIR)
 }
 
 pub fn library_id_file(data_root: &Path) -> PathBuf {

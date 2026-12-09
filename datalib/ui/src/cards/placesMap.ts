@@ -169,6 +169,70 @@ export function graticuleStep(zoom: number, minPx = 90): number {
   return pick;
 }
 
+/// The finest zoom OpenStreetMap's tiles come in (`http/src/map_tiles.rs`).
+export const MAX_TILE_ZOOM = 19;
+
+/// A basemap tile and where it goes: `z/x/y` as the tile server names it
+/// (`x` wrapped into the world), at (sx, sy) on screen, `size` pixels
+/// square.
+export type PlacedTile = { z: number; x: number; y: number; sx: number; sy: number; size: number };
+
+/// The tiles that cover a `w`×`h` map at `v`, at the tile zoom nearest
+/// the view's, sharpened by `dpr` so a high-density screen gets tiles
+/// drawn at no more than their own size.
+export function tilesInView(v: View, w: number, h: number, dpr = 1): PlacedTile[] {
+  const z = Math.max(0, Math.min(MAX_TILE_ZOOM, Math.round(v.zoom + Math.log2(dpr))));
+  const n = 2 ** z;
+  const size = TILE * 2 ** (v.zoom - z);
+  const [cx, cy] = project(v.lng, v.lat, v.zoom);
+  const left = cx - w / 2;
+  const top = cy - h / 2;
+  const out: PlacedTile[] = [];
+  for (let ty = Math.max(0, Math.floor(top / size)); ty < n && ty * size < top + h; ty++) {
+    for (let tx = Math.floor(left / size); tx * size < left + w; tx++) {
+      out.push({
+        z,
+        x: ((tx % n) + n) % n,
+        y: ty,
+        sx: tx * size - left,
+        sy: ty * size - top,
+        size,
+      });
+    }
+  }
+  return out;
+}
+
+/// Where a tile `up` zooms coarser holds `t`'s square: the coarser
+/// tile's numbers and the part of it, in its own pixels, to draw. What
+/// the map shows while a finer tile is still on its way.
+export function coarserPart(
+  t: { z: number; x: number; y: number },
+  up: number,
+): { z: number; x: number; y: number; px: number; py: number; part: number } {
+  const k = 2 ** up;
+  const part = TILE / k;
+  return {
+    z: t.z - up,
+    x: Math.floor(t.x / k),
+    y: Math.floor(t.y / k),
+    px: (t.x % k) * part,
+    py: (t.y % k) * part,
+    part,
+  };
+}
+
+/// Whether a colour as a canvas spells it back (`#rrggbb` or
+/// `rgba(r, g, b, a)`) is dark, so the basemap is drawn inverted under it.
+export function isDarkColor(c: string): boolean {
+  const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(c);
+  const rgb = /^rgba?\((\d+),\s*(\d+),\s*(\d+)/i.exec(c);
+  const m = hex ?? rgb;
+  if (!m) return false;
+  const [r, g, b] = m.slice(1, 4).map((v) => (hex ? parseInt(v, 16) : Number(v)));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128;
+}
+
 /// `q` and one more term, as the search bar reads them.
 export function withTerm(q: string, term: string): string {
   const base = q.trim();

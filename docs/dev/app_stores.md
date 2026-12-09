@@ -87,6 +87,10 @@
                                                   proxy fetched
 <data_root>/system/remote_media/<sha256>          the bytes that proxy kept, read by a
                                                   source's download; on most roots absent
+<data_root>/system/map_tiles/<z>/<x>/<y>.png      the OpenStreetMap tiles the places map
+                                                  drew, fetched by `datalib-http` and
+                                                  fetched again once a week old; not a
+                                                  store, and safe to delete
 <data_root>/system/runs/runs.sqlite               every run's step states, log lines and
                                                   metrics, plus the app server's own log;
                                                   every process — runner, step attempt,

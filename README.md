@@ -137,7 +137,9 @@ search model, its CUDA module on a Linux machine with an NVIDIA GPU, and (for
 the command-line install) the Node runtime that latchkey runs on. A sign-in
 that opens a browser also loads that service's pages, and may first download
 the browser. A package you add is fetched from the URL you gave it, and runs
-as you. The one exception is opt-in: a source you set to embed on Modal sends
+as you. The Places map draws OpenStreetMap under your data, so opening it
+fetches the map tiles for the area you look at from tile.openstreetmap.org,
+which learns that area and your address. The one exception is opt-in: a source you set to embed on Modal sends
 its text to your own Modal account, to be embedded there
 ([what leaves the machine for Modal](docs/dev/security_posture.md#what-leaves-the-machine-for-modal)).
 
