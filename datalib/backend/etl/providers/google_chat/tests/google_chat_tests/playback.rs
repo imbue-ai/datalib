@@ -217,18 +217,21 @@ async fn a_later_sync_reads_what_is_new_and_the_changes_from_the_feed() {
 async fn a_feed_out_of_reach_is_read_as_messages_instead() {
     let d = tempfile::tempdir().unwrap();
     let store = d.path().join("store");
-    let recent = 29 * 24 * 60;
+    // The deleted message is older than the space's newest, which a
+    // re-read reads whatever its window.
+    let (recent, newer) = (29 * 24 * 60, 30 * 24 * 60 + 720);
     let mut w = World::before();
     let bridge = w.value["messages"][BRIDGE].as_array_mut().unwrap();
     bridge.push(message(BRIDGE, recent, RIKER, "Shields up."));
-    w.value["spaces"][0]["lastActiveTime"] = json!(stamp(at(recent)));
+    bridge.push(message(BRIDGE, newer, TROI, "Red alert."));
+    w.value["spaces"][0]["lastActiveTime"] = json!(stamp(at(newer)));
     run(&store, &w.tape(d.path(), "before"), world::now()).await;
     assert!(payload(&store, "messages", &key(BRIDGE, recent))
         .await
         .is_some());
 
     let bridge = w.value["messages"][BRIDGE].as_array_mut().unwrap();
-    bridge.pop();
+    bridge.retain(|m| m["text"] != "Shields up.");
     let tape = w.tape(d.path(), "month");
     let month = datalib_time::parse_with_assumed_utc("2364-07-01T00:00:00Z").unwrap();
     let s = run(&store, &tape, month).await;
