@@ -127,8 +127,8 @@ impl Index {
     pub async fn indexed(&self, source_id: &str) -> Result<BTreeMap<String, IndexKey>> {
         let rows: Vec<(String, String, u32)> = sql!(
             "search_index.store.list_documents_of_source",
-            "SELECT document_uuid, text_hash_blake3, text_version FROM search_documents \
-              WHERE source_id = ?"
+            "SELECT document_uuid, text_hash_blake3, text_version \
+             FROM search_documents INDEXED BY search_documents_by_source WHERE source_id = ?"
         )
         .query_as()
         .bind(source_id)

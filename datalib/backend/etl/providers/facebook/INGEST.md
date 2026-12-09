@@ -157,7 +157,8 @@ is stamped the first time it lands and left alone after, and a chunk
 read again with the same bytes keeps its `ingested_files` stamp. A
 `uri` with no file is tried again every run, and the same warning
 recorded again changes nothing either. Reading an unchanged export
-again commits nothing (`reading_an_unchanged_export_again_commits_nothing`).
+again commits only the run's `sync_runs` row
+(`reading_an_unchanged_export_again_commits_only_its_run`).
 
 An edge follows its record. In the transaction that prunes the records,
 a deleted record's edges go, and so do those of a record read this run,

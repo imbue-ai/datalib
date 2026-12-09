@@ -99,7 +99,10 @@ async fn run_unboxed(
     };
     let (ran, end) = datalib_etl::run_problems::noting_run_end(datalib_etl_web::retry::scope(
         guard.clone(),
-        datalib_etl::download_metrics::scope(metrics.clone(), body),
+        datalib_etl::download_metrics::scope(
+            metrics.clone(),
+            datalib_etl::download_run::scope(planned.params.clone(), body),
+        ),
     ))
     .await;
     // A source that stopped answering ends the run however the processor

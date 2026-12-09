@@ -487,7 +487,7 @@ async fn load_render_units(
     let irows = sql!(
         "signal_render.list_messages_of_chats",
         "SELECT id, chat_id, author_id, date_sent, json(payload) AS payload
-           FROM chat_items
+           FROM chat_items INDEXED BY chat_items_by_chat
           WHERE chat_id IN (SELECT value FROM json_each(?))
           ORDER BY chat_id, date_sent"
     )
@@ -499,8 +499,8 @@ async fn load_render_units(
     let edges: HashMap<String, String> = sql!(
         "signal_render.list_attachments_of_chats",
         "SELECT a.id, a.name
-           FROM chat_item_attachments a
-           JOIN chat_items i ON i.id = a.owner_id
+           FROM chat_item_attachments a INDEXED BY chat_item_attachments_by_owner_id
+           JOIN chat_items i INDEXED BY chat_items_by_chat ON i.id = a.owner_id
           WHERE i.chat_id IN (SELECT value FROM json_each(?))"
     )
     .query_as()
@@ -790,7 +790,10 @@ mod load_tests {
             .connect_with(SqliteConnectOptions::from_str("sqlite::memory:").unwrap())
             .await
             .unwrap();
-        for ddl in [ChatItemRow::ddl(), ChatItemAttachmentRow::ddl()] {
+        let ddl = [ChatItemRow::ddl(), CHAT_ITEMS_BY_CHAT_INDEX_DDL.to_string()]
+            .into_iter()
+            .chain(ChatItemAttachmentRow::all_ddl());
+        for ddl in ddl {
             Sql::dynamic(test_sql_id!(), ddl)
                 .query()
                 .execute(&pool)

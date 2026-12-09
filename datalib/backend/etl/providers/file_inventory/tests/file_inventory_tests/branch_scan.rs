@@ -166,12 +166,13 @@ async fn rescanning_an_existing_branch_reuses_it() {
     );
 }
 
-/// Scanning an unchanged tree again changes nothing in the store, its
-/// sidecars included. The scan stamps from the wall clock, so two scans
-/// are two nows; a commit here means a stamp the store mints moved, and
-/// the store grows on every sync.
+/// Scanning an unchanged tree again changes nothing in the store but
+/// its own `sync_runs` row, its sidecars included. The scan stamps from
+/// the wall clock, so two scans are two nows; any other table changed
+/// here means a stamp the store mints moved, and the store grows on
+/// every sync.
 #[tokio::test]
-async fn rescanning_an_unchanged_tree_commits_nothing() {
+async fn rescanning_an_unchanged_tree_commits_only_its_run() {
     let tmp = tempfile::tempdir().unwrap();
     let db_path = tmp.path().join("scans.doltlite_db");
     let cache = FingerprintCache::open(&tmp.path().join("fingerprints.sqlite"))
@@ -183,10 +184,19 @@ async fn rescanning_an_unchanged_tree_commits_nothing() {
 
     let first = scan_and_commit(&db_path, &root, "s", None, &cache).await;
     let second = scan_and_commit(&db_path, &root, "s", None, &cache).await;
-    assert!(first.is_some());
+    let db = RawDb::open(&db_path).await.unwrap();
+    let changed = datalib_etl::doltlite_raw::tables_changed(
+        db.pool(),
+        &first.expect("the first scan commits"),
+        &second.expect("the second scan commits its run's row"),
+    )
+    .await
+    .unwrap();
+    db.close().await;
     assert_eq!(
-        second, None,
-        "scanning an unchanged tree again changes nothing in the store"
+        changed,
+        ["sync_runs"],
+        "scanning an unchanged tree again changes nothing in the store but its run's row"
     );
 }
 

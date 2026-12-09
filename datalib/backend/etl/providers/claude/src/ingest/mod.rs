@@ -31,7 +31,6 @@ use chrono::{DateTime, Utc};
 use datalib_etl::bulk::bulk_upsert_in_tx;
 use datalib_etl::doltlite_raw::{self as dr, WirePayload};
 use datalib_etl::download_problems::{ignored_beside, DownloadProblem, RunProblem};
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::progress::RunBar;
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::stop::StopFlag;
@@ -40,7 +39,7 @@ use datalib_etl_web::http::LatchkeySettings;
 use datalib_etl_web::owed::{self, Fetcher, Held, Listed, Loop};
 use datalib_time::IsoOffsetTimestamp;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use tokio::time::sleep;
 use tracing::{info, info_span, instrument, warn, Instrument};
 
@@ -242,15 +241,6 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
 
 async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
     let db = opts.db.clone();
-    let run_config = json!({
-        "refetch_newest_conversations": opts.refetch_newest_conversations,
-        "max_conversations_per_run": opts.max_conversations_per_run,
-        "since": opts.since,
-        "conv_uuids": opts.conv_uuids,
-        "cowork": opts.cowork,
-        "cowork_session_ids": opts.cowork_session_ids,
-    });
-    let run = DownloadRun::start(&found, db.pool(), &run_config).await?;
     let client = ClaudeClient::with_latchkey(opts.latchkey.clone());
     let now = found.now().clone();
     // Nothing is known before the org listing returns, so the bar
@@ -286,7 +276,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
         .counts
         .forbidden_retry_recoveries
         .load(Ordering::Relaxed) as u64;
-    run.summarize(&summary);
+    found.summarize_run(&summary);
     result?;
     Ok(summary)
 }
@@ -1667,6 +1657,7 @@ fn updated_at_in_scope(updated_at: Option<&str>, since: Option<&DateTime<Utc>>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     use datalib_sql::test_sql;
     /// A 403 from claude.ai reads as "expired key" but is equally the

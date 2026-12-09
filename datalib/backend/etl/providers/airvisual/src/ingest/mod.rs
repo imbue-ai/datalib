@@ -796,9 +796,10 @@ mod tests {
     }
 
     /// The fixture pipeline asserts an unchanged run reads nothing
-    /// downstream, which holds only if an unchanged run writes nothing.
+    /// downstream, which holds only if an unchanged run writes nothing
+    /// but its own `sync_runs` row.
     #[tokio::test]
-    async fn an_unchanged_run_leaves_the_working_set_clean() {
+    async fn an_unchanged_run_writes_only_its_run() {
         let e = env().await;
         std::fs::write(
             e.root.join(LATEST_JSON),
@@ -817,12 +818,19 @@ mod tests {
         fetch(opts(&e, vec![device(&e.root, None, None)]))
             .await
             .unwrap();
-        let dirty: i64 = test_sql!("SELECT COUNT(*) FROM dolt_status")
-            .query_scalar()
-            .fetch_one(e.db.pool())
-            .await
-            .unwrap();
-        assert_eq!(dirty, 0, "a second identical run must not touch the store");
+        let dirty: Vec<String> = test_sql!(
+            "SELECT DISTINCT table_name FROM dolt_status \
+                 WHERE table_name != 'sqlite_sequence' ORDER BY 1"
+        )
+        .query_scalar()
+        .fetch_all(e.db.pool())
+        .await
+        .unwrap();
+        assert_eq!(
+            dirty,
+            ["sync_runs"],
+            "a second identical run must touch nothing but its run's row"
+        );
         e.db.close().await;
     }
 

@@ -25,7 +25,6 @@ use chrono::DateTime;
 use datalib_etl::account;
 use datalib_etl::doltlite_raw as dr;
 use datalib_etl::download_problems::{ignored_beside, DownloadProblem};
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::stop::StopFlag;
 use datalib_etl::upstream::Upstream;
@@ -33,7 +32,7 @@ use datalib_etl_web::http::LatchkeySettings;
 use datalib_etl_web::owed::{self, Fetcher, Listed, Loop};
 use datalib_time::IsoOffsetTimestamp;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use tokio::time::sleep;
 use tracing::{info, info_span, instrument, Instrument};
 
@@ -179,16 +178,7 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
 
 async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
     let db = opts.db.clone();
-    let run_config = json!({
-        "max_listing_pages": opts.max_listing_pages,
-        "max_conversations_per_run": opts.max_conversations_per_run,
-        "refetch_newest_conversations": opts.refetch_newest_conversations,
-        "since": opts.since,
-        "conv_uuids": opts.conv_uuids,
-        "export": opts.export,
-    });
     let export = opts.export.as_deref().map(ExportFiles::open).transpose()?;
-    let run = DownloadRun::start(&found, db.pool(), &run_config).await?;
     let held = account::load(db.pool()).await?;
     let client = ChatGPTClient::with_latchkey(opts.latchkey.clone())
         .holding_account(held.map(|(id, _)| id))
@@ -210,7 +200,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
     summary.new_blobs = ctx.counts.new_blobs.load(Ordering::Relaxed);
     summary.skipped_blobs = ctx.counts.skipped_blobs.load(Ordering::Relaxed);
     summary.blobs_from_export = ctx.counts.blobs_from_export.load(Ordering::Relaxed);
-    run.summarize(&summary);
+    found.summarize_run(&summary);
     result?;
     Ok(summary)
 }

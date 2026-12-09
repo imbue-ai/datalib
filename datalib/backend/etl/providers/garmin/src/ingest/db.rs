@@ -299,21 +299,19 @@ impl RawDb {
     /// no longer asks for them, so no run will fetch them and clear the
     /// row. Returns how many went.
     pub async fn delete_daily_problems_outside(&self, since: &str, end: &str) -> Result<u64> {
-        let done = sql!(
-            "garmin.delete_daily_problems_outside_range",
-            "DELETE FROM problems WHERE scope_kind = ? AND stage = ? \
-             AND scope_key LIKE 'garmin_daily:%' \
-             AND substr(scope_key, instr(scope_key, '#') + 1) NOT BETWEEN ? AND ?"
-        )
-        .query()
-        .bind(datalib_problems::ScopeKind::Entity.as_str())
-        .bind(datalib_problems::Stage::Fetch.as_str())
-        .bind(since)
-        .bind(end)
-        .execute(self.pool())
-        .await
-        .context("delete failed garmin_daily days outside the window")?;
-        Ok(done.rows_affected())
+        use datalib_etl::download_problems::{delete_record_problems, ids_with_fetch_problems};
+        let mut conn = self.pool().acquire().await?;
+        let outside: Vec<String> = ids_with_fetch_problems(&mut conn, "garmin_daily")
+            .await?
+            .into_iter()
+            .filter(|id| {
+                let day = id.rsplit_once('#').map_or(id.as_str(), |(_, day)| day);
+                !(since..=end).contains(&day)
+            })
+            .collect();
+        delete_record_problems(&mut conn, "garmin_daily", &outside)
+            .await
+            .context("delete failed garmin_daily days outside the window")
     }
 
     /// The value kept under `name` in `garmin_kept_values`, if one is.

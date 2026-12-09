@@ -244,8 +244,8 @@ impl Held {
 
 const DOCUMENTS_OF_SOURCE: Sql = sql!(
     "search_index.read.list_documents_of_source",
-    "SELECT document_uuid, text_hash_blake3, text_version FROM search_documents \
-      WHERE source_id = ?"
+    "SELECT document_uuid, text_hash_blake3, text_version \
+     FROM search_documents INDEXED BY search_documents_by_source WHERE source_id = ?"
 );
 
 /// What [`Reader::coverage_of`] reads: one source's documents, or every

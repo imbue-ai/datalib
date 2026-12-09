@@ -18,7 +18,6 @@ pub mod schema_raw;
 
 use anyhow::Result;
 use chrono::NaiveDate;
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::raw_store::{Batch, Sealer};
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::upstream::Upstream;
@@ -28,7 +27,7 @@ use datalib_etl_web::http::LatchkeySettings;
 use datalib_etl_web::run_ended::{self, RunEnded};
 use datalib_time::{IsoOffsetTimestamp, TimeBound};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 pub use api::BabyConnectError;
 pub use db::{db_path_for, RawDb};
@@ -274,11 +273,6 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
 
 async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
     let db = opts.db.clone();
-    let run_config = json!({
-        "since": opts.sync.since,
-        "until": opts.sync.until,
-    });
-    let run = DownloadRun::start(&found, db.pool(), &run_config).await?;
     let now = found.now().clone();
     let today = days::day(&now.to_rfc3339()).expect("an RFC 3339 stamp starts with its day");
     let mut ctx = Ctx {
@@ -293,7 +287,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
     let result = run_ended::record_run_ended(result, "Baby Connect", s.days > 0, &found);
     s.requests = ctx.requests;
     let result = ctx.writes.finish_or_roll_back(result).await;
-    run.summarize(&s);
+    found.summarize_run(&s);
     result.map(|()| s)
 }
 

@@ -68,6 +68,21 @@ impl Harness {
         Ok(head)
     }
 
+    /// The tables changed since `before`. A scan that found nothing new
+    /// changes its own `sync_runs` row alone.
+    async fn changed_since(&self, before: &Option<String>) -> Result<Vec<String>> {
+        let db = self.db().await;
+        let after = datalib_etl::doltlite_raw::head_commit(db.pool()).await?;
+        let changed = datalib_etl::doltlite_raw::tables_changed(
+            db.pool(),
+            before.as_deref().expect("a commit before"),
+            after.as_deref().expect("a commit after"),
+        )
+        .await?;
+        db.close().await;
+        Ok(changed)
+    }
+
     async fn scan(&self) -> Result<ingest::FetchSummary> {
         self.scan_at(NOW).await
     }
@@ -135,15 +150,16 @@ impl Harness {
 }
 
 /// Scanning an unchanged tree again, five minutes later, changes
-/// nothing in the store, its sidecars included. Under one `now` a
-/// re-stamped sidecar would hide — the same stamp is written twice — so
-/// the second scan gets a later one. A commit here means a stamp moved:
+/// nothing in the store but its own `sync_runs` row, its sidecars
+/// included. Under one `now` a re-stamped sidecar would hide — the same
+/// stamp is written twice — so the second scan gets a later one. Any
+/// other table changed here means a stamp moved:
 /// the store grows on every sync, and a stamp in a content table sends
 /// render, which diffs these tables to decide what to re-convert, back
 /// over every document. The corrupt fixture stays: a problem recorded
 /// again unchanged changes nothing either.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_second_scan_of_an_unchanged_tree_commits_nothing() -> Result<()> {
+async fn a_second_scan_of_an_unchanged_tree_commits_only_its_run() -> Result<()> {
     let h = Harness::new();
     h.scan().await?;
     let db = h.db().await;
@@ -151,13 +167,10 @@ async fn a_second_scan_of_an_unchanged_tree_commits_nothing() -> Result<()> {
     db.close().await;
 
     h.scan_at("2364-04-13T08:50:00-07:00").await?;
-    let db = h.db().await;
-    let second = datalib_etl::doltlite_raw::head_commit(db.pool()).await?;
-    db.close().await;
-    assert!(first.is_some());
     assert_eq!(
-        second, first,
-        "scanning an unchanged tree again changes nothing in the store"
+        h.changed_since(&first).await?,
+        ["sync_runs"],
+        "scanning an unchanged tree again changes nothing in the store but its run's row"
     );
     Ok(())
 }
@@ -815,7 +828,11 @@ async fn a_file_over_max_bytes_says_so_until_it_is_read() -> Result<()> {
 
     let before = h.head().await?;
     h.scan_with(NOW, Some(1900)).await?;
-    assert_eq!(h.head().await?, before, "a standing row commits nothing");
+    assert_eq!(
+        h.changed_since(&before).await?,
+        ["sync_runs"],
+        "a standing row commits nothing"
+    );
 
     h.scan_with(NOW, None).await?;
     assert_eq!(problem_row(&h, OVER).await?, None, "the limit rose");
@@ -869,7 +886,11 @@ async fn documents_that_never_render_are_one_warning_with_a_count() -> Result<()
 
     let before = h.head().await?;
     h.scan().await?;
-    assert_eq!(h.head().await?, before, "a standing row commits nothing");
+    assert_eq!(
+        h.changed_since(&before).await?,
+        ["sync_runs"],
+        "a standing row commits nothing"
+    );
 
     std::fs::remove_file(h.root.join("holodeck/scanned_blueprint_retitled.pdf"))?;
     h.scan().await?;

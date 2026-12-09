@@ -25,7 +25,7 @@ use datalib_etl_forge_ingest_common::{
 use datalib_etl_web::http::{default_retryability, HttpService, LatchkeySettings};
 use datalib_time::IsoOffsetTimestamp;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
 pub use datalib_etl_forge_ingest_common::PER_PAGE;
@@ -307,13 +307,6 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
         default_retryability,
         opts.latchkey.clone(),
     );
-    let run_config = json!({
-        "scopes": opts.scopes,
-        "refresh_window_days": opts.refresh_window_days,
-        "max_mrs": opts.max_mrs,
-        "targets": opts.targets,
-        "full_sync": opts.full_sync,
-    });
     sync(
         &Gitlab {
             db: &opts.db,
@@ -331,7 +324,6 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
             sleep_between: opts.sleep_between,
             progress: &opts.progress,
             sealer: opts.sealer.as_ref(),
-            run_config,
         },
     )
     .await

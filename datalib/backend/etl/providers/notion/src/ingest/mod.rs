@@ -28,7 +28,6 @@ use std::sync::Mutex;
 
 use anyhow::Result;
 use datalib_etl::download_problems::{DownloadProblem, RunProblem};
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::progress::RunBar;
 use datalib_etl::raw_store::Sealer;
 use datalib_etl::run_problems::{self, RunProblems};
@@ -37,7 +36,6 @@ use datalib_etl::upstream::Upstream;
 use datalib_etl_web::http::LatchkeySettings;
 use datalib_etl_web::owed::{self, Fetcher, Listed, Loop};
 use serde::Serialize;
-use serde_json::json;
 
 pub use db::{db_path_for, RawDb};
 pub use official::{NotionOfficialClient, NotionOfficialError};
@@ -669,14 +667,6 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
 
 async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
     let db = opts.db.clone();
-    let run_config = json!({
-        "roots": opts.subtree_pages,
-        "max_pages": opts.max_pages,
-        "page": opts.page,
-        "full_sync": opts.full_sync,
-        "refresh_window_days": opts.refresh_window_days,
-    });
-    let run = DownloadRun::start(&found, db.pool(), &run_config).await?;
     let client = NotionOfficialClient::with_latchkey(opts.latchkey.clone());
     let ctx = Ctx {
         client: &client,
@@ -722,7 +712,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
             s.failed_pages
         ));
     }
-    run.summarize(&s);
+    found.summarize_run(&s);
     result?;
     Ok(s)
 }

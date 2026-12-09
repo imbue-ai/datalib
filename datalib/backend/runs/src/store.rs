@@ -2196,7 +2196,8 @@ async fn prune_invocations(pool: &SqlitePool, retention: Retention) -> Result<()
         // (`datalib_sql_work::judge::BY_DESIGN`).
         "DELETE FROM invocations /* walks by design */ \
          WHERE finished_at_utc IS NOT NULL AND invocation_id NOT IN ( \
-           SELECT q.invocation_id FROM invocation_requests q WHERE q.request_id IN ( \
+           SELECT q.invocation_id FROM invocation_requests q \
+             INDEXED BY invocation_requests_by_request WHERE q.request_id IN ( \
              SELECT k.request_id FROM invocation_requests k \
                JOIN invocations i ON i.invocation_id = k.invocation_id \
              GROUP BY k.request_id ORDER BY MAX(i.started_at_utc) DESC LIMIT ?)) \
@@ -2310,7 +2311,7 @@ async fn prune_unowned(pool: &SqlitePool, retention: Retention) -> Result<(), sq
     // (`datalib_sql_work::judge::BY_DESIGN`).
     sql!(
         "runs.delete_old_unowned_log",
-        "DELETE FROM log /* walks by design */ \
+        "DELETE FROM log INDEXED BY log_by_invocation /* walks by design */ \
          WHERE run_id IS NULL AND invocation_id IS NULL AND ts_utc < ?"
     )
     .query()
@@ -2319,9 +2320,10 @@ async fn prune_unowned(pool: &SqlitePool, retention: Retention) -> Result<(), sq
     .await?;
     sql!(
         "runs.delete_excess_unowned_log",
-        "DELETE FROM log /* walks by design */ \
+        "DELETE FROM log INDEXED BY log_by_invocation /* walks by design */ \
          WHERE run_id IS NULL AND invocation_id IS NULL AND seq < \
-         (SELECT seq FROM log WHERE run_id IS NULL AND invocation_id IS NULL \
+         (SELECT seq FROM log INDEXED BY log_by_invocation \
+          WHERE run_id IS NULL AND invocation_id IS NULL \
           ORDER BY seq DESC LIMIT 1 OFFSET ?)"
     )
     .query()
@@ -2330,7 +2332,8 @@ async fn prune_unowned(pool: &SqlitePool, retention: Retention) -> Result<(), sq
     .await?;
     sql!(
         "runs.delete_old_unowned_processes",
-        "DELETE FROM processes WHERE run_id IS NULL AND invocation_id IS NULL \
+        "DELETE FROM processes INDEXED BY processes_by_invocation \
+         WHERE run_id IS NULL AND invocation_id IS NULL \
          AND started_at_utc < ? AND process_id NOT IN (SELECT process_id FROM log)"
     )
     .query()

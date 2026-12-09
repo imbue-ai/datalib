@@ -457,7 +457,7 @@ async fn fetch_once(snapshot_root: &Path, store: &Path, cache: &Path) -> Result<
 }
 
 /// One fetch and its closing commit: HEAD after it, or `None` when the
-/// run changed nothing.
+/// run changed nothing but its own `sync_runs` row.
 async fn fetch_with(
     snapshot_root: &Path,
     store: &Path,
@@ -491,8 +491,13 @@ async fn fetch_summary(
     // The CAS beside it is plain SQLite and commits as it writes.
     datalib_etl::doltlite_raw::commit_run(db.pool(), "test download").await?;
     let after = head(db.pool()).await;
+    // Every run commits its own `sync_runs` row; it moved the store only
+    // if it changed anything else.
+    let moved = before.is_empty()
+        || datalib_etl::doltlite_raw::tables_changed(db.pool(), &before, &after).await?
+            != ["sync_runs"];
     db.close().await;
-    summary.map(|s| (s, (after != before).then_some(after)))
+    summary.map(|s| (s, moved.then_some(after)))
 }
 
 async fn head(pool: &sqlx::SqlitePool) -> String {
@@ -976,10 +981,11 @@ async fn no_backup_to_read_deletes_nothing() -> Result<()> {
     Ok(())
 }
 
-/// Reading an unchanged backup again must leave the store as it was: a
-/// re-stamped sidecar is a commit, and a bigger store, on every sync.
+/// Reading an unchanged backup again must change nothing but its own
+/// `sync_runs` row: a re-stamped sidecar is a bigger store, and a new
+/// version for render to read, on every sync.
 #[tokio::test(flavor = "multi_thread")]
-async fn reading_an_unchanged_backup_again_commits_nothing() -> Result<()> {
+async fn reading_an_unchanged_backup_again_commits_only_its_run() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let snapshots = tmp.path().join("snapshots");
     let store = tmp.path().join("raw").join("signal");
@@ -1002,7 +1008,7 @@ async fn reading_an_unchanged_backup_again_commits_nothing() -> Result<()> {
     assert!(first.is_some());
     assert_eq!(
         second, None,
-        "reading an unchanged backup again changes nothing in the store"
+        "reading an unchanged backup again changes nothing but its run's row"
     );
     Ok(())
 }
@@ -1165,7 +1171,7 @@ async fn each_backup_is_a_commit_and_two_diff_to_show_what_was_lost() -> Result<
     );
     assert_eq!(restamped, 1, "only the vessel message is new on day one");
 
-    // Nothing new: the next run reads nothing and commits nothing.
+    // Nothing new: the next run reads nothing and commits only its run.
     let (again, moved) =
         fetch_summary(&snapshots, &store, &cache, DownloadControl::default()).await?;
     assert!(again.backups_read.is_empty());

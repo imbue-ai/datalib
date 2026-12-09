@@ -15,7 +15,6 @@ use std::collections::HashSet;
 
 use anyhow::Result;
 use datalib_etl::download_problems;
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::run_problems::RunProblems;
 
 pub use db::{db_path_for, RawDb};
@@ -63,17 +62,13 @@ pub struct FetchSummary {
     pub requests: usize,
 }
 
-/// `body`, with its run's row in `sync_runs`; `config` is what the run
-/// was asked to do.
-pub(crate) async fn recorded(
+/// `body`, its summary in the run's `sync_runs` row however it ended.
+pub(crate) async fn summarized(
     found: RunProblems,
-    pool: &sqlx::SqlitePool,
-    config: &serde_json::Value,
     body: impl std::future::Future<Output = Result<FetchSummary>>,
 ) -> Result<FetchSummary> {
-    let run = DownloadRun::start(&found, pool, config).await?;
     let result = body.await;
-    run.summarize(&result.as_ref().cloned().unwrap_or_default());
+    found.summarize_run(&result.as_ref().cloned().unwrap_or_default());
     result
 }
 

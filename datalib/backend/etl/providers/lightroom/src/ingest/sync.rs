@@ -183,7 +183,7 @@ async fn mirror_inputs(
     }
 
     // HEAD ends on the newest state, mirrored under this run's filters.
-    // When it already is, the mirror changes nothing and commits nothing.
+    // When it already is, the mirror changes nothing.
     if let Some(catalog) = inputs.catalog {
         let Some(stats) = unpack::mirror_file_or_report(pool, catalog, &options, progress, found)
             .await
