@@ -274,8 +274,8 @@ pub struct ProblemRow {
     /// of the same code over the same record mints the same id.
     #[col(sql = "VARCHAR(36)", search = "problem", alias = "problem_uuid")]
     pub problem_uuid: String,
-    /// The id of the source that produced this, matching
-    /// `documents.source_id`.
+    /// The id of the source that produced this, matching its rows'
+    /// `datalib_nodes.source_id`.
     #[col(sql = "VARCHAR(64)", search = "source", alias = "source_id")]
     pub source_id: String,
     #[col(sql = "VARCHAR(16)", enum, search)]

@@ -35,8 +35,8 @@ export type AboveNode = {
 
 export type SearchRow = {
   uuid: string;
-  // FK into the documents table: the rendered document the row is part
-  // of. What `{UNIFIED_GRID_AND_SEARCH_INDEX}/doc/{document_uuid}` is
+  // The uuid of the rendered document the row is part of, its own
+  // `is_document` row. What `{UNIFIED_GRID_AND_SEARCH_INDEX}/doc/{document_uuid}` is
   // asked for when the user clicks a row in the preview pane.
   document_uuid: string | null;
   message_index: number | null;
