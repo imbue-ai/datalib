@@ -651,7 +651,8 @@ migrated by the framework's ladder, `doltlite_raw::SHARED_LADDER`,
 counted by `_datalib_meta.shared_schema_version`. Every store
 `doltlite_raw` opens runs that ladder's rungs from the version it
 records to the top, before its owner's ladder, each rung committed as
-`migrate shared v<n>: <name>`. A rung checks the shape it changes,
+`migrate shared v<n>: <name>`. A curated store (`open_curated`) holds
+none of those tables: it never climbs the shared ladder and records 0. A rung checks the shape it changes,
 since a store may not hold the table; a new store is created at the
 top. Its first rung renamed `problems.last_seen_at_utc` to
 `changed_at_utc`. The test is the owner ladder's shape, once per kind

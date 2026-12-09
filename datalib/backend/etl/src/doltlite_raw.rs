@@ -295,11 +295,12 @@ pub const SHARED_LOOKUP_INDEXES: &[&str] = &[datalib_problems::BY_SCOPE_INDEX_DD
 
 /// The framework's ladder, for the tables stores share rather than own:
 /// `problems`, which every raw and render store holds, and the raw
-/// stores' `_bookkeeping` sidecars. Every store this
-/// module opens runs the rungs of it the store has not had, before its
-/// owner's ladder, and records how many it has had in
-/// `_datalib_meta.shared_schema_version`. A rung checks the
-/// shape it changes, since a store may not hold the table.
+/// stores' `_bookkeeping` sidecars. Every store this module opens but a
+/// curated one, which holds none of them, runs the rungs of it the store
+/// has not had, before its owner's ladder, and records how many it has
+/// had in `_datalib_meta.shared_schema_version`; a curated store records
+/// 0. A rung checks the shape it changes, since a store may not hold the
+/// table.
 pub const SHARED_LADDER: &[Migration] = &[
     Migration {
         version: 1,
@@ -1122,7 +1123,7 @@ pub async fn open_derived_indexed(
         db_path,
         ddl,
         lookup_indexes,
-        false,
+        Shared::InOwnDdl,
         kind,
         OnSchemaBreak::Rebuild,
         &[],
@@ -1147,7 +1148,7 @@ pub async fn open_derived_laddered(
         db_path,
         ddl,
         lookup_indexes,
-        false,
+        Shared::InOwnDdl,
         kind,
         OnSchemaBreak::Rebuild,
         ladder,
@@ -1167,7 +1168,7 @@ pub fn recorded_shape<'a>(ddl: impl IntoIterator<Item = &'a str>) -> String {
 /// `ddl` and `lookup_indexes`: what a reader of that store requires
 /// (`datalib_store_meta::require`).
 pub fn derived_shape(ddl: &[&str], lookup_indexes: &[&str]) -> datalib_store_meta::Shape {
-    shape_opened_with(ddl, lookup_indexes, false, &[])
+    shape_opened_with(ddl, lookup_indexes, Shared::InOwnDdl, &[])
 }
 
 /// [`derived_shape`] for a store at rung `ladder_version` of its ladder,
@@ -1186,7 +1187,21 @@ pub fn derived_shape_at(
 /// The whole shape [`open_curated`] gives a store opened with `ddl` and
 /// `ladder`: what a reader of that store requires.
 pub fn curated_shape(ddl: &[&str], ladder: &[Migration]) -> datalib_store_meta::Shape {
-    shape_opened_with(ddl, &[], false, ladder)
+    shape_opened_with(ddl, &[], Shared::None, ladder)
+}
+
+/// Which of the framework's shared tables a store holds, and so whether
+/// its open climbs [`SHARED_LADDER`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shared {
+    /// A raw store: the open adds [`SHARED_DDL`] to the owner's DDL.
+    Added,
+    /// Any other store: whatever its own DDL holds of them (`problems`,
+    /// in a render store). A rung checks for the table it changes.
+    InOwnDdl,
+    /// A curated store: none of them. It never climbs the shared ladder,
+    /// and records 0 on it.
+    None,
 }
 
 /// The shape [`open_inner`] records for its arguments, and the one place
@@ -1194,10 +1209,10 @@ pub fn curated_shape(ddl: &[&str], ladder: &[Migration]) -> datalib_store_meta::
 fn shape_opened_with(
     extra_ddl: &[&str],
     lookup_indexes: &[&str],
-    include_shared: bool,
+    shared_tables: Shared,
     ladder: &[Migration],
 ) -> datalib_store_meta::Shape {
-    let (shared, shared_indexes): (&[&str], &[&str]) = if include_shared {
+    let (shared, shared_indexes): (&[&str], &[&str]) = if shared_tables == Shared::Added {
         (SHARED_DDL, SHARED_LOOKUP_INDEXES)
     } else {
         (&[], &[])
@@ -1212,7 +1227,10 @@ fn shape_opened_with(
         indexes: (!indexes.is_empty()).then(|| datalib_store_meta::schema_hash(indexes)),
         versions: datalib_store_meta::Versions {
             schema: datalib_store_meta::ladder::top(ladder),
-            shared: datalib_store_meta::ladder::top(SHARED_LADDER),
+            shared: match shared_tables {
+                Shared::None => 0,
+                Shared::Added | Shared::InOwnDdl => datalib_store_meta::ladder::top(SHARED_LADDER),
+            },
         },
     }
 }
@@ -1236,7 +1254,7 @@ pub async fn open_migrating(
         db_path,
         extra_ddl,
         &[],
-        true,
+        Shared::Added,
         StoreKind::Raw,
         OnSchemaBreak::Refuse,
         ladder,
@@ -1257,7 +1275,7 @@ pub async fn open_curated(
         db_path,
         ddl,
         &[],
-        false,
+        Shared::None,
         kind,
         OnSchemaBreak::Refuse,
         ladder,
@@ -1271,7 +1289,16 @@ pub async fn open_with(
     extra_ddl: &[&str],
     on_break: OnSchemaBreak,
 ) -> Result<SqlitePool> {
-    open_inner(db_path, extra_ddl, &[], true, StoreKind::Raw, on_break, &[]).await
+    open_inner(
+        db_path,
+        extra_ddl,
+        &[],
+        Shared::Added,
+        StoreKind::Raw,
+        on_break,
+        &[],
+    )
+    .await
 }
 
 /// The error [`OnSchemaBreak::Refuse`] fails an open with: every table
@@ -1433,7 +1460,7 @@ async fn open_inner(
     db_path: &Path,
     extra_ddl: &[&str],
     lookup_indexes: &[&str],
-    include_shared: bool,
+    shared_tables: Shared,
     kind: StoreKind,
     on_break: OnSchemaBreak,
     ladder: &[Migration],
@@ -1442,7 +1469,7 @@ async fn open_inner(
         db_path,
         extra_ddl,
         lookup_indexes,
-        include_shared,
+        shared_tables,
         kind,
         on_break,
         ladder,
@@ -1461,7 +1488,7 @@ async fn open_climbing(
     db_path: &Path,
     extra_ddl: &[&str],
     lookup_indexes: &[&str],
-    include_shared: bool,
+    shared_tables: Shared,
     kind: StoreKind,
     on_break: OnSchemaBreak,
     ladder: &[Migration],
@@ -1506,12 +1533,21 @@ async fn open_climbing(
     // — a new one — has no rung to run: the DDL below creates it at
     // the ladder's top. And a caller with no DDL (`open_index`, a reset)
     // does no schema work at all, the ladder included.
-    let shared: &[&str] = if include_shared { SHARED_DDL } else { &[] };
+    let shared: &[&str] = if shared_tables == Shared::Added {
+        SHARED_DDL
+    } else {
+        &[]
+    };
     let bare = extra_ddl.is_empty() && shared.is_empty();
     let has_tables = !user_tables(&pool).await?.is_empty();
     // The shared ladder first: the framework's tables are below the
     // owner's, and an owner's rung may read them.
     for (which, rungs_of) in [(Ladder::Shared, SHARED_LADDER), (Ladder::Own, ladder)] {
+        // A curated store that an older build stepped up the shared
+        // ladder records a rung of it; the open below records 0.
+        if which == Ladder::Shared && shared_tables == Shared::None {
+            continue;
+        }
         let stored = datalib_store_meta::ladder::stored_version(&pool, which).await?;
         let top = datalib_store_meta::ladder::top(rungs_of);
         if bare {
@@ -1569,7 +1605,7 @@ async fn open_climbing(
                 .with_context(|| format!("commit migration v{}", rung.version))?;
         }
     }
-    if include_shared {
+    if shared_tables == Shared::Added {
         for table in RETIRED_SHARED_TABLES {
             // Audited: `table` is one of the `&'static str` names above.
             Sql::dynamic(
@@ -1642,7 +1678,7 @@ async fn open_climbing(
     }
     // Indexes last, so they see the reconciled columns — and so a
     // recreate costs no index.
-    let shared_indexes: &[&str] = if include_shared {
+    let shared_indexes: &[&str] = if shared_tables == Shared::Added {
         SHARED_LOOKUP_INDEXES
     } else {
         &[]
@@ -1669,7 +1705,7 @@ async fn open_climbing(
     if bare {
         return Ok(pool);
     }
-    let shape = shape_opened_with(extra_ddl, lookup_indexes, include_shared, ladder);
+    let shape = shape_opened_with(extra_ddl, lookup_indexes, shared_tables, ladder);
     let meta_moved = datalib_store_meta::write(&pool, kind, &shape)
         .await
         .with_context(|| format!("write _datalib_meta for {}", db_path.display()))?;
@@ -2827,7 +2863,7 @@ pub async fn reset_store(db_path: &Path) -> Result<()> {
         db_path,
         &[],
         &[],
-        false,
+        Shared::InOwnDdl,
         StoreKind::Raw,
         OnSchemaBreak::Refuse,
         &[],
@@ -2935,7 +2971,7 @@ pub async fn open_bare(db_path: &Path) -> Result<SqlitePool> {
         db_path,
         &[],
         &[],
-        false,
+        Shared::InOwnDdl,
         StoreKind::Raw,
         OnSchemaBreak::Refuse,
         &[],
@@ -6034,6 +6070,40 @@ mod tests {
         pool.close().await;
         assert_eq!(keys, ["widgets:w9"]);
         assert_ne!(head_commit_at_path(&p).await.unwrap().unwrap(), older);
+    }
+
+    /// A curated store holds none of the shared tables, so it is at 0 on
+    /// the shared ladder, including one an older build stepped up it.
+    #[tokio::test]
+    async fn a_curated_store_records_no_shared_rung() {
+        let d = tempdir().unwrap();
+        let p = d.path().join("curated.doltlite_db");
+        const DDL: &str = "CREATE TABLE IF NOT EXISTS t (k TEXT PRIMARY KEY)";
+        let pool = open_curated(&p, &[DDL], StoreKind::Contacts, &[])
+            .await
+            .unwrap();
+        let meta = datalib_store_meta::read(&pool).await.unwrap().unwrap();
+        assert_eq!(meta.shared_schema_version, 0, "a new store");
+        test_sql!("UPDATE _datalib_meta SET value = '5' WHERE key = 'shared_schema_version'")
+            .query()
+            .execute(&pool)
+            .await
+            .unwrap();
+        commit_run(&pool, "as an older build left it")
+            .await
+            .unwrap();
+        pool.close().await;
+
+        let pool = open_curated(&p, &[DDL], StoreKind::Contacts, &[])
+            .await
+            .unwrap();
+        let meta = datalib_store_meta::read(&pool).await.unwrap().unwrap();
+        assert_eq!(
+            meta.shared_schema_version, 0,
+            "a store an older build opened"
+        );
+        assert_eq!(meta.shape(), curated_shape(&[DDL], &[]));
+        pool.close().await;
     }
 
     /// A store from before the shared ladder holds `problems` with

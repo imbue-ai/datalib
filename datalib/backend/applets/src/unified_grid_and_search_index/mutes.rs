@@ -261,10 +261,10 @@ mod tests {
     fn the_readers_shape_is_the_one_the_writer_gives() {
         assert_eq!(
             datalib_problem_mutes::shape(),
-            datalib_problem_mutes::without_shared_rung(datalib_etl::doltlite_raw::curated_shape(
+            datalib_etl::doltlite_raw::curated_shape(
                 datalib_problem_mutes::DDL,
                 datalib_problem_mutes::LADDER
-            ))
+            )
         );
     }
 

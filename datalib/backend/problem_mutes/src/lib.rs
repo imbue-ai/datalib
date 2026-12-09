@@ -77,12 +77,11 @@ pub const LADDER: &[Migration] = &[Migration {
     },
 }];
 
-/// What this crate's reader relies on of the shape the writer's open
-/// records (`doltlite_raw::curated_shape(DDL, LADDER)`, which a test in
-/// the applet holds this to): the tables and this store's rung. The
-/// rung of the framework's shared ladder is left at 0, on both sides of
-/// the check: a curated store holds none of the shared tables, and the
-/// ladder lives in `etl`, which this crate does not link.
+/// The shape the writer's open gives the store,
+/// `doltlite_raw::curated_shape(DDL, LADDER)`, which a test in the
+/// applet holds this to; built here because this crate links no `etl`.
+/// A curated store holds none of the shared tables, so it is at 0 on the
+/// shared ladder.
 pub fn shape() -> Shape {
     Shape {
         tables: datalib_store_meta::schema_hash(
@@ -94,12 +93,6 @@ pub fn shape() -> Shape {
             shared: 0,
         },
     }
-}
-
-/// `recorded` with the shared ladder's rung left at 0, as [`shape`] has it.
-pub fn without_shared_rung(mut recorded: Shape) -> Shape {
-    recorded.versions.shared = 0;
-    recorded
 }
 
 /// Every mute, by problem id.
@@ -194,10 +187,8 @@ pub async fn read_published(data_root: &Path) -> Result<HashMap<String, MuteRow>
 }
 
 async fn read_shaped(path: &Path, pool: &SqlitePool) -> Result<HashMap<String, MuteRow>> {
-    let have = datalib_store_meta::read(pool)
-        .await?
-        .map(|m| without_shared_rung(m.shape()));
-    datalib_store_meta::require_recorded(path, None, have, &shape())?;
+    let meta = datalib_store_meta::read(pool).await?;
+    datalib_store_meta::require(path, None, meta.as_ref(), &shape())?;
     read_all(pool).await
 }
 
