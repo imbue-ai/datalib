@@ -8,10 +8,12 @@
 Datalib is about ***personal data sovereignty***. It liberates your data from silos and helps you run powerful AI tools on it, locally, on your own terms.
 
 > [!NOTE]
-> **Datalib is alpha.** We don't promise stable bytes at rest yet: an
-> upgrade may change how your data is stored on disk, and now and then
-> one may ask you to re-download a source. We aim to carry every data
-> folder forward through upgrades, and to make that a promise soon.
+> **Datalib is beta.** An upgrade may still change how your data is
+> stored on disk, but it brings your existing library along: it
+> converts what each source downloaded to the new format, and at most
+> rebuilds the documents and the search index from that, which can take
+> a while on a large library. We aim never to ask you to re-download a
+> source.
 
 Datalib mirrors your personal data — chats, email, messages, contacts,
 documents, photos, health and fitness — out of the services that hold it and into one place
@@ -26,6 +28,57 @@ its own data, in laptop-sized packaging. Hat tips to
 
 Datalib is an early Imbue project. It is read-only today: it brings
 data in and never writes anything back to a source.
+
+## What it's for
+
+- **Gather, organize, search and annotate all your data in one place.**
+  Your mail, chats, documents and photos from every service come into
+  one folder on your computer. One search box reads every source at
+  once, by words or by meaning
+  ([Searching your mirror](docs/user/searching.md)). On anything it
+  finds you can add labels, stars and comments, and you can file it
+  into folders of your own ([the Annotations app](docs/user/annotations_app.md)).
+- **Offline backup, and a way out in an emergency.** *Plan your cloud
+  exit strategy before you need it.* If an account is locked, a service
+  shuts down or is sold, or a phone is lost, your copy is still a folder
+  on your own disk. You can read it with no network, and get it out as
+  Markdown or SQLite ([Getting your data out again](#getting-your-data-out-again)).
+  A source can keep its copy of what you delete upstream, so you can
+  clear your history from a service and still have it here
+  ([Keeping what you deleted upstream](docs/dev/deleted_upstream.md)).
+  Datalib recovers what you can *read*: it cannot put the data back
+  into the service, and while it is beta it should sit beside your
+  other backups, not replace them.
+- **Giving your AI agents context about your life.** An agent can run
+  the same search as the app's search box from the command line and
+  get JSON back, or query the stores with SQL
+  ([Agent user guide](docs/agent_user.md)). Read
+  [the warnings below](#read-this-before-you-point-an-agent-at-it)
+  before you do.
+- **Building your own apps across sources.** An app can read your mail,
+  chat and calendar from the local mirror instead of calling each
+  service itself, and join them as it likes
+  ([Building an app on Datalib](docs/user/building_on_datalib.md)).
+- **Tracking your health and fitness over time.** Garmin's daily
+  metrics (sleep, heart rate, stress, Body Battery, HRV, steps), your
+  weigh-ins and each activity's heart rate and speed are kept as
+  charts and as time series you can query, next to everything else in
+  your library ([Time series](docs/dev/time_series.md)).
+- **Viewing data that has no good viewer of its own.** A Facebook or
+  Google Takeout export is a folder of JSON files, a Signal or WhatsApp
+  backup is an encrypted file only the phone app reads, and a Garmin
+  activity is a binary FIT file. Datalib renders each as pages you can
+  read, browse and search: conversations as chats, an activity as a
+  page with its heart rate and speed charted.
+- **Organizing historical documents and media for research.** PDFs,
+  photo libraries (Apple Photos, Lightroom) and Markdown notes become
+  searchable next to the mail and messages about them, and photos can
+  be searched by what is in them. Labels and folders let you arrange
+  them as the research needs.
+- **Handing down your digital legacy.** A library is one folder, and
+  the Markdown export is plain text that any editor will open decades
+  from now. Much of what is in it was written by other people, so
+  decide what to pass on with that in mind.
 
 ## Get started
 
