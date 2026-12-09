@@ -1,13 +1,14 @@
 # Google Chat as a source, synced through its API
 
-**Status: proposal (2026-12-09). Nothing in Datalib is built yet.**
-Latchkey's `google-chat` service and Detent's `google-chat-*` schemas are
-on branches `claude/google-chat` in those two repos, not yet released.
-Google Chat reaches Datalib today only through a Takeout export
-(`providers/google_takeout/INGEST.md`); this source reads it from the API
-instead, and keeps up with it run by run. The facts below were measured
-on 2026-12-09 against one Workspace account holding five direct messages,
-signed in with read-only scopes.
+**Status: built, not landed (2026-12-09).** The source is on branch
+`claude/google-chat-incremental-sync-6a8f25`; what it does is in
+`datalib/backend/etl/providers/google_chat/INGEST.md`, which this plan
+yields to. Latchkey's `google-chat` service and Detent's `google-chat-*`
+schemas are on branches `claude/google-chat` in those two repos, not yet
+released, so `latchkey_pinned_test` fails until a latchkey release with
+the service is pinned. The facts below were measured on 2026-12-09
+against one Workspace account holding five direct messages, signed in
+with read-only scopes.
 
 ## Signing in
 
@@ -104,7 +105,7 @@ crates, the same store rules, the same walk.
 | `coverage` | scope, `lo` | what has been read |
 
 A message key holds its `createTime` as microseconds since 1970, padded
-to 17 digits, so a space's messages are one range of the table in the
+to 20 digits, so a space's messages are one range of the table in the
 order they were sent, as Discord's snowflakes make them. The same number
 is what the walk's spans are made of.
 
