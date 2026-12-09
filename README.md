@@ -35,9 +35,39 @@ data in and never writes anything back to a source.
   Your mail, chats, documents and photos from every service come into
   one folder on your computer. One search box reads every source at
   once, by words or by meaning
-  ([Searching your mirror](docs/user/searching.md)). On anything it
-  finds you can add labels, stars and comments, and you can file it
-  into folders of your own ([the Annotations app](docs/user/annotations_app.md)).
+  ([Searching your mirror](docs/user/searching.md)). You can organize
+  and annotate data of any kind, whether a message, a document, a
+  photo, a contact or another annotation: add labels, stars and
+  comments, and file it into folders of your own
+  ([the Annotations app](docs/user/annotations_app.md)).
+- **An LLM Wiki over all your data.** Andrej Karpathy's
+  [LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f)
+  has an AI agent read a set of raw sources it never changes, and write
+  and keep up a set of linked Markdown pages about them, so that what
+  it learns builds up instead of being worked out again for every
+  question. Datalib is a more advanced base for one:
+  1. **The sources are everything you have**, not a hand-picked set of
+     articles: mail, chats, documents, photos, health data. Datalib
+     keeps them up to date and never writes to the services they came
+     from, and every sync is kept in each store's history.
+  2. **Search keeps working as the library grows.** Karpathy's index
+     file works up to about a hundred sources, and past that he
+     suggests a search tool. Datalib's search reads every source by
+     words and by meaning, and an agent can run it from the command
+     line and get JSON back, or query the stores with SQL
+     ([Agent user guide](docs/agent_user.md)).
+  3. **A page can cite exactly what it is about.** Every message,
+     document, photo and contact has a `datalib:` link that survives
+     edits to it, so a page can point at the email it summarizes.
+  4. **You review what the agent writes.** An agent's labels, ratings
+     and comments wait for you to accept or refuse them, and every
+     change is a commit you can undo. The wiki itself, kept as a folder
+     of Markdown, can be a source of its own, searched beside
+     everything else.
+
+  Datalib does not run the agent; you point your own at it. Read
+  [the warnings below](#read-this-before-you-point-an-agent-at-it)
+  before you do.
 - **Offline backup, and a way out in an emergency.** *Plan your cloud
   exit strategy before you need it.* If an account is locked, a service
   shuts down or is sold, or a phone is lost, your copy is still a folder
@@ -49,12 +79,6 @@ data in and never writes anything back to a source.
   Datalib recovers what you can *read*: it cannot put the data back
   into the service, and while it is beta it should sit beside your
   other backups, not replace them.
-- **Giving your AI agents context about your life.** An agent can run
-  the same search as the app's search box from the command line and
-  get JSON back, or query the stores with SQL
-  ([Agent user guide](docs/agent_user.md)). Read
-  [the warnings below](#read-this-before-you-point-an-agent-at-it)
-  before you do.
 - **Building your own apps across sources.** An app can read your mail,
   chat and calendar from the local mirror instead of calling each
   service itself, and join them as it likes
