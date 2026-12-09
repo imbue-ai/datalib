@@ -282,9 +282,9 @@ the `api` method.
 
 Every run reads the whole export, so a row's `_bookkeeping` sidecar is
 stamped the first time a run reads the row and left alone after (its
-`held_version` still follows the export's `updated_at`), and a run
-keeps no `sync_runs` row. Reading an unchanged export again commits
-nothing (`reading_an_unchanged_export_again_commits_nothing`).
+`held_version` still follows the export's `updated_at`). Reading an
+unchanged export again commits only the run's `sync_runs` row
+(`reading_an_unchanged_export_again_commits_only_its_run`).
 
 A bulk export is a complete snapshot, so an id it stops mentioning has
 been deleted upstream: after upserting, the ingest drops the rows the

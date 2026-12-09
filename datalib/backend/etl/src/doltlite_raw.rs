@@ -2651,6 +2651,29 @@ pub async fn resolve_commit(
     .context("find a commit by its tree")
 }
 
+/// Every table whose rows or shape differ between two commits, or that
+/// one has and the other does not, sorted. A run that read an unchanged
+/// input changes `sync_runs` alone; anything else is a stamp the store
+/// mints moving on every sync. `sqlite_sequence`, the counter behind
+/// `sync_runs`' `AUTOINCREMENT`, moves with it and is left out.
+pub async fn tables_changed(pool: &SqlitePool, from: &str, to: &str) -> Result<Vec<String>> {
+    let mut tables: Vec<String> = sql!(
+        "etl.doltlite_raw.list_tables_changed", // A table added or dropped has `''` on the side it is missing from.
+        "SELECT name FROM (SELECT coalesce(nullif(to_table_name, ''), from_table_name) AS name \
+         FROM dolt_diff_summary WHERE from_ref = ? AND to_ref = ? \
+         AND (data_change = 1 OR schema_change = 1)) WHERE name != 'sqlite_sequence'"
+    )
+    .query_scalar()
+    .bind(from)
+    .bind(to)
+    .fetch_all(pool)
+    .await
+    .context("dolt_diff_summary")?;
+    tables.sort();
+    tables.dedup();
+    Ok(tables)
+}
+
 /// The content tables whose rows differ between two commits: every
 /// table that `datalib_history::holds_records` — all but the
 /// `*_bookkeeping` sidecars, [`SHARED_TABLES`] and `ingested_files`,

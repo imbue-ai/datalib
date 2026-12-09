@@ -37,8 +37,8 @@ path by then and keeps its document.
 A row's `_bookkeeping` sidecar is stamped the first time a scan writes
 the row and left alone after; a path's survives the truncate and goes
 when the path does (`RawDb::prune_unnamed`). So scanning an unchanged
-tree again commits nothing
-(`a_second_scan_of_an_unchanged_tree_commits_nothing`), the corrupt
+tree again commits only the run's `sync_runs` row
+(`a_second_scan_of_an_unchanged_tree_commits_only_its_run`), the corrupt
 fixture's `problems` row included: a problem recorded again unchanged
 keeps its stamps.
 

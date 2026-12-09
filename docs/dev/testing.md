@@ -706,9 +706,8 @@ The test makes three pipeline runs, each asserting something different:
 2. **Incremental** — re-runs against the now-populated `data_root` and
    snapshots each source's `sync_runs.summary`, whose `deltas` prove the run
    didn't re-fetch the world. A broken-incrementality regression shows up as
-   `deltas.<table>.added` back at first-run scale. Only the API-backed
-   providers stamp `sync_runs`; file-backed sources record an explicit
-   "no rows" marker, since there is no upstream to be incremental about.
+   `deltas.<table>.added` back at first-run scale. Every download
+   writes its `sync_runs` row, a file-backed one's included.
    It also asserts that no store's `problems` table changed: run 1's
    problems are still standing, and a problem recorded again unchanged
    keeps its row.

@@ -143,7 +143,7 @@ You point a Lightroom source at your `Backups` folder. Each sync:
 
 Each table of the catalog is copied whole into the store on every run. It
 sounds wasteful, and it is not: rewriting a table with the same rows is
-no change to doltlite, so an unchanged catalog produces no commit at all.
+no change to doltlite, so an unchanged catalog changes no row at all.
 Whatever the catalog says today becomes the newest state, and the history
 builds up behind it.
 

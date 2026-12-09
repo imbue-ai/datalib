@@ -19,7 +19,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::raw_store::{Batch, Sealer};
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::upstream::Upstream;
@@ -473,11 +472,6 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
 
 async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
     let db = opts.db.clone();
-    let run_config = json!({
-        "since": opts.sync.since,
-        "workspace_notes": opts.sync.workspace_notes,
-    });
-    let run = DownloadRun::start(&found, db.pool(), &run_config).await?;
     let requests = AtomicU64::new(0);
     let mut ctx = Ctx {
         opts: &opts,
@@ -492,7 +486,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
     let result = run_ended::record_run_ended(result, "Granola", anything_came, &found);
     s.requests = requests.load(Ordering::Relaxed);
     let result = ctx.writes.finish_or_roll_back(result).await;
-    run.summarize(&s);
+    found.summarize_run(&s);
     result.map(|()| s)
 }
 

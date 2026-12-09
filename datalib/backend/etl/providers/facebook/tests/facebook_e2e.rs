@@ -774,11 +774,12 @@ async fn a_held_table_keeps_its_records_media_edges() {
 }
 
 /// Every run reads the whole export, so reading an unchanged one again
-/// must leave the store as it was: a re-stamped sidecar is a commit, and
-/// a bigger store, on every sync. The video the fixture leaves out stays
-/// out: a problem recorded again unchanged changes nothing either.
+/// must leave the store as it was but for the run's own `sync_runs` row:
+/// a re-stamped sidecar is a bigger store on every sync. The video the
+/// fixture leaves out stays out: a problem recorded again unchanged
+/// changes nothing either.
 #[tokio::test(flavor = "multi_thread")]
-async fn reading_an_unchanged_export_again_commits_nothing() {
+async fn reading_an_unchanged_export_again_commits_only_its_run() {
     let ex = Export::new().await;
     let mut commits = Vec::new();
     for _ in 0..2 {
@@ -789,10 +790,19 @@ async fn reading_an_unchanged_export_again_commits_nothing() {
                 .unwrap(),
         );
     }
-    assert!(commits[0].is_some());
+    let changed = datalib_etl::doltlite_raw::tables_changed(
+        ex.db.pool(),
+        commits[0].as_deref().expect("the first read commits"),
+        commits[1]
+            .as_deref()
+            .expect("the second commits its run's row"),
+    )
+    .await
+    .unwrap();
     assert_eq!(
-        commits[1], None,
-        "reading an unchanged export again changes nothing in the store"
+        changed,
+        ["sync_runs"],
+        "reading an unchanged export again changes nothing in the store but its run's row"
     );
 }
 

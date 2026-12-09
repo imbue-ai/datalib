@@ -1044,14 +1044,14 @@ async fn latest_sync_run(path: &Path) -> Value {
 
     let row = test_sql!("SELECT status, summary FROM sync_runs ORDER BY run_id DESC LIMIT 1")
         .query()
-        .fetch_optional(&pool)
+        .fetch_one(&pool)
         .await
-        .unwrap_or_else(|e| panic!("select sync_runs from {}: {e}", path.display()));
-    let Some(row) = row else {
-        // Table present, no rows: a file-backed source that never opened a
-        // DownloadRun. See `incrementality_report`.
-        return Value::String("<no sync_runs rows — file-backed source>".into());
-    };
+        .unwrap_or_else(|e| {
+            panic!(
+                "every download leaves a sync_runs row; none read from {}: {e}",
+                path.display()
+            )
+        });
 
     let status: Option<String> = row.try_get("status").expect("sync_runs status");
     let summary: Option<String> = row.try_get("summary").expect("sync_runs summary");

@@ -29,6 +29,8 @@ pub struct PlannedSource {
     pub reach: Option<Reach>,
     /// Resolved rate-limit give-up bounds for the ingest step.
     pub download_params: DownloadParams,
+    /// The step's params, which each download's `sync_runs` row records.
+    pub params: serde_json::Value,
     pub processors: Processors,
 }
 

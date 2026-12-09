@@ -21,7 +21,7 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use futures::stream::{FuturesOrdered, StreamExt};
-use serde_json::{json, Value};
+use serde_json::Value;
 use sqlx::{Sqlite, Transaction};
 use tracing::{debug, info, info_span, instrument, warn, Instrument};
 
@@ -1838,28 +1838,6 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
         )))
     });
 
-    let run_config = json!({
-        "channels": opts.channels,
-        "since": opts.since,
-        "refresh_window_days": opts.refresh_window_days,
-        "refresh_every_minutes": opts.refresh_every_minutes,
-        "list_every_hours": opts.list_every_hours,
-        "members_only": opts.members_only,
-        "archived": opts.archived,
-        "media": opts.media,
-        "custom_emoji": opts.custom_emoji,
-        "dms": opts.dms,
-        "dm_conversations": opts.dm_conversations,
-        "blob_size_limit_bytes": opts.size_limit.bytes,
-        "search_replies": opts.search_replies,
-        "involves_me": opts.involves_me.as_ref().map(|o| json!({
-            "kinds": o.kinds.iter().map(|k| k.as_str()).collect::<Vec<_>>(),
-            "before_s": o.before.num_seconds(),
-            "after_s": o.after.map(|a| a.num_seconds()),
-        })),
-    });
-    let run = datalib_etl::download_run::DownloadRun::start(&found, db.pool(), &run_config).await?;
-
     let blake3_by_file = Mutex::new(db.load_attachment_blake3s().await?);
 
     let mut grand = FetchSummary {
@@ -2507,7 +2485,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
     // optimisation, to overflow a worker thread's stack beside the
     // futures a caller wraps it in.
     let result = Box::pin(work).await;
-    run.summarize(&grand);
+    found.summarize_run(&grand);
     result?;
 
     info!(

@@ -575,10 +575,11 @@ mod tests {
     }
 
     /// Every run reads the whole export, so reading an unchanged one
-    /// again, later, must leave the store as it was: a re-stamped
-    /// sidecar is a commit, and a bigger store, on every sync.
+    /// again, later, must change nothing but its own `sync_runs` row: a
+    /// re-stamped sidecar is a bigger store, and a new version for render
+    /// to read, on every sync.
     #[tokio::test]
-    async fn reading_an_unchanged_export_again_commits_nothing() {
+    async fn reading_an_unchanged_export_again_commits_only_its_run() {
         let ex = tempfile::tempdir().unwrap();
         let raw = tempfile::tempdir().unwrap();
         write(
@@ -615,11 +616,15 @@ mod tests {
                     .unwrap(),
             );
         }
+        let (first, second) = (commits[0].clone().unwrap(), commits[1].clone().unwrap());
+        let changed = datalib_etl::doltlite_raw::tables_changed(db.pool(), &first, &second)
+            .await
+            .unwrap();
         db.close().await;
-        assert!(commits[0].is_some());
         assert_eq!(
-            commits[1], None,
-            "reading an unchanged export again changes nothing in the store"
+            changed,
+            ["sync_runs"],
+            "reading an unchanged export again changes nothing but its run's row"
         );
     }
 

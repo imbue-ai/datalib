@@ -169,9 +169,9 @@ datalib-doltlite -readonly slack/ingest/entities.doltlite_db "SELECT dolt_hashof
 The store's *version*, the commit the loop hands a step that reads it,
 is the branch `datalib_content`: the last commit at which the source's
 content or its problems moved. Every sync commits its own record
-(`sync_runs`, its stamps) whether or not it found anything, where the
-source keeps `sync_runs`, so `main` moves on every run and
-`datalib_content` only when there is something new to read.
+(its `sync_runs` row, its stamps) whether or not it found anything, so
+`main` moves on every run and `datalib_content` only when there is
+something new to read.
 
 **To read several queries at one moment**, open that commit by path
 (with `/` in the shell, not `@`). The open is read-only and stays on
@@ -276,12 +276,14 @@ document.
 
 ### `sync_runs`
 
-One row per download run, for most sources that reach a service over
-the network (not Garmin, YoLink or contacts); most that read local
-files keep none. Each source's section, under "Is the copy complete?",
-says what to read where it keeps none. The start of the newest `ok` row is how recent the source
-is as a whole: [building on Datalib](building_on_datalib.md) § "How
-fresh is the mirror?".
+One row per download run, for every source. A ChatGPT source with both
+`export` and `api` has two per sync, the export's first. Fetching the
+files a download listed (remote media a person let load, a forge's or
+Slack's own uploads) comes after the download's row is closed and adds
+none, so the rows it writes are not in that row's `deltas`. The start of
+the newest `ok` row is how recent the source is as a whole:
+[building on Datalib](building_on_datalib.md) § "How fresh is the
+mirror?".
 
 | column | what it holds |
 |---|---|
@@ -289,7 +291,7 @@ fresh is the mirror?".
 | `started_at_utc` | when the sync it served was asked for, in UTC |
 | `finished_at_utc` | the same instant as `started_at_utc`, written when the run ends; NULL while it runs, or if it was killed. How long the run took is `elapsed_ms` in its `summary` |
 | `tz_offset` | the offset for the two stamps |
-| `config` | the step's params as that run saw them, JSON |
+| `config` | the step's params as that run saw them, JSON. A row an older build wrote holds only a few of them, picked by the source, or none |
 | `status` | `running`, then how it ended: `ok` if it tried every listing and phase it set out to, though one that failed along the way leaves a `problems` row (and ends the step incomplete on the Manage screen) without changing this; `partial` if it ended early, told to stop, giving up on a service that stopped answering, or over a budget such as `message_budget`; `error` if it failed; `interrupted` if it was killed before it could say, set when the next run starts. An old row may say `ok` for a run that ended early, written by a build that had no `partial` |
 | `summary` | what it did, JSON (counts, `elapsed_ms`, `deltas` with the rows it added, modified and removed per table, and why it stopped early if it did). `cursors` lists each sync position the run moved, before and after; where more than five of one kind moved (a first Slack run checks every closed DM), they are one entry in `cursors_by_kind` instead: the kind, how many moved, how many are new, and three examples |
 
@@ -1481,7 +1483,7 @@ was read from, so the tables differ between macOS versions;
 `.tables` and `.schema <table>` in `datalib-doltlite` list them. There
 is no `payload` column: each row is the row `chat.db` had. Besides the
 mirrored tables the store has only the shared `problems`, `sync_runs`
-and `sync_scope_state`; this source writes no `sync_runs` rows.
+and `sync_scope_state`.
 
 What is not copied: indexes, triggers and views; a virtual table's
 backing tables; generated columns; column defaults and CHECK or foreign
@@ -1577,17 +1579,19 @@ without a problem.
    file that is not SQLite) records nothing here and commits nothing; it
    shows as a failed step on the Manage row.
 
-2. **When the copy last changed.** `sync_runs` stays empty for this
-   source. The newest commit is the last sync that changed anything:
+2. **When the copy last changed, and when the last sync ran.**
+   The newest commit of the branch `datalib_content` is the last sync that
+   changed anything. Every sync, one that found nothing included,
+   commits its `sync_runs` row to `main`, so the newest row there is the
+   last sync that finished:
 
    ```sql
-   SELECT commit_hash, date, message FROM dolt_log() LIMIT 1;
+   SELECT commit_hash, date, message FROM dolt_log('datalib_content') LIMIT 1;
+   SELECT started_at_utc, status FROM sync_runs ORDER BY run_id DESC LIMIT 1;
    ```
 
-   A sync that found nothing new makes no commit, so this date says
-   when Messages last changed, not when Datalib last looked. When the
-   last sync ran and whether it succeeded is the step's row in
-   `<data_root>/system/supervisor.sqlite`
+   A sync that failed outright commits no row; the step's row in
+   `<data_root>/system/supervisor.sqlite` says how it ended
    (`SELECT last_status, last_success_at_utc, last_error FROM steps WHERE step = '<source id>/ingest'`).
 
 3. **What render left out** is in the render step's own store, not this
@@ -1605,8 +1609,7 @@ read from: about ninety tables, whose number and join-table names
 change between macOS versions. `.tables` and `.schema <table>` in
 `datalib-doltlite` list them. There is no `payload` column: each row is
 the row `Photos.sqlite` had. Besides the mirrored tables the store has
-only the shared `problems`, `sync_runs` and `sync_scope_state`; this
-source writes no `sync_runs` rows.
+only the shared `problems`, `sync_runs` and `sync_scope_state`.
 
 What is not copied: indexes, triggers and views; the R-tree's backing
 tables (`Z_RT_Asset_boundedByRect_node`, `_parent`, `_rowid`), while
@@ -1620,7 +1623,8 @@ and every `Z_OPT` column are left out. `include_tables`,
 
 **Each sync replaces the whole copy.** The mirror drops every table and
 fills it again from the library; the storage engine stores only what
-changed, so a sync of an unchanged library makes no commit. A table the
+changed, so a sync of an unchanged library commits only its `sync_runs`
+row. A table the
 library no longer has is gone from the current copy. Earlier states stay
 readable: `dolt_history_<table>` holds every version of each row,
 `dolt_diff_<table>` what each commit changed, and `<file>@<commit>`
@@ -1696,20 +1700,23 @@ without a problem.
    not a Photos database) records nothing here and commits nothing; it
    shows as a failed step on the Manage row.
 
-2. **When the copy last changed, and what the sync skipped.**
-   `sync_runs` stays empty for this source. The newest commit is the last
-   sync that changed anything, and its message carries the run's counts,
-   among them `virtual_tables_skipped` (tables that could not be read
-   and are not in the copy):
+2. **When the copy last changed, when the last sync ran, and what it
+   skipped.** The newest commit of the branch `datalib_content` is the last sync that
+   changed anything. Every sync, one that found nothing included,
+   commits its `sync_runs` row to `main`, so the newest row there is the
+   last sync that finished:
+
+   A commit's message carries its run's counts, among them
+   `virtual_tables_skipped` (tables that could not be read and are not
+   in the copy):
 
    ```sql
-   SELECT commit_hash, date, message FROM dolt_log() LIMIT 1;
+   SELECT commit_hash, date, message FROM dolt_log('datalib_content') LIMIT 1;
+   SELECT started_at_utc, status FROM sync_runs ORDER BY run_id DESC LIMIT 1;
    ```
 
-   A sync that found nothing new makes no commit, so this date says when
-   the library last changed, not when Datalib last looked. When the last
-   sync ran and whether it succeeded is the step's row in
-   `<data_root>/system/supervisor.sqlite`
+   A sync that failed outright commits no row; the step's row in
+   `<data_root>/system/supervisor.sqlite` says how it ended
    (`SELECT last_status, last_success_at_utc, last_error FROM steps WHERE step = '<source id>/ingest'`).
 
 ## Baby Connect (`baby_connect`)
@@ -1956,8 +1963,8 @@ An attachment's bytes: the attachment ids are in
 ### Is the copy complete?
 
 Beeper keeps no record of what is owed: it copies whatever the app has
-cached, and writes no `sync_runs` rows, so there is no run status to
-read. What can be checked is `problems`:
+cached. The newest `sync_runs` row says how the last sync ended; what
+it could not copy is in `problems`:
 
 ```sql
 SELECT scope_key, severity, sample, changed_at_utc
@@ -2018,9 +2025,6 @@ under the blake3 hash of its bytes, which `contact_photos` names.
 The tables `contact_group_members`, `contact_categories` and `contact_photos` are derived from the cards:
 they are rewritten every time their card is written, and removed with
 it.
-
-This source writes no `sync_runs` rows; the table is there and stays
-empty.
 
 **Which id is which**
 
@@ -2116,10 +2120,11 @@ How to tell whether a `contacts` copy is complete:
    last listed. A card with no `UID` is not owed (it is held, at its
    version, as unusable): only the problems query shows it.
 
-3. **Whether the last run ended well.** This source writes no
-   `sync_runs` rows. A run that failed outright (the server could not be
-   reached, discovery failed, every configured name was wrong) may leave
-   no problem row either. Read the loop's record instead:
+3. **Whether the last run ended well.** The newest `sync_runs` row's
+   `status`. A run that failed outright (the server could not be
+   reached, discovery failed, every configured name was wrong) commits
+   no row, and may leave no problem row either. Read the loop's record
+   for it:
 
    ```sh
    sqlite3 <data_root>/system/supervisor.sqlite \
@@ -2450,9 +2455,10 @@ SELECT run_id, started_at_utc, finished_at_utc, status,
 `partial` means the run stopped early and the next carries on. A run
 that stopped at `max_conversations_per_run` still says `ok`: when that
 is set and `fetched + errors` equals it, more may be owed. A source with
-only an `export` table writes no `sync_runs` row; there, a row in
-`ingested_files` with scope `chatgpt:export` means the last read of the
-export finished whole.
+only an `export` table has a row per read of the export, with no
+`listing` or `fetched` in its `summary`; a row in `ingested_files` with
+scope `chatgpt:export` means the last read of the export finished
+whole.
 
 ### `account`
 
@@ -2664,8 +2670,8 @@ answered 404 for is held (with its `not_found` problem) and is not
 counted. A store filled by the `export` method has no `claude_attachments`
 rows at all, so its files are not counted, though none were downloaded.
 
-**3. How the last run ended** (the `api` method only; the `export`
-method writes no `sync_runs` row):
+**3. How the last run ended** (the `api` method; a run of the `export`
+method has a row too, with none of these counts in its `summary`):
 
 ```sql
 SELECT run_id, started_at_utc, finished_at_utc, status,
@@ -2884,9 +2890,9 @@ SELECT cwd, count(*) AS sessions, max(updated_at) AS last
   FROM transcripts WHERE agent_id IS NULL GROUP BY cwd ORDER BY last DESC;
 ```
 
-This store has no `<table>_bookkeeping` sidecars, and writes no
-`sync_runs` rows. `ingested_files` (§ "What every raw store has") holds
-each file under the scope `claude_code/sessions`, its `rel_path` equal
+This store has no `<table>_bookkeeping` sidecars. `ingested_files`
+(§ "What every raw store has") holds each file under the scope
+`claude_code/sessions`, its `rel_path` equal
 to `transcripts.rel_path`.
 
 ### Is the copy complete?
@@ -2911,9 +2917,9 @@ SELECT severity, scope_key, sample FROM problems ORDER BY scope_key;
   full (a folder it may not list, a dangling link), or is gone; what
   was read before is kept.
 
-**2. Whether a file on disk has lines the copy lacks.** There is no
-`sync_runs` row. `ingested_files` holds each file's size and hash as it
-was when last read; a file on disk of another size has changed since:
+**2. Whether a file on disk has lines the copy lacks.**
+`ingested_files` holds each file's size and hash as it was when last
+read; a file on disk of another size has changed since:
 
 ```sql
 SELECT t.id, t.rel_path, i.size_bytes, i.last_finished_at_utc
@@ -3052,9 +3058,9 @@ SELECT r.line_no, r.payload ->> '$.timestamp' AS at,
 SELECT id, title, started_at, updated_at FROM transcripts WHERE parent_thread_id = :thread;
 ```
 
-This store has no `<table>_bookkeeping` sidecars, and writes no
-`sync_runs` rows. `ingested_files` (§ "What every raw store has") holds
-each rollout under the scope `codex/sessions` or
+This store has no `<table>_bookkeeping` sidecars. `ingested_files`
+(§ "What every raw store has") holds each rollout under the scope
+`codex/sessions` or
 `codex/archived_sessions`, with `rel_path` relative to that folder:
 `transcripts.rel_path` without its first part.
 
@@ -3080,9 +3086,9 @@ SELECT severity, scope_key, sample FROM problems ORDER BY scope_key;
   is gone; what was read before is kept. A missing `archived_sessions/`
   is no problem.
 
-**2. Whether a rollout on disk has lines the copy lacks.** There is no
-`sync_runs` row. `ingested_files` holds each file's size and hash as it
-was when last read; a file on disk of another size has changed since:
+**2. Whether a rollout on disk has lines the copy lacks.**
+`ingested_files` holds each file's size and hash as it was when last
+read; a file on disk of another size has changed since:
 
 ```sql
 SELECT t.id, t.rel_path, i.size_bytes, i.last_finished_at_utc
@@ -3520,9 +3526,7 @@ The media bytes are in the store's sibling `blobs.sqlite`, addressed by
 
 This source keeps no record of anything owed: each sync reads the whole
 export, so the copy is complete for that export unless a sync recorded a
-problem. It does not write `sync_runs` (the table is there and stays
-empty); the step's status on the Manage screen is the record of the
-last run.
+problem. The newest `sync_runs` row says how the last read ended.
 
 1. What the last read of the export could not do. A `listing:` row means
    part of the export was not read and nothing in the affected tables
@@ -3581,7 +3585,7 @@ two rows and stored once.
 
 `file_inventory` keeps no upstream payload: there is no `payload` column on any table. Each row is what the scan learned from the filesystem for one entry under the scan root (`fswalk.path`): its path, kind, size and the blake3 hash of its contents. The store has no `blobs.sqlite`; it hashes bytes and never stores them.
 
-Every scan walks the whole tree, rewrites a row for each entry it finds and deletes the rows of entries it did not find. Rewriting an unchanged row is no change to the store, so each commit is exactly what changed on disk since the last scan, and a scan of an unchanged tree makes no commit. `files`, `dirs` and `scan_meta` hold the tree as of the last scan; earlier states are earlier commits.
+Every scan walks the whole tree, rewrites a row for each entry it finds and deletes the rows of entries it did not find. Rewriting an unchanged row is no change to the store, so each commit is exactly what changed on disk since the last scan, besides the scan's own `sync_runs` row, and a scan of an unchanged tree commits only that row. `files`, `dirs` and `scan_meta` hold the tree as of the last scan; earlier states are earlier commits.
 
 **Which id is which:**
 
@@ -3654,7 +3658,7 @@ SELECT scope_key, sample, changed_at_utc
 
 The `sample` says what failed: `readdir: …` (a folder that would not list: its old rows, and every row under it, are kept from the last scan that read it), `stat: …`, `hash: …` or `read_link: …` (an entry whose old row is kept), `the name is not UTF-8, …` (an entry not recorded at all), `… did not parse, so it was not applied` (a `.file_inventory.toml` whose `ignore` rules were not used, so entries it meant to hide may be in the copy), or `could not stamp: …`.
 
-`sync_runs` stays empty for this source, so it cannot say when the last scan ran or whether it finished. A scan commits once, at its end, and only when something changed, so the newest commit (`SELECT date, message FROM dolt_log() LIMIT 1`) is the last scan that changed something; its message starts `download <source id>: entries=… errors=…`. A scan that was killed leaves no commit and no `problems` rows.
+The newest `sync_runs` row says when the last scan ran and how it ended. A scan commits once, at its end, and the newest commit of the branch `datalib_content` (`SELECT date, message FROM dolt_log('datalib_content') LIMIT 1`) is the last scan that changed something; its message starts `download <source id>: entries=… errors=…`. A scan that was killed leaves no commit, no `sync_runs` row and no `problems` rows.
 
 ### `files`
 
@@ -3790,10 +3794,10 @@ Garmin listed when it was walked is stored.
 
 ### Is the copy complete?
 
-Garmin writes no `sync_runs` rows. The last finished run's summary is
-the message of the store's newest `download` commit; it counts
+The newest `sync_runs` row's `status` says how the last run ended. Its
+counts are the message of the store's newest `download` commit:
 `errors=`, `listings_failed=` and `phases_failed=`. A run that failed
-outright (for example the sign-in expired) leaves no such commit.
+outright (for example the sign-in expired) leaves neither.
 
 ```sql
 SELECT date, message FROM dolt_log() WHERE message LIKE 'download %' LIMIT 1;
@@ -4788,15 +4792,14 @@ SELECT channel_id, json_extract(payload, '$.channelTitle') AS channel, count(*) 
 `ingested_files` keeps one scope per feed (`google_takeout/<feed>`) of
 the files that feed last read, and `google_takeout/archives`, the
 `.zip`/`.tgz` parts each feed last finished reading, keyed
-`<feed>/<part>`. This source writes no `sync_runs` rows and no
-`sync_scope_state` rows.
+`<feed>/<part>`. This source writes no `sync_scope_state` rows.
 
 ### Is the copy complete?
 
 This source keeps no owed-record bookkeeping: a Takeout is read whole,
 so "complete" means "this sync read every product it was told to, and
-every file of it". It writes no `sync_runs` rows, so there is no
-run status to read. Check three things.
+every file of it". The newest `sync_runs` row says how the last read
+ended. Check three things.
 
 1. **Problems that mean something is missing.** Errors and warnings,
    leaving out the notes about files left out on purpose:
@@ -4853,8 +4856,8 @@ run status to read. Check three things.
    `feeds_failed=0` means every feed that was on read. A sync that failed
    as a whole (a folder holding two exports, a part that would not read)
    commits nothing and leaves no row here; the step shows as failed on
-   the Manage screen. A sync over an unchanged export commits nothing
-   either, so the newest commit can be older than the last sync.
+   the Manage screen. A sync over an unchanged export commits only its
+   `sync_runs` row.
 
 ### `chat_groups`
 
@@ -5141,7 +5144,7 @@ JSON line per clock change) and `latest_config_measurements.json` (the
 monitor's name, serial and settings). There is no `payload` on the
 sample rows: every measurement is a typed column, in the unit the
 monitor logs it. A blank cell and `-1` are both NULL. There is no
-`_bookkeeping` sidecar and no `sync_runs` row.
+`_bookkeeping` sidecar.
 
 **Which id is which:**
 
@@ -5186,9 +5189,9 @@ by row, when an average matters.
 
 ### Is the copy complete?
 
-AirVisual writes no `sync_runs` rows, and a sync that finds nothing new
-writes nothing, so the store's newest commit says when something last
-changed, not when the last sync ran.
+The newest `sync_runs` row says when the last sync ran and how it
+ended; the newest commit of the branch `datalib_content` says when
+something last changed.
 
 **1. What failed:**
 
@@ -5304,9 +5307,8 @@ out (113 to 135 tables in the catalogs measured); `.tables` and
 column: each row is the row the catalog had. Values keep the catalog's
 own types, so a column with no declared type can hold an integer in one
 row and a blob in the next. Besides the mirrored tables the store has the
-shared `problems`, `sync_runs` and `sync_scope_state`; this source writes
-no `sync_runs` rows. A source with `backups.path` also has the backups
-ledger below.
+shared `problems`, `sync_runs` and `sync_scope_state`. A source with
+`backups.path` also has the backups ledger below.
 
 What is not copied: indexes, triggers and views; generated columns;
 column defaults and CHECK or foreign key rules. `exclude_columns` drops
@@ -5317,7 +5319,8 @@ choose tables.
 
 **Each sync replaces the whole copy.** The mirror drops every table and
 fills it again from the catalog; the storage engine stores only what
-changed, so a sync of an unchanged catalog makes no commit. A table the
+changed, so a sync of an unchanged catalog commits only its `sync_runs`
+row. A table the
 catalog no longer has is gone from the current copy, and a dropped
 column is gone from `dolt_history_<table>` too; opening an earlier
 commit read-only (`<file>@<commit>`) reads it back.
@@ -5424,17 +5427,19 @@ record of which backups are held.
    SELECT snapshot, taken_at, file FROM lightroom_snapshots ORDER BY taken_at;
    ```
 
-3. **When the copy last changed.** `sync_runs` stays empty for this
-   source. The newest commit along the branch is the last sync that
-   changed anything:
+3. **When the copy last changed, and when the last sync ran.** The
+   newest commit of the branch `datalib_content` is the last sync that
+   changed anything. Every sync, one that found nothing included,
+   commits its `sync_runs` row to `main`, so the newest row there is the
+   last sync that finished:
 
    ```sql
-   SELECT commit_hash, date, message FROM dolt_log() LIMIT 1;
+   SELECT commit_hash, date, message FROM dolt_log('datalib_content') LIMIT 1;
+   SELECT started_at_utc, status FROM sync_runs ORDER BY run_id DESC LIMIT 1;
    ```
 
-   A sync that found nothing new makes no commit. When the last sync ran
-   and whether it succeeded is the step's row in
-   `<data_root>/system/supervisor.sqlite`
+   A sync that failed outright commits no row; the step's row in
+   `<data_root>/system/supervisor.sqlite` says how it ended
    (`SELECT last_status, last_success_at_utc, last_error FROM steps WHERE step = '<source id>/ingest'`).
 
 4. **What render left out** is in the render step's own store: a
@@ -5932,9 +5937,8 @@ export folder, so the copy is complete when every file in it read.
    it is there no article is deleted). A row clears at the next sync
    that reads the file.
 
-2. **When the export was last read.** The download does not write
-   `sync_runs`, so that table stays empty. Each sync that changed the
-   store makes a commit whose message is `download <source id>:
+2. **When the export was last read.** The newest `sync_runs` row.
+   Each sync makes a commit whose message is `download <source id>:
    files=<n> rows=<n> parse_errors=<n>`; `parse_errors` greater than 0
    means some file did not read:
 
@@ -5943,8 +5947,8 @@ export folder, so the copy is complete when every file in it read.
      "SELECT date, message FROM dolt_log() WHERE message LIKE 'download %' LIMIT 5"
    ```
 
-   A sync that found nothing changed makes no commit, so the newest
-   commit is when the copy last changed, not when it was last read.
+   The newest commit of the branch `datalib_content`
+   (`dolt_log('datalib_content')`) is when the copy last changed.
 
 3. **What the export itself left out.** Whether a table is missing
    because the export never had that file cannot be told from the store:
@@ -5994,8 +5998,7 @@ SELECT id FROM markdown_files WHERE id LIKE 'Bridge/%' ORDER BY id;
 
 ### Is the copy complete?
 
-Markdown keeps no record of what is owed and writes no `sync_runs` rows.
-Every sync compares the folder with what the store holds, so after a
+Markdown keeps no record of what is owed. Every sync compares the folder with what the store holds, so after a
 sync with no problems the store matches the folder. Read `problems`:
 
 ```sql
@@ -6151,7 +6154,7 @@ SELECT scope_key, severity, sample
 - `media_playlists:<path>`: a playlist that would not read (`error`) or is over 16 MiB (`warning`); it keeps the row an earlier scan wrote.
 - `skipped:cloud_placeholders:<hash>`, severity `warning`: one row for all the online-only files not read; the sample gives the count and names one.
 
-`sync_runs` stays empty for this source. A scan commits once, at its end, and only when something changed; the newest commit (`SELECT date, message FROM dolt_log() LIMIT 1`) has the message `download <source id>: …` followed by the scan's counts, `dataless_skipped=…`, `removed=…` and `errors=…` among them.
+The newest `sync_runs` row says when the last scan ran and how it ended. A scan commits once, at its end; the newest commit (`SELECT date, message FROM dolt_log() LIMIT 1`) has the message `download <source id>: …` followed by the scan's counts, `dataless_skipped=…`, `removed=…` and `errors=…` among them.
 
 ### `media_items`
 
@@ -6674,7 +6677,7 @@ SELECT scope_key, severity, sample
 
 The render step keeps its own `problems` in the render store (a document whose file changed since the sync, a document missing parts of itself); those are not in this file.
 
-`sync_runs` stays empty for this source. A scan commits once, at its end, and only when something changed; the newest commit (`SELECT date, message FROM dolt_log() LIMIT 1`) has the message `download <source id>: pdfs=… docs=… errors=…`.
+The newest `sync_runs` row says when the last scan ran and how it ended. A scan commits once, at its end; the newest commit (`SELECT date, message FROM dolt_log() LIMIT 1`) has the message `download <source id>: pdfs=… docs=… errors=…`.
 
 ### `pdf_documents`
 
@@ -6770,9 +6773,9 @@ backup's own numbers for recipients and chats (`$.id`, `$.chat_id`,
 
 Each backup read is one commit, so `dolt_log()` lists them, newest
 first, and `dolt_diff_chat_items('<older>', '<newer>')` lists what one
-backup lost or changed against another. Datalib writes no `sync_runs`
-rows for this source, and a sync that finds no new backup commits
-nothing.
+backup lost or changed against another. A sync that finds no new
+backup commits only its `sync_runs` row, under the message `download
+<source id>: …`.
 
 **Which id is which:**
 
@@ -6841,8 +6844,8 @@ SELECT i.id, i.chat_id FROM chat_items i
 
 The copy can only be as complete as the newest backup in the folder.
 Datalib keeps no record of what is owed: there is no `held_version`,
-`coverage` or listing table for this source, and it writes no
-`sync_runs` rows. Check three things instead.
+`coverage` or listing table for this source. Check three things
+instead.
 
 1. **Problems.** Ignore `skipped:not_shown:…`, which only counts what no
    page shows.
@@ -7039,14 +7042,13 @@ SELECT m.id, m.conversation_key, m.when_ts
  WHERE r.read = 0 AND m.box_kind = 'inbox';
 ```
 
-`sync_runs` is empty for this source: its download writes no run rows.
 `ingested_files` has one row per backup file read, under the scope
 `sms_backup_restore/xml`.
 
 ### Is the copy complete?
 
 This source keeps no record of what is still owed: there is no service
-to owe anything, and `sync_runs` stays empty. A copy is complete when
+to owe anything. A copy is complete when
 every backup file in the folder was read and nothing in `problems` says
 otherwise.
 
@@ -7243,7 +7245,7 @@ has a `held_version`: the task's `updated_at`, else its `completed_at`.
    keep no owed-record list: `/sync` either landed (there is a
    `sync_state` row and the newest run did not end `error`) or it
    did not. Completed tasks are owed for any stretch of time
-   `coverage` does not hold, between the floor (the `since` in
+   `coverage` does not hold, between the floor (`api.since` in
    `sync_runs.config`, else the account's `joined_at`) and the start
    of the newest run:
 
@@ -7253,13 +7255,13 @@ has a `held_version`: the task's `updated_at`, else its `completed_at`.
           (SELECT min(lo) FROM coverage WHERE scope = 'completed_items') AS read_back_to,
           (SELECT max(hi) FROM coverage WHERE scope = 'completed_items') AS read_up_to,
           (SELECT substr(payload ->> '$.joined_at', 1, 19) || 'Z' FROM user) AS joined_at,
-          (SELECT config ->> '$.since' FROM sync_runs ORDER BY run_id DESC LIMIT 1) AS since;
+          (SELECT config ->> '$.api.since' FROM sync_runs ORDER BY run_id DESC LIMIT 1) AS since;
    ```
 
    The completed tasks are whole when `spans` is 1 and `read_back_to`
    is at or before the floor. More than one span means a hole between
    them; `read_back_to` later than the floor means the oldest part has
-   not been read yet. With `completed = false` (in `sync_runs.config`)
+   not been read yet. With `api.completed = false` (in `sync_runs.config`)
    there is no coverage on purpose. A task completed after `read_up_to`
    is read by the next run.
 
@@ -7391,9 +7393,7 @@ between backups of one phone.
 There is no `payload` column. Two tables are Datalib's:
 `wa_db_contacts`, copied from the backup's second database `wa.db`,
 and `wa_media_files`, the registry of the files under `Media/`, whose
-bytes are in `blobs.sqlite`. Neither has a `_bookkeeping` sidecar, and
-the store keeps no `sync_runs` rows: those tables exist but this
-source never writes them.
+bytes are in `blobs.sqlite`. Neither has a `_bookkeeping` sidecar.
 
 **Which id is which**
 
@@ -7487,9 +7487,9 @@ Two questions remain.
    chat or reaction it dropped (`chat:<_id>`, `message:<_id>`,
    `message_add_on:<_id>`, reason `no_identity`).
 
-2. **How recent is the backup the copy was made from?** `sync_runs` is
-   never written for this source, and a sync of an unchanged backup
-   makes no commit. The newest message is the best measure of the
+2. **How recent is the backup the copy was made from?** The newest
+   `sync_runs` row says when the last sync read the folder, not how old
+   the backup was. The newest message is the best measure of the
    backup's age:
 
    ```sql
@@ -7537,8 +7537,8 @@ CSV of one line per sample. Each CSV line becomes one row per metric in
 `yolink_readings`, and `payload` is that whole line as a JSON object of
 strings, `{header: value}` (`"Time"`, `"Temperature(℃)"`,
 `"Humidity(%RH)"`, …), so a temperature-and-humidity line is stored
-twice, once per metric. There is no `sync_runs` row; see the
-`coverage` table for what has been fetched.
+twice, once per metric. See the `coverage` table for what has been
+fetched.
 
 **Which id is which:**
 
@@ -7580,9 +7580,9 @@ SELECT date(ts_ms / 1000, 'unixepoch') AS day_utc, sum(value) AS gallons,
 
 ### Is the copy complete?
 
-YoLink writes no `sync_runs` rows. The last finished run's summary
-(`devices=… windows=… windows_failed=… readings=… errors=…`) is the
-message of the newest `download` commit:
+The newest `sync_runs` row's `status` says how the last run ended. Its
+counts (`devices=… windows=… windows_failed=… readings=… errors=…`) are
+the message of the newest `download` commit:
 
 ```sql
 SELECT date, message FROM dolt_log() WHERE message LIKE 'download %' LIMIT 1;

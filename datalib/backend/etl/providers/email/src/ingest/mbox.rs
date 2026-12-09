@@ -2130,12 +2130,15 @@ mod tests {
             );
             db.close().await;
         }
-        assert!(commits[0].is_some());
-        assert_eq!(
-            commits[1], None,
-            "reading an unchanged folder again changes nothing in the store"
-        );
+        let (first, second) = (commits[0].clone().unwrap(), commits[1].clone().unwrap());
         let db = RawDb::open(&db_path).await.unwrap();
+        assert_eq!(
+            datalib_etl::doltlite_raw::tables_changed(db.pool(), &first, &second)
+                .await
+                .unwrap(),
+            ["sync_runs"],
+            "reading an unchanged mbox again changes nothing but its run's row"
+        );
         assert_eq!(db.load_emails().await.unwrap().len(), 2);
 
         // The second run reads the file again and stores what it read

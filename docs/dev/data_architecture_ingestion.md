@@ -323,11 +323,15 @@ The commits are the durable record: `dolt_diff` between any two refs
 answers this for any window, for every provider.
 
 There is also a precomputed per-run summary, and it is narrower than it
-looks. A download opens its row with `DownloadRun::start`
-([`download_run.rs`](/datalib/backend/etl/src/download_run.rs)) inside
-its problem collector (`run_problems::collecting`), and hands it a
-summary with `summarize`. The collector closes the row once it has
-written the run's problems: it counts `dolt_diff_<table>` by
+looks. Every download runs inside a problem collector
+(`run_problems::collecting`), and the collector opens the run's
+`sync_runs` row before the download starts
+([`download_run.rs`](/datalib/backend/etl/src/download_run.rs)). Its
+`config` is the step's params, which the step driver hands every
+collector inside it (`download_run::scope`); a download may add its own
+counts to the `summary` with `RunProblems::summarize_run`. The
+collector closes the row once it has written the run's problems: it
+counts `dolt_diff_<table>` by
 `diff_type` for every table in the store, `problems` included, and
 writes `{table: {added, modified, removed}}` to
 `sync_runs.summary.deltas`, with the status the download's own result
@@ -336,7 +340,7 @@ writes the problems found so far and the rest are written when the
 run ends, so a count taken any earlier would hold a run's problems
 only when a seal happened to follow them.
 
-The diff runs from the HEAD the run *started* at, which `DownloadRun`
+The diff runs from the HEAD the run *started* at, which the collector
 captures before the provider writes anything. That has to be the
 anchor, and it is the one thing to preserve if you touch this code:
 a streaming provider commits part-way through so the render step can
@@ -346,14 +350,13 @@ the summary reports only the final batch — silently, since a smaller
 number looks like a smaller run. `deltas_span_a_mid_run_commit` in
 `download_run.rs` is the guard.
 
-**Only 13 of the 34 source types use `DownloadRun`** (baby_connect,
-calendar, chatgpt, claude's `api` method, discord, email's JMAP and Gmail paths,
-github and gitlab through `forge-ingest-common`, google_drive, linear,
-notion, slack, todoist). The
-others write no `sync_runs` row and no deltas — their history is still
-in the commits, but nothing precomputes it. A source that reads a local
-input whole keeps none on purpose: a row per run would make every run a
-commit.
+**Every download writes its row**, so every run that succeeds makes a
+commit, one that found nothing included. The store's version, the
+`datalib_content` branch, moves only when content did, so a run that
+found nothing wakes no consumer. The one collector that opens no row is
+`run_problems::collecting_after_the_run`: `datalib_etl_web::remote_media`
+fetches the files a download listed with it, after the download's row
+has closed, so what that fetch writes is in no run's `deltas`.
 
 One thing `removed` does *not* mean: it counts rows **our downloader
 deleted**, not rows the provider stopped serving. Those coincide only
@@ -465,9 +468,8 @@ section) and "we noticed and the grid still shows it" (that one) look
 identical from the UI.
 
 Every provider that records deltas can also detect a deletion, and
-`media` / `file_inventory` / `pdf` / `markdown` detect by set difference while recording none;
-the one mismatch is that the structural detectors write no `sync_runs`
-row.
+`media` / `file_inventory` / `pdf` / `markdown`, which detect one by set
+difference, record theirs in their run's deltas too.
 
 **False positives track canonicalization.** An unchanged record that
 serializes differently from itself manufactures a `modified` (see

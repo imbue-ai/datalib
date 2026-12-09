@@ -607,8 +607,8 @@ mod tests {
     }
 
     /// An export whose bytes are what was last read is not read again,
-    /// so a sync over it commits nothing; rewriting the same bytes (a
-    /// download of it again) is no change either.
+    /// so a sync over it commits only its `sync_runs` row; rewriting the
+    /// same bytes (a download of it again) is no change either.
     #[tokio::test]
     async fn an_unchanged_export_is_not_read_again() {
         let ex = tempfile::tempdir().unwrap();
@@ -620,6 +620,7 @@ mod tests {
         std::fs::write(ex.path().join("file-AbC1-log.txt"), b"Captain's log").unwrap();
         let db = RawDb::open(&db_path_for(raw.path())).await.unwrap();
         let mut runs = Vec::new();
+        let mut head: Option<String> = None;
         for (i, now) in [
             NOW,
             "2026-10-22T00:05:00-07:00",
@@ -639,8 +640,23 @@ mod tests {
             .unwrap();
             let commit = datalib_etl::doltlite_raw::commit_run(db.pool(), "test")
                 .await
-                .unwrap();
-            runs.push((s.export_unchanged, s.conversations, commit.is_some()));
+                .unwrap()
+                .expect("every run commits its sync_runs row");
+            let changed_more_than_its_run = match &head {
+                None => true,
+                Some(prev) => {
+                    datalib_etl::doltlite_raw::tables_changed(db.pool(), prev, &commit)
+                        .await
+                        .unwrap()
+                        != ["sync_runs"]
+                }
+            };
+            head = Some(commit);
+            runs.push((
+                s.export_unchanged,
+                s.conversations,
+                changed_more_than_its_run,
+            ));
         }
         db.close().await;
         assert_eq!(runs[0], (false, 1, true));

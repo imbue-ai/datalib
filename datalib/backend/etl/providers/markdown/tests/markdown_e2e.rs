@@ -109,6 +109,19 @@ impl Harness {
         head
     }
 
+    /// The tables changed since `before`.
+    async fn changed_since(&self, before: &str) -> Vec<String> {
+        let db = RawDb::open(&ingest::db_path_for(&self.raw_dir))
+            .await
+            .unwrap();
+        let after = head_commit(db.pool()).await.unwrap().unwrap();
+        let changed = datalib_etl::doltlite_raw::tables_changed(db.pool(), before, &after)
+            .await
+            .unwrap();
+        db.close().await;
+        changed
+    }
+
     /// How many blobs the blob store beside the raw store holds.
     async fn blobs(&self) -> i64 {
         let db = RawDb::open(&ingest::db_path_for(&self.raw_dir))
@@ -276,19 +289,20 @@ async fn a_link_left_pointing_nowhere_is_reported_and_deletes_nothing() {
     );
 }
 
-/// An unchanged folder costs a stat per file and commits nothing.
+/// An unchanged folder costs a stat per file and commits nothing but
+/// the scan's own `sync_runs` row.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_second_scan_of_an_unchanged_folder_commits_nothing() {
+async fn a_second_scan_of_an_unchanged_folder_commits_only_its_run() {
     let h = Harness::new();
     h.scan().await;
-    let before = h.head().await;
+    let before = h.head().await.unwrap();
     let s = h.scan().await;
     assert_eq!(
         (s.added, s.changed, s.removed, s.unchanged),
         (0, 0, 0, 10),
         "{s:?}"
     );
-    assert_eq!(h.head().await, before);
+    assert_eq!(h.changed_since(&before).await, ["sync_runs"]);
 }
 
 /// An image that is gone takes its row with it; its bytes stay in the

@@ -1,6 +1,9 @@
-//! [`DownloadRun`]: a download's row in `sync_runs`, with what it changed.
+//! A download's row in `sync_runs`, with what it changed. Every
+//! problem collector ([`crate::run_problems::collecting`]) opens one when
+//! it starts and closes it when it ends.
 
 use std::collections::{BTreeMap, HashMap};
+use std::future::Future;
 
 use anyhow::Result;
 use serde::Serialize;
@@ -25,55 +28,44 @@ impl RowDelta {
     }
 }
 
-/// A download's row in `sync_runs`, opened by [`start`](Self::start)
-/// inside the run's problem collector ([`crate::run_problems::collecting`]).
-/// The collector closes it after it has written the run's problems, so
-/// the `deltas` it records count every row the run wrote, problems
-/// included, however the seals fell; its status is what the collector's
-/// body returned.
-pub struct DownloadRun {
-    found: RunProblems,
-    run_id: i64,
+tokio::task_local! {
+    static CONFIG: Value;
 }
 
-impl DownloadRun {
-    pub async fn start(found: &RunProblems, pool: &SqlitePool, config: &Value) -> Result<Self> {
-        let head_at_start = crate::doltlite_raw::head_commit(pool)
-            .await
-            .unwrap_or_else(|e| {
-                tracing::warn!(error = %format!("{e:#}"), "head read at run start failed");
-                None
-            });
-        let now = found.now().clone();
-        let run_id = start_run(pool, config, &now).await?;
-        let cursors_before = scope_state::snapshot(pool).await.unwrap_or_else(|e| {
-            tracing::warn!(error = %format!("{e:#}"), "scope_state snapshot at start failed");
-            HashMap::new()
+/// Run `fut` with `config` as what every download inside it records in
+/// its `sync_runs.config`: the step's params. A download run outside any
+/// scope, as a test calling a provider directly does, records `null`.
+pub async fn scope<F: Future>(config: Value, fut: F) -> F::Output {
+    CONFIG.scope(config, fut).await
+}
+
+/// Open the run's row in `sync_runs` and hand it to `found`, whose
+/// collector closes it after it has written the run's problems, so the
+/// `deltas` it records count every row the run wrote, problems included,
+/// however the seals fell.
+pub(crate) async fn open(found: &RunProblems, pool: &SqlitePool) -> Result<()> {
+    let head_at_start = crate::doltlite_raw::head_commit(pool)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %format!("{e:#}"), "head read at run start failed");
+            None
         });
-        found.open_run(OpenRun {
-            run_id,
-            now,
-            started: std::time::Instant::now(),
-            head_at_start,
-            cursors_before,
-            summary: Value::Object(Default::default()),
-        })?;
-        Ok(Self {
-            found: found.clone(),
-            run_id,
-        })
-    }
-
-    pub fn run_id(&self) -> i64 {
-        self.run_id
-    }
-
-    /// What the row's summary says. A run that never gets here, because
-    /// its body returned early, is closed with only the run's own fields.
-    pub fn summarize<S: Serialize>(self, summary: &S) {
-        self.found
-            .summarize_run(serde_json::to_value(summary).unwrap_or(Value::Null));
-    }
+    let config = CONFIG.try_with(Value::clone).unwrap_or(Value::Null);
+    let now = found.now().clone();
+    let run_id = start_run(pool, &config, &now).await?;
+    let cursors_before = scope_state::snapshot(pool).await.unwrap_or_else(|e| {
+        tracing::warn!(error = %format!("{e:#}"), "scope_state snapshot at start failed");
+        HashMap::new()
+    });
+    found.open_run(OpenRun {
+        run_id,
+        now,
+        started: std::time::Instant::now(),
+        head_at_start,
+        cursors_before,
+        summary: Value::Object(Default::default()),
+    });
+    Ok(())
 }
 
 pub(crate) struct OpenRun {
@@ -302,11 +294,10 @@ mod tests {
             let pool = pool.clone();
             async move {
                 let stop = crate::stop::StopFlag::new();
-                let (store, ran) = (pool.clone(), stop.clone());
+                let ran = stop.clone();
                 crate::run_problems::collecting(&pool, &stop, &now(), |found| async move {
-                    let run = DownloadRun::start(&found, &store, &json!({})).await?;
                     end(&found, &ran);
-                    run.summarize(&DummySummary { new: 0, skipped: 0 });
+                    found.summarize_run(&DummySummary { new: 0, skipped: 0 });
                     Ok(())
                 })
                 .await
@@ -331,11 +322,9 @@ mod tests {
     #[tokio::test]
     async fn ok_path_writes_ok_status_with_elapsed_and_summary_fields() {
         let (pool, _dir) = fresh_pool().await;
-        let store = &pool;
         let stop = crate::stop::StopFlag::new();
         crate::run_problems::collecting(&pool, &stop, &now(), |found| async move {
-            let run = DownloadRun::start(&found, store, &json!({"k": "v"})).await?;
-            run.summarize(&DummySummary { new: 7, skipped: 3 });
+            found.summarize_run(&DummySummary { new: 7, skipped: 3 });
             Ok(())
         })
         .await
@@ -374,14 +363,13 @@ mod tests {
         let store = &pool;
         let stop = crate::stop::StopFlag::new();
         crate::run_problems::collecting(&pool, &stop, &now(), |found| async move {
-            let run = DownloadRun::start(&found, store, &json!({"k": "v"})).await?;
             test_sql!("INSERT INTO sync_scope_state (scope, last_seen_at_utc) VALUES (?, ?)")
                 .query()
                 .bind("test_scope")
                 .bind("2026-01-01T00:00:00Z")
                 .execute(store)
                 .await?;
-            run.summarize(&DummySummary { new: 0, skipped: 0 });
+            found.summarize_run(&DummySummary { new: 0, skipped: 0 });
             Ok(())
         })
         .await
@@ -397,8 +385,8 @@ mod tests {
             scope_state["added"], 1,
             "sync_scope_state should show 1 added row; got {scope_state}"
         );
-        // sync_runs: DownloadRun::start added one row, its close UPDATEd
-        // it. Net for dolt is one added row.
+        // sync_runs: the collector's start added one row, its close
+        // UPDATEd it. Net for dolt is one added row.
         let sync_runs = deltas
             .get("sync_runs")
             .unwrap_or_else(|| panic!("sync_runs missing in deltas: {deltas:?}"));
@@ -416,35 +404,49 @@ mod tests {
         let (pool, _dir) = fresh_pool().await;
         // No collector closes a run opened on these, as none closes a
         // killed one.
-        let killed = DownloadRun::start(&RunProblems::unwritten(&now()), &pool, &json!({}))
+        for _ in 0..2 {
+            open(&RunProblems::unwritten(&now()), &pool).await.unwrap();
+        }
+        let statuses: Vec<String> = test_sql!("SELECT status FROM sync_runs ORDER BY run_id")
+            .query_scalar()
+            .fetch_all(&pool)
             .await
-            .unwrap()
-            .run_id();
-        let next = DownloadRun::start(&RunProblems::unwritten(&now()), &pool, &json!({}))
+            .unwrap();
+        assert_eq!(statuses, ["interrupted", "running"]);
+    }
+
+    /// Each source used to pick which of its params its row recorded,
+    /// and most recorded none; the row now holds the step's params
+    /// whole, and `null` where no step set them.
+    #[tokio::test]
+    async fn a_run_records_the_params_of_the_step_it_runs_in() {
+        let (pool, _dir) = fresh_pool().await;
+        let (stop, now) = (crate::stop::StopFlag::new(), now());
+        let run = || crate::run_problems::collecting(&pool, &stop, &now, |_| async { Ok(()) });
+        let params = json!({"export": {"path": "/home/picard/export"}});
+        scope(params.clone(), run()).await.unwrap();
+        run().await.unwrap();
+        let configs: Vec<String> = test_sql!("SELECT config FROM sync_runs ORDER BY run_id")
+            .query_scalar()
+            .fetch_all(&pool)
             .await
-            .unwrap()
-            .run_id();
-        let status = |id: i64| {
-            test_sql!("SELECT status FROM sync_runs WHERE run_id = ?")
-                .query_scalar::<String>()
-                .bind(id)
-                .fetch_one(&pool)
-        };
-        assert_eq!(status(killed).await.unwrap(), "interrupted");
-        assert_eq!(status(next).await.unwrap(), "running");
+            .unwrap();
+        let configs: Vec<Value> = configs
+            .iter()
+            .map(|c| serde_json::from_str(c).unwrap())
+            .collect();
+        assert_eq!(configs, [params, Value::Null]);
     }
 
     #[tokio::test]
     async fn err_path_writes_error_status_and_keeps_partial_summary() {
         let (pool, _dir) = fresh_pool().await;
-        let store = &pool;
         let stop = crate::stop::StopFlag::new();
         let ran = crate::run_problems::collecting(&pool, &stop, &now(), |found| async move {
-            let run = DownloadRun::start(&found, store, &json!({"k": "v"})).await?;
             // Even on error, the partial summary the provider populated
             // before the failure is preserved — that's what makes
             // post-mortem analysis possible.
-            run.summarize(&DummySummary { new: 4, skipped: 0 });
+            found.summarize_run(&DummySummary { new: 4, skipped: 0 });
             Err::<(), _>(anyhow::anyhow!("upstream 503"))
         })
         .await;
@@ -462,10 +464,8 @@ mod tests {
     #[tokio::test]
     async fn a_run_whose_body_bailed_is_closed_as_an_error() {
         let (pool, _dir) = fresh_pool().await;
-        let store = &pool;
         let stop = crate::stop::StopFlag::new();
-        let ran = crate::run_problems::collecting(&pool, &stop, &now(), |found| async move {
-            let _run = DownloadRun::start(&found, store, &json!({})).await?;
+        let ran = crate::run_problems::collecting(&pool, &stop, &now(), |_| async move {
             anyhow::bail!("the account listing failed");
             #[allow(unreachable_code)]
             Ok(())
@@ -538,7 +538,6 @@ mod tests {
         let store = &pool;
         let stop = crate::stop::StopFlag::new();
         crate::run_problems::collecting(&pool, &stop, &now(), |found| async move {
-            let run = DownloadRun::start(&found, store, &json!({})).await?;
             for i in 0..4 {
                 test_sql!("INSERT INTO notes (id, body) VALUES (?, ?)")
                     .query()
@@ -557,7 +556,7 @@ mod tests {
                     .execute(store)
                     .await?;
             }
-            run.summarize(&DummySummary { new: 7, skipped: 0 });
+            found.summarize_run(&DummySummary { new: 7, skipped: 0 });
             Ok(())
         })
         .await
@@ -590,7 +589,6 @@ mod tests {
             let store = &pool;
             let stop = crate::stop::StopFlag::new();
             crate::run_problems::collecting(&pool, &stop, &now(), |found| async move {
-                let run = DownloadRun::start(&found, store, &json!({})).await?;
                 found.listing(
                     &format!("channels sealed={sealed_after_the_problem}"),
                     "HTTP 500",
@@ -601,7 +599,7 @@ mod tests {
                         .await;
                     crate::doltlite_raw::commit_run(store, "a seal").await?;
                 }
-                run.summarize(&DummySummary { new: 0, skipped: 0 });
+                found.summarize_run(&DummySummary { new: 0, skipped: 0 });
                 Ok(())
             })
             .await
