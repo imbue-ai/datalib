@@ -36,7 +36,7 @@ addressbooks = ["Enterprise Crew"]  # names as the server shows them, matched ex
 [[steps]]
 id = "contacts/render_markdown"
 command = "datalib-step run render_markdown contacts"
-network = "none"
+network = "any"
 inputs = ["contacts/ingest"]
 reads = "pinned"
 

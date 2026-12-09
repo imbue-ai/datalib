@@ -56,7 +56,7 @@ fn config_for(name: &str, block: &str) -> String {
     }
     for input in read.difference(&declared) {
         config.push_str(&format!(
-            "\n[[steps]]\nid = \"{input}\"\ncommand = \"true\"\n"
+            "\n[[steps]]\nid = \"{input}\"\ncommand = \"true\"\nnetwork = \"any\"\n"
         ));
     }
     config

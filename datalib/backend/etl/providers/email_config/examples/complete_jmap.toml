@@ -40,7 +40,7 @@ blob_download_concurrency = 8  # .eml files downloaded at once; default 8, 1 is 
 [[steps]]
 id = "email/render_markdown"
 command = "datalib-step run render_markdown email"
-network = "none"
+network = "any"
 inputs = ["email/ingest"]
 reads = "pinned"
 

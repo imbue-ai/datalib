@@ -29,7 +29,7 @@ key_env_var = "WHATSAPP_ENTERPRISE_PHONE_KEY"  # the variable holding the key as
 [[steps]]
 id = "whatsapp/render_markdown"
 command = "datalib-step run render_markdown whatsapp"
-network = "none"
+network = "any"
 inputs = ["whatsapp/ingest"]
 reads = "pinned"
 

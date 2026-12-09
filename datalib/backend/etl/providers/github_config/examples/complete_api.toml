@@ -34,7 +34,7 @@ pull_requests = [         # only these PRs, as `owner/repo#NUM` or a github.com 
 [[steps]]
 id = "github/render_markdown"
 command = "datalib-step run render_markdown github"
-network = "none"
+network = "any"
 inputs = ["github/ingest"]
 reads = "pinned"
 

@@ -263,7 +263,7 @@ describe("buildSource", () => {
     expect(out.groupBody).toBeNull();
     expect(out.stepsBody).toContain(
       'id = "work/render_markdown"\ncommand = "datalib-step run render_markdown linear"\n' +
-        'network = "none"\ninputs = ["work/ingest"]\nreads = "pinned"',
+        'network = "any"\ninputs = ["work/ingest"]\nreads = "pinned"',
     );
     expect(out.renderId).toBe("work/render_markdown");
   });
@@ -368,7 +368,7 @@ describe("buildStep", () => {
     });
     expect(body).toContain(
       'id = "slack/render_markdown"\ncommand = "datalib-step run render_markdown slack"\n' +
-        'network = "none"\ninputs = ["slack/ingest"]\nreads = "pinned"',
+        'network = "any"\ninputs = ["slack/ingest"]\nreads = "pinned"',
     );
     // A source's render holds the runner's default lock.
     expect(body).not.toContain("locks =");

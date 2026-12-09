@@ -347,8 +347,8 @@ pub fn upgrade_annotations_applet(text: &str) -> Result<Option<String>> {
     Ok(Some(out))
 }
 
-/// Give each step the `network` that keeps it doing what it did, now
-/// that a step that names none gets none (`step_network.rs`). Refused,
+/// Write `network = "any"` on each step that names no `network`, which
+/// is what it reaches without the line (`step_network.rs`). Refused,
 /// naming the step, when its `command` spans lines.
 pub fn upgrade_step_network(text: &str) -> Result<Option<String>> {
     if !step_network::is_retired(text).unwrap_or(false) {
@@ -359,8 +359,8 @@ pub fn upgrade_step_network(text: &str) -> Result<Option<String>> {
     Ok(Some(out))
 }
 
-/// Give each applet the `network` that keeps it doing what it did, now
-/// that an applet that names none gets none (`applet_network.rs`).
+/// Write `network = "any"` on each applet that names no `network`
+/// (`applet_network.rs`).
 pub fn upgrade_applet_network(text: &str) -> Result<Option<String>> {
     if !applet_network::is_retired(text).unwrap_or(false) {
         return Ok(None);
@@ -646,17 +646,15 @@ pub const UNATTENDED: [Rewrite; 20] = [
         run: upgrade_annotations_applet,
     },
     Rewrite {
-        why: "has steps and none says what it may reach over the network",
-        what: "a step that names no `network` reaches nothing, so each step names the one it \
-               needs: `\"any\"` for an ingest, `embed`, perseus's render and another program's \
-               step, `\"none\"` for the rest",
+        why: "has a step that does not say what it may reach over the network",
+        what: "every step names its `network`; one that named none gets `\"any\"`, which is \
+               what it reached without the line",
         run: upgrade_step_network,
     },
     Rewrite {
-        why: "has applets and none says what it may reach over the network",
-        what: "an applet that names no `network` reaches nothing, so each applet names the one \
-               it needs: `\"any\"` for the search applet, which fetches its model, and another \
-               program's applet, `\"none\"` for the rest",
+        why: "has an applet that does not say what it may reach over the network",
+        what: "every applet names its `network`; one that named none gets `\"any\"`, which \
+               is what it reached without the line",
         run: upgrade_applet_network,
     },
 ];

@@ -16,6 +16,6 @@ network = "any"
 [[steps]]
 id = "slack/render_markdown"
 command = "datalib-step run render_markdown slack"
-network = "none"
+network = "any"
 inputs = ["slack/ingest"]
 reads = "pinned"

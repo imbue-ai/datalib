@@ -17,7 +17,7 @@ path = "~/Downloads/facebook-export"  # the folder the export's zips were unzipp
 [[steps]]
 id = "facebook/render_markdown"
 command = "datalib-step run render_markdown facebook"
-network = "none"
+network = "any"
 inputs = ["facebook/ingest"]
 reads = "pinned"
 
