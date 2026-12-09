@@ -25,6 +25,9 @@ bazelisk build -c opt --config=windows-x86_64 //datalib/backend:bin
    crate_universe's `x86_64-pc-windows-msvc` triple, which matches the
    platform by OS and CPU.
 
+Its outputs go under `bazel-out/k8-*-windows/`, apart from the host
+build's (`--platform_suffix=windows`).
+
 `//datalib/backend:bin` then holds `datalib-*.exe` and `git-hash`. The
 curl shims (`curl-impersonate`, the router) are not built for Windows,
 and the `select`s in `datalib/backend/BUILD.bazel` and
@@ -36,18 +39,50 @@ The desktop app is built on Windows itself, by `cargo` through
 `datalib/tauri/binaries/`, and `tauri.windows.conf.json` names them as
 the bundle's resources and asks for an NSIS installer.
 
+## The Node runtime
+
+latchkey is a Node program, run from a runtime of Node and its package
+tree ([`runtime_fetch.md`](runtime_fetch.md)). The Windows runtime is
+staged on Linux:
+
+```sh
+scripts/stage_runtime.sh <dest> --windows
+```
+
+1. The Node is `node/bin/node.exe`, the Windows build of the one pinned
+   version, which rules_nodejs fetches as `@nodejs_windows_amd64`;
+   `//datalib/tauri:bundled_node` picks it when the target is Windows.
+2. latchkey's and Modal's package trees are built with
+   `--config=windows-x86_64`, so a package with a native module per
+   platform (latchkey's keyring, `@napi-rs/keyring`) comes as its
+   `win32-x64-msvc` build.
+3. The trees are rewritten without symlinks, as `--no-symlinks` does
+   for the .app.
+
+The build host cannot run `node.exe`, so the checks that run the
+runtime's Node (`scripts/check_runtime.sh`) run on Windows, in the CI
+below. The resolver looks for `node/bin/node.exe` there (`NODE_REL` in
+`runtime/src/node_runtime.rs`). Nothing ships the Windows runtime yet:
+a person running the Windows build sets `DATALIB_RUNTIME_DIR` to an
+unpacked one.
+
 ## CI
 
 `.github/workflows/windows.yml` runs on every pull request and on
 `main`:
 
-1. **`cross-build`**, on Linux, runs the build above and assembles the
-   third-party notices.
+1. **`cross-build`**, on Linux, runs the build above, stages the Node
+   runtime as the release asset `runtime-x86_64-pc-windows-gnullvm.tar.gz`
+   would be (`scripts/release/stage_runtime_asset.sh`), and assembles
+   the third-party notices.
 2. **`smoke`**, on a Windows runner, runs
    `scripts/release/smoke_windows.sh` on those binaries: each starts; a
    `datalib-pipeline sync` of the contacts source over the two-vCard
-   TNG fixture writes doltlite stores and grid rows; and `datalib-http`
-   serves the library and answers `/api/health`.
+   TNG fixture writes doltlite stores and grid rows; `datalib-http`
+   serves the library and answers `/api/health`; and the unpacked
+   runtime passes `scripts/check_runtime.sh`, `datalib-step
+   pull-runtime` finds it and runs its Node, and latchkey prints its
+   version.
 3. **`app`**, on a Windows runner, builds the installer and uploads it
    as the run's `windows-installer` artifact.
 
@@ -107,10 +142,19 @@ Each item names what Unix does, what Windows does instead, and where.
    error. `datalib-pipeline` says so where it says the sandbox is off
    (`Holds::OFF_NOTE`). See
    [`security_posture.md`](security_posture.md).
-2. **No web sign-in.** There is no `curl-impersonate`, no curl router
-   and no Node runtime for latchkey on Windows, so a source that
-   reaches a web service through latchkey cannot sign in. Sources that
-   read local files work.
+2. **Web sign-in is untested.** latchkey starts from the Windows
+   runtime, but no sign-in has been run on Windows: not a browser
+   login, not a request through a stored credential. Three things
+   differ from a mac:
+   1. No curl shims are pinned for Windows, so latchkey runs the
+      system's `curl.exe`, and Cloudflare-fronted services (Claude,
+      ChatGPT, Slack, GitHub, GitLab) will likely refuse it.
+   2. latchkey hides a credential from other processes by handing it
+      to curl through `/dev/fd`; Windows has none, so latchkey passes
+      it on curl's command line, which any process of the same user
+      can read ([`latchkey.md`](latchkey.md) §"Credentials stay off
+      command lines").
+   3. latchkey's own CI does not run on Windows.
 3. **Stopping an `embed` on Modal** ends the local `modal` process; the
    Sandboxes it started stop at their own `timeoutMs` rather than at
    once.
@@ -121,7 +165,8 @@ Each item names what Unix does, what Windows does instead, and where.
    open without `FILE_SHARE_DELETE`, and SQLite opens it without. The
    smoke test runs no reset while the app is reading, so what happens
    then on Windows is untested.
-5. **Not released.** No Windows tarball, runtime asset, `libdoltlite`
-   for the Python reader, or signed installer. The installer's
+5. **Not released.** No Windows tarball, published runtime asset,
+   `libdoltlite` for the Python reader, or signed installer; the
+   installer carries no runtime either. The installer's
    `licenses/` is assembled on Linux, so it lists curl-impersonate and
    Node, which the Windows build does not ship.

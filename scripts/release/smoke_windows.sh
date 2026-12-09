@@ -8,18 +8,22 @@
 #      render and the grid index over the two-vCard TNG fixture, and the
 #      stores it wrote are doltlite stores with rows in them;
 #   3. `datalib-http` serves that library: it prints its URL, and
-#      `/api/health` answers with the root's API token.
+#      `/api/health` answers with the root's API token;
+#   4. the Node runtime staged on Linux runs here: scripts/check_runtime.sh
+#      over it, then `datalib-step pull-runtime` finds it through
+#      `DATALIB_RUNTIME_DIR` and runs its Node, and latchkey starts.
 #
-#   scripts/release/smoke_windows.sh <bin dir> <vcf fixture dir>
+#   scripts/release/smoke_windows.sh <bin dir> <vcf fixture dir> <runtime dir>
 
 set -euo pipefail
 
-if [[ $# -ne 2 ]]; then
-    echo "usage: $0 <bin dir> <vcf fixture dir>" >&2
+if [[ $# -ne 3 ]]; then
+    echo "usage: $0 <bin dir> <vcf fixture dir> <runtime dir>" >&2
     exit 2
 fi
 bin="$(cd "$1" && pwd)"
 fixture="$(cygpath -m "$(cd "$2" && pwd)")"
+runtime="$(cd "$3" && pwd)"
 shell="$bin/datalib-doltlite.exe"
 
 echo "== 1. every binary starts"
@@ -110,4 +114,13 @@ code="$(curl -sS -o "$work/health" -w '%{http_code}' \
     -H "Authorization: Bearer $token" "$base/api/health")"
 echo "GET $base/api/health: $code $(cat "$work/health")"
 [[ "$code" == 200 ]] || { cat "$work/http.stderr" >&2; exit 1; }
+stop_http
+
+echo "== 4. the Node runtime"
+bash "$(dirname -- "${BASH_SOURCE[0]}")/../check_runtime.sh" "$runtime"
+DATALIB_RUNTIME_DIR="$(cygpath -m "$runtime")" "$bin/datalib-step.exe" pull-runtime
+# latchkey itself, as Datalib starts it: the staged Node, the entry
+# script, and `--version`, which opens the Windows Credential Manager.
+latchkey_entry="$(echo "$runtime"/latchkey/*/node_modules/latchkey/dist/src/cli.js)"
+echo "latchkey --version: $("$runtime/node/bin/node.exe" --disable-sigusr1 "$latchkey_entry" --version)"
 echo "OK"

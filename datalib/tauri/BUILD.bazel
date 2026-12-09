@@ -163,9 +163,15 @@ rust_test(
 # string form, and whose files resolve against the output base rather
 # than bazel-bin. `stage-runtime.sh` is a plain shell script outside
 # Bazel, so it needs a path it can write down.
+#
+# The Node is the host's, or Windows' when the target is Windows, so `scripts/stage_runtime.sh --windows` stages a
+# Windows runtime from a Linux build (docs/dev/windows.md).
 copy_file(
     name = "bundled_node",
-    src = "@nodejs_host//:node_bin",
+    src = select({
+        "@platforms//os:windows": "@nodejs_windows_amd64//:node_bin",
+        "//conditions:default": "@nodejs_host//:node_bin",
+    }),
     out = "bundled_node_bin",
     is_executable = True,
     visibility = ["//tools:__pkg__"],

@@ -3,11 +3,13 @@
 #
 # 1. `cross-build` builds `//datalib/backend:bin` with
 #    `--config=windows-x86_64` (Rust's `x86_64-pc-windows-gnullvm` and
-#    the hermetic LLVM toolchain's MinGW runtime), and assembles the
-#    third-party notices.
+#    the hermetic LLVM toolchain's MinGW runtime), stages the Windows
+#    Node runtime as a release asset (`scripts/stage_runtime.sh
+#    --windows`), and assembles the third-party notices.
 # 2. `smoke` runs those binaries on Windows: each starts, a sync of the
-#    two-vCard fixture writes doltlite stores and grid rows, and
-#    `datalib-http` serves the library (scripts/release/smoke_windows.sh).
+#    two-vCard fixture writes doltlite stores and grid rows,
+#    `datalib-http` serves the library, and the Node runtime runs
+#    latchkey (scripts/release/smoke_windows.sh).
 # 3. `app` bundles them into the Tauri shell's NSIS installer, unsigned,
 #    and uploads it as an artifact.
 #
@@ -54,6 +56,16 @@ jobs:
           cp -L bazel-bin/datalib/backend/bin/* "${RUNNER_TEMP}/windows-bin/"
           ls -l "${RUNNER_TEMP}/windows-bin"
 
+      # The Node runtime latchkey runs on, for Windows, staged here as a
+      # release would stage it; the smoke job runs it on Windows.
+      - name: Stage the Windows Node runtime
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/windows-runtime"
+          cd "${RUNNER_TEMP}/windows-runtime"
+          "${GITHUB_WORKSPACE}/scripts/release/stage_runtime_asset.sh" x86_64-pc-windows-gnullvm
+          rm -rf runtime
+
       # For the host, Linux: the notices of what the Windows build links
       # are the same crates' and libraries', and it ships no curl shim.
       - name: Assemble the third-party notices
@@ -63,6 +75,13 @@ jobs:
         with:
           name: windows-bin
           path: ${{ runner.temp }}/windows-bin
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-runtime
+          path: ${{ runner.temp }}/windows-runtime
           if-no-files-found: error
           retention-days: 7
 
@@ -91,10 +110,24 @@ jobs:
           name: windows-bin
           path: ${{ runner.temp }}/windows-bin
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-runtime
+          path: ${{ runner.temp }}/windows-runtime
+
+      - name: Unpack the Node runtime
+        run: |
+          set -euo pipefail
+          cd "${RUNNER_TEMP}/windows-runtime"
+          sha256sum -c runtime-x86_64-pc-windows-gnullvm.tar.gz.sha256
+          mkdir runtime
+          tar -xzf runtime-x86_64-pc-windows-gnullvm.tar.gz -C runtime
+
       - name: Run the binaries
         run: |
           scripts/release/smoke_windows.sh "${RUNNER_TEMP}/windows-bin" \
-              datalib/backend/etl/providers/contacts/tests/fixtures/carddav_tng
+              datalib/backend/etl/providers/contacts/tests/fixtures/carddav_tng \
+              "${RUNNER_TEMP}/windows-runtime/runtime"
 
   app:
     name: app (windows, unsigned)
