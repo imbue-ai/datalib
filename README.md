@@ -45,6 +45,21 @@ data in and never writes anything back to a source.
   Datalib recovers what you can *read*: it cannot put the data back
   into the service, and while it is alpha it should sit beside your
   other backups, not replace them.
+- **Giving your AI agents context about your life.** An agent can run
+  the same search as the app's search box from the command line and
+  get JSON back, or query the stores with SQL
+  ([Agent user guide](docs/agent_user.md)). Read
+  [the warnings below](#read-this-before-you-point-an-agent-at-it)
+  before you do.
+- **Building your own apps across sources.** An app can read your mail,
+  chat and calendar from the local mirror instead of calling each
+  service itself, and join them as it likes
+  ([Building an app on Datalib](docs/user/building_on_datalib.md)).
+- **Tracking your health and fitness over time.** Garmin's daily
+  metrics (sleep, heart rate, stress, Body Battery, HRV, steps), your
+  weigh-ins and each activity's heart rate and speed are kept as
+  charts and as time series you can query, next to everything else in
+  your library ([Time series](docs/dev/time_series.md)).
 - **Organizing historical documents and media for research.** PDFs,
   photo libraries (Apple Photos, Lightroom) and Markdown notes become
   searchable next to the mail and messages about them, and photos can
