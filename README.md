@@ -8,10 +8,12 @@
 Datalib is about ***personal data sovereignty***. It liberates your data from silos and helps you run powerful AI tools on it, locally, on your own terms.
 
 > [!NOTE]
-> **Datalib is alpha.** We don't promise stable bytes at rest yet: an
-> upgrade may change how your data is stored on disk, and now and then
-> one may ask you to re-download a source. We aim to carry every data
-> folder forward through upgrades, and to make that a promise soon.
+> **Datalib is beta.** An upgrade may still change how your data is
+> stored on disk, but it brings your existing library along: it
+> converts what each source downloaded to the new format, and at most
+> rebuilds the documents and the search index from that, which can take
+> a while on a large library. We aim never to ask you to re-download a
+> source.
 
 Datalib mirrors your personal data — chats, email, messages, contacts,
 documents, photos, health and fitness — out of the services that hold it and into one place
@@ -43,7 +45,7 @@ data in and never writes anything back to a source.
   clear your history from a service and still have it here
   ([Keeping what you deleted upstream](docs/dev/deleted_upstream.md)).
   Datalib recovers what you can *read*: it cannot put the data back
-  into the service, and while it is alpha it should sit beside your
+  into the service, and while it is beta it should sit beside your
   other backups, not replace them.
 - **Giving your AI agents context about your life.** An agent can run
   the same search as the app's search box from the command line and
