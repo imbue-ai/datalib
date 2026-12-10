@@ -388,7 +388,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Suspect: once per run this reads every email, thread and mailbox to find other accounts' rows; a table of accounts would answer it."
 
 [[scan]]
-statement = "/* sql:beeper_render.list_cas_objects */ SELECT blake3, content_type, byte_len FROM cas_objects"
+statement = "/* sql:beeper_render.list_cas_objects */ SELECT blake3, content_type, size_bytes FROM cas_objects"
 files = ["*/ingest/blobs.sqlite"]
 why = "Reads every row by design: the statement has no WHERE."
 
@@ -1505,7 +1505,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "The SQLite mirror copies each table of the source file whole on every run that finds the file changed, by design (`etl/sqlite_mirror`)."
 
 [[scan]]
-statement = "/* sql:markdown.list_notes */ SELECT id, blake3, size, modified_at, text FROM markdown_files ORDER BY id"
+statement = "/* sql:markdown.list_notes */ SELECT id, blake3, size_bytes, modified_at, text FROM markdown_files ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "A render with no cursor to diff from (the first, or after a reset or a new render version) renders every note. Later renders read the notes they render by key (`markdown.list_notes_named`)."
 

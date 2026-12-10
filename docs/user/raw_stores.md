@@ -100,7 +100,7 @@ version 3.45 on.
 `blobs.sqlite` is plain SQLite, so any SQLite library reads it. It has
 two tables:
 
-- `cas_objects (blake3, byte_len, content_type, bytes)`: each row is
+- `cas_objects (blake3, size_bytes, content_type, bytes)`: each row is
   filed under the blake3 hash of its bytes, in lowercase hex, and never
   changes once written.
 - `refs (edge, ref, blake3)`: each file's key, and the bytes it holds.
@@ -117,7 +117,7 @@ files:
 ```sh
 datalib-doltlite -readonly gmail/ingest/entities.doltlite_db \
   "ATTACH 'file:gmail/ingest/blobs.sqlite?mode=ro' AS cas;
-   SELECT e.id, c.content_type, c.byte_len
+   SELECT e.id, c.content_type, c.size_bytes
      FROM emails e JOIN email_blobs b ON b.owner_id = e.id
      JOIN cas.cas_objects c ON c.blake3 = b.blake3 LIMIT 5"
 ```
@@ -601,7 +601,7 @@ One row per message.
 | `references_header` | its `References:`, space-separated, without angle brackets; NULL for JMAP |
 | `received_at` | see "Traps": an RFC 3339 time with the sender's offset |
 | `sent_at` | its `Date:` header |
-| `size` | the `.eml`'s size in bytes |
+| `size_bytes` | the `.eml`'s size in bytes |
 | `subject` | the subject, decoded |
 | `from_json` | the senders, as JSON text: `[{"name": …, "email": …}]` |
 | `to_json` | the `To:` addresses, the same way; NULL for JMAP (read the `.eml`) |
@@ -1998,7 +1998,7 @@ One row per file copied out of the app's `media/` folder. A file the app
 later evicts keeps its row. It is the blob store's edge table for these
 files: a page links a cached file by its key,
 `/data/<group>/ingest/ref/beeper_media_files/<rel_path>`, whether or not
-it is held. Its size is `cas_objects.byte_len`.
+it is held. Its size is `cas_objects.size_bytes`.
 
 | column | what it holds |
 |---|---|
@@ -2370,7 +2370,7 @@ SELECT datetime(at, 'unixepoch') AS at, role,
 
 ```sql
 ATTACH 'file:chatgpt/ingest/blobs.sqlite?mode=ro' AS cas;
-SELECT a.owner_id, a.name, o.content_type, o.byte_len
+SELECT a.owner_id, a.name, o.content_type, o.size_bytes
   FROM chatgpt_attachments a JOIN cas.cas_objects o ON o.blake3 = a.blake3;
 ```
 
@@ -2589,7 +2589,7 @@ payload as `extracted_content`; claude.ai keeps no file for them.
 
 ```sql
 ATTACH 'file:claude/ingest/blobs.sqlite?mode=ro' AS cas;
-SELECT a.owner_id, a.name, o.content_type, o.byte_len
+SELECT a.owner_id, a.name, o.content_type, o.size_bytes
   FROM claude_attachments a JOIN cas.cas_objects o ON o.blake3 = a.blake3;
 ```
 
@@ -3601,31 +3601,31 @@ Every scan walks the whole tree, rewrites a row for each entry it finds and dele
 **Files with the same contents** (the same bytes under two or more paths):
 
 ```sql
-SELECT lower(hex(blake3)) AS blake3, size, count(*) AS copies,
+SELECT lower(hex(blake3)) AS blake3, size_bytes, count(*) AS copies,
        group_concat(id, ' | ') AS paths
   FROM files
  WHERE kind = 'file'
  GROUP BY blake3
 HAVING count(*) > 1
- ORDER BY size * (count(*) - 1) DESC
+ ORDER BY size_bytes * (count(*) - 1) DESC
  LIMIT 20;
 ```
 
 **The largest folders**, by the bytes of everything below them:
 
 ```sql
-SELECT id, size, entries FROM dirs ORDER BY size DESC LIMIT 20;
+SELECT id, size_bytes, entries FROM dirs ORDER BY size_bytes DESC LIMIT 20;
 ```
 
 **Folders that are exact copies of each other** (the same tree, by contents and names):
 
 ```sql
-SELECT lower(hex(blake3)) AS tree_hash, size, entries, group_concat(id, ' | ') AS folders
+SELECT lower(hex(blake3)) AS tree_hash, size_bytes, entries, group_concat(id, ' | ') AS folders
   FROM dirs
  WHERE entries > 0
  GROUP BY blake3
 HAVING count(*) > 1
- ORDER BY size DESC;
+ ORDER BY size_bytes DESC;
 ```
 
 **Folders that claim the same breadcrumb id**, which happens when a stamped folder was copied:
@@ -3641,7 +3641,7 @@ HAVING count(*) > 1;
 **What the last scan changed**, folders first. Each folder row names a folder that anything changed under:
 
 ```sql
-SELECT diff_type, from_id, to_id, to_entries, to_size
+SELECT diff_type, from_id, to_id, to_entries, to_size_bytes
   FROM dolt_diff_dirs('HEAD^1', 'HEAD');
 ```
 
@@ -3668,7 +3668,7 @@ One row per file or symbolic link under the scan root that no `ignore` pattern h
 |---|---|
 | `id` | its path relative to the scan root, `/`-separated |
 | `kind` | `file` or `symlink` |
-| `size` | a file's size in bytes; for a symbolic link, the length in bytes of its target text |
+| `size_bytes` | a file's size in bytes; for a symbolic link, the length in bytes of its target text |
 | `blake3` | the blake3 hash of a file's contents, or of a link's target text, as 32 raw bytes |
 | `symlink_target` | a symbolic link's target, as the link spells it (not resolved); NULL for a file |
 
@@ -3679,7 +3679,7 @@ One row per folder under the scan root, and one for the root itself.
 | column | what it holds |
 |---|---|
 | `id` | its path relative to the scan root; `''` for the root |
-| `size` | the bytes of every file and symbolic link below it, at any depth |
+| `size_bytes` | the bytes of every file and symbolic link below it, at any depth |
 | `entries` | how many files, symbolic links and folders are below it, at any depth, itself not counted |
 | `blake3` | a hash over its direct children's names, kinds and hashes, as 32 raw bytes, so it changes when anything below it changes and is the same for two identical trees |
 | `identity_uuid` | the id in its own `.file_inventory.toml`'s `[identity]` table, when it has one; NULL otherwise |
@@ -3780,7 +3780,7 @@ SELECT calendar_date, datetime(timestamp_gmt / 1000, 'unixepoch') AS at_utc,
 
 ```sql
 ATTACH 'file:garmin/ingest/blobs.sqlite?mode=ro' AS cas;
-SELECT a.id, a.start_time_gmt, a.activity_type, a.name, c.byte_len
+SELECT a.id, a.start_time_gmt, a.activity_type, a.name, c.size_bytes
   FROM garmin_activities a
   LEFT JOIN garmin_activity_files f ON f.id = a.id || '#fit'
   LEFT JOIN cas.cas_objects c ON c.blake3 = f.blake3
@@ -4748,25 +4748,25 @@ account's own records.
 A Chat conversation, oldest first, with the account's messages marked:
 
 ```sql
-SELECT m.when_ts,
+SELECT m.occurred_at,
        lower(m.sender_email) = (SELECT lower(json_extract(payload, '$.user.email'))
                                   FROM chat_users LIMIT 1) AS is_me,
        json_extract(m.payload, '$.creator.name') AS author,
        json_extract(m.payload, '$.text') AS text
   FROM chat_messages m
  WHERE m.group_id = 'Space AAAATenFwd'
- ORDER BY datetime(m.when_ts), m.id;
+ ORDER BY datetime(m.occurred_at), m.id;
 ```
 
 A Voice conversation, texts and calls together:
 
 ```sql
-SELECT when_ts, kind,
+SELECT occurred_at, kind,
        json_extract(payload, '$.is_me') AS is_me,
        coalesce(json_extract(payload, '$.body'), json_extract(payload, '$.transcript')) AS text
   FROM voice_messages
  WHERE conversation_key = '+12025550102'
- ORDER BY datetime(when_ts);
+ ORDER BY datetime(occurred_at);
 ```
 
 A Chat message's attachments with their bytes' size:
@@ -4774,7 +4774,7 @@ A Chat message's attachments with their bytes' size:
 ```sh
 datalib-doltlite -readonly google_takeout/ingest/entities.doltlite_db \
   "ATTACH 'file:google_takeout/ingest/blobs.sqlite?mode=ro' AS cas;
-   SELECT a.name, c.content_type, c.byte_len
+   SELECT a.name, c.content_type, c.size_bytes
      FROM chat_attachments a JOIN cas.cas_objects c ON c.blake3 = a.blake3
     WHERE a.owner_id = 'TNG-BRIDGE/T1/T1'"
 ```
@@ -4887,7 +4887,7 @@ One Chat message, from its space's `messages.json`.
 | `payload` | the message object as Google wrote it: `creator`, `created_date`, `updated_date`, `text`, `annotations`, `attached_files`, `previous_message_versions`, `quoted_message_metadata`, `reactions`, `message_labels`, `topic_id` |
 | `group_id` | the folder it came from, `chat_groups.id` |
 | `sender_email` | `creator.email`; NULL for a sender with none |
-| `when_ts` | `created_date` as an RFC 3339 time with the offset it was written in; NULL where the date or its zone did not read |
+| `occurred_at` | `created_date` as an RFC 3339 time with the offset it was written in; NULL where the date or its zone did not read |
 
 ### `chat_attachments`
 
@@ -4910,7 +4910,7 @@ One entry of Gemini Apps activity (`My Activity/Gemini Apps/MyActivity.html`): a
 |---|---|
 | `id` | a uuid minted from the prompt and its date line |
 | `payload` | `promptText`, `responseHtml` (the response as the page's HTML), `attachedFiles` (each `file`, the name in the export, and `name`, as uploaded), `generatedImages`, `whenStr` (the date as written) |
-| `when_ts` | the date as an RFC 3339 time with its offset |
+| `occurred_at` | the date as an RFC 3339 time with its offset |
 
 ### `gemini_attachments`
 
@@ -4931,7 +4931,7 @@ One photo or video the account added to a Maps place, from `Maps/Photos and vide
 |---|---|
 | `id` | the media's file name (its sidecar's name less `.json`) |
 | `payload` | the sidecar JSON: `title`, `description`, `creationTime`, `photoTakenTime`, `geoData`, `geoDataExif`, `imageViews` |
-| `when_ts` | `creationTime.timestamp` as written |
+| `occurred_at` | `creationTime.timestamp`, Unix seconds, as an RFC 3339 time ending `Z` (the export names no time zone); kept as written when it is not a whole number |
 
 ### `maps_photo_files`
 
@@ -4953,7 +4953,7 @@ One review the account wrote, from `Maps (your places)/Reviews.json`.
 |---|---|
 | `id` | a uuid minted from the place id in `google_maps_url` and the review's `date` |
 | `payload` | the GeoJSON `Feature`: `geometry`, and `properties` with `date`, `google_maps_url`, `location`, `five_star_rating_published`, `review_text_published`, `questions` |
-| `when_ts` | `properties.date` as written |
+| `occurred_at` | `properties.date` as written |
 
 ### `maps_saved_lists`
 
@@ -4973,7 +4973,7 @@ One starred or saved place, from `Maps (your places)/Saved Places.json`.
 |---|---|
 | `id` | a uuid minted from the place's id (its `!1s…` id, else `cid=`, else the `q=` query of a dropped pin) and its `date` |
 | `payload` | the GeoJSON `Feature`: `geometry`, and `properties` with `date`, `google_maps_url`, `location`, `Comment` |
-| `when_ts` | `properties.date` as written |
+| `occurred_at` | `properties.date` as written |
 
 ### `my_maps_placemarks`
 
@@ -4994,7 +4994,7 @@ One highlight, note, bookmark or listening position, from `Google Play Books/<bo
 | `id` | a uuid minted from the file, the entry's section, kind, quoted text, note, position and date, and how many identical ones came before it |
 | `payload` | `book` (title, author, narrator, links), `section` (`My notes`, `My bookmarks`, `Listening History`), `kind`, `fields` (the entry's parts by class name, `book-text`, `annotation-text`, `document-position-text`, `last-modified-date`, …), `position` |
 | `file` | the book page's path under `Takeout/` |
-| `when_ts` | `last-modified-date` as an RFC 3339 time, read in the zone the page names; NULL when it did not read |
+| `occurred_at` | `last-modified-date` as an RFC 3339 time, read in the zone the page names; NULL when it did not read |
 
 ### `voice_attachments`
 
@@ -5035,7 +5035,7 @@ One text, or one call or voicemail, from a page under `Voice/Calls/` (or `Voice/
 | `id` | a uuid minted from the folder, conversation, time, sender and text (a text), or kind, folder, other party and time (a call) |
 | `payload` | `id`, `kind`, `folder`, `conversation_key`, `conversation_display`, `when`, `when_raw`; a text adds `sender` (`tel`, `name`), `is_me`, `body`, `attachments`; a call adds `party` (`tel`, `name`), `transcript`, `duration` (ISO 8601, `PT13S`), `audio`; a recording with no page adds `orphan: true` |
 | `conversation_key` | the other party's number; `group:<hash>` for a group; `label:<name>` when the file names no number; `unknown` |
-| `when_ts` | the time as RFC 3339 with milliseconds and its offset; NULL where it did not read |
+| `occurred_at` | the time as RFC 3339 with milliseconds and its offset; NULL where it did not read |
 | `kind` | `text`, `voicemail`, `missed`, `placed`, `received` or `recorded` |
 | `folder` | `calls` or `spam` |
 
@@ -5057,7 +5057,7 @@ One video watched, from `watch-history.html`.
 |---|---|
 | `id` | a uuid minted from the video id and the time |
 | `payload` | `videoUrl`, `videoId`, `videoTitle`, `channelUrl`, `channelId`, `channelTitle`, `whenStr` (the date as written) |
-| `when_ts` | the date as an RFC 3339 time with its offset; NULL where its zone did not read |
+| `occurred_at` | the date as an RFC 3339 time with its offset; NULL where its zone did not read |
 | `video_id` | the video's id |
 | `channel_id` | the channel's id; NULL when the entry names no channel |
 
@@ -5157,17 +5157,17 @@ monitor logs it. A blank cell and `-1` are both NULL. There is no
 
 There is no "me": every monitor is the owner's.
 
-**Times.** `ts_ms` (and `airvisual_devices.last_ts_ms`) is the
+**Times.** `wall_ms` (and `airvisual_devices.last_wall_ms`) is the
 monitor's local wall clock written as if it were UTC. So this prints
 the time the monitor's screen showed:
 
 ```sql
-SELECT device_id, datetime(ts_ms / 1000, 'unixepoch') AS local_time, co2_ppm, pm25_ugm3
+SELECT device_id, datetime(wall_ms / 1000, 'unixepoch') AS local_time, co2_ppm, pm25_ugm3
   FROM airvisual_samples WHERE device_id = :serial
- ORDER BY ts_ms DESC LIMIT 20;
+ ORDER BY wall_ms DESC LIMIT 20;
 ```
 
-The real time is `ts_ms` minus the monitor's UTC offset at the time.
+The real time is `wall_ms` minus the monitor's UTC offset at the time.
 For a monitor that has stayed in one time zone with no clock change
 recorded, that is the zone's offset (`airvisual_devices.timezone`). The
 render works it out per stretch between clock changes; the time series
@@ -5176,7 +5176,7 @@ hold the result.
 **Daily means, by the monitor's local day:**
 
 ```sql
-SELECT date(ts_ms / 1000, 'unixepoch') AS local_day,
+SELECT date(wall_ms / 1000, 'unixepoch') AS local_day,
        avg(pm25_ugm3) AS pm25, avg(co2_ppm) AS co2, max(co2_ppm) AS co2_max,
        count(*) AS samples
   FROM airvisual_samples WHERE device_id = :serial
@@ -5228,7 +5228,7 @@ SELECT scope, rel_path, size_bytes, last_finished_at_utc
 How recent each monitor is, on its own clock:
 
 ```sql
-SELECT id, name, datetime(last_ts_ms / 1000, 'unixepoch') AS newest_local_time
+SELECT id, name, datetime(last_wall_ms / 1000, 'unixepoch') AS newest_local_time
   FROM airvisual_devices;
 ```
 
@@ -5245,7 +5245,7 @@ One row per monitor ever read.
 | `app_version` | `status.app_version`, the firmware |
 | `system_version` | `status.system_version` |
 | `timezone` | `settings.timezone`, an IANA name such as `Europe/Zurich` |
-| `last_ts_ms` | the newest sample's `ts_ms`, on the monitor's own clock (not real time) |
+| `last_wall_ms` | the newest sample's `wall_ms`, on the monitor's own clock (not real time) |
 
 ### `airvisual_samples`
 
@@ -5254,7 +5254,7 @@ One row per monitor and logged second.
 | column | what it holds |
 |---|---|
 | `device_id` | the serial, `airvisual_devices.id` |
-| `ts_ms` | the line's `Timestamp` times 1,000: the monitor's local clock written as UTC |
+| `wall_ms` | the line's `Timestamp` times 1,000: the monitor's local clock written as UTC |
 | `pm25_ugm3` | PM2.5, µg/m³ |
 | `pm10_ugm3` | PM10, µg/m³ |
 | `pm1_ugm3` | PM1, µg/m³ |
@@ -5294,7 +5294,7 @@ One row per line logged before the monitor's clock was set (a
 | `device_id` | the serial |
 | `source_file` | the file, relative to the monitor's folder |
 | `line_no` | the line's number in the file, the header being line 1 |
-| `device_ts_s` | the `Timestamp` as logged: seconds since that boot |
+| `since_boot_s` | the `Timestamp` as logged: seconds since that boot |
 
 ## Lightroom (`lightroom`)
 
@@ -5978,7 +5978,7 @@ time.
 The newest notes:
 
 ```sql
-SELECT id, size, modified_at FROM markdown_files
+SELECT id, size_bytes, modified_at FROM markdown_files
  ORDER BY modified_at DESC LIMIT 20;
 ```
 
@@ -6037,7 +6037,7 @@ and deletes the old one.
 |---|---|
 | `id` | the file's path under the folder, slash-separated |
 | `blake3` | the hash of the bytes read, lowercase hex |
-| `size` | the size of the bytes read |
+| `size_bytes` | how many bytes were read |
 | `modified_at` | the file's modification time, to the second, ending `Z` (a file system names no time zone) |
 | `text` | the whole file, as UTF-8; a byte that was not UTF-8 is U+FFFD |
 
@@ -6086,7 +6086,7 @@ Files are keyed by content: a file's bytes are hashed with blake3, and the item 
 **What is in the library:**
 
 ```sql
-SELECT media_class, container, count(*) AS items, sum(size) AS bytes
+SELECT media_class, container, count(*) AS items, sum(size_bytes) AS bytes
   FROM media_items
  GROUP BY media_class, container
  ORDER BY items DESC;
@@ -6163,7 +6163,7 @@ One row per distinct file content (by blake3) that some path in the folder holds
 | column | what it holds |
 |---|---|
 | `blake3` | the blake3 hash of the file's bytes, lowercase hex; the item's id |
-| `size` | the file's size in bytes |
+| `size_bytes` | the file's size in bytes |
 | `media_class` | `audio`, `image` or `video`, from the container where it decides, else from the extension |
 | `container` | the format the first bytes show: `mp3`, `flac`, `wav`, `avi`, `bmff` (MP4, M4A, MOV, HEIC, AVIF), `jpeg`, `png`, `tiff` (DNG and other raw files built on TIFF), `gif`, `webp`, `aiff`, `ogg`, `matroska`, or `unknown` |
 | `codec` | a short name for the main stream's codec, else the container's name |
@@ -6686,7 +6686,7 @@ One row per distinct PDF (by its bytes) that some path in the tree holds and tha
 | column | what it holds |
 |---|---|
 | `blake3` | the blake3 hash of the file's bytes, lowercase hex; the document's id |
-| `size` | the file's size in bytes |
+| `size_bytes` | the file's size in bytes |
 | `page_count` | how many pages it has |
 | `pdf_type` | how the classifier read it: `text_based`, `scanned`, `image_based` or `mixed` (some pages with text, some without) |
 | `confidence` | the classifier's confidence in `pdf_type`, from 0 to 1 |
@@ -6825,7 +6825,7 @@ SELECT c.id, r.display_name, r.identifier, count(i.id) AS messages
 as in § "Opening a store"):
 
 ```sql
-SELECT a.id, a.name, c.content_type, c.byte_len
+SELECT a.id, a.name, c.content_type, c.size_bytes
   FROM chat_item_attachments a
   LEFT JOIN cas.cas_objects c ON c.blake3 = a.blake3
  WHERE a.owner_id = '<message id>';
@@ -6962,7 +6962,7 @@ which ones to skip, and which one the current copy holds.
 | `fingerprint` | the blake3 of each of the snapshot's `metadata`, `main` and `files`, joined with `:`; a folder renamed or copied has the same fingerprint |
 | `blake3` | the blake3 of those three files read one after another |
 | `snapshot_dir` | the path of the folder it was last read from |
-| `total_byte_size` | the size of those three files together (attachments not counted) |
+| `size_bytes` | the size of those three files together (attachments not counted) |
 | `ingested_at_utc` | when it was last written into the store, in UTC; the newest row names the backup the current copy holds |
 | `tz_offset` | the offset for that stamp |
 
@@ -7005,22 +7005,22 @@ Android writes `insert-address-token` for the phone's own side.
 **A conversation, texts and calls together, in order:**
 
 ```sql
-SELECT when_ts, kind, box_kind AS direction,
+SELECT occurred_at, kind, box_kind AS direction,
        coalesce(payload ->> '$.body', payload ->> '$.text') AS text
   FROM sms_messages WHERE conversation_key = '+12025550101'
 UNION ALL
-SELECT when_ts, 'call', call_type, (payload ->> '$.duration') || ' s'
+SELECT occurred_at, 'call', call_type, (payload ->> '$.duration') || ' s'
   FROM sms_calls WHERE conversation_key = '+12025550101'
-ORDER BY when_ts;
+ORDER BY occurred_at;
 ```
 
-`when_ts` is always UTC with milliseconds (`2026-05-08T21:53:18.761+00:00`),
+`occurred_at` is always UTC with milliseconds (`2026-05-08T21:53:18.761+00:00`),
 so it sorts as text. It is NULL for a record whose backup gave no time.
 
 **Who sent each MMS:**
 
 ```sql
-SELECT m.id, m.when_ts, a.value ->> '$.address' AS sender
+SELECT m.id, m.occurred_at, a.value ->> '$.address' AS sender
   FROM sms_messages m, json_each(m.payload, '$.addrs') a
  WHERE m.kind = 'mms' AND a.value ->> '$.type' = 137;
 ```
@@ -7030,14 +7030,14 @@ SELECT m.id, m.when_ts, a.value ->> '$.address' AS sender
 ```sh
 datalib-doltlite -readonly sms/ingest/entities.doltlite_db \
   "ATTACH 'file:sms/ingest/blobs.sqlite?mode=ro' AS cas;
-   SELECT a.owner_id, a.name, c.content_type, c.byte_len
+   SELECT a.owner_id, a.name, c.content_type, c.size_bytes
      FROM sms_attachments a JOIN cas.cas_objects c ON c.blake3 = a.blake3"
 ```
 
 **Incoming messages the backup marks unread:**
 
 ```sql
-SELECT m.id, m.conversation_key, m.when_ts
+SELECT m.id, m.conversation_key, m.occurred_at
   FROM sms_messages m JOIN read_marks r ON r.id = m.id
  WHERE r.read = 0 AND m.box_kind = 'inbox';
 ```
@@ -7077,10 +7077,10 @@ otherwise.
 
    A file in the folder that is not listed here has not been read yet
    (or was added after the last sync). The newest backup's file name and
-   the newest `when_ts` in `sms_messages` say how recent the copy is:
+   the newest `occurred_at` in `sms_messages` say how recent the copy is:
 
    ```sql
-   SELECT max(when_ts) FROM sms_messages;
+   SELECT max(occurred_at) FROM sms_messages;
    ```
 
 ### `sms_messages`
@@ -7092,7 +7092,7 @@ One text (`<sms>`) or multimedia message (`<mms>`) from a backup.
 | `id` | the message's id, a UUID Datalib makes from the number, the time and a hash of the body (text) or the carrier's message id (MMS) |
 | `payload` | the message as JSON (JSONB): `id`, `kind`, `conversation_key`, `conversation_display` (the contact name, or the number), `when`, `date` (milliseconds since 1970), `box`, `is_me`, `address`, `date_sent`, `readable_date`, `contact_name`, `attachments` (the `ref_name`s of its media); a text has `body`, an MMS has `text`, `m_id`, `tr_id` and `addrs` (each `{address, type}`) |
 | `conversation_key` | the other side's number as `+` and digits; a group MMS's members' digits run together; `unknown` where the backup gave no address |
-| `when_ts` | when it was sent or received, UTC with milliseconds; NULL where the backup gave no time |
+| `occurred_at` | when it was sent or received, UTC with milliseconds; NULL where the backup gave no time |
 | `kind` | `sms` or `mms` |
 | `box_kind` | `sent` for a message the phone's owner sent, `inbox` for anything else |
 
@@ -7105,7 +7105,7 @@ One call from a `calls-*.xml` backup.
 | `id` | the call's id, a UUID Datalib makes from the number, the time, the type and the duration |
 | `payload` | the call as JSON (JSONB): `id`, `kind` (`call`), `conversation_key`, `conversation_display`, `when`, `date` (milliseconds since 1970), `call_type`, `number`, `duration` (seconds), `readable_date`, `contact_name` |
 | `conversation_key` | the other side's number as `+` and digits, the same key its texts carry |
-| `when_ts` | when the call was, UTC with milliseconds; NULL where the backup gave no time |
+| `occurred_at` | when the call was, UTC with milliseconds; NULL where the backup gave no time |
 | `call_type` | `incoming`, `outgoing`, `missed`, `voicemail`, `rejected`, `blocked`, or `call` for a type the build does not know |
 
 ### `sms_attachments`
@@ -7445,7 +7445,7 @@ An attachment's bytes, joining into `blobs.sqlite`:
 ```sh
 datalib-doltlite -readonly whatsapp/ingest/entities.doltlite_db \
   "ATTACH 'file:whatsapp/ingest/blobs.sqlite?mode=ro' AS cas;
-   SELECT mm.message_row_id, mm.file_path, f.blake3, c.byte_len
+   SELECT mm.message_row_id, mm.file_path, f.blake3, c.size_bytes
      FROM message_media mm
      LEFT JOIN wa_media_files f ON f.name = mm.file_path
      LEFT JOIN cas.cas_objects c ON c.blake3 = f.blake3 LIMIT 5"
@@ -7519,7 +7519,7 @@ dot (WhatsApp's thumbnails and trash) are skipped. Two files with
 identical bytes are two rows over one blob. It is the blob store's edge
 table for these files: a page links a file by its key,
 `/data/<group>/ingest/ref/wa_media_files/<relative_path>`, whether or not
-it is held. Its size and type are `cas_objects.byte_len` and
+it is held. Its size and type are `cas_objects.size_bytes` and
 `cas_objects.content_type`.
 
 | column | what it holds |

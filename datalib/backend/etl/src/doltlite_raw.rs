@@ -7643,8 +7643,10 @@ mod tests {
             .fetch_one(reader.pool())
             .await
             .unwrap();
-        // Seven, and `index_hash` for the shared lookup indexes.
-        assert_eq!(pinned, 8, "every meta row is at HEAD");
+        // Seven, and `index_hash` for the shared lookup indexes, less
+        // `git_hash` when this build cannot name its commit.
+        let rows = 8 - i64::from(datalib_runtime::build_id::git_hash().is_none());
+        assert_eq!(pinned, rows, "every meta row is at HEAD");
         reader.close().await;
 
         // The shape moves: the hash moves with it, and the commit says so.

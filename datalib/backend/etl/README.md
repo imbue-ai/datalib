@@ -1013,12 +1013,14 @@ into place and deletes the old store. A crash part-way leaves the old
 store whole and the next open starts over.
 
 **A render opens the CAS through `open_cas_for_render`**, never by
-testing for `blobs.sqlite` itself. Until it is converted, that reads an
-older build's `blobs.doltlite_db` in place, read-only: a render may not
-write the raw directory. `datalib-http` reads only the plain file, but
-each start of the loop converts every source's CAS before any render
-runs, since an ingest's `--prepare` opens its raw store and its CAS
-with it when the store is older than this build.
+testing for `blobs.sqlite` itself. Each start of the loop converts every
+source's CAS before any render runs, since an ingest's `--prepare`
+opens its raw store and its CAS with it when the store is older than
+this build or a `blobs.doltlite_db` is beside it; a render that still
+finds one refuses it, naming `--prepare`, rather than reading rows in
+an older shape. The same open runs the CAS's one-time passes, counted
+in its `user_version` (`blob_cas::PASSES_RUN`): pass 1 re-derived each
+blob's type from its bytes, pass 2 renamed `byte_len` to `size_bytes`.
 
 **A page names one payload one way, chosen by its content hash**
 (`BlobBundle::filename_for`). A blob's name has a content-addressed stem

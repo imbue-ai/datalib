@@ -231,7 +231,7 @@ pub struct EmailRow {
     pub references_header: Option<String>,
     pub received_at: Option<String>,
     pub sent_at: Option<String>,
-    pub size: Option<i64>,
+    pub size_bytes: Option<i64>,
     pub subject: Option<String>,
     pub from_json: Option<String>,
     pub to_json: Option<String>,
@@ -323,7 +323,7 @@ impl EmailRow {
             references_header,
             received_at,
             sent_at,
-            size,
+            size_bytes: size,
             subject,
             from_json,
             to_json,
@@ -660,6 +660,17 @@ pub const LADDER: &[Migration] = &[
         version: 14,
         name: "every mbox is read again, to keep its labels out of the stored .eml",
         apply: |conn| Box::pin(forget_mbox_read_stamps(conn)),
+    },
+    Migration {
+        version: 15,
+        name: "emails.size is size_bytes",
+        apply: |conn| {
+            Box::pin(dr::rename_columns(
+                conn,
+                "emails",
+                &[("size", "size_bytes")],
+            ))
+        },
     },
 ];
 

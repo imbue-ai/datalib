@@ -2838,8 +2838,8 @@ table named after it. Things agents get wrong:
   is the export's folder name (`DM <id>`, `Space <id>`), which is
   `chat_groups.id`. The space id is also the first `/`-separated part of
   the message id.
-- **Times.** `when_ts` keeps the offset it was written in; sort with
-  `datetime(when_ts)`. It is NULL where the export's date did not read.
+- **Times.** `occurred_at` keeps the offset it was written in; sort with
+  `datetime(occurred_at)`. It is NULL where the export's date did not read.
 
 ## Google Voice (Takeout)
 
@@ -2992,7 +2992,7 @@ copy without it, and `name` to override what the device says.
 - **The times in the raw store are the monitor's local clock written as
   if it were UTC, not real times.** Cause: the export format: the Pro's
   `Timestamp` column is its local wall clock read as UTC. Datalib keeps
-  it as written in `airvisual_samples.ts_ms` and converts to real time
+  it as written in `airvisual_samples.wall_ms` and converts to real time
   only in the rendered page and the time series. Nothing changes it;
   read real times from the time series, or convert yourself (see
   Reading the copy).
@@ -3054,10 +3054,10 @@ running).
 The raw store is `<data_root>/<group>/ingest/entities.doltlite_db`.
 Readings are in `airvisual_samples`, one row per monitor and logged
 second, a column per measurement; `device_id` is the monitor's serial,
-the same as `airvisual_devices.id`. **`ts_ms` is not a real time**: it
+the same as `airvisual_devices.id`. **`wall_ms` is not a real time**: it
 is the monitor's local clock written as UTC, so
-`datetime(ts_ms / 1000, 'unixepoch')` prints the local time the monitor
-showed, and sorting on `ts_ms` is not time order across a clock change.
+`datetime(wall_ms / 1000, 'unixepoch')` prints the local time the monitor
+showed, and sorting on `wall_ms` is not time order across a clock change.
 For real times use the time series, or subtract the monitor's UTC
 offset for the stretch the row's `source_file` belongs to (a file under
 `archive<N>/` was written before clock change N in
@@ -4236,7 +4236,7 @@ One rendered document per conversation: every text, MMS and call with one number
 The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`. Texts and MMS are in `sms_messages`, calls in `sms_calls`, both with a `conversation_key` that is the number reduced to `+` and digits; MMS media bytes are in `blobs.sqlite`, joined through `sms_attachments`.
 
 - **Telling "me" from others:** a message you sent has `box_kind = 'sent'` (and `is_me` true in its payload); everything else is `'inbox'`. In the rendered document your messages are by "Me". An MMS's sender is the `addrs` entry with `type` 137.
-- **Assembling a conversation:** take `sms_messages` and `sms_calls` rows with the same `conversation_key` and order them by `when_ts`. A grid row's `upstream_id` is the `sms_messages.id` or `sms_calls.id` it came from.
+- **Assembling a conversation:** take `sms_messages` and `sms_calls` rows with the same `conversation_key` and order them by `occurred_at`. A grid row's `upstream_id` is the `sms_messages.id` or `sms_calls.id` it came from.
 
 ## Todoist
 

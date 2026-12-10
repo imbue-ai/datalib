@@ -113,7 +113,7 @@ async fn the_tng_fixture_ingests_and_renders() {
     // and its short header left humidity NULL.
     let (pm, rh, src): (Option<f64>, Option<f64>, String) = test_sql!(
         "SELECT pm25_ugm3, humidity_pct, source_file FROM airvisual_samples \
-           WHERE device_id = 'SICKBAY01' AND ts_ms = 1725148800000"
+           WHERE device_id = 'SICKBAY01' AND wall_ms = 1725148800000"
     )
     .query_as()
     .fetch_one(pool)
@@ -124,7 +124,7 @@ async fn the_tng_fixture_ingests_and_renders() {
     // A sensor-off line kept only the outdoor index; the -1 line kept its CO2.
     let (pm, out): (Option<f64>, Option<f64>) = test_sql!(
         "SELECT pm25_ugm3, outdoor_aqi_us FROM airvisual_samples \
-           WHERE device_id = 'SICKBAY01' AND ts_ms = 1725148810000"
+           WHERE device_id = 'SICKBAY01' AND wall_ms = 1725148810000"
     )
     .query_as()
     .fetch_one(pool)
@@ -133,7 +133,7 @@ async fn the_tng_fixture_ingests_and_renders() {
     assert_eq!((pm, out), (None, Some(16.0)));
     let (pm, co2): (Option<f64>, Option<f64>) = test_sql!(
         "SELECT pm25_ugm3, co2_ppm FROM airvisual_samples \
-           WHERE device_id = 'SICKBAY01' AND ts_ms = 1725148845000"
+           WHERE device_id = 'SICKBAY01' AND wall_ms = 1725148845000"
     )
     .query_as()
     .fetch_one(pool)

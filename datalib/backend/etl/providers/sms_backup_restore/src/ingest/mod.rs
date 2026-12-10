@@ -424,7 +424,7 @@ fn ingest_sms(s: &SmsRecord, rows: &mut Vec<SmsMessageRow>, reads: &mut Vec<Read
             payload: payload.to_string(),
         },
         conversation_key: Some(tel),
-        when_ts: when,
+        occurred_at: when,
         kind: Some("sms".to_string()),
         box_kind: Some(box_kind.to_string()),
     });
@@ -508,7 +508,7 @@ fn ingest_mms(
             payload: payload.to_string(),
         },
         conversation_key: Some(tel),
-        when_ts: when,
+        occurred_at: when,
         kind: Some("mms".to_string()),
         box_kind: Some(box_kind.to_string()),
     });
@@ -542,7 +542,7 @@ fn ingest_call(c: &CallRecord, rows: &mut Vec<SmsCallRow>) {
             payload: payload.to_string(),
         },
         conversation_key: Some(tel),
-        when_ts: when,
+        occurred_at: when,
         call_type: Some(call_type.to_string()),
     });
 }

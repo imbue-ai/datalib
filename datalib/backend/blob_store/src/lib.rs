@@ -18,7 +18,7 @@ pub use datalib_runtime::layout::BLOBS_DB;
 /// the date of the commit that brought it.
 pub const CAS_OBJECTS_DDL: &str = "CREATE TABLE IF NOT EXISTS cas_objects (
     blake3            TEXT PRIMARY KEY,
-    byte_len          INTEGER NOT NULL,
+    size_bytes        INTEGER NOT NULL,
     content_type      TEXT NULL,
     bytes             BLOB NOT NULL,
     CHECK (length(blake3) = 64)
@@ -328,7 +328,7 @@ mod tests {
             .await
             .unwrap();
         for (hash, ct, bytes) in rows {
-            test_sql!("INSERT INTO cas_objects (blake3, byte_len, content_type, bytes) VALUES (?, ?, ?, ?)").query()
+            test_sql!("INSERT INTO cas_objects (blake3, size_bytes, content_type, bytes) VALUES (?, ?, ?, ?)").query()
             .bind(hash)
             .bind(bytes.len() as i64)
             .bind(ct)

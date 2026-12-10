@@ -6,14 +6,14 @@ own history files into one doltlite raw store:
 ```
 <data_root>/<group>/ingest/entities.doltlite_db
   airvisual_devices            one row per device: serial (the id), name, model, firmware, timezone, last sample
-  airvisual_samples            one row per logged line: (device_id, ts_ms) plus a REAL column per measurement
+  airvisual_samples            one row per logged line: (device_id, wall_ms) plus a REAL column per measurement
   airvisual_clock_changes      one row per clock jump in history.txt: says what a reading's time means
   airvisual_unplaced_samples   lines logged before the clock was set
   ingested_files               which history files have been read, by content hash, per device
 ```
 
 **Plain SQL, no payload, no bookkeeping sidecar.** `airvisual_samples`
-is keyed `PRIMARY KEY (device_id, ts_ms)` and holds typed columns only:
+is keyed `PRIMARY KEY (device_id, wall_ms)` and holds typed columns only:
 every column of a line is typed (`Temperature(F)` is `temperature_c`
 converted), so keeping the line as JSON beside them would only repeat
 it, and a sensor sample has no fetch to retry, so the `_bookkeeping`
@@ -96,10 +96,10 @@ jumps whenever the local clock does, which a real epoch never does. It was
 checked against the wall-clock column on every line of two Pros over more
 than three years, across each DST change and a move between time zones.
 
-So the raw store's `ts_ms` is what the device wrote, kept as it wrote it, and
+So the raw store's `wall_ms` is what the device wrote, kept as it wrote it, and
 it is wrong by the device's offset. **The render is what turns it into real
 time** (`ingest/clock.rs`), so reading a raw store directly means converting
-too; `airvisual_devices.last_ts_ms` is the same count.
+too; `airvisual_devices.last_wall_ms` is the same count.
 
 **One offset per stretch between clock jumps, not the zone's rule for each
 moment.** `history.txt` logs each jump with the time zone after it, stored in
@@ -194,7 +194,7 @@ reads when it was bad) — and 1.5 s then 0.1 s on the other. The
 A device's **identity is its serial number** — IQAir issues one per
 unit, the device reports it in `latest_config_measurements.json`
 (`serial_number`), and it is the `device_id` in every sample's
-`(device_id, ts_ms)` key, the name of its file cursor, and the seed of
+`(device_id, wall_ms)` key, the name of its file cursor, and the seed of
 the device's `datalib_nodes` uuid. Its **name** is what a
 person calls it: `settings.node_name` from the same file, the name on
 the device's screen and in the app. The two are the id/name split

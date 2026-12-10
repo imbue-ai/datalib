@@ -88,7 +88,7 @@ impl RawDb {
         let rows = sql!(
             "email.load_all_emails",
             "SELECT id, account_id, thread_id, payload ->> '$.blobId' AS blob_id, message_id, in_reply_to,
-                    references_header, received_at, sent_at, size, subject,
+                    references_header, received_at, sent_at, size_bytes, subject,
                     from_json, to_json, cc_json, has_attachment
              FROM emails
              ORDER BY thread_id, received_at, id"
@@ -115,7 +115,7 @@ impl RawDb {
                     .try_get::<Option<String>, _>("received_at")
                     .unwrap_or(None),
                 sent_at: r.try_get::<Option<String>, _>("sent_at").unwrap_or(None),
-                size: r.try_get::<Option<i64>, _>("size").unwrap_or(None),
+                size_bytes: r.try_get::<Option<i64>, _>("size_bytes").unwrap_or(None),
                 subject: r.try_get::<Option<String>, _>("subject").unwrap_or(None),
                 from_json: r.try_get::<Option<String>, _>("from_json").unwrap_or(None),
                 to_json: r.try_get::<Option<String>, _>("to_json").unwrap_or(None),
@@ -501,7 +501,7 @@ pub struct LoadedEmail {
     pub references: Option<String>,
     pub received_at: Option<String>,
     pub sent_at: Option<String>,
-    pub size: Option<i64>,
+    pub size_bytes: Option<i64>,
     pub subject: Option<String>,
     /// Serialized JSON of the From/To/Cc header(s) as
     /// `[{name?, email}, …]`. Same shape on the JMAP path and the

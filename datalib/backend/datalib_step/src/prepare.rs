@@ -1497,7 +1497,9 @@ mod tests {
             std::fs::remove_file(&plain).unwrap();
         }
         let old = tree.join(DOLTLITE_BLOB_STORE);
-        let pool = datalib_etl::doltlite_raw::open(&old, &[datalib_etl::blob_cas::CAS_OBJECTS_DDL])
+        // The shape every doltlite blob store had: sizes in `byte_len`.
+        let ddl = datalib_etl::blob_cas::CAS_OBJECTS_DDL.replace("size_bytes", "byte_len");
+        let pool = datalib_etl::doltlite_raw::open(&old, &[ddl.as_str()])
             .await
             .unwrap();
         let hash = "a".repeat(64);

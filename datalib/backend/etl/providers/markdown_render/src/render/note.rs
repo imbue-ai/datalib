@@ -271,7 +271,7 @@ mod tests {
         MarkdownFileRow {
             id: id.into(),
             blake3: "ab".into(),
-            size: text.len() as i64,
+            size_bytes: text.len() as i64,
             modified_at: Some("2364-04-13T15:45:00Z".into()),
             text: text.into(),
         }

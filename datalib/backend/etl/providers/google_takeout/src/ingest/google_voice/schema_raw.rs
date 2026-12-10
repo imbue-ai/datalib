@@ -32,7 +32,7 @@ pub struct VoiceMessageRow {
     /// several numbers, or `unknown`.
     pub conversation_key: Option<String>,
     /// RFC3339 (millis) event time, for sorting + month bucketing.
-    pub when_ts: Option<String>,
+    pub occurred_at: Option<String>,
     /// `text|voicemail|missed|placed|received|recorded`.
     pub kind: Option<String>,
     /// `calls|spam` — which folder it came from.

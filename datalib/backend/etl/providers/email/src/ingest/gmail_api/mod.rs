@@ -1477,7 +1477,7 @@ async fn held_without_bytes(pool: &sqlx::SqlitePool, cap: Option<u64>) -> Result
             // Audited: a constant expression over the row; the cap is bound.
             "SELECT l.id, l.stamp FROM listed_messages l
          JOIN emails e ON e.id = {EMAIL_ID_OF_SQL}
-         WHERE (?1 IS NULL OR e.size <= ?1)
+         WHERE (?1 IS NULL OR e.size_bytes <= ?1)
            AND NOT EXISTS (SELECT 1 FROM email_blobs b
                            WHERE b.owner_id = e.id AND b.blake3 IS NOT NULL)
          ORDER BY l.id DESC"
