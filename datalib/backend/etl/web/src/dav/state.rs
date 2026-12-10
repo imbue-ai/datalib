@@ -294,10 +294,12 @@ pub async fn finish_listing(
 }
 
 /// A rung that renames `dav_resources` to `listed_dav_resources`, and
-/// its `etag` to `version`, as every kept listing names them.
+/// its `etag` to `version`, as every kept listing names them, then copies
+/// it into the declared order, `version` second.
 pub async fn rung_rename_listing(conn: &mut SqliteConnection) -> Result<()> {
     dr::rename_record_table(&mut *conn, "dav_resources", RESOURCES).await?;
-    dr::rename_columns(conn, RESOURCES, &[("etag", "version")]).await
+    dr::rename_columns(&mut *conn, RESOURCES, &[("etag", "version")]).await?;
+    dr::copy_into_declared(conn, RESOURCES_DDL, RESOURCES).await
 }
 
 /// A rung for a store from before the DAV listing: every object `table`

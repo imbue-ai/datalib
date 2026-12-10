@@ -135,17 +135,18 @@ pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS fingerprints (
     kind        TEXT NOT NULL,
     blake3      BLOB NOT NULL,
     mtime_ns    INTEGER NOT NULL,
-    size        INTEGER NOT NULL,
+    size_bytes  INTEGER NOT NULL,
     ctime_ns    INTEGER,
     stamp_kind  TEXT NOT NULL,
     inode       INTEGER,
     dev         INTEGER
 )";
 
-/// The shape of [`SCHEMA`], kept in the file's `user_version`. A cache in
-/// any other shape is dropped and refilled: it is a cache, so that costs
-/// one rehash of whatever is scanned next, and nothing else.
-const SCHEMA_VERSION: i64 = 2;
+/// The shape of [`SCHEMA`], kept in the file's `user_version`. A cache one
+/// shape back, whose `size_bytes` was `size`, has the column renamed: a
+/// rename costs nothing, and dropping it would rehash every file a scan
+/// reads. A cache in any other shape is dropped and refilled.
+const SCHEMA_VERSION: i64 = 3;
 
 pub fn default_cache_path() -> Result<PathBuf> {
     cache_path_from_env(|key| std::env::var_os(key), cfg!(target_os = "macos"))
@@ -228,7 +229,16 @@ impl FingerprintCache {
         .fetch_one(&mut *tx)
         .await
         .context("read fingerprint cache version")?;
-        if version != SCHEMA_VERSION {
+        if version == 2 {
+            sql!(
+                "etl.files.fingerprints.rename_size",
+                "ALTER TABLE fingerprints RENAME COLUMN size TO size_bytes"
+            )
+            .query()
+            .execute(&mut *tx)
+            .await
+            .context("rename the fingerprint cache's size")?;
+        } else if version != SCHEMA_VERSION {
             sql!(
                 "etl.files.fingerprints.drop_outdated_table",
                 "DROP TABLE IF EXISTS fingerprints"
@@ -242,6 +252,8 @@ impl FingerprintCache {
                 .execute(&mut *tx)
                 .await
                 .context("create fingerprints table")?;
+        }
+        if version != SCHEMA_VERSION {
             // Audited: an integer constant, not input.
             Sql::dynamic(
                 sql_id!("etl.files.fingerprints.stamp_schema_version"),
@@ -280,7 +292,7 @@ impl FingerprintCache {
         let end = datalib_etl::key_range::prefix_end(&prefix).context("a path ends in '/'")?;
         let rows = sql!(
             "etl.files.fingerprints.list_under_root",
-            "SELECT abs_path, kind, blake3, mtime_ns, size, ctime_ns, stamp_kind, inode, dev \
+            "SELECT abs_path, kind, blake3, mtime_ns, size_bytes, ctime_ns, stamp_kind, inode, dev \
              FROM fingerprints WHERE abs_path = ? OR (abs_path >= ? AND abs_path < ?)"
         )
         .query()
@@ -306,7 +318,7 @@ impl FingerprintCache {
             };
             let cursor = StampCursor {
                 mtime_ns: row.try_get("mtime_ns")?,
-                size: row.try_get("size")?,
+                size: row.try_get("size_bytes")?,
                 ctime_ns: row.try_get("ctime_ns")?,
                 stamp_kind: StampKind::from_str_or_rescan(&row.try_get::<String, _>("stamp_kind")?),
                 inode: row.try_get("inode")?,
@@ -335,7 +347,7 @@ impl FingerprintCache {
             .to_string();
         let done = sql!(
             "etl.files.fingerprints.update_stat_for_test",
-            "UPDATE fingerprints SET mtime_ns = ?, size = ?, ctime_ns = ?, inode = ?, dev = ? \
+            "UPDATE fingerprints SET mtime_ns = ?, size_bytes = ?, ctime_ns = ?, inode = ?, dev = ? \
              WHERE abs_path = ?"
         )
         .query()
@@ -363,11 +375,11 @@ impl FingerprintCache {
             sql!(
                 "etl.files.fingerprints.upsert_fingerprint",
                 "INSERT INTO fingerprints
-                     (abs_path, kind, blake3, mtime_ns, size, ctime_ns, stamp_kind, inode, dev)
+                     (abs_path, kind, blake3, mtime_ns, size_bytes, ctime_ns, stamp_kind, inode, dev)
                  VALUES (?,?,?,?,?,?,?,?,?)
                  ON CONFLICT(abs_path) DO UPDATE SET
                      kind=excluded.kind, blake3=excluded.blake3,
-                     mtime_ns=excluded.mtime_ns, size=excluded.size,
+                     mtime_ns=excluded.mtime_ns, size_bytes=excluded.size_bytes,
                      ctime_ns=excluded.ctime_ns,
                      stamp_kind=excluded.stamp_kind,
                      inode=excluded.inode, dev=excluded.dev"
@@ -560,6 +572,43 @@ mod tests {
             .unwrap();
         let tree = cache.load_under(Path::new("/r")).await.unwrap();
         assert_eq!(tree.cursor("a").unwrap().ctime_ns, Some(1_002));
+        cache.pool().close().await;
+    }
+
+    /// A cache one shape back keeps its rows, its `size` now `size_bytes`:
+    /// dropping it would rehash every file the next scan reads.
+    #[tokio::test]
+    async fn a_cache_one_shape_back_keeps_its_rows() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("c.sqlite");
+        let old = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&path)
+                    .create_if_missing(true),
+            )
+            .await
+            .unwrap();
+        for sql in [
+            test_sql!(
+                "CREATE TABLE fingerprints (abs_path TEXT PRIMARY KEY, kind TEXT NOT NULL, \
+                 blake3 BLOB NOT NULL, mtime_ns INTEGER NOT NULL, size INTEGER NOT NULL, \
+                 ctime_ns INTEGER, stamp_kind TEXT NOT NULL, inode INTEGER, dev INTEGER)"
+            ),
+            test_sql!(
+                "INSERT INTO fingerprints VALUES \
+                 ('/r/a', 'file', zeroblob(32), 1, 7, 2, 'inode', 1, 1)"
+            ),
+            test_sql!("PRAGMA user_version = 2"),
+        ] {
+            sql.query().execute(&old).await.unwrap();
+        }
+        old.close().await;
+
+        let cache = FingerprintCache::open(&path).await.unwrap();
+        let tree = cache.load_under(Path::new("/r")).await.unwrap();
+        assert_eq!(tree.cursor("a").unwrap().size, 7);
         cache.pool().close().await;
     }
 

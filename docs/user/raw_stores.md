@@ -4104,7 +4104,7 @@ SELECT scope_key, severity, reason, sample FROM problems
 **2. What is still owed.** A pull request is owed when a search listed it at an `updated_at` that its stored copy does not have:
 
 ```sql
-SELECT l.id, l.updated_at, b.held_version, b.attempt_count, b.last_error
+SELECT l.id, l.version, b.held_version, b.attempt_count, b.last_error
   FROM listed_change_requests l
   LEFT JOIN pull_requests_bookkeeping b ON b.id = l.id
  WHERE b.fetched_at_utc IS NULL
@@ -4326,7 +4326,7 @@ SELECT scope_key, severity, reason, sample FROM problems
 **2. What is still owed.** A merge request is owed when a list named it at an `updated_at` that its stored copy does not have:
 
 ```sql
-SELECT l.id, l.updated_at, b.held_version, b.attempt_count, b.last_error
+SELECT l.id, l.version, b.held_version, b.attempt_count, b.last_error
   FROM listed_change_requests l
   LEFT JOIN merge_requests_bookkeeping b ON b.id = l.id
  WHERE b.fetched_at_utc IS NULL

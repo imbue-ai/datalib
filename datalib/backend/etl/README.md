@@ -561,7 +561,8 @@ What that means here:
 library's build makes (raw, render, index, blob and app stores) and
 fails `//tests/fixtures:ingested_tng` naming each table that breaks one
 of these rules. The tables a mirror copies from upstream
-(`etl/sqlite_mirror/`) keep upstream's declarations and are left out.
+(`etl/sqlite_mirror/`) keep upstream's declarations and are left out,
+and so are FTS5's virtual tables and the tables it makes for itself.
 
 | rule | what else enforces it |
 |---|---|

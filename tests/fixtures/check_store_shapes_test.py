@@ -63,6 +63,11 @@ class CheckStoreShapesTest(unittest.TestCase):
             self.store("CREATE TABLE message (id VARCHAR PRIMARY KEY);", "beeper"), []
         )
 
+    def test_a_full_text_index_passes(self):
+        self.assertEqual(
+            self.store("CREATE VIRTUAL TABLE docs_fts USING fts5(title, body);"), []
+        )
+
     def test_a_byte_count_named_otherwise(self):
         self.assertFound("CREATE TABLE t (id TEXT PRIMARY KEY, size INTEGER);", "byte count")
 

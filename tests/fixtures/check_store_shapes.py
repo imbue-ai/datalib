@@ -60,7 +60,9 @@ SIZE_NAMES = re.compile(r"^(size|byte_len|byte_size|.*_byte_size|total_byte_size
 # Byte counts still named otherwise, each with why. `datalib_nodes.byte_size`
 # is also the grid's column id, which saved sorts and layouts name
 # (`byte_size:desc`), so renaming it needs an alias for those first.
-OLD_SIZE_NAMES = {("datalib_nodes", "byte_size")}
+# `remote_media.byte_size` is what the server's retired proxy fetched:
+# nothing writes it, and a later release deletes it.
+OLD_SIZE_NAMES = {("datalib_nodes", "byte_size"), ("remote_media", "byte_size")}
 
 
 @dataclass(frozen=True)
@@ -96,6 +98,17 @@ def is_raw(store: Path) -> bool:
 
 
 def columns(doltlite: Path, store: Path) -> list[Column]:
+    """Every column of the tables Datalib declares: not SQLite's own, and not
+    a virtual table's (FTS5's) or the shadow tables it makes for itself."""
+    virtual = [
+        r["name"]
+        for r in query(
+            doltlite,
+            store,
+            "SELECT name FROM sqlite_master WHERE type = 'table' "
+            "AND sql LIKE 'CREATE VIRTUAL TABLE%'",
+        )
+    ]
     return [
         Column(r["t"], r["c"], r["ty"])
         for r in query(
@@ -105,6 +118,7 @@ def columns(doltlite: Path, store: Path) -> list[Column]:
             "pragma_table_xinfo(m.name) p WHERE m.type = 'table' "
             "AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY 1, p.cid",
         )
+        if not any(r["t"] == v or r["t"].startswith(f"{v}_") for v in virtual)
     ]
 
 
