@@ -315,12 +315,12 @@ export function scopeOf(name: string): string {
 }
 
 /// What a search from a place covers: the place and everything under
-/// it, however deep (`datalib_node_id:`), or the whole of a source.
+/// it, however deep (`node:`), or the whole of a source.
 export function underOf(name: string): string {
   const group = parseGroup(name);
   return group !== null
     ? filterToken("source", group, false)
-    : filterToken("datalib_node_id", parseNode(name) ?? "", false);
+    : filterToken("node", parseNode(name) ?? "", false);
 }
 
 /// A place of the Library a search card is held to: its `datalib:` name,

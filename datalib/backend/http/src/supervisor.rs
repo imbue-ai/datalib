@@ -12,10 +12,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use datalib_config::tree_group;
 use datalib_config::DagConfig;
-use datalib_dag::config_check::ConfigCheck;
-use datalib_dag::supervisor::serve;
-use datalib_dag::supervisor::wipe::tree_group;
+use datalib_step_graph::config_check::load_config;
 use datalib_supervisor_store::announce::Listener;
 use datalib_supervisor_store::pass::PassRow;
 use datalib_supervisor_store::serve_event::ServeEvent;
@@ -483,11 +482,6 @@ impl SyncControl {
             }
         }
     }
-}
-
-/// The config as the loop would run it, or why it cannot.
-pub fn load_config(root: &Path) -> Result<ConfigCheck, String> {
-    serve::load_config(root)
 }
 
 /// Why the trees of `groups` may not be deleted, or `None`. Each must be

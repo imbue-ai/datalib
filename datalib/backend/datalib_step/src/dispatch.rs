@@ -195,6 +195,12 @@ pub fn plan(
             datalib_etl_discord,
             datalib_etl_discord_render
         ),
+        SourceType::GoogleChat => arm!(
+            datalib_etl_google_chat_config::GoogleChatConfig,
+            datalib_etl_google_chat_config::GoogleChatRenderConfig,
+            datalib_etl_google_chat,
+            datalib_etl_google_chat_render
+        ),
         SourceType::Github => arm!(
             datalib_etl_github_config::GithubConfig,
             datalib_etl_github_config::GithubRenderConfig,
@@ -392,6 +398,7 @@ pub async fn migrate(step_type: &str, raw_dir: &Path) -> Result<()> {
         SourceType::Chatgpt => datalib_etl_chatgpt::processor::migrate(raw_dir).await,
         SourceType::Slack => datalib_etl_slack::processor::migrate(raw_dir).await,
         SourceType::Discord => datalib_etl_discord::processor::migrate(raw_dir).await,
+        SourceType::GoogleChat => datalib_etl_google_chat::processor::migrate(raw_dir).await,
         SourceType::Github => datalib_etl_github::processor::migrate(raw_dir).await,
         SourceType::Gitlab => datalib_etl_gitlab::processor::migrate(raw_dir).await,
         SourceType::Notion => datalib_etl_notion::processor::migrate(raw_dir).await,

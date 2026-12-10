@@ -4446,6 +4446,195 @@ The stretches of `updated_at` each list has looked at whole. Every merge request
 | `lo` | the oldest `updated_at` of the stretch, as GitLab writes it; empty for the start of time |
 | `hi` | the newest `updated_at` of the stretch: the time the sync that covered it began, or a later result's `updated_at` if GitLab's clock was ahead |
 
+## Google Chat (`google_chat`)
+
+Google Chat's objects are kept as its API returned them, less what
+changes from one answer to the next (below): `payload` is the space,
+membership, person or message JSON from `/v1/spaces`,
+`/v1/spaces/{id}/members`, `/v1/spaces/{id}/messages` and
+`/v1/spaces/{id}/messages/{id}`, or from a message event in
+`/v1/spaces/{id}/spaceEvents`.
+
+Every record is named by Google's *resource name*: `spaces/<id>`,
+`spaces/<id>/members/<id>`, `users/<id>`,
+`spaces/<id>/messages/<id>`. A time is RFC 3339 in UTC, to the
+microsecond; a message's key and `coverage` write one as microseconds
+since 1970, padded to 20 digits, so they sort as times do.
+
+**Which id is which:**
+
+| you have | it is in the mirror as |
+|---|---|
+| a space, group chat or direct message | `spaces.id`, `members.space`, `messages.space` |
+| a person | `users.id`, `members.user`, a message's `$.sender.name` |
+| a membership | `members.id` |
+| a message's name | `messages.name`; the row's `id` is `<space>#<createTime in microseconds, padded to 20 digits>#<message id>` |
+| a file a person uploaded | `google_chat_attachments.name`, a message's `$.attachment[*].attachmentDataRef.resourceName` |
+
+**Me** is not named: Google Chat's API says nothing of who is signed
+in. In a direct message, `members` lists you and the other person.
+
+**Who wrote a message.** The payload keeps only the sender's `name` and
+`type`. Their name and address are on the space's `members` row; the
+name Google gave the sender when the message was read is on `users`,
+which is all there is for a deleted account ("Deleted User").
+
+```sql
+SELECT m.id,
+       coalesce(json_extract(b.payload, '$.member.displayName'),
+                json_extract(u.payload, '$.displayName')) AS sender,
+       json_extract(b.payload, '$.member.email') AS address,
+       json_extract(m.payload, '$.text') AS text
+  FROM messages m
+  LEFT JOIN members b ON b.space = m.space
+                     AND b.user = json_extract(m.payload, '$.sender.name')
+  LEFT JOIN users u ON u.id = json_extract(m.payload, '$.sender.name')
+ WHERE m.space = :space
+ ORDER BY m.id;
+```
+
+**Threads.** A message's `$.thread.name` names its thread, and a reply
+has `$.threadReply` true. The thread's first message is the earliest
+with that `thread.name` and no `threadReply`.
+
+**Set aside from the payload** (in `volatile_payload` on the table's
+`_bookkeeping` row): a space's `lastActiveTime` and `membershipCount`;
+a membership's `member.avatarUrl`; a person's fields beyond `name`,
+`displayName`, `type`, `domainId` and `isAnonymous`; a message's
+sender beyond `name` and `type`, and its files' `thumbnailUri` and
+`downloadUri`.
+
+### Is the copy complete?
+
+Run each against `<data_root>/<id>/ingest/entities.doltlite_db` with
+`datalib-doltlite -readonly`. The download keeps no `held_version` for
+messages; what is owed is the part of each space from `since` up to its
+newest message that `coverage` does not hold, and its events since they
+were last read.
+
+1. **The last sync's outcome.** `ok` means it ran to its end (what
+   failed along the way is in `problems`); `partial` that it stopped
+   early; `error` that it failed (a refused sign-in ends the run).
+
+   ```sql
+   SELECT run_id, started_at_utc, status, summary FROM sync_runs
+    ORDER BY run_id DESC LIMIT 1;
+   ```
+
+2. **What failed.** Keys that mean part of the copy is missing:
+   `listing:messages of <space>` (that space was not read through),
+   `listing:changes of <space>` (its events were not read; the next
+   sync reads them, or its newest messages again),
+   `listing:members of <space>`, `listing:spaces`,
+   `google_chat_attachments:<id>` with reason `fetch_failed` (a file's
+   bytes are missing) or `over_size_limit` (skipped on purpose), and
+   `config:spaces:<entry>` (a name in the config matches nothing). One
+   `changes` warning saying "Google Chat app not found" means no space's
+   events can be read until `latchkey auth browser-prepare google-chat`
+   is run again. A space that refuses its members and its events (a
+   direct message with a deleted account) records nothing.
+
+   ```sql
+   SELECT severity, reason, scope_key, sample FROM problems
+    WHERE severity IN ('error', 'warning')
+    ORDER BY severity, scope_key;
+   ```
+
+3. **Spaces whose newest messages are not read.** A space's last
+   activity, as last listed, is `lastActiveTime` in its sidecar; a
+   walked space is held up to the top of its `history:` coverage.
+
+   ```sql
+   SELECT s.id, json_extract(s.payload, '$.displayName') AS name,
+          json_extract(b.volatile_payload, '$.lastActiveTime') AS active,
+          (SELECT max(hi) FROM coverage v WHERE v.scope = 'history:' || s.id) AS held_to
+     FROM spaces s JOIN spaces_bookkeeping b ON b.id = s.id
+    ORDER BY active DESC;
+   ```
+
+   Compare `active` with `held_to` read as microseconds since 1970. An
+   edit or a reaction moves `lastActiveTime` too, so a space can look
+   behind when only its events are owed; the next sync reads them.
+
+4. **Files without bytes.** With `media` on, a row with no `blake3` is
+   owed, unless a `problems` row says it is over the size limit. A file
+   over the limit that a person asked for in the app (**Fetch this
+   file** on its placeholder in a document) is downloaded by the next
+   run whatever its size.
+
+   ```sql
+   SELECT count(*) AS files_owed FROM google_chat_attachments WHERE blake3 IS NULL;
+   ```
+
+### `spaces`
+
+One row per space, group chat and direct message the account is in and
+the config copies.
+
+| column | what it holds |
+|---|---|
+| `id` | `spaces/<id>` |
+| `payload` | Google's space object: `displayName` (none for a direct message or a group chat), `spaceType`, `spaceThreadingState`, `spaceHistoryState` |
+
+### `members`
+
+One row per membership of a copied space, as last listed; one the space
+no longer lists is deleted. A space that refuses its members (a direct
+message with a deleted account) has none.
+
+| column | what it holds |
+|---|---|
+| `id` | `spaces/<id>/members/<id>` |
+| `payload` | Google's membership object: `state`, `role`, `createTime`, and `member`, the person with `displayName` and `email` |
+| `space` | the space |
+| `user` | the person, `users/<id>`; NULL for a membership of a group rather than a person |
+
+### `users`
+
+One row per person a stored message names as its sender.
+
+| column | what it holds |
+|---|---|
+| `id` | `users/<id>` |
+| `payload` | who they are, as Google named them on a message: `name`, `displayName`, `type`, `domainId`, `isAnonymous` |
+
+### `messages`
+
+One row per message; a message deleted upstream is deleted.
+
+| column | what it holds |
+|---|---|
+| `id` | `<space>#<createTime in microseconds, padded to 20 digits>#<message id>` |
+| `payload` | Google's message object: `text`, `formattedText`, `createTime`, `lastUpdateTime`, `thread`, `threadReply`, `attachment`, `annotations`, `emojiReactionSummaries` |
+| `space` | the space it is in |
+| `name` | `spaces/<id>/messages/<id>`, which an event names it by |
+
+### `google_chat_attachments`
+
+Which files a person uploaded to each message, and where their bytes
+are in `blobs.sqlite`. A Drive file a message links has no row.
+
+| column | what it holds |
+|---|---|
+| `id` | `<message key>#<resource name>` |
+| `owner_id` | the `messages.id` |
+| `name` | the file's `attachmentDataRef.resourceName`, which `/v1/media/{resourceName}` serves |
+| `blake3` | the `cas_objects.blake3` holding the bytes; NULL until they are stored, or when `media` is off or the file is over the size limit and nobody asked for it |
+
+### `coverage`
+
+The stretches the download has read. Scope `history:<space>` is a
+stretch of one space's messages: everything Google listed there is
+stored. Scope `events:<space>` is a stretch of one space's events:
+every change Google reported in it is applied. Both ends are included,
+as microseconds since 1970, padded to 20 digits.
+
+| column | what it holds |
+|---|---|
+| `scope` | `history:<space>` or `events:<space>` |
+| `lo` | the start of the stretch |
+| `hi` | the end of the stretch |
+
 ## Google Drive (`google_drive`)
 
 The store keeps each Google Doc, Sheet and Slides deck at every Drive

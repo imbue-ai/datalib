@@ -456,6 +456,34 @@
       "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))"
     ]
   },
+  "google_chat": {
+    "schema_hash": "ceac67f035910c7a7ae04a9f11ab6a3c0ed7e65f0f8eef8aa419b13631c3c6a8",
+    "schema_version": 0,
+    "shared_schema_version": 6,
+    "sql": [
+      "CREATE TABLE coverage(scope TEXT NOT NULL, lo TEXT NOT NULL, hi TEXT NOT NULL, PRIMARY KEY(scope, lo))",
+      "CREATE TABLE google_chat_attachments( id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE TABLE google_chat_attachments_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX google_chat_attachments_by_name ON google_chat_attachments(name, blake3)",
+      "CREATE INDEX google_chat_attachments_by_owner_id ON google_chat_attachments(owner_id)",
+      "CREATE INDEX google_chat_attachments_owed ON google_chat_attachments(owner_id) WHERE blake3 IS NULL",
+      "CREATE TABLE members( id TEXT PRIMARY KEY, payload BLOB NULL, space TEXT NOT NULL, user TEXT NULL)",
+      "CREATE TABLE members_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX members_by_space ON members(space)",
+      "CREATE TABLE messages( id TEXT PRIMARY KEY, payload BLOB NULL, space TEXT NOT NULL, name TEXT NOT NULL)",
+      "CREATE TABLE messages_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX messages_by_name ON messages(name)",
+      "CREATE INDEX messages_by_space ON messages(space, id)",
+      "CREATE TABLE problems( problem_uuid TEXT NOT NULL, source_id TEXT NOT NULL, stage TEXT NOT NULL, severity TEXT NOT NULL, outcome TEXT NOT NULL, reason TEXT NOT NULL, scope_kind TEXT NOT NULL, scope_key TEXT NOT NULL, item_uuid TEXT, field TEXT, path TEXT, rule TEXT, sample TEXT NOT NULL, first_seen_at_utc TEXT NOT NULL, changed_at_utc TEXT NOT NULL, tz_offset TEXT, render_version INTEGER, upstream_entity_kind TEXT, upstream_id TEXT, upstream_account TEXT, PRIMARY KEY(problem_uuid))",
+      "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
+      "CREATE TABLE spaces( id TEXT PRIMARY KEY, payload BLOB NULL)",
+      "CREATE TABLE spaces_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))",
+      "CREATE TABLE users( id TEXT PRIMARY KEY, payload BLOB NULL)",
+      "CREATE TABLE users_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)"
+    ]
+  },
   "google_drive": {
     "schema_hash": "c242c279a7b3275b42566e370210f62c37ba898ce2bc06a3e51ad4f28b22fff5",
     "schema_version": 3,

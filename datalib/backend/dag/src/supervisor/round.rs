@@ -16,20 +16,20 @@ use super::tick::{
     Shape, StepFacts, StepShape, StepState as Row, Tick, Wait,
 };
 use super::wipe;
-use crate::artifact::ArtifactPath;
+use crate::ArtifactPath;
 use datalib_config::disk_floor::DiskFloor;
 
-use crate::disk_space::{self, LowDisk};
 use crate::events::{Event, PlannedStep, StepProgress};
-use crate::graph::Graph;
 use crate::scheduler::{
     apply_verb_outcome, fresh_version, invocation_env, invoke, mark_running, new_invocation_id,
     now_stamp, record_end, record_unrun, reported_version, ConsumerQueues, Ended, InvokeError,
     PrepareError, Runner, Serves, REFUSED_PREPARE,
 };
-use crate::step::{FailureKind, StepCtx, StepError, StepId, StepOutcome, StopSignal};
+use crate::step::{FailureKind, StepCtx, StepError, StepOutcome, StopSignal};
 use crate::subprocess::Shrink;
 use crate::version::UNKNOWN;
+use crate::Graph;
+use datalib_disk_space::{self as disk_space, LowDisk};
 use datalib_supervisor_store::announce::{Listener, CONFIG_CHANGED};
 use datalib_supervisor_store::pass::PassState;
 use datalib_supervisor_store::record::{InvocationEnd, InvocationRow, LoopState, RequestStep};
@@ -765,7 +765,7 @@ impl Runner {
                     }
                 }
                 if let Some(pass) = prepare.take_if(|p| p.is_over()) {
-                    let reruns = rerun_offer(graph, &state);
+                    let reruns = state.rerun_offer(graph.ids());
                     if reruns.is_empty() {
                         store.close_job(&pass.job, None).await?;
                     } else {
@@ -1082,7 +1082,7 @@ impl Runner {
                 .iter()
                 .any(|o| o.opened_by == super::serve::UPGRADE_REQUESTER);
             if let Some(job) = upgrade
-                .take_if(|_| !cancelled && !rerunning && rerun_offer(graph, &state).is_empty())
+                .take_if(|_| !cancelled && !rerunning && state.rerun_offer(graph.ids()).is_empty())
             {
                 store.close_job(&job, None).await?;
             }
@@ -2303,7 +2303,7 @@ fn shape_of(graph: &Graph, slots: &BTreeMap<String, usize>, retry: &RetryPolicy)
             fingerprint: graph.fingerprints[i].clone(),
             pins_reads: spec.reads_pinned,
             waits_for_settled_inputs: spec.waits_for_settled_inputs,
-            locks: super::locks::held_by(spec)
+            locks: datalib_step_graph::locks::held_by(spec)
                 .iter()
                 .map(|(name, hold)| (lock_ix(name), *hold))
                 .collect(),
@@ -2370,19 +2370,6 @@ fn facts_of(graph: &Graph, state: &LoopState, slots: &Slots) -> Facts {
     }
 }
 
-/// The steps whose `--prepare` at the loop's start reported `needs_rerun`
-/// and have not succeeded since, turned-off ones aside: what the loop runs
-/// after an upgrade's pass, and what the app waits on.
-pub fn rerun_offer(graph: &Graph, state: &LoopState) -> Vec<StepId> {
-    graph
-        .steps
-        .iter()
-        .filter_map(|spec| state.steps.get(&spec.id).map(|st| (spec, st)))
-        .filter(|(_, st)| st.needs_rerun && st.turned_off_by.is_none())
-        .map(|(spec, _)| spec.id.clone())
-        .collect()
-}
-
 /// The versions an invocation was started against, keyed the way the
 /// `steps` table's `reads` keys them: by the producer's output path.
 fn paths_of(graph: &Graph, consumed: &Consumed) -> HashMap<String, String> {
@@ -2391,15 +2378,6 @@ fn paths_of(graph: &Graph, consumed: &Consumed) -> HashMap<String, String> {
         .iter()
         .filter_map(|(&p, v)| Some((graph.steps[p].output().as_str().to_string(), v.clone()?)))
         .collect()
-}
-
-impl Graph {
-    /// The producers step `i` reads, in the order its `inputs` name them.
-    fn deps_in_order(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
-        self.resolved_inputs[i]
-            .iter()
-            .map(|a| self.by_id[a.as_str()])
-    }
 }
 
 #[cfg(test)]
@@ -3198,7 +3176,7 @@ mod tests {
             "not pulled into a's sync"
         );
         let record = crate::supervisor::recorded::saved_state(root.path()).await;
-        let offer = rerun_offer(&graph, &record);
+        let offer = record.rerun_offer(graph.ids());
         assert_eq!(offer, ["b/render"]);
 
         let roots: Vec<&str> = offer.iter().map(String::as_str).collect();
@@ -3209,7 +3187,7 @@ mod tests {
         assert_eq!(b_render.load(Ordering::SeqCst), 2);
         assert_eq!(b_raw.load(Ordering::SeqCst), 1, "its download did not run");
         let record = crate::supervisor::recorded::saved_state(root.path()).await;
-        assert!(rerun_offer(&graph, &record).is_empty());
+        assert!(record.rerun_offer(graph.ids()).is_empty());
         assert_eq!(
             record.steps["index/grid"].reads.get("b/render"),
             record.steps["b/render"].version.as_ref(),

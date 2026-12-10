@@ -142,7 +142,7 @@ pub struct DatalibNode {
     /// a channel's or a folder's name on its node's row. Null on a row
     /// inside a document, whose names are its containers', read up
     /// `parent_uuid`. `subject:` finds the
-    /// node of a name instead, and `datalib_node_id:` a node by its id
+    /// node of a name instead, and `node:` a node by its id
     /// (`unified_grid_and_search_index::under_node`).
     #[col(sql = "TEXT")]
     pub name: Option<String>,
@@ -187,7 +187,7 @@ pub struct DatalibNode {
     /// it. Set when the row is written
     /// (`grid_index::apply_one`), not by a renderer; the `source:` filter
     /// compares it.
-    #[col(sql = "TEXT", search = "source", alias = "source_id")]
+    #[col(sql = "TEXT", search = "source")]
     pub source_id: Option<String>,
     /// Canonical link back to the provider's own web UI. Null for providers
     /// with no stable public link.

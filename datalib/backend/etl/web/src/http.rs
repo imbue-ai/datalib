@@ -99,6 +99,9 @@ pub enum HttpService {
     Gmail,
     /// The Google Calendar API, one of the `calendar` source's modes.
     GoogleCalendar,
+    /// The Google Chat API (`chat.googleapis.com`), the `google_chat`
+    /// source, and the files people uploaded to it.
+    GoogleChat,
     /// Drive and the Docs, Sheets and Slides APIs, for `google_drive`.
     /// latchkey signs each host with its own Google service.
     GoogleDrive,

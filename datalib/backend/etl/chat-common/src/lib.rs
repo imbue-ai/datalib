@@ -7,6 +7,7 @@ pub mod branches;
 pub mod changed;
 pub mod findings;
 pub mod kinds;
+pub mod mrkdwn;
 pub mod normalize;
 pub mod paged;
 pub mod people;

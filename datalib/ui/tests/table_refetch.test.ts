@@ -21,7 +21,7 @@ describe("refetchesOn", () => {
   });
 
   it("refetches a Problems card when the index commits", () => {
-    const url = "/applet/unified_grid_and_search_index/problems?q=source_id%3Agmail";
+    const url = "/applet/unified_grid_and_search_index/problems?q=source%3Agmail";
     expect(refetchesOn(url, index)).toBe(true);
     expect(refetchesOn(url, rows)).toBe(false);
   });

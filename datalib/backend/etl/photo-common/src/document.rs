@@ -85,6 +85,7 @@ pub fn document(
         row
     });
     RenderedDocument {
+        heading: None,
         text_hash_blake3: None,
         document_uuid: built.photo.uuid.clone(),
         source_id: built.photo.source_id.clone(),

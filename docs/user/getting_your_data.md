@@ -2470,6 +2470,118 @@ Everything under [Calendar (CalDAV)](#calendar-caldav) that applies to every way
 - **When Google expires the sync token, that run lists the calendar whole** (a `410`), and anything the new listing does not name is deleted.
 - **An event Google lists without an id cannot be stored**, and while one is in the listing nothing is deleted from that calendar, its sync token stays where it was, and a `listing:calendar <name>` problem says so; the next run asks again. None was seen in about 7,500 events; this is Datalib's implementation.
 
+## Google Chat
+
+`type = "google_chat"` — Google Chat's API through latchkey (`api`),
+signed in as you with read-only access. Copies the spaces, group chats
+and direct messages you are in, with the files people uploaded to them.
+Each space, group chat and direct message becomes one document. A
+[Takeout](#google-chat-takeout) holds the same messages once, as a
+snapshot; this source keeps up with them.
+
+Sign in once in the browser. In the Add source form, **Sign in with
+browser** does it; from a terminal, prepare the Google Cloud project
+latchkey signs in through, then sign in:
+
+```sh
+latchkey auth browser-prepare google-chat
+latchkey auth browser google-chat
+```
+
+The prepare step also sets up the Chat app Google requires before it
+answers the requests for a space's changes (its *events*). Without it a
+sync still works, more slowly; see the limitations below.
+
+An empty `api` table copies every space you are in. `spaces` narrows it
+to the ones it names, each by name, by `spaces/<id>` or by a pasted
+link. A space with years of history is read 100 messages a request, so
+set `since` (a day, or an offset from the sync such as `"-90d"`) on a
+big one. After the first sync, each sync reads only what changed: a
+space whose last activity is newer than what the copy holds has its new
+messages read, and then its edits, reactions, deletions and member
+changes since the last sync, from the space's events. A quiet space has
+its events read every 6 hours (`refresh_every_minutes`), and its members
+listed every 6 hours (`list_every_hours`).
+
+### Limitations
+
+- **A direct message with a deleted account keeps its messages, from
+  "Deleted User", and nothing else about it.** Cause: the API. Google
+  still lists the space and its messages, each from `users/<id>` named
+  "Deleted User", but answers 403 for the space's members and its
+  events, and Google Chat's own app shows the space as a spinner. The
+  copy keeps the messages, names the sender as Google does, links them
+  to no contact, and reads the space's newest messages again in place
+  of its events. No problem is recorded: there is nothing to mend.
+- **Edits, reactions and deletions come from a space's events, which
+  Google keeps for 28 days.** Cause: the API. A space whose events were
+  last read more than 27 days ago, or whose events Google refuses, has
+  its messages from a week before that point read again instead; a
+  stored message in that stretch that Google no longer returns is
+  deleted from the copy. An edit or a deletion of a message older than
+  that stretch is not seen. `when_deleted_upstream` is not offered.
+- **Without the Chat app, every space's changes are found by reading
+  its newest messages again.** Cause: the API. Google answers "Google
+  Chat app not found" for events unless the OAuth client's project has
+  a Chat app configured; `latchkey auth browser-prepare google-chat`
+  configures one. Until then each sync records one warning saying so,
+  and reads each space's messages again from a week before its changes
+  were last read.
+- **A quiet space's edits and deletions can arrive up to 6 hours
+  late.** Cause: Datalib's implementation. A space with no new message
+  has its events read at most every `refresh_every_minutes` (360 unless
+  set; `0` reads them every sync).
+- **A space you leave, or that is deleted, stays in the copy as it
+  was.** Cause: the API stops listing it and says nothing more.
+- **Nothing older than `since` is read.** Cause: Datalib's
+  implementation. Unset, `since` is the whole history, read 100
+  messages a request, one request at a time.
+- **Some content is not captured.** Who reacted (only how many: Google's
+  message carries a count per emoji, and naming them is a request per
+  message); custom emoji pictures; what you have and have not read;
+  pins; cards and widgets an app posted (their text is kept); a Drive
+  file a message links, which stays a link (reading it needs Drive's
+  own sign-in; the [Google Drive](#google-drive) source copies Drive).
+  File bytes are not fetched with `media = false`, or for a file over
+  `common.blob_size_limit_bytes` (no limit unless set). A file held
+  back by the size limit shows as "not downloaded"; right-click it and
+  choose **Fetch this file**, and the next sync fetches that one file.
+
+### Reading the copy
+
+One rendered document is one space, group chat or direct message, its
+messages in time order. A reply in a thread says whose thread it is in
+and points at the thread's first message. Its grid rows are one
+`Google Chat` row per document, one `Google Chat Message` row per
+message and one `Google Chat Reaction` row per emoji on a message, for
+everyone who chose it together. A space with no name is named after its
+members, or where it lists none, after who wrote in it. Every member
+with an address has a `Contact` card, with the name and address their
+memberships give, under the source's one `People` place (kind
+`People`). No time series. The raw store is
+`<data_root>/<id>/ingest/entities.doltlite_db`: messages in `messages`
+(keyed `<space>#<createTime in microseconds, padded to 20
+digits>#<message id>`, with `space` and `name` columns), spaces in
+`spaces`, each space's members in `members` (with `space` and `user`
+columns), and the name Google gave each sender in `users`.
+
+- **Me** is not named by the API: Google Chat says nothing of who is
+  signed in. Your messages are the ones whose sender is your own
+  `users/<id>`, which a direct message's `members` show beside the
+  other person's.
+- **A message's sender name is not in the message.** The payload keeps
+  only `sender.name` (`users/<id>`) and `sender.type`; the name is the
+  space's `members` row for that user (`member.displayName`, with
+  `member.email`), else the `users` row.
+- **A thread is not its own record.** A message carries
+  `thread.name`; a reply also has `threadReply = true`. The thread's
+  first message is the earliest one with that `thread.name` and no
+  `threadReply`.
+- **A file a person uploaded** is a `google_chat_attachments` row keyed
+  by the message's key and the file's
+  `attachment[].attachmentDataRef.resourceName`; its `blake3` names the
+  bytes in the source's blob store, and is null until they are held.
+
 ## Google Chat (Takeout)
 
 `type = "google_takeout"` — the **Chat** product of a Google Takeout
@@ -2572,9 +2684,9 @@ never saved is in the second.
 ## Google Drive
 
 `type = "google_drive"` — your Google Docs, Sheets and Slides through
-the Drive API and latchkey (`api`). Each Doc renders as one document
-with its comment threads folded in after the text they were made on;
-Sheets and Slides are kept but not rendered yet. Each sync keeps every
+the Drive API and latchkey (`api`). Each Doc and Sheet renders as one
+document with its comment threads folded in after the text they were
+made on; Slides are kept but not rendered yet. Each sync keeps every
 file whose version moved,
 whole and in Google's own form, beside its comments, its revision list
 and the images it shows. It can also keep a copy LibreOffice opens
@@ -2635,7 +2747,7 @@ file with a long history then fetches every revision.
 - **Versions from before the first sync are not in Google's own form.** Google's Docs, Sheets and Slides APIs return only the current version. With `revision_exports` set (default none), each Doc and Sheet revision Drive lists is fetched once as an export (`odf`, `ooxml` or `pdf`); a deck's revisions never are, because Drive's export link for a deck ignores the revision asked for and exports the deck as it is now (measured). Drive may already have merged or dropped old revisions. Cause: the Google APIs. `revision_exports` is the only way in.
 - **Comments, and the revision list, are read only when the file is fetched again.** They are not checked on their own: a new comment or reply reaches the copy at the next sync after the file's `version` moves. Cause: Datalib's implementation. Nothing changes it.
 - **A file deleted, trashed or unshared in Drive stays in the copy, and keeps its rendered document.** Nothing in the store says that a file has left Drive. A comment or revision Google later drops also stays; a deleted comment is kept and marked `deleted`. Cause: Datalib's implementation, on purpose: it is a backup. `when_deleted_upstream` is not offered.
-- **Only Google Docs are rendered and searchable.** Sheets and decks are kept in the raw store only, counted in one note on the source. Cause: Datalib's implementation.
+- **Only Google Docs and Sheets are rendered and searchable.** Decks are kept in the raw store only, counted in one note on the source. A Sheet shows what each cell displays: not its formulas, formatting, notes, charts or images. Cause: Datalib's implementation.
 - **In a rendered Doc some things are left out.** Headers, footers, page and section breaks, and a table of contents are dropped on purpose; fonts, sizes, colours and underline are lost; an equation shows as `(equation)` because the Docs API says where it is and not what it says. Cause: Datalib's implementation for the layout, the Docs API for equations.
 - **A comment's author is known by display name only, except the account's own.** Drive gives no address for a comment's author; the account's own comments get its address when the file names the account as an owner, last editor or sharer. Cause: the Drive API.
 - **A comment thread on text that was since rewritten or deleted is shown at the end of the Doc**, under "Comments not tied to the text", not where it was made. Drive's anchor can be resolved only by the Docs editor, so the thread is placed by the text it quoted (measured: 2,311 of 2,966 threads placed). Cause: the Drive API.
@@ -2649,9 +2761,9 @@ file with a long history then fetches every revision.
 
 ### Reading the copy
 
-- One rendered document per Google Doc, from its newest stored version: the text as markdown (headings, lists, tables, images linked to the stored bytes, suggestions as `<ins>`/`<del>`), with each comment thread folded in after the paragraph it was made on. Sheets and decks render nothing.
-- Grid rows: the Doc has kind `Google Doc`; each comment and each reply has kind `Google Doc Comment`. Each row's `source_url` opens the Doc in Google Docs; a comment's opens that comment.
-- Each Doc sits under its folders, named, from `My Drive` or its shared drive down. A Doc in several folders sits in the one with the lowest folder id and is filed under the others, and under each folder a shortcut to it is in. A Doc in no folder the account can see (most Docs shared with it) sits in the folder its shortcut is in.
+- One rendered document per Google Doc, from its newest stored version: the text as markdown (headings, lists, tables, images linked to the stored bytes, suggestions as `<ins>`/`<del>`), with each comment thread folded in after the paragraph it was made on. One per Google Sheet: each tab a table of what its cells show, the first row as the header. Decks render nothing.
+- Grid rows: a Doc has kind `Google Doc`, a Sheet `Google Sheet`; each comment and each reply has kind `Google Doc Comment` or `Google Sheet Comment`. Each row's `source_url` opens the file in Google Docs or Sheets; a comment's opens that comment.
+- Each Doc and Sheet sits under its folders, named, from `My Drive` or its shared drive down. A Doc in several folders sits in the one with the lowest folder id and is filed under the others, and under each folder a shortcut to it is in. A Doc in no folder the account can see (most Docs shared with it) sits in the folder its shortcut is in.
 - No time series and no occurrences.
 - The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`, beside `blobs.sqlite`. `files` holds each file's Drive listing entry; `captures` one row per stored version; `capture_parts` points at the bytes (the native JSON, gzipped, the images, the exports) in `blobs.sqlite`; `comments` and `revisions` hang off a file by `file_id`.
 - **Google's own content is not in `entities.doltlite_db`.** It is a gzipped JSON blob in `blobs.sqlite`, found through `capture_parts` with `name = 'native:<file id>'`. The newest version is the capture with the highest `CAST(version AS INTEGER)`.

@@ -44,6 +44,10 @@ pub const EXAMPLES: &[Example] = &[
         command: "datalib-pipeline sync ~/datalib slack/render_markdown --by claude",
     },
     Example {
+        what: "file a sync with the loop already running on the root (the app's, say) and return at once, printing the request id",
+        command: "datalib-pipeline sync ~/datalib slack/ingest --by claude --no-follow",
+    },
+    Example {
         what: "empty a source's documents, so the next sync of its render rebuilds them from what it already downloaded",
         command: "datalib-pipeline reset ~/datalib slack/render_markdown",
     },
@@ -130,6 +134,19 @@ pub enum Verb {
     Check {
         /// The data root, or its config.toml.
         root: PathBuf,
+        /// Check the config text on stdin, as the config of `root`, in
+        /// place of the file: what the app does before it saves an edit.
+        #[arg(long)]
+        stdin: bool,
+        /// Print one JSON object on stdout instead of text:
+        /// `{"config": [...], "params": [...]}`, the problems with the
+        /// config's entries and what each step's `--check` said.
+        #[arg(long)]
+        json: bool,
+        /// Put this directory first on each checked step's PATH, as
+        /// `sync --binary-dir` does.
+        #[arg(long, value_name = "DIR")]
+        binary_dir: Option<PathBuf>,
     },
     /// Sync these steps and everything downstream of them, and nothing
     /// else; every source when no step is named. A source step (one that
@@ -141,6 +158,7 @@ pub enum Verb {
     /// log, hint and invocation_end per invocation, and request_end as
     /// each request closes); stdout gets one line per step at the end:
     /// the step, how it ended for this sync, and what else there is to say.
+    /// With --no-follow, stdout is the request's id alone.
     Sync {
         /// The data root, or its config.toml.
         root: PathBuf,
@@ -151,6 +169,14 @@ pub enum Verb {
         /// ("started by claude").
         #[arg(long, value_name = "WHO", default_value = "cli")]
         by: String,
+        /// Open the request, print its id on stdout and exit 0 at once,
+        /// instead of following it: the loop already running on the root
+        /// (the app's, or a `datalib-pipeline serve`) runs it, whatever
+        /// happens to this process, and `status` lists it while it is
+        /// open. Exits 1 and opens nothing when no loop is running, since
+        /// nothing would run the request.
+        #[arg(long)]
+        no_follow: bool,
         #[command(flatten)]
         run: StepArgs,
         /// Give the request (for a reset or a compaction, the

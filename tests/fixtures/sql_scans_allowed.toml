@@ -273,7 +273,7 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Only at the seal of a full walk, which has just written the inputs of every render unit it declared: it reads every row of render_inputs to drop those of units the walk no longer has."
 
 [[scan]]
-statement = "/* sql:etl.render.store.list_documents_rows */ SELECT r.uuid AS document_uuid, g.source_id, r.renderer_version, r.render_unit_key, r.text_hash_blake3, r.front FROM node_renders r JOIN datalib_nodes g INDEXED BY sqlite_autoindex_datalib_nodes_1 ON g.uuid = r.uuid AND g.is_document = 1 ORDER BY r.uuid"
+statement = "/* sql:etl.render.store.list_documents_rows */ SELECT r.uuid AS document_uuid, g.source_id, r.renderer_version, r.render_unit_key, r.text_hash_blake3, r.front, r.heading FROM node_renders r JOIN datalib_nodes g INDEXED BY sqlite_autoindex_datalib_nodes_1 ON g.uuid = r.uuid AND g.is_document = 1 ORDER BY r.uuid"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
@@ -1749,3 +1749,37 @@ statement = "/* sql:markdown.list_image_paths */ SELECT name, blake3 FROM markdo
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render pass: every image's path, which a link inside a note is resolved against, and the hash a note records for each image it names, read in the order of the index on `path`."
 
+[[scan]]
+statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT space FROM messages INDEXED BY messages_by_space WHERE space IS NOT NULL ORDER BY space LIMIT ?1"
+files = ["*/ingest/entities.doltlite_db"]
+why = "A full render pages through every space, by design; a narrowed pass names its spaces."
+
+[[scan]]
+statement = "/* sql:google_chat.list_held_files */ SELECT name, MAX(blake3) FROM google_chat_attachments WHERE blake3 IS NOT NULL GROUP BY name"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per run, by design: the download loads every hash it holds at its start, so asking whether it already has a file's bytes is a lookup in memory, not a statement per file."
+
+[[scan]]
+statement = "/* sql:google_chat.list_owed_files */ SELECT a.id, a.name, json(m.payload) AS payload FROM google_chat_attachments a INDEXED BY google_chat_attachments_owed LEFT JOIN messages m ON m.id = a.owner_id WHERE a.blake3 IS NULL"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per run: it walks a partial index holding the owed edges alone, and it wants every one of them."
+
+[[scan]]
+statement = "/* sql:google_chat_render.count_spaces */ WITH RECURSIVE c(id) AS ( SELECT min(space) FROM messages INDEXED BY messages_by_space UNION ALL SELECT (SELECT min(space) FROM messages INDEXED BY messages_by_space WHERE space > c.id) FROM c WHERE c.id IS NOT NULL) SELECT count(*) FROM c WHERE id IS NOT NULL"
+files = ["*/ingest/entities.doltlite_db"]
+why = "What is walked is the recursion's own rows, one per space; each is found by a seek past the one before it."
+
+[[scan]]
+statement = "/* sql:google_chat_render.list_payloads */ SELECT id, json(payload) FROM members WHERE payload IS NOT NULL ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "A render reads this lookup table whole on every pass to name who wrote what it draws: one row per member of each space copied, few beside the messages."
+
+[[scan]]
+statement = "/* sql:google_chat_render.list_payloads */ SELECT id, json(payload) FROM spaces WHERE payload IS NOT NULL ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "A render reads this lookup table whole on every pass to name what it draws: one row per space copied, few beside the messages."
+
+[[scan]]
+statement = "/* sql:google_chat_render.list_payloads */ SELECT id, json(payload) FROM users WHERE payload IS NOT NULL ORDER BY id"
+files = ["*/ingest/entities.doltlite_db"]
+why = "A render reads this lookup table whole on every pass to name what it draws: one row per person a message names, few beside the messages."

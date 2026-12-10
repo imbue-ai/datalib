@@ -559,6 +559,7 @@ mod tests {
             .build()
             .unwrap();
         RenderedDocument {
+            heading: None,
             text_hash_blake3: None,
             document_uuid: uuid.to_string(),
             source_id: "enterprise".into(),

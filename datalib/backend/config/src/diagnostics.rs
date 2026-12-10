@@ -13,11 +13,11 @@
 use std::fmt;
 use std::path::Path;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// How much of the config one problem costs. See the module docs for
 /// why these four and not two.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
     /// Valid, and probably a mistake. Nothing is dropped.
@@ -54,7 +54,7 @@ impl Severity {
 /// artifacts at all — so none is ever checked against another. (The
 /// scaffold relies on this: its `unified_grid_and_search_index` group, its
 /// `unified_grid_and_search_index` applet and its `unified_grid_and_search_index/grid` step coexist.)
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EntryKind {
     Group,
@@ -77,7 +77,7 @@ impl EntryKind {
 }
 
 /// The entry a diagnostic is about.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EntryRef {
     pub kind: EntryKind,
     /// Position in the `[[groups]]` / `[[steps]]` / `[[applets]]` array,
@@ -142,7 +142,7 @@ impl fmt::Display for EntryRef {
 }
 
 /// One problem with a config file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Diagnostic {
     pub severity: Severity,
     /// The entry this is about; `None` for whole-file problems.

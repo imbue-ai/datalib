@@ -238,7 +238,7 @@ describe("what a node shows beside the tree", () => {
   });
 
   it("searches from a place everything under it, however deep", () => {
-    expect(underOf(node(PLACE))).toBe(`datalib_node_id:${PLACE}`);
+    expect(underOf(node(PLACE))).toBe(`node:${PLACE}`);
     expect(underOf("datalib:group/slack")).toBe("source:slack");
   });
 

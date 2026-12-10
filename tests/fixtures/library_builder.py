@@ -197,10 +197,11 @@ def config_texts(
     sources: Sequence[Source],
     extra_groups: Sequence[ExtraGroup] = (),
     occurrence_params: dict | None = None,
+    image_groups: Sequence[str] = (),
 ) -> tuple[str, str]:
     """Two config texts over `sources`: the build's, which syncs them under
-    `DISK_FLOOR`, and the library's, which adds an `embed` per group and
-    leaves out `data_root`, the applets and where its inputs are, which
+    `DISK_FLOOR`, and the library's, which adds an `embed` per group, an
+    `embed_images` for each of `image_groups`, and leaves out `data_root`, the applets and where its inputs are, which
     only whoever lays it down knows. Every group renders into the grid and
     search index, and every time-series source into the time-series
     index, by pattern, as the starter config writes them."""
@@ -257,10 +258,18 @@ inputs = [{grid_list}]"""
     if series_index:
         root_blocks.append(series_index)
     for group in groups:
-        root_blocks.append(
-            step(group, "embed", run("embed", type_args[group]), "files", "embedder")
-            + '\ninputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]'
-        )
+        functions = ["embed", "embed_images"] if group in image_groups else ["embed"]
+        for function in functions:
+            root_blocks.append(
+                step(
+                    group,
+                    function,
+                    run(function, type_args[group]),
+                    "files",
+                    "embedder",
+                )
+                + '\ninputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]'
+            )
     return "\n\n".join(blocks) + "\n", "\n\n".join(root_blocks) + "\n"
 
 

@@ -60,6 +60,9 @@ pub fn source_docs(t: SourceType) -> SourceDocs {
         T::Discord => {
             docs::<datalib_etl_discord_config::DiscordConfig>(datalib_etl_discord_config::EXAMPLES)
         }
+        T::GoogleChat => docs::<datalib_etl_google_chat_config::GoogleChatConfig>(
+            datalib_etl_google_chat_config::EXAMPLES,
+        ),
         T::Email => {
             docs::<datalib_etl_email_config::EmailConfig>(datalib_etl_email_config::EXAMPLES)
         }

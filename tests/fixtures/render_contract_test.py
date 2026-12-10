@@ -681,9 +681,9 @@ class RenderContractTest(unittest.TestCase):
 
     def _logical_dump(self, source_dir: Path) -> dict[str, list[str]]:
         """Every row the provider wrote to the render store, minus the
-        volatile stamps — its documents among them, as `sections` and
-        `drawings` — the content two renders of one raw store must
-        agree on. One doltlite
+        volatile stamps — its documents among them, as `sections`,
+        `folds` and `node_renders` — the content two renders of one raw
+        store must agree on. One doltlite
         invocation for all the tables: spawning the shell is what this
         test's runtime is made of."""
         db = source_dir / "render_markdown" / "indexed_markdown.doltlite_db"

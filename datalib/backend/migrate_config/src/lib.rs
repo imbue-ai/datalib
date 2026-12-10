@@ -391,8 +391,8 @@ pub fn upgrade_explicit_steps(text: &str) -> Result<Option<String>> {
     }
     let out = explicit_steps::rewrite(text)?;
     refuse_a_loss_between(
-        datalib_dag::config_check::check_text(text),
-        datalib_dag::config_check::check_text(&out),
+        datalib_step_graph::config_check::check_text(text),
+        datalib_step_graph::config_check::check_text(&out),
         str::to_string,
         &[],
     )?;
@@ -402,13 +402,13 @@ pub fn upgrade_explicit_steps(text: &str) -> Result<Option<String>> {
 /// What the loader makes of `text` once [`folded`] and then
 /// `explicit_steps.rs` have brought it to the shape the runner reads,
 /// which every other rewrite's text is a step or more short of.
-pub(crate) fn check_as_current(text: &str) -> datalib_dag::config_check::ConfigCheck {
+pub(crate) fn check_as_current(text: &str) -> datalib_step_graph::config_check::ConfigCheck {
     let folded = folded(text);
     let current = match explicit_steps::is_retired(&folded) {
         Ok(true) => explicit_steps::rewrite(&folded).ok(),
         _ => None,
     };
-    datalib_dag::config_check::check_text(current.as_deref().unwrap_or(&folded))
+    datalib_step_graph::config_check::check_text(current.as_deref().unwrap_or(&folded))
 }
 
 /// Fold each source's `keyword_index` into `grid_index`
@@ -701,8 +701,8 @@ fn refuse_a_loss_but(
 }
 
 fn refuse_a_loss_between(
-    before: datalib_dag::config_check::ConfigCheck,
-    after: datalib_dag::config_check::ConfigCheck,
+    before: datalib_step_graph::config_check::ConfigCheck,
+    after: datalib_step_graph::config_check::ConfigCheck,
     follow: impl Fn(&str) -> String,
     meant: &[String],
 ) -> Result<()> {
@@ -744,8 +744,8 @@ fn loaded(cfg: &datalib_config::DagConfig) -> Vec<String> {
 
 fn verify(toml_text: &str) -> Result<()> {
     let cfg = datalib_config::parse(toml_text)?;
-    let specs = datalib_dag::config_check::to_specs(&cfg)?;
-    datalib_dag::Graph::build(specs)?;
+    let specs = datalib_step_graph::config_check::to_specs(&cfg)?;
+    datalib_step_graph::Graph::build(specs)?;
     Ok(())
 }
 
@@ -1391,7 +1391,7 @@ inputs = ["mail/render_markdown"]
         let out = upgrade_step_network(&out).unwrap().unwrap();
         assert_eq!(upgrade_step_network(&out).unwrap(), None);
         assert!(
-            datalib_dag::config_check::check_text(&out).is_clean(),
+            datalib_step_graph::config_check::check_text(&out).is_clean(),
             "{out}"
         );
         assert_eq!(convert(SHARED_QMD_INDEX).unwrap(), out);

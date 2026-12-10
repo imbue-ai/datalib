@@ -160,18 +160,28 @@ migration ladder, the request, job, turn-off and record rows and their
 words), the announcements, `ServeEvent` and `runner-lock` are a crate of
 their own, `datalib_supervisor_store` (`datalib/backend/supervisor_store/`),
 which the server and the runner both link. The two programs still share
-one Rust type for the store, so they still ship together. The server
-still links the runner's crate for these, which stay there:
+one Rust type for the store, so they still ship together.
 
-- checking a config as the loop would run it: building the step graph
-  (`Graph`, `config_check`, `serve::load_config`), what a Rerun would
-  start (`round::rerun_offer`) and a step's argv (`step::StepRun`);
-- running each step's `--check` (`check::check_params`);
-- reading an applet's JSON log lines (`subprocess::parse_envelope`) and
-  the variables a probe's params name (`subprocess::env_vars_named_in`);
-- measuring an applet's memory (`memory::TreeMemory`) and the disk's
-  free space (`disk_space`);
-- a step id's group (`supervisor::wipe::tree_group`).
+The server no longer links the runner's crate. What it took from it
+went to crates both link, except one thing it now runs as a program:
+
+- the step graph and the config check (`Graph`, `config_check`,
+  `load_config`, the locks) are `datalib_step_graph`
+  (`datalib/backend/step_graph/`), whose step type is generic over how
+  a step runs, so the runner keeps its in-process test steps;
+- a step's `--check` on a config about to be saved: the server runs
+  `datalib-pipeline check <root> --stdin --json` and reads its `params`;
+- an applet's JSON log lines and the variables a probe's params name:
+  `datalib_step_protocol`; a step's `PATH` and a step id's group:
+  `datalib_config`; what a request or a job is for and what an upgrade
+  runs again: `datalib_supervisor_store`;
+- the disk's free space and an applet's memory: `datalib_disk_space` and
+  `datalib_process_memory`.
+
+`datalib-migrate-config` links none of the runner's crate either. Only
+`datalib-step` still does, for the free-disk check before it rewrites
+a store, `datalib-pipeline init`'s starter config, and a test of its
+help's `datalib-pipeline` examples.
 
 ### 7. Datalib's constants live in the runner's crate (done)
 

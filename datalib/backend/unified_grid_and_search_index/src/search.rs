@@ -61,7 +61,7 @@ pub struct SearchRow {
     /// document from the document's row; never stored on it.
     pub above: Vec<AboveNode>,
     /// The nearest of `above`: what the In cell's Keep only keeps the rows
-    /// under (`datalib_node_id:`).
+    /// under (`node:`).
     pub above_uuid: Option<String>,
     /// The In cell: `above` as chips, each named by its `datalib:node`
     /// URI. Resolved by the applet; never read from the index.

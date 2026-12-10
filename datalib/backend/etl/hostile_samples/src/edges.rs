@@ -15,8 +15,9 @@ use datalib_etl_chat_common::{
 };
 use datalib_etl_forge_render_common::{ChangeRequest, Comment, ForgeProfile, Parsed};
 use datalib_etl_github_render::render::PROFILE as GITHUB;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::Inputs;
-use datalib_etl_render::section::{join, nodes, Node, Section, SpelledSection};
+use datalib_etl_render::layout::{joined, Node};
 use datalib_etl_slack_render::render::mrkdwn::{to_commonmark, Labels};
 use datalib_schema::plain_text::plain_text;
 use datalib_schema::providers::Provider;
@@ -180,15 +181,7 @@ fn render(enters: Enters, text: &str) -> Result<Rendered> {
         Enters::Plain => chat(Provider::Signal, TextFormat::Plain, text.to_string())?,
         Enters::Forge => forge(text)?,
     };
-    let skip = front_matter_len(&file);
-    let body = file[skip..].to_string();
-    let sections = sections.map(|s| {
-        let mut spelled: Vec<SpelledSection> = s.iter().map(SpelledSection::of).collect();
-        if let Some(first) = spelled.first_mut() {
-            first.md = first.md[skip.min(first.md.len())..].to_string();
-        }
-        nodes(spelled)
-    });
+    let body = file[front_matter_len(&file)..].to_string();
     Ok(Rendered {
         grid_text: plain_text(&body, usize::MAX),
         file,
@@ -207,11 +200,8 @@ fn front_matter_len(file: &str) -> usize {
     rest.find("\n---\n").map_or(0, |end| 4 + end + 5)
 }
 
-type Pieces = Option<Vec<Section>>;
-
-fn pieces(sections: Vec<Section>) -> Pieces {
-    (!sections.is_empty()).then_some(sections)
-}
+/// The document's pieces as its reader lays them out.
+type Pieces = Option<Vec<Node>>;
 
 fn chat(provider: Provider, format: TextFormat, text: String) -> Result<(String, Pieces)> {
     let profile = RenderProfile {
@@ -285,7 +275,7 @@ fn chat(provider: Provider, format: TextFormat, text: String) -> Result<(String,
         &HashMap::new(),
         &Progress::noop(),
         &mut |doc| {
-            docs.push(doc.sections);
+            docs.push(doc);
             Ok(())
         },
     )?;
@@ -365,15 +355,16 @@ fn forge(text: &str) -> Result<(String, Pieces)> {
         "github/ingest",
         &Progress::noop(),
         &mut |doc| {
-            docs.push(doc.sections);
+            docs.push(doc);
             Ok(())
         },
     )?;
     one_doc(docs)
 }
 
-fn one_doc(docs: Vec<Vec<Section>>) -> Result<(String, Pieces)> {
-    let [sections] = <[_; 1]>::try_from(docs)
+fn one_doc(docs: Vec<RenderedDocument>) -> Result<(String, Pieces)> {
+    let [doc] = <[_; 1]>::try_from(docs)
         .map_err(|d| anyhow::anyhow!("expected one document, got {}", d.len()))?;
-    Ok((join(&sections), pieces(sections)))
+    let nodes = doc.drawn();
+    Ok((joined(&nodes), (!nodes.is_empty()).then_some(nodes)))
 }

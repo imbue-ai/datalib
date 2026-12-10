@@ -1,11 +1,13 @@
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_python//python:defs.bzl", "py_binary", "py_test")
 
 # Elizabeth Bennet's library, made from the story in this folder
-# (README.md). Three actions, as the TNG corpus's search index is made
-# (//tests/fixtures:ingested_tng_search_index): the library and its
-# chunks' prompts, whose inputs change with every build of the step
-# program; the embedding, the slow one, which Bazel runs again only when
-# a prompt or the model changes; and the zip, with the vectors filed.
+# (README.md): the library and its chunks' prompts, whose inputs change
+# with every build of the step program; and the zip, with the vectors of
+# its chunks and its pictures filed from the files checked in here. The
+# zip embeds nothing, so a build whose cache has never seen the library,
+# such as a release's, makes it in minutes. `:vectors` embeds the chunks
+# for `text_vectors.update` and `text_vectors_test` alone.
 
 STORY = glob([
     "*.toml",
@@ -21,6 +23,7 @@ py_binary(
         "curate.py",
         "drive.py",
         "make_inputs.py",
+        "picture_vectors.py",
         "pictures.py",
         "scenes.py",
         "story.py",
@@ -35,7 +38,11 @@ py_binary(
 
 py_binary(
     name = "pack_library",
-    srcs = ["pack_library.py"],
+    srcs = [
+        "pack_library.py",
+        "picture_vectors.py",
+        "text_vectors.py",
+    ],
     main = "pack_library.py",
     deps = ["//tests/fixtures:library_builder"],
 )
@@ -109,13 +116,18 @@ genrule(
     tags = ["no-remote-exec"],
 )
 
-# The library a person unzips and opens with the app.
+# The library a person unzips and opens with the app, its chunks' vectors
+# filed from text_vectors.tsv (text_vectors.py) and its pictures' from
+# picture_vectors.tsv (picture_vectors.py).
 genrule(
     name = "library",
     srcs = [
         "built/library.tar",
         "built/search_chunks.sqlite",
-        "built/vectors.tsv",
+        "built/search_prompts.tsv",
+        "picture_vectors.tsv",
+        "text_vectors.tsv",
+        "//datalib/backend/datalib_step/lib:fixture_pictures",
         "//datalib/backend/search_index:cache_vectors",
     ],
     outs = ["pride_and_prejudice_library.zip"],
@@ -124,11 +136,99 @@ genrule(
         "$(execpath :pack_library)",
         "$(execpath built/library.tar)",
         "$(execpath //datalib/backend/search_index:cache_vectors)",
-        "$(execpath built/vectors.tsv)",
+        "$(execpath text_vectors.tsv)",
+        "$(execpath built/search_prompts.tsv)",
         "$(execpath built/search_chunks.sqlite)",
+        "$(execpath //datalib/backend/datalib_step/lib:fixture_pictures)",
+        "$(execpath picture_vectors.tsv)",
         "$@",
     ]),
     visibility = ["//visibility:public"],
+)
+
+# After a chunk's text or the model changes: rewrites text_vectors.tsv in
+# the checkout from what `:vectors` embedded.
+TEXT_ARGS = [
+    "$(location //datalib/backend/search_index:cache_vectors)",
+    "$(location built/vectors.tsv)",
+]
+
+TEXT_DATA = [
+    "built/vectors.tsv",
+    "//datalib/backend/search_index:cache_vectors",
+]
+
+py_binary(
+    name = "text_vectors.update",
+    srcs = ["text_vectors.py"],
+    args = ["update"] + TEXT_ARGS + [
+        "examples/pride_and_prejudice/text_vectors.tsv",
+    ],
+    data = TEXT_DATA,
+    main = "text_vectors.py",
+)
+
+# Embeds every chunk again and compares with text_vectors.tsv.
+py_test(
+    name = "text_vectors_test",
+    srcs = ["text_vectors.py"],
+    args = ["check"] + TEXT_ARGS + ["$(location text_vectors.tsv)"],
+    data = TEXT_DATA + ["text_vectors.tsv"],
+    main = "text_vectors.py",
+    tags = ["manual"],
+)
+
+# After a picture changes: embeds every picture with the real model and
+# rewrites picture_vectors.tsv in the checkout.
+PICTURE_ARGS = [
+    "$(location //datalib/backend/datalib_step/lib:fixture_pictures)",
+    "$(location built/library.tar)",
+]
+
+PICTURE_DATA = [
+    "built/library.tar",
+    "//datalib/backend/datalib_step/lib:fixture_pictures",
+    "//third-party/embedding_models:embeddinggemma",
+    "//third-party/embedding_models:embeddinggemma_vision",
+]
+
+py_binary(
+    name = "picture_vectors.update",
+    srcs = ["picture_vectors.py"],
+    args = PICTURE_ARGS + [
+        "update",
+        "$(location //third-party/embedding_models:embeddinggemma)",
+        "$(location //third-party/embedding_models:embeddinggemma_vision)",
+        "examples/pride_and_prejudice/picture_vectors.tsv",
+    ],
+    data = PICTURE_DATA,
+    main = "picture_vectors.py",
+)
+
+# Embeds every picture again and compares with picture_vectors.tsv.
+py_test(
+    name = "picture_vectors_test",
+    srcs = ["picture_vectors.py"],
+    args = PICTURE_ARGS + [
+        "check",
+        "$(location //third-party/embedding_models:embeddinggemma)",
+        "$(location //third-party/embedding_models:embeddinggemma_vision)",
+        "$(location picture_vectors.tsv)",
+    ],
+    data = PICTURE_DATA + ["picture_vectors.tsv"],
+    main = "picture_vectors.py",
+    tags = ["manual"],
+)
+
+# `manual` keeps the two `*_vectors_test`s out of `bazel test //...`;
+# this keeps them built there, so they cannot rot unnoticed
+# (scripts/lint_repo.py).
+build_test(
+    name = "manual_targets_build",
+    targets = [
+        ":picture_vectors_test",
+        ":text_vectors_test",
+    ],
 )
 
 # The library syncs as a person's would, and a second sync redoes
@@ -146,9 +246,14 @@ py_test(
         ":library",
         "//datalib/backend:bin",
         "//third-party/embedding_models:embeddinggemma",
+        "//third-party/embedding_models:embeddinggemma_vision",
     ],
-    # Every `embed` needs the model in place, even with nothing to embed.
-    env = {"INGESTED_TNG_EMBED_MODEL": "$(rootpath //third-party/embedding_models:embeddinggemma)"},
+    # Every `embed` needs the model in place, and every `embed_images` the
+    # image projector too, even with nothing to embed.
+    env = {"INGESTED_TNG_EMBED_MODEL": " ".join([
+        "$(rootpath //third-party/embedding_models:embeddinggemma)",
+        "$(rootpath //third-party/embedding_models:embeddinggemma_vision)",
+    ])},
     main = "//tests/fixtures:library_sync_test.py",
 )
 

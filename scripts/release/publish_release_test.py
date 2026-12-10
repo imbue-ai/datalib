@@ -166,6 +166,8 @@ class WhatIsTakenTest(ArtifactsCase):
         sample = {
             "star_trek_tng_demo_library.zip",
             "star_trek_tng_demo_library.zip.sha256",
+            "pride_and_prejudice_library.zip",
+            "pride_and_prejudice_library.zip.sha256",
         }
         expected = {f for files in expected_artifacts().values() for f in files}
         self.assertEqual(expected, shipped | {IMAGE_DIGEST} | cuda | sample)

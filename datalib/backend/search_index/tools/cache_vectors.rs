@@ -3,10 +3,13 @@
 //! the search looks them up by: the fixture's `inference_cache.sqlite`
 //! and the model's vectors file the cache writes beside it, rebuilt in seconds
 //! whenever the search index changes, while the embedding itself stays
-//! cached.
+//! cached. `model-key` prints that model's key, which a checked-in file of
+//! vectors records (examples/pride_and_prejudice/text_vectors.py).
 //!
 //! Usage: cache_vectors <vectors> <chunks.sqlite> <inference_cache.sqlite>
+//!        cache_vectors model-key
 
+use std::io::Write;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
@@ -15,8 +18,16 @@ use datalib_search_index::InferenceCache;
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
-    let [_, vectors, chunks, out] = args.as_slice() else {
-        bail!("usage: cache_vectors <vectors> <chunks.sqlite> <inference_cache.sqlite>");
+    let (vectors, chunks, out) = match args.as_slice() {
+        [_, mode] if mode == "model-key" => {
+            let key = datalib_search_index::model_key();
+            return Ok(writeln!(std::io::stdout(), "{key}")?);
+        }
+        [_, vectors, chunks, out] => (vectors, chunks, out),
+        _ => bail!(
+            "usage: cache_vectors <vectors> <chunks.sqlite> <inference_cache.sqlite>\n       \
+             cache_vectors model-key"
+        ),
     };
     let text = std::fs::read_to_string(vectors).with_context(|| format!("read {vectors}"))?;
     let mut rows: Vec<(String, Vec<f32>)> = Vec::new();

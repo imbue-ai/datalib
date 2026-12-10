@@ -840,7 +840,7 @@ mod tests {
         assert_eq!(values_of(&keys, "from"), KeyValues::Person);
         assert_eq!(values_of(&keys, "label"), KeyValues::Text);
         let from = keys.iter().find(|k| k.key == "from").unwrap();
-        assert_eq!(from.aliases, ["author", "author_handle"]);
+        assert_eq!(from.aliases, ["author"]);
         for k in &keys {
             let value = match &k.values {
                 KeyValues::Words { words } => words[0],

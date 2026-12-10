@@ -1,0 +1,24 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# One document model every source of documents renders into, and the one
+# writer that turns it into markdown and the text search reads
+# (README.md).
+rust_library(
+    name = "datalib_etl_doc_common",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "datalib_etl_doc_common",
+    edition = "2021",
+    visibility = ["//datalib:__subpackages__"],
+    deps = [
+        "//datalib/backend/etl/render:datalib_etl_render",
+        "//datalib/backend/handle:datalib_handle",
+        "//datalib/backend/uri:datalib_uri",
+    ],
+)
+
+rust_test(
+    name = "doc_common_unittests",
+    size = "small",
+    crate = ":datalib_etl_doc_common",
+    edition = "2021",
+)

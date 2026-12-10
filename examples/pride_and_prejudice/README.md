@@ -38,19 +38,48 @@ The library syncs as a person's would, and a second sync redoes
 nothing. This is `//tests/fixtures:library_sync_test.py`, the test the
 TNG libraries run.
 
-The build is three actions, made the same way as the TNG corpus's search
-index:
+The build is two actions:
 
 1. `:library_unembedded` writes the story's input files
    (`make_inputs.py`), syncs them with the real `datalib-pipeline` and
    `datalib-step` (`build_library.py`), and curates the result through
    the contacts and Annotations applets' routes (`curate.py`). It then
    cuts every document into chunks, as each source's `embed` step would.
-2. `:vectors` embeds those chunks. It is the slow action, about 25
-   minutes on a laptop's CPU, and Bazel runs it again only when a chunk's
-   text or the model changes.
-3. `:library` files the vectors into the library's inference cache and
-   zips the library (`pack_library.py`).
+2. `:library` files the vectors of those chunks and of the library's
+   pictures into its inference cache and zips the library
+   (`pack_library.py`).
+
+**The build embeds nothing.** Its inputs change on every build of the
+step program, and a build whose cache has never seen it, such as a
+release's, would otherwise spend about 25 minutes of a laptop's CPU on
+the chunks. So both kinds of vector are checked in, each file's first
+line naming the model that made them:
+
+- **The chunks'**, in `text_vectors.tsv`, filed by `cache_vectors`
+  (`text_vectors.py`). The build fails when the model has changed, or
+  when a chunk has no vector there or a vector names no chunk.
+- **The pictures'**, in `picture_vectors.tsv`: the photographs, the
+  pictures in the chats and in Mr. Darcy's letter, and every picture in
+  the `making_of` note, each source with an `embed_images` step. They
+  are filed through the `embed_images` step's own code
+  (`picture_vectors.py`), and the build fails when a picture has no
+  vector there.
+
+After a change to the story, to how a document renders or is cut into
+chunks, or to a picture, rewrite the file the build names:
+
+```bash
+bazelisk run //examples/pride_and_prejudice:text_vectors.update
+bazelisk run //examples/pride_and_prejudice:picture_vectors.update
+```
+
+The text update embeds every chunk with `:vectors`, which Bazel runs
+again only when a chunk's text or the model changes. Two manual tests
+embed again and compare with the files, within a cosine of 0.999:
+`:text_vectors_test` and `:picture_vectors_test`.
+
+The picture in the Pemberley guide is not searched by meaning: the
+`embed_images` step does not read a Google Doc's pictures.
 
 ## The sources
 
@@ -63,7 +92,7 @@ index:
 | `walks` | Garmin | her walks and a few days' summaries (Darcy's proposal was a high-stress day) |
 | `calendar` | `.ics` | the balls, the visits and the weddings |
 | `address_book` | vCards | everyone, with their faces |
-| `drive` | Google Drive | her plan for the summer's tour, with her aunt's and uncle's comments; Mrs. Reynolds's guide to Pemberley, shared by Mr. Darcy, with a picture and a table; and her father's accounts, a Sheet with Lydia's marriage worked out on its own tab, which the source downloads but does not show yet, since it renders only Docs |
+| `drive` | Google Drive | her plan for the summer's tour, with her aunt's and uncle's comments; Mrs. Reynolds's guide to Pemberley, shared by Mr. Darcy, with a picture and a table; and her father's accounts, a Sheet with Lydia's marriage worked out on its own tab |
 | `novel` | Markdown | the novel, one note per volume, one heading per chapter, each dated and placed |
 | `making_of` | Markdown | how every picture was made: each one with its whole prompt |
 

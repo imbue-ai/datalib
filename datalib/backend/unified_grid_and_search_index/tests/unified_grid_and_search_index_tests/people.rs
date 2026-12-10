@@ -86,6 +86,7 @@ fn document(uuid: &str, contact: Option<NormalizedContact>) -> RenderedDocument 
         .build()
         .expect("a valid row");
     RenderedDocument {
+        heading: None,
         text_hash_blake3: None,
         document_uuid: uuid.to_string(),
         source_id: "mail".into(),

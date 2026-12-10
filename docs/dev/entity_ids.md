@@ -301,6 +301,7 @@ back by render as the natural key.
 | discord | none — a snowflake is unique across the service; a channel as a place and its conversation are two kinds | messages, reactions — the instant in the message's id |
 | garmin | none — the page keyed on the source id, a device on Garmin's id | none |
 | github, gitlab | none — the repository / project leads the key: `{repo}#{number}` | PRs, MRs, comments, reviews, notes — the record's own `created_at` |
+| google_chat | none — Google's resource names (`spaces/<id>/messages/<id>`) are unique across the service | messages, reactions — the message's `createTime` |
 | google_takeout | none — a Chat message id names its space, a Voice row id is the ingest's | messages, a Chat message's earlier versions |
 | linkedin | none — keyed on the profile URL, the post link, the raw row id; the one skills page on its kind | messages, shares, comments |
 | notion | none — page, discussion and comment ids are Notion UUIDs, the backpointer rather than the key; a comment's page is a `Container` search term holding the page's Datalib id | pages, comments — Notion's `created_time` |

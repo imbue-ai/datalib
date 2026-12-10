@@ -1,7 +1,7 @@
 //! What the keys for where a row lives find in the TNG library, as
 //! `docs/dev/plans/containers_as_nodes.md` has them: `channel:` keeps
 //! every row under a channel of that name, `subject:` every row under a
-//! document of that name, and `datalib_node_id:` a node and every row
+//! document of that name, and `node:` a node and every row
 //! under it. Each case names rows it must find and rows it must not, by
 //! their source's own id.
 
@@ -170,7 +170,7 @@ const CASES: &[Case] = &[
     },
     // A container node and everything under it.
     Case {
-        query: "datalib_node_id:{node}",
+        query: "node:{node}",
         node: Some(SLACK_BRIDGE),
         finds: &[
             SLACK_BRIDGE,
@@ -180,9 +180,9 @@ const CASES: &[Case] = &[
         ],
         misses: &[SLACK_ENGINEERING_MESSAGE, SLACK_TEN_FORWARD_THREAD],
     },
-    // A document node and its rows: what `datalib_document_id:` keeps.
+    // A document node and its rows.
     Case {
-        query: "datalib_node_id:{node}",
+        query: "node:{node}",
         node: Some(DISCORD_RIFT_THREAD),
         finds: &[DISCORD_RIFT_THREAD, DISCORD_RIFT_MESSAGE],
         misses: &[DISCORD_BRIDGE_MESSAGE, DISCORD_ENTERPRISE_BRIDGE],

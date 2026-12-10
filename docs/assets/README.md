@@ -6,9 +6,10 @@ shows, and each of those serves both themes itself
 (`datalib/ui/src/assets/README.md`). What lives here is only what the
 app has no icon for:
 
-- `google_chat.svg` (Simple Icons, CC0) and `google_voice.png` (the
-  product mark gstatic.com serves for voice.google.com): two products
-  of the one `google_takeout` source, which the app shows as one entry.
+- `google_voice.png`: the product mark gstatic.com serves for
+  voice.google.com. Google Voice is read only from the one
+  `google_takeout` source, which the app shows as one entry, so the app
+  has no icon of its own for it.
 - `mission.svg`: the mission statement at the top of the README, drawn
   as an edited page. It is an image because GitHub's markdown can set
   neither a font nor a colour. The README shows `mission-light.png` and

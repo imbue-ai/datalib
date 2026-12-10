@@ -828,17 +828,16 @@ mod tests {
         assert_eq!(params, ["M-ncc1701-0042"]);
     }
 
-    /// `notion_page:` is `datalib_node_id:`: it takes the page's id at the
-    /// end of a slug or a link, without dashes, and keeps the page and every
-    /// row under it, a sub-page's and a comment's included.
+    /// `node:` takes a Notion page's id at the end of its slug or link,
+    /// without dashes, as "Filter by Notion Page" writes it, and keeps the
+    /// page and every row under it, a sub-page's and a comment's included.
     #[test]
-    fn notion_page_keeps_everything_under_the_page() {
+    fn node_takes_a_page_id_at_the_end_of_its_slug() {
         let (sql, params) = build_where(&parse_query(
-            "notion_page:Away-Team-1701d000abcd4e00a0000000000000ef",
+            "node:Away-Team-1701d000abcd4e00a0000000000000ef",
         ));
-        let (by_id, by_id_params) = build_where(&parse_query(
-            "datalib_node_id:1701d000-abcd-4e00-a000-0000000000ef",
-        ));
+        let (by_id, by_id_params) =
+            build_where(&parse_query("node:1701d000-abcd-4e00-a000-0000000000ef"));
         assert_eq!((&sql, &params), (&by_id, &by_id_params));
         assert!(sql.contains("WITH RECURSIVE below"), "{sql}");
         assert_eq!(params, ["1701d000-abcd-4e00-a000-0000000000ef"; 2]);
