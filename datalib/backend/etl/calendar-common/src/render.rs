@@ -96,6 +96,7 @@ fn render_one(
     let own = own_node(event, source_id).under(&in_calendar);
     let row = build_datalib_node(profile, event, source_id, start, &own, &mut problems);
     Ok(RenderedDocument {
+        heading: None,
         text_hash_blake3: None,
         document_uuid: uuid.clone(),
         source_id: source_id.to_string(),

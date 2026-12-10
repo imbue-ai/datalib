@@ -146,6 +146,7 @@ impl Out<'_> {
         let mut rows = build_rows(&mut problems);
         place(self.source_id, kind, m_uuid, &mut rows);
         (self.on_doc)(RenderedDocument {
+            heading: None,
             text_hash_blake3: None,
             document_uuid: m_uuid.to_string(),
             source_id: self.source_id.to_string(),

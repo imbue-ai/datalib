@@ -45,7 +45,8 @@ pub struct Item {
     pub reactions: Vec<Reaction>,
     pub replies: Option<Replies>,
     /// A chat message that continues its author's run: drawn with no
-    /// header, under the first message's.
+    /// header, under the first message's. Worked out where the chat is
+    /// read ([`crate::layout`]), never kept.
     pub continues: bool,
 }
 
@@ -171,8 +172,7 @@ impl Item {
             replies_held: self.replies.map(|r| count(r.held)),
             addressed: addressed_json(&self.addressed),
             labels: labels_json(&self.labels),
-            continues: self.continues,
-            class: None,
+            ..SectionRow::default()
         }
     }
 
@@ -229,7 +229,7 @@ impl Item {
                 upstream: count(Some(upstream)),
                 held: count(row.replies_held),
             }),
-            continues: row.continues,
+            continues: false,
         })
     }
 }
@@ -372,7 +372,6 @@ fn replies_line(replies: Replies) -> Option<String> {
     ))
 }
 
-#[cfg(test)]
 impl Item {
     /// The grid rows this item's piece reads when it is drawn back, as
     /// render writes them: its own as `uuid`, and each reaction's.
@@ -522,7 +521,11 @@ mod tests {
             ..item.clone()
         };
         assert!(first.draw().starts_with("## [Will Riker]"));
-        assert_eq!(read_back(&item), Some(item));
+        assert_eq!(
+            read_back(&item),
+            Some(first),
+            "the layout, not the store, says it continues"
+        );
     }
 
     /// An item no one wrote shows its heading where an author would be,

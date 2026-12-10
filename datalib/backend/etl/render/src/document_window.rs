@@ -3,11 +3,9 @@
 //! document reads (a version of a conversation where it forked, a run of
 //! tool steps where it happened), not the order of its messages' times.
 //! A page is a run of the document's top-level nodes, a fold whole, so a
-//! page never ends inside one. Pure: the store reads the outline and then
-//! the pieces a window names
+//! page never ends inside one ([`crate::layout::Outline::spans`]). Pure:
+//! the store reads the outline and then the pieces a window names
 //! (`docs/dev/plans/completed/document_viewer_from_blocks.md` §"Step 6").
-
-use datalib_schema::folds::FoldRow;
 
 /// One top-level node of a document, as the places (`seq`) of its first
 /// and last piece: a piece alone, or a fold with everything inside it.
@@ -15,38 +13,6 @@ use datalib_schema::folds::FoldRow;
 pub struct Span {
     pub first: i64,
     pub last: i64,
-}
-
-/// The top-level nodes of a document of `len` pieces whose folds are
-/// `folds`, in order. A close with no fold open is a piece of its own, and
-/// a fold left open runs to the end, as [`crate::section::nodes`] reads
-/// them.
-pub fn spans(len: i64, folds: &[FoldRow]) -> Vec<Span> {
-    let opens: std::collections::HashMap<i64, bool> =
-        folds.iter().map(|f| (f.seq, f.class.is_some())).collect();
-    let mut out = Vec::new();
-    let mut depth = 0usize;
-    let mut first = 0;
-    for seq in 0..len {
-        if depth == 0 {
-            first = seq;
-        }
-        match opens.get(&seq) {
-            Some(true) => depth += 1,
-            Some(false) if depth > 0 => depth -= 1,
-            _ => {}
-        }
-        if depth == 0 {
-            out.push(Span { first, last: seq });
-        }
-    }
-    if depth > 0 {
-        out.push(Span {
-            first,
-            last: len - 1,
-        });
-    }
-    out
 }
 
 /// Where a page of a document starts.
@@ -107,37 +73,8 @@ pub fn window(spans: &[Span], ask: Ask, limit: usize) -> Option<Window> {
 mod tests {
     use super::*;
 
-    fn fold(seq: i64, opens: bool) -> FoldRow {
-        FoldRow {
-            document_uuid: "doc".into(),
-            seq,
-            class: opens.then(|| "tool-group".into()),
-            summary: opens.then(|| "🛠".into()),
-        }
-    }
-
     fn span(first: i64, last: i64) -> Span {
         Span { first, last }
-    }
-
-    /// A fold, with everything inside it and the folds it holds, is one
-    /// node; every other piece is a node of its own.
-    #[test]
-    fn a_fold_is_one_node_however_deep() {
-        // 0 title, 1 open, 2 msg, 3 open, 4 msg, 5 close, 6 close, 7 msg.
-        let folds = [fold(1, true), fold(3, true), fold(5, false), fold(6, false)];
-        assert_eq!(spans(8, &folds), [span(0, 0), span(1, 6), span(7, 7)]);
-    }
-
-    /// A close with nothing open is a piece; a fold left open runs to the
-    /// end, as the nodes are read.
-    #[test]
-    fn a_stray_close_is_a_piece_and_an_open_fold_runs_to_the_end() {
-        assert_eq!(
-            spans(3, &[fold(0, false)]),
-            [span(0, 0), span(1, 1), span(2, 2)]
-        );
-        assert_eq!(spans(3, &[fold(1, true)]), [span(0, 0), span(1, 2)]);
     }
 
     fn ten() -> Vec<Span> {
@@ -182,7 +119,8 @@ mod tests {
     /// ends inside one.
     #[test]
     fn a_page_never_ends_inside_a_fold() {
-        let spans = spans(8, &[fold(1, true), fold(6, false)]);
+        // 0 a piece, 1 to 6 a fold, 7 a piece.
+        let spans = [span(0, 0), span(1, 6), span(7, 7)];
         let w = window(&spans, Ask::Around(4), 1).unwrap();
         assert_eq!((w.first, w.last), (1, 6));
         let w = window(&spans, Ask::Start, 2).unwrap();

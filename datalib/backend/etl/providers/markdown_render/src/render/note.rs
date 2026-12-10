@@ -245,6 +245,7 @@ pub fn render_note(
         .build_or_record(source_id, &note.id, RENDER_VERSION, &mut problems);
 
     RenderedDocument {
+        heading: None,
         text_hash_blake3: None,
         document_uuid: id.uuid.clone(),
         source_id: source_id.to_string(),

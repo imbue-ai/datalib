@@ -1,9 +1,10 @@
-// The folds of a rendered document: where a `<details>` opens around a run
-// of its sections and where it closes, with the class and summary it is
-// drawn with. Kept apart from `sections` and `drawings` because a fold's
-// piece lives in either, as layout or as text search reads, and the
-// viewer draws a fold around the pieces it holds rather than reading it
-// back out of their markup. Held by the render store alone.
+// The folds a page draws itself: where a `<details>` opens around a run of
+// its sections and where it closes, with the class and summary it is drawn
+// with. A fold's piece says something search reads (a comment thread's
+// quote), so it is a piece of `sections`; this table marks it, so the
+// viewer draws the fold around the pieces it holds rather than reading it
+// back out of their markup. A chat's folds are layout, worked out when it
+// is read, and are not here. Held by the render store alone.
 
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};

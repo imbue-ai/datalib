@@ -2225,6 +2225,7 @@ node_renders
     render_unit_key
     text_hash_blake3
     front
+    heading
 problems
     problem_uuid
     source_id

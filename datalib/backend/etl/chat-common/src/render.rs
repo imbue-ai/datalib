@@ -100,8 +100,8 @@ use datalib_etl::remote_media::Text;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::item::{self, Item};
 use datalib_etl_render::message::{chip_link, timestamp_html};
-use datalib_etl_render::section::{msg_class, Section};
-use datalib_etl_render::title::{first_line, first_line_name, Title};
+use datalib_etl_render::section::{msg_class, ChatFacts, Section};
+use datalib_etl_render::title::{first_line, first_line_name};
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
@@ -189,10 +189,6 @@ pub enum Layout {
     /// An assistant's transcript: drawn as a conversation is, for now.
     Transcript,
 }
-
-/// How long after a person's message their next one still goes under the
-/// same header in a chat.
-const RUN_GAP_MS: i64 = 5 * 60 * 1000;
 
 #[derive(Debug, Default, Clone)]
 pub struct RenderSummary {
@@ -441,9 +437,9 @@ fn render_one(
     let sections = match (profile.remote_media, profile.text_format) {
         (Some(edge), TextFormat::Markdown) => {
             let shown = with_remote_media_named(doc, files.step, edge);
-            render_markdown(profile, chat, &shown, &chat_title)
+            render_markdown(profile, &shown)
         }
-        _ => render_markdown(profile, chat, doc, &chat_title),
+        _ => render_markdown(profile, doc),
     };
 
     let mut problems: Vec<ProblemRow> = Vec::new();
@@ -470,6 +466,7 @@ fn render_one(
         rows,
         sections,
         front: front(profile, chat, doc),
+        heading: Some(chat_title),
         edges,
         contact: None,
         filings: tree.filings,
@@ -629,104 +626,23 @@ fn front(profile: &RenderProfile, chat: &NormalizedChat, doc: &NormalizedDoc) ->
         .plain("item_count", message_count(doc))
 }
 
-fn render_markdown(
-    profile: &RenderProfile,
-    chat: &NormalizedChat,
-    doc: &NormalizedDoc,
-    chat_title: &str,
-) -> Vec<Section> {
-    let mut s = String::new();
-    s.push_str(
-        &Title {
-            text: chat_title,
-            suffix: None,
-            document_uuid: Some(&doc.document_uuid),
-            // Public per-chat URL when the provider has one (LinkedIn
-            // post, Slack permalink, …); None for backup-based providers.
-            source_url: chat.source_url.as_deref(),
-        }
-        .render(),
-    );
-
+/// A chat's messages, each with what its reader lays it out by
+/// (`datalib_etl_render::layout`): its heading, its folds and the runs
+/// drawn under one header are the reader's. Reactions the provider could
+/// not place go last, as text.
+fn render_markdown(profile: &RenderProfile, doc: &NormalizedDoc) -> Vec<Section> {
     if doc.items.is_empty() {
-        s.push_str("_(no messages)_\n");
-        return vec![Section::frame(s)];
+        return Vec::new();
     }
-
-    let first_unread = doc.items.iter().position(|it| it.unread);
-    let mut sections = vec![Section::frame(s)];
-    let mut open_branches: Vec<&str> = Vec::new();
-    // The message drawn just before, where nothing came between them.
-    let mut before: Option<&NormalizedChatItem> = None;
-    let mut i = 0;
-    while i < doc.items.len() {
-        let item = &doc.items[i];
-        let shared = open_branches
-            .iter()
-            .zip(&item.branch)
-            .take_while(|(open, b)| **open == b.as_str())
-            .count();
-        if open_branches.len() != shared || open_branches.len() < item.branch.len() {
-            before = None;
-        }
-        while open_branches.len() > shared {
-            open_branches.pop();
-            sections.push(Section::fold_close());
-        }
-        while open_branches.len() < item.branch.len() {
-            let depth = open_branches.len();
-            let inside = doc.items[i..]
-                .iter()
-                .take_while(|it| it.branch.get(..=depth) == item.branch.get(..=depth))
-                .count();
-            sections.push(branch_opener(inside));
-            open_branches.push(&item.branch[depth]);
-        }
-        let run_end = doc.items[i..]
-            .iter()
-            .position(|it| !it.is_aside || it.branch != item.branch)
-            .map_or(doc.items.len(), |n| i + n);
-        if run_end > i {
-            render_aside_run(
-                &mut sections,
-                profile,
-                &doc.items[i..run_end],
-                first_unread.and_then(|f| f.checked_sub(i)),
-            );
-            before = None;
-            i = run_end;
-        } else {
-            let continues = profile.layout == Layout::Chat
-                && first_unread != Some(i)
-                && before.is_some_and(|b| continues_run(b, item));
-            sections.push(render_item(
-                profile,
-                item,
-                first_unread == Some(i),
-                continues,
-            ));
-            before = Some(item);
-            i += 1;
-        }
-    }
-    for _ in open_branches {
-        sections.push(Section::fold_close());
-    }
+    let mut sections: Vec<Section> = doc
+        .items
+        .iter()
+        .map(|item| render_item(profile, item))
+        .collect();
     if let Some(orphans) = render_orphan_reactions(doc) {
-        sections.push(Section::frame(orphans));
+        sections.push(Section::unkeyed(orphans));
     }
     sections
-}
-
-/// A version of the conversation the account left, folded like a run of
-/// tool steps: outside the messages' own `<div>`s, so every anchor in it
-/// still works.
-fn branch_opener(messages: usize) -> Section {
-    let plural = if messages == 1 { "" } else { "s" };
-    Section::fold_open(
-        "branch",
-        &format!("✎ Another version · {messages} message{plural}"),
-    )
 }
 
 /// Who reacted: a chip link where the provider has their handle, so the
@@ -766,73 +682,23 @@ fn render_orphan_reactions(doc: &NormalizedDoc) -> Option<String> {
     Some(s)
 }
 
-/// Wrap one run of adjacent asides in a single collapsed `<details>`.
-///
-/// The `<details>` sits *outside* the per-message `<div>`s so every
-/// anchor, copy button and grid-row highlight inside it keeps working
-/// unchanged — the frontend opens the enclosing `<details>` when it
-/// scrolls to a section within one. Its opener and closer are unkeyed
-/// sections of their own, so each aside stays its own keyed section.
-fn render_aside_run(
-    sections: &mut Vec<Section>,
-    profile: &RenderProfile,
-    items: &[NormalizedChatItem],
-    first_unread: Option<usize>,
-) {
-    let plural = if items.len() == 1 { "" } else { "s" };
-    sections.push(Section::fold_open(
-        "tool-group",
-        &format!("🛠 {n} tool step{plural}", n = items.len()),
-    ));
-    for (i, item) in items.iter().enumerate() {
-        sections.push(render_item(profile, item, first_unread == Some(i), false));
-    }
-    sections.push(Section::fold_close());
-}
-
-/// Whether `item`, drawn straight after `before`, goes under its header:
-/// two messages by the same person, the second within [`RUN_GAP_MS`]. With
-/// no handle, the same name says so only where it is a name: two stand-ins
-/// ("Unknown", one of several deleted accounts) may be two people.
-fn continues_run(before: &NormalizedChatItem, item: &NormalizedChatItem) -> bool {
-    let message = |i: &NormalizedChatItem| matches!(i.kind, ItemKind::Text | ItemKind::Attachment);
-    let same_author = match (&before.author_handle, &item.author_handle) {
-        (Some(a), Some(b)) => a == b,
-        (None, None) => {
-            matches!(item.author_kind, AuthorKind::Named | AuthorKind::Account)
-                && before.author_kind == item.author_kind
-                && !item.author_display.is_empty()
-                && before.author_display == item.author_display
-        }
-        _ => false,
-    };
-    let soon = match (before.date_ms, item.date_ms) {
-        (Some(a), Some(b)) => (0..=RUN_GAP_MS).contains(&(b - a)),
-        _ => false,
-    };
-    message(before) && message(item) && same_author && soon
-}
-
-fn render_item(
-    profile: &RenderProfile,
-    item: &NormalizedChatItem,
-    first_unread: bool,
-    continues: bool,
-) -> Section {
+/// One message, in its box: its class says what it is (a chat's message,
+/// unread); what its place adds is its reader's.
+fn render_item(profile: &RenderProfile, item: &NormalizedChatItem) -> Section {
     let chat = profile.layout == Layout::Chat;
     let mut classes: Vec<&str> = Vec::new();
     if chat {
         classes.push("msg--chat");
     }
-    if continues {
-        classes.push("msg--cont");
-    }
     if item.unread {
         classes.push("unread");
     }
-    if item.unread && first_unread {
-        classes.push("first-unread");
-    }
+    let facts = ChatFacts {
+        aside: item.is_aside,
+        branch: item.branch.clone(),
+        unread: item.unread,
+        author_named: matches!(item.author_kind, AuthorKind::Named | AuthorKind::Account),
+    };
     let class = msg_class(profile.provider, &classes);
     let at = record_stamp_from_unix_millis_at(
         item.date_ms,
@@ -852,7 +718,7 @@ fn render_item(
             at,
             ..Item::new(ItemForm::Event, escape_md_inline(summary))
         };
-        return Section::item(&item.message_uuid, class, event);
+        return Section::item(&item.message_uuid, class, event).in_chat(facts);
     }
 
     let said = match profile.text_format {
@@ -909,7 +775,6 @@ fn render_item(
             upstream: r.upstream,
             held: r.held,
         }),
-        continues,
         ..Item::new(
             if chat {
                 ItemForm::Chat
@@ -919,7 +784,7 @@ fn render_item(
             body,
         )
     };
-    Section::item(&item.message_uuid, class, message)
+    Section::item(&item.message_uuid, class, message).in_chat(facts)
 }
 
 /// `s` without the blank lines before and after it, keeping the indent
@@ -1642,7 +1507,41 @@ mod tests {
         rows
     }
     use crate::types::{NormalizedAttachment, NormalizedReaction, OrphanReactions};
-    use datalib_etl_render::section::{inside_box, join, Kept};
+    use datalib_etl_render::layout::{lay_out, Heading};
+    use datalib_etl_render::section::{inside_box, Kept, SpelledSection};
+
+    /// `doc` of `chat` laid out as its reader lays it out, under the
+    /// heading `title`.
+    fn laid_out(
+        profile: &RenderProfile,
+        chat: &NormalizedChat,
+        doc: &NormalizedDoc,
+        title: &str,
+    ) -> Vec<SpelledSection> {
+        let heading = Heading {
+            text: title.to_string(),
+            document_uuid: doc.document_uuid.clone(),
+            source_url: chat.source_url.clone(),
+        };
+        lay_out(
+            &doc.document_uuid,
+            Some(&heading),
+            &render_markdown(profile, doc),
+        )
+    }
+
+    /// [`laid_out`], as the markdown it draws.
+    fn page(
+        profile: &RenderProfile,
+        chat: &NormalizedChat,
+        doc: &NormalizedDoc,
+        title: &str,
+    ) -> String {
+        laid_out(profile, chat, doc, title)
+            .into_iter()
+            .map(|s| s.md)
+            .collect()
+    }
 
     fn mk_chat() -> NormalizedChat {
         NormalizedChat {
@@ -1912,12 +1811,7 @@ mod tests {
             ref_id: None,
             key: None,
         }];
-        let md = join(&render_markdown(
-            &profile,
-            &chat,
-            &chat.render_units[0],
-            "Test",
-        ));
+        let md = page(&profile, &chat, &chat.render_units[0], "Test");
         assert!(
             md.contains("<span class=\"msg-label\">Starred</span>"),
             "{md}"
@@ -1959,7 +1853,7 @@ mod tests {
                 drawn: false,
             },
         ];
-        let sections = render_markdown(&profile, &chat, &chat.render_units[0], "Test");
+        let sections = render_markdown(&profile, &chat.render_units[0]);
         let item = sections
             .iter()
             .find(|s| s.uuid.as_deref() == Some("33333333-3333-3333-3333-333333333333"))
@@ -2145,12 +2039,7 @@ mod tests {
         assert_eq!(row(&message).author, None);
         assert_eq!(row(&reaction).author, None);
         assert_eq!(row(&reaction).item_count, Some(3));
-        let md = join(&render_markdown(
-            &profile,
-            &chat,
-            &chat.render_units[0],
-            "Test",
-        ));
+        let md = page(&profile, &chat, &chat.render_units[0], "Test");
         assert!(
             md.contains("Description"),
             "the heading is still drawn: {md}"
@@ -2454,12 +2343,7 @@ mod tests {
             remote_media: None,
         };
         let chat = mk_chat();
-        let md = join(&render_markdown(
-            &profile,
-            &chat,
-            &chat.render_units[0],
-            "Test · Bridge Crew",
-        ));
+        let md = page(&profile, &chat, &chat.render_units[0], "Test · Bridge Crew");
         assert!(md.contains("Make it so."));
         assert!(md.contains("🫡 Will Riker"));
         assert!(md.contains("id=\"m-33333333"));
@@ -2471,12 +2355,12 @@ mod tests {
     #[test]
     fn message_header_is_an_h2_with_a_hoverable_short_timestamp() {
         let chat = mk_chat();
-        let md = join(&render_markdown(
+        let md = page(
             &test_profile(),
             &chat,
             &chat.render_units[0],
             "Test · Bridge Crew",
-        ));
+        );
         assert!(
             md.contains("## <span class=\"msg-author\">Picard</span> "),
             "{md}"
@@ -2538,7 +2422,7 @@ mod tests {
         )
         .unwrap();
         let rows = serde_json::to_string(&docs[0].rows).unwrap();
-        let md = join(&docs[0].sections);
+        let md = docs[0].markdown();
         for text in [&md, &rows] {
             assert!(
                 !text.contains(['\u{202E}', '\u{2067}', '\u{2069}']),
@@ -2562,12 +2446,12 @@ mod tests {
     fn an_author_named_in_markup_cannot_break_out_of_the_header() {
         let mut chat = mk_chat();
         chat.render_units[0].items[0].author_display = "<script>x</script> & co".to_string();
-        let md = join(&render_markdown(
+        let md = page(
             &test_profile(),
             &chat,
             &chat.render_units[0],
             "Test · Bridge Crew",
-        ));
+        );
         assert!(
             md.contains("&lt;script&gt;x&lt;/script&gt; &amp; co"),
             "{md}"
@@ -2612,12 +2496,7 @@ mod tests {
         system.system_note = Some(MARKUP.to_string());
         chat.render_units[0].items.extend([attachment, system]);
 
-        let md = join(&render_markdown(
-            &profile,
-            &chat,
-            &chat.render_units[0],
-            "Test · Bridge Crew",
-        ));
+        let md = page(&profile, &chat, &chat.render_units[0], "Test · Bridge Crew");
 
         assert!(!md.contains("<script>"), "{md}");
         assert!(!md.contains(" & co"), "{md}");
@@ -2664,12 +2543,12 @@ mod tests {
     fn markdown_text_is_written_as_given() {
         let mut chat = mk_chat();
         chat.render_units[0].items[0].text = Some("**Engage** `warp(9)`".to_string());
-        let md = join(&render_markdown(
+        let md = page(
             &test_profile(),
             &chat,
             &chat.render_units[0],
             "Test · Bridge Crew",
-        ));
+        );
         assert!(md.contains("\n**Engage** `warp(9)`\n"), "{md}");
     }
 
@@ -2699,7 +2578,7 @@ mod tests {
             },
         )
         .unwrap();
-        let md = join(&docs[0].sections);
+        let md = docs[0].markdown();
         let key = datalib_blob_store::ref_address(
             "test/ingest",
             "test_remote_media",
@@ -2746,12 +2625,12 @@ mod tests {
                 source_ref: None,
             }],
         }];
-        let md = join(&render_markdown(
+        let md = page(
             &test_profile(),
             &chat,
             &chat.render_units[0],
             "Test \u{b7} Bridge Crew",
-        ));
+        );
 
         assert!(
             md.contains(
@@ -2808,12 +2687,12 @@ mod tests {
             spoken,
             aside_item("aside-3", "third tool"),
         ];
-        let md = join(&render_markdown(
+        let md = page(
             &test_profile(),
             &chat,
             &chat.render_units[0],
             "Test · Bridge Crew",
-        ));
+        );
 
         assert_eq!(
             md.matches("<details class=\"tool-group\">").count(),
@@ -2846,12 +2725,12 @@ mod tests {
             unread(aside_item("x", "unread tool"), "aside-unread"),
             unread(spoken, "spoken-unread"),
         ];
-        let md = join(&render_markdown(
+        let md = page(
             &test_profile(),
             &chat,
             &chat.render_units[0],
             "Test · Bridge Crew",
-        ));
+        );
 
         let class_of = |uuid: &str| {
             let open = md
@@ -2914,7 +2793,7 @@ mod tests {
             stand_in("h", 14),
         ];
         let class_of = |profile: &RenderProfile, uuid: &str| {
-            render_markdown(profile, &chat, &chat.render_units[0], "Test")
+            laid_out(profile, &chat, &chat.render_units[0], "Test")
                 .into_iter()
                 .find(|s| s.uuid.as_deref() == Some(uuid))
                 .and_then(|s| s.class)
@@ -2935,12 +2814,7 @@ mod tests {
             class_of(&chat_profile, "f"),
             "msg msg--test msg--chat unread first-unread"
         );
-        let md = join(&render_markdown(
-            &chat_profile,
-            &chat,
-            &chat.render_units[0],
-            "Test",
-        ));
+        let md = page(&chat_profile, &chat, &chat.render_units[0], "Test");
         assert_eq!(
             md.matches("## ").count(),
             7,
@@ -2957,12 +2831,12 @@ mod tests {
         let line_of = |replies: Option<crate::types::Replies>| {
             let mut chat = mk_chat();
             chat.render_units[0].items[0].replies = replies;
-            let md = join(&render_markdown(
+            let md = page(
                 &test_profile(),
                 &chat,
                 &chat.render_units[0],
                 "Test · Bridge Crew",
-            ));
+            );
             md.lines()
                 .find(|l| l.contains("msg-replies"))
                 .map(str::to_string)
@@ -2999,7 +2873,7 @@ mod tests {
             aside_item("aside-2", "second tool"),
             spoken.clone(),
         ];
-        let sections = render_markdown(
+        let sections = laid_out(
             &test_profile(),
             &chat,
             &chat.render_units[0],
@@ -3065,12 +2939,7 @@ mod tests {
             layout: Layout::Conversation,
             remote_media: None,
         };
-        let md = join(&render_markdown(
-            &profile,
-            &chat,
-            &chat.render_units[0],
-            "Test",
-        ));
+        let md = page(&profile, &chat, &chat.render_units[0], "Test");
         assert!(md.contains("not downloaded"));
         assert!(md.contains("https://example/vscapture"));
     }
@@ -3103,7 +2972,7 @@ mod tests {
                     carried: &[],
                 },
             );
-            join(&render_markdown(&test_profile(), &chat, &doc, "Test"))
+            page(&test_profile(), &chat, &doc, "Test")
         };
         let not_held = draw(&BlobBundle::default());
         assert!(
@@ -3323,12 +3192,7 @@ mod tests {
             item("q-edited", &[]),
             item("a-edited", &[]),
         ];
-        let md = join(&render_markdown(
-            &test_profile(),
-            &chat,
-            &chat.render_units[0],
-            "Test",
-        ));
+        let md = page(&test_profile(), &chat, &chat.render_units[0], "Test");
         let at = |needle: &str| {
             md.find(needle)
                 .unwrap_or_else(|| panic!("{needle} in {md}"))
@@ -3451,12 +3315,7 @@ mod tests {
         chat.source_url = Some("https://example.com/post/42".to_string());
 
         // Title gets the `↗` source link.
-        let md = join(&render_markdown(
-            &profile,
-            &chat,
-            &chat.render_units[0],
-            "Test",
-        ));
+        let md = page(&profile, &chat, &chat.render_units[0], "Test");
         assert!(
             md.contains("class=\"source-link\"") && md.contains("https://example.com/post/42"),
             "title carries the source linkout: {md}"
@@ -3494,12 +3353,7 @@ mod tests {
         chat.render_units[0].items[0].text = Some("```rust\nfn main() {".to_string());
         chat.render_units[0].items.push(next);
 
-        let md = join(&render_markdown(
-            &profile,
-            &chat,
-            &chat.render_units[0],
-            "Test",
-        ));
+        let md = page(&profile, &chat, &chat.render_units[0], "Test");
         let (first, second) = md
             .split_once("id=\"m-55555555")
             .expect("the second message's wrapper");
@@ -3600,12 +3454,7 @@ mod tests {
         chat.render_units[0].items[0].source_url = Some("https://slack.example/p123".to_string());
 
         // Message header carries a `↗` linkout.
-        let md = join(&render_markdown(
-            &profile,
-            &chat,
-            &chat.render_units[0],
-            "Test",
-        ));
+        let md = page(&profile, &chat, &chat.render_units[0], "Test");
         assert!(
             md.contains("class=\"source-link\"") && md.contains("https://slack.example/p123"),
             "message header carries the per-message linkout: {md}"
@@ -3775,12 +3624,7 @@ mod tests {
         let profile = test_profile();
         let mut chat = mk_chat();
         chat.render_units[0].items[0].date_ms = None;
-        let md = join(&render_markdown(
-            &profile,
-            &chat,
-            &chat.render_units[0],
-            "Test",
-        ));
+        let md = page(&profile, &chat, &chat.render_units[0], "Test");
         assert!(md.contains("(no timestamp)"), "{md}");
         assert!(!md.contains("1970"), "{md}");
     }
@@ -3853,12 +3697,7 @@ mod tests {
 
         let mut chat = mk_chat();
         chat.render_units[0].items[0].recipients = vec![troi];
-        let md = join(&render_markdown(
-            &test_profile(),
-            &chat,
-            &chat.render_units[0],
-            "Test",
-        ));
+        let md = page(&test_profile(), &chat, &chat.render_units[0], "Test");
         assert!(!md.contains("msg-recipients"), "{md}");
         let terms: Vec<(String, String)> = row_terms_of(&chat)
             .into_iter()
@@ -3875,12 +3714,7 @@ mod tests {
     fn a_message_to_the_account_is_searched_as_to_me_and_takes_no_part() {
         let mut chat = mk_chat();
         chat.render_units[0].items[0].recipients = vec![crate::types::Recipient::the_account()];
-        let md = join(&render_markdown(
-            &test_profile(),
-            &chat,
-            &chat.render_units[0],
-            "Test",
-        ));
+        let md = page(&test_profile(), &chat, &chat.render_units[0], "Test");
         assert!(!md.contains("msg-recipients"), "{md}");
         let terms: Vec<(String, String)> = row_terms_of(&chat)
             .into_iter()
@@ -3921,8 +3755,8 @@ mod tests {
         chat.display = "a\n---\nb".into();
         chat.external_id = Some("e\nname: forged".into());
         let doc = &chat.render_units[0];
-        let sections = render_markdown(&test_profile(), &chat, doc, "t\n---");
-        let front = front(&test_profile(), &chat, doc).draw() + &join(&sections);
+        let front = front(&test_profile(), &chat, doc).draw()
+            + &page(&test_profile(), &chat, doc, "t\n---");
         let lines: Vec<&str> = front.lines().collect();
         let close = lines[1..].iter().position(|l| *l == "---").expect("closes") + 1;
         for line in &lines[1..close] {

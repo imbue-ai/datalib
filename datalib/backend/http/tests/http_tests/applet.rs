@@ -76,6 +76,7 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
         .unwrap();
     store
         .put_document(&RenderedDocument {
+            heading: None,
             text_hash_blake3: None,
             document_uuid: md.to_string(),
             source_id: "slack".into(),

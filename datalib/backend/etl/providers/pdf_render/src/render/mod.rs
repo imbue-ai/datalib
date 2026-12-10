@@ -325,6 +325,7 @@ fn render_one(
     rows[0].set_node(&node);
 
     RenderedDocument {
+        heading: None,
         text_hash_blake3: None,
         document_uuid: doc_uuid.to_string(),
         source_id: source_id.to_string(),

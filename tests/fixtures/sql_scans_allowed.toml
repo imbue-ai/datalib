@@ -273,7 +273,7 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Only at the seal of a full walk, which has just written the inputs of every render unit it declared: it reads every row of render_inputs to drop those of units the walk no longer has."
 
 [[scan]]
-statement = "/* sql:etl.render.store.list_documents_rows */ SELECT r.uuid AS document_uuid, g.source_id, r.renderer_version, r.render_unit_key, r.text_hash_blake3, r.front FROM node_renders r JOIN datalib_nodes g INDEXED BY sqlite_autoindex_datalib_nodes_1 ON g.uuid = r.uuid AND g.is_document = 1 ORDER BY r.uuid"
+statement = "/* sql:etl.render.store.list_documents_rows */ SELECT r.uuid AS document_uuid, g.source_id, r.renderer_version, r.render_unit_key, r.text_hash_blake3, r.front, r.heading FROM node_renders r JOIN datalib_nodes g INDEXED BY sqlite_autoindex_datalib_nodes_1 ON g.uuid = r.uuid AND g.is_document = 1 ORDER BY r.uuid"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 

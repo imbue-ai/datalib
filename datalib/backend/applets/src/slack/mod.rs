@@ -507,6 +507,7 @@ mod tests {
             .unwrap();
         store
             .put_document(&RenderedDocument {
+                heading: None,
                 text_hash_blake3: None,
                 document_uuid: md.to_string(),
                 source_id: "slack".into(),

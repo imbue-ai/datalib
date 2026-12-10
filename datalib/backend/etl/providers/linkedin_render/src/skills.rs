@@ -158,6 +158,7 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
 
     Some(SkillsDoc {
         doc: RenderedDocument {
+            heading: None,
             document_uuid: doc_id.uuid.clone(),
             source_id: source_id.to_string(),
             render_unit_key: Some(doc_id.uuid.clone()),

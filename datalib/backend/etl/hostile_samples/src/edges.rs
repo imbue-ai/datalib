@@ -15,8 +15,9 @@ use datalib_etl_chat_common::{
 };
 use datalib_etl_forge_render_common::{ChangeRequest, Comment, ForgeProfile, Parsed};
 use datalib_etl_github_render::render::PROFILE as GITHUB;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::Inputs;
-use datalib_etl_render::section::{join, nodes, Node, Section, SpelledSection};
+use datalib_etl_render::section::{nodes, Node, SpelledSection};
 use datalib_etl_slack_render::render::mrkdwn::{to_commonmark, Labels};
 use datalib_schema::plain_text::plain_text;
 use datalib_schema::providers::Provider;
@@ -183,7 +184,7 @@ fn render(enters: Enters, text: &str) -> Result<Rendered> {
     let skip = front_matter_len(&file);
     let body = file[skip..].to_string();
     let sections = sections.map(|s| {
-        let mut spelled: Vec<SpelledSection> = s.iter().map(SpelledSection::of).collect();
+        let mut spelled = s;
         if let Some(first) = spelled.first_mut() {
             first.md = first.md[skip.min(first.md.len())..].to_string();
         }
@@ -207,11 +208,8 @@ fn front_matter_len(file: &str) -> usize {
     rest.find("\n---\n").map_or(0, |end| 4 + end + 5)
 }
 
-type Pieces = Option<Vec<Section>>;
-
-fn pieces(sections: Vec<Section>) -> Pieces {
-    (!sections.is_empty()).then_some(sections)
-}
+/// The document's pieces as its reader lays them out.
+type Pieces = Option<Vec<SpelledSection>>;
 
 fn chat(provider: Provider, format: TextFormat, text: String) -> Result<(String, Pieces)> {
     let profile = RenderProfile {
@@ -285,7 +283,7 @@ fn chat(provider: Provider, format: TextFormat, text: String) -> Result<(String,
         &HashMap::new(),
         &Progress::noop(),
         &mut |doc| {
-            docs.push(doc.sections);
+            docs.push(doc);
             Ok(())
         },
     )?;
@@ -365,15 +363,17 @@ fn forge(text: &str) -> Result<(String, Pieces)> {
         "github/ingest",
         &Progress::noop(),
         &mut |doc| {
-            docs.push(doc.sections);
+            docs.push(doc);
             Ok(())
         },
     )?;
     one_doc(docs)
 }
 
-fn one_doc(docs: Vec<Vec<Section>>) -> Result<(String, Pieces)> {
-    let [sections] = <[_; 1]>::try_from(docs)
+fn one_doc(docs: Vec<RenderedDocument>) -> Result<(String, Pieces)> {
+    let [doc] = <[_; 1]>::try_from(docs)
         .map_err(|d| anyhow::anyhow!("expected one document, got {}", d.len()))?;
-    Ok((join(&sections), pieces(sections)))
+    let spelled = doc.drawn();
+    let body = spelled.iter().map(|s| s.md.as_str()).collect();
+    Ok((body, (!spelled.is_empty()).then_some(spelled)))
 }

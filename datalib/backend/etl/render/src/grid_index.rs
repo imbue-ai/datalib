@@ -1417,9 +1417,9 @@ pub struct RenderedDocument {
     /// its `problems`.
     pub rows: Vec<DatalibNode>,
     /// The document section by section, in order, each keyed by the
-    /// `data-section-uuid` it wraps or unkeyed when it wraps none —
-    /// concatenated they are the document's markdown. Empty when read
-    /// back from the store for indexing.
+    /// `data-section-uuid` it wraps or unkeyed when it wraps none; laid out
+    /// ([`RenderedDocument::drawn`]) they are the document's markdown.
+    /// Empty when read back from the store for indexing.
     pub sections: Vec<Section>,
     /// The `text_hash_blake3` the store holds for this document, when it is
     /// read back; `None` from a renderer, whose sections give it.
@@ -1427,6 +1427,10 @@ pub struct RenderedDocument {
     /// Its front matter as facts (`node_renders.front`), which no section
     /// draws: an export draws it ahead of them ([`RenderedDocument::markdown`]).
     pub front: crate::front_matter::Front,
+    /// The `<h1>` its reader draws over it, for a document that leaves its
+    /// layout to its reader: a chat's (`node_renders.heading`,
+    /// [`crate::layout`]). `None` for a document that draws its own.
+    pub heading: Option<String>,
     /// Outgoing edges (`src_document_uuid == document_uuid`). Empty for
     /// renderers that don't emit edges; the DELETE still runs, so stale rows
     /// from a previous render get cleaned up.
@@ -1453,12 +1457,30 @@ pub struct RenderedDocument {
 
 impl RenderedDocument {
     /// The document as `datalib-step markdown` writes it: its front
-    /// matter, then its sections joined
+    /// matter, then its body
     /// ([`crate::indexed_markdown::IndexedMarkdownStore::document_text`]).
     pub fn markdown(&self) -> String {
-        let mut out = self.front.head();
-        out.push_str(&crate::section::join(&self.sections));
-        out
+        self.front.head() + &self.body()
+    }
+
+    /// The document's pieces laid out as its reader lays them out, joined.
+    pub fn body(&self) -> String {
+        self.drawn().into_iter().map(|s| s.md).collect()
+    }
+
+    /// The document as its reader draws it ([`crate::layout`]), from what
+    /// the renderer handed: what the store would spell back.
+    pub fn drawn(&self) -> Vec<crate::section::SpelledSection> {
+        let heading = self.heading.as_ref().map(|text| crate::layout::Heading {
+            text: text.clone(),
+            document_uuid: self.document_uuid.clone(),
+            source_url: self
+                .rows
+                .iter()
+                .find(|r| r.uuid == self.document_uuid)
+                .and_then(|r| r.source_url.clone()),
+        });
+        crate::layout::lay_out(&self.document_uuid, heading.as_ref(), &self.sections)
     }
 
     /// Each row of the document as the node it is.
@@ -1537,6 +1559,7 @@ impl RenderedNode {
             render_unit_key: Some(self.render_unit_key.clone()),
             text_hash_blake3: None,
             front: None,
+            heading: None,
         }
     }
 
@@ -3418,6 +3441,7 @@ mod write_lock_tests {
             rows: vec![row],
             sections: Vec::new(),
             front: Default::default(),
+            heading: None,
             edges: Vec::new(),
             contact: None,
             filings: Vec::new(),
@@ -4360,6 +4384,7 @@ mod source_cursor_tests {
             rows: vec![row],
             sections: Vec::new(),
             front: Default::default(),
+            heading: None,
             edges: Vec::new(),
             contact: None,
             filings: Vec::new(),

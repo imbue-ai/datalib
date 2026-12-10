@@ -118,7 +118,7 @@ database per source, at
     (chat-common's, `etl/render/src/item.rs`) keeps its body alone and,
     in columns of its own, what its box shows that its grid row does not
     hold: who it was addressed to, its labels, its own link, its replies
-    count, whether it continues its author's run in a chat, the
+    count, the
     `heading` its header shows where no one wrote it ("Description", a
     file's name), and its reactions in the order they are drawn, each
     as the uuid of its own grid row and its emoji (the row keeps the
@@ -130,9 +130,11 @@ database per source, at
     order the box draws them, since those columns hold more than the
     box shows.
     Any other piece is kept whole and marked `framed`, so whatever reads
-    it draws nothing around it; a piece that is layout alone (a
-    `<details>` opener) the renderer marks as frame, and `sections` has
-    no row for it. The search index draws its text
+    it draws nothing around it. A chat's message also keeps what its
+    layout is worked out from: whether it is a tool step (`aside`), the
+    versions of the conversation it sits on (`branch`), whether the
+    account has read it (`unread`), and whether its row's `author` names
+    who wrote it (`author_named`). The search index draws its text
     from it (`search_index/src/text.rs`): each item as an envelope line
     (who, to whom, when), its labels and its body; a page, a document
     whose first piece is framed, as a line of the facts worth searching
@@ -141,12 +143,23 @@ database per source, at
     a person reads, without tags, link targets or escapes. The grid index does not copy it
     ([`documents_to_blocks.md`](plans/documents_to_blocks.md)
     §"Store the body, format on read").
-  - `drawings` — each frame piece whole: the layout between items.
-    With `sections` it spells the document's body byte for byte
-    (`IndexedMarkdownStore::document`), which is the one copy of what a
-    document looks like: the viewer reads it, and `datalib-step
-    markdown` writes it after the front matter drawn from `front`
-    (`IndexedMarkdownStore::document_text`).
+  - `folds` — where a page drew a `<details>` into its pieces (Drive's
+    comment threads, Todoist's completed tasks), each marked at the
+    piece that opens or closes it, so the viewer draws the fold around
+    the pieces it holds.
+  - `node_renders.heading` — the `<h1>` over a chat. A chat keeps
+    nothing of its layout: its heading, a fold around each run of tool
+    steps and around each version of the conversation the account
+    left, a message drawn under the header of its author's message
+    just before it (within five minutes), and the mark on the first
+    unread message are worked out each time it is read
+    (`etl/render/src/layout.rs`), from the facts each message keeps.
+    So a new message changes no other message's piece. A page draws its
+    own layout into its pieces and is read as kept. Laid out, the pieces
+    are the document's body (`IndexedMarkdownStore::document`), which is
+    the one copy of what a document looks like: the viewer reads it, and
+    `datalib-step markdown` writes it after the front matter drawn from
+    `front` (`IndexedMarkdownStore::document_text`).
     A search's quote reads only the `sections` row of the item the hit
     landed on (`IndexedMarkdownStore::item_texts`).
   - `document_sizes` — how many bytes of text its `sections` hold, a
@@ -250,7 +263,7 @@ row, no sections — and its problem rows are the whole record of it.
 
 There is no `.md` file. A renderer hands each document over as
 `RenderedDocument::sections`, and the store keeps them in `sections` and
-`drawings`, versioned with the document's rows, so a reader at a
+`folds`, versioned with the document's rows, so a reader at a
 commit sees that commit's text. Search draws a document's text from the
 store (`IndexedMarkdownStore::index_docs`); the document view and
 `datalib-step markdown` spell it (`IndexedMarkdownStore::document`). A

@@ -39,10 +39,6 @@ pub mod sections {
     include!("sections.rs");
 }
 
-pub mod drawings {
-    include!("drawings.rs");
-}
-
 pub mod folds {
     include!("folds.rs");
 }
@@ -149,6 +145,7 @@ mod tests {
     render_unit_key VARCHAR(256),
     text_hash_blake3 VARCHAR(64),
     front TEXT,
+    heading TEXT,
     PRIMARY KEY (uuid)
 )"#;
         let derived = super::node_renders::DDL[0].1;

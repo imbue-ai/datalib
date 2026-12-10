@@ -136,9 +136,10 @@ const WRAP_CLOSE: &str = "</div>\n\n";
 /// one only in `to` is wrapped as added, one only in `from` is put
 /// back where it was and wrapped as removed, one on both sides whose
 /// bytes differ is wrapped as modified with the words that changed
-/// marked inside. An unkeyed section — a title, a `<details>`
-/// wrapper — is structure rather than content and comes through from
-/// `to` as it is.
+/// marked inside. An unkeyed section — a page's text between its items —
+/// is structure rather than content and comes through from `to` as it
+/// is. A marked section keeps what a chat's reader lays it out by, so a
+/// diff of a chat is laid out as the chat is.
 pub fn diff_sections(from: &[Section], to: &[Section]) -> Vec<Section> {
     if to.is_empty() {
         // No `to` side at all: the document is gone, and what is shown
@@ -167,7 +168,8 @@ pub fn diff_sections(from: &[Section], to: &[Section]) -> Vec<Section> {
                                 "{MODIFIED_OPEN}{}{WRAP_CLOSE}",
                                 inline_diff(&before.md, &after.md)
                             ),
-                        ),
+                        )
+                        .in_chat(after.chat.clone()),
                         _ => after.clone(),
                     });
                 }
@@ -225,7 +227,8 @@ impl<'a> Key<'a> {
 
 fn added(s: &Section) -> Section {
     match &s.uuid {
-        Some(uuid) => Section::keyed(uuid, format!("{ADDED_OPEN}{}{WRAP_CLOSE}", s.md)),
+        Some(uuid) => Section::keyed(uuid, format!("{ADDED_OPEN}{}{WRAP_CLOSE}", s.md))
+            .in_chat(s.chat.clone()),
         None => s.clone(),
     }
 }
@@ -233,9 +236,9 @@ fn added(s: &Section) -> Section {
 /// `None` for an unkeyed section: structure `from` had and `to` does
 /// not is not shown, `to`'s own structure is.
 fn removed(s: &Section) -> Option<Section> {
-    s.uuid
-        .as_ref()
-        .map(|uuid| Section::keyed(uuid, format!("{REMOVED_OPEN}{}{WRAP_CLOSE}", s.md)))
+    s.uuid.as_ref().map(|uuid| {
+        Section::keyed(uuid, format!("{REMOVED_OPEN}{}{WRAP_CLOSE}", s.md)).in_chat(s.chat.clone())
+    })
 }
 
 /// `to` with what differs from `from` marked: lines first, then the
