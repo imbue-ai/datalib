@@ -970,7 +970,10 @@ mod recipient_tests {
         };
         let dashed = "0195683a-d140-87f9-bdf6-234da6d6880f";
         assert_eq!(r(None, Some(dashed)).display(), dashed);
-        assert_eq!(r(Some("+17015550101"), Some(dashed)).display(), "+17015550101");
+        assert_eq!(
+            r(Some("+17015550101"), Some(dashed)).display(),
+            "+17015550101"
+        );
         assert_eq!(r(None, None).display(), "recipient_8");
         let account = ParsedRecipient {
             id: datalib_etl_signal::ingest::keys::ACCOUNT.into(),

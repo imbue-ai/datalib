@@ -817,4 +817,3 @@ fn expand_tilde(p: &Path) -> PathBuf {
     }
     p.to_path_buf()
 }
-

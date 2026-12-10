@@ -198,7 +198,6 @@ impl RawDb {
         Ok(())
     }
 
-
     /// One transaction per batch, items before files: the FK direction
     /// is `media_files.blake3 -> media_items.blake3`, so writing them
     /// together is what keeps a path row from ever referring to an item

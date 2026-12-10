@@ -377,7 +377,13 @@ fn sort_by_id(object: &mut Value, key: &str) {
 pub const LADDER: &[Migration] = &[Migration {
     version: 1,
     name: "members is account_memberships: it holds the account's own membership of each server",
-    apply: |conn| Box::pin(dr::rename_record_table(conn, "members", ACCOUNT_MEMBERSHIPS)),
+    apply: |conn| {
+        Box::pin(dr::rename_record_table(
+            conn,
+            "members",
+            ACCOUNT_MEMBERSHIPS,
+        ))
+    },
 }];
 
 pub fn full_ddl() -> Vec<String> {

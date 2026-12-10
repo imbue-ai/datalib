@@ -600,7 +600,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "A store mirrors one account, so every calendar row is the account's and the walk returns each row it reads."
 
 [[scan]]
-statement = "/* sql:signal_render.list_recipients */ SELECT id, identifier, display_name, json(payload) AS payload FROM recipients"
+statement = "/* sql:signal_render.list_recipients */ SELECT id, display_name, phone, json(payload) AS payload FROM recipients"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 

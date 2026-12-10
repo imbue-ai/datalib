@@ -45,7 +45,7 @@ pub use db::{db_path_for, RawDb};
 use db::{id_of, Stamp};
 use schema_raw::{
     history_scope, is_text, is_thread, is_thread_parent, is_webhook, message_key, threads_scope,
-    ATTACHMENTS, ACCOUNT_MEMBERSHIPS,
+    ACCOUNT_MEMBERSHIPS, ATTACHMENTS,
 };
 use walk::Walk;
 
