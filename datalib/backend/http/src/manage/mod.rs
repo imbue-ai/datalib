@@ -157,6 +157,10 @@ pub struct ManageRow {
     /// `[<group key>, key]` under its group.
     pub path: Vec<String>,
     pub kind: RowKind,
+    /// A group's or a step's node, `datalib:node/<id as words>-<uuid>`
+    /// (`datalib_uri::library::group_name`): what a chip names it by.
+    /// Null for any other row.
+    pub node: Option<String>,
     /// The group this entry is filed under, when the config declares
     /// it. An entry naming a group the config lacks is shown at the top
     /// level, where its dropped status says what is wrong.
@@ -423,7 +427,16 @@ async fn manage_rows(s: &AppState) -> Result<(ManageResponse, Took), crate::Refu
 
 #[derive(Debug, Deserialize)]
 pub struct EntitiesBody {
+    /// Groups' and steps' nodes, by name.
+    #[serde(default)]
     entities: Vec<String>,
+    /// Groups and steps by their config ids, for a caller that has only
+    /// the id (a typed `source:` term, a card's arguments): each answer's
+    /// `row.node` is the node's name.
+    #[serde(default)]
+    groups: Vec<String>,
+    #[serde(default)]
+    steps: Vec<String>,
 }
 
 /// What a chip naming a group or a step shows: its name as the config
@@ -438,9 +451,10 @@ pub struct EntityView {
     pub row: ManageRow,
 }
 
-/// `POST /api/entities`: who each `datalib:group/…` or `datalib:step/…`
-/// URI names now, by URI (docs/dev/chips.md § Resolving). A
-/// URI that names nothing in the config is absent from the answer.
+/// `POST /api/entities`: which group or step each `datalib:node/…` name
+/// is now, by name, and each group and step asked for by its id, by id
+/// (docs/dev/chips.md § Resolving). A name or an id the config has no
+/// group or step for is absent from the answer.
 pub async fn post_entities(
     State(s): State<AppState>,
     Json(body): Json<EntitiesBody>,
@@ -450,52 +464,58 @@ pub async fn post_entities(
         .entities
         .iter()
         .filter_map(|uri| {
-            let view = entity_view(&rows, datalib_uri::Name::parse(uri)?)?;
-            Some((uri.clone(), serde_json::to_value(view).ok()?))
+            let wanted @ datalib_uri::Name::Node { .. } = datalib_uri::Name::parse(uri)? else {
+                return None;
+            };
+            let row = rows.iter().find(|r| {
+                r.node
+                    .as_deref()
+                    .and_then(datalib_uri::Name::parse)
+                    .as_ref()
+                    == Some(&wanted)
+            })?;
+            Some((
+                uri.clone(),
+                serde_json::to_value(entity_view(&rows, row)).ok()?,
+            ))
         })
         .collect();
-    Ok(Json(serde_json::json!({ "entities": answers })))
+    let by_id = |kind: RowKind, ids: &[String]| -> serde_json::Map<String, serde_json::Value> {
+        ids.iter()
+            .filter_map(|id| {
+                let row = rows.iter().find(|r| r.kind == kind && &r.id == id)?;
+                Some((
+                    id.clone(),
+                    serde_json::to_value(entity_view(&rows, row)).ok()?,
+                ))
+            })
+            .collect()
+    };
+    Ok(Json(serde_json::json!({
+        "entities": answers,
+        "groups": by_id(RowKind::Group, &body.groups),
+        "steps": by_id(RowKind::Step, &body.steps),
+    })))
 }
 
 /// A step is named under its group ("Slack · Download"), since a chip
 /// shows it away from the table that nests it.
-fn entity_view(rows: &[ManageRow], entity: datalib_uri::Name) -> Option<EntityView> {
-    use datalib_uri::Name;
+fn entity_view(rows: &[ManageRow], row: &ManageRow) -> EntityView {
     let group_label = |id: &str| {
         rows.iter()
             .find(|r| r.kind == RowKind::Group && r.id == id)
             .map(|r| r.name.label.clone())
     };
-    match entity {
-        Name::Group { id } => {
-            let row = rows
-                .iter()
-                .find(|r| r.kind == RowKind::Group && r.id == id)?;
-            Some(EntityView {
-                label: row.name.label.clone(),
-                icon: row.name.icon.clone(),
-                detail: row.name.detail.clone(),
-                status: row.status.clone(),
-                row: row.clone(),
-            })
-        }
-        Name::Step { id } => {
-            let row = rows
-                .iter()
-                .find(|r| r.kind == RowKind::Step && r.id == id)?;
-            let label = match row.group.as_deref().and_then(group_label) {
-                Some(group) => format!("{group} · {}", row.name.label),
-                None => row.name.label.clone(),
-            };
-            Some(EntityView {
-                label,
-                icon: row.name.icon.clone(),
-                detail: row.name.detail.clone(),
-                status: row.status.clone(),
-                row: row.clone(),
-            })
-        }
-        _ => None,
+    let label = match row.group.as_deref().and_then(group_label) {
+        Some(group) if row.kind == RowKind::Step => format!("{group} · {}", row.name.label),
+        _ => row.name.label.clone(),
+    };
+    EntityView {
+        label,
+        icon: row.name.icon.clone(),
+        detail: row.name.detail.clone(),
+        status: row.status.clone(),
+        row: row.clone(),
     }
 }
 
@@ -617,6 +637,8 @@ fn group_name(g: &WrittenGroup, r#type: Option<&Identity>) -> Identity {
         icon,
         detail: Some(detail),
         entity: None,
+        group: None,
+        step: None,
     }
 }
 
@@ -795,6 +817,7 @@ impl Snapshot<'_> {
             key: id.to_string(),
             path,
             kind: RowKind::System,
+            node: None,
             group: None,
             written_group: None,
             inputs: vec![],
@@ -837,6 +860,8 @@ impl Snapshot<'_> {
                 icon: Some("system".into()),
                 detail: Some("System".into()),
                 entity: None,
+                group: None,
+                step: None,
             },
             bytes_series(
                 dir_disk,
@@ -867,6 +892,8 @@ impl Snapshot<'_> {
                 icon: None,
                 detail: Some("Every run's step states and log lines".into()),
                 entity: None,
+                group: None,
+                step: None,
             },
             bytes_series(
                 log_disk,
@@ -900,6 +927,7 @@ fn applets_section_row() -> ManageRow {
         key: key.clone(),
         path: vec![key],
         kind: RowKind::Section,
+        node: None,
         group: None,
         written_group: None,
         inputs: vec![],
@@ -912,6 +940,8 @@ fn applets_section_row() -> ManageRow {
             icon: Some("applet".into()),
             detail: Some("The applets the config files under no group".into()),
             entity: None,
+            group: None,
+            step: None,
         },
         r#type: None,
         dropped: None,
@@ -1261,6 +1291,8 @@ impl RowCtx<'_> {
                     icon: Some(phase.icon().into()),
                     detail: Some(phase.label().into()),
                     entity: None,
+                    group: None,
+                    step: None,
                 };
                 (name, s.params.clone(), s.function.clone(), phase, r#type)
             }
@@ -1271,6 +1303,8 @@ impl RowCtx<'_> {
                     icon: Some("applet".into()),
                     detail: Some("Applet".into()),
                     entity: None,
+                    group: None,
+                    step: None,
                 },
                 serde_json::Value::Object(Default::default()),
                 None,
@@ -1395,6 +1429,10 @@ impl RowCtx<'_> {
             kind: match e {
                 Entry::Step(_) => RowKind::Step,
                 Entry::Applet(_) => RowKind::Applet,
+            },
+            node: match e {
+                Entry::Step(_) => Some(datalib_uri::library::step_name(&id)),
+                Entry::Applet(_) => None,
             },
             written_group: e.group().map(str::to_string),
             group,
@@ -1723,6 +1761,7 @@ impl RowCtx<'_> {
             key: group::group_row_key(&g.id),
             path: vec![group::group_row_key(&g.id)],
             kind: RowKind::Group,
+            node: Some(datalib_uri::library::group_name(&g.id)),
             group: None,
             written_group: None,
             inputs: vec![],

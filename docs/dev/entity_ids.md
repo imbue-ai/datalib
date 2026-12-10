@@ -151,6 +151,24 @@ One kind of row is about a source's data without being it:
   are distinct from the source's by construction and nothing has to be
   re-keyed. `upstream_id` is the source's: it points at the real thing.
 
+The Library's own nodes are minted from what names them, with no
+record behind them (`datalib_uri::library`): namespace and source
+`datalib`, no account, and
+
+| node | kind | key |
+|---|---|---|
+| an area of the tree (*Data*, *Manage*, …) | `library_area` | the area's key (`manage/sources`) |
+| a source's data, under *Data* | `library_source_data` | the source's group id |
+| a `[[groups]]` entry, under *Manage › Sources* | `library_group` | its id (`slack`) |
+| a `[[steps]]` entry, under its group's | `library_step` | its id (`slack/ingest`) |
+
+Each is the same on every machine and in every build, and moves only
+when its key does: a group's id is the directory its data lives in,
+so changing it is a migration already. Its name carries the id as
+words for a person to read, `datalib:node/slack-ingest-<uuid>`; a reader
+goes by the uuid alone. The server writes these names, and the UI only
+reads them.
+
 ### The one id a person mints
 
 A contact in the contacts app is keyed by `contact_id`, a random v4.

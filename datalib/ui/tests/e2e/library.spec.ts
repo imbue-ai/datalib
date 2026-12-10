@@ -11,6 +11,7 @@ import {
   tabLabels,
   typeInto,
   viewPane,
+  entryChip,
 } from "./grid-helpers";
 
 // The Library tree down the sidebar on the TNG root (cards/LibraryCard.ce.vue):
@@ -268,7 +269,7 @@ test("what was open in the tree and in the tab comes back after a reload", async
 
 test("a source is its chip, with its Sources row's menu", async ({ page }) => {
   await openLibrary(page);
-  const slack = treeRow(page, "slack").locator("a.chip[data-entity='datalib:group/slack']");
+  const slack = treeRow(page, "slack").locator(entryChip("slack"));
   await expect(slack).toBeVisible();
   // The row's entries come with what the server says of the source; until
   // then the menu holds the chip's own.
@@ -289,7 +290,7 @@ test("a source's Rename and Edit settings in the tree open the Sources card on i
   page,
 }) => {
   await openLibrary(page);
-  const slack = treeRow(page, "slack").locator("a.chip[data-entity='datalib:group/slack']");
+  const slack = treeRow(page, "slack").locator(entryChip("slack"));
   const entry = (name: string) => chipMenu(page).locator(".chip-menu-item", { hasText: name });
   const pick = async (name: string) => {
     await expect(async () => {
@@ -358,7 +359,9 @@ test("the top is Data, Applets, Home and Manage, and Manage shows the Sources ta
   // documents.
   await treeRow(page, "slack").click();
   await expect(treeRow(page, "Slack Workspace")).toBeVisible();
-  await expect(page.locator("vs-tree a.chip[data-entity^='datalib:step/']")).toHaveCount(0);
+  for (const step of ["slack/ingest", "slack/render_markdown"]) {
+    await expect(page.locator(`vs-tree ${entryChip(step)}`)).toHaveCount(0);
+  }
   await expect(
     shownCards(page).getByRole("tab", { name: "Documents", selected: true }),
   ).toBeVisible();
@@ -376,7 +379,7 @@ test("the top is Data, Applets, Home and Manage, and Manage shows the Sources ta
   await expect(shownCards(page).getByRole("tab", { name: "Sync", selected: true })).toBeVisible();
   const step = page
     .locator('vs-tree .monaco-list-row[aria-level="4"]')
-    .locator("a.chip[data-entity='datalib:step/slack/render_markdown']");
+    .locator(entryChip("slack/render_markdown"));
   await expect(step).toBeVisible();
   await step.click();
   await expect(shownCards(page).getByRole("tab", { name: "Sync", selected: true })).toBeVisible();
@@ -411,14 +414,14 @@ test("Home keeps the folders and links a person makes", async ({ page }) => {
   await menuEntry("Add a link to Home").click();
   await rowAt(page, 1, "Data").click();
   const link = rowAt(page, 2, "slack");
-  await expect(link.locator("a.chip[data-entity='datalib:group/slack']")).toBeVisible();
+  await expect(link.locator(entryChip("slack"))).toBeVisible();
   await expect(link.locator(".lib-link")).toBeVisible();
 
   await link.dragTo(folder);
   // The folder a drop lands in opens.
   await expect(rowAt(page, 2, "slack")).toHaveCount(0);
   const moved = rowAt(page, 3, "slack");
-  await expect(moved.locator("a.chip[data-entity='datalib:group/slack']")).toBeVisible();
+  await expect(moved.locator(entryChip("slack"))).toBeVisible();
   await moved.click();
   await expect(rowAt(page, 4, "USS Enterprise NCC-1701-D")).toBeVisible();
   await expect(shownCards(page).getByRole("tab", { name: "Documents" })).toBeVisible();
@@ -479,9 +482,7 @@ test("Show in canonical location opens the tree down to where a thing lives", as
 
   // From a chip elsewhere: the Dashboard's. No tab is added.
   await sidebarEntry(page, "Dashboard").click();
-  await locate(
-    page.locator('section[aria-label="Sources"] a.chip[data-entity="datalib:group/slack"]'),
-  );
+  await locate(page.locator(`section[aria-label="Sources"] ${entryChip("slack")}`));
   // A source's chip names its group, which lives under Manage › Sources.
   await expect(located(3, "slack")).toBeVisible();
   await expect(tabLabels(page)).toHaveCount(1);

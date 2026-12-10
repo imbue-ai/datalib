@@ -948,3 +948,27 @@ export async function runSearch(page: Page, text: string) {
   await typeInto(field, text);
   await field.press("Enter");
 }
+
+// ---- a group's or step's chip ----
+
+/// The selector of a group's or step's chip, by its config id. The server
+/// names its node `datalib:node/<the id as words>-<uuid>`, and every such
+/// uuid begins with zeros (docs/dev/entity_ids.md), so the words and that
+/// start pick out the one chip.
+export function entryChip(id: string): string {
+  const words = (id.match(/[A-Za-z0-9]+/g) ?? []).join("-");
+  return `a.chip[data-entity^="datalib:node/${words}-00000000-"]`;
+}
+
+/// The config id of the group or step `chip` draws: the Sources row whose
+/// node the chip names.
+export async function entryIdOf(page: Page, chip: Locator): Promise<string> {
+  const node = await chip.getAttribute("data-entity");
+  const id = await page.evaluate(async (node) => {
+    type Row = { id: string; node: string | null };
+    const rows = ((await (await fetch("/api/manage/rows")).json()) as { rows: Row[] }).rows;
+    return rows.find((r) => r.node === node)?.id ?? null;
+  }, node);
+  expect(id, `the Sources row of ${node}`).toBeTruthy();
+  return id!;
+}

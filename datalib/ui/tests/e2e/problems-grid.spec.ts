@@ -13,6 +13,7 @@ import {
   SEARCH_ROWS,
   searchMenuItem,
   type GridApi,
+  entryChip,
 } from "./grid-helpers";
 
 type Problem = {
@@ -107,7 +108,7 @@ test("a step's counts sit beside its chip, and open its problems", async ({ page
   await page.goto("/data_sources");
   await expandGroup(page, source);
   const cell = nameCell(page, step);
-  await expect(cell.locator(`a.chip[data-entity="datalib:step/${step}"]`)).toBeVisible();
+  await expect(cell.locator(entryChip(step))).toBeVisible();
   await expect(red(page, step)).toHaveText(numbers(await problems(request, query!)));
   await red(page, step).first().dblclick();
   await expect(page.getByTestId("grid-search-input")).toHaveAttribute("data-query", query!);

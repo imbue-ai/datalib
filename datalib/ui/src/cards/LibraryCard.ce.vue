@@ -32,8 +32,7 @@ import {
   type ChipEntryId,
   type MenuItem,
 } from "./chipActions";
-import { entityFromUri } from "./chipLinks";
-import { entities, entityCell } from "./entities";
+import { entities, entityCell, entryOf } from "./entities";
 import { nodeCell } from "./nodeChip";
 import {
   FIRST_OPEN,
@@ -330,9 +329,9 @@ async function applyDrops(folder: TreeNode, drops: Drop[]) {
 /// step's name in the config, a node's in the index; the name itself
 /// when nothing says.
 async function calledNow(target: string): Promise<string> {
-  if (entityFromUri(target)) {
-    await entities.ask(new Set([target]));
-    return entities.lookup(target)?.label || target;
+  if (parseNode(target) !== null) {
+    await entities.ask([target]);
+    if (entryOf(target)) return entities.lookup(target)?.label || target;
   }
   const handle = parseHandle(target);
   if (handle !== null) return handle.slice(handle.indexOf(":") + 1);

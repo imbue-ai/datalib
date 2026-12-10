@@ -1,0 +1,248 @@
+# A problem is a node
+
+*Proposal (2026-12-10); step 1 of §"Order of work" built, the rest
+not. Decided with Thad the same day:
+a problem is a row of `datalib_nodes` under the node it is about; a
+download's problems reach the tree through render (§"Who writes a
+problem"), not by the download minting node uuids; steps and groups
+become nodes with uuids, so a problem about a run sits under its step;
+existing mutes are dropped. It replaces
+[`problems_as_step_events.md`](problems_as_step_events.md)'s rule that a
+problem is read where its step keeps it,
+[`problems_in_a_file_of_their_own.md`](problems_in_a_file_of_their_own.md),
+and the options of issues #2247 and #2440. File references are at
+`6853af47c`.*
+
+## The problem
+
+A problem is something a step could not fully do: a message it could
+not fetch, a page it could not render, a photo it could not embed.
+Today problems are a system of their own, about 18–22k lines of Rust
+and 1k of UI:
+
+1. **A row shape of 20 columns** (`datalib_problems::ProblemRow`). Three
+   sets of them say what the row is about, and which one is filled
+   depends on the step that wrote it: `scope_kind` + `scope_key`,
+   `item_uuid`, and `upstream_*`. `scope_key` is a document's uuid in
+   some rows and a step's own key (`<table>:<id>`, `listing:<name>`,
+   `phase:<name>`, `file:<path>`, …) in others.
+2. **A protocol for clearing them**: a run's `covered` lines say what it
+   checked again (`step_protocol/src/problems.rs`, `Covered`), and
+   `step_problems::clears` matches them against `scope_key`.
+3. **First-seen and changed stamps**, kept so that a standing problem
+   makes no new commit.
+4. **Two readers that can disagree**: the Manage counts open every
+   step's stores (`step_problems/src/counted.rs`, `CountedBy`), and the
+   problems grid reads the grid index's copy
+   (`etl/render/src/grid_index/step_problems.rs`).
+5. **A linking layer** that maps a download's raw key to a grid row:
+   `datalib_step_problems::link`, the render store's `entity_items`,
+   and `item_of_entity` in 11 render crates.
+6. **A mutes store** of its own (`datalib/backend/problem_mutes/`).
+7. **A grid, a banner and search keys of their own**: the applet's
+   `/problems` routes, eleven search keys that only the problems grid
+   reads.
+
+What a person runs into: a problem whose `item_uuid` is empty has
+nothing to open, cannot be shown on what it is about, and adds to no
+count above its source.
+
+## The idea
+
+**A problem is a node, filed under the node it is about.** Everything
+the tree already does for a node, it then does for a problem: a
+`datalib:node/` link and a chip, a place in the Library, a count of
+what is under a node, the grid and its search.
+
+A problem is a `datalib_nodes` row whose columns say:
+
+| what | column |
+|---|---|
+| that it is a problem | `kind` = `Problem`, one `Kind` constant |
+| what it is about | `parent_uuid`, never empty (§"Which node") |
+| what happened, for a person | `name`, so the grid's preview shows it |
+| the upstream record, where the parent is a container | `upstream_entity_kind`, `upstream_id`, `upstream_account` |
+| when first seen, when last changed | `created_at`, `modified_at` |
+| error or warning | a search term, `severity:error` or `severity:warning` |
+| the source | `source_id`, as on every row |
+
+Its **uuid** is minted (`docs/dev/entity_ids.md`) from the parent's
+uuid, the id of the step that found it, and a short code the writer
+picks for what went wrong (`fetch_failed`, `render_failed`,
+`no_picture`). The message is not in the recipe: a fetch that failed
+with HTTP 503 and fails again with 504 is still one problem, with a
+new `modified_at`.
+
+What goes from today's row: `stage`, `outcome`, `reason` (its words
+become the code and the message), `scope_kind`, `scope_key`,
+`item_uuid`, `field`, `path`, `rule`, `sample`, `render_version`. The
+`info` severity goes too: a finding that says nothing was lost is not a
+problem. Each writer of an `info` row today (`chat-common/src/findings.rs`,
+`calendar-common`, the Slack, Google Drive, WhatsApp, Beeper and Discord
+renders, Perseus, Google Takeout's coverage, `not_read.rs`,
+`network_attempts.rs`) decides whether it is a warning or nothing.
+
+## Which node
+
+In order, the first that applies:
+
+1. **The node the record is**, where it exists: the message, the page,
+   the photo.
+2. **The nearest container that exists**: the channel, folder, mailbox
+   or calendar the record would have been in, with the `upstream_*`
+   columns naming the record.
+3. **The source's data node** (`datalib_uri::library::source_data_uuid`),
+   with the `upstream_*` columns, for a record the step cannot place.
+4. **The step's node**, for a problem about the run rather than any
+   record: a sign-in that failed, a process that was restarted, a
+   network connection the sandbox refused, a setting that was ignored.
+
+### Steps and groups become nodes
+
+A group was `datalib:group/<id>` and a step
+`datalib:step/<group>/<function>`; neither had a uuid, so nothing could
+name one as its parent. Each now has one, minted from its config id as
+`source_data_uuid` is (`library::group_uuid`, `library::step_uuid`;
+`docs/dev/entity_ids.md`), and `datalib:node/<uuid>` opens it as the
+Library shows it under *Manage*. A step's node is under its group's, and a group's under
+its area (*Manage › Sources*, *Comparisons* or *Indexes*).
+
+`datalib:group/` and `datalib:step/` are gone: one spelling per thing.
+A name stays readable through the words a `node` name may carry before
+its uuid, `datalib:node/slack-ingest-<uuid>`, which a reader skips. The
+server writes every such name and the UI mints none: an answer that
+names a group or a step by its id names its node beside it, and
+`/api/entities` answers a group or a step asked for by its id. The
+*Home* and Annotations stores move the old names they kept to the
+nodes on their ladders.
+
+A step id names the tree it writes, and changing one is already a
+migration, so the uuid is as stable as anything keyed on it.
+
+## The count under a node
+
+A node's count is its problems and every problem below it: the walk
+down `parent_uuid` that `node:` already makes (#2241), with
+`kind:problem`. Above a source's top nodes the Library adds them up by
+`source_id`, and a step's or group's by the step ids under it.
+
+A source's Manage row counts both halves of it: under its data node
+(the records) and under its group's node (its steps' runs). The count
+and the list a double-click opens are one query over one table, so
+they cannot disagree. `datalib-http` reads no grid-index rows
+(`AGENTS.md` §"Three programs, one repo"), so the Manage rows and
+"Needs you" ask the `unified_grid_and_search_index` applet for these
+counts, as #2247 option B describes. `counted.rs`, its cache and the
+running step's `problems{severity=…}` metric go.
+
+## Who writes a problem
+
+**The step that writes a source's nodes writes its problems: render.**
+
+- **Render's own problems** (a field it could not coerce, a piece of
+  JSON it does not draw, a record it could not project) are nodes of
+  the document they are about, handed over with the document's other
+  nodes. Re-rendering the document replaces them, so one that no
+  longer happens is gone with no clearing rule. The document assembly
+  draws no problem node in the body; the document card shows them in
+  its banner.
+- **A document render kept although it could not render it again**
+  gets a problem node under it. Which documents were kept is
+  `render_versions`' business (`indexed_markdown.rs`), read today from
+  the `problems` table; it moves to a small table of its own in the
+  render store.
+- **A download's problems** stay facts in the raw store, as the
+  download needs them anyway to decide what to retry: a record's
+  `last_error` on its `_bookkeeping` sidecar, and one table for what a
+  run could not do that is no record (today's `listing:`, `phase:`,
+  `config:`, `silent:`, `skipped:` rows and `gave_up`). Render reads
+  them like any other raw rows and writes each as a problem node,
+  placed by §"Which node": it mints the record's or container's uuid
+  with the recipe it uses for the node itself, which is why
+  `link`, `entity_items` and `item_of_entity` go. A fetch that later
+  succeeds clears its `last_error` in the same transaction that stores
+  the record, and the next render drops the node.
+
+  The cost, accepted: a failed fetch shows once render has run, not
+  at the download's next commit, and not at all while the source's
+  render is off or failing. A render that fails is itself a problem
+  under its step's node, so that source still shows one.
+
+**Steps that write no source's nodes**: `embed`, `embed_images`,
+`render_time_series`, `render_occurrences`, the grid index itself, a
+package's step, and the runner's own (restarts, sandbox refusals). Each
+sends `problem` lines naming a node (its own step's when it knows no
+better), a severity, a code and a message, and the runner keeps them in
+one plain SQLite file, `system/problems.sqlite`. A run that succeeds
+replaces that step's rows; a run that fails only adds and updates. The
+grid index copies the file's rows into `data_nodes` with the rest.
+
+## Mutes are annotations
+
+A mute is a filing of the problem's node in a label the Annotations app
+makes for the purpose, found by a role (`Role::Muted`), as `real` is. A
+count leaves out problems filed there; the grid shows them faded, and
+`label:` finds them. The mutes store, its routes and its crate go.
+Existing mutes are dropped, not carried over: every problem's id
+changes.
+
+## What goes
+
+- `datalib/backend/problems/` (`ProblemRow`, `CountedBy`, the stamps),
+  `datalib/backend/step_problems/` and `datalib/backend/problem_mutes/`.
+- The `problems` table in every raw store, render store, time-series
+  and occurrences store, and the grid index's `step_problems` copy.
+- `Covered`, `ScopeKind`, `Stage`, `Outcome` and most of `Reason` in
+  `step_protocol`.
+- `link`, `entity_items`, `item_of_entity` and `upstream_of_entity`.
+- The applet's `problems.rs` and `mutes.rs`, `http/src/manage/problems.rs`
+  but the counts it asks the applet for, and the UI's problem grid,
+  vocabularies and mute calls.
+- The search keys only the problems grid reads: `problem:`, `stage:`,
+  `outcome:`, `reason:`, `scope:`, `doc:`, `item:`, `field:`, `rule:`,
+  and the extra spellings #2440 lists. They are refused, not aliased
+  (`AGENTS.md` §"Keep a forward path for existing data").
+
+## Forward path for existing data
+
+- **Raw stores**: each gets a rung that moves its `problems` rows into
+  what the download keeps instead (a record's row into `last_error`
+  where the sidecar lacks one; a run-level row into the new table) and
+  drops the table. Where a row maps to nothing, it is dropped and the
+  next run finds it again.
+- **Render stores, the grid index, the time-series and occurrences
+  stores** are rebuilt from the raw stores: one full re-render.
+- **Mutes**: dropped (above).
+- `//datalib/backend/dag:sample_upgrade_test` covers the raw rungs.
+
+## Order of work
+
+1. **Steps and groups get node uuids**, and `datalib:node/` opens them.
+   Useful alone: a chip or a *Home* link can name a step by uuid.
+2. **The `Problem` kind, its id recipe and the count under a node** in
+   the grid applet; nothing writes one yet.
+3. **Render writes its own problems as nodes**, and its kept documents
+   move to their own table.
+4. **Render writes a download's problems as nodes**, and each raw store
+   gets its rung. The shared download helpers (`record_object_error`,
+   `RunProblems`) change once; which container each source names comes
+   per source, starting with the 11 that have `item_of_entity`.
+5. **The other steps and the runner** send the new `problem` line, kept
+   in `system/problems.sqlite`.
+6. **The Manage counts, "Needs you", the banner and the grid** read the
+   nodes; mutes become annotations.
+7. **Delete** what §"What goes" lists, and rewrite
+   `etl/README.md` §"Problems stay in the step that found them",
+   `docs/dev/step_protocol.md` §"Problems: what you could not do" and
+   `problem_mutes/README.md` to match.
+
+## Open questions
+
+1. **Replacing on success** (§"Who writes a problem") needs a step like
+   `embed`, which only looks at what is new, to send its standing
+   problems again on every run. Whether it can do that cheaply, or needs
+   a narrower rule, is open.
+2. **How many problem nodes one run may make.** A broken credential can
+   fail every record. Today's rule (N failures in a row give up, as one
+   run-level row) stays; whether that is enough once each problem is a
+   node in the grid has not been measured.

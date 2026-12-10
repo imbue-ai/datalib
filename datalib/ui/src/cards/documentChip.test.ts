@@ -59,7 +59,7 @@ describe("a document chip", () => {
     expect(a?.dataset.doc).toBe(URI);
     expect(a?.getAttribute("href")).toBe(URI);
     expect(a?.textContent).toContain("Captain's log");
-    expect(documentCell("datalib:group/slack", "Slack", null, null)).toBeNull();
+    expect(documentCell("datalib:applet/slack", "Slack", null, null)).toBeNull();
     expect(documentCell("javascript:alert(1)", "x", null, null)).toBeNull();
   });
 });

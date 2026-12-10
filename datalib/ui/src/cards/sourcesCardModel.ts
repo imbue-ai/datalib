@@ -59,7 +59,6 @@ import type { MenuEntry } from "@/grid/menu";
 import { catalogForStep, type CatalogEntry } from "@/config/catalog";
 import { rowMenu, type MenuAction } from "@/config/rowMenu";
 import { menuTarget, rowActions, withBrowse, type ActionRow } from "./rowActions";
-import { uriFromEntity } from "./chipLinks";
 import { changed, oneAtATime, subscribeLive } from "@/live";
 import { confirmAction, isDesktopApp, revealActionLabel } from "@/desktop";
 
@@ -356,7 +355,7 @@ export function useSourcesCard(ctx: CardCtx) {
       return {
         ...browsing,
         // Its chip: a double-click opens the source; Rename is the menu's.
-        name: { ...r.name, entity: uriFromEntity("group", r.id) },
+        name: { ...r.name, entity: r.node, group: r.id },
         editBlocked,
         editGroup: editBlocked ? null : r.id,
       };
@@ -380,10 +379,10 @@ export function useSourcesCard(ctx: CardCtx) {
     }
     // A step is drawn as its chip, under its own short name: the row it
     // sits under already names its group.
-    const entity = r.kind === "step" ? uriFromEntity("step", r.id) : null;
+    const step = r.kind === "step" ? { entity: r.node, step: r.id } : { entity: null };
     return {
       ...browsing,
-      name: { ...r.name, entity },
+      name: { ...r.name, ...step },
       editBlocked,
       editGroup: editBlocked ? null : r.group,
     };

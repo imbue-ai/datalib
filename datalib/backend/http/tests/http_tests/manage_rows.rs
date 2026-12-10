@@ -92,19 +92,23 @@ async fn write_root(root: &Path, config: &str, state_json: Option<&str>) {
     }
 }
 
-/// What a chip naming a group or a step resolves to: the name the config
-/// gives it now (a step under its group's), its mark and its status; a
-/// URI naming nothing in the config, or no entity at all, is absent.
+/// What a chip naming a group's or a step's node resolves to: the name
+/// the config gives it now (a step under its group's), its mark and its
+/// status. A node of no group or step the config has, a retired
+/// `datalib:group/` name and a handle are absent.
 #[tokio::test]
 async fn entities_answer_a_chip_for_a_group_and_a_step() {
+    use datalib_uri::library::{group_name, step_name};
     let tmp = tempfile::tempdir().unwrap();
     write_root(tmp.path(), CONFIG, None).await;
     let app = router(state(tmp.path()).await);
+    let (slack, ingest) = (group_name("slack"), step_name("slack/ingest"));
     let body = serde_json::json!({
         "entities": [
+            slack,
+            ingest,
+            group_name("nowhere"),
             "datalib:group/slack",
-            "datalib:step/slack/ingest",
-            "datalib:group/nowhere",
             "mailto:riker@enterprise.org",
         ]
     });
@@ -126,15 +130,16 @@ async fn entities_answer_a_chip_for_a_group_and_a_step() {
         .unwrap();
     let got: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let entities = got["entities"].as_object().unwrap();
-    assert_eq!(
-        entities.keys().collect::<Vec<_>>(),
-        ["datalib:group/slack", "datalib:step/slack/ingest"]
-    );
-    let group = &entities["datalib:group/slack"];
+    let mut answered: Vec<&String> = entities.keys().collect();
+    answered.sort();
+    let mut want = vec![&slack, &ingest];
+    want.sort();
+    assert_eq!(answered, want);
+    let group = &entities[&slack];
     assert_eq!(group["label"], "Work Slack");
     assert_eq!(group["icon"], "slack");
     assert_eq!(group["status"]["key"], "never_run");
-    let step = &entities["datalib:step/slack/ingest"];
+    let step = &entities[&ingest];
     assert_eq!(step["label"], "Work Slack · Ingest");
     assert_eq!(step["icon"], "step:ingest");
     // Each carries its row of the Sources table, whose actions are the
@@ -149,6 +154,47 @@ async fn entities_answer_a_chip_for_a_group_and_a_step() {
         .map(|a| a["id"].as_str().unwrap())
         .collect();
     assert!(actions.contains(&"sync"), "{actions:?}");
+}
+
+/// A group or a step asked for by its config id, as a typed `source:`
+/// term names it, comes back by that id with its node's name; an id the
+/// config lacks is absent.
+#[tokio::test]
+async fn entities_answer_a_group_and_a_step_by_id_with_their_nodes() {
+    use datalib_uri::library::{group_name, step_name};
+    let tmp = tempfile::tempdir().unwrap();
+    write_root(tmp.path(), CONFIG, None).await;
+    let app = router(state(tmp.path()).await);
+    let body = serde_json::json!({
+        "groups": ["slack", "nowhere"],
+        "steps": ["slack/ingest"],
+    });
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/entities")
+                .header("x-datalib-token", TEST_TOKEN)
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    let got: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let groups = got["groups"].as_object().unwrap();
+    assert_eq!(groups.keys().collect::<Vec<_>>(), ["slack"]);
+    assert_eq!(groups["slack"]["row"]["node"], group_name("slack"));
+    assert_eq!(groups["slack"]["label"], "Work Slack");
+    assert_eq!(
+        got["steps"]["slack/ingest"]["row"]["node"],
+        step_name("slack/ingest")
+    );
+    assert_eq!(got["entities"], serde_json::json!({}));
 }
 
 /// The tree: a row per group, its steps and applets under it by

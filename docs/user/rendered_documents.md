@@ -280,8 +280,8 @@ segment percent-encoded but for `A-Z a-z 0-9 - . _ ~`; join it to the
 folder `GET /api/health` names as `root` to find the file. Such a link
 opens nothing of its own.
 
-The app's own grids name a source group as `datalib:group/<id>` and a step as
-`datalib:step/<group>/<function>`; the contacts app names one of its
+The app's own grids name a source group and a step by its node,
+`datalib:node/<the id as words>-<uuid>`; the contacts app names one of its
 contacts as `datalib:contact/<id>`. Each is the same link shape as a
 person's. A viewer that does not know one should show its text and not
 follow it.

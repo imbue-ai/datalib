@@ -1,6 +1,9 @@
 # Problems in the step protocol, read where each step keeps them
 
-*Proposal (2026-11-16), checked against the tree on 2026-11-27: mostly
+*Replaced on 2026-12-10 by [`problems_as_nodes.md`](problems_as_nodes.md),
+which makes every problem a node and drops this plan's unbuilt steps
+(5's `CountedBy`, 6 and 7); delete this file once that plan lands.
+Proposal (2026-11-16), checked against the tree on 2026-11-27: mostly
 built. Steps 1–4 and most of step 5 landed in #1766, with the linking
 of a download's problem to its record (render's `entity_items`, the
 reader's `datalib_step_problems::link`); the `grid_index` inputs #1755

@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { SEARCH_MENU, cardOf, searchMenuItem, stubClipboard } from "./grid-helpers";
+import { SEARCH_MENU, cardOf, searchMenuItem, stubClipboard, entryChip } from "./grid-helpers";
 
 // The search grid's Author cell is the same chip a document draws
 // (docs/dev/chips.md § "In a grid"): a link with the handle, the
@@ -72,9 +72,7 @@ test("a row's Source is a group chip that resolves, copies its id and opens its 
 }) => {
   await page.goto(SLACK_ROWS);
   await page.locator(".grid-box .slick-row").first().waitFor({ timeout: 10_000 });
-  const chip = page
-    .locator('.grid-box .slick-cell a.chip[data-entity="datalib:group/slack"]')
-    .first();
+  const chip = page.locator(`.grid-box .slick-cell ${entryChip("slack")}`).first();
   await expect(chip).toBeVisible({ timeout: 10_000 });
   // Resolved: the hover goes past the name to what the group is and its
   // status, which only `/api/entities` knows.

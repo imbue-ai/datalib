@@ -43,6 +43,8 @@ pub fn author_identity(author: &str, handle: Option<&str>) -> Option<Identity> {
         icon: handle.as_ref().map(|h| handle_mark(h.kind()).to_string()),
         detail: handle.as_ref().map(|h| h.describe(author)),
         entity: None,
+        group: None,
+        step: None,
     })
 }
 
@@ -98,6 +100,8 @@ pub fn contact_identity(
         icon: handle.as_ref().map(|h| handle_mark(h.kind()).to_string()),
         detail: handle.as_ref().map(|h| h.describe(name)),
         entity: None,
+        group: None,
+        step: None,
     })
 }
 
@@ -412,6 +416,8 @@ pub fn document_identity(document_uuid: &str, title: Option<&str>, source: &Iden
         icon: source.icon.clone(),
         detail: Some(source.label.clone()),
         entity: Some(datalib_uri::Name::node(document_uuid).write()),
+        group: None,
+        step: None,
     }
 }
 
@@ -430,6 +436,8 @@ pub fn node_identity(node: &AboveNode, source: &Identity) -> Identity {
         icon: source.icon.clone(),
         detail: Some(node.kind.clone()),
         entity: Some(datalib_uri::Name::node(&node.uuid).write()),
+        group: None,
+        step: None,
     }
 }
 
@@ -575,14 +583,20 @@ impl Sources {
             .find(|id| datalib_uri::library::source_data_uuid(id) == uuid)
     }
 
-    /// Whether the config has a `[[groups]]` entry `id`.
-    pub fn has_group(&self, id: &str) -> bool {
-        self.order.iter().any(|g| g == id)
+    /// The `[[groups]]` entry whose node is `uuid`.
+    pub fn group_of_node(&self, uuid: &str) -> Option<&str> {
+        self.order
+            .iter()
+            .map(String::as_str)
+            .find(|id| datalib_uri::library::group_uuid(id) == uuid)
     }
 
-    /// Whether the config has a `[[steps]]` entry `id`.
-    pub fn has_step(&self, id: &str) -> bool {
-        self.steps.iter().any(|s| s == id)
+    /// The `[[steps]]` entry whose node is `uuid`.
+    pub fn step_of_node(&self, uuid: &str) -> Option<&str> {
+        self.steps
+            .iter()
+            .map(String::as_str)
+            .find(|id| datalib_uri::library::step_uuid(id) == uuid)
     }
 
     /// Every applet the config runs, in its order.
@@ -663,12 +677,9 @@ impl Sources {
             detail: r#type.map(|t| t.label),
             // A group the config declares is a chip the viewer can
             // resolve and open; an id it does not know is only a name.
-            entity: group.map(|_| {
-                datalib_uri::Name::Group {
-                    id: source_id.to_string(),
-                }
-                .write()
-            }),
+            entity: group.map(|_| datalib_uri::library::group_name(source_id)),
+            group: group.map(|_| source_id.to_string()),
+            step: None,
         }
     }
 }

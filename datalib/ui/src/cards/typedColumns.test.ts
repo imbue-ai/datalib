@@ -124,7 +124,8 @@ describe("a group row of an identity column", () => {
     id: "slack",
     label: "Work Slack",
     icon: "slack",
-    entity: "datalib:group/slack",
+    entity: "datalib:node/slack-00000000-0000-8472-92f7-c6db09977b76",
+    group: "slack",
   };
   const title = (rows: Record<string, unknown>[] | undefined) => {
     const [col] = typedColumns<Record<string, unknown>>([spec], {
@@ -145,7 +146,11 @@ describe("a group row of an identity column", () => {
    *  read off the group's first row. */
   it("draws its value as the source's chip", () => {
     const el = title([{ source_ref: slack }]);
-    expect(el.querySelector('a.chip[data-entity="datalib:group/slack"]')).not.toBeNull();
+    expect(
+      el.querySelector(
+        'a.chip[data-entity="datalib:node/slack-00000000-0000-8472-92f7-c6db09977b76"]',
+      ),
+    ).not.toBeNull();
     expect(el.textContent).toContain("Source: ");
     expect(el.querySelector(".tg-group-count")?.textContent).toBe(" (12)");
   });
@@ -175,7 +180,8 @@ describe("a Name cell that is a chip", () => {
     const name: Identity = {
       id: "slack/ingest",
       label: "Download",
-      entity: "datalib:step/slack/ingest",
+      entity: "datalib:node/slack-ingest-00000000-0000-8f3d-98ae-02f20d38848c",
+      step: "slack/ingest",
     };
     const problems = [{ kind: "error", text: "2" }];
     const cell = (col.formatter as Formatter)(
@@ -187,7 +193,11 @@ describe("a Name cell that is a chip", () => {
       {} as never,
     );
     const el = cell as HTMLElement;
-    expect(el.querySelector('a.chip[data-entity="datalib:step/slack/ingest"]')).not.toBeNull();
+    expect(
+      el.querySelector(
+        'a.chip[data-entity="datalib:node/slack-ingest-00000000-0000-8f3d-98ae-02f20d38848c"]',
+      ),
+    ).not.toBeNull();
     expect(el.querySelector('[data-field="problems"]')?.textContent).toContain("2");
   });
 });

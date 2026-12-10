@@ -18,10 +18,8 @@ The chips that draw a name in the app are in
 
 | Name | Names | Opens |
 | --- | --- | --- |
-| `datalib:node/<uuid>` | a node, by its uuid: a row of the grid index (a page, a message or a heading in one, a channel, a label, a folder); a folder or a link a person keeps under *Home* (`datalib/backend/home/README.md`); a label a person made in the Annotations app (`datalib/backend/annotations/README.md`); an area of the tree Datalib makes (`library::Area`); a source's data under *Data*, minted from the source's id (`library::source_data_uuid`) | a page: its document card. A row of a page: the page, scrolled to the row's section. Anything else: its node card, what is directly in it. One the index does not hold opens as the Library rooted there |
+| `datalib:node/<uuid>` | a node, by its uuid: a row of the grid index (a page, a message or a heading in one, a channel, a label, a folder); a folder or a link a person keeps under *Home* (`datalib/backend/home/README.md`); a label a person made in the Annotations app (`datalib/backend/annotations/README.md`); an area of the tree Datalib makes (`library::Area`); a source's data under *Data*, minted from the source's id (`library::source_data_uuid`); a `[[groups]]` or `[[steps]]` entry of the config, minted from its id (`library::group_uuid`, `library::step_uuid`) | a page: its document card. A row of a page: the page, scrolled to the row's section. A group: its source's card; a step: that card, at the step. Anything else: its node card, what is directly in it. One the index does not hold opens as the Library rooted there |
 | `datalib:photo/<uuid>` | a photo or video, by its grid row's uuid | its document card, whose body is drawn by whichever applet says it serves `photo` (`docs/dev/applets.md`) |
-| `datalib:group/<id>` | a `[[groups]]` entry of the config, with its state: a source's, a comparison, an index; it lives under *Manage* | the source's card |
-| `datalib:step/<group>/<function>` | a `[[steps]]` entry | its source's card, at the step |
 | `datalib:applet/<id>` | an `[[applets]]` entry | its screen, where it has one |
 | `datalib:contact/<uuid>` | one of your contacts, by its id in the contacts store; one merged into another reaches the one it was merged into | the person's card |
 | `datalib:annotation/<uuid>` | something a person or an agent said about a thing, by its id in the Annotations store: a filing, stars, a pick, a comment. What a reply is about | nothing of its own yet: it lives in the Annotations app, and the tree lists none |
@@ -37,13 +35,19 @@ each one's uuid from its key by the one rule
 drifts).
 
 Every id in a `node`, `photo` or `contact` name is a uuid
-(`docs/dev/entity_ids.md`), and a group's, a step's or an applet's is a
+(`docs/dev/entity_ids.md`), and an applet's is a
 config id, path segments of the portable filename characters with no
 `.` or `..`, so nothing in a name can climb out of a route. A `file`
 name's path has no segment that is empty, `.` or `..` (`is_library_path`),
 so it stays under the library's folder. A `node` name may carry its
 title as words before the uuid, `datalib:node/Ten-Forward-<uuid>`, for a
-person reading it; a reader skips the words. A kind this build does not know is read as
+person reading it; a reader skips the words. A group's or a step's name
+carries its config id as words (`datalib:node/slack-ingest-<uuid>`,
+`library::group_name`, `library::step_name`), and only the server writes
+one: the UI never mints a uuid, so every answer that names a group or a
+step by its id names its node beside it (a Sources row's `node`, a log
+line's `group_node` and `step_node`, a Library child's `source_node`),
+and `/api/entities` answers a group or a step asked for by its id. A kind this build does not know is read as
 nothing, never guessed at.
 
 A handle is named as its chip links to it, mostly in a scheme another
@@ -63,7 +67,12 @@ reads it. A 🆔 copied before names existed was one
 Nor does a `datalib:doc/<page>#<section>` name, which named a page and a
 part of it before every part was a node: the Annotations and *Home*
 stores' migrations moved the ones they kept to `datalib:node/`, and a
-copy elsewhere opens nothing. A name never carries a `#`.
+copy elsewhere opens nothing. A name never carries a `#`. Nor do
+`datalib:group/<id>` and `datalib:step/<id>`, which named a group and a
+step before each had a node: the Annotations and *Home* stores'
+migrations moved the ones they kept to the node
+(`datalib_uri::retired_config_as_node`), and a copy elsewhere opens
+nothing.
 
 ## Which library
 

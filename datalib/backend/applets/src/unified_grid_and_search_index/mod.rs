@@ -1855,9 +1855,7 @@ async fn with_said(
                         .extend(reach.get(&id).into_iter().flatten().cloned()),
                     Some(datalib_uri::Name::Handle(h)) => rows.handles.push(h.as_str().to_string()),
                     Some(
-                        datalib_uri::Name::Group { .. }
-                        | datalib_uri::Name::Step { .. }
-                        | datalib_uri::Name::Applet { .. }
+                        datalib_uri::Name::Applet { .. }
                         | datalib_uri::Name::Annotation { .. }
                         | datalib_uri::Name::File { .. },
                     )
