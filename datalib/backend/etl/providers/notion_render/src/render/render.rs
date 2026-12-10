@@ -4,18 +4,18 @@
 //! node of its own (`tree::containers`).
 //!
 //! Notion returns a page body already rendered as its enhanced markdown,
-//! and the download step stores it whole. This resolves each attachment
-//! slot to its address in the source's blob store, turns Notion's
-//! dialect into the CommonMark the viewer reads (`enhanced.rs`), and
-//! writes it out under the title every document has.
+//! and the download step stores it whole. `enhanced.rs` reads it into
+//! doc-common's blocks, each attachment slot resolved to its address in
+//! the source's blob store; this puts the path above the page before
+//! them, and doc-common writes them under the title every document has.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::Result;
 use datalib_etl::progress::Progress;
+use datalib_etl_doc_common::{markdown, Block, Inline, Marks, Table};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::{escape_md_block, escape_md_inline, escape_name_inline};
 use datalib_etl_render::inputs::{Lookup, RenderUnit, RenderUnits};
 use datalib_etl_render::message::MessageHeader;
 use datalib_etl_render::section::Section;
@@ -72,7 +72,10 @@ use datalib_etl_notion::ingest::schema_raw::TreeKind;
 ///      document that says its content is not here.
 /// v29: a link to another page is its `datalib:node/…` name, as a link
 ///      to a database is.
-pub const RENDER_VERSION: u32 = 29;
+/// v30: a page and a comment are written by doc-common: a comment keeps
+///      its bold, italic, code and links, a nested list sits four spaces
+///      in, and a numbered list's items are each `1.`.
+pub const RENDER_VERSION: u32 = 30;
 pub fn notion_url(page_id: &str) -> String {
     format!("https://www.notion.so/{}", page_id.replace('-', ""))
 }
@@ -132,8 +135,12 @@ fn title_line(title: &str, document_uuid: &str, page: &Value) -> String {
 /// block is named and links nothing. A
 /// column or a toggle is walked through and not shown. Empty for a page at
 /// the top of the workspace.
-fn breadcrumb(page_id: &str, tree: Lookup<'_, HashMap<String, TreeRow>>, stanza: &str) -> String {
-    let mut crumbs: Vec<String> = Vec::new();
+fn breadcrumb(
+    page_id: &str,
+    tree: Lookup<'_, HashMap<String, TreeRow>>,
+    stanza: &str,
+) -> Option<Block> {
+    let mut crumbs: Vec<Vec<Inline>> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut next = tree.get(page_id).and_then(parent_of);
     while let Some(id) = next {
@@ -159,19 +166,21 @@ fn breadcrumb(page_id: &str, tree: Lookup<'_, HashMap<String, TreeRow>>, stanza:
                 ),
                 Some(TreeKind::Block) | None => None,
             };
-            let name = escape_name_inline(title);
-            crumbs.push(match href {
-                Some(href) => format!("[{name}]({href})"),
-                None => name,
-            });
+            crumbs.push(vec![Inline::Text(
+                datalib_etl_render::html::without_bidi_controls(title),
+                Marks {
+                    link: href,
+                    ..Marks::default()
+                },
+            )]);
         }
         next = parent_of(row);
     }
     if crumbs.is_empty() {
-        return String::new();
+        return None;
     }
     crumbs.reverse();
-    format!("{}\n\n", crumbs.join(" › "))
+    Some(Block::Para(crumbs.join(&Inline::plain(" › "))))
 }
 
 pub(super) fn parent_of(row: &TreeRow) -> Option<String> {
@@ -186,10 +195,8 @@ pub(super) fn parent_of(row: &TreeRow) -> Option<String> {
 /// A database row's content usually *is* its properties — 71% of pages
 /// in a measured workspace have no body at all — so emitting nothing
 /// for them would leave most of a workspace's documents empty.
-fn properties_table(page: &Value) -> String {
-    let Some(props) = page.get("properties").and_then(|v| v.as_object()) else {
-        return String::new();
-    };
+fn properties_table(page: &Value) -> Option<Block> {
+    let props = page.get("properties").and_then(|v| v.as_object())?;
     let mut rows: Vec<(String, String)> = Vec::new();
     for (name, prop) in props {
         let rendered = render_property(prop);
@@ -198,24 +205,67 @@ fn properties_table(page: &Value) -> String {
         }
     }
     if rows.is_empty() {
-        return String::new();
+        return None;
     }
     rows.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut out = String::from("| Property | Value |\n| --- | --- |\n");
-    for (k, v) in rows {
-        out.push_str(&format!("| {} | {} |\n", table_cell(&k), table_cell(&v)));
-    }
-    out
+    let cell = |s: &str| vec![Block::Para(vec![Inline::plain(s)])];
+    Some(Block::Table(Table {
+        header: Some(vec![cell("Property"), cell("Value")]),
+        rows: rows.iter().map(|(k, v)| vec![cell(k), cell(v)]).collect(),
+    }))
 }
 
-/// A property's name or plain value as one table cell, its line breaks
-/// drawn as `<br>` since a real one would end the row.
-fn table_cell(value: &str) -> String {
-    value
-        .lines()
-        .map(escape_md_inline)
-        .collect::<Vec<_>>()
-        .join("<br>")
+fn italic(s: &str) -> Block {
+    Block::Para(vec![Inline::Text(
+        s.to_string(),
+        Marks {
+            italic: true,
+            ..Marks::default()
+        },
+    )])
+}
+
+/// A comment's `rich_text` as runs: its text with Notion's bold, italic,
+/// strikethrough, code and link. A blank line in it starts a paragraph.
+fn rich_text_blocks(rt: Option<&Value>) -> Vec<Block> {
+    let mut paras: Vec<Vec<Inline>> = vec![Vec::new()];
+    for span in rt.and_then(|v| v.as_array()).into_iter().flatten() {
+        let text = span
+            .get("plain_text")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let on = |k: &str| {
+            span.get("annotations")
+                .and_then(|a| a.get(k))
+                .and_then(|v| v.as_bool())
+                == Some(true)
+        };
+        let marks = Marks {
+            bold: on("bold"),
+            italic: on("italic"),
+            strike: on("strikethrough"),
+            code: on("code"),
+            link: span
+                .get("href")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            ..Marks::default()
+        };
+        for (n, part) in text.split("\n\n").enumerate() {
+            if n > 0 {
+                paras.push(Vec::new());
+            }
+            if !part.is_empty() {
+                let last = paras.last_mut().expect("one paragraph at least");
+                last.push(Inline::Text(part.to_string(), marks.clone()));
+            }
+        }
+    }
+    paras
+        .into_iter()
+        .map(Block::Para)
+        .filter(|p| !p.is_empty())
+        .collect()
 }
 
 fn plain(rt: Option<&Value>) -> String {
@@ -325,21 +375,24 @@ fn thread_sections(
     let front = Front::new()
         .name("name", name)
         .plain("source_label", "Notion");
-    let mut out = String::new();
+    let mut head = Vec::new();
     // A comment names the block it hangs off and carries no quote of
     // it, so without this the thread opens with no indication of what
     // it is about.
     if let Some(a) = anchor.filter(|a| !a.trim().is_empty()) {
-        out.push_str(&format!(
-            "> {}\n\n",
-            escape_md_block(a).replace('\n', "\n> ")
-        ));
+        head.push(Block::Quote(vec![Block::Para(vec![Inline::plain(a)])]));
     }
     if members
         .iter()
         .any(|c| c.get("original_content_deleted").and_then(|v| v.as_bool()) == Some(true))
     {
-        out.push_str("*The commented-on content has been deleted upstream.*\n\n");
+        head.push(italic(
+            "The commented-on content has been deleted upstream.",
+        ));
+    }
+    let mut out = String::new();
+    if !head.is_empty() {
+        out = format!("{}\n\n", markdown(&head));
     }
     let mut sections = vec![Section::unkeyed(std::mem::take(&mut out))];
     for c in members {
@@ -366,7 +419,7 @@ fn thread_sections(
             .render(),
         );
         out.push_str("\n\n");
-        out.push_str(&escape_md_block(&plain(c.get("rich_text"))));
+        out.push_str(&markdown(&rich_text_blocks(c.get("rich_text"))));
         out.push_str("\n\n");
         sections.push(Section::boxed(
             &uuid,
@@ -378,7 +431,7 @@ fn thread_sections(
 }
 
 pub const NOT_MIRRORED: &str =
-    "*This page is outside what this source mirrors, so its content is not here.*\n";
+    "This page is outside what this source mirrors, so its content is not here.";
 
 /// A document for each page this source does not mirror that a mirrored
 /// page is under: its title, where it sits, and that its content is not
@@ -412,8 +465,12 @@ pub fn unmirrored_pages(stanza: &str, tree: &HashMap<String, TreeRow>) -> Vec<Re
                 source_url: Some(&url),
             }
             .render();
-            out.push_str(&breadcrumb(&page_id, lookup, stanza));
-            out.push_str(NOT_MIRRORED);
+            let blocks: Vec<Block> = breadcrumb(&page_id, lookup, stanza)
+                .into_iter()
+                .chain([italic(NOT_MIRRORED)])
+                .collect();
+            out.push_str(&markdown(&blocks));
+            out.push('\n');
             let sections = vec![Section::keyed(&node.uuid, out)];
             Some(RenderedDocument {
                 heading: None,
@@ -476,27 +533,34 @@ pub fn render_notion(
             users: inputs.lookup("users", &parsed.user_names),
             emails: inputs.lookup("users", &parsed.user_emails),
         };
-        let body = inputs
+        let src = inputs
             .lookup("page_markdown", &parsed.markdown_by_page)
-            .get(page_uuid)
-            .map(|m| enhanced::to_markdown(m, &cx))
-            .unwrap_or_default();
-        let body = if body.trim().is_empty() {
-            properties_table(page)
-        } else {
-            body
-        };
-        let front = page_front(page_title, document_uuid, page_uuid, page);
-        let mut out = title_line(page_title, document_uuid, page);
+            .get(page_uuid);
+        let body = src.map(|m| enhanced::to_blocks(m, &cx)).unwrap_or_default();
+        let mut blocks: Vec<Block> = Vec::new();
         if in_trash(page) {
-            out.push_str("*This page is in Notion's trash.*\n\n");
+            blocks.push(italic("This page is in Notion's trash."));
         }
-        out.push_str(&breadcrumb(
+        blocks.extend(breadcrumb(
             page_uuid,
             inputs.lookup("tree", &parsed.tree),
             stanza,
         ));
-        out.push_str(&body);
+        if markdown(&body).trim().is_empty() {
+            blocks.extend(properties_table(page));
+        } else {
+            blocks.extend(body);
+        }
+        let mut md = markdown(&blocks);
+        if let Some(src) = src {
+            md = enhanced::with_media_keys(src, &md, &cx);
+        }
+        let front = page_front(page_title, document_uuid, page_uuid, page);
+        let mut out = title_line(page_title, document_uuid, page);
+        if !md.is_empty() {
+            out.push_str(&md);
+            out.push('\n');
+        }
         let rows = doc.rows.clone();
         // The page's text is one block, its row's: a hit on the page
         // lands on it, and its front matter is layout around it.
@@ -602,6 +666,18 @@ mod tests {
     use datalib_etl_render::section::join;
     use serde_json::json;
     use tempfile::tempdir;
+
+    fn crumbs(page_id: &str, tree: Lookup<'_, HashMap<String, TreeRow>>) -> String {
+        breadcrumb(page_id, tree, "notion")
+            .map(|b| b.markdown())
+            .unwrap_or_default()
+    }
+
+    fn props(page: &Value) -> String {
+        properties_table(page)
+            .map(|b| b.markdown())
+            .unwrap_or_default()
+    }
 
     fn thread_markdown(
         stanza: &str,
@@ -758,14 +834,12 @@ mod tests {
         .map(|(id, row)| (id.to_string(), row))
         .collect();
         let inputs = datalib_etl_render::inputs::Inputs::default();
-        let line = breadcrumb("row", inputs.lookup("tree", &tree), "notion");
+        let line = crumbs("row", inputs.lookup("tree", &tree));
         let bridge = datalib_etl_notion::ingest::ids::page("notion", "bridge", None).uuid;
         let db = datalib_etl_notion::ingest::ids::database("notion", "db").uuid;
         assert_eq!(
             line,
-            format!(
-                "[Bridge](datalib:node/{bridge}) › [Crew \\[manifest\\]](datalib:node/{db})\n\n"
-            )
+            format!("[Bridge](datalib:node/{bridge}) › [Crew \\[manifest\\]](datalib:node/{db})")
         );
         let read: Vec<String> = inputs.declared().into_iter().map(|i| i.id).collect();
         assert_eq!(read, ["bridge", "col", "db", "row"]);
@@ -800,8 +874,8 @@ mod tests {
         let inputs = datalib_etl_render::inputs::Inputs::default();
         let wiki = datalib_etl_notion::ingest::ids::page("notion", "wiki", None).uuid;
         assert_eq!(
-            breadcrumb("debrief", inputs.lookup("tree", &tree), "notion"),
-            format!("[Wiki](datalib:node/{wiki}) › Agenda\n\n")
+            crumbs("debrief", inputs.lookup("tree", &tree)),
+            format!("[Wiki](datalib:node/{wiki}) › Agenda")
         );
         assert_eq!(tree::containers("notion", &tree), []);
         let [doc] = &unmirrored_pages("notion", &tree)[..] else {
@@ -942,14 +1016,8 @@ mod tests {
         .map(|(id, row)| (id.to_string(), row))
         .collect();
         let inputs = datalib_etl_render::inputs::Inputs::default();
-        assert_eq!(
-            breadcrumb("top", inputs.lookup("tree", &tree), "notion"),
-            ""
-        );
-        assert_eq!(
-            breadcrumb("shared", inputs.lookup("tree", &tree), "notion"),
-            ""
-        );
+        assert_eq!(crumbs("top", inputs.lookup("tree", &tree)), "");
+        assert_eq!(crumbs("shared", inputs.lookup("tree", &tree)), "");
     }
 
     /// A database row's properties are its content. Rendering nothing
@@ -961,7 +1029,7 @@ mod tests {
             "Status":{"type":"select","select":{"name":"Active"}},
             "Empty":{"type":"rich_text","rich_text":[]}
         }});
-        let t = properties_table(&page);
+        let t = props(&page);
         assert!(t.contains("| Name | Standup Notes |"), "{t}");
         assert!(t.contains("| Status | Active |"), "{t}");
         assert!(!t.contains("Empty"), "empty properties are omitted: {t}");
@@ -1042,9 +1110,7 @@ mod tests {
     }
 
     /// A comment, its author, the block it hangs off and a property are
-    /// plain text in Notion's API (our `plain` drops the annotations), so
-    /// none of it may open a tag. The page body, Notion's own markdown,
-    /// is left as Notion wrote it.
+    /// text in Notion's API, so none of it may open a tag.
     #[test]
     fn a_thread_and_properties_in_markup_render_escaped() {
         const MARKUP: &str = "<script>x</script> & co";
@@ -1067,7 +1133,7 @@ mod tests {
         let page = json!({"id":"p1","properties":{
             MARKUP: {"type":"rich_text","rich_text":[{"plain_text": "a | b\n<b>c</b>"}]}
         }});
-        let t = properties_table(&page);
+        let t = props(&page);
         assert!(
             t.contains(&format!("| {escaped} | a \\| b<br>&lt;b&gt;c&lt;/b&gt; |")),
             "{t}"
@@ -1085,5 +1151,34 @@ mod tests {
                        "rich_text": [{"plain_text": "hi"}]});
         let md = thread_markdown("notion", "Handbook", &[&c], None, &|_| None);
         assert!(md.contains("deleted upstream"), "{md}");
+    }
+
+    /// A comment's `rich_text` is runs with Notion's annotations; it was
+    /// read as plain text, which dropped its bold, code and links.
+    #[test]
+    fn a_comment_keeps_its_bold_code_and_links_and_its_paragraphs() {
+        let run = |text: &str, bold: bool, code: bool, href: Option<&str>| {
+            json!({"type": "text", "plain_text": text, "href": href,
+                   "annotations": {"bold": bold, "italic": false,
+                                   "strikethrough": false, "code": code}})
+        };
+        let c = json!({"id": "c1", "created_time": "2369-04-15T01:00:00.000Z",
+        "display_name": {"resolved_name": "Riker"},
+        "rich_text": [
+            run("Recommend we ", false, false, None),
+            run("lower sensor gain", true, false, None),
+            run(" in ", false, false, None),
+            run("warp.db", false, true, None),
+            run(".\n\nSee ", false, false, None),
+            run("the log", false, false, Some("https://example.test/log")),
+        ]});
+        let md = thread_markdown("notion", "Handbook", &[&c], None, &|_| None);
+        assert!(
+            md.contains(
+                "\nRecommend we **lower sensor gain** in `warp.db`.\n\n\
+                 See [the log](https://example.test/log)\n"
+            ),
+            "{md}"
+        );
     }
 }

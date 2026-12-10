@@ -305,7 +305,7 @@ in Claude, ChatGPT, Codex or Claude Code; a GitHub or GitLab
 description, review or comment; a Todoist task, description or
 comment; an email's `text/html` part and Google Takeout's Gemini answers and
 My Maps descriptions after htmd; a PDF's pages as pdf-inspector wrote
-them; a Notion page. Its formatting (`<details>`, `<img>`, `<br>`,
+them; the HTML Notion writes in a page's lines. Its formatting (`<details>`, `<img>`, `<br>`,
 `<kbd>`, a table) is what its author meant, and escaping it would also
 turn its code into entities that search cannot read. What keeps a
 tag in it from reaching past its own message is the page, not the
@@ -1222,7 +1222,8 @@ are read whole, up front. Email renders this way, and so do Slack,
 Discord, Google Chat and Granola (`datalib_etl_chat_common::render_paged`),
 Claude Code and Codex (`datalib_etl_agent_sessions_render::render_paged`),
 Apple Messages, WhatsApp, Notion and Google Drive. Notion's render
-units are pages and comment threads, and Google Drive's are Docs; each
+units are pages and comment threads, and Google Drive's are Docs and
+Sheets; each
 lists their ids, or takes the diff's, and hands them out with
 `RenderUnitPages::listed`. Where every key of a table starts with the
 render unit's id and `#` (a Drive file's comments, a capture's parts),

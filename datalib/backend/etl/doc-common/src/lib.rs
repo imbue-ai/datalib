@@ -1,13 +1,14 @@
 //! The one document model a source of documents renders into (a Google
-//! Doc or Sheet), and the one writer that turns it into the markdown a
+//! Doc or Sheet, a Notion page), and the one writer that turns it into the markdown a
 //! render store keeps and the plain text search reads. Its blocks follow
 //! pandoc's (pandoc-types, BSD-3-Clause, Copyright (C) 2006-2023 John
 //! MacFarlane); its text is runs with marks. README.md says why.
 
 use datalib_etl_render::html::{
-    escape_md_inline, md_code_block, md_code_span, md_link_dest, md_quote,
+    escape_attr, escape_md_inline, escape_text, md_code_block, md_code_span, md_link_dest,
+    md_quote, safe_url,
 };
-use datalib_etl_render::message::chip_link;
+use datalib_etl_render::message::{chip_link, stamp_text_html};
 use datalib_handle::Handle;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +31,11 @@ pub enum Block {
     Quote(Vec<Block>),
     Table(Table),
     Rule,
+    /// A toggle: its summary line, and what opens under it.
+    Details {
+        summary: Vec<Inline>,
+        blocks: Vec<Block>,
+    },
     /// Markdown the source made itself (the JSON of something it could
     /// not read), with the text search reads of it.
     Raw {
@@ -59,6 +65,13 @@ pub enum Inline {
     Image { alt: String, src: Option<String> },
     /// A footnote's number where it is cited.
     NoteRef(String),
+    /// A day or an instant as the source wrote it, drawn as `<time>`.
+    Time(String),
+    /// A task item's box, ticked or not, first in its item.
+    Check(bool),
+    /// HTML the source made itself (a video's player), with the text
+    /// search reads of it.
+    Raw { md: String, text: String },
 }
 
 /// How a run of text is set, as far as markdown can say it.
@@ -105,6 +118,15 @@ impl Block {
             Block::Quote(blocks) => md_quote(&markdown(blocks)),
             Block::Table(t) => table_md(t),
             Block::Rule => "---".to_string(),
+            Block::Details { summary, blocks } => {
+                let mut md = format!("<details>\n\n<summary>{}</summary>", inlines_html(summary));
+                if !blocks.is_empty() {
+                    md.push_str("\n\n");
+                    md.push_str(&markdown(blocks));
+                }
+                md.push_str("\n\n</details>");
+                md
+            }
             Block::Raw { md, .. } => md.clone(),
         }
     }
@@ -119,6 +141,11 @@ impl Block {
             Block::Quote(blocks) => texts(blocks.iter()),
             Block::Table(t) => texts(t.header.iter().chain(&t.rows).flatten().flatten()),
             Block::Rule => String::new(),
+            Block::Details { summary, blocks } => [inlines_text(summary), texts(blocks.iter())]
+                .into_iter()
+                .filter(|t| !t.is_empty())
+                .collect::<Vec<_>>()
+                .join(" "),
             Block::Raw { text, .. } => text.clone(),
         }
     }
@@ -143,7 +170,8 @@ fn texts<'b>(blocks: impl Iterator<Item = &'b Block>) -> String {
 }
 
 /// Each item after its marker, the lines after its first hung under it;
-/// a nested list four spaces in, kept tight to the item above.
+/// a list nested right under the item's first line four spaces in, kept
+/// tight to it.
 fn list_md(ordered: bool, items: &[Vec<Block>]) -> String {
     let marker = if ordered { "1." } else { "-" };
     let hang = " ".repeat(marker.len() + 1);
@@ -156,7 +184,7 @@ fn list_md(ordered: bool, items: &[Vec<Block>]) -> String {
                 let md = b.markdown();
                 if k == 0 {
                     out.push_str(&indent(&md, &format!("{marker} "), &hang));
-                } else if matches!(b, Block::List { .. }) {
+                } else if k == 1 && matches!(b, Block::List { .. }) {
                     out.push('\n');
                     out.push_str(&indent(&md, nested, nested));
                 } else {
@@ -235,6 +263,7 @@ fn cell_md(cell: &[Block]) -> String {
         .filter(|p| !p.is_empty())
         .collect::<Vec<_>>()
         .join("<br>")
+        .replace("<br>\n", "<br>")
         .replace("\n\n", "<br>")
         .replace('\n', " ")
 }
@@ -260,9 +289,72 @@ fn inlines_md(content: &[Inline]) -> String {
                 escape_md_inline(&alt)
             )),
             Inline::NoteRef(n) => md.push_str(&format!("<sup>{}</sup>", escape_md_inline(&n))),
+            Inline::Time(s) => md.push_str(&stamp_text_html(&s)),
+            Inline::Check(done) => md.push_str(if done { "[x]" } else { "[ ]" }),
+            Inline::Raw { md: raw, .. } => md.push_str(&raw),
         }
     }
     md.trim_end().to_string()
+}
+
+/// The runs as HTML, for a line markdown does not read: a toggle's
+/// `<summary>`. A link is drawn only to a web or mail address or a
+/// `datalib:` name, since nothing checks HTML's `href` after this; a
+/// person is their name after `@`.
+fn inlines_html(content: &[Inline]) -> String {
+    let mut html = String::new();
+    for run in merged(content) {
+        match run {
+            Inline::Text(s, marks) => html.push_str(
+                &s.split('\n')
+                    .map(|line| styled_html(line, &marks))
+                    .collect::<Vec<_>>()
+                    .join("<br>"),
+            ),
+            Inline::Person { name, .. } => html.push_str(&format!("@{}", escape_text(&name))),
+            Inline::Image { alt, .. } => html.push_str(&escape_text(&alt)),
+            Inline::NoteRef(n) => html.push_str(&format!("<sup>{}</sup>", escape_text(&n))),
+            Inline::Time(s) => html.push_str(&stamp_text_html(&s)),
+            Inline::Check(done) => html.push_str(if done { "[x]" } else { "[ ]" }),
+            Inline::Raw { md, .. } => html.push_str(&md),
+        }
+    }
+    html.trim().to_string()
+}
+
+fn styled_html(s: &str, marks: &Marks) -> String {
+    let core = s.trim();
+    if core.is_empty() {
+        return s.to_string();
+    }
+    let lead = &s[..s.len() - s.trim_start().len()];
+    let trail = &s[s.trim_end().len()..];
+    let mut out = escape_text(core);
+    for (on, tag) in [
+        (marks.code, "code"),
+        (marks.strike, "s"),
+        (marks.italic, "em"),
+        (marks.bold, "strong"),
+        (marks.sup, "sup"),
+        (marks.sub && !marks.sup, "sub"),
+    ] {
+        if on {
+            out = format!("<{tag}>{out}</{tag}>");
+        }
+    }
+    if let Some(url) = marks.link.as_deref().filter(|u| html_href(u)) {
+        out = format!("<a href=\"{}\">{out}</a>", escape_attr(url));
+    }
+    if marks.deleted {
+        out = format!("<del>{out}</del>");
+    } else if marks.inserted {
+        out = format!("<ins>{out}</ins>");
+    }
+    format!("{lead}{out}{trail}")
+}
+
+fn html_href(url: &str) -> bool {
+    safe_url(url).is_some() || datalib_uri::Name::parse(url).is_some()
 }
 
 fn inlines_text(content: &[Inline]) -> String {
@@ -271,7 +363,9 @@ fn inlines_text(content: &[Inline]) -> String {
         match run {
             Inline::Text(s, _) => text.push_str(s),
             Inline::Person { name, .. } => text.push_str(name),
-            Inline::Image { .. } | Inline::NoteRef(_) => {}
+            Inline::Time(s) => text.push_str(s),
+            Inline::Raw { text: t, .. } => text.push_str(t),
+            Inline::Image { .. } | Inline::NoteRef(_) | Inline::Check(_) => {}
         }
     }
     text.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -307,15 +401,13 @@ fn styled_line(s: &str, marks: &Marks) -> String {
     } else {
         escape_md_inline(core)
     };
-    if !marks.code {
-        for (on, marker) in [
-            (marks.strike, "~~"),
-            (marks.italic, "*"),
-            (marks.bold, "**"),
-        ] {
-            if on {
-                out = format!("{marker}{out}{marker}");
-            }
+    for (on, marker) in [
+        (marks.strike, "~~"),
+        (marks.italic, "*"),
+        (marks.bold, "**"),
+    ] {
+        if on {
+            out = format!("{marker}{out}{marker}");
         }
     }
     if marks.sup {
@@ -495,6 +587,93 @@ mod tests {
             "{md}"
         );
         assert_eq!(b.text(), "William Riker");
+    }
+
+    /// A `<summary>` is HTML, which markdown does not check, so a link
+    /// there is drawn only to a web or mail address or a `datalib:` name.
+    #[test]
+    fn a_toggle_is_a_details_element_its_summary_written_as_html() {
+        let link = |s: &str, url: &str| {
+            marked(
+                s,
+                Marks {
+                    link: Some(url.into()),
+                    ..Marks::default()
+                },
+            )
+        };
+        let b = Block::Details {
+            summary: vec![
+                Inline::Time("2369-04-15".into()),
+                Inline::plain(" "),
+                marked(
+                    "Stardate",
+                    Marks {
+                        bold: true,
+                        ..Marks::default()
+                    },
+                ),
+                Inline::plain(" <log> "),
+                link("Bridge", "https://example.test/bridge"),
+                Inline::plain(" "),
+                link("Engage", "javascript:alert(1)"),
+            ],
+            blocks: vec![Block::List {
+                ordered: false,
+                items: vec![vec![para("Docked")]],
+            }],
+        };
+        let md = b.markdown();
+        assert!(
+            md.starts_with("<details>\n\n<summary><time datetime=\"2369-04-15\">"),
+            "{md}"
+        );
+        assert!(
+            md.ends_with(
+                "</time> <strong>Stardate</strong> &lt;log&gt; \
+                 <a href=\"https://example.test/bridge\">Bridge</a> Engage</summary>\n\n\
+                 - Docked\n\n</details>"
+            ),
+            "{md}"
+        );
+        assert_eq!(b.text(), "2369-04-15 Stardate <log> Bridge Engage Docked");
+    }
+
+    #[test]
+    fn code_keeps_its_bold_a_task_has_its_box_and_raw_html_passes() {
+        let md = markdown(&[Block::List {
+            ordered: false,
+            items: vec![vec![Block::Para(vec![
+                Inline::Check(true),
+                Inline::plain(" "),
+                marked(
+                    "warp.db",
+                    Marks {
+                        bold: true,
+                        code: true,
+                        ..Marks::default()
+                    },
+                ),
+                Inline::plain(" "),
+                Inline::Raw {
+                    md: "<video controls src=\"/v\"></video>".into(),
+                    text: String::new(),
+                },
+            ])]],
+        }]);
+        assert_eq!(
+            md,
+            "- [x] **`warp.db`** <video controls src=\"/v\"></video>"
+        );
+    }
+
+    #[test]
+    fn a_line_break_in_a_cell_is_one_br() {
+        let t = Block::Table(Table {
+            header: None,
+            rows: vec![vec![vec![para("Picard\nRiker")]]],
+        });
+        assert_eq!(t.markdown(), "|  |\n| --- |\n| Picard<br>Riker |");
     }
 
     #[test]
