@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import {
   cardOf,
   expandGroup,
-  favorite,
+  sidebarEntry,
   shownCards,
   shownTabName,
   stubClipboard,
@@ -121,7 +121,7 @@ test.describe("toolbar", () => {
     const group = (await chip.getAttribute("data-entity"))!.slice("datalib:group/".length);
     const dash = cardOf(page, `sourceView({"group":"${group}"`);
 
-    await favorite(page, "Manage").click();
+    await sidebarEntry(page, "Manage").click();
     await expandGroup(page, group);
     const stepChip = page
       .locator(`.tg-grid .slick-row[data-key^="${group}/"] [col-id="name"] a.chip`)
@@ -225,7 +225,7 @@ test.describe("toolbar", () => {
     const hint = page.getByTestId("search-new-tab-hint");
     await expect(hint).toHaveText("Enter opens the search in a new tab.");
     await page.getByTestId("search-advanced").click();
-    await favorite(page, "Search").click();
+    await sidebarEntry(page, "Search").click();
     await expect(cardOf(page, "searchView()")).toBeVisible();
     await page.getByTestId("search-advanced").click();
     await expect(hint).toContainText("Enter searches in this tab.");

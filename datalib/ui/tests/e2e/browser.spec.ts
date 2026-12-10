@@ -3,18 +3,19 @@ import {
   backButton,
   besidePane,
   cardOf,
-  FAVORITES,
-  favorite,
+  SIDEBAR_ENTRIES,
+  sidebarEntry,
   forwardButton,
   listColumn,
   shownCards,
+  shownName,
   tabLabels,
   viewPane,
 } from "./grid-helpers";
 
 // The browser (src/views/BrowserView.vue, rules in views/browser.ts): tabs
-// along the top, each a history of steps; the favorites and the Library
-// tree down the side; in a tab, the list column beside the view, and a pane
+// along the top, each a history of steps; a few fixed entries and the
+// Library tree down the side; in a tab, the list column beside the view, and a pane
 // beside the view for a card opened with ⌥. The main window keeps it in the
 // library (system/ui-state/browser.json), which this spec writes, so it runs
 // against a root of its own (config-mutating.ts).
@@ -44,14 +45,14 @@ async function openBridge(page: Page) {
   await expect(results(page).filter({ hasText: "Shields up." })).toHaveCount(1);
 }
 
-test("a new window is one tab on the Dashboard, beside the favorites and the Library", async ({
+test("a new window is one tab on the Dashboard, beside the sidebar's entries and the Library", async ({
   page,
 }) => {
   await page.goto("/");
   await expect(tabLabels(page)).toHaveText(["Dashboard"]);
   await expect(shownCards(page)).toHaveCount(1);
   await expect(cardOf(page, "dashboardView()")).toHaveCount(1);
-  await expect(page.locator(".br-favorite-open")).toHaveText(FAVORITES);
+  await expect(page.locator("button.br-entry")).toHaveText(SIDEBAR_ENTRIES);
   await expect(treeRow(page, "slack")).toBeVisible();
   await expect(page.getByRole("button", { name: "Open Sources" })).toBeVisible();
   await expect(backButton(page)).toBeDisabled();
@@ -129,19 +130,31 @@ test("a place picked in the tree lists its contents, and a pick replaces a pick"
   await expect(cardOf(page, "dashboardView()")).toHaveCount(1);
 });
 
-test("☆ keeps what the tab shows among the favorites, and × removes it", async ({ page }) => {
+/// ☆ links what the tab shows in Home › Favorites, which it makes; the
+/// link opens the place, and ★ there takes the link away.
+test("☆ links what the tab shows in Home's Favorites, and ★ takes it away", async ({ page }) => {
+  const rowAt = (level: number, name: string) =>
+    page.locator(`vs-tree .monaco-list-row[aria-level="${level}"][aria-label="${name}"]`);
   await page.goto("/");
   await openBridge(page);
   await page.getByRole("button", { name: "Add to favorites" }).click();
-  await expect(favorite(page, "bridge")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Remove from favorites" })).toBeVisible();
 
-  await favorite(page, "Dashboard").click();
+  // Data closed, so Home is in the tree's view.
+  await rowAt(1, "Data").click();
+  await expect(rowAt(1, "Data")).toHaveAttribute("aria-expanded", "false");
+  await rowAt(1, "Home").click();
+  await rowAt(2, "Favorites").click();
+  const link = rowAt(3, "bridge");
+  await expect(link).toBeVisible();
+
+  await sidebarEntry(page, "Dashboard").click();
   await expect(cardOf(page, "dashboardView()")).toHaveCount(1);
-  await favorite(page, "bridge").click();
-  await expect(listColumn(page).locator('[data-card-source^="nodeView("]')).toHaveCount(1);
-
-  await page.getByRole("button", { name: "Remove bridge from favorites" }).click();
-  await expect(favorite(page, "bridge")).toHaveCount(0);
+  await link.click();
+  await expect(shownName(page)).toHaveText("bridge");
+  await page.getByRole("button", { name: "Remove from favorites" }).click();
+  await expect(page.getByRole("button", { name: "Add to favorites" })).toBeVisible();
+  await expect(link).toHaveCount(0);
 });
 
 test("the tabs are kept in the library across a reload", async ({ page }) => {
@@ -193,7 +206,7 @@ test("a tab switched away from and back keeps its table drawn", async ({ page })
 
 test("Contacts, in a library with no contacts app, says how to add one", async ({ page }) => {
   await page.goto("/");
-  await favorite(page, "Contacts").click();
+  await sidebarEntry(page, "Contacts").click();
   await expect(shownCards(page).locator(".contacts-absent")).toContainText("has no contacts app");
   await expect(shownCards(page).locator(".contacts-error")).toHaveCount(0);
 });

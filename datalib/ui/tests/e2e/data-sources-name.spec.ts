@@ -16,7 +16,7 @@ import {
   gotoManageWithConfig,
   TABLE_ROWS,
   expectSyncEverything,
-  favorite,
+  sidebarEntry,
   SAVE_ANSWERED,
 } from "./grid-helpers";
 
@@ -475,7 +475,7 @@ async function openSourcesWhileReading(page: Page, answer: (route: Route) => Pro
     if (r.request().method() === "GET") await answer(r);
     else await r.fallback();
   });
-  await favorite(page, "Manage").click();
+  await sidebarEntry(page, "Manage").click();
 }
 
 async function fillInPhotos(page: Page) {

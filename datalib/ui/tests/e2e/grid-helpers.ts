@@ -24,10 +24,10 @@ import {
 export const SHOWN_CARDS = ".br-page .shadow-card-host";
 export const shownCards = (page: Page) => page.locator(SHOWN_CARDS);
 export const tabLabels = (page: Page) => page.locator(".br-tab .br-tab-title");
-/// The favorites a new window has above the Library tree, in order.
-export const FAVORITES = ["Dashboard", "Search", "Manage", "Contacts"];
-export const favorite = (page: Page, name: string) =>
-  page.locator(".br-favorite-open", { hasText: name });
+/// The fixed entries above the Library tree, in order.
+export const SIDEBAR_ENTRIES = ["Dashboard", "Search", "Manage", "Contacts"];
+export const sidebarEntry = (page: Page, name: string) =>
+  page.locator("button.br-entry", { hasText: name });
 // The shown card whose source contains `source`.
 export const cardOf = (page: Page, source: string) =>
   page.locator(`${SHOWN_CARDS}[data-card-source*=${JSON.stringify(source)}]`);

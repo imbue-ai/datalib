@@ -2,7 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import {
   backButton,
   cardOf,
-  favorite,
+  sidebarEntry,
   listColumn,
   shownCards,
   shownName,
@@ -435,22 +435,6 @@ test("Home keeps the folders and links a person makes", async ({ page }) => {
   await expect(rowAt(page, 2, "slack")).toBeVisible();
 });
 
-/// Any node that opens a card is added to the favorites from its menu: a
-/// favorite called what it is called, which opens that card.
-test("a node added to the favorites from the tree opens its card", async ({ page }) => {
-  await openLibrary(page);
-  await rowAt(page, 2, "slack").click({ button: "right" });
-  await chipMenu(page).locator(".chip-menu-item", { hasText: "Add to favorites" }).click();
-  await expect(favorite(page, "slack")).toBeVisible();
-
-  await favorite(page, "Dashboard").click();
-  await expect(shownCards(page).getByRole("tab", { name: "Documents" })).toHaveCount(0);
-  await favorite(page, "slack").click();
-  await expect(shownCards(page).getByRole("tab", { name: "Documents" })).toBeVisible();
-  await page.getByRole("button", { name: "Remove slack from favorites" }).click();
-  await expect(favorite(page, "slack")).toHaveCount(0);
-});
-
 /// "Show in canonical location" shows a thing where it lives: from a link
 /// under Home, the place it names, opened down to and selected; from a
 /// chip anywhere else, the same, in the sidebar's tree.
@@ -490,7 +474,7 @@ test("Show in canonical location opens the tree down to where a thing lives", as
   await expect(link).toHaveCount(0);
 
   // From a chip elsewhere: the Dashboard's. No tab is added.
-  await favorite(page, "Dashboard").click();
+  await sidebarEntry(page, "Dashboard").click();
   await locate(
     page.locator('section[aria-label="Sources"] a.chip[data-entity="datalib:group/slack"]'),
   );
