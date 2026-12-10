@@ -1,10 +1,11 @@
-//! The TNG fixture's picture vectors. The fixture's build does not embed
-//! its pictures, since its inputs change on every build: `update` embeds every
-//! picture of the groups named with the real model, through the step's own
-//! code, and writes `tests/fixtures/picture_vectors.tsv`, which is checked
-//! in; `replay` files those vectors in the root's inference cache through
-//! the same code, and fails on a picture the file does not hold; `check`
-//! embeds again and compares with the file.
+//! A built library's picture vectors: the TNG fixture's and the Pride and
+//! Prejudice example's. Their builds do not embed their pictures, since
+//! their inputs change on every build: `update` embeds every picture of the
+//! groups named with the real model, through the step's own code, and
+//! writes a `picture_vectors.tsv` that is checked in beside the build;
+//! `replay` files those vectors in the root's inference cache through the
+//! same code, and fails on a picture the file does not hold; `check` embeds
+//! again and compares with the file.
 //!
 //! The file's first line is `# <image key>`; then one line per picture,
 //! `<picture hash>\t<vector as JSON>` or `<picture hash>\tnot decoded\t<why>`.
@@ -28,7 +29,15 @@ use datalib_step_lib::embed_images::{
     embed_images_with, open_embedder, picture_hash, Done, EmbedImage,
 };
 
-const UPDATE: &str = "bazelisk run //tests/fixtures:picture_vectors.update";
+/// The command that rewrites the vectors file at `path`, a path under
+/// the checkout: the `picture_vectors.update` target of its package.
+fn update(path: &str) -> String {
+    let package = Path::new(path)
+        .parent()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    format!("bazelisk run //{package}:picture_vectors.update")
+}
 
 /// Two embeddings of one picture on two machines agree at least this well.
 const SAME: f32 = 0.999;
@@ -78,7 +87,8 @@ fn read(path: &str) -> Result<Answers> {
     let want = datalib_search_index::image_key();
     ensure!(
         key == Some(want.as_str()),
-        "{path} was embedded with {key:?}, and this build embeds with {want}; run `{UPDATE}`"
+        "{path} was embedded with {key:?}, and this build embeds with {want}; run `{}`",
+        update(path)
     );
     let mut answers = Answers::new();
     for line in lines {
@@ -113,6 +123,7 @@ impl<E: EmbedImage> EmbedImage for Recording<E> {
 struct Replay {
     answers: Arc<Answers>,
     asked: Arc<Mutex<BTreeSet<String>>>,
+    update: String,
 }
 
 impl EmbedImage for Replay {
@@ -121,8 +132,9 @@ impl EmbedImage for Replay {
         let Some(answer) = self.answers.get(&hash) else {
             bail!(
                 "picture {hash} ({} bytes, turned {orientation}) has no vector in the \
-                 checked-in file; run `{UPDATE}`",
-                bytes.len()
+                 checked-in file; run `{}`",
+                bytes.len(),
+                self.update
             );
         };
         self.asked.lock().unwrap().insert(hash);
@@ -181,13 +193,15 @@ async fn replay(root: &Path, path: &str, groups: &[String]) -> Result<()> {
     let replay = Replay {
         answers: answers.clone(),
         asked: asked.clone(),
+        update: update(path),
     };
     each_group(root, groups, Shared(Arc::new(Mutex::new(replay)))).await?;
     let asked = asked.lock().unwrap();
     let unasked: Vec<&String> = answers.keys().filter(|h| !asked.contains(*h)).collect();
     ensure!(
         unasked.is_empty(),
-        "{path} holds pictures the fixture no longer has, {unasked:?}; run `{UPDATE}`"
+        "{path} holds pictures the library no longer has, {unasked:?}; run `{}`",
+        update(path)
     );
     Ok(())
 }
@@ -210,7 +224,7 @@ fn differences(kept: &Answers, now: &Answers) -> Vec<String> {
             }
             (Some(a), Some(b)) if a == b => None,
             (Some(_), Some(_)) => Some(format!("{hash}: the model now decodes it otherwise")),
-            (Some(_), None) => Some(format!("{hash}: no picture of the fixture")),
+            (Some(_), None) => Some(format!("{hash}: no picture of the library")),
             (None, _) => Some(format!("{hash}: not in the checked-in file")),
         })
         .collect()
@@ -235,7 +249,8 @@ async fn main() -> Result<()> {
             let differ = differences(&kept, &now);
             ensure!(
                 differ.is_empty(),
-                "{path} is not what the model makes now; run `{UPDATE}`:\n{}",
+                "{path} is not what the model makes now; run `{}`:\n{}",
+                update(path),
                 differ.join("\n")
             );
             println!("[fixture_pictures] {} pictures as checked in", kept.len());

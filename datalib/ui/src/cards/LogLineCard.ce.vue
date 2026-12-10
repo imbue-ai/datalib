@@ -173,7 +173,7 @@ async function copyLine() {
               :uri="uriFromEntity('group', line.group_id)"
               :shown="line.group_id"
               :extra="narrowing('group', line.group_id)"
-              :open-card="(source) => props.ctx.host.openCards(source)"
+              :open-card="(source) => props.ctx.host.open(source)"
             />
           </dd>
         </template>
@@ -184,7 +184,7 @@ async function copyLine() {
               :uri="uriFromEntity('step', line.step)"
               :shown="line.step"
               :extra="narrowing('step', line.step)"
-              :open-card="(source) => props.ctx.host.openCards(source)"
+              :open-card="(source) => props.ctx.host.open(source)"
             />
             <span v-if="line.attempt" class="ll-dim"> · attempt {{ line.attempt }}</span>
           </dd>

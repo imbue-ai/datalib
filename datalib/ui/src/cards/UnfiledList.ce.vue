@@ -107,7 +107,7 @@ async function setReal(targets: UnfiledRow[], real: boolean) {
 }
 
 function openPerson(row: UnfiledRow) {
-  props.ctx.host.openCards(personSource(row.handle, { seenIn: null }));
+  props.ctx.host.open(personSource(row.handle, { seenIn: null }));
 }
 
 function menu(row: UnfiledRow, targets: UnfiledRow[]): MenuEntry[] {
@@ -131,7 +131,7 @@ function menu(row: UnfiledRow, targets: UnfiledRow[]): MenuEntry[] {
         },
     {
       name: `Everything from ${name}`,
-      action: () => props.ctx.host.openCards(searchSource(filterToken("from", row.handle, false))),
+      action: () => props.ctx.host.open(searchSource(filterToken("from", row.handle, false))),
     },
     { separator: true, name: "" },
     {
@@ -209,7 +209,7 @@ onBeforeUnmount(() => {
         :menu="(anchor, targets) => menu(anchor, targets)"
         @ready="(api) => (grid = api)"
         @cellDoubleClick="(row) => openPerson(row)"
-        @openCard="(source) => props.ctx.host.openCards(source)"
+        @openCard="(source) => props.ctx.host.open(source)"
       />
     </div>
   </div>

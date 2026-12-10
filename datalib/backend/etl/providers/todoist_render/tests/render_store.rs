@@ -188,7 +188,7 @@ async fn each_project_renders_its_sections_tasks_and_comments() {
     assert_eq!(s.project_ids(), [GONE, AWAY, INBOX, REFIT]);
 
     let refit = build("todoist", &s, REFIT, &Inputs::default());
-    let md: String = refit.sections.iter().map(|x| x.md.as_str()).collect();
+    let md = datalib_etl_render::section::join(&refit.sections);
     let at = |needle: &str| {
         md.find(needle)
             .unwrap_or_else(|| panic!("no {needle:?} in:\n{md}"))

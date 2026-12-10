@@ -13,7 +13,6 @@ use datalib_etl_linkedin_render::render;
 use datalib_etl_linkedin_render::skills;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
-use datalib_etl_render::section::join;
 use datalib_sql::test_sql;
 
 fn build_export(root: &Path) -> Result<()> {
@@ -275,7 +274,7 @@ fn ingests_complete_export_and_renders_all_message_feeds() -> Result<()> {
             .iter()
             .find(|d| d.rows.iter().any(|r| r.source_url.as_deref() == Some(ugc)))
             .expect("ugcPost thread rendered");
-        let md_a = join(&thread_a.sections);
+        let md_a = thread_a.body();
         assert!(
             md_a.contains("Excited to share our new treemap viz!"),
             "post body in thread"
@@ -317,7 +316,7 @@ fn ingests_complete_export_and_renders_all_message_feeds() -> Result<()> {
             .iter()
             .find(|d| d.rows.iter().any(|r| r.source_url.as_deref() == Some(act)))
             .expect("external-post comment thread rendered");
-        let md_c = join(&thread_c.sections);
+        let md_c = thread_c.body();
         assert!(md_c.contains("Great point, Jean-Luc!"), "comment body");
         assert!(
             md_c.to_lowercase()
@@ -351,7 +350,7 @@ fn ingests_complete_export_and_renders_all_message_feeds() -> Result<()> {
         assert_eq!(thread_d.rows.len(), 3, "chat row + placeholder + comment");
         // ...and the markdown says so in words rather than printing a
         // date that isn't real.
-        let md_d = join(&thread_d.sections);
+        let md_d = thread_d.body();
         assert!(
             md_d.contains("(no timestamp)"),
             "undated items say so in the transcript: {md_d}"
@@ -374,7 +373,7 @@ fn ingests_complete_export_and_renders_all_message_feeds() -> Result<()> {
                     .any(|r| r.source_url.as_deref() == Some(quoted_urn))
             })
             .expect("backslash-quoted comment thread rendered");
-        let md_e = join(&thread_e.sections);
+        let md_e = thread_e.body();
         assert!(
             md_e.contains("&quot;tea, Earl Grey&quot;") || md_e.contains("\"tea, Earl Grey\""),
             "escaped quotes render as quotes: {md_e}"
@@ -402,7 +401,7 @@ fn ingests_complete_export_and_renders_all_message_feeds() -> Result<()> {
                 .context("render_skills")?;
         }
         assert_eq!(skill_docs.len(), 1, "one skills page");
-        let md_skills = join(&skill_docs[0].sections);
+        let md_skills = skill_docs[0].body();
         assert!(
             md_skills.contains("Diplomacy") && md_skills.contains("Starship Command"),
             "every skill on the page: {md_skills}"

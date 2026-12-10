@@ -5,7 +5,7 @@
 // - a title bar that does not scroll (`DocTitleBar`) offers what the
 //   document does as a whole (`documentMenu.ts`); this card runs it;
 // - navigation (edge clicks, a `datalib:` name a link carries) opens a new
-//   card via ctx.host.openCards — never a bus message;
+//   card via ctx.host.open — never a bus message;
 // - hovering an edge source advertises the destination on the bus
 //   (`edge.hover`); every doc card subscribes and puts a transient
 //   highlight on the target span when the destination is its own doc.
@@ -80,20 +80,11 @@ const props = defineProps<{
   // Section uuid inside the doc to highlight and scroll to. Matches
   // the renderer-emitted `data-section-uuid` attributes.
   sectionUuid: string | null;
-  // Read beside a list rather than as a card of its own
-  // (`documentPreview`): its title bar offers to open it as one.
-  preview?: boolean;
-  // Who the list titles it by, which the title bar draws as chips.
-  people?: { handle: string; shownAs: string }[];
 }>();
 
 function docSource(md: string, anchor: string | null): string {
   const args = [md, anchor].map((a) => JSON.stringify(a)).join(", ");
   return `documentView(${args})`;
-}
-
-function openDoc(md: string, anchor: string | null) {
-  props.ctx.host.openCards(docSource(md, anchor));
 }
 
 /// A link clicked in the document frame, which never navigates itself.
@@ -110,7 +101,7 @@ async function onFrameLink(link: ClickedLink) {
       return;
     }
     const card = await cardOfName(route.open);
-    if (card) props.ctx.host.openCards(card);
+    if (card) props.ctx.host.open(card);
     return;
   }
   const url = address ? new URL(address, location.href).href : link.resolved;
@@ -121,7 +112,7 @@ async function onFrameLink(link: ClickedLink) {
 /// A chip asked for everything with its person: a search card on that
 /// query, beside this one.
 function onOpenSearch(q: string) {
-  props.ctx.host.openCards(`searchView(${JSON.stringify({ q })})`);
+  props.ctx.host.open(`searchView(${JSON.stringify({ q })})`);
 }
 
 // Falsy anchor → "whole-doc destination", don't seed a highlight target.
@@ -130,7 +121,7 @@ function edgeSource(edge: EdgeOut): string {
 }
 
 function onOpenEdge(edge: EdgeOut) {
-  props.ctx.host.openCards(edgeSource(edge));
+  props.ctx.host.open(edgeSource(edge));
 }
 
 // The doc-level edge list draws real links: a plain click opens the
@@ -402,7 +393,7 @@ function deleteAllow(rule: RemoteAllow) {
 }
 
 function openRemoteTable(url: string, title: string) {
-  props.ctx.host.openCards(`tableView(${JSON.stringify({ url, title })})`);
+  props.ctx.host.open(`tableView(${JSON.stringify({ url, title })})`);
 }
 
 // Right-click in the body: what was pointed at, decided at the click —
@@ -500,10 +491,8 @@ async function onDocAction(id: DocumentAction) {
   const doc = chat.value;
   if (!doc) return;
   const root = healthSnapshot()?.root ?? null;
-  const target = outlinkOf(doc, { preview: !!props.preview, revealLabel, root })?.target ?? null;
+  const target = outlinkOf(doc, { revealLabel, root })?.target ?? null;
   switch (id) {
-    case "open-card":
-      return openDoc(doc.document_uuid, props.sectionUuid);
     case "open-url":
       if (target) await openExternal(target);
       return;
@@ -515,7 +504,7 @@ async function onDocAction(id: DocumentAction) {
       if (target) await copy(target);
       return;
     case "open-source":
-      if (doc.source_ref) props.ctx.host.openCards(sourceSource({ group: doc.source_ref.id }));
+      if (doc.source_ref) props.ctx.host.open(sourceSource({ group: doc.source_ref.id }));
       return;
     case "copy-link":
       return copy(outsideLink(documentLink(doc)), "the link");
@@ -540,7 +529,6 @@ function shown(outcome: "shown" | "failed", more = {}) {
   endWait("doc_shown", wait, {
     card: props.ctx.cardId,
     card_type: props.ctx.cardType,
-    preview: props.preview ?? false,
     outcome,
     ...more,
   });
@@ -808,14 +796,7 @@ watch(
     :data-document-uuid="chat?.document_uuid ?? null"
     @contextmenu="onPaneContextMenu"
   >
-    <DocTitleBar
-      v-if="chat"
-      :doc="chat"
-      :preview="!!preview"
-      :reveal-label="revealLabel"
-      :people="people ?? []"
-      @act="onDocAction"
-    />
+    <DocTitleBar v-if="chat" :doc="chat" :reveal-label="revealLabel" @act="onDocAction" />
     <div class="doc-scroll">
       <p v-if="!documentUuid" class="empty">Select a row to preview the conversation.</p>
       <p v-else-if="loading && !chat" class="empty">loading…</p>
@@ -1008,7 +989,7 @@ watch(
             @frame-link="onFrameLink"
             @frame-contextmenu="onPaneContextMenu"
             @open-search="onOpenSearch"
-            @open-card="props.ctx.host.openCards($event)"
+            @open-card="props.ctx.host.open($event)"
           />
         </div>
       </template>

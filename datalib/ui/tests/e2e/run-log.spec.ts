@@ -9,7 +9,7 @@
 // round-trip are exercised end to end.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { menuEntry, shownCards, stubClipboard } from "./grid-helpers";
+import { menuEntry, shownCards, shownTabName, stubClipboard } from "./grid-helpers";
 
 // The commit playwright.config.ts handed the backends. Node's globals
 // are not in this tsconfig, as in api-token.spec.ts.
@@ -60,8 +60,8 @@ async function scrollLogToStart(dialog: Locator) {
   await expect(dialog.locator(`${ROWS}[data-row="0"]`)).toBeVisible();
 }
 
-// By a link, which opens the log in a Columns container, so a line
-// opens beside it. (The toolbar's Logs gives the log a tab to itself.)
+// By a link, which opens the log in a tab of its own, in the list column,
+// so a line opens beside it.
 async function openServerLog(page: Page) {
   await page.goto("/logView()");
   const dialog = shownCards(page).filter({ has: page.locator(".rl-panel") });
@@ -79,7 +79,7 @@ async function openServerLog(page: Page) {
   await scope.selectOption(value);
   await loaded;
   await expect(dialog.locator(".rl-panel")).toHaveAttribute("aria-busy", "false");
-  await expect(dialog.locator(".ct-card-title")).toHaveText("Server log");
+  await expect(shownTabName(page)).toHaveText("Server log");
   await expect(dialog.locator(ROWS).first()).toBeVisible({ timeout: 10_000 });
   return dialog;
 }
@@ -521,15 +521,14 @@ test("a dragged column width outlives the panel resizing", async ({ page }) => {
   // ran on every resize of the grid used to put every column back.
   const grid = dialog.locator(".rl-grid .slickgrid-container");
   const gridBefore = (await grid.boundingBox())!.width;
-  // A column's edge is the handle right after it in its container.
-  const column = page.locator(".ct-main .ct-child").filter({ has: page.locator(".rl-panel") });
-  const edge = (await column.locator("xpath=following-sibling::*[1]").boundingBox())!;
+  // The log fills the tab, so a narrower sidebar widens it.
+  const edge = (await page.getByRole("separator", { name: "Resize the sidebar" }).boundingBox())!;
   const ex = edge.x + edge.width / 2;
   const ey = edge.y + edge.height / 2;
   await page.mouse.move(ex, ey);
   await page.mouse.down();
-  await page.mouse.move(ex + 100, ey);
-  await page.mouse.move(ex + 200, ey);
+  await page.mouse.move(ex - 60, ey);
+  await page.mouse.move(ex - 120, ey);
   await page.mouse.up();
   await expect
     .poll(async () => (await grid.boundingBox())!.width)

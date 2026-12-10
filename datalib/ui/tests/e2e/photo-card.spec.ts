@@ -1,5 +1,12 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { cardOf, openRowByUuid, shownCards, stubClipboard, untilGridLoaded } from "./grid-helpers";
+import {
+  cardOf,
+  openRowByUuid,
+  shownCards,
+  stubClipboard,
+  untilGridLoaded,
+  viewPane,
+} from "./grid-helpers";
 
 // A photo is drawn by the document card like any other document: the
 // card's title bar, with its name and the control that copies its link,
@@ -80,17 +87,14 @@ test("a photo has the document card's title bar and scrolls, from search and fro
 
   const view = (name: string) => shownCards(page).getByRole("tab", { name, exact: true });
 
-  // The search list's preview.
+  // Picked in the search list, read beside it.
   await page.goto(cardAt(`searchView(${JSON.stringify({ q })})`));
-  await view("List and preview").click();
+  await view("List").click();
   await shownCards(page)
     .getByRole("list", { name: "Results" })
     .locator(".sc-result", { hasText: photo.title })
     .click({ timeout: DRAWN });
-  const preview = shownCards(page)
-    .getByRole("region", { name: "Preview" })
-    .locator(".chat-preview");
-  await expectDrawnAsADocument(page, preview, photo);
+  await expectDrawnAsADocument(page, viewPane(page).locator(".chat-preview"), photo);
 
   // A row of the grid, opened as a card of its own.
   await page.goto(cardAt(`searchView(${JSON.stringify({ q })})`));

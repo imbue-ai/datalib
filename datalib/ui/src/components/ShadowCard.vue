@@ -12,16 +12,12 @@ import { CardSourceError } from "@/cards/cardCall";
 import { inCard } from "@/cards/cardScope";
 import { track } from "@/telemetry";
 import { setCardHelp } from "@/cards/help";
-import { editMode } from "@/editMode";
 import { ensureFrontend, followRenames, frontendManifest } from "@/cards/frontendRegistry";
 import type { CardCtx, Teardown } from "@/cards/types";
 
 const props = defineProps<{
   source: string;
   ctx: CardCtx;
-  // As tall as its content rather than filling its slot (a card in a
-  // Page container). Cards built with vueCard honour it.
-  natural?: boolean;
 }>();
 
 const hostEl = useTemplateRef<HTMLDivElement>("hostEl");
@@ -117,41 +113,20 @@ async function runCard() {
   props.ctx.setTitle(null);
   snapshotWatched(props.source);
   if (props.source.trim() === "") {
-    // Sole onboarding text for an empty card — the source textarea
-    // above stays blank (no placeholder), so the how-to lives here.
-    // Blank cards are created in edit mode, but one can outlive a
-    // toggle to non-dev (where the source box is gone) — track the
-    // flag so the text never points at a textarea that isn't there.
+    // An empty card says how to give it something to show.
     const div = document.createElement("div");
     div.style.cssText =
       "opacity:.45;padding:12px;font:12px ui-monospace,monospace;" +
       "display:flex;flex-direction:column;gap:6px";
+    div.textContent =
+      "empty card — click the bar above, type a card's source and press Enter, e.g.:";
+    for (const ex of ["searchView()", 'documentView("uuid")', "galleryView()", "dactalView()"]) {
+      const code = document.createElement("code");
+      code.style.cssText = "margin-left:1em";
+      code.textContent = ex;
+      div.appendChild(code);
+    }
     root.appendChild(div);
-    const paintBlank = (dev: boolean) => {
-      div.replaceChildren();
-      const intro = document.createElement("div");
-      div.appendChild(intro);
-      if (!dev) {
-        intro.textContent = "empty card — turn on edit mode to type source, or close it";
-        return;
-      }
-      intro.textContent = "empty card — type source above and press Enter, e.g.:";
-      const examples = [
-        "searchView()",
-        'documentView("uuid")',
-        "galleryView()",
-        "aliasView()",
-        "dactalView()",
-      ];
-      for (const ex of examples) {
-        const code = document.createElement("code");
-        code.style.cssText = "margin-left:1em";
-        code.textContent = ex;
-        div.appendChild(code);
-      }
-    };
-    const stop = watch(editMode, paintBlank, { immediate: true });
-    teardown.value = () => stop();
     return;
   }
   try {
@@ -216,7 +191,7 @@ onBeforeUnmount(tearDownCard);
 </script>
 
 <template>
-  <div ref="hostEl" class="shadow-card-host" :data-natural="natural || undefined" />
+  <div ref="hostEl" class="shadow-card-host" :data-card-source="source" />
 </template>
 
 <style scoped>

@@ -47,18 +47,20 @@ def lay_down(library: Path, into: Path) -> Path:
 
 
 def stage_embed_model(models: Path) -> None:
-    """Link the build's copy of the embedding model into `models` at the
-    `<repo>/<revision>/<file>` its output path ends with. Every `embed`
-    names the model from `--prepare`, and the runner checks it is in place
-    before the step runs, even when there is nothing left to embed; with
-    fetching off, this is the copy it finds."""
-    given = os.environ["INGESTED_TNG_EMBED_MODEL"]
-    _, sep, relative = given.partition("embedding_models/models/")
-    if not sep:
-        raise AssertionError(f"not a pinned model's output: {given}")
-    link = models / relative
-    link.parent.mkdir(parents=True, exist_ok=True)
-    link.symlink_to(Path(given).resolve())
+    """Link the build's copy of each model file `INGESTED_TNG_EMBED_MODEL`
+    lists (the text model, and the image projector for a library that
+    embeds pictures) into `models` at the `<repo>/<revision>/<file>` its
+    output path ends with. Every `embed` and `embed_images` names its files
+    from `--prepare`, and the runner checks they are in place before the
+    step runs, even when there is nothing left to embed; with fetching off,
+    these are the copies it finds."""
+    for given in os.environ["INGESTED_TNG_EMBED_MODEL"].split():
+        _, sep, relative = given.partition("embedding_models/models/")
+        if not sep:
+            raise AssertionError(f"not a pinned model's output: {given}")
+        link = models / relative
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(Path(given).resolve())
 
 
 def strings(value: object) -> list[str]:

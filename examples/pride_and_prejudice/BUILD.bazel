@@ -1,3 +1,4 @@
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_python//python:defs.bzl", "py_binary", "py_test")
 
 # Elizabeth Bennet's library, made from the story in this folder
@@ -21,6 +22,7 @@ py_binary(
         "curate.py",
         "drive.py",
         "make_inputs.py",
+        "picture_vectors.py",
         "pictures.py",
         "scenes.py",
         "story.py",
@@ -35,7 +37,10 @@ py_binary(
 
 py_binary(
     name = "pack_library",
-    srcs = ["pack_library.py"],
+    srcs = [
+        "pack_library.py",
+        "picture_vectors.py",
+    ],
     main = "pack_library.py",
     deps = ["//tests/fixtures:library_builder"],
 )
@@ -109,13 +114,16 @@ genrule(
     tags = ["no-remote-exec"],
 )
 
-# The library a person unzips and opens with the app.
+# The library a person unzips and opens with the app, its pictures'
+# vectors filed from picture_vectors.tsv (picture_vectors.py).
 genrule(
     name = "library",
     srcs = [
         "built/library.tar",
         "built/search_chunks.sqlite",
         "built/vectors.tsv",
+        "picture_vectors.tsv",
+        "//datalib/backend/datalib_step/lib:fixture_pictures",
         "//datalib/backend/search_index:cache_vectors",
     ],
     outs = ["pride_and_prejudice_library.zip"],
@@ -126,9 +134,60 @@ genrule(
         "$(execpath //datalib/backend/search_index:cache_vectors)",
         "$(execpath built/vectors.tsv)",
         "$(execpath built/search_chunks.sqlite)",
+        "$(execpath //datalib/backend/datalib_step/lib:fixture_pictures)",
+        "$(execpath picture_vectors.tsv)",
         "$@",
     ]),
     visibility = ["//visibility:public"],
+)
+
+# After a picture changes: embeds every picture with the real model and
+# rewrites picture_vectors.tsv in the checkout.
+PICTURE_ARGS = [
+    "$(location //datalib/backend/datalib_step/lib:fixture_pictures)",
+    "$(location built/library.tar)",
+]
+
+PICTURE_DATA = [
+    "built/library.tar",
+    "//datalib/backend/datalib_step/lib:fixture_pictures",
+    "//third-party/embedding_models:embeddinggemma",
+    "//third-party/embedding_models:embeddinggemma_vision",
+]
+
+py_binary(
+    name = "picture_vectors.update",
+    srcs = ["picture_vectors.py"],
+    args = PICTURE_ARGS + [
+        "update",
+        "$(location //third-party/embedding_models:embeddinggemma)",
+        "$(location //third-party/embedding_models:embeddinggemma_vision)",
+        "examples/pride_and_prejudice/picture_vectors.tsv",
+    ],
+    data = PICTURE_DATA,
+    main = "picture_vectors.py",
+)
+
+# Embeds every picture again and compares with picture_vectors.tsv.
+py_test(
+    name = "picture_vectors_test",
+    srcs = ["picture_vectors.py"],
+    args = PICTURE_ARGS + [
+        "check",
+        "$(location //third-party/embedding_models:embeddinggemma)",
+        "$(location //third-party/embedding_models:embeddinggemma_vision)",
+        "$(location picture_vectors.tsv)",
+    ],
+    data = PICTURE_DATA + ["picture_vectors.tsv"],
+    main = "picture_vectors.py",
+    tags = ["manual"],
+)
+
+# `manual` keeps `picture_vectors_test` out of `bazel test //...`; this
+# keeps it built there, so it cannot rot unnoticed (scripts/lint_repo.py).
+build_test(
+    name = "manual_targets_build",
+    targets = [":picture_vectors_test"],
 )
 
 # The library syncs as a person's would, and a second sync redoes
@@ -146,9 +205,14 @@ py_test(
         ":library",
         "//datalib/backend:bin",
         "//third-party/embedding_models:embeddinggemma",
+        "//third-party/embedding_models:embeddinggemma_vision",
     ],
-    # Every `embed` needs the model in place, even with nothing to embed.
-    env = {"INGESTED_TNG_EMBED_MODEL": "$(rootpath //third-party/embedding_models:embeddinggemma)"},
+    # Every `embed` needs the model in place, and every `embed_images` the
+    # image projector too, even with nothing to embed.
+    env = {"INGESTED_TNG_EMBED_MODEL": " ".join([
+        "$(rootpath //third-party/embedding_models:embeddinggemma)",
+        "$(rootpath //third-party/embedding_models:embeddinggemma_vision)",
+    ])},
     main = "//tests/fixtures:library_sync_test.py",
 )
 

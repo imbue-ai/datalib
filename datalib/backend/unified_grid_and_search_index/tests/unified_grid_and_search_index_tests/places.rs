@@ -119,6 +119,7 @@ pub(crate) fn node_document(node: DataNodeRow, minute: u32) -> RenderedDocument 
         .build()
         .expect("a valid row");
     RenderedDocument {
+        heading: None,
         text_hash_blake3: None,
         document_uuid: t.to_string(),
         source_id: SOURCE.to_string(),

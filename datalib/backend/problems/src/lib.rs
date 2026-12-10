@@ -276,7 +276,7 @@ pub struct ProblemRow {
     pub problem_uuid: String,
     /// The id of the source that produced this, matching its rows'
     /// `datalib_nodes.source_id`.
-    #[col(sql = "TEXT", search = "source", alias = "source_id")]
+    #[col(sql = "TEXT", search = "source")]
     pub source_id: String,
     #[col(sql = "TEXT", enum, search)]
     pub stage: Stage,

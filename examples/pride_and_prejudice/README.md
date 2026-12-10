@@ -52,6 +52,22 @@ index:
 3. `:library` files the vectors into the library's inference cache and
    zips the library (`pack_library.py`).
 
+**The pictures are searched by meaning too**: the photographs, the
+pictures in the chats and in Mr. Darcy's letter, and every picture in the
+`making_of` note, each source with an `embed_images` step. Embedding a
+picture takes seconds on a CPU, and the library changes on every build of
+the step program, so the build does not embed them: their vectors are
+checked in, in `picture_vectors.tsv`, and `:library` files them through
+the `embed_images` step's own code (`picture_vectors.py`). It fails when a
+picture has no vector there. After drawing a picture again:
+
+```bash
+bazelisk run //examples/pride_and_prejudice:picture_vectors.update
+```
+
+The picture in the Pemberley guide is not searched by meaning: the
+`embed_images` step does not read a Google Doc's pictures.
+
 ## The sources
 
 | source | type | what it holds |

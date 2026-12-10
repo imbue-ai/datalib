@@ -711,7 +711,7 @@ mod tests {
     #[test]
     fn source_and_kind_keys_recognized() {
         let q = parse_query("source:slack kind:Chat");
-        assert_eq!(kept(&q, col("source_id")), ["slack"]);
+        assert_eq!(kept(&q, col("source")), ["slack"]);
         assert_eq!(kept(&q, col("kind")), ["Chat"]);
     }
 
@@ -724,22 +724,15 @@ mod tests {
         assert_eq!(q.terms[1].value, "Lightroom Keyword");
     }
 
-    /// `source_id:` was the key's name before `source:`; a saved query or
-    /// a link that still says it finds the same rows.
+    /// `source_id:` and `source_name:`, older spellings of `source:`, are
+    /// gone. A saved query that still names one is refused by name, not
+    /// searched as free text.
     #[test]
-    fn source_id_is_still_the_source_key() {
-        let q = parse_query("source_id:slack");
-        assert_eq!(q.refusal(), None);
-        assert_eq!(kept(&q, col("source_id")), ["slack"]);
-    }
-
-    /// `source_name:` (an older spelling of `source:`) is gone. A saved
-    /// query that still names it is refused by name, not searched as
-    /// free text.
-    #[test]
-    fn the_retired_source_key_is_refused() {
-        let parsed = parse_query("source_name:slack");
-        assert!(parsed.refusal().is_some(), "{parsed:?}");
+    fn the_retired_source_keys_are_refused() {
+        for old in ["source_id:slack", "source_name:slack"] {
+            let parsed = parse_query(old);
+            assert!(parsed.refusal().is_some(), "{parsed:?}");
+        }
     }
 
     /// A word whose 36th byte from the end falls inside a character

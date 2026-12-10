@@ -269,7 +269,7 @@ const rowHeight = computed(() => Math.round(28 + 8 * density.value));
         :canEdit="canEditCell"
         @ready="onReady"
         @cellDoubleClick="onCellDoubleClicked"
-        @openCard="(source) => props.ctx.host.openCards(source)"
+        @openCard="(source) => props.ctx.host.open(source)"
         @edit="onCellEdit"
         @rowGroupOpened="onRowGroupOpened"
         @move="onRowMove"

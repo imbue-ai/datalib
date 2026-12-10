@@ -79,15 +79,15 @@ test("a column dropped on the search bar keeps the rows with a value in it", asy
 });
 
 /// A column pinned from its header menu is still pinned after a reload:
-/// the card keeps the pin in its layout, and carries it across the
+/// the card keeps the pin in its state, and carries it across the
 /// grid's own re-layouts, which rebuild columns without it. Under e2e the
-/// layout is kept in this tab's session storage, which a reload keeps.
+/// browser is kept in this tab's session storage, which a reload keeps.
 test("a column pinned from its header menu stays pinned across a reload", async ({ page }) => {
   const source = searchHeader(page, "source_ref");
   // The columns the saved layout pins, read off every card's `cols`.
   const savedPins = () =>
     page.evaluate(() => {
-      const tree = sessionStorage.getItem("datalib-layout") ?? "";
+      const tree = sessionStorage.getItem("datalib-browser") ?? "";
       return [...tree.matchAll(/cols(?:=|%3D)([A-Za-z0-9_-]+)/g)].flatMap((m) => {
         const json = decodeURIComponent(escape(atob(m[1].replace(/-/g, "+").replace(/_/g, "/"))));
         const layout = JSON.parse(json) as { cols: { id: string; pinned?: string }[] };

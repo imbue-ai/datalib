@@ -3,9 +3,10 @@
 // draw it their own way (docs/dev/plans/documents_to_blocks.md
 // §"Store the body, format on read"). An item's piece keeps what its box
 // shows that its grid row does not hold; who wrote it, when, and who
-// reacted are read from the rows when it is drawn. `drawings` keeps only
-// the layout between items. Held by the render store alone; the grid index
-// never copies it.
+// reacted are read from the rows when it is drawn. No layout is kept: what
+// is drawn between items (a chat's heading, its folds) is worked out from
+// these facts whenever the document is read. Held by the render store
+// alone; the grid index never copies it.
 
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
@@ -27,14 +28,11 @@ pub struct SectionRow {
     pub uuid: Option<String>,
     #[col(sql = "TEXT")]
     pub text: String,
-    /// `text` is the piece whole, as drawn, by a renderer that has not
-    /// split an item's body off its header yet: what reads it draws
-    /// nothing around it. Otherwise `text` is an item's body, and the
-    /// rest of its piece is drawn from the columns below.
-    #[col(sql = "INTEGER")]
-    pub framed: bool,
     /// How an item's piece is drawn around its body ([`ItemForm`]); null
-    /// for a piece kept whole.
+    /// for a piece kept as written, which `text` is whole: the piece of a
+    /// renderer that has not split an item's body off its header, or of no
+    /// item. Its box and its fold are drawn around it from `class` and
+    /// `folds`; `text` never holds either.
     #[col(sql = "TEXT")]
     pub form: Option<String>,
     /// What the item's header shows where an author would be, for an
@@ -58,10 +56,26 @@ pub struct SectionRow {
     /// How many of those replies the mirror holds.
     #[col(sql = "INTEGER")]
     pub replies_held: Option<i64>,
-    /// A chat message that continues a run of its author's messages, so
-    /// it is drawn under the header of the first of them.
+    /// A message that is machinery rather than conversation, an
+    /// assistant's tool call or its result: a chat folds each run of them.
     #[col(sql = "INTEGER")]
-    pub continues: bool,
+    pub aside: bool,
+    /// The versions of the conversation the message sits in where the
+    /// account edited or regenerated it, outermost first, as a JSON list
+    /// of each version's first message id: a chat folds each run of
+    /// messages on a version it left. Null on the version the account
+    /// last saw.
+    #[col(sql = "TEXT")]
+    pub branch: Option<String>,
+    /// The account has not read the message.
+    #[col(sql = "INTEGER")]
+    pub unread: bool,
+    /// The item's grid row's `author` names who wrote it: a person, or the
+    /// account. False where it stands in for an author the source does not
+    /// name ("Unknown", one of several deleted accounts), whom no two
+    /// messages are known to share.
+    #[col(sql = "INTEGER")]
+    pub author_named: bool,
     /// Who the item was addressed to where it says so itself, as an
     /// email's To and Cc do: a JSON list of [`Addressee`]. Null for none.
     #[col(sql = "TEXT")]

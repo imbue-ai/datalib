@@ -12,7 +12,6 @@ rust_library(
         "src/node_filings.rs",
         "src/node_renders.rs",
         "src/sections.rs",
-        "src/drawings.rs",
         "src/document_sizes.rs",
         "src/folds.rs",
         "src/search_terms.rs",

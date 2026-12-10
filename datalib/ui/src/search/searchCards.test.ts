@@ -1,12 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { ref } from "vue";
-import { activeOf, draftAfterMove, type CardEntry, type SearchCard } from "./searchCards";
+import {
+  activeOf,
+  draftAfterMove,
+  whatEnterDoes,
+  type CardEntry,
+  type SearchCard,
+} from "./searchCards";
 
 const card = (id: string): SearchCard => ({
   id,
   query: ref(""),
   lastRun: ref(""),
+  place: null,
   run: () => {},
+  open: () => {},
 });
 const entry = (id: string, shown: boolean, usedAt: number): CardEntry => ({
   card: card(id),
@@ -59,5 +67,43 @@ describe("what the toolbar's box holds when its card moves", () => {
     expect(draftAfterMove(untouched)).toBe("is:document");
     expect(draftAfterMove({ ...untouched, inBox: false })).toBe("is:document");
     expect(draftAfterMove({ ...untouched, hadCard: true })).toBe("is:document");
+  });
+});
+
+describe("what Enter in the toolbar's box does", () => {
+  const bridge = { node: "datalib:node/1701d000-abcd-4e00-a000-0000000000ef", name: "bridge" };
+  const within = { node: bridge.node, name: bridge.name };
+
+  it("runs the query in a search held to nothing, or to the place the box shows", () => {
+    expect(whatEnterDoes({ place: null }, true, false)).toBe("run");
+    expect(whatEnterDoes({ place: { ...bridge, listing: false } }, true, false)).toBe("run");
+  });
+
+  /// A place's list holds only what is directly in it, so a search run there
+  /// missed every message in a workspace's channels.
+  it("opens a search under the place from the place's list", () => {
+    expect(whatEnterDoes({ place: { ...bridge, listing: true } }, true, false)).toEqual({
+      within,
+    });
+  });
+
+  it("opens a search of all your data once the place is taken out", () => {
+    expect(whatEnterDoes({ place: { ...bridge, listing: false } }, false, false)).toEqual({
+      within: null,
+    });
+    expect(whatEnterDoes({ place: { ...bridge, listing: true } }, false, false)).toEqual({
+      within: null,
+    });
+  });
+
+  it("opens a new tab for ⌘Enter, keeping the place", () => {
+    expect(whatEnterDoes({ place: null }, true, true)).toEqual({ within: null });
+    expect(whatEnterDoes({ place: { ...bridge, listing: false } }, true, true)).toEqual({
+      within,
+    });
+  });
+
+  it("opens a search with no card on screen", () => {
+    expect(whatEnterDoes(null, true, false)).toEqual({ within: null });
   });
 });

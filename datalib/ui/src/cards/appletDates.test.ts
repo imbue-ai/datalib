@@ -6,10 +6,10 @@ function mount(render: CardRender) {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = host.attachShadow({ mode: "open" });
-  const openCards = vi.fn(() => []);
-  const ctx = { host: { openCards } } as unknown as CardCtx;
+  const open = vi.fn(() => {});
+  const ctx = { host: { open } } as unknown as CardCtx;
   const teardown = withDateChips(render)(root, ctx);
-  return { root, openCards, teardown };
+  return { root, open, teardown };
 }
 
 /// The photo card's Taken date was plain text: an applet's card cannot
@@ -18,7 +18,7 @@ function mount(render: CardRender) {
 describe("withDateChips", () => {
   it("draws a date an applet's card writes later as a chip that opens its day", async () => {
     let write = () => {};
-    const { root, openCards, teardown } = mount((r) => {
+    const { root, open, teardown } = mount((r) => {
       write = () => {
         const t = document.createElement("time");
         t.setAttribute("datetime", "2369-04-14T12:05:00+01:00");
@@ -32,8 +32,8 @@ describe("withDateChips", () => {
 
     const chip = root.querySelector<HTMLElement>("time.chip")!;
     chip.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, composed: true }));
-    expect(openCards).toHaveBeenCalledTimes(1);
-    expect(String((openCards.mock.calls[0] as unknown[])[0])).toMatch(/^searchView\(/);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(String((open.mock.calls[0] as unknown[])[0])).toMatch(/^searchView\(/);
     teardown();
   });
 

@@ -35,14 +35,3 @@ export function documentView(
     STYLES,
   );
 }
-
-/** The document read beside a list (the Search card's preview): its
- *  title bar offers to open it as a card, and titles it by `people`
- *  when the list does. Not a card source: nothing but a list makes one. */
-export function documentPreview(
-  documentUuid: string,
-  sectionUuid: string | null,
-  people: { handle: string; shownAs: string }[],
-): CardRender {
-  return vueCard(DocCard, { documentUuid, sectionUuid, preview: true, people }, STYLES);
-}

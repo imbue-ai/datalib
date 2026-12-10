@@ -1,10 +1,11 @@
 # Searching your mirror
 
 One query language answers everywhere you can search Datalib: the
-search box at the top of the app (Enter runs it in the search tab you are on,
+search box at the top of the app (Enter runs it in the search you are on,
 or a new tab from anywhere else; ⌘Enter always opens a new tab; and its arrow
 opens Advanced search, whose every setting writes the same
-words into the box), `datalib-applet search <data_root> '<query>'`
+words into the box; on a place of the Library, the box starts with that
+place, and searches it and everything under it until you remove the place), `datalib-applet search <data_root> '<query>'`
 from a shell (no app or server needed; it prints JSON), and
 `GET /applet/unified_grid_and_search_index/search?q=…` on a running
 `datalib-http`. This page is that language.
@@ -147,7 +148,7 @@ for every document of a source; `--document <id>` for one, `--at
 | `is:document` / `-is:document` | one row per document (a thread, a conversation, a page) / only the rows inside documents |
 
 The keys for what a row is and where it lives are `source:` (a
-source by its id in the config; also `source_id:`), `kind:` (`Email`,
+source by its id in the config), `kind:` (`Email`,
 `Slack Message`, …), `subject:` (also `conversation:`), `channel:`,
 `account:` (an email account), `calendar:`, `project:` (a project, a
 repository, a folder a source files its conversations in), `id:` (a row

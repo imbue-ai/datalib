@@ -247,7 +247,7 @@ export class VsTree extends HTMLElement {
       if (node && node !== ROOT && !e.node.collapsed) this.#reopenUnder(tree, node);
       this.#emit('viewstatechange');
     });
-    tree.onDidChangeSelection((e) => this.#emit('select', { nodes: e.elements }));
+    tree.onDidChangeSelection((e) => this.#emit('select', { nodes: e.elements, event: e.browserEvent }));
     tree.onMouseDblClick((e) => e.element && this.#emit('open', { node: e.element, event: e.browserEvent }));
     tree.onContextMenu((e) => {
       if (!e.element) return;
