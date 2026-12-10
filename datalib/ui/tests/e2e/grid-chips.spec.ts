@@ -12,7 +12,7 @@ type Row = { uuid: string; author_handle: string | null; author_ref: { id: strin
 
 // Slack's authors all carry a handle, and the grid draws only the rows in
 // view, so the grid is opened on Slack rather than on everything.
-const SLACK_ROWS = "/searchView()::q%3Dsource_id%3Aslack";
+const SLACK_ROWS = "/searchView()::q%3Dsource%3Aslack";
 
 async function anAuthorChip(page: import("@playwright/test").Page) {
   await page.goto(SLACK_ROWS);
@@ -24,7 +24,7 @@ async function anAuthorChip(page: import("@playwright/test").Page) {
 
 test("an author with a handle is drawn as a chip link", async ({ page, request }) => {
   const resp = await request.get(
-    "/applet/unified_grid_and_search_index/search?q=source_id%3Aslack&limit=200",
+    "/applet/unified_grid_and_search_index/search?q=source%3Aslack&limit=200",
   );
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as { rows: Row[] };

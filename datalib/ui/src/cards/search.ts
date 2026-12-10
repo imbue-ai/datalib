@@ -5,8 +5,7 @@
 // Also which words of a snippet to mark.
 import { filterToken, isFilterWord, queryWords, unquoteValue } from "@/grid/query";
 
-/// `source:`, and `source_id:`, its older spelling a saved query may hold.
-const SOURCE = /^(source|source_id):/;
+const SOURCE = /^source:/;
 
 const carried = (w: string) => unquoteValue(w.slice(w.indexOf(":") + 1));
 
