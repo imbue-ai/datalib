@@ -11,7 +11,8 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
 use datalib_columns::{Chip, ChipKind};
-use datalib_problem_mutes::{MuteRow, MutedHow};
+use datalib_decided_how::DecidedHow;
+use datalib_problem_mutes::MuteRow;
 use datalib_unified_grid_and_search_index::problems::Ids;
 use serde::Deserialize;
 use sqlx::sqlite::SqlitePool;
@@ -54,7 +55,7 @@ impl Mutes {
             &self.path,
             datalib_problem_mutes::DDL,
             datalib_store_meta::StoreKind::ProblemMutes,
-            &[],
+            datalib_problem_mutes::LADDER,
         )
         .await
         .with_context(|| format!("open {}", self.path.display()))?;
@@ -79,9 +80,9 @@ impl Mutes {
         let s = if n == 1 { "" } else { "s" };
         if muted {
             let how = if agent.is_some() {
-                MutedHow::Agent
+                DecidedHow::Agent
             } else {
-                MutedHow::Manual
+                DecidedHow::Manual
             };
             let now = datalib_time::IsoOffsetTimestamp::now_local().to_rfc3339();
             datalib_problem_mutes::mute(&pool, ids, how, agent, &datalib_time::split_stamp(&now))
@@ -158,10 +159,10 @@ pub fn ids_for(filter: Option<MutedFilter>, mutes: &HashMap<String, MuteRow>) ->
 
 /// A muted row's chip: who muted it and when, on hover.
 pub fn chip(mute: &MuteRow) -> Chip {
-    let who = match (mute.muted_how, mute.agent.as_deref()) {
-        (MutedHow::Agent, Some(agent)) => format!("the agent {agent}"),
-        (MutedHow::Agent, None) => "an agent".to_string(),
-        (MutedHow::Manual, _) => "you".to_string(),
+    let who = match (mute.decided_how, mute.agent.as_deref()) {
+        (DecidedHow::Agent, Some(agent)) => format!("the agent {agent}"),
+        (DecidedHow::Agent, None) => "an agent".to_string(),
+        (DecidedHow::Manual, _) => "you".to_string(),
     };
     let when = datalib_time::join_stamp(&mute.muted_at_utc, mute.tz_offset.as_deref());
     Chip {
@@ -252,5 +253,64 @@ mod tests {
         assert_eq!(split_muted("source:x"), Ok(("source:x".to_string(), None)));
         assert!(split_muted("muted:maybe").unwrap_err().contains("yes, no"));
         assert!(split_muted("muted:yes muted:no").is_err());
+    }
+
+    /// The shape `datalib-http`'s read requires is the one this applet's
+    /// open gives the store.
+    #[test]
+    fn the_readers_shape_is_the_one_the_writer_gives() {
+        assert_eq!(
+            datalib_problem_mutes::shape(),
+            datalib_etl::doltlite_raw::curated_shape(
+                datalib_problem_mutes::DDL,
+                datalib_problem_mutes::LADDER
+            )
+        );
+    }
+
+    /// A store from before rung 1 keeps its mutes under `decided_how`
+    /// once this applet opens it; until then the published read refuses
+    /// it rather than read a column it no longer names.
+    #[tokio::test]
+    async fn a_store_from_before_rung_1_is_refused_then_climbed() {
+        let root = tempfile::tempdir().unwrap();
+        let path = datalib_problem_mutes::store_path(root.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let before = datalib_problem_mutes::DDL[0].replace("decided_how", "muted_how");
+        let pool = datalib_etl::doltlite_raw::open_curated(
+            &path,
+            &[before.as_str()],
+            datalib_store_meta::StoreKind::ProblemMutes,
+            &[],
+        )
+        .await
+        .unwrap();
+        datalib_sql::test_sql!(
+            "INSERT INTO mutes (problem_uuid, muted_how, muted_at_utc) \
+             VALUES ('warp-core', 'manual', '2370-01-01T00:00:00Z')"
+        )
+        .query()
+        .execute(&pool)
+        .await
+        .unwrap();
+        datalib_etl::doltlite_raw::commit_run(&pool, "a store before rung 1")
+            .await
+            .unwrap();
+        pool.close().await;
+
+        assert!(datalib_problem_mutes::read_published(root.path())
+            .await
+            .is_err());
+        let mutes = Mutes::new(root.path());
+        let all = mutes.all().await.unwrap();
+        assert_eq!(all["warp-core"].decided_how, DecidedHow::Manual);
+        let published = datalib_problem_mutes::read_published(root.path())
+            .await
+            .unwrap();
+        assert_eq!(published.keys().collect::<Vec<_>>(), ["warp-core"]);
+        let held = mutes.pool.lock().await.take();
+        if let Some(pool) = held {
+            pool.close().await;
+        }
     }
 }

@@ -36,7 +36,7 @@ use datalib_sql::{test_sql_id, Sql};
 const TABLES: &[&str] = &[
     "pages",
     "page_markdown",
-    "page_comments",
+    "page_comments_listings",
     "comments",
     "comment_anchors",
     "users",
@@ -49,7 +49,7 @@ const TABLES: &[&str] = &[
 const HELD: &[&str] = &[
     "pages",
     "page_markdown",
-    "page_comments",
+    "page_comments_listings",
     "comment_anchors",
     "users",
     "notion_attachments",

@@ -172,6 +172,55 @@ fn index_key(
         .map(|hash| datalib_search_index::IndexKey::drawn_now_at(hash, places))
 }
 
+/// What a keyword pass reads of a render store ([`IndexedMarkdownStore::index_keys_since`]).
+pub struct IndexKeys {
+    /// The documents whose key may have moved: those still in the store
+    /// are in `keys`, and one that is not has gone. `None` when `keys`
+    /// holds every document's.
+    pub named: Option<HashSet<String>>,
+    pub keys: BTreeMap<String, Option<datalib_search_index::IndexKey>>,
+}
+
+/// The documents whose search key may have moved between two commits: a
+/// document whose row, rows, filings, layout or pieces changed. A place
+/// renamed or moved that documents sit under (a row in no document, or a
+/// document's own row) moves every key below it, and the render store
+/// keeps no index to find them by, so it reads every key. A place added
+/// or removed moves none by itself: a document that sits under it moved,
+/// and is named.
+const SEARCH_DIFF: datalib_etl::doltlite_raw::DiffScanSpec<'static> =
+    datalib_etl::doltlite_raw::DiffScanSpec {
+        fanout_query: Some(
+            "SELECT 1 FROM dolt_diff_datalib_nodes \
+              WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type = 'modified' \
+                AND (to_document_uuid IS NULL OR to_document_uuid = to_uuid) \
+                AND (to_name IS NOT from_name OR to_kind IS NOT from_kind \
+                     OR to_parent_uuid IS NOT from_parent_uuid) \
+              LIMIT 1",
+        ),
+        render_unit_query: "
+            SELECT DISTINCT document_uuid FROM (
+                SELECT coalesce(to_document_uuid, from_document_uuid, to_uuid, from_uuid)
+                         AS document_uuid
+                  FROM dolt_diff_datalib_nodes
+                 WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
+                UNION
+                SELECT coalesce(to_document_uuid, from_document_uuid) AS document_uuid
+                  FROM dolt_diff_node_filings
+                 WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
+                UNION
+                SELECT coalesce(to_uuid, from_uuid) AS document_uuid
+                  FROM dolt_diff_node_renders
+                 WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
+                UNION
+                SELECT coalesce(to_document_uuid, from_document_uuid) AS document_uuid
+                  FROM dolt_diff_sections
+                 WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
+            )
+            WHERE document_uuid IS NOT NULL
+        ",
+    };
+
 /// Part of a page, all documents or all nodes, that names each uuid once.
 enum Run<'a> {
     Documents(Vec<&'a RenderedDocument>),
@@ -599,6 +648,15 @@ pub struct Input {
     pub id: String,
 }
 
+/// `inputs` as one JSON array of `[table, id]` pairs, to bind.
+fn input_pairs(inputs: &[Input]) -> Result<String> {
+    let pairs: Vec<[&str; 2]> = inputs
+        .iter()
+        .map(|i| [i.table.as_str(), i.id.as_str()])
+        .collect();
+    Ok(serde_json::to_string(&pairs)?)
+}
+
 /// The `input_id` that stands for every row of a table: a render unit that
 /// reads a table whole declares this rather than each key.
 pub const WHOLE_TABLE: &str = "*";
@@ -1000,13 +1058,16 @@ impl IndexedMarkdownStore {
                  WHERE renderer_version IS NOT NULL \
                    AND uuid NOT IN ( \
                        SELECT scope_key FROM problems INDEXED BY problems_by_scope \
-                        WHERE scope_kind = ? AND stage = ? AND reason IN (?, ?))"
+                        WHERE scope_kind = ? AND stage = ? \
+                          AND reason IN (SELECT value FROM json_each(?)))"
             )
             .query()
             .bind(ScopeKind::Markdown.as_str())
             .bind(Stage::Render.as_str())
-            .bind(Reason::RenderFailed.as_str())
-            .bind(Reason::NoDocument.as_str())
+            .bind(serde_json::to_string(&[
+                Reason::RenderFailed.as_str(),
+                Reason::NoDocument.as_str(),
+            ])?)
             .fetch_all(&self.pool)
             .await
             .context("read renderer versions")?;
@@ -1271,29 +1332,20 @@ impl IndexedMarkdownStore {
         blocking(async {
             let mut guard = self.write_lock.acquire().await?;
             let mut out: HashMap<String, Vec<Input>> = HashMap::new();
-            for chunk in render_unit_keys.chunks(datalib_etl::bulk::SQL_CHUNK) {
-                let mut sql = String::from(
-                    "SELECT render_unit_key, input_table, input_id FROM render_inputs WHERE render_unit_key IN (",
-                );
-                datalib_etl::bulk::push_placeholder_list(&mut sql, chunk.len());
-                sql.push(')');
-                // Audited: a placeholder run sized from the chunk; every
-                // key is bound.
-                let mut q =
-                    Sql::dynamic(sql_id!("etl.render.store.list_inputs_of_render_units"), sql)
-                        .query_as::<(String, String, String)>();
-                for key in chunk {
-                    q = q.bind(*key);
-                }
-                for (render_unit, table, id) in q
-                    .fetch_all(&mut **guard.conn())
-                    .await
-                    .context("read the inputs of render units")?
-                {
-                    out.entry(render_unit)
-                        .or_default()
-                        .push(Input::new(table, id));
-                }
+            for (render_unit, table, id) in sql!(
+                "etl.render.store.list_inputs_of_render_units",
+                "SELECT render_unit_key, input_table, input_id FROM render_inputs \
+                 WHERE render_unit_key IN (SELECT value FROM json_each(?))"
+            )
+            .query_as::<(String, String, String)>()
+            .bind(serde_json::to_string(render_unit_keys)?)
+            .fetch_all(&mut **guard.conn())
+            .await
+            .context("read the inputs of render units")?
+            {
+                out.entry(render_unit)
+                    .or_default()
+                    .push(Input::new(table, id));
             }
             Ok(out)
         })
@@ -1304,36 +1356,21 @@ impl IndexedMarkdownStore {
     pub fn readers_of(&self, inputs: &[Input]) -> Result<Vec<(Input, String)>> {
         blocking(async {
             let mut guard = self.write_lock.acquire().await?;
-            let mut out = Vec::new();
-            for chunk in inputs.chunks(datalib_etl::bulk::SQL_CHUNK / 2) {
-                let mut sql = String::from(
-                    "SELECT input_table, input_id, render_unit_key \
-                     FROM render_inputs INDEXED BY render_inputs_by_input \
-                     WHERE (input_table, input_id) IN (",
-                );
-                for (i, _) in chunk.iter().enumerate() {
-                    if i > 0 {
-                        sql.push_str(", ");
-                    }
-                    sql.push_str("(?, ?)");
-                }
-                sql.push(')');
-                // Audited: a placeholder run sized from the chunk; every
-                // value is bound.
-                let mut q = Sql::dynamic(sql_id!("etl.render.store.list_readers_of_inputs"), sql)
-                    .query_as::<(String, String, String)>();
-                for input in chunk {
-                    q = q.bind(&input.table).bind(&input.id);
-                }
-                for (table, id, render_unit) in q
-                    .fetch_all(&mut **guard.conn())
-                    .await
-                    .context("read who declares these inputs")?
-                {
-                    out.push((Input::new(table, id), render_unit));
-                }
-            }
-            Ok(out)
+            Ok(sql!(
+                "etl.render.store.list_readers_of_inputs",
+                "SELECT input_table, input_id, render_unit_key \
+                 FROM render_inputs INDEXED BY render_inputs_by_input \
+                 WHERE (input_table, input_id) IN \
+                   (SELECT value ->> 0, value ->> 1 FROM json_each(?))"
+            )
+            .query_as::<(String, String, String)>()
+            .bind(input_pairs(inputs)?)
+            .fetch_all(&mut **guard.conn())
+            .await
+            .context("read who declares these inputs")?
+            .into_iter()
+            .map(|(table, id, render_unit)| (Input::new(table, id), render_unit))
+            .collect())
         })
     }
 
@@ -1374,34 +1411,20 @@ impl IndexedMarkdownStore {
                     .context("reverse lookup of whole-table inputs")?,
                 );
             }
-            for chunk in changed.chunks(datalib_etl::bulk::SQL_CHUNK / 2) {
-                let mut sql = String::from(
-                    "SELECT DISTINCT render_unit_key FROM render_inputs INDEXED BY render_inputs_by_input \
-                     WHERE (input_table, input_id) IN (",
-                );
-                for (i, _) in chunk.iter().enumerate() {
-                    if i > 0 {
-                        sql.push_str(", ");
-                    }
-                    sql.push_str("(?, ?)");
-                }
-                sql.push(')');
-                // Audited: a placeholder run sized from the chunk; every
-                // value is bound.
-                let mut q = Sql::dynamic(
-                    sql_id!("etl.render.store.list_units_reading_changed_rows"),
-                    sql,
+            out.extend(
+                sql!(
+                    "etl.render.store.list_units_reading_changed_rows",
+                    "SELECT DISTINCT render_unit_key \
+                     FROM render_inputs INDEXED BY render_inputs_by_input \
+                     WHERE (input_table, input_id) IN \
+                       (SELECT value ->> 0, value ->> 1 FROM json_each(?))"
                 )
-                .query_scalar::<String>();
-                for input in chunk {
-                    q = q.bind(&input.table).bind(&input.id);
-                }
-                out.extend(
-                    q.fetch_all(&mut **guard.conn())
-                        .await
-                        .context("reverse lookup in render_inputs")?,
-                );
-            }
+                .query_scalar::<String>()
+                .bind(input_pairs(changed)?)
+                .fetch_all(&mut **guard.conn())
+                .await
+                .context("reverse lookup in render_inputs")?,
+            );
             Ok(out)
         })
     }
@@ -1476,25 +1499,17 @@ impl IndexedMarkdownStore {
     pub fn datalib_nodes_among(&self, uuids: &[String]) -> Result<HashSet<String>> {
         blocking(async {
             let mut guard = self.write_lock.acquire().await?;
-            let mut out = HashSet::new();
-            for chunk in uuids.chunks(datalib_etl::bulk::SQL_CHUNK) {
-                let mut sql = String::from("SELECT uuid FROM datalib_nodes WHERE uuid IN (");
-                datalib_etl::bulk::push_placeholder_list(&mut sql, chunk.len());
-                sql.push(')');
-                // Audited: a placeholder run sized from the chunk; every
-                // uuid is bound.
-                let mut q = Sql::dynamic(sql_id!("etl.render.store.find_datalib_nodes_among"), sql)
-                    .query_scalar::<String>();
-                for uuid in chunk {
-                    q = q.bind(uuid);
-                }
-                out.extend(
-                    q.fetch_all(&mut **guard.conn())
-                        .await
-                        .context("look up grid rows by uuid")?,
-                );
-            }
-            Ok(out)
+            Ok(sql!(
+                "etl.render.store.find_datalib_nodes_among",
+                "SELECT uuid FROM datalib_nodes WHERE uuid IN (SELECT value FROM json_each(?))"
+            )
+            .query_scalar::<String>()
+            .bind(serde_json::to_string(uuids)?)
+            .fetch_all(&mut **guard.conn())
+            .await
+            .context("look up grid rows by uuid")?
+            .into_iter()
+            .collect())
         })
     }
 
@@ -1662,7 +1677,64 @@ impl IndexedMarkdownStore {
     /// The key the search index files each document under, by its uuid:
     /// `None` for one with no text kept (`index_key`).
     pub fn index_keys(&self) -> Result<BTreeMap<String, Option<datalib_search_index::IndexKey>>> {
-        let rows = self.document_rows()?;
+        self.keys_of(self.document_rows()?)
+    }
+
+    /// [`Self::index_keys`] of the documents whose key may have moved since
+    /// the keyword pass read `since` (its commit and tree): those the
+    /// diff to this reader's commit names. Every document's, with no
+    /// commit, or when a place documents sit under was renamed or moved,
+    /// which moves the `In:` line of every document below it.
+    pub fn index_keys_since(&self, since: Option<(&str, Option<&str>)>) -> Result<IndexKeys> {
+        let pin = self
+            .pin()
+            .context("the keyword pass reads a pinned reader")?
+            .clone();
+        let from = match since {
+            Some((commit, tree)) => self
+                .resolve_commit(commit, tree)?
+                // Neither is there: the diff below fails on it and says so.
+                .or_else(|| Some(commit.to_string())),
+            None => None,
+        };
+        let scan = blocking(datalib_etl::doltlite_raw::scan_render_units(
+            &self.pool,
+            from.as_deref(),
+            &pin,
+            &SEARCH_DIFF,
+        ))?;
+        let Some(named) = scan.render else {
+            return Ok(IndexKeys {
+                named: None,
+                keys: self.index_keys()?,
+            });
+        };
+        let uuids: Vec<String> = named.iter().cloned().collect();
+        let rows = blocking(async {
+            sql!(
+                "etl.render.store.list_documents_rows_in_set",
+                stored_document!(
+                    "",
+                    "json_each(?) CROSS JOIN node_renders r ON r.uuid = json_each.value",
+                    "ORDER BY r.uuid"
+                )
+            )
+            .query_as()
+            .bind(serde_json::to_string(&uuids)?)
+            .fetch_all(&self.pool)
+            .await
+            .context("read documents")
+        })?;
+        Ok(IndexKeys {
+            named: Some(named),
+            keys: self.keys_of(rows)?,
+        })
+    }
+
+    fn keys_of(
+        &self,
+        rows: Vec<StoredDocument>,
+    ) -> Result<BTreeMap<String, Option<datalib_search_index::IndexKey>>> {
         let uuids: Vec<String> = rows.iter().map(|r| r.document_uuid.clone()).collect();
         let mut places = self.places_of(&uuids)?;
         Ok(rows
@@ -3782,8 +3854,8 @@ mod tests {
             norm(datalib_schema::document_sizes::DDL[0].1),
             norm(
                 "CREATE TABLE IF NOT EXISTS document_sizes (
-                    document_uuid VARCHAR(96) NOT NULL,
-                    text_bytes BIGINT NOT NULL,
+                    document_uuid TEXT NOT NULL,
+                    text_bytes INTEGER NOT NULL,
                     PRIMARY KEY (document_uuid)
                 )"
             )

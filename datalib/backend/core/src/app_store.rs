@@ -85,6 +85,21 @@ impl AppStore {
                 return Err(sqlx::Error::Configuration(refused));
             }
         }
+        // A store whose tables an older build declared in other types
+        // is copied into this build's before anything is created.
+        for (pool, ddl, shape) in [
+            (
+                &disk_stats_pool,
+                DISK_STATS_DDL,
+                shape_of(DISK_STATS_DDL, DISK_STATS_INDEXES),
+            ),
+            (&remote_media_pool, REMOTE_MEDIA_DDL, remote_media_shape()),
+        ] {
+            let recorded = datalib_store_meta::read(pool).await.map_err(internal)?;
+            if recorded.is_some_and(|m| m.schema_hash != shape.tables) {
+                copy_into_declared(pool, ddl).await.map_err(internal)?;
+            }
+        }
         let store = Self {
             disk_stats_pool,
             remote_media_pool,
@@ -163,6 +178,29 @@ impl AppStore {
         }
         Ok(())
     }
+}
+
+/// Copies every table of `ddl` the store holds into the shape `ddl`
+/// declares; its indexes are created again with the tables.
+async fn copy_into_declared(
+    pool: &SqlitePool,
+    ddl: &[(&'static str, &'static str)],
+) -> anyhow::Result<()> {
+    let mut conn = pool.acquire().await?;
+    for (table, create_sql) in ddl {
+        let held: i64 = sql!(
+            "core.count_tables_named",
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?"
+        )
+        .query_scalar()
+        .bind(*table)
+        .fetch_one(&mut *conn)
+        .await?;
+        if held > 0 {
+            datalib_store_meta::retype::copy_into_declared(&mut conn, create_sql, table).await?;
+        }
+    }
+    Ok(())
 }
 
 #[async_trait]
@@ -569,6 +607,54 @@ mod tests {
         assert_eq!(back.len(), 2);
         assert_eq!(back[0].available_bytes, 40);
         assert_eq!(back[1].measured_at_utc, "2026-10-10T17:00:00.000000Z");
+    }
+
+    /// A disk-stats store an older build made, its columns declared in
+    /// other types, is copied into this build's at open and keeps its rows.
+    #[tokio::test]
+    async fn a_store_with_other_declared_types_is_copied_and_keeps_its_rows() {
+        let td = tempfile::tempdir().unwrap();
+        let path = crate::layout::disk_stats_db(td.path());
+        {
+            let store = AppStore::open(td.path()).await.unwrap();
+            store
+                .record_disk_usage(&[sample(ROOT_PATH, "2026-09-02T10:00:00-07:00", 100)])
+                .await
+                .unwrap();
+            store.disk_stats_pool.close().await;
+            store.remote_media_pool.close().await;
+        }
+        let pool = open_plain_pool(&path).await.unwrap();
+        let (_, ddl) = app_schema::disk_usage::DDL[0];
+        let older = ddl.replace(" TEXT", " VARCHAR(255)");
+        assert_ne!(older, ddl);
+        for stmt in [
+            "ALTER TABLE disk_usage RENAME TO disk_usage_was".to_string(),
+            older,
+            "INSERT INTO disk_usage SELECT * FROM disk_usage_was".to_string(),
+            "DROP TABLE disk_usage_was".to_string(),
+            "UPDATE _datalib_meta SET value = 'older' WHERE key = 'schema_hash'".to_string(),
+        ] {
+            Sql::dynamic(datalib_sql::test_sql_id!(), stmt)
+                .query()
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        pool.close().await;
+
+        let store = AppStore::open(td.path()).await.unwrap();
+        assert_eq!(store.recent_disk_usage(10).await.unwrap().len(), 1);
+        let types: Vec<String> =
+            datalib_sql::test_sql!("SELECT DISTINCT type FROM pragma_table_info('disk_usage')")
+                .query_scalar()
+                .fetch_all(&store.disk_stats_pool)
+                .await
+                .unwrap();
+        assert!(
+            types.iter().all(|t| t == "TEXT" || t == "INTEGER"),
+            "{types:?}"
+        );
     }
 
     /// The disk-usage timeseries round-trips, and — the part worth

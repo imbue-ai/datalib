@@ -555,7 +555,30 @@ What that means here:
   viewer) find the folded commit by that tree
   (`doltlite_raw::open_reader_at_cursor`).
 
-## Schema self-healing: additive changes land, anything else refuses
+## Rules every store keeps, and what enforces each
+
+`tests/fixtures/check_store_shapes.py` reads every store the TNG
+library's build makes (raw, render, index, blob and app stores) and
+fails `//tests/fixtures:ingested_tng` naming each table that breaks one
+of these rules. The tables a mirror copies from upstream
+(`etl/sqlite_mirror/`) keep upstream's declarations and are left out,
+and so are FTS5's virtual tables and the tables it makes for itself.
+
+| rule | what else enforces it |
+|---|---|
+| a column is declared `TEXT`, `INTEGER`, `REAL` or `BLOB` | the table derives refuse another type at compile time |
+| `payload` and `volatile_payload` are `BLOB` and hold JSONB | the derives declare them; the writers bind `jsonb(?)` |
+| a kept listing is `listed_<things>`: `id`, then `version`, upstream's own text for the version, then what a fetch needs | `datalib_etl_web::listing_ddl!` makes every one |
+| a listing read whole is `<things>_listings`, keyed by `id` | — |
+| a record whose table has a sidecar has a sidecar row, but a remote-media reference nobody let load | every fetch writes one: `record_object_attempt`, `owed::hold` |
+| a read mark is `read_through` or `read`, never both or neither | `read_marks`' `CHECK` |
+| a byte count is `<what>_bytes` (`size_bytes` for the record's own); a count of time units ends `_ms` or `_s` and is `INTEGER`; no column ends `_ts`; a `*_uuid` column holds uuids | — |
+
+A table a rung renames takes its sidecar and its problems' keys with it:
+`doltlite_raw::rename_record_table`. `check_store_shapes_test` makes a
+small store breaking each rule and checks the rule still fires.
+
+## Schema self-healing: additive changes and value-preserving retypes land, anything else refuses
 
 `open` plans every declared table against the file before it touches
 anything (`plan_table_schema`), then applies the plans, then the indexes.
@@ -571,7 +594,20 @@ generated — not on its column names.
   `NOT NULL` without a default, no STORED generated column; a VIRTUAL
   generated column is fine): added, with the clause verbatim from the
   DDL. Rows and cursors are kept.
-- **Anything else** — a column removed, renamed or retyped, a key or a
+- **A retype that changes no value** — every stored column is still
+  declared, and each one whose type differs moves to a type with the
+  same SQLite affinity (`VARCHAR(255)` → `TEXT`, `INT` → `INTEGER`) or
+  to `BLOB`, which stores every value as it is; any declared column the
+  file lacks could have been added: the table is copied into the
+  declared DDL (`datalib_store_meta::retype::copy_into_declared`:
+  rename it aside, create it, `INSERT … SELECT` every column, drop the
+  old one). Doltlite's diff follows the copy, so the commit shows no
+  changed rows, and `sqlite_master` then holds the declared DDL. Rows
+  and cursors are kept. A retype that would convert a value
+  (`INTEGER` → `TEXT`) is not one of these: it is a rung that calls the
+  same copy, as GitHub's rung 5 does.
+- **Anything else** — a column removed or renamed, a retype that
+  converts values, a key or a
   `NOT NULL` changed: the open **refuses** (`SchemaBreak`, naming every
   such table and what differs) and the file is exactly as it was. A raw
   store's rows may be the only copy — an export whose source is gone, a
@@ -651,10 +687,13 @@ migrated by the framework's ladder, `doltlite_raw::SHARED_LADDER`,
 counted by `_datalib_meta.shared_schema_version`. Every store
 `doltlite_raw` opens runs that ladder's rungs from the version it
 records to the top, before its owner's ladder, each rung committed as
-`migrate shared v<n>: <name>`. A rung checks the shape it changes,
+`migrate shared v<n>: <name>`. A curated store (`open_curated`) holds
+none of those tables: it never climbs the shared ladder and records 0. A rung checks the shape it changes,
 since a store may not hold the table; a new store is created at the
 top. Its first rung renamed `problems.last_seen_at_utc` to
-`changed_at_utc`. The test is the owner ladder's shape, once per kind
+`changed_at_utc`; its sixth gave `read_marks` the CHECK that a mark is
+`read_through` or `read`, by copying the table
+(`copy_into_declared`). The test is the owner ladder's shape, once per kind
 of store (`the_shared_ladder_carries_problems_across_its_rename`).
 
 **A rung that moves a record** to another table or key moves its
@@ -786,10 +825,16 @@ planner still searches the column's index. Checked with `EXPLAIN QUERY
 PLAN` on doltlite: the plan is the same as for a literal `IN` list, with
 or without `ANALYZE`.
 
+A pair of columns matches a set of pairs the same way, an array of
+two-element arrays: `(input_table, input_id) IN (SELECT value ->> 0,
+value ->> 1 FROM json_each(?))`. A fixed set of two is no exception
+(`severity IN (SELECT value FROM json_each(?))`), so there is one way to
+write it and one rule to check: `sql_scans_test` refuses any statement the
+fixture sync runs whose `IN (…)` holds more than one `?`.
+
 A `?` run is still right for a multi-row `VALUES`, sized from `chunk.len()`
-in a `.chunks(SQL_CHUNK)` loop (`push_placeholders`). The older chunked
-`IN` lists work the same way. `lint_repo.py` check 16 refuses a `?` run
-sized by anything other than `chunk.len()`. A helper that takes a slice
+in a `.chunks(SQL_CHUNK)` loop (`push_placeholders`). `lint_repo.py`
+check 16 refuses a `?` run sized by anything other than `chunk.len()`. A helper that takes a slice
 and trusts its callers to chunk it counts as unsized, because nothing
 checks that they do.
 
@@ -993,12 +1038,14 @@ into place and deletes the old store. A crash part-way leaves the old
 store whole and the next open starts over.
 
 **A render opens the CAS through `open_cas_for_render`**, never by
-testing for `blobs.sqlite` itself. Until it is converted, that reads an
-older build's `blobs.doltlite_db` in place, read-only: a render may not
-write the raw directory. `datalib-http` reads only the plain file, but
-each start of the loop converts every source's CAS before any render
-runs, since an ingest's `--prepare` opens its raw store and its CAS
-with it when the store is older than this build.
+testing for `blobs.sqlite` itself. Each start of the loop converts every
+source's CAS before any render runs, since an ingest's `--prepare`
+opens its raw store and its CAS with it when the store is older than
+this build or a `blobs.doltlite_db` is beside it; a render that still
+finds one refuses it, naming `--prepare`, rather than reading rows in
+an older shape. The same open runs the CAS's one-time passes, counted
+in its `user_version` (`blob_cas::PASSES_RUN`): pass 1 re-derived each
+blob's type from its bytes, pass 2 renamed `byte_len` to `size_bytes`.
 
 **A page names one payload one way, chosen by its content hash**
 (`BlobBundle::filename_for`). A blob's name has a content-addressed stem

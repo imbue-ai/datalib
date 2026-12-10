@@ -124,7 +124,8 @@ impl RawDb {
                 .await
                 .context("delete a note or an image")?;
         }
-        datalib_etl::prune::delete_record_problems_in_tx(&mut tx, MARKDOWN_FILES, rel).await?;
+        datalib_etl::download_problems::delete_record_problems(&mut tx, MARKDOWN_FILES, &[rel])
+            .await?;
         file_checkpoint::delete_file_stamp(&mut tx, scope, rel).await?;
         tx.commit().await.context("commit delete tx")?;
         Ok(())
@@ -222,7 +223,7 @@ impl RawDb {
         let rows = match only {
             None => sql!(
                 "markdown.list_notes",
-                "SELECT id, blake3, size, modified_at, text FROM markdown_files ORDER BY id"
+                "SELECT id, blake3, size_bytes, modified_at, text FROM markdown_files ORDER BY id"
             )
             .query()
             .fetch_all(self.pool())
@@ -233,7 +234,7 @@ impl RawDb {
                 ids.sort();
                 sql!(
                     "markdown.list_notes_named",
-                    "SELECT id, blake3, size, modified_at, text FROM markdown_files
+                    "SELECT id, blake3, size_bytes, modified_at, text FROM markdown_files
                       WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id"
                 )
                 .query()
@@ -248,7 +249,7 @@ impl RawDb {
             .map(|r| MarkdownFileRow {
                 id: r.get("id"),
                 blake3: r.get("blake3"),
-                size: r.get("size"),
+                size_bytes: r.get("size_bytes"),
                 modified_at: r.get("modified_at"),
                 text: r.get("text"),
             })

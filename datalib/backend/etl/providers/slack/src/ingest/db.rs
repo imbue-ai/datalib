@@ -573,7 +573,7 @@ impl RawDb {
             let row: Option<(String, Option<String>)> = sql!(
                 "slack.read_latest_reply_of_root",
                 "SELECT id, json_extract(payload, '$.latest_reply') FROM messages \
-                 WHERE id = ? AND is_thread_root = 1"
+                 WHERE id = ? AND is_top_level = 1"
             )
             .query_as()
             .bind(key)
@@ -599,7 +599,7 @@ impl RawDb {
             "SELECT id, json_extract(payload, '$.latest_reply'), \
                     json_extract(payload, '$.reply_count') \
              FROM messages INDEXED BY messages_by_channel_ts \
-             WHERE channel_id = ? AND is_thread_root = 1 \
+             WHERE channel_id = ? AND is_top_level = 1 \
                AND (json_extract(payload, '$.reply_count') > 0 \
                     OR EXISTS (SELECT 1 FROM threads_bookkeeping b WHERE b.id = messages.id)) \
              ORDER BY ts"
@@ -650,10 +650,7 @@ impl RawDb {
             let gone = datalib_etl::prune::prune_scope_in_tx(
                 tx,
                 MessageRow::TABLE,
-                Scope::by(
-                    MESSAGES_BY_THREAD,
-                    &[("thread_root_uuid", f.listed.key.as_str())],
-                ),
+                Scope::by(MESSAGES_BY_THREAD, &[("thread_key", f.listed.key.as_str())]),
                 &returned,
             )
             .await?;
@@ -706,7 +703,7 @@ impl RawDb {
     pub async fn load_messages(&self) -> Result<Vec<LoadedMessage>> {
         let rows = sql!(
             "slack.load_messages",
-            "SELECT id, team_id, channel_id, ts, thread_ts, is_thread_root, user_id,
+            "SELECT id, team_id, channel_id, ts, thread_ts, is_top_level, user_id,
                     json(payload) AS payload
              FROM messages
              WHERE payload IS NOT NULL
@@ -725,14 +722,14 @@ impl RawDb {
             let Ok(payload) = serde_json::from_str::<Value>(&payload_str) else {
                 continue;
             };
-            let is_root_int: Option<i64> = r.try_get("is_thread_root").unwrap_or(None);
+            let is_root_int: Option<i64> = r.try_get("is_top_level").unwrap_or(None);
             out.push(LoadedMessage {
                 id: r.try_get("id").unwrap_or_default(),
                 team_id: r.try_get("team_id").unwrap_or_default(),
                 channel_id: r.try_get("channel_id").unwrap_or_default(),
                 ts: r.try_get("ts").unwrap_or_default(),
                 thread_ts: r.try_get::<Option<String>, _>("thread_ts").unwrap_or(None),
-                is_thread_root: is_root_int.unwrap_or(0) != 0,
+                is_top_level: is_root_int.unwrap_or(0) != 0,
                 user_id: r.try_get::<Option<String>, _>("user_id").unwrap_or(None),
                 payload,
             });
@@ -1080,7 +1077,7 @@ impl RawDb {
     ) -> Result<Vec<(String, Listed)>> {
         let mut ts_of: HashMap<String, &str> = HashMap::new();
         for m in rows {
-            let message_uuid = slack_message_key(&m.team_id, &m.channel_id, &m.ts);
+            let message_key = slack_message_key(&m.team_id, &m.channel_id, &m.ts);
             let files = m.payload.get("files").and_then(Value::as_array);
             for file_id in files
                 .into_iter()
@@ -1088,7 +1085,7 @@ impl RawDb {
                 .filter_map(super::api::served_file_id)
             {
                 ts_of.insert(
-                    SlackAttachmentRow::pk_recipe(&message_uuid, file_id),
+                    SlackAttachmentRow::pk_recipe(&message_key, file_id),
                     m.ts.as_str(),
                 );
             }
@@ -1124,39 +1121,29 @@ impl RawDb {
         conn: &mut SqliteConnection,
         keys: &[&str],
     ) -> Result<Vec<OwedFile>> {
-        let mut out = Vec::with_capacity(keys.len());
-        for chunk in keys.chunks(datalib_etl::bulk::SQL_CHUNK) {
-            // Audited: the placeholders are one `?` per key, every key
-            // bound.
-            let sql = Sql::dynamic(
-                sql_id!("slack.read_file_objects_of_attachments"),
-                format!(
-                    "SELECT a.id, a.owner_id, json(f.value) AS file \
-                 FROM slack_attachments a \
-                 JOIN messages m ON m.id = a.owner_id \
-                 JOIN json_each(m.payload, '$.files') f \
-                   ON json_extract(f.value, '$.id') = a.name \
-                 WHERE a.id IN ({}) ORDER BY a.id",
-                    vec!["?"; chunk.len()].join(",")
-                ),
-            );
-            let mut q = sql.query_as::<(String, String, String)>();
-            for key in chunk {
-                q = q.bind(*key);
-            }
-            let rows = q
-                .fetch_all(&mut *conn)
-                .await
-                .context("read the file objects of a batch")?;
-            for (key, message_uuid, file) in rows {
-                out.push(OwedFile {
+        let rows = sql!(
+            "slack.read_file_objects_of_attachments",
+            "SELECT a.id, a.owner_id, json(f.value) AS file \
+             FROM slack_attachments a \
+             JOIN messages m ON m.id = a.owner_id \
+             JOIN json_each(m.payload, '$.files') f \
+               ON json_extract(f.value, '$.id') = a.name \
+             WHERE a.id IN (SELECT value FROM json_each(?)) ORDER BY a.id"
+        )
+        .query_as::<(String, String, String)>()
+        .bind(serde_json::to_string(keys)?)
+        .fetch_all(&mut *conn)
+        .await
+        .context("read the file objects of a batch")?;
+        rows.into_iter()
+            .map(|(key, message_key, file)| {
+                Ok(OwedFile {
                     key,
-                    message_uuid,
+                    message_key,
                     file: serde_json::from_str(&file)?,
-                });
-            }
-        }
-        Ok(out)
+                })
+            })
+            .collect()
     }
 }
 
@@ -1216,7 +1203,7 @@ pub struct Thread {
 pub struct OwedFile {
     /// The edge's key.
     pub key: String,
-    pub message_uuid: String,
+    pub message_key: String,
     pub file: Value,
 }
 
@@ -1306,17 +1293,13 @@ fn prepare(inputs: &[MessageInput]) -> Result<Vec<Prepared<'_>>> {
                     channel_id: m.channel_id.clone(),
                     ts: m.ts.clone(),
                     thread_ts: m.thread_ts.clone(),
-                    thread_root_uuid: slack_thread_key(
-                        &m.team_id,
-                        &m.channel_id,
-                        effective_thread_ts,
-                    ),
-                    is_thread_root: m.is_thread_root as i64,
+                    thread_key: slack_thread_key(&m.team_id, &m.channel_id, effective_thread_ts),
+                    is_top_level: m.is_top_level as i64,
                     user_id: m.user_id.clone(),
                 },
                 payload: &m.payload,
                 volatile,
-                read_mark: read_mark.filter(|_| m.is_thread_root),
+                read_mark: read_mark.filter(|_| m.is_top_level),
             })
         })
         .collect()
@@ -1341,7 +1324,7 @@ async fn write_messages(
         .iter()
         .filter_map(|p| {
             let mark = p.read_mark.as_ref()?;
-            Some(ReadMarkRow::through(&p.row.thread_root_uuid, mark))
+            Some(ReadMarkRow::through(&p.row.thread_key, mark))
         })
         .collect();
     bulk_upsert_in_tx(tx, &rows, now).await?;
@@ -1349,14 +1332,14 @@ async fn write_messages(
     read_marks::write(tx, &marks).await?;
     list_authors(tx, page).await?;
     for p in page {
-        let message_uuid = &p.row.id_and_payload.id;
+        let message_key = &p.row.id_and_payload.id;
         let files = p.payload.get("files").and_then(Value::as_array);
         for file_id in files
             .into_iter()
             .flatten()
             .filter_map(super::api::served_file_id)
         {
-            let id = SlackAttachmentRow::pk_recipe(message_uuid, file_id);
+            let id = SlackAttachmentRow::pk_recipe(message_key, file_id);
             sql!(
                 "slack.insert_attachment_edge",
                 "INSERT INTO slack_attachments (id, owner_id, name) VALUES (?, ?, ?) \
@@ -1364,7 +1347,7 @@ async fn write_messages(
             )
             .query()
             .bind(&id)
-            .bind(message_uuid)
+            .bind(message_key)
             .bind(file_id)
             .execute(&mut **tx)
             .await
@@ -1435,8 +1418,8 @@ async fn prune_enumerated(
 ) -> Result<usize> {
     let top_level: Vec<(String, String)> = sql!(
         "slack.list_roots_in_stretch",
-        "SELECT ts, thread_root_uuid FROM messages \
-         WHERE channel_id = ? AND ts >= ? AND (ts < ? OR (? AND ts = ?)) AND is_thread_root = 1"
+        "SELECT ts, thread_key FROM messages \
+         WHERE channel_id = ? AND ts >= ? AND (ts < ? OR (? AND ts = ?)) AND is_top_level = 1"
     )
     .query_as()
     .bind(channel_id)
@@ -1456,7 +1439,7 @@ async fn prune_enumerated(
     let mut gone = 0;
     let none = HashSet::new();
     for thread in &gone_threads {
-        let scope = [("thread_root_uuid", thread.as_str())];
+        let scope = [("thread_key", thread.as_str())];
         let messages = datalib_etl::prune::prune_scope_in_tx(
             tx,
             MessageRow::TABLE,
@@ -1548,7 +1531,7 @@ pub struct MessageInput {
     pub channel_id: String,
     pub ts: String,
     pub thread_ts: Option<String>,
-    pub is_thread_root: bool,
+    pub is_top_level: bool,
     pub user_id: Option<String>,
     /// Raw Slack message JSON, byte-for-byte.
     pub payload: Value,
@@ -1563,7 +1546,7 @@ pub struct LoadedMessage {
     pub channel_id: String,
     pub ts: String,
     pub thread_ts: Option<String>,
-    pub is_thread_root: bool,
+    pub is_top_level: bool,
     pub user_id: Option<String>,
     pub payload: Value,
 }
@@ -1635,7 +1618,7 @@ mod tests {
                 channel_id: "C1".into(),
                 ts: "1700000000.000100".into(),
                 thread_ts: None,
-                is_thread_root: true,
+                is_top_level: true,
                 user_id: Some("U1".into()),
                 payload: json!({"ts": "1700000000.000100", "text": "make it so"}),
             }],
@@ -1711,7 +1694,7 @@ mod tests {
             channel_id: "C1".into(),
             ts: "1700000000.000100".into(),
             thread_ts: None,
-            is_thread_root: true,
+            is_top_level: true,
             user_id: Some("U1".into()),
             payload: json!({"ts": "1700000000.000100", "text": "hi", "user": "U1"}),
         };
@@ -1866,7 +1849,7 @@ mod tests {
             channel_id: "C1".into(),
             ts: ts.into(),
             thread_ts: Some(ts.into()),
-            is_thread_root: true,
+            is_top_level: true,
             user_id: None,
             payload,
         }
@@ -2101,7 +2084,7 @@ mod tests {
             channel_id: "C1".into(),
             ts: ts.into(),
             thread_ts: None,
-            is_thread_root: true,
+            is_top_level: true,
             user_id: None,
             payload: json!({"ts": ts, "files": [file]}),
         }
@@ -2130,7 +2113,7 @@ mod tests {
             objects,
             [OwedFile {
                 key: "T1#C1#1.0#F1".into(),
-                message_uuid: "T1#C1#1.0".into(),
+                message_key: "T1#C1#1.0".into(),
                 file: log,
             }]
         );

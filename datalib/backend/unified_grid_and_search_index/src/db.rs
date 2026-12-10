@@ -316,7 +316,8 @@ fn text_clause<C>(set: &str, pk: &str, term: &FilterTerm<C>) -> (String, Vec<Str
              WHERE search_fts MATCH ? AND s.uuid IS NOT NULL \
              UNION SELECT d.document_uuid FROM search_fts f \
              JOIN search_sections s ON s.section_id = f.rowid \
-             JOIN search_documents d ON d.doc_id = s.doc_id WHERE search_fts MATCH ?)"
+             JOIN search_nodes n ON n.node_id = s.node_id \
+             JOIN search_documents d ON d.doc_id = n.doc_id WHERE search_fts MATCH ?)"
         ),
         vec![phrase.clone(), phrase],
     )
@@ -623,7 +624,7 @@ mod tests {
         pub struct Entry {
             #[col(sql = "INTEGER")]
             pub seq: i64,
-            #[col(sql = "VARCHAR(32)", search = "who", alias = "officer", like)]
+            #[col(sql = "TEXT", search = "who", alias = "officer", like)]
             pub author: Option<String>,
             #[col(sql = "TEXT", like)]
             pub body: String,

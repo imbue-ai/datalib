@@ -2,7 +2,7 @@
 // table's schema, and its DDL and column list are derived from it
 // (`etl/macros/README.md` § "PortableTable").
 
-use datalib_contacts::DecidedHow;
+use datalib_decided_how::DecidedHow;
 use datalib_etl_macros::PortableTable;
 
 use crate::{AnnotationKind, Role};
@@ -93,8 +93,8 @@ pub mod once {
     use super::*;
 
     /// What the app did once, when it first opened its store, so it never
-    /// does it again: copy the contacts app's labels (at the commit
-    /// named), make the label *Bookmarks*.
+    /// does it again: make the label *Bookmarks*. An older build also
+    /// copied the contacts app's labels once, at the commit named.
     #[derive(Debug, Clone, PartialEq, Eq, PortableTable)]
     #[portable_table(table = "once", primary_key = "what")]
     pub struct OnceRow {

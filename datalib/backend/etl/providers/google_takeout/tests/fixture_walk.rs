@@ -142,7 +142,7 @@ async fn youtube_watch_history_parses_cells_and_timestamps() {
             .unwrap();
     assert_eq!(count, 3);
     let when: Option<String> =
-        test_sql!("SELECT when_ts FROM youtube_watch_history WHERE video_id = 'trekS01E01'")
+        test_sql!("SELECT occurred_at FROM youtube_watch_history WHERE video_id = 'trekS01E01'")
             .query_scalar()
             .fetch_one(db.pool())
             .await
@@ -169,7 +169,7 @@ async fn a_multibyte_char_before_the_timestamp_lands_with_it() {
     let (_work, _summary, db_path) = run_all().await;
     let db = RawDb::open(&db_path).await.unwrap();
     let when: Option<String> =
-        test_sql!("SELECT when_ts FROM youtube_watch_history WHERE video_id = 'trekS04E02'")
+        test_sql!("SELECT occurred_at FROM youtube_watch_history WHERE video_id = 'trekS04E02'")
             .query_scalar()
             .fetch_one(db.pool())
             .await
@@ -393,7 +393,7 @@ async fn gemini_apps_splits_each_cell_into_prompt_and_response() {
     by_prompt("How does a warp coil work?");
 
     let when_count: i64 =
-        test_sql!("SELECT count(*) FROM gemini_activity WHERE when_ts IS NOT NULL")
+        test_sql!("SELECT count(*) FROM gemini_activity WHERE occurred_at IS NOT NULL")
             .query_scalar()
             .fetch_one(db.pool())
             .await
@@ -862,7 +862,7 @@ async fn play_books_land_a_row_per_entry() {
     assert_eq!(note["section"], "My notes");
     let db = RawDb::open(&e.db_path).await.unwrap();
     let when: Vec<Option<String>> =
-        test_sql!("SELECT when_ts FROM play_books_annotations ORDER BY when_ts")
+        test_sql!("SELECT occurred_at FROM play_books_annotations ORDER BY occurred_at")
             .query_scalar()
             .fetch_all(db.pool())
             .await
@@ -1669,7 +1669,7 @@ async fn rung_1_reads_the_feeds_whose_reader_changed_again() {
     e.sync().await;
     assert_eq!(
         e.schema_version().await,
-        "6",
+        "7",
         "a new store starts at the top"
     );
     assert_eq!(e.sync().await.gemini_activity, 0, "nothing changed");
@@ -1679,7 +1679,7 @@ async fn rung_1_reads_the_feeds_whose_reader_changed_again() {
     ))
     .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "6");
+    assert_eq!(e.schema_version().await, "7");
     assert_eq!(
         (
             s.maps_photos,
@@ -1708,7 +1708,7 @@ async fn rung_2_reads_the_feeds_with_zoned_timestamps_again() {
     ))
     .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "6");
+    assert_eq!(e.schema_version().await, "7");
     assert_eq!(
         (s.youtube_watch_history, s.gemini_activity, s.chat_messages),
         (3, 3, (DM_MESSAGES + SPACE_MESSAGES) as usize),
@@ -1738,7 +1738,7 @@ async fn rung_3_reads_the_chat_files_again() {
     ))
     .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "6");
+    assert_eq!(e.schema_version().await, "7");
     assert_eq!(
         s.chat_messages,
         (DM_MESSAGES + SPACE_MESSAGES) as usize,
@@ -1762,7 +1762,7 @@ async fn rung_4_reads_the_voice_files_again() {
     ))
     .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "6");
+    assert_eq!(e.schema_version().await, "7");
     assert!(s.voice_messages > 0, "{s:?}");
     assert_eq!(
         (s.chat_messages, s.gemini_activity, s.maps_photos),
@@ -1801,7 +1801,7 @@ async fn rung_5_rekeys_the_voice_records_by_reading_their_files_again() {
     ))
     .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "6");
+    assert_eq!(e.schema_version().await, "7");
     assert!(s.voice_messages > 0, "{s:?}");
     assert_eq!(
         (s.chat_messages, s.gemini_activity, s.maps_photos),
@@ -1809,6 +1809,52 @@ async fn rung_5_rekeys_the_voice_records_by_reading_their_files_again() {
         "a feed whose reader did not change is not read again: {s:?}"
     );
     assert_eq!(ids().await, fresh, "every record under this build's id");
+}
+
+/// Rung 7 renames `when_ts` to `occurred_at`, and writes a Maps photo's
+/// Unix seconds, which an older build stored as the export wrote them, as
+/// the RFC 9557 time the ingest writes now.
+#[tokio::test(flavor = "multi_thread")]
+async fn rung_7_names_a_records_time_occurred_at_and_writes_a_maps_photos_as_rfc_9557() {
+    let e = Export::new();
+    e.sync().await;
+    let db_path = e.db_path.clone();
+    let times = |column: &'static str| {
+        let db_path = db_path.clone();
+        async move {
+            let db = RawDb::open(&db_path).await.unwrap();
+            let sql = Sql::dynamic(
+                test_sql_id!(),
+                format!("SELECT {column} FROM maps_photos ORDER BY id"),
+            );
+            let times: Vec<Option<String>> = sql.query_scalar().fetch_all(db.pool()).await.unwrap();
+            db.close().await;
+            times
+        }
+    };
+    let fresh = times("occurred_at").await;
+    assert!(
+        fresh.iter().flatten().all(|t| t.ends_with('Z')),
+        "the ingest writes RFC 9557: {fresh:?}"
+    );
+    assert!(
+        fresh.iter().any(Option::is_some),
+        "the fixture has a dated photo"
+    );
+    let db = RawDb::open(&e.db_path).await.unwrap();
+    for sql in [
+        test_sql!("ALTER TABLE maps_photos RENAME COLUMN occurred_at TO when_ts"),
+        test_sql!("ALTER TABLE chat_messages RENAME COLUMN occurred_at TO when_ts"),
+        test_sql!("UPDATE maps_photos SET when_ts = CAST(unixepoch(when_ts) AS TEXT)"),
+        test_sql!("UPDATE _datalib_meta SET value = '6' WHERE key = 'schema_version'"),
+    ] {
+        sql.query().execute(db.pool()).await.unwrap();
+    }
+    db.commit_all("an older build").await.unwrap();
+    db.close().await;
+
+    assert_eq!(e.schema_version().await, "7");
+    assert_eq!(times("occurred_at").await, fresh);
 }
 
 /// Google names some calls `<who> - <stamp>.html`, with no type, and cuts
@@ -1876,7 +1922,7 @@ impl Export {
         // `table` is a literal at every callsite.
         let n = Sql::dynamic(
             test_sql_id!(),
-            format!("SELECT count(*) FROM {table} WHERE when_ts LIKE '%+02:00'"),
+            format!("SELECT count(*) FROM {table} WHERE occurred_at LIKE '%+02:00'"),
         )
         .query_scalar()
         .fetch_one(db.pool())
@@ -2321,7 +2367,7 @@ async fn rung_6_keys_attachments_by_owner_and_maps_media_by_file() {
                  CHECK(blake3 IS NULL OR length(blake3) = 64))",
                 "CREATE INDEX gemini_attachments_by_filename ON gemini_attachments(filename, blake3)",
                 "CREATE TABLE maps_photos( id TEXT PRIMARY KEY, payload TEXT NULL, \
-                 when_ts TEXT NULL, blake3 TEXT NULL)",
+                 occurred_at TEXT NULL, blake3 TEXT NULL)",
                 &datalib_etl::doltlite_raw::bookkeeping_ddl_for("chat_attachments"),
                 &datalib_etl::doltlite_raw::bookkeeping_ddl_for("maps_photos"),
             ],
@@ -2438,7 +2484,7 @@ async fn rung_6_keys_attachments_by_owner_and_maps_media_by_file() {
             "SELECT c.name FROM pragma_table_info('maps_photos') c ORDER BY c.cid"
         ))
         .await,
-        ["id", "payload", "when_ts"],
+        ["id", "payload", "occurred_at"],
         "the hash is the edge's alone"
     );
     db.close().await;

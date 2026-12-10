@@ -16,14 +16,14 @@ use serde::{Deserialize, Serialize};
 )]
 #[portable_table(table = "sections", primary_key = "document_uuid, seq")]
 pub struct SectionRow {
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub document_uuid: String,
     /// Its place in the document, from 0.
     #[col(sql = "INTEGER")]
     pub seq: i64,
     /// The item it is, its `data-section-uuid`; null for a piece that is
     /// no item's.
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub uuid: Option<String>,
     #[col(sql = "TEXT")]
     pub text: String,

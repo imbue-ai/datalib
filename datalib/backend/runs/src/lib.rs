@@ -117,7 +117,7 @@ impl Default for Retention {
 /// gets the rungs above it in `store.rs`'s `UPGRADES` applied in order,
 /// in place; one at a version with no rung, newer ones included, is
 /// emptied and remade.
-pub const SCHEMA_VERSION: i32 = 17;
+pub const SCHEMA_VERSION: i32 = 18;
 
 /// The indexes, beside the tables' own DDL. `log.seq` is the rowid, so
 /// a reader tailing "everything after N" needs no timestamp arithmetic;

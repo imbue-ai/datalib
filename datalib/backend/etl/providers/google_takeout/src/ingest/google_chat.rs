@@ -448,7 +448,7 @@ fn build_message_row(group_id: &str, msg: &Value) -> Option<ChatMessageRow> {
         .and_then(|v| v.as_str())
         .map(str::to_string);
     let when_str = msg.get("created_date").and_then(|v| v.as_str());
-    let when_ts = when_str.and_then(time_parser::parse_chat_long_form);
+    let occurred_at = when_str.and_then(time_parser::parse_chat_long_form);
     let payload = serde_json::to_string(msg).ok()?;
     Some(ChatMessageRow {
         id_and_payload: WirePayload {
@@ -457,7 +457,7 @@ fn build_message_row(group_id: &str, msg: &Value) -> Option<ChatMessageRow> {
         },
         group_id: group_id.to_string(),
         sender_email,
-        when_ts,
+        occurred_at,
     })
 }
 

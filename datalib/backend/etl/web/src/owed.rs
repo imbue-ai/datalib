@@ -48,6 +48,31 @@ impl Listed {
     }
 }
 
+/// The DDL of a listing a provider keeps, `listed_<things>`: a row per
+/// record upstream named, with the columns of a [`Listed`], then any a
+/// fetch needs to find the record (DAV's collection and href). Every
+/// kept listing is made here; `tests/fixtures/check_store_shapes.py`
+/// refuses one that is not this shape.
+#[macro_export]
+macro_rules! listing_ddl {
+    ($table:literal) => {
+        concat!(
+            "CREATE TABLE IF NOT EXISTS ",
+            $table,
+            " (id TEXT PRIMARY KEY, version TEXT NULL)"
+        )
+    };
+    ($table:literal, $columns:literal) => {
+        concat!(
+            "CREATE TABLE IF NOT EXISTS ",
+            $table,
+            " (id TEXT PRIMARY KEY, version TEXT NULL, ",
+            $columns,
+            ")"
+        )
+    };
+}
+
 /// What `table`'s sidecar says of a record: whether a fetch of it ever
 /// landed, and the version the content satisfies.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,33 +126,24 @@ pub async fn held_versions_in<'k>(
     table: &str,
     keys: impl IntoIterator<Item = &'k str>,
 ) -> Result<HashMap<String, Held>> {
-    let keys: Vec<&str> = keys.into_iter().collect();
-    let mut out = HashMap::with_capacity(keys.len());
-    for chunk in keys.chunks(datalib_etl::bulk::SQL_CHUNK) {
-        // Audited: `table` is a provider's `&'static str`; the
-        // placeholders are one `?` per key, every key bound.
-        let sql = Sql::dynamic(
-            sql_id!("etl.web.owed.list_held_versions_of_keys"),
-            format!(
-                "SELECT id, fetched_at_utc IS NOT NULL, held_version \
-             FROM {table}_bookkeeping WHERE id IN ({})",
-                vec!["?"; chunk.len()].join(",")
-            ),
-        );
-        let mut q = sql.query_as::<(String, bool, Option<String>)>();
-        for key in chunk {
-            q = q.bind(*key);
-        }
-        let rows = q
-            .fetch_all(&mut *conn)
-            .await
-            .with_context(|| format!("read what {table} holds"))?;
-        out.extend(
-            rows.into_iter()
-                .map(|(id, fetched, version)| (id, Held { fetched, version })),
-        );
-    }
-    Ok(out)
+    let keys = serde_json::to_string(&keys.into_iter().collect::<Vec<_>>())?;
+    // Audited: `table` is a provider's `&'static str`; the keys are bound.
+    let rows = Sql::dynamic(
+        sql_id!("etl.web.owed.list_held_versions_of_keys"),
+        format!(
+            "SELECT id, fetched_at_utc IS NOT NULL, held_version \
+             FROM {table}_bookkeeping WHERE id IN (SELECT value FROM json_each(?))"
+        ),
+    )
+    .query_as::<(String, bool, Option<String>)>()
+    .bind(keys)
+    .fetch_all(&mut *conn)
+    .await
+    .with_context(|| format!("read what {table} holds"))?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, fetched, version)| (id, Held { fetched, version }))
+        .collect())
 }
 
 /// Record that `table`'s content for `key` now satisfies `version`: in
@@ -180,7 +196,8 @@ pub async fn delete_gone(tx: &mut Transaction<'_, Sqlite>, table: &str, key: &st
         .execute(&mut **tx)
         .await
         .with_context(|| format!("delete {table}={key}"))?;
-    datalib_etl::prune::delete_record_problems_in_tx(tx, table, key).await
+    datalib_etl::download_problems::delete_record_problems(tx, table, &[key]).await?;
+    Ok(())
 }
 
 /// What one fetch of one owed record came to.

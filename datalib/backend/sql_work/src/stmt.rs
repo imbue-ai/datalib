@@ -80,6 +80,13 @@ impl<'cb> Stmt<'cb> {
         u64::try_from(unsafe { ffi::sqlite3_bind_parameter_count(self.raw()) }).unwrap_or(0)
     }
 
+    /// Whether the statement answers rows: a read, or a write with
+    /// `RETURNING`.
+    pub(crate) fn returns_rows(self) -> bool {
+        // Safety: the statement is live.
+        unsafe { ffi::sqlite3_column_count(self.raw()) > 0 }
+    }
+
     pub(crate) fn readonly(self) -> bool {
         // Safety: the statement is live.
         unsafe { ffi::sqlite3_stmt_readonly(self.raw()) != 0 }

@@ -1,6 +1,6 @@
 //! Raw-store schema for the "SMS Backup & Restore" provider.
 
-use datalib_etl::doltlite_raw::{Migration, WirePayload, WirePayloadRow};
+use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
 use datalib_etl::read_marks::ReadMarkRow;
 use datalib_etl_macros::{CasEdgeRow, WirePayloadRow};
 use datalib_sql::{sql, sql_id, Sql};
@@ -46,7 +46,7 @@ pub struct SmsMessageRow {
     /// together.
     pub conversation_key: Option<String>,
     /// RFC3339 (millis) event time, for sorting.
-    pub when_ts: Option<String>,
+    pub occurred_at: Option<String>,
     /// `sms|mms`.
     pub kind: Option<String>,
     /// `inbox|sent` (direction).
@@ -62,7 +62,7 @@ pub struct SmsCallRow {
     /// texts with the same contact share a conversation.
     pub conversation_key: Option<String>,
     /// RFC3339 (millis) event time.
-    pub when_ts: Option<String>,
+    pub occurred_at: Option<String>,
     /// `incoming|outgoing|missed|voicemail|rejected|blocked`.
     pub call_type: Option<String>,
 }
@@ -91,7 +91,31 @@ pub const LADDER: &[Migration] = &[
         name: "every backup is read again: a message's id hashes its text with blake3",
         apply: |conn| Box::pin(read_every_backup_again(conn)),
     },
+    Migration {
+        version: 3,
+        name: "a message's or a call's time is occurred_at",
+        apply: |conn| {
+            Box::pin(async move {
+                for table in ["sms_messages", "sms_calls"] {
+                    dr::rename_columns(conn, table, &[("when_ts", "occurred_at")]).await?;
+                }
+                Ok(())
+            })
+        },
+    },
+    Migration {
+        version: 4,
+        name: "a message the person sent has no read mark",
+        apply: |conn| Box::pin(dr::run_statements(conn, &NO_MARK_ON_SENT)),
+    },
 ];
+
+/// Rung 4.
+const NO_MARK_ON_SENT: [dr::Statement; 1] = [dr::Statement {
+    what: "deleting the read marks of sent messages",
+    sql: "DELETE FROM read_marks \
+          WHERE id IN (SELECT id FROM sms_messages WHERE box_kind = 'sent')",
+}];
 
 /// The store holds what the backups hold and nothing more, so the next
 /// sync reading every file writes each message under its new id and

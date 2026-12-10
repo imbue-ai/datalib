@@ -459,10 +459,9 @@ async fn a_cache_from_before_the_file_moves_every_vector_into_it() {
         }
         assert!(!needs_rewrite(&path).await.unwrap());
         let cache = InferenceCache::open(&path).await.unwrap();
-        assert_eq!(
-            cache.chunked(&model, "mail").await.unwrap().len(),
-            1,
-            "chunks kept"
+        assert!(
+            cache.chunked(&model, "mail").await.unwrap().is_empty(),
+            "its chunks are cut again by node"
         );
         let mut hashes: Vec<String> = vectors.iter().map(|(h, _)| h.clone()).collect();
         hashes.push(h("zeros"));
@@ -542,9 +541,9 @@ async fn with_one_file(path: &Path, rows: &[(&str, &str, Vec<f32>)]) {
 
 /// A cache with one vectors file names it, and every chunk, for the one
 /// model those builds embedded with: every vector reads back as it was,
-/// from a file named for its model, the old name gone; the chunks are
-/// kept with their `doc_id`s; and another model's vector, which their
-/// sweep deleted, is gone. A file left at the new name by an
+/// from a file named for its model, the old name gone; the chunks, filed
+/// by their place in the whole document, are dropped to be cut again by
+/// node; and another model's vector, which their sweep deleted, is gone. A file left at the new name by an
 /// interruption is replaced.
 #[tokio::test]
 async fn a_cache_with_one_file_names_it_for_its_model() {
@@ -608,13 +607,10 @@ async fn a_cache_with_one_file_names_it_for_its_model() {
             cache.missing("another", &[h("same length")]).await.unwrap(),
             [h("same length")]
         );
-        let filed =
-            crate::chunked::read_filed(&mut cache.pool.acquire().await.unwrap(), model, None)
-                .await
-                .unwrap();
-        assert_eq!(filed["d"].1.len(), 1, "{filed:?}");
-        assert_eq!(filed["d"].1[0].hash, "h0");
-        assert!(cache.owed_chunks(model, "mail").await.unwrap().is_empty());
+        assert!(
+            cache.chunked(model, "mail").await.unwrap().is_empty(),
+            "its chunks are cut again by node"
+        );
         cache.close().await;
         crate::Reader::open(&index, &path)
             .await
@@ -789,13 +785,18 @@ fn the_shape_before_images_is_the_one_libraries_hold() {
 }
 
 /// A cache from before images, made as those builds made it, keeps its
-/// chunks and its vectors and gains the image table.
+/// vectors and gains the image table; its chunks, filed by their place in
+/// the whole document, are dropped to be cut again by node.
 #[tokio::test]
-async fn a_cache_from_before_images_keeps_its_chunks_and_gains_the_table() {
+async fn a_cache_from_before_images_keeps_its_vectors_and_gains_the_table() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("cache.sqlite");
     let pool = crate::file::open(&path, &[], WAIT).await.unwrap();
-    let ddl: Vec<&str> = DDL.iter().chain(&crate::chunked::DDL).copied().collect();
+    let ddl: Vec<&str> = DDL
+        .iter()
+        .chain(&crate::chunked::DDL_BEFORE_NODES)
+        .copied()
+        .collect();
     crate::file::keep_in_shape(
         &pool,
         &path,
@@ -806,37 +807,87 @@ async fn a_cache_from_before_images_keeps_its_chunks_and_gains_the_table() {
     )
     .await
     .unwrap();
-    pool.close().await;
-    let cache = InferenceCache::open(&path).await.unwrap();
     let model = crate::model_key();
-    cache.put(&model, &[(h("a"), vec![1.0])]).await.unwrap();
     test_sql!(
         "INSERT INTO search_chunked (doc_id, model, source_id, document_uuid, \
          text_hash_blake3, text_version) VALUES (1, ?, 'mail', 'd', 'h', 1)"
     )
     .query()
     .bind(&model)
-    .execute(&cache.pool)
+    .execute(&pool)
     .await
     .unwrap();
-    // Back to the shape before images, its image table gone, as a build
-    // from before images would leave it.
-    test_sql!("DROP TABLE search_images")
-        .query()
-        .execute(&cache.pool)
+    pool.close().await;
+
+    let cache = InferenceCache::open(&path).await.unwrap();
+    assert!(cache.chunked(&model, "mail").await.unwrap().is_empty());
+    assert!(cache.images(&model, "mail").await.unwrap().is_empty());
+    let meta = datalib_store_meta::read(&cache.pool)
         .await
+        .unwrap()
         .unwrap();
-    let mut conn = cache.pool.acquire().await.unwrap();
-    datalib_store_meta::write_in(&mut conn, StoreKind::InferenceCache, &before_images())
-        .await
-        .unwrap();
-    drop(conn);
+    assert_eq!(meta.shape(), shape());
+    cache.close().await;
+}
+
+/// The indexes a cache from before nodes records, its chunks filed by
+/// their place in the whole document: were this to drift, a library's
+/// cache would lose its pictures too, and every `embed_images` would read
+/// them all again.
+#[test]
+fn the_shape_before_nodes_is_the_one_libraries_hold() {
+    assert_eq!(before_nodes().tables, shape().tables);
+    assert_eq!(
+        before_nodes().indexes.as_deref(),
+        Some("ac647246551c9202ac7b8380f599158a4b2089532500d1d20cd163b62ab675f9")
+    );
+}
+
+/// A cache from before nodes keeps its vectors and its filed pictures;
+/// its chunks are dropped, to be cut again by node.
+#[tokio::test]
+async fn a_cache_from_before_nodes_keeps_its_vectors_and_pictures() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cache.sqlite");
+    let pool = crate::file::open(&path, &[], WAIT).await.unwrap();
+    let ddl: Vec<&str> = DDL
+        .iter()
+        .chain(&crate::chunked::DDL_BEFORE_NODES)
+        .chain(&crate::images::DDL)
+        .copied()
+        .collect();
+    crate::file::keep_in_shape(
+        &pool,
+        &path,
+        StoreKind::InferenceCache,
+        &before_nodes(),
+        &ddl,
+        crate::chunked::TABLES,
+    )
+    .await
+    .unwrap();
+    let model = crate::model_key();
+    for sql in [
+        test_sql!(
+            "INSERT INTO search_chunked (doc_id, model, source_id, document_uuid, \
+             text_hash_blake3, text_version) VALUES (1, ?, 'mail', 'd', 'h', 1)"
+        ),
+        test_sql!(
+            "INSERT INTO search_images (model, source_id, node_uuid, picture, document_uuid, \
+             render, hash, not_embedded) VALUES (?, 'mail', 'n', '', 'd', 'r', 'p', NULL)"
+        ),
+    ] {
+        sql.query().bind(&model).execute(&pool).await.unwrap();
+    }
+    pool.close().await;
+    let cache = InferenceCache::open(&path).await.unwrap();
+    cache.put(&model, &[(h("a"), vec![1.0])]).await.unwrap();
     cache.close().await;
 
     let cache = InferenceCache::open(&path).await.unwrap();
-    assert_eq!(cache.chunked(&model, "mail").await.unwrap().len(), 1);
+    assert!(cache.chunked(&model, "mail").await.unwrap().is_empty());
+    assert_eq!(cache.images(&model, "mail").await.unwrap().len(), 1);
     assert!(cache.missing(&model, &[h("a")]).await.unwrap().is_empty());
-    assert!(cache.images(&model, "mail").await.unwrap().is_empty());
     let meta = datalib_store_meta::read(&cache.pool)
         .await
         .unwrap()

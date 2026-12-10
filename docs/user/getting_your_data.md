@@ -623,7 +623,7 @@ Every way in (CalDAV, `.ics`, Fastmail, Google, Calendly):
 CalDAV servers (iCloud, Nextcloud, and any other):
 
 - **By default every event calendar in your calendar home is mirrored**; a list that holds only tasks is skipped, and so are the scheduling Inbox and Outbox. Calendars shared into another home are reached only if the server lists them in yours. This is Datalib's implementation: it lists the collections of the one `calendar-home-set` the principal names and keeps those whose `supported-calendar-component-set` includes `VEVENT` (or names none).
-- **Tasks, journals and other non-event objects are not stored.** An object with no `VEVENT` that has a `UID` is held at its version with a `no_identity` warning on its `dav_resources:` row, and not asked for again until it changes. This is Datalib's implementation.
+- **Tasks, journals and other non-event objects are not stored.** An object with no `VEVENT` that has a `UID` is held at its version with a `no_identity` warning on its `listed_dav_resources:` row, and not asked for again until it changes. This is Datalib's implementation.
 - **A server without `sync-collection` (RFC 6578) cannot be mirrored unless you set a window.** Without a window the calendar fails with a `listing:calendar <name>` problem; there is no second way to list it. This is Datalib's implementation.
 - **On a very large calendar a first sync can take more than one run.** A run follows at most 50 truncated `sync-collection` replies and then stops; the next run carries on from there. Objects the listing named without their data are fetched 100 at a time, and three failed `multiget` requests in a row leave the rest for the next run. These limits are Datalib's implementation; nothing in the config changes them.
 - **A deletion is applied only once a whole listing finishes.** When a listing stops part way (`listing:calendar <name>`), nothing it did not reach is deleted until a later run carries it to its end, so an event deleted upstream can stay for a run or more. This is deliberate in Datalib's implementation.
@@ -1411,7 +1411,7 @@ From a CardDAV server (`carddav`):
   Nothing changes it.
 - **A card with no `UID` is not copied.** RFC 6350 requires a `UID`, and
   without one the card has no stable key. It is a `no_identity` warning
-  on a `dav_resources:` problem row, and is tried again once the server
+  on a `listed_dav_resources:` problem row, and is tried again once the server
   lists it at a new version. Cause: the vCard format plus Datalib's
   choice not to invent a key for a server's card. Nothing changes it.
 - **Edits and deletions arrive at the next sync, not before.** Each sync
@@ -2205,7 +2205,7 @@ One rendered document per pull request, holding its description, reviews, genera
 
 The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`. `pull_requests` holds one row per pull request. Its comments are in `issue_comments`, `pr_reviews` and `pr_review_comments`, each joined to it on `(repo_full_name, pr_number)`.
 
-To tell "you" from others, use the `account` row. Its payload's `login` is the account that synced, and each comment's `user_login` is its author. A review comment's `pull_request_review_id` and `in_reply_to_id` are integers, but every table's `id` is text. Compare them with a `CAST`, as in the queries in the raw store section.
+To tell "you" from others, use the `account` row. Its payload's `login` is the account that synced, and each comment's `user_login` is its author. A review comment's `pull_request_review_id` and `in_reply_to_id` are text, like every table's `id`, so they compare with it as they are.
 
 ## GitLab
 
@@ -2838,8 +2838,8 @@ table named after it. Things agents get wrong:
   is the export's folder name (`DM <id>`, `Space <id>`), which is
   `chat_groups.id`. The space id is also the first `/`-separated part of
   the message id.
-- **Times.** `when_ts` keeps the offset it was written in; sort with
-  `datetime(when_ts)`. It is NULL where the export's date did not read.
+- **Times.** `occurred_at` keeps the offset it was written in; sort with
+  `datetime(occurred_at)`. It is NULL where the export's date did not read.
 
 ## Google Voice (Takeout)
 
@@ -2992,7 +2992,7 @@ copy without it, and `name` to override what the device says.
 - **The times in the raw store are the monitor's local clock written as
   if it were UTC, not real times.** Cause: the export format: the Pro's
   `Timestamp` column is its local wall clock read as UTC. Datalib keeps
-  it as written in `airvisual_samples.ts_ms` and converts to real time
+  it as written in `airvisual_samples.wall_ms` and converts to real time
   only in the rendered page and the time series. Nothing changes it;
   read real times from the time series, or convert yourself (see
   Reading the copy).
@@ -3054,10 +3054,10 @@ running).
 The raw store is `<data_root>/<group>/ingest/entities.doltlite_db`.
 Readings are in `airvisual_samples`, one row per monitor and logged
 second, a column per measurement; `device_id` is the monitor's serial,
-the same as `airvisual_devices.id`. **`ts_ms` is not a real time**: it
+the same as `airvisual_devices.id`. **`wall_ms` is not a real time**: it
 is the monitor's local clock written as UTC, so
-`datetime(ts_ms / 1000, 'unixepoch')` prints the local time the monitor
-showed, and sorting on `ts_ms` is not time order across a clock change.
+`datetime(wall_ms / 1000, 'unixepoch')` prints the local time the monitor
+showed, and sorting on `wall_ms` is not time order across a clock change.
 For real times use the time series, or subtract the monitor's UTC
 offset for the stretch the row's `source_file` belongs to (a file under
 `archive<N>/` was written before clock change N in
@@ -3507,6 +3507,39 @@ way it does for a PDF. Folders whose names start with a dot
 (`.obsidian`, `.trash`, `.git`) are skipped. Each sync keeps the text
 it read, so the copy holds earlier versions of a note even after the
 file has changed or gone.
+
+### When and where a heading is about
+
+Each heading in a note is a row of its own, and a link to it opens the
+note there. A heading can say when and where it is about, in lines
+written directly under it, before any other text:
+
+```markdown
+#### The Netherfield ball
+date:: 1811-11-26T20:00+00:00
+[Netherfield Park](geo:51.8199,-0.1717)
+
+The ball was a great success…
+```
+
+- `date::` is Dataview's inline field. It takes a day (`1811-11-26`), a
+  day and a time (`1811-11-26T20:00`, or with a space for the `T`), and
+  an offset (`+00:00`, `Z`). A day alone is read as its first moment; a
+  time with no offset as one on an unknown clock. The space after `::`
+  may be left out. Obsidian shows the line as plain text unless the
+  Dataview plugin is installed; Datalib reads it either way.
+- The place is a link to a `geo:` address, latitude then longitude, the
+  way Obsidian's Map View plugin marks a place inside a note. Map View
+  reads such links only in a note whose properties have a `locations:`
+  key.
+
+The row then sorts by that date in the grid and search, beside messages
+and photos from the same moment, and a search for its place by H3 cell
+(`place:` or `near:`, see [searching](searching.md)) finds it as it
+finds a photo. The note's own row keeps no date: a note is dated by
+its headings. The lines stay in the page as written. A `date::` that is no date, or a
+`geo:` link that is not a latitude and a longitude, leaves the row
+undated or unplaced and is reported as a problem on the note.
 
 ### Limitations
 
@@ -4168,8 +4201,8 @@ conversations in `channels`, people in `users`, bots in `bots`.
   `messages.user_id`. A bot posts with a `bot_id` in the payload and
   often no `user_id`: its name is the payload's `username`, else
   `bot_profile.name`, else `bots.name`.
-- **A thread** is `WHERE thread_root_uuid = <root id>`, root included.
-  `is_thread_root = 1` marks every top-level message, replied to or
+- **A thread** is `WHERE thread_key = <root id>`, root included.
+  `is_top_level = 1` marks every top-level message, replied to or
   not. A reply that was also sent to the channel is stored once, as a
   reply.
 - **A thread may be incomplete**: compare the root payload's
@@ -4236,7 +4269,7 @@ One rendered document per conversation: every text, MMS and call with one number
 The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`. Texts and MMS are in `sms_messages`, calls in `sms_calls`, both with a `conversation_key` that is the number reduced to `+` and digits; MMS media bytes are in `blobs.sqlite`, joined through `sms_attachments`.
 
 - **Telling "me" from others:** a message you sent has `box_kind = 'sent'` (and `is_me` true in its payload); everything else is `'inbox'`. In the rendered document your messages are by "Me". An MMS's sender is the `addrs` entry with `type` 137.
-- **Assembling a conversation:** take `sms_messages` and `sms_calls` rows with the same `conversation_key` and order them by `when_ts`. A grid row's `upstream_id` is the `sms_messages.id` or `sms_calls.id` it came from.
+- **Assembling a conversation:** take `sms_messages` and `sms_calls` rows with the same `conversation_key` and order them by `occurred_at`. A grid row's `upstream_id` is the `sms_messages.id` or `sms_calls.id` it came from.
 
 ## Todoist
 

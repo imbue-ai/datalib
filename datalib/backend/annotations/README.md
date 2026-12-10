@@ -66,19 +66,6 @@ kind (`rules.rs`, pure functions over values):
 - No to an agent's filing flips it; to a rating or a pick, keeps it with
   no value; to a comment, removes it (`on_no`).
 
-## What came before
-
-Labels were the contacts app's, in the contacts store's `labels` table,
-keyed by a contact or a handle and the label's text. The first open of
-this store copies that table at its head commit (`copy.rs`): each label
-at the top, keeping the uuid the Library tree minted for it
-(`contact_label_uuid`), so every link and pin to it still works; `real`
-under the label with that role; and records the commit in `once`. The
-contacts app no longer reads or writes the table, so whichever applet
-starts first, nothing is lost. A contacts store the reader refuses (in
-another shape) is not copied and not recorded, so the next open tries
-again.
-
 ## How the search reads it
 
 Search reads this store when it runs, so nothing is indexed again when a

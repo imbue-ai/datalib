@@ -296,6 +296,11 @@ pub const LADDER: &[Migration] = &[
             })
         },
     },
+    Migration {
+        version: 3,
+        name: "dav_resources is listed_dav_resources, its etag the version",
+        apply: |conn| Box::pin(datalib_etl_web::dav::state::rung_rename_listing(conn)),
+    },
 ];
 
 pub fn full_ddl() -> Vec<String> {

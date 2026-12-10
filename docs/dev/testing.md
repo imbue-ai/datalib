@@ -944,6 +944,11 @@ the same file:
    (`datalib/backend/etl/README.md` §"Problems stay in the step that
    found them").
 
+The statement's text gives one more, with no exceptions: **a set of
+values to match is one bound JSON array**. A statement whose `IN (…)`
+holds more than one `?` fails (`datalib/backend/etl/README.md`
+§"Binding a set of values").
+
 The plan is read with no values bound, and that makes it wrong two
 ways. A `LIKE` or `GLOB` whose pattern is a parameter reads as a scan,
 though once a pattern is bound SQLite seeks its literal prefix: write

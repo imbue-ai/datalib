@@ -291,20 +291,16 @@ async fn write_table(
         .await
         .with_context(|| format!("list ids in {table}"))?;
         let gone: Vec<&String> = existing.iter().filter(|id| !keep.contains(*id)).collect();
-        for chunk in gone.chunks(INSERT_CHUNK) {
-            let placeholders = vec!["?"; chunk.len()].join(",");
-            let mut q = Sql::dynamic(
-                sql_id!("linkedin.delete_ids_not_kept"),
-                format!("DELETE FROM {table} WHERE id IN ({placeholders})"),
-            )
-            .query();
-            for id in chunk {
-                q = q.bind((*id).clone());
-            }
-            q.execute(&mut **tx)
-                .await
-                .with_context(|| format!("prune {table}"))?;
-        }
+        // Audited: `table` is one of this crate's names; the ids are bound.
+        Sql::dynamic(
+            sql_id!("linkedin.delete_ids_not_kept"),
+            format!("DELETE FROM {table} WHERE id IN (SELECT value FROM json_each(?))"),
+        )
+        .query()
+        .bind(serde_json::to_string(&gone)?)
+        .execute(&mut **tx)
+        .await
+        .with_context(|| format!("prune {table}"))?;
     }
 
     for chunk in rows.chunks(INSERT_CHUNK) {

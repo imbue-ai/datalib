@@ -304,7 +304,7 @@ async fn check_subject(conn: &mut sqlx::SqliteConnection, subject: &str) -> Resu
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ReviewLink {
     pub handle: String,
-    pub linked_how: DecidedHow,
+    pub decided_how: DecidedHow,
     pub agent: Option<String>,
     pub reason: Option<String>,
     pub confidence: Option<f64>,
@@ -315,7 +315,7 @@ pub struct ReviewLink {
 
 impl ReviewLink {
     pub fn awaiting(&self) -> bool {
-        self.linked_how == DecidedHow::Agent && self.reviewed_at_utc.is_none()
+        self.decided_how == DecidedHow::Agent && self.reviewed_at_utc.is_none()
     }
 }
 
@@ -592,14 +592,14 @@ impl Store {
                 Some(id) => sql!(
                     "contacts_app.review.list_agent_links_of_contact",
                     "SELECT handle, contact_id FROM handles \
-                      WHERE contact_id = ? AND linked_how = 'agent' AND reviewed_at_utc IS NULL"
+                      WHERE contact_id = ? AND decided_how = 'agent' AND reviewed_at_utc IS NULL"
                 )
                 .query_as()
                 .bind(id),
                 None => sql!(
                     "contacts_app.review.list_agent_link_of_handle",
                     "SELECT handle, contact_id FROM handles \
-                      WHERE handle = ? AND linked_how = 'agent' AND reviewed_at_utc IS NULL"
+                      WHERE handle = ? AND decided_how = 'agent' AND reviewed_at_utc IS NULL"
                 )
                 .query_as()
                 .bind(&subject),
@@ -644,18 +644,18 @@ impl Store {
     /// itself: what the review lists, by name.
     pub async fn review(&self) -> Result<Vec<ReviewItem>> {
         let mut links: HashMap<String, Vec<ReviewLink>> = HashMap::new();
-        for r in sql!("contacts_app.review.list_all_links", "SELECT handle, contact_id, linked_how, agent, reason, confidence, run, linked_at_utc, \
+        for r in sql!("contacts_app.review.list_all_links", "SELECT handle, contact_id, decided_how, agent, reason, confidence, run, linked_at_utc, \
                     reviewed_at_utc FROM handles ORDER BY contact_id, handle").query()
         .fetch_all(&self.pool)
         .await
         .context("read the links")?
         {
-            let how: String = r.get("linked_how");
+            let how: String = r.get("decided_how");
             let handle: String = r.get("handle");
             let contact_id: String = r.get("contact_id");
             links.entry(contact_id).or_default().push(ReviewLink {
                 handle,
-                linked_how: DecidedHow::parse(&how).unwrap_or(DecidedHow::Agent),
+                decided_how: DecidedHow::parse(&how).unwrap_or(DecidedHow::Agent),
                 agent: r.get("agent"),
                 reason: r.get("reason"),
                 confidence: r.get("confidence"),
@@ -679,7 +679,7 @@ impl Store {
             let name: String = r.get("name");
             let agent: Option<String> = r.get("agent");
             let held = links.remove(&id).unwrap_or_default();
-            let by_agent = held.iter().any(|l| l.linked_how == DecidedHow::Agent);
+            let by_agent = held.iter().any(|l| l.decided_how == DecidedHow::Agent);
             if agent.is_none() && !by_agent {
                 continue;
             }

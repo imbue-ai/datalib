@@ -146,7 +146,7 @@ pub struct Outcome {
 const MEDIA_PROJECTION: &str = "SELECT DISTINCT name AS ref_id, blake3, \
             NULL AS content_type, name AS upstream_name \
      FROM media_blobs INDEXED BY media_blobs_by_name \
-     WHERE name IN ({placeholders}) AND blake3 IS NOT NULL";
+     WHERE name IN (SELECT value FROM json_each(?)) AND blake3 IS NOT NULL";
 
 /// What a render reads besides [`ALL_TABLES`], and what the download keeps
 /// for itself.

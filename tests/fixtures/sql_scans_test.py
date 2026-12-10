@@ -10,6 +10,8 @@ is still needed:
 4. Every index a store the sync opens declares is read by some statement,
    or the file says what reads it.
 5. Only the packages the file names write a store's `problems` table.
+6. A set of values to match is one bound JSON array, never an `IN` list of
+   `?`s; this one has no exceptions.
 
 A fixture's tables are a few rows each, so a scan costs nothing here: this
 checks the plan, which a real library pays for.
@@ -216,6 +218,22 @@ def problems_writer_problems(
     return errors
 
 
+# `normalized` in sql_scans.py writes a run of `?` as `?…` and a run of
+# `(?, ?)` tuples as `(?…)…`.
+PLACEHOLDER_LIST = re.compile(r"\bIN \(\(?\?…")
+
+
+def placeholder_list_problems(recorded: list[dict[str, object]]) -> list[str]:
+    """A statement that matches an `IN` list of more than one `?`."""
+    return [
+        "a statement matches a list of `?`s. Bind the set as one JSON array, "
+        "`IN (SELECT value FROM json_each(?))` (datalib/backend/etl/README.md "
+        f'§"Binding a set of values"):\n{row["statement"]}'
+        for row in recorded
+        if PLACEHOLDER_LIST.search(str(row["statement"]))
+    ]
+
+
 def check(recorded: list[dict[str, object]], allowed: dict[str, object]) -> list[str]:
     entries = allowed.get("scan", [])
     assert isinstance(entries, list)
@@ -288,6 +306,7 @@ def main(recorded_path: Path, indexes_path: Path, allowed_path: Path) -> int:
         + unnamed_index_problems(recorded, allowed)
         + unread_index_problems(indexes, allowed)
         + problems_writer_problems(recorded, allowed)
+        + placeholder_list_problems(recorded)
     )
     for error in errors:
         print(error, end="\n\n")

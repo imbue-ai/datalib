@@ -1,12 +1,10 @@
 //! The search index: each document's messages in a keyword index, its
-//! chunks' embeddings, and where each falls in the document, keyed by
-//! `document_uuid` and holding none of the text. The keyword tables live
+//! chunks' embeddings, and where each falls in its node, keyed by the
+//! node's uuid and holding none of the text. The keyword tables live
 //! in the grid index's file; the chunks and their vectors in a file of
 //! their own, which each source's `embed` writes. A document comes in as
 //! a value, so whoever has it in memory can index it; nothing here reads
 //! a file. How it works and why: README.md.
-
-use std::borrow::Cow;
 
 pub mod cache;
 pub mod chunk;
@@ -23,7 +21,7 @@ pub mod text;
 pub mod vector_file;
 
 pub use cache::InferenceCache;
-pub use chunked::{ChunkedDoc, FiledChunk};
+pub use chunked::{ChunkedDoc, FiledChunk, OwedChunk};
 pub use holdings::{holdings, Holding};
 pub use images::{FiledImage, PictureKey, OWN_PICTURE};
 pub use owed::{owed, Owed};
@@ -127,8 +125,9 @@ impl IndexKey {
 }
 
 /// A rendered document, its sections in order. Laid end to end, the
-/// sections' texts are the document; every offset the index stores is a
-/// byte offset into that.
+/// sections' texts are the document; the index files them node by node
+/// ([`IndexDoc::nodes`]), and every offset it stores is a byte offset
+/// into one node's sections laid end to end.
 #[derive(Debug, Clone)]
 pub struct IndexDoc {
     pub source_id: String,
@@ -155,6 +154,72 @@ pub struct IndexSection {
     pub lead: Option<String>,
 }
 
+/// What a [`IndexDoc::nodes`] node is cut and filed as when its document
+/// has no text at all: one empty section, so the title is still indexed.
+static ONE_EMPTY: [IndexSection; 1] = [IndexSection {
+    uuid: None,
+    text: String::new(),
+    lead: None,
+}];
+
+/// One node of a document as search files it: an item and the pieces
+/// after it up to the next item, or the document's own text before its
+/// first item. The cutter closes a chunk at every item (`chunk.rs`), so a
+/// chunk falls inside one node, and a node is cut, filed and indexed
+/// alone: an appended message is one new node, and the others stay as
+/// they were.
+#[derive(Debug, Clone, Copy)]
+pub struct IndexNode<'a> {
+    /// The item's `datalib_nodes.uuid`, or the document's for its own text.
+    pub uuid: &'a str,
+    pub sections: &'a [IndexSection],
+    pub frame: chunk::Frame<'a>,
+}
+
+impl IndexNode<'_> {
+    /// blake3 of everything its keyword rows and its chunks' prompts are
+    /// made from, as hex: its sections, where it sits in its document, the
+    /// document's title and head, and the drawing. Equal hashes, equal
+    /// rows and prompts.
+    pub fn hash(&self) -> String {
+        let mut hash = blake3::Hasher::new();
+        let mut field = |bytes: &[u8]| {
+            hash.update(&(bytes.len() as u64).to_le_bytes());
+            hash.update(bytes);
+        };
+        field(&text::INDEX_TEXT_VERSION.to_le_bytes());
+        field(self.frame.title.as_bytes());
+        field(self.frame.head.unwrap_or("\0").as_bytes());
+        field(&[u8::from(self.frame.head.is_some())]);
+        field(&[u8::from(self.frame.opens), u8::from(self.frame.crowded)]);
+        for s in self.sections {
+            field(s.uuid.as_deref().unwrap_or_default().as_bytes());
+            field(&[u8::from(s.uuid.is_some()), u8::from(s.lead.is_some())]);
+            field(s.lead.as_deref().unwrap_or_default().as_bytes());
+            field(s.text.as_bytes());
+        }
+        hash.finalize().to_hex().to_string()
+    }
+
+    /// Its chunks with their hashes and prompts ([`chunk::prompted`]),
+    /// each span counted from the start of its first section.
+    pub fn prompted(&self, ends: chunk::TokenEnds) -> anyhow::Result<Vec<chunk::Prompted>> {
+        chunk::prompted(self.frame, self.sections, ends)
+    }
+
+    /// The prompts of chunks cut from it earlier ([`chunk::prompts`]),
+    /// with no tokenizer.
+    pub fn prompts(&self, chunks: &[chunk::Chunk]) -> anyhow::Result<Vec<chunk::Prompted>> {
+        chunk::prompts(self.frame, self.sections, chunks)
+    }
+
+    /// Whether any of its text is more than whitespace: only then is it
+    /// cut into a chunk.
+    fn has_words(&self) -> bool {
+        self.sections.iter().any(|s| !s.text.trim().is_empty())
+    }
+}
+
 impl IndexDoc {
     /// Whether its pieces are messages (items drawn with an envelope),
     /// rather than the parts of one page.
@@ -162,38 +227,215 @@ impl IndexDoc {
         self.sections.iter().any(|s| s.lead.is_some())
     }
 
-    /// Its chunks with their hashes and prompts ([`chunk::prompted`]).
-    pub fn prompted(&self, ends: chunk::TokenEnds) -> anyhow::Result<Vec<chunk::Prompted>> {
-        chunk::prompted(
-            &self.title,
-            self.head.as_deref(),
-            &self.sections_or_one(),
-            ends,
-        )
-    }
-
-    /// The prompts of chunks cut from it earlier ([`chunk::prompts`]),
-    /// with no tokenizer.
-    pub fn prompts(&self, chunks: &[chunk::Chunk]) -> anyhow::Result<Vec<chunk::Prompted>> {
-        chunk::prompts(
-            &self.title,
-            self.head.as_deref(),
-            &self.sections_or_one(),
-            chunks,
-        )
-    }
-
-    /// The sections, or one empty one, so the title is indexed for a
-    /// document that has no text.
-    fn sections_or_one(&self) -> Cow<'_, [IndexSection]> {
-        if self.sections.is_empty() {
-            Cow::Owned(vec![IndexSection {
-                uuid: None,
-                text: String::new(),
-                lead: None,
-            }])
+    /// Its nodes in order ([`IndexNode`]). A node starts at each item with
+    /// a uuid of its own and words to cut; the text before the first is
+    /// the document's own node, named by its uuid. A document with no
+    /// text is one node of one empty section.
+    pub fn nodes(&self) -> Vec<IndexNode<'_>> {
+        let sections: &[IndexSection] = if self.sections.is_empty() {
+            &ONE_EMPTY
         } else {
-            Cow::Borrowed(&self.sections)
+            &self.sections
+        };
+        let starts_node = |s: &IndexSection| {
+            s.lead.is_some()
+                && !s.text.trim().is_empty()
+                && s.uuid.as_deref().is_some_and(|u| u != self.document_uuid)
+        };
+        let mut named: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        let mut starts: Vec<(usize, &str)> = Vec::new();
+        for (i, s) in sections.iter().enumerate() {
+            let uuid = s.uuid.as_deref().filter(|_| starts_node(s));
+            match uuid {
+                Some(uuid) if named.insert(uuid) => starts.push((i, uuid)),
+                _ if i == 0 => starts.push((0, &self.document_uuid)),
+                _ => {}
+            }
         }
+        let frame = chunk::Frame {
+            title: &self.title,
+            head: self.head.as_deref(),
+            opens: false,
+            crowded: false,
+        };
+        let mut nodes: Vec<IndexNode<'_>> = starts
+            .iter()
+            .enumerate()
+            .map(|(n, &(from, uuid))| {
+                let to = starts.get(n + 1).map_or(sections.len(), |&(to, _)| to);
+                IndexNode {
+                    uuid,
+                    sections: &sections[from..to],
+                    frame: chunk::Frame {
+                        opens: from == 0,
+                        ..frame
+                    },
+                }
+            })
+            .collect();
+        let with_words = nodes.iter().filter(|n| n.has_words()).count();
+        for node in &mut nodes {
+            node.frame.crowded = with_words > usize::from(node.has_words());
+        }
+        nodes
+    }
+
+    /// Every node's chunks with their hashes and prompts, in order: what
+    /// the model is shown for the whole document.
+    pub fn prompted(&self, ends: chunk::TokenEnds) -> anyhow::Result<Vec<chunk::Prompted>> {
+        let mut out = Vec::new();
+        for node in self.nodes() {
+            out.extend(node.prompted(ends)?);
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chunk::{four_bytes_a_token, Frame};
+
+    fn section(uuid: Option<&str>, text: &str, lead: Option<&str>) -> IndexSection {
+        IndexSection {
+            uuid: uuid.map(str::to_string),
+            text: text.to_string(),
+            lead: lead.map(str::to_string),
+        }
+    }
+
+    fn page(head: Option<&str>, sections: Vec<IndexSection>) -> IndexDoc {
+        IndexDoc {
+            source_id: "notes".into(),
+            document_uuid: "d".into(),
+            key: IndexKey::drawn_now("h"),
+            title: "Warp core".into(),
+            head: head.map(str::to_string),
+            sections,
+        }
+    }
+
+    /// Documents whose nodes fall every way the cutter can meet them: a
+    /// page with a head and pieces of its own, items with pieces after
+    /// them, a long item cut inside itself, a blank item, an item named
+    /// twice, one named as its document, one with no uuid, and a head
+    /// that would be a chunk alone.
+    fn shapes() -> Vec<IndexDoc> {
+        let head = "Source: Notes\nIn: Engineering (Folder)";
+        let long = format!(
+            "Data\n\n{}\n\n",
+            "The plasma flow holds steady. ".repeat(400)
+        );
+        vec![
+            page(
+                Some(head),
+                vec![
+                    section(
+                        Some("d"),
+                        &format!("{head}\n\n# Warp core\nAll stable.\n"),
+                        None,
+                    ),
+                    section(Some("b1"), "## Checks\nDilithium aligned.\n", None),
+                    section(Some("m1"), "Geordi\n\nLooks good.\n\n", Some("Geordi")),
+                    section(None, "A note after the message.\n", None),
+                    section(Some("m2"), &long, Some("Data")),
+                    section(Some("m3"), "   \n", Some("Worf")),
+                    section(Some("m1"), "Geordi\n\nAgain.\n\n", Some("Geordi")),
+                    section(Some("d"), "Picard\n\nEngage.\n\n", Some("Picard")),
+                    section(None, "Troi\n\nI sense it.\n\n", Some("Troi")),
+                    section(Some("m4"), "Riker\n\nAgreed.\n\n", Some("Riker")),
+                ],
+            ),
+            page(
+                None,
+                vec![
+                    section(Some("m1"), "Geordi\n\nFirst.\n\n", Some("Geordi")),
+                    section(Some("m2"), "Data\n\nSecond.\n\n", Some("Data")),
+                ],
+            ),
+            page(
+                Some(head),
+                vec![section(None, &format!("{head}\n\n"), None)],
+            ),
+            page(
+                Some(&"Source: Notes ".repeat(80)),
+                vec![
+                    section(
+                        None,
+                        &format!("{}\n\n# Body\nText.\n", "Source: Notes ".repeat(80)),
+                        None,
+                    ),
+                    section(Some("m1"), "Geordi\n\nOne.\n\n", Some("Geordi")),
+                ],
+            ),
+            page(
+                Some(head),
+                vec![
+                    section(None, &format!("{head}\n\n"), None),
+                    section(Some("m1"), "Geordi\n\nOne.\n\n", Some("Geordi")),
+                ],
+            ),
+            page(None, Vec::new()),
+        ]
+    }
+
+    /// Cut node by node, a document gives exactly the prompts cutting it
+    /// whole gave, in the same order: no vector is made again.
+    #[test]
+    fn a_document_cut_by_node_prompts_as_it_did_whole() {
+        for doc in shapes() {
+            let sections = if doc.sections.is_empty() {
+                ONE_EMPTY.to_vec()
+            } else {
+                doc.sections.clone()
+            };
+            let whole = chunk::prompted(
+                Frame::whole(&doc.title, doc.head.as_deref()),
+                &sections,
+                &four_bytes_a_token,
+            )
+            .unwrap();
+            let by_node = doc.prompted(&four_bytes_a_token).unwrap();
+            let prompts = |p: &[chunk::Prompted]| -> Vec<String> {
+                p.iter().map(|p| p.prompt.clone()).collect()
+            };
+            assert_eq!(prompts(&by_node), prompts(&whole), "{:?}", doc.sections);
+        }
+    }
+
+    /// The nodes partition the document's sections, in order, each named
+    /// once.
+    #[test]
+    fn the_nodes_cover_every_section_once() {
+        for doc in shapes().into_iter().filter(|d| !d.sections.is_empty()) {
+            let nodes = doc.nodes();
+            let covered: usize = nodes.iter().map(|n| n.sections.len()).sum();
+            assert_eq!(covered, doc.sections.len());
+            let mut names: Vec<&str> = nodes.iter().map(|n| n.uuid).collect();
+            names.sort_unstable();
+            names.dedup();
+            assert_eq!(names.len(), nodes.len(), "{names:?}");
+        }
+        let first = &shapes()[0];
+        let names: Vec<&str> = first.nodes().iter().map(|n| n.uuid).collect();
+        assert_eq!(names, ["d", "m1", "m2", "m4"]);
+    }
+
+    /// A message appended to a conversation is a node of its own: the
+    /// nodes before it keep their hashes.
+    #[test]
+    fn an_appended_message_moves_no_other_nodes_hash() {
+        let message = |i: usize| {
+            section(
+                Some(&format!("m{i}")),
+                &format!("Riker\n\nMessage {i}.\n\n"),
+                Some("Riker"),
+            )
+        };
+        let thread = |n: usize| page(None, (0..n).map(message).collect());
+        let hashes = |d: &IndexDoc| -> Vec<String> { d.nodes().iter().map(|n| n.hash()).collect() };
+        let (before, after) = (hashes(&thread(5)), hashes(&thread(6)));
+        assert_eq!(after.len(), 6);
+        assert_eq!(before[..], after[..5]);
     }
 }

@@ -1167,7 +1167,7 @@ impl Fetcher<Thread> for Threads<'_> {
         let mut with_files = self.with_files.lock().expect("not poisoned");
         for f in batch {
             if let Outcome::Got(thread) = &f.outcome {
-                let replies = thread.rows.iter().filter(|m| !m.is_thread_root).count();
+                let replies = thread.rows.iter().filter(|m| !m.is_top_level).count();
                 self.replies.fetch_add(replies, Ordering::Relaxed);
                 with_files.extend(
                     thread
@@ -1598,7 +1598,7 @@ async fn threads_on(
 ) -> Result<Vec<Listed>> {
     let listed: Vec<Listed> = rows
         .iter()
-        .filter(|m| m.is_thread_root)
+        .filter(|m| m.is_top_level)
         .map(|m| {
             Listed::new(
                 schema_raw::slack_thread_key(&m.team_id, &m.channel_id, &m.ts),
@@ -1663,7 +1663,7 @@ fn history_message_input(team_id: &str, channel_id: &str, m: &Value) -> Option<M
         .get("thread_ts")
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
-    let is_thread_root = match thread_ts.as_deref() {
+    let is_top_level = match thread_ts.as_deref() {
         None => true,
         Some(tts) => tts == ts,
     };
@@ -1672,7 +1672,7 @@ fn history_message_input(team_id: &str, channel_id: &str, m: &Value) -> Option<M
         channel_id: channel_id.to_string(),
         ts: ts.to_string(),
         thread_ts,
-        is_thread_root,
+        is_top_level,
         user_id: m.get("user").and_then(|v| v.as_str()).map(String::from),
         payload: m.clone(),
     })
@@ -1690,13 +1690,13 @@ fn reply_message_input(
         .and_then(|v| v.as_str())
         .map(String::from)
         .or_else(|| Some(requested_thread_ts.to_string()));
-    let is_thread_root = ts == requested_thread_ts;
+    let is_top_level = ts == requested_thread_ts;
     Some(MessageInput {
         team_id: team_id.to_string(),
         channel_id: channel_id.to_string(),
         ts: ts.to_string(),
         thread_ts,
-        is_thread_root,
+        is_top_level,
         user_id: m.get("user").and_then(|v| v.as_str()).map(String::from),
         payload: m.clone(),
     })

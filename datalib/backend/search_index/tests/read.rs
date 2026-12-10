@@ -74,7 +74,7 @@ impl Fixture {
 
 fn cut(docs: &[IndexDoc]) -> Vec<ChunkedDoc> {
     docs.iter()
-        .map(|d| ChunkedDoc::from_prompted(d, &d.prompted(&four_bytes_a_token).unwrap()))
+        .map(|d| ChunkedDoc::cut(d, &four_bytes_a_token).unwrap())
         .collect()
 }
 

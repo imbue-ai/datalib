@@ -588,38 +588,27 @@ impl RawDb {
     /// The pages the stored bodies of `page_ids` link, as a child or a
     /// mention, in the order the bodies name them, each once.
     pub async fn pages_linked_from(&self, page_ids: &[String]) -> Result<Vec<String>> {
+        let mut bodies: HashMap<String, String> = sql!(
+            "notion.read_markdown_of_pages",
+            "SELECT id, markdown FROM page_markdown \
+             WHERE markdown IS NOT NULL AND id IN (SELECT value FROM json_each(?))"
+        )
+        .query_as::<(String, String)>()
+        .bind(serde_json::to_string(page_ids)?)
+        .fetch_all(self.pool())
+        .await
+        .context("read the stored bodies for their links")?
+        .into_iter()
+        .collect();
         let mut out: Vec<String> = Vec::new();
-        for chunk in page_ids.chunks(datalib_etl::bulk::SQL_CHUNK) {
-            let mut placeholders = String::new();
-            datalib_etl::bulk::push_placeholder_list(&mut placeholders, chunk.len());
-            // Audited: the IN-list is a `?,?,?` run sized from the chunk and
-            // every id is bound.
-            let sql = Sql::dynamic(
-                sql_id!("notion.read_markdown_of_pages"),
-                format!(
-                    "SELECT id, markdown FROM page_markdown \
-                 WHERE markdown IS NOT NULL AND id IN ({placeholders})"
-                ),
-            );
-            let mut q = sql.query_as::<(String, String)>();
-            for id in chunk {
-                q = q.bind(id);
-            }
-            let mut bodies: HashMap<String, String> = q
-                .fetch_all(self.pool())
-                .await
-                .context("read the stored bodies for their links")?
-                .into_iter()
-                .collect();
-            for id in chunk {
-                let Some(md) = bodies.remove(id) else {
-                    continue;
-                };
-                let body = super::markdown::parse(&serde_json::json!({ "markdown": md }));
-                for linked in body.linked_pages {
-                    if !out.contains(&linked) {
-                        out.push(linked);
-                    }
+        for id in page_ids {
+            let Some(md) = bodies.remove(id) else {
+                continue;
+            };
+            let body = super::markdown::parse(&serde_json::json!({ "markdown": md }));
+            for linked in body.linked_pages {
+                if !out.contains(&linked) {
+                    out.push(linked);
                 }
             }
         }
@@ -629,28 +618,18 @@ impl RawDb {
     /// Each page of `ids` at the stamp roots mode's search listed it at;
     /// one it has not listed at no version.
     pub async fn listed_stamps(&self, ids: &[String]) -> Result<Vec<Listed>> {
-        let mut stamps: HashMap<String, Option<String>> = HashMap::new();
-        for chunk in ids.chunks(datalib_etl::bulk::SQL_CHUNK) {
-            let mut placeholders = String::new();
-            datalib_etl::bulk::push_placeholder_list(&mut placeholders, chunk.len());
-            // Audited: the IN-list is a `?,?,?` run sized from the chunk and
-            // every id is bound.
-            let sql = Sql::dynamic(
-                sql_id!("notion.read_listed_page_stamps"),
-                format!(
-                    "SELECT id, last_edited_time FROM listed_pages WHERE id IN ({placeholders})"
-                ),
-            );
-            let mut q = sql.query_as::<(String, Option<String>)>();
-            for id in chunk {
-                q = q.bind(id);
-            }
-            stamps.extend(
-                q.fetch_all(self.pool())
-                    .await
-                    .context("read the listed stamps")?,
-            );
-        }
+        let stamps: HashMap<String, Option<String>> = sql!(
+            "notion.read_listed_page_stamps",
+            "SELECT id, version FROM listed_pages \
+             WHERE id IN (SELECT value FROM json_each(?))"
+        )
+        .query_as::<(String, Option<String>)>()
+        .bind(serde_json::to_string(ids)?)
+        .fetch_all(self.pool())
+        .await
+        .context("read the listed stamps")?
+        .into_iter()
+        .collect();
         Ok(ids
             .iter()
             .map(|id| Listed::new(id.clone(), stamps.get(id).cloned().flatten()))
@@ -970,7 +949,7 @@ impl RawDb {
         Ok(())
     }
 
-    /// A page's comments, listed whole: the page's `page_comments` row,
+    /// A page's comments, listed whole: the page's `page_comments_listings` row,
     /// each comment, and the deletion of the page's stored comments the
     /// listing did not return.
     pub async fn store_comments(
@@ -982,7 +961,7 @@ impl RawDb {
     ) -> Result<()> {
         sql!(
             "notion.insert_page_comments_row",
-            "INSERT OR IGNORE INTO page_comments (id) VALUES (?)"
+            "INSERT OR IGNORE INTO page_comments_listings (id) VALUES (?)"
         )
         .query()
         .bind(page_id)
@@ -1309,8 +1288,8 @@ async fn list_stamp(
 ) -> Result<()> {
     sql!(
         "notion.upsert_listed_page_stamp",
-        "INSERT INTO listed_pages (id, last_edited_time) VALUES (?, ?) \
-         ON CONFLICT(id) DO UPDATE SET last_edited_time = excluded.last_edited_time"
+        "INSERT INTO listed_pages (id, version) VALUES (?, ?) \
+         ON CONFLICT(id) DO UPDATE SET version = excluded.version"
     )
     .query()
     .bind(id)
@@ -1654,7 +1633,7 @@ mod tests {
         let left = db.load_comments().await.unwrap();
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].0["id"], "c2");
-        let listed: Vec<String> = test_sql!("SELECT id FROM page_comments")
+        let listed: Vec<String> = test_sql!("SELECT id FROM page_comments_listings")
             .query_scalar()
             .fetch_all(db.pool())
             .await

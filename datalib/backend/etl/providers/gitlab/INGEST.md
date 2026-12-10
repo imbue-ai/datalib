@@ -16,7 +16,7 @@ differs is below.
 | `account` | `/user` |
 | `merge_requests` | `/projects/{id}/merge_requests/{iid}` |
 | `discussions` | `/projects/{id}/merge_requests/{iid}/discussions` |
-| `listed_change_requests` | every MR a listing named, at the `updated_at` it gave |
+| `listed_change_requests` | every MR a listing named, its `version` the `updated_at` it gave |
 | `coverage` | the stretch of `updated_at` each listing scope has looked at |
 | `gitlab_attachments` | each image uploaded to an MR's bodies, and its copy in `blobs.sqlite` |
 | `gitlab_remote_media` | each image an MR's bodies load from another host |

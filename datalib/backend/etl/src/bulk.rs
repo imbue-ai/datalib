@@ -51,15 +51,6 @@ pub fn push_placeholders(sql: &mut String, count: usize, cols: usize) {
     }
 }
 
-pub fn push_placeholder_list(sql: &mut String, count: usize) {
-    for i in 0..count {
-        if i > 0 {
-            sql.push(',');
-        }
-        sql.push('?');
-    }
-}
-
 /// `now` is one stamp per batch — "the sync that wrote these rows" —
 /// stored as UTC with its offset beside it.
 pub async fn bulk_upsert_bookkeeping<'a, I>(
@@ -357,13 +348,6 @@ mod tests {
         let mut s = String::new();
         push_placeholders(&mut s, 2, 3);
         assert_eq!(s, "(?,?,?),(?,?,?)");
-    }
-
-    #[test]
-    fn placeholder_list_emits_bare_qs() {
-        let mut s = String::new();
-        push_placeholder_list(&mut s, 4);
-        assert_eq!(s, "?,?,?,?");
     }
 
     #[test]

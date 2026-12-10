@@ -253,7 +253,7 @@ const ATTACHMENTS_PROJECTION_SQL: &str = "
            NULL AS content_type,
            name AS upstream_name
       FROM wa_media_files INDEXED BY wa_media_files_by_name
-     WHERE name IN ({placeholders}) AND blake3 IS NOT NULL";
+     WHERE name IN (SELECT value FROM json_each(?)) AND blake3 IS NOT NULL";
 
 /// What changed between two commits, as chat JIDs: the ones HEAD still
 /// carries (re-render) and the ones it does not (gone upstream).
@@ -354,18 +354,18 @@ async fn changed_chats(pool: &sqlx::SqlitePool, from: &Pin, to: &Pin) -> Result<
 }
 
 const MESSAGE_BY_PATH_SQL: &str =
-    "SELECT message_row_id FROM dolt_at_message_media('{pin}') WHERE file_path IN ({placeholders})";
+    "SELECT message_row_id FROM dolt_at_message_media('{pin}') WHERE file_path IN (SELECT value FROM json_each(?))";
 const MESSAGE_BY_CALL_SQL: &str = "SELECT message_row_id FROM dolt_at_message_call_log('{pin}') \
-     WHERE call_log_row_id IN ({placeholders})";
+     WHERE call_log_row_id IN (SELECT value FROM json_each(?))";
 const CHAT_BY_ADDON_SQL: &str =
-    "SELECT chat_row_id FROM dolt_at_message_add_on('{pin}') WHERE _id IN ({placeholders})";
+    "SELECT chat_row_id FROM dolt_at_message_add_on('{pin}') WHERE _id IN (SELECT value FROM json_each(?))";
 const CHAT_BY_MESSAGE_SQL: &str =
-    "SELECT chat_row_id FROM dolt_at_message('{pin}') WHERE _id IN ({placeholders})";
+    "SELECT chat_row_id FROM dolt_at_message('{pin}') WHERE _id IN (SELECT value FROM json_each(?))";
 const CHAT_BY_JID_SQL: &str =
-    "SELECT _id FROM dolt_at_chat('{pin}') WHERE jid_row_id IN ({placeholders})";
+    "SELECT _id FROM dolt_at_chat('{pin}') WHERE jid_row_id IN (SELECT value FROM json_each(?))";
 const JID_BY_CHAT_SQL: &str = "SELECT coalesce(j.raw_string, j.user || '@' || j.server) \
      FROM dolt_at_chat('{pin}') c JOIN dolt_at_jid('{pin}') j ON j._id = c.jid_row_id \
-     WHERE c._id IN ({placeholders})";
+     WHERE c._id IN (SELECT value FROM json_each(?))";
 
 /// The `column` of every row `table` gained, lost or changed between the
 /// two commits — from whichever side of the diff carries it.
@@ -397,8 +397,8 @@ where
         .with_context(|| format!("dolt_diff_{table}"))
 }
 
-/// Run `template` (holes: `{pin}`, `{placeholders}`) against the tables
-/// as they were at `pin`, binding `ids` into the IN-list.
+/// Run `template` (hole: `{pin}`) against the tables as they were at
+/// `pin`, binding `ids` as one JSON array.
 async fn in_list<T, R>(
     pool: &sqlx::SqlitePool,
     template: &'static str,
@@ -406,39 +406,20 @@ async fn in_list<T, R>(
     pin: &Pin,
 ) -> Result<Vec<R>>
 where
-    T: for<'q> sqlx::Encode<'q, sqlx::Sqlite>
-        + sqlx::Type<sqlx::Sqlite>
-        + Clone
-        + Send
-        + Sync
-        + 'static,
+    T: serde::Serialize,
     R: for<'r> sqlx::Decode<'r, sqlx::Sqlite> + sqlx::Type<sqlx::Sqlite> + Send + Unpin,
 {
-    let mut out = Vec::new();
-    for chunk in ids.chunks(datalib_etl::bulk::SQL_CHUNK) {
-        let mut placeholders = String::new();
-        datalib_etl::bulk::push_placeholder_list(&mut placeholders, chunk.len());
-        // Audited: `template` is one of the `&'static str` consts above,
-        // `pin` is a validated 40-hex commit hash (`Pin::at`), and the
-        // IN-list is a placeholder run sized from the chunk with every id
-        // bound.
-        let sql = Sql::dynamic(
-            sql_id!("whatsapp_render.resolve_rowids_at_commit"),
-            template
-                .replace("{pin}", pin.commit())
-                .replace("{placeholders}", &placeholders),
-        );
-        let mut q = sql.query_scalar::<R>();
-        for id in chunk {
-            q = q.bind(id.clone());
-        }
-        out.extend(
-            q.fetch_all(pool)
-                .await
-                .with_context(|| format!("resolve rowids at {}", pin.commit()))?,
-        );
-    }
-    Ok(out)
+    // Audited: `template` is one of the `&'static str` consts above, `pin`
+    // is a validated 40-hex commit hash (`Pin::at`), and the ids are bound.
+    Sql::dynamic(
+        sql_id!("whatsapp_render.resolve_rowids_at_commit"),
+        template.replace("{pin}", pin.commit()),
+    )
+    .query_scalar::<R>()
+    .bind(serde_json::to_string(ids)?)
+    .fetch_all(pool)
+    .await
+    .with_context(|| format!("resolve rowids at {}", pin.commit()))
 }
 
 #[cfg(test)]

@@ -201,19 +201,19 @@ async fn a_newly_admitted_mailbox_is_enumerated_until_an_enumeration_finishes() 
     tape.gets(&a, &["M2"]);
     run(&m, &["Inbox"]).await.expect("first run");
     assert_eq!(emails(&m).await, ["M1"]);
-    assert_eq!(listed_whole(&m).await, ["#threads", "MB1"]);
+    assert_eq!(messages_listings(&m).await, ["#threads", "MB1"]);
 
     tape.refuse("Email/query", query_args(0, &["MB2"]), 400);
     run(&m, &["Inbox", "Work"])
         .await
         .expect("an enumeration that fails does not fail the run");
     assert_eq!(problems(&m).await, ["listing:Email/query"]);
-    assert_eq!(listed_whole(&m).await, ["#threads", "MB1"]);
+    assert_eq!(messages_listings(&m).await, ["#threads", "MB1"]);
 
     tape.query(&a, &["MB2"]);
     run(&m, &["Inbox", "Work"]).await.expect("third run");
     assert_eq!(emails(&m).await, ["M1", "M2"]);
-    assert_eq!(listed_whole(&m).await, ["#threads", "MB1", "MB2"]);
+    assert_eq!(messages_listings(&m).await, ["#threads", "MB1", "MB2"]);
     assert!(problems(&m).await.is_empty(), "{:?}", problems(&m).await);
 }
 
@@ -239,13 +239,13 @@ async fn an_enumeration_cut_short_keeps_what_it_listed() {
         .expect("a walk that stops after listing something does not fail the run");
     assert_eq!(first.emails_upserted, 2, "{first:?}");
     assert_eq!(problems(&m).await, ["listing:Email/query"]);
-    assert!(listed_whole(&m).await.is_empty());
+    assert!(messages_listings(&m).await.is_empty());
 
     tape.query(&a, &[]);
     let second = run(&m, &[]).await.expect("second run");
     assert_eq!(second.emails_upserted, 1, "{second:?}");
     assert_eq!(emails(&m).await, ["M1", "M2", "M3"]);
-    assert_eq!(listed_whole(&m).await, ["*"]);
+    assert_eq!(messages_listings(&m).await, ["*"]);
     assert!(problems(&m).await.is_empty(), "{:?}", problems(&m).await);
 }
 
@@ -363,12 +363,8 @@ async fn emails(m: &Mirror) -> Vec<String> {
     strings(m, test_sql!("SELECT id FROM emails ORDER BY id")).await
 }
 
-async fn listed_whole(m: &Mirror) -> Vec<String> {
-    strings(
-        m,
-        test_sql!("SELECT scope FROM listed_whole ORDER BY scope"),
-    )
-    .await
+async fn messages_listings(m: &Mirror) -> Vec<String> {
+    strings(m, test_sql!("SELECT id FROM messages_listings ORDER BY id")).await
 }
 
 async fn email_state(m: &Mirror) -> String {

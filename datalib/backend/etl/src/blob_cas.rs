@@ -91,32 +91,25 @@ pub fn step_of_tree(tree: &Path) -> String {
 
 /// The blob store beside the raw store at `entity_db_path`, read-only,
 /// or `None` when the source has never had one. Every render opens its
-/// CAS here, never by testing for the file itself: an older build's
-/// doltlite CAS is read in place until the source's next download
-/// converts it, since a render may not write the raw directory and an
-/// attachment it cannot find renders as missing until its page changes.
+/// CAS here, never by testing for the file itself. An older build's
+/// doltlite CAS is refused: the download's `--prepare` converts it before
+/// any render of the source runs, and its rows are in an older shape.
 pub async fn open_cas_for_render(entity_db_path: &Path) -> Result<Option<BlobCas>> {
     let cas_path = cas_path_for(entity_db_path);
     let step = step_of(&cas_path);
-    if cas_path.is_file() {
-        let pool = datalib_blob_store::open_reader(&cas_path).await?;
-        return Ok(Some(BlobCas { pool, step }));
-    }
     let old = cas_path.with_file_name(DOLTLITE_CAS);
-    if !old.is_file() {
+    if old.is_file() {
+        anyhow::bail!(
+            "{} is a blob store in the doltlite format an older build wrote; \
+             the source's download converts it when it runs with --prepare",
+            old.display()
+        );
+    }
+    if !cas_path.is_file() {
         return Ok(None);
     }
-    tracing::warn!(
-        store = %old.display(),
-        "reading a blob store in the doltlite format; the source's next download converts it"
-    );
-    let reader = crate::doltlite_raw::open_reader(&old, None)
-        .await
-        .with_context(|| format!("open blob cas {}", old.display()))?;
-    Ok(reader.map(|r| BlobCas {
-        pool: r.pool().clone(),
-        step,
-    }))
+    let pool = datalib_blob_store::open_reader(&cas_path).await?;
+    Ok(Some(BlobCas { pool, step }))
 }
 
 /// The CAS is plain SQLite rather than a doltlite store: it is its own
@@ -144,6 +137,10 @@ async fn connect(cas_path: &Path) -> Result<SqlitePool> {
 /// [`open_cas_for_render`], as the forward path for blobs an older build
 /// left there (AGENTS.md § "Keep a forward path for existing data").
 const DOLTLITE_CAS: &str = "blobs.doltlite_db";
+
+/// How a blob projection reads the refs it is asked for, as one bound
+/// JSON array: each time it appears, it is bound to the whole list.
+pub const REF_IDS: &str = "SELECT value FROM json_each(?)";
 
 /// Moves a CAS an older build left in doltlite's format into the plain
 /// file at `cas_path`, then deletes the old one. Left alone, a new empty
@@ -207,7 +204,7 @@ async fn copy_doltlite_cas(old: &Path, cas_path: &Path) -> Result<()> {
         .await
         .context("copy the blobs")?;
         // Totals of `length(bytes)` on the new side, not the copied
-        // `byte_len`, so a truncated value cannot pass.
+        // `byte_len` of the doltlite store, so a truncated value cannot pass.
         let (rows_old, rows_new, bytes_old, bytes_new): (i64, i64, i64, i64) = sql!(
             "etl.blob_cas.compare_copy_totals",
             "SELECT (SELECT count(*) FROM main.cas_objects), \
@@ -356,7 +353,7 @@ impl BlobCas {
             .zip(types.chunks(crate::bulk::SQL_CHUNK))
         {
             let mut sql = String::from(
-                "INSERT OR IGNORE INTO cas_objects (blake3, byte_len, content_type, bytes) VALUES ",
+                "INSERT OR IGNORE INTO cas_objects (blake3, size_bytes, content_type, bytes) VALUES ",
             );
             crate::bulk::push_placeholders(&mut sql, chunk.len(), 4);
             // Audited for injection per sqlx 0.9's `SqlSafeStr` bound: `sql` is a
@@ -386,7 +383,7 @@ impl BlobCas {
     pub async fn get(&self, blake3_hash: &str) -> Result<Option<CasObject>> {
         let row = sql!(
             "etl.blob_cas.read_object_by_hash",
-            "SELECT blake3, byte_len, content_type, bytes FROM cas_objects WHERE blake3 = ?"
+            "SELECT blake3, size_bytes, content_type, bytes FROM cas_objects WHERE blake3 = ?"
         )
         .query()
         .bind(blake3_hash)
@@ -414,8 +411,10 @@ fn stored_type<'a>(key: &str, declared: Option<&'a str>, bytes: &[u8]) -> Option
 
 /// How many one-time passes over its rows a CAS has had, kept in the
 /// file's `user_version`. Pass 1 re-derived every blob's type from its
-/// bytes, for the blobs stored before `put_many` did that itself.
-const PASSES_RUN: i64 = 1;
+/// bytes, for the blobs stored before `put_many` did that itself. Pass 2
+/// renamed `byte_len` to `size_bytes`, in a store made before the
+/// declared shape did.
+const PASSES_RUN: i64 = 2;
 
 /// One write transaction, so two downloads opening one CAS cannot both
 /// run a pass.
@@ -432,7 +431,12 @@ async fn run_one_time_passes(pool: &SqlitePool) -> Result<()> {
     if passes >= PASSES_RUN {
         return tx.commit().await.context("commit the blob cas check");
     }
-    let retyped = retype_from_bytes(&mut tx).await?;
+    let retyped = if passes < 1 {
+        retype_from_bytes(&mut tx).await?
+    } else {
+        0
+    };
+    rename_byte_len(&mut tx).await?;
     // Audited: an integer constant, not input.
     Sql::dynamic(
         sql_id!("etl.blob_cas.stamp_passes_version"),
@@ -450,6 +454,28 @@ async fn run_one_time_passes(pool: &SqlitePool) -> Result<()> {
             retyped,
             "re-derived stored blob types from their bytes, once"
         );
+    }
+    Ok(())
+}
+
+async fn rename_byte_len(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>) -> Result<()> {
+    let has_old_name: bool = sql!(
+        "etl.blob_cas.find_byte_len_column",
+        "SELECT count(*) > 0 FROM pragma_table_info('cas_objects') WHERE name = 'byte_len'"
+    )
+    .query_scalar()
+    .fetch_one(&mut **tx)
+    .await
+    .context("look for cas_objects.byte_len")?;
+    if has_old_name {
+        sql!(
+            "etl.blob_cas.rename_byte_len",
+            "ALTER TABLE cas_objects RENAME COLUMN byte_len TO size_bytes"
+        )
+        .query()
+        .execute(&mut **tx)
+        .await
+        .context("rename cas_objects.byte_len to size_bytes")?;
     }
     Ok(())
 }
@@ -489,7 +515,7 @@ async fn retype_from_bytes(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>) -> Resu
 fn row_to_cas_object(r: SqliteRow) -> Result<CasObject, sqlx::Error> {
     Ok(CasObject {
         blake3: r.try_get("blake3")?,
-        byte_len: r.try_get("byte_len")?,
+        byte_len: r.try_get("size_bytes")?,
         content_type: r.try_get("content_type")?,
         bytes: r.try_get("bytes")?,
     })
@@ -751,13 +777,14 @@ impl BlobBundle {
     // ── parse side ───────────────────────────────────────────────────
 
     /// A bundle for each key that names at least one ref, from one query
-    /// over every key's refs rather than one per key. The bytes stay in
+    /// over every key's refs rather than one per key. `projection_sql`
+    /// reads the refs as [`REF_IDS`], once or more. The bytes stay in
     /// the CAS: a page links them there. With no CAS (`cas` `None`), every
     /// ref an edge holds a hash for is missing.
     pub async fn load_many<K, R>(
         refs_pool: &SqlitePool,
         cas: Option<&BlobCas>,
-        projection_sql_template: &str,
+        projection_sql: &str,
         refs_by_key: impl IntoIterator<Item = (K, R)>,
     ) -> Result<HashMap<K, Self>>
     where
@@ -765,7 +792,7 @@ impl BlobBundle {
         R: IntoIterator,
         R::Item: Into<String>,
     {
-        Self::load(refs_pool, cas, projection_sql_template, refs_by_key, false).await
+        Self::load(refs_pool, cas, projection_sql, refs_by_key, false).await
     }
 
     /// [`load_many`](Self::load_many) for a render that reads the bytes
@@ -773,7 +800,7 @@ impl BlobBundle {
     pub async fn load_many_with_bytes<K, R>(
         refs_pool: &SqlitePool,
         cas: Option<&BlobCas>,
-        projection_sql_template: &str,
+        projection_sql: &str,
         refs_by_key: impl IntoIterator<Item = (K, R)>,
     ) -> Result<HashMap<K, Self>>
     where
@@ -781,13 +808,13 @@ impl BlobBundle {
         R: IntoIterator,
         R::Item: Into<String>,
     {
-        Self::load(refs_pool, cas, projection_sql_template, refs_by_key, true).await
+        Self::load(refs_pool, cas, projection_sql, refs_by_key, true).await
     }
 
     async fn load<K, R>(
         refs_pool: &SqlitePool,
         cas: Option<&BlobCas>,
-        projection_sql_template: &str,
+        projection_sql: &str,
         refs_by_key: impl IntoIterator<Item = (K, R)>,
         with_bytes: bool,
     ) -> Result<HashMap<K, Self>>
@@ -812,18 +839,18 @@ impl BlobBundle {
         }
 
         // Stage 1: ref_id → (blake3, content_type, upstream_name). The
-        // template may name `{placeholders}` more than once (email's UNION
-        // ALL does); each gets the whole list.
+        // projection may read the refs more than once (email's UNION ALL
+        // does); each `json_each(?)` gets the whole list.
         let ref_ids = serde_json::to_string(&keys_by_ref.keys().collect::<Vec<_>>())?;
-        let occurrences = projection_sql_template.matches("{placeholders}").count();
+        let occurrences = projection_sql.matches(REF_IDS).count();
+        // Audited for injection per sqlx 0.9's `SqlSafeStr` bound: the
+        // projection is caller-supplied, but every caller passes a
+        // module-level `const &str` literal (`*_PROJECTION*` in the
+        // providers); every value is bound.
         let sql = Sql::dynamic(
             sql_id!("etl.blob_cas.resolve_refs_to_blobs"),
-            projection_sql_template.replace("{placeholders}", "SELECT value FROM json_each(?)"),
+            projection_sql,
         );
-        // Audited for injection per sqlx 0.9's `SqlSafeStr` bound: the template is
-        // caller-supplied, but every caller passes a module-level `const &str`
-        // literal (`*_PROJECTION*` in the providers); the only substitution is
-        // `{placeholders}` -> a fixed `json_each` over one bound parameter.
         let mut q = sql.query();
         for _ in 0..occurrences {
             q = q.bind(&ref_ids);
@@ -862,10 +889,10 @@ impl BlobBundle {
         let sql = Sql::dynamic(
             sql_id!("etl.blob_cas.load_objects_by_hashes"),
             if with_bytes {
-                "SELECT blake3, byte_len, content_type, bytes FROM cas_objects \
+                "SELECT blake3, size_bytes, content_type, bytes FROM cas_objects \
               WHERE blake3 IN (SELECT value FROM json_each(?))"
             } else {
-                "SELECT blake3, byte_len, content_type FROM cas_objects \
+                "SELECT blake3, size_bytes, content_type FROM cas_objects \
               WHERE blake3 IN (SELECT value FROM json_each(?))"
             },
         );
@@ -888,7 +915,7 @@ impl BlobBundle {
                 let Some(entries) = pending_by_blake3.remove(&blake3) else {
                     continue;
                 };
-                let byte_len: i64 = cr.try_get("byte_len").unwrap_or_default();
+                let byte_len: i64 = cr.try_get("size_bytes").unwrap_or_default();
                 let bytes: Option<Vec<u8>> =
                     with_bytes.then(|| cr.try_get("bytes").unwrap_or_default());
                 let cas_ct: Option<String> = cr.try_get("content_type").ok().flatten();
@@ -925,12 +952,12 @@ impl BlobBundle {
     }
 
     /// What [`Self::load_many`] would load for each key, in bytes, read
-    /// from the blob store's `byte_len` without touching a byte: what a
+    /// from the blob store's `size_bytes` without touching a byte: what a
     /// render cuts its blob batches by. A key whose refs hold nothing is 0.
     pub async fn sizes_many<K, R>(
         refs_pool: &SqlitePool,
         cas: Option<&BlobCas>,
-        projection_sql_template: &str,
+        projection_sql: &str,
         refs_by_key: impl IntoIterator<Item = (K, R)>,
     ) -> Result<HashMap<K, u64>>
     where
@@ -951,13 +978,12 @@ impl BlobBundle {
             return Ok(out);
         };
         let ref_ids = serde_json::to_string(&all_refs.iter().collect::<Vec<_>>())?;
-        let occurrences = projection_sql_template.matches("{placeholders}").count();
+        let occurrences = projection_sql.matches(REF_IDS).count();
+        // Audited: as in `load_many`, a module-level `const`.
         let sql = Sql::dynamic(
             sql_id!("etl.blob_cas.resolve_refs_for_sizes"),
-            projection_sql_template.replace("{placeholders}", "SELECT value FROM json_each(?)"),
+            projection_sql,
         );
-        // Audited: as in `load_many` — a module-level `const` template, the
-        // one substitution a `json_each` over one bound parameter.
         let mut q = sql.query();
         for _ in 0..occurrences {
             q = q.bind(&ref_ids);
@@ -986,7 +1012,7 @@ impl BlobBundle {
         for chunk in hashes.chunks(crate::bulk::SQL_CHUNK) {
             let lens: Vec<(String, i64)> = sql!(
                 "etl.blob_cas.read_sizes_by_hashes",
-                "SELECT blake3, byte_len FROM cas_objects \
+                "SELECT blake3, size_bytes FROM cas_objects \
                   WHERE blake3 IN (SELECT value FROM json_each(?))"
             )
             .query_as()
@@ -1056,7 +1082,7 @@ impl BlobCas {
     pub async fn describe(&self, blake3: &str) -> Result<Option<Described>> {
         let row = sql!(
             "etl.blob_cas.describe_object_by_hash",
-            "SELECT blake3, byte_len, content_type FROM cas_objects WHERE blake3 = ?"
+            "SELECT blake3, size_bytes, content_type FROM cas_objects WHERE blake3 = ?"
         )
         .query()
         .bind(blake3)
@@ -1066,7 +1092,7 @@ impl BlobCas {
         row.map(|r| {
             Ok(Described {
                 blake3: r.try_get("blake3")?,
-                byte_len: r.try_get::<i64, _>("byte_len")? as u64,
+                byte_len: r.try_get::<i64, _>("size_bytes")? as u64,
                 content_type: r.try_get("content_type")?,
             })
         })
@@ -1080,7 +1106,7 @@ impl BlobCas {
         for chunk in hashes.chunks(crate::bulk::SQL_CHUNK) {
             let rows = sql!(
                 "etl.blob_cas.describe_objects_by_hashes",
-                "SELECT blake3, byte_len, content_type FROM cas_objects
+                "SELECT blake3, size_bytes, content_type FROM cas_objects
                   WHERE blake3 IN (SELECT value FROM json_each(?))"
             )
             .query()
@@ -1094,7 +1120,7 @@ impl BlobCas {
                     blake3.clone(),
                     Described {
                         blake3,
-                        byte_len: r.try_get::<i64, _>("byte_len")? as u64,
+                        byte_len: r.try_get::<i64, _>("size_bytes")? as u64,
                         content_type: r.try_get("content_type")?,
                     },
                 );
@@ -1744,31 +1770,22 @@ async fn edges_holding_bytes<T: crate::bulk::BulkUpsertable>(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     ids: &HashSet<&str>,
 ) -> Result<HashSet<String>> {
-    let ids: Vec<&str> = ids.iter().copied().collect();
-    let mut out = HashSet::new();
-    for chunk in ids.chunks(crate::bulk::SQL_CHUNK) {
-        let mut placeholders = String::new();
-        crate::bulk::push_placeholder_list(&mut placeholders, chunk.len());
-        let sql = Sql::dynamic(
-            sql_id!("etl.blob_cas.find_edges_holding_bytes"),
-            format!(
-                "SELECT id FROM {} WHERE blake3 IS NOT NULL AND id IN ({placeholders})",
-                T::TABLE
-            ),
-        );
-        // Audited: the table is the row type's `&'static str`; the IN-list
-        // is a `?,?,?` run sized from the chunk and every id is bound.
-        let mut q = sql.query_scalar::<String>();
-        for id in chunk {
-            q = q.bind(*id);
-        }
-        out.extend(
-            q.fetch_all(&mut **tx)
-                .await
-                .with_context(|| format!("edges of {} that hold bytes", T::TABLE))?,
-        );
-    }
-    Ok(out)
+    let ids = serde_json::to_string(&ids.iter().collect::<Vec<_>>())?;
+    let sql = Sql::dynamic(
+        sql_id!("etl.blob_cas.find_edges_holding_bytes"),
+        format!(
+            "SELECT id FROM {} WHERE blake3 IS NOT NULL AND id IN (SELECT value FROM json_each(?))",
+            T::TABLE
+        ),
+    );
+    // Audited: the table is the row type's `&'static str`; the ids are bound.
+    let out = sql
+        .query_scalar::<String>()
+        .bind(ids)
+        .fetch_all(&mut **tx)
+        .await
+        .with_context(|| format!("edges of {} that hold bytes", T::TABLE))?;
+    Ok(out.into_iter().collect())
 }
 
 // Tests
@@ -1794,10 +1811,16 @@ mod tests {
         assert_eq!(&head[..16], b"SQLite format 3\0");
     }
 
+    /// `cas_objects` as a store made before pass 2 has it.
+    fn cas_objects_ddl_before_pass_2() -> String {
+        CAS_OBJECTS_DDL.replace("size_bytes", "byte_len")
+    }
+
     /// A CAS as an older build left it: doltlite, with one blob sealed
     /// and published, and its writer lock beside it.
     async fn doltlite_cas_with(dir: &Path, bytes: &[u8]) -> String {
-        let pool = crate::doltlite_raw::open(&dir.join(DOLTLITE_CAS), &[CAS_OBJECTS_DDL])
+        let ddl = cas_objects_ddl_before_pass_2();
+        let pool = crate::doltlite_raw::open(&dir.join(DOLTLITE_CAS), &[ddl.as_str()])
             .await
             .unwrap();
         let hash = blake3_hex(bytes);
@@ -1840,22 +1863,23 @@ mod tests {
         assert_eq!(&head[..16], b"SQLite format 3\0");
     }
 
-    /// A render after an upgrade, before the source's next download has
-    /// converted its doltlite CAS, still finds the bytes, and leaves the
-    /// old store for the download to convert. Without this every page it
-    /// rendered said "(not yet fetched)" for bytes the store held.
+    /// A render that finds a doltlite CAS the download's `--prepare` has
+    /// not converted fails, naming what converts it, and leaves the store
+    /// as it was. Rendering on would say "(not yet fetched)" for bytes the
+    /// store holds.
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_render_reads_a_doltlite_cas_without_converting_it() {
+    async fn a_render_refuses_a_doltlite_cas_the_download_has_not_converted() {
         let d = tempdir().unwrap();
-        let hash = doltlite_cas_with(d.path(), b"kept").await;
+        doltlite_cas_with(d.path(), b"kept").await;
         let entities = d.path().join("entities.doltlite_db");
 
-        let cas = open_cas_for_render(&entities)
-            .await
-            .unwrap()
-            .expect("the old store is read");
-        assert_eq!(cas.get(&hash).await.unwrap().unwrap().bytes, b"kept");
-        cas.close().await;
+        let Err(refused) = open_cas_for_render(&entities).await else {
+            panic!("a doltlite CAS is refused");
+        };
+        assert!(
+            format!("{refused:#}").contains("--prepare"),
+            "the refusal names what converts it: {refused:#}"
+        );
         assert!(d.path().join(DOLTLITE_CAS).exists());
         assert!(!d.path().join(crate::raw_layout::BLOBS_DB).exists());
 
@@ -1976,14 +2000,15 @@ mod tests {
         cas.close().await;
     }
 
-    /// A CAS an older build filled holds the types callers declared; the
-    /// download's next open re-derives them from the bytes, once.
+    /// A CAS an older build filled holds the types callers declared, and
+    /// keeps its sizes in `byte_len`; the download's next open re-derives
+    /// the types from the bytes, once, and renames the column.
     #[tokio::test(flavor = "multi_thread")]
     async fn an_older_cas_has_its_types_rederived_from_the_bytes_once() {
         let d = tempdir().unwrap();
         let path = d.path().join("blobs.sqlite");
         let pool = connect(&path).await.unwrap();
-        Sql::ddl(test_sql_id!(), CAS_OBJECTS_DDL)
+        Sql::dynamic(test_sql_id!(), cas_objects_ddl_before_pass_2())
             .query()
             .execute(&pool)
             .await
@@ -2018,6 +2043,20 @@ mod tests {
                     .content_type
             }
         };
+        let sizes: Vec<i64> = test_sql!("SELECT size_bytes FROM cas_objects ORDER BY size_bytes")
+            .query_scalar()
+            .fetch_all(&cas.pool)
+            .await
+            .unwrap();
+        let mut want: Vec<i64> = [JPEG, PNG, b"%PDF-1.4\n", b"plain words"]
+            .iter()
+            .map(|b| b.len() as i64)
+            .collect();
+        want.sort();
+        assert_eq!(
+            sizes, want,
+            "byte_len is renamed size_bytes, every size kept"
+        );
         assert_eq!(type_of(JPEG).await.as_deref(), Some("image/jpeg"));
         assert_eq!(type_of(PNG).await.as_deref(), Some("image/png"));
         assert_eq!(
@@ -2256,8 +2295,8 @@ mod tests {
     }
 
     /// One read serves every key: each gets the refs it named and nothing
-    /// else, a ref two keys share reaches both, and a template naming
-    /// `{placeholders}` twice gets the list in both places.
+    /// else, a ref two keys share reaches both, and a projection reading
+    /// the refs twice gets the list in both places.
     #[tokio::test(flavor = "multi_thread")]
     async fn bundle_load_many_round_trips_through_cas() {
         let d = tempdir().unwrap();
@@ -2310,13 +2349,13 @@ mod tests {
                 .unwrap();
         }
 
-        // `{placeholders}` twice, as email's UNION ALL has it: each gets
-        // the whole list.
+        // The refs read twice, as email's UNION ALL has it: each gets the
+        // whole list.
         let projection = "SELECT file_id AS ref_id, blake3, NULL AS content_type, upstream_name \
-               FROM attachments WHERE file_id IN ({placeholders}) AND file_id = 'a' \
+               FROM attachments WHERE file_id IN (SELECT value FROM json_each(?)) AND file_id = 'a' \
              UNION ALL \
              SELECT file_id AS ref_id, blake3, NULL AS content_type, upstream_name \
-               FROM attachments WHERE file_id IN ({placeholders}) AND file_id <> 'a'";
+               FROM attachments WHERE file_id IN (SELECT value FROM json_each(?)) AND file_id <> 'a'";
         let bundles = BlobBundle::load_many(
             &refs_pool,
             Some(&cas),

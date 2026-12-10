@@ -294,16 +294,16 @@ are the signals, from cheapest to most exact:
     ```
 
   - **Gmail** (and JMAP): the listing is complete for a label when
-    `listed_whole` has a row for it (or `*` for the whole account), and
+    `messages_listings` has a row for it (or `*` for the whole account), and
     every listed message is fetched when this counts zero:
 
     ```sql
     SELECT count(*) FROM listed_messages l
       LEFT JOIN listed_messages_bookkeeping b ON b.id = l.id
-     WHERE b.fetched_at_utc IS NULL OR b.held_version IS NOT l.stamp;
+     WHERE b.fetched_at_utc IS NULL OR b.held_version IS NOT l.version;
     ```
 
-  - **CalDAV**: the same over `dav_resources` and its sidecar. Google
+  - **CalDAV**: the same over `listed_dav_resources` and its sidecar. Google
     Calendar lists a calendar's events whole and stores them page by
     page, so a calendar with a `sync_token` has finished its listing
     (a calendar with `since` or `until` set keeps none).
@@ -402,7 +402,7 @@ the source still owes" for step 5, where it has one.
 
 5. **Know when it is done:** the newest `sync_runs` row is `ok` and
    started after your edit, and the count in "What the source still owes"
-   above is zero. A `listed_whole` row says nothing here, since the short
+   above is zero. A `messages_listings` row says nothing here, since the short
    window's walk already wrote it. Then go back to step 3 for the next
    stage.
 

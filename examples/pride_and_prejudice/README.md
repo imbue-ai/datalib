@@ -1,0 +1,188 @@
+# Pride and Prejudice: Elizabeth Bennet's library
+
+A made-up Datalib library, as if Elizabeth Bennet had kept one from
+September 1811 to January 1813: her letters as email, her family's
+WhatsApp group, her texts with Jane, her photographs, her walks, her
+calendar and her address book, along with Jane Austen's novel itself as
+Markdown. Every name, place and turn of the plot is Austen's (1813,
+public domain). The phones, the addresses (all ending `.example`) and
+the numbers (Ofcom's drama range, +44 7700 900xxx) are made up.
+
+Read in time order, the messages tell the novel from Elizabeth's side.
+In the app, search with no words and sort by date, oldest first. In
+the library, Elizabeth has curated it the way a person would. Her contacts
+app holds every person with their face. Each message is filed under a
+label for its chapter of the novel (*Pride and Prejudice ▸ Volume II ▸
+Chapter 35: …*), which also files that chapter's heading in the novel.
+She has starred, rated and commented on things. An agent has made
+suggestions; she confirmed some and left others waiting. And she keeps a
+few folders on *Home*.
+
+## Build it and open it
+
+```bash
+bazelisk build //examples/pride_and_prejudice:library
+```
+
+This writes `bazel-bin/examples/pride_and_prejudice/pride_and_prejudice_library.zip`.
+Unzip it and open the `Pride and Prejudice` folder with the app. Its
+config names nothing outside the folder. Its first sync runs every step
+and each finds nothing new: the vectors for search by meaning are
+already filled in.
+
+```bash
+bazelisk test //examples/pride_and_prejudice:library_test
+```
+
+The library syncs as a person's would, and a second sync redoes
+nothing. This is `//tests/fixtures:library_sync_test.py`, the test the
+TNG libraries run.
+
+The build is three actions, made the same way as the TNG corpus's search
+index:
+
+1. `:library_unembedded` writes the story's input files
+   (`make_inputs.py`), syncs them with the real `datalib-pipeline` and
+   `datalib-step` (`build_library.py`), and curates the result through
+   the contacts and Annotations applets' routes (`curate.py`). It then
+   cuts every document into chunks, as each source's `embed` step would.
+2. `:vectors` embeds those chunks. It is the slow action, about 25
+   minutes on a laptop's CPU, and Bazel runs it again only when a chunk's
+   text or the model changes.
+3. `:library` files the vectors into the library's inference cache and
+   zips the library (`pack_library.py`).
+
+## The sources
+
+| source | type | what it holds |
+|---|---|---|
+| `letters` | email (Google Takeout mbox) | letters, threaded by subject; Mr. Darcy's letter carries a picture |
+| `whatsapp` | WhatsApp backup | the Longbourn family group, and Elizabeth's chats with Charlotte and Mr. Wickham; pictures, shared places and Lydia's live location |
+| `texts` | Apple Messages `chat.db` | Elizabeth and Jane |
+| `photos` | Apple Photos library | Elizabeth's photographs, with people, albums, favorites and where each was taken |
+| `walks` | Garmin | her walks and a few days' summaries (Darcy's proposal was a high-stress day) |
+| `calendar` | `.ics` | the balls, the visits and the weddings |
+| `address_book` | vCards | everyone, with their faces |
+| `novel` | Markdown | the novel, one note per volume, one heading per chapter, each dated and placed |
+| `making_of` | Markdown | how every picture was made: each one with its whole prompt |
+
+## The files
+
+| file | what it is |
+|---|---|
+| `cast.toml` | who is in the story: their names, addresses, numbers and faces' prompts; the chats; the places, with where each is |
+| `story/*.toml` | what happened, one `[[beat]]` per message, photograph, walk or event, one file per volume |
+| `chapters.toml` | when each chapter of the novel begins in the story's time, and what its label says |
+| `images.toml` | each scene's prompt, and the people whose faces it is drawn from |
+| `images/` | the pictures `make_images.py` has drawn, `avatar_<person>.jpg` and `<scene>.jpg`, with `made.toml`; and the two placeholders a picture not yet drawn uses |
+| `novel/` | the novel as Markdown, written by `novel_from_gutenberg.py` |
+| `scenes.toml` | when and where each chapter of the novel happens, and the scenes within a chapter that move to another day or place |
+| `story.py` | reads and checks all of the above; every other script reads the story through it |
+| `pictures.py` | what each picture is drawn from: model, seed and whole prompt |
+| `scenes.py` | writes the library's copy of `novel/` with `scenes.toml`'s dates and places in it |
+
+### A beat
+
+Each beat has a `kind` and an `at`. Write `at` with `+00:00`: England
+kept local mean time then, and the tz database would give London an
+offset of -00:01:15. A beat may name its own `chapter`; otherwise it
+belongs to the last chapter in `chapters.toml` that begins at or before
+it. The fields each kind reads:
+
+| kind | needs | may have |
+|---|---|---|
+| `email` | `from`, `to`, `subject`, `body` | `cc`, `thread` (defaults to the subject without `Re:` or `Fw:`), `labels`, `id`, `image`, `image_name` |
+| `whatsapp` | `chat`, `from`, and `text`, `image` or `share` | `live_to`, a second place a `share` moves to, making it a live location |
+| `imessage` | `chat`, `from`, `text` | |
+| `photo` | `image`, `title` | `caption`, `people`, `album`, `favorite`, `place` |
+| `walk` | `name`, `km`, `minutes`, `avg_hr`, `max_hr` | `type`, `description`, `place` |
+| `day` | `steps` | `resting_hr`, `max_hr`, `stress` |
+| `event` | `title` | `end`, `place`, `organizer`, `attendees`, `notes` |
+
+A `place` names one in `cast.toml`. `spot`, `lat` and `lon` move it to
+a particular spot nearby: the stile, the grove's gate, the top of the
+rise. `story.py` refuses a name the story does not define, a beat after
+the library's `now`, and a chapter label longer than the 64 characters
+a label may have.
+
+## Where things are
+
+Each photograph carries where it was taken, so the photos map places
+them. Walks, calendar events and WhatsApp locations carry places too,
+but no render puts them on the map: a walk's start, an event's `GEO`
+and a shared location reach their documents only as text.
+
+## The pictures
+
+`make_images.py` draws every picture on Modal's GPUs. First come the
+faces, from `cast.toml`'s `avatar_style` and each person's `avatar`,
+drawn by Qwen-Image. Then come the scenes, from `images.toml`, drawn by
+Qwen-Image-Edit-2509 with the faces of the people in them as reference
+pictures, so a person looks the same everywhere. Both models are
+Apache 2.0. `images/made.toml` records what each picture was drawn from.
+
+```bash
+modal run examples/pride_and_prejudice/make_images.py
+```
+
+**Until it has run, every picture is a placeholder:** every face is
+`images/placeholder_face.jpg` and every scene `images/placeholder_scene.jpg`,
+a parchment card saying it is not drawn yet. The `making_of` note shows
+each picture with the prompt it is drawn from, and says which are still
+placeholders.
+
+## The novel
+
+`novel/` is Project Gutenberg's eBook #1342, the 1894 George Allen
+edition, which is public domain worldwide. `novel_from_gutenberg.py`
+turns its plain text into Markdown. It leaves out Project Gutenberg's
+header and license, the illustration captions and the printer's
+colophon. The first edition's three volumes (chapters 1–23, 24–42 and
+43–61) become three notes, one heading per chapter, and the letters
+quoted in the text become blockquotes. Rerunning the script on the same
+text gives the same files:
+
+```bash
+python3 examples/pride_and_prejudice/novel_from_gutenberg.py pg1342.txt examples/pride_and_prejudice/novel
+```
+
+A heading is a node of its own (`datalib:node/<uuid>`), and the link
+opens the note at that heading. The chapter labels file each chapter's
+heading beside the messages from that part of the story, and a link on
+*Home* goes straight to Chapter 43.
+
+### Each chapter's day and place
+
+The library's copy of the novel is `novel/` with `scenes.toml` written
+into it by `scenes.py`. Under each chapter's heading go two lines, the
+date and the place, in the form Obsidian's Dataview and Map View
+plugins read:
+
+```markdown
+## Chapter 18
+
+date:: 1811-11-26T20:00+00:00
+[Netherfield Park, Hertfordshire](geo:51.8205,-0.092)
+```
+
+A chapter that moves to another day or place gets a `###` heading,
+with its own two lines, before the paragraph where the move happens.
+The heading is numbered after its chapter, the chapter's own heading
+being its first scene: Chapter 52 goes from Longbourn to `### 52.2
+Mrs. Gardiner's letter` from Gracechurch Street and back to `### 52.3
+In the copse`. A heading is the anchor a link names, in Obsidian
+(`[[Volume III#52.2 Mrs. Gardiner's letter]]`) and in Datalib (the
+heading's own node), so the number keeps every scene's anchor distinct
+and in reading order. Each volume's front matter has an empty
+`locations:` key, which is what Map View looks for before it reads a
+note's `geo:` links.
+
+Datalib's Markdown render reads the same two lines
+([`getting_your_data.md`](../../docs/user/getting_your_data.md)
+§"When and where a heading is about"): each heading's row gets
+the date and the place. So a search with no words, sorted by date,
+puts each chapter and scene among the messages of its day, and the note
+still reads as one book from beginning to end. `place:` and `near:`
+find the chapters set at a place. `novel/` itself stays as the script
+wrote it from Project Gutenberg's text; the build stops if a scene's
+`starts` opens no paragraph of its chapter, or more than one.

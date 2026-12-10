@@ -33,6 +33,7 @@ rust_library(
         "@datalib_crates//:chrono",
         "@datalib_crates//:kamadak-exif",
         "@datalib_crates//:lofty",
+        "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:tracing",
     ],

@@ -278,6 +278,7 @@ PYTHON_LINT_ROOTS: tuple[str, ...] = (
     "datalib/backend/etl/providers/lightroom/tests/capture_time",
     "datalib/backend/lightroom_retime/tests",
     "datalib/reader",
+    "examples",
     "scripts",
     "tests/fixtures",
     "tools",
@@ -1434,7 +1435,7 @@ def _check_cargo_manifest_crates_used(root: Path) -> int:
 # Where a `?` run is built; the size expression follows.
 _PLACEHOLDER_RUN = re.compile(
     r"""repeat_n\(\s*"\?"\s*,|vec!\[\s*"\?"\s*;|"\?,?\s*"\.repeat\("""
-    r"""|push_placeholder_list\(\s*&mut\s+\w+\s*,|push_placeholders\(\s*&mut\s+\w+\s*,"""
+    r"""|push_placeholders\(\s*&mut\s+\w+\s*,"""
     r"""|(?<!fn )\bplaceholders\("""
 )
 
