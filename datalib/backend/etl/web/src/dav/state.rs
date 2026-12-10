@@ -231,28 +231,18 @@ pub async fn begin_whole(tx: &mut Transaction<'_, Sqlite>, collection: &str) -> 
 /// landed and nothing of it was lost. What tells a new object from an
 /// updated one in a run's summary.
 pub async fn stored(pool: &SqlitePool, ids: &[String]) -> Result<HashSet<String>> {
-    let mut out = HashSet::new();
-    for chunk in ids.chunks(datalib_etl::bulk::SQL_CHUNK) {
-        // Audited: one `?` per id, every id bound.
-        let sql = Sql::dynamic(
-            sql_id!("etl.web.dav.list_stored_resource_ids"),
-            format!(
-                "SELECT id FROM dav_resources_bookkeeping \
-             WHERE fetched_at_utc IS NOT NULL AND last_error IS NULL AND id IN ({})",
-                vec!["?"; chunk.len()].join(",")
-            ),
-        );
-        let mut q = sql.query_scalar::<String>();
-        for id in chunk {
-            q = q.bind(id);
-        }
-        out.extend(
-            q.fetch_all(pool)
-                .await
-                .context("read what the mirror holds whole")?,
-        );
-    }
-    Ok(out)
+    let stored = sql!(
+        "etl.web.dav.list_stored_resource_ids",
+        "SELECT id FROM dav_resources_bookkeeping \
+         WHERE fetched_at_utc IS NOT NULL AND last_error IS NULL \
+         AND id IN (SELECT value FROM json_each(?))"
+    )
+    .query_scalar::<String>()
+    .bind(serde_json::to_string(ids)?)
+    .fetch_all(pool)
+    .await
+    .context("read what the mirror holds whole")?;
+    Ok(stored.into_iter().collect())
 }
 
 /// A page named these hrefs, present or deleted: delete them from

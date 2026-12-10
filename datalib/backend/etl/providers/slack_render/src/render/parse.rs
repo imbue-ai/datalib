@@ -30,7 +30,7 @@ const ATTACHMENTS_PROJECTION_SQL: &str = "
     SELECT name AS ref_id, MAX(blake3) AS blake3,
            NULL AS content_type, NULL AS upstream_name
       FROM slack_attachments INDEXED BY slack_attachments_by_name
-     WHERE name IN ({placeholders}) AND blake3 IS NOT NULL
+     WHERE name IN (SELECT value FROM json_each(?)) AND blake3 IS NOT NULL
      GROUP BY name";
 
 /// Each channel, found by a seek past the one before it, with the team

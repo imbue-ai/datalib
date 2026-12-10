@@ -2311,7 +2311,7 @@ fields
 handles
     handle
     contact_id
-    linked_how
+    decided_how
     linked_at_utc
     tz_offset
     stopped_working_by
@@ -2323,18 +2323,6 @@ handles
     label
     copied_from_source
     copied_from_key
-labels
-    subject
-    label
-    applies
-    decided_how
-    agent
-    reason
-    decided_at_utc
-    reviewed_at_utc
-    tz_offset
-    confidence
-    run
 me
     contact_id
     marked_at_utc

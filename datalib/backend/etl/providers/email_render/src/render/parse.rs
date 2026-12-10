@@ -30,7 +30,7 @@ const EML_PROJECTION_SQL: &str = "
            'message/rfc822' AS content_type,
            NULL AS upstream_name
       FROM email_blobs INDEXED BY email_blobs_by_name
-     WHERE name IN ({placeholders}) AND blake3 IS NOT NULL";
+     WHERE name IN (SELECT value FROM json_each(?)) AND blake3 IS NOT NULL";
 
 /// A page is the threads of a run of `thread_id`s: every account's
 /// emails under one id land in the same page.

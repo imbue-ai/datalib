@@ -1,5 +1,4 @@
 use super::*;
-use datalib_sql::test_sql;
 
 const RIKER: &str = "4b1d0000-0000-4000-8000-000000000005";
 const THREAD: &str = "7d000000-0000-4000-8000-000000000001";
@@ -301,68 +300,12 @@ async fn an_agent_suggests_and_a_person_decides() {
     store.close().await;
 }
 
-/// The first open copies the contacts app's labels at the commit it read
-/// and records that it did; the next open copies nothing again. Each
-/// label keeps the uuid the tree gave it, and `real` goes under the label
-/// with that role.
-#[tokio::test]
-async fn the_first_open_copies_the_contact_labels_once() {
-    let root = tempfile::tempdir().unwrap();
-    let contacts = datalib_contacts::store_path(root.path());
-    let pool = doltlite_raw::open_curated(
-        &contacts,
-        datalib_contacts::schema::DDL,
-        StoreKind::Contacts,
-        datalib_contacts::LADDER,
-    )
-    .await
-    .unwrap();
-    for (subject, label, applies) in [
-        (format!("contact:{RIKER}"), "Away team", 1),
-        ("email:offers@ferengi.test".to_string(), "real", 0),
-    ] {
-        test_sql!(
-            "INSERT INTO labels (subject, label, applies, decided_how, decided_at_utc, \
-             reviewed_at_utc, tz_offset) VALUES (?, ?, ?, 'manual', 't', 't', '+00:00')"
-        )
-        .query()
-        .bind(subject)
-        .bind(label)
-        .bind(applies)
-        .execute(&pool)
-        .await
-        .unwrap();
-    }
-    doltlite_raw::commit_run(&pool, "labels").await.unwrap();
-    pool.close().await;
-
-    let store = Store::open(root.path()).await.unwrap();
-    let away = store
-        .label(&contact_label_uuid("Away team"))
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(away.filed, 1);
-    let said = store.said().await.unwrap();
-    assert_eq!(
-        said.filed_out_of(Role::Real)
-            .into_iter()
-            .collect::<Vec<_>>(),
-        ["mailto:offers@ferengi.test"]
-    );
-    store.remove_label(&away.label_uuid).await.unwrap().unwrap();
-    store.close().await;
-
-    let store = Store::open(root.path()).await.unwrap();
-    assert!(
-        store
-            .label(&contact_label_uuid("Away team"))
-            .await
-            .unwrap()
-            .is_none(),
-        "copied once, not again"
-    );
-    store.close().await;
+#[test]
+fn a_label_is_a_word_or_phrase_as_typed() {
+    assert_eq!(label_name("  Bridge \t Crew "), Some("Bridge Crew".into()));
+    assert_eq!(label_name("senior-staff"), Some("senior-staff".into()));
+    assert_eq!(label_name("  "), None);
+    assert_eq!(label_name(&"x".repeat(65)), None);
 }
 
 /// What a search reads: a filing answers to its label and every label it

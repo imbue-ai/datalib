@@ -651,7 +651,8 @@ migrated by the framework's ladder, `doltlite_raw::SHARED_LADDER`,
 counted by `_datalib_meta.shared_schema_version`. Every store
 `doltlite_raw` opens runs that ladder's rungs from the version it
 records to the top, before its owner's ladder, each rung committed as
-`migrate shared v<n>: <name>`. A rung checks the shape it changes,
+`migrate shared v<n>: <name>`. A curated store (`open_curated`) holds
+none of those tables: it never climbs the shared ladder and records 0. A rung checks the shape it changes,
 since a store may not hold the table; a new store is created at the
 top. Its first rung renamed `problems.last_seen_at_utc` to
 `changed_at_utc`. The test is the owner ladder's shape, once per kind
@@ -786,10 +787,16 @@ planner still searches the column's index. Checked with `EXPLAIN QUERY
 PLAN` on doltlite: the plan is the same as for a literal `IN` list, with
 or without `ANALYZE`.
 
+A pair of columns matches a set of pairs the same way, an array of
+two-element arrays: `(input_table, input_id) IN (SELECT value ->> 0,
+value ->> 1 FROM json_each(?))`. A fixed set of two is no exception
+(`severity IN (SELECT value FROM json_each(?))`), so there is one way to
+write it and one rule to check: `sql_scans_test` refuses any statement the
+fixture sync runs whose `IN (…)` holds more than one `?`.
+
 A `?` run is still right for a multi-row `VALUES`, sized from `chunk.len()`
-in a `.chunks(SQL_CHUNK)` loop (`push_placeholders`). The older chunked
-`IN` lists work the same way. `lint_repo.py` check 16 refuses a `?` run
-sized by anything other than `chunk.len()`. A helper that takes a slice
+in a `.chunks(SQL_CHUNK)` loop (`push_placeholders`). `lint_repo.py`
+check 16 refuses a `?` run sized by anything other than `chunk.len()`. A helper that takes a slice
 and trusts its callers to chunk it counts as unsized, because nothing
 checks that they do.
 

@@ -455,6 +455,9 @@ datalib/
     time_series_schema/ a time series, its tables, `TimeKind`,
                    `ValueType` and `Unit` (UCUM codes).
                    Only the shape.
+    decided_how/   `DecidedHow`: whether a person or an agent decided
+                   something a person's store keeps, for the contacts,
+                   Annotations and problem-mute stores alike.
     contacts/      the contacts app's store under `datalib_curated/`;
                    the `datalib_contacts` applet is its one writer.
     annotations/   the Annotations app's store under `datalib_curated/`:
@@ -1058,11 +1061,10 @@ crate's `kinds.rs`.
 | a photo or a video; where its time's offset came from | `MediaKind`, `OffsetFrom` | `photo_schema/src/lib.rs` (`datalib_photo_schema`) |
 | which picture of a photo the applet serves | `Size` | `applets/src/photos/pictures.rs` |
 | what a call to a contacts-app route means | `RouteKind` | `applets/src/datalib_contacts/api.rs` |
-| who made a link or a label: a person, or an agent waiting for one | `DecidedHow` | `contacts/src/lib.rs` (`datalib_contacts`) |
+| who made a link, an annotation or a mute: a person, or an agent waiting for one | `DecidedHow` | `decided_how/src/lib.rs` (`datalib_decided_how`) |
 | what an annotation says: a filing, stars, a pick, a comment | `AnnotationKind` | `annotations/src/lib.rs` (`datalib_annotations`) |
 | what the Annotations app made a label for (`real`) | `Role` | `annotations/src/lib.rs` (`datalib_annotations`) |
 | what linking a handle another contact has does: refuse, share it, or move it | `WhenHeld` | `contacts/src/lib.rs` (`datalib_contacts`) |
-| who muted a problem row: a person, or an agent | `MutedHow` | `problem_mutes/src/lib.rs` (`datalib_problem_mutes`) |
 | what a contact's field says | `FieldKind` | `contacts/src/lib.rs` (`datalib_contacts`) |
 
 The TypeScript side gets the ones the UI switches on as string-literal

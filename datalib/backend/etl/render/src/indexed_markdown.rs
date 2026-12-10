@@ -599,6 +599,15 @@ pub struct Input {
     pub id: String,
 }
 
+/// `inputs` as one JSON array of `[table, id]` pairs, to bind.
+fn input_pairs(inputs: &[Input]) -> Result<String> {
+    let pairs: Vec<[&str; 2]> = inputs
+        .iter()
+        .map(|i| [i.table.as_str(), i.id.as_str()])
+        .collect();
+    Ok(serde_json::to_string(&pairs)?)
+}
+
 /// The `input_id` that stands for every row of a table: a render unit that
 /// reads a table whole declares this rather than each key.
 pub const WHOLE_TABLE: &str = "*";
@@ -1000,13 +1009,16 @@ impl IndexedMarkdownStore {
                  WHERE renderer_version IS NOT NULL \
                    AND uuid NOT IN ( \
                        SELECT scope_key FROM problems INDEXED BY problems_by_scope \
-                        WHERE scope_kind = ? AND stage = ? AND reason IN (?, ?))"
+                        WHERE scope_kind = ? AND stage = ? \
+                          AND reason IN (SELECT value FROM json_each(?)))"
             )
             .query()
             .bind(ScopeKind::Markdown.as_str())
             .bind(Stage::Render.as_str())
-            .bind(Reason::RenderFailed.as_str())
-            .bind(Reason::NoDocument.as_str())
+            .bind(serde_json::to_string(&[
+                Reason::RenderFailed.as_str(),
+                Reason::NoDocument.as_str(),
+            ])?)
             .fetch_all(&self.pool)
             .await
             .context("read renderer versions")?;
@@ -1271,29 +1283,20 @@ impl IndexedMarkdownStore {
         blocking(async {
             let mut guard = self.write_lock.acquire().await?;
             let mut out: HashMap<String, Vec<Input>> = HashMap::new();
-            for chunk in render_unit_keys.chunks(datalib_etl::bulk::SQL_CHUNK) {
-                let mut sql = String::from(
-                    "SELECT render_unit_key, input_table, input_id FROM render_inputs WHERE render_unit_key IN (",
-                );
-                datalib_etl::bulk::push_placeholder_list(&mut sql, chunk.len());
-                sql.push(')');
-                // Audited: a placeholder run sized from the chunk; every
-                // key is bound.
-                let mut q =
-                    Sql::dynamic(sql_id!("etl.render.store.list_inputs_of_render_units"), sql)
-                        .query_as::<(String, String, String)>();
-                for key in chunk {
-                    q = q.bind(*key);
-                }
-                for (render_unit, table, id) in q
-                    .fetch_all(&mut **guard.conn())
-                    .await
-                    .context("read the inputs of render units")?
-                {
-                    out.entry(render_unit)
-                        .or_default()
-                        .push(Input::new(table, id));
-                }
+            for (render_unit, table, id) in sql!(
+                "etl.render.store.list_inputs_of_render_units",
+                "SELECT render_unit_key, input_table, input_id FROM render_inputs \
+                 WHERE render_unit_key IN (SELECT value FROM json_each(?))"
+            )
+            .query_as::<(String, String, String)>()
+            .bind(serde_json::to_string(render_unit_keys)?)
+            .fetch_all(&mut **guard.conn())
+            .await
+            .context("read the inputs of render units")?
+            {
+                out.entry(render_unit)
+                    .or_default()
+                    .push(Input::new(table, id));
             }
             Ok(out)
         })
@@ -1304,36 +1307,21 @@ impl IndexedMarkdownStore {
     pub fn readers_of(&self, inputs: &[Input]) -> Result<Vec<(Input, String)>> {
         blocking(async {
             let mut guard = self.write_lock.acquire().await?;
-            let mut out = Vec::new();
-            for chunk in inputs.chunks(datalib_etl::bulk::SQL_CHUNK / 2) {
-                let mut sql = String::from(
-                    "SELECT input_table, input_id, render_unit_key \
-                     FROM render_inputs INDEXED BY render_inputs_by_input \
-                     WHERE (input_table, input_id) IN (",
-                );
-                for (i, _) in chunk.iter().enumerate() {
-                    if i > 0 {
-                        sql.push_str(", ");
-                    }
-                    sql.push_str("(?, ?)");
-                }
-                sql.push(')');
-                // Audited: a placeholder run sized from the chunk; every
-                // value is bound.
-                let mut q = Sql::dynamic(sql_id!("etl.render.store.list_readers_of_inputs"), sql)
-                    .query_as::<(String, String, String)>();
-                for input in chunk {
-                    q = q.bind(&input.table).bind(&input.id);
-                }
-                for (table, id, render_unit) in q
-                    .fetch_all(&mut **guard.conn())
-                    .await
-                    .context("read who declares these inputs")?
-                {
-                    out.push((Input::new(table, id), render_unit));
-                }
-            }
-            Ok(out)
+            Ok(sql!(
+                "etl.render.store.list_readers_of_inputs",
+                "SELECT input_table, input_id, render_unit_key \
+                 FROM render_inputs INDEXED BY render_inputs_by_input \
+                 WHERE (input_table, input_id) IN \
+                   (SELECT value ->> 0, value ->> 1 FROM json_each(?))"
+            )
+            .query_as::<(String, String, String)>()
+            .bind(input_pairs(inputs)?)
+            .fetch_all(&mut **guard.conn())
+            .await
+            .context("read who declares these inputs")?
+            .into_iter()
+            .map(|(table, id, render_unit)| (Input::new(table, id), render_unit))
+            .collect())
         })
     }
 
@@ -1374,34 +1362,20 @@ impl IndexedMarkdownStore {
                     .context("reverse lookup of whole-table inputs")?,
                 );
             }
-            for chunk in changed.chunks(datalib_etl::bulk::SQL_CHUNK / 2) {
-                let mut sql = String::from(
-                    "SELECT DISTINCT render_unit_key FROM render_inputs INDEXED BY render_inputs_by_input \
-                     WHERE (input_table, input_id) IN (",
-                );
-                for (i, _) in chunk.iter().enumerate() {
-                    if i > 0 {
-                        sql.push_str(", ");
-                    }
-                    sql.push_str("(?, ?)");
-                }
-                sql.push(')');
-                // Audited: a placeholder run sized from the chunk; every
-                // value is bound.
-                let mut q = Sql::dynamic(
-                    sql_id!("etl.render.store.list_units_reading_changed_rows"),
-                    sql,
+            out.extend(
+                sql!(
+                    "etl.render.store.list_units_reading_changed_rows",
+                    "SELECT DISTINCT render_unit_key \
+                     FROM render_inputs INDEXED BY render_inputs_by_input \
+                     WHERE (input_table, input_id) IN \
+                       (SELECT value ->> 0, value ->> 1 FROM json_each(?))"
                 )
-                .query_scalar::<String>();
-                for input in chunk {
-                    q = q.bind(&input.table).bind(&input.id);
-                }
-                out.extend(
-                    q.fetch_all(&mut **guard.conn())
-                        .await
-                        .context("reverse lookup in render_inputs")?,
-                );
-            }
+                .query_scalar::<String>()
+                .bind(input_pairs(changed)?)
+                .fetch_all(&mut **guard.conn())
+                .await
+                .context("reverse lookup in render_inputs")?,
+            );
             Ok(out)
         })
     }
@@ -1476,25 +1450,17 @@ impl IndexedMarkdownStore {
     pub fn datalib_nodes_among(&self, uuids: &[String]) -> Result<HashSet<String>> {
         blocking(async {
             let mut guard = self.write_lock.acquire().await?;
-            let mut out = HashSet::new();
-            for chunk in uuids.chunks(datalib_etl::bulk::SQL_CHUNK) {
-                let mut sql = String::from("SELECT uuid FROM datalib_nodes WHERE uuid IN (");
-                datalib_etl::bulk::push_placeholder_list(&mut sql, chunk.len());
-                sql.push(')');
-                // Audited: a placeholder run sized from the chunk; every
-                // uuid is bound.
-                let mut q = Sql::dynamic(sql_id!("etl.render.store.find_datalib_nodes_among"), sql)
-                    .query_scalar::<String>();
-                for uuid in chunk {
-                    q = q.bind(uuid);
-                }
-                out.extend(
-                    q.fetch_all(&mut **guard.conn())
-                        .await
-                        .context("look up grid rows by uuid")?,
-                );
-            }
-            Ok(out)
+            Ok(sql!(
+                "etl.render.store.find_datalib_nodes_among",
+                "SELECT uuid FROM datalib_nodes WHERE uuid IN (SELECT value FROM json_each(?))"
+            )
+            .query_scalar::<String>()
+            .bind(serde_json::to_string(uuids)?)
+            .fetch_all(&mut **guard.conn())
+            .await
+            .context("look up grid rows by uuid")?
+            .into_iter()
+            .collect())
         })
     }
 

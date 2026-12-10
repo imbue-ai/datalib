@@ -476,9 +476,8 @@ work, and nothing can rebuild it:
 | table | key | holds |
 |---|---|---|
 | `contacts` | `contact_id`, a random v4 (the one id here that is a person's act, not a function of a record) | `name`, `note`, `merged_into`, `agent` (the agent that made it, if one did), stamps |
-| `handles` | `(handle, contact_id)`, the handle as `datalib_handle` spells it | `linked_how` (`manual` or `agent`), `linked_at_utc`, `stopped_working_by`, `agent`, `reason`, `confidence`, `run`, `reviewed_at_utc`; `label` ("work") and `copied_from_source` and `_key`, the card it was added from |
+| `handles` | `(handle, contact_id)`, the handle as `datalib_handle` spells it | `decided_how` (`manual` or `agent`), `linked_at_utc`, `stopped_working_by`, `agent`, `reason`, `confidence`, `run`, `reviewed_at_utc`; `label` ("work") and `copied_from_source` and `_key`, the card it was added from |
 | `not_linked` | `(handle, contact_id)` | a handle a person took off a contact: `contact_name`, the `agent` and `reason` that proposed it where an agent did, `decided_at_utc`, `contact_rejected` (the agent's whole contact was rejected) |
-| `labels` | `(subject, label)`, the subject a handle or `contact:<id>` | `applies` (in or out), `decided_how`, `agent`, `reason`, `confidence`, `run`, `decided_at_utc`, `reviewed_at_utc`. Nothing reads or writes it now but the ladder's rung 4 and the Annotations app, which copies it once when it first opens its store (its `copy.rs`); a later rung drops it |
 | `photos` | `contact_id` | `content_type`, `bytes`, `set_at_utc` |
 | `fields` | `field_id`, minted by the card | `contact_id`, `kind` (`FieldKind`), `label`, `value`, `handle`, `position`, `copied_from_source` and `_key`: everything a contact says that is not a handle |
 | `me` | `contact_id` | `marked_at_utc`: the person said this contact is them |
@@ -493,9 +492,11 @@ linked to each) or it moves, which takes it off the others as not
 theirs; and **keys are handles, never `datalib_nodes.uuid`**, which moves
 when a recipe changes. Rung 3 of `datalib_contacts::LADDER` rekeyed
 `handles` from the handle alone to the handle and the contact. Rung 4
-made a group an ordinary contact and what it grouped a label: each
-member got the group's name as a label of their own, then `members` and
-`contacts.kind` went (`groups_become_labels`).
+made a group an ordinary contact: `members` and `contacts.kind` went
+(`groups_become_contacts`). Rung 5 dropped the store's own `labels`
+table, which labels have outgrown (they are the Annotations app's), and
+renamed `handles.linked_how` to `decided_how`, the name every curated
+store gives who decided.
 `stopped_working_by` is a date *by* which the handle had stopped
 working: an old number still names its owner in every message from
 when it worked, so the link stays and the chip marks it as old. "By",

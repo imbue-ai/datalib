@@ -330,28 +330,23 @@ async fn never_fetched_first(
     table: &str,
     owed: Vec<owed::Listed>,
 ) -> Result<Vec<owed::Listed>> {
-    let mut tried: HashMap<String, (bool, i64)> = HashMap::with_capacity(owed.len());
-    for chunk in owed.chunks(datalib_etl::bulk::SQL_CHUNK) {
-        // Audited: `table` is a provider's `&'static str`; the
-        // placeholders are one `?` per key, every key bound.
-        let sql = Sql::dynamic(
-            sql_id!("etl.forge_ingest_common.list_fetch_state_of_listed"),
-            format!(
-                "SELECT id, fetched_at_utc IS NOT NULL, attempt_count \
-             FROM {table}_bookkeeping WHERE id IN ({})",
-                vec!["?"; chunk.len()].join(",")
-            ),
-        );
-        let mut q = sql.query_as::<(String, bool, i64)>();
-        for l in chunk {
-            q = q.bind(&l.key);
-        }
-        let rows = q
-            .fetch_all(pool)
-            .await
-            .with_context(|| format!("read what {table} has tried"))?;
-        tried.extend(rows.into_iter().map(|(id, fetched, n)| (id, (fetched, n))));
-    }
+    let keys = serde_json::to_string(&owed.iter().map(|l| &l.key).collect::<Vec<_>>())?;
+    // Audited: `table` is a provider's `&'static str`; the keys are bound.
+    let tried: HashMap<String, (bool, i64)> = Sql::dynamic(
+        sql_id!("etl.forge_ingest_common.list_fetch_state_of_listed"),
+        format!(
+            "SELECT id, fetched_at_utc IS NOT NULL, attempt_count \
+             FROM {table}_bookkeeping WHERE id IN (SELECT value FROM json_each(?))"
+        ),
+    )
+    .query_as::<(String, bool, i64)>()
+    .bind(keys)
+    .fetch_all(pool)
+    .await
+    .with_context(|| format!("read what {table} has tried"))?
+    .into_iter()
+    .map(|(id, fetched, n)| (id, (fetched, n)))
+    .collect();
     let mut owed = owed;
     owed.sort_by_cached_key(|l| {
         let (fetched, attempts) = tried.get(&l.key).copied().unwrap_or((false, 0));

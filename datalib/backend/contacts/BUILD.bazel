@@ -8,7 +8,6 @@ rust_library(
     srcs = [
         "src/add_people.rs",
         "src/drafts.rs",
-        "src/labels.rs",
         "src/lib.rs",
         "src/read.rs",
         "src/review.rs",
@@ -19,6 +18,7 @@ rust_library(
     proc_macro_deps = ["//datalib/backend/etl/macros:datalib_etl_macros"],
     visibility = ["//datalib:__subpackages__"],
     deps = [
+        "//datalib/backend/decided_how:datalib_decided_how",
         "//datalib/backend/contact_schema:datalib_contact_schema",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/handle:datalib_handle",

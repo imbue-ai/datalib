@@ -166,73 +166,31 @@ pub async fn delete_ids_in_tx(
     table: &str,
     gone: &[String],
 ) -> Result<u64> {
+    if gone.is_empty() {
+        return Ok(0);
+    }
+    let ids = serde_json::to_string(gone)?;
     let mut removed = 0;
-    for chunk in gone.chunks(crate::bulk::SQL_CHUNK) {
-        let mut placeholders = String::new();
-        crate::bulk::push_placeholder_list(&mut placeholders, chunk.len());
-        for (i, sql) in [
-            format!("DELETE FROM {table} WHERE id IN ({placeholders})"),
-            format!("DELETE FROM {table}_bookkeeping WHERE id IN ({placeholders})"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            // Audited: `table` is a `&'static str`; the IN-list is a `?,?,?`
-            // run sized from the chunk and every id is bound.
-            let mut q =
-                Sql::dynamic(sql_id!("etl.prune.delete_rows_and_sidecars_by_id"), sql).query();
-            for id in chunk {
-                q = q.bind(id.clone());
-            }
-            let done = q
-                .execute(&mut **tx)
-                .await
-                .with_context(|| format!("prune {table}"))?;
-            if i == 0 {
-                removed += done.rows_affected();
-            }
+    for (i, sql) in [
+        format!("DELETE FROM {table} WHERE id IN (SELECT value FROM json_each(?))"),
+        format!("DELETE FROM {table}_bookkeeping WHERE id IN (SELECT value FROM json_each(?))"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // Audited: `table` is a `&'static str`; the ids are bound.
+        let done = Sql::dynamic(sql_id!("etl.prune.delete_rows_and_sidecars_by_id"), sql)
+            .query()
+            .bind(&ids)
+            .execute(&mut **tx)
+            .await
+            .with_context(|| format!("prune {table}"))?;
+        if i == 0 {
+            removed += done.rows_affected();
         }
-        delete_problems_in_tx(tx, table, &placeholders, chunk).await?;
     }
+    crate::download_problems::delete_record_problems(tx, table, gone).await?;
     Ok(removed)
-}
-
-/// One record's problems, for a record upstream no longer has.
-pub async fn delete_record_problems_in_tx(
-    tx: &mut Transaction<'_, Sqlite>,
-    table: &str,
-    id: &str,
-) -> Result<()> {
-    delete_problems_in_tx(tx, table, "?", std::slice::from_ref(&id.to_string())).await
-}
-
-/// A record upstream no longer has cannot fail to fetch, so its problem
-/// goes with it rather than standing for good.
-pub(crate) async fn delete_problems_in_tx(
-    tx: &mut Transaction<'_, Sqlite>,
-    table: &str,
-    placeholders: &str,
-    ids: &[String],
-) -> Result<()> {
-    let sql = Sql::dynamic(
-        sql_id!("etl.prune.delete_problems_of_ids"),
-        format!(
-            "DELETE FROM problems INDEXED BY problems_by_scope \
-         WHERE scope_kind = ? AND scope_key IN ({placeholders})"
-        ),
-    );
-    // Audited: the IN-list is a `?,?,?` run sized from `ids`; every key is
-    // bound.
-    let mut q = sql
-        .query()
-        .bind(datalib_problems::ScopeKind::Entity.as_str());
-    for id in ids {
-        q = q.bind(format!("{table}:{id}"));
-    }
-    q.execute(&mut **tx)
-        .await
-        .with_context(|| format!("delete the problems of pruned {table} rows"))?;
-    Ok(())
 }
 
 /// The column a delete matches its owners on, and the index that leads
@@ -273,40 +231,39 @@ pub async fn delete_owned_in_tx(
         index,
         column: owner_column,
     } = by;
+    if owners.is_empty() {
+        return Ok(0);
+    }
+    let owners = serde_json::to_string(owners)?;
     let mut removed = 0;
-    for chunk in owners.chunks(crate::bulk::SQL_CHUNK) {
-        let mut placeholders = String::new();
-        crate::bulk::push_placeholder_list(&mut placeholders, chunk.len());
-        let sidecar = format!(
-            "DELETE FROM {table}_bookkeeping WHERE id IN \
-             (SELECT id FROM {table} INDEXED BY {index} WHERE {owner_column} IN ({placeholders}))"
-        );
-        let problems = format!(
-            "DELETE FROM problems INDEXED BY problems_by_scope \
-             WHERE scope_kind = '{entity}' AND scope_key IN \
-             (SELECT '{table}:' || id FROM {table} INDEXED BY {index} \
-              WHERE {owner_column} IN ({placeholders}))",
-            entity = datalib_problems::ScopeKind::Entity.as_str(),
-        );
-        let rows = format!(
-            "DELETE FROM {table} INDEXED BY {index} WHERE {owner_column} IN ({placeholders})"
-        );
-        for (i, sql) in [sidecar, problems, rows].into_iter().enumerate() {
-            // Audited: `table`, `index` and `owner_column` are the caller's
-            // constants or a `CasEdgeRow`'s names, the scope kind a closed vocabulary's spelling; the
-            // IN-list is a `?,?,?` run sized from the chunk and every owner
-            // is bound.
-            let mut q = Sql::dynamic(sql_id!("etl.prune.delete_rows_by_owner"), sql).query();
-            for id in chunk {
-                q = q.bind(id.clone());
-            }
-            let done = q
-                .execute(&mut **tx)
-                .await
-                .with_context(|| format!("delete owned {table}"))?;
-            if i == 2 {
-                removed += done.rows_affected();
-            }
+    let sidecar = format!(
+        "DELETE FROM {table}_bookkeeping WHERE id IN \
+         (SELECT id FROM {table} INDEXED BY {index} \
+          WHERE {owner_column} IN (SELECT value FROM json_each(?)))"
+    );
+    let problems = format!(
+        "DELETE FROM problems INDEXED BY problems_by_scope \
+         WHERE scope_kind = '{entity}' AND scope_key IN \
+         (SELECT '{table}:' || id FROM {table} INDEXED BY {index} \
+          WHERE {owner_column} IN (SELECT value FROM json_each(?)))",
+        entity = datalib_problems::ScopeKind::Entity.as_str(),
+    );
+    let rows = format!(
+        "DELETE FROM {table} INDEXED BY {index} \
+         WHERE {owner_column} IN (SELECT value FROM json_each(?))"
+    );
+    for (i, sql) in [sidecar, problems, rows].into_iter().enumerate() {
+        // Audited: `table`, `index` and `owner_column` are the caller's
+        // constants or a `CasEdgeRow`'s names, the scope kind a closed
+        // vocabulary's spelling; the owners are bound.
+        let done = Sql::dynamic(sql_id!("etl.prune.delete_rows_by_owner"), sql)
+            .query()
+            .bind(&owners)
+            .execute(&mut **tx)
+            .await
+            .with_context(|| format!("delete owned {table}"))?;
+        if i == 2 {
+            removed += done.rows_affected();
         }
     }
     Ok(removed)

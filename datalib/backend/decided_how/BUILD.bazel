@@ -1,0 +1,25 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# Who decided something a person's store keeps: the person, or an agent
+# waiting for them. One enum for the contacts app's links, the
+# Annotations app's annotations and the problem mutes, so a crate that
+# links none of the others can take it.
+rust_library(
+    name = "datalib_decided_how",
+    srcs = ["src/lib.rs"],
+    crate_name = "datalib_decided_how",
+    edition = "2021",
+    visibility = ["//datalib:__subpackages__"],
+    deps = [
+        "@datalib_crates//:serde",
+        "@datalib_crates//:strum",
+    ],
+)
+
+rust_test(
+    name = "decided_how_unittests",
+    size = "small",
+    crate = ":datalib_decided_how",
+    edition = "2021",
+    deps = ["@datalib_crates//:serde_json"],
+)

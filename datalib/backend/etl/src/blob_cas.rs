@@ -145,6 +145,10 @@ async fn connect(cas_path: &Path) -> Result<SqlitePool> {
 /// left there (AGENTS.md § "Keep a forward path for existing data").
 const DOLTLITE_CAS: &str = "blobs.doltlite_db";
 
+/// How a blob projection reads the refs it is asked for, as one bound
+/// JSON array: each time it appears, it is bound to the whole list.
+pub const REF_IDS: &str = "SELECT value FROM json_each(?)";
+
 /// Moves a CAS an older build left in doltlite's format into the plain
 /// file at `cas_path`, then deletes the old one. Left alone, a new empty
 /// CAS beside edge rows that name every hash would read as "all fetched"
@@ -751,13 +755,14 @@ impl BlobBundle {
     // ── parse side ───────────────────────────────────────────────────
 
     /// A bundle for each key that names at least one ref, from one query
-    /// over every key's refs rather than one per key. The bytes stay in
+    /// over every key's refs rather than one per key. `projection_sql`
+    /// reads the refs as [`REF_IDS`], once or more. The bytes stay in
     /// the CAS: a page links them there. With no CAS (`cas` `None`), every
     /// ref an edge holds a hash for is missing.
     pub async fn load_many<K, R>(
         refs_pool: &SqlitePool,
         cas: Option<&BlobCas>,
-        projection_sql_template: &str,
+        projection_sql: &str,
         refs_by_key: impl IntoIterator<Item = (K, R)>,
     ) -> Result<HashMap<K, Self>>
     where
@@ -765,7 +770,7 @@ impl BlobBundle {
         R: IntoIterator,
         R::Item: Into<String>,
     {
-        Self::load(refs_pool, cas, projection_sql_template, refs_by_key, false).await
+        Self::load(refs_pool, cas, projection_sql, refs_by_key, false).await
     }
 
     /// [`load_many`](Self::load_many) for a render that reads the bytes
@@ -773,7 +778,7 @@ impl BlobBundle {
     pub async fn load_many_with_bytes<K, R>(
         refs_pool: &SqlitePool,
         cas: Option<&BlobCas>,
-        projection_sql_template: &str,
+        projection_sql: &str,
         refs_by_key: impl IntoIterator<Item = (K, R)>,
     ) -> Result<HashMap<K, Self>>
     where
@@ -781,13 +786,13 @@ impl BlobBundle {
         R: IntoIterator,
         R::Item: Into<String>,
     {
-        Self::load(refs_pool, cas, projection_sql_template, refs_by_key, true).await
+        Self::load(refs_pool, cas, projection_sql, refs_by_key, true).await
     }
 
     async fn load<K, R>(
         refs_pool: &SqlitePool,
         cas: Option<&BlobCas>,
-        projection_sql_template: &str,
+        projection_sql: &str,
         refs_by_key: impl IntoIterator<Item = (K, R)>,
         with_bytes: bool,
     ) -> Result<HashMap<K, Self>>
@@ -812,18 +817,18 @@ impl BlobBundle {
         }
 
         // Stage 1: ref_id → (blake3, content_type, upstream_name). The
-        // template may name `{placeholders}` more than once (email's UNION
-        // ALL does); each gets the whole list.
+        // projection may read the refs more than once (email's UNION ALL
+        // does); each `json_each(?)` gets the whole list.
         let ref_ids = serde_json::to_string(&keys_by_ref.keys().collect::<Vec<_>>())?;
-        let occurrences = projection_sql_template.matches("{placeholders}").count();
+        let occurrences = projection_sql.matches(REF_IDS).count();
+        // Audited for injection per sqlx 0.9's `SqlSafeStr` bound: the
+        // projection is caller-supplied, but every caller passes a
+        // module-level `const &str` literal (`*_PROJECTION*` in the
+        // providers); every value is bound.
         let sql = Sql::dynamic(
             sql_id!("etl.blob_cas.resolve_refs_to_blobs"),
-            projection_sql_template.replace("{placeholders}", "SELECT value FROM json_each(?)"),
+            projection_sql,
         );
-        // Audited for injection per sqlx 0.9's `SqlSafeStr` bound: the template is
-        // caller-supplied, but every caller passes a module-level `const &str`
-        // literal (`*_PROJECTION*` in the providers); the only substitution is
-        // `{placeholders}` -> a fixed `json_each` over one bound parameter.
         let mut q = sql.query();
         for _ in 0..occurrences {
             q = q.bind(&ref_ids);
@@ -930,7 +935,7 @@ impl BlobBundle {
     pub async fn sizes_many<K, R>(
         refs_pool: &SqlitePool,
         cas: Option<&BlobCas>,
-        projection_sql_template: &str,
+        projection_sql: &str,
         refs_by_key: impl IntoIterator<Item = (K, R)>,
     ) -> Result<HashMap<K, u64>>
     where
@@ -951,13 +956,12 @@ impl BlobBundle {
             return Ok(out);
         };
         let ref_ids = serde_json::to_string(&all_refs.iter().collect::<Vec<_>>())?;
-        let occurrences = projection_sql_template.matches("{placeholders}").count();
+        let occurrences = projection_sql.matches(REF_IDS).count();
+        // Audited: as in `load_many`, a module-level `const`.
         let sql = Sql::dynamic(
             sql_id!("etl.blob_cas.resolve_refs_for_sizes"),
-            projection_sql_template.replace("{placeholders}", "SELECT value FROM json_each(?)"),
+            projection_sql,
         );
-        // Audited: as in `load_many` — a module-level `const` template, the
-        // one substitution a `json_each` over one bound parameter.
         let mut q = sql.query();
         for _ in 0..occurrences {
             q = q.bind(&ref_ids);
@@ -1744,31 +1748,22 @@ async fn edges_holding_bytes<T: crate::bulk::BulkUpsertable>(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     ids: &HashSet<&str>,
 ) -> Result<HashSet<String>> {
-    let ids: Vec<&str> = ids.iter().copied().collect();
-    let mut out = HashSet::new();
-    for chunk in ids.chunks(crate::bulk::SQL_CHUNK) {
-        let mut placeholders = String::new();
-        crate::bulk::push_placeholder_list(&mut placeholders, chunk.len());
-        let sql = Sql::dynamic(
-            sql_id!("etl.blob_cas.find_edges_holding_bytes"),
-            format!(
-                "SELECT id FROM {} WHERE blake3 IS NOT NULL AND id IN ({placeholders})",
-                T::TABLE
-            ),
-        );
-        // Audited: the table is the row type's `&'static str`; the IN-list
-        // is a `?,?,?` run sized from the chunk and every id is bound.
-        let mut q = sql.query_scalar::<String>();
-        for id in chunk {
-            q = q.bind(*id);
-        }
-        out.extend(
-            q.fetch_all(&mut **tx)
-                .await
-                .with_context(|| format!("edges of {} that hold bytes", T::TABLE))?,
-        );
-    }
-    Ok(out)
+    let ids = serde_json::to_string(&ids.iter().collect::<Vec<_>>())?;
+    let sql = Sql::dynamic(
+        sql_id!("etl.blob_cas.find_edges_holding_bytes"),
+        format!(
+            "SELECT id FROM {} WHERE blake3 IS NOT NULL AND id IN (SELECT value FROM json_each(?))",
+            T::TABLE
+        ),
+    );
+    // Audited: the table is the row type's `&'static str`; the ids are bound.
+    let out = sql
+        .query_scalar::<String>()
+        .bind(ids)
+        .fetch_all(&mut **tx)
+        .await
+        .with_context(|| format!("edges of {} that hold bytes", T::TABLE))?;
+    Ok(out.into_iter().collect())
 }
 
 // Tests
@@ -2256,8 +2251,8 @@ mod tests {
     }
 
     /// One read serves every key: each gets the refs it named and nothing
-    /// else, a ref two keys share reaches both, and a template naming
-    /// `{placeholders}` twice gets the list in both places.
+    /// else, a ref two keys share reaches both, and a projection reading
+    /// the refs twice gets the list in both places.
     #[tokio::test(flavor = "multi_thread")]
     async fn bundle_load_many_round_trips_through_cas() {
         let d = tempdir().unwrap();
@@ -2310,13 +2305,13 @@ mod tests {
                 .unwrap();
         }
 
-        // `{placeholders}` twice, as email's UNION ALL has it: each gets
-        // the whole list.
+        // The refs read twice, as email's UNION ALL has it: each gets the
+        // whole list.
         let projection = "SELECT file_id AS ref_id, blake3, NULL AS content_type, upstream_name \
-               FROM attachments WHERE file_id IN ({placeholders}) AND file_id = 'a' \
+               FROM attachments WHERE file_id IN (SELECT value FROM json_each(?)) AND file_id = 'a' \
              UNION ALL \
              SELECT file_id AS ref_id, blake3, NULL AS content_type, upstream_name \
-               FROM attachments WHERE file_id IN ({placeholders}) AND file_id <> 'a'";
+               FROM attachments WHERE file_id IN (SELECT value FROM json_each(?)) AND file_id <> 'a'";
         let bundles = BlobBundle::load_many(
             &refs_pool,
             Some(&cas),
