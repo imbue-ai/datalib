@@ -363,6 +363,9 @@ datalib/
                    and linear have no <p>_render.
     etl/sqlite_mirror/ the table-for-table SQLite→doltlite mirror engine.
     table/         `BulkUpsertable`, alone.
+    pipeline_cli/  `datalib_pipeline_cli`: `datalib-pipeline`'s command
+                   line and the config its `init` writes, which
+                   `datalib-step`'s tests check against.
     disk_space/    `datalib_disk_space`: the free space on a data root's
                    volume and the `[disk_space]` floor.
     process_memory/ `datalib_process_memory`: the resident memory of a

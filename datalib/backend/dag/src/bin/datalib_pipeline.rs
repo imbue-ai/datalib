@@ -23,9 +23,9 @@ const VERSION_RESOLVED: &str = {
         raw
     }
 };
-use datalib_dag::cli::{Cli, Verb};
 use datalib_dag::subprocess::Shrink;
 use datalib_dag::{subprocess, NdjsonSink};
+use datalib_pipeline_cli::cli::{Cli, Verb};
 use datalib_source_common::byte_size::human_bytes;
 use datalib_step_graph::config_check;
 use datalib_supervisor_store::store::{JobKind, RequestOutcome, Store};
@@ -78,7 +78,7 @@ async fn main() -> Result<()> {
     let (config_path, sync_only, reset, shrink, by, run, request_id) = match cli.verb {
         Verb::Serve { root, run } => {
             return serve(
-                &datalib_dag::cli::config_path(&root),
+                &datalib_pipeline_cli::cli::config_path(&root),
                 run,
                 &stop_tx,
                 stop_rx,
@@ -127,12 +127,12 @@ async fn main() -> Result<()> {
         }
         verb => return run_verb(verb).await,
     };
-    let datalib_dag::cli::StepArgs {
+    let datalib_pipeline_cli::cli::StepArgs {
         binary_dir,
         parallelism,
         now,
     } = run;
-    let config_path = datalib_dag::cli::config_path(&config_path);
+    let config_path = datalib_pipeline_cli::cli::config_path(&config_path);
     let trimmed = |ids: Vec<String>| -> Vec<String> {
         ids.into_iter().map(|s| s.trim().to_string()).collect()
     };
@@ -613,7 +613,7 @@ fn with_dropped(code: i32, dropped_entries: usize) -> i32 {
 /// holds a config, the way the app's first-run screen needs.
 async fn serve(
     config_path: &Path,
-    run: datalib_dag::cli::StepArgs,
+    run: datalib_pipeline_cli::cli::StepArgs,
     stop_tx: &Arc<tokio::sync::watch::Sender<bool>>,
     stop_rx: tokio::sync::watch::Receiver<bool>,
 ) -> Result<()> {
@@ -708,7 +708,7 @@ async fn run_verb(verb: Verb) -> Result<()> {
         | Verb::Compact { .. }
         | Verb::Serve { .. } => unreachable!("main runs these itself"),
     };
-    let config_path = datalib_dag::cli::config_path(root);
+    let config_path = datalib_pipeline_cli::cli::config_path(root);
     let config_path = config_path.as_path();
     let (checked, data_root) = load_config(config_path)?;
     if checked.is_fatal() {
@@ -777,7 +777,7 @@ async fn run_verb(verb: Verb) -> Result<()> {
 /// `--check` appended, as the app's save does. A refusal fails the check
 /// like a dropped entry does; a warning drops nothing and does not.
 async fn check(root: &Path, from_stdin: bool, json: bool, binary_dir: Option<&Path>) -> Result<()> {
-    let config_path = datalib_dag::cli::config_path(root);
+    let config_path = datalib_pipeline_cli::cli::config_path(root);
     let (checked, data_root) = if from_stdin {
         let mut text = String::new();
         std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
@@ -860,7 +860,7 @@ fn load_config(path: &Path) -> Result<(config_check::ConfigCheck, std::path::Pat
 #[allow(clippy::disallowed_macros)]
 fn init(data_root: &Path) -> Result<()> {
     let path = datalib_config::root_config_path(data_root);
-    if datalib_dag::starter::write_starter_config(data_root)
+    if datalib_pipeline_cli::starter::write_starter_config(data_root)
         .with_context(|| format!("write {}", path.display()))?
     {
         println!("wrote a config with no steps yet: {}", path.display());

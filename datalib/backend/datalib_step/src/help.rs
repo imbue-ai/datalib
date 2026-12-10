@@ -1581,7 +1581,10 @@ mod tests {
                 command: Box::leak(c.clone().into_boxed_str()),
             })
             .collect();
-        datalib_cli_help::assert_examples_parse(datalib_dag::cli::Cli::command(), &examples);
+        datalib_cli_help::assert_examples_parse(
+            datalib_pipeline_cli::cli::Cli::command(),
+            &examples,
+        );
     }
 
     /// A function's page once named its inputs by hand and nothing else of
@@ -1620,7 +1623,7 @@ mod tests {
             })
             .partition(|e| e.command.starts_with("datalib-pipeline "));
         assert!(!dag.is_empty() && !step.is_empty());
-        datalib_cli_help::assert_examples_parse(datalib_dag::cli::Cli::command(), &dag);
+        datalib_cli_help::assert_examples_parse(datalib_pipeline_cli::cli::Cli::command(), &dag);
         datalib_cli_help::assert_examples_parse(crate::Cli::command(), &step);
     }
 }
