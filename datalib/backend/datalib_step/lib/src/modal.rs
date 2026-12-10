@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use datalib_etl::progress::Progress;
+#[cfg(unix)]
 use rustix::process::{Pid, Signal};
 use serde::Deserialize;
 
@@ -532,6 +533,7 @@ pub(crate) fn report(progress: &Progress, usage: &Usage, options: &Options) {
 
 /// Sends SIGTERM to the driver, which ends the Sandboxes it started and
 /// exits.
+#[cfg(unix)]
 pub(crate) fn interrupt(child: &tokio::process::Child) {
     // A pid this process spawned and has not reaped, so it is still the
     // driver's.
@@ -541,6 +543,18 @@ pub(crate) fn interrupt(child: &tokio::process::Child) {
         .and_then(Pid::from_raw)
     {
         let _ = rustix::process::kill_process(pid, Signal::TERM);
+    }
+}
+
+/// Windows has no SIGTERM to send, so the driver is ended where it
+/// stands, and each Sandbox it placed stops at its own `timeoutMs`.
+#[cfg(windows)]
+pub(crate) fn interrupt(child: &tokio::process::Child) {
+    if let Some(handle) = child.raw_handle() {
+        // Safety: the handle is the child's, open until it is reaped.
+        unsafe {
+            windows_sys::Win32::System::Threading::TerminateProcess(handle as _, 143);
+        }
     }
 }
 

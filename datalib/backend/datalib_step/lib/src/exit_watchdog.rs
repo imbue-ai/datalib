@@ -4,7 +4,6 @@
 //! (`render_contract_test`). The watchdog makes a stalled exit
 //! describe its threads, then ends it: the outcome already stands.
 
-use std::os::fd::AsFd;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -30,13 +29,17 @@ pub fn arm(grace: Duration) {
             // Straight to fd 2, around std's stderr lock and the tracing
             // layer: either could be what the teardown is stuck in.
             // `as_fd` borrows the descriptor without taking the lock.
-            write_all_unlocked(std::io::stderr().as_fd(), report.as_bytes());
+            write_all_unlocked(report.as_bytes());
             std::process::exit(0);
         })
         .expect("spawn the exit watchdog");
 }
 
-fn write_all_unlocked(fd: std::os::fd::BorrowedFd<'_>, mut rest: &[u8]) {
+#[cfg(unix)]
+fn write_all_unlocked(mut rest: &[u8]) {
+    use std::os::fd::AsFd;
+    let stderr = std::io::stderr();
+    let fd = stderr.as_fd();
     while !rest.is_empty() {
         match rustix::io::write(fd, rest) {
             Ok(0) => return,
@@ -44,6 +47,17 @@ fn write_all_unlocked(fd: std::os::fd::BorrowedFd<'_>, mut rest: &[u8]) {
             Err(rustix::io::Errno::INTR) => {}
             Err(_) => return,
         }
+    }
+}
+
+/// Through a duplicate of the stderr handle, which std's lock does not
+/// guard.
+#[cfg(windows)]
+fn write_all_unlocked(rest: &[u8]) {
+    use std::io::Write;
+    use std::os::windows::io::AsHandle;
+    if let Ok(handle) = std::io::stderr().as_handle().try_clone_to_owned() {
+        let _ = std::fs::File::from(handle).write_all(rest);
     }
 }
 

@@ -20,6 +20,7 @@ use datalib_supervisor_store::announce::Listener;
 use datalib_supervisor_store::pass::PassRow;
 use datalib_supervisor_store::serve_event::ServeEvent;
 use datalib_supervisor_store::store::{JobKind, Store};
+#[cfg(unix)]
 use rustix::process::{Pid, Signal};
 use tokio::io::AsyncBufReadExt;
 use tokio::sync::{watch, OnceCell};
@@ -388,7 +389,10 @@ async fn run_child(
     datalib_env::inherit_for_runner(cmd.as_std_mut());
     // A group of its own, so a terminal's Ctrl-C reaches only this
     // server, which stops the runner itself rather than see it die.
+    #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(cmd.as_std_mut(), 0);
+    #[cfg(windows)]
+    cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP);
     // stdin is a liveness pipe, never written: however this server ends,
     // the kernel closes it, and the runner stops its steps and exits
     // (`datalib_parent_watch`).
@@ -424,15 +428,7 @@ async fn run_child(
             },
             _ = stop.wait_for(|stopped| *stopped), if !stopping => {
                 stopping = true;
-                // The child this function started and has not yet reaped,
-                // so the pid is still its.
-                if let Some(pid) = child
-                    .id()
-                    .and_then(|p| i32::try_from(p).ok())
-                    .and_then(Pid::from_raw)
-                {
-                    let _ = rustix::process::kill_process(pid, Signal::TERM);
-                }
+                ask_runner_to_stop(&mut child);
             }
         }
     }
@@ -510,6 +506,28 @@ fn purge_refusal(cfg: &DagConfig, groups: &[String]) -> Option<String> {
         .iter()
         .find(|g| named.contains(g.as_str()))
         .map(|g| format!("the config still has {g:?}; remove it from the config first"))
+}
+
+/// SIGTERM, which the runner takes as the app's shutdown: steps
+/// interrupted, requests left open. The child is one this server started
+/// and has not yet reaped, so the pid is still its.
+#[cfg(unix)]
+fn ask_runner_to_stop(child: &mut tokio::process::Child) {
+    if let Some(pid) = child
+        .id()
+        .and_then(|p| i32::try_from(p).ok())
+        .and_then(Pid::from_raw)
+    {
+        let _ = rustix::process::kill_process(pid, Signal::TERM);
+    }
+}
+
+/// Windows has no SIGTERM, so the server closes the runner's stdin, its
+/// parent pipe: the runner stops its round as it does for a parent that
+/// is gone, and ends its steps after the grace.
+#[cfg(windows)]
+fn ask_runner_to_stop(child: &mut tokio::process::Child) {
+    drop(child.stdin.take());
 }
 
 #[cfg(test)]

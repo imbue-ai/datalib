@@ -37,6 +37,29 @@ use tracing_subscriber::util::SubscriberInitExt;
 /// the runner has to escalate on its own.
 const PARENT_GONE_GRACE: std::time::Duration = datalib_dag::step::STOP_GRACE;
 
+/// The two signals besides Ctrl-C that stop the runner: SIGTERM, and
+/// SIGHUP, which says the terminal is gone. On Windows, Ctrl-Break and
+/// the console window closing.
+#[cfg(unix)]
+fn stop_signals() -> (tokio::signal::unix::Signal, tokio::signal::unix::Signal) {
+    use tokio::signal::unix::{signal, SignalKind};
+    (
+        signal(SignalKind::terminate()).expect("install SIGTERM handler"),
+        signal(SignalKind::hangup()).expect("install SIGHUP handler"),
+    )
+}
+
+#[cfg(windows)]
+fn stop_signals() -> (
+    tokio::signal::windows::CtrlBreak,
+    tokio::signal::windows::CtrlClose,
+) {
+    (
+        tokio::signal::windows::ctrl_break().expect("install the Ctrl-Break handler"),
+        tokio::signal::windows::ctrl_close().expect("install the console-close handler"),
+    )
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     datalib_sql_work::install();
@@ -236,9 +259,7 @@ async fn main() -> Result<()> {
     {
         let stop_tx = stop_tx.clone();
         tokio::spawn(async move {
-            use tokio::signal::unix::{signal, SignalKind};
-            let mut sigterm = signal(SignalKind::terminate()).expect("install SIGTERM handler");
-            let mut sighup = signal(SignalKind::hangup()).expect("install SIGHUP handler");
+            let (mut sigterm, mut sighup) = stop_signals();
             let mut interrupts = 0u32;
             loop {
                 tokio::select! {
@@ -697,9 +718,7 @@ async fn serve(
     // does: steps interrupted, requests left open. A second exits at once.
     let stop = stop_tx.clone();
     tokio::spawn(async move {
-        use tokio::signal::unix::{signal, SignalKind};
-        let mut sigterm = signal(SignalKind::terminate()).expect("install SIGTERM handler");
-        let mut sighup = signal(SignalKind::hangup()).expect("install SIGHUP handler");
+        let (mut sigterm, mut sighup) = stop_signals();
         let mut signals = 0u32;
         loop {
             tokio::select! {

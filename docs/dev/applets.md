@@ -116,6 +116,13 @@ be longer. A unix socket, rather than a port on 127.0.0.1, is what lets
 an applet with `network = "none"` serve at all: on Linux the hold
 refuses every internet socket, a loopback one included.
 
+On Windows, where tokio has no unix sockets, the gateway names a file
+under the system's temporary directory instead: listen on `127.0.0.1`
+at any port, write `127.0.0.1:<port>` into the file `--socket` names,
+then print the line. The gateway refuses any address that is not
+loopback, and the secret below is then the only thing keeping another
+local program out ([`windows.md`](windows.md)).
+
 An applet that prints `DATALIB_APPLET_PORT=<port>`, the line the gateway
 once waited for, is refused as soon as it prints it, with a message
 saying to listen on `--socket` instead.

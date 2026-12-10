@@ -658,8 +658,12 @@ async fn main() {
     let stop = datalib_etl::stop::StopFlag::new();
     let sig_stop = stop.clone();
     let sig_emitter = emitter.clone();
+    // On Windows, Ctrl-Break stands in for SIGTERM.
+    #[cfg(unix)]
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .expect("install the SIGTERM handler");
+    #[cfg(windows)]
+    let mut sigterm = tokio::signal::windows::ctrl_break().expect("install the Ctrl-Break handler");
     tokio::spawn(async move {
         let asked = tokio::select! {
             r = tokio::signal::ctrl_c() => r.is_ok(),
@@ -1131,9 +1135,19 @@ fn writes_the_index_tree(env: &StepEnv, expected: &str) -> Result<()> {
     Ok(())
 }
 
+/// Windows: the runner holds each step in a Job Object that ends with it
+/// (`datalib_dag::subprocess`), so there is no group to stop, only this
+/// process to end.
+#[cfg(windows)]
+fn interrupt_own_group() {
+    datalib_parent_watch::report("the parent is gone; exiting");
+    std::process::exit(130);
+}
+
 /// SIGINT this process' own group — itself and whatever it spawned,
 /// because the runner starts every step as its own group leader, so this
 /// reaches a `latchkey curl` the step would otherwise leave behind.
+#[cfg(unix)]
 fn interrupt_own_group() {
     // `report`, not `eprintln!`: by now stderr is a pipe to the dead
     // runner, and `eprintln!` panics on the failed write — which would

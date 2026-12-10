@@ -2,14 +2,19 @@ load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 
 # Exit when the parent process is gone, even one that was SIGKILLed.
 # The applet, `datalib-http`, the runner and nothing else link it; std
-# only, so Bazel-only like the `<p>_config` crates, and a change here
-# rebuilds those binaries and nothing that downloads or renders.
+# only (and on Windows windows-sys), so Bazel-only like the `<p>_config`
+# crates, and a change here rebuilds those binaries and nothing that
+# downloads or renders.
 rust_library(
     name = "datalib_parent_watch",
     srcs = ["src/lib.rs"],
     crate_name = "datalib_parent_watch",
     edition = "2021",
     visibility = ["//datalib:__subpackages__"],
+    deps = select({
+        "@platforms//os:windows": ["@datalib_crates//:windows-sys"],
+        "//conditions:default": [],
+    }),
 )
 
 rust_binary(

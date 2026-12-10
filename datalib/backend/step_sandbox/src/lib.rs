@@ -21,6 +21,10 @@
 //! A refused call fails with `EPERM` ("Operation not permitted"), and the
 //! process carries on however it handles that.
 //!
+//! - **Windows**: no hold yet. The holds are off unless asked for, and
+//!   asking for them (`DATALIB_STEP_SANDBOX=on`) is an error; the runner
+//!   and the server log [`Holds::OFF_NOTE`] once, which says so.
+//!
 //! `DATALIB_STEP_SANDBOX=off` ([`Holds::from_env`]) makes no hold at all,
 //! for a kernel that refuses one: gVisor, which Modal's sandboxes run on,
 //! refuses the seccomp listener with `EINVAL`, and a step with no network
@@ -39,6 +43,10 @@ use linux as imp;
 mod macos;
 #[cfg(target_os = "macos")]
 use macos as imp;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows as imp;
 
 /// Whether the runner itself already runs inside a sandbox that refuses
 /// the network, which only a mac needs to know.
@@ -69,8 +77,12 @@ pub enum Holds {
 
 impl Holds {
     /// The line the runner and the server log once when the holds are off.
+    #[cfg(not(windows))]
     pub const OFF_NOTE: &str = "DATALIB_STEP_SANDBOX=off: every step and applet starts as it is, \
                                 whatever its `network`, and no refused attempt is reported";
+    #[cfg(windows)]
+    pub const OFF_NOTE: &str = "Windows has no step sandbox yet: every step and applet starts as \
+                                it is, whatever its `network`, and may reach the network";
 
     /// What `DATALIB_STEP_SANDBOX` says: unset or `on` holds, `off` does
     /// not, and anything else is an error naming the value.
@@ -80,6 +92,17 @@ impl Holds {
 
     /// [`Holds::from_env`] over the variable's value.
     pub fn parse(value: Option<&std::ffi::OsStr>) -> Result<Holds, String> {
+        if cfg!(windows) {
+            return match value {
+                None => Ok(Holds::Off),
+                Some(v) if v == "off" => Ok(Holds::Off),
+                Some(v) => Err(format!(
+                    "{} is {:?}; Windows has no step sandbox, so it is `off` or unset",
+                    datalib_env::DATALIB_STEP_SANDBOX,
+                    v.to_string_lossy()
+                )),
+            };
+        }
         match value {
             None => Ok(Holds::On),
             Some(v) if v == "on" => Ok(Holds::On),

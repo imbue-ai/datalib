@@ -578,6 +578,11 @@ runner starts each step as its own process-group leader, so
 `kill(0, SIGINT)` is exactly "me and my children". That is what
 `datalib-step` does, and its SIGINT handler then seals and exits.
 
+On Windows there is no fd 3, and `DATALIB_PARENT_PIPE` is unset: the
+runner starts each step in a Job Object, which ends the step and every
+process it started when the runner goes, however it went
+(`docs/dev/windows.md` in the source tree).
+
 ## stderr: logging
 
 stderr is yours for humans: every line is kept as an `info` log, and so
@@ -939,7 +944,9 @@ signal landed publishes a half-written batch to every reader. If you do
 nothing, you are killed at the grace and the next writer's `open`
 discards what you wrote after your last commit. The kill reaches
 anything still in your process group, even once you have exited, so
-stop your children before you exit.
+stop your children before you exit. On Windows the runner sends no
+signal: a stop ends the step's Job Object, and every process in it, at
+once (`docs/dev/windows.md` in the source tree).
 
 `datalib-step` does this on SIGINT or SIGTERM: its fetch loops stop
 before the next unit of work (a channel, a conversation, a batch of

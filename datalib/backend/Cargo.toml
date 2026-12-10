@@ -192,6 +192,8 @@ uuid = { version = "1", features = ["serde", "v4", "v5", "v7"] }
 walkdir = "2"
 webpki-roots = "1"
 webbrowser = "1"
+# The Win32 calls the Windows build makes (docs/dev/windows.md).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Threading"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]

@@ -150,7 +150,6 @@ rust_binary(
         "@datalib_crates//:anyhow",
         "@datalib_crates//:chrono",
         "@datalib_crates//:clap",
-        "@datalib_crates//:rustix",
         "@datalib_crates//:schemars",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
@@ -161,7 +160,12 @@ rust_binary(
         "@datalib_crates//:tokio",
         "@datalib_crates//:toml",
         "@datalib_crates//:tracing",
-    ],
+    ] + select({
+        "@platforms//os:windows": [],
+        "//conditions:default": [
+            "@datalib_crates//:rustix",
+        ],
+    }),
 )
 
 rust_test(

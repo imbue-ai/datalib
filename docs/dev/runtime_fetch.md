@@ -64,6 +64,10 @@ the gnu asset of the same arch, which the glibc host they almost always
 run on is fine with. A musl host (Alpine) is refused with the reason
 named (`refuse_musl_host` in `datalib/backend/fetch/src/runtime.rs`).
 
+Windows has no published asset yet. `stage_runtime_asset.sh
+x86_64-pc-windows-gnullvm` stages one on Linux, and the Windows CI runs
+it on Windows ([`windows.md`](windows.md) §"The Node runtime").
+
 ## The manifest
 
 (`git-hash`, the other file beside the binaries, is not the runtime's:

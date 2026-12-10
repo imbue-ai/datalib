@@ -170,7 +170,10 @@ rust_library(
         "@datalib_crates//:tracing-subscriber",
         "@datalib_crates//:url",
         "@datalib_crates//:uuid",
-    ],
+    ] + select({
+        "@platforms//os:windows": ["@datalib_crates//:windows-sys"],
+        "//conditions:default": [],
+    }),
 )
 
 rust_test(

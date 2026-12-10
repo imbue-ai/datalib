@@ -1263,7 +1263,12 @@ fn resolve_bundled(app: &AppHandle, name: &str, env: &str) -> Option<PathBuf> {
         }
         eprintln!("${env}={} is not a file", p.display());
     }
-    let p = app.path().resource_dir().ok()?.join("binaries").join(name);
+    let p = app
+        .path()
+        .resource_dir()
+        .ok()?
+        .join("binaries")
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     p.is_file().then_some(p)
 }
 

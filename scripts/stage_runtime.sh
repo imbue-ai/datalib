@@ -11,7 +11,7 @@
 # this and then codesigns), and a checkout can stage one anywhere and
 # point `DATALIB_RUNTIME_DIR` at it.
 #
-#   scripts/stage_runtime.sh <dest> [--no-symlinks]
+#   scripts/stage_runtime.sh <dest> [--no-symlinks] [--windows]
 #
 # Layout staged (and expected by the Rust resolver — keep in sync):
 #
@@ -33,6 +33,14 @@
 # script. Dereferencing the links is not a fix — Node finds a package's
 # dependencies beside where it really lives, and a copy lives nowhere
 # — hence the rewrite.
+#
+# `--windows` stages the runtime for x86_64 Windows from any build host
+# (docs/dev/windows.md): the Node is `node/bin/node.exe`, the package
+# trees are built with `--config=windows-x86_64` so each native package
+# is its Windows build, and the trees are rewritten as `--no-symlinks`
+# does. The smoke tests below need the staged Node to run, so a Windows
+# tree is not smoke-tested here: `scripts/check_runtime.sh` runs them on
+# Windows (`.github/workflows/windows.yml`).
 #
 # Everything staged here comes out of Bazel. That is the whole design:
 # this script downloads nothing and resolves nothing. Three targets:
@@ -57,17 +65,20 @@
 #
 # Build-host requirements: bazelisk (or bazel) and rsync, plus python3
 # for `--no-symlinks`. No Node, no npm, no C toolchain. The tree is
-# staged for the HOST platform; cross builds are not supported.
+# staged for the HOST platform, or for Windows with `--windows`; no
+# other cross build is supported.
 
 set -euo pipefail
 
-usage() { echo "usage: $0 <dest> [--no-symlinks]" >&2; exit 2; }
+usage() { echo "usage: $0 <dest> [--no-symlinks] [--windows]" >&2; exit 2; }
 
 runtime_dir=""
 no_symlinks=""
+windows=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --no-symlinks) no_symlinks=1; shift ;;
+        --windows) windows=1; no_symlinks=1; shift ;;
         -*) usage ;;
         *)
             [[ -z "$runtime_dir" ]] || usage
@@ -113,10 +124,19 @@ log "pin: latchkey=$latchkey_version modal=$modal_version"
 # Build the Bazel targets and locate their outputs.
 # ---------------------------------------------------------------------------
 
+node_name=node
+target_config=""
+if [[ -n "$windows" ]]; then
+    node_name=node.exe
+    target_config=--config=windows-x86_64
+fi
+
 if [[ -n "${STAGE_RUNTIME_BAZEL_BIN:-}" ]]; then
     # //tools:stage_runtime_test hands the targets over as
     # runfiles, laid out the way bazel-bin lays them out.
+    [[ -z "$windows" ]] || fail "--windows builds its own targets; unset STAGE_RUNTIME_BAZEL_BIN"
     bin="$STAGE_RUNTIME_BAZEL_BIN"
+    host_bin="$bin"
 else
     if command -v bazelisk >/dev/null 2>&1; then
         bazel=bazelisk
@@ -125,13 +145,17 @@ else
     else
         fail "neither bazelisk nor bazel found on PATH"
     fi
-    log "building runtime targets"
-    (cd "$repo_root" && "$bazel" build \
+    # The notices for the host: `bundled_licenses` takes the curl
+    # shims' too, which have no Windows build, and Node's notice in it
+    # is the same text for every platform of the one pinned version.
+    log "building runtime targets${windows:+ for Windows}"
+    (cd "$repo_root" && "$bazel" build //third-party:bundled_licenses >&2)
+    (cd "$repo_root" && "$bazel" build ${target_config:+"$target_config"} \
         //datalib/tauri:bundled_node \
-        //third-party:bundled_licenses \
         //third-party/latchkey/runtime:latchkey_tree \
         //third-party/modal/runtime:modal_tree >&2)
-    bin="$(cd "$repo_root" && "$bazel" info bazel-bin)"
+    bin="$(cd "$repo_root" && "$bazel" info ${target_config:+"$target_config"} bazel-bin)"
+    host_bin="$(cd "$repo_root" && "$bazel" info bazel-bin)"
 fi
 
 # ---------------------------------------------------------------------------
@@ -158,11 +182,13 @@ stage_tree() { # kind, version, source node_modules dir
 
 log "staging node"
 mkdir -p "$runtime_dir/node/bin"
-rsync -aL "$bin/datalib/tauri/bundled_node_bin" "$runtime_dir/node/bin/node"
-chmod u+wx "$runtime_dir/node/bin/node"
+# A tree staged for the other platform before, whose Node has the other name.
+rm -f "$runtime_dir/node/bin/node" "$runtime_dir/node/bin/node.exe"
+rsync -aL "$bin/datalib/tauri/bundled_node_bin" "$runtime_dir/node/bin/$node_name"
+chmod u+wx "$runtime_dir/node/bin/$node_name"
 # Node's own notice travels with the binary; the release's full set of
 # third-party notices is scripts/third_party_notices.sh's job.
-rsync -aL "$bin/third-party/bundled_licenses/node/LICENSE" "$runtime_dir/node/LICENSE"
+rsync -aL "$host_bin/third-party/bundled_licenses/node/LICENSE" "$runtime_dir/node/LICENSE"
 chmod u+w "$runtime_dir/node/LICENSE"
 
 stage_tree latchkey "$latchkey_version" "$bin/third-party/latchkey/runtime/node_modules"
@@ -201,32 +227,20 @@ if [[ -n "$no_symlinks" ]]; then
     [[ "$links" == 0 ]] || fail "$links symlinks survived --no-symlinks"
 fi
 
-# Assert the entry point the Rust resolver will look for actually
-# resolves. Without this the staging can be subtly wrong — a moved
-# entry, a rewrite that took too much — and the only symptom is the
-# binaries refusing to run latchkey.
-entry="$runtime_dir/latchkey/$latchkey_version/node_modules/latchkey/dist/src/cli.js"
-[[ -f "$entry" ]] || fail "staged entry missing: $entry"
+# The entries the Rust resolver and the embed step look for. Without
+# these the staging can be subtly wrong — a moved entry, a rewrite that
+# took too much — and the only symptom is the binaries refusing to run
+# latchkey.
+for entry in \
+    "$runtime_dir/latchkey/$latchkey_version/node_modules/latchkey/dist/src/cli.js" \
+    "$runtime_dir/modal/$modal_version/node_modules/modal/dist/index.js"; do
+    [[ -f "$entry" ]] || fail "staged entry missing: $entry"
+done
 
-# latchkey imports playwright lazily, so a tree without it passes the
-# entry check above and still fails every browser login. Resolved from
-# inside the real package directory, as latchkey's own import is.
-latchkey_pkg="$(cd -P "$runtime_dir/latchkey/$latchkey_version/node_modules/latchkey" && pwd -P)"
-smoke="$latchkey_pkg/.stage_runtime_smoke.mjs"
-echo 'await import("playwright");' > "$smoke"
-log "smoke: latchkey resolves playwright"
-smoke_ok=1
-"$runtime_dir/node/bin/node" "$smoke" || smoke_ok=""
-rm -f "$smoke"
-[[ -n "$smoke_ok" ]] || fail "the staged latchkey tree cannot import playwright; browser logins would fail"
-
-# The embed step imports Modal's SDK by its entry's path, so that is
-# what the smoke imports.
-modal_entry="$runtime_dir/modal/$modal_version/node_modules/modal/dist/index.js"
-[[ -f "$modal_entry" ]] || fail "staged entry missing: $modal_entry"
-log "smoke: the modal SDK imports"
-"$runtime_dir/node/bin/node" --input-type=module \
-    -e "const m = await import('$modal_entry'); if (typeof m.ModalClient !== 'function') process.exit(1);" \
-    || fail "the staged modal SDK does not import; embedding on Modal would fail"
+if [[ -n "$windows" ]]; then
+    log "not smoke-testing a Windows tree here: scripts/check_runtime.sh runs on Windows"
+else
+    "$BASH" "$script_dir/check_runtime.sh" "$runtime_dir"
+fi
 
 log "runtime staged at $runtime_dir"

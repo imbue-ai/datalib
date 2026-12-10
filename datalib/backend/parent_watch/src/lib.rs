@@ -21,13 +21,14 @@
 //! would block forever on a pipe nobody writes to. Such a spawner passes
 //! the pipe on a spare descriptor and leaves stdin alone — the DAG runner
 //! gives every step fd 3.
+//!
+//! **On Windows only stdin is watched** (`0`): a child there inherits no
+//! descriptor numbers, only its three standard handles. The runner's
+//! steps need no pipe there, since each runs in a Job Object that ends
+//! with the runner (`datalib_dag::subprocess`).
 
 use std::fmt;
-use std::fs::File;
 use std::io::Read;
-use std::mem::ManuallyDrop;
-use std::os::fd::{BorrowedFd, FromRawFd};
-use std::os::unix::fs::FileTypeExt;
 
 /// Set by a spawner to the number of the descriptor holding the pipe:
 /// `0` when that is stdin, `3` for a spare one.
@@ -71,40 +72,10 @@ where
         return Ok(());
     };
     let fd = parse_fd(&value.to_string_lossy())?;
-
-    // Safety: borrowed, not owned — a failed check must not close a
-    // descriptor this process is still using. `try_clone_to_owned` dups
-    // it, and the dup is what gets dropped.
-    let borrowed = unsafe { BorrowedFd::borrow_raw(fd) };
-    let kind = borrowed
-        .try_clone_to_owned()
-        .map(File::from)
-        .and_then(|f| f.metadata())
-        .map(|m| m.file_type());
-    match kind {
-        Ok(t) if t.is_fifo() || t.is_socket() => {}
-        Ok(t) => {
-            return Err(NotAPipe {
-                detail: format!(
-                    "fd {fd} is {}, not a pipe: the spawner asked for a parent \
-                     watch and did not provide the pipe it watches",
-                    describe(t)
-                ),
-            })
-        }
-        Err(e) => {
-            return Err(NotAPipe {
-                detail: format!("fd {fd} is unreadable ({e})"),
-            })
-        }
-    }
-
+    let mut pipe = imp::open(fd)?;
     std::thread::Builder::new()
         .name("parent-watch".into())
         .spawn(move || {
-            // Never dropped: closing the descriptor is not ours to do,
-            // and the loop only ends when the process is about to go.
-            let mut pipe = ManuallyDrop::new(unsafe { File::from_raw_fd(fd) });
             let mut scratch = [0u8; 64];
             loop {
                 match pipe.read(&mut scratch) {
@@ -156,16 +127,90 @@ pub fn report(msg: &str) {
     let _ = writeln!(std::io::stderr(), "{msg}");
 }
 
-fn describe(t: std::fs::FileType) -> String {
-    if t.is_char_device() {
-        "a character device (a terminal, or /dev/null)".into()
-    } else if t.is_file() {
-        "a regular file".into()
-    } else if t.is_dir() {
-        "a directory".into()
-    } else if t.is_block_device() {
-        "a block device".into()
-    } else {
-        "of an unexpected type".into()
+#[cfg(unix)]
+mod imp {
+    use std::fs::File;
+    use std::mem::ManuallyDrop;
+    use std::os::fd::{BorrowedFd, FromRawFd};
+    use std::os::unix::fs::FileTypeExt;
+
+    use super::NotAPipe;
+
+    /// The pipe on `fd`, checked to be one. Never dropped: closing the
+    /// descriptor is not ours to do, and the watch only ends when the
+    /// process is about to go.
+    pub fn open(fd: i32) -> Result<ManuallyDrop<File>, NotAPipe> {
+        // Safety: borrowed, not owned — a failed check must not close a
+        // descriptor this process is still using. `try_clone_to_owned` dups
+        // it, and the dup is what gets dropped.
+        let borrowed = unsafe { BorrowedFd::borrow_raw(fd) };
+        let kind = borrowed
+            .try_clone_to_owned()
+            .map(File::from)
+            .and_then(|f| f.metadata())
+            .map(|m| m.file_type());
+        match kind {
+            Ok(t) if t.is_fifo() || t.is_socket() => {}
+            Ok(t) => {
+                return Err(NotAPipe {
+                    detail: format!(
+                        "fd {fd} is {}, not a pipe: the spawner asked for a parent \
+                         watch and did not provide the pipe it watches",
+                        describe(t)
+                    ),
+                })
+            }
+            Err(e) => {
+                return Err(NotAPipe {
+                    detail: format!("fd {fd} is unreadable ({e})"),
+                })
+            }
+        }
+        Ok(ManuallyDrop::new(unsafe { File::from_raw_fd(fd) }))
+    }
+
+    pub fn describe(t: std::fs::FileType) -> String {
+        if t.is_char_device() {
+            "a character device (a terminal, or /dev/null)".into()
+        } else if t.is_file() {
+            "a regular file".into()
+        } else if t.is_dir() {
+            "a directory".into()
+        } else if t.is_block_device() {
+            "a block device".into()
+        } else {
+            "of an unexpected type".into()
+        }
+    }
+}
+
+#[cfg(windows)]
+mod imp {
+    use std::io::Stdin;
+    use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_PIPE};
+    use windows_sys::Win32::System::Console::{GetStdHandle, STD_INPUT_HANDLE};
+
+    use super::NotAPipe;
+
+    /// Stdin, checked to be a pipe: the one handle a Windows child is
+    /// handed by number.
+    pub fn open(fd: i32) -> Result<Stdin, NotAPipe> {
+        if fd != 0 {
+            return Err(NotAPipe {
+                detail: format!("fd {fd}: on Windows only stdin (0) can hold the parent pipe"),
+            });
+        }
+        // Safety: both calls take a handle and return a value; neither
+        // keeps or frees anything.
+        let kind = unsafe { GetFileType(GetStdHandle(STD_INPUT_HANDLE)) };
+        if kind != FILE_TYPE_PIPE {
+            return Err(NotAPipe {
+                detail: format!(
+                    "stdin is not a pipe (GetFileType says {kind}): the spawner asked \
+                     for a parent watch and did not provide the pipe it watches"
+                ),
+            });
+        }
+        Ok(std::io::stdin())
     }
 }

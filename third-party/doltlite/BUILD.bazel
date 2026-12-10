@@ -120,6 +120,13 @@ DOLTLITE_LINKOPTS = select({
         "-lm",
     ],
     "@platforms//os:macos": [],
+    # Windows: the sockets doltlite's remotes speak through, and the
+    # system random source.
+    "@platforms//os:windows": [
+        "-lws2_32",
+        "-lbcrypt",
+        "-lcrypt32",
+    ],
     "//conditions:default": [],
 })
 
@@ -283,6 +290,8 @@ filegroup(
         ":musl": [],
         "@platforms//os:linux": [":libdoltlite.so"],
         "@platforms//os:macos": [":libdoltlite.dylib"],
+        # The reader's library is not built for Windows yet.
+        "@platforms//os:windows": [],
     }),
     visibility = ["//visibility:public"],
 )

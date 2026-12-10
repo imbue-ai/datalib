@@ -14,6 +14,10 @@
 //! socket at all (`datalib_step_sandbox`). Each start gets a directory of
 //! its own under `/tmp`, removed when the applet stops; a path under the
 //! data root can be longer than the 104 bytes a socket's path may be.
+//! On Windows, where tokio has no unix socket, the applet listens on a
+//! loopback port instead and writes its address to the file at `<path>`;
+//! [`connect`] reads it. The applet's secret is then what keeps another
+//! local process out.
 //!
 //! Applets are started eagerly and kept running, because the write and the
 //! serve are one invocation — a lazily started applet's components would only
@@ -28,7 +32,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Read, Write};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -75,7 +78,17 @@ pub const APPLET_READY_LINE: &str = "DATALIB_APPLET_READY";
 const RETIRED_PORT_LINE: &str = "DATALIB_APPLET_PORT=";
 
 /// The directory each start's socket goes in: short, so the path fits.
-const SOCKET_PARENT: &str = "/tmp";
+#[cfg(unix)]
+fn socket_parent() -> PathBuf {
+    PathBuf::from("/tmp")
+}
+
+/// Windows: the file holding the applet's address, which has no length
+/// limit, so the user's own temp directory.
+#[cfg(windows)]
+fn socket_parent() -> PathBuf {
+    std::env::temp_dir()
+}
 
 /// How long an applet gets to write its components, listen, and say so.
 pub const START_TIMEOUT: Duration = Duration::from_secs(20);
@@ -766,7 +779,7 @@ impl Supervisor {
             .map_err(|e| format!("applet {:?}: {e:#}", entry.id))?;
         let socket_dir = tempfile::Builder::new()
             .prefix("datalib-")
-            .tempdir_in(SOCKET_PARENT)
+            .tempdir_in(socket_parent())
             .map_err(|e| format!("applet {:?}: make its socket's directory: {e}", entry.id))?;
         let socket = socket_dir.path().join("s");
         cmd.arg("--socket")
@@ -1108,7 +1121,7 @@ pub struct Hangup(Arc<Mutex<Line>>);
 
 #[derive(Default)]
 struct Line {
-    stream: Option<UnixStream>,
+    stream: Option<AppletStream>,
     hung_up: bool,
 }
 
@@ -1122,7 +1135,7 @@ impl Hangup {
     }
 
     /// Keeps `stream` to hang up on; false when the caller already has.
-    fn hold(&self, stream: &UnixStream) -> std::io::Result<bool> {
+    fn hold(&self, stream: &AppletStream) -> std::io::Result<bool> {
         let mut line = self.0.lock().unwrap_or_else(|p| p.into_inner());
         if line.hung_up {
             return Ok(false);
@@ -1189,8 +1202,8 @@ fn forward_within(
             "refusing to forward a malformed target {path_and_query:?}"
         )));
     }
-    let mut stream = UnixStream::connect(socket)
-        .map_err(|e| failed(format!("connect {}: {e}", socket.display())))?;
+    let mut stream =
+        connect(socket).map_err(|e| failed(format!("connect {}: {e}", socket.display())))?;
     stream
         .set_read_timeout(Some(read_timeout))
         .map_err(|e| failed(e.to_string()))?;
@@ -1231,6 +1244,34 @@ fn forward_within(
         return Err(read_error(&e, raw.len(), read_timeout));
     }
     parse_response(&raw).map_err(failed)
+}
+
+/// The connection to an applet: a unix socket, or on Windows a loopback
+/// TCP stream (see the header).
+#[cfg(unix)]
+type AppletStream = std::os::unix::net::UnixStream;
+#[cfg(windows)]
+type AppletStream = std::net::TcpStream;
+
+#[cfg(unix)]
+fn connect(socket: &Path) -> std::io::Result<AppletStream> {
+    AppletStream::connect(socket)
+}
+
+/// The loopback address the applet wrote at `socket` (see the header).
+#[cfg(windows)]
+fn connect(socket: &Path) -> std::io::Result<AppletStream> {
+    let addr: std::net::SocketAddr = std::fs::read_to_string(socket)?
+        .trim()
+        .parse()
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    if !addr.ip().is_loopback() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("{addr} is not a loopback address"),
+        ));
+    }
+    AppletStream::connect(addr)
 }
 
 /// A read timeout reaches us as `WouldBlock` on Unix ("Resource
@@ -1507,7 +1548,7 @@ mod tests {
     fn listening() -> (tempfile::TempDir, PathBuf, std::os::unix::net::UnixListener) {
         let dir = tempfile::Builder::new()
             .prefix("datalib-")
-            .tempdir_in(SOCKET_PARENT)
+            .tempdir_in(socket_parent())
             .unwrap();
         let socket = dir.path().join("s");
         let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();

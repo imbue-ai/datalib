@@ -117,11 +117,15 @@ alias(
 # Both shims, so `bazelisk build //third-party/latchkey-curl-shims`
 # stages the pair and anything that needs them as runfiles names one
 # label.
+# Empty on Windows, for which no shim is built yet (docs/dev/windows.md).
 filegroup(
     name = "latchkey-curl-shims",
-    srcs = [
-        ":curl_impersonate",
-        ":latchkey_curl_router",
-    ],
+    srcs = select({
+        "@platforms//os:windows": [],
+        "//conditions:default": [
+            ":curl_impersonate",
+            ":latchkey_curl_router",
+        ],
+    }),
     visibility = ["//visibility:public"],
 )

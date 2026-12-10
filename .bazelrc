@@ -337,6 +337,19 @@ build:remote --jobs=80
 build:musl-x86_64 --platforms=//platforms:linux_x86_64_musl
 build:musl-aarch64 --platforms=//platforms:linux_aarch64_musl
 
+# Windows x86_64, cross-built from an x86_64 Linux host
+# (docs/dev/windows.md). Like the musl configs, it selects the TARGET
+# platform only; build scripts and proc macros run on the host.
+#
+#     bazelisk build //datalib/backend:dist -c opt --config=windows-x86_64
+#
+# Its outputs go to their own directory (`k8-fastbuild-windows`), not
+# the host build's: a package tree that picks its native packages by
+# platform would otherwise keep the other platform's links from the
+# last build, and `scripts/stage_runtime.sh --windows` would ship them.
+build:windows-x86_64 --platforms=//platforms:windows_x86_64
+build:windows-x86_64 --platform_suffix=windows
+
 # llama.cpp's CUDA backend (`@llama_cpp//:ggml_cuda_so`, Linux x86_64):
 # the CUDA runtime linked into the module statically, so the module asks
 # the host for the driver and cuBLAS alone. `.github/workflows/cuda.yml` builds it.
