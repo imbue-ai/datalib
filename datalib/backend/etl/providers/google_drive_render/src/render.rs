@@ -1,4 +1,4 @@
-//! One document per Google Doc or Sheet: its newest capture as markdown,
+//! One document per Google Doc, Sheet or Slides deck: its newest capture as markdown,
 //! each comment thread folded in after the text it was made on, and a
 //! grid row for the file and for every comment and reply.
 
@@ -28,7 +28,7 @@ use crate::ids;
 use crate::store::Capture;
 use crate::tree::{self, Places};
 use crate::unsupported;
-use crate::{doc, sheet};
+use crate::{doc, sheet, slide};
 
 /// v1: Docs only, with their comment threads.
 /// v2: a Doc's images link the blob store rather than a copy beside it.
@@ -56,11 +56,12 @@ use crate::{doc, sheet};
 /// v16: kinds in Title Case (`Shared Drive`).
 /// v17: Sheets render; a Doc's list is one block, and a comment thread on
 ///      one of its items follows that list rather than the next.
-pub const RENDER_VERSION: u32 = 17;
+/// v18: Slides decks render.
+pub const RENDER_VERSION: u32 = 18;
 
 pub const SOURCE_LABEL: &str = "Google Drive";
 
-/// Everything one Doc or Sheet renders from.
+/// Everything one Doc, Sheet or deck renders from.
 pub struct FileInput<'a> {
     pub file_id: &'a str,
     pub entry: &'a Value,
@@ -76,7 +77,7 @@ pub struct FileInput<'a> {
     pub places: &'a Places,
 }
 
-/// One Doc's or Sheet's document, as it goes in the store. `inputs` gets
+/// One Doc's, Sheet's or deck's document, as it goes in the store. `inputs` gets
 /// every raw row it read.
 pub fn render_file(
     source_id: &str,
@@ -115,6 +116,7 @@ pub fn render_file(
     let mut body = match (native, file.kind) {
         (Ok(native), Rendered::Doc) => doc::convert(native, &image_paths),
         (Ok(native), Rendered::Sheet) => sheet::convert(native),
+        (Ok(native), Rendered::Deck) => slide::convert(native, &image_paths),
         (Err(_), _) => doc::DocBody::default(),
     };
     if native.is_err() {
@@ -258,31 +260,33 @@ fn interleave(blocks: &[Block], threads: &[Thread], placed: &[Option<usize>]) ->
     out
 }
 
-/// What a file that renders is: a Doc or a Sheet.
+/// What a file that renders is: a Doc, a Sheet or a deck.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rendered {
     Doc,
     Sheet,
+    Deck,
 }
 
 impl Rendered {
-    /// `None` for a kind of file that does not render: a deck.
-    pub fn of(kind: FileKind) -> Option<Self> {
+    pub fn of(kind: FileKind) -> Self {
         match kind {
-            FileKind::Document => Some(Rendered::Doc),
-            FileKind::Spreadsheet => Some(Rendered::Sheet),
-            FileKind::Presentation => None,
+            FileKind::Document => Rendered::Doc,
+            FileKind::Spreadsheet => Rendered::Sheet,
+            FileKind::Presentation => Rendered::Deck,
         }
     }
 
+    /// `None` for a type of file Drive is not mirrored for.
     pub fn of_mime(mime: Option<&str>) -> Option<Self> {
-        mime.and_then(kind_of_mime).and_then(Rendered::of)
+        mime.and_then(kind_of_mime).map(Rendered::of)
     }
 
     fn noun(self) -> &'static str {
         match self {
             Rendered::Doc => "Doc",
             Rendered::Sheet => "Sheet",
+            Rendered::Deck => "deck",
         }
     }
 
@@ -290,6 +294,7 @@ impl Rendered {
         match self {
             Rendered::Doc => crate::kinds::GOOGLE_DOC,
             Rendered::Sheet => crate::kinds::GOOGLE_SHEET,
+            Rendered::Deck => crate::kinds::GOOGLE_SLIDES,
         }
     }
 
@@ -297,13 +302,14 @@ impl Rendered {
         match self {
             Rendered::Doc => crate::kinds::GOOGLE_DOC_COMMENT,
             Rendered::Sheet => crate::kinds::GOOGLE_SHEET_COMMENT,
+            Rendered::Deck => crate::kinds::GOOGLE_SLIDES_COMMENT,
         }
     }
 
     /// Where the native JSON names the file's title.
     fn title_pointer(self) -> &'static str {
         match self {
-            Rendered::Doc => "/title",
+            Rendered::Doc | Rendered::Deck => "/title",
             Rendered::Sheet => "/properties/title",
         }
     }
