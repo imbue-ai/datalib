@@ -72,7 +72,7 @@ pub async fn ingest(
                 let payload = serde_json::to_string(f).context("serialize saved-place feature")?;
                 rows.push(MapsSavedPlaceRow {
                     id_and_payload: WirePayload { id, payload },
-                    when_ts: Some(date.to_string()),
+                    occurred_at: Some(date.to_string()),
                 });
             }
             super::require_some_read(FILE_REL, features.len(), rows.len())?;

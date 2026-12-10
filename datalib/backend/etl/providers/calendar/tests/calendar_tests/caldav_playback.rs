@@ -740,8 +740,8 @@ async fn a_calendar_the_server_no_longer_lists_goes_with_its_events() {
     assert_eq!(stored_uids(&store).await, None);
     for sql in [
         test_sql!("SELECT CAST(count(*) AS TEXT) FROM calendars"),
-        test_sql!("SELECT CAST(count(*) AS TEXT) FROM dav_resources"),
-        test_sql!("SELECT CAST(count(*) AS TEXT) FROM dav_resources_bookkeeping"),
+        test_sql!("SELECT CAST(count(*) AS TEXT) FROM listed_dav_resources"),
+        test_sql!("SELECT CAST(count(*) AS TEXT) FROM listed_dav_resources_bookkeeping"),
     ] {
         assert_eq!(
             scalar(&store, sql.clone()).await.as_deref(),
@@ -793,7 +793,7 @@ async fn a_home_listing_that_names_nothing_deletes_no_calendar() {
     assert_eq!(
         scalar(
             &store,
-            test_sql!("SELECT CAST(count(*) AS TEXT) FROM dav_resources")
+            test_sql!("SELECT CAST(count(*) AS TEXT) FROM listed_dav_resources")
         )
         .await
         .as_deref(),

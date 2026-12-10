@@ -464,13 +464,20 @@ struct IndexSpec {
     only_filled: bool,
 }
 
-fn parse_raw_table_attrs(
-    attrs: &[Attribute],
-    struct_name: &Ident,
-) -> syn::Result<(String, Option<String>, Vec<IndexSpec>)> {
+/// What `#[raw_table(...)]` says of a table.
+struct RawTableAttrs {
+    table: String,
+    primary_key: Option<String>,
+    indexes: Vec<IndexSpec>,
+    /// Each `check = "…"`: a condition every row meets, as a table CHECK.
+    checks: Vec<LitStr>,
+}
+
+fn parse_raw_table_attrs(attrs: &[Attribute], struct_name: &Ident) -> syn::Result<RawTableAttrs> {
     let mut table: Option<String> = None;
     let mut primary_key: Option<String> = None;
     let mut indexes: Vec<IndexSpec> = Vec::new();
+    let mut checks: Vec<LitStr> = Vec::new();
     let mut saw_attr = false;
     for attr in attrs {
         if !attr.path().is_ident("raw_table") {
@@ -488,9 +495,13 @@ fn parse_raw_table_attrs(
                 let lit: LitStr = meta.value()?.parse()?;
                 indexes.push(parse_index_spec(&lit)?);
                 Ok(())
+            } else if meta.path.is_ident("check") {
+                checks.push(meta.value()?.parse()?);
+                Ok(())
             } else {
                 Err(meta.error(
-                    "unknown #[raw_table(...)] key; supported keys: `table`, `primary_key`, `index`",
+                    "unknown #[raw_table(...)] key; supported keys: `table`, `primary_key`, \
+                     `index`, `check`",
                 ))
             }
         })?;
@@ -504,7 +515,12 @@ fn parse_raw_table_attrs(
     let table = table.ok_or_else(|| {
         syn::Error::new_spanned(struct_name, "#[raw_table(table = \"...\")] is required")
     })?;
-    Ok((table, primary_key, indexes))
+    Ok(RawTableAttrs {
+        table,
+        primary_key,
+        indexes,
+        checks,
+    })
 }
 
 fn parse_index_spec(lit: &LitStr) -> syn::Result<IndexSpec> {
@@ -536,7 +552,12 @@ fn parse_index_spec(lit: &LitStr) -> syn::Result<IndexSpec> {
 
 fn expand_raw_table(input: DeriveInput) -> syn::Result<TokenStream2> {
     let struct_name = input.ident.clone();
-    let (table, pk_attr, indexes) = parse_raw_table_attrs(&input.attrs, &struct_name)?;
+    let RawTableAttrs {
+        table,
+        primary_key: pk_attr,
+        indexes,
+        checks,
+    } = parse_raw_table_attrs(&input.attrs, &struct_name)?;
     let fields = collect_named_fields(&input)?;
 
     // Index DDLs are mode-independent — they only reference column
@@ -574,6 +595,13 @@ fn expand_raw_table(input: DeriveInput) -> syn::Result<TokenStream2> {
 
     let table_lit = LitStr::new(&table, proc_macro2::Span::call_site());
 
+    if let (Some(_), Some(check)) = (wire_ident, checks.first()) {
+        return Err(syn::Error::new_spanned(
+            check,
+            "`check` is for a table with no payload; a payload table's DDL is \
+             `wire_payload_table_ddl`'s",
+        ));
+    }
     let (ddl_tokens, bulk_impl) = if let Some(wp) = wire_ident {
         // ── Payload mode ────────────────────────────────────────────
         if let Some(pk) = &pk_attr {
@@ -670,7 +698,11 @@ fn expand_raw_table(input: DeriveInput) -> syn::Result<TokenStream2> {
             })
             .collect::<Vec<_>>()
             .join(",\n    ");
-        let ddl_string = format!("CREATE TABLE IF NOT EXISTS {table} (\n    {body}\n)");
+        let checks: String = checks
+            .iter()
+            .map(|c| format!(",\n    CHECK ({})", c.value()))
+            .collect();
+        let ddl_string = format!("CREATE TABLE IF NOT EXISTS {table} (\n    {body}{checks}\n)");
         let ddl_lit = LitStr::new(&ddl_string, proc_macro2::Span::call_site());
 
         let pk_ident = pk_field.ident.as_ref().expect("named field");
@@ -1254,6 +1286,7 @@ fn parse_col_attr(field: &Field) -> syn::Result<ColAttr> {
         })?;
         let sql =
             sql.ok_or_else(|| syn::Error::new_spanned(attr, "#[col(sql = \"...\")] is required"))?;
+        check_declared_type(attr, &sql)?;
         return Ok(ColAttr {
             sql,
             is_enum,
@@ -1263,6 +1296,26 @@ fn parse_col_attr(field: &Field) -> syn::Result<ColAttr> {
     Err(syn::Error::new_spanned(
         field,
         "every #[derive(PortableTable)] field needs #[col(sql = \"…\")]",
+    ))
+}
+
+/// The types a column may declare: SQLite's four storage classes, each
+/// spelled one way. Any other name (`VARCHAR(64)`, `BIGINT`) only maps
+/// onto one of these by SQLite's affinity rules, and a length in it is
+/// never checked, so it says something about the column that is not so.
+const DECLARED_TYPES: &[&str] = &["TEXT", "INTEGER", "REAL", "BLOB"];
+
+fn check_declared_type(span: &impl quote::ToTokens, sql: &str) -> syn::Result<()> {
+    let ty = sql.split_whitespace().next().unwrap_or("");
+    if DECLARED_TYPES.contains(&ty) {
+        return Ok(());
+    }
+    Err(syn::Error::new_spanned(
+        span,
+        format!(
+            "`{sql}` declares the type `{ty}`; a column declares one of {}",
+            DECLARED_TYPES.join(", ")
+        ),
     ))
 }
 
@@ -1309,6 +1362,7 @@ fn parse_derived_attrs(field: &Field) -> syn::Result<Vec<Derived>> {
                 "#[derived(name = \"...\", sql = \"...\")] needs `sql`",
             )
         })?;
+        check_declared_type(attr, &sql)?;
         out.push(Derived { name, sql, search });
     }
     Ok(out)
@@ -1340,4 +1394,22 @@ fn is_option(ty: &Type) -> bool {
         .last()
         .map(|seg| seg.ident == "Option")
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A `#[col(sql)]` naming anything but the four storage classes does
+    /// not compile, whatever follows the type.
+    #[test]
+    fn a_column_declares_one_of_the_four_types() {
+        let span = quote::quote!(x);
+        for ok in ["TEXT", "INTEGER", "REAL", "BLOB", "INTEGER DEFAULT 0"] {
+            assert!(check_declared_type(&span, ok).is_ok(), "{ok}");
+        }
+        for bad in ["VARCHAR(64)", "INT", "BIGINT", "BOOLEAN", "text", ""] {
+            assert!(check_declared_type(&span, bad).is_err(), "{bad}");
+        }
+    }
 }

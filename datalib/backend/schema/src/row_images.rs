@@ -33,17 +33,17 @@ pub struct PartOf {
 #[derive(Debug, Clone, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(table = "row_images", primary_key = "document_uuid, row_uuid, blake3")]
 pub struct RowImageRow {
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub document_uuid: String,
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub row_uuid: String,
-    #[col(sql = "VARCHAR(64)")]
+    #[col(sql = "TEXT")]
     pub blake3: String,
-    #[col(sql = "VARCHAR(128)")]
+    #[col(sql = "TEXT")]
     pub source_id: String,
-    #[col(sql = "VARCHAR(256)")]
+    #[col(sql = "TEXT")]
     pub blob_step: String,
-    #[col(sql = "VARCHAR(128)")]
+    #[col(sql = "TEXT")]
     pub message_edge: Option<String>,
     #[col(sql = "TEXT")]
     pub message_ref: Option<String>,

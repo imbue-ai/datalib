@@ -60,6 +60,22 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   note's headings from 1. So a heading is a node like a message is: a
   link names it, and an annotation can be about it. It has no
   `item_count`; the note counts 1 whatever it holds.
+- **A date and a place** come from the lines directly under a heading,
+  before its first line that is neither blank nor one of them
+  (`src/render/markers.rs`): `date:: <when>`, Dataview's inline field,
+  and a link that is only a `geo:` URI, `[Name](geo:<lat>,<lon>)`, the
+  way Obsidian's Map View marks a place in a note (RFC 5870; an altitude
+  and `;` parameters are ignored). The first of each counts. The date
+  is made RFC 3339: a day alone is its first moment, and a time with no
+  offset is on an unknown clock, `Z`. It is the heading row's
+  `created_at`; the place is its `h3`. The note's own row takes
+  neither: it is a document, and a document is created no later than
+  it is modified, which a date a note is about (a stardate, a trip
+  next month) need not be. The lines stay in the
+  page as written. A date the row cannot store is a `created_at`
+  problem from the row's builder; a `geo:` link that is not a latitude
+  and a longitude on the globe is a `location` problem, and the row has
+  no place.
 
 ## Links
 

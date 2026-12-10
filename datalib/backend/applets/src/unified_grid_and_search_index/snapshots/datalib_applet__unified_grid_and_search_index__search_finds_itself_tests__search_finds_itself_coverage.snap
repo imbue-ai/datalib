@@ -18,8 +18,7 @@ change:
   checked: slack-diff 15, tng_contacts-diff 7
   never: beeper, chatgpt-api, claude-api, claude-code, codex, discord, facebook, garmin, github, gitlab, google-calendar, google-drive, google-takeout, granola, linkedin, notion, ship-air, signal, slack, sms-backup-restore, tng_calendar, tng_contacts, tng_email, tng_notes, tng_pdfs, tng_photos, whatsapp, yolink
 created_at:
-  checked: beeper 24, chatgpt-api 39, claude-api 78, claude-code 31, codex 42, discord 156, facebook 70, garmin 4, github 10, gitlab 9, google-calendar 2, google-drive 9, google-takeout 57, granola 22, linkedin 14, notion 11, ship-air 3, signal 15, slack 39, slack-diff 13, sms-backup-restore 14, tng_calendar 9, tng_contacts 8, tng_contacts-diff 3, tng_email 14, tng_pdfs 5, tng_photos 7, whatsapp 43, yolink 5
-  never: tng_notes
+  checked: beeper 24, chatgpt-api 39, claude-api 78, claude-code 31, codex 42, discord 156, facebook 70, garmin 4, github 10, gitlab 9, google-calendar 2, google-drive 9, google-takeout 57, granola 22, linkedin 14, notion 11, ship-air 3, signal 15, slack 39, slack-diff 13, sms-backup-restore 14, tng_calendar 9, tng_contacts 8, tng_contacts-diff 3, tng_email 14, tng_notes 3, tng_pdfs 5, tng_photos 7, whatsapp 43, yolink 5
 diff_changed_columns:
   checked: slack-diff 3, tng_contacts-diff 1
   never: beeper, chatgpt-api, claude-api, claude-code, codex, discord, facebook, garmin, github, gitlab, google-calendar, google-drive, google-takeout, granola, linkedin, notion, ship-air, signal, slack, sms-backup-restore, tng_calendar, tng_contacts, tng_email, tng_notes, tng_pdfs, tng_photos, whatsapp, yolink

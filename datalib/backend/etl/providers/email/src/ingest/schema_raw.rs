@@ -231,7 +231,7 @@ pub struct EmailRow {
     pub references_header: Option<String>,
     pub received_at: Option<String>,
     pub sent_at: Option<String>,
-    pub size: Option<i64>,
+    pub size_bytes: Option<i64>,
     pub subject: Option<String>,
     pub from_json: Option<String>,
     pub to_json: Option<String>,
@@ -323,7 +323,7 @@ impl EmailRow {
             references_header,
             received_at,
             sent_at,
-            size,
+            size_bytes: size,
             subject,
             from_json,
             to_json,
@@ -661,6 +661,28 @@ pub const LADDER: &[Migration] = &[
         name: "every mbox is read again, to keep its labels out of the stored .eml",
         apply: |conn| Box::pin(forget_mbox_read_stamps(conn)),
     },
+    Migration {
+        version: 15,
+        name: "emails.size is size_bytes",
+        apply: |conn| {
+            Box::pin(dr::rename_columns(
+                conn,
+                "emails",
+                &[("size", "size_bytes")],
+            ))
+        },
+    },
+    Migration {
+        version: 16,
+        name: "a kept listing's stamp is its version; listed_whole is messages_listings",
+        apply: |conn| {
+            Box::pin(async move {
+                dr::rename_columns(conn, "listed_messages", &[("stamp", "version")]).await?;
+                dr::rename_record_table(conn, "listed_whole", "messages_listings").await?;
+                dr::rename_columns(conn, "messages_listings", &[("scope", "id")]).await
+            })
+        },
+    },
 ];
 
 /// The edge an email's `blob_id` named is its `.eml`; one a relabel left
@@ -847,6 +869,21 @@ pub fn full_ddl() -> Vec<String> {
         out.push(dr::bookkeeping_ddl_for(table));
     }
     out
+}
+
+/// [`full_ddl`] with the listing tables as rung 16 finds them, for a test
+/// that builds a store from before that rung.
+#[cfg(test)]
+pub(crate) fn full_ddl_before_rung_16() -> Vec<String> {
+    let (now, then) = (super::listed::DDL, super::listed::SECOND_RUNG_DDL);
+    full_ddl()
+        .into_iter()
+        .map(|ddl| match ddl {
+            d if d == now[0] => then[0].to_string(),
+            d if d == now[1] => then[2].to_string(),
+            d => d,
+        })
+        .collect()
 }
 
 #[cfg(test)]

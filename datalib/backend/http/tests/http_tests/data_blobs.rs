@@ -47,7 +47,7 @@ pub(crate) async fn blob_store(tree: &Path, rows: &[(Option<&str>, &[u8])]) -> V
     for (content_type, bytes) in rows {
         let hash = blake3::hash(bytes).to_hex().to_string();
         test_sql!(
-            "INSERT INTO cas_objects (blake3, byte_len, content_type, bytes) VALUES (?, ?, ?, ?)"
+            "INSERT INTO cas_objects (blake3, size_bytes, content_type, bytes) VALUES (?, ?, ?, ?)"
         )
         .query()
         .bind(&hash)

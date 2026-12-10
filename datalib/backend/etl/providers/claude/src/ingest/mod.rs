@@ -67,10 +67,6 @@ pub(crate) const ORGS_SWEEP_KEY: &str = "orgs";
 /// has not been seen to move its project's `updated_at`.
 pub const PROJECT_DOCS_TTL: chrono::Duration = chrono::Duration::hours(24);
 
-pub(crate) fn project_docs_sweep_key(project_uuid: &str) -> String {
-    format!("project_docs:{project_uuid}")
-}
-
 /// Requests in a row that came to nothing before a loop gives up on
 /// this run. A rate limit ends the run on its own; this ends it on an
 /// answer the retry guard does not retry, such as a `500` on every

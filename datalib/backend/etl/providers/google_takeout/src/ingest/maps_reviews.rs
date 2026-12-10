@@ -67,7 +67,7 @@ pub async fn ingest(
                 let payload = serde_json::to_string(f).context("serialize maps_review feature")?;
                 rows.push(MapsReviewRow {
                     id_and_payload: WirePayload { id, payload },
-                    when_ts: Some(date.to_string()),
+                    occurred_at: Some(date.to_string()),
                 });
             }
             super::require_some_read(FILE_REL, features.len(), rows.len())?;

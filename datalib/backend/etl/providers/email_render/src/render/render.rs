@@ -1858,7 +1858,7 @@ mod tree_tests {
             references: None,
             received_at: Some("2364-03-01T09:00:00+00:00".into()),
             sent_at: None,
-            size: None,
+            size_bytes: None,
             subject: Some("Away team".into()),
             from_json: None,
             to_json: None,

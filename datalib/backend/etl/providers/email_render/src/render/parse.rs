@@ -311,7 +311,7 @@ impl EmailThreadRenderUnit {
     pub fn eml_bytes(&self) -> u64 {
         self.emails
             .iter()
-            .map(|em| em.size.unwrap_or(0).max(0) as u64)
+            .map(|em| em.size_bytes.unwrap_or(0).max(0) as u64)
             .sum()
     }
 }
@@ -758,7 +758,7 @@ async fn load_render_units(
         "email_render.load_emails_of_threads",
         "SELECT id, account_id, thread_id, payload ->> '$.blobId' AS blob_id, message_id,
                 in_reply_to, references_header,
-                received_at, sent_at, size, subject, from_json, to_json, cc_json, has_attachment
+                received_at, sent_at, size_bytes, subject, from_json, to_json, cc_json, has_attachment
            FROM emails INDEXED BY emails_by_thread
           WHERE thread_id IN (SELECT value FROM json_each(?))
           ORDER BY thread_id, received_at, id"
@@ -811,7 +811,7 @@ async fn load_render_units(
                 .try_get::<Option<String>, _>("received_at")
                 .unwrap_or(None),
             sent_at: r.try_get::<Option<String>, _>("sent_at").unwrap_or(None),
-            size: r.try_get::<Option<i64>, _>("size").unwrap_or(None),
+            size_bytes: r.try_get::<Option<i64>, _>("size_bytes").unwrap_or(None),
             subject: r.try_get::<Option<String>, _>("subject").unwrap_or(None),
             from_json: r.try_get::<Option<String>, _>("from_json").unwrap_or(None),
             to_json: r.try_get::<Option<String>, _>("to_json").unwrap_or(None),

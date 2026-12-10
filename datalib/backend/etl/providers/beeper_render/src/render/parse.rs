@@ -646,7 +646,7 @@ impl MediaIndex {
         {
             let rows = sql!(
                 "beeper_render.list_cas_objects",
-                "SELECT blake3, content_type, byte_len FROM cas_objects"
+                "SELECT blake3, content_type, size_bytes FROM cas_objects"
             )
             .query_as::<(String, Option<String>, Option<i64>)>()
             .fetch_all(cas.pool())

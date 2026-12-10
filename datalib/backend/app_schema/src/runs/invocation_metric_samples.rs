@@ -11,19 +11,19 @@ use serde::{Deserialize, Serialize};
     primary_key = "invocation_id, step, name, labels, ts_utc"
 )]
 pub struct InvocationMetricSampleRow {
-    #[col(sql = "VARCHAR(64)")]
+    #[col(sql = "TEXT")]
     pub invocation_id: String,
-    #[col(sql = "VARCHAR(255)")]
+    #[col(sql = "TEXT")]
     pub step: String,
-    #[col(sql = "VARCHAR(64)")]
+    #[col(sql = "TEXT")]
     pub name: String,
-    #[col(sql = "VARCHAR(255)")]
+    #[col(sql = "TEXT")]
     pub labels: String,
     /// UTC.
-    #[col(sql = "VARCHAR(40)")]
+    #[col(sql = "TEXT")]
     pub ts_utc: String,
-    #[col(sql = "VARCHAR(8)")]
+    #[col(sql = "TEXT")]
     pub tz_offset: Option<String>,
-    #[col(sql = "BIGINT")]
+    #[col(sql = "INTEGER")]
     pub value: i64,
 }

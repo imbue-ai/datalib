@@ -39,7 +39,7 @@ projects both onto the shared event (`calendar_render/src/render/calendly.rs`).
 calendar, so widening the `calendars` filter needs no scope record: a
 calendar added to the list has no token and is listed whole.
 
-What a CalDAV listing named is `dav_resources`, one row per object with
+What a CalDAV listing named is `listed_dav_resources`, one row per object with
 the etag it was listed at; the etag the stored object satisfies is
 `held_version` in that table's `_bookkeeping` sidecar, written in the
 transaction that stored it. What is owed is the difference, a query
@@ -125,7 +125,7 @@ data, the deletions, the token), then what is listed and not held is
 fetched by `multiget` through `datalib_etl_web::owed`. A listing that stops
 short leaves a `listing:calendar <name>` problem and deletes nothing
 until a later run carries it to the end. An object with no `VEVENT`
-`UID` is held at its etag with a warning on its `dav_resources` row,
+`UID` is held at its etag with a warning on its `listed_dav_resources` row,
 and not asked for again until the listing names it at a new etag. A
 server without `sync-collection` fails the calendar: there is no second
 way to list one, apart from the window's `calendar-query` above.

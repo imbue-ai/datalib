@@ -18,7 +18,7 @@ costs.
 
 | key | what it is |
 |---|---|
-| `datalib_version`, `git_hash`, `doltlite_version` | the build that last opened it as its owner |
+| `datalib_version`, `git_hash`, `doltlite_version` | the build that last opened it as its owner; a value that build cannot name (a test build's commit) has no row |
 | `schema_hash` | blake3 over the DDL of its tables |
 | `index_hash` | blake3 over the indexes its owner keeps apart from its tables; absent when every index is in `schema_hash` |
 | `schema_version` | its place on its owner's migration ladder (`ladder.rs`) |

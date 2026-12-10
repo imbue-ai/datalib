@@ -158,17 +158,18 @@ it is the whole of a project's metadata: a project is held, in its
 sidecar, at the `updated_at` the listing names, and one held at that
 stamp is not written again. Knowledge docs are a listing of their own,
 `…/projects/{id}/docs`, one row per project in `project_docs_listings`
-whose sidecar holds the project `updated_at` the docs were listed for.
-They are written in one transaction with the docs and the sweep marker.
+whose sidecar holds the project `updated_at` the docs were listed for,
+and in `fetched_at_utc`, when they were listed. They are written in one
+transaction with the docs.
 
 **We have not confirmed that editing a document bumps its project's
 `updated_at`**, so the docs are owed when either is true: the listing is
 not held at the project's current `updated_at` (never listed, failed,
-cut off, or the project changed), or its sweep marker in
-`sync_scope_state` (`claude:sweep:project_docs:<uuid>`) is older than
-`PROJECT_DOCS_TTL`, 24h — worst case one extra request per project per
-day. The `/organizations` listing sits behind the same kind of marker
-(`claude:sweep:orgs`, 6h), written with the orgs it lists. Both are
+cut off, or the project changed), or its sidecar's `fetched_at_utc` is
+older than `PROJECT_DOCS_TTL`, 24h — worst case one extra request per
+project per day. The `/organizations` listing sits behind a sweep marker
+in `sync_scope_state` (`claude:sweep:orgs`, 6h), written with the orgs it
+lists, since no row stands for the listing itself. Both are
 stamped with, and aged against, the run's pinned now
 (`DATALIB_DAG_NOW`), not the wall clock, so whether a run asks for a
 listing is the same on every replay of it.

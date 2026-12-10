@@ -69,8 +69,8 @@ pub async fn ingest(
                     .and_then(channel_id_from_url)
                     .map(str::to_string);
                 let when_str = mdl_html::last_timestamp_chunk(cell);
-                let when_ts = when_str.as_deref().and_then(time_parser::parse_mdl_grid);
-                let iso_for_id = when_ts
+                let occurred_at = when_str.as_deref().and_then(time_parser::parse_mdl_grid);
+                let iso_for_id = occurred_at
                     .clone()
                     .unwrap_or_else(|| when_str.clone().unwrap_or_default());
                 let id = ns_id(&format!("youtube:watch:{video_id}:{iso_for_id}"));
@@ -88,7 +88,7 @@ pub async fn ingest(
                         id,
                         payload: payload.to_string(),
                     },
-                    when_ts,
+                    occurred_at,
                     video_id: Some(video_id),
                     channel_id,
                 });

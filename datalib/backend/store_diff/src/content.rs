@@ -243,39 +243,50 @@ async fn drift_on(pool: &SqlitePool, before: &StoreAt, after: &StoreAt) -> Resul
     Ok(findings)
 }
 
-/// The payloads `from` held at `before` and those `to` holds at `after`,
-/// each sorted: equal when a rung moved the rows to another table or
-/// gave them other keys, and kept what they say.
-pub async fn payloads_moved(
+/// One table at one commit, as a rename compares it: `row` is an SQL
+/// expression over its columns that says what each row holds, and reads
+/// the same before and after the rename.
+#[derive(Clone, Copy)]
+pub struct RowsOf<'a> {
+    pub table: &'a str,
+    pub row: &'a str,
+}
+
+/// What each row of `from` said at `before` and each of `to` says at
+/// `after`, each sorted, rows whose `row` is NULL left out: equal when a
+/// rung moved the rows to another table, or renamed their columns, and
+/// kept what they say.
+pub async fn rows_moved(
     before: &StoreAt,
     after: &StoreAt,
-    from: &str,
-    to: &str,
+    from: RowsOf<'_>,
+    to: RowsOf<'_>,
 ) -> Result<(Vec<String>, Vec<String>)> {
     let tmp = tempfile::tempdir().context("a scratch dir")?;
     let pool = pool_for(before, after, tmp.path()).await?;
     let mut read = Vec::new();
-    for (table, commit) in [(from, &before.commit), (to, &after.commit)] {
-        // Audited: the commit is hex (`Commit`), and the table name is the
-        // caller's constant.
+    for (side, commit) in [(&from, &before.commit), (&to, &after.commit)] {
+        let RowsOf { table, row } = side;
+        // Audited: the commit is hex (`Commit`), and the table and the
+        // expression are the caller's constants.
         read.push(
             Sql::dynamic(
-                sql_id!("store_diff.list_payloads_at"),
+                sql_id!("store_diff.list_rows_at"),
                 format!(
-                    "SELECT json(payload) FROM \"dolt_at_{table}\"('{commit}') \
-                     WHERE payload IS NOT NULL ORDER BY 1"
+                    "SELECT {row} FROM \"dolt_at_{table}\"('{commit}') \
+                     WHERE ({row}) IS NOT NULL ORDER BY 1"
                 ),
             )
             .query_scalar()
             .fetch_all(&pool)
             .await
-            .with_context(|| format!("{}#{table}: its payloads at {commit}", after.name)),
+            .with_context(|| format!("{}#{table}: its rows at {commit}", after.name)),
         );
     }
     pool.close().await;
-    let after_payloads = read.pop().expect("two reads")?;
-    let before_payloads = read.pop().expect("two reads")?;
-    Ok((before_payloads, after_payloads))
+    let after_rows = read.pop().expect("two reads")?;
+    let before_rows = read.pop().expect("two reads")?;
+    Ok((before_rows, after_rows))
 }
 
 /// How `table` differs between the two commits, passing over the columns

@@ -10,11 +10,11 @@ use serde::{Deserialize, Serialize};
 pub struct RenderCursorRow {
     /// The source's id — its group. The store belongs to one source, so
     /// this is the one row; it is keyed so `dolt_diff` can read it.
-    #[col(sql = "VARCHAR(64)")]
+    #[col(sql = "TEXT")]
     pub source_id: String,
     /// The raw store's commit the last render consumed. The next run
     /// passes it as `from_ref` to the `dolt_diff` scan.
-    #[col(sql = "VARCHAR(64)")]
+    #[col(sql = "TEXT")]
     pub raw_commit: String,
     /// The render params (JSON) the documents were rendered with. A run
     /// whose params differ renders every render unit again and keeps
@@ -22,10 +22,10 @@ pub struct RenderCursorRow {
     #[col(sql = "TEXT")]
     pub params: String,
     /// When this cursor was last advanced, in UTC.
-    #[col(sql = "VARCHAR(40)")]
+    #[col(sql = "TEXT")]
     pub rendered_at_utc: String,
     /// The offset the render step's clock was in when it stamped
     /// `rendered_at_utc`.
-    #[col(sql = "VARCHAR(8)")]
+    #[col(sql = "TEXT")]
     pub tz_offset: Option<String>,
 }

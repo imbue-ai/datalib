@@ -268,7 +268,7 @@ under 0.01 s on doltlite 0.50.13):
 ```sh
 db=<data_root>/<group>/ingest/entities.doltlite_db
 doltlite -readonly -box $db \
-  "SELECT diff_type, from_id, to_id, to_entries, to_size
+  "SELECT diff_type, from_id, to_id, to_entries, to_size_bytes
      FROM dolt_diff_dirs('HEAD^1', 'HEAD');"
 doltlite -readonly -box $db \
   "SELECT diff_type, from_id, to_id, hex(to_blake3) AS to_blake3

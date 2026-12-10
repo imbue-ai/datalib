@@ -40,7 +40,7 @@ const HISTORY_SUFFIX: &str = "_AirVisual_values.txt";
 const LATEST_JSON: &str = "latest_config_measurements.json";
 const CLOCK_HISTORY: &str = "history.txt";
 
-datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl());
+datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl(), schema_raw::LADDER);
 
 pub struct FetchOptions {
     /// The store this run writes into, opened and closed by the caller.
@@ -231,8 +231,8 @@ async fn read_clock(
     trouble.extend(model.unplaced_archives(scan.files.iter().map(|f| f.rel.as_str())));
     let newest: Option<(i64, String)> = sql!(
         "airvisual.find_newest_sample_of_device",
-        "SELECT ts_ms, source_file FROM airvisual_samples WHERE device_id = ? \
-         ORDER BY ts_ms DESC LIMIT 1"
+        "SELECT wall_ms, source_file FROM airvisual_samples WHERE device_id = ? \
+         ORDER BY wall_ms DESC LIMIT 1"
     )
     .query_as()
     .bind(device)
@@ -439,8 +439,8 @@ async fn fetch_device(
     }
     sql!(
         "airvisual.update_device_last_sample_time",
-        "UPDATE airvisual_devices SET last_ts_ms =
-            (SELECT MAX(ts_ms) FROM airvisual_samples WHERE device_id = ?)
+        "UPDATE airvisual_devices SET last_wall_ms =
+            (SELECT MAX(wall_ms) FROM airvisual_samples WHERE device_id = ?)
          WHERE id = ?"
     )
     .query()
@@ -479,7 +479,7 @@ async fn upsert_device(
         app_version: info.app_version.clone(),
         system_version: info.system_version.clone(),
         timezone: info.timezone.clone(),
-        last_ts_ms: None,
+        last_wall_ms: None,
     };
     type Stored = (
         String,
@@ -587,7 +587,7 @@ async fn write_one(
             device_id: device.to_string(),
             source_file: f.rel.clone(),
             line_no: u.line_no,
-            device_ts_s: u.device_ts_s,
+            since_boot_s: u.since_boot_s,
         })
         .collect();
     schema_raw::upsert_samples(tx, &rows).await?;
@@ -777,7 +777,7 @@ mod tests {
             3
         );
         let co2: f64 =
-            test_sql!("SELECT co2_ppm FROM airvisual_samples WHERE ts_ms = 1788221736000")
+            test_sql!("SELECT co2_ppm FROM airvisual_samples WHERE wall_ms = 1788221736000")
                 .query_scalar()
                 .fetch_one(e.db.pool())
                 .await
@@ -785,7 +785,7 @@ mod tests {
         assert_eq!(co2, 430.0);
         let last: i64 = count(
             e.db.pool(),
-            test_sql!("SELECT last_ts_ms FROM airvisual_devices WHERE id = 'KITCHEN01'"),
+            test_sql!("SELECT last_wall_ms FROM airvisual_devices WHERE id = 'KITCHEN01'"),
         )
         .await;
         assert_eq!(last, 1_788_221_736_000);

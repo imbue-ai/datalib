@@ -18,7 +18,7 @@ pub const ALL_TABLES: &[&str] = &["pdf_documents", "pdf_paths", "pdf_scan_meta"]
 
 pub const PDF_DOCUMENTS_DDL: &str = "CREATE TABLE IF NOT EXISTS pdf_documents (
     blake3                   TEXT PRIMARY KEY,
-    size                     INTEGER NOT NULL,
+    size_bytes               INTEGER NOT NULL,
     page_count               INTEGER NOT NULL,
     pdf_type                 TEXT NOT NULL,
     confidence               REAL NOT NULL,
@@ -61,11 +61,24 @@ pub const STAMPED_TABLES: &[&str] = &["pdf_documents", "pdf_paths", "pdf_scan_me
 
 /// The raw store's migration ladder (etl/README.md §"The migration
 /// ladder").
-pub const LADDER: &[Migration] = &[Migration {
-    version: 1,
-    name: "the indexes no statement reads are dropped",
-    apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
-}];
+pub const LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "the indexes no statement reads are dropped",
+        apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
+    },
+    Migration {
+        version: 2,
+        name: "pdf_documents.size is size_bytes",
+        apply: |conn| {
+            Box::pin(dr::rename_columns(
+                conn,
+                "pdf_documents",
+                &[("size", "size_bytes")],
+            ))
+        },
+    },
+];
 
 /// Rung 1.
 const UNREAD_INDEXES: [dr::Statement; 3] = [
@@ -137,7 +150,7 @@ pub fn document_is_renderable(
 pub struct PdfDocumentRow {
     /// Lowercase hex blake3 of the file bytes. The document's identity.
     pub blake3: String,
-    pub size: i64,
+    pub size_bytes: i64,
     pub page_count: i64,
     pub pdf_type: PdfKind,
     pub confidence: f64,
@@ -171,7 +184,7 @@ impl BulkUpsertable for PdfDocumentRow {
     // ad-hoc query and join against `pdf_paths.blake3`.
     const ID_COLUMN: &'static str = "blake3";
     const TYPED_COLUMNS: &'static [&'static str] = &[
-        "size",
+        "size_bytes",
         "page_count",
         "pdf_type",
         "confidence",
@@ -199,7 +212,7 @@ impl BulkUpsertable for PdfDocumentRow {
         q: Query<'q, Sqlite, SqliteArguments>,
     ) -> Query<'q, Sqlite, SqliteArguments> {
         q.bind(&self.blake3)
-            .bind(self.size)
+            .bind(self.size_bytes)
             .bind(self.page_count)
             .bind(self.pdf_type.as_str())
             .bind(self.confidence)

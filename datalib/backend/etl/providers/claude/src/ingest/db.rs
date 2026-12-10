@@ -24,8 +24,7 @@ use datalib_time::IsoOffsetTimestamp;
 use super::schema_raw::{
     full_ddl, ClaudeRemoteMediaRow, ConversationAttachmentRow, ConversationRow, CoworkEventRow,
     CoworkSessionRow, ProjectDocRow, ProjectRow, ATTACHMENTS, CONVERSATIONS_BY_ORG, COWORK_EVENTS,
-    COWORK_EVENTS_OWNED_BY, COWORK_SESSIONS, COWORK_SESSIONS_BY_ORG, LADDER, PROJECTS,
-    REMOTE_MEDIA,
+    COWORK_SESSIONS, COWORK_SESSIONS_BY_ORG, LADDER, PROJECTS, REMOTE_MEDIA,
 };
 use datalib_sql::{sql, Sql};
 
@@ -84,27 +83,24 @@ impl RawDb {
     }
 
     /// How long before `now` each project's docs were last listed, by
-    /// project, for every project with a marker.
+    /// project, for every project whose docs a listing has held: its
+    /// `project_docs_listings` sidecar is stamped by every listing.
     pub async fn project_docs_sweep_ages(
         &self,
         now: &IsoOffsetTimestamp,
     ) -> Result<HashMap<String, chrono::Duration>> {
-        let prefix = SWEEPS.scope("project_docs:");
         let rows: Vec<(String, String)> = sql!(
-            "claude.list_project_docs_sweep_ages",
-            "SELECT scope, last_seen_at_utc FROM sync_scope_state WHERE scope LIKE ? || '%'"
+            "claude.list_project_docs_listing_ages",
+            "SELECT id, fetched_at_utc FROM project_docs_listings_bookkeeping \
+             WHERE fetched_at_utc IS NOT NULL"
         )
         .query_as()
-        .bind(&prefix)
         .fetch_all(self.pool())
         .await
-        .context("select the project docs sweep markers")?;
+        .context("select when each project's docs were listed")?;
         let mut out = HashMap::with_capacity(rows.len());
-        for (scope, stamp) in rows {
-            out.insert(
-                scope[prefix.len()..].to_string(),
-                sweep::age_of(&stamp, now)?,
-            );
+        for (project, stamp) in rows {
+            out.insert(project, sweep::age_of(&stamp, now)?);
         }
         Ok(out)
     }
@@ -214,7 +210,6 @@ impl RawDb {
         .execute(&mut **tx)
         .await
         .with_context(|| format!("list the docs of {project_uuid}"))?;
-        record_sweep_in_tx(tx, &super::project_docs_sweep_key(project_uuid), now).await?;
         Ok(rows.len())
     }
 
@@ -560,17 +555,21 @@ impl RawDb {
             });
         }
         bulk_upsert_entity_in_tx(tx, &events).await?;
-        let keep: HashSet<String> = events.iter().map(|e| e.id_and_payload.id.clone()).collect();
-        datalib_etl::prune::prune_scope_in_tx(
-            tx,
-            COWORK_EVENTS,
-            Scope::by(
-                COWORK_EVENTS_OWNED_BY.index,
-                &[(COWORK_EVENTS_OWNED_BY.column, &s.id)],
-            ),
-            &keep,
+        let keep: Vec<&str> = events
+            .iter()
+            .map(|e| e.id_and_payload.id.as_str())
+            .collect();
+        sql!(
+            "claude.delete_cowork_events_the_session_no_longer_has",
+            "DELETE FROM cowork_events INDEXED BY sqlite_autoindex_cowork_events_1 \
+             WHERE session_id = ? AND id NOT IN (SELECT value FROM json_each(?))"
         )
-        .await?;
+        .query()
+        .bind(&s.id)
+        .bind(serde_json::to_string(&keep)?)
+        .execute(&mut **tx)
+        .await
+        .with_context(|| format!("prune the events of cowork session {}", s.id))?;
         let payloads: Vec<&str> = events
             .iter()
             .map(|e| e.id_and_payload.payload.as_str())
@@ -605,13 +604,7 @@ impl RawDb {
         tx: &mut Transaction<'_, Sqlite>,
         id: &str,
     ) -> Result<()> {
-        datalib_etl::prune::delete_owned_in_tx(
-            tx,
-            COWORK_EVENTS,
-            COWORK_EVENTS_OWNED_BY,
-            &[id.to_string()],
-        )
-        .await?;
+        delete_cowork_events_of(tx, &[id.to_string()]).await?;
         delete_edges_of(tx, &[id.to_string()]).await?;
         sql!(
             "claude.delete_cowork_session",
@@ -653,13 +646,7 @@ impl RawDb {
             keep,
         )
         .await?;
-        datalib_etl::prune::delete_owned_in_tx(
-            &mut tx,
-            COWORK_EVENTS,
-            COWORK_EVENTS_OWNED_BY,
-            &unlisted.deleted,
-        )
-        .await?;
+        delete_cowork_events_of(&mut tx, &unlisted.deleted).await?;
         delete_edges_of(&mut tx, &unlisted.deleted).await?;
         tx.commit().await.context("commit cowork prune tx")?;
         let collection = format!("claude org {org_uuid} cowork sessions");
@@ -942,6 +929,25 @@ pub fn block_on_load_all(db_path: &Path) -> Result<LoadedRaw> {
     })
 }
 
+/// Deletes every event of `sessions`. An event comes inside its
+/// session's fetch, so it has no sidecar and no problem of its own.
+async fn delete_cowork_events_of(
+    tx: &mut Transaction<'_, Sqlite>,
+    sessions: &[String],
+) -> Result<()> {
+    sql!(
+        "claude.delete_cowork_events_of_sessions",
+        "DELETE FROM cowork_events INDEXED BY sqlite_autoindex_cowork_events_1 \
+         WHERE session_id IN (SELECT value FROM json_each(?))"
+    )
+    .query()
+    .bind(serde_json::to_string(sessions)?)
+    .execute(&mut **tx)
+    .await
+    .context("delete the events of cowork sessions")?;
+    Ok(())
+}
+
 /// Deletes the attachment and remote-media edges of `owners`, which go.
 pub(super) async fn delete_edges_of(
     tx: &mut Transaction<'_, Sqlite>,
@@ -1106,14 +1112,12 @@ mod tests {
 
     /// The marker is namespaced per provider and per key, so it can share
     /// `sync_scope_state` with slack's markers and with the real resume
-    /// cursors without collisions; the per-project markers are read as a
-    /// set by project.
+    /// cursors without collisions.
     #[tokio::test]
     async fn sweep_keys_are_namespaced() {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("a.doltlite_db")).await.unwrap();
         db.record_sweep("orgs", &now()).await.unwrap();
-        db.record_sweep("project_docs:p-1", &now()).await.unwrap();
         assert!(db.sweep_age("orgs", &now()).await.unwrap().is_some());
         assert!(
             db.sweep_age("something-else", &now())
@@ -1122,11 +1126,36 @@ mod tests {
                 .is_none(),
             "an unrelated key must not see the orgs marker"
         );
+    }
+
+    /// A project's docs listing is as old as its sidecar's stamp, which
+    /// holding the listing writes; nothing else records it.
+    #[tokio::test]
+    async fn a_docs_listing_is_aged_by_its_sidecar() {
+        let d = tempfile::tempdir().unwrap();
+        let db = RawDb::open(&d.path().join("a.doltlite_db")).await.unwrap();
+        let mut tx = db.pool().begin().await.unwrap();
+        datalib_etl_web::owed::hold(
+            &mut tx,
+            crate::ingest::schema_raw::PROJECT_DOCS_LISTINGS,
+            "p-1",
+            Some("v1"),
+            &now(),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
         let ages = db.project_docs_sweep_ages(&later(5)).await.unwrap();
         assert_eq!(
             ages.into_iter().collect::<Vec<_>>(),
             [("p-1".to_string(), chrono::Duration::minutes(5))]
         );
+        let markers: i64 = test_sql!("SELECT COUNT(*) FROM sync_scope_state")
+            .query_scalar()
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(markers, 0);
     }
 
     /// A sweep's age is measured from the run's now, not the wall clock:

@@ -5,6 +5,7 @@ use sqlx::sqlite::SqliteArguments;
 use sqlx::Sqlite;
 
 use datalib_etl::bulk::BulkUpsertable;
+use datalib_etl::doltlite_raw::{self as dr, Migration};
 
 use super::kind::{Container, MediaClass};
 use super::meta::{AudioMeta, VisualMeta};
@@ -12,6 +13,20 @@ use super::meta::{AudioMeta, VisualMeta};
 /// Path-keyed tables, reconciled at the **end** of a scan rather than
 /// truncated at the start.
 pub const DATA_TABLES: &[&str] = &["media_files", "media_playlists", "media_playlist_entries"];
+
+/// The raw store's migration ladder (etl/README.md §"The migration
+/// ladder").
+pub const LADDER: &[Migration] = &[Migration {
+    version: 1,
+    name: "media_items.size is size_bytes",
+    apply: |conn| {
+        Box::pin(dr::rename_columns(
+            conn,
+            "media_items",
+            &[("size", "size_bytes")],
+        ))
+    },
+}];
 
 /// All tables, for DDL.
 pub const ALL_TABLES: &[&str] = &[
@@ -26,7 +41,7 @@ pub const ALL_TABLES: &[&str] = &[
 
 pub const MEDIA_ITEMS_DDL: &str = "CREATE TABLE IF NOT EXISTS media_items (
     blake3          TEXT PRIMARY KEY,
-    size            INTEGER NOT NULL,
+    size_bytes      INTEGER NOT NULL,
     media_class     TEXT NOT NULL,
     container       TEXT NOT NULL,
     codec           TEXT NULL,
@@ -199,7 +214,7 @@ pub fn full_ddl() -> Vec<String> {
 pub struct MediaItemRow {
     /// Lowercase hex blake3 of the file bytes. The item's identity.
     pub blake3: String,
-    pub size: i64,
+    pub size_bytes: i64,
     pub media_class: MediaClass,
     pub container: Container,
     pub codec: Option<String>,
@@ -224,7 +239,7 @@ impl BulkUpsertable for MediaItemRow {
     // ad-hoc query and join against `media_files.blake3`.
     const ID_COLUMN: &'static str = "blake3";
     const TYPED_COLUMNS: &'static [&'static str] = &[
-        "size",
+        "size_bytes",
         "media_class",
         "container",
         "codec",
@@ -243,7 +258,7 @@ impl BulkUpsertable for MediaItemRow {
         q: Query<'q, Sqlite, SqliteArguments>,
     ) -> Query<'q, Sqlite, SqliteArguments> {
         q.bind(&self.blake3)
-            .bind(self.size)
+            .bind(self.size_bytes)
             .bind(self.media_class.as_str())
             .bind(self.container.as_str())
             .bind(self.codec.as_deref())

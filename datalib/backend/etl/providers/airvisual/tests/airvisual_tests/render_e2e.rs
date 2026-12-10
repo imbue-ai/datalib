@@ -33,12 +33,12 @@ pub fn charts(md: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// `(device, ts_ms, pm25, co2, temperature)`; `None` is a blank cell.
+/// `(device, wall_ms, pm25, co2, temperature)`; `None` is a blank cell.
 type Seed = (&'static str, i64, Option<f64>, Option<f64>, Option<f64>);
 
 fn sample(
     device: &str,
-    ts_ms: i64,
+    wall_ms: i64,
     pm25: Option<f64>,
     co2: Option<f64>,
     t: Option<f64>,
@@ -46,7 +46,7 @@ fn sample(
     AirvisualSampleRow {
         device_id: device.to_string(),
         sample: Sample {
-            ts_ms,
+            wall_ms,
             pm25_ugm3: pm25,
             temperature_c: t,
             co2_ppm: co2,
@@ -67,7 +67,7 @@ async fn seed(pool: &SqlitePool, rows: &[Seed], devices: &[(&str, &str)]) {
             app_version: Some("1.1937".into()),
             system_version: Some("KBG66F85".into()),
             timezone: Some("Europe/Zurich".into()),
-            last_ts_ms: None,
+            last_wall_ms: None,
         })
         .collect();
     let sample_rows: Vec<AirvisualSampleRow> = rows

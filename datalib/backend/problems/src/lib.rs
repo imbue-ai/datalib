@@ -272,27 +272,27 @@ pub struct ProblemRow {
     /// Minted by `datalib_id::problem_id` from the columns that name
     /// the problem — never from the sample or the stamps — so a re-run
     /// of the same code over the same record mints the same id.
-    #[col(sql = "VARCHAR(36)", search = "problem", alias = "problem_uuid")]
+    #[col(sql = "TEXT", search = "problem", alias = "problem_uuid")]
     pub problem_uuid: String,
     /// The id of the source that produced this, matching its rows'
     /// `datalib_nodes.source_id`.
-    #[col(sql = "VARCHAR(64)", search = "source", alias = "source_id")]
+    #[col(sql = "TEXT", search = "source", alias = "source_id")]
     pub source_id: String,
-    #[col(sql = "VARCHAR(16)", enum, search)]
+    #[col(sql = "TEXT", enum, search)]
     pub stage: Stage,
-    #[col(sql = "VARCHAR(16)", enum, search)]
+    #[col(sql = "TEXT", enum, search)]
     pub severity: Severity,
-    #[col(sql = "VARCHAR(16)", enum, search)]
+    #[col(sql = "TEXT", enum, search)]
     pub outcome: Outcome,
-    #[col(sql = "VARCHAR(32)", enum, search)]
+    #[col(sql = "TEXT", enum, search)]
     pub reason: Reason,
-    #[col(sql = "VARCHAR(16)", enum, search = "scope", alias = "scope_kind")]
+    #[col(sql = "TEXT", enum, search = "scope", alias = "scope_kind")]
     pub scope_kind: ScopeKind,
     /// The sweep key: the `document_uuid` of the document the record
     /// belongs to, or — when the failure happened before we knew that —
     /// the raw-store entity id.
     #[col(
-        sql = "VARCHAR(96)",
+        sql = "TEXT",
         search = "doc",
         alias = "document_uuid",
         alias = "markdown_uuid",
@@ -304,47 +304,42 @@ pub struct ProblemRow {
     /// markdown scope this is the section the document view can scroll
     /// to. On a fetch-stage row it is the row the raw entity is or
     /// belongs to, set only where the render store holds that row.
-    #[col(
-        sql = "VARCHAR(96)",
-        search = "item",
-        alias = "item_uuid",
-        alias = "uuid"
-    )]
+    #[col(sql = "TEXT", search = "item", alias = "item_uuid", alias = "uuid")]
     pub item_uuid: Option<String>,
-    #[col(sql = "VARCHAR(128)", search, like)]
+    #[col(sql = "TEXT", search, like)]
     pub field: Option<String>,
-    #[col(sql = "VARCHAR(255)")]
+    #[col(sql = "TEXT")]
     pub path: Option<String>,
-    #[col(sql = "VARCHAR(128)", search, like)]
+    #[col(sql = "TEXT", search, like)]
     pub rule: Option<String>,
     #[col(sql = "TEXT", like)]
     pub sample: String,
     /// When this problem was first recorded, in UTC. Stamped by the
     /// store that first holds it, not the writer, and carried through
     /// every copy downstream.
-    #[col(sql = "VARCHAR(40)")]
+    #[col(sql = "TEXT")]
     pub first_seen_at_utc: String,
     /// When it last changed: first recorded, or recorded again with a
     /// different severity, outcome, reason or sample. A problem recorded
     /// again unchanged keeps this stamp, so a standing problem changes
     /// nothing in the store. Also stamped by the store.
-    #[col(sql = "VARCHAR(40)")]
+    #[col(sql = "TEXT")]
     pub changed_at_utc: String,
     /// The offset the store's clock was in at `changed_at_utc`.
-    #[col(sql = "VARCHAR(8)")]
+    #[col(sql = "TEXT")]
     pub tz_offset: Option<String>,
     /// The `RENDER_VERSION` of the renderer that recorded it, so a row
     /// left by an older renderer is identifiable. `None` off a fetch.
-    #[col(sql = "INT")]
+    #[col(sql = "INTEGER")]
     pub render_version: Option<i64>,
     /// The upstream record the problem is about, as the step that found
     /// it named it: the values a grid row carries under the same names,
     /// which is how a reader finds the row a problem is about.
-    #[col(sql = "VARCHAR(64)")]
+    #[col(sql = "TEXT")]
     pub upstream_entity_kind: Option<String>,
-    #[col(sql = "VARCHAR(255)")]
+    #[col(sql = "TEXT")]
     pub upstream_id: Option<String>,
-    #[col(sql = "VARCHAR(255)")]
+    #[col(sql = "TEXT")]
     pub upstream_account: Option<String>,
 }
 
@@ -689,9 +684,9 @@ mod tests {
     fn the_ddl_binds_every_enum_as_text() {
         let (_, ddl) = DDL[0];
         for col in [
-            "stage VARCHAR(16) NOT NULL",
-            "severity VARCHAR(16) NOT NULL",
-            "render_version INT,",
+            "stage TEXT NOT NULL",
+            "severity TEXT NOT NULL",
+            "render_version INTEGER,",
         ] {
             assert!(ddl.contains(col), "{ddl}");
         }

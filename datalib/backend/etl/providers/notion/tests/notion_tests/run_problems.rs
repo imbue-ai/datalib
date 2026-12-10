@@ -140,7 +140,7 @@ async fn comments_that_did_not_list_are_a_problem_on_their_own_row_until_they_do
     run(&tape, &store, &[BRIDGE]).await.unwrap();
     assert_eq!(
         problems(&store).await,
-        vec![row(&format!("page_comments:{BRIDGE}"), "error")],
+        vec![row(&format!("page_comments_listings:{BRIDGE}"), "error")],
         "the listing's own row, not the page's"
     );
 

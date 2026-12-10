@@ -8,7 +8,7 @@ use datalib_etl_file_inventory::ingest::schema_raw::{DIRS_DDL, FILES_DDL};
 use datalib_sql::{test_sql, test_sql_id, Sql};
 
 /// A store with file_inventory's own two tables. A `dir` row lands in `dirs`
-/// (its `size` doubling as `entries`, which these tests never read
+/// (its `size_bytes` doubling as `entries`, which these tests never read
 /// back), anything else in `files`.
 async fn make_scan(path: &Path, rows: &[(&str, &str, i64, &str)]) -> Commit {
     let pool = store::open_scratch(path).await.unwrap();
@@ -35,14 +35,14 @@ async fn make_scan(path: &Path, rows: &[(&str, &str, i64, &str)]) -> Commit {
 async fn insert(pool: &sqlx::SqlitePool, id: &str, kind: &str, size: i64, digest: &str) {
     let blake3 = hex::decode(digest).unwrap();
     let query = if kind == "dir" {
-        test_sql!("INSERT INTO dirs (id, size, entries, blake3) VALUES (?,?,?,?)")
+        test_sql!("INSERT INTO dirs (id, size_bytes, entries, blake3) VALUES (?,?,?,?)")
             .query()
             .bind(id)
             .bind(size)
             .bind(size)
             .bind(blake3)
     } else {
-        test_sql!("INSERT INTO files (id, kind, size, blake3) VALUES (?,?,?,?)")
+        test_sql!("INSERT INTO files (id, kind, size_bytes, blake3) VALUES (?,?,?,?)")
             .query()
             .bind(id)
             .bind(kind)
@@ -196,7 +196,7 @@ async fn two_commits_in_one_file_diff_directly() {
 
     let first = make_scan(&path, &[("a.txt", "file", 1, &digest(0x11))]).await;
     let pool = store::open_scratch(&path).await.unwrap();
-    test_sql!("INSERT INTO files (id, kind, size, blake3) VALUES ('b.txt','file',2,?)")
+    test_sql!("INSERT INTO files (id, kind, size_bytes, blake3) VALUES ('b.txt','file',2,?)")
         .query()
         .bind(hex::decode(digest(0x22)).unwrap())
         .execute(&pool)
@@ -225,12 +225,14 @@ async fn reads_see_the_commit_not_the_working_set() {
 
     let pool = store::open_scratch(&path).await.unwrap();
     // Uncommitted: this lands in the working set only.
-    test_sql!("INSERT INTO files (id, kind, size, blake3) VALUES ('uncommitted.txt','file',9,?)")
-        .query()
-        .bind(hex::decode(digest(0x33)).unwrap())
-        .execute(&pool)
-        .await
-        .unwrap();
+    test_sql!(
+        "INSERT INTO files (id, kind, size_bytes, blake3) VALUES ('uncommitted.txt','file',9,?)"
+    )
+    .query()
+    .bind(hex::decode(digest(0x33)).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let pinned = store::load_side(&pool, &commit).await.unwrap();
     let paths: Vec<&str> = pinned.iter().map(|e| e.path.as_str()).collect();

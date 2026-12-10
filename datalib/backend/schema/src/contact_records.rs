@@ -11,12 +11,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(table = "contact_records", primary_key = "document_uuid")]
 pub struct ContactRecordRow {
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub document_uuid: String,
     /// The source's own id for the person: `NormalizedContact::key`.
-    #[col(sql = "VARCHAR(256)")]
+    #[col(sql = "TEXT")]
     pub contact_key: String,
-    #[col(sql = "VARCHAR(128)")]
+    #[col(sql = "TEXT")]
     pub source_id: String,
     /// The name the source prefers, for a reader that wants only that.
     #[col(sql = "TEXT")]

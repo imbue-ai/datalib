@@ -122,12 +122,12 @@ impl Table {
         match self {
             Table::Files => format!(
                 "{prefix}id AS {prefix}id, {prefix}kind AS {prefix}kind, \
-                 {prefix}size AS {prefix}size, 0 AS {prefix}entries, \
+                 {prefix}size_bytes AS {prefix}size, 0 AS {prefix}entries, \
                  hex({prefix}blake3) AS {prefix}hash"
             ),
             Table::Dirs => format!(
                 "{prefix}id AS {prefix}id, 'dir' AS {prefix}kind, \
-                 {prefix}size AS {prefix}size, {prefix}entries AS {prefix}entries, \
+                 {prefix}size_bytes AS {prefix}size, {prefix}entries AS {prefix}entries, \
                  hex({prefix}blake3) AS {prefix}hash"
             ),
         }
@@ -309,7 +309,7 @@ pub async fn load_side(pool: &SqlitePool, commit: &Commit) -> Result<Vec<Entry>>
 
 /// Rows at or above `threshold` bytes — the duplicate candidates.
 ///
-/// A full scan of both tables. Neither carries an index on `size`, so
+/// A full scan of both tables. Neither carries an index on `size_bytes`, so
 /// the filter saves transfer and grouping work, not the scan.
 pub async fn duplicate_candidates(
     pool: &SqlitePool,
@@ -331,7 +331,7 @@ pub async fn duplicate_candidates(
         let sql = Sql::dynamic(
             sql_id!("dirtree_diff.list_large_entries_at_commit"),
             format!(
-                "SELECT {} FROM dolt_at_{}('{commit}') WHERE size >= {threshold}",
+                "SELECT {} FROM dolt_at_{}('{commit}') WHERE size_bytes >= {threshold}",
                 table.columns(""),
                 table.name()
             ),

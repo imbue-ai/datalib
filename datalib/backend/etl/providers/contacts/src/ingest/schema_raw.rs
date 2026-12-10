@@ -132,7 +132,7 @@ pub fn addressbook_pk(account_id: &str, href: &str) -> String {
 
 /// `contacts` — one row per vCard, keyed `"<addressbook_id>#<UID>"`
 /// (RFC 6350 mandates a non-empty `UID:`). A card from a server that
-/// has none is held in `dav_resources` with a warning and no row here;
+/// has none is held in `listed_dav_resources` with a warning and no row here;
 /// a `.vcf` file's card gets a synthesized one.
 #[derive(Debug, Clone, WirePayloadRow)]
 #[wire_payload_row(table = "contacts")]
@@ -549,6 +549,11 @@ pub const LADDER: &[Migration] = &[
                 Ok(())
             })
         },
+    },
+    Migration {
+        version: 10,
+        name: "dav_resources is listed_dav_resources, its etag the version",
+        apply: |conn| Box::pin(datalib_etl_web::dav::state::rung_rename_listing(conn)),
     },
 ];
 

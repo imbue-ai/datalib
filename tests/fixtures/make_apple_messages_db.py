@@ -40,6 +40,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+from dataclasses import dataclass, field
 
 SCHEMA = [
     "CREATE TABLE _SqliteDatabaseProperties (key TEXT, value TEXT, UNIQUE(key))",
@@ -266,7 +267,40 @@ ATTACHMENT = (
 )
 
 
-def insert_messages(con: sqlite3.Connection, messages: list) -> None:
+@dataclass
+class ChatDb:
+    """What a `chat.db` holds: the account, the handles, the chats and who
+    is in each, and the messages as `MESSAGES` lays them out, dated in
+    minutes after `t0` (nanoseconds since 2001-01-01). `wal_messages` are
+    written after the checkpoint, into `chat.db-wal` alone."""
+
+    account: str
+    t0: int
+    handles: list
+    chats: list
+    chat_handles: list
+    guid: dict
+    messages: list
+    wal_messages: list = field(default_factory=list)
+    attachments: list = field(default_factory=list)
+    mutable_bodies: set = field(default_factory=set)
+
+
+TNG = ChatDb(
+    account=ACCOUNT,
+    t0=T0,
+    handles=HANDLES,
+    chats=CHATS,
+    chat_handles=CHAT_HANDLES,
+    guid=GUID,
+    messages=MESSAGES,
+    wal_messages=MESSAGES_IN_WAL,
+    attachments=[ATTACHMENT],
+    mutable_bodies=MUTABLE_BODIES,
+)
+
+
+def insert_messages(con: sqlite3.Connection, db: ChatDb, messages: list) -> None:
     for (
         rowid,
         chat,
@@ -279,7 +313,7 @@ def insert_messages(con: sqlite3.Connection, messages: list) -> None:
         tapback,
         rename,
     ) in messages:
-        date = T0 + at * MINUTE
+        date = db.t0 + at * MINUTE
         con.execute(
             "INSERT INTO message (ROWID, guid, text, handle_id, attributedBody, service, "
             " account, date, is_from_me, is_read, cache_has_attachments, item_type, "
@@ -287,24 +321,24 @@ def insert_messages(con: sqlite3.Connection, messages: list) -> None:
             "VALUES (?, ?, ?, ?, ?, 'iMessage', ?, ?, ?, 1, ?, ?, ?, ?, ?)",
             (
                 rowid,
-                GUID[rowid],
+                db.guid[rowid],
                 text,
                 handle,
                 (
                     attributed_body(
                         body,
-                        MUTABLE_HEAD if rowid in MUTABLE_BODIES else IMMUTABLE_HEAD,
+                        MUTABLE_HEAD if rowid in db.mutable_bodies else IMMUTABLE_HEAD,
                     )
                     if body is not None
                     else None
                 ),
-                ACCOUNT,
+                db.account,
                 date,
                 from_me,
                 1 if attachment else 0,
                 2 if rename else 0,
                 rename,
-                f"p:0/{GUID[tapback[1]]}" if tapback else None,
+                f"p:0/{db.guid[tapback[1]]}" if tapback else None,
                 tapback[0] if tapback else 0,
             ),
         )
@@ -319,13 +353,13 @@ def insert_messages(con: sqlite3.Connection, messages: list) -> None:
             )
 
 
-def main(out_path: str) -> None:
+def main(out_path: str, content: ChatDb = TNG) -> None:
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         db = os.path.join(tmp, "chat.db")
         con = sqlite3.connect(db)
         try:
-            write(con)
+            write(con, content)
             # Copied while the connection is open: closing it would
             # checkpoint the WAL into the main file and delete it.
             shutil.copyfile(db, out_path)
@@ -334,30 +368,33 @@ def main(out_path: str) -> None:
             con.close()
 
 
-def write(con: sqlite3.Connection) -> None:
+def write(con: sqlite3.Connection, db: ChatDb) -> None:
     for stmt in SCHEMA:
         con.execute(stmt)
     con.executemany(
         "INSERT INTO handle (ROWID, id, country, service) VALUES (?, ?, 'US', 'iMessage')",
-        HANDLES,
+        db.handles,
     )
     con.executemany(
         "INSERT INTO chat (ROWID, guid, style, state, account_id, chat_identifier, "
         " service_name, account_login, display_name) "
         "VALUES (?, ?, ?, 3, '1E22DDA8-6BF1-470F-8320-780789C67D13', ?, 'iMessage', ?, ?)",
-        [(r, g, style, ident, ACCOUNT, name) for r, g, ident, name, style in CHATS],
+        [
+            (r, g, style, ident, db.account, name)
+            for r, g, ident, name, style in db.chats
+        ],
     )
     con.executemany(
         "INSERT INTO chat_handle_join (chat_id, handle_id) VALUES (?, ?)",
-        CHAT_HANDLES,
+        db.chat_handles,
     )
-    insert_messages(con, MESSAGES)
-    rowid, guid, filename, uti, mime, name, size = ATTACHMENT
-    con.execute(
-        "INSERT INTO attachment (ROWID, guid, created_date, filename, uti, mime_type, "
-        " transfer_name, total_bytes, original_guid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (rowid, guid, T0 + 5 * MINUTE, filename, uti, mime, name, size, guid),
-    )
+    insert_messages(con, db, db.messages)
+    for rowid, guid, filename, uti, mime, name, size in db.attachments:
+        con.execute(
+            "INSERT INTO attachment (ROWID, guid, created_date, filename, uti, mime_type, "
+            " transfer_name, total_bytes, original_guid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (rowid, guid, db.t0 + 5 * MINUTE, filename, uti, mime, name, size, guid),
+        )
 
     con.executemany(
         "INSERT INTO _SqliteDatabaseProperties (key, value) VALUES (?, ?)",
@@ -373,7 +410,7 @@ def write(con: sqlite3.Connection) -> None:
     )
     con.executemany(
         "INSERT INTO message_processing_task (guid, task_flags, reasons) VALUES (?, 4, 0)",
-        [(GUID[5],), (GUID[6],)],
+        [(db.guid[r],) for r in (5, 6) if r in db.guid],
     )
     con.execute(
         "INSERT INTO sync_deleted_messages (guid, recordID) VALUES (?, ?)",
@@ -385,7 +422,7 @@ def write(con: sqlite3.Connection) -> None:
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     con.execute("PRAGMA wal_autocheckpoint=0")
-    insert_messages(con, MESSAGES_IN_WAL)
+    insert_messages(con, db, db.wal_messages)
     con.commit()
 
 
