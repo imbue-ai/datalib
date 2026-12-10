@@ -88,7 +88,7 @@ impl RawDb {
         let rows = sql!(
             "email.load_all_emails",
             "SELECT id, account_id, thread_id, payload ->> '$.blobId' AS blob_id, message_id, in_reply_to,
-                    references_header, received_at, sent_at, size, subject,
+                    references_header, received_at, sent_at, size_bytes, subject,
                     from_json, to_json, cc_json, has_attachment
              FROM emails
              ORDER BY thread_id, received_at, id"
@@ -115,7 +115,7 @@ impl RawDb {
                     .try_get::<Option<String>, _>("received_at")
                     .unwrap_or(None),
                 sent_at: r.try_get::<Option<String>, _>("sent_at").unwrap_or(None),
-                size: r.try_get::<Option<i64>, _>("size").unwrap_or(None),
+                size_bytes: r.try_get::<Option<i64>, _>("size_bytes").unwrap_or(None),
                 subject: r.try_get::<Option<String>, _>("subject").unwrap_or(None),
                 from_json: r.try_get::<Option<String>, _>("from_json").unwrap_or(None),
                 to_json: r.try_get::<Option<String>, _>("to_json").unwrap_or(None),
@@ -501,7 +501,7 @@ pub struct LoadedEmail {
     pub references: Option<String>,
     pub received_at: Option<String>,
     pub sent_at: Option<String>,
-    pub size: Option<i64>,
+    pub size_bytes: Option<i64>,
     pub subject: Option<String>,
     /// Serialized JSON of the From/To/Cc header(s) as
     /// `[{name?, email}, …]`. Same shape on the JMAP path and the
@@ -571,7 +571,7 @@ pub fn block_on_load_all(db_path: &Path) -> Result<LoadedRaw> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ingest::schema_raw::{AccountRow, EmailRow, MailboxRow};
+    use crate::ingest::schema_raw::{full_ddl_before_rung_16, AccountRow, EmailRow, MailboxRow};
     use datalib_etl::bulk::bulk_upsert_in_tx;
     use datalib_time::IsoOffsetTimestamp;
     use serde_json::json;
@@ -656,7 +656,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("j.doltlite_db");
         {
-            let ddl = full_ddl();
+            let ddl = full_ddl_before_rung_16();
             let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
             let pool = dr::open(&path, &ddl).await.unwrap();
             for sql in [
@@ -709,7 +709,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("j.doltlite_db");
         {
-            let ddl = full_ddl();
+            let ddl = full_ddl_before_rung_16();
             let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
             let pool = dr::open(&path, &ddl).await.unwrap();
             for sql in [
@@ -758,7 +758,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("j.doltlite_db");
         {
-            let ddl: Vec<String> = full_ddl()
+            let ddl: Vec<String> = full_ddl_before_rung_16()
                 .into_iter()
                 .filter(|sql| !sql.contains("read_marks"))
                 .collect();
@@ -871,7 +871,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("j.doltlite_db");
         {
-            let ddl: Vec<String> = full_ddl();
+            let ddl: Vec<String> = full_ddl_before_rung_16();
             let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
             let pool = dr::open(&path, &ddl).await.unwrap();
             for sql in [
@@ -941,7 +941,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("j.doltlite_db");
         {
-            let ddl: Vec<String> = full_ddl();
+            let ddl: Vec<String> = full_ddl_before_rung_16();
             let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
             let pool = dr::open(&path, &ddl).await.unwrap();
             let rows = format!(
@@ -1043,7 +1043,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("m.doltlite_db");
         {
-            let ddl = full_ddl();
+            let ddl = full_ddl_before_rung_16();
             let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
             let pool = dr::open(&path, &ddl).await.unwrap();
             for sql in [
@@ -1130,7 +1130,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("m.doltlite_db");
         {
-            let ddl = full_ddl();
+            let ddl = full_ddl_before_rung_16();
             let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
             let pool = dr::open(&path, &ddl).await.unwrap();
             for sql in [

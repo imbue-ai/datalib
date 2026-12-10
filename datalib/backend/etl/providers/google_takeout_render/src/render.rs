@@ -323,7 +323,7 @@ enum Dated {
 
 async fn load_rows(db: &RawDb, table: &'static str, dated: Dated) -> Result<Vec<Row>> {
     let when = match dated {
-        Dated::Yes => "when_ts",
+        Dated::Yes => "occurred_at",
         Dated::No => "NULL",
     };
     // Audited: `table` is a literal at every call, `when` one of two.
@@ -354,7 +354,7 @@ async fn load_file_rows(
     dated: Dated,
 ) -> Result<Vec<pages::FileRow>> {
     let when = match dated {
-        Dated::Yes => "when_ts",
+        Dated::Yes => "occurred_at",
         Dated::No => "NULL",
     };
     // Audited: `table` is a literal at every call, `when` one of two.

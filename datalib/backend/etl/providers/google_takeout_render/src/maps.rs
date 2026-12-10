@@ -320,7 +320,7 @@ mod tests {
         )];
         let photos = [row(
             "2364-06-04-tenfwd.jpg",
-            "12446854200",
+            "2364-06-04T19:30:00Z",
             json!({"title": "Ten Forward bar", "description": "View from the bar"}),
         )];
         let chats = build("gt", &reviews, &saved, &photos);

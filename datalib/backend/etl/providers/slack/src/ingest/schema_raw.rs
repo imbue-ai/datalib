@@ -193,8 +193,8 @@ pub struct MessageRow {
     pub channel_id: String,
     pub ts: String,
     pub thread_ts: Option<String>,
-    pub thread_root_uuid: String,
-    pub is_thread_root: i64,
+    pub thread_key: String,
+    pub is_top_level: i64,
     pub user_id: Option<String>,
 }
 
@@ -218,12 +218,12 @@ pub const MESSAGE_VOLATILE_PATHS: &[dr::VolatilePath] =
 pub const MESSAGES_BY_CHANNEL_TS_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS messages_by_channel_ts ON messages(channel_id, ts)";
 
-/// Index on `messages(thread_root_uuid)` — supports per-thread loads
+/// Index on `messages(thread_key)` — supports per-thread loads
 /// on the render side, and a thread's prune.
 pub const MESSAGES_BY_THREAD: &str = "messages_by_thread";
 
 pub const MESSAGES_BY_THREAD_INDEX_DDL: &str =
-    "CREATE INDEX IF NOT EXISTS messages_by_thread ON messages(thread_root_uuid)";
+    "CREATE INDEX IF NOT EXISTS messages_by_thread ON messages(thread_key)";
 
 /// `threads` — one row per thread whose replies have been asked for,
 /// keyed like its root message ([`slack_thread_key`]). The row is only
@@ -446,6 +446,20 @@ pub const LADDER: &[Migration] = &[
         version: 4,
         name: "custom_emoji and the edges to their images",
         apply: |conn| Box::pin(custom_emoji_tables(conn)),
+    },
+    Migration {
+        version: 5,
+        name: "a message's thread_key and is_top_level say what they hold",
+        apply: |conn| {
+            Box::pin(dr::rename_columns(
+                conn,
+                "messages",
+                &[
+                    ("thread_root_uuid", "thread_key"),
+                    ("is_thread_root", "is_top_level"),
+                ],
+            ))
+        },
     },
 ];
 

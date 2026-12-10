@@ -255,7 +255,7 @@ Two rules follow:
 - **Normalize at render time, not download time.** Decoding a binary wire encoding to JSON of the **same** semantic content is **not normalization** — every field upstream sent us is still present, with the same values. Normalization means pre-shaping into our internal model (renaming fields, collapsing shapes, dropping subtrees, projecting), which we defer to render.
 - **Don't pollute payloads with downloader-synthesized keys.** `_fetched_at`, `_listing_update_time` etc. are bookkeeping, not upstream data; promote them to real columns on the entity table (or its `_bookkeeping` sidecar), not into the JSON.
 
-One upstream field moves out of the payload rather than staying in it: whether the person has read something, and on mail whether its thread is muted. It changes often and on its own, so it lives in the store's narrow `read_marks` table (`datalib_etl::read_marks`), still in the same store, and the payload leaves it out (SMS's `read`, Signal's `IncomingMessageDetails.read`).
+One upstream field moves out of the payload rather than staying in it: whether the person has read something, and on mail whether its thread is muted. It changes often and on its own, so it lives in the store's narrow `read_marks` table (`datalib_etl::read_marks`), still in the same store, and the payload leaves it out (SMS's `read`, Signal's `IncomingMessageDetails.read`). A mark is on a whole conversation or thread (`read_through`, the last item read: Slack) or on one item (`read`: email, SMS, Signal), never both, which the table's CHECK holds. A chat source marks only what someone else sent (SMS, Signal); email keeps the server's flag on every message it holds, since a mailbox flags sent mail too.
 
 Corollary: **the raw store is the source of truth; downstream stages are rebakeable.** Anything we render, project to `datalib_nodes`, or put in the search index can be recomputed from raw without re-touching the network. A provider's `RENDER_VERSION` is the explicit lever for "force a rebake of every document even when payloads are unchanged."
 
@@ -556,7 +556,7 @@ Consequences:
 Why the discipline matters: the alternative is per-column conflict policies (COALESCE on some columns, replace on others), which makes the UPSERT shape diverge per table, makes the chunked-multi-row helper proliferate variants, makes `dolt diff` harder to read, and makes "which writer last touched this row?" an ambiguous question.
 
 ## Bulk-upsert as the standard write path
-Every download is shaped the same at the bottom: for some entity table `<t>`, upsert N rows of `(id, payload, …extras)`, paired with N rows on `<t>_bookkeeping`, and (if the source produced blobs) M rows on the CAS of `(blake3, byte_len, content_type, bytes)`. A SQL transaction rewrites each prolly-tree page it touched once, at `COMMIT` ([`etl/README.md` §"What a write costs"](/datalib/backend/etl/README.md#what-a-write-costs-the-transaction-is-the-unit-and-the-key-decides-the-size)), so the right shape is **one entity-pool tx + one CAS-pool tx per batch** (the CAS is plain SQLite, where a transaction per batch is what keeps the fsyncs down), each containing chunked multi-row `INSERT … ON CONFLICT(id) DO UPDATE` statements. Email's mbox downloader measured it: 25k emails dropped from many minutes to ~75 seconds at `FLUSH_BATCH = 2000`.
+Every download is shaped the same at the bottom: for some entity table `<t>`, upsert N rows of `(id, payload, …extras)`, paired with N rows on `<t>_bookkeeping`, and (if the source produced blobs) M rows on the CAS of `(blake3, size_bytes, content_type, bytes)`. A SQL transaction rewrites each prolly-tree page it touched once, at `COMMIT` ([`etl/README.md` §"What a write costs"](/datalib/backend/etl/README.md#what-a-write-costs-the-transaction-is-the-unit-and-the-key-decides-the-size)), so the right shape is **one entity-pool tx + one CAS-pool tx per batch** (the CAS is plain SQLite, where a transaction per batch is what keeps the fsyncs down), each containing chunked multi-row `INSERT … ON CONFLICT(id) DO UPDATE` statements. Email's mbox downloader measured it: 25k emails dropped from many minutes to ~75 seconds at `FLUSH_BATCH = 2000`.
 
 The principle: **every provider's download uses the shared chunked-multi-row helpers for the entity-table UPSERT, the `<t>_bookkeeping` upsert, and the CAS write.** Per-row UPSERTs are an anti-pattern outside ad-hoc maintenance code.
 
@@ -588,18 +588,25 @@ Nothing is marked done, and no position in a walk is stored.
 
 - **Listed.** What upstream named, each at a version: an update time,
   an etag, a newest-reply stamp, or no version for a record that only
-  has to exist. A listing can be a table the provider keeps (email's
-  `listed_messages`, the forges' `listed_change_requests`, DAV's
-  `dav_resources`), the rows of an enumeration it re-reads every run
-  (chatgpt, claude), or results that are themselves the content
-  (Notion's search, Google Calendar's events, Google's contacts).
+  has to exist. A listing can be a table the provider keeps, the rows
+  of an enumeration it re-reads every run (chatgpt, claude), or results
+  that are themselves the content (Notion's search, Google Calendar's
+  events, Google's contacts). A kept listing is named
+  `listed_<things>` (email's `listed_messages`, the forges'
+  `listed_change_requests`, Notion's `listed_pages`, DAV's
+  `listed_dav_resources`) and made by `datalib_etl_web::listing_ddl!`:
+  `id`, then `version`, upstream's own text for the version whatever
+  upstream calls it, then any column a fetch needs to find the record.
 - **Held.** The version each record's content satisfies, in
   `held_version` on that table's `_bookkeeping` sidecar, written in the
   transaction that writes the content. A failed attempt leaves a
   sidecar row too, and never reads as held. A record whose parts can
-  fail on their own gets a table per part (Slack's `threads`, Notion's
-  `page_comments`, claude's `project_docs_listings`), so rewriting one
-  part never clears another's failure.
+  fail on their own gets a table per part (Slack's `threads`), so
+  rewriting one part never clears another's failure. A part that is a
+  listing read whole is `<things>_listings`, one row per scope keyed
+  `id` (Notion's `page_comments_listings`, claude's
+  `project_docs_listings`, email's `messages_listings`, which has no
+  sidecar since a scope's listing is not held at a version).
 - **Looked at.** For a range that does not divide into listable items
   (a channel's history, a search over `updated_at`, a device's
   readings, an activity list by date), the spans already walked, in
@@ -638,12 +645,12 @@ user list, claude's orgs and project docs).
 | discord | channels, threads and direct messages, each with its newest message; file edges | `discord_attachments` sidecar | each conversation's message ids; each channel's thread listing, by newest message |
 | github, gitlab | `listed_change_requests`, from each scope's search | the PR / MR sidecar, at `updated_at` | each scope's `updated_at` |
 | email (JMAP, Gmail) | `listed_messages`, from the delta or an enumeration; under a label filter, also the rest of each kept thread, from `thread_members` | `emails` sidecar, then the `.eml` edge | — |
-| notion | search results are the `pages` rows; in roots mode, `listed_pages` (written by the walk down from the roots on a first sync, by the search after), and the pages `tree` puts under a root | `pages` (roots mode), `page_markdown`, `page_comments`, attachment edges | the page's `last_edited_time`, as the search or the walk lists it |
+| notion | search results are the `pages` rows; in roots mode, `listed_pages` (written by the walk down from the roots on a first sync, by the search after), and the pages `tree` puts under a root | `pages` (roots mode), `page_markdown`, `page_comments_listings`, attachment edges | the page's `last_edited_time`, as the search or the walk lists it |
 | linear | each walked connection's pages are the rows | the sidecar of each of the five tables walked page by page, at `updatedAt` | each connection's `updatedAt`, per selection |
 | todoist | `/sync` sends only what changed since its token, which is kept in `sync_state`; completed tasks, each page | `completed_items` sidecar, at `updated_at` | completion time, from `since`, else the account's `joined_at` |
 | garmin | days, activities, files | each table's sidecar | activity dates |
 | baby_connect | the home page's children and each day's answer are the content | — | the days read whole, less the last two, which every run reads again |
-| contacts, calendar (DAV) | `dav_resources`, at each href's etag | `dav_resources` sidecar | — |
+| contacts, calendar (DAV) | `listed_dav_resources`, at each href's etag | `listed_dav_resources` sidecar | — |
 | calendar (Google) | the events page is the content | — | — |
 | contacts (Google) | the connections page is the content; each contact's photo link | `google_photos` sidecar, at its link | — |
 | calendar (Calendly) | the scheduled-events listing, at each event's `listing_hash` | `calendly_invitees` sidecar | — |
@@ -733,7 +740,7 @@ leaves an on-disk superset, and nothing deletes it.
 | slack | An earlier `since` is a gap below the spans held; `media` turned on makes every stored file edge without bytes owed |
 | discord | An earlier `since` is a gap below the spans held; a server or channel newly named has no spans; `media` turned on makes every stored file edge without bytes owed |
 | github, gitlab | A wider `refresh_window_days` is a gap below each scope's `coverage` |
-| email (JMAP, Gmail) | An admitted mailbox or label with no `listed_whole` row is enumerated until an enumeration of it finishes, and so, on Gmail, is one whose last walk began after the `since` now set; a raised `blob_size_limit_bytes` makes a held message with no `.eml` owed; `whole_threads` turned on lists the rest of every kept thread |
+| email (JMAP, Gmail) | An admitted mailbox or label with no `messages_listings` row is enumerated until an enumeration of it finishes, and so, on Gmail, is one whose last walk began after the `since` now set; a raised `blob_size_limit_bytes` makes a held message with no `.eml` owed; `whole_threads` turned on lists the rest of every kept thread |
 | garmin | An earlier `since` leaves days with no row and dates with no `coverage`, and the next run fetches exactly those |
 | notion | A wider `refresh_window_days` lowers where the search stops |
 | yolink | An earlier `devices[].start` is a gap below the spans the device holds |

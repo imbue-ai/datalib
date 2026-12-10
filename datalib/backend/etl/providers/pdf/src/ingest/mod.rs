@@ -317,7 +317,7 @@ fn identify_within(
 
     Ok(PdfDocumentRow {
         blake3: blake3_hex(bytes),
-        size: bytes.len() as i64,
+        size_bytes: bytes.len() as i64,
         page_count: i64::from(det.page_count),
         pdf_type: kind,
         confidence: f64::from(det.confidence),

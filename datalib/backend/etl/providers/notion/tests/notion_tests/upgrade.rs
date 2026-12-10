@@ -208,7 +208,7 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
         "a body is held at the stamp its row carried"
     );
     assert_eq!(
-        held("page_comments").await,
+        held("page_comments_listings").await,
         [at(BRIDGE, EDITED)],
         "a listing that failed is not held"
     );
@@ -233,7 +233,11 @@ async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had
         [SICKBAY]
     );
     assert_eq!(
-        keys(owed::owed(pool, "page_comments", listed).await.unwrap()),
+        keys(
+            owed::owed(pool, "page_comments_listings", listed)
+                .await
+                .unwrap()
+        ),
         [SICKBAY]
     );
     assert_eq!(

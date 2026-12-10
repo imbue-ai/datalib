@@ -214,7 +214,7 @@ fn note_row(
     let row = MarkdownFileRow {
         id: file.file.rel.clone(),
         blake3: file_changes_scan::hex(&file.file.blake3),
-        size: file.file.size,
+        size_bytes: file.file.size,
         modified_at,
         text,
     };

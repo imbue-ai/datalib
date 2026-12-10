@@ -135,7 +135,7 @@ async fn parse_pinned(pool: &SqlitePool, pin: &datalib_etl::pin::Pin) -> Result<
 async fn load_devices(pool: &SqlitePool) -> Result<Vec<DeviceRow>> {
     let rows = sql!(
         "airvisual_render.list_devices",
-        "SELECT id, name, model, mac_address, app_version, system_version, timezone, last_ts_ms \
+        "SELECT id, name, model, mac_address, app_version, system_version, timezone \
            FROM airvisual_devices ORDER BY name, id"
     )
     .query()
@@ -152,7 +152,7 @@ async fn load_devices(pool: &SqlitePool) -> Result<Vec<DeviceRow>> {
             app_version: r.get::<Option<String>, _>("app_version"),
             system_version: r.get::<Option<String>, _>("system_version"),
             timezone: r.get::<Option<String>, _>("timezone"),
-            last_ts_ms: r.get::<Option<i64>, _>("last_ts_ms"),
+            last_ts_ms: None,
         })
         .collect())
 }
@@ -204,8 +204,8 @@ async fn load_series(
     let sql = Sql::dynamic(
         sql_id!("airvisual_render.list_samples_by_device"),
         format!(
-            "SELECT device_id, ts_ms, source_file, {} \
-           FROM airvisual_samples ORDER BY device_id, ts_ms",
+            "SELECT device_id, wall_ms, source_file, {} \
+           FROM airvisual_samples ORDER BY device_id, wall_ms",
             columns.join(", ")
         ),
     );
@@ -219,7 +219,7 @@ async fn load_series(
     let mut newest: HashMap<String, i64> = HashMap::new();
     for r in rows {
         let device: String = r.get("device_id");
-        let wall_ms: i64 = r.get("ts_ms");
+        let wall_ms: i64 = r.get("wall_ms");
         let ts_ms = match models.get(&device) {
             Some(model) => model.real_ms(r.get::<&str, _>("source_file"), wall_ms),
             None => wall_ms,

@@ -100,7 +100,7 @@ version 3.45 on.
 `blobs.sqlite` is plain SQLite, so any SQLite library reads it. It has
 two tables:
 
-- `cas_objects (blake3, byte_len, content_type, bytes)`: each row is
+- `cas_objects (blake3, size_bytes, content_type, bytes)`: each row is
   filed under the blake3 hash of its bytes, in lowercase hex, and never
   changes once written.
 - `refs (edge, ref, blake3)`: each file's key, and the bytes it holds.
@@ -117,7 +117,7 @@ files:
 ```sh
 datalib-doltlite -readonly gmail/ingest/entities.doltlite_db \
   "ATTACH 'file:gmail/ingest/blobs.sqlite?mode=ro' AS cas;
-   SELECT e.id, c.content_type, c.byte_len
+   SELECT e.id, c.content_type, c.size_bytes
      FROM emails e JOIN email_blobs b ON b.owner_id = e.id
      JOIN cas.cas_objects c ON c.blake3 = b.blake3 LIMIT 5"
 ```
@@ -241,7 +241,7 @@ Lightroom's are; and File inventory's `files` and `dirs`.
 | `last_error` | what the last failed try said |
 | `volatile_payload` | the payload fields that change on every read (JSONB), named per source below |
 | `tz_offset` | the offset the writer's clock was in, for the two stamps |
-| `held_version` | the version of the record its stored content satisfies, where the download tracks one (a Gmail history id, a Slack thread's newest reply, a CalDAV etag) |
+| `held_version` | the version of the record its stored content satisfies, where the download tracks one (a Gmail history id, a Slack thread's newest reply, a CalDAV etag). It is upstream's own text for that version, kept as upstream wrote it: Datalib only compares it for equality with what a listing says now and never parses it, so its form is each source's own (a time with `Z` or `+00:00`, epoch seconds, an etag, Slack's `<latest_reply>/<reply_count>`), and each source's section below says which |
 
 ### `problems`
 
@@ -509,7 +509,7 @@ Three checks, in this order.
    SELECT count(*) AS messages_owed
      FROM listed_messages l
      LEFT JOIN listed_messages_bookkeeping b ON b.id = l.id
-    WHERE b.fetched_at_utc IS NULL OR b.held_version IS NOT l.stamp;
+    WHERE b.fetched_at_utc IS NULL OR b.held_version IS NOT l.version;
    ```
 
    And a message whose full `.eml` is not stored yet (this also counts
@@ -524,13 +524,13 @@ Three checks, in this order.
    ```
 
    Whether the listing itself has finished: with no label filter,
-   `listed_whole` has a `*` row once the whole account has been listed;
+   `messages_listings` has a `*` row once the whole account has been listed;
    with one, a row per label or mailbox id, plus `#threads` once the
    conversation index is whole. A missing row means messages exist that
    are not even listed yet:
 
    ```sql
-   SELECT scope FROM listed_whole;
+   SELECT id FROM messages_listings;
    ```
 
 3. **For mbox and Apple Mail**, which keep no listing, read the newest
@@ -601,7 +601,7 @@ One row per message.
 | `references_header` | its `References:`, space-separated, without angle brackets; NULL for JMAP |
 | `received_at` | see "Traps": an RFC 3339 time with the sender's offset |
 | `sent_at` | its `Date:` header |
-| `size` | the `.eml`'s size in bytes |
+| `size_bytes` | the `.eml`'s size in bytes |
 | `subject` | the subject, decoded |
 | `from_json` | the senders, as JSON text: `[{"name": …, "email": …}]` |
 | `to_json` | the `To:` addresses, the same way; NULL for JMAP (read the `.eml`) |
@@ -693,24 +693,24 @@ mirror?" has the query.
 | column | what it holds |
 |---|---|
 | `id` | the message's id as the service spells it (Gmail's hex id unpadded, JMAP's email id) |
-| `stamp` | the change token that last named it (a Gmail history id, a JMAP state) |
+| `version` | the change token that last named it (a Gmail history id, a JMAP state) |
 
-### `listed_whole`
+### `messages_listings`
 
-The mailboxes or labels (or `*` for the whole account) that a listing
-has walked to its end. Until a scope has a row, the download is still
-discovering what is in it.
+The mailboxes or labels (or `*` for the whole account) whose listing of
+messages has run to its end. Until a scope has a row, the download is
+still discovering what is in it.
 
 | column | what it holds |
 |---|---|
-| `scope` | a JMAP mailbox id, a Gmail label id, `*`, or `#threads` for `thread_members` |
+| `id` | a JMAP mailbox id, a Gmail label id, `*`, or `#threads` for `thread_members` |
 
 ### `thread_members`
 
 Every message in the account, mirrored or not, and the thread it is
 in (Gmail and Fastmail, under a label filter). One walk of the whole
 account fills it, and the changes each sync reads keep it current;
-`listed_whole` has `#threads` once that walk has finished. It is how the
+`messages_listings` has `#threads` once that walk has finished. It is how the
 rest of a kept thread is found, and what `threads.upstream_email_count`
 counts.
 
@@ -735,7 +735,7 @@ user, bot, channel or message JSON from `users.list`, `bots.info`,
 | a bot id `B…` | `bots.id`, and `bot_id` in a message's payload |
 | a conversation id `C…`, `D…`, `G…` | `channels.id`, `messages.channel_id` |
 | a message's `ts` in a conversation | `messages.ts`; the row's `id` is `<team id>#<channel id>#<ts>` |
-| a thread (its root's `ts`) | `messages.thread_root_uuid`, equal to the root's `messages.id` |
+| a thread (its root's `ts`) | `messages.thread_key`, equal to the root's `messages.id` |
 | a file id `F…` | `slack_attachments.name` |
 
 **A message's permalink**, as Slack's `chat.getPermalink` builds it: on
@@ -757,10 +757,10 @@ is how to tell "me" from everyone else. A direct message is a
 `channels` holds every channel Slack listed, archived ones
 (`is_archived = 1`) too, whether or not their messages are mirrored.
 
-**Threads.** `is_thread_root = 1` is set on **every top-level
+**Threads.** `is_top_level = 1` is set on **every top-level
 message**, whether anyone replied or not; a reply has 0. Every message,
-root or reply, has `thread_root_uuid` set to the `id` of the top-level
-message it belongs under, so `WHERE thread_root_uuid = <root id>`
+root or reply, has `thread_key` set to the `id` of the top-level
+message it belongs under, so `WHERE thread_key = <root id>`
 gives a whole thread, root included. A reply that was also sent to the
 channel is stored as a reply. A root's payload carries Slack's
 `reply_count` and `latest_reply`; the mirror holds every reply up to
@@ -909,7 +909,7 @@ Run each against `<data_root>/<id>/ingest/entities.doltlite_db` with
      FROM messages m
      LEFT JOIN threads_bookkeeping b ON b.id = m.id
      LEFT JOIN channels c ON c.id = m.channel_id
-    WHERE m.is_thread_root = 1
+    WHERE m.is_top_level = 1
       AND json_extract(m.payload, '$.reply_count') > 0
       AND (b.fetched_at_utc IS NULL
            OR b.held_version IS NOT
@@ -929,12 +929,12 @@ Run each against `<data_root>/<id>/ingest/entities.doltlite_db` with
    SELECT m.id,
           json_extract(m.payload, '$.reply_count') AS listed,
           (SELECT count(*) FROM messages r
-            WHERE r.thread_root_uuid = m.id AND r.is_thread_root = 0) AS held
+            WHERE r.thread_key = m.id AND r.is_top_level = 0) AS held
      FROM messages m
-    WHERE m.is_thread_root = 1
+    WHERE m.is_top_level = 1
       AND json_extract(m.payload, '$.reply_count') >
           (SELECT count(*) FROM messages r
-            WHERE r.thread_root_uuid = m.id AND r.is_thread_root = 0);
+            WHERE r.thread_key = m.id AND r.is_top_level = 0);
    ```
 
 5. **Files without bytes, and authors not yet named.** With `media`
@@ -1034,8 +1034,8 @@ One row per message, top-level or reply.
 | `channel_id` | the conversation |
 | `ts` | Slack's `ts`, as text |
 | `thread_ts` | the root's `ts` for a reply or a root with replies; NULL for a message no one replied to |
-| `thread_root_uuid` | the `id` of the top-level message it belongs under (its own `id` for a top-level message) |
-| `is_thread_root` | 1 for every top-level message, 0 for a reply |
+| `thread_key` | the `id` of the top-level message it belongs under (its own `id` for a top-level message) |
+| `is_top_level` | 1 for every top-level message, 0 for a reply |
 | `user_id` | who posted it; NULL for some bot and system messages |
 
 ### `threads`
@@ -1228,7 +1228,7 @@ Open the raw store with
      left out of that file.
    - `phase:multiget <calendar>` (CalDAV), `phase:invitees` (Calendly):
      the fetching gave up for this run; the rest is still owed.
-   - `dav_resources:<calendar id>#<href>` (CalDAV): one object that
+   - `listed_dav_resources:<calendar id>#<href>` (CalDAV): one object that
      would not come (`error`), or came with no event `UID` (`warning`,
      `no_identity`; it will not be asked for again until it changes).
    - `calendly_invitees:<event id>` (Calendly): that meeting's invitees
@@ -1246,10 +1246,10 @@ Open the raw store with
    hold at that version.
 
    ```sql
-   SELECT r.collection, r.href, r.etag, b.held_version, b.last_error
-     FROM dav_resources r
-     LEFT JOIN dav_resources_bookkeeping b ON b.id = r.id
-    WHERE b.fetched_at_utc IS NULL OR b.held_version IS NOT r.etag
+   SELECT r.collection, r.href, r.version, b.held_version, b.last_error
+     FROM listed_dav_resources r
+     LEFT JOIN listed_dav_resources_bookkeeping b ON b.id = r.id
+    WHERE b.fetched_at_utc IS NULL OR b.held_version IS NOT r.version
    ```
 
    A whole listing that has not reached its end yet, so deletions are
@@ -1373,12 +1373,12 @@ One iCalendar object per event `UID`.
 | `href` | where the object lives on the CalDAV server; NULL for a file's event |
 | `etag` | the server's version of the object |
 
-### `dav_resources`
+### `listed_dav_resources`
 
 What a CalDAV listing named: one row per object, with the version it
-was listed at. An object is owed when `dav_resources_bookkeeping` has
+was listed at. An object is owed when `listed_dav_resources_bookkeeping` has
 no landed fetch of it, or holds it at a different `held_version` than
-this row's `etag`. An object with no event `UID` has no `ics_objects`
+this row's `version`. An object with no event `UID` has no `ics_objects`
 row and is not owed: it is held at its etag, with a `no_identity`
 warning in `problems`.
 
@@ -1387,7 +1387,7 @@ warning in `problems`.
 | `id` | `<calendar id>#<href>` |
 | `collection` | the `calendars.id` |
 | `href` | the object's URL path |
-| `etag` | the version the listing named |
+| `version` | the etag the listing named |
 
 ### `dav_unconfirmed`
 
@@ -1998,7 +1998,7 @@ One row per file copied out of the app's `media/` folder. A file the app
 later evicts keeps its row. It is the blob store's edge table for these
 files: a page links a cached file by its key,
 `/data/<group>/ingest/ref/beeper_media_files/<rel_path>`, whether or not
-it is held. Its size is `cas_objects.byte_len`.
+it is held. Its size is `cas_objects.size_bytes`.
 
 | column | what it holds |
 |---|---|
@@ -2035,8 +2035,8 @@ it.
 | an address book | `addressbooks.id` = `<account id>!<href>`; `contacts.addressbook_id` |
 | a card's `UID` (or, for a `.vcf` card with none, an id made from its name) | `contacts.uid` |
 | a card | `contacts.id` = `<addressbook id>#<uid>` |
-| a card's URL path on the server; for a file, the file's path, with `#<n>` for its n-th card after the first | `contacts.href`, `dav_resources.href` |
-| a card's version on the server (its etag) | `contacts.etag`, `dav_resources.etag` |
+| a card's URL path on the server; for a file, the file's path, with `#<n>` for its n-th card after the first | `contacts.href`, `listed_dav_resources.href` |
+| a card's version on the server (its etag) | `contacts.etag`, `listed_dav_resources.version` |
 
 **There is no "me".** An address book does not say which card is yours.
 
@@ -2083,7 +2083,7 @@ How to tell whether a `contacts` copy is complete:
 
    What the `scope_key` prefixes mean:
 
-   - `dav_resources:<addressbook id>#<href>`: one card is not in the
+   - `listed_dav_resources:<addressbook id>#<href>`: one card is not in the
      copy. `reason` `no_identity` (a warning) is a card with no `UID`,
      which will not be copied until it is edited upstream; `fetch_failed`
      is a card the server listed and did not return, which the next sync
@@ -2103,10 +2103,10 @@ How to tell whether a `contacts` copy is complete:
    listing named it at a version the store does not hold:
 
    ```sql
-   SELECT r.collection AS addressbook_id, r.href, r.etag
-     FROM dav_resources r
-     LEFT JOIN dav_resources_bookkeeping b ON b.id = r.id
-    WHERE b.fetched_at_utc IS NULL OR b.held_version IS NOT r.etag;
+   SELECT r.collection AS addressbook_id, r.href, r.version
+     FROM listed_dav_resources r
+     LEFT JOIN listed_dav_resources_bookkeeping b ON b.id = r.id
+    WHERE b.fetched_at_utc IS NULL OR b.held_version IS NOT r.version;
    ```
 
    And a listing still under way, whose deletions are not applied yet:
@@ -2213,7 +2213,7 @@ source's blob store.
 | `name` | which card in that row's text, counting from 0: a server's object may hold several |
 | `blake3` | the hash of the decoded photo, its key in `blobs.sqlite` |
 
-### `dav_resources`
+### `listed_dav_resources`
 
 What a CardDAV listing named: one row per card on the server, with the
 version it was listed at. A card listed here and not held at that
@@ -2224,7 +2224,7 @@ version is still owed. Empty for files.
 | `id` | `<addressbook id>#<href>` |
 | `collection` | the `addressbooks.id` |
 | `href` | the card's URL path |
-| `etag` | the version the listing named |
+| `version` | the etag the listing named |
 
 ### `dav_unconfirmed`
 
@@ -2370,7 +2370,7 @@ SELECT datetime(at, 'unixepoch') AS at, role,
 
 ```sql
 ATTACH 'file:chatgpt/ingest/blobs.sqlite?mode=ro' AS cas;
-SELECT a.owner_id, a.name, o.content_type, o.byte_len
+SELECT a.owner_id, a.name, o.content_type, o.size_bytes
   FROM chatgpt_attachments a JOIN cas.cas_objects o ON o.blake3 = a.blake3;
 ```
 
@@ -2589,7 +2589,7 @@ payload as `extracted_content`; claude.ai keeps no file for them.
 
 ```sql
 ATTACH 'file:claude/ingest/blobs.sqlite?mode=ro' AS cas;
-SELECT a.owner_id, a.name, o.content_type, o.byte_len
+SELECT a.owner_id, a.name, o.content_type, o.size_bytes
   FROM claude_attachments a JOIN cas.cas_objects o ON o.blake3 = a.blake3;
 ```
 
@@ -3601,31 +3601,31 @@ Every scan walks the whole tree, rewrites a row for each entry it finds and dele
 **Files with the same contents** (the same bytes under two or more paths):
 
 ```sql
-SELECT lower(hex(blake3)) AS blake3, size, count(*) AS copies,
+SELECT lower(hex(blake3)) AS blake3, size_bytes, count(*) AS copies,
        group_concat(id, ' | ') AS paths
   FROM files
  WHERE kind = 'file'
  GROUP BY blake3
 HAVING count(*) > 1
- ORDER BY size * (count(*) - 1) DESC
+ ORDER BY size_bytes * (count(*) - 1) DESC
  LIMIT 20;
 ```
 
 **The largest folders**, by the bytes of everything below them:
 
 ```sql
-SELECT id, size, entries FROM dirs ORDER BY size DESC LIMIT 20;
+SELECT id, size_bytes, entries FROM dirs ORDER BY size_bytes DESC LIMIT 20;
 ```
 
 **Folders that are exact copies of each other** (the same tree, by contents and names):
 
 ```sql
-SELECT lower(hex(blake3)) AS tree_hash, size, entries, group_concat(id, ' | ') AS folders
+SELECT lower(hex(blake3)) AS tree_hash, size_bytes, entries, group_concat(id, ' | ') AS folders
   FROM dirs
  WHERE entries > 0
  GROUP BY blake3
 HAVING count(*) > 1
- ORDER BY size DESC;
+ ORDER BY size_bytes DESC;
 ```
 
 **Folders that claim the same breadcrumb id**, which happens when a stamped folder was copied:
@@ -3641,7 +3641,7 @@ HAVING count(*) > 1;
 **What the last scan changed**, folders first. Each folder row names a folder that anything changed under:
 
 ```sql
-SELECT diff_type, from_id, to_id, to_entries, to_size
+SELECT diff_type, from_id, to_id, to_entries, to_size_bytes
   FROM dolt_diff_dirs('HEAD^1', 'HEAD');
 ```
 
@@ -3668,7 +3668,7 @@ One row per file or symbolic link under the scan root that no `ignore` pattern h
 |---|---|
 | `id` | its path relative to the scan root, `/`-separated |
 | `kind` | `file` or `symlink` |
-| `size` | a file's size in bytes; for a symbolic link, the length in bytes of its target text |
+| `size_bytes` | a file's size in bytes; for a symbolic link, the length in bytes of its target text |
 | `blake3` | the blake3 hash of a file's contents, or of a link's target text, as 32 raw bytes |
 | `symlink_target` | a symbolic link's target, as the link spells it (not resolved); NULL for a file |
 
@@ -3679,7 +3679,7 @@ One row per folder under the scan root, and one for the root itself.
 | column | what it holds |
 |---|---|
 | `id` | its path relative to the scan root; `''` for the root |
-| `size` | the bytes of every file and symbolic link below it, at any depth |
+| `size_bytes` | the bytes of every file and symbolic link below it, at any depth |
 | `entries` | how many files, symbolic links and folders are below it, at any depth, itself not counted |
 | `blake3` | a hash over its direct children's names, kinds and hashes, as 32 raw bytes, so it changes when anything below it changes and is the same for two identical trees |
 | `identity_uuid` | the id in its own `.file_inventory.toml`'s `[identity]` table, when it has one; NULL otherwise |
@@ -3780,7 +3780,7 @@ SELECT calendar_date, datetime(timestamp_gmt / 1000, 'unixepoch') AS at_utc,
 
 ```sql
 ATTACH 'file:garmin/ingest/blobs.sqlite?mode=ro' AS cas;
-SELECT a.id, a.start_time_gmt, a.activity_type, a.name, c.byte_len
+SELECT a.id, a.start_time_gmt, a.activity_type, a.name, c.size_bytes
   FROM garmin_activities a
   LEFT JOIN garmin_activity_files f ON f.id = a.id || '#fit'
   LEFT JOIN cas.cas_objects c ON c.blake3 = f.blake3
@@ -4027,8 +4027,8 @@ No field is set aside in `volatile_payload`.
 | a pull request's number | `pr_number`; the `pull_requests.id` is `<owner>/<name>#<number>` |
 | a pull request's own numeric id | `json_extract(payload, '$.id')` on `pull_requests` |
 | an issue comment's id (`#issuecomment-<id>` in a link) | `issue_comments.id`, as text |
-| a review's id (`#pullrequestreview-<id>`) | `pr_reviews.id`, as text; `pr_review_comments.pull_request_review_id`, as an integer |
-| a review comment's id (`#discussion_r<id>`) | `pr_review_comments.id`, as text; `in_reply_to_id` on the replies to it, as an integer |
+| a review's id (`#pullrequestreview-<id>`) | `pr_reviews.id`; `pr_review_comments.pull_request_review_id` |
+| a review comment's id (`#discussion_r<id>`) | `pr_review_comments.id`; `in_reply_to_id` on the replies to it |
 | a user's login | `json_extract(payload, '$.login')` on `account`; `user_login` on comments and reviews; `json_extract(payload, '$.user.login')` on `pull_requests` |
 
 **Who "me" is.** `account` is the account the source signs in as.
@@ -4063,7 +4063,7 @@ ORDER BY at;
 SELECT r.id AS root, c.id, c.user_login, c.path, c.line, c.created_at
   FROM pr_review_comments r
   JOIN pr_review_comments c
-    ON c.id = r.id OR c.in_reply_to_id = CAST(r.id AS INTEGER)
+    ON c.id = r.id OR c.in_reply_to_id = r.id
  WHERE r.in_reply_to_id IS NULL
    AND r.repo_full_name = :repo AND r.pr_number = :n
  ORDER BY r.id, c.created_at;
@@ -4079,9 +4079,9 @@ SELECT p.id FROM pull_requests p
 
 **What has been looked at.** The download lists pull requests with GitHub's search, then fetches the ones it does not hold:
 
-- `listed_change_requests` is every pull request a search has named, at the newest `updated_at` any search gave it.
+- `listed_change_requests` is every pull request a search has named, its `version` the newest `updated_at` any search gave it.
 - `coverage` records the stretch of `updated_at` each search has looked at.
-- A pull request is held at a version when its `pull_requests_bookkeeping.held_version` equals the listed `updated_at`. The query is in the section "Is the copy complete?".
+- A pull request is held at a version when its `pull_requests_bookkeeping.held_version` equals the listed `version`. The query is in the section "Is the copy complete?".
 
 ### Is the copy complete?
 
@@ -4104,11 +4104,11 @@ SELECT scope_key, severity, reason, sample FROM problems
 **2. What is still owed.** A pull request is owed when a search listed it at an `updated_at` that its stored copy does not have:
 
 ```sql
-SELECT l.id, l.updated_at, b.held_version, b.attempt_count, b.last_error
+SELECT l.id, l.version, b.held_version, b.attempt_count, b.last_error
   FROM listed_change_requests l
   LEFT JOIN pull_requests_bookkeeping b ON b.id = l.id
  WHERE b.fetched_at_utc IS NULL
-    OR b.held_version IS NOT l.updated_at;
+    OR b.held_version IS NOT l.version;
 ```
 
 An empty result means every pull request the searches have listed is held whole at the version listed. This is expected to be non-empty after a run capped by `max_prs`: the rest waits for later runs, and no `problems` row says so.
@@ -4189,8 +4189,8 @@ One row per inline comment on a pull request's diff, a reply in a thread include
 | `payload` | the comment as `GET /repos/{repo}/pulls/{n}/comments` lists it |
 | `repo_full_name` | the repository of the pull request it is on |
 | `pr_number` | the number of the pull request it is on |
-| `in_reply_to_id` | for a reply, the id of the thread's first comment, as an integer; NULL for the first comment |
-| `pull_request_review_id` | the id of the review it was submitted with, as an integer |
+| `in_reply_to_id` | for a reply, the id of the thread's first comment; NULL for the first comment |
+| `pull_request_review_id` | the id of the review it was submitted with |
 | `html_url` | the comment's link (`…#discussion_r<id>`) |
 | `user_login` | its author's login |
 | `path` | the file it is on |
@@ -4234,7 +4234,7 @@ One row per pull request a search has named. Nothing was fetched to make it: it 
 | column | what it holds |
 |---|---|
 | `id` | the pull request, keyed as `pull_requests.id` is |
-| `updated_at` | the newest `updated_at` any search gave it; NULL when no search gave one |
+| `version` | the newest `updated_at` any search gave it; NULL when no search gave one |
 
 ### `coverage`
 
@@ -4302,9 +4302,9 @@ SELECT m.id FROM merge_requests m
 
 **What has been looked at.** The download lists merge requests with three lists, then fetches the ones it does not hold:
 
-- `listed_change_requests` is every merge request a list has named, at the newest `updated_at` any list gave it.
+- `listed_change_requests` is every merge request a list has named, its `version` the newest `updated_at` any list gave it.
 - `coverage` records the stretch of `updated_at` each list has looked at.
-- A merge request is held when its `merge_requests_bookkeeping.held_version` equals the listed `updated_at`. The query is in the section "Is the copy complete?".
+- A merge request is held when its `merge_requests_bookkeeping.held_version` equals the listed `version`. The query is in the section "Is the copy complete?".
 
 ### Is the copy complete?
 
@@ -4326,11 +4326,11 @@ SELECT scope_key, severity, reason, sample FROM problems
 **2. What is still owed.** A merge request is owed when a list named it at an `updated_at` that its stored copy does not have:
 
 ```sql
-SELECT l.id, l.updated_at, b.held_version, b.attempt_count, b.last_error
+SELECT l.id, l.version, b.held_version, b.attempt_count, b.last_error
   FROM listed_change_requests l
   LEFT JOIN merge_requests_bookkeeping b ON b.id = l.id
  WHERE b.fetched_at_utc IS NULL
-    OR b.held_version IS NOT l.updated_at;
+    OR b.held_version IS NOT l.version;
 ```
 
 An empty result means every merge request the lists have named is held whole at the version listed. This is expected to be non-empty after a run capped by `max_mrs`: the rest waits for later runs, and no `problems` row says so.
@@ -4418,7 +4418,7 @@ One row per merge request a list has named. Nothing was fetched to make it: it i
 | column | what it holds |
 |---|---|
 | `id` | the merge request, keyed as `merge_requests.id` is |
-| `updated_at` | the newest `updated_at` any list gave it; NULL when no list gave one |
+| `version` | the newest `updated_at` any list gave it; NULL when no list gave one |
 
 ### `coverage`
 
@@ -4748,25 +4748,25 @@ account's own records.
 A Chat conversation, oldest first, with the account's messages marked:
 
 ```sql
-SELECT m.when_ts,
+SELECT m.occurred_at,
        lower(m.sender_email) = (SELECT lower(json_extract(payload, '$.user.email'))
                                   FROM chat_users LIMIT 1) AS is_me,
        json_extract(m.payload, '$.creator.name') AS author,
        json_extract(m.payload, '$.text') AS text
   FROM chat_messages m
  WHERE m.group_id = 'Space AAAATenFwd'
- ORDER BY datetime(m.when_ts), m.id;
+ ORDER BY datetime(m.occurred_at), m.id;
 ```
 
 A Voice conversation, texts and calls together:
 
 ```sql
-SELECT when_ts, kind,
+SELECT occurred_at, kind,
        json_extract(payload, '$.is_me') AS is_me,
        coalesce(json_extract(payload, '$.body'), json_extract(payload, '$.transcript')) AS text
   FROM voice_messages
  WHERE conversation_key = '+12025550102'
- ORDER BY datetime(when_ts);
+ ORDER BY datetime(occurred_at);
 ```
 
 A Chat message's attachments with their bytes' size:
@@ -4774,7 +4774,7 @@ A Chat message's attachments with their bytes' size:
 ```sh
 datalib-doltlite -readonly google_takeout/ingest/entities.doltlite_db \
   "ATTACH 'file:google_takeout/ingest/blobs.sqlite?mode=ro' AS cas;
-   SELECT a.name, c.content_type, c.byte_len
+   SELECT a.name, c.content_type, c.size_bytes
      FROM chat_attachments a JOIN cas.cas_objects c ON c.blake3 = a.blake3
     WHERE a.owner_id = 'TNG-BRIDGE/T1/T1'"
 ```
@@ -4887,7 +4887,7 @@ One Chat message, from its space's `messages.json`.
 | `payload` | the message object as Google wrote it: `creator`, `created_date`, `updated_date`, `text`, `annotations`, `attached_files`, `previous_message_versions`, `quoted_message_metadata`, `reactions`, `message_labels`, `topic_id` |
 | `group_id` | the folder it came from, `chat_groups.id` |
 | `sender_email` | `creator.email`; NULL for a sender with none |
-| `when_ts` | `created_date` as an RFC 3339 time with the offset it was written in; NULL where the date or its zone did not read |
+| `occurred_at` | `created_date` as an RFC 3339 time with the offset it was written in; NULL where the date or its zone did not read |
 
 ### `chat_attachments`
 
@@ -4910,7 +4910,7 @@ One entry of Gemini Apps activity (`My Activity/Gemini Apps/MyActivity.html`): a
 |---|---|
 | `id` | a uuid minted from the prompt and its date line |
 | `payload` | `promptText`, `responseHtml` (the response as the page's HTML), `attachedFiles` (each `file`, the name in the export, and `name`, as uploaded), `generatedImages`, `whenStr` (the date as written) |
-| `when_ts` | the date as an RFC 3339 time with its offset |
+| `occurred_at` | the date as an RFC 3339 time with its offset |
 
 ### `gemini_attachments`
 
@@ -4931,7 +4931,7 @@ One photo or video the account added to a Maps place, from `Maps/Photos and vide
 |---|---|
 | `id` | the media's file name (its sidecar's name less `.json`) |
 | `payload` | the sidecar JSON: `title`, `description`, `creationTime`, `photoTakenTime`, `geoData`, `geoDataExif`, `imageViews` |
-| `when_ts` | `creationTime.timestamp` as written |
+| `occurred_at` | `creationTime.timestamp`, Unix seconds, as an RFC 3339 time ending `Z` (the export names no time zone); kept as written when it is not a whole number |
 
 ### `maps_photo_files`
 
@@ -4953,7 +4953,7 @@ One review the account wrote, from `Maps (your places)/Reviews.json`.
 |---|---|
 | `id` | a uuid minted from the place id in `google_maps_url` and the review's `date` |
 | `payload` | the GeoJSON `Feature`: `geometry`, and `properties` with `date`, `google_maps_url`, `location`, `five_star_rating_published`, `review_text_published`, `questions` |
-| `when_ts` | `properties.date` as written |
+| `occurred_at` | `properties.date` as written |
 
 ### `maps_saved_lists`
 
@@ -4973,7 +4973,7 @@ One starred or saved place, from `Maps (your places)/Saved Places.json`.
 |---|---|
 | `id` | a uuid minted from the place's id (its `!1s…` id, else `cid=`, else the `q=` query of a dropped pin) and its `date` |
 | `payload` | the GeoJSON `Feature`: `geometry`, and `properties` with `date`, `google_maps_url`, `location`, `Comment` |
-| `when_ts` | `properties.date` as written |
+| `occurred_at` | `properties.date` as written |
 
 ### `my_maps_placemarks`
 
@@ -4994,7 +4994,7 @@ One highlight, note, bookmark or listening position, from `Google Play Books/<bo
 | `id` | a uuid minted from the file, the entry's section, kind, quoted text, note, position and date, and how many identical ones came before it |
 | `payload` | `book` (title, author, narrator, links), `section` (`My notes`, `My bookmarks`, `Listening History`), `kind`, `fields` (the entry's parts by class name, `book-text`, `annotation-text`, `document-position-text`, `last-modified-date`, …), `position` |
 | `file` | the book page's path under `Takeout/` |
-| `when_ts` | `last-modified-date` as an RFC 3339 time, read in the zone the page names; NULL when it did not read |
+| `occurred_at` | `last-modified-date` as an RFC 3339 time, read in the zone the page names; NULL when it did not read |
 
 ### `voice_attachments`
 
@@ -5035,7 +5035,7 @@ One text, or one call or voicemail, from a page under `Voice/Calls/` (or `Voice/
 | `id` | a uuid minted from the folder, conversation, time, sender and text (a text), or kind, folder, other party and time (a call) |
 | `payload` | `id`, `kind`, `folder`, `conversation_key`, `conversation_display`, `when`, `when_raw`; a text adds `sender` (`tel`, `name`), `is_me`, `body`, `attachments`; a call adds `party` (`tel`, `name`), `transcript`, `duration` (ISO 8601, `PT13S`), `audio`; a recording with no page adds `orphan: true` |
 | `conversation_key` | the other party's number; `group:<hash>` for a group; `label:<name>` when the file names no number; `unknown` |
-| `when_ts` | the time as RFC 3339 with milliseconds and its offset; NULL where it did not read |
+| `occurred_at` | the time as RFC 3339 with milliseconds and its offset; NULL where it did not read |
 | `kind` | `text`, `voicemail`, `missed`, `placed`, `received` or `recorded` |
 | `folder` | `calls` or `spam` |
 
@@ -5057,7 +5057,7 @@ One video watched, from `watch-history.html`.
 |---|---|
 | `id` | a uuid minted from the video id and the time |
 | `payload` | `videoUrl`, `videoId`, `videoTitle`, `channelUrl`, `channelId`, `channelTitle`, `whenStr` (the date as written) |
-| `when_ts` | the date as an RFC 3339 time with its offset; NULL where its zone did not read |
+| `occurred_at` | the date as an RFC 3339 time with its offset; NULL where its zone did not read |
 | `video_id` | the video's id |
 | `channel_id` | the channel's id; NULL when the entry names no channel |
 
@@ -5157,17 +5157,17 @@ monitor logs it. A blank cell and `-1` are both NULL. There is no
 
 There is no "me": every monitor is the owner's.
 
-**Times.** `ts_ms` (and `airvisual_devices.last_ts_ms`) is the
+**Times.** `wall_ms` (and `airvisual_devices.last_wall_ms`) is the
 monitor's local wall clock written as if it were UTC. So this prints
 the time the monitor's screen showed:
 
 ```sql
-SELECT device_id, datetime(ts_ms / 1000, 'unixepoch') AS local_time, co2_ppm, pm25_ugm3
+SELECT device_id, datetime(wall_ms / 1000, 'unixepoch') AS local_time, co2_ppm, pm25_ugm3
   FROM airvisual_samples WHERE device_id = :serial
- ORDER BY ts_ms DESC LIMIT 20;
+ ORDER BY wall_ms DESC LIMIT 20;
 ```
 
-The real time is `ts_ms` minus the monitor's UTC offset at the time.
+The real time is `wall_ms` minus the monitor's UTC offset at the time.
 For a monitor that has stayed in one time zone with no clock change
 recorded, that is the zone's offset (`airvisual_devices.timezone`). The
 render works it out per stretch between clock changes; the time series
@@ -5176,7 +5176,7 @@ hold the result.
 **Daily means, by the monitor's local day:**
 
 ```sql
-SELECT date(ts_ms / 1000, 'unixepoch') AS local_day,
+SELECT date(wall_ms / 1000, 'unixepoch') AS local_day,
        avg(pm25_ugm3) AS pm25, avg(co2_ppm) AS co2, max(co2_ppm) AS co2_max,
        count(*) AS samples
   FROM airvisual_samples WHERE device_id = :serial
@@ -5228,7 +5228,7 @@ SELECT scope, rel_path, size_bytes, last_finished_at_utc
 How recent each monitor is, on its own clock:
 
 ```sql
-SELECT id, name, datetime(last_ts_ms / 1000, 'unixepoch') AS newest_local_time
+SELECT id, name, datetime(last_wall_ms / 1000, 'unixepoch') AS newest_local_time
   FROM airvisual_devices;
 ```
 
@@ -5245,7 +5245,7 @@ One row per monitor ever read.
 | `app_version` | `status.app_version`, the firmware |
 | `system_version` | `status.system_version` |
 | `timezone` | `settings.timezone`, an IANA name such as `Europe/Zurich` |
-| `last_ts_ms` | the newest sample's `ts_ms`, on the monitor's own clock (not real time) |
+| `last_wall_ms` | the newest sample's `wall_ms`, on the monitor's own clock (not real time) |
 
 ### `airvisual_samples`
 
@@ -5254,7 +5254,7 @@ One row per monitor and logged second.
 | column | what it holds |
 |---|---|
 | `device_id` | the serial, `airvisual_devices.id` |
-| `ts_ms` | the line's `Timestamp` times 1,000: the monitor's local clock written as UTC |
+| `wall_ms` | the line's `Timestamp` times 1,000: the monitor's local clock written as UTC |
 | `pm25_ugm3` | PM2.5, µg/m³ |
 | `pm10_ugm3` | PM10, µg/m³ |
 | `pm1_ugm3` | PM1, µg/m³ |
@@ -5294,7 +5294,7 @@ One row per line logged before the monitor's clock was set (a
 | `device_id` | the serial |
 | `source_file` | the file, relative to the monitor's folder |
 | `line_no` | the line's number in the file, the header being line 1 |
-| `device_ts_s` | the `Timestamp` as logged: seconds since that boot |
+| `since_boot_s` | the `Timestamp` as logged: seconds since that boot |
 
 ## Lightroom (`lightroom`)
 
@@ -5978,7 +5978,7 @@ time.
 The newest notes:
 
 ```sql
-SELECT id, size, modified_at FROM markdown_files
+SELECT id, size_bytes, modified_at FROM markdown_files
  ORDER BY modified_at DESC LIMIT 20;
 ```
 
@@ -6037,7 +6037,7 @@ and deletes the old one.
 |---|---|
 | `id` | the file's path under the folder, slash-separated |
 | `blake3` | the hash of the bytes read, lowercase hex |
-| `size` | the size of the bytes read |
+| `size_bytes` | how many bytes were read |
 | `modified_at` | the file's modification time, to the second, ending `Z` (a file system names no time zone) |
 | `text` | the whole file, as UTF-8; a byte that was not UTF-8 is U+FFFD |
 
@@ -6086,7 +6086,7 @@ Files are keyed by content: a file's bytes are hashed with blake3, and the item 
 **What is in the library:**
 
 ```sql
-SELECT media_class, container, count(*) AS items, sum(size) AS bytes
+SELECT media_class, container, count(*) AS items, sum(size_bytes) AS bytes
   FROM media_items
  GROUP BY media_class, container
  ORDER BY items DESC;
@@ -6163,7 +6163,7 @@ One row per distinct file content (by blake3) that some path in the folder holds
 | column | what it holds |
 |---|---|
 | `blake3` | the blake3 hash of the file's bytes, lowercase hex; the item's id |
-| `size` | the file's size in bytes |
+| `size_bytes` | the file's size in bytes |
 | `media_class` | `audio`, `image` or `video`, from the container where it decides, else from the extension |
 | `container` | the format the first bytes show: `mp3`, `flac`, `wav`, `avi`, `bmff` (MP4, M4A, MOV, HEIC, AVIF), `jpeg`, `png`, `tiff` (DNG and other raw files built on TIFF), `gif`, `webp`, `aiff`, `ogg`, `matroska`, or `unknown` |
 | `codec` | a short name for the main stream's codec, else the container's name |
@@ -6289,7 +6289,7 @@ has long expired.
 
 | you have | it is in the mirror as |
 |---|---|
-| a page id (the 32 hex digits at the end of a page's link) | `pages.id`, `page_markdown.id`, `page_comments.id`, `tree.id`, `listed_pages.id`; `page_id` on `comments` and `comment_anchors`, `owner_id` on `notion_attachments` |
+| a page id (the 32 hex digits at the end of a page's link) | `pages.id`, `page_markdown.id`, `page_comments_listings.id`, `tree.id`, `listed_pages.id`; `page_id` on `comments` and `comment_anchors`, `owner_id` on `notion_attachments` |
 | a database id | `tree.id` where `kind = 'database'`; `pages.parent_id` of its rows |
 | a data source id | not a column: a row's `payload ->> '$.parent.data_source_id'` |
 | a block id | `tree.id` where `kind = 'block'` (a toggle or column a page sits in); `comments.parent_id` where `parent_type = 'block_id'`; `comment_anchors.id` |
@@ -6360,7 +6360,7 @@ answered 403 or 404 for; it is kept so it is not asked for again.
 
 **Versions.** `pages_bookkeeping.held_version` is the page's
 `last_edited_time`. `page_markdown_bookkeeping.held_version` and
-`page_comments_bookkeeping.held_version` are the page's
+`page_comments_listings_bookkeeping.held_version` are the page's
 `last_edited_time` the body and the comments were read for. The other
 sidecars hold no version: their record is read once.
 
@@ -6375,7 +6375,7 @@ Nothing is set aside in `volatile_payload` for this source.
    - `page_markdown:<id>`: a body that did not fetch (an error), or one
      stored with something lost: too many holes, a block Notion will not
      show (a warning);
-   - `page_comments:<id>`: a page's comments that did not list;
+   - `page_comments_listings:<id>`: a page's comments that did not list;
    - `notion_attachments:<page id>#<ref_id>`: a file that did not
      download, or one over 1 GiB (a warning);
    - `comment_anchors:<id>`, `tree:<id>`, `users:<id>`: a commented
@@ -6411,7 +6411,7 @@ Nothing is set aside in `volatile_payload` for this source.
 
    -- comment listings not held at the page's edit time (when `comments` is on)
    SELECT count(*) AS comment_listings_owed FROM pages p
-     LEFT JOIN page_comments_bookkeeping b ON b.id = p.id
+     LEFT JOIN page_comments_listings_bookkeeping b ON b.id = p.id
     WHERE p.payload IS NOT NULL
       AND (b.fetched_at_utc IS NULL OR b.held_version IS NOT p.last_edited_time);
 
@@ -6434,7 +6434,7 @@ Nothing is set aside in `volatile_payload` for this source.
    SELECT l.id FROM listed_pages l
      JOIN tree t ON t.id = l.id AND t.kind = 'page'
      LEFT JOIN pages_bookkeeping b ON b.id = l.id
-    WHERE b.fetched_at_utc IS NULL OR b.held_version IS NOT l.last_edited_time;
+    WHERE b.fetched_at_utc IS NULL OR b.held_version IS NOT l.version;
    ```
 
    A page under a root not yet mirrored at all is in `listed_pages`
@@ -6480,7 +6480,7 @@ One row per page whose body has been read.
 | `truncated` | 1 if Notion's answer said it was truncated |
 | `unresolved_block_ids` | a JSON array of the block ids still missing from the body; NULL when none |
 
-### `page_comments`
+### `page_comments_listings`
 
 One row per page whose comments have been listed. The row is only the
 id; the version it was listed at is in its sidecar.
@@ -6561,7 +6561,7 @@ with its `tree` row.
 | column | what it holds |
 |---|---|
 | `id` | the page id |
-| `last_edited_time` | the `last_edited_time` it was listed at |
+| `version` | the `last_edited_time` it was listed at |
 
 ### `notion_attachments`
 
@@ -6686,7 +6686,7 @@ One row per distinct PDF (by its bytes) that some path in the tree holds and tha
 | column | what it holds |
 |---|---|
 | `blake3` | the blake3 hash of the file's bytes, lowercase hex; the document's id |
-| `size` | the file's size in bytes |
+| `size_bytes` | the file's size in bytes |
 | `page_count` | how many pages it has |
 | `pdf_type` | how the classifier read it: `text_based`, `scanned`, `image_based` or `mixed` (some pages with text, some without) |
 | `confidence` | the classifier's confidence in `pdf_type`, from 0 to 1 |
@@ -6825,7 +6825,7 @@ SELECT c.id, r.display_name, r.identifier, count(i.id) AS messages
 as in § "Opening a store"):
 
 ```sql
-SELECT a.id, a.name, c.content_type, c.byte_len
+SELECT a.id, a.name, c.content_type, c.size_bytes
   FROM chat_item_attachments a
   LEFT JOIN cas.cas_objects c ON c.blake3 = a.blake3
  WHERE a.owner_id = '<message id>';
@@ -6962,7 +6962,7 @@ which ones to skip, and which one the current copy holds.
 | `fingerprint` | the blake3 of each of the snapshot's `metadata`, `main` and `files`, joined with `:`; a folder renamed or copied has the same fingerprint |
 | `blake3` | the blake3 of those three files read one after another |
 | `snapshot_dir` | the path of the folder it was last read from |
-| `total_byte_size` | the size of those three files together (attachments not counted) |
+| `size_bytes` | the size of those three files together (attachments not counted) |
 | `ingested_at_utc` | when it was last written into the store, in UTC; the newest row names the backup the current copy holds |
 | `tz_offset` | the offset for that stamp |
 
@@ -7005,22 +7005,22 @@ Android writes `insert-address-token` for the phone's own side.
 **A conversation, texts and calls together, in order:**
 
 ```sql
-SELECT when_ts, kind, box_kind AS direction,
+SELECT occurred_at, kind, box_kind AS direction,
        coalesce(payload ->> '$.body', payload ->> '$.text') AS text
   FROM sms_messages WHERE conversation_key = '+12025550101'
 UNION ALL
-SELECT when_ts, 'call', call_type, (payload ->> '$.duration') || ' s'
+SELECT occurred_at, 'call', call_type, (payload ->> '$.duration') || ' s'
   FROM sms_calls WHERE conversation_key = '+12025550101'
-ORDER BY when_ts;
+ORDER BY occurred_at;
 ```
 
-`when_ts` is always UTC with milliseconds (`2026-05-08T21:53:18.761+00:00`),
+`occurred_at` is always UTC with milliseconds (`2026-05-08T21:53:18.761+00:00`),
 so it sorts as text. It is NULL for a record whose backup gave no time.
 
 **Who sent each MMS:**
 
 ```sql
-SELECT m.id, m.when_ts, a.value ->> '$.address' AS sender
+SELECT m.id, m.occurred_at, a.value ->> '$.address' AS sender
   FROM sms_messages m, json_each(m.payload, '$.addrs') a
  WHERE m.kind = 'mms' AND a.value ->> '$.type' = 137;
 ```
@@ -7030,14 +7030,14 @@ SELECT m.id, m.when_ts, a.value ->> '$.address' AS sender
 ```sh
 datalib-doltlite -readonly sms/ingest/entities.doltlite_db \
   "ATTACH 'file:sms/ingest/blobs.sqlite?mode=ro' AS cas;
-   SELECT a.owner_id, a.name, c.content_type, c.byte_len
+   SELECT a.owner_id, a.name, c.content_type, c.size_bytes
      FROM sms_attachments a JOIN cas.cas_objects c ON c.blake3 = a.blake3"
 ```
 
 **Incoming messages the backup marks unread:**
 
 ```sql
-SELECT m.id, m.conversation_key, m.when_ts
+SELECT m.id, m.conversation_key, m.occurred_at
   FROM sms_messages m JOIN read_marks r ON r.id = m.id
  WHERE r.read = 0 AND m.box_kind = 'inbox';
 ```
@@ -7077,10 +7077,10 @@ otherwise.
 
    A file in the folder that is not listed here has not been read yet
    (or was added after the last sync). The newest backup's file name and
-   the newest `when_ts` in `sms_messages` say how recent the copy is:
+   the newest `occurred_at` in `sms_messages` say how recent the copy is:
 
    ```sql
-   SELECT max(when_ts) FROM sms_messages;
+   SELECT max(occurred_at) FROM sms_messages;
    ```
 
 ### `sms_messages`
@@ -7092,7 +7092,7 @@ One text (`<sms>`) or multimedia message (`<mms>`) from a backup.
 | `id` | the message's id, a UUID Datalib makes from the number, the time and a hash of the body (text) or the carrier's message id (MMS) |
 | `payload` | the message as JSON (JSONB): `id`, `kind`, `conversation_key`, `conversation_display` (the contact name, or the number), `when`, `date` (milliseconds since 1970), `box`, `is_me`, `address`, `date_sent`, `readable_date`, `contact_name`, `attachments` (the `ref_name`s of its media); a text has `body`, an MMS has `text`, `m_id`, `tr_id` and `addrs` (each `{address, type}`) |
 | `conversation_key` | the other side's number as `+` and digits; a group MMS's members' digits run together; `unknown` where the backup gave no address |
-| `when_ts` | when it was sent or received, UTC with milliseconds; NULL where the backup gave no time |
+| `occurred_at` | when it was sent or received, UTC with milliseconds; NULL where the backup gave no time |
 | `kind` | `sms` or `mms` |
 | `box_kind` | `sent` for a message the phone's owner sent, `inbox` for anything else |
 
@@ -7105,7 +7105,7 @@ One call from a `calls-*.xml` backup.
 | `id` | the call's id, a UUID Datalib makes from the number, the time, the type and the duration |
 | `payload` | the call as JSON (JSONB): `id`, `kind` (`call`), `conversation_key`, `conversation_display`, `when`, `date` (milliseconds since 1970), `call_type`, `number`, `duration` (seconds), `readable_date`, `contact_name` |
 | `conversation_key` | the other side's number as `+` and digits, the same key its texts carry |
-| `when_ts` | when the call was, UTC with milliseconds; NULL where the backup gave no time |
+| `occurred_at` | when the call was, UTC with milliseconds; NULL where the backup gave no time |
 | `call_type` | `incoming`, `outgoing`, `missed`, `voicemail`, `rejected`, `blocked`, or `call` for a type the build does not know |
 
 ### `sms_attachments`
@@ -7122,8 +7122,9 @@ message to its bytes in `blobs.sqlite`.
 
 ### `read_marks`
 
-Whether the backup says a message was read, one row per message it says
-anything about.
+Whether the backup says a message someone else sent was read, one row
+per such message it says anything about. A message the account sent has
+no mark.
 
 | column | what it holds |
 |---|---|
@@ -7445,7 +7446,7 @@ An attachment's bytes, joining into `blobs.sqlite`:
 ```sh
 datalib-doltlite -readonly whatsapp/ingest/entities.doltlite_db \
   "ATTACH 'file:whatsapp/ingest/blobs.sqlite?mode=ro' AS cas;
-   SELECT mm.message_row_id, mm.file_path, f.blake3, c.byte_len
+   SELECT mm.message_row_id, mm.file_path, f.blake3, c.size_bytes
      FROM message_media mm
      LEFT JOIN wa_media_files f ON f.name = mm.file_path
      LEFT JOIN cas.cas_objects c ON c.blake3 = f.blake3 LIMIT 5"
@@ -7519,7 +7520,7 @@ dot (WhatsApp's thumbnails and trash) are skipped. Two files with
 identical bytes are two rows over one blob. It is the blob store's edge
 table for these files: a page links a file by its key,
 `/data/<group>/ingest/ref/wa_media_files/<relative_path>`, whether or not
-it is held. Its size and type are `cas_objects.byte_len` and
+it is held. Its size and type are `cas_objects.size_bytes` and
 `cas_objects.content_type`.
 
 | column | what it holds |

@@ -1,7 +1,7 @@
 //! `YouTube and YouTube Music/subscriptions/subscriptions.csv` walker.
 //!
 //! Three-column CSV: `Channel Id,Channel Url,Channel Title`. PK is
-//! `Channel Id` verbatim. Not event-shaped; `when_ts` stays NULL.
+//! `Channel Id` verbatim. Not event-shaped; `occurred_at` stays NULL.
 
 use datalib_etl::download_problems::SkippedRecord;
 use datalib_etl::run_problems::RunProblems;

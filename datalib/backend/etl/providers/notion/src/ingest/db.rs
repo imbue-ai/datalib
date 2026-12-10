@@ -620,7 +620,7 @@ impl RawDb {
     pub async fn listed_stamps(&self, ids: &[String]) -> Result<Vec<Listed>> {
         let stamps: HashMap<String, Option<String>> = sql!(
             "notion.read_listed_page_stamps",
-            "SELECT id, last_edited_time FROM listed_pages \
+            "SELECT id, version FROM listed_pages \
              WHERE id IN (SELECT value FROM json_each(?))"
         )
         .query_as::<(String, Option<String>)>()
@@ -949,7 +949,7 @@ impl RawDb {
         Ok(())
     }
 
-    /// A page's comments, listed whole: the page's `page_comments` row,
+    /// A page's comments, listed whole: the page's `page_comments_listings` row,
     /// each comment, and the deletion of the page's stored comments the
     /// listing did not return.
     pub async fn store_comments(
@@ -961,7 +961,7 @@ impl RawDb {
     ) -> Result<()> {
         sql!(
             "notion.insert_page_comments_row",
-            "INSERT OR IGNORE INTO page_comments (id) VALUES (?)"
+            "INSERT OR IGNORE INTO page_comments_listings (id) VALUES (?)"
         )
         .query()
         .bind(page_id)
@@ -1288,8 +1288,8 @@ async fn list_stamp(
 ) -> Result<()> {
     sql!(
         "notion.upsert_listed_page_stamp",
-        "INSERT INTO listed_pages (id, last_edited_time) VALUES (?, ?) \
-         ON CONFLICT(id) DO UPDATE SET last_edited_time = excluded.last_edited_time"
+        "INSERT INTO listed_pages (id, version) VALUES (?, ?) \
+         ON CONFLICT(id) DO UPDATE SET version = excluded.version"
     )
     .query()
     .bind(id)
@@ -1633,7 +1633,7 @@ mod tests {
         let left = db.load_comments().await.unwrap();
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].0["id"], "c2");
-        let listed: Vec<String> = test_sql!("SELECT id FROM page_comments")
+        let listed: Vec<String> = test_sql!("SELECT id FROM page_comments_listings")
             .query_scalar()
             .fetch_all(db.pool())
             .await

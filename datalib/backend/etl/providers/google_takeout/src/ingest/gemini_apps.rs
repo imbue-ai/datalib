@@ -110,7 +110,7 @@ pub async fn ingest(
                 id,
                 payload: payload.to_string(),
             },
-            when_ts: time_parser::parse_mdl_grid(&cell.when),
+            occurred_at: time_parser::parse_mdl_grid(&cell.when),
         });
     }
     super::require_some_read(FILE_REL, cells.len(), rows.len())?;

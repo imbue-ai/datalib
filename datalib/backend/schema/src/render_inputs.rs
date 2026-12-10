@@ -17,14 +17,14 @@ pub struct RenderInputRow {
     /// The unit the provider loads and renders — a conversation, a
     /// thread, a PR, a page. Opaque to the driver; the same string the
     /// provider is handed back as a stale render unit.
-    #[col(sql = "VARCHAR(256)")]
+    #[col(sql = "TEXT")]
     pub render_unit_key: String,
     /// A table of the raw store, bare name.
-    #[col(sql = "VARCHAR(64)")]
+    #[col(sql = "TEXT")]
     pub input_table: String,
     /// That table's primary key as text — a composite key's columns in
     /// `pragma_table_info` order, joined by `|`.
-    #[col(sql = "VARCHAR(256)")]
+    #[col(sql = "TEXT")]
     pub input_id: String,
 }
 

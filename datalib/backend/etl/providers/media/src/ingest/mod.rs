@@ -367,7 +367,7 @@ fn identify(path: &Path, size: i64, blake3: &str, opts: &FetchOptions) -> Result
     let m = meta::extract(path, class, container);
     let item = MediaItemRow {
         blake3: blake3.to_string(),
-        size,
+        size_bytes: size,
         media_class: class,
         container,
         codec: m.codec.clone(),

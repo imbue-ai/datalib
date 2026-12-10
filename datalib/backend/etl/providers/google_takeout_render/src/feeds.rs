@@ -30,7 +30,7 @@ pub const PLAY_BOOK: &str = "feed:play_book:";
 pub const ME: &str = "Me";
 
 /// One raw row of a feed table: its id, its payload and, for a table
-/// that has one, its `when_ts`.
+/// that has one, its `occurred_at`.
 #[derive(Debug, Clone)]
 pub struct Row {
     pub id: String,
@@ -215,22 +215,21 @@ pub fn attachment(ref_id: String, name: &str, file: &str, key: FileKey) -> Norma
     }
 }
 
-/// A row's `when_ts` as unix millis. The ingest keeps what the export
-/// wrote: RFC 3339, or — for a Maps photo — unix seconds. A date the
-/// ingest could not read is stored as no `when_ts` beside the export's own
-/// words (`whenStr`), which are offered instead, so the loss is reported.
+/// A row's `occurred_at` as unix millis: the ingest keeps it as RFC 3339.
+/// A date the ingest could not read is stored as no `occurred_at` beside
+/// the export's own words (`whenStr`), which are offered instead, so the
+/// loss is reported.
 pub fn stamp_ms(row: &Row, problems: &mut Vec<Problem>) -> Option<i64> {
     own_stamp_ms(
         row.when
             .as_deref()
             .filter(|s| !s.is_empty())
             .or_else(|| str_at(&row.payload, "/whenStr")),
-        "when_ts",
-        |s| match s.parse::<i64>() {
-            Ok(seconds) => Some(seconds * 1000),
-            Err(_) => datalib_time::parse_strict(s)
+        "occurred_at",
+        |s| {
+            datalib_time::parse_strict(s)
                 .ok()
-                .map(|t| t.to_unix_millis()),
+                .map(|t| t.to_unix_millis())
         },
         problems,
     )
@@ -304,15 +303,11 @@ mod tests {
     }
 
     #[test]
-    fn a_stamp_reads_as_rfc_3339_or_unix_seconds() {
+    fn a_stamp_reads_as_rfc_3339() {
         let mut problems = Vec::new();
         assert_eq!(
             stamp_ms(&row("2364-03-01T09:00:00Z"), &mut problems),
             Some(12_438_608_400_000)
-        );
-        assert_eq!(
-            stamp_ms(&row("12446854200"), &mut problems),
-            Some(12_446_854_200_000)
         );
         assert!(problems.is_empty());
         assert_eq!(stamp_ms(&row("stardate 41153.7"), &mut problems), None);
@@ -320,7 +315,7 @@ mod tests {
     }
 
     /// A YouTube watch whose date the ingest could not read was stored with
-    /// no `when_ts`, and rendered undated with nothing said.
+    /// no `occurred_at`, and rendered undated with nothing said.
     #[test]
     fn a_date_the_ingest_could_not_read_is_said() {
         let unread = Row {

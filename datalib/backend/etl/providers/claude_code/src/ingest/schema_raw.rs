@@ -118,7 +118,7 @@ const RECORDS_BY_TRANSCRIPT: [dr::Statement; 6] = [
         what: "a records table keyed by transcript",
         sql: "CREATE TABLE records_by_transcript (
     id             TEXT NOT NULL,
-    payload        TEXT NULL,
+    payload        BLOB NULL,
     transcript_id  TEXT NOT NULL,
     PRIMARY KEY (transcript_id, id)
 )",

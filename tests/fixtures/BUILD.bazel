@@ -44,6 +44,7 @@ exports_files([
         ("build_search_index", []),
         ("check_build_paths", []),
         ("check_ingested", []),
+        ("check_store_shapes", []),
         ("fixture_pictures", []),
         ("grid_alone", []),
         ("make_apple_mail_folder", []),
@@ -234,6 +235,7 @@ genrule(
     tools = [
         ":check_build_paths",
         ":check_ingested",
+        ":check_store_shapes",
         ":grid_alone",
         ":run_sync_pipeline",
         ":sql_scans",
@@ -347,6 +349,15 @@ genrule(
             "$(execpath ingested/backend_index.sqlite)",
             "$(execpath ingested/config_body.toml)",
             "$(RULEDIR)/sync_workspace/unified_time_series_index/time_series_index/time_series.doltlite_db",
+        ]),
+        # Every store keeps the rules about its bytes at rest: the four
+        # declared types, JSONB payloads, one shape per listing, the names
+        # a size or a time goes by.
+        " ".join([
+            "$(execpath :check_store_shapes)",
+            "$(execpath //third-party/doltlite:doltlite)",
+            "$(RULEDIR)/sync_workspace",
+            "$(execpath ingested/config_body.toml)",
         ]),
         # Every document's markdown, spelled from its render store the
         # way a person exports it.
@@ -506,6 +517,25 @@ py_test(
         "ingested/backend_index.sqlite",
         "ingested/config_body.toml",
         "ingested/time_series.tar",
+        "//third-party/doltlite:doltlite",
+    ],
+)
+
+# The rules `:ingested_tng` holds every store to, against the stores it
+# built and against small stores each made to break one.
+py_test(
+    name = "check_store_shapes_test",
+    size = "small",
+    srcs = ["check_store_shapes_test.py"],
+    args = [
+        "$(rootpath //third-party/doltlite:doltlite)",
+        "$(rootpath ingested/library.tar)",
+        "$(rootpath ingested/config_body.toml)",
+    ],
+    data = [
+        "check_store_shapes.py",
+        "ingested/config_body.toml",
+        "ingested/library.tar",
         "//third-party/doltlite:doltlite",
     ],
 )

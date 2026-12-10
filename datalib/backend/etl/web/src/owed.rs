@@ -48,6 +48,31 @@ impl Listed {
     }
 }
 
+/// The DDL of a listing a provider keeps, `listed_<things>`: a row per
+/// record upstream named, with the columns of a [`Listed`], then any a
+/// fetch needs to find the record (DAV's collection and href). Every
+/// kept listing is made here; `tests/fixtures/check_store_shapes.py`
+/// refuses one that is not this shape.
+#[macro_export]
+macro_rules! listing_ddl {
+    ($table:literal) => {
+        concat!(
+            "CREATE TABLE IF NOT EXISTS ",
+            $table,
+            " (id TEXT PRIMARY KEY, version TEXT NULL)"
+        )
+    };
+    ($table:literal, $columns:literal) => {
+        concat!(
+            "CREATE TABLE IF NOT EXISTS ",
+            $table,
+            " (id TEXT PRIMARY KEY, version TEXT NULL, ",
+            $columns,
+            ")"
+        )
+    };
+}
+
 /// What `table`'s sidecar says of a record: whether a fetch of it ever
 /// landed, and the version the content satisfies.
 #[derive(Debug, Clone, PartialEq, Eq)]

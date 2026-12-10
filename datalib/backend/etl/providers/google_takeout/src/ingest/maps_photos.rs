@@ -210,11 +210,11 @@ fn ingest_one(json_path: &Path, bytes: &[u8]) -> Result<Option<Photo>> {
     if stem.is_empty() {
         return Ok(None);
     }
-    let when_ts = payload
+    let occurred_at = payload
         .get("creationTime")
         .and_then(|v| v.get("timestamp"))
         .and_then(|v| v.as_str())
-        .map(str::to_string);
+        .map(unix_seconds_as_rfc9557);
     let (cas, media_problem) = match media_beside(json_path) {
         None => (
             None,
@@ -244,7 +244,7 @@ fn ingest_one(json_path: &Path, bytes: &[u8]) -> Result<Option<Photo>> {
                 id: stem,
                 payload: payload_str,
             },
-            when_ts,
+            occurred_at,
         },
         cas,
         media_problem,
@@ -270,4 +270,33 @@ fn content_type_for(path: &Path) -> Option<String> {
         _ => return None,
     };
     Some(ct.to_string())
+}
+
+/// The export's `creationTime.timestamp`, Unix seconds written as text,
+/// as the RFC 9557 time every other `occurred_at` holds: `Z`, since a Unix
+/// stamp names no clock. Text that is not a whole number of seconds is
+/// kept as written, and the render reports it.
+pub fn unix_seconds_as_rfc9557(written: &str) -> String {
+    written
+        .parse::<i64>()
+        .ok()
+        .and_then(|secs| secs.checked_mul(1000))
+        .and_then(datalib_time::IsoOffsetTimestamp::from_unix_millis)
+        .map_or_else(|| written.to_string(), |t| t.to_rfc9557_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unix_seconds_as_rfc9557;
+
+    /// A Maps photo's time is stored as RFC 9557 like every other
+    /// `occurred_at`, and the rung's SQL writes the same text.
+    #[test]
+    fn a_unix_time_is_written_as_rfc9557_with_no_clock() {
+        assert_eq!(
+            unix_seconds_as_rfc9557("1693526400"),
+            "2023-09-01T00:00:00Z"
+        );
+        assert_eq!(unix_seconds_as_rfc9557("soon"), "soon");
+    }
 }

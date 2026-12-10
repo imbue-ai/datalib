@@ -109,10 +109,13 @@ async fn a_message_the_filter_dropped_is_listed_again_after_the_upgrade() {
     );
 
     // A store that build left is at rung 4, with the `emails.blob_id`
-    // rung 13 drops.
+    // rung 13 drops and the listing names rung 16 changes.
     h.0.read(|db| async move {
         for sql in [
             test_sql!("ALTER TABLE emails ADD COLUMN blob_id TEXT NOT NULL DEFAULT ''"),
+            test_sql!("ALTER TABLE listed_messages RENAME COLUMN version TO stamp"),
+            test_sql!("ALTER TABLE messages_listings RENAME TO listed_whole"),
+            test_sql!("ALTER TABLE listed_whole RENAME COLUMN id TO scope"),
             test_sql!("UPDATE emails SET blob_id = payload ->> '$.blobId'"),
             test_sql!("UPDATE _datalib_meta SET value = '4' WHERE key = 'schema_version'"),
         ] {

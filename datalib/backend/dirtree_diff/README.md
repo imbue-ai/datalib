@@ -1,7 +1,7 @@
 # A move-aware diff viewer for two `file_inventory` directory scans
 
-`file_inventory` records one row per file (path, kind, size, blake3, in
-`files`) and one per directory (path, size, entry count, tree-hash, in
+`file_inventory` records one row per file (path, kind, size_bytes, blake3, in
+`files`) and one per directory (path, size_bytes, entry count, tree-hash, in
 `dirs`) into a doltlite store. This tool turns two such scans into
 a single self-contained HTML page: the two trees side by side, colour
 coded, with **moves reported as moves** rather than as a delete plus an
@@ -103,13 +103,13 @@ release):
 
 ```zsh
 datalib-doltlite -readonly -box "$db" "
-  SELECT count(*) AS missing, sum(size) AS bytes
+  SELECT count(*) AS missing, sum(size_bytes) AS bytes
     FROM dolt_at_files('older') AS o
    WHERE o.kind = 'file' AND o.id NOT LIKE '%.DS_Store'
      AND o.blake3 NOT IN (SELECT blake3 FROM dolt_at_files('newer'));"
 ```
 
-Swap the `SELECT` line for `SELECT o.id, o.size` to list the files
+Swap the `SELECT` line for `SELECT o.id, o.size_bytes` to list the files
 that are missing. Scans in one file are read by branch name, never as
 `main`; see file_inventory's
 [INGEST.md](../etl/providers/file_inventory/INGEST.md) §"Several roots in one

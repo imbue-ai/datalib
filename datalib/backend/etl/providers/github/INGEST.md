@@ -12,7 +12,7 @@ their conversation from `api.github.com` into one doltlite raw store,
 | `issue_comments` | `/repos/{repo}/issues/{n}/comments` |
 | `pr_reviews` | `/repos/{repo}/pulls/{n}/reviews` |
 | `pr_review_comments` | `/repos/{repo}/pulls/{n}/comments` |
-| `listed_change_requests` | every PR a search named, at the `updated_at` it gave |
+| `listed_change_requests` | every PR a search named, its `version` the `updated_at` it gave |
 | `coverage` | the stretch of `updated_at` each search scope has looked at |
 | `github_attachments` | each image uploaded to a PR's bodies, and its copy in `blobs.sqlite` |
 | `github_remote_media` | each image a PR's bodies load from another host |
@@ -47,8 +47,8 @@ Three facts are stored, and what to fetch is worked out from them each
 run ([`data_architecture_ingestion.md`](/docs/dev/data_architecture_ingestion.md#what-is-left-to-fetch-listed-minus-held)):
 
 - **Listed.** Every search result is a row of `listed_change_requests`:
-  the PR's key (`<owner>/<repo>#<n>`) and the `updated_at` the search
-  gave. A PR listed again keeps the newest stamp any search gave it. A
+  the PR's key (`<owner>/<repo>#<n>`) and, as its `version`, the
+  `updated_at` the search gave. A PR listed again keeps the newest stamp any search gave it. A
   row goes only when GitHub says the PR is gone.
 
   The search's `updated_at` is trusted to move whenever anything under

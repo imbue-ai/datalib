@@ -53,18 +53,18 @@ use serde::{Deserialize, Serialize};
 pub struct DatalibNode {
     /// Stable and globally unique. Must be deterministic from the source
     /// entity, so re-ingest is idempotent.
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub uuid: String,
     /// Which provider this row came from, and so which per-provider table
     /// holds its raw payload.
-    #[col(sql = "VARCHAR(32)")]
+    #[col(sql = "TEXT")]
     pub provider: String,
     /// Display label for the Kind column; drives the row-type filter and the
     /// icon. Not the same thing as `upstream_entity_kind`.
-    #[col(sql = "VARCHAR(64)", search)]
+    #[col(sql = "TEXT", search)]
     pub kind: String,
     /// Human-friendly provider name for the Source column.
-    #[col(sql = "VARCHAR(32)")]
+    #[col(sql = "TEXT")]
     pub source_label: String,
     /// When the thing this row describes came into being, as the source
     /// wrote it: ISO-8601 with explicit offset. A message's own stamp; for
@@ -85,8 +85,8 @@ pub struct DatalibNode {
     /// from it (a `Z` names none) — which is why it is not
     /// `created_at_utc` + `tz_offset` like the stamps we mint (AGENTS.md,
     /// "Timestamp convention").
-    #[col(sql = "VARCHAR(40)", search, sort_by = "created_at_utc")]
-    #[derived(name = "created_at_utc", sql = "VARCHAR(40)")]
+    #[col(sql = "TEXT", search, sort_by = "created_at_utc")]
+    #[derived(name = "created_at_utc", sql = "TEXT")]
     pub created_at: Option<String>,
     /// When the thing this row describes last changed, as the source wrote
     /// it. For a document row the latest moment in it — the last message
@@ -94,8 +94,8 @@ pub struct DatalibNode {
     /// an inner row, the edit stamp where the source keeps one, else null:
     /// null means "not known to have changed since `created_at`", never a
     /// copy of it. Same form and the same derived twin as `created_at`.
-    #[col(sql = "VARCHAR(40)", search, sort_by = "modified_at_utc")]
-    #[derived(name = "modified_at_utc", sql = "VARCHAR(40)")]
+    #[col(sql = "TEXT", search, sort_by = "modified_at_utc")]
+    #[derived(name = "modified_at_utc", sql = "TEXT")]
     pub modified_at: Option<String>,
     /// When the record was last active, as the source wrote it: what the
     /// grid's newest-first order sorts on and what `before:`/`after:`
@@ -104,8 +104,8 @@ pub struct DatalibNode {
     /// `touched_at` is its start, ahead of now for a meeting to come. Same
     /// form and derived twin as `created_at`; a null row is excluded by
     /// `before:`/`after:`.
-    #[col(sql = "VARCHAR(40)", search, sort_by = "touched_at_utc")]
-    #[derived(name = "touched_at_utc", sql = "VARCHAR(40)")]
+    #[col(sql = "TEXT", search, sort_by = "touched_at_utc")]
+    #[derived(name = "touched_at_utc", sql = "TEXT")]
     pub touched_at: Option<String>,
     /// True on the one row per rendered markdown document that *is* that
     /// document — the thread, the conversation, the PR, the page, the PDF
@@ -122,21 +122,21 @@ pub struct DatalibNode {
     /// wrote the row: a heading such as "Description" or a file's name, a
     /// count of reactors, a device. Searched through the search terms
     /// (`from:`, an `author` term), not by its own key.
-    #[col(sql = "VARCHAR(255)")]
+    #[col(sql = "TEXT")]
     pub author: Option<String>,
     /// The author as an identifier (`datalib_handle`: `email:…`, `tel:…`,
     /// `slack:T/U`) where the source has one; `author` stays the name it
     /// showed. What the grid's Author chip resolves to a contact; `from:`
     /// finds it through the search terms (a `from` term).
-    #[col(sql = "VARCHAR(255)")]
+    #[col(sql = "TEXT")]
     pub author_handle: Option<String>,
     /// A contact's first email address, as the source wrote it. Null on
     /// every row that is not a contact.
-    #[col(sql = "VARCHAR(255)")]
+    #[col(sql = "TEXT")]
     pub email: Option<String>,
     /// A contact's first phone number, as the source wrote it, with or
     /// without its country code. Null on every row that is not a contact.
-    #[col(sql = "VARCHAR(64)")]
+    #[col(sql = "TEXT")]
     pub phone: Option<String>,
     /// The row's own name, where it is a named thing: a document's title,
     /// a channel's or a folder's name on its node's row. Null on a row
@@ -149,7 +149,7 @@ pub struct DatalibNode {
     /// The container this row lives in, the uuid of a node's row: the chat,
     /// thread, page or session that holds it. Null where no container
     /// holds it. Its siblings are the rows with the same parent.
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub parent_uuid: Option<String>,
     /// How the row sorts among its parent's children: its
     /// `created_at_utc` where it has a time, upstream's own order where
@@ -159,17 +159,17 @@ pub struct DatalibNode {
     /// children is read past a `(sort_key, uuid)` row value, and a
     /// comparison with a null in it is never true, so the row would be
     /// on no page.
-    #[col(sql = "VARCHAR(40)")]
+    #[col(sql = "TEXT")]
     pub sort_key: String,
     /// The nearest node above it that is a place (a channel, a
     /// mailbox, a workspace): what a person browses or filters by.
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub place_uuid: Option<String>,
     /// Zero-based position among its document's items, in the order the
     /// rendered page shows them; unique within a document. Null on the
     /// document's own row and on an item the page shows inside another
     /// (a reaction, under its message).
-    #[col(sql = "INT")]
+    #[col(sql = "INTEGER")]
     pub message_index: Option<i64>,
     /// The start of the row's body as plain text on one line: what the grid's
     /// Contents column shows when there is no search term. Cut from the
@@ -180,18 +180,18 @@ pub struct DatalibNode {
     pub preview: String,
     /// blake3 of the whole body, hex. A change past the preview still
     /// changes the row, so a diff and doltlite's own dedup both see it.
-    #[col(sql = "VARCHAR(64)")]
+    #[col(sql = "TEXT")]
     pub body_hash_blake3: String,
     /// The id of the configured source the row is filed under: its
     /// group's directory under the data root, never the name a person gave
     /// it. Set when the row is written
     /// (`grid_index::apply_one`), not by a renderer; the `source:` filter
     /// compares it.
-    #[col(sql = "VARCHAR(96)", search = "source", alias = "source_id")]
+    #[col(sql = "TEXT", search = "source", alias = "source_id")]
     pub source_id: Option<String>,
     /// Canonical link back to the provider's own web UI. Null for providers
     /// with no stable public link.
-    #[col(sql = "VARCHAR(1024)")]
+    #[col(sql = "TEXT")]
     pub source_url: Option<String>,
     /// The key `uuid` was minted from: the upstream's own id for the
     /// record, verbatim, where it has one (a Slack `ts`, a Message-ID, a
@@ -209,7 +209,7 @@ pub struct DatalibNode {
     ///
     /// Searched as `id:`: whole and as written, or a uuid however it is
     /// written, through its `UpstreamId` search term.
-    #[col(sql = "VARCHAR(128)", search = "id")]
+    #[col(sql = "TEXT", search = "id")]
     pub upstream_id: Option<String>,
     /// What sort of upstream thing this row is, in the provider's own
     /// vocabulary (`conversation`, `message`, `thinking_block`, `pr`,
@@ -220,7 +220,7 @@ pub struct DatalibNode {
     /// label can be reworded freely. This cannot — the id depends on it, and
     /// without it a bare `12345` is ambiguous between a GitHub review and a
     /// review comment.
-    #[col(sql = "VARCHAR(32)")]
+    #[col(sql = "TEXT")]
     pub upstream_entity_kind: Option<String>,
     /// The account the record itself names, exactly as the upstream wrote
     /// it: a Slack `team_id`, a JMAP `account_id`. A component of the id,
@@ -229,7 +229,7 @@ pub struct DatalibNode {
     /// stored in the clear. NULL when the record names no account.
     ///
     /// This is data, and must not be prettified.
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub upstream_account: Option<String>,
     /// The document this node is read in: itself on a document's own
     /// row, the document on every row inside one, NULL on a node in no
@@ -240,7 +240,7 @@ pub struct DatalibNode {
     /// removes a document's rows by. A document's own rows must name it:
     /// the index refuses a document holding a row that does not
     /// (`grid_index::misfiled`).
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub document_uuid: Option<String>,
     /// How many bytes the thing this row describes occupies. A file's
     /// size on disk, a store's size, a chat message's body in UTF-8, a
@@ -250,7 +250,7 @@ pub struct DatalibNode {
     /// Which of those it is depends on `kind`, and the table in
     /// `docs/dev/datalib_nodes.md` says which. Never mix them under one
     /// kind: a store row measures the file, never a sum of its fields.
-    #[col(sql = "BIGINT", search)]
+    #[col(sql = "INTEGER", search)]
     pub byte_size: Option<i64>,
     /// How many things this row counts: rows in a table, files under a
     /// directory, messages in a conversation. 1 when the row is one of
@@ -261,13 +261,13 @@ pub struct DatalibNode {
     ///
     /// Deliberately unitless — what is being counted is `kind`'s job to
     /// say, not this column's.
-    #[col(sql = "BIGINT", search)]
+    #[col(sql = "INTEGER", search)]
     pub item_count: Option<i64>,
     /// How this row differs between the two commits its diff group
     /// compares — a `DiffStatus` spelling, bound as text. **NULL on
     /// every real source's row**; non-NULL is what marks a row as
     /// coming from a diff tree. See `docs/dev/datalib_nodes.md`.
-    #[col(sql = "VARCHAR(16)", search = "change")]
+    #[col(sql = "TEXT", search = "change")]
     pub diff_status: Option<String>,
     /// For a `modified` row: the names of the columns whose value
     /// differs between the two sides, sorted, joined with
@@ -294,7 +294,7 @@ pub struct DatalibNode {
     /// what the grid draws a thumbnail from. Which server hands out the
     /// bytes is decided when it is drawn, so moving them moves no row.
     /// Null on a row with no picture of its own.
-    #[col(sql = "VARCHAR(160)")]
+    #[col(sql = "TEXT")]
     pub image: Option<String>,
     /// The finest H3 cell holding where the thing the row describes was (a
     /// photo's GPS fix), as an integer: a cell at any resolution is a range
@@ -305,7 +305,7 @@ pub struct DatalibNode {
     pub h3: Option<i64>,
     /// The key that finds the node by its name, from its kind
     /// (`crate::kinds::NodeKey`): `channel`. Null for most.
-    #[col(sql = "VARCHAR(32)")]
+    #[col(sql = "TEXT")]
     pub search_key: Option<String>,
     /// A person browses or filters by the node.
     #[col(sql = "INTEGER DEFAULT 0")]

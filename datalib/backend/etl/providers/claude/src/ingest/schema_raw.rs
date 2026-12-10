@@ -9,7 +9,6 @@
 
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
-use datalib_etl::prune::OwnedBy;
 use datalib_etl_macros::{CasEdgeRow, WirePayloadRow};
 use datalib_sql::{sql, sql_id, Sql};
 
@@ -34,7 +33,6 @@ pub const DATA_TABLES: &[&str] = &[
     ATTACHMENTS,
     REMOTE_MEDIA,
     COWORK_SESSIONS,
-    COWORK_EVENTS,
 ];
 
 /// `users` — one row per Anthropic user UUID.
@@ -141,13 +139,6 @@ pub struct CoworkEventRow {
     pub sequence_num: Option<i64>,
 }
 
-/// A session's events, by the key `(session_id, id)`: SQLite names a
-/// table's key index `sqlite_autoindex_<table>_1`.
-pub const COWORK_EVENTS_OWNED_BY: OwnedBy<'static> = OwnedBy {
-    index: "sqlite_autoindex_cowork_events_1",
-    column: "session_id",
-};
-
 /// `claude_attachments` — a file a conversation or a Cowork task
 /// (`owner_id`) names by its `file_uuid` (`name`), written with its
 /// owner. An edge without bytes is what the attachment loop owes.
@@ -196,6 +187,27 @@ pub const LADDER: &[Migration] = &[
         version: 4,
         name: "the indexes no statement reads are dropped",
         apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
+    },
+    Migration {
+        version: 5,
+        name: "a project's docs listing is aged by its sidecar; cowork events keep no sidecar",
+        apply: |conn| Box::pin(dr::run_statements(conn, &RUNG_5)),
+    },
+];
+
+/// Rung 5. A project's docs listing is held by its
+/// `project_docs_listings_bookkeeping` row, whose `fetched_at_utc` is
+/// when it was last listed, so the sweep marker that said the same goes.
+/// A Cowork event comes inside its session's fetch, and its sidecar was
+/// never written.
+const RUNG_5: [dr::Statement; 2] = [
+    dr::Statement {
+        what: "deleting the project docs sweep markers",
+        sql: "DELETE FROM sync_scope_state WHERE scope LIKE 'claude:sweep:project\\_docs:%' ESCAPE '\\'",
+    },
+    dr::Statement {
+        what: "dropping cowork_events_bookkeeping",
+        sql: "DROP TABLE IF EXISTS cowork_events_bookkeeping",
     },
 ];
 
@@ -263,7 +275,7 @@ const COWORK_EVENTS_BY_SESSION: [dr::Statement; 6] = [
         what: "a cowork_events table keyed by session",
         sql: "CREATE TABLE cowork_events_by_session (
     id             TEXT NOT NULL,
-    payload        TEXT NULL,
+    payload        BLOB NULL,
     session_id     TEXT NOT NULL,
     sequence_num   INTEGER NULL,
     PRIMARY KEY (session_id, id)

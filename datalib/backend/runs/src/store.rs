@@ -395,30 +395,33 @@ async fn write_meta(pool: &SqlitePool) -> Result<(), sqlx::Error> {
 /// The rungs from an older version: the statements that bring a store at
 /// the version named to the next one, in place. Every rung is one
 /// transaction, under the open lock [`open_or_recreate`] holds.
-const UPGRADES: &[(i32, &[&str])] = &[
+const UPGRADES: &[(i32, Rung)] = &[
     (
         10,
-        &[
+        Rung::Statements(&[
             "ALTER TABLE processes ADD COLUMN applet VARCHAR(255)",
             "ALTER TABLE processes ADD COLUMN peak_rss_bytes BIGINT",
-        ],
+        ]),
     ),
     (
         11,
-        &[
+        Rung::Statements(&[
             "ALTER TABLE runs ADD COLUMN kind VARCHAR(16)",
             "ALTER TABLE runs ADD COLUMN reason TEXT",
-        ],
+        ]),
     ),
-    (12, &[PROCESSES_BY_RUN]),
-    (13, &[RUNS_BY_START]),
-    (14, &[METRICS_BY_NAME, METRIC_SAMPLES_BY_NAME]),
+    (12, Rung::Statements(&[PROCESSES_BY_RUN])),
+    (13, Rung::Statements(&[RUNS_BY_START])),
+    (
+        14,
+        Rung::Statements(&[METRICS_BY_NAME, METRIC_SAMPLES_BY_NAME]),
+    ),
     // Invocations replace runs. The run tables keep what they hold and get
     // no new rows; `log` and `processes` gain the column an invocation's
     // rows are found by, last, where a new store's DDL puts it too.
     (
         15,
-        &[
+        Rung::Statements(&[
             "ALTER TABLE log ADD COLUMN invocation_id VARCHAR(64)",
             "ALTER TABLE processes ADD COLUMN invocation_id VARCHAR(64)",
             app_schema::runs::invocations::DDL[0].1,
@@ -432,9 +435,12 @@ const UPGRADES: &[(i32, &[&str])] = &[
             REQUESTS_BY_REQUEST,
             INVOCATION_METRICS_BY_NAME,
             INVOCATION_SAMPLES_BY_NAME,
-        ],
+        ]),
     ),
-    (16, &[INVOCATION_SAMPLES_BY_TIME]),
+    (16, Rung::Statements(&[INVOCATION_SAMPLES_BY_TIME])),
+    // Every column in one of the four types SQLite stores, spelled as a
+    // new store's DDL spells it.
+    (17, Rung::CopyEveryTable),
 ];
 
 /// `true` when the file carries this build's schema, running the
@@ -446,8 +452,8 @@ async fn schema_matches(pool: &SqlitePool) -> Result<bool, sqlx::Error> {
         .query_scalar()
         .fetch_one(pool)
         .await?;
-    while let Some((_, statements)) = UPGRADES.iter().find(|(from, _)| *from == version) {
-        climb(pool, statements, version + 1).await?;
+    while let Some((_, rung)) = UPGRADES.iter().find(|(from, _)| *from == version) {
+        climb(pool, rung, version + 1).await?;
         version += 1;
     }
     if version == SCHEMA_VERSION {
@@ -467,14 +473,40 @@ async fn schema_matches(pool: &SqlitePool) -> Result<bool, sqlx::Error> {
     Ok(false)
 }
 
-async fn climb(pool: &SqlitePool, statements: &[&str], to: i32) -> Result<(), sqlx::Error> {
+/// What one rung of [`UPGRADES`] does.
+enum Rung {
+    Statements(&'static [&'static str]),
+    /// Copies every table into the shape this build's DDL declares and
+    /// creates its indexes again.
+    CopyEveryTable,
+}
+
+async fn climb(pool: &SqlitePool, rung: &Rung, to: i32) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
-    for statement in statements {
-        // Safe: every statement is a compile-time literal in `UPGRADES`.
-        Sql::dynamic(sql_id!("runs.migrate_run_upgrade"), *statement)
-            .query()
-            .execute(&mut *tx)
-            .await?;
+    match rung {
+        Rung::Statements(statements) => {
+            for statement in *statements {
+                // Safe: every statement is a compile-time literal in `UPGRADES`.
+                Sql::dynamic(sql_id!("runs.migrate_run_upgrade"), *statement)
+                    .query()
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+        Rung::CopyEveryTable => {
+            for (table, ddl) in app_schema::runs::tables() {
+                datalib_store_meta::retype::copy_into_declared(&mut tx, ddl, table)
+                    .await
+                    .map_err(|e| sqlx::Error::Protocol(format!("{e:#}")))?;
+            }
+            for index in INDEXES {
+                // Safe: every index is a compile-time literal in `INDEXES`.
+                Sql::dynamic(sql_id!("runs.migrate_recreate_index"), *index)
+                    .query()
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
     }
     // Safe: a compile-time integer, not input.
     Sql::dynamic(
@@ -2646,7 +2678,7 @@ async fn insert_sample(
 mod tests {
     use super::*;
 
-    use datalib_sql::test_sql;
+    use datalib_sql::{test_sql, test_sql_id};
     /// The run store's `-wal` stays within its size limit with no
     /// checkpoint of ours: the engine checkpoints as it goes. Under
     /// doltlite 0.51.3, which never did, a live root's `-wal` reached 4 GB
@@ -2850,6 +2882,59 @@ mod tests {
         assert_eq!(kept, ["kept"], "the reader sees the remade store");
         reader.close().await;
         writer.close().await;
+    }
+
+    /// A store an older build made, its columns declared `VARCHAR(n)`
+    /// and `BIGINT`, climbs to this build's types and keeps every row.
+    #[tokio::test]
+    async fn a_store_with_other_declared_types_is_copied_and_keeps_its_rows() {
+        let td = tempfile::tempdir().unwrap();
+        let path = td.path().join("runs.sqlite");
+        let old = open_or_create(&path).await.unwrap();
+        for (_, ddl) in app_schema::runs::tables() {
+            let older = ddl
+                .replace(" TEXT", " VARCHAR(64)")
+                .replace(" INTEGER,", " BIGINT,");
+            assert_ne!(older, ddl, "the older shape differs");
+            Sql::dynamic(test_sql_id!(), older)
+                .query()
+                .execute(&old)
+                .await
+                .unwrap();
+        }
+        test_sql!(
+            "INSERT INTO log (seq, process_id, attempt, ts_utc, level, msg) \
+             VALUES (7, 'p', 1, '2026-12-10T00:00:00Z', 'info', 'kept')"
+        )
+        .query()
+        .execute(&old)
+        .await
+        .unwrap();
+        test_sql!("PRAGMA user_version = 17")
+            .query()
+            .execute(&old)
+            .await
+            .unwrap();
+        old.close().await;
+
+        let pool = open_or_recreate(&path).await.expect("open the store");
+        let kept: Vec<(i64, String)> = test_sql!("SELECT seq, msg FROM log")
+            .query_as()
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(kept, [(7, "kept".to_string())]);
+        let other: Vec<String> = test_sql!(
+            "SELECT m.name || '.' || c.name || ' ' || c.type FROM sqlite_master m, \
+             pragma_table_info(m.name) c WHERE m.type = 'table' \
+             AND c.type NOT IN ('TEXT', 'INTEGER', 'REAL', 'BLOB')"
+        )
+        .query_scalar()
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert!(other.is_empty(), "{other:?}");
+        pool.close().await;
     }
 
     /// The bytes of a file that is not a database are kept as they

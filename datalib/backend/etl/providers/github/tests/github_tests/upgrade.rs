@@ -156,7 +156,7 @@ async fn a_store_from_before_the_listing_opens_holding_what_it_had() {
         "a PR fetched whole is held at the updated_at its record carries; a stale one is not"
     );
     let listed: Vec<(String, Option<String>)> =
-        test_sql!("SELECT id, updated_at FROM listed_change_requests ORDER BY id")
+        test_sql!("SELECT id, version FROM listed_change_requests ORDER BY id")
             .query_as()
             .fetch_all(pool)
             .await
