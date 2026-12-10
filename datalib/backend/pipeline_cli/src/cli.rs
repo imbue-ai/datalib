@@ -1,7 +1,3 @@
-//! `datalib-pipeline`'s command line, here rather than in the binary so
-//! that another binary's help can quote a `datalib-pipeline` command and
-//! test that it parses.
-
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 

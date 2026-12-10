@@ -178,16 +178,17 @@ went to crates both link, except one thing it now runs as a program:
 - the disk's free space and an applet's memory: `datalib_disk_space` and
   `datalib_process_memory`.
 
-`datalib-migrate-config` links none of the runner's crate either. Only
-`datalib-step` still does, for the free-disk check before it rewrites
-a store, `datalib-pipeline init`'s starter config, and a test of its
-help's `datalib-pipeline` examples.
+`datalib-migrate-config` and `datalib-step` link none of the runner's
+crate either, its tests included. `datalib-step`'s tests check its help's
+`datalib-pipeline` examples and its append against `datalib-pipeline`'s
+command line and `init`'s config, which are `datalib_pipeline_cli`
+(`datalib/backend/pipeline_cli/`).
 
 ### 7. Datalib's constants live in the runner's crate (done)
 
 `DIFF_GROUP_TYPE` and `TIME_SERIES_INDEX_GROUP` moved to
 `datalib/backend/http/src/step_program.rs`, and the app's starter config
-to `datalib/backend/http/src/starter.rs`; `datalib_dag::starter` now
+to `datalib/backend/http/src/starter.rs`; `datalib_pipeline_cli::starter` now
 holds only `datalib-pipeline init`'s, which has no steps.
 `RESERVED_APPLET_ID`, which the loader enforces on `[[applets]]` ids,
 moved with item 8 to `datalib_config`, and the server's copy of it,
