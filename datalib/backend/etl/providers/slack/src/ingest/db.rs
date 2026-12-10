@@ -1077,7 +1077,7 @@ impl RawDb {
     ) -> Result<Vec<(String, Listed)>> {
         let mut ts_of: HashMap<String, &str> = HashMap::new();
         for m in rows {
-            let message_uuid = slack_message_key(&m.team_id, &m.channel_id, &m.ts);
+            let message_key = slack_message_key(&m.team_id, &m.channel_id, &m.ts);
             let files = m.payload.get("files").and_then(Value::as_array);
             for file_id in files
                 .into_iter()
@@ -1085,7 +1085,7 @@ impl RawDb {
                 .filter_map(super::api::served_file_id)
             {
                 ts_of.insert(
-                    SlackAttachmentRow::pk_recipe(&message_uuid, file_id),
+                    SlackAttachmentRow::pk_recipe(&message_key, file_id),
                     m.ts.as_str(),
                 );
             }
@@ -1136,10 +1136,10 @@ impl RawDb {
         .await
         .context("read the file objects of a batch")?;
         rows.into_iter()
-            .map(|(key, message_uuid, file)| {
+            .map(|(key, message_key, file)| {
                 Ok(OwedFile {
                     key,
-                    message_uuid,
+                    message_key,
                     file: serde_json::from_str(&file)?,
                 })
             })
@@ -1203,7 +1203,7 @@ pub struct Thread {
 pub struct OwedFile {
     /// The edge's key.
     pub key: String,
-    pub message_uuid: String,
+    pub message_key: String,
     pub file: Value,
 }
 
@@ -1332,14 +1332,14 @@ async fn write_messages(
     read_marks::write(tx, &marks).await?;
     list_authors(tx, page).await?;
     for p in page {
-        let message_uuid = &p.row.id_and_payload.id;
+        let message_key = &p.row.id_and_payload.id;
         let files = p.payload.get("files").and_then(Value::as_array);
         for file_id in files
             .into_iter()
             .flatten()
             .filter_map(super::api::served_file_id)
         {
-            let id = SlackAttachmentRow::pk_recipe(message_uuid, file_id);
+            let id = SlackAttachmentRow::pk_recipe(message_key, file_id);
             sql!(
                 "slack.insert_attachment_edge",
                 "INSERT INTO slack_attachments (id, owner_id, name) VALUES (?, ?, ?) \
@@ -1347,7 +1347,7 @@ async fn write_messages(
             )
             .query()
             .bind(&id)
-            .bind(message_uuid)
+            .bind(message_key)
             .bind(file_id)
             .execute(&mut **tx)
             .await
@@ -2113,7 +2113,7 @@ mod tests {
             objects,
             [OwedFile {
                 key: "T1#C1#1.0#F1".into(),
-                message_uuid: "T1#C1#1.0".into(),
+                message_key: "T1#C1#1.0".into(),
                 file: log,
             }]
         );

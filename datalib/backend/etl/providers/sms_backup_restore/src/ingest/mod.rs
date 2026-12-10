@@ -370,7 +370,8 @@ async fn prune_unseen(
 type Read = (String, Option<bool>);
 
 /// The marks to write, and the ids whose marks to delete
-/// (`read_marks::delete`). A message is in several
+/// (`read_marks::delete`). A message the person sent has no mark, as in
+/// every other source: its read flag is `None`. A message is in several
 /// backups; the file read last has the last word, as it does on the
 /// message's row.
 fn last_word_on_each(reads: &[Read]) -> (Vec<ReadMarkRow>, Vec<String>) {
@@ -417,7 +418,7 @@ fn ingest_sms(s: &SmsRecord, rows: &mut Vec<SmsMessageRow>, reads: &mut Vec<Read
         "contact_name": s.contact_name,
         "attachments": Vec::<String>::new(),
     });
-    reads.push((id.clone(), s.read));
+    reads.push((id.clone(), s.read.filter(|_| !is_me)));
     rows.push(SmsMessageRow {
         id_and_payload: WirePayload {
             id,
@@ -501,7 +502,7 @@ fn ingest_mms(
             .map(|a| json!({"address": a.address, "type": a.type_}))
             .collect::<Vec<_>>(),
     });
-    reads.push((id.clone(), m.read));
+    reads.push((id.clone(), m.read.filter(|_| !is_me)));
     rows.push(SmsMessageRow {
         id_and_payload: WirePayload {
             id,

@@ -668,7 +668,9 @@ records to the top, before its owner's ladder, each rung committed as
 none of those tables: it never climbs the shared ladder and records 0. A rung checks the shape it changes,
 since a store may not hold the table; a new store is created at the
 top. Its first rung renamed `problems.last_seen_at_utc` to
-`changed_at_utc`. The test is the owner ladder's shape, once per kind
+`changed_at_utc`; its sixth gave `read_marks` the CHECK that a mark is
+`read_through` or `read`, by copying the table
+(`copy_into_declared`). The test is the owner ladder's shape, once per kind
 of store (`the_shared_ladder_carries_problems_across_its_rename`).
 
 **A rung that moves a record** to another table or key moves its

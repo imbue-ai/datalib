@@ -103,7 +103,19 @@ pub const LADDER: &[Migration] = &[
             })
         },
     },
+    Migration {
+        version: 4,
+        name: "a message the person sent has no read mark",
+        apply: |conn| Box::pin(dr::run_statements(conn, &NO_MARK_ON_SENT)),
+    },
 ];
+
+/// Rung 4.
+const NO_MARK_ON_SENT: [dr::Statement; 1] = [dr::Statement {
+    what: "deleting the read marks of sent messages",
+    sql: "DELETE FROM read_marks \
+          WHERE id IN (SELECT id FROM sms_messages WHERE box_kind = 'sent')",
+}];
 
 /// The store holds what the backups hold and nothing more, so the next
 /// sync reading every file writes each message under its new id and

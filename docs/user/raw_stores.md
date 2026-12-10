@@ -241,7 +241,7 @@ Lightroom's are; and File inventory's `files` and `dirs`.
 | `last_error` | what the last failed try said |
 | `volatile_payload` | the payload fields that change on every read (JSONB), named per source below |
 | `tz_offset` | the offset the writer's clock was in, for the two stamps |
-| `held_version` | the version of the record its stored content satisfies, where the download tracks one (a Gmail history id, a Slack thread's newest reply, a CalDAV etag) |
+| `held_version` | the version of the record its stored content satisfies, where the download tracks one (a Gmail history id, a Slack thread's newest reply, a CalDAV etag). It is upstream's own text for that version, kept as upstream wrote it: Datalib only compares it for equality with what a listing says now and never parses it, so its form is each source's own (a time with `Z` or `+00:00`, epoch seconds, an etag, Slack's `<latest_reply>/<reply_count>`), and each source's section below says which |
 
 ### `problems`
 
@@ -7122,8 +7122,9 @@ message to its bytes in `blobs.sqlite`.
 
 ### `read_marks`
 
-Whether the backup says a message was read, one row per message it says
-anything about.
+Whether the backup says a message someone else sent was read, one row
+per such message it says anything about. A message the account sent has
+no mark.
 
 | column | what it holds |
 |---|---|

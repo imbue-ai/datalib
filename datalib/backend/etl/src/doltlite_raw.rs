@@ -367,7 +367,39 @@ pub const SHARED_LADDER: &[Migration] = &[
         name: "every blob edge table names its owner owner_id and its file name",
         apply: |conn| Box::pin(name_edge_columns(conn)),
     },
+    Migration {
+        version: 6,
+        name: "a read mark is read_through or read, never both and never neither",
+        apply: |conn| Box::pin(one_kind_of_read_mark(conn)),
+    },
 ];
+
+/// Rung 6. A row breaking the rule is read the way `ReadMarkRow::mark`
+/// reads it: `read_through` wins, and a row with neither says nothing.
+const READ_MARKS_OF_ONE_KIND: [Statement; 2] = [
+    Statement {
+        what: "deleting the read marks that say nothing",
+        sql: "DELETE FROM read_marks WHERE read_through IS NULL AND read IS NULL",
+    },
+    Statement {
+        what: "keeping read_through where a mark had both",
+        sql:
+            "UPDATE read_marks SET read = NULL WHERE read_through IS NOT NULL AND read IS NOT NULL",
+    },
+];
+
+async fn one_kind_of_read_mark(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    if !table_exists(&mut *conn, crate::read_marks::TABLE).await? {
+        return Ok(());
+    }
+    run_statements(&mut *conn, &READ_MARKS_OF_ONE_KIND).await?;
+    copy_into_declared(
+        conn,
+        &crate::read_marks::ReadMarkRow::ddl(),
+        crate::read_marks::TABLE,
+    )
+    .await
+}
 
 /// Rung 4. A problem about one record was keyed `<table>:<id>` by a
 /// fetch attempt, `record:<table>:<id>` by a run's report, and
@@ -6326,6 +6358,58 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(kept, "fit", "a table with no hash check is no edge");
+        pool.close().await;
+    }
+
+    /// Shared rung 6: a store's `read_marks` takes the CHECK that a mark
+    /// is `read_through` or `read`. A mark with both keeps
+    /// `read_through`, one with neither goes, and the rest are kept.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_shared_ladder_gives_read_marks_one_kind_of_mark() {
+        let declared = crate::read_marks::ReadMarkRow::ddl();
+        assert!(declared.contains("CHECK ((read_through IS NULL) <> (read IS NULL))"));
+        let old = "CREATE TABLE IF NOT EXISTS read_marks (id TEXT PRIMARY KEY, \
+                   read_through TEXT, read INTEGER, muted INTEGER)";
+        let d = tempdir().unwrap();
+        let p = d.path().join("raw.doltlite_db");
+        {
+            let pool = open(&p, &[old]).await.unwrap();
+            for row in [
+                test_sql!("INSERT INTO read_marks VALUES ('through', '5.0', NULL, NULL)"),
+                test_sql!("INSERT INTO read_marks VALUES ('read', NULL, 1, 0)"),
+                test_sql!("INSERT INTO read_marks VALUES ('neither', NULL, NULL, 1)"),
+                test_sql!("INSERT INTO read_marks VALUES ('both', '7.0', 0, NULL)"),
+                test_sql!(
+                    "UPDATE _datalib_meta SET value = '5' WHERE key = 'shared_schema_version'"
+                ),
+            ] {
+                row.query().execute(&pool).await.unwrap();
+            }
+            commit_run(&pool, "rows").await.unwrap();
+            pool.close().await;
+        }
+
+        let pool = open(&p, &[declared.as_str()]).await.unwrap();
+        type Mark = (String, Option<String>, Option<i64>, Option<i64>);
+        let rows: Vec<Mark> =
+            test_sql!("SELECT id, read_through, read, muted FROM read_marks ORDER BY id")
+                .query_as()
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            rows,
+            [
+                ("both".into(), Some("7.0".into()), None, None),
+                ("read".into(), None, Some(1), Some(0)),
+                ("through".into(), Some("5.0".into()), None, None),
+            ]
+        );
+        let refused = test_sql!("INSERT INTO read_marks VALUES ('neither', NULL, NULL, 1)")
+            .query()
+            .execute(&pool)
+            .await;
+        assert!(refused.is_err(), "the CHECK holds: {refused:?}");
         pool.close().await;
     }
 

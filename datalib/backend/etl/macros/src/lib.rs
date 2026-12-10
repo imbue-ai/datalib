@@ -464,13 +464,20 @@ struct IndexSpec {
     only_filled: bool,
 }
 
-fn parse_raw_table_attrs(
-    attrs: &[Attribute],
-    struct_name: &Ident,
-) -> syn::Result<(String, Option<String>, Vec<IndexSpec>)> {
+/// What `#[raw_table(...)]` says of a table.
+struct RawTableAttrs {
+    table: String,
+    primary_key: Option<String>,
+    indexes: Vec<IndexSpec>,
+    /// Each `check = "…"`: a condition every row meets, as a table CHECK.
+    checks: Vec<LitStr>,
+}
+
+fn parse_raw_table_attrs(attrs: &[Attribute], struct_name: &Ident) -> syn::Result<RawTableAttrs> {
     let mut table: Option<String> = None;
     let mut primary_key: Option<String> = None;
     let mut indexes: Vec<IndexSpec> = Vec::new();
+    let mut checks: Vec<LitStr> = Vec::new();
     let mut saw_attr = false;
     for attr in attrs {
         if !attr.path().is_ident("raw_table") {
@@ -488,9 +495,13 @@ fn parse_raw_table_attrs(
                 let lit: LitStr = meta.value()?.parse()?;
                 indexes.push(parse_index_spec(&lit)?);
                 Ok(())
+            } else if meta.path.is_ident("check") {
+                checks.push(meta.value()?.parse()?);
+                Ok(())
             } else {
                 Err(meta.error(
-                    "unknown #[raw_table(...)] key; supported keys: `table`, `primary_key`, `index`",
+                    "unknown #[raw_table(...)] key; supported keys: `table`, `primary_key`, \
+                     `index`, `check`",
                 ))
             }
         })?;
@@ -504,7 +515,12 @@ fn parse_raw_table_attrs(
     let table = table.ok_or_else(|| {
         syn::Error::new_spanned(struct_name, "#[raw_table(table = \"...\")] is required")
     })?;
-    Ok((table, primary_key, indexes))
+    Ok(RawTableAttrs {
+        table,
+        primary_key,
+        indexes,
+        checks,
+    })
 }
 
 fn parse_index_spec(lit: &LitStr) -> syn::Result<IndexSpec> {
@@ -536,7 +552,12 @@ fn parse_index_spec(lit: &LitStr) -> syn::Result<IndexSpec> {
 
 fn expand_raw_table(input: DeriveInput) -> syn::Result<TokenStream2> {
     let struct_name = input.ident.clone();
-    let (table, pk_attr, indexes) = parse_raw_table_attrs(&input.attrs, &struct_name)?;
+    let RawTableAttrs {
+        table,
+        primary_key: pk_attr,
+        indexes,
+        checks,
+    } = parse_raw_table_attrs(&input.attrs, &struct_name)?;
     let fields = collect_named_fields(&input)?;
 
     // Index DDLs are mode-independent — they only reference column
@@ -574,6 +595,13 @@ fn expand_raw_table(input: DeriveInput) -> syn::Result<TokenStream2> {
 
     let table_lit = LitStr::new(&table, proc_macro2::Span::call_site());
 
+    if let (Some(_), Some(check)) = (wire_ident, checks.first()) {
+        return Err(syn::Error::new_spanned(
+            check,
+            "`check` is for a table with no payload; a payload table's DDL is \
+             `wire_payload_table_ddl`'s",
+        ));
+    }
     let (ddl_tokens, bulk_impl) = if let Some(wp) = wire_ident {
         // ── Payload mode ────────────────────────────────────────────
         if let Some(pk) = &pk_attr {
@@ -670,7 +698,11 @@ fn expand_raw_table(input: DeriveInput) -> syn::Result<TokenStream2> {
             })
             .collect::<Vec<_>>()
             .join(",\n    ");
-        let ddl_string = format!("CREATE TABLE IF NOT EXISTS {table} (\n    {body}\n)");
+        let checks: String = checks
+            .iter()
+            .map(|c| format!(",\n    CHECK ({})", c.value()))
+            .collect();
+        let ddl_string = format!("CREATE TABLE IF NOT EXISTS {table} (\n    {body}{checks}\n)");
         let ddl_lit = LitStr::new(&ddl_string, proc_macro2::Span::call_site());
 
         let pk_ident = pk_field.ident.as_ref().expect("named field");
