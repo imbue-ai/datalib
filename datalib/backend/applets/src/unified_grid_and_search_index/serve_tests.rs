@@ -123,6 +123,25 @@ fn exchange(socket: &Socket, request: &str) -> (String, serde_json::Value) {
     )
 }
 
+fn get_bytes(socket: &Socket, path: &str) -> (String, Vec<u8>) {
+    let mut conn = UnixStream::connect(&socket.path).expect("connect");
+    let request = format!(
+        "GET {path} HTTP/1.1\r\nHost: applet\r\n{}: {SECRET}\r\nConnection: close\r\n\r\n",
+        crate::gate::SECRET_HEADER
+    );
+    conn.write_all(request.as_bytes()).expect("send");
+    let mut response = Vec::new();
+    conn.read_to_end(&mut response).expect("read");
+    let split = response
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("a head and a body");
+    (
+        String::from_utf8(response[..split].to_vec()).expect("a text head"),
+        response[split + 4..].to_vec(),
+    )
+}
+
 fn status_of(head: &str) -> u16 {
     head[9..12].parse().expect("a status code")
 }
@@ -1294,12 +1313,12 @@ fn a_node_with_no_name_is_called_by_its_text_alone_too() {
     child.kill().ok();
 }
 
-/// The places map's counts over the TNG fixture's located photos, three in
+/// The places map's tiles over the TNG fixture's located photos, three in
 /// San Francisco and one in France: every cell's count is what a search
-/// for `place:<cell>` finds, at the world's view and at a city's, and a
-/// box over the city reads only the rows near it.
+/// for `place:<cell>` finds, the world's one tile labels all four, a city
+/// tile only its three, and `bbox:` over the city finds those three.
 #[test]
-fn a_cells_count_is_what_its_place_search_finds() {
+fn a_tiles_counts_are_what_their_place_searches_find() {
     let root = tempfile::tempdir().unwrap();
     datalib_search_fixture::copy_grid_index(root.path());
     let socket = Socket::new();
@@ -1310,62 +1329,57 @@ fn a_cells_count_is_what_its_place_search_finds() {
         .spawn()
         .expect("start the applet");
     wait_until_ready(&mut child);
-    let cells = |bbox: &str| -> serde_json::Value {
-        let [w, s, e, n]: [&str; 4] = bbox.split(',').collect::<Vec<_>>().try_into().unwrap();
-        let (status, body) = get(
-            &socket,
-            &format!("/cells?q=&west={w}&south={s}&east={e}&north={n}"),
-            Some(SECRET),
-        );
-        assert_eq!(status, 200, "{bbox}: {body}");
-        assert!(body.get("errors").is_none(), "{bbox}: {body}");
-        body
-    };
-    let found = |q: &str| -> u64 {
+    let found = |q: &str| -> i64 {
         let (status, body) = get(
             &socket,
             &format!("/search?q={}&limit=1", percent_encoded(q)),
             Some(SECRET),
         );
         assert_eq!(status, 200, "{q}: {body}");
-        body["total"].as_u64().unwrap()
+        body["total"].as_i64().unwrap()
     };
-    let counts = |body: &serde_json::Value| -> Vec<(String, u64)> {
-        body["cells"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|c| {
-                (
-                    c["cell"].as_str().unwrap().to_string(),
-                    c["count"].as_u64().unwrap(),
-                )
-            })
-            .collect()
+    let labels = |tile: datalib_h3_tiles::TileId, q: &str| -> Vec<(String, i64)> {
+        let path = format!(
+            "/cells/{}/{}/{}?q={}",
+            tile.z,
+            tile.x,
+            tile.y,
+            percent_encoded(q)
+        );
+        let (head, body) = get_bytes(&socket, &path);
+        assert_eq!(
+            status_of(&head),
+            200,
+            "{path}: {}",
+            String::from_utf8_lossy(&body)
+        );
+        datalib_h3_tiles::read_layer(&body, datalib_h3_tiles::LABELS_LAYER).expect("a tile")
     };
 
-    let world = cells("-180,-85,180,85");
-    assert_eq!(world["resolution"], 0, "{world}");
-    assert_eq!(world["total"], 4, "{world}");
-    let mut by_count: Vec<u64> = counts(&world).iter().map(|(_, n)| *n).collect();
-    by_count.sort();
-    assert_eq!(by_count, [1, 3], "{world}");
-    for (cell, n) in counts(&world) {
+    let world = datalib_h3_tiles::TileId::new(0, 0, 0).unwrap();
+    let mut counts: Vec<i64> = labels(world, "").iter().map(|(_, n)| *n).collect();
+    counts.sort();
+    assert_eq!(counts, [1, 3]);
+    for (cell, n) in labels(world, "") {
         assert_eq!(found(&format!("place:{cell}")), n, "{cell}");
     }
 
-    let bay = "-122.6,37.6,-122.3,37.9";
-    let city = cells(bay);
-    assert!(city["resolution"].as_u64().unwrap() >= 6, "{city}");
-    assert_eq!(city["total"], 3, "{city}");
-    assert_ne!(
-        city["covered"][0], -540.0,
-        "a city's answer reads a box, not the globe"
+    let city = datalib_h3_tiles::TileId::containing(37.79, -122.40, 12).unwrap();
+    let in_city = labels(city, "");
+    assert_eq!(
+        in_city.iter().map(|(_, n)| n).sum::<i64>(),
+        3,
+        "{in_city:?}"
     );
-    for (cell, n) in counts(&city) {
-        assert_eq!(found(&format!("place:{cell}")), n, "{cell}");
+    for (cell, n) in &in_city {
+        assert_eq!(found(&format!("place:{cell}")), *n, "{cell}");
     }
-    assert_eq!(found(&format!("bbox:{bay}")), 3);
+    assert!(labels(city, "kind:Email").is_empty());
+
+    assert_eq!(found("bbox:-122.6,37.6,-122.3,37.9"), 3);
+
+    let (bad, _) = get_bytes(&socket, "/cells/1/2/0?q=");
+    assert_eq!(status_of(&bad), 400);
     child.kill().ok();
 }
 

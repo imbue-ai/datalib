@@ -1,0 +1,35 @@
+load("@protobuf//bazel:proto_library.bzl", "proto_library")
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("@rules_rust_prost//:defs.bzl", "rust_prost_library")
+
+proto_library(
+    name = "vector_tile_proto",
+    srcs = ["proto/vector_tile.proto"],
+    strip_import_prefix = "/datalib/backend/h3_tiles/proto",
+)
+
+rust_prost_library(
+    name = "vector_tile_rust_proto",
+    proto = ":vector_tile_proto",
+    visibility = ["//visibility:private"],
+)
+
+rust_library(
+    name = "datalib_h3_tiles",
+    srcs = ["src/lib.rs"],
+    crate_name = "datalib_h3_tiles",
+    edition = "2021",
+    visibility = ["//datalib:__subpackages__"],
+    deps = [
+        ":vector_tile_rust_proto",
+        "//datalib/backend/h3:datalib_h3",
+        "@datalib_crates//:prost",
+    ],
+)
+
+rust_test(
+    name = "datalib_h3_tiles_unittests",
+    size = "small",
+    crate = ":datalib_h3_tiles",
+    edition = "2021",
+)

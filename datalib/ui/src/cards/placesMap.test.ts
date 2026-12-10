@@ -1,69 +1,42 @@
 import { describe, expect, it } from "vitest";
-import type { CellsResponse } from "@/api";
 import {
   bboxTerm,
-  boxAreaKm2,
-  coarserPart,
+  boundsOf,
+  cellsTileUrl,
   decodeLine,
   decodeState,
   encodeState,
   isDarkColor,
-  project,
-  stillAnswers,
-  tilesInView,
-  toWorld,
-  toLngLat,
-  toScreen,
-  unproject,
-  viewBox,
-  worldCopies,
-  zoomAt,
+  outlinesGeoJson,
+  shortCount,
   type Outlines,
 } from "./placesMap";
 import outlinesText from "./basemap/natural_earth.json?raw";
 
 describe("places map", () => {
-  it("projects and back", () => {
-    const [x, y] = project(-122.4783, 37.8199, 11);
-    const [lng, lat] = unproject(x, y, 11);
-    expect(lng).toBeCloseTo(-122.4783, 9);
-    expect(lat).toBeCloseTo(37.8199, 9);
+  /// MapLibre fills in `{z}/{x}/{y}` itself, so they stay as written while
+  /// the search is escaped.
+  it("asks the applet for a search's cell tiles", () => {
+    expect(cellsTileUrl("http://localhost:1", "kind:Photo a&b", 0)).toBe(
+      "http://localhost:1/applet/unified_grid_and_search_index/cells/{z}/{x}/{y}?q=kind%3APhoto+a%26b",
+    );
+    expect(cellsTileUrl("http://h", "", -2)).toMatch(/\/cells\/\{z\}\/\{x\}\/\{y\}\?q=&detail=-2$/);
   });
 
-  /// Zooming at the pointer keeps the place under it where it was.
-  it("zooms about the pointer", () => {
-    const v = { lng: 2.35, lat: 48.86, zoom: 10 };
-    const [lng, lat] = toLngLat(v, 800, 600, 600, 150);
-    const z = zoomAt(v, 800, 600, 600, 150, 1.7);
-    const [sx, sy] = toScreen(z, 800, 600, lng, lat);
-    expect(sx).toBeCloseTo(600, 6);
-    expect(sy).toBeCloseTo(150, 6);
-    expect(z.zoom).toBeCloseTo(11.7);
-  });
-
-  /// The cells in hand answer a pan inside what they covered at the same
-  /// resolution, and nothing past it.
-  it("reuses an answer only while it covers the view", () => {
-    const v = { lng: 2.35, lat: 48.86, zoom: 11 };
-    const box = viewBox(v, 800, 600);
-    const area = boxAreaKm2(box);
-    const dx = box.east - box.west;
-    const dy = box.north - box.south;
-    const answer: CellsResponse = {
-      resolution: 8,
-      covered: [box.west - dx / 2, box.south - dy / 2, box.east + dx / 2, box.north + dy / 2],
-      holds_km2: [area / 2, area * 2],
-      cells: [],
-      total: 0,
-      ranked: false,
-    };
-    expect(stillAnswers(answer, box)).toBe(true);
-    expect(stillAnswers(answer, viewBox({ ...v, lng: v.lng + dx / 3 }, 800, 600))).toBe(true);
-    expect(stillAnswers(answer, viewBox({ ...v, lng: v.lng + dx }, 800, 600))).toBe(false);
-    expect(stillAnswers(answer, viewBox({ ...v, zoom: 9 }, 800, 600))).toBe(false);
-    // A covered box one turn of the globe over answers the same place.
-    const turned = { ...answer, covered: answer.covered.map((c, i) => (i % 2 ? c : c + 360)) };
-    expect(stillAnswers(turned as CellsResponse, box)).toBe(true);
+  it("fits points the short way round the globe", () => {
+    expect(boundsOf([])).toBeNull();
+    expect(
+      boundsOf([
+        [-122.4, 37.8],
+        [2.3, 48.9],
+      ]),
+    ).toEqual({ west: -122.4, south: 37.8, east: 2.3, north: 48.9 });
+    // Fiji either side of the antimeridian: 4 degrees wide, not 356.
+    const fiji = boundsOf([
+      [178, -18],
+      [-178, -17],
+    ])!;
+    expect([fiji.west, fiji.east]).toEqual([178, 182]);
   });
 
   it("writes a box as GeoJSON orders it", () => {
@@ -83,45 +56,12 @@ describe("places map", () => {
     expect(decodeState("detail=9").detail).toBe(3);
   });
 
-  /// The tiles laid out cover the whole screen, each where the projection
-  /// puts its corner, and wrap across the antimeridian.
-  it("lays tiles over the screen where the projection puts them", () => {
-    const v = { lng: 179.9, lat: 0, zoom: 3.4 };
-    const tiles = tilesInView(v, 800, 600);
-    expect(tiles.every((t) => t.z === 3)).toBe(true);
-    for (const [x, y] of [
-      [0, 0],
-      [799, 599],
-      [400, 300],
-    ]) {
-      expect(
-        tiles.some((t) => x >= t.sx && x < t.sx + t.size && y >= t.sy && y < t.sy + t.size),
-      ).toBe(true);
-    }
-    for (const t of tiles) {
-      expect(t.x).toBeGreaterThanOrEqual(0);
-      expect(t.x).toBeLessThan(8);
-      // A tile's top-left corner is where its west edge and north edge are.
-      const west = (t.x / 8) * 360 - 180;
-      const [, north] = unproject(0, t.y * 256, 3);
-      const [sx, sy] = toScreen(v, 800, 600, west, north);
-      const off = (((sx - t.sx) % (256 * 2 ** 3.4)) + 256 * 2 ** 3.4) % (256 * 2 ** 3.4);
-      expect(Math.min(off, 256 * 2 ** 3.4 - off)).toBeCloseTo(0, 6);
-      expect(sy).toBeCloseTo(t.sy, 6);
-    }
-    expect(tilesInView({ lng: 0, lat: 0, zoom: 3.4 }, 800, 600, 2)[0].z).toBe(4);
-    expect(tilesInView({ lng: 0, lat: 0, zoom: 21 }, 800, 600)[0].z).toBe(19);
-  });
-
-  it("finds a finer tile's square in a coarser one", () => {
-    expect(coarserPart({ z: 5, x: 13, y: 6 }, 2)).toEqual({
-      z: 3,
-      x: 3,
-      y: 1,
-      px: 64,
-      py: 128,
-      part: 64,
-    });
+  it("labels a count shortly", () => {
+    expect([shortCount(7), shortCount(12_345), shortCount(2_500_000)]).toEqual([
+      "7",
+      "12k",
+      "2.5M",
+    ]);
   });
 
   it("tells a dark background from a light one", () => {
@@ -140,27 +80,28 @@ describe("places map", () => {
     ]);
   });
 
-  /// The outlines the card ships decode to places on the globe, and the
-  /// 1:50m land holds about as much as Natural Earth's own count.
+  /// The outlines the card ships decode to places on the globe, as closed
+  /// rings for land and lakes and as lines for borders, and the 1:50m land
+  /// holds about as much as Natural Earth's own count.
   it("ships outlines that land on the globe", () => {
     const o = JSON.parse(outlinesText) as Outlines;
-    for (const [name, lines] of Object.entries(o.layers)) {
-      expect(lines.length, name).toBeGreaterThan(100);
-      for (const enc of lines) {
-        for (const [lng, lat] of decodeLine(enc, o.scale)) {
-          expect(Math.abs(lng) <= 180 && Math.abs(lat) <= 90, `${name}: ${lng},${lat}`).toBe(true);
+    const g = outlinesGeoJson(o);
+    const byLayer = (l: string) => g.features.filter((f) => f.properties.layer === l);
+    for (const name of Object.keys(o.layers))
+      expect(byLayer(name).length, name).toBeGreaterThan(100);
+    let land50 = 0;
+    for (const f of g.features) {
+      const rings =
+        f.geometry.type === "Polygon" ? f.geometry.coordinates : [f.geometry.coordinates];
+      for (const ring of rings) {
+        if (f.geometry.type === "Polygon") expect(ring[0]).toEqual(ring[ring.length - 1]);
+        for (const [lng, lat] of ring) {
+          expect(Math.abs(lng) <= 180 && Math.abs(lat) <= 90).toBe(true);
         }
+        if (f.properties.layer === "land50") land50 += ring.length;
       }
     }
-    const world = toWorld(o);
-    const points = world.land50.reduce((n, l) => n + l.xy.length / 2, 0);
-    expect(points).toBeGreaterThan(50_000);
-    expect(world.land50.every((l) => l.minX >= 0 && l.maxX <= 256)).toBe(true);
-  });
-
-  it("draws as many copies of the world as the map shows", () => {
-    expect(worldCopies({ lng: 0, lat: 0, zoom: 3 }, 800)).toEqual([0]);
-    expect(worldCopies({ lng: 179, lat: 0, zoom: 3 }, 800)).toEqual([0, 256]);
-    expect(worldCopies({ lng: 0, lat: 0, zoom: 0 }, 800)).toEqual([-512, -256, 0, 256, 512]);
+    expect(byLayer("borders50").every((f) => f.geometry.type === "LineString")).toBe(true);
+    expect(land50).toBeGreaterThan(50_000);
   });
 });

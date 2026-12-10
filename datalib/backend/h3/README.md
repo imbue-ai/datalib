@@ -70,9 +70,9 @@ like everything else here: `box_ranges` picks the resolution at which
 about 150 cells fit in the box, locates a lattice of points spaced at
 half a cell's edge over it, widens what it found by one ring, and
 merges the cells' ranges. It holds every row in the box and some in a
-thin rim outside it. The places map's counts read the same way: the
-cells two resolutions coarser than the ones it counts, over the screen
-and a margin around it (`cover`).
+thin rim outside it. The places map reads one map tile at a time the
+same way, with `cover` over the tile
+(`datalib/backend/h3_tiles/README.md`).
 
 ## The facts
 

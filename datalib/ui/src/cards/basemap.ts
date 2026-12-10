@@ -7,15 +7,15 @@
 import { ref } from "vue";
 import { fetchBasemap, putBasemap } from "@/api";
 import outlinesUrl from "./basemap/natural_earth.json?url";
-import { toWorld, type Outlines, type WorldOutlines } from "./placesMap";
+import { outlinesGeoJson, type Outlines, type OutlinesGeoJson } from "./placesMap";
 
-let outlines: Promise<WorldOutlines> | null = null;
+let outlines: Promise<OutlinesGeoJson> | null = null;
 
-export function loadOutlines(): Promise<WorldOutlines> {
+export function loadOutlinesGeoJson(): Promise<OutlinesGeoJson> {
   outlines ??= fetch(outlinesUrl)
     .then(async (r) => {
       if (!r.ok) throw new Error(`GET ${outlinesUrl} → ${r.status}`);
-      return toWorld((await r.json()) as Outlines);
+      return outlinesGeoJson((await r.json()) as Outlines);
     })
     .catch((e: unknown) => {
       outlines = null;
