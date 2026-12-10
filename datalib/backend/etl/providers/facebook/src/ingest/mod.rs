@@ -46,9 +46,6 @@ pub use datalib_etl::doltlite_raw::db_path_for;
 /// under SQLite's 32k-param ceiling.
 const INSERT_CHUNK: usize = 400;
 
-/// Ids per `DELETE … WHERE id IN (…)` statement, for the same reason.
-const DELETE_CHUNK: usize = 900;
-
 /// Media bytes held in memory before they are written to the CAS. An
 /// export's photos can run to gigabytes, so the walk flushes as it goes.
 const MEDIA_FLUSH_BYTES: usize = 32 * 1024 * 1024;
@@ -354,20 +351,17 @@ async fn upsert_and_prune(
         .iter()
         .filter(|id| !rows.contains_key(*id))
         .collect();
-    for chunk in gone.chunks(DELETE_CHUNK) {
-        let placeholders = vec!["?"; chunk.len()].join(",");
-        let mut q = Sql::dynamic(
-            sql_id!("facebook.delete_unlisted_rows"),
-            format!("DELETE FROM {table} WHERE id IN ({placeholders})"),
-        )
-        .query();
-        for id in chunk {
-            q = q.bind((*id).clone());
-        }
-        q.execute(&mut **tx)
-            .await
-            .with_context(|| format!("prune {table}"))?;
-    }
+    // Audited: `table` is `canonical_table`'s output or a Messenger table
+    // constant; the ids are bound.
+    Sql::dynamic(
+        sql_id!("facebook.delete_unlisted_rows"),
+        format!("DELETE FROM {table} WHERE id IN (SELECT value FROM json_each(?))"),
+    )
+    .query()
+    .bind(serde_json::to_string(&gone)?)
+    .execute(&mut **tx)
+    .await
+    .with_context(|| format!("prune {table}"))?;
     Ok(gone.into_iter().cloned().collect())
 }
 

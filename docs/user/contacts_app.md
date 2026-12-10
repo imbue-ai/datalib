@@ -134,8 +134,8 @@ curl -H "Authorization: Bearer $TOKEN" "<origin>/applet/datalib_contacts/not_lin
 
 - `contacts`: every contact, as a table (`columns`, `rows`).
 - `review/items`: every contact with anything an agent proposed, and
-  who said so. `reviewed_at_utc` is when a person looked,
-  and `decided_how` of `manual` is their own answer.
+  who said so. A link's `reviewed_at_utc` is when a person looked,
+  and its `decided_how` of `manual` is their own answer.
 - `not_linked`: every handle a person took off a contact, with the
   `reason` that proposed it where an agent had. Read these for what they
   tell you about this person's idea of a duplicate.

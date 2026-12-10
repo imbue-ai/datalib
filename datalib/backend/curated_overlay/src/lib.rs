@@ -115,7 +115,7 @@ pub fn open_as_owners(data_root: &Path) {
             &datalib_problem_mutes::store_path(data_root),
             datalib_problem_mutes::DDL,
             datalib_store_meta::StoreKind::ProblemMutes,
-            &[],
+            datalib_problem_mutes::LADDER,
         )
         .await
         .expect("the index applet's open of the checked-in mutes store");
@@ -704,7 +704,7 @@ async fn annotation_labels(data_root: &Path) -> BTreeMap<String, String> {
 }
 
 /// Each store this build changed (a migration run, a table added) or
-/// made (an app's first open copying from another's), with where it is
+/// made (an app's first open of a store nobody checked in), with where it is
 /// checked in: `(the root's copy, the checked-in file)`.
 pub fn changed_by_this_build(data_root: &Path, src: &Path) -> Vec<(PathBuf, PathBuf)> {
     let curated = data_root.join(datalib_runtime::layout::CURATED_DIR);

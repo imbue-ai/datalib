@@ -43,7 +43,7 @@ mute that expires are not built.
 ## Where a mute lives, and who writes it
 
 `<data_root>/datalib_curated/datalib_problem_mutes/mutes.doltlite_db`,
-one table, `mutes`: the problem's id, who muted it (`muted_how`,
+one table, `mutes`: the problem's id, who muted it (`decided_how`,
 `manual` or `agent`, with the agent's name), and when (`muted_at_utc` and
 `tz_offset`). The file is made by the first mute.
 
@@ -53,9 +53,13 @@ the problems grid: `POST /problems/mute` there takes
 each call. That applet is the one the app cannot run without, and the
 one that already reads the problems, so the route sits beside the rows
 it changes. It opens the store with `doltlite_raw::open_curated`, as the
-contacts applet opens its store, and holds it, with the file's writer
+contacts applet opens its store, climbing `datalib_problem_mutes::LADDER`,
+and holds it, with the file's writer
 lock, from its first mute (or its first read of a store an earlier run
-made) for its life. `datalib-http` only reads it.
+made) for its life. `datalib-http` only reads it, at `main`'s head
+(`read_published`), and refuses a store whose `_datalib_meta` records
+another shape than `datalib_problem_mutes::shape()`; until the applet's
+open climbs it, the Manage counts are not drawn.
 
 ## How a count is made, and why it is the list it opens
 

@@ -183,7 +183,7 @@ impl RawDb {
             .map(|u| super::schema_raw::event_pk(calendar_id, u))
             .collect();
         let mut tx = self.pool().begin().await.context("begin delete tx")?;
-        Self::delete_ids_in_tx(&mut tx, "ics_objects", &ids).await?;
+        datalib_etl::prune::delete_ids_in_tx(&mut tx, "ics_objects", &ids).await?;
         tx.commit().await.context("commit delete tx")
     }
 
@@ -205,7 +205,7 @@ impl RawDb {
         .fetch_all(&mut **tx)
         .await
         .context("select ics object for delete")?;
-        Self::delete_ids_in_tx(tx, "ics_objects", &ids).await?;
+        datalib_etl::prune::delete_ids_in_tx(tx, "ics_objects", &ids).await?;
         Ok(ids.len() as u64)
     }
 
@@ -280,7 +280,7 @@ impl RawDb {
         .fetch_all(&mut **tx)
         .await
         .context("select the calendar's calendly events")?;
-        Self::delete_calendly_invitees(tx, &invitees).await?;
+        datalib_etl::prune::delete_ids_in_tx(tx, "calendly_invitees", &invitees).await?;
         let mut events = 0;
         for (table, by_calendar) in [
             ("ics_objects", "ics_objects_by_href"),
@@ -405,7 +405,8 @@ impl RawDb {
             .iter()
             .map(|e| super::schema_raw::event_pk(calendar_id, e))
             .collect();
-        Self::delete_ids_in_tx(tx, "google_events", &ids).await
+        datalib_etl::prune::delete_ids_in_tx(tx, "google_events", &ids).await?;
+        Ok(())
     }
 
     // ── calendly_events, calendly_invitees ──────────────────────────
@@ -467,52 +468,13 @@ impl RawDb {
     }
 
     /// Drop these Calendly events with their invitees, the sidecars of
-    /// both and the invitees' fetch problems.
+    /// both and their fetch problems.
     pub async fn delete_calendly_events(
         tx: &mut Transaction<'_, Sqlite>,
         keys: &[String],
     ) -> Result<()> {
-        Self::delete_calendly_invitees(tx, keys).await?;
-        Self::delete_ids_in_tx(tx, "calendly_events", keys).await
-    }
-
-    async fn delete_calendly_invitees(
-        tx: &mut Transaction<'_, Sqlite>,
-        keys: &[String],
-    ) -> Result<()> {
-        Self::delete_ids_in_tx(tx, "calendly_invitees", keys).await?;
-        for key in keys {
-            datalib_etl::prune::delete_record_problems_in_tx(tx, "calendly_invitees", key).await?;
-        }
-        Ok(())
-    }
-
-    async fn delete_ids_in_tx(
-        tx: &mut Transaction<'_, Sqlite>,
-        table: &'static str,
-        ids: &[String],
-    ) -> Result<()> {
-        for id in ids {
-            // Audited: `table` is a `&'static str` at every callsite.
-            Sql::dynamic(
-                sql_id!("calendar.delete_row_by_id"),
-                format!("DELETE FROM {table} WHERE id = ?"),
-            )
-            .query()
-            .bind(id)
-            .execute(&mut **tx)
-            .await
-            .with_context(|| format!("delete {table} {id}"))?;
-            Sql::dynamic(
-                sql_id!("calendar.delete_sidecar_by_id"),
-                format!("DELETE FROM {table}_bookkeeping WHERE id = ?"),
-            )
-            .query()
-            .bind(id)
-            .execute(&mut **tx)
-            .await
-            .with_context(|| format!("delete {table}_bookkeeping {id}"))?;
-        }
+        datalib_etl::prune::delete_ids_in_tx(tx, "calendly_invitees", keys).await?;
+        datalib_etl::prune::delete_ids_in_tx(tx, "calendly_events", keys).await?;
         Ok(())
     }
 

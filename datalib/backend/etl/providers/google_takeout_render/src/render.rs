@@ -101,7 +101,7 @@ const CHAT_BLOB_PROJECTION: &str = "SELECT id AS ref_id, blake3, \
             NULL AS content_type, \
             substr(name, length(owner_id) + 2) AS upstream_name \
      FROM chat_attachments \
-     WHERE id IN ({placeholders}) AND blake3 IS NOT NULL";
+     WHERE id IN (SELECT value FROM json_each(?)) AND blake3 IS NOT NULL";
 
 /// The Gemini attachment edge's row id is the bundle key; its name is
 /// its name less the activity it is under.
@@ -109,13 +109,13 @@ const GEMINI_BLOB_PROJECTION: &str = "SELECT id AS ref_id, blake3, \
             NULL AS content_type, \
             substr(name, length(owner_id) + 2) AS upstream_name \
      FROM gemini_attachments \
-     WHERE id IN ({placeholders}) AND blake3 IS NOT NULL";
+     WHERE id IN (SELECT value FROM json_each(?)) AND blake3 IS NOT NULL";
 
 /// A Maps photo's media is its edge's; the photo's id is the bundle key.
 const MAPS_PHOTO_BLOB_PROJECTION: &str = "SELECT owner_id AS ref_id, blake3, \
             NULL AS content_type, name AS upstream_name \
      FROM maps_photo_files INDEXED BY maps_photo_files_by_owner_id \
-     WHERE owner_id IN ({placeholders}) AND blake3 IS NOT NULL";
+     WHERE owner_id IN (SELECT value FROM json_each(?)) AND blake3 IS NOT NULL";
 
 /// Every row one pass reads off the store. Attachment bytes are not
 /// among them: render reads those a batch of chats at a time.

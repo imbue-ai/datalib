@@ -1124,39 +1124,29 @@ impl RawDb {
         conn: &mut SqliteConnection,
         keys: &[&str],
     ) -> Result<Vec<OwedFile>> {
-        let mut out = Vec::with_capacity(keys.len());
-        for chunk in keys.chunks(datalib_etl::bulk::SQL_CHUNK) {
-            // Audited: the placeholders are one `?` per key, every key
-            // bound.
-            let sql = Sql::dynamic(
-                sql_id!("slack.read_file_objects_of_attachments"),
-                format!(
-                    "SELECT a.id, a.owner_id, json(f.value) AS file \
-                 FROM slack_attachments a \
-                 JOIN messages m ON m.id = a.owner_id \
-                 JOIN json_each(m.payload, '$.files') f \
-                   ON json_extract(f.value, '$.id') = a.name \
-                 WHERE a.id IN ({}) ORDER BY a.id",
-                    vec!["?"; chunk.len()].join(",")
-                ),
-            );
-            let mut q = sql.query_as::<(String, String, String)>();
-            for key in chunk {
-                q = q.bind(*key);
-            }
-            let rows = q
-                .fetch_all(&mut *conn)
-                .await
-                .context("read the file objects of a batch")?;
-            for (key, message_uuid, file) in rows {
-                out.push(OwedFile {
+        let rows = sql!(
+            "slack.read_file_objects_of_attachments",
+            "SELECT a.id, a.owner_id, json(f.value) AS file \
+             FROM slack_attachments a \
+             JOIN messages m ON m.id = a.owner_id \
+             JOIN json_each(m.payload, '$.files') f \
+               ON json_extract(f.value, '$.id') = a.name \
+             WHERE a.id IN (SELECT value FROM json_each(?)) ORDER BY a.id"
+        )
+        .query_as::<(String, String, String)>()
+        .bind(serde_json::to_string(keys)?)
+        .fetch_all(&mut *conn)
+        .await
+        .context("read the file objects of a batch")?;
+        rows.into_iter()
+            .map(|(key, message_uuid, file)| {
+                Ok(OwedFile {
                     key,
                     message_uuid,
                     file: serde_json::from_str(&file)?,
-                });
-            }
-        }
-        Ok(out)
+                })
+            })
+            .collect()
     }
 }
 

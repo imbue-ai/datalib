@@ -15,10 +15,10 @@ use anyhow::{Context, Result};
 use datalib_etl_macros::PortableTable;
 use datalib_problems::{CountedBy, Severity};
 use datalib_sql::sql;
-use serde::{Deserialize, Serialize};
+use datalib_store_meta::{Migration, Shape};
+use serde::Serialize;
 use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
-use strum::{EnumString, IntoStaticStr, VariantArray};
 
 pub const APP_DIR: &str = "datalib_problem_mutes";
 pub const STORE_FILE: &str = "mutes.doltlite_db";
@@ -29,37 +29,7 @@ pub fn store_path(data_root: &Path) -> PathBuf {
         .join(STORE_FILE)
 }
 
-/// Who muted a row: a person, or an agent on their behalf, which names
-/// itself.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-pub enum MutedHow {
-    Manual,
-    Agent,
-}
-
-impl MutedHow {
-    pub fn as_str(self) -> &'static str {
-        self.into()
-    }
-
-    /// `None` for a spelling this build does not know.
-    pub fn parse(s: &str) -> Option<Self> {
-        s.parse().ok()
-    }
-}
+use datalib_decided_how::DecidedHow;
 
 pub mod schema {
     use super::*;
@@ -72,7 +42,7 @@ pub mod schema {
         #[col(sql = "TEXT")]
         pub problem_uuid: String,
         #[col(sql = "TEXT", enum)]
-        pub muted_how: MutedHow,
+        pub decided_how: DecidedHow,
         /// The agent that muted it, for a row a person did not.
         #[col(sql = "TEXT")]
         pub agent: Option<String>,
@@ -87,28 +57,61 @@ pub use schema::MuteRow;
 
 pub const DDL: &[&str] = &[schema::DDL[0].1];
 
-/// Every mute, by problem id. A store whose table is not there yet holds
-/// none.
+/// The store's migration ladder (etl/README.md §"The migration ladder"),
+/// which its writer's open climbs.
+pub const LADDER: &[Migration] = &[Migration {
+    version: 1,
+    name: "a mute's maker is its decided_how, as in every curated store",
+    apply: |conn| {
+        Box::pin(async move {
+            sql!(
+                "problem_mutes.migrate.name_decided_how",
+                "ALTER TABLE mutes RENAME COLUMN muted_how TO decided_how"
+            )
+            .query()
+            .execute(&mut *conn)
+            .await
+            .context("rename mutes.muted_how to decided_how")?;
+            Ok(())
+        })
+    },
+}];
+
+/// The shape the writer's open gives the store,
+/// `doltlite_raw::curated_shape(DDL, LADDER)`, which a test in the
+/// applet holds this to; built here because this crate links no `etl`.
+/// A curated store holds none of the shared tables, so it is at 0 on the
+/// shared ladder.
+pub fn shape() -> Shape {
+    Shape {
+        tables: datalib_store_meta::schema_hash(
+            std::iter::once(datalib_store_meta::DDL).chain(DDL.iter().copied()),
+        ),
+        indexes: None,
+        versions: datalib_store_meta::Versions {
+            schema: datalib_store_meta::ladder::top(LADDER),
+            shared: 0,
+        },
+    }
+}
+
+/// Every mute, by problem id.
 pub async fn read_all(pool: &SqlitePool) -> Result<HashMap<String, MuteRow>> {
-    let rows = match sql!(
+    let rows = sql!(
         "problem_mutes.list_mutes",
-        "SELECT problem_uuid, muted_how, agent, muted_at_utc, tz_offset FROM mutes"
+        "SELECT problem_uuid, decided_how, agent, muted_at_utc, tz_offset FROM mutes"
     )
     .query()
     .fetch_all(pool)
     .await
-    {
-        Ok(rows) => rows,
-        Err(e) if datalib_pin::is_missing_table(&e, "mutes") => return Ok(HashMap::new()),
-        Err(e) => return Err(e).context("read the mutes"),
-    };
+    .context("read the mutes")?;
     let mut out = HashMap::new();
     for r in rows {
-        let how: String = r.try_get("muted_how")?;
+        let how: String = r.try_get("decided_how")?;
         let row = MuteRow {
             problem_uuid: r.try_get("problem_uuid")?,
-            muted_how: MutedHow::parse(&how)
-                .with_context(|| format!("mutes.muted_how: unknown spelling {how:?}"))?,
+            decided_how: DecidedHow::parse(&how)
+                .with_context(|| format!("mutes.decided_how: unknown spelling {how:?}"))?,
             agent: r.try_get("agent")?,
             muted_at_utc: r.try_get("muted_at_utc")?,
             tz_offset: r.try_get("tz_offset")?,
@@ -123,13 +126,13 @@ pub async fn read_all(pool: &SqlitePool) -> Result<HashMap<String, MuteRow>> {
 pub async fn mute(
     pool: &SqlitePool,
     ids: &[String],
-    how: MutedHow,
+    how: DecidedHow,
     agent: Option<&str>,
     now: &datalib_time::StoredStamp,
 ) -> Result<()> {
     sql!(
         "problem_mutes.insert_mutes",
-        "INSERT INTO mutes (problem_uuid, muted_how, agent, muted_at_utc, tz_offset) \
+        "INSERT INTO mutes (problem_uuid, decided_how, agent, muted_at_utc, tz_offset) \
          SELECT value, ?, ?, ?, ? FROM json_each(?) WHERE true \
          ON CONFLICT (problem_uuid) DO NOTHING"
     )
@@ -161,7 +164,8 @@ pub async fn unmute(pool: &SqlitePool, ids: &[String]) -> Result<()> {
 
 /// Every muted id as the store last published it, for a process that
 /// does not write it: read-only, at `main`'s head. No store, or nothing
-/// published yet, is no mutes.
+/// published yet, is no mutes; a store in another shape is refused until
+/// its writer's open climbs it.
 pub async fn read_published(data_root: &Path) -> Result<HashMap<String, MuteRow>> {
     let path = store_path(data_root);
     if !path.exists() {
@@ -177,9 +181,15 @@ pub async fn read_published(data_root: &Path) -> Result<HashMap<String, MuteRow>
         return Ok(HashMap::new());
     };
     let pool = datalib_pin::open_at(&path, &pin).await?;
-    let mutes = read_all(&pool).await;
+    let mutes = read_shaped(&path, &pool).await;
     pool.close().await;
     mutes
+}
+
+async fn read_shaped(path: &Path, pool: &SqlitePool) -> Result<HashMap<String, MuteRow>> {
+    let meta = datalib_store_meta::read(pool).await?;
+    datalib_store_meta::require(path, None, meta.as_ref(), &shape())?;
+    read_all(pool).await
 }
 
 /// Errors and warnings, as a count is kept. An `info` row is in no count.
@@ -452,19 +462,6 @@ mod tests {
     };
 
     use datalib_sql::{test_sql_id, Sql};
-    /// strum writes the store, serde the wire: two spellings of one value
-    /// would read a stored mute back as unknown.
-    #[test]
-    fn muted_how_spells_the_same_both_ways() {
-        for &v in MutedHow::VARIANTS {
-            assert_eq!(
-                serde_json::to_string(&v).unwrap(),
-                format!("\"{}\"", v.as_str())
-            );
-            assert_eq!(MutedHow::parse(v.as_str()), Some(v));
-        }
-    }
-
     #[test]
     fn a_group_query_names_one_counter_or_one_source() {
         let c = |s: Option<&str>, by| (s.map(str::to_string), by);
@@ -521,13 +518,12 @@ mod tests {
             .unwrap()
     }
 
-    /// Muting again keeps the first stamp, unmuting removes only what it
-    /// names, and a store with no table yet holds no mutes.
+    /// Muting again keeps the first stamp, and unmuting removes only what
+    /// it names.
     #[tokio::test]
     async fn mute_and_unmute_round_trip() {
         let dir = tempfile::tempdir().unwrap();
         let pool = plain(&dir.path().join("m.sqlite")).await;
-        assert!(read_all(&pool).await.unwrap().is_empty());
         Sql::dynamic(test_sql_id!(), DDL[0])
             .query()
             .execute(&pool)
@@ -535,14 +531,14 @@ mod tests {
             .unwrap();
         let first = datalib_time::split_stamp("2370-01-01T00:00:00+02:00");
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        mute(&pool, &ids(&["a", "b"]), MutedHow::Manual, None, &first)
+        mute(&pool, &ids(&["a", "b"]), DecidedHow::Manual, None, &first)
             .await
             .unwrap();
         let later = datalib_time::split_stamp("2370-02-01T00:00:00+02:00");
         mute(
             &pool,
             &ids(&["b", "c"]),
-            MutedHow::Agent,
+            DecidedHow::Agent,
             Some("data"),
             &later,
         )
@@ -554,7 +550,7 @@ mod tests {
             all["b"].muted_at_utc, first.utc,
             "muting again says nothing new"
         );
-        assert_eq!(all["b"].muted_how, MutedHow::Manual);
+        assert_eq!(all["b"].decided_how, DecidedHow::Manual);
         assert_eq!(all["c"].agent.as_deref(), Some("data"));
         assert_eq!(all["a"].tz_offset.as_deref(), Some("+02:00"));
         unmute(&pool, &ids(&["a", "z"])).await.unwrap();

@@ -107,10 +107,10 @@ merge conflict waiting to happen.
 ## Keep a forward path for existing data
 
 **A data root that works today should still work after an upgrade.**
-Datalib is alpha and we don't promise stable bytes at rest yet, but we
-are aiming to, so treat every existing store and config as something
-the next build has to carry forward. A raw store may hold what upstream
-has since deleted; re-downloading is not a free undo.
+Datalib is beta, and we aim never to make a person re-download a
+source after an upgrade, so treat every existing store and config as
+something the next build has to carry forward. A raw store may hold
+what upstream has since deleted; re-downloading is not a free undo.
 
 When you find a name that lies or a shape that fights you, still fix
 it properly — then bring the existing data along:
@@ -136,7 +136,9 @@ it properly — then bring the existing data along:
   nothing (`datalib/backend/store_diff/README.md`).
 
 Where no migration can be written, a reset (`datalib-pipeline reset
-<data_root> <step>`) is the last resort; say so, and why, in the commit message.
+<data_root> <step>`) is the last resort. A reset of an ingest step makes
+everyone who upgrades download that source again, which breaks the aim
+above; say so, and why, in the commit message.
 Keep a compatibility path, too, where the input comes from a
 **person** rather than from our own code — a filter somebody typed
 into the search bar lives in their fingers and in their saved queries,
@@ -453,6 +455,9 @@ datalib/
     time_series_schema/ a time series, its tables, `TimeKind`,
                    `ValueType` and `Unit` (UCUM codes).
                    Only the shape.
+    decided_how/   `DecidedHow`: whether a person or an agent decided
+                   something a person's store keeps, for the contacts,
+                   Annotations and problem-mute stores alike.
     contacts/      the contacts app's store under `datalib_curated/`;
                    the `datalib_contacts` applet is its one writer.
     annotations/   the Annotations app's store under `datalib_curated/`:
@@ -1056,11 +1061,10 @@ crate's `kinds.rs`.
 | a photo or a video; where its time's offset came from | `MediaKind`, `OffsetFrom` | `photo_schema/src/lib.rs` (`datalib_photo_schema`) |
 | which picture of a photo the applet serves | `Size` | `applets/src/photos/pictures.rs` |
 | what a call to a contacts-app route means | `RouteKind` | `applets/src/datalib_contacts/api.rs` |
-| who made a link or a label: a person, or an agent waiting for one | `DecidedHow` | `contacts/src/lib.rs` (`datalib_contacts`) |
+| who made a link, an annotation or a mute: a person, or an agent waiting for one | `DecidedHow` | `decided_how/src/lib.rs` (`datalib_decided_how`) |
 | what an annotation says: a filing, stars, a pick, a comment | `AnnotationKind` | `annotations/src/lib.rs` (`datalib_annotations`) |
 | what the Annotations app made a label for (`real`) | `Role` | `annotations/src/lib.rs` (`datalib_annotations`) |
 | what linking a handle another contact has does: refuse, share it, or move it | `WhenHeld` | `contacts/src/lib.rs` (`datalib_contacts`) |
-| who muted a problem row: a person, or an agent | `MutedHow` | `problem_mutes/src/lib.rs` (`datalib_problem_mutes`) |
 | what a contact's field says | `FieldKind` | `contacts/src/lib.rs` (`datalib_contacts`) |
 
 The TypeScript side gets the ones the UI switches on as string-literal

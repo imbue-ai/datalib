@@ -471,10 +471,16 @@ pub async fn ids_with_fetch_problems(
 pub async fn delete_record_problems(
     conn: &mut sqlx::SqliteConnection,
     table: &str,
-    ids: &[String],
+    ids: &[impl AsRef<str>],
 ) -> anyhow::Result<u64> {
     use anyhow::Context as _;
-    let keys: Vec<ProblemKey> = ids.iter().map(|id| ProblemKey::record(table, id)).collect();
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let keys: Vec<ProblemKey> = ids
+        .iter()
+        .map(|id| ProblemKey::record(table, id.as_ref()))
+        .collect();
     let keys: Vec<&str> = keys.iter().map(ProblemKey::as_str).collect();
     let done = sql!(
         "etl.download_problems.delete_problems_of_records",
@@ -684,10 +690,6 @@ pub(crate) struct Sweep {
 /// it untried.
 pub(crate) type Untried = std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
-/// SQLite's default bound-parameter limit is far above this; one
-/// statement per chunk keeps a big sweep from being one statement per row.
-const KEY_CHUNK: usize = 500;
-
 /// Delete what `sweeps` cover, then write `rows`, in one transaction. A
 /// key that was there before keeps its `first_seen_at_utc`, so the screen
 /// can say how long something has been failing, and one recorded again
@@ -746,49 +748,33 @@ pub(crate) async fn apply(
         .map(|(key, _, _)| key.as_str())
         .filter(|key| !earlier.contains_key(*key))
         .collect();
-    for chunk in unswept.chunks(KEY_CHUNK) {
-        // Audited: only `?` placeholders are built, one per key; every
-        // key is bound.
-        let sql = Sql::dynamic(
-            sql_id!("etl.download_problems.list_problems_of_keys"),
-            format!(
-                "SELECT * FROM problems INDEXED BY problems_by_scope \
-             WHERE scope_kind = ? AND scope_key IN ({})",
-                vec!["?"; chunk.len()].join(",")
-            ),
-        );
-        let mut q = sql.query().bind(ScopeKind::Entity.as_str());
-        for key in chunk {
-            q = q.bind(*key);
-        }
-        let found = q
-            .fetch_all(&mut *tx)
-            .await
-            .context("read the rows this run writes again")?;
-        for r in &found {
-            let row = ProblemRow::from_row(r)?;
-            gone.push(row.scope_key.clone());
-            earlier.entry(row.scope_key.clone()).or_insert(row);
-        }
+    let found = sql!(
+        "etl.download_problems.list_problems_of_keys",
+        "SELECT * FROM problems INDEXED BY problems_by_scope \
+         WHERE scope_kind = ? AND scope_key IN (SELECT value FROM json_each(?))"
+    )
+    .query()
+    .bind(ScopeKind::Entity.as_str())
+    .bind(serde_json::to_string(&unswept)?)
+    .fetch_all(&mut *tx)
+    .await
+    .context("read the rows this run writes again")?;
+    for r in &found {
+        let row = ProblemRow::from_row(r)?;
+        gone.push(row.scope_key.clone());
+        earlier.entry(row.scope_key.clone()).or_insert(row);
     }
-    for chunk in gone.chunks(KEY_CHUNK) {
-        // Audited: as above.
-        let sql = Sql::dynamic(
-            sql_id!("etl.download_problems.delete_problems_of_keys"),
-            format!(
-                "DELETE FROM problems INDEXED BY problems_by_scope \
-             WHERE scope_kind = ? AND scope_key IN ({})",
-                vec!["?"; chunk.len()].join(",")
-            ),
-        );
-        let mut q = sql.query().bind(ScopeKind::Entity.as_str());
-        for key in chunk {
-            q = q.bind(key);
-        }
-        q.execute(&mut *tx)
-            .await
-            .context("clear the rows this run has a verdict on")?;
-    }
+    sql!(
+        "etl.download_problems.delete_problems_of_keys",
+        "DELETE FROM problems INDEXED BY problems_by_scope \
+         WHERE scope_kind = ? AND scope_key IN (SELECT value FROM json_each(?))"
+    )
+    .query()
+    .bind(ScopeKind::Entity.as_str())
+    .bind(serde_json::to_string(&gone)?)
+    .execute(&mut *tx)
+    .await
+    .context("clear the rows this run has a verdict on")?;
     let (now, tz_offset) = now.to_utc_and_offset();
     let mut news = Vec::new();
     for (key, outcome, problem) in &rows {

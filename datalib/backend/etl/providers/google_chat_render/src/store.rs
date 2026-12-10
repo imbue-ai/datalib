@@ -27,7 +27,7 @@ pub const ATTACHMENTS_PROJECTION_SQL: &str = "
     SELECT name AS ref_id, MAX(blake3) AS blake3,
            NULL AS content_type, NULL AS upstream_name
       FROM google_chat_attachments INDEXED BY google_chat_attachments_by_name
-     WHERE name IN ({placeholders}) AND blake3 IS NOT NULL
+     WHERE name IN (SELECT value FROM json_each(?)) AND blake3 IS NOT NULL
      GROUP BY name";
 
 const UNIT_KEY: KeyColumn = KeyColumn {

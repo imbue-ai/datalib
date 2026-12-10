@@ -94,31 +94,25 @@ struct At {
 /// The rows `uuids` name, in that order, read inside `at`'s snapshot; one
 /// the snapshot lacks is left out.
 async fn rows_in(at: &mut At, uuids: &[String]) -> Result<Vec<SearchRow>, RepoError> {
-    let mut by_uuid: std::collections::HashMap<String, SearchRow> =
-        std::collections::HashMap::with_capacity(uuids.len());
-    for chunk in uuids.chunks(LOOKUP_CHUNK) {
-        let placeholders = vec!["?"; chunk.len()].join(",");
-        let sql = Sql::dynamic(
-            sql_id!("unified_grid_and_search_index.read_rows_by_uuid"),
-            format!(
-                "SELECT {} FROM {} WHERE uuid IN ({placeholders})",
-                search_row_select(),
-                at.datalib_nodes
-            ),
-        );
-        let mut query = sql.query();
-        for u in chunk {
-            query = query.bind(u);
-        }
-        let rows = query
-            .fetch_all(&mut *at.tx)
-            .await
-            .map_err(|e| RepoError::Internal(e.to_string()))?;
-        for r in rows {
-            let row = search_row_from(&r);
-            by_uuid.insert(row.uuid.clone(), row);
-        }
-    }
+    // Audited: the table name is a literal; the uuids are bound.
+    let rows = Sql::dynamic(
+        sql_id!("unified_grid_and_search_index.read_rows_by_uuid"),
+        format!(
+            "SELECT {} FROM {} WHERE uuid IN (SELECT value FROM json_each(?))",
+            search_row_select(),
+            at.datalib_nodes
+        ),
+    )
+    .query()
+    .bind(json_array(uuids)?)
+    .fetch_all(&mut *at.tx)
+    .await
+    .map_err(|e| RepoError::Internal(e.to_string()))?;
+    let mut by_uuid: std::collections::HashMap<String, SearchRow> = rows
+        .iter()
+        .map(search_row_from)
+        .map(|row| (row.uuid.clone(), row))
+        .collect();
     add_contact_handles(at, by_uuid.values_mut()).await?;
     add_subject_people(at, by_uuid.values_mut()).await?;
     let docs: Vec<String> = by_uuid.values().filter_map(document_above).collect();
@@ -467,10 +461,6 @@ fn ordered_sql_where<C: Column>(
         params,
     )
 }
-
-/// Rows per `uuid IN (…)` lookup, well under SQLite's bound-variable
-/// limit however many rows one page asks for.
-const LOOKUP_CHUNK: usize = 10_000;
 
 fn search_row_from(r: &sqlx::sqlite::SqliteRow) -> SearchRow {
     use DatalibNodeColumn as G;
@@ -974,15 +964,16 @@ impl At {
     /// The problems `keys` name, in that order; one the snapshot lacks is
     /// left out.
     async fn problems_in(&mut self, keys: &[String]) -> Result<Vec<ProblemRow>, RepoError> {
-        let mut by_key: std::collections::HashMap<String, ProblemRow> =
-            std::collections::HashMap::with_capacity(keys.len());
-        for chunk in keys.chunks(LOOKUP_CHUNK) {
-            let placeholders = vec!["?"; chunk.len()].join(",");
-            let where_sql = format!(" WHERE problem_uuid IN ({placeholders})");
-            for row in self.problem_rows(&where_sql, chunk, chunk.len()).await? {
-                by_key.insert(row.problem_uuid.clone(), row);
-            }
-        }
+        let mut by_key: std::collections::HashMap<String, ProblemRow> = self
+            .problem_rows(
+                " WHERE problem_uuid IN (SELECT value FROM json_each(?))",
+                &[json_array(keys)?],
+                keys.len(),
+            )
+            .await?
+            .into_iter()
+            .map(|row| (row.problem_uuid.clone(), row))
+            .collect();
         Ok(keys.iter().filter_map(|k| by_key.remove(k)).collect())
     }
 
@@ -1090,29 +1081,21 @@ impl At {
         &mut self,
         uuids: &[String],
     ) -> Result<std::collections::HashMap<String, String>, RepoError> {
-        let mut out = std::collections::HashMap::with_capacity(uuids.len());
-        for chunk in uuids.chunks(LOOKUP_CHUNK) {
-            let placeholders = vec!["?"; chunk.len()].join(",");
-            let sql = Sql::dynamic(
-                sql_id!("unified_grid_and_search_index.find_documents_of_rows"),
-                format!(
-                    "SELECT uuid, document_uuid FROM {} \
-                 WHERE uuid IN ({placeholders}) AND document_uuid IS NOT NULL",
-                    self.datalib_nodes
-                ),
-            );
-            // Audited: the table name is a literal; a placeholder run
-            // sized from the chunk, every uuid bound.
-            let mut query = sql.query_as::<(String, String)>();
-            for u in chunk {
-                query = query.bind(u);
-            }
-            match query.fetch_all(&mut *self.tx).await {
-                Ok(rows) => out.extend(rows),
-                Err(e) => return Err(RepoError::Internal(e.to_string())),
-            }
-        }
-        Ok(out)
+        // Audited: the table name is a literal; the uuids are bound.
+        Sql::dynamic(
+            sql_id!("unified_grid_and_search_index.find_documents_of_rows"),
+            format!(
+                "SELECT uuid, document_uuid FROM {} \
+                 WHERE uuid IN (SELECT value FROM json_each(?)) AND document_uuid IS NOT NULL",
+                self.datalib_nodes
+            ),
+        )
+        .query_as::<(String, String)>()
+        .bind(json_array(uuids)?)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map(|rows| rows.into_iter().collect())
+        .map_err(|e| RepoError::Internal(e.to_string()))
     }
 
     /// `SELECT * FROM problems` in this read, with the caller's clause,

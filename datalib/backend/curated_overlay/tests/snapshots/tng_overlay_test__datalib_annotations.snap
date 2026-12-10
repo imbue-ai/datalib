@@ -38,7 +38,7 @@ expression: dump
     {
       "key": "shared_schema_version",
       "tz_offset": "[redacted]",
-      "value": "5",
+      "value": "0",
       "written_at_utc": "[redacted]"
     },
     {
@@ -641,13 +641,6 @@ expression: dump
     }
   ],
   "once": [
-    {
-      "commit_hash": "[redacted]",
-      "done_at_utc": "[redacted]",
-      "rows": 0,
-      "tz_offset": "[redacted]",
-      "what": "copy the contacts app's labels"
-    },
     {
       "commit_hash": null,
       "done_at_utc": "[redacted]",

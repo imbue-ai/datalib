@@ -3,7 +3,7 @@
 //! rules the contacts app kept for its labels, for every kind of
 //! annotation. Nothing here reads or writes the store.
 
-use datalib_contacts::DecidedHow;
+use datalib_decided_how::DecidedHow;
 
 use crate::schema::annotations::AnnotationRow;
 use crate::AnnotationKind;
