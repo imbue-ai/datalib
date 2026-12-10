@@ -14,7 +14,7 @@ use super::snowflake;
 
 pub const USERS: &str = "users";
 pub const GUILDS: &str = "guilds";
-pub const MEMBERS: &str = "members";
+pub const ACCOUNT_MEMBERSHIPS: &str = "account_memberships";
 pub const ROLES: &str = "roles";
 pub const CHANNELS: &str = "channels";
 pub const MESSAGES: &str = "messages";
@@ -25,7 +25,7 @@ pub const DATA_TABLES: &[&str] = &[
     ACCOUNT,
     USERS,
     GUILDS,
-    MEMBERS,
+    ACCOUNT_MEMBERSHIPS,
     ROLES,
     CHANNELS,
     MESSAGES,
@@ -77,10 +77,11 @@ pub struct GuildRow {
     pub id_and_payload: WirePayload,
 }
 
-/// `members`: the account in one server, keyed by the server.
+/// `account_memberships`: the account in one server, keyed by the
+/// server; not the server's other members, which are not copied.
 #[derive(Debug, Clone, WirePayloadRow)]
-#[wire_payload_row(table = "members")]
-pub struct MemberRow {
+#[wire_payload_row(table = "account_memberships")]
+pub struct AccountMembershipRow {
     pub id_and_payload: WirePayload,
 }
 
@@ -373,14 +374,24 @@ fn sort_by_id(object: &mut Value, key: &str) {
     }
 }
 
-pub const LADDER: &[Migration] = &[];
+pub const LADDER: &[Migration] = &[Migration {
+    version: 1,
+    name: "members is account_memberships: it holds the account's own membership of each server",
+    apply: |conn| {
+        Box::pin(dr::rename_record_table(
+            conn,
+            "members",
+            ACCOUNT_MEMBERSHIPS,
+        ))
+    },
+}];
 
 pub fn full_ddl() -> Vec<String> {
     let mut out: Vec<String> = vec![
         AccountRow::ddl(),
         UserRow::ddl(),
         GuildRow::ddl(),
-        MemberRow::ddl(),
+        AccountMembershipRow::ddl(),
         RoleRow::ddl(),
         ROLES_BY_GUILD_INDEX_DDL.to_string(),
         ChannelRow::ddl(),

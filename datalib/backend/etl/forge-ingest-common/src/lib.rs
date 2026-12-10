@@ -977,11 +977,10 @@ pub async fn prune_children(
 /// does not parse, is an error naming the row's `id`.
 pub fn row_payload(row: &sqlx::sqlite::SqliteRow) -> Result<Value> {
     use sqlx::Row as _;
-    let id = || row.try_get::<String, _>("id").unwrap_or_default();
+    let id: String = row.try_get("id").context("id column")?;
     let payload: Option<String> = row.try_get("payload").context("payload column")?;
-    let payload = payload.with_context(|| format!("row {}: the payload is NULL", id()))?;
-    serde_json::from_str(&payload)
-        .with_context(|| format!("row {}: the payload does not parse", id()))
+    let payload = payload.with_context(|| format!("row {id}: the payload is NULL"))?;
+    serde_json::from_str(&payload).with_context(|| format!("row {id}: the payload does not parse"))
 }
 
 /// A payload's string field, owned. For the promoted columns of a raw row.

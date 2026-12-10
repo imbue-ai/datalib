@@ -96,7 +96,7 @@ async fn scan_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
     db.write_scan_meta(
         &MarkdownScanMetaRow {
             id: opts.source_id.clone(),
-            abs_root: opts.root.to_string_lossy().to_string(),
+            root: opts.root.to_string_lossy().to_string(),
         },
         &now,
     )

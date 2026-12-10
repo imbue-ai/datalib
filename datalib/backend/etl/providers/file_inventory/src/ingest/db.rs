@@ -266,8 +266,9 @@ impl RawDb {
     /// `dolt_diff_<table>` system tables. A row the scan rewrote
     /// identically is no change, so only genuinely changed
     /// entries surface as added/modified/removed.
-    pub async fn diff_counts_since_parent(&self) -> Option<DiffCounts> {
-        let rows = sql!(
+    pub async fn diff_counts_since_parent(&self) -> Result<Option<DiffCounts>> {
+        // The first scan's commit has no parent, and the diff then fails.
+        let Ok(rows) = sql!(
             "file_inventory.count_last_commit_changes",
             "SELECT diff_type, COUNT(*) AS n FROM ( \
                 SELECT diff_type FROM dolt_diff_files \
@@ -280,11 +281,13 @@ impl RawDb {
         .query()
         .fetch_all(&self.pool)
         .await
-        .ok()?;
+        else {
+            return Ok(None);
+        };
         let mut c = DiffCounts::default();
         for r in rows {
-            let diff_type: String = r.try_get::<Option<String>, _>("diff_type").ok().flatten()?;
-            let n: i64 = r.try_get("n").unwrap_or(0);
+            let diff_type: String = r.try_get("diff_type")?;
+            let n: i64 = r.try_get("n")?;
             match diff_type.as_str() {
                 "added" => c.added = n as u64,
                 "modified" => c.modified = n as u64,
@@ -292,7 +295,7 @@ impl RawDb {
                 _ => {}
             }
         }
-        Some(c)
+        Ok(Some(c))
     }
 
     pub async fn write_scan_meta(&self, row: &ScanMetaRow, now: &str) -> Result<()> {

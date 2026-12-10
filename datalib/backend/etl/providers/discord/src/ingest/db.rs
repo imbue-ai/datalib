@@ -97,7 +97,7 @@ macro_rules! simple_write {
 
 simple_write!(write_users, UserRow, split_user);
 simple_write!(write_guilds, GuildRow, split_guild);
-simple_write!(write_member, MemberRow, split_member);
+simple_write!(write_member, AccountMembershipRow, split_member);
 
 /// `/users/@me`, as the account.
 pub async fn write_account(

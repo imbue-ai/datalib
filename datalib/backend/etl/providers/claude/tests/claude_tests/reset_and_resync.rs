@@ -64,7 +64,7 @@ async fn snapshot_table(
     let rows = sql.query().fetch_all(pool).await?;
     let mut out = BTreeMap::new();
     for r in rows {
-        let id: String = r.try_get("id").unwrap_or_default();
+        let id: String = r.try_get("id").unwrap();
         // Concatenate every column's value (text representation) so
         // diffs surface non-payload column drift too.
         let mut row_repr = Vec::with_capacity(cols.len());

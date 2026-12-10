@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use datalib_sql::sql;
+use datalib_sql::{sql, sql_id, Sql};
 use mail_parser::{MessageParser, PartKind};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
@@ -36,6 +36,60 @@ pub const REFS_DDL: &str = "CREATE TABLE IF NOT EXISTS refs (
     PRIMARY KEY (edge, ref),
     CHECK (length(blake3) = 64)
 )";
+
+/// How many one-time passes over its rows the store has had, which is its
+/// place on its ladder: 1 re-derived every row's type from its bytes, 2
+/// renamed `byte_len` to `size_bytes`. Its owner runs them
+/// (`datalib_etl::blob_cas`).
+pub const SHAPE_VERSION: u32 = 2;
+
+/// The shape this build writes the store in, which every reader requires.
+pub fn shape() -> datalib_store_meta::Shape {
+    datalib_store_meta::Shape {
+        tables: datalib_store_meta::schema_hash([CAS_OBJECTS_DDL, REFS_DDL]),
+        indexes: None,
+        versions: datalib_store_meta::Versions {
+            schema: SHAPE_VERSION,
+            shared: 0,
+        },
+    }
+}
+
+/// Makes the store's two tables, on a connection inside the transaction
+/// the caller holds.
+pub async fn create_tables_in(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    Sql::ddl(sql_id!("blob_store.create_objects_table"), CAS_OBJECTS_DDL)
+        .query()
+        .execute(&mut *conn)
+        .await
+        .context("create cas_objects")?;
+    Sql::ddl(sql_id!("blob_store.create_refs_table"), REFS_DDL)
+        .query()
+        .execute(&mut *conn)
+        .await
+        .context("create refs")?;
+    Ok(())
+}
+
+/// Records [`shape`] in the store's `_datalib_meta`, inside the
+/// transaction the caller holds.
+pub async fn record_shape_in(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    datalib_store_meta::write_in(conn, datalib_store_meta::StoreKind::Blobs, &shape()).await?;
+    Ok(())
+}
+
+/// A new store at this build's shape, its tables and their shape in one
+/// transaction: what a step that keeps a blob store, and has no rows an
+/// older build wrote, does on opening it.
+pub async fn make(pool: &SqlitePool) -> Result<()> {
+    let mut tx = pool
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .context("lock the blob store to make it")?;
+    create_tables_in(&mut tx).await?;
+    record_shape_in(&mut tx).await?;
+    tx.commit().await.context("commit the blob store's tables")
+}
 
 /// How long a reader waits out a writer's commit. A commit writes bytes
 /// already in memory, so it lasts as long as the disk write.
@@ -119,20 +173,32 @@ pub fn is_hash(s: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// The store at `path`, read-only. Nothing to pin: a reader sees
-/// committed transactions only, and a row never changes once there.
+/// The store at `path`, read-only, once it records this build's
+/// [`shape`]; one in any other shape is refused naming the step whose run
+/// brings it up to date. Nothing to pin: a reader sees committed
+/// transactions only, and a row never changes once there.
 pub async fn open_reader(path: &Path) -> Result<SqlitePool> {
     let opts = SqliteConnectOptions::new()
         .filename(datalib_runtime::plain_sqlite::uri(path))
         .read_only(true)
         .busy_timeout(BUSY_TIMEOUT);
-    SqlitePoolOptions::new()
+    let pool = SqlitePoolOptions::new()
         .max_connections(1)
         .idle_timeout(None)
         .max_lifetime(None)
         .connect_with(opts)
         .await
-        .with_context(|| format!("open blob store {}", path.display()))
+        .with_context(|| format!("open blob store {}", path.display()))?;
+    let step = datalib_store_meta::step_of(path);
+    let checked = match datalib_store_meta::read(&pool).await {
+        Ok(meta) => datalib_store_meta::require(path, step.as_deref(), meta.as_ref(), &shape()),
+        Err(e) => Err(e),
+    };
+    if let Err(e) = checked {
+        pool.close().await;
+        return Err(e);
+    }
+    Ok(pool)
 }
 
 /// One row's bytes, and the type its writer stored with them.
@@ -322,11 +388,7 @@ mod tests {
             )
             .await
             .unwrap();
-        Sql::ddl(test_sql_id!(), CAS_OBJECTS_DDL)
-            .query()
-            .execute(&pool)
-            .await
-            .unwrap();
+        make(&pool).await.unwrap();
         for (hash, ct, bytes) in rows {
             test_sql!("INSERT INTO cas_objects (blake3, size_bytes, content_type, bytes) VALUES (?, ?, ?, ?)").query()
             .bind(hash)
@@ -367,6 +429,38 @@ mod tests {
         );
     }
 
+    /// A store that records no shape, as a step that only made the tables
+    /// leaves one, is refused with the step to run, not read as empty.
+    #[tokio::test]
+    async fn a_store_that_records_no_shape_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let tree = dir.path().join("pdfs/ingest");
+        std::fs::create_dir_all(&tree).unwrap();
+        let path = tree.join(BLOBS_DB);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&path)
+                    .create_if_missing(true),
+            )
+            .await
+            .unwrap();
+        Sql::ddl(test_sql_id!(), CAS_OBJECTS_DDL)
+            .query()
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+        let hash = blake3::hash(b"tea").to_hex().to_string();
+        let refused = read(&path, &hash).await.unwrap_err();
+        let other = datalib_store_meta::other_shape(&refused).expect("refused for its shape");
+        assert_eq!(other.have, None);
+        assert_eq!(other.step.as_deref(), Some("pdfs/ingest"));
+    }
+
     /// A key answers the bytes it holds once they are held, and nothing
     /// before; the same bytes under two keys are one row.
     #[tokio::test]
@@ -380,11 +474,6 @@ mod tests {
             .idle_timeout(None)
             .max_lifetime(None)
             .connect_with(SqliteConnectOptions::new().filename(&path))
-            .await
-            .unwrap();
-        Sql::ddl(test_sql_id!(), REFS_DDL)
-            .query()
-            .execute(&pool)
             .await
             .unwrap();
         let slot = "https://files.example/ws/9c/tea.txt";
@@ -557,11 +646,6 @@ iVBORw0KGgo=\r\n\
             .idle_timeout(None)
             .max_lifetime(None)
             .connect_with(SqliteConnectOptions::new().filename(&path))
-            .await
-            .unwrap();
-        Sql::ddl(test_sql_id!(), REFS_DDL)
-            .query()
-            .execute(&pool)
             .await
             .unwrap();
         test_sql!("INSERT INTO refs (edge, ref, blake3) VALUES ('email_blobs', 'M1', ?)")

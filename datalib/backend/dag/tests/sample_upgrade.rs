@@ -37,6 +37,10 @@ const RENAMED: &[(RowsOf<'static>, RowsOf<'static>)] = &[
         rows("listed_whole", "scope"),
         rows("messages_listings", "id"),
     ),
+    (
+        rows("members", "json(payload)"),
+        rows("account_memberships", "json(payload)"),
+    ),
 ];
 
 const fn rows(table: &'static str, row: &'static str) -> RowsOf<'static> {

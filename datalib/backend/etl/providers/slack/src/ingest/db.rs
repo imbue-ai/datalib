@@ -141,12 +141,11 @@ impl RawDb {
         .context("select workspace")?;
         let Some(row) = row else { return Ok(None) };
         let payload: Option<String> = row.try_get("payload").context("workspace payload")?;
+        let id: String = row.try_get("id").context("workspace id")?;
         payload
             .map(|s| {
-                serde_json::from_str(&s).with_context(|| {
-                    let id: String = row.try_get("id").unwrap_or_default();
-                    format!("workspace {id}: the payload does not parse")
-                })
+                serde_json::from_str(&s)
+                    .with_context(|| format!("workspace {id}: the payload does not parse"))
             })
             .transpose()
     }
@@ -722,15 +721,15 @@ impl RawDb {
             let Ok(payload) = serde_json::from_str::<Value>(&payload_str) else {
                 continue;
             };
-            let is_root_int: Option<i64> = r.try_get("is_top_level").unwrap_or(None);
+            let is_root_int: Option<i64> = r.try_get("is_top_level")?;
             out.push(LoadedMessage {
-                id: r.try_get("id").unwrap_or_default(),
-                team_id: r.try_get("team_id").unwrap_or_default(),
-                channel_id: r.try_get("channel_id").unwrap_or_default(),
-                ts: r.try_get("ts").unwrap_or_default(),
-                thread_ts: r.try_get::<Option<String>, _>("thread_ts").unwrap_or(None),
+                id: r.try_get("id")?,
+                team_id: r.try_get("team_id")?,
+                channel_id: r.try_get("channel_id")?,
+                ts: r.try_get("ts")?,
+                thread_ts: r.try_get::<Option<String>, _>("thread_ts")?,
                 is_top_level: is_root_int.unwrap_or(0) != 0,
-                user_id: r.try_get::<Option<String>, _>("user_id").unwrap_or(None),
+                user_id: r.try_get::<Option<String>, _>("user_id")?,
                 payload,
             });
         }
@@ -888,20 +887,22 @@ impl RawDb {
         .context("select channel_read_states")?;
         let mut out = Vec::with_capacity(rows.len());
         for r in rows {
-            let parse = |col: &str| {
-                r.try_get::<Option<String>, _>(col)
-                    .ok()
-                    .flatten()
-                    .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            let parse = |col: &str| -> Result<Option<Value>> {
+                r.try_get::<Option<String>, _>(col)?
+                    .map(|s| {
+                        serde_json::from_str::<Value>(&s)
+                            .with_context(|| format!("channel_read_states {col} does not parse"))
+                    })
+                    .transpose()
             };
-            let Some(base) = parse("payload") else {
+            let Some(base) = parse("payload")? else {
                 continue;
             };
-            let mut entry = match parse("volatile") {
+            let mut entry = match parse("volatile")? {
                 Some(v) => dr::overlay(&base, &v),
                 None => base,
             };
-            let last_read: Option<String> = r.try_get("last_read").ok().flatten();
+            let last_read: Option<String> = r.try_get("last_read")?;
             if let (Some(fields), Some(mark)) = (entry.as_object_mut(), last_read) {
                 fields.insert("last_read".into(), Value::String(mark));
             }

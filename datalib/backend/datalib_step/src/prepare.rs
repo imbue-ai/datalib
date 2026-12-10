@@ -509,9 +509,11 @@ async fn prepare_raw_store(
     let source_type = env.source_type()?;
     let meta = meta_of(&db).await?;
     // The raw store's meta says nothing of the blob store beside it, which
-    // an older build left in doltlite's format and the open converts.
-    let blobs_to_convert = tree.join(DOLTLITE_BLOB_STORE).exists();
-    if let (Some(meta), false) = (&meta, blobs_to_convert) {
+    // an older build left in doltlite's format or in another shape, and
+    // the open converts or climbs.
+    let blobs_behind = tree.join(DOLTLITE_BLOB_STORE).exists()
+        || !datalib_etl::blob_cas::in_this_shape(&datalib_etl::blob_cas::cas_path_for(&db)).await?;
+    if let (Some(meta), false) = (&meta, blobs_behind) {
         if opened_by_this_build(meta) {
             tracing::debug!(step = %env.step, "prepare: this build has opened the raw store");
             return Ok(Vec::new());

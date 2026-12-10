@@ -251,7 +251,7 @@ pub struct DatalibNode {
     /// `docs/dev/datalib_nodes.md` says which. Never mix them under one
     /// kind: a store row measures the file, never a sum of its fields.
     #[col(sql = "INTEGER", search)]
-    pub byte_size: Option<i64>,
+    pub size_bytes: Option<i64>,
     /// How many things this row counts: rows in a table, files under a
     /// directory, messages in a conversation. 1 when the row is one of
     /// the things a collection counts (a message), or how many reacted
@@ -375,7 +375,7 @@ pub const COLUMN_REASONS: &[(&str, ColumnReason)] = {
         ("upstream_entity_kind", Identity),
         ("upstream_account", Identity),
         ("document_uuid", Tree),
-        ("byte_size", Drawn),
+        ("size_bytes", Drawn),
         ("item_count", Drawn),
         ("diff_status", Diff),
         ("diff_changed_columns", Diff),
