@@ -196,3 +196,53 @@ fn cell_out(stored: i64, count: i64) -> Option<CellOut> {
         boundary: cell.boundary().iter().map(|c| [c.lat(), c.lng()]).collect(),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The card fetches again only when a box's area leaves `holds_km2`,
+    /// so every area inside it must pick the resolution it was made for.
+    #[test]
+    fn an_area_inside_holds_km2_picks_the_same_resolution() {
+        for picked in 0..=15u8 {
+            let picked = Resolution::try_from(picked).unwrap();
+            let [lo, hi] = holds_km2(picked);
+            let hi = hi.min(5.1e8);
+            for area in [lo * 1.0001 + 1e-9, (lo + hi) / 2.0, hi * 0.9999] {
+                assert_eq!(
+                    datalib_h3::resolution_for(area, MOST_CELLS),
+                    picked,
+                    "{area} km² in {picked:?}'s span [{lo}, {hi}]"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_margin_is_half_the_box_each_side_until_it_reaches_halfway_round() {
+        let paris = LatLngBox {
+            west: 2.2,
+            south: 48.8,
+            east: 2.5,
+            north: 48.9,
+        };
+        let wide = with_margin(&paris).unwrap();
+        assert!((wide.west - 2.05).abs() < 1e-9 && (wide.east - 2.65).abs() < 1e-9);
+        assert!((wide.south - 48.75).abs() < 1e-9 && (wide.north - 48.95).abs() < 1e-9);
+        let pole = LatLngBox {
+            west: 0.0,
+            south: 80.0,
+            east: 10.0,
+            north: 89.0,
+        };
+        assert_eq!(with_margin(&pole).unwrap().north, 90.0);
+        let half = LatLngBox {
+            west: -45.0,
+            south: -10.0,
+            east: 45.0,
+            north: 10.0,
+        };
+        assert!(with_margin(&half).is_none());
+    }
+}

@@ -1294,6 +1294,81 @@ fn a_node_with_no_name_is_called_by_its_text_alone_too() {
     child.kill().ok();
 }
 
+/// The places map's counts over the TNG fixture's located photos, three in
+/// San Francisco and one in France: every cell's count is what a search
+/// for `place:<cell>` finds, at the world's view and at a city's, and a
+/// box over the city reads only the rows near it.
+#[test]
+fn a_cells_count_is_what_its_place_search_finds() {
+    let root = tempfile::tempdir().unwrap();
+    datalib_search_fixture::copy_grid_index(root.path());
+    let socket = Socket::new();
+    let mut child = applet(&socket)
+        .env(super::DATA_ROOT_ENV, root.path())
+        .current_dir(root.path())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("start the applet");
+    wait_until_ready(&mut child);
+    let cells = |bbox: &str| -> serde_json::Value {
+        let [w, s, e, n]: [&str; 4] = bbox.split(',').collect::<Vec<_>>().try_into().unwrap();
+        let (status, body) = get(
+            &socket,
+            &format!("/cells?q=&west={w}&south={s}&east={e}&north={n}"),
+            Some(SECRET),
+        );
+        assert_eq!(status, 200, "{bbox}: {body}");
+        assert!(body.get("errors").is_none(), "{bbox}: {body}");
+        body
+    };
+    let found = |q: &str| -> u64 {
+        let (status, body) = get(
+            &socket,
+            &format!("/search?q={}&limit=1", percent_encoded(q)),
+            Some(SECRET),
+        );
+        assert_eq!(status, 200, "{q}: {body}");
+        body["total"].as_u64().unwrap()
+    };
+    let counts = |body: &serde_json::Value| -> Vec<(String, u64)> {
+        body["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                (
+                    c["cell"].as_str().unwrap().to_string(),
+                    c["count"].as_u64().unwrap(),
+                )
+            })
+            .collect()
+    };
+
+    let world = cells("-180,-85,180,85");
+    assert_eq!(world["resolution"], 0, "{world}");
+    assert_eq!(world["total"], 4, "{world}");
+    let mut by_count: Vec<u64> = counts(&world).iter().map(|(_, n)| *n).collect();
+    by_count.sort();
+    assert_eq!(by_count, [1, 3], "{world}");
+    for (cell, n) in counts(&world) {
+        assert_eq!(found(&format!("place:{cell}")), n, "{cell}");
+    }
+
+    let bay = "-122.6,37.6,-122.3,37.9";
+    let city = cells(bay);
+    assert!(city["resolution"].as_u64().unwrap() >= 6, "{city}");
+    assert_eq!(city["total"], 3, "{city}");
+    assert_ne!(
+        city["covered"][0], -540.0,
+        "a city's answer reads a box, not the globe"
+    );
+    for (cell, n) in counts(&city) {
+        assert_eq!(found(&format!("place:{cell}")), n, "{cell}");
+    }
+    assert_eq!(found(&format!("bbox:{bay}")), 3);
+    child.kill().ok();
+}
+
 /// A library's tree over the TNG fixture, a level at a time, as the
 /// Library route reads it: the email source's top is its account, a place
 /// with places below it, and the account's places are its labels, with no

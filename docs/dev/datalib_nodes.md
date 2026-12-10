@@ -657,9 +657,11 @@ every row but a Lightroom photo's.
 The finest [H3](https://h3geo.org) cell holding where the thing was, as
 an integer, which the builder sets from the latitude and longitude a
 render hands `.geo(…)`; the row keeps no other copy of them, and a
-photo's own coordinates are in its `NormalizedPhoto` (`source_photos`). `place:<cell>` and
-`near:<cell>` are ranges of this one indexed column, at any resolution
-(`datalib-step help search`).
+photo's own coordinates are in its `NormalizedPhoto` (`source_photos`). `place:<cell>`,
+`near:<cell>` and `bbox:west,south,east,north` are ranges of this one indexed column, at any resolution
+(`datalib-step help search`). The places map counts rows per coarser cell
+by changing the stored cell's bits in SQL (`datalib/backend/h3/README.md`),
+so nothing is stored per resolution.
 
 **A photo is drawn by the `photos` applet.** The applet draws the photo
 from the `NormalizedPhoto` its document carries in `source_photos`

@@ -246,8 +246,8 @@ Two things statistics cannot say:
   25 rows, whatever it is, and read from the table. Beside a key an index
   starts with it is tested instead, with a `+` (`db::set_of`); alone, a
   search starts from it.
-- **A range** (`near:` is seven, ORed) has no figure, so it carries a
-  `likelihood`.
+- **A range** (`near:` is seven, ORed; `bbox:` a few, covering its box)
+  has no figure, so it carries a `likelihood`.
 
 Dropping an index deletes its row of `sqlite_stat1`, so the code that
 makes the indexes again (`init_schema` and `create_search_indexes` in
