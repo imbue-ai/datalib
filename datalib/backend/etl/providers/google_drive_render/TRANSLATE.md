@@ -2,9 +2,8 @@
 
 The raw store keeps each file in Google's own JSON at every version a
 sync saw ([`../google_drive/INGEST.md`](../google_drive/INGEST.md)).
-This crate turns each **Google Doc** and **Google Sheet** into one
-markdown document, from its newest capture. Slides do not render yet
-(one note counts them by kind); they stay in the raw store.
+This crate turns each **Google Doc**, **Google Sheet** and **Google
+Slides** deck into one markdown document, from its newest capture.
 
 Each file's native JSON is read into the blocks of the shared document
 model ([`../../doc-common/README.md`](../../doc-common/README.md)),
@@ -70,11 +69,37 @@ suggestions inline:
   charts, images and data validation. A tab with no cell showing
   anything (a chart's own tab) is its heading alone.
 
+## What a deck becomes
+
+`src/slide.rs` reads the Slides API's `presentations.get` answer:
+
+- **Each slide is a `#` heading**: the text of its title placeholder
+  (`TITLE` or `CENTERED_TITLE`), else `Slide <n>`.
+- **What is on a slide follows, top to bottom, then left to right**, by
+  where each element sits (its `transform`). The API lists a slide's
+  elements back to front, which is not the order a person reads them
+  in. A group's elements are read the same way, inside it.
+- **Text** in a text box or a placeholder is read as a Doc's is: bold,
+  italic, strikethrough, superscript, subscript, links and monospace
+  fonts stay. Bulleted paragraphs are a list, nested by their level; a
+  glyph that starts with a letter or a digit (`1.`, `a)`) makes it
+  numbered.
+- **Tables** are markdown tables, the first row as the header.
+- **Images**, and charts drawn from a Sheet, are images as a Doc's
+  are, named by the element's title or description, else `image` or
+  `chart`. A video is a link to it.
+- **Speaker notes** follow the slide, in a collapsed `<details>`
+  headed "Speaker notes".
+- **Left out on purpose:** lines and the slide-number placeholder
+  (decoration), shapes with no text, the presenter's camera frame,
+  layouts, masters, themes, animations and where each element sits.
+  Word art is its text.
+
 ## What it does not know
 
-Anything the Doc converter does not recognise (a structural element, a
-paragraph element, an embedded object that is not an image) is kept, not
-dropped. It shows where it was as a collapsed
+Anything the Doc or deck converter does not recognise (a structural
+element, a paragraph element, an embedded object that is not an image,
+a kind of slide element) is kept, not dropped. It shows where it was as a collapsed
 `<details class="unsupported-json">` holding the JSON Google sent, and
 the document gets one `unsupported_json` warning per kind of thing, at
 the first place it was seen. A new kind of element Google adds therefore
@@ -117,15 +142,14 @@ the card reads every listing entry, and a file's own row does not name
 it.
 
 **A file whose text is lost.** When the store no longer holds a
-capture's native JSON, or it will not unpack, the Doc or Sheet still
+capture's native JSON, or it will not unpack, the file still
 renders its title and comment threads, says its text is not in the
 mirror, and carries a `blob_missing` or `undeserializable` problem. A
-deck, or a Doc or Sheet with no capture, renders nothing, and any
-document it had goes.
+file with no capture renders nothing, and any document it had goes.
 
-A Sheet's comments go where a Doc's do: Drive gives the text of the
-cell a comment was made on as its quote, so a thread follows the table
-holding that text.
+A Sheet's and a deck's comments go where a Doc's do: Drive gives the
+text of the cell or the text box a comment was made on as its quote,
+so a thread follows the table or the block holding that text.
 
 ## Rows
 
@@ -133,9 +157,10 @@ holding that text.
 |---|---|---|---|
 | the Doc | `Google Doc` | the file's `createdTime` | its first owner, by address |
 | the Sheet | `Google Sheet` | as above | as above |
-| each comment and reply | `Google Doc Comment`, `Google Sheet Comment` | its own `createdTime` | as above |
+| the deck | `Google Slides` | as above | as above |
+| each comment and reply | `Google Doc Comment`, `Google Sheet Comment`, `Google Slides Comment` | its own `createdTime` | as above |
 
-Each row's `source_url` opens the file in Docs or Sheets; a comment's
+Each row's `source_url` opens the file in Docs, Sheets or Slides; a comment's
 opens that comment (`?disco=<comment id>`). The document's id is minted from the
 file id alone, so a fetch problem keyed `files:<id>` lands on it.
 
@@ -151,8 +176,8 @@ or a folder that arrives later renders it again by the reverse lookup.
 MIME type and `parents`, extracted in SQL, not the listing entry
 itself; which files have a capture, from the `captures_by_file` index;
 the users any listing entry marks `me`, for the account; and
-`folders`, `drives` and `file_parents` whole. The Docs and Sheets it
-renders it reads a page of render units at a time (`store::load_page`): their
+`folders`, `drives` and `file_parents` whole. The files it renders it
+reads a page of render units at a time (`store::load_page`): their
 `files` rows, newest captures and parts and comments, each by its key,
 so what a run holds follows the page size and not the size of the
 Drive. A run narrowed to one file reads that one file's rows.
