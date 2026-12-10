@@ -65,8 +65,17 @@ handle is `email:<address>`. A person with no address has no handle.
 Every member with an address has a card, a `Contact` under the
 source's one `People`: the names and the address their memberships
 give. `People` and the cards are one render unit, `people`, which reads
-`members` whole (`contact_common::emit_directory`). No card is marked as
-the account: the store does not hold which account it is.
+`members` and `account` whole (`contact_common::emit_directory`).
+
+The card of the account's memberships, those whose `users/<id>` is the
+`account` row's id, is marked as the account, and also carries the
+address the account signed in with when that differs. So `me` finds
+the account's messages, by the address they are written by. When no
+stored membership names the account (its only space refuses its
+members), it gets a card of its own, from the address and the name
+userinfo gave. With no `account` row, no card is marked. A message
+names no account, so a change of account renders `people` again and
+no space.
 
 A message's time is its `createTime`, which Google writes in UTC
 naming no clock (`Z`).

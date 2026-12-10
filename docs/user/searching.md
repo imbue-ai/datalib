@@ -348,7 +348,7 @@ your number finds only your MMS.
 | Discord | the signed-in user | `to:me`: Discord has no recipients; use `mention:me` or `with:me` |
 | Beeper | the account's own person, by the handles Beeper lists | |
 | GitHub, GitLab | the signed-in user | |
-| Google Chat | an address another source marks as yours: Google Chat's API does not say who is signed in | everything, where no other source names you by the account's address |
+| Google Chat | the signed-in account, by the address on its memberships and the one it signed in with | `to:me`: Google Chat has no recipients; use `mention:me` or `with:me` |
 | Google Drive | the account's address | |
 | Google Takeout (Chat) | the account's address | |
 | LinkedIn | the owner's main address, on their posts and comments | their messages, which LinkedIn files under their profile link |

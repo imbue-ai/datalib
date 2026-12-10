@@ -12,6 +12,8 @@ What it exists to cover:
     bold text in `formattedText`, a file a person uploaded, a Drive file a message links, reactions
   * **people**: each member's name and address, which tie the source to
     the rest of the corpus by `email:` handle
+  * **the account**: Picard's, as Google's OpenID userinfo answers it,
+    its `sub` his Chat user id, so his card is the account's
 
 Every space is read for the first time, so no event is asked for. Field
 names are the live API's (2026-12-09); the values are made up. Output is
@@ -59,6 +61,23 @@ def stamp(minutes: float) -> str:
     them."""
     t = START + timedelta(minutes=minutes, microseconds=123456)
     return t.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def userinfo(user: str) -> dict[str, Any]:
+    """Google's OpenID userinfo answer for `user`: its `sub` is the id
+    the Chat API names them by."""
+    name, email = PEOPLE[user]
+    given, family = name.split(" ", 1)
+    return {
+        "sub": user.removeprefix("users/"),
+        "name": name,
+        "given_name": given,
+        "family_name": family,
+        "picture": "https://lh3.googleusercontent.com/a/picard=s96-c",
+        "email": email,
+        "email_verified": True,
+        "hd": "enterprise.starfleet",
+    }
 
 
 def sender(user: str) -> dict[str, Any]:
@@ -247,6 +266,7 @@ def world() -> dict[str, Any]:
         message(YAR_DM, 2, PICARD, 60 * 72 + 1, "Make it a surprise, Lieutenant."),
     ]
     return {
+        "account": userinfo(PICARD),
         "spaces": [
             space(STAFF, "Senior Staff", "SPACE", staff_messages),
             space(GROUP, None, "GROUP_CHAT", group_messages),

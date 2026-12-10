@@ -1,6 +1,6 @@
 //! What Datalib relies on the pinned latchkey for, checked against that
-//! package: the scopes a sign-in asks for, and where a request's
-//! credential goes.
+//! package: the scopes a sign-in asks for, where a request's credential
+//! goes, and which service a request goes out under.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -100,9 +100,23 @@ fn a_requests_credential_is_not_on_curls_command_line() {
         .arg(format!("Authorization: Bearer {secret}"));
     run(set, "auth set slack");
 
-    let argv = work.path().join("argv");
-    let config = work.path().join("config");
-    let curl = work.path().join("curl");
+    let (argv, config) = send(work.path(), "https://slack.com/api/auth.test");
+    assert!(
+        !argv.contains(secret),
+        "the credential is on curl's command line: {argv}"
+    );
+    assert!(
+        config.contains(secret),
+        "the stand-in curl got neither the credential nor a config file holding it; argv: {argv}"
+    );
+}
+
+/// The arguments a stand-in curl was started with for `url`, and the
+/// config file it inherited.
+fn send(work: &Path, url: &str) -> (String, String) {
+    let argv = work.join("argv");
+    let config = work.join("config");
+    let curl = work.join("curl");
     std::fs::write(
         &curl,
         format!(
@@ -113,20 +127,34 @@ fn a_requests_credential_is_not_on_curls_command_line() {
     )
     .unwrap();
     std::fs::set_permissions(&curl, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let mut request = latchkey(work.path());
+    let mut request = latchkey(work);
     request
         .env("LATCHKEY_CURL", &curl)
-        .args(["curl", "-sS", "https://slack.com/api/auth.test"]);
-    run(request, "latchkey curl");
-
+        .args(["curl", "-sS", url]);
+    run(request, &format!("latchkey curl {url}"));
     let argv = std::fs::read_to_string(&argv).expect("the stand-in curl ran");
-    assert!(
-        !argv.contains(secret),
-        "the credential is on curl's command line: {argv}"
+    (argv, std::fs::read_to_string(&config).unwrap_or_default())
+}
+
+/// The Google Chat source learns who is signed in from Google's OpenID
+/// userinfo (`google_chat::ingest::api::USERINFO`), sent with its
+/// `google-chat` credential. A latchkey whose `google-chat` does not
+/// claim that address refuses it as "No service matches URL", which ends
+/// every Google Chat sync as a refused sign-in.
+#[test]
+fn google_chats_credential_goes_on_the_userinfo_request() {
+    let work = tempfile::tempdir().unwrap();
+    let token = "ya29.a-google-chat-token";
+    let mut set = latchkey(work.path());
+    set.args(["auth", "set", "google-chat", "-H"])
+        .arg(format!("Authorization: Bearer {token}"));
+    run(set, "auth set google-chat");
+    let (argv, config) = send(
+        work.path(),
+        "https://openidconnect.googleapis.com/v1/userinfo",
     );
-    let config = std::fs::read_to_string(&config).unwrap_or_default();
     assert!(
-        config.contains(secret),
-        "the stand-in curl got neither the credential nor a config file holding it; argv: {argv}"
+        config.contains(token),
+        "the userinfo request went out without google-chat's credential; argv: {argv}"
     );
 }
