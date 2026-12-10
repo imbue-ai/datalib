@@ -110,9 +110,8 @@ async fn rows_in(at: &mut At, uuids: &[String]) -> Result<Vec<SearchRow>, RepoEr
     .map_err(|e| RepoError::Internal(e.to_string()))?;
     let mut by_uuid: std::collections::HashMap<String, SearchRow> = rows
         .iter()
-        .map(search_row_from)
-        .map(|row| (row.uuid.clone(), row))
-        .collect();
+        .map(|r| search_row_from(r).map(|row| (row.uuid.clone(), row)))
+        .collect::<Result<_, _>>()?;
     add_contact_handles(at, by_uuid.values_mut()).await?;
     add_subject_people(at, by_uuid.values_mut()).await?;
     let docs: Vec<String> = by_uuid.values().filter_map(document_above).collect();
@@ -418,7 +417,7 @@ const SEARCH_ROW_COLUMNS: &[DatalibNodeColumn] = {
         G::UpstreamId,
         G::UpstreamEntityKind,
         G::SourceId,
-        G::ByteSize,
+        G::SizeBytes,
         G::ItemCount,
         G::Image,
         G::DiffStatus,
@@ -462,86 +461,57 @@ fn ordered_sql_where<C: Column>(
     )
 }
 
-fn search_row_from(r: &sqlx::sqlite::SqliteRow) -> SearchRow {
+fn search_row_from(r: &sqlx::sqlite::SqliteRow) -> Result<SearchRow, sqlx::Error> {
     use DatalibNodeColumn as G;
-    let kind: String = r.try_get(G::Kind.as_str()).unwrap_or_default();
-    let author: String = r.try_get(G::Author.as_str()).unwrap_or_default();
-    let provider: Option<String> = r.try_get(G::Provider.as_str()).ok().flatten();
-    SearchRow {
-        uuid: r.try_get(G::Uuid.as_str()).unwrap_or_default(),
-        document_uuid: r
-            .try_get::<Option<String>, _>("document_uuid")
-            .ok()
-            .flatten(),
+    let kind: String = r.try_get(G::Kind.as_str())?;
+    let author: String = r.try_get(G::Author.as_str())?;
+    let provider: Option<String> = r.try_get(G::Provider.as_str())?;
+    Ok(SearchRow {
+        uuid: r.try_get(G::Uuid.as_str())?,
+        document_uuid: r.try_get::<Option<String>, _>("document_uuid")?,
         message_index: r
-            .try_get::<Option<i64>, _>("message_index")
-            .ok()
-            .flatten()
+            .try_get::<Option<i64>, _>("message_index")?
             .map(|n| n as usize),
-        snippet: r.try_get(G::Preview.as_str()).unwrap_or_default(),
+        snippet: r.try_get(G::Preview.as_str())?,
         sender: author.clone(),
-        created_at: r.try_get::<Option<String>, _>("created_at").ok().flatten(),
-        modified_at: r.try_get::<Option<String>, _>("modified_at").ok().flatten(),
-        touched_at: r.try_get::<Option<String>, _>("touched_at").ok().flatten(),
-        is_document: r
-            .try_get::<bool, _>(G::IsDocument.as_str())
-            .unwrap_or(false),
-        name: r
-            .try_get::<Option<String>, _>(G::Name.as_str())
-            .ok()
-            .flatten(),
+        created_at: r.try_get::<Option<String>, _>("created_at")?,
+        modified_at: r.try_get::<Option<String>, _>("modified_at")?,
+        touched_at: r.try_get::<Option<String>, _>("touched_at")?,
+        is_document: r.try_get::<bool, _>(G::IsDocument.as_str())?,
+        name: r.try_get::<Option<String>, _>(G::Name.as_str())?,
         above: Vec::new(),
         above_uuid: None,
         above_ref: Vec::new(),
-        source: r.try_get(G::SourceLabel.as_str()).unwrap_or_default(),
+        source: r.try_get(G::SourceLabel.as_str())?,
         provider: provider.clone().unwrap_or_default(),
         source_ref: None,
         source_id: r
-            .try_get::<Option<String>, _>("source_id")
-            .ok()
-            .flatten()
+            .try_get::<Option<String>, _>("source_id")?
             .unwrap_or_default(),
         kind,
         author,
-        author_handle: r
-            .try_get::<Option<String>, _>(G::AuthorHandle.as_str())
-            .ok()
-            .flatten(),
+        author_handle: r.try_get::<Option<String>, _>(G::AuthorHandle.as_str())?,
         author_ref: None,
         contact: None,
-        email: r
-            .try_get::<Option<String>, _>(G::Email.as_str())
-            .ok()
-            .flatten(),
-        phone: r
-            .try_get::<Option<String>, _>(G::Phone.as_str())
-            .ok()
-            .flatten(),
+        email: r.try_get::<Option<String>, _>(G::Email.as_str())?,
+        phone: r.try_get::<Option<String>, _>(G::Phone.as_str())?,
         contact_handles: Vec::new(),
         contact_page: None,
         contact_ref: None,
         subject_people: Vec::new(),
         name_ref: Vec::new(),
         author_term: None,
-        source_url: r.try_get(G::SourceUrl.as_str()).unwrap_or_default(),
-        upstream_id: r.try_get(G::UpstreamId.as_str()).unwrap_or_default(),
-        upstream_entity_kind: r
-            .try_get(G::UpstreamEntityKind.as_str())
-            .unwrap_or_default(),
-        byte_size: r.try_get::<Option<i64>, _>("byte_size").ok().flatten(),
-        item_count: r.try_get::<Option<i64>, _>("item_count").ok().flatten(),
-        diff_status: r.try_get::<Option<String>, _>("diff_status").ok().flatten(),
-        diff_changed_columns: r
-            .try_get::<Option<String>, _>("diff_changed_columns")
-            .ok()
-            .flatten(),
-        image: r
-            .try_get::<Option<String>, _>(G::Image.as_str())
-            .ok()
-            .flatten(),
+        source_url: r.try_get(G::SourceUrl.as_str())?,
+        upstream_id: r.try_get(G::UpstreamId.as_str())?,
+        upstream_entity_kind: r.try_get(G::UpstreamEntityKind.as_str())?,
+        size_bytes: r.try_get::<Option<i64>, _>("size_bytes")?,
+        item_count: r.try_get::<Option<i64>, _>("item_count")?,
+        diff_status: r.try_get::<Option<String>, _>("diff_status")?,
+        diff_changed_columns: r.try_get::<Option<String>, _>("diff_changed_columns")?,
+        image: r.try_get::<Option<String>, _>(G::Image.as_str())?,
         score: None,
         link: None,
-    }
+    })
 }
 
 impl DoltRepo {
@@ -1569,20 +1539,20 @@ impl IndexRepo for DoltRepo {
         // Decoded as `Option<String>`, so a SQL NULL is `None`: read into a
         // bare `String` the sqlite driver hands back `""` for NULL and the
         // header would show an empty project rather than none (#13).
-        let text = |col: &str| r.try_get::<Option<String>, _>(col).ok().flatten();
+        let text = |col: &str| r.try_get::<Option<String>, _>(col);
         let above = at
             .nodes_above(&[document_uuid.to_string()])
             .await?
             .remove(document_uuid)
             .unwrap_or_default();
         Ok(Some(ChatMeta {
-            source_id: text("source_id"),
-            name: text("name"),
+            source_id: text("source_id")?,
+            name: text("name")?,
             above,
-            created_at: text("created_at"),
-            source_label: text("source_label"),
-            image: text("image"),
-            source_url: text("source_url"),
+            created_at: text("created_at")?,
+            source_label: text("source_label")?,
+            image: text("image")?,
+            source_url: text("source_url")?,
         }))
     }
 
@@ -1677,14 +1647,16 @@ impl IndexRepo for DoltRepo {
         };
         Ok(rows
             .into_iter()
-            .map(|r| DocRow {
-                document_uuid: r.try_get("document_uuid").unwrap_or_default(),
-                title: r.try_get("title").ok().flatten(),
-                kind: r.try_get("kind").unwrap_or_default(),
-                provider: r.try_get("provider").unwrap_or_default(),
-                created_at: r.try_get("created_at").ok().flatten(),
+            .map(|r| {
+                Ok::<_, sqlx::Error>(DocRow {
+                    document_uuid: r.try_get("document_uuid")?,
+                    title: r.try_get("title")?,
+                    kind: r.try_get("kind")?,
+                    provider: r.try_get("provider")?,
+                    created_at: r.try_get("created_at")?,
+                })
             })
-            .collect())
+            .collect::<Result<_, _>>()?)
     }
 
     async fn document_rows(&self) -> Result<Vec<MapDocRow>, RepoError> {
@@ -1712,26 +1684,20 @@ impl IndexRepo for DoltRepo {
         Ok(rows
             .into_iter()
             .map(|r| {
-                let provider: Option<String> = r.try_get("provider").ok().flatten();
-                MapDocRow {
-                    document_uuid: r.try_get("document_uuid").unwrap_or_default(),
+                let provider: Option<String> = r.try_get("provider")?;
+                Ok::<_, sqlx::Error>(MapDocRow {
+                    document_uuid: r.try_get("document_uuid")?,
                     source_id: r
-                        .try_get::<Option<String>, _>("source_id")
-                        .ok()
-                        .flatten()
+                        .try_get::<Option<String>, _>("source_id")?
                         .unwrap_or_default(),
-                    title: r
-                        .try_get::<Option<String>, _>("name")
-                        .ok()
-                        .flatten()
-                        .unwrap_or_default(),
+                    title: r.try_get::<Option<String>, _>("name")?.unwrap_or_default(),
                     provider: provider.unwrap_or_default(),
-                    source_label: r.try_get("source_label").unwrap_or_default(),
-                    kind: r.try_get("kind").unwrap_or_default(),
-                    created_at: r.try_get("created_at").ok().flatten(),
-                }
+                    source_label: r.try_get("source_label")?,
+                    kind: r.try_get("kind")?,
+                    created_at: r.try_get("created_at")?,
+                })
             })
-            .collect())
+            .collect::<Result<_, _>>()?)
     }
 
     async fn matching_documents(
@@ -1838,14 +1804,16 @@ impl IndexRepo for DoltRepo {
         };
         Ok(rows
             .iter()
-            .map(|r| DatalibNodeRef {
-                uuid: r.try_get("uuid").unwrap_or_default(),
-                kind: r.try_get("kind").unwrap_or_default(),
-                document_uuid: r.try_get("document_uuid").unwrap_or_default(),
-                provider: r.try_get("provider").unwrap_or_default(),
-                is_document: r.try_get("is_document").unwrap_or(false),
+            .map(|r| {
+                Ok::<_, sqlx::Error>(DatalibNodeRef {
+                    uuid: r.try_get("uuid")?,
+                    kind: r.try_get("kind")?,
+                    document_uuid: r.try_get("document_uuid")?,
+                    provider: r.try_get("provider")?,
+                    is_document: r.try_get("is_document")?,
+                })
             })
-            .collect())
+            .collect::<Result<_, _>>()?)
     }
 
     async fn authors(&self) -> Result<Vec<crate::authors::Author>, RepoError> {
@@ -1982,23 +1950,17 @@ impl IndexRepo for DoltRepo {
             // as a bare `String` comes back `""`, which the UI's
             // `src_anchor_uuid === null` filter then fails to match.
             let edge = EdgeRow {
-                edge_uuid: r.try_get("edge_uuid").unwrap_or_default(),
-                src_document_uuid: r.try_get("src_document_uuid").unwrap_or_default(),
-                src_anchor_uuid: r
-                    .try_get::<Option<String>, _>("src_anchor_uuid")
-                    .unwrap_or_default(),
-                dst_document_uuid: r.try_get("dst_document_uuid").unwrap_or_default(),
-                dst_anchor_uuid: r
-                    .try_get::<Option<String>, _>("dst_anchor_uuid")
-                    .unwrap_or_default(),
-                label: r.try_get::<Option<String>, _>("label").unwrap_or_default(),
-                kind: r.try_get("kind").unwrap_or_default(),
+                edge_uuid: r.try_get("edge_uuid")?,
+                src_document_uuid: r.try_get("src_document_uuid")?,
+                src_anchor_uuid: r.try_get::<Option<String>, _>("src_anchor_uuid")?,
+                dst_document_uuid: r.try_get("dst_document_uuid")?,
+                dst_anchor_uuid: r.try_get::<Option<String>, _>("dst_anchor_uuid")?,
+                label: r.try_get::<Option<String>, _>("label")?,
+                kind: r.try_get("kind")?,
             };
             out.push(EdgeRowOut {
                 edge,
-                dst_title: r
-                    .try_get::<Option<String>, _>("dst_title")
-                    .unwrap_or_default(),
+                dst_title: r.try_get::<Option<String>, _>("dst_title")?,
             });
         }
         Ok(out)

@@ -683,6 +683,11 @@ pub const LADDER: &[Migration] = &[
             })
         },
     },
+    Migration {
+        version: 17,
+        name: "a whole read's settings are kept in read_settings, not as a file named ''",
+        apply: |conn| Box::pin(keep_read_settings_apart(conn)),
+    },
 ];
 
 /// The edge an email's `blob_id` named is its `.eml`; one a relabel left
@@ -786,6 +791,38 @@ async fn forget_mbox_read_stamps(conn: &mut SqliteConnection) -> anyhow::Result<
     Ok(())
 }
 
+/// Only the settings' hash was kept, as a file with an empty path (no
+/// scanned file has one), so the next read of every mbox and Takeout seed
+/// is made again to record them.
+async fn keep_read_settings_apart(conn: &mut SqliteConnection) -> anyhow::Result<()> {
+    // `READ_SETTINGS_DDL` stays plain text: a store's recorded shape is a
+    // hash over its DDL.
+    Sql::ddl(
+        sql_id!("email.migrate.create_read_settings"),
+        datalib_etl_files::read_stamp::READ_SETTINGS_DDL,
+    )
+    .query()
+    .execute(&mut *conn)
+    .await?;
+    let has_stamps: bool = sql!(
+        "email.migrate.read_settings.has_ingested_files",
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ingested_files')"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await?;
+    if has_stamps {
+        sql!(
+            "email.migrate.delete_settings_file_rows",
+            "DELETE FROM ingested_files WHERE rel_path = ''"
+        )
+        .query()
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
 /// Every email gets a mark, read where it had `$seen`; then `$seen` leaves
 /// the keyword rows and the payload, and `UNREAD` the Gmail label ids. The
 /// table is made here rather than by the DDL, which would clear the
@@ -864,6 +901,7 @@ pub fn full_ddl() -> Vec<String> {
     out.extend(RemoteMediaRow::all_ddl());
     out.push(REMOTE_SCANS_DDL.to_string());
     out.push(datalib_etl_files::file_checkpoint::INGESTED_FILES_DDL.to_string());
+    out.push(datalib_etl_files::read_stamp::READ_SETTINGS_DDL.to_string());
     out.extend(super::listed::DDL.iter().map(|ddl| ddl.to_string()));
     for table in DATA_TABLES {
         out.push(dr::bookkeeping_ddl_for(table));

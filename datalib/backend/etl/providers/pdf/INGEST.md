@@ -336,7 +336,7 @@ absolute folder, three things follow, all deliberate:
   config may name `fswalk.path` relative to the data root
   ([`config_model.md`](../../../../../docs/dev/config_model.md)
   §"Paths: relative to the library"). The scan and the render read it
-  there, `pdf_scan_meta.abs_root` keeps it as written, and each row's
+  there, `pdf_scan_meta.root` keeps it as written, and each row's
   `source_url` is `datalib:file/<path>`, the file's path from the
   library's root; the app joins it to the library's folder, which
   `/api/health` names. The TNG library and the sample library name

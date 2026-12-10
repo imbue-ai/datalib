@@ -11,7 +11,7 @@ use std::path::Path;
 use tower::ServiceExt;
 
 use crate::support::{state, TEST_TOKEN};
-use datalib_sql::{test_sql, test_sql_id, Sql};
+use datalib_sql::test_sql;
 
 pub(crate) const CONFIG: &str = r#"
 [[groups]]
@@ -38,11 +38,7 @@ pub(crate) async fn blob_store(tree: &Path, rows: &[(Option<&str>, &[u8])]) -> V
         )
         .await
         .unwrap();
-    Sql::ddl(test_sql_id!(), datalib_blob_store::CAS_OBJECTS_DDL)
-        .query()
-        .execute(&pool)
-        .await
-        .unwrap();
+    datalib_blob_store::make(&pool).await.unwrap();
     let mut hashes = Vec::new();
     for (content_type, bytes) in rows {
         let hash = blake3::hash(bytes).to_hex().to_string();
@@ -83,11 +79,6 @@ async fn hold(tree: &Path, edge: &str, r: &str, hash: &str) {
         .idle_timeout(None)
         .max_lifetime(None)
         .connect_with(SqliteConnectOptions::new().filename(tree.join(datalib_blob_store::BLOBS_DB)))
-        .await
-        .unwrap();
-    Sql::ddl(test_sql_id!(), datalib_blob_store::REFS_DDL)
-        .query()
-        .execute(&pool)
         .await
         .unwrap();
     test_sql!("INSERT INTO refs (edge, ref, blake3) VALUES (?, ?, ?)")
@@ -445,11 +436,6 @@ async fn a_key_answers_its_bytes_once_they_land() {
         .idle_timeout(None)
         .max_lifetime(None)
         .connect_with(SqliteConnectOptions::new().filename(tree.join(datalib_blob_store::BLOBS_DB)))
-        .await
-        .unwrap();
-    Sql::ddl(test_sql_id!(), datalib_blob_store::REFS_DDL)
-        .query()
-        .execute(&pool)
         .await
         .unwrap();
 

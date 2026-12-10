@@ -119,7 +119,7 @@ export type SearchRow = {
   upstream_entity_kind: string;
   // Bytes on disk for what this row describes (a measured file or
   // store, a sized artifact). Null for rows with no meaningful size.
-  byte_size: number | null;
+  size_bytes: number | null;
   // How many things this row counts (rows in a measured table, pages in
   // a PDF). Null for rows that are a single thing.
   item_count: number | null;

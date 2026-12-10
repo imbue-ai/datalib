@@ -145,7 +145,7 @@ async fn scan_tree(
         .write_scan_meta(
             &MediaScanMetaRow {
                 id: opts.source_id.clone(),
-                abs_root: opts.root.to_string_lossy().to_string(),
+                root: opts.root.to_string_lossy().to_string(),
             },
             &now,
         )

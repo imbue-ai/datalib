@@ -23,6 +23,14 @@ pub enum RepoError {
     OtherShape(Box<datalib_store_meta::OtherShape>),
 }
 
+/// A statement or a column read that failed: a bug or a store in another
+/// shape, never an answer.
+impl From<sqlx::Error> for RepoError {
+    fn from(e: sqlx::Error) -> Self {
+        RepoError::Internal(e.to_string())
+    }
+}
+
 impl RepoError {
     /// `e` as the refusal it carries, or as an internal error.
     pub fn from_anyhow(e: anyhow::Error) -> Self {

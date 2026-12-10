@@ -370,12 +370,12 @@ async fn read_snapshot(
             Some(backup::frame::Item::Account(a)) => account = Some(a.clone()),
             Some(backup::frame::Item::Recipient(r)) => {
                 let id = keys.add_recipient(r);
-                let (identifier, name) = recipient_pretty(r);
+                let (display_name, phone) = recipient_columns(r);
                 let payload = serde_json::to_string(r).context("serialize recipient frame")?;
                 recipients.push(RecipientRow {
                     id_and_payload: datalib_etl::doltlite_raw::WirePayload { id, payload },
-                    identifier,
-                    display_name: name,
+                    display_name,
+                    phone,
                 });
             }
             Some(backup::frame::Item::Chat(c)) => {
@@ -766,17 +766,15 @@ fn blob_failed(ref_id: String, detail: String) -> datalib_etl::blob_cas::BlobNot
     }
 }
 
-fn recipient_pretty(r: &backup::Recipient) -> (Option<String>, Option<String>) {
+/// A recipient's `(display_name, phone)`: the account has no name of its
+/// own in the backup, and a contact known by ACI or PNI alone has no
+/// number.
+fn recipient_columns(r: &backup::Recipient) -> (Option<String>, Option<String>) {
     use backup::recipient::Destination;
     match r.destination.as_ref() {
-        Some(Destination::Self_(_)) => (Some("me".into()), Some("Me".into())),
+        Some(Destination::Self_(_)) => (None, None),
         Some(Destination::Contact(c)) => {
-            let identifier = match (c.e164, c.aci.as_ref(), c.pni.as_ref()) {
-                (Some(n), _, _) if n != 0 => Some(format!("+{n}")),
-                (_, Some(a), _) if !a.is_empty() => Some(hex_lower(a)),
-                (_, _, Some(p)) if !p.is_empty() => Some(hex_lower(p)),
-                _ => None,
-            };
+            let phone = c.e164.filter(|n| *n != 0).map(|n| format!("+{n}"));
             // Best-effort display: prefer profile name; fall back to
             // system name. Matches what `dump.py` surfaces in practice.
             let name = c
@@ -796,9 +794,9 @@ fn recipient_pretty(r: &backup::Recipient) -> (Option<String>, Option<String>) {
                         Some(format!("{g} {f}").trim().to_string())
                     }
                 });
-            (identifier, name)
+            (name, phone)
         }
-        Some(Destination::Group(g)) => (None, group_title(g)),
+        Some(Destination::Group(g)) => (group_title(g), None),
         _ => (None, None),
     }
 }
@@ -818,14 +816,4 @@ fn expand_tilde(p: &Path) -> PathBuf {
         }
     }
     p.to_path_buf()
-}
-
-fn hex_lower(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0xf) as usize] as char);
-    }
-    out
 }

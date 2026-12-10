@@ -154,9 +154,7 @@
                                                   moved (`http/src/manage/summary.rs`)
 ```
 
-Every store above but the JSON files, the blob stores and the
-`problems.sqlite` files carries a
-`_datalib_meta` table — which Datalib and
+Every store above but the JSON files carries a `_datalib_meta` table — which Datalib and
 git commit wrote it, the doltlite it was written with, a hash of the
 DDL it was opened with, and its kind — written by the owner on open
 and committed with the schema (`datalib_store_meta`;

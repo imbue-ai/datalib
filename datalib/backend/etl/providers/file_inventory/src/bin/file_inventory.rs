@@ -158,7 +158,7 @@ async fn main() -> Result<()> {
             "vs last scan: nothing changed, so nothing was committed"
         ),
         Some(_) => {
-            if let Some(diff) = db.diff_counts_since_parent().await {
+            if let Some(diff) = db.diff_counts_since_parent().await? {
                 let unchanged =
                     (summary.entries_scanned as u64).saturating_sub(diff.added + diff.modified);
                 info!(

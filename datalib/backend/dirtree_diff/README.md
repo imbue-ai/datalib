@@ -495,3 +495,13 @@ number before anyone reopens that debate.
   two scans taken under different `ignore` rules apart, but this tool
   does not read it, so comparing two differently-configured scans
   reports ignored files as added or deleted.
+
+## A scan an older build wrote
+
+file_inventory's first rung renamed `files.size` and `dirs.size` to
+`size_bytes`. A read at an older commit takes this build's column names,
+so at a commit scanned before the rename `size_bytes` reads as empty and
+the size is still in `size`. Each read asks the commit which it is: the
+`schema_version` its `_datalib_meta` recorded (`store::size_column`), and
+a diff whose side is such a commit reads that side's size from the commit
+by the row's id. A store with no `_datalib_meta` at the commit is refused.

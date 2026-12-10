@@ -229,19 +229,19 @@ pub async fn table_columns(
         .with_context(|| format!("table_xinfo({schema}.{table})"))?;
     let mut out = Vec::with_capacity(rows.len());
     for r in &rows {
-        let name: String = r.try_get("name").unwrap_or_default();
+        let name: String = r.try_get("name")?;
         if name.is_empty() {
             continue;
         }
-        let hidden: i64 = r.try_get("hidden").unwrap_or(0);
-        let not_null: i64 = r.try_get("notnull").unwrap_or(0);
+        let hidden: i64 = r.try_get("hidden")?;
+        let not_null: i64 = r.try_get("notnull")?;
         out.push(SourceColumn {
             spec: ColumnSpec {
                 name,
-                decl_type: r.try_get("type").unwrap_or_default(),
+                decl_type: r.try_get("type")?,
                 not_null: not_null != 0,
             },
-            pk_seq: r.try_get("pk").unwrap_or(0),
+            pk_seq: r.try_get("pk")?,
             generated: hidden == 2 || hidden == 3,
         });
     }
@@ -279,12 +279,12 @@ pub async fn unique_indexes(
         .with_context(|| format!("index_list({schema}.{table})"))?;
     let mut out = Vec::new();
     for r in &idx_rows {
-        let unique: i64 = r.try_get("unique").unwrap_or(0);
-        let partial: i64 = r.try_get("partial").unwrap_or(0);
+        let unique: i64 = r.try_get("unique")?;
+        let partial: i64 = r.try_get("partial")?;
         if unique == 0 || partial != 0 {
             continue;
         }
-        let idx_name: String = r.try_get("name").unwrap_or_default();
+        let idx_name: String = r.try_get("name")?;
         if idx_name.is_empty() {
             continue;
         }
@@ -304,7 +304,10 @@ pub async fn unique_indexes(
         // A NULL name is an expression, not a column.
         let columns: Vec<String> = cols
             .iter()
-            .filter_map(|c| c.try_get::<Option<String>, _>("name").ok().flatten())
+            .map(|c| c.try_get::<Option<String>, _>("name"))
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .flatten()
             .collect();
         if !columns.is_empty() && columns.len() == cols.len() {
             out.push(UniqueIndex {

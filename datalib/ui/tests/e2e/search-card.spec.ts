@@ -197,14 +197,14 @@ test("the sort control orders either view, and agrees with the table's headers",
   await expect(named.locator(".slick-sort-indicator-asc")).toHaveCount(0);
 
   // Size is a hidden column, with no header to hold the order.
-  await asksFor(page, "byte_size:desc", () =>
+  await asksFor(page, "size_bytes:desc", () =>
     sortPick(page).selectOption({ label: "Largest first" }),
   );
 
   await page.reload();
   await expect(sortPick(page).locator("option:checked")).toHaveText("Largest first");
   await viewTab(page, "List").click();
-  await expect(results(page).first()).toContainText(await firstTitle(page, "byte_size:desc"));
+  await expect(results(page).first()).toContainText(await firstTitle(page, "size_bytes:desc"));
   await expect(results(page).first()).toContainText(/\d (B|kB|MB)/);
 });
 

@@ -13,9 +13,6 @@ pub enum GridColumn {
     Score,
     SourceRef,
     Kind,
-    // Called Subject before it was the row's own name; a sort a person
-    // saved may still say so.
-    #[strum(to_string = "name_ref", serialize = "subject_ref")]
     NameRef,
     AboveRef,
     CreatedAt,
@@ -27,7 +24,7 @@ pub enum GridColumn {
     ContactRef,
     Email,
     Phone,
-    ByteSize,
+    SizeBytes,
     ItemCount,
     DiffStatus,
     DiffChangedColumns,
@@ -76,7 +73,7 @@ impl View for GridColumn {
             GridColumn::ContactRef => (SortBy::Column(G::Name), None),
             GridColumn::Email => (SortBy::Column(G::Email), None),
             GridColumn::Phone => (SortBy::Column(G::Phone), None),
-            GridColumn::ByteSize => same(G::ByteSize),
+            GridColumn::SizeBytes => same(G::SizeBytes),
             GridColumn::ItemCount => same(G::ItemCount),
             GridColumn::DiffStatus => same(G::DiffStatus),
             GridColumn::DiffChangedColumns => same(G::DiffChangedColumns),
@@ -136,7 +133,7 @@ mod tests {
                 ("touched_at", none, "touched_at"),
                 ("source", &["source_id"], "source_id"),
                 ("id", none, "upstream_id"),
-                ("byte_size", none, "byte_size"),
+                ("size_bytes", none, "size_bytes"),
                 ("item_count", none, "item_count"),
                 ("change", none, "diff_status"),
                 ("diff_changed_columns", none, "diff_changed_columns"),
@@ -164,12 +161,6 @@ mod tests {
             for_column::<GridColumn>("name_ref"),
             Some(("datalib_node_id", "uuid"))
         );
-        assert_eq!(
-            GridColumn::parse("subject_ref"),
-            Some(GridColumn::NameRef),
-            "a sort saved before the column was Name"
-        );
-        assert_eq!(GridColumn::NameRef.as_str(), "name_ref");
         assert_eq!(
             for_column::<GridColumn>("above_ref"),
             Some(("datalib_node_id", "above_uuid"))

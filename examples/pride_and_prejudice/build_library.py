@@ -192,6 +192,12 @@ def sources(
             ),
             None,
         ),
+        (
+            "drive",
+            "google_drive",
+            ({"api": {}}, {"api": {}, **kept}),
+            None,
+        ),
     ]:
         out.append(Source(sid, type_str, params, library, render))
     return out
@@ -258,14 +264,15 @@ def main(
                 )
             ),
         }
-        synthesize(
-            Path(step_bin),
-            "walks",
-            "garmin",
-            paths["walks"],
-            workspace / "playback",
-            {**env, "DATALIB_DAG_DATA_ROOT": str(workspace)},
-        )
+        for sid, type_str in (("walks", "garmin"), ("drive", "google_drive")):
+            synthesize(
+                Path(step_bin),
+                sid,
+                type_str,
+                paths[sid],
+                workspace / "playback",
+                {**env, "DATALIB_DAG_DATA_ROOT": str(workspace)},
+            )
         dag_text, library_text = config_texts(
             PROGRAM_AND_LOCKS, built, (), OCCURRENCE_PARAMS
         )

@@ -418,7 +418,7 @@ fn moved_columns(t: &str, rows: &[SqliteRow], ignoring: &[&str]) -> Moved {
         example: None,
     };
     for row in rows {
-        let kind: String = row.try_get("diff_type").unwrap_or_default();
+        let kind: String = row.try_get("diff_type").expect("dolt_diff has diff_type");
         let mut here: Vec<String> = Vec::new();
         for col in row.columns() {
             let Some(c) = col.name().strip_prefix("to_") else {
@@ -467,7 +467,7 @@ fn moved_columns(t: &str, rows: &[SqliteRow], ignoring: &[&str]) -> Moved {
 fn cell_for_diff(row: &SqliteRow, name: &str) -> Value {
     let raw = row.try_get_raw(name).expect("try_get_raw");
     if !raw.is_null() && raw.type_info().into_owned().name() == "BLOB" {
-        let bytes: Vec<u8> = row.try_get(name).unwrap_or_default();
+        let bytes: Vec<u8> = row.try_get(name).expect("a BLOB cell reads as bytes");
         return match String::from_utf8(bytes) {
             Ok(text) => Value::String(text),
             Err(e) => {

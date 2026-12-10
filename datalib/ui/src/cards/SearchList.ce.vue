@@ -475,8 +475,8 @@ onBeforeUnmount(() => {
               <span class="sc-meta">
                 {{ r.source_ref?.label ?? r.source
                 }}<template v-if="r.author"> · {{ r.author }}</template
-                ><template v-if="sortsBySize(sort) && r.byte_size != null">
-                  · {{ formatBytes(r.byte_size) }}</template
+                ><template v-if="sortsBySize(sort) && r.size_bytes != null">
+                  · {{ formatBytes(r.size_bytes) }}</template
                 >
               </span>
             </span>

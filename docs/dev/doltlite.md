@@ -1151,8 +1151,9 @@ codes, and a query reads only the `nprobe` buckets nearest it (default
   `0`, not an error.** sqlx's `try_get` skips its type check for a NULL
   and its SQLite decoders return the default, so only an `Option<T>`
   read tells NULL from empty. A nullable column is read as `Option<T>`;
-  `scripts/lint_repo.py` check 17 refuses `try_get(..).ok()` without a
-  `.flatten()` after it, the spelling that hid this.
+  `scripts/lint_repo.py` check 17 refuses a `try_get(..)` followed by
+  `.ok()` or `.unwrap_or(..)`, which hid this and also reads a missing
+  column as empty.
 
 ## Versions: the storage format, and what each pin brought
 

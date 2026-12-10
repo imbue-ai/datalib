@@ -24,8 +24,11 @@ pub const DATA_TABLES: &[&str] = &[
 #[wire_payload_row(table = "recipients")]
 pub struct RecipientRow {
     pub id_and_payload: WirePayload,
-    pub identifier: Option<String>,
+    /// The name the backup gives a contact or a group; none for the
+    /// account itself, whose key is [`keys::ACCOUNT`](super::keys::ACCOUNT).
     pub display_name: Option<String>,
+    /// A contact's number, `+` and its digits, when the backup has one.
+    pub phone: Option<String>,
 }
 
 /// `chats` — one row per Signal chat (DM or group thread), keyed like
@@ -195,7 +198,48 @@ pub const LADDER: &[Migration] = &[
             ))
         },
     },
+    Migration {
+        version: 4,
+        name: "recipients.identifier is phone, and the account has no made-up name",
+        apply: |conn| Box::pin(identifier_to_phone(conn)),
+    },
 ];
+
+/// Rung 4. `identifier` held `+` and a number, a bare ACI or PNI in hex,
+/// or `me` for the account, whose key says so already; the ACI and PNI
+/// are in the payload, which keeps the frame whole.
+const RECIPIENT_COLUMNS: [dr::Statement; 3] = [
+    dr::Statement {
+        what: "adding recipients.phone",
+        sql: "ALTER TABLE recipients ADD COLUMN phone TEXT NULL",
+    },
+    dr::Statement {
+        what: "filling phone from identifier, and clearing the account's name",
+        sql: "UPDATE recipients
+                 SET phone = CASE WHEN identifier LIKE '+%' THEN identifier END,
+                     display_name = CASE WHEN identifier IS 'me' THEN NULL ELSE display_name END",
+    },
+    dr::Statement {
+        what: "dropping recipients.identifier",
+        sql: "ALTER TABLE recipients DROP COLUMN identifier",
+    },
+];
+
+/// Rung 4, on a store that still has `identifier`; a store made in this
+/// shape has `phone` already.
+async fn identifier_to_phone(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
+    let has_identifier: bool = sql!(
+        "signal.rung_phone.has_identifier",
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('recipients') WHERE name = 'identifier')"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await?;
+    if has_identifier {
+        dr::run_statements(conn, &RECIPIENT_COLUMNS).await?;
+    }
+    Ok(())
+}
 
 /// The table is created here rather than by the DDL, which would leave
 /// it empty until the next backup that changes.
