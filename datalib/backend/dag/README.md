@@ -739,7 +739,10 @@ naming no step) looks exactly like one it did.
   row in `system/supervisor.sqlite`, so it writes its row and follows it
   while whoever holds the lock runs it, trying the lock again whenever
   anything is announced, its release included, in case that loop ends
-  first. `reset` and `compact` do the same with a job (§"Resets
+  first. With `--no-follow` it writes its row, prints the request's id
+  and exits, leaving the request to the lock's holder; it checks that
+  someone holds the lock first (`lock::runner_is_held`), and is refused
+  when nobody does. `reset` and `compact` do the same with a job (§"Resets
   and purges"), which whichever loop holds the lock carries out, the
   app's included. With no other loop, each runs one in its own process
   (`serve::run_until_idle`, the host `datalib-pipeline serve` runs) until
