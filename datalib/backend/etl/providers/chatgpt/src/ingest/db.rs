@@ -305,7 +305,7 @@ impl RawDb {
         .context("select conversations")?;
         let mut out = Vec::with_capacity(rows.len());
         for r in rows {
-            let id: String = r.try_get("id").unwrap_or_default();
+            let id: String = r.try_get("id")?;
             let payload: String = match r.try_get("payload") {
                 Ok(s) => s,
                 Err(_) => continue,

@@ -1964,13 +1964,13 @@ async fn table_columns(pool: &SqlitePool, table: &str) -> Result<Vec<ColumnInfo>
     .with_context(|| format!("table_xinfo({table})"))?;
     let mut cols = Vec::with_capacity(rows.len());
     for r in &rows {
-        let name: String = r.try_get("name").unwrap_or_default();
+        let name: String = r.try_get("name")?;
         if name.is_empty() {
             continue;
         }
-        let not_null: i64 = r.try_get("notnull").unwrap_or(0);
-        let hidden: i64 = r.try_get("hidden").unwrap_or(0);
-        let decl_type: String = r.try_get("type").unwrap_or_default();
+        let not_null: i64 = r.try_get("notnull")?;
+        let hidden: i64 = r.try_get("hidden")?;
+        let decl_type: String = r.try_get("type")?;
         cols.push(ColumnInfo {
             name,
             decl_type: decl_type
@@ -1980,11 +1980,9 @@ async fn table_columns(pool: &SqlitePool, table: &str) -> Result<Vec<ColumnInfo>
                 .to_ascii_uppercase(),
             not_null: not_null != 0,
             default: r
-                .try_get::<Option<String>, _>("dflt_value")
-                .ok()
-                .flatten()
+                .try_get::<Option<String>, _>("dflt_value")?
                 .map(|d| d.trim().to_string()),
-            pk: r.try_get("pk").unwrap_or(0),
+            pk: r.try_get("pk")?,
             generated: hidden == 2 || hidden == 3,
             stored_generated: hidden == 3,
         });

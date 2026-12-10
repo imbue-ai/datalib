@@ -45,7 +45,7 @@ pub use db::{db_path_for, RawDb};
 use db::{id_of, Stamp};
 use schema_raw::{
     history_scope, is_text, is_thread, is_thread_parent, is_webhook, message_key, threads_scope,
-    ATTACHMENTS, MEMBERS,
+    ACCOUNT_MEMBERSHIPS, ATTACHMENTS,
 };
 
 /// Files asked for at once. They come from Discord's file host, not its
@@ -320,7 +320,7 @@ impl Ctx<'_> {
         }
         let tx = self.writes.tx().await?;
         let roles = db::stored_roles(tx, guild_id).await?;
-        let member = db::stored_payload(tx, MEMBERS, guild_id).await?;
+        let member = db::stored_payload(tx, ACCOUNT_MEMBERSHIPS, guild_id).await?;
         Ok(member.map(|m| visible::Member::new(me, guild_id, &m, &roles)))
     }
 

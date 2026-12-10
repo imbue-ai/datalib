@@ -139,13 +139,13 @@ impl RawDb {
         Ok(())
     }
 
-    /// The scan's root and the `pdf_scan_meta` row it came from — a row
-    /// every rendered document reads, since its `source_url` is an
-    /// absolute path under that root.
+    /// The scan's root, as the config names it, and the `pdf_scan_meta`
+    /// row it came from: every rendered document reads it, since its link
+    /// to the file on disk is built from that root.
     pub async fn scan_root(&self) -> Result<Option<(String, PathBuf)>> {
         let row = sql!(
             "pdf.read_scan_root",
-            "SELECT id, abs_root FROM pdf_scan_meta ORDER BY id LIMIT 1"
+            "SELECT id, root FROM pdf_scan_meta ORDER BY id LIMIT 1"
         )
         .query()
         .fetch_optional(self.pool())
@@ -154,7 +154,7 @@ impl RawDb {
         Ok(row.map(|r| {
             (
                 r.get::<String, _>("id"),
-                PathBuf::from(r.get::<String, _>("abs_root")),
+                PathBuf::from(r.get::<String, _>("root")),
             )
         }))
     }

@@ -120,7 +120,9 @@ impl RawDb {
         .await
         .context("select sync_token")?;
         Ok(row
-            .and_then(|r| r.try_get::<Option<String>, _>("sync_token").ok().flatten())
+            .map(|r| r.try_get::<Option<String>, _>("sync_token"))
+            .transpose()?
+            .flatten()
             .filter(|t| !t.is_empty()))
     }
 
@@ -490,16 +492,17 @@ impl RawDb {
         .fetch_optional(self.pool())
         .await
         .context("select account")?;
-        Ok(row.map(|r| LoadedAccount {
-            id: r.try_get("id").unwrap_or_default(),
-            method: r.try_get("method").unwrap_or_default(),
-            server_url: r.try_get::<Option<String>, _>("server_url").ok().flatten(),
-            principal_href: r
-                .try_get::<Option<String>, _>("principal_href")
-                .ok()
-                .flatten(),
-            login: r.try_get::<Option<String>, _>("login").ok().flatten(),
-        }))
+        Ok(row
+            .map(|r| {
+                Ok::<_, sqlx::Error>(LoadedAccount {
+                    id: r.try_get("id")?,
+                    method: r.try_get("method")?,
+                    server_url: r.try_get::<Option<String>, _>("server_url")?,
+                    principal_href: r.try_get::<Option<String>, _>("principal_href")?,
+                    login: r.try_get::<Option<String>, _>("login")?,
+                })
+            })
+            .transpose()?)
     }
 
     pub async fn load_calendars(&self) -> Result<Vec<LoadedCalendar>> {
@@ -513,15 +516,14 @@ impl RawDb {
         .context("select calendars")?;
         Ok(rows
             .into_iter()
-            .map(|r| LoadedCalendar {
-                id: r.try_get("id").unwrap_or_default(),
-                display_name: r
-                    .try_get::<Option<String>, _>("display_name")
-                    .ok()
-                    .flatten(),
-                time_zone: r.try_get::<Option<String>, _>("time_zone").ok().flatten(),
+            .map(|r| {
+                Ok::<_, sqlx::Error>(LoadedCalendar {
+                    id: r.try_get("id")?,
+                    display_name: r.try_get::<Option<String>, _>("display_name")?,
+                    time_zone: r.try_get::<Option<String>, _>("time_zone")?,
+                })
             })
-            .collect())
+            .collect::<Result<_, _>>()?)
     }
 
     pub async fn load_ics_objects(&self) -> Result<(Vec<LoadedIcsObject>, Vec<UnreadableRow>)> {
@@ -537,8 +539,8 @@ impl RawDb {
         let mut out = Vec::with_capacity(rows.len());
         let mut unreadable = Vec::new();
         for r in rows {
-            let id: String = r.try_get("id").unwrap_or_default();
-            let ics: Option<String> = r.try_get::<Option<String>, _>("ics").ok().flatten();
+            let id: String = r.try_get("id")?;
+            let ics: Option<String> = r.try_get::<Option<String>, _>("ics")?;
             let Some(ics) = ics else {
                 unreadable.push(UnreadableRow {
                     id,
@@ -548,8 +550,8 @@ impl RawDb {
             };
             out.push(LoadedIcsObject {
                 id,
-                calendar_id: r.try_get("calendar_id").unwrap_or_default(),
-                uid: r.try_get("uid").unwrap_or_default(),
+                calendar_id: r.try_get("calendar_id")?,
+                uid: r.try_get("uid")?,
                 ics,
             });
         }
@@ -574,12 +576,10 @@ impl RawDb {
         let mut out = Vec::with_capacity(rows.len());
         let mut unreadable = Vec::new();
         for r in rows {
-            let id: String = r.try_get("id").unwrap_or_default();
-            let payload: Option<String> = r.try_get("payload").ok().flatten();
+            let id: String = r.try_get("id")?;
+            let payload: Option<String> = r.try_get("payload")?;
             let volatile: Option<serde_json::Value> = r
-                .try_get::<Option<String>, _>("volatile")
-                .ok()
-                .flatten()
+                .try_get::<Option<String>, _>("volatile")?
                 .and_then(|v| serde_json::from_str(&v).ok());
             let Some(event) = payload
                 .as_deref()
@@ -597,7 +597,7 @@ impl RawDb {
             };
             out.push(LoadedGoogleEvent {
                 id,
-                calendar_id: r.try_get("calendar_id").unwrap_or_default(),
+                calendar_id: r.try_get("calendar_id")?,
                 event,
             });
         }
@@ -622,8 +622,8 @@ impl RawDb {
         let mut out = Vec::with_capacity(rows.len());
         let mut unreadable = Vec::new();
         for r in rows {
-            let id: String = r.try_get("id").unwrap_or_default();
-            let payload: Option<String> = r.try_get("payload").ok().flatten();
+            let id: String = r.try_get("id")?;
+            let payload: Option<String> = r.try_get("payload")?;
             let Some(event) = payload
                 .as_deref()
                 .and_then(|p| serde_json::from_str::<serde_json::Value>(p).ok())
@@ -635,14 +635,12 @@ impl RawDb {
                 continue;
             };
             let invitees = r
-                .try_get::<Option<String>, _>("invitees")
-                .ok()
-                .flatten()
+                .try_get::<Option<String>, _>("invitees")?
                 .and_then(|p| serde_json::from_str::<serde_json::Value>(&p).ok())
                 .and_then(|v| v.get("invitees").and_then(|i| i.as_array()).cloned());
             out.push(LoadedCalendlyEvent {
                 id,
-                calendar_id: r.try_get("calendar_id").unwrap_or_default(),
+                calendar_id: r.try_get("calendar_id")?,
                 event,
                 invitees,
             });

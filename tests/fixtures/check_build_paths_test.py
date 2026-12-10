@@ -44,7 +44,7 @@ class CheckBuildPathsTest(unittest.TestCase):
             [
                 str(self.doltlite),
                 str(store),
-                "CREATE TABLE pdf_scan_meta (id TEXT PRIMARY KEY, abs_root TEXT);"
+                "CREATE TABLE pdf_scan_meta (id TEXT PRIMARY KEY, root TEXT);"
                 + f"INSERT INTO pdf_scan_meta VALUES ('tng_pdfs', '{root}');",
             ],
             check=True,

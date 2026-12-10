@@ -77,8 +77,8 @@ pub struct ParsedRecipient {
     /// `+<e164>` where the backup has the number; otherwise the ACI or
     /// PNI as bare hex, which does not say which. A handle comes from
     /// the number, else from [`ParsedRecipient::aci`].
-    pub identifier: Option<String>,
     pub display_name: Option<String>,
+    pub phone: Option<String>,
     /// The account's id, as a UUID, read from the recipient frame
     /// itself; `None` for a group, the account, or a contact the backup
     /// knows by PNI alone.
@@ -86,15 +86,16 @@ pub struct ParsedRecipient {
 }
 
 impl ParsedRecipient {
-    /// The name the backup shows, else the number, else the account id
-    /// as Signal spells it: `identifier` holds an ACI or PNI as bare hex,
-    /// which reads as nothing.
+    /// "Me" for the account; for anyone else the name the backup shows,
+    /// else the number, else the ACI as Signal spells it.
     pub fn display(&self) -> String {
+        if self.id == datalib_etl_signal::ingest::keys::ACCOUNT {
+            return "Me".to_string();
+        }
         self.display_name
             .clone()
-            .or_else(|| self.identifier.clone().filter(|i| i.starts_with('+')))
+            .or_else(|| self.phone.clone())
             .or_else(|| self.aci.clone())
-            .or_else(|| self.identifier.clone())
             .unwrap_or_else(|| format!("recipient_{}", self.id))
     }
 }
@@ -273,7 +274,7 @@ async fn load_recipients(pool: &sqlx::SqlitePool) -> Result<Recipients> {
     let mut unreadable: Vec<(String, String)> = Vec::new();
     let rrows = sql!(
         "signal_render.list_recipients",
-        "SELECT id, identifier, display_name, json(payload) AS payload FROM recipients"
+        "SELECT id, display_name, phone, json(payload) AS payload FROM recipients"
     )
     .query()
     .fetch_all(pool)
@@ -281,8 +282,8 @@ async fn load_recipients(pool: &sqlx::SqlitePool) -> Result<Recipients> {
     .context("read recipients")?;
     for r in &rrows {
         let id: String = r.try_get("id")?;
-        let identifier: Option<String> = r.try_get("identifier")?;
         let display_name: Option<String> = r.try_get("display_name")?;
+        let phone: Option<String> = r.try_get("phone")?;
         let payload: String = r.try_get("payload")?;
         let aci = aci_of(&payload).unwrap_or_else(|sample| {
             unreadable.push((id.clone(), sample));
@@ -292,8 +293,8 @@ async fn load_recipients(pool: &sqlx::SqlitePool) -> Result<Recipients> {
             id.clone(),
             ParsedRecipient {
                 id,
-                identifier,
                 display_name,
+                phone,
                 aci,
             },
         );
@@ -957,23 +958,28 @@ mod recipient_tests {
         assert!(aci_of("not json").is_err());
     }
 
-    /// A recipient the backup knows by ACI and nothing else reads as the
-    /// ACI Signal spells, not the bare hex the download stored.
+    /// A recipient with no name reads as its number, else the ACI Signal
+    /// spells; the account reads as "Me", which the backup does not store.
     #[test]
     fn a_nameless_recipient_reads_as_its_number_else_its_aci() {
-        let r = |identifier: &str, aci: Option<&str>| ParsedRecipient {
+        let r = |phone: Option<&str>, aci: Option<&str>| ParsedRecipient {
             id: "8".into(),
-            identifier: Some(identifier.into()),
             display_name: None,
+            phone: phone.map(String::from),
             aci: aci.map(String::from),
         };
         let dashed = "0195683a-d140-87f9-bdf6-234da6d6880f";
+        assert_eq!(r(None, Some(dashed)).display(), dashed);
         assert_eq!(
-            r("0195683ad14087f9bdf6234da6d6880f", Some(dashed)).display(),
-            dashed
+            r(Some("+17015550101"), Some(dashed)).display(),
+            "+17015550101"
         );
-        assert_eq!(r("+17015550101", Some(dashed)).display(), "+17015550101");
-        assert_eq!(r("abcdef", None).display(), "abcdef");
+        assert_eq!(r(None, None).display(), "recipient_8");
+        let account = ParsedRecipient {
+            id: datalib_etl_signal::ingest::keys::ACCOUNT.into(),
+            ..r(None, None)
+        };
+        assert_eq!(account.display(), "Me");
     }
 
     /// The ACI is read from the frame the download stored whole, so a

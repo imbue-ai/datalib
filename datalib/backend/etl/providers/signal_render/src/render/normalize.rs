@@ -264,7 +264,7 @@ fn named_after(
 /// ACI. A group or the account has neither.
 pub(super) fn handles_of(r: &ParsedRecipient) -> Vec<Handle> {
     [
-        r.identifier.as_deref().and_then(Handle::tel),
+        r.phone.as_deref().and_then(Handle::tel),
         r.aci.as_deref().and_then(Handle::signal_aci),
     ]
     .into_iter()
@@ -350,8 +350,8 @@ mod tests {
     fn recipient(id: &str, name: &str, number: Option<&str>, aci: &str) -> ParsedRecipient {
         ParsedRecipient {
             id: id.into(),
-            identifier: number.map(str::to_string),
             display_name: Some(name.into()),
+            phone: number.map(str::to_string),
             aci: Some(aci.into()),
         }
     }

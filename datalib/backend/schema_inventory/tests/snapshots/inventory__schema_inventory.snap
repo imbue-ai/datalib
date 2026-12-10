@@ -632,6 +632,11 @@ read_marks
     read_through
     read
     muted
+read_settings
+    scope
+    settings
+    last_finished_at_utc
+    tz_offset
 thread_members
     id
     thread_id
@@ -1243,7 +1248,7 @@ media_playlists_bookkeeping
     held_version
 media_scan_meta
     id
-    abs_root
+    root
 media_scan_meta_bookkeeping
     id
     fetched_at_utc
@@ -1470,7 +1475,7 @@ pdf_paths_bookkeeping
     held_version
 pdf_scan_meta
     id
-    abs_root
+    root
 pdf_scan_meta_bookkeeping
     id
     fetched_at_utc
@@ -1551,8 +1556,8 @@ read_marks
 recipients
     id
     payload
-    identifier
     display_name
+    phone
 recipients_bookkeeping
     id
     fetched_at_utc
@@ -2192,7 +2197,7 @@ datalib_nodes
     upstream_entity_kind
     upstream_account
     document_uuid
-    byte_size
+    size_bytes
     item_count
     diff_status
     diff_changed_columns

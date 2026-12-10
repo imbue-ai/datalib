@@ -11,9 +11,6 @@ a number however written: to:
 a number however written: with:
   checked: beeper 9, google-takeout 20, signal 23, sms-backup-restore 15, tng_contacts 4, tng_contacts-diff 2, whatsapp 37
   never: chatgpt-api, claude-api, claude-code, codex, discord, facebook, garmin, github, gitlab, google-calendar, google-chat, google-drive, granola, linkedin, notion, ship-air, slack, slack-diff, tng_calendar, tng_email, tng_notes, tng_pdfs, tng_photos, yolink
-byte_size:
-  checked: beeper 22, chatgpt-api 39, claude-api 82, claude-code 31, codex 42, discord 136, facebook 64, google-chat 22, google-takeout 77, granola 22, linkedin 11, signal 15, slack 30, slack-diff 9, sms-backup-restore 14, tng_email 14, whatsapp 37
-  never: garmin, github, gitlab, google-calendar, google-drive, notion, ship-air, tng_calendar, tng_contacts, tng_contacts-diff, tng_notes, tng_pdfs, tng_photos, yolink
 change:
   checked: slack-diff 15, tng_contacts-diff 7
   never: beeper, chatgpt-api, claude-api, claude-code, codex, discord, facebook, garmin, github, gitlab, google-calendar, google-chat, google-drive, google-takeout, granola, linkedin, notion, ship-air, signal, slack, sms-backup-restore, tng_calendar, tng_contacts, tng_email, tng_notes, tng_pdfs, tng_photos, whatsapp, yolink
@@ -73,6 +70,9 @@ pasted: to
 pasted: upstream_id
   checked: claude-api 45, claude-code 13, codex 4, facebook 24, google-takeout 40, linkedin 3, notion 12, sms-backup-restore 10, tng_photos 15
   never: beeper, chatgpt-api, discord, garmin, github, gitlab, google-calendar, google-chat, google-drive, granola, ship-air, signal, slack, slack-diff, tng_calendar, tng_contacts, tng_contacts-diff, tng_email, tng_notes, tng_pdfs, whatsapp, yolink
+size_bytes:
+  checked: beeper 22, chatgpt-api 39, claude-api 82, claude-code 31, codex 42, discord 136, facebook 64, google-chat 22, google-takeout 77, granola 22, linkedin 11, signal 15, slack 30, slack-diff 9, sms-backup-restore 14, tng_email 14, whatsapp 37
+  never: garmin, github, gitlab, google-calendar, google-drive, notion, ship-air, tng_calendar, tng_contacts, tng_contacts-diff, tng_notes, tng_pdfs, tng_photos, yolink
 source:
   checked: beeper 33, chatgpt-api 41, claude-api 84, claude-code 32, codex 43, discord 187, facebook 78, garmin 16, github 14, gitlab 12, google-calendar 5, google-chat 31, google-drive 20, google-takeout 85, granola 22, linkedin 19, notion 14, ship-air 3, signal 24, slack 53, slack-diff 15, sms-backup-restore 14, tng_calendar 11, tng_contacts 15, tng_contacts-diff 7, tng_email 21, tng_notes 18, tng_pdfs 14, tng_photos 19, whatsapp 49, yolink 5
 terms: bcc:

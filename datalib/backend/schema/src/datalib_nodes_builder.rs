@@ -186,7 +186,7 @@ pub struct DatalibNodeBuilder {
     parent_uuid: Option<String>,
     sort_key: Option<String>,
     place_uuid: Option<String>,
-    byte_size: Option<i64>,
+    size_bytes: Option<i64>,
     item_count: Option<i64>,
     image: Option<String>,
     geo: Option<(f64, f64)>,
@@ -318,8 +318,8 @@ impl DatalibNodeBuilder {
         self
     }
 
-    pub fn byte_size(mut self, v: impl Into<Option<i64>>) -> Self {
-        self.byte_size = v.into();
+    pub fn size_bytes(mut self, v: impl Into<Option<i64>>) -> Self {
+        self.size_bytes = v.into();
         self
     }
 
@@ -452,7 +452,7 @@ impl DatalibNodeBuilder {
             upstream_entity_kind: self.upstream_entity_kind,
             upstream_account: self.upstream_account,
             document_uuid: self.document_uuid,
-            byte_size: self.byte_size,
+            size_bytes: self.size_bytes,
             item_count: self.item_count,
             // A renderer never sets these: a diff marks a finished row.
             diff_status: None,

@@ -372,7 +372,7 @@ def main() -> int:
     rc |= _check_no_hand_rolled_atomic_write(root)
     rc |= _check_cargo_manifest_crates_used(root)
     rc |= _check_bound_lists_are_chunked(root)
-    rc |= _check_try_get_ok_is_flattened(root)
+    rc |= _check_try_get_keeps_its_error(root)
     rc |= _check_no_playback_set_var(root)
     rc |= _check_no_ui_code_sinks(root)
     rc |= _check_card_children_carry_styles(root)
@@ -1496,18 +1496,20 @@ def _check_bound_lists_are_chunked(root: Path) -> int:
     return 1
 
 
-# --- Check 17: a `try_get(...).ok()` reads `Option<T>` -------------------
+# --- Check 17: a `try_get(...)` keeps its error -------------------------
 #
-# sqlx's `Row::try_get` skips its type check for a NULL, and its SQLite
-# decoders read a NULL as `""` or `0` (doltlite_facts'
-# `a_null_read_as_a_bare_type_is_its_default_not_an_error`). So
-# `let x: Option<String> = r.try_get("c").ok()` is `Some("")` for a NULL:
-# the type is inferred as a bare `String`, and the read succeeds (#13).
-# Reading `Option<T>` and flattening is the one spelling of "maybe absent"
-# that is right; a column that cannot be NULL is read with `?` instead,
-# so a missing column fails rather than reading as nothing.
+# `try_get` fails when the statement has no such column or the value is
+# not the type asked for, and `.ok()`, `.ok().flatten()` and
+# `.unwrap_or(..)` turn that failure into an empty value, and
+# `let Ok(..) = ..try_get(..) else` into a row skipped: a column a
+# query lost reads as nothing, and nobody hears of it. sqlx skips its
+# type check for a NULL, and its SQLite decoders read a NULL as `""` or
+# `0` (doltlite_facts' `a_null_read_as_a_bare_type_is_its_default_not_an_error`),
+# so a column that may be NULL is read as `Option<T>`, with `?` like
+# every other.
 _TRY_GET_OK = re.compile(
-    r"\btry_get(?:::<[^()]*>)?\((?:[^()]|\([^()]*\))*\)\s*\.ok\(\)(?!\s*\.flatten\(\))"
+    r"\btry_get(?:::<(?:[^<>]|<[^<>]*>)*>)?\((?:[^()]|\([^()]*\))*\)\s*\.(?:ok\(\)|unwrap_or)"
+    r"|\blet\s+Ok\([^)]*\)\s*=\s*[\w.]*\btry_get\b"
 )
 
 # Files that spell the trap on purpose, with the reason.
@@ -1518,7 +1520,7 @@ _TRY_GET_OK_ALLOWED: dict[str, str] = {
 }
 
 
-def _check_try_get_ok_is_flattened(root: Path) -> int:
+def _check_try_get_keeps_its_error(root: Path) -> int:
     hits: list[str] = []
     for rel in _git_ls_files(root, "datalib/*.rs"):
         if rel in _TRY_GET_OK_ALLOWED:
@@ -1531,14 +1533,14 @@ def _check_try_get_ok_is_flattened(root: Path) -> int:
             lineno = text.count("\n", 0, m.start()) + 1
             hits.append(f"  {rel}:{lineno}: {' '.join(m.group(0).split())}")
     if not hits:
-        print("OK: every `try_get(...).ok()` reads an `Option` and flattens it.")
+        print("OK: every `try_get(...)` keeps its error.")
         return 0
     print(
-        'ERROR: a `try_get(...).ok()` that reads a NULL as `Some("")` or `Some(0)`:\n\n'
+        "ERROR: a `try_get(...)` whose error becomes an empty value:\n\n"
         + "\n".join(hits)
         + "\n\n  Read the column with `?` (or `.context(..)?`), as `Option<T>` if it\n"
-        "  can be NULL; where a missing column really is no answer, spell it\n"
-        "  `try_get::<Option<T>, _>(..).ok().flatten()`. See lint_repo.py check 17.",
+        "  can be NULL: a missing column or a value of another type is a bug to\n"
+        "  hear about, not nothing. See lint_repo.py check 17.",
         file=sys.stderr,
     )
     return 1

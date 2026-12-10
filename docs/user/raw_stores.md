@@ -316,9 +316,9 @@ Which local files a file-reading download has read, by path and hash.
 The `.ics` method of `calendar` keeps a row per file. The `email`
 store's mbox mode, and a Gmail source that starts from a Takeout, keep
 a stamp of their last complete read here instead: one row per input
-file, plus a row with an empty `rel_path` for the settings it was read
-with, under the scope `email/mbox_read` or `email/takeout_seed`. While
-the files and settings match the stamp, the run skips the read.
+file, under the scope `email/mbox_read` or `email/takeout_seed`, and
+the settings it was read with in `read_settings` under the same scope.
+While the files and settings match the stamp, the run skips the read.
 
 | column | what it holds |
 |---|---|
@@ -327,6 +327,18 @@ the files and settings match the stamp, the run skips the read.
 | `blake3` | the hash of its bytes when last read |
 | `size_bytes` | its size then |
 | `last_finished_at_utc` | when the sync whose read took it in was asked for, in UTC |
+| `tz_offset` | the offset for that stamp |
+
+### `read_settings`
+
+The settings an email store's last complete mbox or Takeout read used,
+one row per scope of `ingested_files` that reads its input whole.
+
+| column | what it holds |
+|---|---|
+| `scope` | the scope, as in `ingested_files` |
+| `settings` | the settings as JSON: the input's path, the account and the labels the read keeps |
+| `last_finished_at_utc` | when the sync whose read used them was asked for, in UTC |
 | `tz_offset` | the offset for that stamp |
 
 ### `account`
@@ -1089,7 +1101,10 @@ Each custom emoji's image, and where its bytes are in `blobs.sqlite`.
 The account's state in each mirrored conversation, from
 `client.counts`. How far it has read is in `read_marks`; the rest is in
 `channel_read_states_bookkeeping.volatile_payload`: `latest`,
-`updated`, `history_invalid`, `has_unreads`, `mention_count`.
+`updated`, `history_invalid`, `has_unreads`, `mention_count`. Every one
+of those moves whenever a message arrives, so all of them are volatile
+and the row itself holds only the conversation id: what this table is
+for is its sidecar.
 
 | column | what it holds |
 |---|---|
@@ -3343,9 +3358,10 @@ One row per copied server.
 | `id` | the server id |
 | `payload` | the server as `/users/@me/guilds` lists it |
 
-### `members`
+### `account_memberships`
 
-The account's own membership of each copied server: its roles.
+The account's own membership of each copied server: its roles. The
+server's other members are not copied.
 
 | column | what it holds |
 |---|---|
@@ -6161,7 +6177,7 @@ time.
 |---|---|
 | a note's path under the folder (`Bridge/Warp core.md`) | `markdown_files.id`; `ingested_files.rel_path` under scope `markdown/files`; the grid row's `upstream_id` |
 | an image's path under the folder (`Attachments/spot.png`) | `markdown_attachments.name`; `ingested_files.rel_path` under scope `markdown/files`; the ref of its key, `/data/<group>/ingest/ref/markdown_attachments/<path>` |
-| the folder that was scanned | `markdown_scan_meta.abs_root` |
+| the folder that was scanned, as the config names it | `markdown_scan_meta.root` |
 | the source's id | `markdown_scan_meta.id` |
 
 The newest notes:
@@ -6174,7 +6190,7 @@ SELECT id, size_bytes, modified_at FROM markdown_files
 A note's absolute path on disk:
 
 ```sql
-SELECT s.abs_root || '/' || f.id AS path
+SELECT s.root || '/' || f.id AS path
   FROM markdown_files f, markdown_scan_meta s
  WHERE f.id = :path;
 ```
@@ -6252,7 +6268,7 @@ link to each note's file from it.
 | column | what it holds |
 |---|---|
 | `id` | the source's id |
-| `abs_root` | the folder as the config names it, `~` expanded: relative to the library when the config names it so |
+| `root` | the folder as the config names it, `~` expanded: relative to the library when the config names it so |
 
 ## Media (`media`)
 
@@ -6269,7 +6285,7 @@ Files are keyed by content: a file's bytes are hashed with blake3, and the item 
 | a hash of the file's audio or image data without its tags | `media_items.payload_blake3`, under `media_items.payload_scheme` |
 | a playlist's path under the scan root | `media_playlists.id`, `media_playlist_entries.playlist_id` |
 | one line of a playlist | `media_playlist_entries.id`, `<playlist path>#<position>` |
-| the scan root's absolute path | `media_scan_meta.abs_root` |
+| the scan root, as the config names it | `media_scan_meta.root` |
 | the source's id (its group) | `media_scan_meta.id` |
 
 **What is in the library:**
@@ -6453,7 +6469,7 @@ One row: where this source scans.
 | column | what it holds |
 |---|---|
 | `id` | the source's id |
-| `abs_root` | the scan root, as the config names it with `~` expanded; symbolic links in it are not resolved |
+| `root` | the scan root, as the config names it with `~` expanded: relative to the library when the config names it so; symbolic links in it are not resolved |
 
 `media_items_bookkeeping.fetched_at_utc` is when an item was first seen (its `id` is the item's `blake3`); `media_files_bookkeeping` and `media_playlists_bookkeeping` do the same for paths. Later scans do not change them.
 
@@ -6805,7 +6821,7 @@ A document is named by the blake3 hash of its bytes, so identical copies share o
 | a hash of the document's content without its metadata | `pdf_documents.content_blake3` |
 | the trailer `/ID` (its first half) | `pdf_documents.pdf_id_permanent` |
 | the XMP `xmpMM:DocumentID` | `pdf_documents.xmp_document_id` |
-| the scan root's absolute path | `pdf_scan_meta.abs_root` |
+| the scan root, as the config names it | `pdf_scan_meta.root` |
 | the source's id (its group) | `pdf_scan_meta.id` |
 
 **Every file, with what it is:**
@@ -6908,7 +6924,7 @@ One row: where this source scans. The render step reads the root from here.
 | column | what it holds |
 |---|---|
 | `id` | the source's id |
-| `abs_root` | the scan root, as the config names it with `~` expanded; symbolic links in it are not resolved |
+| `root` | the scan root, as the config names it with `~` expanded: relative to the library when the config names it so; symbolic links in it are not resolved |
 
 `pdf_documents_bookkeeping.fetched_at_utc` is when the document was first seen (its `id` is the document's `blake3`), and `pdf_paths_bookkeeping.fetched_at_utc` when the path was first seen holding a document; later scans do not change either.
 
@@ -6973,7 +6989,7 @@ backup commits only its `sync_runs` row, under the message `download
 | the account itself | `recipients.id = 'self'`, `account.id = 'self'` |
 | a person's ACI (their Signal account id) | `recipients.id` = `aci:` + its 32 hex digits, no dashes |
 | a person with no ACI in the backup | `recipients.id` = `pni:<hex>`, else `e164:+<number>` |
-| a phone number | `recipients.identifier` = `+<number>` |
+| a phone number | `recipients.phone` = `+<number>` |
 | a group | `recipients.id` = `group:` + a hash of its master key |
 | a chat | `chats.id`, the same as its `recipient_id`; `chat_items.chat_id` |
 | a message | `chat_items.id` = `<chat id>#<author id>#<date_sent>`; the grid row's `upstream_id` |
@@ -7002,7 +7018,7 @@ SELECT id, datetime(date_sent / 1000, 'unixepoch') AS sent_utc,
 **Every chat, with who it is with and how many messages it has:**
 
 ```sql
-SELECT c.id, r.display_name, r.identifier, count(i.id) AS messages
+SELECT c.id, r.display_name, r.phone, count(i.id) AS messages
   FROM chats c
   JOIN recipients r ON r.id = c.recipient_id
   LEFT JOIN chat_items i ON i.chat_id = c.id
@@ -7089,8 +7105,8 @@ call links.
 |---|---|
 | `id` | who it is: `self`, `aci:<hex>`, `pni:<hex>`, `e164:+<n>`, `group:<hash>`, `list:<hex>`, `call_link:<hash>`, `release_notes`, or `recipient:<n>` when nothing stable is known |
 | `payload` | the backup's recipient frame (JSONB); its `id` is the backup's own number |
-| `identifier` | `me` for the account; for a contact, `+<number>`, else the ACI, else the PNI, as bare hex; NULL for a group and the rest |
-| `display_name` | `Me` for the account; a contact's Signal profile name, else the name from the phone's contacts; a group's title; NULL when none |
+| `display_name` | a contact's Signal profile name, else the name from the phone's contacts; a group's title; NULL for the account and when none |
+| `phone` | a contact's number, `+<number>`, when the backup has one; their ACI and PNI are in `payload` |
 
 ### `chats`
 

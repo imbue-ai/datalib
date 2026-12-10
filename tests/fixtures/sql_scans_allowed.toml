@@ -600,7 +600,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "A store mirrors one account, so every calendar row is the account's and the walk returns each row it reads."
 
 [[scan]]
-statement = "/* sql:signal_render.list_recipients */ SELECT id, identifier, display_name, json(payload) AS payload FROM recipients"
+statement = "/* sql:signal_render.list_recipients */ SELECT id, display_name, phone, json(payload) AS payload FROM recipients"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
@@ -1270,7 +1270,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:pdf.read_scan_root */ SELECT id, abs_root FROM pdf_scan_meta ORDER BY id LIMIT 1"
+statement = "/* sql:pdf.read_scan_root */ SELECT id, root FROM pdf_scan_meta ORDER BY id LIMIT 1"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
@@ -1515,7 +1515,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render pass: every note's path, which a link inside a note is resolved against (markdown_render TRANSLATE.md §\"Links\"). Keys only, no text."
 
 [[scan]]
-statement = "/* sql:markdown.read_scan_root */ SELECT id, abs_root FROM markdown_scan_meta ORDER BY id LIMIT 1"
+statement = "/* sql:markdown.read_scan_root */ SELECT id, root FROM markdown_scan_meta ORDER BY id LIMIT 1"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render pass, of a table of one row."
 

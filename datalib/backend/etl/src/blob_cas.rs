@@ -112,6 +112,17 @@ pub async fn open_cas_for_render(entity_db_path: &Path) -> Result<Option<BlobCas
     Ok(Some(BlobCas { pool, step }))
 }
 
+/// Whether the blob store at `cas_path` records this build's shape, so a
+/// reader opens it. `true` when there is none: nothing reads a store that
+/// is not there.
+pub async fn in_this_shape(cas_path: &Path) -> Result<bool> {
+    if !cas_path.is_file() {
+        return Ok(true);
+    }
+    let meta = datalib_store_meta::guard::read_at(cas_path).await?;
+    Ok(meta.map(|m| m.shape()) == Some(datalib_blob_store::shape()))
+}
+
 /// The CAS is plain SQLite rather than a doltlite store: it is its own
 /// history, since a hash is present or not and a row never changes, so a
 /// doltlite commit log would only keep every page it ever rewrote.
@@ -261,24 +272,7 @@ impl BlobCas {
     pub async fn open(cas_path: &Path) -> Result<Self> {
         convert_a_doltlite_cas(cas_path).await?;
         let pool = connect(cas_path).await?;
-        let ready = async {
-            Sql::ddl(
-                sql_id!("etl.blob_cas.create_objects_table"),
-                CAS_OBJECTS_DDL,
-            )
-            .query()
-            .execute(&pool)
-            .await
-            .context("create cas_objects")?;
-            Sql::ddl(sql_id!("etl.blob_cas.create_refs_table"), REFS_DDL)
-                .query()
-                .execute(&pool)
-                .await
-                .context("create refs")?;
-            run_one_time_passes(&pool).await
-        }
-        .await;
-        if let Err(e) = ready {
+        if let Err(e) = keep_in_shape(&pool).await {
             pool.close().await;
             return Err(e);
         }
@@ -409,46 +403,31 @@ fn stored_type<'a>(key: &str, declared: Option<&'a str>, bytes: &[u8]) -> Option
     stored
 }
 
-/// How many one-time passes over its rows a CAS has had, kept in the
-/// file's `user_version`. Pass 1 re-derived every blob's type from its
-/// bytes, for the blobs stored before `put_many` did that itself. Pass 2
-/// renamed `byte_len` to `size_bytes`, in a store made before the
-/// declared shape did.
-const PASSES_RUN: i64 = 2;
-
-/// One write transaction, so two downloads opening one CAS cannot both
-/// run a pass.
-async fn run_one_time_passes(pool: &SqlitePool) -> Result<()> {
+/// Makes the tables, runs the one-time passes over the rows the store has
+/// not had (`datalib_blob_store::SHAPE_VERSION` counts them), and records
+/// the shape, in one write transaction: two downloads opening one CAS
+/// cannot both run a pass, and no reader finds the tables without their
+/// shape. Pass 1 re-derived every blob's type from its bytes, for the
+/// blobs stored before `put_many` did that itself; pass 2 renamed
+/// `byte_len` to `size_bytes`, in a store made before the declared shape
+/// did.
+async fn keep_in_shape(pool: &SqlitePool) -> Result<()> {
     let mut tx = pool
         .begin_with("BEGIN IMMEDIATE")
         .await
-        .context("lock the blob cas to check its passes")?;
-    let passes: i64 = sql!("etl.blob_cas.read_passes_version", "PRAGMA user_version")
-        .query_scalar()
-        .fetch_one(&mut *tx)
-        .await
-        .context("read the blob cas's user_version")?;
-    if passes >= PASSES_RUN {
-        return tx.commit().await.context("commit the blob cas check");
-    }
+        .context("lock the blob cas to check its shape")?;
+    datalib_blob_store::create_tables_in(&mut tx).await?;
+    let passes = passes_run(&mut tx).await?;
     let retyped = if passes < 1 {
         retype_from_bytes(&mut tx).await?
     } else {
         0
     };
-    rename_byte_len(&mut tx).await?;
-    // Audited: an integer constant, not input.
-    Sql::dynamic(
-        sql_id!("etl.blob_cas.stamp_passes_version"),
-        format!("PRAGMA user_version = {PASSES_RUN}"),
-    )
-    .query()
-    .execute(&mut *tx)
-    .await
-    .context("stamp the blob cas's user_version")?;
-    tx.commit()
-        .await
-        .context("commit the blob cas's types from bytes")?;
+    if passes < 2 {
+        rename_byte_len(&mut tx).await?;
+    }
+    datalib_blob_store::record_shape_in(&mut tx).await?;
+    tx.commit().await.context("commit the blob cas's shape")?;
     if retyped > 0 {
         tracing::info!(
             retyped,
@@ -456,6 +435,21 @@ async fn run_one_time_passes(pool: &SqlitePool) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// How many passes the store has had: its recorded shape's place on the
+/// ladder, or for a store an older build wrote before it recorded one, the
+/// count it kept in the file's `user_version`.
+async fn passes_run(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>) -> Result<u32> {
+    if let Some(meta) = datalib_store_meta::read_in(&mut *tx).await? {
+        return Ok(meta.schema_version);
+    }
+    let kept: i64 = sql!("etl.blob_cas.read_passes_version", "PRAGMA user_version")
+        .query_scalar()
+        .fetch_one(&mut **tx)
+        .await
+        .context("read the blob cas's user_version")?;
+    u32::try_from(kept).with_context(|| format!("the blob cas's user_version is {kept}"))
 }
 
 async fn rename_byte_len(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>) -> Result<()> {
@@ -866,19 +860,15 @@ impl BlobBundle {
         }
         let mut pending_by_blake3: HashMap<String, Vec<PendingEntry>> = HashMap::new();
         for r in &rows {
-            let Ok(ref_id) = r.try_get::<String, _>("ref_id") else {
-                continue;
-            };
-            let Ok(blake3) = r.try_get::<String, _>("blake3") else {
-                continue;
-            };
+            let ref_id: String = r.try_get("ref_id")?;
+            let blake3: String = r.try_get("blake3")?;
             pending_by_blake3
                 .entry(blake3)
                 .or_default()
                 .push(PendingEntry {
                     ref_id,
-                    content_type: r.try_get("content_type").ok().flatten(),
-                    upstream_name: r.try_get("upstream_name").ok().flatten(),
+                    content_type: r.try_get("content_type")?,
+                    upstream_name: r.try_get("upstream_name")?,
                 });
         }
         drop(rows);
@@ -909,16 +899,17 @@ impl BlobBundle {
                 .await
                 .context("BlobBundle::load_many cas_objects")?;
             for cr in &cas_rows {
-                let Ok(blake3) = cr.try_get::<String, _>("blake3") else {
-                    continue;
-                };
+                let blake3: String = cr.try_get("blake3")?;
                 let Some(entries) = pending_by_blake3.remove(&blake3) else {
                     continue;
                 };
-                let byte_len: i64 = cr.try_get("size_bytes").unwrap_or_default();
-                let bytes: Option<Vec<u8>> =
-                    with_bytes.then(|| cr.try_get("bytes").unwrap_or_default());
-                let cas_ct: Option<String> = cr.try_get("content_type").ok().flatten();
+                let byte_len: i64 = cr.try_get("size_bytes")?;
+                let bytes: Option<Vec<u8>> = if with_bytes {
+                    cr.try_get("bytes")?
+                } else {
+                    None
+                };
+                let cas_ct: Option<String> = cr.try_get("content_type")?;
                 for entry in entries {
                     for key in &keys_by_ref[&entry.ref_id] {
                         out.entry(key.clone()).or_default().by_ref.insert(
@@ -1998,6 +1989,47 @@ mod tests {
             assert_eq!(got.content_type.as_deref(), want);
         }
         cas.close().await;
+    }
+
+    /// A CAS the last release left has had both passes, counted in its
+    /// `user_version`, and records no shape: a reader refuses it until the
+    /// download's open records one, and that open runs no pass again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_cas_from_before_its_shape_was_recorded_gets_one_and_no_pass_again() {
+        let d = tempdir().unwrap();
+        let path = d.path().join("blobs.sqlite");
+        let pool = connect(&path).await.unwrap();
+        for ddl in [CAS_OBJECTS_DDL, REFS_DDL] {
+            Sql::ddl(test_sql_id!(), ddl)
+                .query()
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        // A type the first pass would correct: kept, since the pass ran.
+        test_sql!("INSERT INTO cas_objects VALUES (?, ?, 'image/png', ?)")
+            .query()
+            .bind(blake3_hex(JPEG))
+            .bind(JPEG.len() as i64)
+            .bind(JPEG)
+            .execute(&pool)
+            .await
+            .unwrap();
+        test_sql!("PRAGMA user_version = 2")
+            .query()
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+        assert!(!in_this_shape(&path).await.unwrap());
+        assert!(BlobCas::open_reader(&path).await.is_err());
+
+        BlobCas::open(&path).await.unwrap().close().await;
+        assert!(in_this_shape(&path).await.unwrap());
+        let reader = BlobCas::open_reader(&path).await.unwrap();
+        let got = reader.get(&blake3_hex(JPEG)).await.unwrap().unwrap();
+        assert_eq!(got.content_type.as_deref(), Some("image/png"));
+        reader.close().await;
     }
 
     /// A CAS an older build filled holds the types callers declared, and
