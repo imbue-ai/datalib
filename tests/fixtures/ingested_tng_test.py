@@ -2051,7 +2051,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                     "Slack Thread",
                     "modified",
                     (
-                        "body_hash_blake3|size_bytes|item_count|modified_at|preview"
+                        "body_hash_blake3|item_count|modified_at|preview|size_bytes"
                         "|supplied_terms|touched_at"
                     ),
                 ),

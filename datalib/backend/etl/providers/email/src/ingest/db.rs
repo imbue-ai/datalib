@@ -875,7 +875,8 @@ mod tests {
                 test_sql!("INSERT INTO read_marks (id, read) VALUES ('E1', 1), ('E2', 0)"),
                 test_sql!("INSERT INTO ingested_files (scope, rel_path, blake3, size_bytes, last_finished_at_utc, tz_offset)
                  VALUES ('email/mbox_read', '', 'h', 1, '2026-01-01T00:00:00Z', '+00:00'),
-                        ('email/takeout_seed', '', 'h', 1, '2026-01-01T00:00:00Z', '+00:00')"),
+                        ('email/takeout_seed', '', 'h', 1, '2026-01-01T00:00:00Z', '+00:00'),
+                        ('email/takeout_seed', 'all.mbox', 'h', 1, '2026-01-01T00:00:00Z', '+00:00')"),
                 test_sql!("UPDATE _datalib_meta SET value = '8' WHERE key = 'schema_version'"),
             ] {
                 sql.query().execute(&pool).await.unwrap();
@@ -909,12 +910,16 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(payload, r#"{"id":"E1","keywords":{"$flagged":true}}"#);
-        let stamps: Vec<String> = test_sql!("SELECT scope FROM ingested_files")
-            .query_scalar()
+        let stamps: Vec<(String, String)> = test_sql!("SELECT scope, rel_path FROM ingested_files")
+            .query_as()
             .fetch_all(db.pool())
             .await
             .unwrap();
-        assert_eq!(stamps, ["email/takeout_seed"]);
+        assert_eq!(
+            stamps,
+            [("email/takeout_seed".to_string(), "all.mbox".to_string())],
+            "rung 14 forgets the mbox read's stamp, and rung 17 every settings row"
+        );
         db.close().await;
     }
 

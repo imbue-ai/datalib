@@ -201,7 +201,7 @@ pub const LADDER: &[Migration] = &[
     Migration {
         version: 4,
         name: "recipients.identifier is phone, and the account has no made-up name",
-        apply: |conn| Box::pin(dr::run_statements(conn, &RECIPIENT_COLUMNS)),
+        apply: |conn| Box::pin(identifier_to_phone(conn)),
     },
 ];
 
@@ -224,6 +224,22 @@ const RECIPIENT_COLUMNS: [dr::Statement; 3] = [
         sql: "ALTER TABLE recipients DROP COLUMN identifier",
     },
 ];
+
+/// Rung 4, on a store that still has `identifier`; a store made in this
+/// shape has `phone` already.
+async fn identifier_to_phone(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
+    let has_identifier: bool = sql!(
+        "signal.rung_phone.has_identifier",
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('recipients') WHERE name = 'identifier')"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await?;
+    if has_identifier {
+        dr::run_statements(conn, &RECIPIENT_COLUMNS).await?;
+    }
+    Ok(())
+}
 
 /// The table is created here rather than by the DDL, which would leave
 /// it empty until the next backup that changes.
