@@ -1313,10 +1313,13 @@ fn a_node_with_no_name_is_called_by_its_text_alone_too() {
     child.kill().ok();
 }
 
-/// The places map's tiles over the TNG fixture's located photos, three in
-/// San Francisco and one in France: every cell's count is what a search
-/// for `place:<cell>` finds, the world's one tile labels all four, a city
-/// tile only its three, and `bbox:` over the city finds those three.
+/// The places map's tiles over the TNG fixture: every cell's count is what
+/// a search for `place:<cell>` finds, with and without a filter. The
+/// located photos, three in San Francisco and one in France, are all
+/// labelled in the world's one tile, a city tile labels only its three,
+/// and `bbox:` over the city finds those three. The numbers are pinned to
+/// `kind:Photo` so that a row of another kind given a place does not move
+/// them.
 #[test]
 fn a_tiles_counts_are_what_their_place_searches_find() {
     let root = tempfile::tempdir().unwrap();
@@ -1357,26 +1360,31 @@ fn a_tiles_counts_are_what_their_place_searches_find() {
     };
 
     let world = datalib_h3_tiles::TileId::new(0, 0, 0).unwrap();
-    let mut counts: Vec<i64> = labels(world, "").iter().map(|(_, n)| *n).collect();
-    counts.sort();
-    assert_eq!(counts, [1, 3]);
-    for (cell, n) in labels(world, "") {
-        assert_eq!(found(&format!("place:{cell}")), n, "{cell}");
+    let city = datalib_h3_tiles::TileId::containing(37.79, -122.40, 12).unwrap();
+    for tile in [world, city] {
+        for filter in ["", "kind:Photo "] {
+            let cells = labels(tile, filter.trim());
+            assert!(!cells.is_empty(), "{tile:?} {filter:?}");
+            for (cell, n) in cells {
+                assert_eq!(found(&format!("{filter}place:{cell}")), n, "{filter}{cell}");
+            }
+        }
     }
 
-    let city = datalib_h3_tiles::TileId::containing(37.79, -122.40, 12).unwrap();
-    let in_city = labels(city, "");
+    let mut photos: Vec<i64> = labels(world, "kind:Photo")
+        .iter()
+        .map(|(_, n)| *n)
+        .collect();
+    photos.sort();
+    assert_eq!(photos, [1, 3]);
+    let in_city = labels(city, "kind:Photo");
     assert_eq!(
         in_city.iter().map(|(_, n)| n).sum::<i64>(),
         3,
         "{in_city:?}"
     );
-    for (cell, n) in &in_city {
-        assert_eq!(found(&format!("place:{cell}")), *n, "{cell}");
-    }
     assert!(labels(city, "kind:Email").is_empty());
-
-    assert_eq!(found("bbox:-122.6,37.6,-122.3,37.9"), 3);
+    assert_eq!(found("kind:Photo bbox:-122.6,37.6,-122.3,37.9"), 3);
 
     let (bad, _) = get_bytes(&socket, "/cells/1/2/0?q=");
     assert_eq!(status_of(&bad), 400);
