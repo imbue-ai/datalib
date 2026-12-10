@@ -611,6 +611,17 @@ besides components:
   field and isolates on hover; hovering a point previews it, clicking
   opens `documentView` beside the card. Persists `q`/`by`/`sel`. The
   pure half — colours, view, hit-testing — is `cards/embeddingMap.ts`.
+- `placesView(opts?: { q?: string })` — the places map
+  (`cards/PlacesCard.ce.vue`): the rows a search located, counted in H3
+  hexagons, drawn by MapLibre GL JS from vector tiles the applet answers
+  at `/cells/{z}/{x}/{y}` (`datalib/backend/h3_tiles/README.md`), over
+  Natural Earth's outlines and, while the library's switch is on,
+  OpenStreetMap's tiles (`/api/map_tiles`). MapLibre is loaded only when
+  a map opens. Double-clicking a hexagon opens `searchView` narrowed to
+  `place:<cell>`; **Search this area** narrows it to `bbox:`. The search
+  card's **Map** button opens it on that search. Persists `q`, the view
+  and the detail. The pure half — the tile URL, the view kept, fitting
+  to the data — is `cards/placesMap.ts`.
 - `galleryView()` — the new-card gallery (see "Titles and icons"
   above): the views of the data, then the developer tools; replaces
   itself with whatever the user picks.

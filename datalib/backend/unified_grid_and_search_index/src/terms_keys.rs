@@ -60,6 +60,10 @@ pub enum Cells {
     /// The rows inside the cell or one of its neighbours: every row that
     /// lies in the cell on the map, and some just outside it.
     Near,
+    /// A box of longitude and latitude, `west,south,east,north` as
+    /// GeoJSON orders it: the rows in the H3 cells that cover it, so a
+    /// few just outside it too.
+    Box,
 }
 
 impl TermsKey {
@@ -145,6 +149,11 @@ pub const TERMS_KEYS: &[TermsKey] = &[
     TermsKey {
         cells: Cells::Near,
         ..plain("near", &[], &[Kind::Place])
+    },
+    TermsKey {
+        cells: Cells::Box,
+        // A box is never a term: it reads the location column alone.
+        ..plain("bbox", &[], &[])
     },
     plain("keyword", &["tag"], &[Kind::Keyword]),
     // A face is not a handle: `pictured:` matches it by name, and so does

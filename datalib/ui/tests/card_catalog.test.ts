@@ -36,6 +36,7 @@ describe("the card catalog", () => {
       "Manage data sources",
       "Markdown Document",
       "Perseus corpus",
+      "Places",
       "Search",
       "Time series",
     ]);

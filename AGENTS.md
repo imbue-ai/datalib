@@ -427,6 +427,9 @@ datalib/
     h3/            `datalib_h3`: where a thing is, as H3 cells over `h3o`;
                    a location is its finest cell, a cell a range of them.
                    README.md has the facts, each a test in `h3_facts`.
+    h3_tiles/      `datalib_h3_tiles`: the H3 cells that reach into a
+                   web map tile, with their counts, as a Mapbox Vector
+                   Tile; the places map's tiles (h3_tiles/README.md).
     html_entities/ reads `&amp;`-style character references back to text,
                    over quick-xml's HTML5 table; the one decoder.
     handle/        `Handle`: one identifier for a person (`email:`, `tel:`,

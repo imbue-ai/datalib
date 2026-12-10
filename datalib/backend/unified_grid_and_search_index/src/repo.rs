@@ -166,6 +166,17 @@ pub trait IndexRepo: Send + Sync {
         typed: &str,
     ) -> Result<Vec<(String, u64)>, RepoError>;
 
+    /// How many located rows `q`'s structured terms keep in each cell at
+    /// `resolution`, as `(stored cell, count)`: inside `ranges` of stored
+    /// cells when given, and among the rows `among` names when given.
+    async fn cell_counts(
+        &self,
+        q: &ParsedQuery,
+        resolution: datalib_h3::Resolution,
+        ranges: Option<&[std::ops::RangeInclusive<i64>]>,
+        among: Option<&[String]>,
+    ) -> Result<Vec<(i64, i64)>, RepoError>;
+
     /// The rows `uuids` name, in that order; one the index no longer has is
     /// left out.
     async fn rows_by_uuids(&self, uuids: &[String]) -> Result<Vec<SearchRow>, RepoError>;

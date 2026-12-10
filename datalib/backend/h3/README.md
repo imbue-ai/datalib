@@ -52,6 +52,28 @@ Two consequences, and what we do about them:
   map, plus some just outside it. `near:<cell>` searches that way;
   `place:<cell>` searches by parent alone.
 
+## A coarser cell by bits
+
+A cell's integer holds its resolution in bits 52–55 and one 3-bit digit
+per resolution below its base cell, digit 15 lowest; a digit past the
+cell's resolution is `7`. So a finest cell's ancestor at resolution `r`
+is the finest cell with the resolution field set to `r` and its lowest
+`3 × (15 − r)` bits set to ones: `(h3 & keep) | set` (`parent_bits`).
+SQL counts rows per cell at any resolution with that expression in a
+`GROUP BY`, still walking the column's index for the rows; nothing is
+stored per resolution (fact 7).
+
+## A box: covered by cells
+
+`bbox:west,south,east,north` (GeoJSON's order) is answered by cells,
+like everything else here: `box_ranges` picks the resolution at which
+about 150 cells fit in the box, locates a lattice of points spaced at
+half a cell's edge over it, widens what it found by one ring, and
+merges the cells' ranges. It holds every row in the box and some in a
+thin rim outside it. The places map reads one map tile at a time the
+same way, with `cover` over the tile
+(`datalib/backend/h3_tiles/README.md`).
+
 ## The facts
 
 Each is a test in `//datalib/backend/h3:h3_facts`, over 20,000 points
@@ -74,3 +96,6 @@ spread evenly over the globe. An `h3o` bump that moves one fails by name.
    names sort as the integers do.
 6. **SQLite serves `BETWEEN` on the indexed column from the index**: the
    plan is an index range search, not a table scan.
+7. **A parent is the finest cell with some bits changed**,
+   `(h3 & keep) | set` (`parent_bits`), at every resolution, and
+   SQLite's `&` and `|` on the stored integer compute the same.
