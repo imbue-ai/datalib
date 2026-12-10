@@ -1227,7 +1227,7 @@ batch of documents' attachments at a time, cut by `blob_mb`, just
 before the batch renders. For a chat-shaped source that is
 `datalib_etl_chat_common::blobs`: `ChatBlobs` reads a chat's refs off
 its attachments, weighs them with `BlobBundle::sizes_many` (the blob
-store's `byte_len`, no bytes read), and `render_batched` loads and
+store's `size_bytes`, no bytes read), and `render_batched` loads and
 renders one batch at a time; `render_batched_at` reopens the raw store
 at the commit a parse read (`BlobsAt`) for a render whose parse has
 closed it. Beeper weighs its documents from what its parse recorded.

@@ -59,6 +59,13 @@ export const BUILTIN_META: Record<keyof ViewLibs, BuiltinMeta> = {
     icon: "map",
     gallery: "umapView()",
   },
+  placesView: {
+    title: "Places",
+    description:
+      "Where a search's rows are: every row with a location counted in hexagons on a map. Zoom in, double-click a hexagon to search it.",
+    icon: "map",
+    gallery: "placesView()",
+  },
   logView: {
     title: "Logs",
     description:

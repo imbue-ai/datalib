@@ -8,7 +8,8 @@
 //! antimeridian included.
 
 use datalib_h3::{
-    ancestor, finest_range, locate, neighbourhood_ranges, stored, CellIndex, Resolution, FINEST,
+    ancestor, finest_range, from_stored, locate, neighbourhood_ranges, parent_bits, stored,
+    CellIndex, Resolution, FINEST,
 };
 use datalib_sql::test_sql;
 
@@ -213,4 +214,35 @@ async fn sqlite_serves_a_range_from_the_index() {
         plan,
         ["SEARCH rows USING COVERING INDEX rows_by_h3 (h3>? AND h3<?)"]
     );
+}
+
+/// Fact 7: a finest cell's ancestor at any resolution is its integer with
+/// some bits changed, `(h3 & keep) | set`, and SQLite's `&` and `|` on
+/// the stored `i64` compute the same: so SQL groups rows by any coarser
+/// cell from the one column.
+#[tokio::test]
+async fn a_parent_is_the_finest_cell_with_bits_changed() {
+    use sqlx::Connection;
+    let mut db = sqlx::SqliteConnection::connect("sqlite::memory:")
+        .await
+        .unwrap();
+    for (i, (latitude, longitude)) in points().enumerate() {
+        let finest = locate(latitude, longitude).unwrap();
+        for r in coarser() {
+            let bits = parent_bits(r);
+            let by_bits = (stored(finest) & bits.keep) | bits.set;
+            assert_eq!(from_stored(by_bits), ancestor(finest, r), "{finest} at {r}");
+            if i % 100 == 0 {
+                let (in_sql,): (i64,) = test_sql!("SELECT (? & ?) | ?")
+                    .query_as()
+                    .bind(stored(finest))
+                    .bind(bits.keep)
+                    .bind(bits.set)
+                    .fetch_one(&mut db)
+                    .await
+                    .unwrap();
+                assert_eq!(in_sql, by_bits, "{finest} at {r}, in SQLite");
+            }
+        }
+    }
 }

@@ -26,6 +26,8 @@ use serde_json::Value;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use sqlx::Row;
 
+pub use datalib_store_meta::retype::copy_into_declared;
+
 pub fn bookkeeping_ddl_for(table: &str) -> String {
     // No `DEFAULT` on any column here; writers bind every value
     // explicitly. The stamps are UTC; `tz_offset` is the offset the
@@ -39,7 +41,7 @@ pub fn bookkeeping_ddl_for(table: &str) -> String {
             attempt_count INTEGER NOT NULL,
             last_attempt_at_utc TEXT NULL,
             last_error TEXT NULL,
-            volatile_payload TEXT NULL,
+            volatile_payload BLOB NULL,
             tz_offset TEXT NULL,
             held_version TEXT NULL
         )"
@@ -78,7 +80,7 @@ pub fn wire_payload_table_ddl(table: &str, promoted_columns: &[&str]) -> String 
     format!(
         "CREATE TABLE IF NOT EXISTS {table} (
     id             TEXT PRIMARY KEY,
-    payload        TEXT NULL{promoted_block}
+    payload        BLOB NULL{promoted_block}
 )"
     )
 }
@@ -102,7 +104,7 @@ pub fn wire_payload_clustered_table_ddl(
     format!(
         "CREATE TABLE IF NOT EXISTS {table} (
     id             TEXT NOT NULL,
-    payload        TEXT NULL{promoted_block},
+    payload        BLOB NULL{promoted_block},
     PRIMARY KEY ({cluster_by}, id)
 )"
     )
@@ -365,7 +367,39 @@ pub const SHARED_LADDER: &[Migration] = &[
         name: "every blob edge table names its owner owner_id and its file name",
         apply: |conn| Box::pin(name_edge_columns(conn)),
     },
+    Migration {
+        version: 6,
+        name: "a read mark is read_through or read, never both and never neither",
+        apply: |conn| Box::pin(one_kind_of_read_mark(conn)),
+    },
 ];
+
+/// Rung 6. A row breaking the rule is read the way `ReadMarkRow::mark`
+/// reads it: `read_through` wins, and a row with neither says nothing.
+const READ_MARKS_OF_ONE_KIND: [Statement; 2] = [
+    Statement {
+        what: "deleting the read marks that say nothing",
+        sql: "DELETE FROM read_marks WHERE read_through IS NULL AND read IS NULL",
+    },
+    Statement {
+        what: "keeping read_through where a mark had both",
+        sql:
+            "UPDATE read_marks SET read = NULL WHERE read_through IS NOT NULL AND read IS NOT NULL",
+    },
+];
+
+async fn one_kind_of_read_mark(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    if !table_exists(&mut *conn, crate::read_marks::TABLE).await? {
+        return Ok(());
+    }
+    run_statements(&mut *conn, &READ_MARKS_OF_ONE_KIND).await?;
+    copy_into_declared(
+        conn,
+        &crate::read_marks::ReadMarkRow::ddl(),
+        crate::read_marks::TABLE,
+    )
+    .await
+}
 
 /// Rung 4. A problem about one record was keyed `<table>:<id>` by a
 /// fetch attempt, `record:<table>:<id>` by a run's report, and
@@ -374,9 +408,8 @@ pub const SHARED_LADDER: &[Migration] = &[
 /// And a record declined on purpose, with no fetch of it held, was `ok`
 /// though the mirror lacks it; it is `dropped`.
 async fn one_key_and_outcome_per_record(conn: &mut sqlx::SqliteConnection) -> Result<()> {
-    use crate::bulk::BulkUpsertable as _;
     use crate::download_problems::ProblemKey;
-    use datalib_problems::{Outcome, ProblemRow, ScopeKind, Stage};
+    use datalib_problems::{Outcome, ScopeKind, Stage};
     let has_problems: bool = sql!(
         "etl.doltlite_raw.has_problems_table",
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'problems')"
@@ -387,49 +420,13 @@ async fn one_key_and_outcome_per_record(conn: &mut sqlx::SqliteConnection) -> Re
     if !has_problems {
         return Ok(());
     }
-    let insert = Sql::dynamic(
-        sql_id!("etl.doltlite_raw.migrate_insert_rekeyed_problem"),
-        crate::bulk::insert_sql::<ProblemRow>(),
-    );
-    for (old, table) in [("record:", None), ("file:", Some("ingested_files"))] {
-        let end = crate::key_range::prefix_end(old).context("a prefix with an end")?;
-        let rows = sql!(
-            "etl.doltlite_raw.list_problems_under_old_record_prefix",
-            "SELECT * FROM problems WHERE scope_kind = ? AND scope_key >= ? AND scope_key < ? \
-             ORDER BY problem_uuid"
-        )
-        .query()
-        .bind(ScopeKind::Entity.as_str())
-        .bind(old)
-        .bind(&end)
-        .fetch_all(&mut *conn)
-        .await?;
-        for r in &rows {
-            let row = ProblemRow::from_row(r)?;
-            let rest = &row.scope_key[old.len()..];
-            let key = table.map_or_else(
-                || rest.to_string(),
-                |t| ProblemKey::record(t, rest).as_str().to_string(),
-            );
-            let new = row.clone().rekeyed(&key);
-            sql!(
-                "etl.doltlite_raw.migrate_delete_problems_by_uuid",
-                "DELETE FROM problems WHERE problem_uuid IN (SELECT value FROM json_each(?))"
-            )
-            .query()
-            .bind(serde_json::to_string(&[
-                &row.problem_uuid,
-                &new.problem_uuid,
-            ])?)
-            .execute(&mut *conn)
-            .await?;
-            // Audited: built from `ProblemRow`'s consts; every value bound.
-            new.bind_into(insert.query())
-                .execute(&mut *conn)
-                .await
-                .with_context(|| format!("rekey the problem of {}", row.scope_key))?;
-        }
-    }
+    rekey_problems(&mut *conn, "record:", |rest| rest.to_string()).await?;
+    rekey_problems(&mut *conn, "file:", |rest| {
+        ProblemKey::record("ingested_files", rest)
+            .as_str()
+            .to_string()
+    })
+    .await?;
     let sidecars: Vec<String> = sql!(
         "etl.doltlite_raw.list_sidecars_with_fetch_stamps",
         "SELECT m.name FROM sqlite_master m \
@@ -494,6 +491,100 @@ async fn name_edge_columns(conn: &mut sqlx::SqliteConnection) -> Result<()> {
     .context("find the edge tables to rename the columns of")?;
     for (table, owner, name) in edges {
         rename_columns(conn, &table, &[(&owner, "owner_id"), (&name, "name")]).await?;
+    }
+    Ok(())
+}
+
+/// Gives every record problem keyed under `old` the key `new_key` makes
+/// of the rest of its key, its id minted again.
+async fn rekey_problems(
+    conn: &mut sqlx::SqliteConnection,
+    old: &str,
+    new_key: impl Fn(&str) -> String,
+) -> Result<()> {
+    use crate::bulk::BulkUpsertable as _;
+    use datalib_problems::{ProblemRow, ScopeKind};
+    let insert = Sql::dynamic(
+        sql_id!("etl.doltlite_raw.migrate_insert_rekeyed_problem"),
+        crate::bulk::insert_sql::<ProblemRow>(),
+    );
+    let end = crate::key_range::prefix_end(old).context("a prefix with an end")?;
+    let rows = sql!(
+        "etl.doltlite_raw.list_problems_under_old_record_prefix",
+        "SELECT * FROM problems WHERE scope_kind = ? AND scope_key >= ? AND scope_key < ? \
+         ORDER BY problem_uuid"
+    )
+    .query()
+    .bind(ScopeKind::Entity.as_str())
+    .bind(old)
+    .bind(&end)
+    .fetch_all(&mut *conn)
+    .await?;
+    for r in &rows {
+        let row = ProblemRow::from_row(r)?;
+        let new = row.clone().rekeyed(&new_key(&row.scope_key[old.len()..]));
+        sql!(
+            "etl.doltlite_raw.migrate_delete_problems_by_uuid",
+            "DELETE FROM problems WHERE problem_uuid IN (SELECT value FROM json_each(?))"
+        )
+        .query()
+        .bind(serde_json::to_string(&[
+            &row.problem_uuid,
+            &new.problem_uuid,
+        ])?)
+        .execute(&mut *conn)
+        .await?;
+        // Audited: built from `ProblemRow`'s consts; every value bound.
+        new.bind_into(insert.query())
+            .execute(&mut *conn)
+            .await
+            .with_context(|| format!("rekey the problem of {}", row.scope_key))?;
+    }
+    Ok(())
+}
+
+/// Renames record table `old` to `new`, with its `_bookkeeping` sidecar
+/// and the key of every problem about one of its records
+/// (`<old>:<id>` becomes `<new>:<id>`). Drops the indexes made on either,
+/// as [`rename_columns`] does. A store without `old` is left alone.
+pub async fn rename_record_table(
+    conn: &mut sqlx::SqliteConnection,
+    old: &str,
+    new: &str,
+) -> Result<()> {
+    if !table_exists(&mut *conn, old).await? {
+        return Ok(());
+    }
+    for (from, to) in [
+        (old.to_string(), new.to_string()),
+        (format!("{old}_bookkeeping"), format!("{new}_bookkeeping")),
+    ] {
+        if !table_exists(&mut *conn, &from).await? {
+            continue;
+        }
+        rename_columns(&mut *conn, &from, &[]).await?;
+        // Audited: both names are quoted and came from a rung's literals.
+        Sql::dynamic(
+            sql_id!("etl.doltlite_raw.migrate_rename_table"),
+            format!(
+                "ALTER TABLE {} RENAME TO {}",
+                quote_ident(&from),
+                quote_ident(&to)
+            ),
+        )
+        .query()
+        .execute(&mut *conn)
+        .await
+        .with_context(|| format!("rename {from} to {to}"))?;
+    }
+    if table_exists(&mut *conn, "problems").await? {
+        let new_prefix = crate::download_problems::ProblemKey::records_of(new);
+        rekey_problems(
+            conn,
+            &crate::download_problems::ProblemKey::records_of(old),
+            |rest| format!("{new_prefix}{rest}"),
+        )
+        .await?;
     }
     Ok(())
 }
@@ -2013,8 +2104,52 @@ enum TablePlan {
     /// Present, and reachable by `ALTER TABLE … ADD COLUMN` with these
     /// clauses, verbatim from the DDL.
     Add(Vec<String>),
-    /// Present, and not reachable additively: what differs.
+    /// Present, and reachable by copying every row into the declared
+    /// table: the columns differ only in declared types whose copy
+    /// changes no value, and in declared columns the file lacks.
+    Copy,
+    /// Present, and not reachable without losing rows: what differs.
     Break(String),
+}
+
+/// The type affinity SQLite gives a declared type (§3.1 of its datatype
+/// page): it decides what a value written into the column is stored as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Affinity {
+    Integer,
+    Text,
+    Blob,
+    Real,
+    Numeric,
+}
+
+fn affinity(decl_type: &str) -> Affinity {
+    let t = decl_type.to_ascii_uppercase();
+    if t.contains("INT") {
+        Affinity::Integer
+    } else if t.contains("CHAR") || t.contains("CLOB") || t.contains("TEXT") {
+        Affinity::Text
+    } else if t.contains("BLOB") || t.is_empty() {
+        Affinity::Blob
+    } else if t.contains("REAL") || t.contains("FLOA") || t.contains("DOUB") {
+        Affinity::Real
+    } else {
+        Affinity::Numeric
+    }
+}
+
+/// Whether a row copied from `stored` into `declared` keeps every value
+/// as it was: the two differ in nothing but the declared type, and the
+/// new affinity is the old one or converts nothing (BLOB).
+fn copies_unchanged(stored: &ColumnInfo, declared: &ColumnInfo) -> bool {
+    let retyped = ColumnInfo {
+        decl_type: declared.decl_type.clone(),
+        ..stored.clone()
+    };
+    retyped == *declared
+        && !stored.generated
+        && (affinity(&stored.decl_type) == affinity(&declared.decl_type)
+            || affinity(&declared.decl_type) == Affinity::Blob)
 }
 
 /// Whether a column clause can go through `ALTER TABLE … ADD COLUMN`.
@@ -2042,6 +2177,19 @@ async fn plan_table_schema(pool: &SqlitePool, create_sql: &str, table: &str) -> 
             .filter(|d| !actual.iter().any(|a| a.name == d.name))
             .all(can_be_added);
     if !additive {
+        // A copy fills a declared column the file lacks with its
+        // default, so that column has to take one.
+        let copyable = actual.iter().all(|a| {
+            declared
+                .iter()
+                .any(|d| d.name == a.name && (d == a || copies_unchanged(a, d)))
+        }) && declared
+            .iter()
+            .filter(|d| !actual.iter().any(|a| a.name == d.name))
+            .all(|d| d.pk == 0 && (d.generated || !d.not_null || d.default.is_some()));
+        if copyable {
+            return Ok(TablePlan::Copy);
+        }
         return Ok(TablePlan::Break(drift));
     }
     let mut clauses = Vec::new();
@@ -2159,6 +2307,15 @@ async fn apply_table_plan(
             if added_all {
                 return Ok(Reconciled::Kept);
             }
+        }
+        TablePlan::Copy => {
+            let mut conn = pool.acquire().await?;
+            copy_into_declared(&mut conn, create_sql, table).await?;
+            tracing::info!(
+                table,
+                "doltlite_raw: copied the rows into the declared table"
+            );
+            return Ok(Reconciled::Kept);
         }
         TablePlan::Break(what) => {
             tracing::warn!(
@@ -6176,6 +6333,62 @@ mod tests {
         }
     }
 
+    /// A record table renamed by a rung keeps its rows, its sidecar's and
+    /// its problems, each problem under the key and id a fetch of the
+    /// renamed table mints, so a new failure lands on the same row.
+    #[tokio::test]
+    async fn a_renamed_record_table_keeps_its_sidecar_and_problems() {
+        let d = tempdir().unwrap();
+        let p = d.path().join("raw.doltlite_db");
+        let pool = open_test(&p).await;
+        for sql in [
+            test_sql!(
+                "INSERT INTO widgets_bookkeeping (id, fetched_at_utc, attempt_count) \
+                 VALUES ('w1', '2369-04-14T09:00:00+00:00', 1)"
+            ),
+            test_sql!(
+                "INSERT INTO problems (problem_uuid, source_id, stage, severity, outcome, \
+                 reason, scope_kind, scope_key, sample, first_seen_at_utc, changed_at_utc) \
+                 VALUES \
+                 ('p1', '', 'fetch', 'error', 'dropped', 'fetch_failed', 'entity', \
+                  'widgets:w1', 'HTTP 500', '2369-04-01', '2369-04-01'), \
+                 ('p2', '', 'fetch', 'error', 'dropped', 'fetch_failed', 'entity', \
+                  'listing:widgets', 'HTTP 500', '2369-04-01', '2369-04-01')"
+            ),
+        ] {
+            sql.query().execute(&pool).await.unwrap();
+        }
+        let mut conn = pool.acquire().await.unwrap();
+        rename_record_table(&mut conn, "widgets", "gizmos")
+            .await
+            .unwrap();
+        rename_record_table(&mut conn, "widgets", "gizmos")
+            .await
+            .unwrap();
+        drop(conn);
+        for (table, there) in [
+            ("widgets", false),
+            ("widgets_bookkeeping", false),
+            ("gizmos", true),
+            ("gizmos_bookkeeping", true),
+        ] {
+            assert_eq!(table_exists(&pool, table).await.unwrap(), there, "{table}");
+        }
+        let now = datalib_time::parse_strict("2369-04-15T09:00:00+02:00").unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        record_object_error(&mut tx, "gizmos", "w1", "HTTP 500", &now)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let keys: Vec<String> = test_sql!("SELECT scope_key FROM problems ORDER BY scope_key")
+            .query_scalar()
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(keys, ["gizmos:w1", "listing:widgets"]);
+        pool.close().await;
+    }
+
     /// A blob edge table an older build made, its columns named by its
     /// source, comes out of the shared ladder as `(owner_id, name)` with
     /// its rows and this build's indexes; a table without the hash check
@@ -6258,6 +6471,58 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(kept, "fit", "a table with no hash check is no edge");
+        pool.close().await;
+    }
+
+    /// Shared rung 6: a store's `read_marks` takes the CHECK that a mark
+    /// is `read_through` or `read`. A mark with both keeps
+    /// `read_through`, one with neither goes, and the rest are kept.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_shared_ladder_gives_read_marks_one_kind_of_mark() {
+        let declared = crate::read_marks::ReadMarkRow::ddl();
+        assert!(declared.contains("CHECK ((read_through IS NULL) <> (read IS NULL))"));
+        let old = "CREATE TABLE IF NOT EXISTS read_marks (id TEXT PRIMARY KEY, \
+                   read_through TEXT, read INTEGER, muted INTEGER)";
+        let d = tempdir().unwrap();
+        let p = d.path().join("raw.doltlite_db");
+        {
+            let pool = open(&p, &[old]).await.unwrap();
+            for row in [
+                test_sql!("INSERT INTO read_marks VALUES ('through', '5.0', NULL, NULL)"),
+                test_sql!("INSERT INTO read_marks VALUES ('read', NULL, 1, 0)"),
+                test_sql!("INSERT INTO read_marks VALUES ('neither', NULL, NULL, 1)"),
+                test_sql!("INSERT INTO read_marks VALUES ('both', '7.0', 0, NULL)"),
+                test_sql!(
+                    "UPDATE _datalib_meta SET value = '5' WHERE key = 'shared_schema_version'"
+                ),
+            ] {
+                row.query().execute(&pool).await.unwrap();
+            }
+            commit_run(&pool, "rows").await.unwrap();
+            pool.close().await;
+        }
+
+        let pool = open(&p, &[declared.as_str()]).await.unwrap();
+        type Mark = (String, Option<String>, Option<i64>, Option<i64>);
+        let rows: Vec<Mark> =
+            test_sql!("SELECT id, read_through, read, muted FROM read_marks ORDER BY id")
+                .query_as()
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            rows,
+            [
+                ("both".into(), Some("7.0".into()), None, None),
+                ("read".into(), None, Some(1), Some(0)),
+                ("through".into(), Some("5.0".into()), None, None),
+            ]
+        );
+        let refused = test_sql!("INSERT INTO read_marks VALUES ('neither', NULL, NULL, 1)")
+            .query()
+            .execute(&pool)
+            .await;
+        assert!(refused.is_err(), "the CHECK holds: {refused:?}");
         pool.close().await;
     }
 
@@ -6417,6 +6682,68 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A declared type that changes no stored value (`VARCHAR(16)` to
+    /// `TEXT`, `TEXT` to `BLOB`) is reached by copying the rows: every
+    /// row is kept, with its value's storage class, under the declared
+    /// types, with its index, and the copy changes no row in the diff.
+    #[tokio::test]
+    async fn a_retype_that_changes_no_value_copies_every_row() {
+        let d = tempdir().unwrap();
+        let p = d.path().join("retype.doltlite_db");
+        const BEFORE: &str =
+            "CREATE TABLE IF NOT EXISTS t (id TEXT PRIMARY KEY, stage VARCHAR(16) NOT NULL, \
+             payload TEXT NULL, n INT NULL)";
+        const AFTER: &str =
+            "CREATE TABLE IF NOT EXISTS t (id TEXT PRIMARY KEY, stage TEXT NOT NULL, \
+             payload BLOB NULL, n INTEGER NULL, note TEXT NULL)";
+        const INDEX: &str = "CREATE INDEX IF NOT EXISTS t_by_stage ON t(stage)";
+        {
+            let pool = open(&p, &[BEFORE, INDEX]).await.unwrap();
+            test_sql!(
+                "INSERT INTO t (id, stage, payload, n) VALUES \
+                 ('a', 'render', jsonb('{\"k\":1}'), 7), ('b', 'download', NULL, NULL)"
+            )
+            .query()
+            .execute(&pool)
+            .await
+            .unwrap();
+            commit_run(&pool, "setup").await.unwrap();
+            pool.close().await;
+        }
+        let pool = open(&p, &[AFTER, INDEX]).await.expect("a retype is copied");
+        let rows: Vec<(String, String, Option<String>, Option<i64>)> = test_sql!(
+            "SELECT id, stage, typeof(payload), n FROM t INDEXED BY t_by_stage \
+             WHERE stage > '' ORDER BY id"
+        )
+        .query_as()
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                ("a".into(), "render".into(), Some("blob".into()), Some(7)),
+                ("b".into(), "download".into(), Some("null".into()), None),
+            ]
+        );
+        let types: Vec<String> = test_sql!("SELECT type FROM pragma_table_info('t') ORDER BY cid")
+            .query_scalar()
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(types, ["TEXT", "TEXT", "BLOB", "INTEGER", "TEXT"]);
+        let changes: i64 = test_sql!("SELECT COUNT(*) FROM dolt_diff_t")
+            .query_scalar()
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            changes, 2,
+            "the two inserts, and no row changed by the copy"
+        );
+        pool.close().await;
     }
 
     /// The additive changes an existing store absorbs without a refusal
@@ -7513,8 +7840,10 @@ mod tests {
             .fetch_one(reader.pool())
             .await
             .unwrap();
-        // Seven, and `index_hash` for the shared lookup indexes.
-        assert_eq!(pinned, 8, "every meta row is at HEAD");
+        // Seven, and `index_hash` for the shared lookup indexes, less
+        // `git_hash` when this build cannot name its commit.
+        let rows = 8 - i64::from(datalib_runtime::build_id::git_hash().is_none());
+        assert_eq!(pinned, rows, "every meta row is at HEAD");
         reader.close().await;
 
         // The shape moves: the hash moves with it, and the commit says so.

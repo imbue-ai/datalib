@@ -17,7 +17,7 @@ use datalib_query::table::{Column, FreeText, SearchTable};
 use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::search::{AboveNode, SearchRow, SubjectPerson};
-use datalib_unified_grid_and_search_index::terms_keys::TERMS_KEYS;
+use datalib_unified_grid_and_search_index::terms_keys::{Cells, TERMS_KEYS};
 use datalib_unified_grid_and_search_index::under_node;
 use datalib_unified_grid_and_search_index::view::{self, View};
 use serde::Deserialize;
@@ -201,6 +201,8 @@ pub fn grid_keys() -> Vec<SearchKeySpec> {
         aliases: k.aliases,
         values: if k.person {
             KeyValues::Person
+        } else if k.cells == Cells::Box {
+            KeyValues::Box
         } else {
             KeyValues::Text
         },
@@ -843,6 +845,7 @@ mod tests {
             let value = match &k.values {
                 KeyValues::Words { words } => words[0],
                 KeyValues::Stamp => "2026-11-01",
+                KeyValues::Box => "-122.52,37.70,-122.35,37.83",
                 KeyValues::Node => "00000000-0000-4000-8000-000000000001",
                 _ => "x",
             };

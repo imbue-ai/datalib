@@ -123,6 +123,25 @@ fn exchange(socket: &Socket, request: &str) -> (String, serde_json::Value) {
     )
 }
 
+fn get_bytes(socket: &Socket, path: &str) -> (String, Vec<u8>) {
+    let mut conn = UnixStream::connect(&socket.path).expect("connect");
+    let request = format!(
+        "GET {path} HTTP/1.1\r\nHost: applet\r\n{}: {SECRET}\r\nConnection: close\r\n\r\n",
+        crate::gate::SECRET_HEADER
+    );
+    conn.write_all(request.as_bytes()).expect("send");
+    let mut response = Vec::new();
+    conn.read_to_end(&mut response).expect("read");
+    let split = response
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("a head and a body");
+    (
+        String::from_utf8(response[..split].to_vec()).expect("a text head"),
+        response[split + 4..].to_vec(),
+    )
+}
+
 fn status_of(head: &str) -> u16 {
     head[9..12].parse().expect("a status code")
 }
@@ -1292,6 +1311,84 @@ fn a_node_with_no_name_is_called_by_its_text_alone_too() {
             )
         );
     }
+    child.kill().ok();
+}
+
+/// The places map's tiles over the TNG fixture: every cell's count is what
+/// a search for `place:<cell>` finds, with and without a filter. The
+/// located photos, three in San Francisco and one in France, are all
+/// labelled in the world's one tile, a city tile labels only its three,
+/// and `bbox:` over the city finds those three. The numbers are pinned to
+/// `kind:Photo` so that a row of another kind given a place does not move
+/// them.
+#[test]
+fn a_tiles_counts_are_what_their_place_searches_find() {
+    let root = tempfile::tempdir().unwrap();
+    datalib_search_fixture::copy_grid_index(root.path());
+    let socket = Socket::new();
+    let mut child = applet(&socket)
+        .env(super::DATA_ROOT_ENV, root.path())
+        .current_dir(root.path())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("start the applet");
+    wait_until_ready(&mut child);
+    let found = |q: &str| -> i64 {
+        let (status, body) = get(
+            &socket,
+            &format!("/search?q={}&limit=1", percent_encoded(q)),
+            Some(SECRET),
+        );
+        assert_eq!(status, 200, "{q}: {body}");
+        body["total"].as_i64().unwrap()
+    };
+    let labels = |tile: datalib_h3_tiles::TileId, q: &str| -> Vec<(String, i64)> {
+        let path = format!(
+            "/cells/{}/{}/{}?q={}",
+            tile.z,
+            tile.x,
+            tile.y,
+            percent_encoded(q)
+        );
+        let (head, body) = get_bytes(&socket, &path);
+        assert_eq!(
+            status_of(&head),
+            200,
+            "{path}: {}",
+            String::from_utf8_lossy(&body)
+        );
+        datalib_h3_tiles::read_layer(&body, datalib_h3_tiles::LABELS_LAYER).expect("a tile")
+    };
+
+    let world = datalib_h3_tiles::TileId::new(0, 0, 0).unwrap();
+    let city = datalib_h3_tiles::TileId::containing(37.79, -122.40, 12).unwrap();
+    for tile in [world, city] {
+        for filter in ["", "kind:Photo "] {
+            let cells = labels(tile, filter.trim());
+            assert!(!cells.is_empty(), "{tile:?} {filter:?}");
+            for (cell, n) in cells {
+                assert_eq!(found(&format!("{filter}place:{cell}")), n, "{filter}{cell}");
+            }
+        }
+    }
+
+    let mut photos: Vec<i64> = labels(world, "kind:Photo")
+        .iter()
+        .map(|(_, n)| *n)
+        .collect();
+    photos.sort();
+    assert_eq!(photos, [1, 3]);
+    let in_city = labels(city, "kind:Photo");
+    assert_eq!(
+        in_city.iter().map(|(_, n)| n).sum::<i64>(),
+        3,
+        "{in_city:?}"
+    );
+    assert!(labels(city, "kind:Email").is_empty());
+    assert_eq!(found("kind:Photo bbox:-122.6,37.6,-122.3,37.9"), 3);
+
+    let (bad, _) = get_bytes(&socket, "/cells/1/2/0?q=");
+    assert_eq!(status_of(&bad), 400);
     child.kill().ok();
 }
 

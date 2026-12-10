@@ -48,19 +48,19 @@ impl RunKind {
 pub struct RunRow {
     /// A UUID the runner minted, the key of the run's rows in
     /// `step_runs`, `metrics`, `metric_samples`, `log` and `processes`.
-    #[col(sql = "VARCHAR(64)")]
+    #[col(sql = "TEXT")]
     pub run_id: String,
     /// UTC.
-    #[col(sql = "VARCHAR(40)")]
+    #[col(sql = "TEXT")]
     pub started_at_utc: String,
     /// UTC; `None` while the run is going, or if it died.
-    #[col(sql = "VARCHAR(40)")]
+    #[col(sql = "TEXT")]
     pub finished_at_utc: Option<String>,
     /// The runner's own offset when it stamped the two above (`+02:00`).
-    #[col(sql = "VARCHAR(8)")]
+    #[col(sql = "TEXT")]
     pub tz_offset: Option<String>,
     /// A [`RunKind`] word; `None` for a run an older build recorded.
-    #[col(sql = "VARCHAR(16)")]
+    #[col(sql = "TEXT")]
     pub kind: Option<String>,
     /// A sentence for a person: who or what started the run.
     #[col(sql = "TEXT")]

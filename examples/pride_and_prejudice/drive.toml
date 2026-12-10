@@ -1,0 +1,235 @@
+# Elizabeth's Google Drive: the Docs and Sheets her account can see.
+# `drive.py` turns each into what Google's APIs answer for it (the
+# listing entry, the Doc's or Sheet's native JSON, its comments and
+# revisions), and the build serves that to the `google_drive` source.
+#
+# A Doc's `body` is written in a little Markdown: `#` headings (one `#`
+# is the title), blank-line paragraphs, `- ` bullets (two spaces more
+# nest one level), `1. ` numbered items, `|` tables whose first row is
+# the header, `**bold**`, `*italic*`, `~~struck~~`, `[text](url)`,
+# `@person` for a person chip, and `![title](image)` alone on a line for
+# a picture from `images/`. A comment's `on` is the text it is anchored
+# to; with none it is on the whole file.
+#
+# A Sheet's cells are numbers, text, or a formula starting `=`: `SUM`
+# over a range, and `+ - * /` over cells and numbers. A tab's `money`
+# columns show pounds.
+
+# Elizabeth's own folders in My Drive.
+[[folder]]
+id = "travels"
+name = "Travels"
+
+[[doc]]
+id = "tour"
+name = "Our tour of the north, summer 1812"
+owner = "elizabeth"
+edited_by = "elizabeth"
+created = 1812-04-22T19:00:00+00:00
+modified = 1812-07-06T14:10:00+00:00
+folder = "travels"
+shared_with = ["mrs_gardiner", "mr_gardiner"]
+revisions = [
+  ["elizabeth", 1812-04-22T19:00:00+00:00],
+  ["mrs_gardiner", 1812-07-06T09:50:00+00:00],
+  ["elizabeth", 1812-07-06T14:10:00+00:00],
+]
+body = """
+# Our tour of the north, summer 1812
+
+With @mrs_gardiner and @mr_gardiner. *What are men to rocks and mountains?*
+
+## The plan
+
+| Stage | Where we sleep | Nights |
+| London to Leicester | The Three Crowns | 1 |
+| Leicester to Derbyshire | Lambton, at the inn | 4 |
+| ~~Derbyshire to Kendal~~ | ~~Kendal~~ | ~~2~~ |
+| ~~The Lakes: Windermere, Keswick~~ | ~~wherever my aunt likes~~ | ~~7~~ |
+| Home by Oxford, Blenheim, Warwick, Kenelworth, Birmingham | | 5 |
+
+## What we must see
+
+- Matlock
+  - the petrifying well
+- Chatsworth
+- Dovedale
+- The Peak
+- Lambton, where my aunt lived as a girl
+
+## What we must not see
+
+1. Pemberley.
+"""
+
+[[doc.comment]]
+by = "mrs_gardiner"
+at = 1812-07-06T09:50:00+00:00
+on = "Derbyshire to Kendal"
+text = "Your uncle's business will not let us go so far. Derbyshire instead, and Lambton for my sake?"
+resolved = true
+
+[[doc.comment.reply]]
+by = "elizabeth"
+at = 1812-07-06T14:05:00+00:00
+text = "Derbyshire it is, and gladly. I struck out the Lakes."
+
+[[doc.comment]]
+by = "mr_gardiner"
+at = 1812-07-06T16:00:00+00:00
+on = "Pemberley."
+text = "It is only five miles from Lambton, Lizzy, and the grounds are delightful. I hear the trout are very fine."
+
+[[doc]]
+id = "pemberley_guide"
+name = "Pemberley: a guide for visitors"
+owner = "darcy"
+edited_by = "mrs_reynolds"
+created = 1811-05-14T09:00:00+00:00
+modified = 1812-08-05T08:30:00+00:00
+# Mr. Darcy shared it with her after the visit; she keeps a shortcut.
+shortcut_in = "travels"
+shared_with = ["elizabeth", "georgiana", "mrs_reynolds"]
+revisions = [
+  ["darcy", 1811-05-14T09:00:00+00:00],
+  ["mrs_reynolds", 1812-06-02T11:00:00+00:00],
+  ["mrs_reynolds", 1812-08-05T08:30:00+00:00],
+]
+body = """
+# Pemberley
+
+## A guide for visitors
+
+Pemberley House, in Derbyshire, is shown to visitors when the family are
+from home. Ask at the lodge, and the housekeeper, @mrs_reynolds, will take
+you round. The house is about five miles from Lambton.
+
+![Pemberley House, from across the water](pemberley_house)
+
+## The house
+
+A large, handsome stone building, standing well on rising ground and backed
+by a ridge of high woody hills, with a stream before it that has been
+swelled into something of consequence without any artificial appearance.
+The rooms are lofty and handsome, and furnished with **less splendour and
+more real elegance** than the furniture of grander houses.
+
+1. The dining parlour, from whose windows the hill with the hanging woods is
+   best seen.
+2. The drawing room, with a new pianoforte, lately come down for Miss Darcy.
+3. The picture gallery, with the family portraits.
+4. The library, *the work of many generations*.
+
+## Hours
+
+| | The house | The grounds | Fishing |
+| Monday to Saturday | 10 to 4 | sunrise to sunset | by leave of the gardener |
+| Sunday | closed | after church | never |
+| When the family are at home | by invitation | by invitation | by invitation |
+
+## The walk round the park
+
+The park is **ten miles round**. The gardener will take you down to the
+water and along the stream, where the valley narrows into a glen, and back
+by the bridge. Those who cannot walk so far may take the shorter path by the
+water's edge.
+
+## Rules
+
+- Keep to the paths in the woods.
+- Do not feed the deer.
+- Gentlemen who fish return their catch to the stream, unless Mr. Darcy says
+  otherwise.
+
+Mr. Darcy is the best landlord and the best master that ever lived. Ask
+anyone in Lambton.
+"""
+
+[[doc.comment]]
+by = "elizabeth"
+at = 1812-08-04T21:00:00+00:00
+on = "The picture gallery, with the family portraits."
+text = "We were shown his likeness here. Mrs. Reynolds says it is very like him, and that it was taken eight years ago."
+
+[[doc.comment.reply]]
+by = "mrs_reynolds"
+at = 1812-08-05T08:30:00+00:00
+text = "It is, Miss Bennet. The master was in the house the next day, as you know."
+
+[[doc.comment]]
+by = "mr_gardiner"
+at = 1812-08-05T19:00:00+00:00
+on = "unless Mr. Darcy says otherwise"
+text = "He has asked me to fish here as often as I choose while we are in the neighbourhood. A most civil man."
+resolved = true
+
+[[sheet]]
+id = "accounts"
+name = "Longbourn accounts"
+owner = "mr_bennet"
+edited_by = "mr_bennet"
+created = 1801-01-02T10:00:00+00:00
+modified = 1812-09-02T21:00:00+00:00
+shared_with = ["elizabeth"]
+revisions = [
+  ["mr_bennet", 1812-01-02T10:00:00+00:00],
+  ["mr_bennet", 1812-08-20T22:00:00+00:00],
+  ["mr_bennet", 1812-09-02T21:00:00+00:00],
+]
+
+[[sheet.tab]]
+title = "1812"
+money = [2]
+rows = [
+  ["Income", "", "£ a year"],
+  ["Rents of the Longbourn estate", "entailed on Mr. Collins", 2000],
+  ["Mrs. Bennet's four thousand, in the four per cents", "settled on the girls", "=4000*0.04"],
+  ["Income in all", "", "=SUM(C2:C3)"],
+  ["", "", ""],
+  ["Spent", "", ""],
+  ["Housekeeping and the table", "", 620],
+  ["Servants' wages", "a cook, two maids, a butler, a coachman", 210],
+  ["Horses, the carriage and the farm", "the horses are wanted in the farm more often than not", 300],
+  ["Mrs. Bennet's pin money", "", 200],
+  ["Gowns, bonnets, ribbons and lace for five daughters", "", 380],
+  ["Meryton assemblies, the circulating library, the officers' dinners", "", 140],
+  ["Books for the library", "", 90],
+  ["Charities and the church", "", 60],
+  ["Lydia at Brighton", "Mrs. Forster's invitation", 120],
+  ["Spent in all", "", "=SUM(C7:C15)"],
+  ["", "", ""],
+  ["Laid by for the girls and their mother", "", "=C4-C16"],
+]
+
+[[sheet.tab]]
+title = "Lydia"
+money = [1]
+rows = [
+  ["What Lydia's marriage costs", "£", "Note"],
+  ["Her equal share of the five thousand settled on the children", "=5000/5", "after my death and her mother's"],
+  ["Allowed her during my life, a year", 100, "with what she has from me in pocket money, scarcely ten pounds less than she had before"],
+  ["Her board and pocket money, which I no longer pay", -90, ""],
+  ["What it costs me each year", "=B3+B4", ""],
+  ["", "", ""],
+  ["Wickham's debts in Meryton and Brighton, paid", 1000, "above a thousand, Gardiner says"],
+  ["His commission in the regulars", 900, "an ensigncy in the north"],
+  ["Settled on Lydia besides", 1000, ""],
+  ["What my brother Gardiner must have laid down", "=SUM(B7:B9)", "Wickham's a fool if he takes her with a farthing less than ten thousand pounds."],
+]
+
+[[sheet.comment]]
+by = "mr_bennet"
+at = 1812-08-20T22:10:00+00:00
+on = "What my brother Gardiner must have laid down"
+text = "Lizzy, I must find out how much your uncle has laid down for us, and repay him. How is half such a sum to be repaid?"
+
+[[sheet.comment.reply]]
+by = "elizabeth"
+at = 1812-08-21T08:00:00+00:00
+text = "I am sure my uncle would not wish to be repaid, papa."
+
+[[sheet.comment]]
+by = "mr_bennet"
+at = 1812-09-02T21:00:00+00:00
+on = "Gowns, bonnets, ribbons and lace for five daughters"
+text = "Your mother wishes to know what I will advance for Lydia's wedding clothes. I have told her: not a guinea."

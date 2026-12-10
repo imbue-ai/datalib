@@ -8,19 +8,48 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use datalib_store_diff::content::{content_drift, payloads_moved, table_drift, Drift, StoreAt};
+use datalib_store_diff::content::{content_drift, rows_moved, table_drift, Drift, RowsOf, StoreAt};
 use datalib_store_diff::{grid_index, plain};
 
-/// The tables a rung renamed, and their names now.
-const RENAMED: &[(&str, &str)] = &[("me", "account"), ("self_identity", "account")];
+/// The tables a rung renamed: each side's name, and an expression over
+/// its columns that reads the same for a row before and after.
+const RENAMED: &[(RowsOf<'static>, RowsOf<'static>)] = &[
+    (
+        rows("me", "json(payload)"),
+        rows("account", "json(payload)"),
+    ),
+    (
+        rows("self_identity", "json(payload)"),
+        rows("account", "json(payload)"),
+    ),
+    (
+        rows("dav_resources", "json_array(id, collection, href, etag)"),
+        rows(
+            "listed_dav_resources",
+            "json_array(id, collection, href, version)",
+        ),
+    ),
+    (
+        rows("page_comments", "id"),
+        rows("page_comments_listings", "id"),
+    ),
+    (
+        rows("listed_whole", "scope"),
+        rows("messages_listings", "id"),
+    ),
+];
 
-/// Whether `table`, gone from the store, was renamed with every payload
-/// it held.
+const fn rows(table: &'static str, row: &'static str) -> RowsOf<'static> {
+    RowsOf { table, row }
+}
+
+/// Whether `table`, gone from the store, was renamed with every row it
+/// held saying what it said.
 fn renamed(before: &StoreAt, after: &StoreAt, table: &str) -> bool {
-    RENAMED.iter().any(|(from, to)| {
-        *from == table && {
+    RENAMED.iter().any(|&(from, to)| {
+        from.table == table && {
             let (held, holds) =
-                block_on(payloads_moved(before, after, from, to)).expect("read the payloads");
+                block_on(rows_moved(before, after, from, to)).expect("read the rows");
             held == holds
         }
     })

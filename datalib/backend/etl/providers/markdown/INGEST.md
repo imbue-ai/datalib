@@ -99,7 +99,7 @@ since deleted from the folder.
 
 ```sh
 datalib-doltlite -readonly <root>/<source>/ingest/entities.doltlite_db \
-  "SELECT id, size, modified_at FROM markdown_files ORDER BY modified_at DESC LIMIT 20"
+  "SELECT id, size_bytes, modified_at FROM markdown_files ORDER BY modified_at DESC LIMIT 20"
 datalib-doltlite -readonly <root>/<source>/ingest/entities.doltlite_db \
   "SELECT scope_key, sample FROM problems"
 ```

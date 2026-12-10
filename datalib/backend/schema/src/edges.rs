@@ -26,37 +26,37 @@ pub struct EdgeRow {
     /// dst_anchor_uuid, label), so a re-render writes the same edge. The document card stamps it, as
     /// `data-edge-id`, on the element its source anchor names (when
     /// src_anchor_uuid is set), so a click resolves back to the edge.
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub edge_uuid: String,
     /// The uuid of the rendered document the
     /// source anchor lives in. A re-render of that document replaces its
     /// edges, found by this column.
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub src_document_uuid: String,
     /// Identifies the source anchor inside `src_document_uuid`. NULL
     /// means the source is the whole document. Otherwise this value MUST
     /// match a `data-section-uuid` attribute the renderer emits in the
     /// markdown body (either an existing datalib_node section anchor, or a
     /// sub-section span the renderer wraps specifically for this edge).
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub src_anchor_uuid: Option<String>,
     /// The uuid of the rendered document the
     /// destination anchor lives in. Cross-document edges have dst != src;
     /// same-document edges (allowed) have dst == src.
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub dst_document_uuid: String,
     /// Identifies the destination anchor inside `dst_document_uuid`. NULL
     /// means the destination is the whole document and the UI just opens
     /// it. When set, the UI passes this value as `selectedSectionUuid` so
     /// ChatBody.vue scrolls to and highlights `[data-section-uuid=...]` —
     /// the same mechanism datalib_node clicks already use.
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub dst_anchor_uuid: Option<String>,
     /// Optional free-form label describing the edge's semantics (e.g.
     /// 'cross-language', 'url-target', 'bilingual-alignment'). The
     /// document card shows it as the link's text, ahead of the
     /// destination's title.
-    #[col(sql = "VARCHAR(64)")]
+    #[col(sql = "TEXT")]
     pub label: Option<String>,
     /// What the edge means, an [`EdgeKind`] stored as its number.
     #[col(sql = "INTEGER")]

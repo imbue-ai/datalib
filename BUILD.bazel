@@ -178,6 +178,19 @@ py_test(
     main = "scripts/loc_photo_corpus_test.py",
 )
 
+# How `natural_earth_basemap.py` writes the places map's offline outlines,
+# which `ui/src/cards/placesMap.ts` reads back.
+py_test(
+    name = "natural_earth_basemap_test",
+    size = "small",
+    srcs = [
+        "scripts/natural_earth_basemap.py",
+        "scripts/natural_earth_basemap_test.py",
+    ],
+    imports = ["scripts"],
+    main = "scripts/natural_earth_basemap_test.py",
+)
+
 # devcontainer.yml's prune: what it deletes, and that a pinned image is not.
 py_test(
     name = "prune_devcontainer_test",

@@ -45,6 +45,13 @@ class Person:
     in_address_book: bool
     whatsapp_name: str | None
     avatar: str | None
+    # Where the person stands in the family's photograph, if they are in it.
+    in_portrait: str | None
+    portrait_seed: int | None
+    keep: str | None
+    # What is behind someone who is not in the family's photograph.
+    seen_at: str | None
+    avatar_seed: int | None
 
     @property
     def first_email(self) -> str:
@@ -74,6 +81,8 @@ class Image:
     people: list[str]
     width: int
     height: int
+    # Put before the prompt in place of images.toml's `style`.
+    style: str | None = None
 
     @property
     def drawn(self) -> Path:
@@ -137,6 +146,8 @@ class Story:
     me: str
     now: datetime
     avatar_style: str
+    portrait_prompt: str
+    portrait_seeds: list[int]
     scene_style: str
     people: dict[str, Person]
     chats: dict[str, Chat]
@@ -208,6 +219,11 @@ def load(root: Path = HERE) -> Story:
             in_address_book=p.get("in_address_book", True),
             whatsapp_name=p.get("whatsapp_name"),
             avatar=p.get("avatar"),
+            in_portrait=p.get("in_portrait"),
+            portrait_seed=p.get("portrait_seed"),
+            keep=p.get("keep"),
+            seen_at=p.get("seen_at"),
+            avatar_seed=p.get("avatar_seed"),
         )
         for p in cast["person"]
     }
@@ -227,9 +243,15 @@ def load(root: Path = HERE) -> Story:
             i.get("people", []),
             i.get("width", 1536),
             i.get("height", 1024),
+            i.get("style"),
         )
         for i in images_toml["image"]
     }
+    portrait = cast["portrait"]
+    for seed in portrait["seeds"]:
+        images[f"portrait_{seed}"] = Image(
+            f"portrait_{seed}", portrait["prompt"], [], 2752, 1536
+        )
     for p in people.values():
         if p.avatar:
             images[f"avatar_{p.id}"] = Image(f"avatar_{p.id}", p.avatar, [], 1024, 1024)
@@ -237,6 +259,8 @@ def load(root: Path = HERE) -> Story:
         me=cast["me"],
         now=_aware(cast["now"], "cast.toml"),
         avatar_style=cast["avatar_style"],
+        portrait_prompt=portrait["prompt"],
+        portrait_seeds=portrait["seeds"],
         scene_style=images_toml["style"],
         people=people,
         chats=chats,
@@ -308,6 +332,15 @@ def _check(story: Story) -> None:
     for img in story.images.values():
         for pid in img.people:
             story.person(pid, f"images.toml `{img.id}`")
+    for p in story.people.values():
+        if p.avatar and (p.in_portrait is None) == (p.seen_at is None):
+            raise SystemExit(
+                f"cast.toml `{p.id}`: a face needs `in_portrait` or `seen_at`, not both"
+            )
+        if p.portrait_seed is not None and p.portrait_seed not in story.portrait_seeds:
+            raise SystemExit(
+                f"cast.toml `{p.id}`: no draw of the portrait has seed {p.portrait_seed}"
+            )
 
 
 def minutes(d: timedelta) -> int:

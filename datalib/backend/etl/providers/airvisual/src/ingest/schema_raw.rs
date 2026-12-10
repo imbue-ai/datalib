@@ -7,7 +7,7 @@
 //! same call `file_inventory` makes).
 
 use datalib_etl::bulk::SQL_CHUNK;
-use datalib_etl::doltlite_raw::WirePayload;
+use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload};
 use datalib_etl_macros::RawTable;
 use sqlx::{Sqlite, Transaction};
 
@@ -33,7 +33,7 @@ pub fn cursor_scope(device_id: &str) -> String {
 /// identity, which keys every sample. `name` is what a person calls it
 /// — the config's `name`, else the device's own `node_name` — and may
 /// change without re-keying anything. The rest comes from the folder's
-/// `latest_config_measurements.json` when it is there; `last_ts_ms` is
+/// `latest_config_measurements.json` when it is there; `last_wall_ms` is
 /// the newest sample stored, rewritten after each run.
 #[derive(Debug, Clone, Default, RawTable)]
 #[raw_table(table = "airvisual_devices")]
@@ -45,7 +45,7 @@ pub struct AirvisualDeviceRow {
     pub app_version: Option<String>,
     pub system_version: Option<String>,
     pub timezone: Option<String>,
-    pub last_ts_ms: Option<i64>,
+    pub last_wall_ms: Option<i64>,
 }
 
 /// One row per line of a history file, keyed on the device and the
@@ -55,7 +55,7 @@ pub struct AirvisualDeviceRow {
 /// public station's index, not this sensor's.
 pub const AIRVISUAL_SAMPLES_DDL: &str = "CREATE TABLE IF NOT EXISTS airvisual_samples (
     device_id      TEXT NOT NULL,
-    ts_ms          INTEGER NOT NULL,
+    wall_ms          INTEGER NOT NULL,
     pm25_ugm3      REAL NULL,
     pm10_ugm3      REAL NULL,
     pm1_ugm3       REAL NULL,
@@ -68,7 +68,7 @@ pub const AIRVISUAL_SAMPLES_DDL: &str = "CREATE TABLE IF NOT EXISTS airvisual_sa
     co2_ppm        REAL NULL,
     voc_ppb        REAL NULL,
     source_file    TEXT NOT NULL,
-    PRIMARY KEY (device_id, ts_ms)
+    PRIMARY KEY (device_id, wall_ms)
 )";
 
 /// One row per line of a device's `history.txt`, the record of its clock
@@ -173,7 +173,7 @@ pub struct AirvisualSampleRow {
 }
 
 /// Chunked multi-row upsert, the later row winning on a repeated
-/// `(device_id, ts_ms)`.
+/// `(device_id, wall_ms)`.
 pub async fn upsert_samples(
     tx: &mut Transaction<'_, Sqlite>,
     rows: &[AirvisualSampleRow],
@@ -187,12 +187,12 @@ pub async fn upsert_samples(
         .join(", ");
     for chunk in rows.chunks(SQL_CHUNK) {
         let mut sql = String::from(
-            "INSERT INTO airvisual_samples (device_id, ts_ms, pm25_ugm3, pm10_ugm3, pm1_ugm3, \
+            "INSERT INTO airvisual_samples (device_id, wall_ms, pm25_ugm3, pm10_ugm3, pm1_ugm3, \
              aqi_us, aqi_cn, outdoor_aqi_us, outdoor_aqi_cn, temperature_c, humidity_pct, \
              co2_ppm, voc_ppb, source_file) VALUES ",
         );
         datalib_etl::bulk::push_placeholders(&mut sql, chunk.len(), COLS);
-        sql.push_str(" ON CONFLICT(device_id, ts_ms) DO UPDATE SET ");
+        sql.push_str(" ON CONFLICT(device_id, wall_ms) DO UPDATE SET ");
         sql.push_str(&set);
         // Audited: the column names are the `&'static str` list above, and the
         // VALUES run is `push_placeholders` over `chunk.len()`; every value is
@@ -201,7 +201,7 @@ pub async fn upsert_samples(
         for r in chunk {
             q = q
                 .bind(&r.device_id)
-                .bind(r.sample.ts_ms)
+                .bind(r.sample.wall_ms)
                 .bind(r.sample.pm25_ugm3)
                 .bind(r.sample.pm10_ugm3)
                 .bind(r.sample.pm1_ugm3)
@@ -235,12 +235,32 @@ pub struct AirvisualUnplacedSampleRow {
     /// 1-based line number in `source_file`, the header being line 1.
     pub line_no: i64,
     /// The `Timestamp` cell as logged: seconds since the boot.
-    pub device_ts_s: i64,
+    pub since_boot_s: i64,
 }
 
 pub fn unplaced_id_recipe(device_id: &str, source_file: &str, line_no: i64) -> String {
     format!("{device_id}#{source_file}#{line_no}")
 }
+
+/// The raw store's migration ladder (etl/README.md §"The migration
+/// ladder").
+pub const LADDER: &[Migration] = &[Migration {
+    version: 1,
+    name: "a time on the monitor's own clock is named wall_ms, one since its boot since_boot_s",
+    apply: |conn| {
+        Box::pin(async move {
+            dr::rename_columns(conn, "airvisual_samples", &[("ts_ms", "wall_ms")]).await?;
+            dr::rename_columns(conn, "airvisual_devices", &[("last_ts_ms", "last_wall_ms")])
+                .await?;
+            dr::rename_columns(
+                conn,
+                "airvisual_unplaced_samples",
+                &[("device_ts_s", "since_boot_s")],
+            )
+            .await
+        })
+    },
+}];
 
 pub fn full_ddl() -> Vec<String> {
     vec![
@@ -267,7 +287,7 @@ mod tests {
         }
         assert!(!blob.contains("_bookkeeping"), "no sidecar for a sample");
         assert!(blob.contains("ingested_files"));
-        assert!(blob.contains("PRIMARY KEY (device_id, ts_ms)"));
+        assert!(blob.contains("PRIMARY KEY (device_id, wall_ms)"));
         for c in SAMPLE_MEASUREMENTS {
             assert!(blob.contains(&format!("{c} ")), "{c} is a sample column");
         }

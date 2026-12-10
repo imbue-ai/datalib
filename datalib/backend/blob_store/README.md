@@ -13,7 +13,7 @@ that shape is written down. The download side writes through it
 - **Where:** `<data root>/<group>/<function>/blobs.sqlite`. It is a
   plain SQLite file, not a doltlite one, and only the step whose tree
   it is in writes it.
-- **What:** one table, `cas_objects (blake3, byte_len, content_type,
+- **What:** one table, `cas_objects (blake3, size_bytes, content_type,
   bytes)` ([`CAS_OBJECTS_DDL`](src/lib.rs)). Each row is filed under
   the blake3 hash of its bytes, in lowercase hex, and never changes
   once written. The same bytes arriving twice are kept once.

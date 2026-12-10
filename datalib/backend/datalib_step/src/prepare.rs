@@ -1157,6 +1157,20 @@ mod tests {
                 );
             }
         }
+        // Every column this build declares is in one of SQLite's four
+        // storage classes, so every store migrated to it is too.
+        let mut other_types = Vec::new();
+        for (source_type, (objects, _)) in &wants {
+            for (object, columns) in objects {
+                for column in columns {
+                    let ty = column.split(' ').nth(1).unwrap_or("");
+                    if !["TEXT", "INTEGER", "REAL", "BLOB"].contains(&ty) {
+                        other_types.push(format!("{source_type}: {object}: {column}"));
+                    }
+                }
+            }
+        }
+        assert!(other_types.is_empty(), "{}", other_types.join("\n"));
         let wants = std::sync::Arc::new(wants);
         let limit = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
         let mut set = tokio::task::JoinSet::new();
@@ -1342,13 +1356,17 @@ mod tests {
     /// Set one `_datalib_meta` row of a store and commit it.
     async fn set_meta(db: &Path, key: &str, value: &str) {
         let pool = plain_pool(db).await;
-        test_sql!("UPDATE _datalib_meta SET value = ? WHERE key = ?")
-            .query()
-            .bind(value)
-            .bind(key)
-            .execute(&pool)
-            .await
-            .unwrap();
+        test_sql!(
+            "INSERT INTO _datalib_meta (key, value, written_at_utc) \
+             VALUES (?, ?, '2026-01-01T00:00:00+00:00') \
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        )
+        .query()
+        .bind(key)
+        .bind(value)
+        .execute(&pool)
+        .await
+        .unwrap();
         test_sql!("SELECT dolt_commit('-Am', 'set a meta row')")
             .query()
             .execute(&pool)
@@ -1479,7 +1497,9 @@ mod tests {
             std::fs::remove_file(&plain).unwrap();
         }
         let old = tree.join(DOLTLITE_BLOB_STORE);
-        let pool = datalib_etl::doltlite_raw::open(&old, &[datalib_etl::blob_cas::CAS_OBJECTS_DDL])
+        // The shape every doltlite blob store had: sizes in `byte_len`.
+        let ddl = datalib_etl::blob_cas::CAS_OBJECTS_DDL.replace("size_bytes", "byte_len");
+        let pool = datalib_etl::doltlite_raw::open(&old, &[ddl.as_str()])
             .await
             .unwrap();
         let hash = "a".repeat(64);

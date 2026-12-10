@@ -317,7 +317,7 @@ mod tests {
     fn doc(blake3: &str, page_count: i64, ocr_page_count: i64, enc: bool) -> PdfDocumentRow {
         PdfDocumentRow {
             blake3: blake3.to_string(),
-            size: 1,
+            size_bytes: 1,
             page_count,
             pdf_type: PdfKind::Mixed,
             confidence: 0.7,

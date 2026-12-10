@@ -32,7 +32,7 @@ const TABLES: &[&str] = &[
     "contacts",
     "contact_group_members",
     "contact_categories",
-    "dav_resources",
+    "listed_dav_resources",
     "dav_unconfirmed",
 ];
 
@@ -41,7 +41,7 @@ async fn contents(db: &RawDb) -> Result<String> {
     out.push_str("== held\n");
     let held: Vec<(String, bool, Option<String>)> = test_sql!(
         "SELECT id, fetched_at_utc IS NOT NULL, held_version \
-         FROM dav_resources_bookkeeping ORDER BY id"
+         FROM listed_dav_resources_bookkeeping ORDER BY id"
     )
     .query_as()
     .fetch_all(db.pool())

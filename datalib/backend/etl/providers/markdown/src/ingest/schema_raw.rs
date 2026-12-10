@@ -20,7 +20,7 @@ pub const MARKDOWN_ATTACHMENTS: &str = "markdown_attachments";
 ///
 /// `text` is the file's whole content, so the store keeps every version
 /// a sync read and render never reads the file again. `blake3` and
-/// `size` are of the bytes read; `text` is those bytes as UTF-8, with any
+/// `size_bytes` are of the bytes read; `text` is those bytes as UTF-8, with any
 /// byte that is not replaced by U+FFFD (and a problem saying so).
 /// `modified_at` is the file's mtime, a Unix stamp that names no clock,
 /// so it ends in `Z`.
@@ -29,7 +29,7 @@ pub const MARKDOWN_ATTACHMENTS: &str = "markdown_attachments";
 pub struct MarkdownFileRow {
     pub id: String,
     pub blake3: String,
-    pub size: i64,
+    pub size_bytes: i64,
     pub modified_at: Option<String>,
     pub text: String,
 }
@@ -72,11 +72,24 @@ impl MarkdownAttachmentRow {
 
 /// The raw store's migration ladder (etl/README.md §"The migration
 /// ladder").
-pub const LADDER: &[Migration] = &[Migration {
-    version: 1,
-    name: "the indexes no statement reads are dropped",
-    apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
-}];
+pub const LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "the indexes no statement reads are dropped",
+        apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
+    },
+    Migration {
+        version: 2,
+        name: "markdown_files.size is size_bytes",
+        apply: |conn| {
+            Box::pin(dr::rename_columns(
+                conn,
+                MARKDOWN_FILES,
+                &[("size", "size_bytes")],
+            ))
+        },
+    },
+];
 
 /// Rung 1.
 const UNREAD_INDEXES: [dr::Statement; 1] = [dr::Statement {

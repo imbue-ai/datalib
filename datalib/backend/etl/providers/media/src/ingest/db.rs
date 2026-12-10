@@ -11,7 +11,7 @@ use datalib_time::IsoOffsetTimestamp;
 
 use super::schema_raw::{
     full_ddl, MediaAudioRow, MediaFileRow, MediaItemRow, MediaPlaylistEntryRow, MediaPlaylistRow,
-    MediaScanMetaRow, MediaVisualRow,
+    MediaScanMetaRow, MediaVisualRow, LADDER,
 };
 use datalib_sql::{sql, sql_id, Sql};
 
@@ -36,7 +36,7 @@ pub struct PrevCache {
     pub playlists: HashSet<String>,
 }
 
-datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl());
+datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl(), LADDER);
 
 /// One scan's worth of rows, accumulated and written together so that
 /// an item and the path pointing at it land in the same transaction.

@@ -18,12 +18,6 @@ expression: dump
       "written_at_utc": "[redacted]"
     },
     {
-      "key": "git_hash",
-      "tz_offset": "[redacted]",
-      "value": "[redacted]",
-      "written_at_utc": "[redacted]"
-    },
-    {
       "key": "schema_hash",
       "tz_offset": "[redacted]",
       "value": "f3683f8cc78250c75dc3d35d47bd2fff3a0c6e69cdea1f42678313bd58bf11ff",

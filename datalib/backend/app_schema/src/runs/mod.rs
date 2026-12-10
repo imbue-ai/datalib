@@ -75,6 +75,11 @@ pub use store_changes::{StoreChangeRow, StorePart};
 
 /// Every table's `CREATE TABLE`, in creation order.
 pub fn ddl() -> Vec<&'static str> {
+    tables().into_iter().map(|(_, sql)| sql).collect()
+}
+
+/// Every table's name and `CREATE TABLE`, in creation order.
+pub fn tables() -> Vec<(&'static str, &'static str)> {
     [
         process::DDL,
         run::DDL,
@@ -89,7 +94,7 @@ pub fn ddl() -> Vec<&'static str> {
         invocation_metric_samples::DDL,
     ]
     .iter()
-    .flat_map(|d| d.iter().map(|(_, sql)| *sql))
+    .flat_map(|d| d.iter().copied())
     .collect()
 }
 

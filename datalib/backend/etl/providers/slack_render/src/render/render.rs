@@ -91,7 +91,7 @@ use datalib_schema::providers::Provider;
 /// v30: each chat's render unit is its raw key, not its document uuid.
 /// v31: a workspace's own emoji whose image is held is drawn as that
 ///     image, in a message's text and on its reaction.
-pub const RENDER_VERSION: u32 = 31;
+pub const RENDER_VERSION: u32 = 32;
 
 pub const SOURCE_LABEL: &str = "Slack";
 
@@ -286,7 +286,7 @@ fn build_chat(
     let root: &Message = render_unit
         .messages
         .iter()
-        .find(|m| m.is_thread_root)
+        .find(|m| m.is_top_level)
         .unwrap_or_else(|| {
             render_unit
                 .messages
@@ -316,7 +316,7 @@ fn build_chat(
     let channel_mark = shared.read_marks.channels.get(&root.channel_id);
     let thread_mark = shared.read_marks.threads.get(&render_unit.thread_key);
     let unread = |m: &Message| {
-        let conversation = if m.is_thread_root {
+        let conversation = if m.is_top_level {
             channel_mark
         } else {
             thread_mark
@@ -332,7 +332,7 @@ fn build_chat(
     let held_replies = render_unit
         .messages
         .iter()
-        .filter(|m| !m.is_thread_root)
+        .filter(|m| !m.is_top_level)
         .count() as u64;
     let mut not_shown: Vec<Vec<String>> = Vec::with_capacity(render_unit.messages.len());
     let mut items: Vec<NormalizedChatItem> = render_unit
@@ -722,7 +722,7 @@ fn author_of(
 }
 
 fn replies_of(m: &Message, held: u64, problems: &mut Vec<Problem>) -> Option<Replies> {
-    if !m.is_thread_root {
+    if !m.is_top_level {
         return None;
     }
     let raw = m.raw_json.get("reply_count")?;
@@ -885,7 +885,7 @@ mod reaction_tests {
             ts: "12604000100.000100".into(),
             thread_ts: None,
             effective_thread_ts: "12604000100.000100".into(),
-            is_thread_root: true,
+            is_top_level: true,
             user_id: Some("U1".into()),
             text: "Engage.".into(),
             ts_iso: None,
@@ -1148,7 +1148,7 @@ mod reaction_tests {
             })
         );
         let reply = Message {
-            is_thread_root: false,
+            is_top_level: false,
             ..root.clone()
         };
         assert_eq!(replies_of(&reply, 1, &mut problems), None);
@@ -1180,7 +1180,7 @@ mod tests {
             ts: ts.into(),
             thread_ts: Some("12604000100.000100".into()),
             effective_thread_ts: "12604000100.000100".into(),
-            is_thread_root: root,
+            is_top_level: root,
             user_id: Some("U1".into()),
             text: "Engage.".into(),
             ts_iso: None,
@@ -1283,7 +1283,7 @@ mod tests {
             ts: "12604000100.000100".into(),
             thread_ts: None,
             effective_thread_ts: "12604000100.000100".into(),
-            is_thread_root: true,
+            is_top_level: true,
             user_id: Some("U1".into()),
             text: "Make it so.".into(),
             ts_iso: None,

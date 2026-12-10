@@ -16,11 +16,11 @@ use serde::{Deserialize, Serialize};
 )]
 pub struct FilingRow {
     /// The document that carries this row, and goes with it.
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub document_uuid: String,
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub node_uuid: String,
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub under_uuid: String,
 }
 

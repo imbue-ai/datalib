@@ -85,7 +85,7 @@ pub fn chat_item_attachment_id_recipe(chat_item_id: &str, slot: usize) -> String
 /// snapshot costs three `stat()`s and no reads. `blake3` is the digest of the
 /// three concatenated, computed only once the skip misses and kept purely so
 /// someone inspecting the table can verify which bytes these were — never read
-/// on the hot path. `snapshot_dir` and `total_byte_size` are informational.
+/// on the hot path. `snapshot_dir` and `size_bytes` are informational.
 ///
 /// A row exists only once ingestion finished successfully; a reset
 /// empties the table so the next run re-processes even a snapshot
@@ -94,7 +94,7 @@ pub const INGESTED_BACKUPS_DDL: &str = "CREATE TABLE IF NOT EXISTS ingested_back
     fingerprint TEXT PRIMARY KEY,
     blake3 TEXT NOT NULL,
     snapshot_dir TEXT NULL,
-    total_byte_size INTEGER NULL,
+    size_bytes INTEGER NULL,
     ingested_at_utc TEXT NOT NULL,
     tz_offset TEXT NULL
 )";
@@ -182,6 +182,17 @@ pub const LADDER: &[Migration] = &[
                 .await?;
                 Ok(())
             })
+        },
+    },
+    Migration {
+        version: 3,
+        name: "ingested_backups.total_byte_size is size_bytes",
+        apply: |conn| {
+            Box::pin(dr::rename_columns(
+                conn,
+                "ingested_backups",
+                &[("total_byte_size", "size_bytes")],
+            ))
         },
     },
 ];

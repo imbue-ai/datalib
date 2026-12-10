@@ -216,6 +216,9 @@ export type ViewLibs = {
   // step so like sits near like; filter with the grid's grammar, colour
   // by a field, hover to preview, click to open. See cards/UmapCard.ce.vue.
   umapView: (opts?: { q?: string; by?: string }) => CardRender;
+  // A search's located rows counted in H3 cells on a map; double-click a
+  // cell to search it. See cards/PlacesCard.ce.vue.
+  placesView: (opts?: { q?: string }) => CardRender;
   // A source's card on its Sync tab: the older name of `sourceView`,
   // kept so a saved layout or a link still opens.
   syncDashboardView: (opts: { group: string; step?: string }) => CardRender;

@@ -46,7 +46,7 @@ table in `src/ingest/labels.rs` is where they are reconciled.
   email was read), and the two tables the two
   API modes keep their progress in: `listed_messages` (what upstream
   named, with what is held for it on the table's sidecar) and
-  `listed_whole`.
+  `messages_listings`.
 - `src/mailbox_labels.rs` resolves `Parent/Child` label paths the same
   way for a JMAP `parentId` tree and a flat Gmail label list, so
   `only_extract_labels` / `only_render_labels` mean the same thing in
@@ -227,12 +227,12 @@ same namespacing discipline as the JMAP path's `jmap:` keys. A run:
    window (documented as "typically at least one week"). That is not an
    error: with no cursor to replay from — that, or a first run — the
    run stores the `historyId` the profile reported
-   before any walk, and deletes every `listed_whole` row, so every
+   before any walk, and deletes every `messages_listings` row, so every
    label is walked again (`listed::start_over`). What is
    already held is not fetched again, at 60 units a message; so a label
    change made while no cursor was replaying is not seen.
 2. **Walks `messages.list`** over each configured label (or the whole
-   account) that has no `listed_whole` row, listing each page's ids. A
+   account) that has no `messages_listings` row, listing each page's ids. A
    message already listed is left as it is. A walk starts again every
    run until it reaches its end; then its label is recorded as listed
    whole, and a walk over the whole account also deletes every listed
