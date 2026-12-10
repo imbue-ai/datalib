@@ -41,7 +41,7 @@ export type RenderOptions = Pick<SanitizeOptions, "accept" | "held">;
 type Signed = SanitizeOptions & { chipMark: string };
 
 /// A document's markdown whole: its pieces joined, each box and fold drawn
-/// as render draws it (`section::Node::draw`).
+/// as render draws it (`layout::Node::draw`).
 export function bodyOf(doc: { pieces: readonly BodyNode[] }): string {
   return doc.pieces.map(drawn).join("");
 }

@@ -193,7 +193,7 @@ pub fn sections(t: &Thread) -> Vec<Section> {
         summary.push_str(&format!(" on “{cut}{ellipsis}”"));
     }
     // Kept as text search reads, as the thread's summary and quote are.
-    let mut open = Section::fold_open("comment-thread", &escape_text(&summary)).kept_whole();
+    let mut open = Section::fold_open("comment-thread", &escape_text(&summary));
     if let Some(q) = &t.quote {
         open = open.then(&format!(
             "> {}\n\n",
@@ -231,7 +231,7 @@ pub fn sections(t: &Thread) -> Vec<Section> {
             &s,
         ));
     }
-    out.push(Section::fold_close().kept_whole());
+    out.push(Section::fold_close());
     out
 }
 

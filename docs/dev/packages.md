@@ -187,7 +187,9 @@ write what Datalib's own render steps write, in the same place:
   and its keyword pass and the source's `embed` draw what search sees
   from its `sections` table alone: a document whose pieces it does not
   keep there is found by its title and nothing else. The viewer reads
-  each document as the store spells it (`sections` and `drawings`); a
+  each document from what the store keeps (`sections`, `folds` and,
+  for a chat, its heading in `node_renders`), laying a chat out as it
+  reads; a
   search's quote reads the one item a hit landed on. The step reports the
   store's tree hash as its version.
 - **`<group>/render_time_series/time_series.doltlite_db`**, which

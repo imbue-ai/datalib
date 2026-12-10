@@ -325,6 +325,7 @@ fn render_one(
     rows[0].set_node(&node);
 
     RenderedDocument {
+        heading: None,
         text_hash_blake3: None,
         document_uuid: doc_uuid.to_string(),
         source_id: source_id.to_string(),
@@ -423,7 +424,7 @@ mod tests {
             sections[0].md,
             "# &lt;script&gt;x&lt;/script&gt; &amp; co\n\n"
         );
-        let first = &sections[1].md;
+        let first = &join(&sections[1..2]);
         assert!(
             first.contains("\n\n## Warp core\n\n<div style=\"display:none\">\n"),
             "{first}"

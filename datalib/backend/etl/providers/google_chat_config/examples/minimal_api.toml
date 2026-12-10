@@ -1,0 +1,21 @@
+# Google Chat as your own Workspace account, signed in through latchkey. An
+# empty `api` table copies every space you are in, direct messages included,
+# and only reads.
+[[groups]]
+id = "google_chat"
+name = "Google Chat"
+type = "google_chat"
+
+[[steps]]
+id = "google_chat/ingest"
+command = "datalib-step run ingest google_chat"
+network = "any"
+
+[steps.params.api]
+
+[[steps]]
+id = "google_chat/render_markdown"
+command = "datalib-step run render_markdown google_chat"
+network = "none"
+inputs = ["google_chat/ingest"]
+reads = "pinned"

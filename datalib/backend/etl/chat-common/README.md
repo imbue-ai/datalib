@@ -252,7 +252,11 @@ time and `↗`, which the UI shows on hover. The same person means the
 same handle; with no handle, the same name, and never two stand-ins
 (`AuthorKind::Unknown`), which may be two people, and never two
 headings (`NoAuthor`). A system event, a
-fold or the first unread message starts a new run. A divider for each
+fold or the first unread message starts a new run. None of this is
+kept: the render store's reader works it out each time the chat is read
+(`etl/render/src/layout.rs`), as it does the chat's heading, its folds
+and the first-unread mark, so a new message changes no other message's
+piece. A divider for each
 day is the UI's (`decorateChatDays` in `ui/src/cards/dates.ts`), since
 where a day ends depends on the reader's clock.
 

@@ -1769,13 +1769,13 @@ function menuScope(args: MenuFromCellCallbackArgs): MenuScope {
   const targets = resolveTargetRows(anchor);
   const filterCtx = anchor ? buildFilterCtx(colId, anchor) : null;
   // "Filter by Notion Page": the nearest Notion page at or above the
-  // right-clicked row, which `notion_page:` keeps with everything under
+  // right-clicked row, which `node:` keeps with everything under
   // it, its discussions and its sub-pages included. A discussion is a
   // document of its own, so the page is not the row's document.
   const page = anchor ? nearestNotionPage(anchor) : null;
   const notionCtx: FilterCtx | null = page
     ? {
-        key: "notion_page",
+        key: "node",
         header: "Notion Page",
         value: formatSlugUuid(page.name ?? "", page.uuid),
       }

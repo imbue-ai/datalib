@@ -356,6 +356,7 @@ pub fn render_diff_source(
                 rows: diff.rows,
                 sections: diff.sections,
                 front: base.md.front.clone(),
+                heading: base.md.heading.clone(),
                 edges: base.md.edges.clone(),
                 // The people are the source's; a diff row only compares.
                 contact: None,
@@ -772,6 +773,7 @@ mod tests {
                         rows: vec![],
                         sections: vec![Section::keyed(&format!("d{i}"), "x\n".into())],
                         front: Default::default(),
+                        heading: None,
                         edges: vec![],
                         contact: None,
                         filings: Vec::new(),

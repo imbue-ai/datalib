@@ -137,6 +137,13 @@ pub async fn run(
             let report = datalib_etl_discord::probe::probe(&config, ask, progress).await?;
             Ok(serde_json::to_value(report)?)
         }
+        SourceType::GoogleChat => {
+            let config: datalib_etl_google_chat_config::GoogleChatConfig =
+                serde_json::from_value(params.clone())
+                    .context("parse the params as a google_chat download config")?;
+            let report = datalib_etl_google_chat::probe::probe(&config, ask, progress).await?;
+            Ok(serde_json::to_value(report)?)
+        }
         SourceType::Garmin => {
             let config: datalib_etl_garmin_config::GarminConfig =
                 serde_json::from_value(params.clone())
@@ -182,7 +189,8 @@ pub async fn run(
         other => anyhow::bail!(
             "no probe for source type `{other}`. Probing means asking a live service what an \
              account can reach; only `calendar`, `contacts`, `email`, `claude`, `chatgpt`, \
-             `discord`, `garmin`, `github`, `granola`, `linear`, `notion`, `slack` and `todoist` implement \
+             `discord`, `garmin`, `github`, `google_chat`, `granola`, `linear`, `notion`, `slack` and \
+             `todoist` implement \
              it so far."
         ),
     }

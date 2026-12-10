@@ -15,7 +15,6 @@ use datalib_etl_files::fingerprint_cache::FingerprintCache;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::pages::PageSize;
-use datalib_etl_render::section::join;
 use datalib_sql::{test_sql, Sql};
 
 const STANZA: &str = "codex";
@@ -279,7 +278,7 @@ async fn the_tng_fixture_ingests_and_renders() {
             .unwrap_or_else(|| panic!("no document titled like {needle:?}"))
     };
     let t1 = by_title("The deflector dish drifts");
-    let md = join(&t1.sections);
+    let md = t1.body();
     assert!(md.contains("Tool call: shell"), "{md}");
     assert!(md.contains("Tool call: apply_patch"), "{md}");
     assert!(
@@ -324,7 +323,7 @@ async fn the_tng_fixture_ingests_and_renders() {
     );
 
     let agent = by_title("Data — sub-agent of The deflector dish");
-    let md = join(&agent.sections);
+    let md = agent.body();
     assert!(md.contains("Tool call: shell"));
     assert!(md.contains("aft-sensors.log"));
 
@@ -332,7 +331,7 @@ async fn the_tng_fixture_ingests_and_renders() {
     // `exec` tool's JavaScript is the call, and a list of content items
     // is its output.
     let t3 = by_title("Audit the warp core containment logs");
-    let md = join(&t3.sections);
+    let md = t3.body();
     assert!(md.contains("Tool result: view_image"), "{md}");
     assert_eq!(
         linked_blobs(&md, &blob_of),
@@ -373,7 +372,7 @@ async fn the_tng_fixture_ingests_and_renders() {
         .any(|r| r.author.as_deref() == Some("gpt-5.6-terra")));
 
     let t2 = by_title("Why does the replicator return cold Earl Grey");
-    let md = join(&t2.sections);
+    let md = t2.body();
     assert!(md.contains("Tool result: shell (error)"));
     assert_eq!(
         linked_blobs(&md, &blob_of),

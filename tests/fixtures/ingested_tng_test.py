@@ -546,6 +546,9 @@ EXPECTED_PROVIDERS = frozenset(
         # Ingested through playback: two servers' channels and threads,
         # and the direct messages.
         "discord",
+        # Ingested through playback: a space, a group chat and two
+        # direct messages, one with a deleted account.
+        "google_chat",
         # Ingested through playback: four meetings, their summaries, notes
         # and transcripts.
         "granola",
@@ -1453,10 +1456,11 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "datalib_nodes providers after a full run",
         )
         # Who a handle is, as each source that mentions it says: the
-        # rows a chip reads. One address, eight sources. Four keep a card
+        # rows a chip reads. One address, nine sources. Five keep a card
         # holding it: Slack through his profile, which ties his Slack user
         # to the address, Discord and Google Drive because the account is
-        # his, and the address book, whose photo is what his chips draw.
+        # his, Google Chat because he is a member of its spaces, and the
+        # address book, whose photo is what his chips draw.
         # The other four only show it on their rows, beside the name they
         # showed, or as their account's; `/people` weighs those names (docs/dev/contacts.md).
         self.assertEqual(
@@ -1469,6 +1473,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             ),
             [
                 "discord|Jean-Luc Picard",
+                "google-chat|Jean-Luc Picard",
                 "google-drive|Jean-Luc Picard",
                 "slack|Jean-Luc Picard",
                 "tng_contacts|Jean-Luc Picard",
@@ -1607,6 +1612,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "github",
                 "gitlab",
                 "google-calendar",
+                "google-chat",
                 "google-drive",
                 "linkedin",
                 "notion",

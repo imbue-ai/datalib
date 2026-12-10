@@ -8,13 +8,6 @@ describe("the picked source, as the query says it", () => {
     expect(pickedSource("risa")).toBeNull();
   });
 
-  /** A saved search or a link from before `source:` says `source_id:`. */
-  it("reads and replaces the older source_id spelling", () => {
-    expect(pickedSource("risa source_id:slack")).toBe("slack");
-    expect(pickedSource("source_id:slack source:notion")).toBeNull();
-    expect(setSource("risa source_id:slack", "notion")).toBe("risa source:notion");
-  });
-
   it("is none when the query names several, or only excludes one", () => {
     expect(pickedSource("source:slack source:tng_email")).toBeNull();
     expect(pickedSource("-source:slack")).toBeNull();

@@ -963,6 +963,7 @@ mod tests {
             .build()
             .unwrap();
         RenderedDocument {
+            heading: None,
             text_hash_blake3: None,
             document_uuid: uuid.to_string(),
             source_id: group.to_string(),
@@ -1576,14 +1577,15 @@ mod tests {
 
     /// The index draws a document's text from what the render store keeps:
     /// an item is its envelope and its body, with none of the markup drawn
-    /// around it, and a section kept whole is drawn as it is.
+    /// around it, a section kept whole is drawn as it is, and a chat's
+    /// heading, which its reader draws, is not a piece.
     #[tokio::test(flavor = "multi_thread")]
     async fn the_index_draws_from_what_the_store_keeps() {
         let td = tempfile::tempdir().unwrap();
         let root = td.path();
         let mut tea = rendered_doc("d-tea", Vec::new());
+        tea.heading = Some("Ten Forward".into());
         tea.sections = vec![
-            Section::frame("---\n---\n\n# Ten Forward\n\n".into()),
             Section::item(
                 "m1",
                 "msg".into(),

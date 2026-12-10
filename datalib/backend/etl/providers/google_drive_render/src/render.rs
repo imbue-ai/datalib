@@ -179,6 +179,7 @@ pub fn render_file(
     }
 
     let doc = RenderedDocument {
+        heading: None,
         text_hash_blake3: None,
         document_uuid: file.id.uuid.clone(),
         source_id: source_id.to_string(),

@@ -58,10 +58,6 @@ const REMOVED_SECTIONS: Sql = sql!(
     "etl.render.store.delete_sections_of_documents",
     "DELETE FROM sections WHERE document_uuid IN (SELECT value FROM json_each(?))"
 );
-const REMOVED_DRAWN: Sql = sql!(
-    "etl.render.store.delete_drawings_of_documents",
-    "DELETE FROM drawings WHERE document_uuid IN (SELECT value FROM json_each(?))"
-);
 const REMOVED_FOLDS: Sql = sql!(
     "etl.render.store.delete_folds_of_documents",
     "DELETE FROM folds WHERE document_uuid IN (SELECT value FROM json_each(?))"
@@ -71,8 +67,9 @@ const REMOVED_SIZES: Sql = sql!(
     "DELETE FROM document_sizes WHERE document_uuid IN (SELECT value FROM json_each(?))"
 );
 /// Every column of `sections`, in the order a `SectionRow` is read.
-const SECTION_COLUMNS: &str = "document_uuid, seq, uuid, text, framed, form, heading, link, \
-     reactions, replies, replies_held, continues, addressed, labels, class";
+const SECTION_COLUMNS: &str = "document_uuid, seq, uuid, text, form, heading, link, \
+     reactions, replies, replies_held, addressed, labels, class, aside, branch, unread, \
+     author_named";
 
 /// A kept section as [`IndexedMarkdownStore::kept_sections`] reads it.
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
@@ -81,7 +78,9 @@ pub struct KeptSection {
     pub seq: i64,
     pub uuid: Option<String>,
     pub text: String,
-    pub framed: bool,
+    pub form: Option<String>,
+    /// What the fold this piece opens says it holds, where it opens one.
+    pub summary: Option<String>,
     pub addressed: Option<String>,
     pub labels: Option<String>,
     pub author: Option<String>,
@@ -103,10 +102,14 @@ impl KeptSection {
                 handle: a.handle,
             })
             .collect();
+        let text = match self.summary {
+            Some(summary) => format!("{summary}\n\n{}", self.text),
+            None => self.text,
+        };
         datalib_search_index::text::Piece {
             uuid: self.uuid,
-            text: self.text,
-            framed: self.framed,
+            text,
+            framed: self.form.is_none(),
             author: self.author,
             author_handle: self.author_handle,
             created_at: self.created_at,
@@ -130,6 +133,7 @@ pub struct StoredDocument {
     pub render_unit_key: Option<String>,
     pub text_hash_blake3: Option<String>,
     pub front: Option<String>,
+    pub heading: Option<String>,
 }
 
 /// The columns of a [`StoredDocument`], for a statement that joins
@@ -138,7 +142,7 @@ macro_rules! stored_document {
     ($select:literal, $from:literal, $where:literal) => {
         concat!(
             "SELECT r.uuid AS document_uuid, g.source_id, r.renderer_version, \
-                    r.render_unit_key, r.text_hash_blake3, r.front",
+                    r.render_unit_key, r.text_hash_blake3, r.front, r.heading",
             $select,
             " FROM ",
             $from,
@@ -257,16 +261,18 @@ fn runs(page: &[Emitted]) -> Vec<Run<'_>> {
     out
 }
 
-/// Replace what the store keeps of each document's sections, and how
-/// each is drawn, for a page whose documents are each named once. The grid
-/// index keeps none, so this is the render store's own write beside
-/// `grid_index::apply_page`. A document read back from the store has no
-/// sections, and keeps the ones it has, as it keeps its layout.
+/// Replace what the store keeps of each document's sections for a page
+/// whose documents are each named once. The grid index keeps none, so this
+/// is the render store's own write beside `grid_index::apply_page`. A
+/// renderer hands a document whole, so its sections replace the ones kept,
+/// even when it has none (a chat with no messages); a document read back
+/// from the store, which carries the hash of its text, has no sections and
+/// keeps the ones it has.
 async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Result<()> {
     let replaced: Vec<&RenderedDocument> = page
         .iter()
         .copied()
-        .filter(|md| md.rows.is_empty() || !md.sections.is_empty())
+        .filter(|md| md.rows.is_empty() || md.text_hash_blake3.is_none())
         .collect();
     if replaced.is_empty() {
         return Ok(());
@@ -279,12 +285,7 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
             .map(|md| md.document_uuid.as_str())
             .collect::<Vec<_>>(),
     )?;
-    for sql in [
-        REMOVED_SECTIONS,
-        REMOVED_DRAWN,
-        REMOVED_FOLDS,
-        REMOVED_SIZES,
-    ] {
+    for sql in [REMOVED_SECTIONS, REMOVED_FOLDS, REMOVED_SIZES] {
         sql.query()
             .bind(&set)
             .execute(&mut *conn)
@@ -295,21 +296,6 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
         .into_iter()
         .filter(|md| !md.rows.is_empty())
         .collect();
-    let drawn: Vec<_> = kept
-        .iter()
-        .flat_map(|md| crate::section::drawn(&md.document_uuid, &md.sections))
-        .collect();
-    values(
-        conn,
-        sql_id!("etl.render.store.insert_drawings"),
-        "INSERT INTO drawings (document_uuid, seq, md)",
-        3,
-        "",
-        &drawn,
-        |q, r| q.bind(&r.document_uuid).bind(r.seq).bind(&r.md),
-    )
-    .await
-    .context("store drawings")?;
     let folds: Vec<_> = kept
         .iter()
         .flat_map(|md| crate::section::folds(&md.document_uuid, &md.sections))
@@ -344,7 +330,7 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
         conn,
         sql_id!("etl.render.store.insert_sections"),
         &format!("INSERT INTO sections ({SECTION_COLUMNS})"),
-        15,
+        17,
         "",
         &sections,
         |q, row| {
@@ -352,17 +338,19 @@ async fn put_sections(write_lock: &WriteLock, page: &[&RenderedDocument]) -> Res
                 .bind(row.seq)
                 .bind(&row.uuid)
                 .bind(&row.text)
-                .bind(row.framed)
                 .bind(&row.form)
                 .bind(&row.heading)
                 .bind(&row.link)
                 .bind(&row.reactions)
                 .bind(row.replies)
                 .bind(row.replies_held)
-                .bind(row.continues)
                 .bind(&row.addressed)
                 .bind(&row.labels)
                 .bind(&row.class)
+                .bind(row.aside)
+                .bind(&row.branch)
+                .bind(row.unread)
+                .bind(row.author_named)
         },
     )
     .await
@@ -395,36 +383,111 @@ pub enum PageAsk {
     Before(i64),
 }
 
-/// A page of a document: its pieces, spelled, and the cursors either side
+/// A page of a document: its nodes, drawn, and the cursors either side
 /// of them, `None` where the page reaches that end.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DocumentPage {
-    pub sections: Vec<crate::section::SpelledSection>,
+    pub nodes: Vec<crate::layout::Node>,
     pub before: Option<i64>,
     pub after: Option<i64>,
 }
 
-type Pieces = (
-    Vec<datalib_schema::sections::SectionRow>,
-    Vec<datalib_schema::drawings::DrawingRow>,
-    Vec<datalib_schema::folds::FoldRow>,
-    HashMap<String, crate::item::RowFacts>,
-);
-
-/// The pieces between `first` and `last` spelled.
-fn spelled((sections, drawn, folds, rows): &Pieces) -> Vec<crate::section::SpelledSection> {
-    crate::section::spell(sections, drawn, folds, rows)
+/// What a document's layout reads of each of its pieces
+/// ([`crate::layout::Placed`]).
+#[derive(sqlx::FromRow)]
+struct PlacedRow {
+    seq: i64,
+    aside: bool,
+    branch: Option<String>,
+    unread: bool,
+    author_named: bool,
 }
 
-/// The rows the store keeps of a document's pieces from place `first` to
-/// `last`, both included, and the grid rows its items draw from: each
-/// item's own and each of its reactions'.
-async fn pieces_between(
+/// A document as it is laid out ([`crate::layout`]): the heading its
+/// reader draws, where it has one, and its outline. `None` for a document
+/// the store does not hold, or holds no pieces of and draws no heading
+/// over.
+async fn outline_of(
     pool: &SqlitePool,
     document_uuid: &str,
-    first: i64,
-    last: i64,
-) -> Result<Pieces> {
+) -> Result<Option<(Option<crate::layout::Heading>, crate::layout::Outline)>> {
+    let heading: Option<(Option<String>, Option<String>)> = sql!(
+        "etl.render.store.read_document_heading",
+        "SELECT r.heading, g.source_url FROM node_renders r \
+         JOIN datalib_nodes g INDEXED BY sqlite_autoindex_datalib_nodes_1 ON g.uuid = r.uuid \
+         WHERE r.uuid = ?"
+    )
+    .query_as()
+    .bind(document_uuid)
+    .fetch_optional(pool)
+    .await
+    .context("read a document's heading")?;
+    let heading = heading.and_then(|(text, source_url)| {
+        Some(crate::layout::Heading {
+            text: text?,
+            document_uuid: document_uuid.to_string(),
+            source_url,
+        })
+    });
+    let placed: Vec<PlacedRow> = sql!(
+        "etl.render.store.read_document_placement",
+        "SELECT seq, aside, branch, unread, author_named FROM sections \
+         WHERE document_uuid = ? ORDER BY seq"
+    )
+    .query_as()
+    .bind(document_uuid)
+    .fetch_all(pool)
+    .await
+    .context("read how a document's pieces are placed")?;
+    if placed.is_empty() && heading.is_none() {
+        return Ok(None);
+    }
+    let folds: Vec<datalib_schema::folds::FoldRow> = sql!(
+        "etl.render.store.read_document_folds",
+        "SELECT document_uuid, seq, class, summary FROM folds \
+         WHERE document_uuid = ? ORDER BY seq"
+    )
+    .query_as()
+    .bind(document_uuid)
+    .fetch_all(pool)
+    .await
+    .context("read a document's folds")?;
+    let folds = crate::layout::folds_at(&folds);
+    let pieces: Vec<crate::layout::Placed> = placed
+        .into_iter()
+        .map(|p| {
+            let row = datalib_schema::sections::SectionRow {
+                seq: p.seq,
+                aside: p.aside,
+                branch: p.branch,
+                unread: p.unread,
+                author_named: p.author_named,
+                ..Default::default()
+            };
+            crate::layout::Placed::of(&row, &folds)
+        })
+        .collect();
+    let outline = crate::layout::Outline::new(heading.is_some(), &pieces);
+    Ok(Some((heading, outline)))
+}
+
+/// A page of a document drawn: the pieces it names read from the store,
+/// with the grid rows their items draw from (each item's own and each of
+/// its reactions').
+async fn draw_page(
+    pool: &SqlitePool,
+    document_uuid: &str,
+    heading: Option<&crate::layout::Heading>,
+    page: &crate::layout::Page<'_>,
+) -> Result<Vec<crate::layout::Node>> {
+    let Some((first, last)) = page.reads() else {
+        return Ok(crate::layout::draw(
+            page,
+            heading,
+            &HashMap::new(),
+            &HashMap::new(),
+        ));
+    };
     // The column list is a constant; every value is bound.
     let sections: Vec<datalib_schema::sections::SectionRow> = Sql::dynamic(
         sql_id!("etl.render.store.read_sections_in_range"),
@@ -440,30 +503,6 @@ async fn pieces_between(
     .fetch_all(pool)
     .await
     .context("read a document's sections")?;
-    let drawn = sql!(
-        "etl.render.store.read_drawings_in_range",
-        "SELECT document_uuid, seq, md FROM drawings \
-         WHERE document_uuid = ? AND seq BETWEEN ? AND ? ORDER BY seq"
-    )
-    .query_as()
-    .bind(document_uuid)
-    .bind(first)
-    .bind(last)
-    .fetch_all(pool)
-    .await
-    .context("read a document's drawings")?;
-    let folds = sql!(
-        "etl.render.store.read_folds_in_range",
-        "SELECT document_uuid, seq, class, summary FROM folds \
-         WHERE document_uuid = ? AND seq BETWEEN ? AND ? ORDER BY seq"
-    )
-    .query_as()
-    .bind(document_uuid)
-    .bind(first)
-    .bind(last)
-    .fetch_all(pool)
-    .await
-    .context("read a document's folds")?;
     let uuids: Vec<String> = sections
         .iter()
         .filter(|s| s.form.is_some())
@@ -490,7 +529,8 @@ async fn pieces_between(
     .await
     .context("read the rows of a document's items")?;
     let rows = rows.into_iter().map(|r| (r.uuid.clone(), r)).collect();
-    Ok((sections, drawn, folds, rows))
+    let sections = sections.into_iter().map(|s| (s.seq, s)).collect();
+    Ok(crate::layout::draw(page, heading, &sections, &rows))
 }
 
 pub fn path_for(rendered_root: &Path) -> PathBuf {
@@ -570,7 +610,6 @@ pub(crate) fn store_tables() -> impl Iterator<Item = (&'static str, &'static str
         .chain(datalib_schema::node_filings::DDL.iter())
         .chain(datalib_schema::node_renders::DDL.iter())
         .chain(datalib_schema::sections::DDL.iter())
-        .chain(datalib_schema::drawings::DDL.iter())
         .chain(datalib_schema::folds::DDL.iter())
         .chain(datalib_schema::document_sizes::DDL.iter())
         .chain(CONTACT_RECORDS_DDL.iter())
@@ -760,6 +799,7 @@ impl IndexedMarkdownStore {
         store.retire_the_storage_report()?;
         store.retire_the_data_nodes_table()?;
         store.retire_the_grid_rows_tables()?;
+        store.retire_the_drawings_table()?;
         Ok(store)
     }
 
@@ -951,6 +991,37 @@ impl IndexedMarkdownStore {
         })?;
         if held {
             self.commit("retire grid_rows, rendered_nodes and filings: renamed")?;
+        }
+        Ok(())
+    }
+
+    /// A store an earlier build wrote keeps a chat's layout in
+    /// `drawings`, which this build works out when the chat is read
+    /// ([`crate::layout`]). The store's new shape re-renders the source,
+    /// so the first open drops the table.
+    fn retire_the_drawings_table(&self) -> Result<()> {
+        let held = blocking(async {
+            let mut guard = self.write_lock.acquire().await?;
+            let held: bool = sql!(
+                "etl.render.store.has_drawings",
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master \
+                 WHERE type = 'table' AND name = 'drawings')"
+            )
+            .query_scalar()
+            .fetch_one(&mut **guard.conn())
+            .await
+            .context("look for an earlier build's drawings")?;
+            if held {
+                sql!("etl.render.store.drop_drawings", "DROP TABLE drawings")
+                    .query()
+                    .execute(&mut **guard.conn())
+                    .await
+                    .context("drop an earlier build's drawings")?;
+            }
+            anyhow::Ok(held)
+        })?;
+        if held {
+            self.commit("retire drawings: a chat is laid out when it is read")?;
         }
         Ok(())
     }
@@ -1204,12 +1275,7 @@ impl IndexedMarkdownStore {
         let set = serde_json::to_string(&nodes.iter().map(|n| n.uuid()).collect::<Vec<_>>())?;
         let mut guard = self.write_lock.acquire().await?;
         let conn = guard.conn();
-        for sql in [
-            REMOVED_SECTIONS,
-            REMOVED_DRAWN,
-            REMOVED_FOLDS,
-            REMOVED_SIZES,
-        ] {
+        for sql in [REMOVED_SECTIONS, REMOVED_FOLDS, REMOVED_SIZES] {
             sql.query()
                 .bind(&set)
                 .execute(&mut **conn)
@@ -1239,12 +1305,7 @@ impl IndexedMarkdownStore {
                 )
                 .await
                 .context("remove documents from the store")?;
-                for sql in [
-                    REMOVED_SECTIONS,
-                    REMOVED_DRAWN,
-                    REMOVED_FOLDS,
-                    REMOVED_SIZES,
-                ] {
+                for sql in [REMOVED_SECTIONS, REMOVED_FOLDS, REMOVED_SIZES] {
                     sql.query()
                         .bind(&set)
                         .execute(&mut **conn)
@@ -1816,10 +1877,12 @@ impl IndexedMarkdownStore {
         blocking(async {
             sql!(
                 "etl.render.store.read_kept_sections",
-                "SELECT s.document_uuid, s.seq, s.uuid, s.text, s.framed, s.addressed, \
+                "SELECT s.document_uuid, s.seq, s.uuid, s.text, s.form, f.summary, s.addressed, \
                         s.labels, COALESCE(g.author, s.heading) AS author, \
                         g.author_handle, g.created_at \
                  FROM sections s LEFT JOIN datalib_nodes g ON g.uuid = s.uuid \
+                 LEFT JOIN folds f INDEXED BY sqlite_autoindex_folds_1 \
+                   ON f.document_uuid = s.document_uuid AND f.seq = s.seq \
                  WHERE s.document_uuid IN (SELECT value FROM json_each(?)) \
                  ORDER BY s.document_uuid, s.seq"
             )
@@ -1831,60 +1894,41 @@ impl IndexedMarkdownStore {
         })
     }
 
-    /// A document spelled back from what the store keeps of it, section by
-    /// section in order: joined, exactly the document render drew. `None`
+    /// A document drawn from what the store keeps of it, as the nodes
+    /// its reader is sent: drawn, exactly the document render drew. `None`
     /// for a document the store does not hold.
-    pub fn document(
-        &self,
-        document_uuid: &str,
-    ) -> Result<Option<Vec<crate::section::SpelledSection>>> {
+    pub fn document(&self, document_uuid: &str) -> Result<Option<Vec<crate::layout::Node>>> {
         blocking(async {
-            let pieces = pieces_between(&self.pool, document_uuid, 0, i64::MAX).await?;
-            if pieces.0.is_empty() && pieces.1.is_empty() {
+            let Some((heading, outline)) = outline_of(&self.pool, document_uuid).await? else {
                 return Ok(None);
-            }
-            Ok(Some(spelled(&pieces)))
+            };
+            let drawn = draw_page(
+                &self.pool,
+                document_uuid,
+                heading.as_ref(),
+                &outline.whole(),
+            )
+            .await?;
+            Ok(Some(drawn))
         })
     }
 
     /// A page of a document, in its own order: at most `limit` of its
-    /// top-level nodes where `ask` says ([`crate::document_window`]), and
-    /// the cursors either side of them. Only the page's pieces are read and
-    /// spelled. `None` for a document the store does not hold; a page past
-    /// either end is empty.
+    /// top-level nodes where `ask` says ([`crate::layout::Outline::page`]),
+    /// and the cursors either side of them. Only the page's pieces are read
+    /// and drawn. `None` for a document the store does not hold; a page
+    /// past either end is empty.
     pub fn document_page(
         &self,
         document_uuid: &str,
         ask: PageAsk,
         limit: usize,
     ) -> Result<Option<DocumentPage>> {
-        use crate::document_window::{spans, window, Ask};
+        use crate::layout::Ask;
         blocking(async {
-            let len: Option<i64> = sql!(
-                "etl.render.store.count_document_pieces",
-                "SELECT MAX(m) + 1 FROM ( \
-                   SELECT MAX(seq) AS m FROM sections WHERE document_uuid = ? \
-                   UNION ALL SELECT MAX(seq) FROM drawings WHERE document_uuid = ?)"
-            )
-            .query_scalar()
-            .bind(document_uuid)
-            .bind(document_uuid)
-            .fetch_one(&self.pool)
-            .await
-            .context("read how many pieces a document has")?;
-            let Some(len) = len else {
+            let Some((heading, outline)) = outline_of(&self.pool, document_uuid).await? else {
                 return Ok(None);
             };
-            let folds: Vec<datalib_schema::folds::FoldRow> = sql!(
-                "etl.render.store.read_document_folds",
-                "SELECT document_uuid, seq, class, summary FROM folds \
-                 WHERE document_uuid = ? ORDER BY seq"
-            )
-            .query_as()
-            .bind(document_uuid)
-            .fetch_all(&self.pool)
-            .await
-            .context("read a document's folds")?;
             let ask = match ask {
                 PageAsk::Start => Ask::Start,
                 PageAsk::After(cursor) => Ask::After(cursor),
@@ -1903,31 +1947,31 @@ impl IndexedMarkdownStore {
                     seq.map_or(Ask::Start, Ask::Around)
                 }
             };
-            let Some(w) = window(&spans(len, &folds), ask, limit) else {
+            let Some(page) = outline.page(ask, limit) else {
                 return Ok(Some(DocumentPage::default()));
             };
-            let pieces = pieces_between(&self.pool, document_uuid, w.first, w.last).await?;
+            let nodes = draw_page(&self.pool, document_uuid, heading.as_ref(), &page).await?;
             Ok(Some(DocumentPage {
-                sections: spelled(&pieces),
-                before: w.before,
-                after: w.after,
+                nodes,
+                before: page.before,
+                after: page.after,
             }))
         })
     }
 
     /// What each of these items says, as the store keeps it, by its uuid:
-    /// its body where its renderer split one off, else its piece whole
-    /// with the class of the box it is in. Read only for these documents'
-    /// pieces; an item the store does not hold is left out.
+    /// its body where its renderer split one off, else its piece as
+    /// written. Read only for these documents' pieces; an item the store
+    /// does not hold is left out.
     pub fn item_texts(
         &self,
         document_uuids: &[String],
         uuids: &[String],
-    ) -> Result<Vec<(String, String, Option<String>)>> {
+    ) -> Result<Vec<(String, String)>> {
         blocking(async {
             sql!(
                 "etl.render.store.read_item_texts",
-                "SELECT uuid, text, class FROM sections \
+                "SELECT uuid, text FROM sections \
                  WHERE document_uuid IN (SELECT value FROM json_each(?)) \
                  AND uuid IN (SELECT value FROM json_each(?))"
             )
@@ -1952,7 +1996,7 @@ impl IndexedMarkdownStore {
             .front(document_uuid)?
             .map(|front| front.head())
             .unwrap_or_default();
-        text.extend(sections.into_iter().map(|s| s.md));
+        text.push_str(&crate::layout::joined(&sections));
         Ok(Some(text))
     }
 
@@ -2744,6 +2788,7 @@ impl IndexedMarkdownStore {
                     rows,
                     sections: Vec::new(),
                     text_hash_blake3: md.text_hash_blake3.clone(),
+                    heading: md.heading.clone(),
                     front: md
                         .front
                         .as_deref()
@@ -2874,7 +2919,6 @@ mod tests {
             PROBLEMS_OF_DOCUMENTS,
             REMOVED_PROBLEMS,
             REMOVED_SECTIONS,
-            REMOVED_DRAWN,
             REMOVED_FOLDS,
             REMOVED_SIZES,
         ];
@@ -3063,6 +3107,7 @@ mod tests {
             rows: vec![row(document_uuid, document_uuid)],
             sections: Vec::new(),
             front: Default::default(),
+            heading: None,
             edges: Vec::new(),
             contact: None,
             filings: Vec::new(),
@@ -3358,11 +3403,11 @@ mod tests {
         use crate::section::Section;
         let td = tempfile::tempdir().unwrap();
         let st = store(td.path());
-        type Kept = (String, i64, Option<String>, String, bool);
+        type Kept = (String, i64, Option<String>, String, Option<String>);
         let kept = |st: &IndexedMarkdownStore| -> Vec<Kept> {
             blocking(
                 test_sql!(
-                    "SELECT document_uuid, seq, uuid, text, framed FROM sections \
+                    "SELECT document_uuid, seq, uuid, text, form FROM sections \
                      ORDER BY document_uuid, seq"
                 )
                 .query_as()
@@ -3384,34 +3429,38 @@ mod tests {
         st.put_document(&with(
             "a",
             vec![
-                Section::frame("# Tea\n".into()),
                 item("a", "hi"),
                 Section::keyed("m2", "<div>Data: yes</div>\n".into()),
             ],
         ))
         .unwrap();
         st.put_document(&with("b", vec![item("b", "b")])).unwrap();
-        let b = ("b".into(), 0, Some("b".into()), "b".into(), false);
+        let message = || Some("message".to_string());
+        let b = ("b".into(), 0, Some("b".into()), "b".into(), message());
         assert_eq!(
             kept(&st),
             vec![
-                ("a".into(), 1, Some("a".into()), "hi".into(), false),
+                ("a".into(), 0, Some("a".into()), "hi".into(), message()),
                 (
                     "a".into(),
-                    2,
+                    1,
                     Some("m2".into()),
                     "<div>Data: yes</div>\n".into(),
-                    true
+                    None
                 ),
                 b.clone(),
             ]
         );
 
         st.put_document(&with("a", vec![item("a", "bye")])).unwrap();
-        let a_now = ("a".into(), 0, Some("a".into()), "bye".into(), false);
+        let a_now = ("a".into(), 0, Some("a".into()), "bye".into(), message());
         assert_eq!(kept(&st), vec![a_now.clone(), b.clone()]);
 
-        st.put_document(&doc("a", "fp")).unwrap();
+        let read_back = RenderedDocument {
+            text_hash_blake3: Some("held".into()),
+            ..doc("a", "fp")
+        };
+        st.put_document(&read_back).unwrap();
         assert_eq!(kept(&st), vec![a_now, b.clone()], "read back: kept");
 
         st.remove_documents(&["a".to_string()]).unwrap();
@@ -3423,12 +3472,10 @@ mod tests {
     /// sections and `problems` about it.
     fn paged_doc(document_uuid: &str, pieces: &[&str], problems: &[&str]) -> RenderedDocument {
         use crate::section::Section;
-        let mut sections = vec![Section::frame(format!("# {document_uuid}\n"))];
-        sections.extend(
-            pieces
-                .iter()
-                .map(|p| Section::keyed(p, format!("<div>{p} says {document_uuid}</div>\n"))),
-        );
+        let sections = pieces
+            .iter()
+            .map(|p| Section::keyed(p, format!("<div>{p} says {document_uuid}</div>\n")))
+            .collect();
         RenderedDocument {
             sections,
             ..doc_with(
@@ -3475,9 +3522,9 @@ mod tests {
         // rows left; one named twice; a new one; a node that was a document
         // and a document that was a node, between the documents.
         let mut a = paged_doc("md-a", &["a-1", "a-2"], &["p-a-kept", "p-a-new"]);
-        a.sections[1] = crate::section::Section::keyed("a-1", "<div>a-1 changed</div>\n".into());
+        a.sections[0] = crate::section::Section::keyed("a-1", "<div>a-1 changed</div>\n".into());
         let mut k = paged_doc("md-k", &[], &[]);
-        k.sections.clear();
+        k.text_hash_blake3 = Some("held".into());
         let mut g = paged_doc("md-g", &[], &["p-g-left"]);
         g.rows.clear();
         let page: Vec<Emitted> = vec![
@@ -3765,8 +3812,9 @@ mod tests {
             .unwrap();
             for (id, seq, text) in [("a", 0, "abc"), ("a", 1, "dé"), ("b", 0, "xy")] {
                 test_sql!(
-                    "INSERT INTO sections (document_uuid, seq, text, framed, continues) \
-                     VALUES (?, ?, ?, 1, 0)"
+                    "INSERT INTO sections \
+                     (document_uuid, seq, text, aside, unread, author_named) \
+                     VALUES (?, ?, ?, 0, 0, 0)"
                 )
                 .query()
                 .bind(id)
@@ -3793,6 +3841,34 @@ mod tests {
         rd.close();
     }
 
+    /// A store from before a chat was laid out when read loses its
+    /// `drawings` at its owner's next open, as a store made afresh has
+    /// none.
+    #[test]
+    fn an_earlier_builds_drawings_go_at_the_next_open() {
+        let td = tempfile::tempdir().unwrap();
+        let st = store(td.path());
+        blocking(
+            test_sql!("CREATE TABLE drawings (document_uuid TEXT, seq INTEGER, text TEXT)")
+                .query()
+                .execute(&st.pool),
+        )
+        .unwrap();
+        st.commit("an earlier build's drawings").unwrap();
+        st.close();
+        let tables = |st: &IndexedMarkdownStore| -> Vec<String> {
+            blocking(
+                test_sql!("SELECT name FROM sqlite_master WHERE type = 'table'")
+                    .query_scalar()
+                    .fetch_all(&st.pool),
+            )
+            .unwrap()
+        };
+        let st = store(td.path());
+        assert!(!tables(&st).iter().any(|t| t == "drawings"));
+        st.close();
+    }
+
     /// A rung reads the shape it was written for: a store from before
     /// `sections` keyed its rows by `document_uuid` would fail it, and the
     /// render step with it. A store in any other shape skips the ladder and
@@ -3812,8 +3888,9 @@ mod tests {
             .await
             .unwrap();
             test_sql!(
-                "INSERT INTO sections (document_uuid, seq, text, framed, continues) \
-                 VALUES ('a', 0, 'abc', 1, 0)"
+                "INSERT INTO sections \
+                 (document_uuid, seq, text, aside, unread, author_named) \
+                 VALUES ('a', 0, 'abc', 0, 0, 0)"
             )
             .query()
             .execute(&pool)
@@ -3907,7 +3984,7 @@ mod tests {
                 (
                     k.seq,
                     k.uuid.as_deref(),
-                    k.framed,
+                    k.form.is_none(),
                     k.author.as_deref(),
                     k.created_at.as_deref(),
                 )
@@ -4608,7 +4685,7 @@ mod tests {
         let st = store(td.path());
         let boxed = |u: &str| Section::boxed(u, "msg".into(), &format!("{u} said\n"));
         let sections = vec![
-            Section::frame("---\nname: x\n---\n\n# Ten Forward\n\n".into()),
+            Section::unkeyed("# Ten Forward\n\n".into()),
             boxed("a"),
             Section::fold_open("tool-group", "🛠 2 tool steps"),
             boxed("b"),
@@ -4624,23 +4701,26 @@ mod tests {
         .unwrap();
 
         let page = |ask| st.document_page("d1", ask, 2).unwrap().unwrap();
-        let text = |p: &DocumentPage| p.sections.iter().map(|s| s.md.as_str()).collect::<String>();
+        let text = |p: &DocumentPage| crate::layout::joined(&p.nodes);
         let mut pages = vec![page(PageAsk::Start)];
         while let Some(after) = pages.last().unwrap().after {
             pages.push(page(PageAsk::After(after)));
         }
         assert_eq!(
-            pages.iter().map(|p| p.sections.len()).collect::<Vec<_>>(),
-            [2, 5, 1],
+            pages.iter().map(|p| p.nodes.len()).collect::<Vec<_>>(),
+            [2, 2, 1],
             "title and a; the fold whole and d; e"
         );
         assert_eq!(pages.iter().map(text).collect::<String>(), join(&sections));
 
+        fn holds(nodes: &[crate::layout::Node], uuid: &str) -> bool {
+            nodes.iter().any(|n| match n {
+                crate::layout::Node::Piece { uuid: u, .. } => u.as_deref() == Some(uuid),
+                crate::layout::Node::Fold { pieces, .. } => holds(pieces, uuid),
+            })
+        }
         let around = page(PageAsk::At("c".into()));
-        assert!(around
-            .sections
-            .iter()
-            .any(|s| s.uuid.as_deref() == Some("c")));
+        assert!(holds(&around.nodes, "c"));
         let back = page(PageAsk::Before(pages[1].after.unwrap()));
         assert_eq!(text(&back), text(&pages[1]));
         assert_eq!(st.document_page("nope", PageAsk::Start, 2).unwrap(), None);

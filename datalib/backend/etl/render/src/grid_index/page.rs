@@ -644,12 +644,14 @@ async fn put_documents(
             uuid: md.document_uuid.clone(),
             renderer_version: Some(format!("{RENDERER_VERSION}.{}", md.render_version)),
             render_unit_key: md.render_unit_key.clone(),
-            text_hash_blake3: if md.sections.is_empty() {
-                md.text_hash_blake3.clone()
-            } else {
-                Some(crate::section::text_hash_blake3(&md.sections))
-            },
+            text_hash_blake3: md.text_hash_blake3.clone().or_else(|| {
+                Some(crate::section::text_hash_blake3(
+                    md.heading.as_deref(),
+                    &md.sections,
+                ))
+            }),
             front: (!md.front.is_empty()).then(|| md.front.to_json()),
+            heading: md.heading.clone(),
         })
         .collect::<Vec<_>>();
     insert_node_renders(conn, &rows).await
@@ -660,8 +662,8 @@ async fn insert_node_renders(conn: &mut SqliteConnection, rows: &[RenderedNodeRo
         conn,
         sql_id!("etl.render.grid.insert_node_renders"),
         "INSERT INTO node_renders \
-         (uuid, renderer_version, render_unit_key, text_hash_blake3, front)",
-        5,
+         (uuid, renderer_version, render_unit_key, text_hash_blake3, front, heading)",
+        6,
         "",
         rows,
         |q, r| {
@@ -670,6 +672,7 @@ async fn insert_node_renders(conn: &mut SqliteConnection, rows: &[RenderedNodeRo
                 .bind(&r.render_unit_key)
                 .bind(&r.text_hash_blake3)
                 .bind(&r.front)
+                .bind(&r.heading)
         },
     )
     .await

@@ -342,6 +342,18 @@ Data  [area]
     Ship's Computer  [Discord Chat] · document
     William T. Riker  [Discord Chat] · document
     Guinan  [Discord Chat] · document
+  google-chat  [data]
+    People  [People]
+      - Beverly Crusher  (Contact)
+      - Data  (Contact)
+      - Deanna Troi  (Contact)
+      - Geordi La Forge  (Contact)
+      - Jean-Luc Picard  (Contact)
+      - William Riker  (Contact)
+    Senior Staff  [Google Chat] · document
+    Beverly Crusher, Deanna Troi, Jean-Luc Picard  [Google Chat] · document
+    Jean-Luc Picard, William Riker  [Google Chat] · document
+    Deleted User, Jean-Luc Picard  [Google Chat] · document
   granola  [data]
     Ten Forward: poker night  [Granola Meeting] · document
     Ready room: Lieutenant Barclay  [Granola Meeting] · document
@@ -515,6 +527,10 @@ Manage  [area]
       render_markdown  [step]
       embed  [step]
     discord  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    google-chat  [group]
       ingest  [step]
       render_markdown  [step]
       embed  [step]

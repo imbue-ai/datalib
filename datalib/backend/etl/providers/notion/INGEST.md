@@ -259,8 +259,12 @@ What it returns is Notion's *enhanced* markdown, not plain markdown.
 Besides `<unknown>`, `<page>` and `<database>`, which ingest reads, a
 body carries `<callout>`, `<columns>`/`<column>`, `<details>`/
 `<summary>`, `<table>` with `<colgroup>`/`<col>`, `<table_of_contents>`,
-`<span>` and `<br>`. Ingest stores them untouched and render passes
-them through; whatever displays the document has to cope with them.
+`<span>` and `<br>`. Ingest stores them untouched. Render reads the
+body into doc-common's blocks (`notion_render`'s
+`render/enhanced.rs`): a callout is a quote led by its icon, a toggle a
+`<details>`, a table a table, a mention a person, a page link or a
+time; a layout tag such as `<columns>` shows its children, and HTML
+Notion wrote inside a line passes through.
 
 ## The one rule about stored markdown
 

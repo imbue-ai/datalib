@@ -305,6 +305,7 @@ pub fn render_all(
         let tree = tree::of(profile, cr, stanza);
         let rows = datalib_nodes::rows_for(profile, cr, &comments, stanza, &tree, &mut problems);
         on_doc_complete(RenderedDocument {
+            heading: None,
             text_hash_blake3: None,
             document_uuid: cr.uuid.clone(),
             source_id: stanza.to_string(),

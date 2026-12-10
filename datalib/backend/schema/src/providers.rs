@@ -61,6 +61,9 @@ pub enum Provider {
     Garmin,
     Github,
     Gitlab,
+    /// Google Chat through its API: spaces, group chats and direct
+    /// messages. A Takeout's copy of the same is `GoogleTakeout`'s.
+    GoogleChat,
     /// Docs, Sheets and Slides through Drive's and each editor's API.
     GoogleDrive,
     GoogleTakeout,
@@ -119,6 +122,7 @@ impl Provider {
             Provider::Garmin => "Garmin",
             Provider::Github => "GitHub",
             Provider::Gitlab => "GitLab",
+            Provider::GoogleChat => "Google Chat",
             Provider::GoogleDrive => "Google Drive",
             Provider::GoogleTakeout => "Google Takeout",
             Provider::Granola => "Granola",

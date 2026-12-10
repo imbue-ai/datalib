@@ -31,6 +31,7 @@ pub fn ingest_methods(source_type: SourceType) -> &'static [IngestMethod] {
         }
         SourceType::Garmin => datalib_etl_garmin_config::GarminConfig::METHODS,
         SourceType::Discord => datalib_etl_discord_config::DiscordConfig::METHODS,
+        SourceType::GoogleChat => datalib_etl_google_chat_config::GoogleChatConfig::METHODS,
         SourceType::Github => datalib_etl_github_config::GithubConfig::METHODS,
         SourceType::Gitlab => datalib_etl_gitlab_config::GitlabConfig::METHODS,
         SourceType::GoogleTakeout => {

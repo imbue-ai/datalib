@@ -118,7 +118,7 @@ database per source, at
     (chat-common's, `etl/render/src/item.rs`) keeps its body alone and,
     in columns of its own, what its box shows that its grid row does not
     hold: who it was addressed to, its labels, its own link, its replies
-    count, whether it continues its author's run in a chat, the
+    count, the
     `heading` its header shows where no one wrote it ("Description", a
     file's name), and its reactions in the order they are drawn, each
     as the uuid of its own grid row and its emoji (the row keeps the
@@ -129,24 +129,40 @@ database per source, at
     repeat what the row's `people` and `supplied_terms` say, in the
     order the box draws them, since those columns hold more than the
     box shows.
-    Any other piece is kept whole and marked `framed`, so whatever reads
-    it draws nothing around it; a piece that is layout alone (a
-    `<details>` opener) the renderer marks as frame, and `sections` has
-    no row for it. The search index draws its text
+    Any other piece is kept as written, with no `form`. Neither kind
+    keeps its box or a fold in its text: the box is drawn from `class`
+    and the fold from `folds` when the document is read, so nothing
+    reads either back out of the text. A chat's message also keeps what its
+    layout is worked out from: whether it is a tool step (`aside`), the
+    versions of the conversation it sits on (`branch`), whether the
+    account has read it (`unread`), and whether its row's `author` names
+    who wrote it (`author_named`). The search index draws its text
     from it (`search_index/src/text.rs`): each item as an envelope line
     (who, to whom, when), its labels and its body; a page, a document
-    whose first piece is framed, as a line of the facts worth searching
+    whose first piece has no `form`, as a line of the facts worth searching
     for from its front matter (`node_renders.front`: the source, the kind,
-    the repository …), then each framed piece as the words
+    the repository …), then each such piece as the words
     a person reads, without tags, link targets or escapes. The grid index does not copy it
     ([`documents_to_blocks.md`](plans/documents_to_blocks.md)
     §"Store the body, format on read").
-  - `drawings` — each frame piece whole: the layout between items.
-    With `sections` it spells the document's body byte for byte
-    (`IndexedMarkdownStore::document`), which is the one copy of what a
-    document looks like: the viewer reads it, and `datalib-step
-    markdown` writes it after the front matter drawn from `front`
-    (`IndexedMarkdownStore::document_text`).
+  - `folds` — where a page drew a `<details>` into its pieces (Drive's
+    comment threads, Todoist's completed tasks), each marked at the
+    piece that opens or closes it, both inside the fold, so the viewer
+    draws the fold around the pieces it holds; search reads its summary
+    with the piece that opens it.
+  - `node_renders.heading` — the `<h1>` over a chat. A chat keeps
+    nothing of its layout: its heading, a fold around each run of tool
+    steps and around each version of the conversation the account
+    left, a message drawn under the header of its author's message
+    just before it (within five minutes), and the mark on the first
+    unread message are worked out each time it is read
+    (`etl/render/src/layout.rs`), from the facts each message keeps.
+    So a new message changes no other message's piece. A page's folds
+    are read from `folds`. Laid out, the pieces
+    are the document's body (`IndexedMarkdownStore::document`), which is
+    the one copy of what a document looks like: the viewer reads it, and
+    `datalib-step markdown` writes it after the front matter drawn from
+    `front` (`IndexedMarkdownStore::document_text`).
     A search's quote reads only the `sections` row of the item the hit
     landed on (`IndexedMarkdownStore::item_texts`).
   - `document_sizes` — how many bytes of text its `sections` hold, a
@@ -250,7 +266,7 @@ row, no sections — and its problem rows are the whole record of it.
 
 There is no `.md` file. A renderer hands each document over as
 `RenderedDocument::sections`, and the store keeps them in `sections` and
-`drawings`, versioned with the document's rows, so a reader at a
+`folds`, versioned with the document's rows, so a reader at a
 commit sees that commit's text. Search draws a document's text from the
 store (`IndexedMarkdownStore::index_docs`); the document view and
 `datalib-step markdown` spell it (`IndexedMarkdownStore::document`). A
@@ -289,7 +305,7 @@ in Claude, ChatGPT, Codex or Claude Code; a GitHub or GitLab
 description, review or comment; a Todoist task, description or
 comment; an email's `text/html` part and Google Takeout's Gemini answers and
 My Maps descriptions after htmd; a PDF's pages as pdf-inspector wrote
-them; a Notion page. Its formatting (`<details>`, `<img>`, `<br>`,
+them; the HTML Notion writes in a page's lines. Its formatting (`<details>`, `<img>`, `<br>`,
 `<kbd>`, a table) is what its author meant, and escaping it would also
 turn its code into entities that search cannot read. What keeps a
 tag in it from reaching past its own message is the page, not the
@@ -396,8 +412,9 @@ and unkeyed ones (the title, the `<details>` opener
 and closer around a run of tool steps). Joined in order they are the
 document. A message is drawn in its **box**, `<div id="m-{uuid}"
 data-section-uuid="{uuid}" class="…">`, and every renderer draws it
-one way, `Section::boxed`, so the store keeps the box's class
-(`sections.class`) and knows the box from the uuid and the class alone.
+one way, `Section::boxed`: the store keeps what is inside the box and
+the box's class (`sections.class`), and draws the box only when the
+document is read.
 A box that is a part of a page rather than a message on it (a PDF's
 page, a device on a time-series page) also carries `msg--page`
 (`section::PAGE_PART`), and the UI draws it flat and whole: no card,
@@ -405,13 +422,13 @@ no "Show more".
 A **fold**, a `<details>` around a run of pieces (a run of tool steps,
 another version, a Drive comment thread, Todoist's completed tasks), is
 drawn one way too, by `Section::fold_open` and `Section::fold_close`,
-and the store keeps each one's class and summary in `folds`. The render
-store keeps the pieces, and spelling a document back gives each piece's
-uuid or none, its box's class, the fold it opens or closes, and its
-text; the document route, asked with `?pieces=true`, sends them as
-`pieces` (`section::nodes`): a boxed one as its class and what is inside
-the box, a fold as a node around the pieces it holds. The UI never sees
-them joined.
+and the store keeps each one's class and summary in `folds`, never its
+markup. Reading a document lays it out as a tree (`layout::Node`): each
+piece as its uuid or none, its box's class and what it says, each fold
+as a node around the pieces it holds. The document route, asked with
+`?pieces=true`, sends that tree as `pieces`; the UI never sees them
+joined. A page of a document is a run of the tree's top-level nodes
+(`layout::Outline::page`), so a page never ends inside a fold.
 
 How the UI draws the pieces (`ui/src/cards/renderDocument.ts`):
 
@@ -1202,10 +1219,11 @@ values"), renders it, and declares the page's render units before reading
 the next, so nothing about a render unit outlives its page. Only the small
 tables every render unit looks up (users, channels, accounts, mailboxes)
 are read whole, up front. Email renders this way, and so do Slack,
-Discord and Granola (`datalib_etl_chat_common::render_paged`),
+Discord, Google Chat and Granola (`datalib_etl_chat_common::render_paged`),
 Claude Code and Codex (`datalib_etl_agent_sessions_render::render_paged`),
 Apple Messages, WhatsApp, Notion and Google Drive. Notion's render
-units are pages and comment threads, and Google Drive's are Docs; each
+units are pages and comment threads, and Google Drive's are Docs and
+Sheets; each
 lists their ids, or takes the diff's, and hands them out with
 `RenderUnitPages::listed`. Where every key of a table starts with the
 render unit's id and `#` (a Drive file's comments, a capture's parts),

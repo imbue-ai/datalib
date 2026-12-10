@@ -62,7 +62,7 @@ merge conflict waiting to happen.
 - [`datalib/backend/etl/macros/README.md`](datalib/backend/etl/macros/README.md) — the four table derives.
 - [`docs/dev/data_architecture_ingestion.md`](docs/dev/data_architecture_ingestion.md), [`…_practices.md`](docs/dev/data_architecture_ingestion_practices.md) — download: principles, then how to build a provider. A provider's own quirks are in the `INGEST.md` beside its code, where it has one.
 - [`docs/dev/data_architecture_parse_and_render.md`](docs/dev/data_architecture_parse_and_render.md) — render: projection to `DatalibNode` + markdown, incrementality.
-- [`datalib/backend/etl/doc-common/README.md`](datalib/backend/etl/doc-common/README.md) — the one document model a Google Doc or Sheet renders into, and its markdown writer. **Start here** to render a new kind of document (Notion, Office).
+- [`datalib/backend/etl/doc-common/README.md`](datalib/backend/etl/doc-common/README.md) — the one document model a Google Doc, a Google Sheet and a Notion page render into, and its markdown writer. **Start here** to render a new kind of document (Office).
 - [`docs/dev/deleted_upstream.md`](docs/dev/deleted_upstream.md) — `when_deleted_upstream`: keeping your copy of what you deleted upstream for privacy, and how a source offers it.
 - [`docs/dev/latchkey.md`](docs/dev/latchkey.md) — how a web source signs in: the three kinds of latchkey service, who names an account, the keychain, the gateway. Read before touching a sign-in.
 - [`docs/dev/email_download_modes.md`](docs/dev/email_download_modes.md) — JMAP, Gmail API, mbox.
@@ -973,8 +973,8 @@ survivor is the `anthropic` search keyword in `ui/src/config/catalog.ts`.
 | **name** | what a person typed in the wizard. Free text, mutable, may repeat. |
 
 Everything that identifies, filters or joins uses the id, and the field
-is `source_id` everywhere. The search filter is `source:` (`source_id:`
-still works) and the column a person sees is "Source".
+is `source_id` everywhere. The search filter is `source:` and the column a
+person sees is "Source".
 
 ## A local file or folder: ask `file_changes_scan` what changed
 

@@ -1,13 +1,24 @@
 //! What is left to read of one conversation, and which stretch of it
-//! each page shows read whole: pure decisions over message ids. A
-//! conversation's messages come newest first, so a walk goes down each
-//! stretch it owes, newest stretch first.
+//! each page shows read whole: pure decisions over a number that orders
+//! its messages (Discord's message id, Google Chat's creation time in
+//! microseconds). A conversation's messages come newest first, so a walk
+//! goes down each stretch it owes, newest stretch first.
 
 use std::collections::VecDeque;
 
-use datalib_etl_web::coverage::{gaps, Span};
+use crate::coverage::{gaps, Span};
 
-use super::snowflake;
+/// `n` at a width every such number fits, as `coverage` stores a span's
+/// ends, so that they sort as the numbers do.
+pub fn key(n: u64) -> String {
+    format!("{n:020}")
+}
+
+pub fn from_key(key: &str) -> Option<u64> {
+    (!key.is_empty() && key.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| key.parse().ok())
+        .flatten()
+}
 
 /// A stretch of one conversation to read, both ends included.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,10 +87,9 @@ pub fn owed(floor: u64, tip: u64, held: &[Span], reread_from: Option<u64>) -> Ve
         }
         top = lo;
     }
-    let want = Span::new(snowflake::key(floor), snowflake::key(top));
+    let want = Span::new(key(floor), key(top));
     for gap in gaps(&want, held).into_iter().rev() {
-        let (Some(lo), Some(hi)) = (snowflake::from_key(&gap.lo), snowflake::from_key(&gap.hi))
-        else {
+        let (Some(lo), Some(hi)) = (from_key(&gap.lo), from_key(&gap.hi)) else {
             continue;
         };
         out.push(Stretch {
@@ -97,7 +107,7 @@ pub fn owed(floor: u64, tip: u64, held: &[Span], reread_from: Option<u64>) -> Ve
 /// `None` when some of it is held, or there is nothing in it.
 pub fn unread_window(from: u64, floor: u64, tip: u64, held: &[Span]) -> Option<u64> {
     let from = from.max(floor);
-    let key = snowflake::key(from);
+    let key = key(from);
     (tip >= from && held.iter().all(|s| s.hi < key)).then_some(from)
 }
 
@@ -152,7 +162,7 @@ impl Walk {
             self.window = None;
         }
         let page_read = PageRead {
-            span: Span::new(snowflake::key(bottom), snowflake::key(top)),
+            span: Span::new(key(bottom), key(top)),
             reread: s.reread.then_some((bottom.max(s.lo), self.before)),
             refreshed: read_window || (s.reread && done),
             floor: s.lo,
@@ -180,7 +190,7 @@ mod tests {
     use super::*;
 
     fn span(lo: u64, hi: u64) -> Span {
-        Span::new(snowflake::key(lo), snowflake::key(hi))
+        Span::new(key(lo), key(hi))
     }
 
     #[test]

@@ -24,8 +24,8 @@ Three things to know before the rest:
 
 ## The same move chat-common makes
 
-Fifteen chat-like sources (email, Slack, Discord, WhatsApp, Signal, Messages,
-the AI chats and more) each translate their raw rows into one neutral
+The chat-like sources (email, Slack, Discord, Google Chat, WhatsApp,
+Signal, Messages, the AI chats and more) each translate their raw rows into one neutral
 shape, `NormalizedChat`, and chat-common turns that into the document
 and its grid rows. People get the same treatment. A Slack profile, an
 address-book card, a LinkedIn connection and a WhatsApp address-book
@@ -237,10 +237,11 @@ What each source writes:
 | email | the From address | To, Cc and Bcc (the sender's copy) as recipients; an `@` or `+` mention, a `mailto:` link in the fresh part of an HTML body |
 | Slack | `slack:<team>/<user>` | a `<@U…>` mention in a body; each reaction's user; the profile's email, on the user's card under `People` |
 | Discord | `discord:<user id>`; a webhook's author has none | a `<@…>` mention in a body; the account's own reactions, since Discord names nobody else's; the profile's names and avatar, on the user's card under `People` |
+| Google Chat | the address of the sender's membership, in that space or another; a deleted account has none | each member's address and name, on their card under `People` |
 | WhatsApp | the sender's number, a linked id (`…@lid`) through `jid_map`, else the linked id itself (`whatsapp:<digits>`, labelled "WhatsApp user …" and its last four digits when nothing names it) | each reaction's sender |
 | Signal | the number, else the account id (ACI); a recipient known by PNI alone has none | a mention (a `mentionAci` body range), by number else ACI, written `@Name` in place of its `U+FFFC`; number and ACI together, on the recipient's card under `People`; one known by ACI alone reads as the dashed ACI. The ACI is read by its one path in the stored frame, and one that will not read is a problem on the recipient (`aci`, `CoercionFailed`), not a silent loss |
 | Messages | the number or Apple ID address | each tapback's |
-| Google Chat and Voice | the address or number | |
+| Google Takeout's Chat and Voice | the address or number | |
 | SMS backup | the number; an MMS by the sender its `addrs` name (`type` 137), a group MMS's member included and the account's own number on one it sent, still shown as "Me"; a call by the other side's number | the number or numbers a text the account sent went to, as recipients; every number the account sent an MMS from (its `addrs` entry of `type` 137), as the account, tied to `me:self` |
 | address books | | a card's numbers and addresses, in the source contact |
 | LinkedIn | a message's sender, by `SENDER PROFILE URL`; the account's owner, by their primary address, on every post and comment | a connection's profile and email address, in the source contact |
@@ -283,7 +284,9 @@ A reactor with a handle is a chip link too, in a
 message's reaction list and in the list of reactions to messages not
 in the mirror (`render.rs::reactor`). Slack writes a `<@U…>` mention as
 a chip link in the body (`slack_render/src/render/mrkdwn.rs`), and as
-plain `@Name` inside code, which shows what it holds; an email's
+plain `@Name` inside code, which shows what it holds, and so does
+Google Chat a `<users/…>` whose membership gives an address
+(`google_chat_render/src/render.rs`); an email's
 `@` mention is a chip link too (`email_render/src/render/mentions.rs`).
 A contact's own page leads with the person as a chip, so adding them is
 a double-click away: by a handle of theirs, else by the page itself
@@ -986,7 +989,7 @@ chip in the UI is separate and always uses the latest answer.
 | a new handle kind | nothing stored; the places above |
 | a provider's handles or source contacts | that provider's `RENDER_VERSION` |
 | the header, the recipients line, or what `people.rs` counts | chat-common's `LAYOUT_VERSION`, which renders every chat source again |
-| what contact-common writes | the `RENDER_VERSION` of each source that uses it: contacts, LinkedIn, Facebook, Slack, Discord, Signal, WhatsApp, Beeper, Google Drive, calendar, Notion, and GitHub and GitLab through forge-render-common |
+| what contact-common writes | the `RENDER_VERSION` of each source that uses it: contacts, LinkedIn, Facebook, Slack, Discord, Google Chat, Signal, WhatsApp, Beeper, Google Drive, calendar, Notion, and GitHub and GitLab through forge-render-common |
 | a link, an unlink, a handle marked stopped, a label | no document; open chips are drawn again |
 | the contacts store's shape | a rung on `LADDER`; never a reset |
 

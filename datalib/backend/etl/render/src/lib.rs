@@ -9,7 +9,6 @@
 //! not rebuild the code that fetches from Slack.
 
 pub mod diff;
-pub mod document_window;
 pub mod emitted_page;
 pub mod folders;
 pub mod front_matter;
@@ -19,6 +18,7 @@ pub mod indexed_markdown;
 pub mod inputs;
 pub mod item;
 pub mod kinds;
+pub mod layout;
 pub mod message;
 mod names;
 pub mod not_read;
