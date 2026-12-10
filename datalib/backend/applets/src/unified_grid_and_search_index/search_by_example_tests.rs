@@ -640,17 +640,13 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
         ("kind:Email", vec!["riker-email"]),
         (r#"kind:"Email Thread""#, vec!["riker-thread"]),
         // A chat is a document: `subject:` finds it by name, its rows
-        // and the thread's own, and `conversation:` is the same key.
+        // and the thread's own.
         (
             "subject:#bridge",
             vec!["bridge-thread", "q-reaction", "worf-slack"],
         ),
         (
             r#"subject:"Away team roster""#,
-            vec!["riker-email", "riker-thread"],
-        ),
-        (
-            r#"conversation:"Away team roster""#,
             vec!["riker-email", "riker-thread"],
         ),
         (

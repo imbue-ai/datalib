@@ -45,7 +45,7 @@ type Row = {
 /// not his rows alone: the grid hides a column whose values are all the
 /// same, so a grid of one author has no Author column to look at.
 async function openMessageBy(page: Page, request: APIRequestContext, handle: string) {
-  const q = `author_handle:"${handle}"`;
+  const q = `from:"${handle}"`;
   const resp = await request.get(
     `/applet/unified_grid_and_search_index/search?q=${encodeURIComponent(q)}&limit=50`,
   );

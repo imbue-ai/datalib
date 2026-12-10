@@ -29,7 +29,7 @@ pub enum Under {
 pub fn key(key: &str) -> Option<Under> {
     match key {
         "datalib_node_id" | "datalib_document_id" | "notion_page" => Some(Under::Id),
-        "subject" | "conversation" => Some(Under::Subject),
+        "subject" => Some(Under::Subject),
         "org_name" => Some(Under::Key(NodeKey::Org)),
         _ => NodeKey::parse(key).map(Under::Key),
     }
