@@ -147,7 +147,7 @@ for every document of a source; `--document <id>` for one, `--at
 | `is:document` / `-is:document` | one row per document (a thread, a conversation, a page) / only the rows inside documents |
 
 The keys for what a row is and where it lives are `source:` (a
-source by its id in the config; also `source_id:`), `kind:` (`Email`,
+source by its id in the config), `kind:` (`Email`,
 `Slack Message`, …), `subject:` (also `conversation:`), `channel:`,
 `account:` (an email account), `calendar:`, `project:` (a project, a
 repository, a folder a source files its conversations in), `id:` (a row
