@@ -430,7 +430,7 @@ fn thread_sections(
     (front, sections)
 }
 
-const NOT_MIRRORED: &str =
+pub const NOT_MIRRORED: &str =
     "This page is outside what this source mirrors, so its content is not here.";
 
 /// A document for each page this source does not mirror that a mirrored

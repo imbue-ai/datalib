@@ -289,7 +289,7 @@ in Claude, ChatGPT, Codex or Claude Code; a GitHub or GitLab
 description, review or comment; a Todoist task, description or
 comment; an email's `text/html` part and Google Takeout's Gemini answers and
 My Maps descriptions after htmd; a PDF's pages as pdf-inspector wrote
-them; a Notion page. Its formatting (`<details>`, `<img>`, `<br>`,
+them; the HTML Notion writes in a page's lines. Its formatting (`<details>`, `<img>`, `<br>`,
 `<kbd>`, a table) is what its author meant, and escaping it would also
 turn its code into entities that search cannot read. What keeps a
 tag in it from reaching past its own message is the page, not the
