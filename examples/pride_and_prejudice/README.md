@@ -92,7 +92,7 @@ The picture in the Pemberley guide is not searched by meaning: the
 | `walks` | Garmin | her walks and a few days' summaries (Darcy's proposal was a high-stress day) |
 | `calendar` | `.ics` | the balls, the visits and the weddings |
 | `address_book` | vCards | everyone, with their faces |
-| `drive` | Google Drive | her plan for the summer's tour, with her aunt's and uncle's comments; Mrs. Reynolds's guide to Pemberley, shared by Mr. Darcy, with a picture and a table; and her father's accounts, a Sheet with Lydia's marriage worked out on its own tab, which the source downloads but does not show yet, since it renders only Docs |
+| `drive` | Google Drive | her plan for the summer's tour, with her aunt's and uncle's comments; Mrs. Reynolds's guide to Pemberley, shared by Mr. Darcy, with a picture and a table; and her father's accounts, a Sheet with Lydia's marriage worked out on its own tab |
 | `novel` | Markdown | the novel, one note per volume, one heading per chapter, each dated and placed |
 | `making_of` | Markdown | how every picture was made: each one with its whole prompt |
 
