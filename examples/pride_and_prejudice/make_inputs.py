@@ -27,9 +27,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).parents[2] / "tests" / "fixtures"))
 # The fixture generators this library shares with the TNG corpus.
+import drive
 import make_apple_messages_db
 import make_apple_photos_library
-from pictures import FACE_MODEL, SCENE_MODEL, plan, read_made
+from pictures import MODEL, plan, portrait_id, read_made
 from scenes import write_novel
 from story import Beat, Person, Story, load
 
@@ -604,6 +605,7 @@ def write_all(story: Story, out: Path) -> dict[str, Path]:
         "photos": out / "photos" / "Elizabeth.photoslibrary",
         "whatsapp": out / "whatsapp.json",
         "walks": out / "garmin.json",
+        "drive": out / "drive" / "drive.json",
         "pictures": out / "pictures" / NOTE_TITLE,
         "novel": out / "novel" / "Pride and Prejudice",
     }
@@ -620,6 +622,13 @@ def write_all(story: Story, out: Path) -> dict[str, Path]:
     paths["walks"].write_text(
         json.dumps(garmin_spec(story), indent=1, ensure_ascii=False)
     )
+    drive_spec, drive_pictures = drive.spec(story)
+    paths["drive"].parent.mkdir(parents=True)
+    paths["drive"].write_text(json.dumps(drive_spec, indent=1, ensure_ascii=False))
+    for name, image_id in drive_pictures.items():
+        (paths["drive"].parent / name).write_bytes(
+            story.images[image_id].file.read_bytes()
+        )
     write_pictures_note(story, paths["pictures"])
     write_novel(story, paths["novel"])
     return paths
@@ -630,13 +639,35 @@ NOTE_TITLE = "How the pictures were made"
 
 def picture_caption(story: Story, image_id: str) -> tuple[str, str]:
     """A picture's heading in the note, and where in the library it is."""
+    if image_id.startswith("portrait_"):
+        seed = int(image_id.removeprefix("portrait_"))
+        faces = [
+            p.name
+            for p in story.people.values()
+            if p.in_portrait is not None
+            and portrait_id(p.portrait_seed or story.portrait_seeds[0]) == image_id
+        ]
+        who = " and ".join(
+            [", ".join(faces[:-1]), faces[-1]] if len(faces) > 1 else faces
+        )
+        faces_are = "The faces of {} are" if len(faces) > 1 else "The face of {} is"
+        return (
+            f"The family's photograph, seed {seed}",
+            f"{faces_are.format(who)} cut out of it.",
+        )
     if image_id.startswith("avatar_"):
         person = story.people[image_id.removeprefix("avatar_")]
         return (
             person.name,
             f"{person.name}'s face in the address book, and in every picture {person.name} is in.",
         )
-    b = next(b for b in story.beats if b.get("image") == image_id)
+    b = next((b for b in story.beats if b.get("image") == image_id), None)
+    if b is None:
+        found = drive.picture_in(image_id)
+        if found is None:
+            raise SystemExit(f"images.toml `{image_id}`: no beat and no Doc shows it")
+        title, doc = found
+        return title, f"In “{doc}”, in Elizabeth's Google Drive."
     day = f"{b.at.day} {b.at:%B %Y}"
     if b.kind == "photo":
         return b.need("title"), f"In Elizabeth's photographs, {day}."
@@ -658,10 +689,12 @@ def write_pictures_note(story: Story, out: Path) -> None:
         f"# {NOTE_TITLE}",
         "",
         textwrap.fill(
-            "No picture in this library is a photograph. Each was drawn by a machine from "
-            "the words under it: every face first, from what Jane Austen says of the person, "
-            f"by {FACE_MODEL}; then every scene by {SCENE_MODEL}, given the faces of the "
-            "people in it, so a person looks the same in every picture.",
+            "No picture in this library is a photograph. Each was drawn by a machine, "
+            f"{MODEL}, from the words under it. First came a photograph of the family, "
+            "from what Jane Austen says of each of them; then every face: the family's cut "
+            "out of that photograph, so they share one look, and everyone else's from "
+            "Austen's words alone; then every scene, given the faces of the people in it, "
+            "so a person looks the same in every picture.",
             78,
         ),
     ]
@@ -674,10 +707,11 @@ def write_pictures_note(story: Story, out: Path) -> None:
         )
         if made.get(image_id) == w:
             drawn = f"Drawn by {w['model']}, seed {w['seed']}"
-            if w.get("faces"):
-                names = [
-                    story.people[f.removeprefix("avatar_")].name for f in w["faces"]
-                ]
+            refs = w.get("references", [])
+            if refs and refs[0].startswith("portrait_"):
+                drawn += ", from the family's photograph"
+            elif refs:
+                names = [story.people[f.removeprefix("avatar_")].name for f in refs]
                 drawn += f", from the faces of {', '.join(names)}"
             drawn += "."
         else:
@@ -694,14 +728,17 @@ def write_pictures_note(story: Story, out: Path) -> None:
             *[f"> {line}".rstrip() for line in w["prompt"].splitlines()],
         ]
 
-    lines += ["", "## Faces"]
-    for image_id in wanted:
-        if image_id.startswith("avatar_"):
-            lines += section(image_id)
-    lines += ["", "## Scenes"]
-    for image_id in wanted:
-        if not image_id.startswith("avatar_"):
-            lines += section(image_id)
+    for heading, prefix in (
+        ("The family", "portrait_"),
+        ("Faces", "avatar_"),
+        ("Scenes", ""),
+    ):
+        lines += ["", f"## {heading}"]
+        for image_id in wanted:
+            if image_id.startswith(prefix) and (
+                prefix or not image_id.startswith(("portrait_", "avatar_"))
+            ):
+                lines += section(image_id)
     (out / f"{NOTE_TITLE}.md").write_text("\n".join(lines) + "\n")
 
 

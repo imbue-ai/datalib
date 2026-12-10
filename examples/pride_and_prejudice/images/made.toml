@@ -1,0 +1,819 @@
+# What each picture in this folder was drawn from, written by
+# make_images.py. A picture with no entry is a placeholder.
+
+[[image]]
+id = "avatar_bingley"
+model = "Qwen/Qwen-Image-2.1"
+seed = 2294133078
+references = ["portrait_1813"]
+prompt = """Image 1 is a photograph of a family of nine. Make a new photograph in exactly the same photographic style as Image 1:
+the same naturalistic period-film look, soft daylight, warm earthy colour,
+35mm film grain and real skin texture. A close portrait of one person, head
+and shoulders, three-quarter view, looking toward the camera, the background
+softly out of focus. Every detail exact to England in 1811. No text, no
+watermark.
+
+The person is Charles Bingley, standing in the back row, second from the left in Image 1: keep exactly the same face, age, hair and clothes as in Image 1. They are alone in the photograph: no other person is in it. Behind them only the softly blurred wall and window of the room. A good-looking, gentlemanlike young man of twenty-three with an open, eager, cheerful face, reddish-gold tousled hair and an easy smile; a fashionable bottle-green tailcoat."""
+
+[[image]]
+id = "avatar_caroline"
+model = "Qwen/Qwen-Image-2.1"
+seed = 3672279296
+prompt = """A photograph like a still from a naturalistic period film shot on 35mm
+film: England, 1811. Soft overcast daylight from
+tall sash windows, a warm earthy palette, gentle film grain, natural skin with
+freckles, blemishes and no make-up, hair a little untidy, clothes worn and
+lived-in. Every costume, hairstyle and object exact to the Regency period. No text, no watermark.
+
+A close portrait of one person alone, head and shoulders, three-quarter view, looking toward the camera; behind them, softly out of focus, the elegant drawing room of Netherfield Park. An original character with a face of their own, not any actor or real person. Caroline Bingley: An elegant, fashionable, handsome woman of about twenty-five with a proud, supercilious expression, one eyebrow slightly raised, auburn hair in an elaborate fashionable style with a feather; an expensive orange-silk gown and pearls."""
+
+[[image]]
+id = "avatar_charlotte"
+model = "Qwen/Qwen-Image-2.1"
+seed = 2117226116
+prompt = """A photograph like a still from a naturalistic period film shot on 35mm
+film: England, 1811. Soft overcast daylight from
+tall sash windows, a warm earthy palette, gentle film grain, natural skin with
+freckles, blemishes and no make-up, hair a little untidy, clothes worn and
+lived-in. Every costume, hairstyle and object exact to the Regency period. No text, no watermark.
+
+A close portrait of one person alone, head and shoulders, three-quarter view, looking toward the camera; behind them, softly out of focus, the plain parlour of Lucas Lodge. An original character with a face of their own, not any actor or real person. Charlotte Lucas: A sensible, intelligent, plain young woman of twenty-seven with a calm, practical, slightly wry expression, light brown hair under a simple cap, steady grey eyes; a sensible dark green gown."""
+
+[[image]]
+id = "avatar_col_fitzwilliam"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1933768770
+prompt = """A photograph like a still from a naturalistic period film shot on 35mm
+film: England, 1811. Soft overcast daylight from
+tall sash windows, a warm earthy palette, gentle film grain, natural skin with
+freckles, blemishes and no make-up, hair a little untidy, clothes worn and
+lived-in. Every costume, hairstyle and object exact to the Regency period. No text, no watermark.
+
+A close portrait of one person alone, head and shoulders, three-quarter view, looking toward the camera; behind them, softly out of focus, the park of a great house in spring. An original character with a face of their own, not any actor or real person. Colonel Fitzwilliam: A man of about thirty who is not handsome, with a plain, open, pleasant face, a slightly large nose, a weathered outdoor complexion, short brown hair already thinning, and a frank, friendly, intelligent smile, the easy manners of a true gentleman; the scarlet coat of a colonel in the regular army."""
+
+[[image]]
+id = "avatar_collins"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1354268576
+prompt = """A photograph like a still from a naturalistic period film shot on 35mm
+film: England, 1811. Soft overcast daylight from
+tall sash windows, a warm earthy palette, gentle film grain, natural skin with
+freckles, blemishes and no make-up, hair a little untidy, clothes worn and
+lived-in. Every costume, hairstyle and object exact to the Regency period. No text, no watermark.
+
+A close portrait of one person alone, head and shoulders, three-quarter view, looking toward the camera; behind them, softly out of focus, a neat country parsonage. An original character with a face of their own, not any actor or real person. William Collins: A tall, heavy-looking young clergyman of twenty-five with a grave, stately, self-satisfied air, a pompous half-bow, a soft round face and oiled-down hair; a black clerical coat and white bands."""
+
+[[image]]
+id = "avatar_darcy"
+model = "Qwen/Qwen-Image-2.1"
+seed = 149246979
+references = ["portrait_1813"]
+prompt = """Image 1 is a photograph of a family of nine. Make a new photograph in exactly the same photographic style as Image 1:
+the same naturalistic period-film look, soft daylight, warm earthy colour,
+35mm film grain and real skin texture. A close portrait of one person, head
+and shoulders, three-quarter view, looking toward the camera, the background
+softly out of focus. Every detail exact to England in 1811. No text, no
+watermark.
+
+The person is Fitzwilliam Darcy, standing in the back row, fourth from the left in Image 1: keep exactly the same face, age, hair and clothes as in Image 1. They are alone in the photograph: no other person is in it. Behind them only the softly blurred wall and window of the room. A tall, handsome gentleman of twenty-eight with a fine figure, noble mien, dark wavy hair, dark eyes, and a reserved, grave, rather proud expression that is starting to soften; an impeccable dark blue tailcoat and white cravat."""
+
+[[image]]
+id = "avatar_elizabeth"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1064393832
+references = ["portrait_1811"]
+prompt = """Image 1 is a photograph of a family of nine. Make a new photograph in exactly the same photographic style as Image 1:
+the same naturalistic period-film look, soft daylight, warm earthy colour,
+35mm film grain and real skin texture. A close portrait of one person, head
+and shoulders, three-quarter view, looking toward the camera, the background
+softly out of focus. Every detail exact to England in 1811. No text, no
+watermark.
+
+The person is Elizabeth Bennet, standing in the back row, in the middle in Image 1: keep exactly the same face, age, hair and clothes as in Image 1. They are alone in the photograph: no other person is in it. Behind them only the softly blurred wall and window of the room. A young woman of twenty with dark, lively, intelligent eyes that are her finest feature, a light and pleasing figure, dark brown hair in a simple Regency knot with a few loose curls, a faintly amused half-smile as if about to tease someone; a plain sprigged-muslin day dress."""
+
+[[image]]
+id = "avatar_georgiana"
+model = "Qwen/Qwen-Image-2.1"
+seed = 22
+prompt = """A photograph like a still from a naturalistic period film shot on 35mm
+film: England, 1811. Soft overcast daylight from
+tall sash windows, a warm earthy palette, gentle film grain, natural skin with
+freckles, blemishes and no make-up, hair a little untidy, clothes worn and
+lived-in. Every costume, hairstyle and object exact to the Regency period. No text, no watermark.
+
+A close portrait of one person alone, head and shoulders, three-quarter view, looking toward the camera; behind them, softly out of focus, a light, elegant music room with a pianoforte. An original character with a face of their own, not any actor or real person. Georgiana Darcy: A girl of just sixteen with a young, girlish, unlined face, still half a child, tall for her age and sturdily built, a round, sensible, good-humoured face with rosy cheeks, smooth straight dark hair simply dressed, not curly; painfully shy, eyes lowered, a small uncertain smile; an elegant white muslin gown."""
+
+[[image]]
+id = "avatar_jane"
+model = "Qwen/Qwen-Image-2.1"
+seed = 32
+references = ["portrait_1813"]
+prompt = """Image 1 is a photograph of a family of nine. Make a new photograph in exactly the same photographic style as Image 1:
+the same naturalistic period-film look, soft daylight, warm earthy colour,
+35mm film grain and real skin texture. A close portrait of one person, head
+and shoulders, three-quarter view, looking toward the camera, the background
+softly out of focus. Every detail exact to England in 1811. No text, no
+watermark.
+
+The person is Jane Bennet, standing in the back row, first from the left in Image 1: keep exactly the same face, age and clothes as in Image 1, but her hair is warm honey blonde, golden, not red. They are alone in the photograph: no other person is in it. Behind them only the softly blurred wall and window of the room. A serene, strikingly beautiful young woman of twenty-two, the loveliest of five sisters: fair hair dressed high, clear blue eyes, a gentle, modest, sweet expression; a pale blue gown with a white fichu."""
+
+[[image]]
+id = "avatar_kitty"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1309610777
+references = ["portrait_1813"]
+prompt = """Image 1 is a photograph of a family of nine. Make a new photograph in exactly the same photographic style as Image 1:
+the same naturalistic period-film look, soft daylight, warm earthy colour,
+35mm film grain and real skin texture. A close portrait of one person, head
+and shoulders, three-quarter view, looking toward the camera, the background
+softly out of focus. Every detail exact to England in 1811. No text, no
+watermark.
+
+The person is Catherine Bennet, seated in the front row, fourth from the left, in pink in Image 1: keep exactly the same face, age, hair and clothes as in Image 1. They are alone in the photograph: no other person is in it. Behind them only the softly blurred wall and window of the room. A thin, fretful girl of seventeen with a slight cough, light brown ringlets, a peevish, easily led expression, glancing sideways as if looking for her younger sister; a pink muslin dress with ribbons."""
+
+[[image]]
+id = "avatar_lady_catherine"
+model = "Qwen/Qwen-Image-2.1"
+seed = 4180586568
+prompt = """A photograph like a still from a naturalistic period film shot on 35mm
+film: England, 1811. Soft overcast daylight from
+tall sash windows, a warm earthy palette, gentle film grain, natural skin with
+freckles, blemishes and no make-up, hair a little untidy, clothes worn and
+lived-in. Every costume, hairstyle and object exact to the Regency period. No text, no watermark.
+
+A close portrait of one person alone, head and shoulders, three-quarter view, looking toward the camera; behind them, softly out of focus, the overfurnished drawing room of a very grand house. An original character with a face of their own, not any actor or real person. Lady Catherine de Bourgh: A tall, large, imperious woman in her fifties with strongly-marked features which might once have been handsome, a haughty, displeased stare, an enormous plumed turban; a rich purple silk gown and heavy jewels."""
+
+[[image]]
+id = "avatar_lydia"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1544605612
+references = ["portrait_1813"]
+prompt = """Image 1 is a photograph of a family of nine. Make a new photograph in exactly the same photographic style as Image 1:
+the same naturalistic period-film look, soft daylight, warm earthy colour,
+35mm film grain and real skin texture. A close portrait of one person, head
+and shoulders, three-quarter view, looking toward the camera, the background
+softly out of focus. Every detail exact to England in 1811. No text, no
+watermark.
+
+The person is Lydia Bennet, standing at the far right, in the white dress with the red sash in Image 1: keep exactly the same face, age, hair and clothes as in Image 1. They are alone in the photograph: no other person is in it. Behind them only the softly blurred wall and window of the room. A stout, well-grown, bold girl of fifteen with a fine high complexion, good-humoured and careless, laughing open-mouthed, dark curls crammed under a newly trimmed bonnet she is clearly proud of; a bright white dress with a scarlet ribbon."""
+
+[[image]]
+id = "avatar_mary"
+model = "Qwen/Qwen-Image-2.1"
+seed = 124381410
+references = ["portrait_1813"]
+prompt = """Image 1 is a photograph of a family of nine. Make a new photograph in exactly the same photographic style as Image 1:
+the same naturalistic period-film look, soft daylight, warm earthy colour,
+35mm film grain and real skin texture. A close portrait of one person, head
+and shoulders, three-quarter view, looking toward the camera, the background
+softly out of focus. Every detail exact to England in 1811. No text, no
+watermark.
+
+The person is Mary Bennet, seated in the front row, third from the left in Image 1: keep exactly the same face, age, hair and clothes as in Image 1. They are alone in the photograph: no other person is in it. Behind them only the softly blurred wall and window of the room. A plain, earnest young woman of eighteen with narrowed, studious eyes, mouse-brown hair scraped severely back, a serious pedantic expression, holding a closed book of sermons; a high-necked grey gown."""
+
+[[image]]
+id = "avatar_mr_bennet"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1031095345
+references = ["portrait_1813"]
+prompt = """Image 1 is a photograph of a family of nine. Make a new photograph in exactly the same photographic style as Image 1:
+the same naturalistic period-film look, soft daylight, warm earthy colour,
+35mm film grain and real skin texture. A close portrait of one person, head
+and shoulders, three-quarter view, looking toward the camera, the background
+softly out of focus. Every detail exact to England in 1811. No text, no
+watermark.
+
+The person is Thomas Bennet, seated in the front row, first from the left in Image 1: keep exactly the same face, age, hair and clothes as in Image 1. They are alone in the photograph: no other person is in it. Behind them only the softly blurred wall and window of the room. A dry, ironic gentleman in his fifties with thinning grey hair, a long clever face and a sardonic, tired twinkle in his eye; reading spectacles pushed up on his forehead; a dark coat and loose cravat."""
+
+[[image]]
+id = "avatar_mr_gardiner"
+model = "Qwen/Qwen-Image-2.1"
+seed = 2312653675
+prompt = """A photograph like a still from a naturalistic period film shot on 35mm
+film: England, 1811. Soft overcast daylight from
+tall sash windows, a warm earthy palette, gentle film grain, natural skin with
+freckles, blemishes and no make-up, hair a little untidy, clothes worn and
+lived-in. Every costume, hairstyle and object exact to the Regency period. No text, no watermark.
+
+A close portrait of one person alone, head and shoulders, three-quarter view, looking toward the camera; behind them, softly out of focus, a prosperous London merchant's study. An original character with a face of their own, not any actor or real person. Edward Gardiner: A sensible, gentlemanlike, well-bred man in his forties with a kind, shrewd, reliable face and neat greying hair; a plain good-quality brown coat of a prosperous London merchant."""
+
+[[image]]
+id = "avatar_mrs_bennet"
+model = "Qwen/Qwen-Image-2.1"
+seed = 2260553989
+references = ["portrait_1813"]
+prompt = """Image 1 is a photograph of a family of nine. Make a new photograph in exactly the same photographic style as Image 1:
+the same naturalistic period-film look, soft daylight, warm earthy colour,
+35mm film grain and real skin texture. A close portrait of one person, head
+and shoulders, three-quarter view, looking toward the camera, the background
+softly out of focus. Every detail exact to England in 1811. No text, no
+watermark.
+
+The person is Frances Bennet, seated in the front row, second from the left in Image 1: keep exactly the same face, age, hair and clothes as in Image 1. They are alone in the photograph: no other person is in it. Behind them only the softly blurred wall and window of the room. A plump, flustered, still-pretty woman in her mid-forties with an excitable, nervous expression, mouth open mid-sentence, an elaborate lace cap over greying curls, clutching a handkerchief; a lavender gown."""
+
+[[image]]
+id = "avatar_mrs_gardiner"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1596975039
+prompt = """A photograph like a still from a naturalistic period film shot on 35mm
+film: England, 1811. Soft overcast daylight from
+tall sash windows, a warm earthy palette, gentle film grain, natural skin with
+freckles, blemishes and no make-up, hair a little untidy, clothes worn and
+lived-in. Every costume, hairstyle and object exact to the Regency period. No text, no watermark.
+
+A close portrait of one person alone, head and shoulders, three-quarter view, looking toward the camera; behind them, softly out of focus, a tasteful London sitting room. An original character with a face of their own, not any actor or real person. Margaret Gardiner: An amiable, intelligent, elegant woman in her late thirties with a warm, perceptive, gently knowing smile, neat dark hair under a light lace cap; a tasteful dove-grey gown."""
+
+[[image]]
+id = "avatar_mrs_reynolds"
+model = "Qwen/Qwen-Image-2.1"
+seed = 7
+prompt = """A photograph like a still from a naturalistic period film shot on 35mm
+film: England, 1811. Soft overcast daylight from
+tall sash windows, a warm earthy palette, gentle film grain, natural skin with
+freckles, blemishes and no make-up, hair a little untidy, clothes worn and
+lived-in. Every costume, hairstyle and object exact to the Regency period. No text, no watermark.
+
+A close portrait of one person alone, head and shoulders, three-quarter view, looking toward the camera; behind them, softly out of focus, the hall of a great Derbyshire house. An original character with a face of their own, not any actor or real person. Mrs. Reynolds: An elderly housekeeper of about sixty-five, white hair under a plain white cap, a lined, weathered, kindly face, proud and fond of the family she serves, much less fine and more civil than expected; a plain black dress with a large ring of keys at her waist."""
+
+[[image]]
+id = "avatar_wickham"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1990377619
+prompt = """A photograph like a still from a naturalistic period film shot on 35mm
+film: England, 1811. Soft overcast daylight from
+tall sash windows, a warm earthy palette, gentle film grain, natural skin with
+freckles, blemishes and no make-up, hair a little untidy, clothes worn and
+lived-in. Every costume, hairstyle and object exact to the Regency period. No text, no watermark.
+
+A close portrait of one person alone, head and shoulders, three-quarter view, looking toward the camera; behind them, softly out of focus, the high street of a small market town. An original character with a face of their own, not any actor or real person. George Wickham: A strikingly handsome, charming young officer of about twenty-seven with a fine countenance, curly chestnut hair, a confiding, ingratiating smile and very easy manners; the scarlet coat and gold facings of a militia lieutenant."""
+
+[[image]]
+id = "brighton_camp"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1799006862
+references = ["avatar_lydia", "avatar_wickham"]
+prompt = """Image 1 is Lydia Bennet. Image 2 is George Wickham. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+The seafront at Brighton in June: a long line of white tents of a
+militia camp on the downs behind the town, officers in scarlet everywhere,
+bathing machines at the water's edge; the bold laughing girl walks arm in
+arm with the handsome officer in scarlet, waving at the camera."""
+
+[[image]]
+id = "charlotte_wedding"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1888236602
+references = ["avatar_charlotte", "avatar_collins", "avatar_elizabeth"]
+prompt = """Image 1 is Charlotte Lucas. Image 2 is William Collins. Image 3 is Elizabeth Bennet. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+A frosty January morning outside a small flint village church in
+Hertfordshire: the plain sensible bride in a pelisse and bonnet comes out of
+the door on the arm of the tall heavy clergyman groom, who is beaming and
+talking; her friend, the dark-haired young woman, stands on the path
+watching with a brave smile."""
+
+[[image]]
+id = "collins_bow"
+model = "Qwen/Qwen-Image-2.1"
+seed = 3654661922
+references = ["avatar_collins", "avatar_mrs_bennet", "avatar_elizabeth"]
+prompt = """Image 1 is William Collins. Image 2 is Frances Bennet. Image 3 is Elizabeth Bennet. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+The dining room of a modest Hertfordshire manor house at dinner
+by candlelight: the tall heavy clergyman stands at his place making a long,
+deep, solemn bow toward the hostess, a carving knife in his other hand,
+while the family around the table try not to laugh."""
+
+[[image]]
+id = "double_wedding"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1319103764
+references = ["avatar_jane", "avatar_bingley", "avatar_elizabeth", "avatar_darcy"]
+prompt = """Image 1 is Jane Bennet. Image 2 is Charles Bingley. Image 3 is Elizabeth Bennet. Image 4 is Fitzwilliam Darcy. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+Outside a small village church in Hertfordshire on a bright cold
+winter morning: two brides and two grooms on the church steps, the
+fair-haired beauty with the cheerful red-gold-haired young man, and the
+dark-haired young woman laughing up at the tall dark-haired gentleman, who
+is smiling openly; a carriage with ribbons waits at the gate."""
+
+[[image]]
+id = "dovedale"
+model = "Qwen/Qwen-Image-2.1"
+seed = 3373607930
+references = ["avatar_elizabeth", "avatar_mr_gardiner", "avatar_mrs_gardiner"]
+prompt = """Image 1 is Elizabeth Bennet. Image 2 is Edward Gardiner. Image 3 is Margaret Gardiner. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+Dovedale in Derbyshire in late July: a limestone gorge with
+steep wooded sides and rocky spires, the clear river with a line of
+stepping stones; the dark-haired young woman crosses on the stones,
+laughing, her skirts held up, while a well-dressed couple in their forties
+follow carefully behind."""
+
+[[image]]
+id = "georgiana_piano"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1032261111
+references = ["avatar_georgiana", "avatar_elizabeth"]
+prompt = """Image 1 is Georgiana Darcy. Image 2 is Elizabeth Bennet. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+A light, elegant music room at Pemberley: the tall shy girl of
+sixteen sits at a new pianoforte, glancing up nervously; the dark-haired
+young woman sits beside her on the bench, encouraging her with a smile;
+summer sun through tall windows."""
+
+[[image]]
+id = "hunsford_parsonage"
+model = "Qwen/Qwen-Image-2.1"
+seed = 2966411366
+references = ["avatar_charlotte"]
+prompt = """Image 1 is Charlotte Lucas. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+A neat small parsonage house in Kent in March, with a little
+garden, a laurel hedge and a green gate; the plain sensible young wife
+stands at the gate in a shawl, waving; the great house of Rosings Park
+visible over the trees beyond."""
+
+[[image]]
+id = "jane_engaged"
+model = "Qwen/Qwen-Image-2.1"
+seed = 553896937
+references = ["avatar_bingley", "avatar_jane"]
+prompt = """Image 1 is Charles Bingley. Image 2 is Jane Bennet. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+A drawing room at Longbourn in late September: the cheerful
+red-gold-haired young man and the beautiful fair-haired woman stand
+together by the fireplace, turned to each other, both beaming with
+happiness, his hand in hers; evening light."""
+
+[[image]]
+id = "jane_ill"
+model = "Qwen/Qwen-Image-2.1"
+seed = 868242655
+references = ["avatar_jane", "avatar_elizabeth"]
+prompt = """Image 1 is Jane Bennet. Image 2 is Elizabeth Bennet. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+A bedroom at Netherfield on a rainy November day: the beautiful
+fair-haired young woman propped on pillows in a four-poster bed with a
+streaming cold, a shawl round her, smiling weakly; the dark-haired sister
+sits on the bed holding her hand. Rain on the window."""
+
+[[image]]
+id = "lady_catherine_visit"
+model = "Qwen/Qwen-Image-2.1"
+seed = 2974668405
+references = ["avatar_lady_catherine", "avatar_elizabeth"]
+prompt = """Image 1 is Lady Catherine de Bourgh. Image 2 is Elizabeth Bennet. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+A small wild garden of shrubs and paths beside a Hertfordshire
+house in October: the tall imperious lady in a plumed bonnet and travelling
+cloak points her finger and lectures; the dark-haired young woman faces her,
+quite composed, chin up, refusing."""
+
+[[image]]
+id = "lydia_bonnet"
+model = "Qwen/Qwen-Image-2.1"
+seed = 3137217294
+references = ["avatar_lydia", "avatar_kitty"]
+prompt = """Image 1 is Lydia Bennet. Image 2 is Catherine Bennet. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+Upstairs in a coaching inn in May: the bold laughing fifteen-year-old
+girl holds up a very ugly, badly trimmed bonnet she has just bought, pulling
+it apart to show it off; her thin seventeen-year-old sister giggles beside
+her; a cold luncheon of ham and salad on the table."""
+
+[[image]]
+id = "lydia_married"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1451344033
+references = ["avatar_lydia", "avatar_wickham", "avatar_mrs_bennet"]
+prompt = """Image 1 is Lydia Bennet. Image 2 is George Wickham. Image 3 is Frances Bennet. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+The front hall of a Hertfordshire manor house in September: the
+bold laughing girl, now married, untamed, unabashed, wild, noisy and
+fearless, takes off her glove to show her wedding ring to everyone; the
+handsome officer smiles easily beside her; her mother embraces her in
+raptures; the rest of the family stand stiffly."""
+
+[[image]]
+id = "meryton_assembly"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1659317268
+references = ["avatar_elizabeth", "avatar_darcy", "avatar_bingley", "avatar_jane"]
+prompt = """Image 1 is Elizabeth Bennet. Image 2 is Fitzwilliam Darcy. Image 3 is Charles Bingley. Image 4 is Jane Bennet. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+A crowded, candle-lit country assembly room in Meryton in October:
+couples dancing a country dance down the middle. In the foreground, the
+dark-haired young woman sits out a dance by the wall, watching with an
+amused, slightly offended smile; behind her the tall, proud dark-haired
+gentleman stands apart with folded arms, looking at no one. Further off the
+cheerful red-gold-haired young man dances with the beautiful fair-haired
+woman."""
+
+[[image]]
+id = "muddy_petticoat"
+model = "Qwen/Qwen-Image-2.1"
+seed = 449398726
+references = ["avatar_elizabeth"]
+prompt = """Image 1 is Elizabeth Bennet. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+Looking down at a young woman's half-boots and the hem of her
+muslin petticoat, six inches deep in mud, standing on the clean flagstones
+of a grand front hall; her hand holds the edge of the skirt up; a footman's
+polished shoes and a marble floor in the background. Morning light, November."""
+
+[[image]]
+id = "netherfield_ball"
+model = "Qwen/Qwen-Image-2.1"
+seed = 2973321153
+references = ["avatar_elizabeth", "avatar_darcy"]
+prompt = """Image 1 is Elizabeth Bennet. Image 2 is Fitzwilliam Darcy. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+A grand candle-lit ballroom at Netherfield, 26 November 1811: the
+dark-haired young woman and the tall proud gentleman dance face to face in a
+long line of couples, both unsmiling, eyes locked in an argument; everyone
+around them is watching."""
+
+[[image]]
+id = "netherfield_let"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1079698729
+prompt = """A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+Netherfield Park, a handsome pale-stone Georgian country house in
+Hertfordshire in late September, seen from the end of its gravel drive; a
+chaise and four and a loaded baggage cart arriving at the door, servants
+unloading trunks, autumn trees turning gold."""
+
+[[image]]
+id = "pemberley_house"
+model = "Qwen/Qwen-Image-2.1"
+seed = 2163941970
+prompt = """A photograph for a printed guide to a country house: a wide, still,
+carefully framed view in soft natural light, a warm earthy palette and gentle
+grain, like a landscape shot from a naturalistic period film. Everything in
+frame is exact to the Regency period. No people at all, no text, no
+watermark.
+
+Pemberley House in Derbyshire on a fine summer morning, seen from
+across the water: a large, handsome stone building standing well on rising
+ground and backed by a ridge of high woody hills, a stream swelled into a
+natural-looking lake before it, a stone bridge, the deer park beyond. Nobody
+is in the picture at all: no person, no figure, no animal but a few distant
+deer. A picture for a guide to the house."""
+
+[[image]]
+id = "pemberley_meeting"
+model = "Qwen/Qwen-Image-2.1"
+seed = 856818810
+references = ["avatar_darcy", "avatar_elizabeth", "avatar_mr_gardiner", "avatar_mrs_gardiner"]
+prompt = """Image 1 is Fitzwilliam Darcy. Image 2 is Elizabeth Bennet. Image 3 is Edward Gardiner. Image 4 is Margaret Gardiner. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+The lawn of a great house by the stables in August: the tall
+dark-haired master of the house has just come round the corner, stopped
+dead twenty yards away, colouring deeply, then bows; the dark-haired young
+woman turns away crimson; a well-dressed merchant and his wife stand
+politely a little apart, pretending to admire the trees."""
+
+[[image]]
+id = "pemberley_portrait"
+model = "Qwen/Qwen-Image-2.1"
+seed = 2052268852
+references = ["avatar_darcy", "avatar_mrs_reynolds"]
+prompt = """Image 1 is Fitzwilliam Darcy. Image 2 is Mrs. Reynolds. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+A picture gallery in a great Derbyshire house: among family
+portraits in gilt frames, an oil portrait of the tall dark-haired gentleman
+smiling slightly, the way he sometimes did when he looked at her; an
+elderly housekeeper with a ring of keys stands proudly pointing to it."""
+
+[[image]]
+id = "pemberley_view"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1758159744
+prompt = """A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+Pemberley House in Derbyshire on a summer afternoon, seen from the
+top of a long wooded rise across a valley: a large, handsome stone building
+standing well on rising ground and backed by a ridge of high woody hills, a
+stream swelled into a natural-looking lake in front, no artificial
+appearance, nothing awkward. Golden light."""
+
+[[image]]
+id = "portrait_1811"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1811
+prompt = """A photograph like a still from a naturalistic period film shot on 35mm
+film: rural Hertfordshire, England, autumn 1811. Soft overcast daylight from
+tall sash windows, a warm earthy palette, gentle film grain, natural skin with
+freckles, blemishes and no make-up, hair a little untidy, clothes worn and
+lived-in. The setting is Longbourn, a shabby, comfortable, cluttered Georgian
+manor house that is half a working farm: scuffed floorboards, books and
+sewing lying about, a dog asleep by the hearth. Every costume, hairstyle and
+object exact to the Regency period. The people are original characters, not
+any actor or real person. No text, no watermark.
+
+A family photograph of exactly nine people, all of them facing the
+camera with every face clearly visible and in focus, arranged in two rows in
+the parlour. Front row, seated, from left to right:
+1. Mr. Bennet in a worn leather armchair: a dry, ironic gentleman in his
+fifties with thinning grey hair, a long clever face, a sardonic, tired
+twinkle, reading spectacles pushed up on his forehead; a dark coat and loose
+cravat.
+2. Mrs. Bennet beside him: a plump, flustered, still-pretty woman in her
+mid-forties, mouth open mid-sentence, an elaborate lace cap over greying
+curls, clutching a handkerchief; a lavender gown.
+3. Mary Bennet: a plain, earnest girl of eighteen, mouse-brown hair scraped
+severely back, a serious expression, a closed book of sermons on her lap; a
+high-necked grey gown.
+Back row, standing, from left to right:
+4. Jane Bennet: a serene, beautiful young woman of twenty-two with fair hair
+dressed high, clear blue eyes and a gentle, sweet expression; a pale blue gown.
+5. Charles Bingley: a cheerful young man of twenty-three with reddish-gold
+tousled hair and an easy smile; a bottle-green tailcoat.
+6. Elizabeth Bennet, in the middle: a young woman of twenty with dark, lively,
+intelligent eyes, dark brown hair in a simple knot with loose curls, a faintly
+amused half-smile; a plain sprigged-muslin day dress.
+7. Fitzwilliam Darcy: a tall, handsome man of twenty-eight with dark wavy hair,
+dark eyes and a grave, reserved, rather proud expression; a dark blue tailcoat
+and white cravat.
+8. Kitty Bennet: a thin, fretful girl of seventeen with light brown ringlets,
+glancing sideways at her younger sister; a pink muslin dress.
+9. Lydia Bennet: a stout, bold girl of fifteen with a high colour, laughing
+open-mouthed, dark curls under a newly trimmed bonnet; a white dress with a
+scarlet ribbon."""
+
+[[image]]
+id = "portrait_1813"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1813
+prompt = """A photograph like a still from a naturalistic period film shot on 35mm
+film: rural Hertfordshire, England, autumn 1811. Soft overcast daylight from
+tall sash windows, a warm earthy palette, gentle film grain, natural skin with
+freckles, blemishes and no make-up, hair a little untidy, clothes worn and
+lived-in. The setting is Longbourn, a shabby, comfortable, cluttered Georgian
+manor house that is half a working farm: scuffed floorboards, books and
+sewing lying about, a dog asleep by the hearth. Every costume, hairstyle and
+object exact to the Regency period. The people are original characters, not
+any actor or real person. No text, no watermark.
+
+A family photograph of exactly nine people, all of them facing the
+camera with every face clearly visible and in focus, arranged in two rows in
+the parlour. Front row, seated, from left to right:
+1. Mr. Bennet in a worn leather armchair: a dry, ironic gentleman in his
+fifties with thinning grey hair, a long clever face, a sardonic, tired
+twinkle, reading spectacles pushed up on his forehead; a dark coat and loose
+cravat.
+2. Mrs. Bennet beside him: a plump, flustered, still-pretty woman in her
+mid-forties, mouth open mid-sentence, an elaborate lace cap over greying
+curls, clutching a handkerchief; a lavender gown.
+3. Mary Bennet: a plain, earnest girl of eighteen, mouse-brown hair scraped
+severely back, a serious expression, a closed book of sermons on her lap; a
+high-necked grey gown.
+Back row, standing, from left to right:
+4. Jane Bennet: a serene, beautiful young woman of twenty-two with fair hair
+dressed high, clear blue eyes and a gentle, sweet expression; a pale blue gown.
+5. Charles Bingley: a cheerful young man of twenty-three with reddish-gold
+tousled hair and an easy smile; a bottle-green tailcoat.
+6. Elizabeth Bennet, in the middle: a young woman of twenty with dark, lively,
+intelligent eyes, dark brown hair in a simple knot with loose curls, a faintly
+amused half-smile; a plain sprigged-muslin day dress.
+7. Fitzwilliam Darcy: a tall, handsome man of twenty-eight with dark wavy hair,
+dark eyes and a grave, reserved, rather proud expression; a dark blue tailcoat
+and white cravat.
+8. Kitty Bennet: a thin, fretful girl of seventeen with light brown ringlets,
+glancing sideways at her younger sister; a pink muslin dress.
+9. Lydia Bennet: a stout, bold girl of fifteen with a high colour, laughing
+open-mouthed, dark curls under a newly trimmed bonnet; a white dress with a
+scarlet ribbon."""
+
+[[image]]
+id = "rosings_dinner"
+model = "Qwen/Qwen-Image-2.1"
+seed = 3010239718
+references = ["avatar_elizabeth", "avatar_darcy", "avatar_col_fitzwilliam", "avatar_lady_catherine"]
+prompt = """Image 1 is Elizabeth Bennet. Image 2 is Fitzwilliam Darcy. Image 3 is Colonel Fitzwilliam. Image 4 is Lady Catherine de Bourgh. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+The drawing room of a very grand, overfurnished great house in
+Kent after dinner by candlelight: the dark-haired young woman plays the
+pianoforte; the tall proud gentleman stands at the end of the instrument
+looking down at her; a friendly army colonel leans on it, laughing; from a
+large chair in the background the imperious lady in a plumed turban glares
+and talks over the music."""
+
+[[image]]
+id = "rosings_grove"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1189994636
+references = ["avatar_darcy", "avatar_elizabeth"]
+prompt = """Image 1 is Fitzwilliam Darcy. Image 2 is Elizabeth Bennet. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+Early morning in April at the gate of a grove in a great park in
+Kent: the tall gentleman, pale and grave, holds out a thick folded letter to
+the dark-haired young woman, who hesitates before taking it. Mist on the
+grass, new leaves."""
+
+[[image]]
+id = "second_proposal_walk"
+model = "Qwen/Qwen-Image-2.1"
+seed = 2148066939
+references = ["avatar_elizabeth", "avatar_darcy"]
+prompt = """Image 1 is Elizabeth Bennet. Image 2 is Fitzwilliam Darcy. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+A country lane in Hertfordshire in October, hedges turning gold:
+the dark-haired young woman and the tall dark-haired gentleman walk slowly
+side by side, a little behind a laughing couple far ahead; she looks up at
+him, he looks down at her, both smiling and shy."""
+
+[[image]]
+id = "the_letter"
+model = "Qwen/Qwen-Image-2.1"
+seed = 2311394816
+prompt = """A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+Close-up of two sheets of letter paper written quite through in a
+very close, small, gentleman's hand in brown ink, folded and opened again,
+held in a young woman's gloved hand on a path in a spring grove; a few
+words of the first line half readable but blurred. April light through
+new leaves."""
+
+[[image]]
+id = "wickham_meryton"
+model = "Qwen/Qwen-Image-2.1"
+seed = 1259230154
+references = ["avatar_wickham", "avatar_elizabeth", "avatar_lydia", "avatar_darcy"]
+prompt = """Image 1 is George Wickham. Image 2 is Elizabeth Bennet. Image 3 is Lydia Bennet. Image 4 is Fitzwilliam Darcy. A candid photograph taken on a phone camera, as if phones existed in
+England in 1811-1812: natural light, real textures, slightly imperfect
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits.
+
+The main street of a small Hertfordshire market town on a bright
+November morning: the handsome officer in a scarlet militia coat bows to
+three young women outside a milliner's; two gentlemen on horseback have just
+stopped beside them; the tall dark one has gone white and the officer red,
+neither looking at the other."""
