@@ -149,14 +149,14 @@ for every document of a source; `--document <id>` for one, `--at
 
 The keys for what a row is and where it lives are `source:` (a
 source by its id in the config), `kind:` (`Email`,
-`Slack Message`, …), `subject:` (also `conversation:`), `channel:`,
+`Slack Message`, …), `subject:`, `channel:`,
 `account:` (an email account), `calendar:`, `project:` (a project, a
 repository, a folder a source files its conversations in), `id:` (a row
 by the id its source gave it),
-`datalib_node_id:` (anything in the Library by Datalib's id for it, and
-everything under it; also `datalib_document_id:` and `notion_page:`), `at:` (what is
+`node:` (anything in the Library by Datalib's id for it, and
+everything under it), `at:` (what is
 directly in a place, below), `org:` (an organization: a Claude org, a
-Slack workspace, a Discord server; also `org_name:`), and the id of any
+Slack workspace, a Discord server), and the id of any
 other column the grid shows (`created_at:`, …) but a contact card's name, email
 and phone: `with:` finds a card by any of those (below). These match the
 whole value as stored, case and all: `kind:Email`, not `kind:email`. A
@@ -165,7 +165,7 @@ old ones: `kind:"Address book"` finds what is now `Address Book`. A
 uuid is the one exception: 32 hex digits, with or without the four
 dashes, match the same uuid however it is written and however its
 source stored it, dashed or not, in capitals or not.
-`datalib_node_id:` also takes its uuid at the end of a slug or a link,
+`node:` also takes its uuid at the end of a slug or a link,
 such as the one a chip copies. A link to a Notion page carries Notion's
 id for the page, not Datalib's, so it goes after `id:` instead.
 
@@ -206,7 +206,7 @@ Slack message is `<channel>#<ts>`, a GitHub comment
 `id:` is the exact match, unlike an id pasted as free text (above):
 the rows whose source id is that value, and nothing else.
 
-`datalib_node_id:` takes the id Datalib gave anything in the Library (a
+`node:` takes the id Datalib gave anything in the Library (a
 channel, a thread, a conversation, a page) and keeps it and everything
 under it, over every month of a chat; Keep only on a Name cell writes
 it. Every row is such a node, a message and a reaction too: a message's

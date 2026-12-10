@@ -640,7 +640,7 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
         ("kind:Email", vec!["riker-email"]),
         (r#"kind:"Email Thread""#, vec!["riker-thread"]),
         // A chat is a document: `subject:` finds it by name, its rows
-        // and the thread's own, and `conversation:` is the same key.
+        // and the thread's own.
         (
             "subject:#bridge",
             vec!["bridge-thread", "q-reaction", "worf-slack"],
@@ -650,23 +650,11 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
             vec!["riker-email", "riker-thread"],
         ),
         (
-            r#"conversation:"Away team roster""#,
-            vec!["riker-email", "riker-thread"],
-        ),
-        (
             "account:picard@enterprise.org",
             vec!["picard-mailbox", "riker-email", "riker-thread"],
         ),
-        // A node, and every row under it; `datalib_document_id:` is the
-        // same key.
-        (
-            "datalib_node_id:riker-thread",
-            vec!["riker-email", "riker-thread"],
-        ),
-        (
-            "datalib_document_id:riker-thread",
-            vec!["riker-email", "riker-thread"],
-        ),
+        // A node, and every row under it.
+        ("node:riker-thread", vec!["riker-email", "riker-thread"]),
         // A row by the id its source gave it: here an email's.
         ("id:M-ncc1701-0042", vec!["riker-email"]),
         // A uuid however it is written: Notion's links drop the dashes.
@@ -705,7 +693,7 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
         r#"label:"Miss""#,
         // Column keys: the whole value, case and all.
         "kind:email",
-        "datalib_node_id:riker",
+        "node:riker",
         // `id:` is the source's id, whole: not part of it, not datalib's.
         "id:ncc1701",
         "id:riker-email",
@@ -726,11 +714,20 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
         assert_eq!(found(&s, q, None).await, Vec::<String>::new(), "{q}");
     }
 
-    // `convo:` was `datalib_node_id:`'s old name, and is gone; so are
-    // `contact:`, `email:` and `phone:`, which read a card's own columns
-    // (`with:` finds a card): each refused by name.
+    // `convo:`, `datalib_node_id:`, `datalib_document_id:` and
+    // `notion_page:` were `node:`'s old names, and `org_name:` was
+    // `org:`'s; all are gone, and so are `contact:`, `email:` and
+    // `phone:`, which read a card's own columns (`with:` finds a card):
+    // each refused by name.
     for (q, key) in [
         ("convo:riker-thread", "`convo:`"),
+        ("datalib_node_id:riker-thread", "`datalib_node_id:`"),
+        ("datalib_document_id:riker-thread", "`datalib_document_id:`"),
+        (
+            "notion_page:Away-Team-1701d000abcd4e00a0000000000000ef",
+            "`notion_page:`",
+        ),
+        ("org_name:Enterprise", "`org_name:`"),
         ("contact:Picard", "`contact:`"),
         ("email:picard@enterprise.org", "`email:`"),
         ("phone:+12025550101", "`phone:`"),
