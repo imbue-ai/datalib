@@ -83,7 +83,7 @@ was rejected for a bad key.
 A pattern does not cascade. It stands for the steps that can run, so a step
 dropped for its own reasons, or for an input it names by id, falls out of
 every pattern that would have named it (`without_broken_matches` in
-`src/config_check.rs`). One broken source then costs its own steps and not the grid
+`datalib/backend/step_graph/src/config_check.rs`). One broken source then costs its own steps and not the grid
 that reads every render by pattern; named by id, it still blocks the step
 that names it.
 
@@ -369,7 +369,7 @@ is nothing to do. What the process reports is one of four things:
 3. **`needs_rerun`.** What the step wrote can only be rebuilt by running
    it. The loop sets `steps.needs_rerun`, the tick treats the step as
    due until it next succeeds (rule 5), and
-   `round::rerun_offer` lists it. The pass's job then stays open until
+   `LoopState::rerun_offer` lists it. The pass's job then stays open until
    every step on that list has run again or been turned off (below).
    A host's loop (`Runner::run_forever`) opens one request rooted at
    that list, by `upgrade` (`serve::UPGRADE_REQUESTER`), unless one it
@@ -523,7 +523,7 @@ follows from it:
   graph does not show: two sources on one account's rate limit, a GPU,
   several steps writing one file. A step that holds a lock no
   `[[locks]]` entry declares is dropped.
-- **Every config has two default locks** (`supervisor/locks.rs`):
+- **Every config has two default locks** (`datalib/backend/step_graph/src/locks.rs`):
   `network` (4 slots) and `cpu` (4). A step that names no locks holds
   one of them: `network` for a step that declares no inputs, `cpu` for
   any other, a fan-in whose patterns match nothing yet among them, so a
@@ -674,8 +674,10 @@ The loader returns a list of diagnostics rather than an `Err`, so that one
 stray key in one step cannot take down the grid, search, the document view
 and every applet — the applets are declared in the same file. The loader is
 two parts: `datalib_config` (`datalib/backend/config/`) reads the file and
-checks each entry, and `src/config_check.rs` builds the graph from what it
-kept and adds what the graph drops.
+checks each entry, and `datalib_step_graph` (`datalib/backend/step_graph/`)
+builds the graph from what it kept and adds what the graph drops. The
+runner, the server, `datalib-step` and `datalib-migrate-config` all read
+a config through it.
 
 The four severities say what a problem *costs*:
 

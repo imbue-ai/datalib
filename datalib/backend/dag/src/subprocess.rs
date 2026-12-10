@@ -128,33 +128,6 @@ impl WireOutcome {
     }
 }
 
-/// The variables a step's params name under a key ending in `_env_var`
-/// (`key_env_var = "WHATSAPP_KEY"`), at any depth: the step reads a
-/// secret from each, so it is handed them.
-pub fn env_vars_named_in(params_json: &str) -> Vec<String> {
-    fn walk(v: &serde_json::Value, out: &mut Vec<String>) {
-        match v {
-            serde_json::Value::Object(map) => {
-                for (key, value) in map {
-                    match value {
-                        serde_json::Value::String(name) if key.ends_with("_env_var") => {
-                            out.push(name.clone())
-                        }
-                        _ => walk(value, out),
-                    }
-                }
-            }
-            serde_json::Value::Array(items) => items.iter().for_each(|i| walk(i, out)),
-            _ => {}
-        }
-    }
-    let mut out = Vec::new();
-    if let Ok(v) = serde_json::from_str::<serde_json::Value>(params_json) {
-        walk(&v, &mut out);
-    }
-    out
-}
-
 /// `DATALIB_STEP_SANDBOX`, read once per process; the first read logs a
 /// warning when it turns the holds off.
 fn holds() -> Result<datalib_step_sandbox::Holds, String> {
@@ -240,7 +213,9 @@ pub(crate) async fn run_subprocess(
         // If the runner dies (or a step future is dropped), don't
         // leave an orphaned download running.
         .kill_on_drop(true);
-    let named = params.map(env_vars_named_in).unwrap_or_default();
+    let named = params
+        .map(datalib_step_protocol::env::env_vars_named_in)
+        .unwrap_or_default();
     datalib_env::inherit_only(cmd.as_std_mut(), datalib_env::Child::Step, &named);
 
     // Every step is handed the runner's pipe, and reading EOF on it is
@@ -614,24 +589,12 @@ impl ErrorTail {
     }
 }
 
-/// Keys of tracing-subscriber's JSON envelope that become columns of the
-/// event rather than entries in `fields`. Everything else the envelope
-/// carries — `filename`, `line_number`, `spans` — stays in `fields`.
-const ENVELOPE_LIFTED: &[&str] = &[
-    "timestamp",
-    "level",
-    "target",
-    "threadId",
-    "threadName",
-    "fields",
-];
-
 /// A forwarded line from either pipe. Structured tracing output is
-/// unwrapped ([`parse_envelope`]) so nothing downstream parses an
+/// unwrapped ([`datalib_step_protocol::parse_envelope`]) so nothing downstream parses an
 /// envelope out of a string; everything else — progress bars, plain
 /// chatter — is the line itself at `info`.
 fn unwrap_line(step: &str, stream: Stream, line: &str) -> Event {
-    match parse_envelope(line) {
+    match datalib_step_protocol::parse_envelope(line) {
         Some(e) => Event::Log {
             step: step.to_string(),
             level: e.level,
@@ -653,73 +616,6 @@ fn unwrap_line(step: &str, stream: Stream, line: &str) -> Event {
             fields: None,
         },
     }
-}
-
-/// One line of structured tracing output taken apart: its message,
-/// severity, target, thread and timestamp, and the rest of what it
-/// carried as `fields`. The gateway reads an applet's stderr with it too.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Envelope {
-    pub level: LogLevel,
-    pub msg: String,
-    pub ts: Option<String>,
-    pub target: Option<String>,
-    pub thread: Option<String>,
-    pub fields: Option<serde_json::Map<String, serde_json::Value>>,
-}
-
-/// `None` for a line that is not a JSON object with a `level` —
-/// tracing-subscriber's JSON format, or a Python step's logging.
-pub fn parse_envelope(line: &str) -> Option<Envelope> {
-    let Ok(serde_json::Value::Object(mut env)) = serde_json::from_str::<serde_json::Value>(line)
-    else {
-        return None;
-    };
-    let level_word = env.get("level").and_then(|l| l.as_str())?;
-    // tracing-subscriber spells the level in capitals; `warning` is
-    // what a Python step's logging module writes.
-    let level = match level_word.to_ascii_lowercase().as_str() {
-        "warning" => LogLevel::Warn,
-        word => LogLevel::parse(word).unwrap_or(LogLevel::Info),
-    };
-    let string_at = |key: &str| env.get(key).and_then(|v| v.as_str()).map(str::to_string);
-    let ts = string_at("timestamp");
-    let target = string_at("target");
-    // The name when the subscriber recorded one ("tokio-runtime-worker",
-    // "run-store"), else the id ("ThreadId(7)").
-    let thread = string_at("threadName").or_else(|| string_at("threadId"));
-    let mut fields = match env.remove("fields") {
-        Some(serde_json::Value::Object(f)) => f,
-        _ => serde_json::Map::new(),
-    };
-    // `message` is the ordinary case; `event` is what the providers use
-    // for their structured "this happened" records, which have no prose
-    // at all — the event name is the sentence.
-    let msg = ["message", "event"]
-        .iter()
-        .find_map(|k| {
-            fields
-                .remove(*k)
-                .and_then(|v| v.as_str().map(str::to_string))
-        })
-        .unwrap_or_else(|| line.to_string());
-    // A line bridged from the `log` crate carries `log.file`,
-    // `log.line`, `log.module_path` and `log.target` beside the
-    // envelope's own `filename`, `line_number` and `target`.
-    fields.retain(|k, _| !k.starts_with("log."));
-    for (k, v) in env {
-        if !ENVELOPE_LIFTED.contains(&k.as_str()) {
-            fields.entry(k).or_insert(v);
-        }
-    }
-    Some(Envelope {
-        level,
-        msg,
-        ts,
-        target,
-        thread,
-        fields: (!fields.is_empty()).then_some(fields),
-    })
 }
 
 /// What the runner does with one line of a step's stdout.
@@ -860,9 +756,9 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
-    use crate::graph::Graph;
     use crate::scheduler::Runner;
     use crate::step::{StepRun, StepSpec};
+    use crate::Graph;
     use datalib_config::Verb;
     use datalib_supervisor_store::run_state::RunState;
 
@@ -875,12 +771,12 @@ mod tests {
     }
 
     fn sh(script: &str) -> StepRun {
-        StepRun::Subprocess {
+        StepRun::Subprocess(datalib_step_graph::Command {
             argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
             env: BTreeMap::new(),
             params: None,
             network: datalib_config::Network::Any,
-        }
+        })
     }
 
     #[derive(Clone, Default)]
@@ -1569,7 +1465,7 @@ mod tests {
         let probe = |id: &str, params: Option<&str>| {
             StepSpec::new(
                 id,
-                StepRun::Subprocess {
+                StepRun::Subprocess(datalib_step_graph::Command {
                     argv: vec![
                         "/bin/sh".into(),
                         "-c".into(),
@@ -1581,7 +1477,7 @@ mod tests {
                     env: BTreeMap::new(),
                     params: params.map(str::to_string),
                     network: datalib_config::Network::Any,
-                },
+                }),
             )
         };
         let g = Graph::build(vec![
@@ -2100,7 +1996,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let spec = StepSpec::new(
             "env/out",
-            StepRun::Subprocess {
+            StepRun::Subprocess(datalib_step_graph::Command {
                 argv: vec![
                     "/bin/sh".into(),
                     "-c".into(),
@@ -2113,7 +2009,7 @@ mod tests {
                 env: [("OVERRIDE_ME".to_string(), "step".to_string())].into(),
                 params: None,
                 network: datalib_config::Network::Any,
-            },
+            }),
         );
         let g = Graph::build(vec![spec]).unwrap();
         let r = Runner::new(root.path()).child_env(
@@ -2180,7 +2076,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let spec = StepSpec::new(
             "env/out",
-            StepRun::Subprocess {
+            StepRun::Subprocess(datalib_step_graph::Command {
                 argv: vec![
                     "/bin/sh".into(),
                     "-c".into(),
@@ -2193,7 +2089,7 @@ mod tests {
                 env: BTreeMap::new(),
                 params: Some(serde_json::json!({ "backup": { "key_env_var": NAMED } }).to_string()),
                 network: datalib_config::Network::Any,
-            },
+            }),
         );
         let g = Graph::build(vec![spec]).unwrap();
         let rep = Runner::new(root.path()).run(&g).await.unwrap();
@@ -2210,16 +2106,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_variables_a_steps_params_name_are_found_at_any_depth() {
-        let params = r#"{"key_env_var":"A","backup":{"aep_env_var":"B","path":"~/x"},
-                         "list":[{"token_env_var":"C"}],"env_var_note":"not one"}"#;
-        let mut named = env_vars_named_in(params);
-        named.sort();
-        assert_eq!(named, ["A", "B", "C"]);
-        assert!(env_vars_named_in("not json").is_empty());
-    }
-
     /// macOS's allocator keeps freed large blocks unless told not to; with
     /// the cache on, a Claude Code first sync peaked at up to 2.9 GB where
     /// 0.4 GB was in use. A config may still turn it back on.
@@ -2231,7 +2117,7 @@ mod tests {
             let dir = id.to_string();
             StepSpec::new(
                 id,
-                StepRun::Subprocess {
+                StepRun::Subprocess(datalib_step_graph::Command {
                     argv: vec![
                         "/bin/sh".into(),
                         "-c".into(),
@@ -2240,7 +2126,7 @@ mod tests {
                     env,
                     params: None,
                     network: datalib_config::Network::Any,
-                },
+                }),
             )
         };
         let g = Graph::build(vec![
@@ -2275,7 +2161,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let spec = StepSpec::new(
             "held/render_markdown",
-            StepRun::Subprocess {
+            StepRun::Subprocess(datalib_step_graph::Command {
                 argv: vec![
                     bash.to_string_lossy().into_owned(),
                     "-c".into(),
@@ -2284,7 +2170,7 @@ mod tests {
                 env: BTreeMap::new(),
                 params: None,
                 network: datalib_config::Network::None,
-            },
+            }),
         );
         let g = Graph::build(vec![spec]).unwrap();
         let rep = Runner::new(root.path()).run(&g).await.unwrap();
@@ -2346,7 +2232,7 @@ mod tests {
         let step = |id: &str, network| {
             StepSpec::new(
                 id,
-                StepRun::Subprocess {
+                StepRun::Subprocess(datalib_step_graph::Command {
                     argv: vec![
                         "/bin/sh".into(),
                         "-c".into(),
@@ -2355,7 +2241,7 @@ mod tests {
                     env: BTreeMap::new(),
                     params: None,
                     network,
-                },
+                }),
             )
         };
         let g = Graph::build(vec![

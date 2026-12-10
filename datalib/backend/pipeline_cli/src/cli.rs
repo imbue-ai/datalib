@@ -1,7 +1,3 @@
-//! `datalib-pipeline`'s command line, here rather than in the binary so
-//! that another binary's help can quote a `datalib-pipeline` command and
-//! test that it parses.
-
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
@@ -134,6 +130,19 @@ pub enum Verb {
     Check {
         /// The data root, or its config.toml.
         root: PathBuf,
+        /// Check the config text on stdin, as the config of `root`, in
+        /// place of the file: what the app does before it saves an edit.
+        #[arg(long)]
+        stdin: bool,
+        /// Print one JSON object on stdout instead of text:
+        /// `{"config": [...], "params": [...]}`, the problems with the
+        /// config's entries and what each step's `--check` said.
+        #[arg(long)]
+        json: bool,
+        /// Put this directory first on each checked step's PATH, as
+        /// `sync --binary-dir` does.
+        #[arg(long, value_name = "DIR")]
+        binary_dir: Option<PathBuf>,
     },
     /// Sync these steps and everything downstream of them, and nothing
     /// else; every source when no step is named. A source step (one that

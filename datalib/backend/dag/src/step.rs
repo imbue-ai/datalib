@@ -10,168 +10,19 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::artifact::ArtifactPath;
+use datalib_step_graph::{ArtifactPath, Command};
+
 use crate::events::StepProgress;
 
-pub type StepId = String;
+pub use datalib_step_graph::StepId;
+
+/// A step as the runner runs it: a config's, or one of its tests' run in
+/// this process.
+pub type StepSpec = datalib_step_graph::StepSpec<StepRun>;
 
 /// The protocol's own closed sets and the `--collect` answer, which the
 /// runner reads off a step's command line and outcome as they are.
 pub use datalib_step_protocol::{FailureKind, StoreBytes, Verb};
-
-/// A step declaration.
-#[derive(Debug, Clone)]
-pub struct StepSpec {
-    /// Identity, and the tree this step writes: `<data_root>/<id>/`.
-    /// Unique across the config, which is what makes single-writer true
-    /// by construction.
-    pub id: StepId,
-    /// The ids of the steps this one reads. Every entry must name a
-    /// declared step; the loader refuses anything else.
-    pub inputs: Vec<ArtifactPath>,
-    /// Whether its `inputs` named anything as written. A pattern that
-    /// matches no step leaves `inputs` empty, and the step is still a
-    /// fan-in with nothing to read yet, not a source.
-    pub inputs_written: bool,
-    /// How to run it. In-process today; a spawned subprocess under the
-    /// same contract.
-    pub run: StepRun,
-    /// Optional author-declared version of the step's own behavior,
-    /// for steps whose output can change without their command line
-    /// changing — a renderer whose formatting was reworked, say. It
-    /// feeds the fingerprint, so bumping it re-runs the step once.
-    /// Most steps leave this `None`: `params` is already in the
-    /// fingerprint.
-    pub code_version: Option<String>,
-    /// The verbs its program takes, from the program's `[[programs]]`
-    /// entry (`docs/dev/step_protocol.md` § Verbs). Not in the
-    /// fingerprint: it says which verbs the runner may append to the
-    /// step's command, not what the step makes.
-    pub verbs: std::collections::BTreeSet<Verb>,
-    /// Whether a consumer may read this step's output *while it is still
-    /// being written* — P2 in
-    /// `datalib/backend/dag/README.md` § "What a sink owes its consumers".
-    ///
-    /// Default `false`, and deliberately so: most sinks cannot, and the
-    /// failure when they cannot is a consumer acting on a torn read rather
-    /// than anything that looks like an error. A step earns this by having
-    /// a sink that can hand out a stable view under a live writer — a
-    /// doltlite store does, an index rewritten in place does not.
-    ///
-    /// Not in `fingerprint_material`: it changes when a consumer may run,
-    /// never what this step produces, so flipping it should not re-run
-    /// anything.
-    pub streams_output: bool,
-    /// Whether this step reads its inputs at a pinned commit. One that does
-    /// not — it reads files off disk — must not overlap with a writer of
-    /// what it reads, in either order. Not in the fingerprint, for the same
-    /// reason as `streams_output`.
-    pub reads_pinned: bool,
-    /// Whether it starts only once nothing upstream of it is running or
-    /// about to (`start = "after_inputs_settle"`): it reads every streaming
-    /// producer as one that does not stream. Not in the fingerprint either.
-    pub waits_for_settled_inputs: bool,
-    /// The named locks it holds while it runs (`supervisor::locks`);
-    /// `None` for the default one its shape gives it. Not in the
-    /// fingerprint: it changes when the step may run, not what it makes.
-    pub locks: Option<Vec<(String, datalib_config::locks::Hold)>>,
-    /// The `[[groups]]` entry its id's first part names, when one does.
-    /// Labels what the step reports; the runner does nothing else with it.
-    pub group: Option<String>,
-}
-
-impl StepSpec {
-    /// Everything about this step except the *contents* of what it
-    /// reads, as the bytes its fingerprint is taken over: its id (which
-    /// is also the tree it writes), the command it runs and the params
-    /// it gets, its environment overrides, and the step ids it declares
-    /// as inputs — since editing an `inputs =` line changes what the
-    /// step is.
-    pub fn fingerprint_material(&self) -> String {
-        let mut m = String::new();
-        m.push_str(&self.id);
-        m.push('\u{1}');
-        for i in &self.inputs {
-            m.push_str(i.as_str());
-            m.push('\u{2}');
-        }
-        m.push('\u{1}');
-        m.push_str(self.code_version.as_deref().unwrap_or(""));
-        m.push('\u{1}');
-        match &self.run {
-            StepRun::InProcess(_) => m.push_str("in-process"),
-            StepRun::Subprocess {
-                argv, env, params, ..
-            } => {
-                for a in argv {
-                    m.push_str(a);
-                    m.push('\u{2}');
-                }
-                m.push('\u{1}');
-                m.push_str(params.as_deref().unwrap_or(""));
-                m.push('\u{1}');
-                for (k, v) in env {
-                    m.push_str(k);
-                    m.push('=');
-                    m.push_str(v);
-                    m.push('\u{2}');
-                }
-            }
-        }
-        m
-    }
-
-    pub fn new(id: impl Into<String>, run: StepRun) -> Self {
-        Self {
-            id: id.into(),
-            inputs: Vec::new(),
-            inputs_written: false,
-            run,
-            code_version: None,
-            verbs: std::collections::BTreeSet::new(),
-            streams_output: false,
-            reads_pinned: true,
-            waits_for_settled_inputs: false,
-            locks: None,
-            group: None,
-        }
-    }
-
-    /// Whether its real input is outside the graph (a download, an
-    /// import): it declared no inputs at all.
-    pub fn is_source(&self) -> bool {
-        self.inputs.is_empty() && !self.inputs_written
-    }
-
-    /// The one tree this step writes, which is its id. Panics only on
-    /// an id that never passed the loader's validation.
-    pub fn output(&self) -> ArtifactPath {
-        ArtifactPath::parse(&self.id).expect("step id is a valid artifact path")
-    }
-
-    pub fn code_version(mut self, v: impl Into<String>) -> Self {
-        self.code_version = Some(v.into());
-        self
-    }
-
-    /// Declare that this step's output can be read while it is being
-    /// written, so consumers may be dispatched on its checkpoints.
-    pub fn streams_output(mut self) -> Self {
-        self.streams_output = true;
-        self
-    }
-
-    /// Whether its program takes `verb`.
-    pub fn takes(&self, verb: Verb) -> bool {
-        self.verbs.contains(&verb)
-    }
-
-    pub fn input(mut self, id: &str) -> Self {
-        self.inputs
-            .push(ArtifactPath::parse(id).expect("input step id"));
-        self
-    }
-}
 
 pub type StepFuture = Pin<Box<dyn Future<Output = Result<StepOutcome, StepError>> + Send>>;
 pub type StepFn = Arc<dyn Fn(StepCtx) -> StepFuture + Send + Sync>;
@@ -181,17 +32,16 @@ pub type StepFn = Arc<dyn Fn(StepCtx) -> StepFuture + Send + Sync>;
 #[derive(Clone)]
 pub enum StepRun {
     InProcess(StepFn),
-    Subprocess {
-        argv: Vec<String>,
-        env: BTreeMap<String, String>,
-        /// The entry's `params` subtree as JSON. Handed to the child in
-        /// a file only its owner can read, never on argv: params carry
-        /// tokens and device ids, and argv is visible to every user on
-        /// the machine through `ps`.
-        params: Option<String>,
-        /// What its process may reach (`datalib_step_sandbox`).
-        network: datalib_config::Network,
-    },
+    Subprocess(Command),
+}
+
+impl datalib_step_graph::Run for StepRun {
+    fn fingerprint_material(&self, m: &mut String) {
+        match self {
+            StepRun::InProcess(_) => m.push_str("in-process"),
+            StepRun::Subprocess(command) => command.fingerprint_material(m),
+        }
+    }
 }
 
 impl StepRun {
@@ -208,7 +58,7 @@ impl std::fmt::Debug for StepRun {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             StepRun::InProcess(_) => f.write_str("InProcess(..)"),
-            StepRun::Subprocess { argv, .. } => write!(f, "Subprocess({argv:?})"),
+            StepRun::Subprocess(command) => write!(f, "Subprocess({:?})", command.argv),
         }
     }
 }

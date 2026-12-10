@@ -1,6 +1,6 @@
 //! The config's `[disk_space]` table: the free space the data root's disk
 //! must keep. The loop starts no step while it does not
-//! (`datalib_dag::disk_space`); the server shows the same line.
+//! (`datalib_disk_space`); the server shows the same line.
 
 use datalib_source_common::byte_size::{self, human_bytes};
 use serde::Deserialize;

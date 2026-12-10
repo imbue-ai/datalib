@@ -80,7 +80,7 @@ fn every_toml_block_in_the_docs_loads_and_plans_unless_it_is_a_fragment() {
                     std::fs::write(&path, &config).expect("write the block");
                     crate::config_examples_test::validate_config(&name, &path);
                     crate::config_examples_test::assert_current_shape(&name, &path);
-                    let check = datalib_dag::config_check::check_text(&config);
+                    let check = datalib_step_graph::config_check::check_text(&config);
                     let dropped: Vec<_> = check
                         .diagnostics
                         .iter()
@@ -206,7 +206,7 @@ fn every_datalib_step_and_datalib_dag_command_in_the_docs_parses() {
         // The binary adds `--version` at run time, with its stamped version.
         (
             "datalib-pipeline",
-            datalib_dag::cli::Cli::command().version("stamped"),
+            datalib_pipeline_cli::cli::Cli::command().version("stamped"),
         ),
     ] {
         let commands = datalib_agent_docs::commands_running(program);

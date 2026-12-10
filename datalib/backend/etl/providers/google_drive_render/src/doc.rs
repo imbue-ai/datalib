@@ -110,11 +110,11 @@ struct Cx<'a> {
     list: Vec<ListItem>,
 }
 
-struct ListItem {
-    level: u64,
-    ordered: bool,
-    list_id: String,
-    blocks: Vec<Block>,
+pub(crate) struct ListItem {
+    pub level: u64,
+    pub ordered: bool,
+    pub list_id: String,
+    pub blocks: Vec<Block>,
 }
 
 /// What one tab's elements need from the tab around them.
@@ -643,7 +643,7 @@ impl Cx<'_> {
 /// A run of list items as lists: an item holds the items after it that
 /// are nested deeper, and a new list starts where the list or its
 /// numbering changes.
-fn nest(items: &[ListItem]) -> Vec<Block> {
+pub(crate) fn nest(items: &[ListItem]) -> Vec<Block> {
     let mut out: Vec<Block> = Vec::new();
     let mut last_id: Option<&str> = None;
     let mut i = 0;
@@ -674,14 +674,14 @@ fn nest(items: &[ListItem]) -> Vec<Block> {
 
 /// A text run's content as a run's text: the paragraph's closing newline
 /// and Docs' code block marker gone, a soft line break (U+000B) a `\n`.
-fn text_of(content: &str) -> String {
+pub(crate) fn text_of(content: &str) -> String {
     content
         .replace(['\n', CODE_BLOCK_MARK], "")
         .replace('\u{b}', "\n")
 }
 
 /// The first key of `v` that is none of `known`.
-fn unknown_key<'v>(v: &'v Value, known: &[&str]) -> Option<&'v str> {
+pub(crate) fn unknown_key<'v>(v: &'v Value, known: &[&str]) -> Option<&'v str> {
     v.as_object()?
         .keys()
         .map(String::as_str)
@@ -763,23 +763,35 @@ fn code_line(el: &Value) -> Option<CodeLine> {
 
 /// How a text run is set, as far as markdown can say it.
 fn marks_of(run: &Value) -> Marks {
-    let ts = run.get("textStyle");
+    let has = |k: &str| {
+        run.get(k)
+            .and_then(Value::as_array)
+            .is_some_and(|a| !a.is_empty())
+    };
+    Marks {
+        inserted: has("suggestedInsertionIds"),
+        deleted: has("suggestedDeletionIds"),
+        ..style_marks(run.get("textStyle"))
+    }
+}
+
+/// A Docs `textStyle` or a Slides text run's `style` as marks. Slides
+/// names the font at `fontFamily` as well.
+pub(crate) fn style_marks(ts: Option<&Value>) -> Marks {
     let flag = |k: &str| {
         ts.and_then(|s| s.get(k))
             .and_then(Value::as_bool)
             .unwrap_or(false)
     };
     let family = ts
-        .and_then(|s| s.pointer("/weightedFontFamily/fontFamily"))
+        .and_then(|s| {
+            s.pointer("/weightedFontFamily/fontFamily")
+                .or_else(|| s.get("fontFamily"))
+        })
         .and_then(Value::as_str);
     let offset = ts
         .and_then(|s| s.get("baselineOffset"))
         .and_then(Value::as_str);
-    let has = |k: &str| {
-        run.get(k)
-            .and_then(Value::as_array)
-            .is_some_and(|a| !a.is_empty())
-    };
     Marks {
         bold: flag("bold"),
         italic: flag("italic"),
@@ -791,8 +803,7 @@ fn marks_of(run: &Value) -> Marks {
             .and_then(|s| s.pointer("/link/url"))
             .and_then(Value::as_str)
             .map(str::to_string),
-        inserted: has("suggestedInsertionIds"),
-        deleted: has("suggestedDeletionIds"),
+        ..Marks::default()
     }
 }
 

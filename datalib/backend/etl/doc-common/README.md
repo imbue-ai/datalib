@@ -1,7 +1,7 @@
 # doc-common — one model every document renders into
 
-A Google Doc and a Google Sheet each convert their own JSON into a list
-of [`Block`](src/lib.rs)s, and a Notion page its enhanced markdown; this
+A Google Doc, a Google Sheet and a Google Slides deck each convert their
+own JSON into a list of [`Block`](src/lib.rs)s, and a Notion page its enhanced markdown; this
 crate writes those blocks as the markdown a render store keeps and as
 the plain text search reads. A new source of documents (a Word or Excel
 file) converts into the same blocks and gets the same markdown without
@@ -10,7 +10,8 @@ writing a writer of its own.
 What each source still does itself:
 
 - reads its own format into blocks (`google_drive_render/src/doc.rs`,
-  `src/sheet.rs`, `notion_render/src/render/enhanced.rs`), deciding what
+  `src/sheet.rs`, `src/slide.rs`, `notion_render/src/render/enhanced.rs`),
+  deciding what
   of it markdown can show;
 - makes its `RenderedDocument`: its title, rows, comments and where it
   sits in the Library tree.
