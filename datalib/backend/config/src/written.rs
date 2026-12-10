@@ -3,7 +3,7 @@
 //! *file*, because the file is what a person edits, and a row that
 //! reads "Not loaded" is how a dropped entry gets fixed. So this reads
 //! leniently: an entry is listed if it is a table with an id, whatever
-//! else is wrong with it. `datalib_dag::config_check::check_text` says
+//! else is wrong with it. `datalib_step_graph::config_check::check_text` says
 //! whether it runs.
 
 use serde::Serialize;

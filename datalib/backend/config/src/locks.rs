@@ -1,6 +1,6 @@
 //! What a config says about locks: how a step holds one, and the two every
-//! config has without declaring them. The runner sizes them and does the
-//! accounting (`datalib_dag::supervisor::locks`).
+//! config has without declaring them. `datalib_step_graph::locks` sizes
+//! them, and the runner does the accounting.
 
 use serde::{Deserialize, Serialize};
 use strum::{EnumString, IntoStaticStr, VariantArray};

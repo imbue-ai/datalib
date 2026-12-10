@@ -3,7 +3,7 @@
 //! gateway spawns on demand. This crate reads the file and checks each
 //! entry; every program that reads or writes a config links it. Turning
 //! the steps into the graph the runner runs is the runner's
-//! (`datalib_dag::config_check`).
+//! (`datalib_step_graph::config_check`).
 //!
 //! `configs/dag_example.toml` is a complete commented example, and
 //! `docs/dev/step_protocol.md` is the contract a step command implements.
@@ -475,7 +475,7 @@ pub struct StepEntry {
     /// even though none of its inputs moved.
     pub code_version: Option<String>,
     /// The named locks it holds while it runs. `None` holds the default
-    /// its shape gives it (`datalib_dag::supervisor::locks::default_for`).
+    /// its shape gives it (`datalib_step_graph::locks::default_for`).
     pub locks: Option<StepLocks>,
     /// How it reads its inputs. `None` is [`Reads::Files`].
     pub reads: Option<Reads>,
@@ -663,7 +663,7 @@ pub fn parse(text: &str) -> Result<DagConfig> {
 
 /// Whether this text is TOML that could be a config at all — the file-level
 /// question only, with no opinion on whether the config is *valid*
-/// (`datalib_dag::config_check::check_text`'s job).
+/// (`datalib_step_graph::config_check::check_text`'s job).
 pub fn is_toml(text: &str) -> bool {
     !parse_graded(text)
         .1
@@ -1948,7 +1948,7 @@ fn v_str(v: &toml::Value) -> Option<String> {
 
 /// Parse config text, keeping every entry that loads; only a file-level
 /// problem leaves nothing to salvage. Builds no graph, so `inputs` are
-/// unresolved — `datalib_dag::config_check::check_text` is the whole
+/// unresolved — `datalib_step_graph::config_check::check_text` is the whole
 /// answer.
 pub fn parse_graded(text: &str) -> (DagConfig, Vec<Diagnostic>) {
     let e = entries_of(text);
