@@ -1,16 +1,21 @@
 <script setup lang="ts">
 // The search box in the toolbar: the search box of the search card on screen
 // (`search/searchCards.ts`). What is typed here is only a draft until Enter
-// runs it, in that card, as an address bar does in its tab. With no search card
-// on screen, Enter opens one; ⌘Enter (Ctrl+Enter elsewhere) always does. ⌘K puts
-// the caret here from anywhere in the app. The pull-down is the advanced panel.
+// runs it, in that card, as an address bar does in its tab. A card held to a
+// place of the Library shows the place at the start of the box, and Enter
+// searches it and everything under it; removing the place searches all your
+// data. With no search card on screen, Enter opens one; ⌘Enter (Ctrl+Enter
+// elsewhere) always opens a new tab. ⌘K puts the caret here from anywhere in
+// the app. The pull-down is the advanced panel.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 import { SEARCH } from "@/api";
 import "@/cards/chip.css";
 import { withToken } from "@/grid/query";
 import SearchField from "@/search/SearchField.vue";
-import { activeSearch, draftAfterMove } from "@/search/searchCards";
-import { searchFor, showCard, SEARCH_CARD } from "@/surface";
+import { searchSource } from "@/cards/cardSources";
+import { noteHow } from "@/cards/openHow";
+import { activeSearch, draftAfterMove, whatEnterDoes } from "@/search/searchCards";
+import { showCard, SEARCH_CARD } from "@/surface";
 import SearchPanel from "./SearchPanel.vue";
 
 const draft = ref("");
@@ -22,17 +27,39 @@ const panelOpen = ref(false);
 /// screen. A draft that differs was typed since.
 let shown = "";
 
-/// On a search card, its search changes. Anywhere else there is nothing to
-/// change, so a search opens a tab of its own, and the box with nothing in it
-/// shows the Search card.
-function run(q: string) {
+/// The person took the card's place out of the box, to search all their data.
+const placeDropped = ref(false);
+const place = computed(() => (placeDropped.value ? null : (activeSearch.value?.place ?? null)));
+
+/// On the search card asked for, its search changes; from a place's list, or
+/// with the place taken out, a search opens in its tab. With no card on screen
+/// a search opens a tab of its own, and the box with nothing in it shows the
+/// Search card.
+function run(q: string, newTab = false) {
   const card = activeSearch.value;
-  if (card) card.run(q);
-  else {
-    shown = draft.value;
-    if (q) searchFor(q);
-    else showCard(SEARCH_CARD);
+  const does = whatEnterDoes(card, !placeDropped.value, newTab);
+  if (does === "run") {
+    card!.run(q);
+    return;
   }
+  const source = q || does.within ? searchSource(q, does.within) : SEARCH_CARD;
+  if (card) {
+    noteHow(newTab ? "front" : "here");
+    card.open(source);
+  } else {
+    shown = draft.value;
+    showCard(source);
+  }
+}
+
+watch(
+  () => activeSearch.value?.id,
+  () => (placeDropped.value = false),
+);
+
+/// Backspace in an empty box takes the place out.
+function onBackspace() {
+  if (draft.value === "" && place.value) placeDropped.value = true;
 }
 
 watch(
@@ -74,8 +101,8 @@ function submit() {
 }
 
 function submitNew() {
-  const q = draft.value.trim();
-  if (q) searchFor(q);
+  run(draft.value.trim(), true);
+  letGo();
 }
 
 function apply(q: string) {
@@ -100,6 +127,7 @@ function escape() {
     return;
   }
   draft.value = activeSearch.value?.query.value ?? "";
+  placeDropped.value = false;
   letGo();
 }
 
@@ -139,6 +167,7 @@ const newTabKey = onMac ? "⌘Enter" : "Ctrl+Enter";
     :data-on-search-card="activeSearch !== null"
     @submit.prevent="submit"
     @keydown.esc="panelOpen = false"
+    @keydown.backspace="onBackspace"
   >
     <svg class="command-icon" viewBox="0 0 24 24" aria-hidden="true">
       <path
@@ -146,12 +175,27 @@ const newTabKey = onMac ? "⌘Enter" : "Ctrl+Enter";
         d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"
       />
     </svg>
+    <span v-if="place" class="command-place" data-testid="search-place">
+      <span class="command-place-name" :title="`Searches ${place.name} and everything under it`"
+        >in {{ place.name }}</span
+      >
+      <button
+        type="button"
+        class="command-place-drop"
+        :aria-label="`Search all your data, not only ${place.name}`"
+        title="Search all your data"
+        data-testid="search-place-drop"
+        @click="placeDropped = true"
+      >
+        ×
+      </button>
+    </span>
     <SearchField
       ref="input"
       v-model="draft"
       :base="SEARCH"
       label="Search your data"
-      placeholder="Search your data"
+      :placeholder="place ? `Search in ${place.name}` : 'Search your data'"
       testid="search-input"
       @submit="submit"
       @submit-new="submitNew"
@@ -216,6 +260,38 @@ const newTabKey = onMac ? "⌘Enter" : "Ctrl+Enter";
   flex: 0 0 auto;
   width: var(--datalib-icon-size);
   height: var(--datalib-icon-size);
+}
+.command-place {
+  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 3em;
+  max-width: 40%;
+  padding: 0 2px 0 6px;
+  font-size: var(--datalib-font-size-small);
+  color: var(--datalib-fg);
+  background: var(--datalib-hover);
+  border-radius: 4px;
+}
+.command-place-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.command-place-drop {
+  flex: none;
+  padding: 0 3px;
+  font: inherit;
+  color: var(--datalib-muted);
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.command-place-drop:hover {
+  color: var(--datalib-fg);
+  background: var(--datalib-border);
 }
 .command-box :deep(.search-field) {
   color: var(--datalib-fg);

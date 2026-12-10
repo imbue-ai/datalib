@@ -4,7 +4,9 @@
 // shown as a list with a preview or as a table. It opens on the view
 // picked last unless `view` names one. A search given a `name` keeps
 // it; one without names itself after the live query; no `q` opens on
-// `DEFAULT_QUERY`.
+// `DEFAULT_QUERY`. One given `within`, a place of the Library by its
+// `datalib:` name, searches that place and everything under it, and
+// `withinName` says what the place is called.
 //
 // `gridView({ url })` is the general-purpose grid: the table alone,
 // over one of the app's tables that page, sort and group the way the
@@ -20,6 +22,7 @@ import chipCss from "../chip.css?inline";
 // styles stop at the shadow boundary.
 import slickCss from "@slickgrid-universal/common/dist/styles/css/slickgrid-theme-default.css?inline";
 import { GRID_TABLES, listedTable } from "../tableUrls";
+import { nodeCardName } from "../library";
 import { vueCard } from "../vueCard";
 import type { CardRender } from "../types";
 
@@ -28,6 +31,8 @@ export type SearchOpts = {
   columns?: string[];
   name?: string;
   view?: SearchViewId;
+  within?: string;
+  withinName?: string;
 };
 
 export type GridOpts = {
@@ -41,6 +46,12 @@ export type GridOpts = {
 export const STYLES = { styleSources: [SearchList, slickCss, tableGridCss, chipCss] };
 
 export function searchView(opts?: SearchOpts): CardRender {
+  const within = opts?.within === undefined ? null : nodeCardName(opts.within);
+  if (opts?.within !== undefined && within === null) {
+    throw new Error(
+      'searchView holds a search to a place by its name: searchView({ q, within: "datalib:node/<uuid>", withinName: "bridge" })',
+    );
+  }
   return vueCard(
     GridCard,
     {
@@ -48,6 +59,9 @@ export function searchView(opts?: SearchOpts): CardRender {
       columns: opts?.columns,
       name: opts?.name,
       view: opts?.view,
+      place: within
+        ? { node: within, name: String(opts?.withinName ?? "Library"), listing: false }
+        : undefined,
     },
     STYLES,
   );

@@ -401,7 +401,7 @@ async function clickEverything(page: Page, context: BrowserContext): Promise<voi
   await body.getByText("Claim your holosuite upgrade").last().click();
   const refused = async () => {
     for (const p of context.pages()) {
-      if (await p.locator(".ct-card", { hasText: "does not parse" }).count()) return true;
+      if (await p.locator(".shadow-card-host", { hasText: "does not parse" }).count()) return true;
     }
     return false;
   };

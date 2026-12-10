@@ -31,7 +31,7 @@ const ctx = {
   setTitle: () => {},
   setHelp: () => {},
   bus: { publish: () => {}, subscribe: () => () => {} },
-  host: { openCards: () => [], hrefFor: () => "#", setState: () => {} },
+  host: { open: () => [], hrefFor: () => "#", setState: () => {} },
 } as unknown as CardCtx;
 
 afterEach(() => vi.unstubAllGlobals());

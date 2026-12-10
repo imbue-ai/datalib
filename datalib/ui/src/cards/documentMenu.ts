@@ -14,7 +14,6 @@ export type DocumentAbout = Pick<
 >;
 
 export type DocumentAction =
-  | "open-card"
   | "open-url"
   | "reveal"
   | "copy-path"
@@ -33,9 +32,6 @@ export type DocumentEntry = { id: DocumentAction; label: string; separator?: boo
 export type Outlink = { id: "open-url" | "reveal" | "copy-path"; label: string; target: string };
 
 export type Host = {
-  /** Shown beside a list rather than as a card of its own, so it can
-   *  be opened as one. */
-  preview: boolean;
   /** The desktop app's name for revealing a file; null in a browser,
    *  which cannot. */
   revealLabel: string | null;
@@ -75,7 +71,6 @@ export function outlinkOf(doc: DocumentAbout, host: Host): Outlink | null {
 
 export function documentMenu(doc: DocumentAbout, host: Host): DocumentEntry[] {
   const out: DocumentEntry[] = [];
-  if (host.preview) out.push({ id: "open-card", label: "Open as card" });
   const link = outlinkOf(doc, host);
   if (link) out.push({ id: link.id, label: link.label });
   if (doc.source_ref)

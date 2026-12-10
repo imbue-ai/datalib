@@ -43,7 +43,7 @@ function onDblClick(ev: MouseEvent) {
   const chip = el ? chipOf(el) : null;
   if (!chip) return;
   ev.preventDefault();
-  void runChipAction("open", chip, { openCard: (s) => props.ctx.host.openCards(s) });
+  void runChipAction("open", chip, { openCard: (s) => props.ctx.host.open(s) });
 }
 </script>
 

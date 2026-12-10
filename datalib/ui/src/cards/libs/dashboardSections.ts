@@ -1,7 +1,7 @@
-// The Dashboard's sections, each a card of its own, which the Dashboard
-// composite (views/composites.ts) lays out as a Page: the sync bar, what
-// needs the person, the library's size, each source's state, and the
-// newest documents. They share one look (dashboardCard.css) and one way
+// The Dashboard, and its sections, each a card of its own that the
+// Dashboard stacks one above the other: the sync bar, what needs the
+// person, the library's size, each source's state, and the newest
+// documents. They share one look (dashboardCard.css) and one way
 // of loading (useDashboard.ts).
 import type { Component } from "vue";
 import DashboardSection from "../DashboardSection.ce.vue";
@@ -50,4 +50,45 @@ export function sourcesOverviewView(): CardRender {
 
 export function latestActivityView(): CardRender {
   return section(DashboardActivity, BUILTIN_META.latestActivityView.title, { recent: true });
+}
+
+const SECTIONS = {
+  syncStatusView,
+  needsYouView,
+  libraryView,
+  sourcesOverviewView,
+  latestActivityView,
+};
+
+const PAGE_CSS = `
+:host { display: block; height: 100%; position: relative; }
+.dashboard { position: absolute; inset: 0; overflow: auto; }
+`;
+
+/// The sections one above the other, each as tall as what it holds
+/// (vueCard's `data-natural`), in a page that scrolls.
+export function dashboardView(): CardRender {
+  return (root, ctx) => {
+    ctx.setTitle(BUILTIN_META.dashboardView.title);
+    const style = document.createElement("style");
+    style.textContent = PAGE_CSS;
+    const page = document.createElement("div");
+    page.className = "dashboard";
+    root.append(style, page);
+    const teardowns = Object.entries(SECTIONS).map(([type, make]) => {
+      const host = document.createElement("div");
+      host.dataset.natural = "";
+      page.appendChild(host);
+      return make()(host.attachShadow({ mode: "open" }), {
+        ...ctx,
+        cardId: `${ctx.cardId}:${type}`,
+        cardType: type,
+        initialState: "",
+        setTitle: () => {},
+        setHelp: () => {},
+        host: { ...ctx.host, setState: () => {}, setSource: () => {} },
+      });
+    });
+    return () => teardowns.forEach((down) => down());
+  };
 }

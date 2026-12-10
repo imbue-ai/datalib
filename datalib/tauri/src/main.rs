@@ -51,6 +51,7 @@ struct PageZoom(Mutex<f64>);
 const ZOOM_IN: &str = "zoom-in";
 const ZOOM_OUT: &str = "zoom-out";
 const ZOOM_ACTUAL: &str = "zoom-actual";
+const CLOSE_WINDOW: &str = "close-window";
 
 fn page_zoom(app: &AppHandle) -> f64 {
     *app.state::<PageZoom>().0.lock().unwrap()
@@ -83,9 +84,15 @@ fn change_zoom(app: &AppHandle, step: impl Fn(f64) -> f64) {
 /// The app's menu: the platform's default, with Zoom In, Zoom Out and
 /// Actual Size at the top of its View menu (one is added where the
 /// default has none). Zoom In is ⌘=, the key ⌘+ is typed with, as in a
-/// browser.
+/// browser. Close Window is ⇧⌘W, as in a browser, so ⌘W reaches the page,
+/// which closes the tab it shows.
 fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::default(app)?;
+    for item in menu.items()? {
+        if let MenuItemKind::Submenu(sub) = item {
+            close_window_on_shift(app, &sub)?;
+        }
+    }
     let zoom_in = MenuItem::with_id(app, ZOOM_IN, "Zoom In", true, Some("CmdOrCtrl+="))?;
     let zoom_out = MenuItem::with_id(app, ZOOM_OUT, "Zoom Out", true, Some("CmdOrCtrl+-"))?;
     let actual = MenuItem::with_id(app, ZOOM_ACTUAL, "Actual Size", true, Some("CmdOrCtrl+0"))?;
@@ -104,6 +111,33 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         )?)?,
     }
     Ok(menu)
+}
+
+/// Puts a Close Window on ⇧⌘W where `sub` has the platform's, on ⌘W.
+fn close_window_on_shift(app: &AppHandle, sub: &Submenu<Wry>) -> tauri::Result<()> {
+    for (at, item) in sub.items()?.into_iter().enumerate() {
+        if let MenuItemKind::Predefined(close) = &item {
+            if close.text()? == "Close Window" {
+                sub.remove(close)?;
+                let ours = MenuItem::with_id(
+                    app,
+                    CLOSE_WINDOW,
+                    "Close Window",
+                    true,
+                    Some("CmdOrCtrl+Shift+W"),
+                )?;
+                sub.insert(&ours, at)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn close_focused_window(app: &AppHandle) {
+    let windows = app.webview_windows();
+    if let Some(window) = windows.values().find(|w| w.is_focused().unwrap_or(false)) {
+        let _ = window.close();
+    }
 }
 
 #[tauri::command]
@@ -1049,6 +1083,7 @@ fn main() {
             ZOOM_IN => change_zoom(app, zoom::zoom_in),
             ZOOM_OUT => change_zoom(app, zoom::zoom_out),
             ZOOM_ACTUAL => change_zoom(app, |_| zoom::ACTUAL),
+            CLOSE_WINDOW => close_focused_window(app),
             _ => {}
         })
         .setup(|app| {

@@ -147,7 +147,7 @@ export function menuTarget(row: ActionRow, editBlocked: string | null): MenuTarg
 
 export type RowActionHost<R extends ActionRow> = {
   api: Api;
-  host: Pick<HostCommands, "openCards">;
+  host: Pick<HostCommands, "open">;
   /// Every row the card holds, for a group's steps and its status child.
   rows: () => R[];
   /// The run in flight, or the one that finished last.
@@ -221,7 +221,7 @@ export function rowActions<R extends ActionRow>(h: RowActionHost<R>) {
       // status is the outcome of a run — the hover on Failed or Stopped
       // promises exactly that.
       const jumpToEnd = !run.live && !runId && ["failed", "stopped"].includes(row.status.key);
-      h.host.openCards(logSource({ run: run.runId, step: row.id, jumpToEnd }));
+      h.host.open(logSource({ run: run.runId, step: row.id, jumpToEnd }));
     } catch (e) {
       pushToast((e as Error).message);
     }
@@ -238,7 +238,7 @@ export function rowActions<R extends ActionRow>(h: RowActionHost<R>) {
       sourceId === "unified_grid_and_search_index"
         ? "Problems: the index"
         : `Problems: ${source?.name.label ?? sourceId}`;
-    h.host.openCards(problemsSource(problemsUrl, row.problems_query, name));
+    h.host.open(problemsSource(problemsUrl, row.problems_query, name));
   }
 
   /// Rows' commit history, as a card beside this one. On one source it is
@@ -250,7 +250,7 @@ export function rowActions<R extends ActionRow>(h: RowActionHost<R>) {
       targets.length === 1 && notComparableReason(menuTarget(first, null)) === null
         ? first.id
         : null;
-    h.host.openCards(
+    h.host.open(
       historySource({
         trees: targets.map((r) => r.id),
         title: targets.map((r) => r.name.label).join(", "),
@@ -265,9 +265,7 @@ export function rowActions<R extends ActionRow>(h: RowActionHost<R>) {
   function openDashboard(row: R) {
     const group = row.kind === "group" ? row.id : row.group;
     if (!group) return;
-    h.host.openCards(
-      syncDashboardSource({ group, step: row.kind === "step" ? row.id : undefined }),
-    );
+    h.host.open(syncDashboardSource({ group, step: row.kind === "step" ? row.id : undefined }));
   }
 
   /// Leave for this row's data: one card, the grid, already filtered to
@@ -283,7 +281,7 @@ export function rowActions<R extends ActionRow>(h: RowActionHost<R>) {
       );
       return;
     }
-    if (row.browseSource) h.host.openCards(row.browseSource);
+    if (row.browseSource) h.host.open(row.browseSource);
   }
 
   /// Show a path where it lives, and say so when that fails rather than
@@ -509,7 +507,7 @@ export function rowActions<R extends ActionRow>(h: RowActionHost<R>) {
       case "rename":
       case "remove":
         askSources({ action, kind: first.kind, id: first.id });
-        h.host.openCards(SOURCES_CARD);
+        h.host.open(SOURCES_CARD);
         return true;
     }
   }

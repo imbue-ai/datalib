@@ -63,9 +63,10 @@ and `description` are drawn after it, quieter. `viewState` is
 three lists of node ids. `select` fires as the selection moves;
 `open`, with the node, on a double-click or Enter; and `menu`, with the
 node and where to draw a menu (`x`, `y`), on a right-click or the
-keyboard's menu key, the browser's own menu held back. `open` and `menu`
+keyboard's menu key, the browser's own menu held back. All three
 carry the browser's `event` too (none for Enter), so a page can tell
-which part of a row was clicked. The element sizes itself to its box,
+which part of a row was clicked, and a `select` with no `event` is the
+tree's own: a restored state, or `select(node)`. The element sizes itself to its box,
 so give it one.
 
 `refresh(node)` reads `node`'s children again, and every open level
@@ -197,3 +198,5 @@ test, then whatever in `src/vs-tree.js` leaned on it.
 - `view_state_round_trips` — the open nodes, the selection and the
   scroll position read from one mount come back on the next, which asks
   once for the top level and once for each open node.
+- `only_a_person_selecting_carries_an_event` — a click's `select`
+  carries the click; the one a restored state fires carries none.

@@ -1,32 +1,18 @@
 <script setup lang="ts">
-// Routed view for the card surface: the containers layout, and the
-// status bar along the bottom — the data root and its size, the log,
-// then the clock, the density and the edit toggle flush right.
-import { onBeforeUnmount, onMounted, useTemplateRef } from "vue";
-import ContainersView from "@/views/ContainersView.vue";
+// Routed view for the app: the browser, and the status bar along the
+// bottom — the data root and its size, the log, then the clock and the
+// density flush right.
+import BrowserView from "@/views/BrowserView.vue";
 import RootStorageBar from "@/components/RootStorageBar.vue";
 import TimeViewClock from "@/components/TimeViewClock.vue";
-import { editMode } from "@/editMode";
 import { density, larger, smaller } from "@/density";
 import { MAX_STEP, MIN_STEP, STEP, STEPS, onScale, stepIndex } from "@/densityScale";
-import { LOG_CARD, registerSurface, type SurfaceCommands } from "@/surface";
-
-// The toolbar's commands go to the layout.
-const containers = useTemplateRef<SurfaceCommands>("containers");
-onMounted(() => {
-  registerSurface({
-    addCard: () => containers.value?.addCard(),
-    showCard: (source) => containers.value?.showCard(source),
-  });
-});
-onBeforeUnmount(() => {
-  registerSurface(null);
-});
+import { LOG_CARD, showCard } from "@/surface";
 </script>
 
 <template>
   <div class="cards-root">
-    <ContainersView ref="containers" />
+    <BrowserView />
     <div class="cards-statusbar">
       <RootStorageBar />
       <!-- What the system is doing belongs down here with the data
@@ -35,7 +21,7 @@ onBeforeUnmount(() => {
       <button
         class="cards-logs"
         title="the run log: every line the runner, the steps and the server wrote"
-        @click="containers?.showCard(LOG_CARD)"
+        @click="showCard(LOG_CARD)"
       >
         Logs
       </button>
@@ -79,19 +65,6 @@ onBeforeUnmount(() => {
           </svg>
         </button>
       </div>
-      <button
-        class="cards-edit-toggle"
-        :class="{ 'is-active': editMode }"
-        :aria-pressed="editMode"
-        aria-label="Edit"
-        title="edit mode: show and edit each card's source, and every container, solidified ones included"
-        @click="editMode = !editMode"
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M4 20h4L19 9l-4-4L4 16z" />
-          <path d="M13.5 6.5l4 4" />
-        </svg>
-      </button>
     </div>
   </div>
 </template>
@@ -119,8 +92,7 @@ onBeforeUnmount(() => {
   color: var(--datalib-muted);
   font-size: var(--datalib-font-size-small);
 }
-.cards-logs,
-.cards-edit-toggle {
+.cards-logs {
   flex: 0 0 auto;
   height: calc(var(--datalib-control-h) - 6px);
   border: 1px solid var(--datalib-border);
@@ -131,27 +103,8 @@ onBeforeUnmount(() => {
   font: inherit;
   padding: 0 8px;
 }
-.cards-logs:hover,
-.cards-edit-toggle:hover {
+.cards-logs:hover {
   background: var(--datalib-hover);
-}
-.cards-edit-toggle {
-  display: flex;
-  align-items: center;
-}
-.cards-edit-toggle svg {
-  width: var(--datalib-icon-size);
-  height: var(--datalib-icon-size);
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.cards-edit-toggle.is-active {
-  background: var(--datalib-accent);
-  border-color: var(--datalib-accent);
-  color: var(--datalib-on-accent);
 }
 /* The clock and the toggles sit flush right as a cluster — the first
    one carries the auto margin. */

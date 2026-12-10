@@ -86,6 +86,7 @@ function freshCard() {
 const opened = [];
 const menus = [];
 const drops = [];
+const selects = [];
 
 // Drops are taken only on a folder, and say what came: this tree's rows
 // by id, or what a drag from elsewhere carried as text.
@@ -103,9 +104,13 @@ function mountElement(viewState, draw, dragging) {
   opened.length = 0;
   menus.length = 0;
   drops.length = 0;
+  selects.length = 0;
   const tree = document.createElement('vs-tree');
   if (dragging) tree.dragAndDrop = folderDrops;
   tree.addEventListener('open', (e) => opened.push(e.detail.node.id));
+  tree.addEventListener('select', (e) =>
+    selects.push({ ids: e.detail.nodes.map((n) => n.id), event: e.detail.event?.type ?? null }),
+  );
   tree.addEventListener('menu', (e) => menus.push({ id: e.detail.node.id, x: e.detail.x, y: e.detail.y }));
   if (draw) {
     tree.extraCss = draw.css;
@@ -159,6 +164,7 @@ window.harness = {
   opened,
   menus,
   drops,
+  selects,
   pageErrors,
   find: (id) => {
     const walk = (list) => {

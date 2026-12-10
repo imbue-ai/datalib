@@ -165,11 +165,11 @@ async function create() {
 }
 
 function openPerson(row: ContactRow) {
-  props.ctx.host.openCards(personSource(contactSubject(row.key), { seenIn: null }));
+  props.ctx.host.open(personSource(contactSubject(row.key), { seenIn: null }));
 }
 
 function everythingWith(row: ContactRow) {
-  props.ctx.host.openCards(searchSource(filterToken("with", `${CONTACT}${row.key}`, false)));
+  props.ctx.host.open(searchSource(filterToken("with", `${CONTACT}${row.key}`, false)));
 }
 
 async function merge(into: ContactRow, from: ContactRow[]) {
@@ -343,7 +343,7 @@ onBeforeUnmount(() => {
           :menu="(anchor, targets) => menu(anchor, targets)"
           @ready="(api) => (grid = api)"
           @cellDoubleClick="(row) => openPerson(row)"
-          @openCard="(source) => props.ctx.host.openCards(source)"
+          @openCard="(source) => props.ctx.host.open(source)"
         />
       </div>
     </template>

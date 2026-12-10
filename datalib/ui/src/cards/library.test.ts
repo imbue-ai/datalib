@@ -6,11 +6,9 @@ import { parseCardSource } from "./cardCall";
 import {
   contactSubject,
   contactsSource,
-  libraryReveal,
-  librarySource,
+  nodeSource,
   personSource,
-  revealSource,
-  sameCard,
+  searchSource,
   sourceSource,
   timeSeriesSource,
 } from "./cardSources";
@@ -20,20 +18,20 @@ import {
   HOME,
   dropOn,
   nodeCardName,
-  isRootName,
   isTreeName,
-  libraryCardProps,
   linkTargetOf,
   nameOf,
   nodeCardProps,
   nodeOpts,
   paneSource,
-  pinOf,
   scopeOf,
   shownAt,
+  underOf,
+  withinOf,
   treeActionOf,
   treeChip,
   treeMenu,
+  treeNameOf,
   treeNode,
 } from "./library";
 
@@ -170,8 +168,6 @@ describe("what a node shows beside the tree", () => {
     expect(opens(step)).toBe(sourceSource({ group: "slack", step: "slack/ingest", tab: "sync" }));
   });
 
-  /** Manage, and Manage › Sources, show the Sources table, so a pin of
-   *  Manage opens on it. */
   it("opens Manage's entries as the Sources table, its packages and the config", () => {
     const at = (key: keyof typeof LIBRARY_AREAS) => paneSource({ node: LIBRARY_AREAS[key] });
     expect(at("manage")).toBe(SOURCES_CARD);
@@ -230,6 +226,18 @@ describe("what a node shows beside the tree", () => {
     expect(scopeOf(node(PLACE))).toBe(`at:${PLACE}`);
     expect(scopeOf("datalib:group/slack")).toBe("source:slack");
   });
+
+  it("searches from a place everything under it, however deep", () => {
+    expect(underOf(node(PLACE))).toBe(`datalib_node_id:${PLACE}`);
+    expect(underOf("datalib:group/slack")).toBe("source:slack");
+  });
+
+  it("reads the place a search is held to, and only a name", () => {
+    expect(withinOf(searchSource("warp", { node: node(PLACE), name: "bridge" }))).toBe(node(PLACE));
+    expect(withinOf(searchSource("warp"))).toBeNull();
+    expect(withinOf('searchView({ q: "warp", within: "at:x" })')).toBeNull();
+    expect(withinOf(nodeSource({ node: node(PLACE) }))).toBeNull();
+  });
 });
 
 describe("a node card's arguments", () => {
@@ -286,49 +294,15 @@ describe("Home", () => {
     ).toBe("mailto:riker@enterprise.org");
   });
 
-  it("adds Home's entries and a pin to a row's menu", () => {
+  it("adds Home's entries to a row's menu", () => {
     const ids = (n: typeof home) => treeMenu(n).map((e) => treeActionOf(e.id));
-    expect(ids(home)).toEqual(["new-folder", "pin"]);
-    expect(ids(folder)).toEqual(["new-folder", "rename", "remove", "pin"]);
-    expect(ids(link)).toEqual(["rename", "remove", "pin"]);
-    expect(ids(source)).toEqual(["add-to-home", "pin"]);
-    expect(ids(step), "a step has no tree under it").toEqual(["add-to-home"]);
-    expect(ids(manage)).toEqual(["add-to-home", "pin"]);
+    expect(ids(home), "a folder opens nothing").toEqual(["new-folder"]);
+    expect(ids(folder)).toEqual(["new-folder", "rename", "remove"]);
+    expect(ids(link)).toEqual(["rename", "remove"]);
+    expect(ids(source)).toEqual(["add-to-home"]);
+    expect(ids(step)).toEqual(["add-to-home"]);
+    expect(ids(manage)).toEqual(["add-to-home"]);
     expect(treeActionOf("open")).toBeNull();
-  });
-});
-
-describe("a pinned node", () => {
-  /** A Library card is rooted at a source, an applet or a node, by name,
-   *  and refuses anything else: what it is given goes into a request. */
-  it("roots the tree at a source, an applet or a node, by name", () => {
-    expect(isRootName("datalib:group/slack")).toBe(true);
-    expect(isRootName(CONTACTS_APPLET)).toBe(true);
-    expect(isRootName(LIBRARY_AREAS.manage)).toBe(true);
-    expect(isRootName("datalib:step/slack/ingest")).toBe(false);
-    expect(isRootName("manage:")).toBe(false);
-    expect(libraryCardProps(undefined)).toEqual({ root: null, name: null, reveal: null });
-    expect(libraryCardProps({ root: "datalib:group/slack", name: "Slack" })).toEqual({
-      root: "datalib:group/slack",
-      name: "Slack",
-      reveal: null,
-    });
-    expect(() => libraryCardProps({ root: "../config.toml" })).toThrow(/libraryTreeView/);
-  });
-
-  /** A pin is the Library rooted at the node, called what it is called;
-   *  a link's pin roots it at what the link names. */
-  it("pins the tree under a node", () => {
-    const pin = pinOf(manage)!;
-    expect(pin.name).toBe("Manage");
-    expect(parseCardSource(pin.source)).toMatchObject({
-      name: "libraryTreeView",
-      args: [{ root: LIBRARY_AREAS.manage, name: "Manage" }],
-    });
-    expect(parseCardSource(pinOf(link)!.source)).toMatchObject({
-      args: [{ root: node(PLACE) }],
-    });
-    expect(pinOf(step)).toBeNull();
   });
 });
 
@@ -355,18 +329,23 @@ describe("a thing's canonical location", () => {
     ]) {
       expect(isTreeName(name), name).toBe(false);
     }
-    expect(libraryCardProps({ reveal: "datalib:group/slack" }).reveal).toBe("datalib:group/slack");
-    expect(() => libraryCardProps({ reveal: "../x" })).toThrow(/reveal/);
   });
+});
 
-  /** The whole Library is one card per window, so a request to show
-   *  something lands on the one already open; a rooted one is not it. */
-  it("shows it in the one whole Library", () => {
-    const reveal = revealSource("datalib:group/slack");
-    expect(sameCard(reveal)).toEqual({ key: "library", anywhere: true });
-    expect(sameCard(librarySource())).toEqual({ key: "library", anywhere: true });
-    expect(sameCard(librarySource({ root: "datalib:group/slack" })).anywhere).toBe(false);
-    expect(libraryReveal(reveal)).toBe("datalib:group/slack");
-    expect(libraryReveal(librarySource())).toBeNull();
+describe("the tree name of a card", () => {
+  /** The breadcrumbs above the view, and the list column beside it, come
+   *  from where the tree says the view's card lives. */
+  it("names what a card shows, and nothing for a card of no one thing", () => {
+    expect(treeNameOf(`documentView("${PLACE}", null)`)).toBe(node(PLACE));
+    expect(treeNameOf(`nodeView({"node":"${node(PLACE)}"})`)).toBe(node(PLACE));
+    expect(treeNameOf(sourceSource({ group: "slack" }))).toBe("datalib:group/slack");
+    expect(treeNameOf(sourceSource({ group: "slack", step: "slack/ingest" }))).toBe(
+      "datalib:step/slack/ingest",
+    );
+    expect(treeNameOf(personSource(contactSubject("riker")))).toBe("datalib:contact/riker");
+    expect(treeNameOf(SOURCES_CARD)).toBe(LIBRARY_AREAS["manage/sources"]);
+    expect(treeNameOf('searchView({"q":"warp"})')).toBeNull();
+    expect(treeNameOf("logView()")).toBeNull();
+    expect(treeNameOf("not a card")).toBeNull();
   });
 });

@@ -3,6 +3,8 @@
 // the one last used among those on screen. A layout can show two side by side,
 // so "the one showing" is not enough.
 import { computed, shallowRef, type Ref } from "vue";
+import type { Within } from "@/cards/cardSources";
+import type { Place } from "@/cards/library";
 
 export type SearchCard = {
   id: string;
@@ -10,8 +12,28 @@ export type SearchCard = {
   query: Ref<string>;
   /** The query as last run. */
   lastRun: Ref<string>;
+  /** The place of the Library the card is held to, which the box shows. */
+  place: Place | null;
   run(q: string): void;
+  /** Opens `source` from the card, in its tab. */
+  open(source: string): void;
 };
+
+/// What Enter in the box does: run the query in the card, when the card is
+/// already the search asked for (held to the same place, or to none, in this
+/// tab); otherwise open a search held to `within`. A place's list is never
+/// that search: it holds only what is directly in the place, and a search
+/// from it covers everything under it.
+export function whatEnterDoes(
+  card: Pick<SearchCard, "place"> | null,
+  keepPlace: boolean,
+  newTab: boolean,
+): "run" | { within: Within | null } {
+  const place = card?.place ?? null;
+  const within = place && keepPlace ? { node: place.node, name: place.name } : null;
+  const same = (within?.node ?? null) === (place?.node ?? null);
+  return card && !newTab && same && !place?.listing ? "run" : { within };
+}
 
 export type CardEntry = { card: SearchCard; shown: boolean; usedAt: number };
 

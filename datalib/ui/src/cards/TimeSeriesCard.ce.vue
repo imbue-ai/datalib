@@ -274,7 +274,7 @@ onBeforeUnmount(() => {
               :uri="uriFromEntity('group', g.source)"
               :shown="g.source"
               quiet
-              :open-card="(source) => props.ctx.host.openCards(source)"
+              :open-card="(source) => props.ctx.host.open(source)"
             />
             · {{ g.items.length + g.abouts.reduce((n, a) => n + a.items.length, 0) }}
           </h3>

@@ -1,5 +1,5 @@
 // What every card kind says about itself: a title and description for
-// the gallery, the icon the layouts draw beside its name, and whether
+// the gallery, the icon drawn beside its name, and whether
 // it is a developer tool. A builtin declares it here; a custom
 // component declares the same fields in its `<name>.json` (api.ts
 // `Meta`, where the last is spelled `dev_tool`). `cardMeta` answers for either,
@@ -14,15 +14,11 @@ export type CardMeta = {
   // A token cards/icons.ts resolves; null draws the default glyph.
   icon: string | null;
   // A tool for working on the library or on datalib itself — its logs,
-  // its config, its pipeline, its components — or a building block of
-  // a composite that is rarely wanted alone, such as a Dashboard
-  // section, rather than a view of the data. The gallery lists these
+  // its config, its pipeline, its components — or a section of the
+  // Dashboard, which is rarely wanted alone, rather than a view of the
+  // data. The gallery lists these
   // apart, under "Developer tools".
   devTool?: boolean;
-  // Draws its own title bar across its top, so the layout floats its
-  // buttons over that bar's right end instead of drawing a header of its
-  // own (views/ContainerNode.vue).
-  titleBar?: boolean;
 };
 
 type BuiltinMeta = CardMeta & {
@@ -125,7 +121,6 @@ export const BUILTIN_META: Record<keyof ViewLibs, BuiltinMeta> = {
     title: "Document",
     description: "One rendered document.",
     icon: "document",
-    titleBar: true,
   },
   galleryView: {
     title: "New card",
@@ -170,12 +165,12 @@ export const BUILTIN_META: Record<keyof ViewLibs, BuiltinMeta> = {
     icon: "chart",
     gallery: "timeSeriesView()",
   },
+  // Not in the gallery: it is the sidebar's.
   libraryTreeView: {
     title: "Library",
     description:
-      "Your library as a tree, like an editor's file panel: each source with its steps, accounts, labels, channels and folders; your applets; and Manage. What you pick is shown beside it.",
+      "Your library as a tree, like an editor's file panel: each source with its steps, accounts, labels, channels and folders; your applets; and Manage.",
     icon: "book",
-    gallery: "libraryTreeView()",
   },
   // Not in the gallery: it needs the node to show, which the Library opens.
   nodeView: {
@@ -192,6 +187,13 @@ export const BUILTIN_META: Record<keyof ViewLibs, BuiltinMeta> = {
     title: "Sync dashboard",
     description: "One source's card on its Sync tab: its steps, charts over the run, and its log.",
     icon: "dashboard",
+  },
+  dashboardView: {
+    title: "Dashboard",
+    description:
+      "What needs you, how big your library is, each source's state, and the newest documents.",
+    icon: "dashboard",
+    gallery: "dashboardView()",
   },
   syncStatusView: {
     title: "Dashboard: Sync",

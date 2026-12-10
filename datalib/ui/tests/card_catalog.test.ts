@@ -31,8 +31,8 @@ describe("the card catalog", () => {
     expect(views.map((e) => e.title)).toEqual([
       "Annotations",
       "Contacts",
+      "Dashboard",
       "Embedding map",
-      "Library",
       "Manage data sources",
       "Markdown Document",
       "Perseus corpus",

@@ -253,7 +253,7 @@ const everythingQuery = computed(() => {
   return mine ? everythingWith("", [mine]) : null;
 });
 function everything() {
-  if (everythingQuery.value) props.ctx.host.openCards(searchSource(everythingQuery.value));
+  if (everythingQuery.value) props.ctx.host.open(searchSource(everythingQuery.value));
 }
 
 // ── Chips ─────────────────────────────────────────────────────────────
@@ -320,7 +320,7 @@ function onClick(ev: MouseEvent) {
 /// this person's own again.
 const chipHost: ChipHost = {
   openCard: (source) => {
-    if (source !== personSource(written.value, { seenIn: null })) props.ctx.host.openCards(source);
+    if (source !== personSource(written.value, { seenIn: null })) props.ctx.host.open(source);
   },
 };
 
@@ -627,7 +627,7 @@ const add = () =>
     if (added.skipped.length) error.value = addedSummary(added);
   });
 function openContact(c: ContactSummary) {
-  props.ctx.host.openCards(personSource(contactSubject(c.contact_id), { seenIn: null }));
+  props.ctx.host.open(personSource(contactSubject(c.contact_id), { seenIn: null }));
 }
 
 const addForm = ref<HTMLElement | null>(null);
@@ -946,7 +946,7 @@ const headPhoto = computed(() => {
           :uri="sourceUri(s.sourceId)"
           :shown="s.sourceId"
           quiet
-          :open-card="(source) => props.ctx.host.openCards(source)"
+          :open-card="(source) => props.ctx.host.open(source)"
         />
         <span v-if="s.seenHere" class="person-badge">seen here</span>
         <span v-if="s.sameDigits.length" class="person-badge">same digits</span>

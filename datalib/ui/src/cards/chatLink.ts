@@ -4,15 +4,16 @@
 // copies.
 
 import { outsideLink } from "@/outsideLink";
+import { noteClick } from "./openHow";
 import { writeNode } from "@/uri";
 
 /**
- * A click the browser should keep: a modifier or a non-primary button
- * is how a person asks for a new tab or window, and the link's href
- * is what that tab shows.
+ * A click the browser should keep: a button other than the first. A
+ * modifier is the app's, which opens a tab of its own or a card beside
+ * the view (`openHow.ts`).
  */
 export function isBrowserClick(ev: MouseEvent): boolean {
-  return ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0;
+  return ev.button !== 0;
 }
 
 /** A link a click in a rendered body landed on: the href as written
@@ -30,6 +31,7 @@ export function linkFromClick(ev: MouseEvent): ClickedLink | null {
   if (!a) return null;
   const href = a.getAttribute("href") ?? "";
   if (href.startsWith("#")) return null;
+  noteClick(ev);
   return { href, resolved: a.href, browserClick: isBrowserClick(ev) };
 }
 
