@@ -52,9 +52,11 @@ pub enum HandleKind {
     /// (`linkedin.com/in/<slug>`), which every connection and message
     /// sender in an export carries.
     Linkedin,
-    /// A Google account by the name it shows: `name/<the name shown>`. A
-    /// comment on a Drive file names its author and nothing else, so two
-    /// people of one name are one handle until a contact tells them apart.
+    /// A Google account: `id/<digits>`, the account's id, one across every
+    /// Google product (Google Chat's `users/<id>`); or `name/<the name
+    /// shown>`, for a comment on a Drive file, which names its author and
+    /// nothing else, so two people of one name are one handle until a
+    /// contact tells them apart.
     Google,
     /// A GitHub account by its login.
     Github,
@@ -287,6 +289,14 @@ impl Handle {
         is_shown_name(&name).then(|| Self::of(HandleKind::Google, &format!("name/{name}")))
     }
 
+    /// A Google account by its id, the digits Google Chat writes after
+    /// `users/`.
+    pub fn google_id(id: &str) -> Option<Self> {
+        let id = id.trim();
+        let well_formed = (1..=30).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit());
+        well_formed.then(|| Self::of(HandleKind::Google, &format!("id/{id}")))
+    }
+
     /// A LinkedIn member by their profile slug, already percent-decoded:
     /// lowercased, as LinkedIn matches it. A slug holding a `/`, `?`,
     /// `#`, `%` or whitespace is a URL not yet taken apart, and refused.
@@ -349,6 +359,7 @@ impl Handle {
             HandleKind::Linkedin => Self::linkedin(value),
             HandleKind::Google => match value.split_once('/')? {
                 ("name", name) => Self::google_name(name),
+                ("id", id) => Self::google_id(id),
                 _ => None,
             },
             HandleKind::Github => Self::github(value),
@@ -1145,6 +1156,10 @@ mod tests {
                 "datalib:handle/google/name/Geordi%20La%20Forge",
             ),
             (
+                Handle::google_id("110000000000000001708").unwrap(),
+                "datalib:handle/google/id/110000000000000001708",
+            ),
+            (
                 Handle::linkedin("jürgen-müller-1a2b").unwrap(),
                 "https://www.linkedin.com/in/j%C3%BCrgen-m%C3%BCller-1a2b",
             ),
@@ -1295,6 +1310,26 @@ mod tests {
         }
         assert_eq!(Handle::parse("google:Q"), None);
         assert_eq!(Handle::parse("google:other/Q"), None);
+    }
+
+    /// A Google Chat member with no address, and a deleted account, had
+    /// no handle: no chip, no card, nothing `from:` could find.
+    #[test]
+    fn a_google_account_id_is_its_digits() {
+        let guinan = Handle::google_id(" 110000000000000001708 ").unwrap();
+        assert_eq!(guinan.as_str(), "google:id/110000000000000001708");
+        assert_eq!(
+            Handle::parse("google:id/110000000000000001708"),
+            Some(guinan.clone())
+        );
+        assert_eq!(
+            guinan.describe("Guinan"),
+            "Guinan (google:id/110000000000000001708)"
+        );
+        for bad in ["", "users/1708", "17o8", "1 708", &"1".repeat(31)] {
+            assert_eq!(Handle::google_id(bad), None, "{bad:?}");
+        }
+        assert_eq!(Handle::parse("google:id/ 1708"), None);
     }
 
     /// Every way an export or a browser writes one profile's address is

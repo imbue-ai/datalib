@@ -184,12 +184,13 @@ async fn each_space_is_a_document_and_declares_what_it_read() {
     assert!(bridge.problems.is_empty(), "{:?}", bridge.problems);
 
     // The deleted account's direct message reads, named as Google names
-    // the account and linked to nobody.
+    // the account and known by its id, the one handle it has.
     let dm = doc(&r, YAR_DM);
     let md = text(dm);
     assert!(md.contains("Security drill at 0800."), "{md}");
     assert!(md.contains("Deleted User"), "{md}");
     assert!(!md.contains("mailto:"), "{md}");
+    assert!(md.contains("datalib:handle/google/id/"), "{md}");
     let top = dm.rows.iter().find(|r| r.is_document).unwrap();
     assert_eq!(top.name.as_deref(), Some("Deleted User"));
 
@@ -201,8 +202,10 @@ async fn each_space_is_a_document_and_declares_what_it_read() {
         r.people,
         [
             vec!["Jean-Luc Picard".to_string()],
-            vec!["William Riker".into()]
-        ]
+            vec!["William Riker".into()],
+            vec!["Deleted User".into()]
+        ],
+        "a card for each member, and for the deleted account"
     );
 }
 

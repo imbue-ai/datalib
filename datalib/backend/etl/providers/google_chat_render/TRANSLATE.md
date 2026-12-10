@@ -38,7 +38,7 @@ Then:
 |---|---|
 | `*x*`, `_x_`, `~x~` | bold, italic, struck |
 | `` `x` ``, ```` ```x``` ```` | code |
-| `<users/{id}>` | a chip link naming the person, where their membership gives an address; `@Name` as text where it does not |
+| `<users/{id}>` | a chip link naming the person, by their address, else their account's id |
 | `<users/all>` | `@all` |
 | `<url\|label>`, `<url>` | a link; only a web or mail address becomes one |
 | markdown's own syntax: `#`, `[x](y)` someone typed, `\|` | as typed, escaped |
@@ -60,13 +60,22 @@ A message with no `formattedText` shows its `text` as typed.
 An author is their membership's name and address in this space, else
 in another space the store holds; else the name Google gave the sender,
 which for a deleted account is `Deleted User`, with no address. The
-handle is `email:<address>`. A person with no address has no handle.
+handle is `email:<address>`; a person with no address (a guest, an app,
+a deleted account) is known by their account's id, the number in
+`users/<number>`, as `google:id/<number>`.
 
-Every member with an address has a card, a `Contact` under the
-source's one `People`: the names and the address their memberships
-give. `People` and the cards are one render unit, `people`, which reads
-`members` whole (`contact_common::emit_directory`). No card is marked as
-the account: the store does not hold which account it is.
+Every person has a card, a `Contact` under the source's one `People`:
+
+- each member, with the names and the address their memberships give
+  and their account's id, so the two handles are one person;
+- each sender no membership names, such as a deleted account, with the
+  name Google gave them and their account's id.
+
+A card is keyed by the handle on the person's messages: the address
+where there is one, else the account's id. `People` and the cards are
+one render unit, `people`, which reads `members` and `users` whole
+(`contact_common::emit_directory`). No card is marked as the account:
+the store does not hold which account it is.
 
 A message's time is its `createTime`, which Google writes in UTC
 naming no clock (`Z`).

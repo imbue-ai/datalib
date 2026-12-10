@@ -112,7 +112,7 @@ number. What that costs:
 | `discord` | an account's id, the digits of a snowflake: one across every server | `Handle::discord` | `datalib:handle/discord/<id>` |
 | `signal_aci` | a Signal account id, a lowercase dashed UUID | `Handle::signal_aci` | `datalib:handle/signal_aci/<uuid>` |
 | `facebook` | `name/<the name shown>`, its whitespace collapsed; or `deleted/<conversation id>` | `Handle::facebook_name`, `Handle::facebook_deleted` | `datalib:handle/facebook/<value>`, percent-encoded but for its `/`s |
-| `google` | `name/<the name shown>`, its whitespace collapsed | `Handle::google_name` | `datalib:handle/google/<value>`, percent-encoded but for its `/`s |
+| `google` | `id/<digits>`, a Google account's id, one across Google (Google Chat's `users/<id>`); or `name/<the name shown>`, its whitespace collapsed | `Handle::google_id`, `Handle::google_name` | `datalib:handle/google/<value>`, percent-encoded but for its `/`s |
 | `linkedin` | the slug of a profile URL (`linkedin.com/in/<slug>`), percent-decoded and lowercased | `Handle::linkedin`, `Handle::linkedin_profile_url` (any `linkedin.com` host; a trailing `/`, query or fragment is dropped) | `https://www.linkedin.com/in/<slug>`, the profile itself |
 | `github` | a login, lowercased (an app's ends in `[bot]`) | `Handle::github` | `datalib:handle/github/<login>` |
 | `gitlab` | `<host>/<username>`, both lowercased: a self-hosted GitLab is a namespace of its own | `Handle::gitlab` | `datalib:handle/gitlab/<host>/<username>` |
@@ -129,7 +129,9 @@ gets a handle only in a Messenger conversation that lists it as its one
 deleted account: `facebook:deleted/<that conversation's id>`. The same
 deleted person in two conversations is two handles; several in one
 group are none. A `google:name/` handle is a name for the same reason: a
-comment on a Drive file names its author and nothing else.
+comment on a Drive file names its author and nothing else. Where a
+source has the account's id, as Google Chat does, the handle is
+`google:id/<digits>` instead, and two people of one name stay two.
 
 No handle holds a character that changes how it shows without showing
 itself: Unicode's format characters (`Cf`), such as a bidi control
@@ -237,7 +239,7 @@ What each source writes:
 | email | the From address | To, Cc and Bcc (the sender's copy) as recipients; an `@` or `+` mention, a `mailto:` link in the fresh part of an HTML body |
 | Slack | `slack:<team>/<user>` | a `<@U…>` mention in a body; each reaction's user; the profile's email, on the user's card under `People` |
 | Discord | `discord:<user id>`; a webhook's author has none | a `<@…>` mention in a body; the account's own reactions, since Discord names nobody else's; the profile's names and avatar, on the user's card under `People` |
-| Google Chat | the address of the sender's membership, in that space or another; a deleted account has none | each member's address and name, on their card under `People` |
+| Google Chat | the address of the sender's membership, in that space or another; else the account's id (`google:id/<number>`), for a guest, an app or a deleted account | a `<users/…>` mention, by the same; each member's address, name and account id together, and each sender no membership names (a deleted account) by name and account id, on their card under `People` |
 | WhatsApp | the sender's number, a linked id (`…@lid`) through `jid_map`, else the linked id itself (`whatsapp:<digits>`, labelled "WhatsApp user …" and its last four digits when nothing names it) | each reaction's sender |
 | Signal | the number, else the account id (ACI); a recipient known by PNI alone has none | a mention (a `mentionAci` body range), by number else ACI, written `@Name` in place of its `U+FFFC`; number and ACI together, on the recipient's card under `People`; one known by ACI alone reads as the dashed ACI. The ACI is read by its one path in the stored frame, and one that will not read is a problem on the recipient (`aci`, `CoercionFailed`), not a silent loss |
 | Messages | the number or Apple ID address | each tapback's |
@@ -1032,7 +1034,7 @@ chip in the UI is separate and always uses the latest answer.
 - a handle for a text thread known only by a number without its
   country code;
 - a handle that stopped working in some apps but not others;
-- mentions in Google Chat, WhatsApp and Messages (each marks them up,
+- mentions in WhatsApp and Messages (each marks them up,
   in a shape not yet checked on real data), in Facebook (a tag is
   `@[<id>:2048:<Name>]` in a post, not yet written as a handle) and in
   Beeper (no handle kind for its users);

@@ -267,11 +267,16 @@ function facebookHandle(value) {
   return null;
 }
 
-/** A Google account by the name it shows, `name/<name>` with its
- *  whitespace collapsed (`Handle::google_name`).
+/** A Google account by its id, `id/<digits>` (`Handle::google_id`), or
+ *  by the name it shows, `name/<name>` with its whitespace collapsed
+ *  (`Handle::google_name`).
  *  @param {string} value
  *  @returns {string | null} */
 function googleHandle(value) {
+  if (value.startsWith("id/")) {
+    const id = value.slice("id/".length).trim();
+    return /^\d{1,30}$/.test(id) ? `google:id/${id}` : null;
+  }
   if (!value.startsWith("name/")) return null;
   const name = collapseWhitespace(value.slice("name/".length));
   // eslint-disable-next-line no-control-regex

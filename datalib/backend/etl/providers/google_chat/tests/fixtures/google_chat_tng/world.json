@@ -18,7 +18,7 @@
    "type": "DM",
    "spaceThreadingState": "UNTHREADED_MESSAGES",
    "spaceHistoryState": "HISTORY_ON",
-   "lastActiveTime": "2369-04-03T14:09:00.123456Z",
+   "lastActiveTime": "2369-04-03T14:12:00.123456Z",
    "membershipCount": {
     "joinedDirectHumanUserCount": 0
    }
@@ -55,9 +55,9 @@
     "state": "JOINED",
     "member": {
      "name": "users/110000000000000001701",
+     "type": "HUMAN",
      "displayName": "Jean-Luc Picard",
      "email": "picard@enterprise.starfleet",
-     "type": "HUMAN",
      "domainId": "enterprise"
     },
     "createTime": "2369-04-01T08:00:00.123456Z",
@@ -68,9 +68,9 @@
     "state": "JOINED",
     "member": {
      "name": "users/110000000000000001702",
+     "type": "HUMAN",
      "displayName": "William Riker",
      "email": "riker@enterprise.starfleet",
-     "type": "HUMAN",
      "domainId": "enterprise"
     },
     "createTime": "2369-04-01T08:00:00.123456Z",
@@ -81,9 +81,9 @@
     "state": "JOINED",
     "member": {
      "name": "users/110000000000000001703",
+     "type": "HUMAN",
      "displayName": "Deanna Troi",
      "email": "troi@enterprise.starfleet",
-     "type": "HUMAN",
      "domainId": "enterprise"
     },
     "createTime": "2369-04-01T08:00:00.123456Z",
@@ -94,9 +94,9 @@
     "state": "JOINED",
     "member": {
      "name": "users/110000000000000001704",
+     "type": "HUMAN",
      "displayName": "Data",
      "email": "data@enterprise.starfleet",
-     "type": "HUMAN",
      "domainId": "enterprise"
     },
     "createTime": "2369-04-01T08:00:00.123456Z",
@@ -107,9 +107,9 @@
     "state": "JOINED",
     "member": {
      "name": "users/110000000000000001705",
+     "type": "HUMAN",
      "displayName": "Geordi La Forge",
      "email": "laforge@enterprise.starfleet",
-     "type": "HUMAN",
      "domainId": "enterprise"
     },
     "createTime": "2369-04-01T08:00:00.123456Z",
@@ -120,9 +120,9 @@
     "state": "JOINED",
     "member": {
      "name": "users/110000000000000001706",
+     "type": "HUMAN",
      "displayName": "Beverly Crusher",
      "email": "crusher@enterprise.starfleet",
-     "type": "HUMAN",
      "domainId": "enterprise"
     },
     "createTime": "2369-04-01T08:00:00.123456Z",
@@ -135,9 +135,9 @@
     "state": "JOINED",
     "member": {
      "name": "users/110000000000000001701",
+     "type": "HUMAN",
      "displayName": "Jean-Luc Picard",
      "email": "picard@enterprise.starfleet",
-     "type": "HUMAN",
      "domainId": "enterprise"
     },
     "createTime": "2369-04-01T08:00:00.123456Z",
@@ -148,9 +148,9 @@
     "state": "JOINED",
     "member": {
      "name": "users/110000000000000001703",
+     "type": "HUMAN",
      "displayName": "Deanna Troi",
      "email": "troi@enterprise.starfleet",
-     "type": "HUMAN",
      "domainId": "enterprise"
     },
     "createTime": "2369-04-01T08:00:00.123456Z",
@@ -161,10 +161,21 @@
     "state": "JOINED",
     "member": {
      "name": "users/110000000000000001706",
+     "type": "HUMAN",
      "displayName": "Beverly Crusher",
      "email": "crusher@enterprise.starfleet",
-     "type": "HUMAN",
      "domainId": "enterprise"
+    },
+    "createTime": "2369-04-01T08:00:00.123456Z",
+    "role": "ROLE_MEMBER"
+   },
+   {
+    "name": "spaces/AAAAGroup01/members/110000000000000001708",
+    "state": "JOINED",
+    "member": {
+     "name": "users/110000000000000001708",
+     "type": "HUMAN",
+     "displayName": "Guinan"
     },
     "createTime": "2369-04-01T08:00:00.123456Z",
     "role": "ROLE_MEMBER"
@@ -176,9 +187,9 @@
     "state": "JOINED",
     "member": {
      "name": "users/110000000000000001701",
+     "type": "HUMAN",
      "displayName": "Jean-Luc Picard",
      "email": "picard@enterprise.starfleet",
-     "type": "HUMAN",
      "domainId": "enterprise"
     },
     "createTime": "2369-04-01T08:00:00.123456Z",
@@ -189,9 +200,9 @@
     "state": "JOINED",
     "member": {
      "name": "users/110000000000000001702",
+     "type": "HUMAN",
      "displayName": "William Riker",
      "email": "riker@enterprise.starfleet",
-     "type": "HUMAN",
      "domainId": "enterprise"
     },
     "createTime": "2369-04-01T08:00:00.123456Z",
@@ -467,15 +478,30 @@
      "type": "HUMAN"
     },
     "createTime": "2369-04-03T14:00:00.123456Z",
-    "text": "Ten Forward at 1900? Guinan has a new vintage.",
-    "formattedText": "Ten Forward at 1900? Guinan has a new vintage.\n",
-    "argumentText": "Ten Forward at 1900? Guinan has a new vintage.",
+    "text": "Ten Forward at 1900? @Guinan has a new vintage.",
+    "formattedText": "Ten Forward at 1900? <users/110000000000000001708> has a new vintage.\n",
+    "argumentText": "Ten Forward at 1900? @Guinan has a new vintage.",
     "thread": {
      "name": "spaces/AAAAGroup01/threads/t1"
     },
     "space": {
      "name": "spaces/AAAAGroup01"
-    }
+    },
+    "annotations": [
+     {
+      "type": "USER_MENTION",
+      "startIndex": 21,
+      "length": 7,
+      "userMention": {
+       "user": {
+        "name": "users/110000000000000001708",
+        "displayName": "Guinan",
+        "type": "HUMAN"
+       },
+       "type": "MENTION"
+      }
+     }
+    ]
    },
    {
     "name": "spaces/AAAAGroup01/messages/m2.m2",
@@ -508,6 +534,24 @@
     "argumentText": "Count me in.",
     "thread": {
      "name": "spaces/AAAAGroup01/threads/t3"
+    },
+    "space": {
+     "name": "spaces/AAAAGroup01"
+    }
+   },
+   {
+    "name": "spaces/AAAAGroup01/messages/m4.m4",
+    "sender": {
+     "name": "users/110000000000000001708",
+     "displayName": "Guinan",
+     "type": "HUMAN"
+    },
+    "createTime": "2369-04-03T14:12:00.123456Z",
+    "text": "I will save you a table.",
+    "formattedText": "I will save you a table.\n",
+    "argumentText": "I will save you a table.",
+    "thread": {
+     "name": "spaces/AAAAGroup01/threads/t4"
     },
     "space": {
      "name": "spaces/AAAAGroup01"

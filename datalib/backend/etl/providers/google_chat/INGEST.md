@@ -106,7 +106,8 @@ Google's app or in an export. The download keeps the space and its
 messages, and treats the 403s as the answer they are: no `members` rows
 and no problem for the members, and the space's recent messages read
 again in place of its changes, with no problem either. Render names the
-sender "Deleted User", with no handle, since no membership names them.
+sender "Deleted User", and knows them by their account's id
+(`google:id/<number>`), since no membership gives an address.
 
 ## Which spaces a run reads
 
@@ -247,7 +248,8 @@ datalib-doltlite -readonly <root>/google_chat/ingest/entities.doltlite_db \
 the account can see and so every response a request about it can get,
 and the file a message carries. It has a direct message with Tasha
 Yar, whose account is deleted: her messages come from "Deleted User",
-and the space refuses its members and its changes.
+and the space refuses its members and its changes. Guinan, a guest in
+the group chat, has a membership that gives no address.
 `tests/fixtures/make_google_chat_fixtures.py` writes it, and its header
 lists the cases it covers. `src/synthesize.rs` turns it into playback
 tapes. `tests/google_chat_tests/world.rs` builds smaller accounts for
