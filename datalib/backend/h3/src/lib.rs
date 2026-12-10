@@ -6,7 +6,7 @@
 
 use std::ops::RangeInclusive;
 
-pub use h3o::{CellIndex, Resolution};
+pub use h3o::{CellIndex, LatLng, Resolution};
 
 /// The resolution every location is kept at: hexagons of about a square
 /// metre.
@@ -59,6 +59,161 @@ pub fn ancestor(cell: CellIndex, resolution: Resolution) -> Option<CellIndex> {
     cell.parent(resolution)
 }
 
+/// The bits that turn a stored finest cell into its ancestor at one
+/// resolution, `(stored & keep) | set`, so SQL can group rows by any
+/// coarser cell without storing it (README §"A coarser cell by bits").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParentBits {
+    pub keep: i64,
+    pub set: i64,
+}
+
+/// Where H3 keeps a cell's resolution, and how wide each digit below
+/// the base cell is.
+const RESOLUTION_SHIFT: u32 = 52;
+const DIGIT_BITS: u32 = 3;
+
+pub fn parent_bits(resolution: Resolution) -> ParentBits {
+    let r = u8::from(resolution) as u32;
+    let unused_digits: u64 = (1u64 << (DIGIT_BITS * (15 - r))) - 1;
+    let resolution_field: u64 = 0xF << RESOLUTION_SHIFT;
+    ParentBits {
+        keep: !(resolution_field | unused_digits) as i64,
+        set: ((u64::from(r) << RESOLUTION_SHIFT) | unused_digits) as i64,
+    }
+}
+
+/// A box of latitude and longitude, in degrees, west to east.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LatLngBox {
+    pub west: f64,
+    pub south: f64,
+    pub east: f64,
+    pub north: f64,
+}
+
+const EARTH_RADIUS_KM: f64 = 6_371.007_180_918_475;
+
+impl LatLngBox {
+    pub fn area_km2(&self) -> f64 {
+        let width = (self.east - self.west).clamp(0.0, 360.0).to_radians();
+        let band = self.north.clamp(-90.0, 90.0).to_radians().sin()
+            - self.south.clamp(-90.0, 90.0).to_radians().sin();
+        EARTH_RADIUS_KM * EARTH_RADIUS_KM * width * band.max(0.0)
+    }
+}
+
+/// The finest resolution at which `area` holds no more than `most`
+/// cells of average size.
+pub fn resolution_for(area_km2: f64, most: f64) -> Resolution {
+    let mut best = Resolution::Zero;
+    for r in Resolution::range(Resolution::Zero, FINEST) {
+        if area_km2 / r.area_km2() <= most {
+            best = r;
+        }
+    }
+    best
+}
+
+/// The cells at `resolution` that the box touches, and the ring around
+/// them: found by locating a lattice of points spaced at half a cell's
+/// edge, so no cell the box covers is missed, then widened by one ring
+/// so every finer cell in view whose parent lies just outside is held
+/// too. `None` when that lattice would be more points than is quick.
+pub fn cover(area: &LatLngBox, resolution: Resolution) -> Option<Vec<CellIndex>> {
+    const MOST_POINTS: f64 = 20_000.0;
+    let edge_km = (resolution.area_km2() * 2.0 / (3.0 * 3f64.sqrt())).sqrt();
+    let step_lat = edge_km / 2.0 / 111.2;
+    // A degree of longitude is longest where the box is nearest the
+    // equator, so the lattice is spaced for there.
+    let nearest_equator = if area.south <= 0.0 && area.north >= 0.0 {
+        0.0
+    } else {
+        area.south.abs().min(area.north.abs())
+    };
+    let step_lng = step_lat / nearest_equator.to_radians().cos();
+    let rows = ((area.north - area.south) / step_lat).ceil() + 1.0;
+    let cols = ((area.east - area.west) / step_lng).ceil() + 1.0;
+    if rows * cols > MOST_POINTS {
+        return None;
+    }
+    let mut cells = std::collections::BTreeSet::new();
+    for i in 0..rows as usize {
+        let lat = (area.south + i as f64 * step_lat)
+            .min(area.north)
+            .clamp(-90.0, 90.0);
+        for j in 0..cols as usize {
+            let lng = (area.west + j as f64 * step_lng).min(area.east);
+            let lng = (lng + 180.0).rem_euclid(360.0) - 180.0;
+            if let Ok(point) = h3o::LatLng::new(lat, lng) {
+                cells.insert(point.to_cell(resolution));
+            }
+        }
+    }
+    let ringed: std::collections::BTreeSet<CellIndex> = cells
+        .iter()
+        .flat_map(|c| c.grid_disk::<Vec<_>>(1))
+        .collect();
+    Some(ringed.into_iter().collect())
+}
+
+/// How finely a `bbox:` is covered: cells small enough that about this
+/// many fit in it, so what the cover holds beyond the box is a thin rim.
+const BOX_CELLS: f64 = 150.0;
+
+/// A box as `bbox:` reads it, `west,south,east,north` in degrees, as
+/// GeoJSON orders it. A west east of its east crosses the antimeridian.
+pub fn parse_box(text: &str) -> Option<LatLngBox> {
+    let n: Vec<f64> = text
+        .split(',')
+        .map(|v| v.trim().parse::<f64>().ok().filter(|f| f.is_finite()))
+        .collect::<Option<_>>()?;
+    let [west, south, east, north] = n[..] else {
+        return None;
+    };
+    let lat_ok = |v: f64| (-90.0..=90.0).contains(&v);
+    let lng_ok = |v: f64| (-180.0..=180.0).contains(&v);
+    if !(lat_ok(south) && lat_ok(north) && lng_ok(west) && lng_ok(east) && south <= north) {
+        return None;
+    }
+    let east = if east < west { east + 360.0 } else { east };
+    Some(LatLngBox {
+        west,
+        south,
+        east,
+        north,
+    })
+}
+
+/// The stored finest cells in the cells that cover `area`: every row in
+/// the box, and some just outside it.
+pub fn box_ranges(area: &LatLngBox) -> Vec<RangeInclusive<i64>> {
+    let mut r = resolution_for(area.area_km2(), BOX_CELLS);
+    loop {
+        if let Some(cells) = cover(area, r) {
+            return merged_ranges(&cells);
+        }
+        r = Resolution::try_from(u8::from(r) - 1).expect("resolution 0 covers in few points");
+    }
+}
+
+/// The stored finest cells inside any of `cells`, as few ranges as
+/// there are runs of them: siblings' ranges meet end to end.
+pub fn merged_ranges(cells: &[CellIndex]) -> Vec<RangeInclusive<i64>> {
+    let mut ranges: Vec<RangeInclusive<i64>> = cells.iter().map(|c| finest_range(*c)).collect();
+    ranges.sort_by_key(|r| *r.start());
+    let mut merged: Vec<RangeInclusive<i64>> = Vec::with_capacity(ranges.len());
+    for r in ranges {
+        match merged.last_mut() {
+            Some(last) if *r.start() <= last.end().saturating_add(1) => {
+                *last = *last.start()..=(*last.end()).max(*r.end());
+            }
+            _ => merged.push(r),
+        }
+    }
+    merged
+}
+
 /// A cell written as H3 writes it, 15 lowercase hex digits; `None` for
 /// anything else.
 pub fn parse(text: &str) -> Option<CellIndex> {
@@ -96,6 +251,79 @@ mod tests {
         assert!(ranges.windows(2).all(|w| w[0].end() < w[1].start()));
         let pentagon = Resolution::Six.pentagons().next().unwrap();
         assert_eq!(neighbourhood_ranges(pentagon).len(), 6);
+    }
+
+    #[test]
+    fn a_resolution_fits_the_count_asked_for() {
+        let city = LatLngBox {
+            west: -122.52,
+            south: 37.70,
+            east: -122.35,
+            north: 37.83,
+        };
+        let r = resolution_for(city.area_km2(), 400.0);
+        let n = city.area_km2() / r.area_km2();
+        assert!(n <= 400.0 && n * 7.0 > 400.0, "{r}: {n} cells");
+    }
+
+    /// Every point in the box lands in a cell the cover holds.
+    #[test]
+    fn a_cover_holds_every_point_in_the_box() {
+        let area = LatLngBox {
+            west: 2.2,
+            south: 48.8,
+            east: 2.45,
+            north: 48.92,
+        };
+        let r = Resolution::Seven;
+        let cells = cover(&area, r).unwrap();
+        let ranges = merged_ranges(&cells);
+        assert!(ranges.len() <= cells.len());
+        for i in 0..50 {
+            for j in 0..50 {
+                let lat = area.south + (area.north - area.south) * i as f64 / 49.0;
+                let lng = area.west + (area.east - area.west) * j as f64 / 49.0;
+                let at = stored(locate(lat, lng).unwrap());
+                assert!(ranges.iter().any(|r| r.contains(&at)), "{lat},{lng}");
+            }
+        }
+        let world = LatLngBox {
+            west: -180.0,
+            south: -85.0,
+            east: 180.0,
+            north: 85.0,
+        };
+        assert_eq!(cover(&world, Resolution::Nine), None);
+        assert!(cover(&world, Resolution::Zero).is_some());
+    }
+
+    /// `bbox:` reads GeoJSON's order, and its ranges hold every point in
+    /// the box, across the antimeridian too.
+    #[test]
+    fn a_box_holds_every_point_inside_it() {
+        assert_eq!(parse_box("1,2,3"), None);
+        assert_eq!(parse_box("2.2,48.92,2.45,48.8"), None);
+        assert_eq!(parse_box("Paris"), None);
+        for text in [
+            "2.2,48.8,2.45,48.92",
+            "179.5,-17.0,-179.5,-16.0",
+            "-180,-90,180,90",
+        ] {
+            let area = parse_box(text).unwrap();
+            let ranges = box_ranges(&area);
+            for i in 0..30 {
+                for j in 0..30 {
+                    let lat = area.south + (area.north - area.south) * i as f64 / 29.0;
+                    let lng = area.west + (area.east - area.west) * j as f64 / 29.0;
+                    let lng = (lng + 180.0).rem_euclid(360.0) - 180.0;
+                    let at = stored(locate(lat, lng).unwrap());
+                    assert!(
+                        ranges.iter().any(|r| r.contains(&at)),
+                        "{text}: {lat},{lng}"
+                    );
+                }
+            }
+        }
     }
 
     /// `place:` reads a value as a cell only when it is one, so a place

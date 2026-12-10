@@ -407,6 +407,8 @@ function describe(values: KeyValues): string {
       return (values.words ?? []).join(" · ");
     case "stamp":
       return "a date";
+    case "box":
+      return "west,south,east,north";
     case "text":
       return "";
     default:
