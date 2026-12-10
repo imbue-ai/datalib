@@ -562,7 +562,7 @@ and no resolver.
 | | a person | a group | a step |
 |---|---|---|---|
 | **click** | nothing (in a grid, it selects the row); the href is never followed | the same | the same |
-| **double-click** | the person card (`personView`): your contact and each source's record of them, the source the chip was seen in first | the source's card (`sourceView`), on its documents | its group's card on Sync, scrolled to the step's section |
+| **double-click** | the person card (`personView`): your contact and each source's record of them, the source the chip was seen in first | the source's card (`sourceView`), with the source's place, its documents, in the list column | its group's card, scrolled to the step's section |
 | **right-click** | `chipMenu`: open the person card; compose mail to an email address; copy the identifier, the name or both; everything with them (`with:`); add them to your contacts, which opens their card | `entityChipMenu`: open its card; then its Sources row's entries — Browse, Sync now or Stop, Turn off or on, Edit settings, Rename, history, Compare, step log, sync dashboard, reveal, copy path, Reset, Remove; then copy the id, the name or both | the same, for the step's row, less Rename and the sync dashboard (the chip's own open is that) |
 | **hover** | the tooltip: who, the identifier, what each source calls them, their other handles | the tooltip: name and id, its type, its status | the same |
 | **copy** | `Will Riker <riker@enterprise.org>` as text, a working `mailto:` link as HTML | `Work Slack (datalib:group/slack)`, and the link | the same |

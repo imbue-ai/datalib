@@ -17,15 +17,11 @@ export function logSource(opts: LogViewOpts): string {
   return `logView(${JSON.stringify(opts)})`;
 }
 
-/// Which half of a source's card shows: its documents, or its sync.
-export type SourceTab = "documents" | "sync";
-
-/// A source's card: `step` opens its Sync tab at that step's section;
-/// without `tab` it opens on its documents, where it has any.
+/// A source's card: how it syncs, `step` scrolled to that step's section.
+/// What it holds is its place, `nodeView({ node: "datalib:group/<id>" })`.
 export type SourceViewOpts = {
   group: string;
   step?: string;
-  tab?: SourceTab;
 };
 
 /// The source of a source's card, for whoever opens one.
@@ -33,30 +29,14 @@ export function sourceSource(opts: SourceViewOpts): string {
   return `sourceView(${JSON.stringify(opts)})`;
 }
 
-export type SyncDashboardOpts = {
-  group: string;
-  step?: string;
-};
-
-/// A source's card on its Sync tab: what "Show sync dashboard" opens.
-/// `syncDashboardView(…)`, the card's older name, still opens it there,
-/// so a saved layout or a link written before keeps working.
-export function syncDashboardSource(opts: SyncDashboardOpts): string {
-  return sourceSource({ ...opts, tab: "sync" });
-}
-
-/// What a source's card source asks for, under either name; null for
-/// any other card.
+/// What a source's card source asks for; null for any other card.
 export function sourceCardOpts(source: string): SourceViewOpts | null {
   try {
     const call = parseCardSource(source);
     const opts = call.args[0] as Partial<SourceViewOpts> | undefined;
     if (typeof opts?.group !== "string") return null;
     const step = typeof opts.step === "string" ? opts.step : undefined;
-    if (call.name === "syncDashboardView") return { group: opts.group, step, tab: "sync" };
-    if (call.name !== "sourceView") return null;
-    const tab = opts.tab === "documents" || opts.tab === "sync" ? opts.tab : undefined;
-    return { group: opts.group, step, tab };
+    return call.name === "sourceView" ? { group: opts.group, step } : null;
   } catch {
     // A source that does not parse is no source's card.
     return null;

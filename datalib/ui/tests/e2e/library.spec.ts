@@ -354,14 +354,13 @@ test("the top is Data, Applets, Home and Manage, and Manage shows the Sources ta
   await data.click();
   await expect(data).toHaveAttribute("aria-expanded", "true");
 
-  // A source's data opens on its places alone, and shows its card on its
-  // documents.
+  // A source's data opens on its places alone, and shows the source as
+  // its place: its documents listed, its card beside them.
   await treeRow(page, "slack").click();
   await expect(treeRow(page, "Slack Workspace")).toBeVisible();
   await expect(page.locator("vs-tree a.chip[data-entity^='datalib:step/']")).toHaveCount(0);
-  await expect(
-    shownCards(page).getByRole("tab", { name: "Documents", selected: true }),
-  ).toBeVisible();
+  await expect(cardOf(page, 'nodeView({"node":"datalib:group/slack"')).toBeVisible();
+  await expect(cardOf(page, 'sourceView({"group":"slack"})')).toBeVisible();
 
   // A click on an open node closes it, which brings Manage into view.
   await rowAt(page, 1, "Data").click();
@@ -369,17 +368,19 @@ test("the top is Data, Applets, Home and Manage, and Manage shows the Sources ta
   await rowAt(page, 2, "Sources").click();
   await expect(shownCards(page).getByRole("button", { name: "Add source" })).toBeVisible();
 
-  // Manage › Sources holds each source's group, which shows its card on
-  // the Sync tab and opens on its steps, each its chip named as the
-  // Sources table names it.
+  // Manage › Sources holds each source's group, which shows the same
+  // place and opens on its steps, each its chip named as the Sources
+  // table names it; a step shows its section of the source's card.
   await rowAt(page, 3, "slack").click();
-  await expect(shownCards(page).getByRole("tab", { name: "Sync", selected: true })).toBeVisible();
+  await expect(cardOf(page, 'sourceView({"group":"slack"})')).toBeVisible();
   const step = page
     .locator('vs-tree .monaco-list-row[aria-level="4"]')
     .locator("a.chip[data-entity='datalib:step/slack/render_markdown']");
   await expect(step).toBeVisible();
   await step.click();
-  await expect(shownCards(page).getByRole("tab", { name: "Sync", selected: true })).toBeVisible();
+  await expect(
+    cardOf(page, 'sourceView({"group":"slack","step":"slack/render_markdown"})'),
+  ).toBeVisible();
 
   await rowAt(page, 2, "Sources").click();
   await rowAt(page, 2, "config.toml").click();
@@ -421,7 +422,7 @@ test("Home keeps the folders and links a person makes", async ({ page }) => {
   await expect(moved.locator("a.chip[data-entity='datalib:group/slack']")).toBeVisible();
   await moved.click();
   await expect(rowAt(page, 4, "USS Enterprise NCC-1701-D")).toBeVisible();
-  await expect(shownCards(page).getByRole("tab", { name: "Documents" })).toBeVisible();
+  await expect(cardOf(page, 'sourceView({"group":"slack"})')).toBeVisible();
 
   await page.reload();
   await expect(rowAt(page, 3, "slack")).toBeVisible();

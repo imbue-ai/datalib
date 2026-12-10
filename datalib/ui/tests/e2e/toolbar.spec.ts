@@ -45,9 +45,9 @@ test.describe("toolbar", () => {
     });
   });
 
-  // A source's card leads with what it holds: its documents, filtered to
-  // it with the columns that suit its type, and its sync a tab away.
-  test("a source's card shows its documents, and its sync a tab away", async ({ page }) => {
+  // A source opens as its place: what it holds in the list column, which
+  // the toolbar's box searches, and its card, which is its sync, beside it.
+  test("a source's documents are its place's list, and its card is its sync", async ({ page }) => {
     await page.goto("/");
     // A source whose Browse is on: one with a render step, so its
     // documents reach the search.
@@ -71,17 +71,13 @@ test.describe("toolbar", () => {
     await expect(chip).toBeVisible({ timeout: 10_000 });
     await chip.dblclick();
     const card = cardOf(page, `sourceView({"group":"${group}"})`);
-    await expect(card.getByRole("tab", { name: "Documents" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    // A source's documents keep a box of their own, a filter on one list.
-    await expect(card.getByTestId("grid-search-input")).toHaveAttribute(
-      "data-query",
-      new RegExp(`source:${group}`),
-    );
-    await card.getByRole("tab", { name: "Sync" }).click();
     await expect(card.locator(`.sd-section[data-step^="${group}/"]`).first()).toBeVisible();
+    await expect(card.getByRole("tab")).toHaveCount(0);
+    await expect(cardOf(page, `nodeView({"node":"datalib:group/${group}"`)).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.getByTestId("search-place")).toBeVisible();
+    await expect(page.getByTestId("grid-search-input")).toHaveCount(0);
   });
 
   // A source's chip's menu is its Sources row's: what syncs it, stops

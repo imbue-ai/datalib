@@ -6,6 +6,7 @@ import { parseCardSource } from "./cardCall";
 import {
   contactSubject,
   contactsSource,
+  documentSource,
   nodeSource,
   personSource,
   searchSource,
@@ -17,6 +18,7 @@ import {
   CONTACTS_APPLET,
   HOME,
   dropOn,
+  leadOf,
   nodeCardName,
   isTreeName,
   linkTargetOf,
@@ -157,15 +159,23 @@ describe("what a node shows beside the tree", () => {
     expect(parseCardSource(opens(page) ?? "").args[0]).toMatchObject({ doc: PLACE });
   });
 
-  /** A source's data shows its card on its documents; its group, which
-   *  is its config and state, the same card on the Sync tab. */
-  it("opens a source's data on its documents, its group and a step on the Sync tab", () => {
-    expect(opens(data)).toBe(sourceSource({ group: "slack" }));
-    expect(opens({ ...link, target: node(DATA), source: "slack" })).toBe(
+  /** A source opened on a card with a Documents tab and a search box of
+   *  its own, where a place's list and the toolbar's box did not apply. */
+  it("opens a source's data and its group as the source's place, a step on its card", () => {
+    const slack = nodeSource({ node: "datalib:group/slack", name: "Slack" });
+    expect(opens(data)).toBe(slack);
+    expect(opens({ ...link, target: node(DATA), source: "slack", label: "Slack" })).toBe(slack);
+    expect(opens(source)).toBe(slack);
+    expect(opens(step)).toBe(sourceSource({ group: "slack", step: "slack/ingest" }));
+  });
+
+  it("leads a place with the document it is, and a source's place with its card", () => {
+    expect(leadOf(nodeSource({ node: "datalib:group/slack" }))).toBe(
       sourceSource({ group: "slack" }),
     );
-    expect(opens(source)).toBe(sourceSource({ group: "slack", tab: "sync" }));
-    expect(opens(step)).toBe(sourceSource({ group: "slack", step: "slack/ingest", tab: "sync" }));
+    expect(leadOf(nodeSource({ node: node(PLACE), doc: PLACE }))).toBe(documentSource(PLACE));
+    expect(leadOf(nodeSource({ node: node(PLACE) }))).toBeNull();
+    expect(leadOf(searchSource("warp"))).toBeNull();
   });
 
   it("opens Manage's entries as the Sources table, its packages and the config", () => {

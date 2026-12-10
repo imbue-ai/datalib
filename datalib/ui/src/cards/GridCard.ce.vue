@@ -192,9 +192,6 @@ const props = defineProps<{
   // it the search opens on the view picked last; the persisted state's
   // wins over both.
   view?: SearchViewId;
-  // The search is one source's, drawn in that source's card: no row of
-  // every source's chips to narrow it by.
-  oneSource?: boolean;
   // The place of the library's tree every search here is held to, kept
   // out of the box (`library.ts::placeTerm`).
   place?: Place;
@@ -213,11 +210,9 @@ const fetchGroups = <R,>(q: string, by: string, signal: AbortSignal, of: string)
 
 const url = props.url ?? SEARCH;
 // The search itself, not another table that pages the way it does.
+// A search card's box, a place's among them, is the toolbar's; a grid over
+// any other table keeps a box of its own.
 const isSearch = url === SEARCH;
-// A search card's box is the toolbar's, and so is a place's. A source's own
-// documents are a filter on one list, and keep a box beside it, as a grid over
-// any other table does.
-const inToolbar = isSearch && (!props.oneSource || props.place !== undefined);
 
 // Each view's tab: its name and its glyph, a stroked path on a 24px grid.
 const VIEWS: { id: SearchViewId; label: string; icon: string }[] = [
@@ -1273,7 +1268,7 @@ watch(query, (q, before) => {
       void runSearch(q);
     },
     // The toolbar's box asks only when it means it, on Enter.
-    inToolbar ? 0 : searchDelay(before, q, ranked),
+    isSearch ? 0 : searchDelay(before, q, ranked),
   );
   saveState();
 });
@@ -2225,7 +2220,7 @@ const searchWrapEl = ref<HTMLDivElement | null>(null);
 /// Where a search card's header drag lands: its box is out of the card's
 /// reach, in the toolbar, so the row above its results takes it.
 function viewRowRef(el: unknown) {
-  if (inToolbar) searchWrapEl.value = el as HTMLDivElement | null;
+  if (isSearch) searchWrapEl.value = el as HTMLDivElement | null;
 }
 let removeSearchDrop: (() => void) | null = null;
 
@@ -2533,7 +2528,7 @@ onMounted(() => {
   });
 });
 // The toolbar's box speaks for this card while it is the one in use.
-if (inToolbar) {
+if (isSearch) {
   const registered = registerSearchCard({
     id: props.ctx.cardId,
     query,
@@ -2570,7 +2565,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="cardEl" class="grid-column">
-    <div v-if="!inToolbar" class="search-bar">
+    <div v-if="!isSearch" class="search-bar">
       <div ref="searchWrapEl" class="search-input-wrap">
         <SearchField
           v-model="query"

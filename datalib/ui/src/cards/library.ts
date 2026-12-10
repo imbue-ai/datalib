@@ -22,6 +22,7 @@ import {
 import {
   appletBrowseSource,
   contactSubject,
+  documentSource,
   nodeSource,
   personSource,
   sourceSource,
@@ -263,21 +264,22 @@ function chipOfName(
 }
 
 /// The card a node shows beside the tree, and opens as a card of its own:
-/// a source's data its source card, a group that card's Sync tab, a step
-/// that tab at its section,
-/// an applet its screen, a person's label what is filed under it, a
+/// a source's data and its group their place, which opens with the source's
+/// card beside it (`leadOf`), a step that card at its section, an applet its
+/// screen, a person's label what is filed under it, a
 /// Manage entry its table or file, a place its node card, a contact or a
 /// handle the person's page. Null for a node that only holds others: an
 /// area, Comparisons, Indexes, an applet with no screen, a folder of Home.
 export function paneSource(opts: Shown): string | null {
   if (opts.folder) return null;
   if (opts.annotationLabel !== undefined) return annotationsSource({ label: opts.annotationLabel });
-  if (opts.source !== undefined) return sourceSource({ group: opts.source });
+  if (opts.source !== undefined) {
+    return nodeSource({ node: writeGroup(opts.source), name: opts.name ?? null });
+  }
   const name = opts.node;
-  const group = parseGroup(name);
-  if (group !== null) return sourceSource({ group, tab: "sync" });
+  if (parseGroup(name) !== null) return nodeSource({ node: name, name: opts.name ?? null });
   const step = parseStep(name);
-  if (step !== null) return sourceSource({ group: step.split("/")[0], step, tab: "sync" });
+  if (step !== null) return sourceSource({ group: step.split("/")[0], step });
   const applet = parseApplet(name);
   if (applet !== null) return appletBrowseSource(applet);
   if (name in MANAGE_PANES) return MANAGE_PANES[name];
@@ -412,6 +414,22 @@ export function nodeCardProps(opts: Partial<NodeViewOpts> | undefined): {
   return { node, name: typeof opts?.name === "string" ? opts.name : null, doc };
 }
 
+/// What a place opens with in the view beside its list: the document it
+/// is, or a source's card; null for a place that is neither, and for any
+/// other card.
+export function leadOf(source: string): string | null {
+  try {
+    const call = parseCardSource(source);
+    if (call.name !== "nodeView") return null;
+    const { node, doc } = nodeCardProps(call.args[0] as Partial<NodeViewOpts>);
+    if (doc !== null) return documentSource(doc);
+    const group = parseGroup(node);
+    return group !== null ? sourceSource({ group }) : null;
+  } catch {
+    return null;
+  }
+}
+
 /// What the tree's menu adds after a chip's own entries: a new folder in
 /// Home or one of its folders; renaming and removing a folder or a link
 /// where it lives; and a link in Home to anything with a name.
@@ -472,7 +490,6 @@ export function treeNameOf(source: string): string | null {
     case "nodeView":
       return typeof opts.node === "string" ? opts.node : null;
     case "sourceView":
-    case "syncDashboardView":
       if (typeof opts.step === "string") return writeStep(opts.step);
       return typeof opts.group === "string" ? writeGroup(opts.group) : null;
     case "personView": {

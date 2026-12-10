@@ -1,10 +1,10 @@
 <script setup lang="ts">
 // One source as one card: its row of the Sources table at the top — its
-// chip, status and size — then two tabs. Documents is its browse grid
-// (the search, with the columns that suit its type). Sync is each step's
-// row under the group's, each with its charts over the run — what it has
+// chip, status and size — then each step's row under the group's, each with its charts over the run — what it has
 // queued and done, the warnings and errors it logged, what it weighs —
 // and the group's log at the bottom. A row's actions are its chip's menu.
+// What the source holds is its place in the list column beside this card
+// (`library.ts::leadOf`).
 // The rows are the Sources table's (`GET /api/manage/rows`,
 // `rowActions.ts`); the series are `GET /api/manage/groups/{id}/dashboard`.
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, type Directive } from "vue";
@@ -24,12 +24,11 @@ import { formatBytes } from "@/config/bytes";
 import RunLogPanel from "@/components/RunLogPanel.ce.vue";
 import TimeChart from "./TimeChart.ce.vue";
 import { groupCharts, groupSpan, stepCharts, type Chart } from "./dashboardCharts";
-import { groupBrowseOpts, rowActions, withBrowse, type ActionRow } from "./rowActions";
+import { rowActions, withBrowse, type ActionRow } from "./rowActions";
 import { renderBadges, renderQuantity, renderStatus } from "./cellRenderers";
-import { logSource, sourceCardOpts, type SourceTab, type SourceViewOpts } from "./cardSources";
+import { logSource, sourceCardOpts, type SourceViewOpts } from "./cardSources";
 import { uriFromEntity } from "./chipLinks";
 import EntityChip from "./EntityChip.ce.vue";
-import GridCard from "./GridCard.ce.vue";
 import { logLineSource } from "./libs/logLineView";
 import type { CardCtx } from "./types";
 
@@ -44,10 +43,9 @@ its row in the Sources table reads: its status, how much is <b>queued</b>
 across its steps and when that is done (<b>ETA</b>, at the pace work has
 come off the queues lately) and its size. Right-click its name for the
 same menu as its row.</p>
-<p><b>Documents</b> is what the source holds, as the search shows it, with
-the columns that suit its type: search, sort and open them here.</p>
-<p><b>Sync</b> has one section per step, each with its charts. Right-click
-a step's name for the same menu as its row.</p>
+<p>Below it is one section per step, each with its charts. Right-click a
+step's name for the same menu as its row. What the source holds is in the
+list beside this card.</p>
 <p>The charts cover one run: the newest the group took part in, or the one
 picked above. Each metric a step reports is a running total over the run
 (API requests, rows written, checkpoints sealed); <b>queued</b> is how
@@ -63,7 +61,7 @@ const canReveal = isDesktopApp();
 
 // ── State ────────────────────────────────────────────────────────────
 
-type State = { run: string | null; logOpen: boolean; tab: SourceTab | null; docs: string };
+type State = { run: string | null; logOpen: boolean };
 
 function readState(): State {
   try {
@@ -71,27 +69,17 @@ function readState(): State {
     return {
       run: typeof s.run === "string" ? s.run : null,
       logOpen: !!s.logOpen,
-      tab: s.tab === "documents" || s.tab === "sync" ? s.tab : null,
-      docs: typeof s.docs === "string" ? s.docs : "",
     };
   } catch {
-    return { run: null, logOpen: false, tab: null, docs: "" };
+    return { run: null, logOpen: false };
   }
 }
 const initial = readState();
 /// The run picked, or null to follow the newest.
 const pickedRun = ref<string | null>(initial.run);
 const logOpen = ref(initial.logOpen);
-/// The tab asked for: kept from last time, else what the card source
-/// says — a step asks for its section of Sync — else the documents.
-const tab = ref<SourceTab>(
-  initial.tab ?? props.opts.tab ?? (props.opts.step ? "sync" : "documents"),
-);
-/// The documents grid's own state (its query, columns, selection), kept
-/// inside this card's.
-const docsState = ref(initial.docs);
-watch([pickedRun, logOpen, tab, docsState], ([run, open, t, docsKept]) => {
-  props.ctx.host.setState(JSON.stringify({ run, logOpen: open, tab: t, docs: docsKept }));
+watch([pickedRun, logOpen], ([run, open]) => {
+  props.ctx.host.setState(JSON.stringify({ run, logOpen: open }));
 });
 
 const manage = ref<ManageResponse | null>(null);
@@ -117,40 +105,6 @@ const stepRows = computed(() => rows.value.filter((r) => r.kind === "step" && r.
 watch(groupRow, (g) => {
   if (g) props.ctx.setTitle(g.name.label);
 });
-
-/// What the Documents tab shows: the source's Browse, with the columns
-/// that suit its type; null for a group that has no documents, whose card
-/// is its sync alone.
-const docs = computed(() => (groupRow.value ? groupBrowseOpts(groupRow.value) : null));
-const shownTab = computed<SourceTab>(() => (docs.value ? tab.value : "sync"));
-/// Whether the Documents tab has shown yet: its grid mounts then.
-const docsSeen = ref(false);
-watch(
-  shownTab,
-  (t) => {
-    if (t === "documents") docsSeen.value = true;
-  },
-  { immediate: true },
-);
-
-/// The documents grid is a card of its own drawn inside this one: it opens
-/// what it opens beside this card, keeps its state inside this card's, and
-/// leaves the title and help to this card.
-const docsCtx: CardCtx = {
-  cardId: `${props.ctx.cardId}:documents`,
-  cardType: "searchView",
-  initialState: initial.docs,
-  setTitle: () => {},
-  setHelp: () => {},
-  bus: props.ctx.bus,
-  host: {
-    open: (source) => props.ctx.host.open(source),
-    hrefFor: (source) => props.ctx.host.hrefFor(source),
-    setState: (state) => (docsState.value = state),
-    setSource: () => {},
-    close: () => {},
-  },
-};
 
 const actions = rowActions<ActionRow>({
   api,
@@ -319,15 +273,9 @@ watch([wantedStep, panels], async ([id]) => {
   keepStepInView(id);
 });
 
-/// Show what a source's card source asks of this card: a step's section
-/// of Sync, or a tab.
+/// Show what a source's card source asks of this card: a step's section.
 function show(asked: SourceViewOpts) {
-  if (asked.step) {
-    tab.value = "sync";
-    wantedStep.value = asked.step;
-  } else if (asked.tab) {
-    tab.value = asked.tab;
-  }
+  if (asked.step) wantedStep.value = asked.step;
 }
 
 /// A chip on this card asking for a card: this source's card is this one,
@@ -438,36 +386,7 @@ onUnmounted(() => {
       </dl>
     </article>
 
-    <!-- What the source holds, and how it syncs: one tab each. A group
-         with no documents is its sync alone, with no tabs. -->
-    <nav v-if="groupRow && docs" class="sd-tabs" role="tablist" aria-label="Source">
-      <button
-        role="tab"
-        class="sd-tab"
-        :aria-selected="shownTab === 'documents'"
-        @click="tab = 'documents'"
-      >
-        Documents
-      </button>
-      <button role="tab" class="sd-tab" :aria-selected="shownTab === 'sync'" @click="tab = 'sync'">
-        Sync
-      </button>
-    </nav>
-
-    <!-- Mounted the first time it shows, then kept: the grid sizes itself
-         to a box it can measure, and keeps its query when hidden. -->
-    <div v-if="docs && docsSeen" v-show="shownTab === 'documents'" class="sd-docs">
-      <GridCard
-        :ctx="docsCtx"
-        :q="docs.q"
-        :columns="docs.columns"
-        :name="docs.name"
-        :view="docs.view"
-        one-source
-      />
-    </div>
-
-    <div v-show="shownTab === 'sync'" class="sd-sync">
+    <div class="sd-sync">
       <!-- The run the charts cover, and the whole group's charts over it. -->
       <section v-if="groupRow" class="sd-section sd-run-charts">
         <dl v-if="dash" class="sd-stats">
@@ -614,8 +533,8 @@ onUnmounted(() => {
   flex-direction: column;
   min-height: 0;
 }
-/* The card fills its box: the group's strip and the tabs stay put, the
-   documents grid takes the rest, and the sync scrolls on its own. */
+/* The card fills its box: the group's strip stays put, and the sync
+   scrolls on its own. */
 .sd {
   height: 100%;
   box-sizing: border-box;
@@ -629,13 +548,6 @@ onUnmounted(() => {
 .sd > * {
   flex: none;
 }
-.sd-docs {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  margin: 0 -12px;
-}
 .sd-sync {
   flex: 1 1 auto;
   min-height: 0;
@@ -644,24 +556,6 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 10px;
   padding-bottom: 16px;
-}
-.sd-tabs {
-  display: flex;
-  gap: 4px;
-  border-bottom: 1px solid var(--datalib-border);
-}
-.sd-tab {
-  font: inherit;
-  color: var(--datalib-muted);
-  background: none;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  padding: 4px 10px;
-  cursor: pointer;
-}
-.sd-tab[aria-selected="true"] {
-  color: var(--datalib-fg);
-  border-bottom-color: var(--datalib-accent);
 }
 .sd-section {
   border: 1px solid var(--datalib-border);

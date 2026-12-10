@@ -21,7 +21,6 @@ export function nodeView(opts?: Partial<NodeViewOpts>): CardRender {
       name: name ?? "Library",
       lead: doc ?? undefined,
       view: "list",
-      oneSource: true,
     },
     STYLES,
   );

@@ -450,8 +450,9 @@ onMounted(async () => {
       "the applets, the packages and config.toml.</p>" +
       "<p>Pick something to open it in the tab: a place lists what is " +
       "directly in it, newest first, and the search box at the top then " +
-      "searches it and everything under it; a source shows its card, and a " +
-      "step its part of the card's Sync tab. A right-click shows what else " +
+      "searches it and everything under it; a source lists its documents " +
+      "the same way, with its card beside them, and a step shows its part " +
+      "of that card. A right-click shows what else " +
       "you can do with it.</p>" +
       "<p>☆ over a tab adds a link to what it shows to <b>Home › Favorites</b>, " +
       "where you can rename, move or remove it like any other link.</p>",

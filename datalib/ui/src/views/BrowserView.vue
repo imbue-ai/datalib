@@ -39,8 +39,8 @@ import { parseCardSource } from "@/cards/cardCall";
 import { chainHref } from "@/cards/chainHref";
 import { newCardId } from "@/cards/cardId";
 import { setCardHelp } from "@/cards/help";
-import { contactsSource, documentSource, librarySource } from "@/cards/cardSources";
-import { HOME, nodeCardProps, paneSource, treeNameOf, withinOf } from "@/cards/library";
+import { contactsSource, librarySource } from "@/cards/cardSources";
+import { HOME, leadOf, paneSource, treeNameOf, withinOf } from "@/cards/library";
 import { changed, subscribeLive } from "@/live";
 import { writeNode } from "@/uri";
 import { favoriteLink, favoritesFolder, FAVORITES_FOLDER } from "@/views/favorites";
@@ -298,18 +298,6 @@ function titleOf(card: Card): string {
   return card.title || cardMeta(card.source)?.title || displayTitle(card.source, null);
 }
 
-/// The document a place is, which it opens with in the view.
-function leadOf(source: string): Card | null {
-  try {
-    const call = parseCardSource(source);
-    if (call.name !== "nodeView") return null;
-    const doc = nodeCardProps(call.args[0] as never).doc;
-    return doc ? makeCard(newCardId(), documentSource(doc)) : null;
-  } catch {
-    return null;
-  }
-}
-
 /// A card asking for `source`, from wherever it is.
 function openFrom(cardId: string, source: string) {
   const how = takeHow();
@@ -320,7 +308,8 @@ function openFrom(cardId: string, source: string) {
 
 function openIn(tabId: string, from: From, source: string, how: How, state = "") {
   const card = makeCard(newCardId(), source, state);
-  set(open(b.value, tabId, from, card, how, newCardId, leadOf(source)));
+  const lead = leadOf(source);
+  set(open(b.value, tabId, from, card, how, newCardId, lead ? makeCard(newCardId(), lead) : null));
   if (how === "beside" || from === "beside" || from === "list" || isListSource(source)) return;
   void findPlace(card);
 }
