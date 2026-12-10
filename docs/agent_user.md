@@ -269,7 +269,11 @@ stopped; otherwise the first `datalib-pipeline` to need one — and every other
 <id>`, and waits for it. Your source runs beside theirs, not after. It
 exits with *your* request's outcome: 0 done, 2 failed, 130 stopped, and
 Ctrl-C stops your request only. Pass `--by <name>` so the request says
-who asked.
+who asked. With `--no-follow` it hands the request over, prints the
+request's id on stdout and exits 0 at once; the loop runs the request
+whatever becomes of the process that filed it, and `datalib-pipeline
+status` lists it while it is open. It is refused, exit 1 and nothing
+filed, when no loop is running, since nothing would run the request.
 
 There are four verbs, and each is the same row written two ways: from
 a shell with no server needed, or over HTTP while the app is up.
