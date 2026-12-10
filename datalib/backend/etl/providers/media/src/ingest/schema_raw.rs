@@ -16,17 +16,30 @@ pub const DATA_TABLES: &[&str] = &["media_files", "media_playlists", "media_play
 
 /// The raw store's migration ladder (etl/README.md §"The migration
 /// ladder").
-pub const LADDER: &[Migration] = &[Migration {
-    version: 1,
-    name: "media_items.size is size_bytes",
-    apply: |conn| {
-        Box::pin(dr::rename_columns(
-            conn,
-            "media_items",
-            &[("size", "size_bytes")],
-        ))
+pub const LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "media_items.size is size_bytes",
+        apply: |conn| {
+            Box::pin(dr::rename_columns(
+                conn,
+                "media_items",
+                &[("size", "size_bytes")],
+            ))
+        },
     },
-}];
+    Migration {
+        version: 2,
+        name: "media_scan_meta.abs_root is root: it is the folder as the config names it, often relative",
+        apply: |conn| {
+            Box::pin(dr::rename_columns(
+                conn,
+                "media_scan_meta",
+                &[("abs_root", "root")],
+            ))
+        },
+    },
+];
 
 /// All tables, for DDL.
 pub const ALL_TABLES: &[&str] = &[
@@ -165,7 +178,7 @@ pub const MEDIA_PLAYLIST_ENTRIES_INDEXES: &[&str] = &[
 /// Where the scan actually ran.
 pub const MEDIA_SCAN_META_DDL: &str = "CREATE TABLE IF NOT EXISTS media_scan_meta (
     id           TEXT PRIMARY KEY,
-    abs_root     TEXT NOT NULL
+    root     TEXT NOT NULL
 )";
 
 /// The tables written through the paired sidecar: when a row was first
@@ -508,12 +521,12 @@ impl BulkUpsertable for MediaPlaylistEntryRow {
 pub struct MediaScanMetaRow {
     /// The source name from config (`tng_media`), not the path.
     pub id: String,
-    pub abs_root: String,
+    pub root: String,
 }
 
 impl BulkUpsertable for MediaScanMetaRow {
     const TABLE: &'static str = "media_scan_meta";
-    const TYPED_COLUMNS: &'static [&'static str] = &["abs_root"];
+    const TYPED_COLUMNS: &'static [&'static str] = &["root"];
     const PAYLOAD_COLUMN: Option<&'static str> = None;
 
     fn id(&self) -> &str {
@@ -524,7 +537,7 @@ impl BulkUpsertable for MediaScanMetaRow {
         &'q self,
         q: Query<'q, Sqlite, SqliteArguments>,
     ) -> Query<'q, Sqlite, SqliteArguments> {
-        q.bind(&self.id).bind(&self.abs_root)
+        q.bind(&self.id).bind(&self.root)
     }
 }
 

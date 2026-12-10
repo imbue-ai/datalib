@@ -91,11 +91,12 @@ pub async fn read_at(store: &Path) -> Result<Option<Meta>> {
     meta
 }
 
-/// Every store under a data root: each `*.doltlite_db` up to three levels down
-/// (`system/`, `<group>/ingest/`, `<group>/render_markdown/`,
+/// Every store under a data root: each `*.doltlite_db` and each step's
+/// `blobs.sqlite` up to three levels down (`system/`, `<group>/ingest/`,
+/// `<group>/render_markdown/`,
 /// `unified_grid_and_search_index/unified_grid_and_search_index/`), and the
-/// plain-SQLite stores that carry a meta row: the run store, disk stats, the
-/// grid index and the inference cache. A walk rather than a list of the layout's names, so a store this
+/// other plain-SQLite stores that carry a meta row: the run store, disk
+/// stats, the grid index and the inference cache. A walk rather than a list of the layout's names, so a store this
 /// crate has not heard of is inspected too.
 pub fn stores_under(root: &Path) -> Vec<PathBuf> {
     fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
@@ -115,7 +116,7 @@ pub fn stores_under(root: &Path) -> Vec<PathBuf> {
             }
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if name.ends_with(".doltlite_db") {
+            if name.ends_with(".doltlite_db") || name == datalib_runtime::layout::BLOBS_DB {
                 out.push(path);
             }
         }
@@ -185,7 +186,7 @@ mod tests {
 
     /// The walk finds every doltlite store the layout places, at every
     /// depth, and the plain-SQLite stores with a meta row, the inference
-    /// cache among them, and nothing else.
+    /// cache and a step's blob store among them, and nothing else.
     #[test]
     fn the_walk_finds_every_store_the_layout_places() {
         let td = tempfile::tempdir().unwrap();
@@ -220,6 +221,7 @@ mod tests {
         assert_eq!(
             found,
             vec![
+                "slack/ingest/blobs.sqlite",
                 "slack/ingest/entities.doltlite_db",
                 "slack/render_markdown/indexed_markdown.doltlite_db",
                 "system/disk_stats.sqlite",

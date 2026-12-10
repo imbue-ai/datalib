@@ -217,9 +217,11 @@ crate, which it uses to parse them, and a test holds it to that crate's answer.
 Most file-backed sources read all of their input or none of it (a
 local source may re-read everything; it keeps no per-file cursor of
 its own). For those, `read_stamp::ReadStamp` is the whole question:
-the scan's files, each with its hash, plus one row hashing the settings
-the read depends on (a label filter, an account name), kept in
-`ingested_files` under the source's scope. `is_current` says whether the
+the scan's files, each with its hash, kept in `ingested_files` under
+the source's scope, and the settings the read depends on (a label
+filter, an account name), kept as the source wrote them in
+`read_settings` under the same scope (`READ_SETTINGS_DDL`, which a
+store that uses it declares). `is_current` says whether the
 last complete read saw exactly that; `record` writes it, and is called
 only after a read that finished cleanly: not stopped, no file it could
 not read, no record it could not parse. A scan with a walk error or an

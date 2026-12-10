@@ -2030,12 +2030,12 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 (
                     "Slack Message",
                     "modified",
-                    "body_hash_blake3|byte_size|people|preview",
+                    "body_hash_blake3|size_bytes|people|preview",
                 ),
                 (
                     "Slack Thread",
                     "modified",
-                    "body_hash_blake3|byte_size|name|preview|supplied_terms",
+                    "body_hash_blake3|size_bytes|name|preview|supplied_terms",
                 ),
             ],
             "the edited message names its text (and its length) and the new "
@@ -2051,7 +2051,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                     "Slack Thread",
                     "modified",
                     (
-                        "body_hash_blake3|byte_size|item_count|modified_at|preview"
+                        "body_hash_blake3|size_bytes|item_count|modified_at|preview"
                         "|supplied_terms|touched_at"
                     ),
                 ),

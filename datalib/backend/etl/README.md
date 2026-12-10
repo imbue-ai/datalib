@@ -964,7 +964,7 @@ PNG, GIF, WebP, PDF, HEIC, AVIF), and logs the disagreement at debug.
 Bytes it does not recognize keep the declared type; TIFF, ZIP and RIFF
 are left out on purpose, because a camera raw file, a `.docx` and a WAV
 are built on them. A CAS filled before this is corrected once, by the
-next download's open: the file's `user_version` counts the one-time
+next download's open: the store's recorded shape counts the one-time
 passes it has had, and pass 1 re-derives every stored type from its
 blob's first bytes. A page already rendered keeps its old file name
 until it is rendered again, and at render a type the provider's edge
@@ -1038,14 +1038,19 @@ into place and deletes the old store. A crash part-way leaves the old
 store whole and the next open starts over.
 
 **A render opens the CAS through `open_cas_for_render`**, never by
-testing for `blobs.sqlite` itself. Each start of the loop converts every
-source's CAS before any render runs, since an ingest's `--prepare`
-opens its raw store and its CAS with it when the store is older than
-this build or a `blobs.doltlite_db` is beside it; a render that still
-finds one refuses it, naming `--prepare`, rather than reading rows in
-an older shape. The same open runs the CAS's one-time passes, counted
-in its `user_version` (`blob_cas::PASSES_RUN`): pass 1 re-derived each
-blob's type from its bytes, pass 2 renamed `byte_len` to `size_bytes`.
+testing for `blobs.sqlite` itself. Each start of the loop brings every
+source's CAS to this build's shape before any render runs, since an
+ingest's `--prepare` opens its raw store and its CAS with it when the
+store is older than this build, a `blobs.doltlite_db` is beside it, or
+the CAS records another shape than this build's; a render that still
+finds one refuses it, naming the step to run, rather than reading rows
+in an older shape (`datalib/backend/blob_store/README.md`). The same
+open runs the CAS's one-time passes and records its shape in the same
+transaction, `_datalib_meta`'s `schema_version` counting the passes
+(`datalib_blob_store::SHAPE_VERSION`): pass 1 re-derived each blob's
+type from its bytes, pass 2 renamed `byte_len` to `size_bytes`. A CAS
+an older build left counted them in its `user_version`, which the open
+reads when the store records no shape.
 
 **A page names one payload one way, chosen by its content hash**
 (`BlobBundle::filename_for`). A blob's name has a content-addressed stem

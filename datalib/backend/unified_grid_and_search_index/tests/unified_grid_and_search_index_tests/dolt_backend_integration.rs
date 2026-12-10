@@ -519,7 +519,7 @@ async fn a_repo_opened_before_the_first_commit_reads_after_it() {
 }
 
 /// The SELECT list in `dolt_repo` is hand-written and the row mapper
-/// reads each column with `try_get(..).unwrap_or_default()`, so a
+/// reads each column with `try_get(..).unwrap()`, so a
 /// column left out of the list comes back as a blank rather than an
 /// error — the one failure nothing downstream can see. Write a row
 /// with every column filled, through the same `BulkUpsertable` contract
@@ -553,7 +553,7 @@ async fn every_wire_field_survives_the_round_trip() {
         .upstream_entity_kind(Some("conversation".to_string()))
         .upstream_account(Some("org-1701".to_string()))
         .document_uuid(Some("row-1".to_string()))
-        .byte_size(Some(4096))
+        .size_bytes(Some(4096))
         .item_count(Some(7))
         .image(Some("datalib:photo/row-1".to_string()))
         .build()
@@ -644,7 +644,7 @@ const SCANS: &[&str] = &[
     "modified_at",
     "touched_at",
     "org",
-    "byte_size",
+    "size_bytes",
     "item_count",
     "diff_changed_columns",
     // Filled only on a contact's own row, and narrowed by from that row.

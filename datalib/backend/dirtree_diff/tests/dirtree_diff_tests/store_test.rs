@@ -4,30 +4,23 @@ use std::path::Path;
 
 use datalib_dirtree_diff::analyze::Explained;
 use datalib_dirtree_diff::store::{self, Commit, Skip, Table};
-use datalib_etl_file_inventory::ingest::schema_raw::{DIRS_DDL, FILES_DDL};
+use datalib_etl::doltlite_raw as dr;
+use datalib_etl_file_inventory::ingest::schema_raw::{DIRS_DDL, FILES_DDL, LADDER};
+use datalib_etl_file_inventory::ingest::RawDb;
 use datalib_sql::{test_sql, test_sql_id, Sql};
 
-/// A store with file_inventory's own two tables. A `dir` row lands in `dirs`
-/// (its `size_bytes` doubling as `entries`, which these tests never read
-/// back), anything else in `files`.
+/// A store file_inventory opens and seals, as a scan does. A `dir` row
+/// lands in `dirs` (its `size_bytes` doubling as `entries`, which these
+/// tests never read back), anything else in `files`.
 async fn make_scan(path: &Path, rows: &[(&str, &str, i64, &str)]) -> Commit {
-    let pool = store::open_scratch(path).await.unwrap();
-    for ddl in [FILES_DDL, DIRS_DDL] {
-        Sql::dynamic(test_sql_id!(), ddl)
-            .query()
-            .execute(&pool)
-            .await
-            .unwrap();
-    }
+    let db = RawDb::open(path).await.unwrap();
     for (id, kind, size, digest) in rows {
-        insert(&pool, id, kind, *size, digest).await;
+        insert(db.pool(), id, kind, *size, digest).await;
     }
-    test_sql!("SELECT dolt_commit('-Am','scan')")
-        .query()
-        .execute(&pool)
-        .await
-        .unwrap();
-    let commit = store::resolve_ref(&pool, "HEAD").await.unwrap();
+    dr::commit_run(db.pool(), "scan").await.unwrap();
+    db.close().await;
+    let pool = store::open_reader(path).await.unwrap();
+    let commit = store::resolve_ref(&pool, "main").await.unwrap();
     pool.close().await;
     commit
 }
@@ -322,5 +315,118 @@ async fn refs_resolve_against_their_own_file() {
     assert_eq!(store::resolve_ref(&pool, "main").await.unwrap(), head);
     assert_eq!(store::resolve_ref(&pool, "HEAD").await.unwrap(), head);
     assert!(store::resolve_ref(&pool, "no-such-branch").await.is_err());
+    pool.close().await;
+}
+
+/// A scan an older build wrote keeps each size in `size`, which file_inventory's
+/// rung renamed to `size_bytes`. Read at that commit by this build's names,
+/// the size is empty, so every entry on the older side read as 0 bytes and a
+/// modified file's old size as 0; each commit is read by its own shape.
+#[tokio::test]
+async fn a_scan_from_before_size_bytes_reads_its_sizes() {
+    assert_eq!(
+        LADDER[store::SIZE_BYTES_RUNG as usize - 1].name,
+        "files.size and dirs.size are size_bytes"
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("scan.doltlite_db");
+
+    // The shape a build before the rung left: its two tables with `size`,
+    // and a `_datalib_meta` that records no rung.
+    let old = store::open_scratch(&path).await.unwrap();
+    for ddl in [FILES_DDL, DIRS_DDL] {
+        Sql::dynamic(test_sql_id!(), ddl.replace("size_bytes", "size"))
+            .query()
+            .execute(&old)
+            .await
+            .unwrap();
+    }
+    Sql::dynamic(test_sql_id!(), datalib_store_meta::DDL)
+        .query()
+        .execute(&old)
+        .await
+        .unwrap();
+    for (id, size, byte) in [
+        ("kept.txt", 10, 0x11),
+        ("changed.txt", 20, 0x22),
+        ("big.bin", 900, 0x33),
+    ] {
+        test_sql!("INSERT INTO files (id, kind, size, blake3) VALUES (?, 'file', ?, ?)")
+            .query()
+            .bind(id)
+            .bind(size)
+            .bind(hex::decode(digest(byte)).unwrap())
+            .execute(&old)
+            .await
+            .unwrap();
+    }
+    test_sql!("SELECT dolt_commit('-Am','an older build scans')")
+        .query()
+        .execute(&old)
+        .await
+        .unwrap();
+    old.close().await;
+    let reader = store::open_reader(&path).await.unwrap();
+    let before = store::resolve_ref(&reader, "main").await.unwrap();
+    reader.close().await;
+
+    // This build opens it, which climbs the rung, and scans again.
+    let db = RawDb::open(&path).await.unwrap();
+    test_sql!("UPDATE files SET size_bytes = 25, blake3 = ? WHERE id = 'changed.txt'")
+        .query()
+        .bind(hex::decode(digest(0x44)).unwrap())
+        .execute(db.pool())
+        .await
+        .unwrap();
+    dr::commit_run(db.pool(), "this build scans").await.unwrap();
+    db.close().await;
+
+    let pool = store::open_reader(&path).await.unwrap();
+    let after = store::resolve_ref(&pool, "main").await.unwrap();
+    assert_eq!(store::size_column(&pool, &before).await.unwrap(), "size");
+    assert_eq!(
+        store::size_column(&pool, &after).await.unwrap(),
+        "size_bytes"
+    );
+
+    let diff = fetch_both(&pool, &before, &after).await.unwrap();
+    let sizes: Vec<(&str, i64, i64)> = diff
+        .modified
+        .iter()
+        .map(|(l, r)| (l.path.as_str(), l.size, r.size))
+        .collect();
+    assert_eq!(sizes, [("changed.txt", 20, 25)]);
+    assert!(diff.added.is_empty() && diff.removed.is_empty(), "{diff:?}");
+
+    let back = fetch_both(&pool, &after, &before).await.unwrap();
+    let sizes: Vec<(&str, i64, i64)> = back
+        .modified
+        .iter()
+        .map(|(l, r)| (l.path.as_str(), l.size, r.size))
+        .collect();
+    assert_eq!(sizes, [("changed.txt", 25, 20)]);
+
+    let mut side: Vec<(String, i64)> = store::load_side(&pool, &before)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.path, e.size))
+        .collect();
+    side.sort();
+    assert_eq!(
+        side,
+        [
+            ("big.bin".to_string(), 900),
+            ("changed.txt".to_string(), 20),
+            ("kept.txt".to_string(), 10)
+        ]
+    );
+    let big: Vec<String> = store::duplicate_candidates(&pool, &before, 500)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| e.path)
+        .collect();
+    assert_eq!(big, ["big.bin"]);
     pool.close().await;
 }

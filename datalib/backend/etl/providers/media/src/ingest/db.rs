@@ -198,17 +198,6 @@ impl RawDb {
         Ok(())
     }
 
-    pub async fn scan_root(&self) -> Result<Option<PathBuf>> {
-        let row = sql!(
-            "media.read_scan_root",
-            "SELECT abs_root FROM media_scan_meta ORDER BY id LIMIT 1"
-        )
-        .query()
-        .fetch_optional(self.pool())
-        .await
-        .context("read media_scan_meta")?;
-        Ok(row.map(|r| PathBuf::from(r.get::<String, _>("abs_root"))))
-    }
 
     /// One transaction per batch, items before files: the FK direction
     /// is `media_files.blake3 -> media_items.blake3`, so writing them

@@ -57,12 +57,10 @@ NOT_UUIDS: set[tuple[str, str]] = set()
 # the record itself. These are the names a byte count used to go by.
 SIZE_NAMES = re.compile(r"^(size|byte_len|byte_size|.*_byte_size|total_byte_size)$")
 
-# Byte counts still named otherwise, each with why. `datalib_nodes.byte_size`
-# is also the grid's column id, which saved sorts and layouts name
-# (`byte_size:desc`), so renaming it needs an alias for those first.
-# `remote_media.byte_size` is what the server's retired proxy fetched:
-# nothing writes it, and a later release deletes it.
-OLD_SIZE_NAMES = {("datalib_nodes", "byte_size"), ("remote_media", "byte_size")}
+# Byte counts still named otherwise, each with why. `remote_media.byte_size`
+# is what the server's retired proxy fetched: nothing writes it, and a
+# later release deletes it.
+OLD_SIZE_NAMES = {("remote_media", "byte_size")}
 
 
 @dataclass(frozen=True)

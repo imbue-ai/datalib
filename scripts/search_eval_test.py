@@ -28,27 +28,33 @@ def rows(field, *values):
 
 class OutOfOrder(unittest.TestCase):
     def test_sizes_in_order_pass_and_out_of_order_fail(self):
-        self.assertIsNone(out_of_order(rows("byte_size", 30, 20, 10), "byte_size:desc"))
-        self.assertIsNone(out_of_order(rows("byte_size", 10, 20, 30), "byte_size:asc"))
-        self.assertIsNotNone(
-            out_of_order(rows("byte_size", 10, 30, 20), "byte_size:desc")
+        self.assertIsNone(
+            out_of_order(rows("size_bytes", 30, 20, 10), "size_bytes:desc")
+        )
+        self.assertIsNone(
+            out_of_order(rows("size_bytes", 10, 20, 30), "size_bytes:asc")
         )
         self.assertIsNotNone(
-            out_of_order(rows("byte_size", 10, 30, 20), "byte_size:asc")
+            out_of_order(rows("size_bytes", 10, 30, 20), "size_bytes:desc")
+        )
+        self.assertIsNotNone(
+            out_of_order(rows("size_bytes", 10, 30, 20), "size_bytes:asc")
         )
 
     def test_a_bare_column_runs_ascending_as_the_server_reads_it(self):
-        self.assertIsNone(out_of_order(rows("byte_size", 10, 20), "byte_size"))
-        self.assertIsNotNone(out_of_order(rows("byte_size", 20, 10), "byte_size"))
+        self.assertIsNone(out_of_order(rows("size_bytes", 10, 20), "size_bytes"))
+        self.assertIsNotNone(out_of_order(rows("size_bytes", 20, 10), "size_bytes"))
 
     def test_a_blank_comes_last_whichever_way_the_column_runs(self):
         self.assertIsNone(
-            out_of_order(rows("byte_size", 10, 20, None), "byte_size:asc")
+            out_of_order(rows("size_bytes", 10, 20, None), "size_bytes:asc")
         )
         self.assertIsNone(
-            out_of_order(rows("byte_size", 20, 10, None), "byte_size:desc")
+            out_of_order(rows("size_bytes", 20, 10, None), "size_bytes:desc")
         )
-        self.assertIsNotNone(out_of_order(rows("byte_size", None, 10), "byte_size:asc"))
+        self.assertIsNotNone(
+            out_of_order(rows("size_bytes", None, 10), "size_bytes:asc")
+        )
         self.assertIsNotNone(out_of_order(rows("author", "", "Data"), "author_ref:asc"))
 
     def test_text_ignores_case(self):

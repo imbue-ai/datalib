@@ -40,7 +40,7 @@ pub struct MarkdownFileRow {
 #[raw_table(table = "markdown_scan_meta")]
 pub struct MarkdownScanMetaRow {
     pub id: String,
-    pub abs_root: String,
+    pub root: String,
 }
 
 /// An image under the folder, by its path there (`name`), in its folder
@@ -86,6 +86,17 @@ pub const LADDER: &[Migration] = &[
                 conn,
                 MARKDOWN_FILES,
                 &[("size", "size_bytes")],
+            ))
+        },
+    },
+    Migration {
+        version: 3,
+        name: "markdown_scan_meta.abs_root is root: it is the folder as the config names it, often relative",
+        apply: |conn| {
+            Box::pin(dr::rename_columns(
+                conn,
+                "markdown_scan_meta",
+                &[("abs_root", "root")],
             ))
         },
     },

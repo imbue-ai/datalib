@@ -100,31 +100,21 @@ impl RawDb {
         let mut out = Vec::with_capacity(rows.len());
         for r in rows {
             out.push(LoadedEmail {
-                id: r.try_get("id").unwrap_or_default(),
-                account_id: r.try_get("account_id").unwrap_or_default(),
-                thread_id: r.try_get("thread_id").unwrap_or_default(),
-                blob_id: r.try_get("blob_id").unwrap_or_default(),
-                message_id: r.try_get::<Option<String>, _>("message_id").unwrap_or(None),
-                in_reply_to: r
-                    .try_get::<Option<String>, _>("in_reply_to")
-                    .unwrap_or(None),
-                references: r
-                    .try_get::<Option<String>, _>("references_header")
-                    .unwrap_or(None),
-                received_at: r
-                    .try_get::<Option<String>, _>("received_at")
-                    .unwrap_or(None),
-                sent_at: r.try_get::<Option<String>, _>("sent_at").unwrap_or(None),
-                size_bytes: r.try_get::<Option<i64>, _>("size_bytes").unwrap_or(None),
-                subject: r.try_get::<Option<String>, _>("subject").unwrap_or(None),
-                from_json: r.try_get::<Option<String>, _>("from_json").unwrap_or(None),
-                to_json: r.try_get::<Option<String>, _>("to_json").unwrap_or(None),
-                cc_json: r.try_get::<Option<String>, _>("cc_json").unwrap_or(None),
-                has_attachment: r
-                    .try_get::<Option<i64>, _>("has_attachment")
-                    .unwrap_or(None)
-                    .unwrap_or(0)
-                    != 0,
+                id: r.try_get("id")?,
+                account_id: r.try_get("account_id")?,
+                thread_id: r.try_get("thread_id")?,
+                blob_id: r.try_get("blob_id")?,
+                message_id: r.try_get::<Option<String>, _>("message_id")?,
+                in_reply_to: r.try_get::<Option<String>, _>("in_reply_to")?,
+                references: r.try_get::<Option<String>, _>("references_header")?,
+                received_at: r.try_get::<Option<String>, _>("received_at")?,
+                sent_at: r.try_get::<Option<String>, _>("sent_at")?,
+                size_bytes: r.try_get::<Option<i64>, _>("size_bytes")?,
+                subject: r.try_get::<Option<String>, _>("subject")?,
+                from_json: r.try_get::<Option<String>, _>("from_json")?,
+                to_json: r.try_get::<Option<String>, _>("to_json")?,
+                cc_json: r.try_get::<Option<String>, _>("cc_json")?,
+                has_attachment: r.try_get::<Option<i64>, _>("has_attachment")?.unwrap_or(0) != 0,
             });
         }
         Ok(out)
@@ -141,8 +131,8 @@ impl RawDb {
         .await
         .context("load email_mailboxes")?
         {
-            let e: String = r.try_get("email_id").unwrap_or_default();
-            let m: String = r.try_get("mailbox_id").unwrap_or_default();
+            let e: String = r.try_get("email_id")?;
+            let m: String = r.try_get("mailbox_id")?;
             if !e.is_empty() && !m.is_empty() {
                 mailboxes.entry(e).or_default().push(m);
             }
@@ -157,8 +147,8 @@ impl RawDb {
         .await
         .context("load email_keywords")?
         {
-            let e: String = r.try_get("email_id").unwrap_or_default();
-            let k: String = r.try_get("keyword").unwrap_or_default();
+            let e: String = r.try_get("email_id")?;
+            let k: String = r.try_get("keyword")?;
             if !e.is_empty() && !k.is_empty() {
                 keywords.entry(e).or_default().push(k);
             }

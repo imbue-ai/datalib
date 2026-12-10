@@ -4227,7 +4227,7 @@ mod tests {
         let row = |uuid: &str, created: &str, author: Option<&str>, size: Option<i64>| {
             document_row(uuid, created, "Chat")
                 .author(author.map(String::from))
-                .byte_size(size)
+                .size_bytes(size)
                 .build()
                 .unwrap()
         };
@@ -4267,11 +4267,11 @@ mod tests {
             ["new", "blank", "old", "no-date"]
         );
         assert_eq!(
-            order("byte_size:asc").await,
+            order("size_bytes:asc").await,
             ["old", "blank", "new", "no-date"]
         );
         assert_eq!(
-            order("byte_size:desc").await,
+            order("size_bytes:desc").await,
             ["new", "blank", "old", "no-date"]
         );
 

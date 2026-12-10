@@ -383,12 +383,12 @@ order; so do `--sort` and `sort=`:
 
 ```sh
 datalib-applet search ~/datalib 'with:riker' --sort touched_at:desc
-datalib-applet search ~/datalib 'label:"Away"' --sort byte_size:desc,author_ref
+datalib-applet search ~/datalib 'label:"Away"' --sort size_bytes:desc,author_ref
 ```
 
 A sort names a column of the grid and a direction, `:asc` (the default) or
 `:desc`, each column breaking the ties of the one before: `touched_at`,
-`created_at` and `modified_at` for dates, `byte_size` for size, `author_ref`
+`created_at` and `modified_at` for dates, `size_bytes` for size, `author_ref`
 for author, `name_ref` for name, and any other column the table shows.
 Text ignores case, and a row with nothing there comes last in either
 direction, so `touched_at:asc` opens on the oldest row that has a date. A

@@ -582,17 +582,17 @@ throughout (`grid_index::DOCUMENT_LOOKUP_INDEXES`), since replacing a
 document deletes its old rows by it, and without it each document
 written during such a build would scan the table.
 
-### `byte_size`, `item_count`
+### `size_bytes`, `item_count`
 
 Two nullable measurements. What each one measures is decided per
 `kind`, and this table is the list:
 
-| provider.kind | `byte_size` | `item_count` |
+| provider.kind | `size_bytes` | `item_count` |
 |---|---|---|
 | pdf.PDF Document | — | 1 |
 | markdown.Note | — | 1 |
 | markdown.Heading | — | — |
-| any chat-common conversation row | the sum of its items' `byte_size` | its messages: what a person or an assistant said |
+| any chat-common conversation row | the sum of its items' `size_bytes` | its messages: what a person or an assistant said |
 | any chat-common message row | the body's UTF-8 length | 1; — for a tool call, a tool result or a system note |
 | any chat-common reaction row | — | how many reacted, on a row that counts reactors without naming them ("3 people"); — on one person's |
 | a sensor or Garmin page | — | its readings: rows of the raw store, or for Garmin every day of a metric with data, every weigh-in and every activity |
@@ -605,9 +605,9 @@ Two nullable measurements. What each one measures is decided per
 | a calendar event, a contact, a Notion page, a Perseus book or chapter | — | 1 |
 | lightroom.Photo, lightroom.Video | — | 1 |
 
-On a chat-common row, `byte_size` is the message body and nothing else: not the
+On a chat-common row, `size_bytes` is the message body and nothing else: not the
 attachments, whose sizes only some providers know, and not the raw
-payload. So a conversation's `byte_size` is exactly the sum of its item
+payload. So a conversation's `size_bytes` is exactly the sum of its item
 rows', and its `item_count` is how many of them were said: a tool call,
 its result, a system note and a reaction are not messages, so their
 rows carry no count of messages.

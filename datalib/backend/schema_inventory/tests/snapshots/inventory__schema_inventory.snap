@@ -2192,7 +2192,7 @@ datalib_nodes
     upstream_entity_kind
     upstream_account
     document_uuid
-    byte_size
+    size_bytes
     item_count
     diff_status
     diff_changed_columns

@@ -371,7 +371,7 @@ fn declared() -> Vec<ColumnSpec> {
         ColumnSpec::new("phone", "Phone", ColumnType::Text)
             .describe("A contact's first phone number, as the address book wrote it.")
             .hidden(),
-        ColumnSpec::new("byte_size", "Size", ColumnType::Bytes).hidden(),
+        ColumnSpec::new("size_bytes", "Size", ColumnType::Bytes).hidden(),
         ColumnSpec::new("item_count", "Items", ColumnType::Count)
             .describe(
                 "What is being counted depends on the row's Type: messages for a chat, \
@@ -963,7 +963,7 @@ mod tests {
             source_url: "https://x".into(),
             upstream_id: "1".into(),
             upstream_entity_kind: "message".into(),
-            byte_size: Some(1),
+            size_bytes: Some(1),
             item_count: Some(1),
             diff_status: Some("modified".into()),
             diff_changed_columns: Some("text".into()),

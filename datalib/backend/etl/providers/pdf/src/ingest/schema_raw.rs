@@ -44,7 +44,7 @@ pub const PDF_PATHS_DDL: &str = "CREATE TABLE IF NOT EXISTS pdf_paths (
 /// Where the scan actually ran.
 pub const PDF_SCAN_META_DDL: &str = "CREATE TABLE IF NOT EXISTS pdf_scan_meta (
     id             TEXT PRIMARY KEY,
-    abs_root       TEXT NOT NULL
+    root       TEXT NOT NULL
 )";
 
 pub const PDF_PATHS_INDEXES: &[&str] = &[
@@ -75,6 +75,17 @@ pub const LADDER: &[Migration] = &[
                 conn,
                 "pdf_documents",
                 &[("size", "size_bytes")],
+            ))
+        },
+    },
+    Migration {
+        version: 3,
+        name: "pdf_scan_meta.abs_root is root: it is the folder as the config names it, often relative",
+        apply: |conn| {
+            Box::pin(dr::rename_columns(
+                conn,
+                "pdf_scan_meta",
+                &[("abs_root", "root")],
             ))
         },
     },
@@ -263,12 +274,12 @@ impl BulkUpsertable for PdfPathRow {
 pub struct PdfScanMetaRow {
     /// The source name from config (`tng_pdfs`), not the path.
     pub id: String,
-    pub abs_root: String,
+    pub root: String,
 }
 
 impl BulkUpsertable for PdfScanMetaRow {
     const TABLE: &'static str = "pdf_scan_meta";
-    const TYPED_COLUMNS: &'static [&'static str] = &["abs_root"];
+    const TYPED_COLUMNS: &'static [&'static str] = &["root"];
     const PAYLOAD_COLUMN: Option<&'static str> = None;
 
     fn id(&self) -> &str {
@@ -279,7 +290,7 @@ impl BulkUpsertable for PdfScanMetaRow {
         &'q self,
         q: Query<'q, Sqlite, SqliteArguments>,
     ) -> Query<'q, Sqlite, SqliteArguments> {
-        q.bind(&self.id).bind(&self.abs_root)
+        q.bind(&self.id).bind(&self.root)
     }
 }
 

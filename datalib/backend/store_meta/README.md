@@ -109,6 +109,7 @@ in, and one reader-open that checks it:
 | occurrences | `occurrences::store::shape` | (read only by its own step) |
 | contacts | `doltlite_raw::curated_shape` | `ContactsReader::open` |
 | problem mutes | `datalib_problem_mutes::shape`, held to `doltlite_raw::curated_shape` by a test | `datalib_problem_mutes::read_published` |
+| a step's blob store (`blobs.sqlite`) | `datalib_blob_store::shape`; the download's open runs the one-time passes `SHAPE_VERSION` counts, reading the count an older build kept in `user_version` | `datalib_blob_store::open_reader`, for the render, `embed_images` and `datalib-http` |
 | a step's `problems.sqlite` | `StepFile::shape` | `datalib_step_problems` reads `shared_schema_version`, of every store that holds `problems`; a render store without `entity_items` is in another shape too |
 | run store (`system/runs/runs.sqlite`) | `datalib_runs::store::shape` | `datalib_runs::store::open_reader` |
 
@@ -120,8 +121,8 @@ The other side, `guard::refuse_if_newer`, keeps a build from writing a
 store a newer line of Datalib wrote. Three places run it:
 
 1. `datalib-http`, at start, over every store `guard::stores_under`
-   finds: each `.doltlite_db`, the run store, disk stats, the grid index
-   and the inference cache. One newer store and the app opens nothing.
+   finds: each `.doltlite_db`, each step's blob store, the run store,
+   disk stats, the grid index and the inference cache. One newer store and the app opens nothing.
 2. The prepare pass, over the stores the steps own
    (`failure: incompatible`). It checks the inference cache only before
    it rewrites the cache's pages.
