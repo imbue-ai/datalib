@@ -4,8 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::graph::Graph;
 use crate::subprocess::Shrink;
+use crate::Graph;
 use datalib_supervisor_store::record::{LoopState, StepRow};
 use datalib_supervisor_store::store::JobKind;
 
@@ -34,7 +34,11 @@ pub fn kept_from_running(graph: &Graph, kind: JobKind, targets: &[String]) -> Ve
             .filter_map(|t| graph.by_id.get(t).copied())
             .collect(),
         JobKind::Purge => (0..graph.steps.len())
-            .filter(|&i| targets.iter().any(|g| g == tree_group(&graph.steps[i].id)))
+            .filter(|&i| {
+                targets
+                    .iter()
+                    .any(|g| g == datalib_config::tree_group(&graph.steps[i].id))
+            })
             .collect(),
         // The prepare pass keeps from running the steps whose
         // `--prepare` has not exited itself (`round.rs`'s `PreparePass`).
@@ -72,7 +76,11 @@ pub fn refusal(latest: &Graph, kind: JobKind, targets: &[String]) -> Option<Stri
             if let Some(bad) = targets.iter().find(|g| !datalib_config::usable_group_id(g)) {
                 return Some(format!("{bad:?} is not a group id"));
             }
-            let named: BTreeSet<&str> = latest.steps.iter().map(|s| tree_group(&s.id)).collect();
+            let named: BTreeSet<&str> = latest
+                .steps
+                .iter()
+                .map(|s| datalib_config::tree_group(&s.id))
+                .collect();
             targets
                 .iter()
                 .find(|g| named.contains(g.as_str()))
@@ -162,12 +170,7 @@ pub fn emptied(was: Option<&StepRow>, version: String) -> StepRow {
 pub fn remove_group_steps(record: &mut LoopState, groups: &[String]) {
     record
         .steps
-        .retain(|step, _| !groups.iter().any(|g| g == tree_group(step)));
-}
-
-/// The group directory a step id writes under: its first segment.
-pub fn tree_group(step_id: &str) -> &str {
-    step_id.split('/').next().unwrap_or(step_id)
+        .retain(|step, _| !groups.iter().any(|g| g == datalib_config::tree_group(step)));
 }
 
 #[cfg(test)]

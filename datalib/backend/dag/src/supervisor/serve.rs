@@ -11,11 +11,12 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::watch;
 
-use crate::config_check::ConfigCheck;
 use crate::scheduler::Runner;
+use crate::step::StepRun;
 use crate::supervisor::host;
 use crate::supervisor::loop_host::LoopHost;
 use crate::supervisor::reload::ConfigFile;
+use datalib_step_graph::config_check::{load_config_at, ConfigCheck};
 use datalib_supervisor_store::announce::Listener;
 use datalib_supervisor_store::lock::RunnerLock;
 use datalib_supervisor_store::serve_event::ServeEvent;
@@ -227,40 +228,15 @@ async fn run_the_loop(
     if let Some(n) = opts.parallelism {
         runner = runner.parallelism(n);
     }
+    let graph = checked.graph.clone().map_run(StepRun::Subprocess);
     let ran = match until {
-        Until::Stopped => runner.run_forever(&checked.graph, store, host).await,
-        Until::Idle => runner.run_until_idle(&checked.graph, store, host).await,
+        Until::Stopped => runner.run_forever(&graph, store, host).await,
+        Until::Idle => runner.run_until_idle(&graph, store, host).await,
     };
     ran.map_err(|e| {
         tracing::error!("supervisor: the loop failed: {e:#}");
         format!("the sync failed: {e:#}")
     })
-}
-
-/// The config as the loop would run it, or why it cannot.
-pub fn load_config(root: &Path) -> Result<ConfigCheck, String> {
-    load_config_at(root, &datalib_config::root_config_path(root))
-}
-
-/// The config at `path`, for the library at `root`, as the loop would run it, or why it cannot.
-fn load_config_at(root: &Path, path: &Path) -> Result<ConfigCheck, String> {
-    if !path.is_file() {
-        return Err(format!(
-            "no config at {} — create one before syncing: in the app's Setup tab, or from \
-             a shell with `datalib-pipeline init {}`, then add a source to it",
-            path.display(),
-            root.display()
-        ));
-    }
-    let (checked, _) = crate::config_check::load_graded(path).map_err(|e| format!("{e:#}"))?;
-    if checked.is_fatal() {
-        return Err(format!(
-            "{} is not a config: nothing in it could be read\n{}",
-            path.display(),
-            checked.render(path)
-        ));
-    }
-    Ok(checked)
 }
 
 /// The lock, once whoever holds it lets go. Until then that process runs

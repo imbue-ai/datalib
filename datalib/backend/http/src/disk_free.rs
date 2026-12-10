@@ -20,7 +20,7 @@ use std::time::Duration;
 use app_schema::disk_free::DiskFreeRow;
 use datalib_config::disk_floor::DiskFloor;
 use datalib_core::repo::DynAppRepo;
-use datalib_dag::disk_space::{self, Space};
+use datalib_disk_space::{self as disk_space, Space};
 use serde::Serialize;
 use tokio::sync::RwLock;
 

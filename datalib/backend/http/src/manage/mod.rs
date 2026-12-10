@@ -390,7 +390,7 @@ async fn manage_rows(s: &AppState) -> Result<(ManageResponse, Took), crate::Refu
             return Ok((response, took));
         }
     };
-    let diagnostics = datalib_dag::config_check::check_text(&text).diagnostics;
+    let diagnostics = datalib_step_graph::config_check::check_text(&text).diagnostics;
     let applet_errors = s.applets.frontend_view().applet_errors;
 
     let raw_stores = raw_stores(&storage.outputs);

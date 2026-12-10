@@ -600,6 +600,12 @@ pub fn group_of(step_id: &str) -> Option<&str> {
     step_id.split_once('/').map(|(g, _)| g)
 }
 
+/// The directory under the data root a step id writes under: its first
+/// part, which is the whole id when it has one part.
+pub fn tree_group(step_id: &str) -> &str {
+    step_id.split('/').next().unwrap_or(step_id)
+}
+
 /// The id a `[[steps]]` table would get, read off the raw TOML so a step
 /// that fails to deserialize can still be named in its diagnostic.
 fn raw_step_id(value: &toml::Value) -> Option<String> {
@@ -823,6 +829,21 @@ pub fn resolve_binary_dir(
     std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(Path::to_path_buf))
+}
+
+/// The `PATH` a step's program is looked up on and runs with: the binary
+/// directory, then the library's own `system/bin/`, then the host's
+/// `PATH` (`docs/dev/step_protocol.md` § "The config entry"). The
+/// library's directory is listed whether or not it exists yet: an agent
+/// may make it between runs, and a missing entry costs nothing.
+pub fn step_path(cfg: &DagConfig, binary_dir: Option<&Path>, data_root: &Path) -> Result<String> {
+    let host_path = std::env::var_os("PATH");
+    let all = resolve_binary_dir(cfg, binary_dir, data_root)
+        .into_iter()
+        .chain([data_root.join(datalib_runtime::layout::BIN_DIR_REL)])
+        .chain(host_path.iter().flat_map(std::env::split_paths));
+    let joined = std::env::join_paths(all).context("build the steps' PATH")?;
+    Ok(joined.to_string_lossy().into_owned())
 }
 
 fn absolutize(p: PathBuf) -> PathBuf {

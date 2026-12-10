@@ -25,8 +25,9 @@ const VERSION_RESOLVED: &str = {
 };
 use datalib_dag::cli::{Cli, Verb};
 use datalib_dag::subprocess::Shrink;
-use datalib_dag::{config_check, subprocess, NdjsonSink};
+use datalib_dag::{subprocess, NdjsonSink};
 use datalib_source_common::byte_size::human_bytes;
+use datalib_step_graph::config_check;
 use datalib_supervisor_store::store::{JobKind, RequestOutcome, Store};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -74,7 +75,6 @@ async fn main() -> Result<()> {
             std::process::exit(if e.use_stderr() { 1 } else { 0 });
         }
     };
-    let check_only = matches!(cli.verb, Verb::Check { .. });
     let (config_path, sync_only, reset, shrink, by, run, request_id) = match cli.verb {
         Verb::Serve { root, run } => {
             return serve(
@@ -85,15 +85,12 @@ async fn main() -> Result<()> {
             )
             .await;
         }
-        Verb::Check { root } => (
+        Verb::Check {
             root,
-            vec![],
-            vec![],
-            None,
-            String::new(),
-            Default::default(),
-            None,
-        ),
+            stdin,
+            json,
+            binary_dir,
+        } => return check(&root, stdin, json, binary_dir.as_deref()).await,
         Verb::Sync {
             root,
             steps,
@@ -144,10 +141,9 @@ async fn main() -> Result<()> {
 
     let (checked, data_root) = load_config(&config_path)?;
 
-    // Say what is wrong before doing anything, whether or not we are
-    // about to run. Printed to stderr so a `check` used in a pipeline
-    // and a real run both put diagnostics in the same place, and
-    // neither mixes them into the per-step report on stdout.
+    // Say what is wrong before doing anything. Printed to stderr, where
+    // `check` prints it too, so neither mixes it into the per-step report
+    // on stdout.
     if !checked.is_clean() {
         #[allow(clippy::disallowed_macros)]
         {
@@ -163,47 +159,9 @@ async fn main() -> Result<()> {
             config_path.display()
         );
     }
-    if check_only {
-        // Each step whose program takes `--check` is run with `--check`
-        // appended, as the app's save does; a refusal fails the check like
-        // a dropped entry does.
-        let asked = datalib_dag::check::check_params(&checked, &data_root, None).await;
-        let refused = asked.iter().any(|d| d.severity.drops_the_entry());
-        if !asked.is_empty() {
-            #[allow(clippy::disallowed_macros)]
-            {
-                for d in &asked {
-                    eprintln!("{}", d.render(&config_path, &checked.text));
-                }
-            }
-        }
-        #[allow(clippy::disallowed_macros)]
-        {
-            println!(
-                "{}: {} step(s), {} applet(s){}",
-                config_path.display(),
-                checked.cfg.steps.len(),
-                checked.cfg.applets.len(),
-                match checked.dropped() {
-                    0 => String::new(),
-                    n => format!(", {n} entr{} dropped", if n == 1 { "y" } else { "ies" }),
-                },
-            );
-            for line in config_check::expansion_lines(&checked.expansions) {
-                println!("{line}");
-            }
-        }
-        // Same door as `PUT /api/config`: a warning drops nothing, so it
-        // is printed above and does not fail the check.
-        std::process::exit(if checked.nothing_dropped() && !refused {
-            0
-        } else {
-            2
-        });
-    }
     let dropped_entries = checked.dropped();
     let cfg = checked.cfg;
-    let graph = checked.graph;
+    let graph = checked.graph.map_run(datalib_dag::StepRun::Subprocess);
 
     if let Some(id) = sync_only
         .iter()
@@ -508,7 +466,7 @@ async fn say_how_the_prepare_pass_went(
     graph: &datalib_dag::Graph,
     data_root: &Path,
 ) -> Result<()> {
-    use datalib_dag::supervisor::{round::rerun_offer, serve::UPGRADE_REQUESTER, upgrade};
+    use datalib_dag::supervisor::{serve::UPGRADE_REQUESTER, upgrade};
     let Some(job) = store.latest_prepare_since("").await? else {
         return Ok(());
     };
@@ -522,7 +480,7 @@ async fn say_how_the_prepare_pass_went(
     if job.closed.is_some() || open.iter().any(|r| r.opened_by == UPGRADE_REQUESTER) {
         return Ok(());
     }
-    let owed = rerun_offer(graph, &store.load_state().await?);
+    let owed = store.load_state().await?.rerun_offer(graph.ids());
     #[allow(clippy::disallowed_macros)]
     if let Some(said) = upgrade::unfinished(data_root, &owed) {
         eprintln!("datalib-pipeline: {said}");
@@ -812,6 +770,73 @@ async fn run_verb(verb: Verb) -> Result<()> {
         println!("{line}");
     }
     Ok(())
+}
+
+/// `datalib-pipeline check`: what is wrong with the config, and what each
+/// step whose program takes `--check` says of its params, run with
+/// `--check` appended, as the app's save does. A refusal fails the check
+/// like a dropped entry does; a warning drops nothing and does not.
+async fn check(root: &Path, from_stdin: bool, json: bool, binary_dir: Option<&Path>) -> Result<()> {
+    let config_path = datalib_dag::cli::config_path(root);
+    let (checked, data_root) = if from_stdin {
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
+            .context("read the config from stdin")?;
+        let checked = config_check::check_text(&text);
+        let data_root = datalib_config::data_root_of(&config_path, &checked.cfg);
+        (checked, data_root)
+    } else {
+        load_config(&config_path)?
+    };
+    let asked = if checked.is_fatal() {
+        Vec::new()
+    } else {
+        datalib_dag::check::check_params(&checked, &data_root, binary_dir).await
+    };
+    let refused = asked.iter().any(|d| d.severity.drops_the_entry());
+    let code = if checked.is_fatal() {
+        1
+    } else if checked.nothing_dropped() && !refused {
+        0
+    } else {
+        2
+    };
+    #[allow(clippy::disallowed_macros)]
+    {
+        if json {
+            println!(
+                "{}",
+                serde_json::json!({ "config": checked.diagnostics, "params": asked })
+            );
+        } else {
+            if !checked.is_clean() {
+                eprintln!("{}", checked.render(&config_path));
+            }
+            if checked.is_fatal() {
+                bail!(
+                    "{} is not a config: nothing in it could be read",
+                    config_path.display()
+                );
+            }
+            for d in &asked {
+                eprintln!("{}", d.render(&config_path, &checked.text));
+            }
+            println!(
+                "{}: {} step(s), {} applet(s){}",
+                config_path.display(),
+                checked.cfg.steps.len(),
+                checked.cfg.applets.len(),
+                match checked.dropped() {
+                    0 => String::new(),
+                    n => format!(", {n} entr{} dropped", if n == 1 { "y" } else { "ies" }),
+                },
+            );
+            for line in config_check::expansion_lines(&checked.expansions) {
+                println!("{line}");
+            }
+        }
+    }
+    std::process::exit(code);
 }
 
 /// A config that is not there is most often a root not set up yet, so

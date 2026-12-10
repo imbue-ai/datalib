@@ -22,7 +22,7 @@ rust_binary(
         "//datalib/backend/agent_docs:datalib_agent_docs",
         "//datalib/backend/core:datalib_core",
         "//datalib/backend/config:datalib_config",
-        "//datalib/backend/dag:datalib_dag",
+        "//datalib/backend/step_graph:datalib_step_graph",
         "//datalib/backend/etl/time_series:datalib_etl_time_series",
         "//datalib/backend/time_series_schema:datalib_time_series_schema",
         "//datalib/backend/etl:datalib_etl",
@@ -189,6 +189,9 @@ rust_test(
     edition = "2021",
     deps = [
         "//datalib/backend/blob_store:datalib_blob_store",
+        # `datalib-pipeline`'s command line and the config its `init`
+        # writes, which the help and the append are checked against.
+        "//datalib/backend/dag:datalib_dag",
         "//datalib/backend/migrate_config:datalib_migrate_config",
         "//datalib/backend/pin:datalib_pin",
         "//datalib/backend/sql:datalib_sql",

@@ -7,8 +7,9 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 
-use crate::config_check;
-use crate::graph::Graph;
+use crate::step::StepRun;
+use crate::Graph;
+use datalib_step_graph::config_check;
 
 /// Called when a run starts and whenever the config is announced as
 /// changed; the loop compares what it gets with the graph it has.
@@ -36,6 +37,6 @@ impl GraphSource for ConfigFile {
             "{} is not a config: nothing in it could be read",
             self.path.display()
         );
-        Ok(checked.graph)
+        Ok(checked.graph.map_run(StepRun::Subprocess))
     }
 }

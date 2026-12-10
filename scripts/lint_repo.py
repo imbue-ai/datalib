@@ -1800,10 +1800,10 @@ def _check_card_children_carry_styles(root: Path) -> int:
 # `datalib-pipeline` is a general supervisor: everything it does with a step
 # comes from the step's config entry, never from which program the step
 # runs (datalib/backend/dag/README.md). A `datalib-step` in its
-# code is how a special case for one program starts. Its tests may name
-# it; a `#[cfg(test)] mod` block is cut out, its lines kept as blank so a
-# hit's line number is the file's.
-_RUNNER_SRC = "datalib/backend/dag/src/"
+# code, or in the step graph's it runs, is how a special case for one
+# program starts. Its tests may name it; a `#[cfg(test)] mod` block is
+# cut out, its lines kept as blank so a hit's line number is the file's.
+_RUNNER_SRCS = ("datalib/backend/dag/src/", "datalib/backend/step_graph/src/")
 _STEP_PROGRAM = "datalib-step"
 _TEST_MODULE_START = re.compile(r"^#\[cfg\(test\)\]\s*\nmod\s+\w+\s*\{", re.MULTILINE)
 
@@ -1829,7 +1829,8 @@ def step_program_mentions(text: str) -> list[int]:
 
 def _check_runner_names_no_step_program(root: Path) -> int:
     hits: list[str] = []
-    for rel in _git_ls_files(root, f"{_RUNNER_SRC}*.rs"):
+    rels = [rel for src in _RUNNER_SRCS for rel in _git_ls_files(root, f"{src}*.rs")]
+    for rel in rels:
         path = root / rel
         if not path.is_file():
             continue
@@ -1838,7 +1839,9 @@ def _check_runner_names_no_step_program(root: Path) -> int:
         for lineno in step_program_mentions(text):
             hits.append(f"  {rel}:{lineno}: {lines[lineno - 1].strip()}")
     if not hits:
-        print(f"OK: {_RUNNER_SRC} names {_STEP_PROGRAM} only in its tests.")
+        print(
+            f"OK: {', '.join(_RUNNER_SRCS)} name {_STEP_PROGRAM} only in their tests."
+        )
         return 0
     print(
         f"ERROR: the runner's code names {_STEP_PROGRAM} outside its tests:\n\n"
