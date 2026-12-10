@@ -577,8 +577,9 @@ fn mutes_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<Strin
 }
 
 /// Each link under *Home* names what this root has: a node (a place, a
-/// document) or a photo the index holds by its uuid, a source (or a step
-/// of one) it holds rows of, an applet its config runs, a contact the
+/// document) or a photo the index holds by its uuid, a source's group (or
+/// a step of one) its config has and the index holds rows of, an applet
+/// its config runs, a contact the
 /// contacts store holds, or a label the Annotations store holds. A handle is kept in no one place, so a
 /// link to one is taken as it is.
 /// A place's uuid is minted from upstream ids, so a link made on one
@@ -593,7 +594,9 @@ fn home_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String
         .collect();
     let db =
         data_root.join("unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite");
-    let applets = config_applets(data_root);
+    let applets = config_ids(data_root, "applets");
+    let groups = config_nodes(data_root, "groups", datalib_uri::library::group_uuid);
+    let steps = config_nodes(data_root, "steps", datalib_uri::library::step_uuid);
     let mut out = BTreeMap::new();
     runtime().block_on(async {
         let labels = annotation_labels(data_root).await;
@@ -617,10 +620,13 @@ fn home_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String
                 Some(datalib_uri::Name::Applet { id }) => {
                     applets.contains(&id).then(|| format!("the applet {id}"))
                 }
-                Some(datalib_uri::Name::Group { id }) => source(id).await,
-                Some(datalib_uri::Name::Step { id }) => {
-                    let group = id.split('/').next().unwrap_or_default().to_string();
-                    source(group).await.map(|s| format!("{s}'s step {id}"))
+                Some(datalib_uri::Name::Node { id }) if groups.contains_key(&id) => {
+                    source(groups[&id].clone()).await
+                }
+                Some(datalib_uri::Name::Node { id }) if steps.contains_key(&id) => {
+                    let step = &steps[&id];
+                    let group = step.split('/').next().unwrap_or_default().to_string();
+                    source(group).await.map(|s| format!("{s}'s step {step}"))
                 }
                 Some(datalib_uri::Name::Photo { id }) => datalib_sql::test_sql!(
                     "SELECT source_id || ' ' || kind FROM datalib_nodes WHERE uuid = ?"
@@ -668,12 +674,26 @@ fn home_overlay(data_root: &Path, failures: &mut Vec<String>) -> BTreeMap<String
     out
 }
 
-/// The ids of the applets `data_root`'s config runs.
-fn config_applets(data_root: &Path) -> BTreeSet<String> {
+/// Each `[[groups]]` or `[[steps]]` entry of `data_root`'s config, by its
+/// node's uuid.
+fn config_nodes(
+    data_root: &Path,
+    table: &str,
+    uuid: fn(&str) -> String,
+) -> BTreeMap<String, String> {
+    config_ids(data_root, table)
+        .into_iter()
+        .map(|id| (uuid(&id), id))
+        .collect()
+}
+
+/// The ids of the entries of one table of `data_root`'s config:
+/// `applets`, `groups` or `steps`.
+fn config_ids(data_root: &Path, table: &str) -> BTreeSet<String> {
     let text = std::fs::read_to_string(data_root.join("config.toml")).expect("read the config");
     let config: toml::Value = toml::from_str(&text).expect("the config is TOML");
     config
-        .get("applets")
+        .get(table)
         .and_then(toml::Value::as_array)
         .into_iter()
         .flatten()

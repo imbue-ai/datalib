@@ -25,14 +25,9 @@ pub enum Name {
     Photo { id: String },
     /// A node of the Library tree, by its uuid: a channel, a label, a
     /// folder, a page, a message in a page (docs/dev/chips.md § "A
-    /// node"); a folder or a link of Home; an area of the tree
-    /// ([`library::Area`]).
+    /// node"); a folder or a link of Home; an area of the tree, a
+    /// source's data, a group or a step of the config ([`library`]).
     Node { id: String },
-    /// A `[[groups]]` entry of the config, by its id: a source, a
-    /// comparison, an index.
-    Group { id: String },
-    /// A `[[steps]]` entry, by its id, `<group>/<function>`.
-    Step { id: String },
     /// An `[[applets]]` entry, by its id.
     Applet { id: String },
     /// One of your contacts, by its id in the contacts store; the
@@ -54,8 +49,6 @@ pub enum Name {
 const SCHEME: &str = "datalib:";
 const PHOTO: &str = "photo/";
 const NODE: &str = "node/";
-const GROUP: &str = "group/";
-const STEP: &str = "step/";
 const APPLET: &str = "applet/";
 const CONTACT: &str = "contact/";
 const ANNOTATION: &str = "annotation/";
@@ -82,8 +75,6 @@ impl Name {
         match self {
             Name::Photo { id } => format!("{SCHEME}{PHOTO}{id}"),
             Name::Node { id } => format!("{SCHEME}{NODE}{id}"),
-            Name::Group { id } => format!("{SCHEME}{GROUP}{id}"),
-            Name::Step { id } => format!("{SCHEME}{STEP}{id}"),
             Name::Applet { id } => format!("{SCHEME}{APPLET}{id}"),
             Name::Contact { id } => format!("{SCHEME}{CONTACT}{id}"),
             Name::Annotation { id } => format!("{SCHEME}{ANNOTATION}{id}"),
@@ -122,21 +113,11 @@ impl Name {
                 .filter(|id| datalib_uuid_text::is_dashed(id))
                 .map(Name::node);
         }
-        // A config id is a path of portable filename characters, which
-        // the route it goes into cannot climb out of.
-        let config = |id: &str| is_config_id(id).then(|| id.to_string());
-        if let Some(id) = rest.strip_prefix(GROUP) {
-            return config(id).map(|id| Name::Group { id });
-        }
-        if let Some(id) = rest.strip_prefix(STEP) {
-            return config(id)
-                .filter(|id| id.contains('/'))
-                .map(|id| Name::Step { id });
-        }
+        // An applet's id is a config id, a path segment of portable
+        // filename characters, which the route it goes into cannot climb
+        // out of.
         let id = rest.strip_prefix(APPLET)?;
-        config(id)
-            .filter(|id| !id.contains('/'))
-            .map(|id| Name::Applet { id })
+        (is_config_id(id) && !id.contains('/')).then(|| Name::Applet { id: id.to_string() })
     }
 }
 
@@ -169,6 +150,28 @@ pub fn retired_doc_as_node(stored: &str) -> Option<Result<String, String>> {
         Ok(Name::node(node).write())
     } else {
         Err(format!("{stored:?} is no `datalib:doc` name a build wrote"))
+    })
+}
+
+/// The retired name of a group or a step of the config, as a store kept
+/// it (`datalib:group/<id>`, `datalib:step/<group>/<function>`), written as
+/// the node it is now ([`library::group_name`], [`library::step_name`]).
+/// Only a store's migration reads this spelling; `Some(Err(_))` for one no
+/// build wrote.
+pub fn retired_config_as_node(stored: &str) -> Option<Result<String, String>> {
+    let (id, is_step) = match stored.strip_prefix("datalib:group/") {
+        Some(id) => (id, false),
+        None => (stored.strip_prefix("datalib:step/")?, true),
+    };
+    let name = if is_step {
+        library::step_name
+    } else {
+        library::group_name
+    };
+    Some(if is_config_id(id) && id.contains('/') == is_step {
+        Ok(name(id))
+    } else {
+        Err(format!("{stored:?} is no group or step name a build wrote"))
     })
 }
 
@@ -299,7 +302,7 @@ mod tests {
     use super::*;
 
     /// The cases the UI's `uri.ts` reads and writes too.
-    const FIXTURES: &str = include_str!("../../../ui/tests/uri-fixtures.json");
+    pub(crate) const FIXTURES: &str = include_str!("../../../ui/tests/uri-fixtures.json");
 
     #[derive(serde::Deserialize)]
     struct Fixture {
@@ -309,10 +312,6 @@ mod tests {
         photo: Option<String>,
         #[serde(default)]
         node: Option<String>,
-        #[serde(default)]
-        group: Option<String>,
-        #[serde(default)]
-        step: Option<String>,
         #[serde(default)]
         applet: Option<String>,
         #[serde(default)]
@@ -340,8 +339,6 @@ mod tests {
                 .photo
                 .map(|id| Name::Photo { id })
                 .or(f.node.map(|id| Name::Node { id }))
-                .or(f.group.map(|id| Name::Group { id }))
-                .or(f.step.map(|id| Name::Step { id }))
                 .or(f.applet.map(|id| Name::Applet { id }))
                 .or(f.contact.map(|id| Name::Contact { id }))
                 .or(f.annotation.map(|id| Name::Annotation { id }))
@@ -400,6 +397,39 @@ mod tests {
             "datalib:file/a b",
         ] {
             assert_eq!(Name::parse(link), None, "{link}");
+        }
+    }
+
+    /// A stored group or step name becomes the node it is now; a node
+    /// name is left alone, and a name no build wrote is refused.
+    #[test]
+    fn a_retired_group_or_step_name_becomes_its_node() {
+        assert_eq!(
+            retired_config_as_node("datalib:group/slack"),
+            Some(Ok(format!(
+                "datalib:node/slack-{}",
+                library::group_uuid("slack")
+            )))
+        );
+        assert_eq!(
+            retired_config_as_node("datalib:step/slack/ingest"),
+            Some(Ok(format!(
+                "datalib:node/slack-ingest-{}",
+                library::step_uuid("slack/ingest")
+            )))
+        );
+        let page = "11111111-1111-4111-8111-111111111111";
+        assert_eq!(
+            retired_config_as_node(&format!("datalib:node/{page}")),
+            None
+        );
+        for bad in [
+            "datalib:group/../x",
+            "datalib:group/slack/ingest",
+            "datalib:step/slack",
+            "datalib:step/slack/..",
+        ] {
+            assert!(matches!(retired_config_as_node(bad), Some(Err(_))), "{bad}");
         }
     }
 

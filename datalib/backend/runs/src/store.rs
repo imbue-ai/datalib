@@ -1532,6 +1532,11 @@ pub struct LogLine {
     /// A [`Process`] word.
     pub process: Option<String>,
     pub git_hash: Option<String>,
+    /// The node of the line's step, as a chip names it
+    /// (`datalib_uri::library::step_name`).
+    pub step_node: Option<String>,
+    /// The node of the line's group.
+    pub group_node: Option<String>,
 }
 
 impl std::ops::Deref for LogLine {
@@ -1548,14 +1553,18 @@ pub(crate) const LOG_LINE_COLUMNS: &str = "l.seq, l.run_id, l.invocation_id, l.p
      l.thread, l.msg, l.fields, p.process, p.git_hash";
 
 pub(crate) fn log_line_from(r: &sqlx::sqlite::SqliteRow) -> LogLine {
+    let step: Option<String> = r.get("step");
+    let group_id: Option<String> = r.get("group_id");
     LogLine {
+        step_node: step.as_deref().map(datalib_uri::library::step_name),
+        group_node: group_id.as_deref().map(datalib_uri::library::group_name),
         row: LogRow {
             seq: r.get("seq"),
             run_id: r.get("run_id"),
             invocation_id: r.get("invocation_id"),
             process_id: r.get("process_id"),
-            step: r.get("step"),
-            group_id: r.get("group_id"),
+            step,
+            group_id,
             attempt: r.get("attempt"),
             ts_utc: r.get("ts_utc"),
             tz_offset: r.get("tz_offset"),

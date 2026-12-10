@@ -272,7 +272,7 @@ def curate(a):
         ),
     ]:
         a.link(a.place(*path), name, parent=away)
-    a.link("datalib:group/tng_email", "tng_email", parent=away)
+    a.link(a.place("Manage", "Sources", "tng_email"), "tng_email", parent=away)
     ten_forward = a.place("Data", "slack", "USS Enterprise NCC-1701-D", "ten-forward")
     a.link(ten_forward, "ten-forward")
     # An applet and a label under Home: links the tree resolves outside the

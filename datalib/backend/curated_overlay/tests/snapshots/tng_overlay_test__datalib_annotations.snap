@@ -14,7 +14,7 @@ expression: dump
     {
       "key": "schema_version",
       "tz_offset": "[redacted]",
-      "value": "1",
+      "value": "2",
       "written_at_utc": "[redacted]"
     },
     {

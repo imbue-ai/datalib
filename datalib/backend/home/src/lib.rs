@@ -52,11 +52,18 @@ pub use schema::EntryRow;
 /// The table, then its index: what the store is opened with.
 pub const DDL: &[&str] = &[schema::DDL[0].1, schema::INDEXES[0].1];
 
-pub const LADDER: &[Migration] = &[Migration {
-    version: 1,
-    name: "every datalib:doc link names its node",
-    apply: |conn| Box::pin(doc_links_become_nodes(conn)),
-}];
+pub const LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "every datalib:doc link names its node",
+        apply: |conn| Box::pin(doc_links_become_nodes(conn)),
+    },
+    Migration {
+        version: 2,
+        name: "every group and step link names its node",
+        apply: |conn| Box::pin(config_links_become_nodes(conn)),
+    },
+];
 
 /// Rung 1: a document and each part of it are nodes, named
 /// `datalib:node/<uuid>` like any other, so a link to a part of a
@@ -84,6 +91,36 @@ async fn doc_links_become_nodes(conn: &mut sqlx::SqliteConnection) -> Result<()>
         .execute(&mut *conn)
         .await
         .context("name a link's node")?;
+    }
+    Ok(())
+}
+
+/// Rung 2: a group and a step of the config are nodes, named
+/// `datalib:node/<uuid>`; `datalib:group/` and `datalib:step/` are gone.
+async fn config_links_become_nodes(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    let links: Vec<(String, String)> = sql!(
+        "home.migrate.list_config_links",
+        "SELECT uuid, target FROM entries \
+          WHERE target LIKE 'datalib:group/%' OR target LIKE 'datalib:step/%'"
+    )
+    .query_as()
+    .fetch_all(&mut *conn)
+    .await
+    .context("read Home's links to groups and steps")?;
+    for (uuid, target) in links {
+        let Some(node) = datalib_uri::retired_config_as_node(&target) else {
+            continue;
+        };
+        sql!(
+            "home.migrate.set_config_link_target",
+            "UPDATE entries SET target = ? WHERE uuid = ?"
+        )
+        .query()
+        .bind(node.map_err(anyhow::Error::msg)?)
+        .bind(&uuid)
+        .execute(&mut *conn)
+        .await
+        .context("name a link's group or step node")?;
     }
     Ok(())
 }
@@ -212,7 +249,7 @@ impl Store {
         let Some(target) = datalib_uri::Name::parse(target) else {
             return Ok(Err(Refused(format!(
                 "{target:?} is no name a link takes: a `datalib:` name, such as \
-                 datalib:group/<id> or datalib:node/<uuid>, or a handle's link, such as \
+                 datalib:node/<uuid>, or a handle's link, such as \
                  mailto:<address>"
             ))));
         };
@@ -430,7 +467,7 @@ mod tests {
             let work = store.make_folder(None, " Work ").await.unwrap().unwrap();
             let away = store.make_folder(None, "away team").await.unwrap().unwrap();
             let slack = store
-                .make_link(None, "datalib:group/slack", "Slack")
+                .make_link(None, &datalib_uri::library::group_name("slack"), "Slack")
                 .await
                 .unwrap()
                 .unwrap();
@@ -524,10 +561,13 @@ mod tests {
         level.iter().map(|e| e.name.clone()).collect()
     }
 
-    /// Rung 1: a Home kept before documents were nodes opens with each
-    /// `datalib:doc` link naming its node, a part's when it named one.
+    /// Rungs 1 and 2: a Home kept before documents, groups and steps were
+    /// nodes opens with each link naming its node: a `datalib:doc` link a
+    /// part's when it named one, a group's or a step's its own.
     #[test]
-    fn doc_links_become_their_nodes() {
+    fn links_kept_before_nodes_become_their_nodes() {
+        use datalib_uri::library::{group_name, step_name};
+        let node = |uuid: &str| datalib_uri::Name::node(uuid).write();
         const PART: &str = "0b9f5a52-3e0f-4c5e-9d3a-1f6c1f6a7b11";
         let tmp = tempfile::tempdir().unwrap();
         let path = store_path(tmp.path());
@@ -539,6 +579,7 @@ mod tests {
                 ("page", format!("datalib:doc/{PLACE}")),
                 ("part", format!("datalib:doc/{PLACE}#{PART}")),
                 ("group", "datalib:group/slack".to_string()),
+                ("step", "datalib:step/slack/ingest".to_string()),
             ] {
                 datalib_sql::test_sql!(
                     "INSERT INTO entries (uuid, parent_uuid, name, target) VALUES (?, NULL, ?, ?)"
@@ -568,9 +609,10 @@ mod tests {
             assert_eq!(
                 targets,
                 [
-                    ("group".to_string(), Some("datalib:group/slack".to_string())),
-                    ("page".to_string(), Some(format!("datalib:node/{PLACE}"))),
-                    ("part".to_string(), Some(format!("datalib:node/{PART}"))),
+                    ("group".to_string(), Some(group_name("slack"))),
+                    ("page".to_string(), Some(node(PLACE))),
+                    ("part".to_string(), Some(node(PART))),
+                    ("step".to_string(), Some(step_name("slack/ingest"))),
                 ]
             );
         });

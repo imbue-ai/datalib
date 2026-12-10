@@ -259,6 +259,7 @@ rust_test(
         "//datalib/backend/supervisor_store:datalib_supervisor_store",
         "//datalib/backend/table:datalib_table",
         "//datalib/backend/time:datalib_time",
+        "//datalib/backend/uri:datalib_uri",
         "@datalib_crates//:axum",
         "@datalib_crates//:blake3",
         "@datalib_crates//:rustix",

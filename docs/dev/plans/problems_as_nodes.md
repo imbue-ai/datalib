@@ -1,6 +1,7 @@
 # A problem is a node
 
-*Proposal (2026-12-10), nothing built. Decided with Thad the same day:
+*Proposal (2026-12-10); step 1 of §"Order of work" built, the rest
+not. Decided with Thad the same day:
 a problem is a row of `datalib_nodes` under the node it is about; a
 download's problems reach the tree through render (§"Who writes a
 problem"), not by the download minting node uuids; steps and groups
@@ -98,18 +99,22 @@ In order, the first that applies:
 
 ### Steps and groups become nodes
 
-Today a group is `datalib:group/<id>` and a step
-`datalib:step/<group>/<function>`; neither has a uuid, so nothing can
-name one as its parent. Each gets one, minted from its config id as
-`source_data_uuid` is (`library::group_uuid`, `library::step_uuid`),
-and `datalib:node/<uuid>` opens it as the Library already shows it
-under *Manage*. A step's node is under its group's, and a group's under
+A group was `datalib:group/<id>` and a step
+`datalib:step/<group>/<function>`; neither had a uuid, so nothing could
+name one as its parent. Each now has one, minted from its config id as
+`source_data_uuid` is (`library::group_uuid`, `library::step_uuid`;
+`docs/dev/entity_ids.md`), and `datalib:node/<uuid>` opens it as the
+Library shows it under *Manage*. A step's node is under its group's, and a group's under
 its area (*Manage › Sources*, *Comparisons* or *Indexes*).
 
-`datalib:group/` and `datalib:step/` go (decided 2026-12-10): one
-spelling per thing. A link stays readable through the words a `node`
-name may carry before its uuid, `datalib:node/slack-ingest-<uuid>`,
-which a reader skips.
+`datalib:group/` and `datalib:step/` are gone: one spelling per thing.
+A name stays readable through the words a `node` name may carry before
+its uuid, `datalib:node/slack-ingest-<uuid>`, which a reader skips. The
+server writes every such name and the UI mints none: an answer that
+names a group or a step by its id names its node beside it, and
+`/api/entities` answers a group or a step asked for by its id. The
+*Home* and Annotations stores move the old names they kept to the
+nodes on their ladders.
 
 A step id names the tree it writes, and changing one is already a
 migration, so the uuid is as stable as anything keyed on it.

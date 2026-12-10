@@ -9,7 +9,6 @@ import { onBeforeUnmount, ref, watch } from "vue";
 import type { PassView } from "@/pass";
 import { keepsItsName, passStateTone } from "@/pass";
 import { showCard, showDataSources } from "@/surface";
-import { uriFromEntity } from "@/cards/chipLinks";
 import ChipMenu from "@/cards/ChipMenu.ce.vue";
 import EntityChip from "@/cards/EntityChip.ce.vue";
 import { adoptStyles } from "@/cards/documentStyles";
@@ -87,7 +86,7 @@ onBeforeUnmount(() => (open.value = false));
         <li v-for="r in view.rows" :key="r.group" :data-state="r.state">
           <span class="pass-source">
             <EntityChip
-              :uri="uriFromEntity('group', r.group)"
+              :entry="{ kind: 'group', id: r.group }"
               :shown="r.source"
               :short="keepsItsName(r.group)"
               quiet

@@ -26,6 +26,7 @@ import {
   type ChipHost,
 } from "./chipActions";
 import { people, type NormalizedContact } from "./contacts";
+import { entities, type EntityView } from "./entities";
 import { timeView } from "@/config/timeView";
 import { copyRichToClipboard, copyToClipboard } from "@/clipboard";
 import { decorateLabels } from "./labelChip";
@@ -67,9 +68,26 @@ vi.mock("@/api", async (importOriginal) => {
   };
 });
 
-const SLACK: Chip = { ref: { kind: "entity", uri: "datalib:group/slack" }, shownAs: "slack" };
+/** The nodes of the group `slack` and its step `slack/ingest`, as the
+ *  server names them; `entities` answers which entry each is. */
+const SLACK_NODE = "datalib:node/slack-00000000-0000-8472-92f7-c6db09977b76";
+const INGEST_NODE = "datalib:node/slack-ingest-00000000-0000-8f3d-98ae-02f20d38848c";
+const answer = (kind: "group" | "step", id: string, node: string): EntityView => ({
+  label: id,
+  icon: null,
+  detail: null,
+  status: {} as EntityView["status"],
+  row: manageRow({ kind, id, node }),
+});
+const ANSWERS = new Map([
+  [SLACK_NODE, answer("group", "slack", SLACK_NODE)],
+  [INGEST_NODE, answer("step", "slack/ingest", INGEST_NODE)],
+]);
+vi.spyOn(entities, "get").mockImplementation((uri) => ANSWERS.get(uri));
+
+const SLACK: Chip = { ref: { kind: "entity", uri: SLACK_NODE }, shownAs: "slack" };
 const INGEST: Chip = {
-  ref: { kind: "entity", uri: "datalib:step/slack/ingest" },
+  ref: { kind: "entity", uri: INGEST_NODE },
   shownAs: "ingest",
 };
 const RIKER: Chip = {
@@ -105,7 +123,10 @@ describe("chipMenuOf", () => {
    *  a menu out of that order would lose entries there. */
   it("lists every kind's entries in the one order", () => {
     for (const chip of [SLACK, INGEST, RIKER, CONTACT, CARD, LOG, AWAY, BRIDGE]) {
-      const ids = chipMenuOf(chip).map((e) => e.id);
+      // A group's or step's Sources row entries sit between its own.
+      const ids = chipMenuOf(chip)
+        .map((e) => e.id)
+        .filter((id) => !id.startsWith("row:"));
       const order = ids.map((id) => CHIP_ACTIONS.indexOf(id as ChipAction));
       expect(order).toEqual([...order].sort((a, b) => a - b));
       expect(new Set(ids).size).toBe(ids.length);
@@ -127,12 +148,12 @@ describe("chipMenuOf", () => {
     for (const chip of [SLACK, INGEST, RIKER, LOG, BRIDGE]) expect(last(chip)).toBe("annotate");
     expect(chipMenuOf(AWAY).some((e) => e.id === "annotate")).toBe(false);
     expect(annotationTarget(RIKER.ref)).toMatch(/^mailto:/);
-    expect(annotationTarget(SLACK.ref)).toBe("datalib:group/slack");
+    expect(annotationTarget(SLACK.ref)).toBe(SLACK_NODE);
     expect(annotationTarget(LOG.ref)).toBe(`datalib:node/${LOG_PAGE}`);
     const h = host();
     void runChipAction("annotate", SLACK, h);
     expect(h.openCard).toHaveBeenCalledWith(
-      'annotationsView({"target":"datalib:group/slack","name":"slack"})',
+      `annotationsView({"target":"${SLACK_NODE}","name":"slack"})`,
     );
   });
 
@@ -169,7 +190,7 @@ describe("chipOf", () => {
   it("reads what an element names, from inside it too", () => {
     const a = document.createElement("a");
     a.className = "chip";
-    a.dataset.entity = "datalib:group/slack";
+    a.dataset.entity = SLACK_NODE;
     a.dataset.shownAs = "slack";
     const inner = document.createElement("span");
     a.append(inner);
@@ -366,7 +387,7 @@ describe("entityChipMenu", () => {
    *  every group chip's menu is now the row's whole menu. */
   it("is Open, then the group's whole Sources row, then the copies", () => {
     const labels = entityChipMenu(
-      "datalib:group/slack",
+      SLACK_NODE,
       "Work Slack",
       manageRow({ id: "slack", kind: "group" }),
     ).map((e) => e.label);
@@ -389,13 +410,13 @@ describe("entityChipMenu", () => {
     expect(labels.slice(-3)).toEqual([
       "Copy slack",
       "Copy “Work Slack”",
-      "Copy “Work Slack (datalib:group/slack)”",
+      `Copy “Work Slack (${SLACK_NODE})”`,
     ]);
   });
 
   it("leaves a step chip the step's entries, its dashboard being the chip's Open", () => {
     const entries = entityChipMenu(
-      "datalib:step/slack/ingest",
+      INGEST_NODE,
       "Work Slack · Ingest",
       manageRow({ id: "slack/ingest", kind: "step" }),
     );
@@ -409,7 +430,7 @@ describe("entityChipMenu", () => {
 
   it("offers Stop while a sync has work in it, and marks what stops or empties", () => {
     const entries = entityChipMenu(
-      "datalib:group/slack",
+      SLACK_NODE,
       "Work Slack",
       manageRow({ id: "slack", kind: "group", stop_request_ids: ["r1"] }),
     );
@@ -422,7 +443,7 @@ describe("entityChipMenu", () => {
 
   it("takes the row's Browse and step log over the chip's own", () => {
     const ids = entityChipMenu(
-      "datalib:step/slack/ingest",
+      INGEST_NODE,
       "Work Slack · Ingest",
       manageRow({ id: "slack/ingest", kind: "step" }),
     ).map((e) => e.id);
@@ -432,9 +453,13 @@ describe("entityChipMenu", () => {
   });
 
   it("is the chip's own menu until the row is known", () => {
-    expect(entityChipMenu("datalib:group/slack", "Work Slack", undefined).map((e) => e.id)).toEqual(
-      ["open", "copy-id", "copy-name", "copy-both", "browse"],
-    );
+    expect(entityChipMenu(SLACK_NODE, "Work Slack", undefined).map((e) => e.id)).toEqual([
+      "open",
+      "copy-id",
+      "copy-name",
+      "copy-both",
+      "browse",
+    ]);
   });
 });
 

@@ -14,10 +14,14 @@ import {
   type ChipEntryId,
   type MenuItem,
 } from "./chipActions";
-import { entities, entityCell } from "./entities";
+import { entities, entityCell, entries, entryCell, entryKey, type ConfigEntry } from "./entities";
 
 const props = defineProps<{
-  uri: string;
+  /** The node it names, as the server wrote its name. */
+  uri?: string;
+  /** Or the group or step by its config id, where that is all this place
+   *  has: drawn once `entries` says what its node is. */
+  entry?: ConfigEntry;
   /** The name to show until the chip resolves. */
   shown: string;
   /** Keep `shown` as the chip's text: the context names the rest. */
@@ -38,18 +42,26 @@ watchEffect(() => {
   void version.value;
   const el = box.value;
   if (!el) return;
-  el.replaceChildren(
-    entityCell(props.uri, props.shown, entities.lookup(props.uri), null, {
-      keepShown: props.short === true,
-      quiet: props.quiet === true,
-    }),
-  );
+  const context = { keepShown: props.short === true, quiet: props.quiet === true };
+  if (props.entry) {
+    entries.lookup(entryKey(props.entry));
+    el.replaceChildren(entryCell(props.entry, props.shown, null, context));
+  } else if (props.uri) {
+    el.replaceChildren(
+      entityCell(props.uri, props.shown, entities.lookup(props.uri), null, context),
+    );
+  }
 });
 
-const stop = entities.subscribe((uris) => {
-  if (uris.has(props.uri)) version.value++;
-});
-onBeforeUnmount(stop);
+const stops = [
+  entities.subscribe((uris) => {
+    if (props.uri && uris.has(props.uri)) version.value++;
+  }),
+  entries.subscribe((keys) => {
+    if (props.entry && keys.has(entryKey(props.entry))) version.value++;
+  }),
+];
+onBeforeUnmount(() => stops.forEach((stop) => stop()));
 
 function chip(): Chip | null {
   const el = box.value?.querySelector<HTMLElement>("a.chip");

@@ -190,10 +190,11 @@ A node is named one of these ways:
   (`datalib_uri::library::Area`); a source's data, whose uuid is minted
   from the source's id (`datalib_uri::library::source_data_uuid`); a
   place of a source; a folder or a link of *Home*; a label you made in
-  the Annotations app;
-- `datalib:group/<id>`: a source's group, which is its config and its
-  state; a comparison; or an index;
-- `datalib:step/<id>`: one of a group's steps;
+  the Annotations app; a group of the config (a source's, which is its
+  config and its state; a comparison; or an index) or one of its steps,
+  whose uuids are minted from their ids
+  (`datalib_uri::library::group_uuid`, `step_uuid`) and whose names
+  carry the id as words, `datalib:node/slack-ingest-<uuid>`;
 - `datalib:applet/<id>`: an applet;
 
 No `node` asks for the top. What each level holds:
@@ -272,7 +273,7 @@ a change that cannot be made is a 400 saying why.
 | Route | Body | |
 | --- | --- | --- |
 | `POST /library/folder` | `{"parent": <folder uuid or null>, "name": "Away missions"}` | makes a folder; null is *Home* itself. Answers `{"uuid"}` |
-| `POST /library/link` | `{"parent": …, "target": "datalib:node/<uuid>", "name": "bridge"}` | puts a link in a folder. `target` is `datalib:group/<id>`, `datalib:step/<id>`, `datalib:applet/<id>`, a `doc`, `node`, `photo`, `contact`, `annotation` or `file` name, or a handle's link (`mailto:<address>`); `name` is what it shows once its target is gone. Answers `{"uuid"}` |
+| `POST /library/link` | `{"parent": …, "target": "datalib:node/<uuid>", "name": "bridge"}` | puts a link in a folder. `target` is `datalib:applet/<id>`, a `doc`, `node`, `photo`, `contact`, `annotation` or `file` name, or a handle's link (`mailto:<address>`); `name` is what it shows once its target is gone. Answers `{"uuid"}` |
 | `POST /library/rename` | `{"uuid", "name"}` | renames a folder or a link |
 | `POST /library/move` | `{"uuid", "parent": …}` | moves a folder or a link into another folder, or to *Home*; never a folder into itself |
 | `POST /library/remove` | `{"uuid"}` | removes a link, or a folder and everything in it, never what a link names. Answers `{"removed": n}` |

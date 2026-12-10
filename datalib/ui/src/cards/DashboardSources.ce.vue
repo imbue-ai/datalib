@@ -3,7 +3,6 @@
 // how much space. A library with none says so, with a way to add one.
 import { formatBytes } from "@/config/bytes";
 import { SOURCES_CARD } from "./sourcesAsk";
-import { uriFromEntity } from "./chipLinks";
 import EntityChip from "./EntityChip.ce.vue";
 import type { Dashboard } from "./useDashboard";
 
@@ -28,7 +27,7 @@ defineProps<{ d: Dashboard }>();
     <div v-for="r in d.sources" :key="r.id" class="grid grid-row">
       <span class="name">
         <EntityChip
-          :uri="uriFromEntity('group', r.id)"
+          :uri="r.node ?? undefined"
           :shown="r.name.label"
           quiet
           :open-card="(source) => d.open(source)"

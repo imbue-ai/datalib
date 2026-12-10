@@ -299,26 +299,6 @@ function percentEncode(value) {
     .replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 }
 
-/** The group or step a `datalib:group/<id>` or `datalib:step/<id>` URI
- *  names, or null. Plain JavaScript (above), so it cannot use `uri.ts`;
- *  what reads a name to act on it (the Library, the router) goes through
- *  `uri.ts` and `datalib_uri::Name`, which check the id.
- *  @param {string} href
- *  @returns {{ kind: "group" | "step", id: string } | null} */
-export function entityFromUri(href) {
-  const m = /^datalib:(group|step)\/(.+)$/.exec(href.trim());
-  if (!m) return null;
-  return { kind: /** @type {"group" | "step"} */ (m[1]), id: m[2] };
-}
-
-/** The URI a group or step is named by; `entityFromUri` reads it back.
- *  @param {"group" | "step"} kind
- *  @param {string} id
- *  @returns {string} */
-export function uriFromEntity(kind, id) {
-  return `datalib:${kind}/${id}`;
-}
-
 /** The contact a `datalib:contact/<id>` URI names, or null. Mirrors
  *  `datalib_uri::Name::Contact` and `uri.ts::parseContact`, which
  *  check the id; this plain JavaScript cannot use `uri.ts`.
@@ -346,8 +326,7 @@ export function writeContactPage(page) {
 }
 
 /** The markdown-it plugin: an explicit link whose href names a handle
- *  gets `class="chip"` and `data-handle`; one naming a group or a step,
- *  `class="chip"` and `data-entity` (its URI); one naming a contact's page,
+ *  gets `class="chip"` and `data-handle`; one naming a contact's page,
  *  `class="chip"` and `data-contact-page`. A link linkify made from a bare
  *  address in running text is left alone — its token says so — so a
  *  signature's address stays an address. With `env.chipMark`, each mark
@@ -363,12 +342,10 @@ export function chipLinks(md) {
     const href = token.attrGet("href");
     if (token.markup !== "linkify" && typeof href === "string") {
       const handle = handleFromUri(href);
-      const entity = handle ? null : entityFromUri(href);
       const page = contactPageFromUri(href);
-      if (handle || entity || page) {
+      if (handle || page) {
         token.attrJoin("class", "chip");
         if (handle) token.attrSet("data-handle", handle);
-        else if (entity) token.attrSet("data-entity", href.trim());
         else token.attrSet("data-contact-page", page);
         if (typeof env?.chipMark === "string") token.attrSet("data-chip-mark", env.chipMark);
       }

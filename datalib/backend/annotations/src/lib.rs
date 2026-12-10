@@ -42,11 +42,18 @@ pub fn store_path(data_root: &Path) -> PathBuf {
         .join(STORE_FILE)
 }
 
-pub const LADDER: &[Migration] = &[Migration {
-    version: 1,
-    name: "every datalib:doc target names its node",
-    apply: |conn| Box::pin(doc_targets_become_nodes(conn)),
-}];
+pub const LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "every datalib:doc target names its node",
+        apply: |conn| Box::pin(doc_targets_become_nodes(conn)),
+    },
+    Migration {
+        version: 2,
+        name: "every group and step target names its node",
+        apply: |conn| Box::pin(config_targets_become_nodes(conn)),
+    },
+];
 
 /// Rung 1: a document and each part of it are nodes, named
 /// `datalib:node/<uuid>` like any other; `rules::retarget_retired_docs`
@@ -59,6 +66,20 @@ async fn doc_targets_become_nodes(conn: &mut sqlx::SqliteConnection) -> Result<(
     }
     for row in &plan.write {
         upsert_row(&mut *conn, row).await?;
+    }
+    Ok(())
+}
+
+/// Rung 2: a group and a step of the config are nodes, named
+/// `datalib:node/<uuid>`. No such node held an annotation before, so
+/// each row moves as it is.
+async fn config_targets_become_nodes(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    for mut row in all_rows_in(&mut *conn).await? {
+        let Some(node) = datalib_uri::retired_config_as_node(&row.target) else {
+            continue;
+        };
+        row.target = node.map_err(anyhow::Error::msg)?;
+        upsert_row(&mut *conn, &row).await?;
     }
     Ok(())
 }

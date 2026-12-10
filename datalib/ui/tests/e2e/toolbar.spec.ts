@@ -10,6 +10,8 @@ import {
   tabLabels,
   typeInto,
   SEARCH_TIMEOUT,
+  entryChip,
+  entryIdOf,
 } from "./grid-helpers";
 
 // The chrome around the cards: the toolbar's search box opens a search
@@ -21,7 +23,7 @@ const searchBox = (page: Page) => page.getByRole("searchbox", { name: "Search yo
 // A source's chip in the Dashboard's Sources section.
 const sourceChips = (page: Page) =>
   cardOf(page, "dashboardView()").locator(
-    'section[aria-label="Sources"] .grid-row a.chip[data-entity^="datalib:group/"]',
+    'section[aria-label="Sources"] .grid-row a.chip[data-entity^="datalib:node/"]',
   );
 
 test.describe("toolbar", () => {
@@ -38,7 +40,7 @@ test.describe("toolbar", () => {
     await page.goto("/");
     const chip = sourceChips(page).first();
     await expect(chip).toBeVisible({ timeout: 10_000 });
-    const group = (await chip.getAttribute("data-entity"))!.slice("datalib:group/".length);
+    const group = await entryIdOf(page, chip);
     await chip.dblclick();
     await expect(cardOf(page, `sourceView({"group":"${group}"})`)).toBeVisible({
       timeout: 10_000,
@@ -66,7 +68,7 @@ test.describe("toolbar", () => {
     });
     expect(group, "a source the fixture lets browse").toBeTruthy();
     const chip = cardOf(page, "dashboardView()").locator(
-      `section[aria-label="Sources"] .grid-row a.chip[data-entity="datalib:group/${group}"]`,
+      `section[aria-label="Sources"] .grid-row ${entryChip(group!)}`,
     );
     await expect(chip).toBeVisible({ timeout: 10_000 });
     await chip.dblclick();
@@ -91,7 +93,7 @@ test.describe("toolbar", () => {
     await page.goto("/");
     const chip = sourceChips(page).first();
     await expect(chip).toBeVisible({ timeout: 10_000 });
-    const group = (await chip.getAttribute("data-entity"))!.slice("datalib:group/".length);
+    const group = await entryIdOf(page, chip);
     // The menu is the row's once the chip's answer has landed, which its
     // label then ends with: "Work Slack, Slack source, Succeeded". Opened
     // before, it has the chip's own entries alone.
@@ -118,7 +120,7 @@ test.describe("toolbar", () => {
     await page.goto("/");
     const chip = sourceChips(page).first();
     await expect(chip).toBeVisible({ timeout: 10_000 });
-    const group = (await chip.getAttribute("data-entity"))!.slice("datalib:group/".length);
+    const group = await entryIdOf(page, chip);
     const dash = cardOf(page, `sourceView({"group":"${group}"`);
 
     await sidebarEntry(page, "Manage").click();
@@ -127,7 +129,7 @@ test.describe("toolbar", () => {
       .locator(`.tg-grid .slick-row[data-key^="${group}/"] [col-id="name"] a.chip`)
       .last();
     await expect(stepChip).toBeVisible();
-    const step = (await stepChip.getAttribute("data-entity"))!.slice("datalib:step/".length);
+    const step = await entryIdOf(page, stepChip);
     await stepChip.dblclick();
     await expect(dash).toBeVisible();
     await expect(tabLabels(page)).toHaveCount(1);

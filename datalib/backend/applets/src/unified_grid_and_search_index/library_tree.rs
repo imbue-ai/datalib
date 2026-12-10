@@ -70,9 +70,9 @@ fn line(c: &Child) -> String {
         (_, true, None) => "folder".to_string(),
         (Some(k), _, _) => k.clone(),
         (None, _, _) if c.source.is_some() => "data".to_string(),
+        (None, _, _) if c.group.is_some() => "group".to_string(),
+        (None, _, _) if c.step.is_some() => "step".to_string(),
         (None, _, _) => match Name::parse(&c.name) {
-            Some(Name::Group { .. }) => "group",
-            Some(Name::Step { .. }) => "step",
             Some(Name::Applet { .. }) => "applet",
             _ => "area",
         }

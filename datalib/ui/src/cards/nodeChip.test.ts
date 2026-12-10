@@ -19,7 +19,7 @@ describe("a node chip", () => {
     expect(nodeCardSource(URI, "Shift Roster", ID)).toBe(
       nodeSource({ node: URI, name: "Shift Roster", doc: ID }),
     );
-    expect(nodeCardSource("datalib:group/slack", "x", null)).toBeNull();
+    expect(nodeCardSource("datalib:applet/slack", "x", null)).toBeNull();
   });
 
   it("offers to open it, then its copies; nothing for a link that is no node", () => {

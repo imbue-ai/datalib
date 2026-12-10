@@ -11,7 +11,6 @@ import { filterToken, quoteValue } from "@/grid/query";
 import { sourceLabel, sourceOf, sourceUrl, SOURCE_REPO } from "@/components/runLogSource";
 import JsonTree from "./JsonTree.ce.vue";
 import EntityChip from "./EntityChip.ce.vue";
-import { uriFromEntity } from "./chipLinks";
 import type { CardCtx } from "./types";
 
 const { fetchLogLine } = useApi();
@@ -166,22 +165,22 @@ async function copyLine() {
       <pre class="ll-msg">{{ line.msg }}</pre>
 
       <dl class="ll-meta">
-        <template v-if="line.group_id">
+        <template v-if="line.group_id && line.group_node">
           <dt>group</dt>
           <dd>
             <EntityChip
-              :uri="uriFromEntity('group', line.group_id)"
+              :uri="line.group_node"
               :shown="line.group_id"
               :extra="narrowing('group', line.group_id)"
               :open-card="(source) => props.ctx.host.open(source)"
             />
           </dd>
         </template>
-        <template v-if="line.step">
+        <template v-if="line.step && line.step_node">
           <dt>step</dt>
           <dd>
             <EntityChip
-              :uri="uriFromEntity('step', line.step)"
+              :uri="line.step_node"
               :shown="line.step"
               :extra="narrowing('step', line.step)"
               :open-card="(source) => props.ctx.host.open(source)"

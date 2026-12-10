@@ -50,9 +50,15 @@ in [the document contract](../user/rendered_documents.md#a-person). The
 backend writes a handle's URI with `Handle::to_uri`, which
 `datalib_uri::Name::Handle` writes too. Every other kind is written by
 `datalib_uri::Name` and `ui/src/uri.ts`: one of your contacts is
-`datalib:contact/<id>`, a group `datalib:group/<id>`, a step
-`datalib:step/<step id>`, and a node `datalib:node/<uuid>`: a
-document, a message or heading in one, or a place of a source's tree. Whoever a contact's page is about
+`datalib:contact/<id>`, and a node `datalib:node/<uuid>`: a
+document, a message or heading in one, a place of a source's tree, or a
+group or a step of the config, whose name carries its id as words
+(`datalib:node/slack-ingest-<uuid>`). Only the server writes a group's
+or a step's name: the UI reads it off the answer that named the group
+or step (a Sources row's `node`, a log line's `group_node` and
+`step_node`, a Library child's `source_node`, an `identity` cell's
+`entity`), and where all it has is the id (a typed `source:slack`, a
+card's arguments) it asks `entries`, below. Whoever a contact's page is about
 is `datalib:contact_page/<page>`
 (`datalib_contact_schema::contact_page_uri`, `contactPageFromUri`).
 `chipLinks.js` is plain JavaScript and reads its kinds itself
@@ -176,7 +182,7 @@ reads "Picard <phisher@romulan.net>", grey, on that document alone. On
 a contact of yours it shows your contact's name, with "Shown here as
 “Picard”" in its tooltip. A forged `From:` is the same case: it shows
 on the forged message, beside the address it came from, and on no
-other. A link to `datalib:group/slack` shows that group's real name.
+other. A link to a group's node shows that group's real name.
 Forging a link can only point at a real entity, which is what any link
 already does.
 
@@ -206,10 +212,18 @@ The two instances:
 
 | | `people` (`contacts.ts`) | `entities` (`entities.ts`) |
 |---|---|---|
-| keyed by | handle (`email:…`) | entity URI (`datalib:group/…`) |
+| keyed by | handle (`email:…`) | the group's or step's node name |
 | asks | the unified grid and search index's `POST /people` and the contacts app's `POST /resolve` | datalib-http's `POST /api/entities` (`manage::post_entities`, from the rows the Manage table reads) |
 | answer | each source's record of the person, and the contact a person made | label, icon token, detail, status, and its row of the Sources table (`row`), whose actions are its menu |
 | goes stale when | a person edits a contact (create, link, unlink, no longer works): in this page the call drops the answers for the handles it changed (`dropAnswers`); from anywhere else — another window, an agent — the contacts app's commit reaches every page as a `curated` frame, on which `people` and `contactsById` revalidate (`movesPeople`), as on a resync | a sync moves a status, or the config changes: `entities` follows the live connection and revalidates on the frames `movesEntities` names — a config change at once, the Manage rows moving at most every 5 s (`REVALIDATE_EVERY_MS`), since each answer counts every step's problems — and on a resync |
+
+`entries` (`entities.ts`) asks the same route for a group or a step
+by its config id (`{"groups": […], "steps": […]}`) and gets the same
+answers, keyed `group/<id>` and `step/<id>`; its `row.node` is the
+node's name. A chip drawn from an id (`entryCell`, `EntityChip`'s
+`entry`) is the node's chip once that answer lands. Which group or step
+a node is, `entryOf`, is read off either resolver's answer, never off
+the name.
 
 Why the viewer joins this itself rather than the producer sending
 finished chips: a contact a person linked and a step's status are live
@@ -253,8 +267,9 @@ A grid draws a chip from an `identity` typed cell,
   titles a result and its preview by the same people
   (`contacts.ts::peopleTitle`): one person's chip, or for several one
   pill with their photos overlapping and each name a chip of its own.
-- **A group or a step**: the cell's `entity` is the URI, *beside* a
-  bare `id`. The id stays bare because other code keys on it: the
+- **A group or a step**: the cell's `entity` is its node's name,
+  *beside* a bare `id`, and its `group` or `step` says which entry of
+  the config it is. The id stays bare because other code keys on it: the
   document view stores a source's "always load images" setting under
   the Source cell's id. The search and problems grids' Source column
   is one (`Sources::identity` sets `entity` for every source the
@@ -565,7 +580,7 @@ and no resolver.
 | **double-click** | the person card (`personView`): your contact and each source's record of them, the source the chip was seen in first | the source's card (`sourceView`), on its documents | its group's card on Sync, scrolled to the step's section |
 | **right-click** | `chipMenu`: open the person card; compose mail to an email address; copy the identifier, the name or both; everything with them (`with:`); add them to your contacts, which opens their card | `entityChipMenu`: open its card; then its Sources row's entries — Browse, Sync now or Stop, Turn off or on, Edit settings, Rename, history, Compare, step log, sync dashboard, reveal, copy path, Reset, Remove; then copy the id, the name or both | the same, for the step's row, less Rename and the sync dashboard (the chip's own open is that) |
 | **hover** | the tooltip: who, the identifier, what each source calls them, their other handles | the tooltip: name and id, its type, its status | the same |
-| **copy** | `Will Riker <riker@enterprise.org>` as text, a working `mailto:` link as HTML | `Work Slack (datalib:group/slack)`, and the link | the same |
+| **copy** | `Will Riker <riker@enterprise.org>` as text, a working `mailto:` link as HTML | `Work Slack (datalib:node/slack-<uuid>)`, and the link | the same |
 
 **Every chip's menu ends in *Annotate…*** where what it names can be
 annotated: a person, a contact, a contact's page, a group, a step, a

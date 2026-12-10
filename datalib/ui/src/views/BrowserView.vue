@@ -40,7 +40,8 @@ import { chainHref } from "@/cards/chainHref";
 import { newCardId } from "@/cards/cardId";
 import { setCardHelp } from "@/cards/help";
 import { contactsSource, documentSource, librarySource } from "@/cards/cardSources";
-import { HOME, nodeCardProps, paneSource, treeNameOf, withinOf } from "@/cards/library";
+import { HOME, knowTreeName, nodeCardProps, treeNameOf, withinOf } from "@/cards/library";
+import { entries } from "@/cards/entities";
 import { changed, subscribeLive } from "@/live";
 import { writeNode } from "@/uri";
 import { favoriteLink, favoritesFolder, FAVORITES_FOLDER } from "@/views/favorites";
@@ -79,6 +80,7 @@ import {
   updateCard,
   trailOf,
   type Browser,
+  crumbPane,
   type Crumb,
   type Card,
   type From,
@@ -336,17 +338,22 @@ function closeCard(cardId: string) {
 
 type Where = { crumbs: Crumb[]; place: Crumb | null };
 
-const labels = new Map<string, Promise<string>>();
-function labelOf(name: string): Promise<string> {
-  let label = labels.get(name);
-  if (!label) {
-    label = fetchLibraryNode(name).then(
-      (n) => n.label,
-      () => name,
+const crumbOf = new Map<string, Promise<Crumb>>();
+function crumbNamed(name: string): Promise<Crumb> {
+  let crumb = crumbOf.get(name);
+  if (!crumb) {
+    crumb = fetchLibraryNode(name).then(
+      (n) => ({
+        name,
+        label: n.label,
+        ...(n.group ? { group: n.group } : {}),
+        ...(n.step ? { step: n.step } : {}),
+      }),
+      () => ({ name, label: name }),
     );
-    labels.set(name, label);
+    crumbOf.set(name, crumb);
   }
-  return label;
+  return crumb;
 }
 
 /// Where the tree says `name` lives: the nodes from the top down to it,
@@ -358,9 +365,7 @@ async function whereIs(name: string): Promise<Where | null> {
   } catch {
     return null;
   }
-  const crumbs = await Promise.all(
-    at.path.map(async (n) => ({ name: n, label: await labelOf(n) })),
-  );
+  const crumbs = await Promise.all(at.path.map(crumbNamed));
   // A thing the tree does not list (a document) is at the last node of
   // its path; one it lists is that last node, held by the one before.
   const place = (at.open === undefined ? crumbs.at(-2) : crumbs.at(-1)) ?? null;
@@ -369,6 +374,7 @@ async function whereIs(name: string): Promise<Where | null> {
 
 /// Puts the place `view` lives in beside it, once the tree says where.
 async function findPlace(view: Card) {
+  await knowTreeName(view.source);
   const name = treeNameOf(view.source);
   if (!name) return;
   const where = await whereIs(name);
@@ -385,6 +391,7 @@ watch(
   () => (now.value.view ?? now.value.list)?.source ?? null,
   async (source) => {
     const run = ++crumbsFor;
+    if (source) await knowTreeName(source);
     // A search held to a place is under it, as a document is.
     const name = source ? (treeNameOf(source) ?? withinOf(source)) : null;
     const where = name ? await whereIs(name) : null;
@@ -400,7 +407,7 @@ const trail = computed(() => {
 });
 
 function openCrumb(c: Crumb) {
-  const source = paneSource({ node: c.name, name: c.label });
+  const source = crumbPane(c);
   if (source) openIn(tab.value.id, "elsewhere", source, takeHow());
   else locate(c.name);
 }
@@ -563,7 +570,10 @@ const canForward = computed(() => tab.value.at < tab.value.steps.length - 1);
 
 /// The `datalib:` name of what the tab shows, which ☆ links to; null for
 /// a card with no place in the Library (a search, the logs).
+const entriesAnswered = ref(0);
+onBeforeUnmount(entries.subscribe(() => entriesAnswered.value++));
 const shownName = computed(() => {
+  void entriesAnswered.value;
   const shown = now.value.view ?? now.value.list;
   return shown ? treeNameOf(shown.source) : null;
 });

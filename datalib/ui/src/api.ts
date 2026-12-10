@@ -464,6 +464,8 @@ export type LibraryChild = {
   /// The source whose data this node is, or a link names: drawn as that
   /// source's group, which lives under Manage › Sources.
   source?: string;
+  /// That source's group's node, as its chip names it.
+  source_node?: string;
   /// A folder or a link a person keeps under Home.
   home?: boolean;
   /// What a link names, a `datalib:` name.
@@ -472,6 +474,10 @@ export type LibraryChild = {
   gone?: boolean;
   /// A label a person made, in the Annotations app: drawn with ✊.
   annotation_label?: boolean;
+  /// The group of the config this node is, or a link names, by its id.
+  group?: string;
+  /// The step of the config this node is, or a link names, by its id.
+  step?: string;
 };
 
 /// What lies directly under one node of the Library tree, whatever kind
@@ -1480,10 +1486,13 @@ export type Identity = {
   label: string;
   icon?: string | null;
   detail?: string | null;
-  /// The group, step or node this names, as a chip's URI
-  /// (`datalib:group/slack`, `datalib:node/<uuid>`), when the viewer should
-  /// draw it as a chip it can open.
+  /// The node this names, as a chip's URI (`datalib:node/<uuid>`), when
+  /// the viewer should draw it as a chip it can open.
   entity?: string | null;
+  /// The `[[groups]]` or `[[steps]]` entry `entity` is the node of, by
+  /// its id, when it is one: drawn as that entry's chip, not a document's.
+  group?: string | null;
+  step?: string | null;
 };
 
 export type Sample = { at: string; value: number };
@@ -1560,6 +1569,9 @@ export type ManageRow = {
   key: string;
   path: string[];
   kind: ManageRowKind;
+  /// A group's or a step's node, `datalib:node/<id as words>-<uuid>`: what
+  /// its chip names it by. Null for any other row.
+  node: string | null;
   group: string | null;
   written_group: string | null;
   inputs: string[];
@@ -1977,6 +1989,9 @@ export type RunLogLine = {
   // The commit the writing process was built from, when it knew: what
   // `filename` and `line_number` in `fields` are relative to.
   git_hash: string | null;
+  // The nodes of `step` and `group_id`, as their chips name them.
+  step_node: string | null;
+  group_node: string | null;
 };
 
 // Recent runs, newest first; with `step`, only the runs an invocation of

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   contactFromUri,
   contactPageFromUri,
-  entityFromUri,
   handleFromUri,
   uriFromHandle,
   writeContactPage,
@@ -129,20 +128,6 @@ describe("handleFromUri refuses a handle that does not show as it is", () => {
   });
 });
 
-/// The group and step URIs `datalib_columns::Entity` writes and reads.
-describe("entityFromUri", () => {
-  it("reads a group and a step, and nothing else", () => {
-    expect(entityFromUri("datalib:group/slack")).toEqual({ kind: "group", id: "slack" });
-    expect(entityFromUri("datalib:step/slack/ingest")).toEqual({
-      kind: "step",
-      id: "slack/ingest",
-    });
-    expect(entityFromUri("datalib:group/")).toBeNull();
-    expect(entityFromUri("datalib:handle/tel/+15550123456")).toBeNull();
-    expect(entityFromUri("mailto:riker@enterprise.org")).toBeNull();
-  });
-});
-
 /// The URI `datalib_contact_schema::contact_page_uri` writes for a card with
 /// no handle, which a document's heading carries.
 describe("a contact's page", () => {
@@ -164,7 +149,6 @@ describe("contactFromUri", () => {
     expect(contactFromUri("datalib:contact/")).toBeNull();
     expect(contactFromUri("datalib:group/slack")).toBeNull();
     expect(handleFromUri("datalib:contact/7f1c-uuid")).toBeNull();
-    expect(entityFromUri("datalib:contact/7f1c-uuid")).toBeNull();
   });
 });
 
@@ -189,18 +173,6 @@ describe("the chipLinks markdown plugin", () => {
     expect(chips[0].getAttribute("href")).toBe("mailto:riker@enterprise.org");
     expect(chips[0].textContent).toBe("Will Riker");
     expect(chips[1].getAttribute("href")).toBe("slack://user?team=T01&id=U02");
-  });
-
-  it("marks a link naming a group or a step with its URI", () => {
-    const div = page(
-      "Stored by [Slack](datalib:group/slack), fetched by [ingest](datalib:step/slack/ingest).\n",
-    );
-    const chips = Array.from(div.querySelectorAll<HTMLAnchorElement>("a.chip"));
-    expect(chips.map((a) => a.dataset.entity)).toEqual([
-      "datalib:group/slack",
-      "datalib:step/slack/ingest",
-    ]);
-    expect(chips.every((a) => a.dataset.handle === undefined)).toBe(true);
   });
 
   /** A bare address in running text is a link linkify made, not one the

@@ -1,7 +1,10 @@
-//! The areas of the Library tree Datalib makes, which no config entry or
-//! data node is: *Data*, *Applets*, *Home*, *Manage* and what *Manage*
-//! holds. Each is a node like any other, named `datalib:node/<uuid>`, its
-//! uuid minted from its key by the one rule (`docs/dev/entity_ids.md`).
+//! The nodes of the Library tree Datalib makes rather than a source: the
+//! areas (*Data*, *Applets*, *Home*, *Manage* and what *Manage* holds), a
+//! source's data, and each `[[groups]]` and `[[steps]]` entry of the
+//! config. Each is a node like any other, named `datalib:node/<uuid>`, its
+//! uuid minted from its key or its config id by the one rule
+//! (`docs/dev/entity_ids.md`). A config entry's name carries its id as
+//! words before the uuid (`datalib:node/slack-ingest-<uuid>`).
 //! The UI's copy, `ui/src/generated/libraryAreas.ts`, is written from
 //! here (`bazel run //datalib/backend/uri:library_areas.update`).
 
@@ -78,14 +81,76 @@ const SOURCE_DATA_KIND: &str = "library_source_data";
 
 /// The uuid of the node under *Data* that holds a source's data,
 /// minted from the source's id. The source's group, its config and state,
-/// is `datalib:group/<id>` under *Manage › Sources*.
+/// is [`group_uuid`]'s node under *Manage › Sources*.
 pub fn source_data_uuid(source_id: &str) -> String {
+    mint(SOURCE_DATA_KIND, source_id)
+}
+
+const GROUP_KIND: &str = "library_group";
+const STEP_KIND: &str = "library_step";
+
+/// The uuid of a `[[groups]]` entry's node under *Manage*, minted from
+/// its id: a source, a comparison, an index.
+pub fn group_uuid(group_id: &str) -> String {
+    mint(GROUP_KIND, group_id)
+}
+
+/// The uuid of a `[[steps]]` entry's node, under its group's, minted
+/// from its id (`<group>/<function>`).
+pub fn step_uuid(step_id: &str) -> String {
+    mint(STEP_KIND, step_id)
+}
+
+/// The name of a `[[groups]]` entry's node, its id before the uuid as
+/// words for a person to read: `datalib:node/tng-email-<uuid>`.
+pub fn group_name(group_id: &str) -> String {
+    titled(&group_uuid(group_id), group_id)
+}
+
+/// The name of a `[[steps]]` entry's node: `datalib:node/slack-ingest-<uuid>`.
+pub fn step_name(step_id: &str) -> String {
+    titled(&step_uuid(step_id), step_id)
+}
+
+/// Longest the words before a uuid grow, as `uri.ts::titleSlug` cuts them.
+const SLUG_MAX: usize = 60;
+
+/// `datalib:node/<words>-<uuid>`, the words a config id's runs of ASCII
+/// letters and digits joined by dashes. A config id is ASCII
+/// ([`crate::is_config_id`]), so these are the words `uri.ts::titleSlug`
+/// writes for it; `ui/tests/uri-fixtures.json` holds a group's and a
+/// step's, which both check.
+fn titled(uuid: &str, id: &str) -> String {
+    let mut words = String::new();
+    for run in id
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|r| !r.is_empty())
+    {
+        if words.len() + usize::from(!words.is_empty()) + run.len() > SLUG_MAX {
+            if words.is_empty() {
+                words = run[..SLUG_MAX].to_string();
+            }
+            break;
+        }
+        if !words.is_empty() {
+            words.push('-');
+        }
+        words.push_str(run);
+    }
+    if words.is_empty() {
+        Name::node(uuid).write()
+    } else {
+        format!("datalib:node/{words}-{uuid}")
+    }
+}
+
+fn mint(kind: &'static str, key: &str) -> String {
     Identity::mint(
         IdNamespace::Datalib,
         SOURCE,
         None,
-        SOURCE_DATA_KIND,
-        source_id.to_string(),
+        kind,
+        key.to_string(),
         None,
     )
     .uuid
@@ -108,6 +173,57 @@ mod tests {
         for id in ["slack", "sources", "manage/sources"] {
             assert!(!areas.contains(&source_data_uuid(id)), "{id}");
         }
+    }
+
+    /// A group, a step and a source's data each mint apart, though a
+    /// source's group and its data share an id.
+    #[test]
+    fn a_group_a_step_and_a_sources_data_are_three_nodes() {
+        let all = [
+            source_data_uuid("slack"),
+            group_uuid("slack"),
+            step_uuid("slack"),
+            step_uuid("slack/ingest"),
+        ];
+        let distinct: std::collections::HashSet<&String> = all.iter().collect();
+        assert_eq!(distinct.len(), all.len(), "{all:?}");
+        assert!(
+            all.iter().all(|u| datalib_uuid_text::is_dashed(u)),
+            "{all:?}"
+        );
+    }
+
+    /// A group's and a step's names are the ones `uri.ts` writes for the
+    /// same uuid and id, which the shared fixtures hold.
+    #[test]
+    fn a_group_and_a_step_are_named_as_the_ui_writes_them() {
+        let fixtures: Vec<serde_json::Value> =
+            serde_json::from_str(crate::tests::FIXTURES).unwrap();
+        let link = |name: &str| {
+            fixtures
+                .iter()
+                .find(|f| f["name"] == name)
+                .and_then(|f| f["link"].as_str())
+                .unwrap_or_else(|| panic!("no fixture {name:?}"))
+                .to_string()
+        };
+        assert_eq!(
+            group_name("tng_email"),
+            link("a group's node, its id as words")
+        );
+        assert_eq!(
+            step_name("slack/ingest"),
+            link("a step's node, its id as words")
+        );
+        assert_eq!(
+            crate::Name::parse(&step_name("slack/ingest")),
+            Some(crate::Name::node(&step_uuid("slack/ingest")))
+        );
+        let long = format!("{}/ingest", "a".repeat(70));
+        assert_eq!(
+            step_name(&long),
+            format!("datalib:node/{}-{}", "a".repeat(60), step_uuid(&long))
+        );
     }
 
     const REL: &str = "datalib/ui/src/generated/libraryAreas.ts";

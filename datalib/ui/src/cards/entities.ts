@@ -1,4 +1,4 @@
-// What a chip naming a group or a step of the config is
+// What a chip naming a group's or a step's node is
 // (docs/dev/chips.md): `entities`, the resolver behind datalib-http's
 // `/api/entities`, and the rules for how such a chip looks, copies and
 // opens. The rules are pure and unit-tested; `entityCell` is the one
@@ -9,7 +9,6 @@ import type { ManageRow, StatusView } from "@/api";
 import { formatRelative } from "@/config/timeFormat";
 import { changed, subscribeLive, type RootEvent } from "@/live";
 import { pushToast } from "@/toasts";
-import { entityFromUri } from "./chipLinks";
 import { drawChip, type ChipLook } from "./contacts";
 import { logSource, sourceSource } from "./cardSources";
 import { countOf, statusTone } from "./dashboard";
@@ -42,6 +41,53 @@ export const entities = new Resolver<EntityView>(
   // The toast dedupes itself, so a page of chips failing says so once.
   (e) => pushToast(`Chips: ${e.message}`),
 );
+
+/** A `[[groups]]` or `[[steps]]` entry of the config, by its id. */
+export type ConfigEntry = { kind: "group" | "step"; id: string };
+
+/** The key `entries` is asked about an entry by. */
+export function entryKey(entry: ConfigEntry): string {
+  return `${entry.kind}/${entry.id}`;
+}
+
+/** Groups and steps asked for by their config ids, where the id is all
+ *  a caller has (a typed `source:` term, a card's arguments): the same
+ *  answers as `entities`, whose `row.node` is the node's name. */
+export const entries = new Resolver<EntityView>(
+  async (keys) => {
+    followLive();
+    const asked = keys.map((k) => ({
+      kind: k.slice(0, k.indexOf("/")),
+      id: k.slice(k.indexOf("/") + 1),
+    }));
+    const ids = (kind: string) => asked.filter((a) => a.kind === kind).map((a) => a.id);
+    const r = await fetch("/api/entities", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ groups: ids("group"), steps: ids("step") }),
+    });
+    if (!r.ok) throw new Error(`entities → ${r.status}: ${await r.text()}`);
+    const body = (await r.json()) as {
+      groups: Record<string, EntityView>;
+      steps: Record<string, EntityView>;
+    };
+    return new Map([
+      ...Object.entries(body.groups).map(([id, v]) => [`group/${id}`, v] as const),
+      ...Object.entries(body.steps).map(([id, v]) => [`step/${id}`, v] as const),
+    ]);
+  },
+  (e) => pushToast(`Chips: ${e.message}`),
+);
+
+/** The group or step a chip's node is, as `/api/entities` answered for
+ *  it; null until it has answered, and for a node of anything else. */
+export function entryOf(uri: string): ConfigEntry | null {
+  const byId = entries.keysWhere((v) => v.row?.node === uri)[0];
+  const row = entities.get(uri)?.row ?? (byId === undefined ? undefined : entries.get(byId)?.row);
+  return row && (row.kind === "group" || row.kind === "step")
+    ? { kind: row.kind, id: row.id }
+    : null;
+}
 
 /** Whether a live frame can have moved what a group or step chip shows:
  *  its status (the loop's store, which the Manage rows read) or its
@@ -88,14 +134,18 @@ let following = false;
 function followLive() {
   if (following) return;
   following = true;
-  const rowsMoved = throttled(() => entities.revalidate(), REVALIDATE_EVERY_MS);
+  const revalidate = () => {
+    entities.revalidate();
+    entries.revalidate();
+  };
+  const rowsMoved = throttled(revalidate, REVALIDATE_EVERY_MS);
   subscribeLive({
     root: (e) => {
       if (!movesEntities(e)) return;
-      if (e.kind === "config_changed") entities.revalidate();
+      if (e.kind === "config_changed") revalidate();
       else rowsMoved();
     },
-    resync: () => entities.revalidate(),
+    resync: revalidate,
   });
 }
 
@@ -117,13 +167,13 @@ export function entityLook(
   fallbackIcon: string | null,
   { keepShown = false, quiet = false }: EntityContext = {},
 ): ChipLook {
-  const entity = entityFromUri(uri);
-  const name = view?.label || shown || entity?.id || uri;
+  const row = view?.row;
+  const name = view?.label || shown || row?.id || uri;
   const text = (keepShown && shown) || name;
   const status = view?.status;
   // What the mark stands for — a source's type, a step's phase — so a
   // screen reader hears what the eye reads off the mark.
-  const kind = entity?.kind === "step" ? "step" : "source";
+  const kind = row?.kind === "step" ? "step" : "source";
   const what = view?.detail ? `${view.detail} ${kind}` : kind;
   const marked = quiet ? undefined : status;
   const counts = quiet ? [] : problemCounts(view);
@@ -150,7 +200,7 @@ export function entityTitle(
   look: Pick<ChipLook, "text">,
   view: EntityView | undefined,
 ): string {
-  const id = entityFromUri(uri)?.id ?? uri;
+  const id = view?.row?.id ?? uri;
   const lines = [`${look.text} (${id})`];
   if (view?.detail) lines.push(view.detail);
   if (view?.status) {
@@ -183,7 +233,7 @@ function groupOf(stepId: string): string {
  *  group's card on its Sync tab at the step's own section. Null for a URI
  *  naming neither. */
 export function entityCardSource(uri: string): string | null {
-  const e = entityFromUri(uri);
+  const e = entryOf(uri);
   if (!e) return null;
   if (e.kind === "group") return sourceSource({ group: e.id });
   return sourceSource({ group: groupOf(e.id), step: e.id });
@@ -191,7 +241,7 @@ export function entityCardSource(uri: string): string | null {
 
 /** A step's log, at its end: a step chip's "Show its log". */
 export function entityLogSource(uri: string): string | null {
-  const e = entityFromUri(uri);
+  const e = entryOf(uri);
   return e?.kind === "step" ? logSource({ step: e.id, jumpToEnd: true }) : null;
 }
 
@@ -203,7 +253,7 @@ export type EntityMenuId = "open" | "log" | "copy-id" | "copy-name" | "copy-both
 export type EntityMenuEntry = { id: EntityMenuId; label: string; separator?: boolean };
 
 export function entityMenu(uri: string, name: string): EntityMenuEntry[] {
-  const e = entityFromUri(uri);
+  const e = entryOf(uri);
   if (!e) return [];
   const out: EntityMenuEntry[] = [
     {
@@ -226,7 +276,7 @@ export function entityMenu(uri: string, name: string): EntityMenuEntry[] {
 
 /** The search that lists a group's documents, as its Browse does. */
 export function browseQuery(uri: string): string | null {
-  const e = entityFromUri(uri);
+  const e = entryOf(uri);
   return e?.kind === "group" ? `source:${e.id} is:document` : null;
 }
 
@@ -245,6 +295,25 @@ export function entityCell(
   a.dataset.shownAs = shown;
   if (fallbackIcon) a.dataset.icon = fallbackIcon;
   drawChip(a, entityLook(uri, shown, view, fallbackIcon, context));
+  return a;
+}
+
+/** A chip for a group or a step known only by its config id: its node's
+ *  chip once `entries` has answered, and a chip with no node, called by
+ *  `shown`, until then. */
+export function entryCell(
+  entry: ConfigEntry,
+  shown: string,
+  fallbackIcon: string | null,
+  context: EntityContext = {},
+): HTMLAnchorElement {
+  const view = entries.get(entryKey(entry));
+  const node = view?.row?.node;
+  if (node) return entityCell(node, shown, view, fallbackIcon, context);
+  const a = document.createElement("a");
+  a.className = "chip";
+  a.dataset.shownAs = shown;
+  drawChip(a, entityLook("", shown || entry.id, undefined, fallbackIcon, context));
   return a;
 }
 

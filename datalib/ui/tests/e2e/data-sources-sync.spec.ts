@@ -52,6 +52,7 @@ import {
   expectSyncEverything,
   RESET_ANSWERED,
   SAVE_ANSWERED,
+  entryChip,
 } from "./grid-helpers";
 import { expectSanePaints, watchPaints } from "./paint-watch";
 
@@ -702,7 +703,7 @@ command = "/bin/sh -c 'echo walking page 1 >&2; echo listing failed: 429 too man
     // name carries the group's, so the Group column starts hidden.
     const line = dialog.locator(".rl-grid .slick-row:has(.rl-jumped)");
     const stepChip = line.locator('[col-id="step"] a.chip');
-    await expect(stepChip).toHaveAttribute("data-entity", "datalib:step/flaky/ingest");
+    await expect(stepChip).toHaveAttribute("data-entity", /^datalib:node\/flaky-ingest-00000000-/);
     await expect(stepChip).toHaveClass(/entity-failed/, { timeout: 10_000 });
     await expect(line.locator('[col-id="group_id"]')).toHaveCount(0);
   });
@@ -726,9 +727,7 @@ command = "/bin/true"
 `,
     );
     await expandGroup(page, "chipped");
-    const chip = nameCell(page, "chipped/ingest").locator(
-      'a.chip[data-entity="datalib:step/chipped/ingest"]',
-    );
+    const chip = nameCell(page, "chipped/ingest").locator(entryChip("chipped/ingest"));
     await expect(chip).toBeVisible();
     await expect(chip).not.toContainText(" · ");
     await expect(chip).toHaveAttribute("title", /^.+ · .+ \(chipped\/ingest\)/, {
@@ -760,7 +759,7 @@ id = "named/ingest"
 command = "/bin/true"
 `,
     );
-    const chip = nameCell(page, "group:named").locator('a.chip[data-entity="datalib:group/named"]');
+    const chip = nameCell(page, "group:named").locator(entryChip("named"));
     await expect(chip).toHaveText("Named PDFs");
     // Each click of the double-click is cancelled, so the chip's href is
     // never followed: in the desktop app, following it cancelled the
@@ -772,7 +771,7 @@ command = "/bin/true"
     });
     await chip.dblclick();
     const dash = shownCards(page).filter({ has: page.locator(".sd") });
-    await expect(dash.locator('.sd-group a.chip[data-entity="datalib:group/named"]')).toBeVisible();
+    await expect(dash.locator(`.sd-group ${entryChip("named")}`)).toBeVisible();
     await expect(page.locator(".tg-grid input.editor-text")).toHaveCount(0);
     const clicks = await page.evaluate(
       () => (window as Window & { chipClicks?: boolean[] }).chipClicks,
@@ -813,9 +812,7 @@ command = "/bin/sh -c 'mkdir -p $DATALIB_DAG_STEP; if [ -e ${once} ]; then echo 
     // reload (the chip's answer is asked again on each live frame).
     const log = shownCards(page).filter({ has: page.locator(".rl-panel") });
     await pickRowMenu(page, row(page, "soured/ingest"), "Show step log", log, ["Alt"]);
-    const stepChip = log
-      .locator('.rl-grid a.chip[data-entity="datalib:step/soured/ingest"]')
-      .first();
+    const stepChip = log.locator(`.rl-grid ${entryChip("soured/ingest")}`).first();
     await expect(stepChip).toBeVisible({ timeout: 10_000 });
     // Resolved and held: the hover carries the step's status.
     await expect(stepChip).toHaveAttribute("title", /\nSucceeded/, { timeout: 10_000 });

@@ -54,7 +54,6 @@ import { EVERYTHING, scopeOf, withScope, type LogScope as Scope } from "@/grid/l
 // The column rules and cell helpers every slickgrid here shares.
 import "@/cards/tableGrid.css";
 import "@/cards/chip.css";
-import { uriFromEntity } from "@/cards/chipLinks";
 import { millisDateCell, parseStamp } from "@/cards/dates";
 import { entities, entityCell } from "@/cards/entities";
 import {
@@ -716,12 +715,12 @@ const plain: Formatter<RunLogLine> = (_r, _c, value, _col, line) => ({
 /// `entities`, or the id where it has none. The line's level class
 /// stays on the cell.
 const groupChip: Formatter<RunLogLine> = (r, c, value, col, line, grid) =>
-  typeof value === "string" && value
-    ? chipResult(uriFromEntity("group", value), value, line)
+  typeof value === "string" && value && line.group_node
+    ? chipResult(line.group_node, value, line)
     : plain(r, c, value, col, line, grid);
 const stepChip: Formatter<RunLogLine> = (r, c, value, col, line, grid) =>
-  typeof value === "string" && value.includes("/")
-    ? chipResult(uriFromEntity("step", value), value, line)
+  typeof value === "string" && value && line.step_node
+    ? chipResult(line.step_node, value, line)
     : plain(r, c, value, col, line, grid);
 function chipResult(uri: string, shown: string, line: RunLogLine) {
   return {
@@ -808,8 +807,11 @@ function groupTitle(name: string, kind: "group" | "step" | null = null) {
     const el = document.createElement("span");
     el.className = "rl-group";
     const value = g.value === "" || g.value == null ? null : String(g.value);
-    if (kind && value) {
-      const uri = uriFromEntity(kind, value);
+    // Every line of the group has the one value, and so the one node. The
+    // grid's group carries its rows; its declared type leaves them out.
+    const first = (g as GroupingFormatterItem & { rows?: RunLogLine[] }).rows?.[0];
+    const uri = kind === "group" ? first?.group_node : kind === "step" ? first?.step_node : null;
+    if (value && uri) {
       el.append(`${name}: `, entityCell(uri, value, entities.lookup(uri), null));
     } else {
       el.textContent = `${name}: ${value ?? "—"}`;

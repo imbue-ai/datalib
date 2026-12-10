@@ -4,9 +4,9 @@
 // `datalib_query`'s (`tokenize` and `parse`), mirrored over the same
 // cases; this side only places words, it never decides a search.
 import type { KeyValues, SearchKeySpec } from "@/api";
-import { uriFromEntity } from "@/cards/chipLinks";
 import { handleKind } from "@/cards/contacts";
 import { parseStamp } from "@/cards/dates";
+import { entryKey, type ConfigEntry } from "@/cards/entities";
 
 export type Word = {
   /** The word as typed: `[from, to)` of the query. */
@@ -147,10 +147,10 @@ export function keyNamed(keys: SearchKeySpec[], typed: string): SearchKeySpec | 
   return keys.find((k) => k.key === typed || k.aliases.includes(typed));
 }
 
-/** What a chip names: a source, group or step by its entity URI, or a
+/** What a chip names: a source, group or step by its config id, or a
  *  person by their handle. */
 export type ChipRef =
-  | { kind: "entity"; uri: string }
+  | { kind: "entry"; entry: ConfigEntry }
   | { kind: "person"; handle: string }
   | { kind: "contact"; id: string };
 
@@ -161,8 +161,8 @@ export const CONTACT = "contact:";
 /** The resolver key a chip is asked about by. */
 export function chipKey(chip: ChipRef): string {
   switch (chip.kind) {
-    case "entity":
-      return chip.uri;
+    case "entry":
+      return entryKey(chip.entry);
     case "person":
       return chip.handle;
     case "contact":
@@ -177,9 +177,9 @@ export function chipFor(values: KeyValues, value: string): ChipRef | null {
   switch (values.kind) {
     case "source":
     case "group":
-      return { kind: "entity", uri: uriFromEntity("group", value) };
+      return { kind: "entry", entry: { kind: "group", id: value } };
     case "step":
-      return { kind: "entity", uri: uriFromEntity("step", value) };
+      return { kind: "entry", entry: { kind: "step", id: value } };
     case "person":
       if (value.startsWith(CONTACT)) return { kind: "contact", id: value.slice(CONTACT.length) };
       return handleKind(value) ? { kind: "person", handle: value } : null;

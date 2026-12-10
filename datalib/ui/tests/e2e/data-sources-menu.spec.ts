@@ -17,6 +17,7 @@ import {
   gotoManageWithConfig,
   expectSyncEverything,
   SAVE_ANSWERED,
+  entryChip,
 } from "./grid-helpers";
 
 /// The menu's entries by their text — separators carry none.
@@ -75,7 +76,7 @@ test("Show sync dashboard opens the group step by step, each step's chip with it
   const grid = section("unified_grid_and_search_index/unified_grid_and_search_index");
   await expect(grid.getByRole("navigation")).toHaveCount(0);
   const chip = grid.locator(
-    'a.chip[data-entity="datalib:step/unified_grid_and_search_index/unified_grid_and_search_index"]',
+    entryChip("unified_grid_and_search_index/unified_grid_and_search_index"),
   );
   const items = page.locator(".chip-menu .chip-menu-item");
   await expect(async () => {

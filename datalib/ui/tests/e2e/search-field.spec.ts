@@ -3,7 +3,7 @@
 // over the query it still is.
 
 import { test, expect, type Page } from "@playwright/test";
-import { cardOf, GRID, sidebarEntry, SEARCH_TIMEOUT, typeInto } from "./grid-helpers";
+import { cardOf, GRID, sidebarEntry, SEARCH_TIMEOUT, typeInto, entryChip } from "./grid-helpers";
 
 const field = (page: Page) => page.getByTestId("search-input");
 const menu = (page: Page) => page.locator(".cm-tooltip-autocomplete");
@@ -141,18 +141,18 @@ test("a key, then a source picked from its values, is drawn as the source's chip
   // Tab takes the first suggestion, and taking a key asks for its values.
   await field(page).press("Tab");
   await expect(field(page)).toHaveAttribute("data-query", "is:document source:");
-  const slack = menu(page).locator('a.chip[data-entity="datalib:group/slack"]');
+  const slack = menu(page).locator(entryChip("slack"));
   await expect(slack).toBeVisible();
 
   // Most documents first: slack's 12 ahead of slack-diff's 3.
   await field(page).pressSequentially("slac");
   await expect(menu(page).locator("li").first().locator("a.chip")).toHaveAttribute(
     "data-entity",
-    "datalib:group/slack",
+    /^datalib:node\/slack-00000000-/,
   );
   await field(page).press("Tab");
   await expect(field(page)).toHaveAttribute("data-query", "is:document source:slack ");
-  await expect(field(page).locator('a.chip[data-entity="datalib:group/slack"]')).toBeVisible();
+  await expect(field(page).locator(entryChip("slack"))).toBeVisible();
 
   // Backspace at the chip's end takes it whole; the key stays.
   await field(page).press("End");
@@ -174,7 +174,7 @@ test("Enter with no suggestion chosen leaves the typed value as it is", async ({
   await expect(menu(page)).toBeHidden();
 });
 
-const slackChip = (page: Page) => field(page).locator('a.chip[data-entity="datalib:group/slack"]');
+const slackChip = (page: Page) => field(page).locator(entryChip("slack"));
 
 /// One click selects a chip whole: typing replaces it, and what was
 /// typed stays text until the cursor leaves it.
@@ -285,7 +285,7 @@ test("a Tab while the values are on their way takes the first of them", async ({
   });
   await page.goto(GRID);
   await typeInto(field(page), "source:");
-  await expect(menu(page).locator('a.chip[data-entity="datalib:group/slack"]')).toBeVisible();
+  await expect(menu(page).locator(entryChip("slack"))).toBeVisible();
   await field(page).pressSequentially("slac");
   await field(page).press("Tab");
   await expect(field(page)).toHaveAttribute("data-query", "source:slack ");

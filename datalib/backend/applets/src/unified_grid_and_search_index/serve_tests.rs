@@ -9,6 +9,16 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{mpsc, OnceLock};
 use std::time::{Duration, Instant};
 
+/// A group's node, by the name the tree calls it.
+fn group(id: &str) -> String {
+    datalib_uri::library::group_name(id)
+}
+
+/// A step's node, by the name the tree calls it.
+fn step(id: &str) -> String {
+    datalib_uri::library::step_name(id)
+}
+
 const SECRET: &str = "a-test-secret";
 const DEADLINE: Duration = Duration::from_secs(30);
 
@@ -658,24 +668,21 @@ command = "datalib-applet datalib_annotations"
 
     assert_eq!(children(&area(Area::Manage)).len(), 6);
     let groups = children(&area(Area::SourcesTable));
-    assert_eq!(
-        names(&groups),
-        ["datalib:group/tng_email", "datalib:group/slack"]
-    );
+    assert_eq!(names(&groups), [group("tng_email"), group("slack")]);
     assert!(groups.iter().all(|g| g["has_children"] == true));
     assert!(groups.iter().all(|g| g.get("source").is_none()));
     assert_eq!(
         names(&children(&area(Area::Comparisons))),
-        ["datalib:group/slack-diff"]
+        [group("slack-diff")]
     );
     assert_eq!(
         names(&children(&area(Area::Indexes))),
-        ["datalib:group/unified_grid_and_search_index"],
+        [group("unified_grid_and_search_index")],
         "a group that only files applets is no index"
     );
     assert_eq!(
-        names(&children("datalib:group/unified_grid_and_search_index")),
-        ["datalib:step/unified_grid_and_search_index"]
+        names(&children(&group("unified_grid_and_search_index"))),
+        [step("unified_grid_and_search_index")]
     );
     assert_eq!(
         names(&children(&area(Area::AllApplets))),
@@ -751,13 +758,10 @@ command = "datalib-applet datalib_annotations"
 
     // A source's group holds its steps and nothing else.
     assert_eq!(
-        names(&children("datalib:group/tng_email")),
-        [
-            "datalib:step/tng_email/ingest",
-            "datalib:step/tng_email/render_markdown"
-        ]
+        names(&children(&group("tng_email"))),
+        [step("tng_email/ingest"), step("tng_email/render_markdown")]
     );
-    assert!(children("datalib:step/tng_email/ingest").is_empty());
+    assert!(children(&step("tng_email/ingest")).is_empty());
 
     // A source's data holds its account, and the account its labels.
     let account = children(&data("tng_email"));
@@ -787,20 +791,20 @@ command = "datalib-applet datalib_annotations"
         ]
     );
     assert_eq!(
-        path("datalib:group/tng_email"),
+        path(&group("tng_email")),
         [
             area(Area::Manage),
             area(Area::SourcesTable),
-            "datalib:group/tng_email".to_string()
+            group("tng_email")
         ]
     );
     assert_eq!(
-        path("datalib:step/tng_email/ingest"),
+        path(&step("tng_email/ingest")),
         [
             area(Area::Manage),
             area(Area::SourcesTable),
-            "datalib:group/tng_email".to_string(),
-            "datalib:step/tng_email/ingest".to_string()
+            group("tng_email"),
+            step("tng_email/ingest")
         ]
     );
     assert_eq!(
@@ -821,11 +825,11 @@ command = "datalib-applet datalib_annotations"
     assert_eq!(body["node"]["source"], "tng_email");
     assert_eq!(body["node"]["has_children"], true);
     assert_eq!(
-        path("datalib:group/slack-diff"),
+        path(&group("slack-diff")),
         [
             area(Area::Manage),
             area(Area::Comparisons),
-            "datalib:group/slack-diff".to_string()
+            group("slack-diff")
         ]
     );
     assert_eq!(
@@ -858,7 +862,7 @@ command = "datalib-applet datalib_annotations"
             body["error"]
                 .as_str()
                 .unwrap()
-                .contains("datalib:group/<id>"),
+                .contains("datalib:node/<uuid>"),
             "{body}"
         );
     }
@@ -1063,7 +1067,7 @@ type = "email"
     );
     let to_gone = made(
         "/library/link",
-        serde_json::json!({ "parent": away, "target": "datalib:group/holodeck",
+        serde_json::json!({ "parent": away, "target": group("holodeck"),
                             "name": "Holodeck" }),
     );
     let ops = made(
@@ -1208,7 +1212,7 @@ type = "email"
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["node"]["label"], "Manage");
     assert_eq!(body["node"]["name"], manage);
-    let (_, body) = one("datalib:group/tng_email");
+    let (_, body) = one(&group("tng_email"));
     assert_eq!(body["node"]["label"], "Starfleet mail");
     assert_eq!(body["node"]["has_children"], false, "a group with no steps");
     let (_, body) = one(&n(&ops));
@@ -1230,11 +1234,11 @@ type = "email"
     );
     assert_eq!(names(&children(&n(&to_manage))), names(&children(&manage)));
     for missing in [
-        "datalib:group/holodeck",
-        "datalib:node/00000000-0000-4000-8000-000000000000",
-        "",
+        group("holodeck"),
+        "datalib:node/00000000-0000-4000-8000-000000000000".to_string(),
+        String::new(),
     ] {
-        let (status, body) = one(missing);
+        let (status, body) = one(&missing);
         assert_eq!(status, 404, "{missing}: {body}");
     }
     child.kill().ok();
@@ -1401,6 +1405,18 @@ fn a_tiles_counts_are_what_their_place_searches_find() {
 fn places_list_a_library_a_level_at_a_time() {
     let root = tempfile::tempdir().unwrap();
     datalib_search_fixture::copy_grid_index(root.path());
+    std::fs::write(
+        root.path().join("config.toml"),
+        "[[groups]]\nid = \"tng_email\"\ntype = \"mbox\"\n\n\
+         [[groups]]\nid = \"notion\"\ntype = \"notion\"\n",
+    )
+    .unwrap();
+    let data = |id: &str| {
+        format!(
+            "datalib:node/{}",
+            datalib_uri::library::source_data_uuid(id)
+        )
+    };
     let socket = Socket::new();
     let mut child = applet(&socket)
         .env(super::DATA_ROOT_ENV, root.path())
@@ -1426,7 +1442,7 @@ fn places_list_a_library_a_level_at_a_time() {
             .to_string()
     };
 
-    let top = level("datalib:group/tng_email");
+    let top = level(&data("tng_email"));
     assert_eq!(top.len(), 1, "{top:?}");
     assert_eq!(top[0]["kind"], "Email Account");
     assert_eq!(top[0]["has_children"], true);
@@ -1442,7 +1458,7 @@ fn places_list_a_library_a_level_at_a_time() {
 
     // A Notion page is a place and a document.
     assert!(
-        level("datalib:group/notion")
+        level(&data("notion"))
             .iter()
             .any(|p| p["doc"].as_str().is_some()),
         "a Notion page in the tree"

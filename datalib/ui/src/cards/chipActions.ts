@@ -33,11 +33,11 @@ import {
   searchQueryFor,
   type NormalizedContact,
 } from "./contacts";
-import { entityFromUri } from "./chipLinks";
 import { contactPageLook, contactPages } from "./contactPages";
 import {
   browseQuery,
   entities,
+  entryOf,
   entityCardSource,
   entityCopyText,
   entityLogSource,
@@ -53,12 +53,14 @@ import { CONTACT, type ChipRef } from "@/search/queryText";
 import { dateCopyText, dateMenu, dateWallText, dayQuery, parseStamp, sideQuery } from "./dates";
 import { labelMenu, labelQuery } from "./labelChip";
 
-/** What a chip names: what the search field can name, whoever a contact's
+/** What a chip names: what the search field can name (a group or a step
+ *  by its node, once the field's resolver has said which), whoever a contact's
  *  page is about, a date or a label, which only a document draws, a
  *  document, which a grid draws, or a node of a source's tree, with the
  *  name and the document its card opens on. */
 export type AnyChipRef =
-  | ChipRef
+  | Exclude<ChipRef, { kind: "entry" }>
+  | { kind: "entity"; uri: string }
   | { kind: "page"; page: string }
   | { kind: "date"; datetime: string }
   | { kind: "label"; name: string }
@@ -160,8 +162,9 @@ export function rowEntries(row: ManageRow): ChipEntry[] {
 
 /** A group or step chip's menu: Open, then its Sources row's entries,
  *  then the copies. The row's Browse and step log stand for the chip's
- *  own, which open the same with less (a bare search, no run). Before
- *  the row is known, the chip's own entries alone. */
+ *  own, which open the same with less (a bare search, no run). Without
+ *  the row, the chip's own entries alone, which need `entities` to have
+ *  said which group or step the chip is. */
 export function entityChipMenu(uri: string, name: string, row: ManageRow | undefined): ChipEntry[] {
   const own = entityMenu(uri, name);
   if (!row) return own;
@@ -218,7 +221,7 @@ export function chipName(chip: Chip): string {
   const { ref, shownAs } = chip;
   switch (ref.kind) {
     case "entity":
-      return entities.get(ref.uri)?.label || shownAs || entityFromUri(ref.uri)?.id || ref.uri;
+      return entities.get(ref.uri)?.label || shownAs || entryOf(ref.uri)?.id || ref.uri;
     case "person":
       return personName(ref.handle, shownAs, people.get(ref.handle) ?? NOBODY);
     case "contact":
@@ -461,16 +464,16 @@ async function copyLink(text: string, html: string) {
  *  and its status child are there and nothing acts on a stale state.
  *  What it says goes to a toast, since a chip has no banner. */
 async function runRowAction(action: MenuAction, uri: string, host: ChipHost) {
-  const entity = entityFromUri(uri);
-  if (!entity) return;
+  const node = parseNode(uri);
+  if (!node) return;
   try {
     const manage = await api.fetchManageRows();
     const canReveal = isDesktopApp();
     const groups = new Map(manage.rows.filter((r) => r.kind === "group").map((g) => [g.id, g]));
     const rows = manage.rows.map((r) => withBrowse(r, groups, canReveal));
-    const row = rows.find((r) => r.kind === entity.kind && r.id === entity.id);
+    const row = rows.find((r) => r.node !== null && parseNode(r.node) === node);
     if (!row) {
-      pushToast(`${entity.id} is no longer in the config.`);
+      pushToast(`${entities.get(uri)?.label || uri} is no longer in the config.`);
       return;
     }
     const actions = rowActions({
@@ -523,7 +526,7 @@ export async function runChipAction(id: ChipEntryId, chip: Chip, host: ChipHost)
     }
     case "copy-id":
       if (ref.kind === "person") await copy(handleValue(ref.handle));
-      if (ref.kind === "entity") await copy(entityFromUri(ref.uri)?.id ?? ref.uri);
+      if (ref.kind === "entity") await copy(entryOf(ref.uri)?.id ?? ref.uri);
       if (ref.kind === "document") await copy(documentId(ref.uri) ?? ref.uri);
       if (ref.kind === "node") await copy(parseNode(ref.uri) ?? ref.uri);
       if (ref.kind === "date") await copy(ref.datetime.trim());
