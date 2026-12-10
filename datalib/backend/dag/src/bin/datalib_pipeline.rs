@@ -75,7 +75,7 @@ async fn main() -> Result<()> {
             std::process::exit(if e.use_stderr() { 1 } else { 0 });
         }
     };
-    let (config_path, sync_only, reset, shrink, by, run, request_id) = match cli.verb {
+    let (config_path, sync_only, reset, shrink, by, run, request_id, no_follow) = match cli.verb {
         Verb::Serve { root, run } => {
             return serve(
                 &datalib_pipeline_cli::cli::config_path(&root),
@@ -97,13 +97,23 @@ async fn main() -> Result<()> {
             by,
             run,
             request_id,
-        } => (root, steps, vec![], None, by, run, request_id),
+            no_follow,
+        } => (root, steps, vec![], None, by, run, request_id, no_follow),
         Verb::Reset {
             root,
             steps,
             run,
             request_id,
-        } => (root, vec![], steps, None, String::new(), run, request_id),
+        } => (
+            root,
+            vec![],
+            steps,
+            None,
+            String::new(),
+            run,
+            request_id,
+            false,
+        ),
         Verb::Compact {
             root,
             drop_old_versions_on_derived_data,
@@ -123,6 +133,7 @@ async fn main() -> Result<()> {
                 String::new(),
                 run,
                 request_id,
+                false,
             )
         }
         verb => return run_verb(verb).await,
@@ -229,6 +240,16 @@ async fn main() -> Result<()> {
 
     std::fs::create_dir_all(&data_root)
         .with_context(|| format!("create data_root {}", data_root.display()))?;
+    // Checked before the request is written: a request nobody follows and
+    // no loop runs would sit open until some later loop found it.
+    if no_follow && !datalib_supervisor_store::lock::runner_is_held(&data_root) {
+        bail!(
+            "no loop is running on {}, so nothing would run the request: \
+             drop --no-follow to run it here, or start one with `datalib-pipeline serve {}`",
+            data_root.display(),
+            config_path.display()
+        );
+    }
     let store = Store::open(&data_root).await?;
 
     // What this invocation asks of the loop, written where every client
@@ -273,6 +294,16 @@ async fn main() -> Result<()> {
                 .await?,
         )
     };
+    if no_follow {
+        if let Own::Request(id) = &own {
+            #[allow(clippy::disallowed_macros)]
+            {
+                println!("{id}");
+            }
+        }
+        store.close().await;
+        std::process::exit(0);
+    }
     {
         // The stop goes through the store, like a stop from anywhere else.
         let (root, own, by, stop) = (data_root.clone(), own.clone(), by.clone(), stop_tx.clone());
