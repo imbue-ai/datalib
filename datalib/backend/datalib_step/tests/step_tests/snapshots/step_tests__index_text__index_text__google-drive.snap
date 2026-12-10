@@ -2,6 +2,51 @@
 source: datalib/backend/datalib_step/tests/step_tests/index_text.rs
 expression: text
 ---
+=== google-drive 00000000-0000-82ba-9f1d-9e3d360751f4 Away team briefing
+--- chunk 0
+title: Away team briefing | text: Source: Google Drive
+In: My Drive › Senior staff (Folder)
+
+Away team briefing
+# Away team briefing
+
+Farpoint Station, stardate 41153.7
+
+Speaker notes
+
+Keep it short; the captain wants us down by 0900.
+
+# Who goes
+
+Away team:
+
+- Commander Riker
+- Lieutenant Commander Data
+    - Tricorder sweeps of the lower levels
+- Lieutenant Yar
+💬 2 comments on “Tricorder sweeps of the lower levels”
+
+> Tricorder sweeps of the lower levels
+## Data Wed Apr 9th, 2369 at 08:10
+
+I would like twenty minutes with the power grid.
+## William Riker Wed Apr 9th, 2369 at 08:20
+
+Granted. Take Yar with you.
+Report to **Transporter Room 3** at 0845.
+
+Farpoint Station from orbit
+
+Speaker notes
+
+Data has asked to study the station's power grid.
+
+# Schedule
+
+| Time | Task |
+| 0900 | Beam down to the mall |
+| 1100 | Meet Groppler Zorn |
+
 === google-drive 00000000-0000-8555-8237-96f7d7563dd9 Jean-Luc Picard
 --- chunk 0
 title: Jean-Luc Picard | text: Source: Google Drive
