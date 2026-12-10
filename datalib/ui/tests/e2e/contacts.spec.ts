@@ -7,7 +7,6 @@ import {
   GRID,
   openRowByUuid,
   untilGridLoaded,
-  cardOf,
   inDocFrame,
   listColumn,
   shownCards,
