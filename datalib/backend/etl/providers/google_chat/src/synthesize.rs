@@ -3,7 +3,8 @@
 //! it could send.
 //!
 //! ```json
-//! {"spaces": [{…}],
+//! {"account": {"sub": "<id>", "email": "…", …},
+//!  "spaces": [{…}],
 //!  "members": {"spaces/<id>": [{…}]},
 //!  "messages": {"spaces/<id>": [{…}]},
 //!  "feeds": [{"space": "spaces/<id>", "from": "<RFC 3339>", "to": "<RFC 3339>",
@@ -12,7 +13,8 @@
 //!  "files": {"<resourceName>": "<a file beside world.json>"}}
 //! ```
 //!
-//! Messages may be in any order. A space in `refused` answers 403 for its
+//! `account` is the OpenID userinfo answer for the account. Messages may
+//! be in any order. A space in `refused` answers 403 for its
 //! members and its change feed, and its messages as any other's: a direct
 //! message with a deleted account. A feed answers only the window it
 //! names, since the request names it; one with `no_chat_app` answers the
@@ -115,6 +117,9 @@ pub fn write_world(
         count += 1;
         write_fixture(out, &req, &resp)
     };
+    if let Some(account) = world.get("account") {
+        put(api::account_request(), json_response(account))?;
+    }
     let spaces: Vec<&Value> = world["spaces"].as_array().into_iter().flatten().collect();
     put(
         api::spaces_request(None),

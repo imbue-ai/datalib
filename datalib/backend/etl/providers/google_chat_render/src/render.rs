@@ -17,7 +17,7 @@ use datalib_etl_chat_common::types::{
 use datalib_etl_chat_common::{render_paged, FileKey, Page, PageEnd, PagedChats, TextFormat};
 use datalib_etl_contact_common::{people_node, ContactDoc, ContactRenderProfile};
 use datalib_etl_google_chat::ingest::schema_raw::{
-    GoogleChatAttachmentRow, MEMBERS, SPACES, USERS,
+    GoogleChatAttachmentRow, ACCOUNT, MEMBERS, SPACES, USERS,
 };
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{escape_md_block, escape_md_inline, escape_name_inline};
@@ -36,7 +36,7 @@ use crate::store::{text, Conversation, Member, Message, Shared, Space, Store};
 
 /// Bump when the rendered output changes in a way that must invalidate
 /// stale documents.
-pub const RENDER_VERSION: u32 = 2;
+pub const RENDER_VERSION: u32 = 3;
 
 /// Spaces read at once: a busy space is a great many messages, so far
 /// fewer than the shared page of render units.
@@ -438,27 +438,62 @@ fn attachment(file: &Value) -> NormalizedAttachment {
 }
 
 /// What the directory reads, whole.
-pub const PEOPLE_READ: &[&str] = &[MEMBERS];
+pub const PEOPLE_READ: &[&str] = &[MEMBERS, ACCOUNT];
+
+fn card(source_id: &str, handle: &Handle) -> NormalizedContact {
+    let mut c = NormalizedContact::new(source_id, handle.as_str(), ContactKind::Person);
+    c.handles.push(ContactHandle::of(handle.clone()));
+    c
+}
+
+fn add_name(contact: &mut NormalizedContact, name: Option<&String>) {
+    if let Some(name) = name.filter(|n| !contact.names.contains(n)) {
+        contact.names.push(name.clone());
+    }
+}
 
 /// The source's `People`, and a card there for every member with an
-/// address: the name and the address their memberships give.
+/// address: the name and the address their memberships give. The card
+/// of the account's memberships is marked as the account and carries the
+/// address the account signed in with; one is made from that address
+/// when no membership names it.
 pub fn directory(source_id: &str, shared: &Shared) -> (Vec<DataNodeRow>, Vec<ContactDoc>) {
     let people = people_node(source_id, ids::people(source_id).uuid);
+    let account = shared.account.as_ref();
     let mut by_handle: BTreeMap<String, NormalizedContact> = BTreeMap::new();
+    let mut mine: Option<String> = None;
     for member in shared.members.values().flatten() {
         let Some(handle) = member.email.as_deref().and_then(Handle::email) else {
             continue;
         };
+        if account.is_some_and(|a| a.user == member.user) {
+            mine.get_or_insert_with(|| handle.as_str().to_string());
+        }
         let contact = by_handle
             .entry(handle.as_str().to_string())
-            .or_insert_with(|| {
-                let mut c = NormalizedContact::new(source_id, handle.as_str(), ContactKind::Person);
-                c.handles.push(ContactHandle::of(handle.clone()));
-                c
-            });
-        if let Some(name) = &member.display {
-            if !contact.names.contains(name) {
-                contact.names.push(name.clone());
+            .or_insert_with(|| card(source_id, &handle));
+        add_name(contact, member.display.as_ref());
+    }
+    if let Some(account) = account {
+        let address = account.email.as_deref().and_then(Handle::email);
+        if let (None, Some(address)) = (&mine, &address) {
+            let key = address.as_str().to_string();
+            let contact = by_handle
+                .entry(key.clone())
+                .or_insert_with(|| card(source_id, address));
+            add_name(contact, account.name.as_ref());
+            mine = Some(key);
+        }
+        if let Some(contact) = mine.and_then(|key| by_handle.get_mut(&key)) {
+            contact.account = true;
+            if let Some(address) = address {
+                if !contact
+                    .handles
+                    .iter()
+                    .any(|h| h.handle.as_ref() == Some(&address))
+                {
+                    contact.handles.push(ContactHandle::of(address));
+                }
             }
         }
     }
@@ -558,6 +593,77 @@ mod tests {
             inputs: Inputs::default(),
         };
         build_chat(&shared(), &c, "src")
+    }
+
+    fn account(user: &str, email: &str) -> crate::store::Account {
+        crate::store::Account {
+            user: user.into(),
+            email: Some(email.into()),
+            name: Some("Jean-Luc Picard".into()),
+        }
+    }
+
+    /// Whether each card is the account, by its first address, and the
+    /// addresses of the one that is.
+    fn marked(shared: &Shared) -> (Vec<(String, bool)>, Vec<String>) {
+        let (_, cards) = directory("src", shared);
+        let mut mine = Vec::new();
+        let marks = cards
+            .iter()
+            .map(|c| {
+                if c.contact.account {
+                    mine = c.contact.handles.iter().map(|h| h.value.clone()).collect();
+                }
+                (c.contact.handles[0].value.clone(), c.contact.account)
+            })
+            .collect();
+        (marks, mine)
+    }
+
+    /// The card of the account's memberships is the account, so `me`
+    /// finds its messages; nobody else's is. With no account stored, no
+    /// card is.
+    #[test]
+    fn the_accounts_card_is_marked_by_its_chat_id() {
+        let mut s = shared();
+        assert!(marked(&s).0.iter().all(|(_, account)| !account));
+
+        s.account = Some(account("users/1701", "picard@enterprise.starfleet"));
+        let (marks, mine) = marked(&s);
+        assert_eq!(
+            marks,
+            [
+                ("picard@enterprise.starfleet".to_string(), true),
+                ("riker@enterprise.starfleet".to_string(), false),
+            ]
+        );
+        assert_eq!(mine, ["picard@enterprise.starfleet"]);
+
+        // Signed in by another of the account's addresses: the card keeps
+        // the one its memberships give and gains that one.
+        s.account = Some(account("users/1701", "captain@enterprise.starfleet"));
+        let (_, mine) = marked(&s);
+        assert_eq!(
+            mine,
+            [
+                "picard@enterprise.starfleet",
+                "captain@enterprise.starfleet"
+            ]
+        );
+    }
+
+    /// An account no stored membership names, as when its only space
+    /// refuses its members, still has its card, from what userinfo says.
+    #[test]
+    fn an_account_no_membership_names_has_a_card_of_its_own() {
+        let mut s = shared();
+        s.account = Some(account("users/1709", "picard@starbase.starfleet"));
+        let (marks, mine) = marked(&s);
+        assert_eq!(marks.len(), 3);
+        assert_eq!(mine, ["picard@starbase.starfleet"]);
+        let (_, cards) = directory("src", &s);
+        let card = cards.iter().find(|c| c.contact.account).unwrap();
+        assert_eq!(card.contact.names, ["Jean-Luc Picard"]);
     }
 
     #[test]

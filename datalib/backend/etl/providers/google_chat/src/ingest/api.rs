@@ -14,6 +14,10 @@ use datalib_etl_web::http::{
 };
 
 pub const BASE: &str = "https://chat.googleapis.com/v1";
+/// Who is signed in. The Chat API never says; latchkey's `google-chat`
+/// sends this with the same credential, whose sign-in always asks for
+/// `userinfo.email` and `userinfo.profile`.
+pub const USERINFO: &str = "https://openidconnect.googleapis.com/v1/userinfo";
 pub const HTTP_SERVICE: HttpService = HttpService::GoogleChat;
 pub const LATCHKEY_SERVICE: &str = "google-chat";
 
@@ -113,6 +117,14 @@ fn page(token: Option<&str>) -> String {
     token
         .map(|t| format!("&pageToken={}", percent_encode(t)))
         .unwrap_or_default()
+}
+
+/// The signed-in account, as OpenID userinfo: `sub`, which is the
+/// account's Chat user id, `email`, `name` and the rest.
+pub fn account_request() -> HttpRequest {
+    HttpRequest::get(HTTP_SERVICE, USERINFO)
+        .header("Accept", "application/json")
+        .timeout(TIMEOUT)
 }
 
 /// The spaces the account is in, direct messages among them.

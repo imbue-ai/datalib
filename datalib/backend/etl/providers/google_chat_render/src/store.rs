@@ -55,9 +55,20 @@ pub struct Member {
     pub email: Option<String>,
 }
 
+/// Who is signed in, as Google's OpenID userinfo answered.
+#[derive(Debug, Clone)]
+pub struct Account {
+    /// `users/<id>`, as the account's memberships name it.
+    pub user: String,
+    pub email: Option<String>,
+    pub name: Option<String>,
+}
+
 /// What every space looks up.
 #[derive(Debug, Default)]
 pub struct Shared {
+    /// `None` before a download has stored one.
+    pub account: Option<Account>,
     pub spaces: BTreeMap<String, Space>,
     /// Each space's members, by space.
     pub members: BTreeMap<String, Vec<Member>>,
@@ -261,7 +272,17 @@ pub fn text(v: &Value, pointer: &str) -> Option<String> {
 }
 
 async fn shared(pool: &SqlitePool, unparsed: &mut Vec<Unparsed>) -> Result<Shared> {
-    let mut out = Shared::default();
+    let account = datalib_etl::account::load(pool)
+        .await?
+        .map(|(user, v)| Account {
+            user,
+            email: text(&v, "/email"),
+            name: text(&v, "/name"),
+        });
+    let mut out = Shared {
+        account,
+        ..Shared::default()
+    };
     for (id, v) in rows(pool, SPACES, unparsed).await? {
         let direct = text(&v, "/spaceType").as_deref() == Some("DIRECT_MESSAGE")
             || text(&v, "/type").as_deref() == Some("DM");
