@@ -37,7 +37,7 @@ import {
   expandGroup,
   GRID,
   type GridApi,
-  MANAGE_WITH_CONFIG,
+  gotoManageWithConfig,
   pipelineRow,
   readRow,
   savedConfig,
@@ -90,7 +90,7 @@ async function resolveDataRoot(request: APIRequestContext): Promise<string> {
 }
 
 async function openManager(page: Page) {
-  await page.goto(MANAGE_WITH_CONFIG);
+  await gotoManageWithConfig(page);
   await expectSyncEverything(page);
 }
 
@@ -402,7 +402,10 @@ ${sources.map(([id, type]) => source(id, type)).join("")}${applets()}`;
       .poll(() => statusOf(page, ingest), { timeout: 60_000, intervals: [250] })
       .toBe("Running");
 
-    await pipelineRow(page, ingest).locator('[col-id="status"] .tg-status').dblclick();
+    // Beside the table (⌥), which has to stay to show the run finish.
+    await pipelineRow(page, ingest)
+      .locator('[col-id="status"] .tg-status')
+      .dblclick({ modifiers: ["Alt"] });
     const log = shownCards(page).filter({ has: page.locator(".rl-panel") });
     const lines = log.locator(".rl-grid .slick-row:not(.slick-group)");
     await expect(lines.first()).toBeVisible({ timeout: 10_000 });

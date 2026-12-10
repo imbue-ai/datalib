@@ -63,9 +63,9 @@ a title drawn as markup) is escaped (`escapeHtml` in
 `datalib/ui/src/cards/help.ts`). An argument that becomes part of a
 request path is checked to be what the view takes (a number, a
 component's name, an applet's id), so it cannot reach another route
-with `..`. The cards a URL opens get a tab that the layout kept in the
-library leaves out (`kept` in `views/containerTree.ts`) until the person
-names or pins it, so a link cannot put a card back at every launch.
+with `..`. The cards a URL opens get a tab of their own, which the
+person can close; a link can open a card, never change one already
+open.
 
 `comp` is namespaced because the components come from a store that is
 too: `system/frontend/user/` holds what a person or an agent wrote, and
@@ -402,8 +402,9 @@ its state string.
 
 **The URL.** A path naming cards (`/code:size:state/…`,
 `router/columns.ts`, where `code` is card source as in § "Card source",
-so the URL is data like any other source) is a link: each card it names
-opens in a tab of its own, in front, and the address goes back to `/`,
+so the URL is data like any other source) is a link: the cards it names
+open in a tab of their own, in front, the first where it goes and the
+next beside it, and the address goes back to `/`,
 since what is open is kept in the library. `hrefFor` writes one such
 path. A `/name/<kind>/<id>` address, a `datalib:` name's fixed address,
 opens the card the name opens the same way (`router/names.ts`,

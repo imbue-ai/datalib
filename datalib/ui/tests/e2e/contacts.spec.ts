@@ -1,12 +1,16 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import {
   actOnRowByUuid,
+  backButton,
   contextMenuRowByUuid,
   EVERY_ROW,
   GRID,
   openRowByUuid,
   untilGridLoaded,
+  cardOf,
   inDocFrame,
+  listColumn,
+  shownCards,
   MENU_DISABLED,
   menuEntry,
   searchAndAwaitResults,
@@ -54,6 +58,25 @@ async function openMessageBy(page: Page, request: APIRequestContext, handle: str
   await searchAndAwaitResults(page, `datalib_node_id:${message!.document_uuid}`);
   await untilGridLoaded(page);
   await openRowByUuid(page, message!.uuid);
+  await widenTheList(page);
+}
+
+/// A wide window and a wide list, so the grid draws its Author column
+/// beside the document and the person's page.
+async function widenTheList(page: Page) {
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  const width = async () => (await listColumn(page).boundingBox())!.width;
+  const handle = page.getByRole("separator", { name: "Resize the list" });
+  const box = (await handle.boundingBox())!;
+  const dx = 720 - (await width());
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + dx / 2, y);
+  await page.mouse.move(x + dx, y);
+  await page.mouse.up();
+  await expect.poll(width).toBeGreaterThan(600);
 }
 
 /// The Author chip for `handle` in the open grid.
@@ -81,8 +104,9 @@ test("two handles from two sources on one contact show it in documents and the g
 
   // 1. Riker's Slack message: a click on his chip does nothing, and a
   //    double-click opens his page, where Enter adds him under the name
-  //    typed. Opening adds nobody. The grid beside the document, open the
-  //    whole time, draws the change without being reloaded.
+  //    typed. Opening adds nobody. The grid in the list column, open the
+  //    whole time, draws the change without being reloaded; Back shows the
+  //    document with it.
   await openMessageBy(page, request, SLACK);
   await expect(gridChip(page, SLACK)).toHaveClass(/handle-unresolved/, { timeout: 15_000 });
   const slackChip = await chipIn(page, SLACK);
@@ -94,10 +118,11 @@ test("two handles from two sources on one contact show it in documents and the g
   await card.getByLabel("Name for a new contact").fill(CONTACT);
   await page.keyboard.press("Enter");
   await expect(card.locator(".person-about")).toContainText("In your contacts");
-  await expect(slackChip).toHaveClass(/handle-resolved/);
-  await expect(slackChip).toHaveText(new RegExp(`${CONTACT}$`));
   await expect(gridChip(page, SLACK)).toHaveClass(/handle-resolved/);
   await expect(gridChip(page, SLACK)).toHaveText(new RegExp(`${CONTACT}$`));
+  await backButton(page).click();
+  await expect(await chipIn(page, SLACK)).toHaveClass(/handle-resolved/);
+  await expect(await chipIn(page, SLACK)).toHaveText(new RegExp(`${CONTACT}$`));
 
   // 2. Riker's Google Chat message, in another source: the email handle
   //    is not anyone's yet, and its page finds the contact to add it to,
@@ -111,10 +136,11 @@ test("two handles from two sources on one contact show it in documents and the g
   await card.getByLabel("Name for a new contact").fill("Number");
   await card.getByRole("button", { name: `Add to ${CONTACT}` }).click();
   await expect(card.locator(".person-about")).toContainText("In your contacts");
-  await expect(emailChip).toHaveClass(/handle-resolved/);
-  await expect(emailChip).toHaveText(new RegExp(`${CONTACT}$`));
   await expect(gridChip(page, EMAIL)).toHaveClass(/handle-resolved/);
   await expect(gridChip(page, EMAIL)).toHaveText(new RegExp(`${CONTACT}$`));
+  await backButton(page).click();
+  await expect(await chipIn(page, EMAIL)).toHaveClass(/handle-resolved/);
+  await expect(await chipIn(page, EMAIL)).toHaveText(new RegExp(`${CONTACT}$`));
 
   // 3. The store says both handles are the one contact.
   const resolved = await request.post("/applet/datalib_contacts/resolve", {
@@ -439,18 +465,23 @@ test("a label given on a contact's page is a node of the Library tree listing wh
   await box.press("Enter");
   await expect(page.locator(".person-label", { hasText: label })).toContainText("\u270a");
 
-  // The tree rooted at the Annotations applet, as the Contacts tab is at
-  // the contacts applet: from the top, the sources' rows push the labels
-  // out of the tree's view. Where a label lives is the applet's own test
+  // The sidebar's tree, Data closed so the sources' rows do not push the
+  // labels out of its view. Where a label lives is the applet's own test
   // (`serve_tests.rs`).
-  const root = JSON.stringify({ root: "datalib:applet/datalib_annotations", name: "Annotations" });
-  await page.goto("/" + encodeURIComponent(`libraryTreeView(${root})`));
+  const level = (n: number, name: string) =>
+    page.locator(`vs-tree .monaco-list-row[aria-level="${n}"][aria-label="${name}"]`);
+  const data = level(1, "Data");
+  await expect(data).toHaveAttribute("aria-expanded", "true");
+  await data.click();
+  await expect(data).toHaveAttribute("aria-expanded", "false");
+  await level(1, "Applets").click();
+  await level(2, "Annotations").click();
   const row = (text: string | RegExp) =>
     page.locator("vs-tree .monaco-list-row", { hasText: text }).first();
   await expect(row(label)).toBeVisible({ timeout: 15_000 });
   await expect(row(label)).toContainText(`\u270a ${label}`);
   await row(label).click();
-  const pane = page.locator("[data-testid=library-node]");
+  const pane = shownCards(page);
   await expect(pane.locator(".annotations-list li")).toHaveCount(1);
   await expect(pane.locator(`a.chip[data-contact="${id}"]`)).toContainText(name);
 
@@ -811,7 +842,10 @@ test("a card with no handle opens its person, by the number with the same digits
   await expect(card.locator(".person-about")).toContainText("In your contacts");
   const held = await heldWith(request, [full]);
   expect(held[full]).toMatchObject({ name: "Sonya Gomez", handles: [full] });
-  await expect(heading).toHaveClass(/handle-resolved/);
+  await backButton(page).click();
+  await expect((await inDocFrame(page, "h1 a.chip[data-contact-page]")).first()).toHaveClass(
+    /handle-resolved/,
+  );
   await deleteContacts(request, [held[full].id]);
 
   await page.goto(`/${encodeURIComponent(`personView(${JSON.stringify(full)}, {})`)}`);

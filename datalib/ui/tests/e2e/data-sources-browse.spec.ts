@@ -12,7 +12,7 @@ import {
   cardOf,
   expandGroup,
   type GridApi,
-  MANAGE_WITH_CONFIG,
+  gotoManageWithConfig,
   pipelineRow,
   savedConfig,
   SEARCH_ROWS,
@@ -68,7 +68,7 @@ function columnValues(page: Page, colId: string) {
 }
 
 async function openManage(page: Page) {
-  await page.goto(MANAGE_WITH_CONFIG);
+  await gotoManageWithConfig(page);
   await expectSyncEverything(page);
   await page.locator(ROWS).first().waitFor({ timeout: 10_000 });
 }

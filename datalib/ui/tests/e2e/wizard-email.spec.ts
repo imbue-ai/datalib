@@ -6,7 +6,7 @@ import {
   fillConfigEditor,
   expandGroup,
   pickRowMenu,
-  MANAGE_WITH_CONFIG,
+  gotoManageWithConfig,
   savedConfig,
   expectSyncEverything,
   SAVE_ANSWERED,
@@ -157,7 +157,7 @@ async function stubBackend(page: Page) {
 }
 
 async function openManager(page: Page) {
-  await page.goto(MANAGE_WITH_CONFIG);
+  await gotoManageWithConfig(page);
   await expectSyncEverything(page);
 }
 

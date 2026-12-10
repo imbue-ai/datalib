@@ -15,7 +15,7 @@ import {
   GRID,
   actOnRowByUuid,
   searchAndAwaitResults,
-  MANAGE_WITH_CONFIG,
+  gotoManageWithConfig,
   savedConfig,
   expectSyncEverything,
   SAVE_ANSWERED,
@@ -43,7 +43,7 @@ async function openGrid(page: Page) {
 /// Replace config.toml through the Manage screen's Advanced editor,
 /// which PUTs through the same validating endpoint everything else uses.
 async function writeConfig(page: Page, text: string): Promise<void> {
-  await page.goto(MANAGE_WITH_CONFIG);
+  await gotoManageWithConfig(page);
   await expectSyncEverything(page);
   await fillConfigEditor(page, text);
   await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -57,7 +57,7 @@ async function writeConfig(page: Page, text: string): Promise<void> {
 let original = "";
 
 test.beforeEach(async ({ page, request }) => {
-  await page.goto(MANAGE_WITH_CONFIG);
+  await gotoManageWithConfig(page);
   await expectSyncEverything(page);
   original = await savedConfig(request);
 });

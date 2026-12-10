@@ -29,7 +29,7 @@ import {
   groupRow,
   LAST_UPDATE_AT,
   lastSuccessOf,
-  MANAGE_WITH_CONFIG,
+  gotoManageWithConfig,
   nameCell,
   pickRowMenu,
   pickRowMenuAndConfirm,
@@ -107,7 +107,7 @@ async function resolveDataRoot(request: APIRequestContext): Promise<string> {
 const syncBtn = (page: Page, id: string) => row(page, id).getByRole("button", { name: "Sync now" });
 
 async function openManager(page: Page) {
-  await page.goto(MANAGE_WITH_CONFIG);
+  await gotoManageWithConfig(page);
   await expectSyncEverything(page);
 }
 
@@ -808,11 +808,11 @@ command = "/bin/sh -c 'mkdir -p $DATALIB_DAG_STEP; if [ -e ${once} ]; then echo 
     expect(succeeded).not.toBeNull();
     expect(await lastSuccessOf(page, "soured/ingest")).toBe(succeeded);
 
-    // The step's log, left open beside the table: its Step chip says the
+    // The step's log, opened beside the table (⌥): its Step chip says the
     // step succeeded, and follows the next sync's failure without a
     // reload (the chip's answer is asked again on each live frame).
     const log = shownCards(page).filter({ has: page.locator(".rl-panel") });
-    await pickRowMenu(page, row(page, "soured/ingest"), "Show step log", log);
+    await pickRowMenu(page, row(page, "soured/ingest"), "Show step log", log, ["Alt"]);
     const stepChip = log
       .locator('.rl-grid a.chip[data-entity="datalib:step/soured/ingest"]')
       .first();

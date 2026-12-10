@@ -357,7 +357,18 @@ export async function fillConfigEditor(page: Page, text: string) {
 /// `/data_sources` opens the sources card alone, which is what a person
 /// gets; a spec that reads or writes `config.toml` through the editor
 /// asks for both cards by their stack.
-export const MANAGE_WITH_CONFIG = "/sourcesView():1.6/configView()";
+export const MANAGE_WITH_CONFIG = "/sourcesView()/configView()";
+
+/// Both cards, with the sidebar hidden so the sources table keeps the
+/// width its row buttons need beside the editor.
+export async function gotoManageWithConfig(page: Page): Promise<void> {
+  await page.goto(MANAGE_WITH_CONFIG);
+  // Kept tabs are in place once the cards the address names are shown.
+  await expect(besidePane(page).locator(".m2-editor")).toBeVisible({ timeout: 15_000 });
+  const sidebar = page.getByRole("button", { name: /^Show or hide the sidebar/ });
+  if ((await sidebar.getAttribute("aria-pressed")) === "true") await sidebar.click();
+  await expect(sidebar).toHaveAttribute("aria-pressed", "false");
+}
 
 /// How long a save of the config may take to answer. The server checks
 /// every step's params before it writes, running each step's program
@@ -489,13 +500,14 @@ export async function pickRowMenu(
   row: Locator,
   entry: string | RegExp,
   effect: Locator,
+  modifiers: ("Alt" | "ControlOrMeta")[] = [],
 ): Promise<void> {
   await expect(
     async () => {
       if (await effect.isVisible()) return;
       await page.keyboard.press("Escape");
       const option = await rowMenuEntry(page, row, entry).open();
-      await option.click({ timeout: 2_000 });
+      await option.click({ timeout: 2_000, modifiers });
       await expect(effect).toBeVisible({ timeout: 2_000 });
     },
     `${String(entry)} never took`,

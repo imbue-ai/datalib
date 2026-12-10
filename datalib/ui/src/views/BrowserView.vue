@@ -184,13 +184,16 @@ async function readKept(): Promise<unknown> {
   }
 }
 
-/// The cards a URL names (a link a person followed, `hrefFor`), each in a
-/// tab of its own, in front; the address then goes back to "/", since
-/// the browser, not the URL, is what is kept.
+/// The cards a URL names (a link a person followed, `hrefFor`) in a tab
+/// of their own, in front: the first where it goes, the next beside it,
+/// as the columns of an older link stood side by side. The address then
+/// goes back to "/", since the browser, not the URL, is what is kept.
 function openRoute() {
   const specs = decodeColumns(route.path);
   if (specs.length === 0) return;
-  for (const s of specs) openIn(tab.value.id, "elsewhere", s.code, "front", s.state);
+  specs.forEach((s, i) =>
+    openIn(tab.value.id, "elsewhere", s.code, i === 0 ? "front" : "beside", s.state),
+  );
   void router.replace("/");
 }
 watch(
@@ -698,8 +701,8 @@ function toggleFavorite() {
           <button
             v-if="now.view ?? now.list"
             class="br-icon"
-            :aria-pressed="isFavorite"
             :title="isFavorite ? 'Remove from favorites' : 'Add to favorites'"
+            :aria-label="isFavorite ? 'Remove from favorites' : 'Add to favorites'"
             @click="toggleFavorite"
           >
             {{ isFavorite ? "★" : "☆" }}

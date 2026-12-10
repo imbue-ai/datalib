@@ -13,14 +13,15 @@ import {
   pickRowMenu,
   pickRowMenuAndConfirm,
   pipelineRow as row,
-  MANAGE_WITH_CONFIG,
+  gotoManageWithConfig,
   TABLE_ROWS,
   expectSyncEverything,
+  favorite,
   SAVE_ANSWERED,
 } from "./grid-helpers";
 
 async function openManager(page: Page) {
-  await page.goto(MANAGE_WITH_CONFIG);
+  await gotoManageWithConfig(page);
   await expectSyncEverything(page);
 }
 
@@ -474,8 +475,7 @@ async function openSourcesWhileReading(page: Page, answer: (route: Route) => Pro
     if (r.request().method() === "GET") await answer(r);
     else await r.fallback();
   });
-  // Manage, pinned, shows the Sources table.
-  await page.getByRole("treeitem", { name: "Manage", exact: true }).click();
+  await favorite(page, "Manage").click();
 }
 
 async function fillInPhotos(page: Page) {
