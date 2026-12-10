@@ -3508,6 +3508,39 @@ way it does for a PDF. Folders whose names start with a dot
 it read, so the copy holds earlier versions of a note even after the
 file has changed or gone.
 
+### When and where a heading is about
+
+Each heading in a note is a row of its own, and a link to it opens the
+note there. A heading can say when and where it is about, in lines
+written directly under it, before any other text:
+
+```markdown
+#### The Netherfield ball
+date:: 1811-11-26T20:00+00:00
+[Netherfield Park](geo:51.8199,-0.1717)
+
+The ball was a great success…
+```
+
+- `date::` is Dataview's inline field. It takes a day (`1811-11-26`), a
+  day and a time (`1811-11-26T20:00`, or with a space for the `T`), and
+  an offset (`+00:00`, `Z`). A day alone is read as its first moment; a
+  time with no offset as one on an unknown clock. The space after `::`
+  may be left out. Obsidian shows the line as plain text unless the
+  Dataview plugin is installed; Datalib reads it either way.
+- The place is a link to a `geo:` address, latitude then longitude, the
+  way Obsidian's Map View plugin marks a place inside a note. Map View
+  reads such links only in a note whose properties have a `locations:`
+  key.
+
+The row then sorts by that date in the grid and search, beside messages
+and photos from the same moment, and a search for its place by H3 cell
+(`place:` or `near:`, see [searching](searching.md)) finds it as it
+finds a photo. The note's own row keeps no date: a note is dated by
+its headings. The lines stay in the page as written. A `date::` that is no date, or a
+`geo:` link that is not a latitude and a longitude, leaves the row
+undated or unplaced and is reported as a problem on the note.
+
 ### Limitations
 
 #### Limitations

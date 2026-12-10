@@ -1,0 +1,555 @@
+# Volume II: Kent and the letter, February to June 1812. The fields of
+# each kind are listed in README.md.
+
+[[beat]]
+kind = "imessage"
+at = 1812-02-17T20:05:00+00:00
+chat = "jane"
+from = "jane"
+text = """Caroline returned my call today, after four weeks, and stayed only a
+quarter of an hour. She made a slight, formal apology for not calling before,
+and said not a word of wishing to see me again. My dearest Lizzy, I am
+convinced I was deceived in her regard for me. I pity, though I blame her."""
+
+[[beat]]
+kind = "imessage"
+at = 1812-02-17T20:09:00+00:00
+chat = "jane"
+from = "elizabeth"
+text = """I am so sorry, dearest. Her character was always clear to me; but I
+take no pleasure in being right. Let us talk of something else. Mr. Wickham
+has transferred his attentions to Miss King, who has just come into ten
+thousand pounds. I find I am not heartbroken, which I think proves I was never
+much in love."""
+
+[[beat]]
+kind = "email"
+id = "collins-welcome-to-hunsford"
+at = 1812-02-25T09:00:00+00:00
+from = "collins"
+to = ["elizabeth"]
+cc = ["charlotte"]
+subject = "Your visit to Hunsford"
+labels = ["Family"]
+body = """My dear Cousin Elizabeth,
+
+Mrs. Collins and I are delighted that you will accompany Sir William and Miss
+Maria Lucas to Hunsford in March. You will have the honour of seeing Lady
+Catherine de Bourgh on the Sunday at church, and I need not say you will be
+delighted with her. She is all affability and condescension, and I doubt not
+but you will be honoured with some portion of her notice when service is over.
+
+Do not make yourself uneasy, my dear cousin, about your apparel. Lady
+Catherine is far from requiring that elegance of dress in us which becomes
+herself and her daughter. I would advise you merely to put on whatever of
+your clothes is superior to the rest; there is no occasion for anything more.
+Lady Catherine will not think the worse of you for being simply dressed. She
+likes to have the distinction of rank preserved.
+
+Your affectionate cousin,
+W. Collins"""
+
+[[beat]]
+kind = "event"
+at = 1812-03-03T08:00:00+00:00
+end = 1812-05-04T12:00:00+00:00
+title = "Hunsford, with Sir William and Maria"
+place = "hunsford"
+organizer = "charlotte"
+attendees = ["elizabeth", "charlotte", "collins"]
+notes = "Stop a night at Gracechurch Street on the way to see Jane, and again on the way home."
+
+[[beat]]
+kind = "photo"
+at = 1812-03-03T16:10:00+00:00
+image = "hunsford_parsonage"
+title = "Hunsford Parsonage"
+caption = """The garden sloping to the road, the house standing in it, the
+green pales and the laurel hedge. Charlotte at the gate, smiling. Mr. Collins
+pointed out every view with a minuteness which left beauty entirely behind."""
+place = "hunsford"
+people = ["charlotte"]
+album = "Kent"
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-03-04T21:40:00+00:00
+chat = "longbourn"
+from = "elizabeth"
+text = """Dined at Rosings. Lady Catherine asked whether any of us draw (no),
+whether we had a governess (no), whether my younger sisters are out (all of
+them), and how old I am. I said that with three younger sisters grown up, her
+ladyship can hardly expect me to own it. She was most astonished. I suspect I
+am the first creature who ever dared to trifle with so much dignified
+impertinence."""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-03-04T21:44:00+00:00
+chat = "longbourn"
+from = "lydia"
+text = "LIZZY 😂😂😂 how old ARE you"
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-03-04T21:45:00+00:00
+chat = "longbourn"
+from = "mr_bennet"
+text = "Twenty, as of last I checked. I have seldom been prouder of her."
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-03-27T18:03:00+00:00
+chat = "longbourn"
+from = "elizabeth"
+text = """Mr. Darcy is come to Rosings to visit his aunt, with his cousin Colonel
+Fitzwilliam. They called at the parsonage this morning. Charlotte says it is on
+my account. I told her not to be ridiculous."""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-03-27T18:05:00+00:00
+chat = "longbourn"
+from = "mrs_bennet"
+text = "Is the Colonel rich?? 💐"
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-03-27T18:30:00+00:00
+chat = "longbourn"
+from = "elizabeth"
+text = """He is a younger son, Mama, and says younger sons cannot marry where they
+like. I did not ask. He offered."""
+
+[[beat]]
+kind = "event"
+at = 1812-03-29T17:00:00+00:00
+end = 1812-03-29T21:00:00+00:00
+title = "Easter dinner at Rosings"
+place = "rosings"
+organizer = "lady_catherine"
+attendees = ["elizabeth", "charlotte", "collins", "darcy", "col_fitzwilliam"]
+
+[[beat]]
+kind = "photo"
+at = 1812-03-29T19:40:00+00:00
+image = "rosings_dinner"
+title = "At the pianoforte, Rosings"
+caption = """"You mean to frighten me, Mr. Darcy, by coming in all this state to
+hear me? I will not be alarmed though your sister does play so well." He said
+he had been "in no humour" to dance at Meryton. I told him so. Colonel
+Fitzwilliam laughed. Lady Catherine talked through all of it."""
+place = "rosings"
+people = ["elizabeth", "darcy", "col_fitzwilliam", "lady_catherine"]
+album = "Kent"
+
+[[beat]]
+kind = "walk"
+at = 1812-03-31T10:00:00+00:00
+name = "Rosings park, the grove"
+type = "walking"
+km = 3.4
+minutes = 52
+avg_hr = 104
+max_hr = 119
+place = "rosings"
+description = """My favourite walk, along the open grove which edges that side of
+the park, where there is a nice sheltered path. Met Mr. Darcy. Told him it was
+a favourite haunt of mine, so that he would know to avoid it."""
+spot = "The grove, Rosings Park"
+lat = 51.2684
+lon = 0.0768
+
+[[beat]]
+kind = "walk"
+at = 1812-04-03T10:20:00+00:00
+name = "Rosings park, the grove, again"
+type = "walking"
+km = 3.6
+minutes = 55
+avg_hr = 109
+max_hr = 126
+place = "rosings"
+description = """Met Mr. Darcy. Again. He did not avoid it. He walked back with me
+and asked odd unconnected questions: about my pleasure in being at Hunsford,
+my love of solitary walks, and my opinion of Mr. and Mrs. Collins's happiness.
+He seemed to expect that whenever I came into Kent again I should be staying
+there too. What could he mean?"""
+spot = "The grove, Rosings Park"
+lat = 51.2684
+lon = 0.0768
+
+[[beat]]
+kind = "walk"
+at = 1812-04-09T10:05:00+00:00
+name = "Rosings park, with Colonel Fitzwilliam"
+type = "walking"
+km = 3.9
+minutes = 61
+avg_hr = 117
+max_hr = 141
+place = "rosings"
+description = """Not Mr. Darcy, this time, but his cousin. He told me Darcy lately
+saved a friend from the inconveniences of a most imprudent marriage. There were
+some very strong objections against the lady. It is Mr. Bingley. It is Jane."""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-04-09T12:30:00+00:00
+chat = "charlotte"
+from = "elizabeth"
+text = """I have a headache. I will not come to Rosings this evening. Tell Lady
+Catherine whatever you like. Charlotte, it was HIM. He separated them. "There
+were some very strong objections against the lady." Jane! There could be no
+possibility of objection: all loveliness and goodness as she is."""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-04-09T12:41:00+00:00
+chat = "charlotte"
+from = "charlotte"
+text = """Stay in, then. Mr. Collins is afraid Lady Catherine will be rather
+displeased by your staying at home. I will tell her it was the headache. Eliza:
+do not do anything rash."""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-04-09T19:52:00+00:00
+chat = "charlotte"
+from = "elizabeth"
+text = """Mr. Darcy has just been here. To the parsonage, while you were all at
+Rosings. He proposed. "In vain I have struggled. It will not do. My feelings
+will not be repressed. You must allow me to tell you how ardently I admire and
+love you." And then he spent ten minutes on my inferiority, and the
+degradation, and my family. I refused him. I told him he was the last man in
+the world whom I could ever be prevailed on to marry."""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-04-09T19:53:00+00:00
+chat = "charlotte"
+from = "elizabeth"
+text = """I said: "had you behaved in a more gentlemanlike manner." He started.
+Then he said "Forgive me for having taken up so much of your time, and accept
+my best wishes for your health and happiness," and he was gone."""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-04-09T21:30:00+00:00
+chat = "charlotte"
+from = "charlotte"
+text = """We are home. You were asleep when I looked in, or pretending. Eliza.
+Mr. DARCY. Ten thousand a year and Pemberley. I will not say a word. Not one."""
+
+[[beat]]
+kind = "day"
+at = 1812-04-09T23:59:00+00:00
+steps = 9210
+resting_hr = 71
+max_hr = 141
+stress = 79
+
+[[beat]]
+kind = "email"
+id = "darcys-letter"
+at = 1812-04-10T08:02:00+00:00
+from = "darcy"
+to = ["elizabeth"]
+subject = "Be not alarmed"
+labels = ["Starred"]
+image = "the_letter"
+image_name = "Rosings, 8 o'clock.jpg"
+body = """Be not alarmed, Madam, on receiving this letter, by the apprehension of
+its containing any repetition of those sentiments, or renewal of those offers,
+which were last night so disgusting to you. I write without any intention of
+paining you, or humbling myself, by dwelling on wishes, which, for the
+happiness of both, cannot be too soon forgotten. You must, therefore, pardon
+the freedom with which I demand your attention; your feelings, I know, will
+bestow it unwillingly, but I demand it of your justice.
+
+Two offences of a very different nature, and by no means of equal magnitude,
+you last night laid to my charge. The first mentioned was, that, regardless
+of the sentiments of either, I had detached Mr. Bingley from your sister; and
+the other, that I had, in defiance of various claims, in defiance of honour
+and humanity, ruined the immediate prosperity and blasted the prospects of
+Mr. Wickham.
+
+I had not been long in Hertfordshire before I saw that Bingley preferred your
+elder sister to any other young woman in the country. Your sister I also
+watched. Her look and manners were open, cheerful and engaging as ever, but
+without any symptom of peculiar regard; and I remained convinced, from the
+evening's scrutiny, that though she received his attentions with pleasure, she
+did not invite them by any participation of sentiment. If you have not been
+mistaken here, I must have been in error. You know her better than I. There
+is but one part of my conduct in the whole affair on which I do not reflect
+with satisfaction: that I condescended to adopt the measures of art so far as
+to conceal from him your sister's being in town.
+
+With respect to that other, more weighty accusation, of having injured
+Mr. Wickham, I can only refute it by laying before you the whole of his
+connection with my family. My excellent father died about five years ago; he
+recommended Mr. Wickham to me, to promote his advancement in the best manner
+that his profession might allow, and if he took orders, desired that a
+valuable family living might be his as soon as it became vacant. Mr. Wickham
+wrote to inform me that he had resolved against taking orders, and hoped I
+should not think it unreasonable for him to expect some more immediate
+pecuniary advantage. He resigned all claim to the living and accepted in
+return three thousand pounds. How he lived I know not. When the living fell
+vacant three years later, he applied to me again by letter for the
+presentation. His circumstances, he assured me, were exceedingly bad. You
+will hardly blame me for refusing.
+
+Last summer he again most painfully obtruded on my notice. My sister, who is
+more than ten years my junior, was left to the guardianship of my mother's
+nephew, Colonel Fitzwilliam, and myself. About a year ago she was taken from
+school, and an establishment formed for her in London; and last summer she
+went with the lady who presided over it to Ramsgate; and thither also went
+Mr. Wickham, undoubtedly by design. He so far recommended himself to
+Georgiana, whose affectionate heart retained a strong impression of his
+kindness to her as a child, that she was persuaded to believe herself in love,
+and to consent to an elopement. She was then but fifteen. Mr. Wickham's chief
+object was unquestionably my sister's fortune, which is thirty thousand
+pounds; but I cannot help supposing that the hope of revenging himself on me
+was a strong inducement.
+
+This, madam, is a faithful narrative of every event in which we have been
+concerned together; and if you do not absolutely reject it as false, you will,
+I hope, acquit me henceforth of cruelty towards Mr. Wickham. For the truth of
+everything here related, I can appeal more particularly to the testimony of
+Colonel Fitzwilliam, who, from our near relationship and constant intimacy,
+and still more as one of the executors of my father's will, has been
+unavoidably acquainted with every particular of these transactions.
+
+I will only add, God bless you.
+
+FITZWILLIAM DARCY"""
+
+[[beat]]
+kind = "walk"
+at = 1812-04-10T08:30:00+00:00
+name = "The grove, with his letter"
+type = "walking"
+km = 7.4
+minutes = 124
+avg_hr = 98
+max_hr = 133
+place = "rosings"
+description = """He was waiting at the gate. He held out a letter, said "Will you
+do me the honour of reading that letter?" and was soon out of sight. I read
+it, and read it again, and walked two hours, giving way to every variety of
+thought."""
+spot = "The gate of the grove, Rosings Park"
+lat = 51.2679
+lon = 0.0759
+
+[[beat]]
+kind = "photo"
+at = 1812-04-10T08:31:00+00:00
+image = "rosings_grove"
+title = "The gate of the grove"
+caption = "8 o'clock in the morning. He had been walking in the plantation some time, in the hope of meeting me."
+place = "rosings"
+people = ["darcy", "elizabeth"]
+album = "Kent"
+spot = "The grove, Rosings Park"
+lat = 51.2684
+lon = 0.0768
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-04-10T10:48:00+00:00
+chat = "charlotte"
+from = "elizabeth"
+text = """How despicably I have acted! I, who have prided myself on my
+discernment! I, who have valued myself on my abilities! Had I been in love, I
+could not have been more wretchedly blind. But vanity, not love, has been my
+folly. Pleased with the preference of one, and offended by the neglect of the
+other, on the very beginning of our acquaintance, I have courted prepossession
+and ignorance, and driven reason away. Till this moment I never knew myself."""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-04-10T10:55:00+00:00
+chat = "charlotte"
+from = "charlotte"
+text = "Eliza, what was in the letter?"
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-04-10T11:02:00+00:00
+chat = "charlotte"
+from = "elizabeth"
+text = """I cannot tell you; it is not mine to tell. Only that Mr. Wickham is not
+what I thought, and that I was blind and perverse about everything. I will
+talk to Jane first. Please do not ask Colonel Fitzwilliam anything."""
+
+[[beat]]
+kind = "day"
+at = 1812-04-10T23:59:00+00:00
+steps = 15840
+resting_hr = 69
+max_hr = 133
+stress = 66
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-06-01T15:12:00+00:00
+chat = "wickham"
+from = "elizabeth"
+text = "Mr. Wickham, I forgot to say at dinner: I spent three weeks at Hunsford, near Rosings, and met Colonel Fitzwilliam there."
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-06-01T16:40:00+00:00
+chat = "wickham"
+from = "wickham"
+text = """Ah! He was a very gentlemanlike man, as I remember. And how did you like
+him? And is Darcy there too, I suppose, as stiff as ever? I hope Lady Catherine was
+as gracious as ever 😉"""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-06-01T17:01:00+00:00
+chat = "wickham"
+from = "elizabeth"
+text = "I think Mr. Darcy improves on acquaintance."
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-06-01T19:20:00+00:00
+chat = "wickham"
+from = "wickham"
+text = "Indeed! How so? Is it in address that he improves? For I dare not hope that he is improved in essentials."
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-06-01T19:30:00+00:00
+chat = "wickham"
+from = "elizabeth"
+text = "Oh, no! In essentials, I believe, he is very much what he ever was."
+
+[[beat]]
+kind = "imessage"
+at = 1812-05-14T21:00:00+00:00
+chat = "jane"
+from = "elizabeth"
+text = """Home, and in bed, and I must tell you, but I cannot tell you here. Come
+to my room in the morning. It is about Mr. Darcy, and about Mr. Wickham, and
+about you. I was wrong about all three of them."""
+
+[[beat]]
+kind = "imessage"
+at = 1812-05-14T21:01:00+00:00
+chat = "jane"
+from = "jane"
+text = "I am in the next room, Lizzy. I am coming now."
+
+[[beat]]
+kind = "photo"
+at = 1812-05-14T13:20:00+00:00
+image = "lydia_bonnet"
+title = "Lydia's bonnet"
+caption = """Kitty and Lydia met us at the George with a luncheon they had ordered
+and could not pay for, as they had spent all their money on a bonnet. "I do not
+think it is very pretty; but I thought I might as well buy it as not." """
+place = "meryton"
+people = ["lydia", "kitty"]
+album = "Hertfordshire"
+spot = "The George, Meryton"
+lat = 51.7961
+lon = -0.0791
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-05-20T19:30:00+00:00
+chat = "longbourn"
+from = "lydia"
+text = """EVERYBODY 📣📣 Mrs. Forster has invited me to go with her to BRIGHTON
+when the regiment goes!!! Kitty is not asked because she is not her particular
+friend. Brighton!!! Camps!!! Tents!!! A whole sea of officers!!! 💃💃💃🎖"""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-05-20T19:31:00+00:00
+chat = "longbourn"
+from = "kitty"
+text = "I cannot see why Mrs. Forster should not ask me as well as Lydia, though I am not her particular friend. I have just as much right to be asked as she has, and more too, for I am two years older 😢"
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-05-20T19:40:00+00:00
+chat = "longbourn"
+from = "mary"
+text = """Lydia's going there would be the death of all her decorum. I have
+always held that loss of virtue in a female is irretrievable, and that her
+reputation is no less brittle than it is beautiful."""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-05-20T19:41:00+00:00
+chat = "longbourn"
+from = "lydia"
+text = "MARY NOBODY ASKED 🙄"
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-05-20T21:15:00+00:00
+chat = "longbourn"
+from = "elizabeth"
+text = """Papa, please don't let her go. Her wild volatility, her assurance and
+disdain of all restraint: she will be the most determined flirt that ever made
+herself or her family ridiculous. Can I message you separately?"""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-05-20T21:22:00+00:00
+chat = "longbourn"
+from = "mr_bennet"
+text = """Lydia will never be easy till she has exposed herself in some public place
+or other, and we can never expect her to do it with so little expense or
+inconvenience to her family as under the present circumstances. Colonel
+Forster is a sensible man, and will keep her out of any real mischief; and she
+is luckily too poor to be an object of prey to anybody."""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-06-02T06:15:00+00:00
+chat = "longbourn"
+from = "lydia"
+text = "OFF TO BRIGHTON 🌊🌊 do not expect me to write, kisses to everybody 😘"
+
+[[beat]]
+kind = "photo"
+at = 1812-06-14T15:40:00+00:00
+image = "brighton_camp"
+title = "From Lydia: the camp at Brighton"
+caption = """Sent from Brighton, with no message but "SEE ‼️". Mr. Wickham is
+still with the regiment, and Lydia is still with Mr. Wickham."""
+place = "brighton"
+people = ["lydia", "wickham"]
+album = "Lydia's"
+spot = "The camp, above Brighton"
+lat = 50.8312
+lon = -0.1196
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-06-14T15:41:00+00:00
+chat = "longbourn"
+from = "lydia"
+text = "we went to the library today and I bathed in the sea and Mrs. Forster says I am her dearest friend 💕 the officers are SO amusing. Mr. Wickham sends his love to you Lizzy 😘"
+image = "brighton_camp"
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-06-14T15:55:00+00:00
+chat = "longbourn"
+from = "mrs_bennet"
+text = "My darling girl. I knew Brighton would do her good 💐"
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-06-14T15:42:00+00:00
+chat = "longbourn"
+from = "lydia"
+share = "brighton"

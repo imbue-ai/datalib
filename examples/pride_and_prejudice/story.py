@@ -1,0 +1,314 @@
+"""The story a library is made from, read from its TOML files: who is in
+it (`cast.toml`), the chats and places they share, the pictures
+(`images.toml`), and what happened, in order (`story/*.toml`). Every
+other script here reads the story through `load`. README.md says how to
+write one.
+"""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).parent
+
+# Every message, letter and walk is one of these.
+KINDS = ("email", "whatsapp", "imessage", "photo", "walk", "day", "event")
+
+# The library's source each kind lands in, by its id, and the kind of grid
+# row a beat becomes there.
+SOURCE_OF_KIND = {
+    "email": ("letters", "Email"),
+    "whatsapp": ("whatsapp", "WhatsApp Message"),
+    "imessage": ("texts", "Messages Message"),
+    "photo": ("photos", "Photo"),
+    "walk": ("walks", "Garmin Activity"),
+    "day": ("walks", "Garmin Day"),
+    "event": ("calendar", "Event"),
+}
+
+
+@dataclass
+class Person:
+    id: str
+    name: str
+    given: str
+    family: str
+    emails: list[str]
+    tel: str | None
+    title: str | None
+    org: str | None
+    note: str | None
+    in_address_book: bool
+    whatsapp_name: str | None
+    avatar: str | None
+
+    @property
+    def first_email(self) -> str:
+        return self.emails[0]
+
+
+@dataclass
+class Chat:
+    id: str
+    source: str
+    name: str | None
+    members: list[str]
+
+
+@dataclass
+class Place:
+    id: str
+    name: str
+    lat: float
+    lon: float
+
+
+@dataclass
+class Image:
+    id: str
+    prompt: str
+    people: list[str]
+    width: int
+    height: int
+
+    @property
+    def drawn(self) -> Path:
+        """Where `make_images.py` puts the picture once it has drawn it."""
+        return HERE / "images" / f"{self.id}.jpg"
+
+    @property
+    def file(self) -> Path:
+        """The picture, or until it is drawn, the placeholder every face or
+        every scene shares."""
+        if self.drawn.exists():
+            return self.drawn
+        kind = "face" if self.id.startswith("avatar_") else "scene"
+        return HERE / "images" / f"placeholder_{kind}.jpg"
+
+
+@dataclass
+class Chapter:
+    n: int
+    gist: str
+
+    @property
+    def volume(self) -> str:
+        return next(v for v, first, last in VOLUMES if first <= self.n <= last)
+
+
+# The longest name the Annotations app takes for a label, which each
+# chapter's is: `Chapter <n>: <gist>`.
+LABEL_LEN = 64
+
+# How the first edition split the 61 chapters into its three volumes.
+VOLUMES = (("I", 1, 23), ("II", 24, 42), ("III", 43, 61))
+
+
+@dataclass
+class Beat:
+    """One thing that happened: `kind` says which source it lands in, and
+    `fields` holds the rest of its TOML table."""
+
+    at: datetime
+    kind: str
+    fields: dict[str, Any]
+    file: str
+    index: int
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self.fields.get(key, default)
+
+    def need(self, key: str) -> Any:
+        if key not in self.fields:
+            raise SystemExit(f"{self.where}: a {self.kind} needs `{key}`")
+        return self.fields[key]
+
+    @property
+    def where(self) -> str:
+        return f"{self.file} beat {self.index + 1} ({self.at.isoformat()})"
+
+
+@dataclass
+class Story:
+    me: str
+    now: datetime
+    avatar_style: str
+    scene_style: str
+    people: dict[str, Person]
+    chats: dict[str, Chat]
+    places: dict[str, Place]
+    images: dict[str, Image]
+    chapters: dict[int, Chapter] = field(default_factory=dict)
+    chapter_spans: list[tuple[datetime, int]] = field(default_factory=list)
+    beats: list[Beat] = field(default_factory=list)
+
+    def chapter_of(self, b: Beat) -> Chapter:
+        """The novel's chapter a beat is in: its own `chapter`, else the
+        last span of `chapters.toml` that starts at or before it."""
+        if b.get("chapter"):
+            return self.chapters[b.get("chapter")]
+        n = None
+        for start, chapter in self.chapter_spans:
+            if start <= b.at:
+                n = chapter
+        if n is None:
+            raise SystemExit(f"{b.where}: before the first chapter in chapters.toml")
+        return self.chapters[n]
+
+    def of_kind(self, kind: str) -> list[Beat]:
+        return [b for b in self.beats if b.kind == kind]
+
+    def person(self, pid: str, where: str) -> Person:
+        if pid not in self.people:
+            raise SystemExit(f"{where}: no one in cast.toml is `{pid}`")
+        return self.people[pid]
+
+    def spot(self, b: Beat) -> Place | None:
+        """Where a beat happened: its `place`, moved to the beat's own
+        `lat` and `lon` when it gives them, and renamed by its `spot`."""
+        if not b.get("place"):
+            return None
+        place = self.places[b.get("place")]
+        return Place(
+            place.id,
+            b.get("spot", place.name),
+            b.get("lat", place.lat),
+            b.get("lon", place.lon),
+        )
+
+    def image(self, iid: str, where: str) -> Image:
+        if iid not in self.images:
+            raise SystemExit(f"{where}: no picture in images.toml is `{iid}`")
+        return self.images[iid]
+
+
+def _aware(at: datetime, where: str) -> datetime:
+    if at.tzinfo is None:
+        raise SystemExit(f"{where}: `at = {at}` names no offset; write +00:00")
+    return at.astimezone(UTC)
+
+
+def load(root: Path = HERE) -> Story:
+    cast = tomllib.loads((root / "cast.toml").read_text())
+    people = {
+        p["id"]: Person(
+            id=p["id"],
+            name=p["name"],
+            given=p.get("given", p["name"].split()[0]),
+            family=p.get("family", p["name"].split()[-1]),
+            emails=p.get("emails", []),
+            tel=p.get("tel"),
+            title=p.get("title"),
+            org=p.get("org"),
+            note=p.get("note"),
+            in_address_book=p.get("in_address_book", True),
+            whatsapp_name=p.get("whatsapp_name"),
+            avatar=p.get("avatar"),
+        )
+        for p in cast["person"]
+    }
+    chats = {
+        c["id"]: Chat(c["id"], c["source"], c.get("name"), c["members"])
+        for c in cast.get("chat", [])
+    }
+    places = {
+        p["id"]: Place(p["id"], p["name"], p["lat"], p["lon"])
+        for p in cast.get("place", [])
+    }
+    images_toml = tomllib.loads((root / "images.toml").read_text())
+    images = {
+        i["id"]: Image(
+            i["id"],
+            i["prompt"],
+            i.get("people", []),
+            i.get("width", 1536),
+            i.get("height", 1024),
+        )
+        for i in images_toml["image"]
+    }
+    for p in people.values():
+        if p.avatar:
+            images[f"avatar_{p.id}"] = Image(f"avatar_{p.id}", p.avatar, [], 1024, 1024)
+    story = Story(
+        me=cast["me"],
+        now=_aware(cast["now"], "cast.toml"),
+        avatar_style=cast["avatar_style"],
+        scene_style=images_toml["style"],
+        people=people,
+        chats=chats,
+        places=places,
+        images=images,
+    )
+    gists: dict[int, str] = {}
+    for c in tomllib.loads((root / "chapters.toml").read_text())["chapter"]:
+        story.chapter_spans.append(
+            (_aware(c["from"], f"chapters.toml chapter {c['n']}"), c["n"])
+        )
+        if "gist" in c:
+            gists[c["n"]] = c["gist"]
+    story.chapter_spans.sort()
+    for n in {n for _, n in story.chapter_spans}:
+        if n not in gists:
+            raise SystemExit(f"chapters.toml: chapter {n} has no `gist`")
+        if len(f"Chapter {n}: {gists[n]}") > LABEL_LEN:
+            raise SystemExit(
+                f"chapters.toml: chapter {n}'s `gist` is too long for a label"
+            )
+        story.chapters[n] = Chapter(n, gists[n])
+    for path in sorted((root / "story").glob("*.toml")):
+        for i, raw in enumerate(tomllib.loads(path.read_text())["beat"]):
+            raw = dict(raw)
+            where = f"{path.name} beat {i + 1}"
+            kinds = [k for k in KINDS if raw.get("kind") == k]
+            if not kinds:
+                raise SystemExit(f"{where}: `kind` is one of {', '.join(KINDS)}")
+            at = _aware(raw.pop("at"), where)
+            story.beats.append(Beat(at, raw.pop("kind"), raw, path.name, i))
+    _check(story)
+    story.beats.sort(key=lambda b: b.at)
+    return story
+
+
+def _check(story: Story) -> None:
+    """Fail on a name the story does not define, naming where it is used,
+    rather than leave a gap in the library."""
+    for b in story.beats:
+        for key in ("from", "with"):
+            if key in b.fields:
+                story.person(b.fields[key], b.where)
+        for key in ("to", "cc", "people", "attendees"):
+            for pid in b.fields.get(key, []):
+                story.person(pid, b.where)
+        if "image" in b.fields:
+            story.image(b.fields["image"], b.where)
+        if "chat" in b.fields and b.fields["chat"] not in story.chats:
+            raise SystemExit(f"{b.where}: no chat in cast.toml is `{b.fields['chat']}`")
+        for key in ("place", "share", "live_to"):
+            if key in b.fields and b.fields[key] not in story.places:
+                raise SystemExit(
+                    f"{b.where}: no place in cast.toml is `{b.fields[key]}`"
+                )
+        if (
+            "lat" in b.fields or "lon" in b.fields or "spot" in b.fields
+        ) and "place" not in b.fields:
+            raise SystemExit(
+                f"{b.where}: `lat`, `lon` and `spot` move a `place`; name one"
+            )
+        if b.get("chapter") and b.get("chapter") not in story.chapters:
+            raise SystemExit(
+                f"{b.where}: chapters.toml has no chapter {b.get('chapter')}"
+            )
+        story.chapter_of(b)
+        if b.at >= story.now:
+            raise SystemExit(f"{b.where}: after the library's `now`")
+    for img in story.images.values():
+        for pid in img.people:
+            story.person(pid, f"images.toml `{img.id}`")
+
+
+def minutes(d: timedelta) -> int:
+    return int(d.total_seconds() // 60)

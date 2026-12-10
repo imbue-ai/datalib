@@ -48,6 +48,7 @@ include = [
     "datalib/backend/etl/providers/lightroom/tests/capture_time",
     "datalib/backend/lightroom_retime/tests",
     "datalib/reader",
+    "examples",
     "scripts",
     "tests/fixtures",
     "tools",
@@ -67,3 +68,9 @@ exclude = [
 # `//tools/lint:pyright_test`, which runs in a sandbox that has no such
 # directory.
 pythonVersion = "3.13"
+# An example library's scripts import the corpus tooling it shares by
+# putting `tests/fixtures` on `sys.path`, as Bazel's `imports` does.
+executionEnvironments = [
+    { root = "examples/pride_and_prejudice", extraPaths = ["tests/fixtures"] },
+    { root = "." },
+]
