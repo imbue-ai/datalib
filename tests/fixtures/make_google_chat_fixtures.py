@@ -8,8 +8,8 @@ What it exists to cover:
     with no name, a direct message, and a direct message with a deleted
     account: Tasha Yar's, which lists its messages from "Deleted User"
     and refuses its members and its events, as Google does
-  * **messages**: a thread with replies, an edited message, a mention, a
-    file a person uploaded, a Drive file a message links, reactions
+  * **messages**: a thread with replies, an edited message, a mention and
+    bold text in `formattedText`, a file a person uploaded, a Drive file a message links, reactions
   * **people**: each member's name and address, which tie the source to
     the rest of the corpus by `email:` handle
 
@@ -91,7 +91,8 @@ def message(
         "sender": sender(user),
         "createTime": stamp(minutes),
         "text": text,
-        "formattedText": text,
+        # Google's text with its formatting, ended with a line break.
+        "formattedText": text + "\n",
         "argumentText": text,
         "thread": {"name": f"{space}/threads/t{thread if thread is not None else n}"},
         "space": {"name": space},
@@ -211,13 +212,15 @@ def staff() -> list[dict[str, Any]]:
             "userMention": {"user": sender(DATA), "type": "MENTION"},
         }
     ]
-    briefing["text"] = briefing["argumentText"] = briefing["formattedText"] = (
+    briefing["text"] = briefing["argumentText"] = (
         "@Data please prepare the stellar cartography briefing."
     )
-    aye = out[7]
-    aye["text"] = aye["formattedText"] = aye["argumentText"] = (
-        "Aye, sir. I will have it by 1230 hours."
+    briefing["formattedText"] = (
+        f"<{DATA}> please prepare the *stellar cartography* briefing.\n"
     )
+    aye = out[7]
+    aye["text"] = aye["argumentText"] = "Aye, sir. I will have it by 1230 hours."
+    aye["formattedText"] = aye["text"] + "\n"
     aye["lastUpdateTime"] = stamp(70)
     out[0]["emojiReactionSummaries"] = [
         {"emoji": {"unicode": "👍"}, "reactionCount": 3},

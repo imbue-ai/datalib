@@ -1,4 +1,5 @@
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("//tools:live.bzl", "live_run")
 
 # A TNG account's Google Chat, every answer about it and the file its
 # messages carry, written by //tests/fixtures:make_google_chat_fixtures.py.
@@ -45,10 +46,15 @@ rust_test(
 )
 
 # Every hermetic Google Chat test in one binary, against playback tapes;
-# the modules are listed in its `main.rs`.
+# the modules are listed in its `main.rs`. The `live` module reaches the
+# real account and is skipped here; `bazel run :google_chat_live` runs it.
 rust_test(
     name = "google_chat_tests",
     srcs = glob(["tests/google_chat_tests/*.rs"]),
+    args = [
+        "--skip",
+        "live::",
+    ],
     crate_root = "tests/google_chat_tests/main.rs",
     edition = "2021",
     proc_macro_deps = ["@datalib_crates//:async-trait"],
@@ -64,4 +70,9 @@ rust_test(
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
     ],
+)
+
+live_run(
+    name = "google_chat_live",
+    test = ":google_chat_tests",
 )

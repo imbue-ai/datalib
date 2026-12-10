@@ -210,7 +210,7 @@
     },
     "createTime": "2369-04-02T08:00:00.123456Z",
     "text": "Senior staff, the Cardassian border report is due at 1400.",
-    "formattedText": "Senior staff, the Cardassian border report is due at 1400.",
+    "formattedText": "Senior staff, the Cardassian border report is due at 1400.\n",
     "argumentText": "Senior staff, the Cardassian border report is due at 1400.",
     "thread": {
      "name": "spaces/AAAAStaff01/threads/t1"
@@ -242,7 +242,7 @@
     },
     "createTime": "2369-04-02T08:05:00.123456Z",
     "text": "Away team rotations are posted.",
-    "formattedText": "Away team rotations are posted.",
+    "formattedText": "Away team rotations are posted.\n",
     "argumentText": "Away team rotations are posted.",
     "thread": {
      "name": "spaces/AAAAStaff01/threads/t1"
@@ -261,7 +261,7 @@
     },
     "createTime": "2369-04-02T08:09:00.123456Z",
     "text": "Several of the crew are anxious about the patrol.",
-    "formattedText": "Several of the crew are anxious about the patrol.",
+    "formattedText": "Several of the crew are anxious about the patrol.\n",
     "argumentText": "Several of the crew are anxious about the patrol.",
     "thread": {
      "name": "spaces/AAAAStaff01/threads/t1"
@@ -280,7 +280,7 @@
     },
     "createTime": "2369-04-02T08:30:00.123456Z",
     "text": "Engineering report attached. Warp core alignment is nominal.",
-    "formattedText": "Engineering report attached. Warp core alignment is nominal.",
+    "formattedText": "Engineering report attached. Warp core alignment is nominal.\n",
     "argumentText": "Engineering report attached. Warp core alignment is nominal.",
     "thread": {
      "name": "spaces/AAAAStaff01/threads/t4"
@@ -311,7 +311,7 @@
     },
     "createTime": "2369-04-02T08:31:00.123456Z",
     "text": "I have reviewed it. The plasma figures are within tolerance.",
-    "formattedText": "I have reviewed it. The plasma figures are within tolerance.",
+    "formattedText": "I have reviewed it. The plasma figures are within tolerance.\n",
     "argumentText": "I have reviewed it. The plasma figures are within tolerance.",
     "thread": {
      "name": "spaces/AAAAStaff01/threads/t5"
@@ -329,7 +329,7 @@
     },
     "createTime": "2369-04-02T09:00:00.123456Z",
     "text": "Sickbay needs the cargo bay 2 schematics before the drill.",
-    "formattedText": "Sickbay needs the cargo bay 2 schematics before the drill.",
+    "formattedText": "Sickbay needs the cargo bay 2 schematics before the drill.\n",
     "argumentText": "Sickbay needs the cargo bay 2 schematics before the drill.",
     "thread": {
      "name": "spaces/AAAAStaff01/threads/t6"
@@ -358,7 +358,7 @@
     },
     "createTime": "2369-04-02T09:01:00.123456Z",
     "text": "@Data please prepare the stellar cartography briefing.",
-    "formattedText": "@Data please prepare the stellar cartography briefing.",
+    "formattedText": "<users/110000000000000001704> please prepare the *stellar cartography* briefing.\n",
     "argumentText": "@Data please prepare the stellar cartography briefing.",
     "thread": {
      "name": "spaces/AAAAStaff01/threads/t7"
@@ -391,7 +391,7 @@
     },
     "createTime": "2369-04-02T09:02:00.123456Z",
     "text": "Aye, sir. I will have it by 1230 hours.",
-    "formattedText": "Aye, sir. I will have it by 1230 hours.",
+    "formattedText": "Aye, sir. I will have it by 1230 hours.\n",
     "argumentText": "Aye, sir. I will have it by 1230 hours.",
     "thread": {
      "name": "spaces/AAAAStaff01/threads/t8"
@@ -410,7 +410,7 @@
     },
     "createTime": "2369-04-03T08:00:00.123456Z",
     "text": "Poker game moved to Thursday.",
-    "formattedText": "Poker game moved to Thursday.",
+    "formattedText": "Poker game moved to Thursday.\n",
     "argumentText": "Poker game moved to Thursday.",
     "thread": {
      "name": "spaces/AAAAStaff01/threads/t9"
@@ -428,7 +428,7 @@
     },
     "createTime": "2369-04-03T08:03:00.123456Z",
     "text": "I shall bring the cards.",
-    "formattedText": "I shall bring the cards.",
+    "formattedText": "I shall bring the cards.\n",
     "argumentText": "I shall bring the cards.",
     "thread": {
      "name": "spaces/AAAAStaff01/threads/t9"
@@ -447,7 +447,7 @@
     },
     "createTime": "2369-04-03T08:04:00.123456Z",
     "text": "Last time you counted every one of them.",
-    "formattedText": "Last time you counted every one of them.",
+    "formattedText": "Last time you counted every one of them.\n",
     "argumentText": "Last time you counted every one of them.",
     "thread": {
      "name": "spaces/AAAAStaff01/threads/t9"
@@ -468,7 +468,7 @@
     },
     "createTime": "2369-04-03T14:00:00.123456Z",
     "text": "Ten Forward at 1900? Guinan has a new vintage.",
-    "formattedText": "Ten Forward at 1900? Guinan has a new vintage.",
+    "formattedText": "Ten Forward at 1900? Guinan has a new vintage.\n",
     "argumentText": "Ten Forward at 1900? Guinan has a new vintage.",
     "thread": {
      "name": "spaces/AAAAGroup01/threads/t1"
@@ -486,7 +486,7 @@
     },
     "createTime": "2369-04-03T14:02:00.123456Z",
     "text": "Only if it is chocolate.",
-    "formattedText": "Only if it is chocolate.",
+    "formattedText": "Only if it is chocolate.\n",
     "argumentText": "Only if it is chocolate.",
     "thread": {
      "name": "spaces/AAAAGroup01/threads/t2"
@@ -504,7 +504,7 @@
     },
     "createTime": "2369-04-03T14:09:00.123456Z",
     "text": "Count me in.",
-    "formattedText": "Count me in.",
+    "formattedText": "Count me in.\n",
     "argumentText": "Count me in.",
     "thread": {
      "name": "spaces/AAAAGroup01/threads/t3"
@@ -524,7 +524,7 @@
     },
     "createTime": "2369-04-04T08:00:00.123456Z",
     "text": "Captain, a word about the Pegasus?",
-    "formattedText": "Captain, a word about the Pegasus?",
+    "formattedText": "Captain, a word about the Pegasus?\n",
     "argumentText": "Captain, a word about the Pegasus?",
     "thread": {
      "name": "spaces/AAAARikerDM/threads/t1"
@@ -542,7 +542,7 @@
     },
     "createTime": "2369-04-04T08:04:00.123456Z",
     "text": "My ready room, Number One.",
-    "formattedText": "My ready room, Number One.",
+    "formattedText": "My ready room, Number One.\n",
     "argumentText": "My ready room, Number One.",
     "thread": {
      "name": "spaces/AAAARikerDM/threads/t2"
@@ -562,7 +562,7 @@
     },
     "createTime": "2369-04-05T08:00:00.123456Z",
     "text": "Security drill at 0800, Captain.",
-    "formattedText": "Security drill at 0800, Captain.",
+    "formattedText": "Security drill at 0800, Captain.\n",
     "argumentText": "Security drill at 0800, Captain.",
     "thread": {
      "name": "spaces/AAAAYarDM01/threads/t1"
@@ -580,7 +580,7 @@
     },
     "createTime": "2369-04-05T08:01:00.123456Z",
     "text": "Make it a surprise, Lieutenant.",
-    "formattedText": "Make it a surprise, Lieutenant.",
+    "formattedText": "Make it a surprise, Lieutenant.\n",
     "argumentText": "Make it a surprise, Lieutenant.",
     "thread": {
      "name": "spaces/AAAAYarDM01/threads/t2"

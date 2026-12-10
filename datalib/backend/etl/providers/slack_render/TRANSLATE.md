@@ -136,7 +136,9 @@ banner.
 
 ## mrkdwn
 
-`src/render/mrkdwn.rs` converts Slack's mrkdwn dialect to CommonMark:
+chat-common's `src/mrkdwn.rs`, which Google Chat's formatted text
+shares, converts Slack's mrkdwn to CommonMark; `src/render/mrkdwn.rs`
+says what Slack's own `<…>` name and draws its emoji:
 
 - `*bold*` → `**bold**` and `~strike~` → `~~strike~~`, with Slack's
   word-boundary rules; a `>` quote is ended with a blank line. `_italic_`

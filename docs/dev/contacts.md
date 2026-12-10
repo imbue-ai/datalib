@@ -284,7 +284,9 @@ A reactor with a handle is a chip link too, in a
 message's reaction list and in the list of reactions to messages not
 in the mirror (`render.rs::reactor`). Slack writes a `<@U…>` mention as
 a chip link in the body (`slack_render/src/render/mrkdwn.rs`), and as
-plain `@Name` inside code, which shows what it holds; an email's
+plain `@Name` inside code, which shows what it holds, and so does
+Google Chat a `<users/…>` whose membership gives an address
+(`google_chat_render/src/render.rs`); an email's
 `@` mention is a chip link too (`email_render/src/render/mentions.rs`).
 A contact's own page leads with the person as a chip, so adding them is
 a double-click away: by a handle of theirs, else by the page itself

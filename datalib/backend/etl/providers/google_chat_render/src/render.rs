@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
 use datalib_etl::blob_cas::BlobBundle;
 use datalib_etl::progress::Progress;
+use datalib_etl_chat_common::mrkdwn::{to_commonmark, Dialect, Named};
 use datalib_etl_chat_common::render::{ChatRenderer, RenderProfile};
 use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
@@ -19,21 +20,23 @@ use datalib_etl_google_chat::ingest::schema_raw::{
     GoogleChatAttachmentRow, MEMBERS, SPACES, USERS,
 };
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::{escape_md_block, escape_md_inline};
+use datalib_etl_render::html::{escape_md_block, escape_md_inline, escape_name_inline};
 use datalib_etl_render::indexed_markdown::WHOLE_TABLE;
 use datalib_etl_render::inputs::Inputs;
+use datalib_etl_render::message::chip_link;
 use datalib_etl_render::pages::{PageSize, RenderUnitPages};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
+use crate::formatted::{as_mrkdwn, mentioned_user};
 use crate::ids;
 use crate::store::{text, Conversation, Member, Message, Shared, Space, Store};
 
 /// Bump when the rendered output changes in a way that must invalidate
 /// stale documents.
-pub const RENDER_VERSION: u32 = 1;
+pub const RENDER_VERSION: u32 = 2;
 
 /// Spaces read at once: a busy space is a great many messages, so far
 /// fewer than the shared page of render units.
@@ -294,8 +297,7 @@ impl Building<'_> {
                 escape_md_inline(&who)
             ));
         }
-        // Google's own markup (`*bold*`, `_italic_`) reads as markdown's.
-        parts.extend(text(raw, "/text").map(|t| escape_md_block(&t)));
+        parts.extend(self.body(raw));
         let body = parts.join("\n\n");
         let attachments: Vec<NormalizedAttachment> = raw
             .get("attachment")
@@ -334,6 +336,17 @@ impl Building<'_> {
             replies: None,
             problems: Vec::new(),
         }
+    }
+
+    /// The message's text as markdown, from its `formattedText`, which
+    /// says how Google draws it; a message without one, from its plain
+    /// `text`.
+    fn body(&self, raw: &Value) -> Option<String> {
+        let Some(formatted) = text(raw, "/formattedText") else {
+            return text(raw, "/text").map(|t| escape_md_block(&t));
+        };
+        let plain = raw.get("text").and_then(Value::as_str).unwrap_or("");
+        Some(to_commonmark(&as_mrkdwn(&formatted, plain), self)).filter(|b| !b.is_empty())
     }
 
     /// The people the text mentions, where the space says who they are.
@@ -378,6 +391,32 @@ impl Building<'_> {
                 })
             })
             .collect()
+    }
+}
+
+/// A `<users/{id}>` is the person, a chip where Google gives their
+/// address; Google draws a custom emoji's `:name:` as an image this
+/// source does not hold, so it stays text.
+impl Dialect for Building<'_> {
+    fn named(&self, inner: &str) -> Option<Named> {
+        let user = mentioned_user(inner)?;
+        let (name, handle) = match user {
+            "users/all" => ("all".to_string(), None),
+            _ => self.person(user),
+        };
+        let shown = format!("@{name}");
+        let markdown = match &handle {
+            Some(handle) => chip_link(&shown, handle),
+            None => escape_name_inline(&shown),
+        };
+        Some(Named {
+            markdown,
+            text: shown,
+        })
+    }
+
+    fn emojize(&self, text: &str) -> String {
+        text.to_string()
     }
 }
 
@@ -583,6 +622,30 @@ mod tests {
         );
         let (_, cards) = directory("src", &shared());
         assert_eq!(cards.len(), 2);
+    }
+
+    /// Google's `*bold*` showed as italic, a mention as the plain text
+    /// `@Name` and an app's link as its brackets and address.
+    #[test]
+    fn formatted_text_is_drawn_as_google_draws_it() {
+        let mut m = message(
+            BRIDGE,
+            1,
+            "users/1701",
+            "Number One, engage the plan.",
+            "t1",
+        );
+        m.raw["formattedText"] =
+            json!("<users/1702>, *engage* ~the~ [plan](https://e.test/p) and <users/9>.\n");
+        let c = chat(BRIDGE, vec![m]);
+        assert_eq!(
+            c.render_units[0].items[0].text.as_deref(),
+            Some(
+                "[@William Riker](mailto:riker@enterprise.starfleet \
+                 \"@William Riker <riker@enterprise.starfleet>\"), **engage** ~~the~~ \
+                 [plan](https://e.test/p) and @users/9."
+            )
+        );
     }
 
     #[test]

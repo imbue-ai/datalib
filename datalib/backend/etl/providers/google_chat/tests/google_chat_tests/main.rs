@@ -2,5 +2,6 @@
 //! made-up TNG data in the shapes the live API answered.
 
 mod interrupt;
+mod live;
 mod playback;
 mod world;
