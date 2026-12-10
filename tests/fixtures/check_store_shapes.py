@@ -138,16 +138,23 @@ def misnamed(cols: list[Column]) -> list[str]:
         if c.name.endswith("_ts") and (c.table, c.name) not in UPSTREAM_NAMES:
             out.append(f"{c.table}.{c.name} names no unit or clock (*_ts)")
         if re.search(r"_(ms|s)$", c.name) and c.declared != "INTEGER":
-            out.append(f"{c.table}.{c.name} counts time units and is declared {c.declared}")
+            out.append(
+                f"{c.table}.{c.name} counts time units and is declared {c.declared}"
+            )
     return out
 
 
-def listings_of_another_shape(doltlite: Path, store: Path, cols: list[Column]) -> list[str]:
+def listings_of_another_shape(
+    doltlite: Path, store: Path, cols: list[Column]
+) -> list[str]:
     """A kept listing is `listed_<things>`, made by `listing_ddl!`: `id`
     (its key), then `version`. A listing read whole is `<things>_listings`,
     keyed by `id` alone. No other table is named for a listing."""
     out = []
-    for table in sorted({c.table for c in cols} - {c.table for c in cols if c.table.endswith("_bookkeeping")}):
+    for table in sorted(
+        {c.table for c in cols}
+        - {c.table for c in cols if c.table.endswith("_bookkeeping")}
+    ):
         key = [
             r["name"]
             for r in query(
@@ -159,12 +166,16 @@ def listings_of_another_shape(doltlite: Path, store: Path, cols: list[Column]) -
         first = [(c.name, c.declared) for c in cols if c.table == table][:2]
         if table.startswith("listed_"):
             if key != ["id"] or first != [("id", "TEXT"), ("version", "TEXT")]:
-                out.append(f"{table} is a kept listing whose first columns are {first}, keyed {key}, not id and version")
+                out.append(
+                    f"{table} is a kept listing whose first columns are {first}, keyed {key}, not id and version"
+                )
         elif table.endswith("_listings"):
             if key != ["id"]:
                 out.append(f"{table} is a listing read whole keyed {key}, not by id")
         elif "listing" in table or "listed" in table:
-            out.append(f"{table} is named for a listing, and is neither listed_<things> nor <things>_listings")
+            out.append(
+                f"{table} is named for a listing, and is neither listed_<things> nor <things>_listings"
+            )
     return out
 
 
@@ -179,7 +190,9 @@ def payloads_not_jsonb(doltlite: Path, store: Path, cols: list[Column]) -> list[
             f'SELECT typeof("{c.name}") AS ty, COUNT(*) AS n FROM "{c.table}" '
             f'WHERE "{c.name}" IS NOT NULL AND typeof("{c.name}") != \'blob\' GROUP BY 1',
         ):
-            out.append(f"{c.table}.{c.name} holds {r['n']} {r['ty']} value(s), not JSONB")
+            out.append(
+                f"{c.table}.{c.name} holds {r['n']} {r['ty']} value(s), not JSONB"
+            )
         if c.declared != "BLOB":
             out.append(f"{c.table}.{c.name} holds JSONB and is declared {c.declared}")
     return out
@@ -201,11 +214,15 @@ def not_uuids(doltlite: Path, store: Path, cols: list[Column]) -> list[str]:
             except ValueError:
                 bad.append(str(r["v"]))
         if bad:
-            out.append(f"{c.table}.{c.name} holds {len(bad)} value(s) that are not uuids, as {bad[0]!r}")
+            out.append(
+                f"{c.table}.{c.name} holds {len(bad)} value(s) that are not uuids, as {bad[0]!r}"
+            )
     return out
 
 
-def records_without_a_sidecar(doltlite: Path, store: Path, cols: list[Column]) -> list[str]:
+def records_without_a_sidecar(
+    doltlite: Path, store: Path, cols: list[Column]
+) -> list[str]:
     """A record's sidecar row is written with its first fetch attempt, and a
     listing's with its first read. A `<source>_remote_media` row is the one
     exception: a reference nobody let load is listed and never fetched
@@ -217,7 +234,9 @@ def records_without_a_sidecar(doltlite: Path, store: Path, cols: list[Column]) -
         if table.endswith("_remote_media"):
             continue
         if table not in tables:
-            out.append(f"{sidecar} is the sidecar of {table}, which the store has no table of")
+            out.append(
+                f"{sidecar} is the sidecar of {table}, which the store has no table of"
+            )
             continue
         key = [
             r["name"]
@@ -238,11 +257,15 @@ def records_without_a_sidecar(doltlite: Path, store: Path, cols: list[Column]) -
             f'(SELECT COUNT(*) FROM "{table}") AS n',
         )
         if r["bare"]:
-            out.append(f"{table}: {r['bare']} of {r['n']} records have no row in {sidecar}")
+            out.append(
+                f"{table}: {r['bare']} of {r['n']} records have no row in {sidecar}"
+            )
     return out
 
 
-def read_marks_both_or_neither(doltlite: Path, store: Path, cols: list[Column]) -> list[str]:
+def read_marks_both_or_neither(
+    doltlite: Path, store: Path, cols: list[Column]
+) -> list[str]:
     if not any(c.table == "read_marks" for c in cols):
         return []
     [r] = query(
@@ -250,7 +273,11 @@ def read_marks_both_or_neither(doltlite: Path, store: Path, cols: list[Column]) 
         store,
         "SELECT COUNT(*) AS n FROM read_marks WHERE (read_through IS NULL) = (read IS NULL)",
     )
-    return [f"read_marks: {r['n']} rows say both or neither of read_through and read"] if r["n"] else []
+    return (
+        [f"read_marks: {r['n']} rows say both or neither of read_through and read"]
+        if r["n"]
+        else []
+    )
 
 
 def source_types(config_body: str) -> dict[str, str]:

@@ -56,7 +56,9 @@ class CheckStoreShapesTest(unittest.TestCase):
         )
 
     def test_a_type_outside_the_four(self):
-        self.assertFound("CREATE TABLE t (id TEXT PRIMARY KEY, n INT);", "t.n is declared INT")
+        self.assertFound(
+            "CREATE TABLE t (id TEXT PRIMARY KEY, n INT);", "t.n is declared INT"
+        )
 
     def test_a_type_upstream_declared_in_a_mirror_passes(self):
         self.assertEqual(
@@ -69,11 +71,14 @@ class CheckStoreShapesTest(unittest.TestCase):
         )
 
     def test_a_byte_count_named_otherwise(self):
-        self.assertFound("CREATE TABLE t (id TEXT PRIMARY KEY, size INTEGER);", "byte count")
+        self.assertFound(
+            "CREATE TABLE t (id TEXT PRIMARY KEY, size INTEGER);", "byte count"
+        )
 
     def test_a_stamp_naming_no_unit_or_clock(self):
         self.assertFound(
-            "CREATE TABLE t (id TEXT PRIMARY KEY, when_ts TEXT);", "names no unit or clock"
+            "CREATE TABLE t (id TEXT PRIMARY KEY, when_ts TEXT);",
+            "names no unit or clock",
         )
 
     def test_a_count_of_time_units_held_as_text(self):
