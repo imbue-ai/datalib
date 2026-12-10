@@ -40,6 +40,7 @@ from library_builder import (
     synthesize,
 )
 from library_builder import curate as serve_and_curate
+from picture_vectors import IMAGE_GROUPS
 from story import SOURCE_OF_KIND, load
 from sync_drivers import PROGRAM_AND_LOCKS, CliDriver
 
@@ -274,7 +275,7 @@ def main(
                 {**env, "DATALIB_DAG_DATA_ROOT": str(workspace)},
             )
         dag_text, library_text = config_texts(
-            PROGRAM_AND_LOCKS, built, (), OCCURRENCE_PARAMS
+            PROGRAM_AND_LOCKS, built, (), OCCURRENCE_PARAMS, IMAGE_GROUPS
         )
         driver = CliDriver(
             Path(dag_bin), workspace, step_bindir(workspace, Path(step_bin)), now, env
