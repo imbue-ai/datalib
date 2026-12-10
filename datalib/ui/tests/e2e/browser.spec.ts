@@ -143,6 +143,9 @@ test("☆ links what the tab shows in Home's Favorites, and ★ takes it away", 
   // Data closed, so Home is in the tree's view.
   await rowAt(1, "Data").click();
   await expect(rowAt(1, "Data")).toHaveAttribute("aria-expanded", "false");
+  // Home holds nothing until the tree reads it again after ☆ made the
+  // folder; only then does a click open it.
+  await expect(rowAt(1, "Home")).toHaveAttribute("aria-expanded", "false");
   await rowAt(1, "Home").click();
   await rowAt(2, "Favorites").click();
   const link = rowAt(3, "bridge");

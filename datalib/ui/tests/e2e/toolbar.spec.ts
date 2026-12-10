@@ -45,9 +45,9 @@ test.describe("toolbar", () => {
     });
   });
 
-  // A source opens as its place: what it holds in the list column, which
-  // the toolbar's box searches, and its card, which is its sync, beside it.
-  test("a source's documents are its place's list, and its card is its sync", async ({ page }) => {
+  // A source's card is its sync alone: what it holds is its place, which
+  // the Library tree opens (library.spec.ts).
+  test("a source's card is its sync, with no tabs and no box of its own", async ({ page }) => {
     await page.goto("/");
     // A source whose Browse is on: one with a render step, so its
     // documents reach the search.
@@ -73,11 +73,7 @@ test.describe("toolbar", () => {
     const card = cardOf(page, `sourceView({"group":"${group}"})`);
     await expect(card.locator(`.sd-section[data-step^="${group}/"]`).first()).toBeVisible();
     await expect(card.getByRole("tab")).toHaveCount(0);
-    await expect(cardOf(page, `nodeView({"node":"datalib:group/${group}"`)).toBeVisible({
-      timeout: 10_000,
-    });
-    await expect(page.getByTestId("search-place")).toBeVisible();
-    await expect(page.getByTestId("grid-search-input")).toHaveCount(0);
+    await expect(card.getByTestId("grid-search-input")).toHaveCount(0);
   });
 
   // A source's chip's menu is its Sources row's: what syncs it, stops
