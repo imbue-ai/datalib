@@ -555,7 +555,7 @@ What that means here:
   viewer) find the folded commit by that tree
   (`doltlite_raw::open_reader_at_cursor`).
 
-## Schema self-healing: additive changes land, anything else refuses
+## Schema self-healing: additive changes and value-preserving retypes land, anything else refuses
 
 `open` plans every declared table against the file before it touches
 anything (`plan_table_schema`), then applies the plans, then the indexes.
@@ -571,7 +571,20 @@ generated — not on its column names.
   `NOT NULL` without a default, no STORED generated column; a VIRTUAL
   generated column is fine): added, with the clause verbatim from the
   DDL. Rows and cursors are kept.
-- **Anything else** — a column removed, renamed or retyped, a key or a
+- **A retype that changes no value** — every stored column is still
+  declared, and each one whose type differs moves to a type with the
+  same SQLite affinity (`VARCHAR(255)` → `TEXT`, `INT` → `INTEGER`) or
+  to `BLOB`, which stores every value as it is; any declared column the
+  file lacks could have been added: the table is copied into the
+  declared DDL (`datalib_store_meta::retype::copy_into_declared`:
+  rename it aside, create it, `INSERT … SELECT` every column, drop the
+  old one). Doltlite's diff follows the copy, so the commit shows no
+  changed rows, and `sqlite_master` then holds the declared DDL. Rows
+  and cursors are kept. A retype that would convert a value
+  (`INTEGER` → `TEXT`) is not one of these: it is a rung that calls the
+  same copy, as GitHub's rung 5 does.
+- **Anything else** — a column removed or renamed, a retype that
+  converts values, a key or a
   `NOT NULL` changed: the open **refuses** (`SchemaBreak`, naming every
   such table and what differs) and the file is exactly as it was. A raw
   store's rows may be the only copy — an export whose source is gone, a

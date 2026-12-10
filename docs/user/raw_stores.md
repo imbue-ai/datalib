@@ -735,7 +735,7 @@ user, bot, channel or message JSON from `users.list`, `bots.info`,
 | a bot id `B…` | `bots.id`, and `bot_id` in a message's payload |
 | a conversation id `C…`, `D…`, `G…` | `channels.id`, `messages.channel_id` |
 | a message's `ts` in a conversation | `messages.ts`; the row's `id` is `<team id>#<channel id>#<ts>` |
-| a thread (its root's `ts`) | `messages.thread_root_uuid`, equal to the root's `messages.id` |
+| a thread (its root's `ts`) | `messages.thread_key`, equal to the root's `messages.id` |
 | a file id `F…` | `slack_attachments.name` |
 
 **A message's permalink**, as Slack's `chat.getPermalink` builds it: on
@@ -757,10 +757,10 @@ is how to tell "me" from everyone else. A direct message is a
 `channels` holds every channel Slack listed, archived ones
 (`is_archived = 1`) too, whether or not their messages are mirrored.
 
-**Threads.** `is_thread_root = 1` is set on **every top-level
+**Threads.** `is_top_level = 1` is set on **every top-level
 message**, whether anyone replied or not; a reply has 0. Every message,
-root or reply, has `thread_root_uuid` set to the `id` of the top-level
-message it belongs under, so `WHERE thread_root_uuid = <root id>`
+root or reply, has `thread_key` set to the `id` of the top-level
+message it belongs under, so `WHERE thread_key = <root id>`
 gives a whole thread, root included. A reply that was also sent to the
 channel is stored as a reply. A root's payload carries Slack's
 `reply_count` and `latest_reply`; the mirror holds every reply up to
@@ -909,7 +909,7 @@ Run each against `<data_root>/<id>/ingest/entities.doltlite_db` with
      FROM messages m
      LEFT JOIN threads_bookkeeping b ON b.id = m.id
      LEFT JOIN channels c ON c.id = m.channel_id
-    WHERE m.is_thread_root = 1
+    WHERE m.is_top_level = 1
       AND json_extract(m.payload, '$.reply_count') > 0
       AND (b.fetched_at_utc IS NULL
            OR b.held_version IS NOT
@@ -929,12 +929,12 @@ Run each against `<data_root>/<id>/ingest/entities.doltlite_db` with
    SELECT m.id,
           json_extract(m.payload, '$.reply_count') AS listed,
           (SELECT count(*) FROM messages r
-            WHERE r.thread_root_uuid = m.id AND r.is_thread_root = 0) AS held
+            WHERE r.thread_key = m.id AND r.is_top_level = 0) AS held
      FROM messages m
-    WHERE m.is_thread_root = 1
+    WHERE m.is_top_level = 1
       AND json_extract(m.payload, '$.reply_count') >
           (SELECT count(*) FROM messages r
-            WHERE r.thread_root_uuid = m.id AND r.is_thread_root = 0);
+            WHERE r.thread_key = m.id AND r.is_top_level = 0);
    ```
 
 5. **Files without bytes, and authors not yet named.** With `media`
@@ -1034,8 +1034,8 @@ One row per message, top-level or reply.
 | `channel_id` | the conversation |
 | `ts` | Slack's `ts`, as text |
 | `thread_ts` | the root's `ts` for a reply or a root with replies; NULL for a message no one replied to |
-| `thread_root_uuid` | the `id` of the top-level message it belongs under (its own `id` for a top-level message) |
-| `is_thread_root` | 1 for every top-level message, 0 for a reply |
+| `thread_key` | the `id` of the top-level message it belongs under (its own `id` for a top-level message) |
+| `is_top_level` | 1 for every top-level message, 0 for a reply |
 | `user_id` | who posted it; NULL for some bot and system messages |
 
 ### `threads`
@@ -4027,8 +4027,8 @@ No field is set aside in `volatile_payload`.
 | a pull request's number | `pr_number`; the `pull_requests.id` is `<owner>/<name>#<number>` |
 | a pull request's own numeric id | `json_extract(payload, '$.id')` on `pull_requests` |
 | an issue comment's id (`#issuecomment-<id>` in a link) | `issue_comments.id`, as text |
-| a review's id (`#pullrequestreview-<id>`) | `pr_reviews.id`, as text; `pr_review_comments.pull_request_review_id`, as an integer |
-| a review comment's id (`#discussion_r<id>`) | `pr_review_comments.id`, as text; `in_reply_to_id` on the replies to it, as an integer |
+| a review's id (`#pullrequestreview-<id>`) | `pr_reviews.id`; `pr_review_comments.pull_request_review_id` |
+| a review comment's id (`#discussion_r<id>`) | `pr_review_comments.id`; `in_reply_to_id` on the replies to it |
 | a user's login | `json_extract(payload, '$.login')` on `account`; `user_login` on comments and reviews; `json_extract(payload, '$.user.login')` on `pull_requests` |
 
 **Who "me" is.** `account` is the account the source signs in as.
@@ -4063,7 +4063,7 @@ ORDER BY at;
 SELECT r.id AS root, c.id, c.user_login, c.path, c.line, c.created_at
   FROM pr_review_comments r
   JOIN pr_review_comments c
-    ON c.id = r.id OR c.in_reply_to_id = CAST(r.id AS INTEGER)
+    ON c.id = r.id OR c.in_reply_to_id = r.id
  WHERE r.in_reply_to_id IS NULL
    AND r.repo_full_name = :repo AND r.pr_number = :n
  ORDER BY r.id, c.created_at;
@@ -4189,8 +4189,8 @@ One row per inline comment on a pull request's diff, a reply in a thread include
 | `payload` | the comment as `GET /repos/{repo}/pulls/{n}/comments` lists it |
 | `repo_full_name` | the repository of the pull request it is on |
 | `pr_number` | the number of the pull request it is on |
-| `in_reply_to_id` | for a reply, the id of the thread's first comment, as an integer; NULL for the first comment |
-| `pull_request_review_id` | the id of the review it was submitted with, as an integer |
+| `in_reply_to_id` | for a reply, the id of the thread's first comment; NULL for the first comment |
+| `pull_request_review_id` | the id of the review it was submitted with |
 | `html_url` | the comment's link (`…#discussion_r<id>`) |
 | `user_login` | its author's login |
 | `path` | the file it is on |

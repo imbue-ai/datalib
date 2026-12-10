@@ -1254,6 +1254,7 @@ fn parse_col_attr(field: &Field) -> syn::Result<ColAttr> {
         })?;
         let sql =
             sql.ok_or_else(|| syn::Error::new_spanned(attr, "#[col(sql = \"...\")] is required"))?;
+        check_declared_type(attr, &sql)?;
         return Ok(ColAttr {
             sql,
             is_enum,
@@ -1263,6 +1264,26 @@ fn parse_col_attr(field: &Field) -> syn::Result<ColAttr> {
     Err(syn::Error::new_spanned(
         field,
         "every #[derive(PortableTable)] field needs #[col(sql = \"…\")]",
+    ))
+}
+
+/// The types a column may declare: SQLite's four storage classes, each
+/// spelled one way. Any other name (`VARCHAR(64)`, `BIGINT`) only maps
+/// onto one of these by SQLite's affinity rules, and a length in it is
+/// never checked, so it says something about the column that is not so.
+const DECLARED_TYPES: &[&str] = &["TEXT", "INTEGER", "REAL", "BLOB"];
+
+fn check_declared_type(span: &impl quote::ToTokens, sql: &str) -> syn::Result<()> {
+    let ty = sql.split_whitespace().next().unwrap_or("");
+    if DECLARED_TYPES.contains(&ty) {
+        return Ok(());
+    }
+    Err(syn::Error::new_spanned(
+        span,
+        format!(
+            "`{sql}` declares the type `{ty}`; a column declares one of {}",
+            DECLARED_TYPES.join(", ")
+        ),
     ))
 }
 
@@ -1309,6 +1330,7 @@ fn parse_derived_attrs(field: &Field) -> syn::Result<Vec<Derived>> {
                 "#[derived(name = \"...\", sql = \"...\")] needs `sql`",
             )
         })?;
+        check_declared_type(attr, &sql)?;
         out.push(Derived { name, sql, search });
     }
     Ok(out)
@@ -1340,4 +1362,22 @@ fn is_option(ty: &Type) -> bool {
         .last()
         .map(|seg| seg.ident == "Option")
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A `#[col(sql)]` naming anything but the four storage classes does
+    /// not compile, whatever follows the type.
+    #[test]
+    fn a_column_declares_one_of_the_four_types() {
+        let span = quote::quote!(x);
+        for ok in ["TEXT", "INTEGER", "REAL", "BLOB", "INTEGER DEFAULT 0"] {
+            assert!(check_declared_type(&span, ok).is_ok(), "{ok}");
+        }
+        for bad in ["VARCHAR(64)", "INT", "BIGINT", "BOOLEAN", "text", ""] {
+            assert!(check_declared_type(&span, bad).is_err(), "{bad}");
+        }
+    }
 }

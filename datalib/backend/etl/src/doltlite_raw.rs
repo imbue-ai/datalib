@@ -26,6 +26,8 @@ use serde_json::Value;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use sqlx::Row;
 
+pub use datalib_store_meta::retype::copy_into_declared;
+
 pub fn bookkeeping_ddl_for(table: &str) -> String {
     // No `DEFAULT` on any column here; writers bind every value
     // explicitly. The stamps are UTC; `tz_offset` is the offset the
@@ -39,7 +41,7 @@ pub fn bookkeeping_ddl_for(table: &str) -> String {
             attempt_count INTEGER NOT NULL,
             last_attempt_at_utc TEXT NULL,
             last_error TEXT NULL,
-            volatile_payload TEXT NULL,
+            volatile_payload BLOB NULL,
             tz_offset TEXT NULL,
             held_version TEXT NULL
         )"
@@ -78,7 +80,7 @@ pub fn wire_payload_table_ddl(table: &str, promoted_columns: &[&str]) -> String 
     format!(
         "CREATE TABLE IF NOT EXISTS {table} (
     id             TEXT PRIMARY KEY,
-    payload        TEXT NULL{promoted_block}
+    payload        BLOB NULL{promoted_block}
 )"
     )
 }
@@ -102,7 +104,7 @@ pub fn wire_payload_clustered_table_ddl(
     format!(
         "CREATE TABLE IF NOT EXISTS {table} (
     id             TEXT NOT NULL,
-    payload        TEXT NULL{promoted_block},
+    payload        BLOB NULL{promoted_block},
     PRIMARY KEY ({cluster_by}, id)
 )"
     )
@@ -2013,8 +2015,52 @@ enum TablePlan {
     /// Present, and reachable by `ALTER TABLE … ADD COLUMN` with these
     /// clauses, verbatim from the DDL.
     Add(Vec<String>),
-    /// Present, and not reachable additively: what differs.
+    /// Present, and reachable by copying every row into the declared
+    /// table: the columns differ only in declared types whose copy
+    /// changes no value, and in declared columns the file lacks.
+    Copy,
+    /// Present, and not reachable without losing rows: what differs.
     Break(String),
+}
+
+/// The type affinity SQLite gives a declared type (§3.1 of its datatype
+/// page): it decides what a value written into the column is stored as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Affinity {
+    Integer,
+    Text,
+    Blob,
+    Real,
+    Numeric,
+}
+
+fn affinity(decl_type: &str) -> Affinity {
+    let t = decl_type.to_ascii_uppercase();
+    if t.contains("INT") {
+        Affinity::Integer
+    } else if t.contains("CHAR") || t.contains("CLOB") || t.contains("TEXT") {
+        Affinity::Text
+    } else if t.contains("BLOB") || t.is_empty() {
+        Affinity::Blob
+    } else if t.contains("REAL") || t.contains("FLOA") || t.contains("DOUB") {
+        Affinity::Real
+    } else {
+        Affinity::Numeric
+    }
+}
+
+/// Whether a row copied from `stored` into `declared` keeps every value
+/// as it was: the two differ in nothing but the declared type, and the
+/// new affinity is the old one or converts nothing (BLOB).
+fn copies_unchanged(stored: &ColumnInfo, declared: &ColumnInfo) -> bool {
+    let retyped = ColumnInfo {
+        decl_type: declared.decl_type.clone(),
+        ..stored.clone()
+    };
+    retyped == *declared
+        && !stored.generated
+        && (affinity(&stored.decl_type) == affinity(&declared.decl_type)
+            || affinity(&declared.decl_type) == Affinity::Blob)
 }
 
 /// Whether a column clause can go through `ALTER TABLE … ADD COLUMN`.
@@ -2042,6 +2088,19 @@ async fn plan_table_schema(pool: &SqlitePool, create_sql: &str, table: &str) -> 
             .filter(|d| !actual.iter().any(|a| a.name == d.name))
             .all(can_be_added);
     if !additive {
+        // A copy fills a declared column the file lacks with its
+        // default, so that column has to take one.
+        let copyable = actual.iter().all(|a| {
+            declared
+                .iter()
+                .any(|d| d.name == a.name && (d == a || copies_unchanged(a, d)))
+        }) && declared
+            .iter()
+            .filter(|d| !actual.iter().any(|a| a.name == d.name))
+            .all(|d| d.pk == 0 && (d.generated || !d.not_null || d.default.is_some()));
+        if copyable {
+            return Ok(TablePlan::Copy);
+        }
         return Ok(TablePlan::Break(drift));
     }
     let mut clauses = Vec::new();
@@ -2159,6 +2218,15 @@ async fn apply_table_plan(
             if added_all {
                 return Ok(Reconciled::Kept);
             }
+        }
+        TablePlan::Copy => {
+            let mut conn = pool.acquire().await?;
+            copy_into_declared(&mut conn, create_sql, table).await?;
+            tracing::info!(
+                table,
+                "doltlite_raw: copied the rows into the declared table"
+            );
+            return Ok(Reconciled::Kept);
         }
         TablePlan::Break(what) => {
             tracing::warn!(
@@ -6417,6 +6485,68 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A declared type that changes no stored value (`VARCHAR(16)` to
+    /// `TEXT`, `TEXT` to `BLOB`) is reached by copying the rows: every
+    /// row is kept, with its value's storage class, under the declared
+    /// types, with its index, and the copy changes no row in the diff.
+    #[tokio::test]
+    async fn a_retype_that_changes_no_value_copies_every_row() {
+        let d = tempdir().unwrap();
+        let p = d.path().join("retype.doltlite_db");
+        const BEFORE: &str =
+            "CREATE TABLE IF NOT EXISTS t (id TEXT PRIMARY KEY, stage VARCHAR(16) NOT NULL, \
+             payload TEXT NULL, n INT NULL)";
+        const AFTER: &str =
+            "CREATE TABLE IF NOT EXISTS t (id TEXT PRIMARY KEY, stage TEXT NOT NULL, \
+             payload BLOB NULL, n INTEGER NULL, note TEXT NULL)";
+        const INDEX: &str = "CREATE INDEX IF NOT EXISTS t_by_stage ON t(stage)";
+        {
+            let pool = open(&p, &[BEFORE, INDEX]).await.unwrap();
+            test_sql!(
+                "INSERT INTO t (id, stage, payload, n) VALUES \
+                 ('a', 'render', jsonb('{\"k\":1}'), 7), ('b', 'download', NULL, NULL)"
+            )
+            .query()
+            .execute(&pool)
+            .await
+            .unwrap();
+            commit_run(&pool, "setup").await.unwrap();
+            pool.close().await;
+        }
+        let pool = open(&p, &[AFTER, INDEX]).await.expect("a retype is copied");
+        let rows: Vec<(String, String, Option<String>, Option<i64>)> = test_sql!(
+            "SELECT id, stage, typeof(payload), n FROM t INDEXED BY t_by_stage \
+             WHERE stage > '' ORDER BY id"
+        )
+        .query_as()
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                ("a".into(), "render".into(), Some("blob".into()), Some(7)),
+                ("b".into(), "download".into(), Some("null".into()), None),
+            ]
+        );
+        let types: Vec<String> = test_sql!("SELECT type FROM pragma_table_info('t') ORDER BY cid")
+            .query_scalar()
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(types, ["TEXT", "TEXT", "BLOB", "INTEGER", "TEXT"]);
+        let changes: i64 = test_sql!("SELECT COUNT(*) FROM dolt_diff_t")
+            .query_scalar()
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            changes, 2,
+            "the two inserts, and no row changed by the copy"
+        );
+        pool.close().await;
     }
 
     /// The additive changes an existing store absorbs without a refusal

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(table = "drawings", primary_key = "document_uuid, seq")]
 pub struct DrawingRow {
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub document_uuid: String,
     /// Its place in the document, as in `sections`.
     #[col(sql = "INTEGER")]

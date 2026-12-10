@@ -62,7 +62,7 @@ pub const PAGES_DDL: &str = "CREATE TABLE IF NOT EXISTS pages (
     created_time TEXT NULL,
     last_edited_time TEXT NULL,
     url TEXT NULL,
-    payload TEXT NULL
+    payload BLOB NULL
 )";
 
 /// `page_markdown` — the page body, as Notion's own enhanced markdown.
@@ -112,7 +112,7 @@ pub const COMMENTS_DDL: &str = "CREATE TABLE IF NOT EXISTS comments (
     page_id TEXT NULL,
     created_time TEXT NULL,
     last_edited_time TEXT NULL,
-    payload TEXT NULL
+    payload BLOB NULL
 )";
 
 /// A page's comments, which a complete listing of the page prunes.
@@ -134,7 +134,7 @@ pub const COMMENTS_PAGE_INDEX_DDL: &str =
 pub const USERS_DDL: &str = "CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
     name TEXT NULL,
-    payload TEXT NULL
+    payload BLOB NULL
 )";
 
 /// `comment_anchors` — the text a block-anchored comment hangs off.

@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(table = "document_sizes", primary_key = "document_uuid")]
 pub struct DocumentSizeRow {
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub document_uuid: String,
-    #[col(sql = "BIGINT")]
+    #[col(sql = "INTEGER")]
     pub text_bytes: i64,
 }

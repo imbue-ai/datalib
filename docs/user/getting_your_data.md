@@ -2205,7 +2205,7 @@ One rendered document per pull request, holding its description, reviews, genera
 
 The raw store is `<data_root>/<source id>/ingest/entities.doltlite_db`. `pull_requests` holds one row per pull request. Its comments are in `issue_comments`, `pr_reviews` and `pr_review_comments`, each joined to it on `(repo_full_name, pr_number)`.
 
-To tell "you" from others, use the `account` row. Its payload's `login` is the account that synced, and each comment's `user_login` is its author. A review comment's `pull_request_review_id` and `in_reply_to_id` are integers, but every table's `id` is text. Compare them with a `CAST`, as in the queries in the raw store section.
+To tell "you" from others, use the `account` row. Its payload's `login` is the account that synced, and each comment's `user_login` is its author. A review comment's `pull_request_review_id` and `in_reply_to_id` are text, like every table's `id`, so they compare with it as they are.
 
 ## GitLab
 
@@ -4168,8 +4168,8 @@ conversations in `channels`, people in `users`, bots in `bots`.
   `messages.user_id`. A bot posts with a `bot_id` in the payload and
   often no `user_id`: its name is the payload's `username`, else
   `bot_profile.name`, else `bots.name`.
-- **A thread** is `WHERE thread_root_uuid = <root id>`, root included.
-  `is_thread_root = 1` marks every top-level message, replied to or
+- **A thread** is `WHERE thread_key = <root id>`, root included.
+  `is_top_level = 1` marks every top-level message, replied to or
   not. A reply that was also sent to the channel is stored once, as a
   reply.
 - **A thread may be incomplete**: compare the root payload's

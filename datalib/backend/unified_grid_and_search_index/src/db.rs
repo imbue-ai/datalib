@@ -564,7 +564,7 @@ mod tests {
         pub struct Entry {
             #[col(sql = "INTEGER")]
             pub seq: i64,
-            #[col(sql = "VARCHAR(32)", search = "who", alias = "officer", like)]
+            #[col(sql = "TEXT", search = "who", alias = "officer", like)]
             pub author: Option<String>,
             #[col(sql = "TEXT", like)]
             pub body: String,
