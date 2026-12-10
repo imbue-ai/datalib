@@ -661,7 +661,13 @@ def picture_caption(story: Story, image_id: str) -> tuple[str, str]:
             person.name,
             f"{person.name}'s face in the address book, and in every picture {person.name} is in.",
         )
-    b = next(b for b in story.beats if b.get("image") == image_id)
+    b = next((b for b in story.beats if b.get("image") == image_id), None)
+    if b is None:
+        found = drive.picture_in(image_id)
+        if found is None:
+            raise SystemExit(f"images.toml `{image_id}`: no beat and no Doc shows it")
+        title, doc = found
+        return title, f"In “{doc}”, in Elizabeth's Google Drive."
     day = f"{b.at.day} {b.at:%B %Y}"
     if b.kind == "photo":
         return b.need("title"), f"In Elizabeth's photographs, {day}."

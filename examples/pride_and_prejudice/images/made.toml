@@ -558,6 +558,23 @@ chaise and four and a loaded baggage cart arriving at the door, servants
 unloading trunks, autumn trees turning gold."""
 
 [[image]]
+id = "pemberley_house"
+model = "Qwen/Qwen-Image-2.1"
+seed = 2163941970
+prompt = """A photograph for a printed guide to a country house: a wide, still,
+carefully framed view in soft natural light, a warm earthy palette and gentle
+grain, like a landscape shot from a naturalistic period film. Everything in
+frame is exact to the Regency period. No people at all, no text, no
+watermark.
+
+Pemberley House in Derbyshire on a fine summer morning, seen from
+across the water: a large, handsome stone building standing well on rising
+ground and backed by a ridge of high woody hills, a stream swelled into a
+natural-looking lake before it, a stone bridge, the deer park beyond. Nobody
+is in the picture at all: no person, no figure, no animal but a few distant
+deer. A picture for a guide to the house."""
+
+[[image]]
 id = "pemberley_meeting"
 model = "Qwen/Qwen-Image-2.1"
 seed = 856818810

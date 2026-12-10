@@ -380,6 +380,16 @@ def check(story: Story, f: dict, folders: set[str]) -> None:
             raise SystemExit(f"drive.toml {f['id']}: no picture is {image}")
 
 
+def picture_in(image_id: str) -> tuple[str, str] | None:
+    """The picture's title and the name of the Doc that shows it, if one
+    does."""
+    drive = tomllib.loads((HERE / "drive.toml").read_text())
+    for f in drive.get("doc", []):
+        if m := re.search(rf"!\[(.*)\]\({image_id}\)", f["body"]):
+            return m[1], f["name"]
+    return None
+
+
 def spec(story: Story) -> tuple[dict, dict[str, str]]:
     """The spec, and each picture it names: the file name the spec
     expects beside it → the image id in `story.images`."""

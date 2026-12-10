@@ -81,6 +81,8 @@ class Image:
     people: list[str]
     width: int
     height: int
+    # Put before the prompt in place of images.toml's `style`.
+    style: str | None = None
 
     @property
     def drawn(self) -> Path:
@@ -241,6 +243,7 @@ def load(root: Path = HERE) -> Story:
             i.get("people", []),
             i.get("width", 1536),
             i.get("height", 1024),
+            i.get("style"),
         )
         for i in images_toml["image"]
     }

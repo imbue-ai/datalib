@@ -103,7 +103,8 @@ def plan(story) -> dict[str, dict]:
         out[img.id] = {
             "model": MODEL,
             "seed": seed_of(img.id),
-            "prompt": f"{references(story, img.people)}{story.scene_style}\n\n{img.prompt}",
+            "prompt": f"{references(story, img.people)}{img.style or story.scene_style}"
+            f"\n\n{img.prompt}",
         }
         if img.people:
             out[img.id]["references"] = [f"avatar_{pid}" for pid in img.people]
