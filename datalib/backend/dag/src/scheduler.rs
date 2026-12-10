@@ -16,12 +16,13 @@ use anyhow::{Context, Result};
 use datalib_config::Verb;
 
 use crate::events::{Event, EventSink, NoopSink, StepProgress};
-use crate::graph::Graph;
 use crate::step::{
     ArtifactState, FailureKind, StepCtx, StepError, StepId, StepOutcome, StepRun, StepSpec,
     StopSignal,
 };
 use crate::subprocess::Shrink;
+use crate::Graph;
+use datalib_step_graph::Command;
 use datalib_supervisor_store::record::{LastInvocation, LoopState};
 use datalib_supervisor_store::run_state::RunState;
 
@@ -321,12 +322,12 @@ impl Runner {
             reads: BTreeMap::new(),
         });
         async move {
-            let StepRun::Subprocess {
+            let StepRun::Subprocess(Command {
                 argv,
                 env,
                 params,
                 network,
-            } = &spec.run
+            }) = &spec.run
             else {
                 return Err(InvokeError::Failed("not a subprocess step".to_string()));
             };
@@ -818,12 +819,12 @@ pub(crate) async fn invoke(
     }
     let res = match run {
         StepRun::InProcess(f) => f(ctx.clone()).await,
-        StepRun::Subprocess {
+        StepRun::Subprocess(Command {
             argv,
             env,
             params,
             network,
-        } => {
+        }) => {
             crate::subprocess::run_subprocess(
                 argv,
                 env,

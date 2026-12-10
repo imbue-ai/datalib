@@ -49,6 +49,7 @@ pub mod manage;
 mod map_tiles;
 pub mod oauth_client;
 pub mod packages;
+mod params_check;
 pub mod plugins;
 pub mod probe;
 pub mod prometheus;
@@ -820,15 +821,15 @@ pub struct SourceInfo {
 
 fn load_dag_config(
     path: &std::path::Path,
-) -> anyhow::Result<datalib_dag::config_check::ConfigCheck> {
-    let (checked, _root) = datalib_dag::config_check::load_graded(path)?;
+) -> anyhow::Result<datalib_step_graph::config_check::ConfigCheck> {
+    let (checked, _root) = datalib_step_graph::config_check::load_graded(path)?;
     Ok(checked)
 }
 
 /// The source step ids of a checked config: the steps with no declared
 /// `inputs`, which is exactly what a sync can name. Their real input is
 /// outside the DAG — a remote service, a user-staged tree.
-fn source_ids(checked: &datalib_dag::config_check::ConfigCheck) -> Vec<String> {
+fn source_ids(checked: &datalib_step_graph::config_check::ConfigCheck) -> Vec<String> {
     checked
         .graph
         .ids_without_inputs()
@@ -1013,13 +1014,16 @@ async fn get_config(State(s): State<AppState>) -> Json<ConfigResponse> {
     })
 }
 
-async fn rerun_offer(graph: &datalib_dag::Graph, sync: &supervisor::SyncControl) -> Vec<String> {
+async fn rerun_offer(
+    graph: &datalib_step_graph::Graph,
+    sync: &supervisor::SyncControl,
+) -> Vec<String> {
     let record = match sync.supervisor_store().await {
         Ok(store) => store.load_state().await,
         Err(e) => Err(e),
     };
     match record {
-        Ok(record) => datalib_dag::supervisor::round::rerun_offer(graph, &record),
+        Ok(record) => record.rerun_offer(graph.ids()),
         Err(e) => {
             tracing::warn!(
                 "could not read the loop's record, so nothing is offered to re-render: {e:#}"
@@ -1062,15 +1066,16 @@ async fn check_config(
 }
 
 /// [`config_verdict`], with each step whose program takes `--check` run
-/// with `--check` appended on its params (`datalib_dag::check`): a step
-/// that would refuse them is reported against its line like any other
-/// problem, and the text is not written; a warning it prints is reported
-/// and the text is written.
+/// with `--check` appended on its params ([`params_check`]): a step that
+/// would refuse them is reported against its line like any other problem,
+/// and the text is not written; a warning it prints is reported and the
+/// text is written.
 async fn full_verdict(root: &std::path::Path, text: &str) -> ConfigCheckResponse {
     let mut verdict = config_verdict(text);
-    let checked = datalib_dag::config_check::check_text(text);
-    let binary_dir = crate::binaries::resolve_binary_dir();
-    let asked = datalib_dag::check::check_params(&checked, root, binary_dir.as_deref()).await;
+    if datalib_step_graph::config_check::check_text(text).is_fatal() {
+        return verdict;
+    }
+    let asked = params_check::params_check(root, text).await;
     if let Some(refusal) = asked.iter().find(|d| d.severity.drops_the_entry()) {
         verdict.ok = false;
         if verdict.error.is_none() {
@@ -1082,7 +1087,7 @@ async fn full_verdict(root: &std::path::Path, text: &str) -> ConfigCheckResponse
 }
 
 fn config_verdict(text: &str) -> ConfigCheckResponse {
-    let checked = datalib_dag::config_check::check_text(text);
+    let checked = datalib_step_graph::config_check::check_text(text);
     ConfigCheckResponse {
         ok: checked.nothing_dropped(),
         error: checked.diagnostics.first().map(|d| d.describe()),
@@ -1101,7 +1106,7 @@ fn config_verdict(text: &str) -> ConfigCheckResponse {
 /// returned and the file is written anyway: it changes nothing about what
 /// runs, and refusing it would make the editor unable to save a config the
 /// app is happily running on. A built-in step whose params a sync would
-/// refuse is refused here too (`datalib_dag::check`), for the same reason.
+/// refuse is refused here too ([`params_check`]), for the same reason.
 ///
 /// Every diagnostic comes back, not just the first, so a caller fixing a
 /// config needs one round-trip rather than one per mistake. Writes via a
@@ -1601,8 +1606,8 @@ async fn get_dag(State(s): State<AppState>) -> Result<Json<DagResponse>, Refusal
             .iter()
             .map(|e| (e.id.clone(), e.command.clone()))
             .collect();
-        let specs = datalib_dag::config_check::to_specs(&cfg)?;
-        let graph = datalib_dag::Graph::build(specs)?;
+        let specs = datalib_step_graph::config_check::to_specs(&cfg)?;
+        let graph = datalib_step_graph::Graph::build(specs)?;
         Ok(graph
             .topo
             .iter()
@@ -1843,7 +1848,8 @@ async fn request_open(
     State(s): State<AppState>,
     Json(req): Json<OpenRequest>,
 ) -> Result<Json<Vec<RequestView>>, Refusal> {
-    let checked = supervisor::load_config(&s.root).map_err(|e| (StatusCode::CONFLICT, e))?;
+    let checked = datalib_step_graph::config_check::load_config(&s.root)
+        .map_err(|e| (StatusCode::CONFLICT, e))?;
     let roots = if req.roots.is_empty() {
         source_ids(&checked)
     } else {
@@ -1907,7 +1913,7 @@ async fn request_open(
 
 /// `roots` split by the group each step belongs to, groups in the order
 /// they first appear.
-fn by_group(graph: &datalib_dag::Graph, roots: Vec<String>) -> Vec<Vec<String>> {
+fn by_group(graph: &datalib_step_graph::Graph, roots: Vec<String>) -> Vec<Vec<String>> {
     let mut groups: Vec<(String, Vec<String>)> = Vec::new();
     for root in roots {
         let group = graph
@@ -1946,7 +1952,8 @@ async fn step_turn_off(
     Path(id): Path<String>,
     body: axum::body::Bytes,
 ) -> Result<StatusCode, Refusal> {
-    let checked = supervisor::load_config(&s.root).map_err(|e| (StatusCode::CONFLICT, e))?;
+    let checked = datalib_step_graph::config_check::load_config(&s.root)
+        .map_err(|e| (StatusCode::CONFLICT, e))?;
     if !checked.graph.by_id.contains_key(&id) {
         return Err((
             StatusCode::NOT_FOUND,
@@ -2555,7 +2562,7 @@ mod tests {
     }
 
     fn source_ids_of(text: &str) -> Vec<String> {
-        let checked = datalib_dag::config_check::check_text(text);
+        let checked = datalib_step_graph::config_check::check_text(text);
         assert!(
             checked.is_clean(),
             "expected a clean config, got {:?}",
@@ -2570,7 +2577,7 @@ mod tests {
     #[test]
     fn scaffold_is_valid_toml() {
         let text = STARTER_CONFIG;
-        let checked = datalib_dag::config_check::check_text(text);
+        let checked = datalib_step_graph::config_check::check_text(text);
         assert!(
             checked.is_clean(),
             "scaffold rejected: {}\n---\n{text}",
@@ -2658,7 +2665,7 @@ mod tests {
             STARTER_CONFIG
         );
         // The loader keeps everything but the bad step…
-        let checked = datalib_dag::config_check::check_text(&text);
+        let checked = datalib_step_graph::config_check::check_text(&text);
         assert!(!checked.is_fatal());
         assert_eq!(checked.dropped(), 1);
         assert!(checked

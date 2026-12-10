@@ -446,10 +446,11 @@ A test loads and plans every stanza.
 
 Neither the runner nor the server can read a step's params: they
 belong to its program. So both run the step's command with `--check`
-appended (`step_protocol.md` § Check): `datalib-pipeline check`, `PUT
-/api/config` and `POST /api/config/check` do it for every step whose
-program takes the verb, `datalib-step`'s included
-(`datalib/backend/dag/src/check.rs`). A step that would refuse its
+appended (`step_protocol.md` § Check): `datalib-pipeline check` does it
+for every step whose program takes the verb, `datalib-step`'s included
+(`datalib/backend/dag/src/check.rs`), and `PUT /api/config` and `POST
+/api/config/check` run `datalib-pipeline check <root> --stdin --json` on
+the text before they save it (`datalib/backend/http/src/params_check.rs`). A step that would refuse its
 params is an ordinary `rejected` diagnostic at the misspelled key's
 line: the save is refused and the check exits 2. A warning in its
 outcome line, such as one of the keys below that no longer do anything, is a
@@ -477,8 +478,8 @@ ingest driver only logs the reach.
 
 The rules sit in `datalib/backend/config/src/lib.rs` (`accept_packages`,
 `accept_groups`, `accept_locks`, `accept_programs`, `accept_steps`,
-`accept_applets`) and the runner's
-`datalib/backend/dag/src/graph.rs`; `datalib/backend/config/src/diagnostics.rs`
+`accept_applets`) and the step graph's
+`datalib/backend/step_graph/src/graph.rs`; `datalib/backend/config/src/diagnostics.rs`
 explains the severities. A bad entry is dropped and
 the rest of the file runs. The app shows a dropped entry on its Sources
 row. A `datalib-pipeline` verb that runs the loop (`sync`, `reset`,

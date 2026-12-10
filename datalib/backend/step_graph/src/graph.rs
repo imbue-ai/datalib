@@ -10,12 +10,12 @@ use std::collections::{BTreeSet, HashMap};
 use anyhow::{bail, Result};
 
 use crate::artifact::ArtifactPath;
-use crate::step::{StepId, StepSpec};
+use crate::spec::{Command, Run, StepId, StepSpec};
 use datalib_config::{Diagnostic, EntryRef, Severity};
 
 #[derive(Debug, Clone)]
-pub struct Graph {
-    pub steps: Vec<StepSpec>,
+pub struct Graph<R = Command> {
+    pub steps: Vec<StepSpec<R>>,
     /// Index into `steps` by id.
     pub by_id: HashMap<StepId, usize>,
     /// step idx → indexes of steps it depends on.
@@ -37,21 +37,26 @@ pub struct Graph {
     /// is how a config edit takes effect.
     pub fingerprints: Vec<String>,
     /// The named locks its steps may hold: the defaults, and whatever the
-    /// config declares (`supervisor::locks`).
-    pub locks: Vec<crate::supervisor::locks::LockSpec>,
+    /// config declares ([`crate::locks`]).
+    pub locks: Vec<crate::locks::LockSpec>,
     /// The config's `[disk_space]`, here so a loop that re-reads its graph
     /// mid-sync uses an edit to it. `None` only for a graph built
     /// without a config, as tests build them: no floor at all.
     pub disk_floor: Option<datalib_config::disk_floor::DiskFloor>,
 }
 
-impl Graph {
+impl<R> Graph<R> {
+    /// Every step's id, in the order the config wrote them.
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.steps.iter().map(|s| s.id.as_str())
+    }
+
     /// Ids of the steps that read nothing: what a sync of everything
     /// starts from. Most are sources, whose real input is outside the
     /// graph (a remote service for a download, the `path` of a
     /// file-backed method table for an import), so the scheduler cannot
     /// version it and runs them on every request
-    /// ([`StepSpec::is_source`](crate::step::StepSpec::is_source)). The
+    /// ([`StepSpec::is_source`]). The
     /// rest are fan-ins whose patterns match nothing yet; they run only
     /// when out of date, and are here so that a fan-in whose last input
     /// went still runs once over nothing.
@@ -77,7 +82,31 @@ impl Graph {
         seen
     }
 
-    pub fn build(steps: Vec<StepSpec>) -> Result<Graph> {
+    /// The producers step `i` reads, in the order its `inputs` name them.
+    pub fn deps_in_order(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
+        self.resolved_inputs[i]
+            .iter()
+            .map(|a| self.by_id[a.as_str()])
+    }
+
+    /// The same graph, its steps run another way ([`StepSpec::map_run`]).
+    pub fn map_run<S>(self, f: impl Fn(R) -> S) -> Graph<S> {
+        Graph {
+            steps: self.steps.into_iter().map(|s| s.map_run(&f)).collect(),
+            by_id: self.by_id,
+            deps: self.deps,
+            dependents: self.dependents,
+            resolved_inputs: self.resolved_inputs,
+            topo: self.topo,
+            fingerprints: self.fingerprints,
+            locks: self.locks,
+            disk_floor: self.disk_floor,
+        }
+    }
+}
+
+impl<R: Run> Graph<R> {
+    pub fn build(steps: Vec<StepSpec<R>>) -> Result<Self> {
         let (graph, diags) = Self::build_graded(steps, &BTreeSet::new());
         if let Some(d) = diags.first() {
             bail!("{}", d.describe());
@@ -92,16 +121,16 @@ impl Graph {
     /// "the step you named is broken", and sends the reader to the wrong
     /// entry. Callers building specs by hand pass an empty set.
     pub fn build_graded(
-        steps: Vec<StepSpec>,
+        steps: Vec<StepSpec<R>>,
         dropped_earlier: &BTreeSet<String>,
-    ) -> (Graph, Vec<Diagnostic>) {
+    ) -> (Self, Vec<Diagnostic>) {
         let mut diags = Vec::new();
 
         // Ids first: everything below indexes by id, so duplicates have
         // to go before anything can be looked up. Config-side loading
         // has normally removed these already; specs built by hand have
         // not, and this is the only place that can tell.
-        let mut kept: Vec<StepSpec> = Vec::with_capacity(steps.len());
+        let mut kept: Vec<StepSpec<R>> = Vec::with_capacity(steps.len());
         let mut ids: BTreeSet<String> = BTreeSet::new();
         for s in steps {
             if !ids.insert(s.id.clone()) {
@@ -200,7 +229,7 @@ impl Graph {
     /// Index the steps and order them, splitting off anything a cycle
     /// makes unschedulable. Every input is known to resolve by the time
     /// this is called.
-    fn assemble(steps: Vec<StepSpec>) -> (Graph, Vec<Diagnostic>) {
+    fn assemble(steps: Vec<StepSpec<R>>) -> (Self, Vec<Diagnostic>) {
         let n = steps.len();
         let mut by_id: HashMap<StepId, usize> = HashMap::new();
         for (i, s) in steps.iter().enumerate() {
@@ -266,7 +295,7 @@ impl Graph {
                 };
                 diags.push(d.at_entry(EntryRef::step_id(steps[i].id.clone())));
             }
-            let survivors: Vec<StepSpec> = steps
+            let survivors: Vec<StepSpec<R>> = steps
                 .into_iter()
                 .enumerate()
                 .filter(|(i, _)| !stuck.contains(i))
@@ -292,7 +321,7 @@ impl Graph {
                 topo,
                 fingerprints,
                 steps,
-                locks: crate::supervisor::locks::defaults(),
+                locks: crate::locks::defaults(),
                 disk_floor: None,
             },
             Vec::new(),
@@ -335,7 +364,7 @@ fn id_list(ids: &BTreeSet<&str>, excluding: &str) -> String {
     }
 }
 
-fn fingerprint_of(spec: &StepSpec) -> String {
+fn fingerprint_of<R: Run>(spec: &StepSpec<R>) -> String {
     blake3::hash(spec.fingerprint_material().as_bytes())
         .to_hex()
         .to_string()
@@ -343,10 +372,14 @@ fn fingerprint_of(spec: &StepSpec) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::step::StepRun;
 
-    fn noop_run() -> StepRun {
-        StepRun::in_process(|_ctx| async { Ok(crate::step::StepOutcome::default()) })
+    fn noop_run() -> Command {
+        Command {
+            argv: vec!["true".into()],
+            env: Default::default(),
+            params: None,
+            network: Default::default(),
+        }
     }
 
     fn idx_in(g: &Graph, id: &str) -> usize {

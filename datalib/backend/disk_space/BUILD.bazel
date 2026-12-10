@@ -1,0 +1,24 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# How much room is left on a data root's volume, and the config's
+# `[disk_space]` floor. The runner, the server and `datalib-step` link it.
+rust_library(
+    name = "datalib_disk_space",
+    srcs = ["src/lib.rs"],
+    crate_name = "datalib_disk_space",
+    edition = "2021",
+    visibility = ["//datalib:__subpackages__"],
+    deps = [
+        "//datalib/backend/config:datalib_config",
+        "//datalib/backend/source_common:datalib_source_common",
+        "@datalib_crates//:rustix",
+    ],
+)
+
+rust_test(
+    name = "disk_space_unittests",
+    size = "small",
+    crate = ":datalib_disk_space",
+    edition = "2021",
+    deps = ["@datalib_crates//:tempfile"],
+)

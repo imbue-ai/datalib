@@ -820,9 +820,9 @@ of these it costs a listing of the tree.
 
 ## Check
 
-`datalib-pipeline check`, and the app each time a config is saved, run
-the command of every step whose program takes the verb with `--check`
-appended, before anything runs, to learn whether it would run its
+`datalib-pipeline check`, and the app each time a config is saved
+(through `datalib-pipeline check --stdin --json`), run the command of
+every step whose program takes the verb with `--check` appended, before anything runs, to learn whether it would run its
 params as written. The step reads its params as a run would, opens and
 writes nothing, and exits:
 

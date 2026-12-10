@@ -506,8 +506,8 @@ fn is_index_entry(entry: &str) -> bool {
 /// refuse in `before`: an entry it drops, or a step of `group` whose
 /// params a sync would refuse. Rendered against `path`, one per line.
 pub fn new_problems(path: &Path, before: &str, after: &str, group: &str) -> Vec<String> {
-    let was = datalib_dag::config_check::check_text(before);
-    let now = datalib_dag::config_check::check_text(after);
+    let was = datalib_step_graph::config_check::check_text(before);
+    let now = datalib_step_graph::config_check::check_text(after);
     let mut out = Vec::new();
     if now.is_fatal() || now.dropped() > was.dropped() {
         out.push(now.render(path));
@@ -656,7 +656,7 @@ mod tests {
     /// Loads with nothing to report, and reads in data-flow order: the
     /// stanza went where `topo-sort-config` would leave it.
     fn checks_clean(text: &str) {
-        let checked = datalib_dag::config_check::check_text(text);
+        let checked = datalib_step_graph::config_check::check_text(text);
         assert!(
             checked.is_clean(),
             "{}\n---\n{text}",
@@ -666,7 +666,7 @@ mod tests {
     }
 
     fn inputs_of(text: &str, step: &str) -> Vec<String> {
-        let checked = datalib_dag::config_check::check_text(text);
+        let checked = datalib_step_graph::config_check::check_text(text);
         let s = checked
             .cfg
             .steps
@@ -712,7 +712,7 @@ mod tests {
                 "unified_grid_and_search_index/unified_grid_and_search_index".to_string()
             )]
         );
-        let cfg = datalib_dag::config_check::check_text(&appended.text).cfg;
+        let cfg = datalib_step_graph::config_check::check_text(&appended.text).cfg;
         assert_eq!(cfg.programs.len(), 1);
         assert_eq!(cfg.programs[0].command, "datalib-step");
         let locks: Vec<&str> = cfg.locks.iter().map(|l| l.name.as_str()).collect();
@@ -889,7 +889,7 @@ inputs = [
         assert!(!appended.added_unified_index);
         assert!(appended.wired.is_empty() && appended.unread.is_empty());
         assert!(!appended.found_by_words_alone);
-        let cfg = datalib_dag::config_check::check_text(&appended.text).cfg;
+        let cfg = datalib_step_graph::config_check::check_text(&appended.text).cfg;
         let steps: Vec<&str> = cfg.steps.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(steps, ["slack/ingest"]);
         assert!(cfg.applets.is_empty());
@@ -951,7 +951,7 @@ inputs = [
                     checks_clean(&appended.text);
                     let problems = new_problems(&path, config, &appended.text, "added");
                     assert!(problems.is_empty(), "{t} {}: {problems:?}", m.path);
-                    let cfg = datalib_dag::config_check::check_text(&appended.text).cfg;
+                    let cfg = datalib_step_graph::config_check::check_text(&appended.text).cfg;
                     let added: Vec<&str> = cfg
                         .steps
                         .iter()

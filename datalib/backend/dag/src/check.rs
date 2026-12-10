@@ -12,8 +12,9 @@ use futures::StreamExt as _;
 
 use datalib_config::{Diagnostic, EntryRef, Severity, Verb};
 
-use crate::config_check::ConfigCheck;
 use crate::scheduler::Runner;
+use crate::step::StepRun;
+use datalib_step_graph::config_check::ConfigCheck;
 
 /// How long one step's `--check` process may take to exit. A check reads
 /// its params and opens nothing, so one still running by then is stuck.
@@ -64,11 +65,12 @@ pub async fn check_params(
         }
     };
     let runner = Runner::new(data_root).child_env(env.vars);
+    let graph = checked.graph.clone().map_run(StepRun::Subprocess);
     // Collected first: a stream over a closure that borrows is not one an
     // axum handler's future can hold.
     let mut checks = Vec::new();
     for step in &checked_steps {
-        checks.push(run_check(&runner, &checked.graph, step));
+        checks.push(run_check(&runner, &graph, step));
     }
     let mut results: Vec<(String, CheckResult)> = futures::stream::iter(checks)
         .buffer_unordered(AT_ONCE)
@@ -85,11 +87,7 @@ pub async fn check_params(
     found
 }
 
-async fn run_check(
-    runner: &Runner,
-    graph: &crate::graph::Graph,
-    step: &str,
-) -> (String, CheckResult) {
+async fn run_check(runner: &Runner, graph: &crate::Graph, step: &str) -> (String, CheckResult) {
     let step = step.to_string();
     let check = runner.invoke_verb(graph, &step, Verb::Check);
     let result = match tokio::time::timeout(TIMEOUT, check).await {
@@ -185,7 +183,7 @@ mod tests {
     async fn check_with(text: &str, script: &str) -> Vec<Diagnostic> {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join("step.sh"), script).unwrap();
-        let checked = crate::config_check::check_text(text);
+        let checked = datalib_step_graph::config_check::check_text(text);
         assert!(checked.is_clean(), "{:?}", checked.diagnostics);
         check_params(&checked, root.path(), None).await
     }
@@ -250,7 +248,7 @@ mod tests {
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         let text = "[[programs]]\ncommand = \"count-words\"\nverbs = [\"check\"]\n\n\
                     [[steps]]\nid = \"words/count\"\ncommand = \"count-words\"\n";
-        let checked = crate::config_check::check_text(text);
+        let checked = datalib_step_graph::config_check::check_text(text);
         assert!(checked.is_clean(), "{:?}", checked.diagnostics);
         let found = check_params(&checked, root.path(), None).await;
         assert_eq!(found.len(), 1, "{found:?}");
