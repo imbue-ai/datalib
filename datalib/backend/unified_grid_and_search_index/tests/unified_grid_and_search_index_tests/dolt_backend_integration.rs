@@ -773,7 +773,7 @@ async fn every_filter_key_is_served_by_an_index() {
     for (q, wanted) in [
         ("channel:x".to_string(), [&[by_name][..], &walk].concat()),
         ("subject:x".to_string(), [&[by_name][..], &walk].concat()),
-        (format!("datalib_node_id:{node}"), walk.to_vec()),
+        (format!("node:{node}"), walk.to_vec()),
         (format!("at:{node}"), vec!["nodes_in_document"]),
     ] {
         let plan = plan_of(&writer, &q).await;

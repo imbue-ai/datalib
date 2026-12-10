@@ -137,7 +137,7 @@ async fn lightroom_containers_answer_as_recorded() {
     answers(&lightroom_index_path(), "lightroom_containers").await;
 }
 
-/// A row inside a document is named like any node: `datalib_node_id:`
+/// A row inside a document is named like any node: `node:`
 /// with a Google Doc comment's uuid finds the comment and its replies,
 /// and with the Doc's uuid finds them among the Doc's rows. So for every
 /// row inside a document that has rows under it, a Slack message with
@@ -204,8 +204,8 @@ async fn a_row_inside_a_document_is_named_like_any_node() {
         .await
         .expect("walk down from the row");
         assert!(below.len() > 1, "{uuid} holds a row");
-        assert_eq!(found(format!("datalib_node_id:{uuid}")).await, below);
-        let in_document = found(format!("datalib_node_id:{document}")).await;
+        assert_eq!(found(format!("node:{uuid}")).await, below);
+        let in_document = found(format!("node:{document}")).await;
         let missing: Vec<&String> = below.iter().filter(|u| !in_document.contains(u)).collect();
         assert!(missing.is_empty(), "{document} lacks {missing:?}");
     }

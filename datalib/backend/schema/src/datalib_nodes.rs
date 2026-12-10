@@ -142,7 +142,7 @@ pub struct DatalibNode {
     /// a channel's or a folder's name on its node's row. Null on a row
     /// inside a document, whose names are its containers', read up
     /// `parent_uuid`. `subject:` finds the
-    /// node of a name instead, and `datalib_node_id:` a node by its id
+    /// node of a name instead, and `node:` a node by its id
     /// (`unified_grid_and_search_index::under_node`).
     #[col(sql = "TEXT")]
     pub name: Option<String>,
