@@ -180,7 +180,7 @@ function groupOf(stepId: string): string {
 }
 
 /** What double-clicking a chip opens: a group's card, or for a step, its
- *  group's card on its Sync tab at the step's own section. Null for a URI
+ *  group's card at the step's own section. Null for a URI
  *  naming neither. */
 export function entityCardSource(uri: string): string | null {
   const e = entityFromUri(uri);

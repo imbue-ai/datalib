@@ -205,13 +205,11 @@ export type ViewLibs = {
   // A search's located rows counted in H3 cells on a map; double-click a
   // cell to search it. See cards/PlacesCard.ce.vue.
   placesView: (opts?: { q?: string }) => CardRender;
-  // A source's card on its Sync tab: the older name of `sourceView`,
-  // kept so a saved layout or a link still opens.
-  syncDashboardView: (opts: { group: string; step?: string }) => CardRender;
-  // One source: its row's status and actions, then its documents and its
-  // sync (each step's section, charts over the run, the group's log); a
-  // step opens Sync at its section. See cards/SourceCard.ce.vue.
-  sourceView: (opts: { group: string; step?: string; tab?: "documents" | "sync" }) => CardRender;
+  // One source: its row's status and actions, then how it syncs (each
+  // step's section, charts over the run, the group's log); a step opens
+  // at its section. What it holds is its place, a `nodeView`. See
+  // cards/SourceCard.ce.vue.
+  sourceView: (opts: { group: string; step?: string }) => CardRender;
   // A person: your contact when the handle is linked to one, and each
   // source's record of them, the one the chip was seen in first.
   // Opened by double-clicking a person chip. See cards/PersonCard.ce.vue.

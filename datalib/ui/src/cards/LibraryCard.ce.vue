@@ -121,10 +121,6 @@ function save() {
 
 // ---- opening what is picked ----
 
-// The node last opened from here, so the selection settling on it again
-// opens nothing.
-let opened: string | null = null;
-
 // A pick in the tree waiting for the selection to settle.
 let selecting: ReturnType<typeof setTimeout> | undefined;
 
@@ -132,7 +128,6 @@ let selecting: ReturnType<typeof setTimeout> | undefined;
 /// folder of Home, an area) opens nothing: what it holds is under it here.
 function openNode(opts: Shown) {
   clearTimeout(selecting);
-  opened = opts.node;
   const source = paneSource(opts);
   if (source) props.ctx.host.open(source);
 }
@@ -230,7 +225,6 @@ async function locate(name: string) {
   if (!last || !tree) return;
   tree.select(last);
   openNode(shownAt(last, where.open));
-  opened = last.name;
 }
 
 const stopReveal = props.ctx.bus.subscribe(TOPIC_LIBRARY_REVEAL, (payload) => {
@@ -450,8 +444,9 @@ onMounted(async () => {
       "the applets, the packages and config.toml.</p>" +
       "<p>Pick something to open it in the tab: a place lists what is " +
       "directly in it, newest first, and the search box at the top then " +
-      "searches it and everything under it; a source shows its card, and a " +
-      "step its part of the card's Sync tab. A right-click shows what else " +
+      "searches it and everything under it. Under <b>Data</b> a source lists " +
+      "its documents the same way; under <b>Manage › Sources</b> it shows how " +
+      "it syncs, and a step its part of that. A right-click shows what else " +
       "you can do with it.</p>" +
       "<p>☆ over a tab adds a link to what it shows to <b>Home › Favorites</b>, " +
       "where you can rename, move or remove it like any other link.</p>",
@@ -471,12 +466,14 @@ onMounted(async () => {
   el.renderLabel = (node, label) => label.append(...rowLabel(node as TreeNode));
   el.dragAndDrop = dragAndDrop;
   // Arrowing through the tree shows each place it stops on, once it stops.
-  // A select with no event is the tree's own (a restored state, `locate`).
+  // A select with no event is the tree's own (a restored state, a refresh,
+  // `locate`): it opens nothing, and leaves a person's pick still waiting.
   el.addEventListener("select", (e) => {
     const { nodes, event } = (e as CustomEvent<{ nodes: TreeNode[]; event?: Event }>).detail;
+    if (!event) return;
     const [node] = nodes;
     clearTimeout(selecting);
-    if (!event || !node || nodeOpts(node).node === opened) return;
+    if (!node) return;
     selecting = setTimeout(() => pick("select", node, null), 120);
   });
   el.addEventListener("open", (e) => {
