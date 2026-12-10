@@ -6,18 +6,69 @@
 #
 # `avatar` is the prompt for the person's face (`make_images.py`), which
 # every picture they are in is drawn from. Faces follow the novel's few
-# descriptions and no actor's.
+# descriptions and no actor's. A face is drawn one of two ways: someone in
+# the family's photograph (`[portrait]`) says where they stand in it
+# (`in_portrait`) and is cut out of it alone, so the family share one look;
+# anyone else says what is behind them (`seen_at`) and is drawn from
+# `avatar_style` and their own words.
 
 # Whose library this is: the account in every source.
 me = "elizabeth"
 # The library's clock: the day the novel was published.
 now = 1813-01-28T09:00:00+00:00
 
-# The look every face shares, put before each `avatar` below.
-avatar_style = """A hand-painted English portrait miniature in watercolour, about 1811:
-head and shoulders, three-quarter view, soft window light, muted palette,
-plain warm parchment background, hair and dress exact to the Regency
-period. An original character, not any actor or real person."""
+# The look of every face not in the family's photograph, put before its
+# `avatar`.
+avatar_style = """A photograph like a still from a naturalistic period film shot on 35mm
+film: England, 1811. Soft overcast daylight from
+tall sash windows, a warm earthy palette, gentle film grain, natural skin with
+freckles, blemishes and no make-up, hair a little untidy, clothes worn and
+lived-in. Every costume, hairstyle and object exact to the Regency period. No text, no watermark."""
+
+# The family's photograph, drawn first. Each of `seeds` is one draw of it;
+# a face comes from the first unless its person names another
+# (`portrait_seed`).
+[portrait]
+seeds = [1813, 1811]
+prompt = """A photograph like a still from a naturalistic period film shot on 35mm
+film: rural Hertfordshire, England, autumn 1811. Soft overcast daylight from
+tall sash windows, a warm earthy palette, gentle film grain, natural skin with
+freckles, blemishes and no make-up, hair a little untidy, clothes worn and
+lived-in. The setting is Longbourn, a shabby, comfortable, cluttered Georgian
+manor house that is half a working farm: scuffed floorboards, books and
+sewing lying about, a dog asleep by the hearth. Every costume, hairstyle and
+object exact to the Regency period. The people are original characters, not
+any actor or real person. No text, no watermark.
+
+A family photograph of exactly nine people, all of them facing the
+camera with every face clearly visible and in focus, arranged in two rows in
+the parlour. Front row, seated, from left to right:
+1. Mr. Bennet in a worn leather armchair: a dry, ironic gentleman in his
+fifties with thinning grey hair, a long clever face, a sardonic, tired
+twinkle, reading spectacles pushed up on his forehead; a dark coat and loose
+cravat.
+2. Mrs. Bennet beside him: a plump, flustered, still-pretty woman in her
+mid-forties, mouth open mid-sentence, an elaborate lace cap over greying
+curls, clutching a handkerchief; a lavender gown.
+3. Mary Bennet: a plain, earnest girl of eighteen, mouse-brown hair scraped
+severely back, a serious expression, a closed book of sermons on her lap; a
+high-necked grey gown.
+Back row, standing, from left to right:
+4. Jane Bennet: a serene, beautiful young woman of twenty-two with fair hair
+dressed high, clear blue eyes and a gentle, sweet expression; a pale blue gown.
+5. Charles Bingley: a cheerful young man of twenty-three with reddish-gold
+tousled hair and an easy smile; a bottle-green tailcoat.
+6. Elizabeth Bennet, in the middle: a young woman of twenty with dark, lively,
+intelligent eyes, dark brown hair in a simple knot with loose curls, a faintly
+amused half-smile; a plain sprigged-muslin day dress.
+7. Fitzwilliam Darcy: a tall, handsome man of twenty-eight with dark wavy hair,
+dark eyes and a grave, reserved, rather proud expression; a dark blue tailcoat
+and white cravat.
+8. Kitty Bennet: a thin, fretful girl of seventeen with light brown ringlets,
+glancing sideways at her younger sister; a pink muslin dress.
+9. Lydia Bennet: a stout, bold girl of fifteen with a high colour, laughing
+open-mouthed, dark curls under a newly trimmed bonnet; a white dress with a
+scarlet ribbon."""
 
 [[person]]
 id = "elizabeth"
@@ -30,6 +81,8 @@ avatar = """A young woman of twenty with dark, lively, intelligent eyes that are
 her finest feature, a light and pleasing figure, dark brown hair in a simple
 Regency knot with a few loose curls, a faintly amused half-smile as if about
 to tease someone; a plain sprigged-muslin day dress."""
+in_portrait = "standing in the back row, in the middle"
+portrait_seed = 1811
 
 [[person]]
 id = "jane"
@@ -41,6 +94,10 @@ note = "Dearest Jane. Thinks well of everybody."
 avatar = """A serene, strikingly beautiful young woman of twenty-two, the
 loveliest of five sisters: fair hair dressed high, clear blue eyes, a gentle,
 modest, sweet expression; a pale blue gown with a white fichu."""
+in_portrait = "standing in the back row, first from the left"
+# The photograph gave her red hair; Austen gives her fair.
+keep = "the same face, age and clothes as in Image 1, but her hair is warm honey blonde, golden, not red"
+avatar_seed = 32
 
 [[person]]
 id = "mary"
@@ -52,6 +109,7 @@ avatar = """A plain, earnest young woman of eighteen with narrowed, studious
 eyes, mouse-brown hair scraped severely back, a serious
 pedantic expression, holding a closed book of sermons; a high-necked grey
 gown."""
+in_portrait = "seated in the front row, third from the left"
 
 [[person]]
 id = "kitty"
@@ -63,6 +121,7 @@ whatsapp_name = "Kitty"
 avatar = """A thin, fretful girl of seventeen with a slight cough, light brown
 ringlets, a peevish, easily led expression, glancing sideways as if looking
 for her younger sister; a pink muslin dress with ribbons."""
+in_portrait = "seated in the front row, fourth from the left, in pink"
 
 [[person]]
 id = "lydia"
@@ -75,6 +134,7 @@ avatar = """A stout, well-grown, bold girl of fifteen with a fine high
 complexion, good-humoured and careless, laughing open-mouthed, dark curls
 crammed under a newly trimmed bonnet she is clearly proud of; a bright
 white dress with a scarlet ribbon."""
+in_portrait = "standing at the far right, in the white dress with the red sash"
 
 [[person]]
 id = "mr_bennet"
@@ -87,6 +147,7 @@ title = "Master of Longbourn"
 avatar = """A dry, ironic gentleman in his fifties with thinning grey hair, a
 long clever face and a sardonic, tired twinkle in his eye; reading
 spectacles pushed up on his forehead; a dark coat and loose cravat."""
+in_portrait = "seated in the front row, first from the left"
 
 [[person]]
 id = "mrs_bennet"
@@ -98,6 +159,7 @@ whatsapp_name = "Mama 💐"
 avatar = """A plump, flustered, still-pretty woman in her mid-forties with an
 excitable, nervous expression, mouth open mid-sentence, an elaborate lace cap
 over greying curls, clutching a handkerchief; a lavender gown."""
+in_portrait = "seated in the front row, second from the left"
 
 [[person]]
 id = "charlotte"
@@ -109,6 +171,7 @@ note = "Mrs. Collins since January. Happy enough, she says."
 avatar = """A sensible, intelligent, plain young woman of twenty-seven with a
 calm, practical, slightly wry expression, light brown hair under a simple
 cap, steady grey eyes; a sensible dark green gown."""
+seen_at = "the plain parlour of Lucas Lodge"
 
 [[person]]
 id = "darcy"
@@ -121,6 +184,7 @@ avatar = """A tall, handsome gentleman of twenty-eight with a fine figure,
 noble mien, dark wavy hair, dark eyes, and a reserved, grave, rather proud
 expression that is starting to soften; an impeccable dark blue tailcoat and
 white cravat."""
+in_portrait = "standing in the back row, fourth from the left"
 
 [[person]]
 id = "bingley"
@@ -132,6 +196,7 @@ title = "Of Netherfield Park"
 avatar = """A good-looking, gentlemanlike young man of twenty-three with an
 open, eager, cheerful face, reddish-gold tousled hair and an easy smile; a
 fashionable bottle-green tailcoat."""
+in_portrait = "standing in the back row, second from the left"
 
 [[person]]
 id = "caroline"
@@ -142,6 +207,7 @@ avatar = """An elegant, fashionable, handsome woman of about twenty-five with
 a proud, supercilious expression, one eyebrow slightly raised, auburn hair
 in an elaborate fashionable style with a feather; an expensive orange-silk
 gown and pearls."""
+seen_at = "the elegant drawing room of Netherfield Park"
 
 [[person]]
 id = "wickham"
@@ -155,6 +221,7 @@ avatar = """A strikingly handsome, charming young officer of about
 twenty-seven with a fine countenance, curly chestnut hair, a confiding,
 ingratiating smile and very easy manners; the scarlet coat and gold
 facings of a militia lieutenant."""
+seen_at = "the high street of a small market town"
 
 [[person]]
 id = "collins"
@@ -165,6 +232,7 @@ note = "Papa's cousin and heir to Longbourn. Married Charlotte."
 avatar = """A tall, heavy-looking young clergyman of twenty-five with a grave,
 stately, self-satisfied air, a pompous half-bow, a soft round face and
 oiled-down hair; a black clerical coat and white bands."""
+seen_at = "a neat country parsonage"
 
 [[person]]
 id = "lady_catherine"
@@ -174,6 +242,7 @@ in_address_book = false
 avatar = """A tall, large, imperious woman in her fifties with strongly-marked
 features which might once have been handsome, a haughty, displeased stare,
 an enormous plumed turban; a rich purple silk gown and heavy jewels."""
+seen_at = "the overfurnished drawing room of a very grand house"
 
 [[person]]
 id = "col_fitzwilliam"
@@ -182,9 +251,12 @@ given = "Richard"
 family = "Fitzwilliam"
 emails = ["col.fitzwilliam@horse-guards.example"]
 in_address_book = false
-avatar = """A gentleman of about thirty, not handsome but most truly the
-gentleman in person and address, with a frank, friendly, intelligent face
-and short brown hair; a regular army officer's dark coat."""
+avatar = """A man of about thirty who is not handsome, with a plain, open,
+pleasant face, a slightly large nose, a weathered outdoor complexion, short
+brown hair already thinning, and a frank, friendly, intelligent smile, the easy
+manners of a true gentleman; the scarlet coat of a colonel in the regular
+army."""
+seen_at = "the park of a great house in spring"
 
 [[person]]
 id = "georgiana"
@@ -192,10 +264,13 @@ name = "Georgiana Darcy"
 emails = ["georgiana@pemberley.example"]
 tel = "+447700900203"
 note = "My sister, nearly."
-avatar = """A tall girl of sixteen, larger in build than her friends, with a
-sensible good-humoured face and gentle manners, very shy, eyes lowered,
-dark hair like her brother's; an elegant white gown, standing by a
-pianoforte."""
+avatar = """A girl of just sixteen with a young, girlish, unlined face, still half a
+child, tall for her age and sturdily built, a round, sensible, good-humoured
+face with rosy cheeks, smooth straight dark hair simply dressed, not curly;
+painfully shy, eyes lowered, a small uncertain smile; an elegant white muslin
+gown."""
+seen_at = "a light, elegant music room with a pianoforte"
+avatar_seed = 22
 
 [[person]]
 id = "mr_gardiner"
@@ -207,6 +282,7 @@ note = "Uncle Gardiner."
 avatar = """A sensible, gentlemanlike, well-bred man in his forties with a
 kind, shrewd, reliable face and neat greying hair; a plain good-quality
 brown coat of a prosperous London merchant."""
+seen_at = "a prosperous London merchant's study"
 
 [[person]]
 id = "mrs_gardiner"
@@ -217,15 +293,19 @@ note = "Aunt Gardiner. The wisest woman I know."
 avatar = """An amiable, intelligent, elegant woman in her late thirties with a
 warm, perceptive, gently knowing smile, neat dark hair under a light lace
 cap; a tasteful dove-grey gown."""
+seen_at = "a tasteful London sitting room"
 
 [[person]]
 id = "mrs_reynolds"
 name = "Mrs. Reynolds"
 emails = ["housekeeper@pemberley.example"]
 in_address_book = false
-avatar = """A respectable-looking elderly housekeeper of a great house, much
-less fine and more civil than expected, with a proud, fond, warm expression
-and a large ring of keys at her waist; a plain black dress and white cap."""
+avatar = """An elderly housekeeper of about sixty-five, white hair under a plain
+white cap, a lined, weathered, kindly face, proud and fond of the family she
+serves, much less fine and more civil than expected; a plain black dress with
+a large ring of keys at her waist."""
+seen_at = "the hall of a great Derbyshire house"
+avatar_seed = 7
 
 # ── Chats ─────────────────────────────────────────────────────────────
 

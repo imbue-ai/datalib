@@ -8,9 +8,12 @@
 # Elizabeth on a phone. Put before every scene's prompt.
 style = """A candid photograph taken on a phone camera, as if phones existed in
 England in 1811-1812: natural light, real textures, slightly imperfect
-framing, shallow depth of field. Everything in frame is exact to the
-Regency period: costume, hair, rooms, carriages, candles. No modern object,
-no text, no watermark. The people are the ones in the reference portraits."""
+framing, shallow depth of field, a warm earthy palette and gentle grain, like
+a still from a naturalistic period film. Natural skin with no make-up, hair a
+little untidy, clothes worn and lived-in; the country is muddy lanes, hedges,
+meadows and working farms. Everything in frame is exact to the Regency
+period: costume, hair, rooms, carriages, candles. No modern object, no text,
+no watermark. The people are the ones in the reference portraits."""
 
 [[image]]
 id = "netherfield_let"
