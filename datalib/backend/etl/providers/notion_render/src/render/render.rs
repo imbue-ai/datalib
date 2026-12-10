@@ -416,6 +416,7 @@ pub fn unmirrored_pages(stanza: &str, tree: &HashMap<String, TreeRow>) -> Vec<Re
             out.push_str(NOT_MIRRORED);
             let sections = vec![Section::keyed(&node.uuid, out)];
             Some(RenderedDocument {
+                heading: None,
                 text_hash_blake3: None,
                 document_uuid: node.uuid.clone(),
                 source_id: stanza.to_string(),
@@ -506,6 +507,7 @@ pub fn render_notion(
         let sections = vec![Section::keyed(page_row, out)];
 
         on_doc_complete(RenderedDocument {
+            heading: None,
             text_hash_blake3: None,
             document_uuid: document_uuid.clone(),
             source_id: stanza.to_string(),
@@ -559,6 +561,7 @@ pub fn render_notion(
         let (front, sections) = thread_sections(stanza, name, members, anchor, &author_of);
         let rows = doc.rows.clone();
         on_doc_complete(RenderedDocument {
+            heading: None,
             text_hash_blake3: None,
             document_uuid: document_uuid.clone(),
             source_id: stanza.to_string(),
@@ -596,7 +599,7 @@ pub struct RenderSummary {
 mod tests {
     use super::*;
     use datalib_etl_notion::ingest::db::RawDb;
-    use datalib_etl_render::section::{join, Kept};
+    use datalib_etl_render::section::join;
     use serde_json::json;
     use tempfile::tempdir;
 
@@ -866,12 +869,8 @@ mod tests {
             panic!("the page alone: {emitted:?}")
         };
         let row = page.rows.iter().find(|r| r.is_document).expect("its row");
-        let shape: Vec<(Option<&str>, bool)> = page
-            .sections
-            .iter()
-            .map(|s| (s.uuid.as_deref(), s.kept == Kept::Frame))
-            .collect();
-        assert_eq!(shape, [(Some(row.uuid.as_str()), false)]);
+        let shape: Vec<Option<&str>> = page.sections.iter().map(|s| s.uuid.as_deref()).collect();
+        assert_eq!(shape, [Some(row.uuid.as_str())]);
         assert!(page.sections[0].md.contains("Bridge"), "the title and text");
     }
 

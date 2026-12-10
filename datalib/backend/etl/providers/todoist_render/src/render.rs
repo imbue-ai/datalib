@@ -334,17 +334,14 @@ pub fn build(
         let mut done: Vec<&Task> = group.iter().copied().filter(|t| t.done).collect();
         done.sort_by(|a, b| (b.completed_at, b.id).cmp(&(a.completed_at, a.id)));
         if !done.is_empty() {
-            out.sections.push(
-                Section::fold_open(
-                    "todoist-completed",
-                    &escape_text(&format!("✓ {} completed", done.len())),
-                )
-                .kept_whole(),
-            );
+            out.sections.push(Section::fold_open(
+                "todoist-completed",
+                &escape_text(&format!("✓ {} completed", done.len())),
+            ));
             for t in done {
                 out.task(t, 0, notes.get(t.id));
             }
-            out.sections.push(Section::fold_close().kept_whole());
+            out.sections.push(Section::fold_close());
         }
     }
 
@@ -388,6 +385,7 @@ pub fn build(
         .collect();
     rows.splice(0..0, doc_row.into_iter().chain(section_rows));
     RenderedDocument {
+        heading: None,
         text_hash_blake3: None,
         document_uuid: facts.id.uuid.clone(),
         source_id: source_id.to_string(),

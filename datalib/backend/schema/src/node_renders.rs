@@ -1,10 +1,11 @@
 // What only the render knows of each node it emitted, a document or a node
 // in no document (a folder, a label, a channel): which render unit made it,
-// under which version, and for a document the hash of its text and its
-// front matter. What the grid shows of a node is its `datalib_nodes` row,
-// and that row's `is_document` says whether it is a document. A render
-// unit that stops emitting a node removes it, as a thread deleted upstream
-// goes. Held by the render store alone.
+// under which version, and for a document the hash of its text, its
+// front matter and the heading its reader draws. What the grid shows of a
+// node is its `datalib_nodes` row, and that row's `is_document` says
+// whether it is a document. A render unit that stops emitting a node
+// removes it, as a thread deleted upstream goes. Held by the render store
+// alone.
 
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
@@ -46,4 +47,12 @@ pub struct RenderedNodeRow {
     /// document.
     #[col(sql = "TEXT")]
     pub front: Option<String>,
+    /// The `<h1>` of a document whose renderer draws no heading itself
+    /// and leaves its layout to whatever reads it: a chat's. Its reader
+    /// draws the heading, folds each run of tool steps and each version
+    /// of the conversation the account left, and draws a message under
+    /// the header of its author's message before it. NULL on a document
+    /// that draws its own heading, and on a node in no document.
+    #[col(sql = "TEXT")]
+    pub heading: Option<String>,
 }

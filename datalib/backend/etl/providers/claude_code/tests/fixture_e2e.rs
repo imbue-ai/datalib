@@ -13,7 +13,6 @@ use datalib_etl_files::fingerprint_cache::FingerprintCache;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
 use datalib_etl_render::pages::PageSize;
-use datalib_etl_render::section::join;
 use datalib_sql::{test_sql, Sql};
 
 const STANZA: &str = "claude-code";
@@ -235,7 +234,7 @@ async fn the_tng_fixture_ingests_and_renders() {
             .unwrap_or_else(|| panic!("no document titled like {needle:?}"))
     };
     let s1 = by_title("Deflector dish drift");
-    let md = join(&s1.sections);
+    let md = s1.body();
     assert!(md.contains("Tool use: Bash"), "{md}");
     assert!(
         md.contains("Tool result: Read"),
@@ -275,11 +274,11 @@ async fn the_tng_fixture_ingests_and_renders() {
 
     let agent = by_title("subagent of Deflector dish drift");
     assert!(title_of(agent).starts_with("Scan the emitter logs"));
-    let md = join(&agent.sections);
+    let md = agent.body();
     assert!(md.contains("Tool use: Grep"));
 
     let s2 = by_title("cold Earl Grey");
-    let md = join(&s2.sections);
+    let md = s2.body();
     assert!(md.contains("Tool result: Bash (error)"));
     assert_eq!(
         linked_blobs(&md, &blob_of),

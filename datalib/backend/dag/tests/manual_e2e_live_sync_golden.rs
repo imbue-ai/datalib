@@ -136,7 +136,7 @@ const ROW_COUNT_ONLY_STEPS: &[(&str, &str)] = &[
 ///   of rows whose values the provider's own fixtures pin; here the
 ///   count says the step read the files, and the rendered plots say
 ///   what it made of them.
-/// - `render_inputs`, `sections`, `drawings` and the agent transcripts'
+/// - `render_inputs`, `sections` and the agent transcripts'
 ///   `records` repeat, row by row, what the documents' `.md` snapshots, the
 ///   `index_text` snapshots and `datalib_nodes` beside them already show.
 ///
@@ -184,7 +184,6 @@ const ROW_COUNT_ONLY_TABLES: &[(&str, &str)] = &[
     ("codex", "records"),
     ("*", "render_inputs"),
     ("*", "sections"),
-    ("*", "drawings"),
 ];
 
 /// The step a store sits in: the `<sub>` of
