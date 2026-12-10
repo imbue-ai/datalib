@@ -283,6 +283,7 @@ fn build_chat(
             .map(|g| gizmo_node(source_id, g))
             .collect(),
         filed_under: Vec::new(),
+        kind: None,
         chat_uuid: chat_uuid.clone(),
         display: title.clone(),
         title: Some(title),

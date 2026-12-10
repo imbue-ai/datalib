@@ -269,7 +269,7 @@ expression: source.render()
 00000000-0000-8aff-972c-999e6dfd57d8  YouTube Subscription
   from: me:self
   author: Me
-00000000-0000-8e5f-8eb1-967f63ffb4eb  Google Chat
+00000000-0000-8e5f-8eb1-967f63ffb4eb  Google Chat Space
   title: Ten Forward regulars
   participant: Ship's Computer
   participant: email:data@enterprise.starfleet

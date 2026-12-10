@@ -362,6 +362,7 @@ fn feed_chat(
         id: id.to_string(),
         containers: Vec::new(),
         filed_under: Vec::new(),
+        kind: None,
         chat_uuid: feed.uuid.clone(),
         display: display.to_string(),
         title: None,

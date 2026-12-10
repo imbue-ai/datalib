@@ -336,6 +336,7 @@ fn build_chat(
         id: tid.to_string(),
         containers: containers_of(source_id, meta, parent_title),
         filed_under: Vec::new(),
+        kind: None,
         chat_uuid: id.uuid.clone(),
         display,
         title: Some(own_title),

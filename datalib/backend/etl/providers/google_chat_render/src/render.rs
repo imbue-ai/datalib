@@ -36,7 +36,7 @@ use crate::store::{text, Conversation, Member, Message, Shared, Space, Store};
 
 /// Bump when the rendered output changes in a way that must invalidate
 /// stale documents.
-pub const RENDER_VERSION: u32 = 2;
+pub const RENDER_VERSION: u32 = 3;
 
 /// Spaces read at once: a busy space is a great many messages, so far
 /// fewer than the shared page of render units.
@@ -203,6 +203,10 @@ fn build_chat(shared: &Shared, c: &Conversation, source_id: &str) -> NormalizedC
         id: c.space.clone(),
         containers: Vec::new(),
         filed_under: Vec::new(),
+        kind: space
+            .display
+            .as_ref()
+            .map(|_| datalib_etl_chat_common::kinds::GOOGLE_CHAT_SPACE),
         chat_uuid: id.uuid.clone(),
         display,
         title: space.display.clone(),

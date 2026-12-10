@@ -2552,7 +2552,9 @@ listed every 6 hours (`list_every_hours`).
 One rendered document is one space, group chat or direct message, its
 messages in time order. A reply in a thread says whose thread it is in
 and points at the thread's first message. Its grid rows are one
-`Google Chat` row per document, one `Google Chat Message` row per
+`Google Chat Space` row per named space, which `channel:` finds by
+its name, one `Google Chat` row per group chat or direct message, one
+`Google Chat Message` row per
 message and one `Google Chat Reaction` row per emoji on a message, for
 everyone who chose it together. A space with no name is named after its
 members, or where it lists none, after who wrote in it. Every member
@@ -2917,7 +2919,7 @@ and photos together). Grid `kind` values, document first:
 
 | document | its rows |
 |---|---|
-| `Google Chat` | `Google Chat Message`, `Google Chat Message Version`, `Google Chat Reaction` |
+| `Google Chat Space` (a named space, which `channel:` finds), `Google Chat` (a group chat or DM) | `Google Chat Message`, `Google Chat Message Version`, `Google Chat Reaction` |
 | `Google Voice Conversation` | `Google Voice Message` |
 | `Gemini Activity` | `Gemini Prompt`, `Gemini Response` |
 | `YouTube History` | `YouTube Watch` |

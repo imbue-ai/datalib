@@ -177,6 +177,7 @@ fn build_chat(shared: &Shared, c: &Conversation, source_id: &str) -> NormalizedC
         id: c.channel_id.clone(),
         containers: containers_of(source_id, channels, guilds, &c.channel_id),
         filed_under: Vec::new(),
+        kind: None,
         chat_uuid: conversation.uuid.clone(),
         display,
         title: None,
