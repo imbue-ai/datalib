@@ -1,11 +1,14 @@
-//! One document per Google Doc: its newest capture as markdown, each
-//! comment thread folded in after the text it was made on, and a grid
-//! row for the Doc and for every comment and reply.
+//! One document per Google Doc or Sheet: its newest capture as markdown,
+//! each comment thread folded in after the text it was made on, and a
+//! grid row for the file and for every comment and reply.
 
 use std::collections::{BTreeMap, HashMap};
 
 use datalib_blob_store::ref_address;
+use datalib_etl_doc_common::{markdown, Block};
+use datalib_etl_google_drive::ingest::api::kind_of_mime;
 use datalib_etl_google_drive::ingest::schema_raw::{image_pointer, CAPTURE_PARTS};
+use datalib_etl_google_drive_config::FileKind;
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::Inputs;
@@ -14,17 +17,18 @@ use datalib_etl_render::title::{first_line_name, Title};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::datalib_nodes::DatalibNode;
+use datalib_schema::kinds::Kind;
 use datalib_schema::node_filings::FilingRow;
 use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
 use crate::comments::{self, Thread};
-use crate::doc::{self, Block, BlockKind};
 use crate::ids;
 use crate::store::Capture;
 use crate::tree::{self, Places};
 use crate::unsupported;
+use crate::{doc, sheet};
 
 /// v1: Docs only, with their comment threads.
 /// v2: a Doc's images link the blob store rather than a copy beside it.
@@ -50,16 +54,18 @@ use crate::unsupported;
 ///      no node names the account.
 /// v15: a Doc's comments are numbered in the order the page shows them.
 /// v16: kinds in Title Case (`Shared Drive`).
-pub const RENDER_VERSION: u32 = 16;
+/// v17: Sheets render; a Doc's list is one block, and a comment thread on
+///      one of its items follows that list rather than the next.
+pub const RENDER_VERSION: u32 = 17;
 
 pub const SOURCE_LABEL: &str = "Google Drive";
 
-/// Everything one Doc renders from.
-pub struct DocInput<'a> {
+/// Everything one Doc or Sheet renders from.
+pub struct FileInput<'a> {
     pub file_id: &'a str,
     pub entry: &'a Value,
     pub capture: &'a Capture,
-    /// The native JSON, or why the store could not give it: the Doc
+    /// The native JSON, or why the store could not give it: the file
     /// still renders its title and comments, with the problem on it.
     pub native: Result<&'a Value, &'a Problem>,
     /// The step whose blob store holds the capture's images.
@@ -70,14 +76,14 @@ pub struct DocInput<'a> {
     pub places: &'a Places,
 }
 
-/// One Doc's document, as it goes in the store. `inputs` gets every raw
-/// row it read.
-pub fn render_doc(
+/// One Doc's or Sheet's document, as it goes in the store. `inputs` gets
+/// every raw row it read.
+pub fn render_file(
     source_id: &str,
-    input: &DocInput<'_>,
+    input: &FileInput<'_>,
     inputs: &Inputs,
 ) -> anyhow::Result<RenderedDocument> {
-    let DocInput {
+    let FileInput {
         file_id,
         entry,
         capture,
@@ -105,16 +111,19 @@ pub fn render_doc(
         .collect();
 
     let nothing = Value::Null;
-    let file = FileFacts::of(source_id, file_id, entry, native.unwrap_or(&nothing));
-    let mut body = match native {
-        Ok(native) => doc::convert(native, &image_paths),
-        Err(_) => doc::DocBody::default(),
+    let file = FileFacts::of(source_id, file_id, entry, native.unwrap_or(&nothing))?;
+    let mut body = match (native, file.kind) {
+        (Ok(native), Rendered::Doc) => doc::convert(native, &image_paths),
+        (Ok(native), Rendered::Sheet) => sheet::convert(native),
+        (Err(_), _) => doc::DocBody::default(),
     };
     if native.is_err() {
-        body.blocks.push(Block {
-            md: "*The text of this Doc is not in the mirror.*".to_string(),
+        body.blocks.push(Block::Raw {
+            md: format!(
+                "*The text of this {} is not in the mirror.*",
+                file.kind.noun()
+            ),
             text: String::new(),
-            kind: BlockKind::Plain,
         });
     }
     let threads = comments::threads(source_id, comment_rows, file.me.as_ref());
@@ -129,7 +138,7 @@ pub fn render_doc(
     let text = body
         .blocks
         .iter()
-        .map(|b| b.text.as_str())
+        .map(Block::text)
         .filter(|t| !t.is_empty())
         .collect::<Vec<_>>()
         .join("\n");
@@ -188,10 +197,6 @@ pub fn render_doc(
     Ok(doc)
 }
 
-/// The body with each thread after the block it was made on. A thread
-/// on a list item waits for the end of its list, so the list stays one
-/// list; threads placed nowhere go at the end, under a heading of their
-/// own.
 /// Where each thread's first comment falls among the document's comments
 /// in the order [`interleave`] lays them out: by the block each follows,
 /// then those tied to no text.
@@ -207,6 +212,8 @@ fn first_comment_indexes(threads: &[Thread], placed: &[Option<usize>]) -> Vec<i6
     first
 }
 
+/// The body with each thread after the block it was made on; threads
+/// placed nowhere go at the end, under a heading of their own.
 fn interleave(blocks: &[Block], threads: &[Thread], placed: &[Option<usize>]) -> Vec<Section> {
     let mut after: BTreeMap<usize, Vec<&Thread>> = BTreeMap::new();
     let mut unplaced: Vec<&Thread> = Vec::new();
@@ -221,16 +228,12 @@ fn interleave(blocks: &[Block], threads: &[Thread], placed: &[Option<usize>]) ->
     let mut start = 0;
     for i in 0..blocks.len() {
         pending.extend(after.remove(&i).unwrap_or_default());
-        let list_goes_on = blocks[i].kind == BlockKind::ListItem
-            && blocks
-                .get(i + 1)
-                .is_some_and(|b| b.kind == BlockKind::ListItem);
-        if pending.is_empty() || list_goes_on {
+        if pending.is_empty() {
             continue;
         }
         out.push(Section::unkeyed(format!(
             "{}\n\n",
-            doc::join_blocks(&blocks[start..=i])
+            markdown(&blocks[start..=i])
         )));
         for t in pending.drain(..) {
             out.extend(comments::sections(t));
@@ -240,7 +243,7 @@ fn interleave(blocks: &[Block], threads: &[Thread], placed: &[Option<usize>]) ->
     if start < blocks.len() {
         out.push(Section::unkeyed(format!(
             "{}\n",
-            doc::join_blocks(&blocks[start..])
+            markdown(&blocks[start..])
         )));
     }
     if !unplaced.is_empty() {
@@ -254,7 +257,58 @@ fn interleave(blocks: &[Block], threads: &[Thread], placed: &[Option<usize>]) ->
     out
 }
 
-/// The node one Doc is, what it is filed under, and where its rows sit.
+/// What a file that renders is: a Doc or a Sheet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rendered {
+    Doc,
+    Sheet,
+}
+
+impl Rendered {
+    /// `None` for a kind of file that does not render: a deck.
+    pub fn of(kind: FileKind) -> Option<Self> {
+        match kind {
+            FileKind::Document => Some(Rendered::Doc),
+            FileKind::Spreadsheet => Some(Rendered::Sheet),
+            FileKind::Presentation => None,
+        }
+    }
+
+    pub fn of_mime(mime: Option<&str>) -> Option<Self> {
+        mime.and_then(kind_of_mime).and_then(Rendered::of)
+    }
+
+    fn noun(self) -> &'static str {
+        match self {
+            Rendered::Doc => "Doc",
+            Rendered::Sheet => "Sheet",
+        }
+    }
+
+    fn kind(self) -> Kind {
+        match self {
+            Rendered::Doc => crate::kinds::GOOGLE_DOC,
+            Rendered::Sheet => crate::kinds::GOOGLE_SHEET,
+        }
+    }
+
+    fn comment_kind(self) -> Kind {
+        match self {
+            Rendered::Doc => crate::kinds::GOOGLE_DOC_COMMENT,
+            Rendered::Sheet => crate::kinds::GOOGLE_SHEET_COMMENT,
+        }
+    }
+
+    /// Where the native JSON names the file's title.
+    fn title_pointer(self) -> &'static str {
+        match self {
+            Rendered::Doc => "/title",
+            Rendered::Sheet => "/properties/title",
+        }
+    }
+}
+
+/// The node one file is, what it is filed under, and where its rows sit.
 struct FileTree {
     /// The node the file's own row is.
     file: DataNodeRow,
@@ -263,9 +317,10 @@ struct FileTree {
     inside: Lineage,
 }
 
-/// What the rows and the head of one Doc share.
+/// What the rows and the head of one file share.
 struct FileFacts {
     source_id: String,
+    kind: Rendered,
     file_id: String,
     id: datalib_id::Identity,
     title: String,
@@ -282,8 +337,12 @@ struct FileFacts {
 }
 
 impl FileFacts {
-    fn of(source_id: &str, file_id: &str, entry: &Value, native: &Value) -> Self {
+    fn of(source_id: &str, file_id: &str, entry: &Value, native: &Value) -> anyhow::Result<Self> {
         let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+        let mime = entry.get("mimeType").and_then(Value::as_str);
+        let Some(kind) = Rendered::of_mime(mime) else {
+            anyhow::bail!("{file_id} is a {mime:?}, which does not render");
+        };
         let me = crate::store::account_of(entry).map(|a| a.handle);
         let owner = entry.get("owners").and_then(|o| o.get(0)).and_then(|o| {
             let name = s(o, "displayName")?;
@@ -293,12 +352,18 @@ impl FileFacts {
                 .and_then(Handle::email);
             Some((name, handle))
         });
-        Self {
+        Ok(Self {
             source_id: source_id.to_string(),
+            kind,
             file_id: file_id.to_string(),
             id: ids::file(source_id, file_id),
             title: s(entry, "name")
-                .or_else(|| s(native, "title"))
+                .or_else(|| {
+                    native
+                        .pointer(kind.title_pointer())
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
                 .unwrap_or_else(|| "(untitled)".to_string()),
             url: s(entry, "webViewLink"),
             created: s(entry, "createdTime"),
@@ -306,7 +371,7 @@ impl FileFacts {
             owner,
             parents: tree::parents(entry),
             me,
-        }
+        })
     }
 
     /// The file under its folders.
@@ -314,7 +379,7 @@ impl FileFacts {
         let md = &self.id.uuid;
         let parents = places.parents_of(&self.file_id, &self.parents, inputs);
         let (filings, at) = places.tree(&self.source_id, md, &parents, inputs);
-        let file = DataNodeRow::new(md, &self.source_id, crate::kinds::GOOGLE_DOC)
+        let file = DataNodeRow::new(md, &self.source_id, self.kind.kind())
             .named(Some(self.title.clone()))
             .upstream(self.id.entity_kind, self.id.natural_key.clone(), None)
             .under(&at);
@@ -330,20 +395,16 @@ impl FileFacts {
     /// replies sit in it.
     fn thread_node(&self, t: &Thread, in_file: &Lineage) -> DataNodeRow {
         let first = &t.messages[0].id;
-        DataNodeRow::new(
-            &first.uuid,
-            &self.source_id,
-            crate::kinds::GOOGLE_DOC_COMMENT,
-        )
-        .named(
-            t.quote
-                .as_deref()
-                .and_then(first_line_name)
-                .or_else(|| first_line_name(&t.messages[0].text))
-                .unwrap_or_else(|| "(empty thread)".to_string()),
-        )
-        .upstream(first.entity_kind, first.natural_key.clone(), None)
-        .under(in_file)
+        DataNodeRow::new(&first.uuid, &self.source_id, self.kind.comment_kind())
+            .named(
+                t.quote
+                    .as_deref()
+                    .and_then(first_line_name)
+                    .or_else(|| first_line_name(&t.messages[0].text))
+                    .unwrap_or_else(|| "(empty thread)".to_string()),
+            )
+            .upstream(first.entity_kind, first.natural_key.clone(), None)
+            .under(in_file)
     }
 
     fn front(&self) -> Front {
@@ -427,7 +488,7 @@ fn comment_rows_of(
                 0 => DatalibNode::builder().node(thread),
                 _ => DatalibNode::builder()
                     .uuid(m.id.uuid.clone())
-                    .kind(crate::kinds::GOOGLE_DOC_COMMENT)
+                    .kind(file.kind.comment_kind())
                     .upstream_id(Some(m.id.natural_key.clone()))
                     .upstream_entity_kind(Some(m.id.entity_kind.to_string()))
                     .lineage(in_thread),
@@ -451,17 +512,12 @@ fn comment_rows_of(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use datalib_etl_doc_common::Inline;
     use datalib_etl_render::section::join;
     use serde_json::json;
 
-    fn blocks(spec: &[(&str, BlockKind)]) -> Vec<Block> {
-        spec.iter()
-            .map(|(t, kind)| Block {
-                md: t.to_string(),
-                text: t.to_string(),
-                kind: *kind,
-            })
-            .collect()
+    fn para(text: &str) -> Block {
+        Block::Para(vec![Inline::plain(text)])
     }
 
     fn thread(source: &str, key: &str, quote: &str) -> Thread {
@@ -481,12 +537,14 @@ mod tests {
     /// not cut in two.
     #[test]
     fn a_thread_on_a_list_item_follows_the_whole_list() {
-        let b = blocks(&[
-            ("Away team:", BlockKind::Plain),
-            ("- Riker", BlockKind::ListItem),
-            ("- Worf", BlockKind::ListItem),
-            ("Energize.", BlockKind::Plain),
-        ]);
+        let b = vec![
+            para("Away team:"),
+            Block::List {
+                ordered: false,
+                items: vec![vec![para("Riker")], vec![para("Worf")]],
+            },
+            para("Energize."),
+        ];
         let t = vec![thread("src", "f#1", "Riker")];
         let placed = comments::place(&t, &b);
         let md = join(&interleave(&b, &t, &placed));
@@ -497,10 +555,7 @@ mod tests {
     /// The TNG Doc's three threads each numbered their first comment 0.
     #[test]
     fn comments_are_numbered_in_the_order_the_page_shows_them() {
-        let b = blocks(&[
-            ("Captain's log.", BlockKind::Plain),
-            ("Engage.", BlockKind::Plain),
-        ]);
+        let b = vec![para("Captain's log."), para("Engage.")];
         let t = vec![
             thread("src", "f#1", "not in the text"),
             thread("src", "f#2", "Engage."),
@@ -515,7 +570,7 @@ mod tests {
 
     #[test]
     fn a_thread_placed_nowhere_goes_at_the_end() {
-        let b = blocks(&[("Captain's log.", BlockKind::Plain)]);
+        let b = vec![para("Captain's log.")];
         let t = vec![thread("src", "f#1", "not in the text")];
         let placed = comments::place(&t, &b);
         let md = join(&interleave(&b, &t, &placed));

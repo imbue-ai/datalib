@@ -7,3 +7,6 @@ pub const SHARED_DRIVE: Kind = Kind::new("Shared Drive");
 
 pub const GOOGLE_DOC: Kind = Kind::new("Google Doc");
 pub const GOOGLE_DOC_COMMENT: Kind = Kind::new("Google Doc Comment");
+
+pub const GOOGLE_SHEET: Kind = Kind::new("Google Sheet");
+pub const GOOGLE_SHEET_COMMENT: Kind = Kind::new("Google Sheet Comment");

@@ -1,10 +1,10 @@
 //! What a render reads from the `google_drive` raw store at its pin.
 //! Every run reads each file's id, MIME type and parents (not its
-//! payload), which Docs have a capture, the account, and the folders,
-//! shared drives and file parents. The Docs it renders it reads a page at
-//! a time ([`load_page`]): their listing entries, newest captures, parts
-//! and comments, each by key. A Doc's native JSON and its images are read
-//! one file at a time, as it renders.
+//! payload), which files have a capture, the account, and the folders,
+//! shared drives and file parents. The Docs and Sheets it renders it reads
+//! a page at a time ([`load_page`]): their listing entries, newest
+//! captures, parts and comments, each by key. A file's native JSON and its
+//! images are read one file at a time, as it renders.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read as _;
@@ -23,10 +23,12 @@ use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Seve
 use serde_json::Value;
 use sqlx::Row as _;
 
+use crate::render::Rendered;
 use crate::tree::{places_of, Folder, Places};
 use datalib_sql::{sql, sql_id, Sql};
 
 pub const DOC_MIME: &str = "application/vnd.google-apps.document";
+pub const SHEET_MIME: &str = "application/vnd.google-apps.spreadsheet";
 
 /// Every table a file's document reads by its key; the forward scan
 /// diffs each. Every key in them is the file id, or starts with it and
@@ -42,34 +44,34 @@ pub struct Capture {
 }
 
 /// The table name in the scope of the one problem row about files that
-/// are not Docs (`unrendered_files:all`). No raw table has this name.
-pub const NOT_DOCS: &str = "unrendered_files";
+/// do not render (`unrendered_files:all`). No raw table has this name.
+pub const UNRENDERED: &str = "unrendered_files";
 
 #[derive(Debug, Default)]
 pub struct Listing {
-    /// The Docs to render that have a capture, in id order.
-    pub docs: Vec<String>,
-    /// Every other file this run looked at: a Sheet, a deck, a listing
-    /// entry with no payload, a Doc not captured yet. None of them is a
+    /// The Docs and Sheets to render that have a capture, in id order.
+    pub documents: Vec<String>,
+    /// Every other file this run looked at: a deck, a listing entry with
+    /// no payload, a Doc or Sheet not captured yet. None of them is a
     /// document.
     pub others: Vec<String>,
-    /// How many files of each kind the store lists that no page shows, in
+    /// How many files of each kind the store lists that do not render, in
     /// scope or not, by the last word of the MIME type.
-    pub not_docs: BTreeMap<String, usize>,
+    pub unrendered: BTreeMap<String, usize>,
     /// Every file id the store has a `files` row for, in scope or not.
     pub listed: HashSet<String>,
-    /// The files to render; `None` renders every Doc.
+    /// The files to render; `None` renders every Doc and Sheet.
     pub render: Option<HashSet<String>>,
     pub places: Places,
-    /// Every Doc that renders, in scope or not, with the parents its
-    /// listing entry names: what the folders a Doc is in are worked out
-    /// from.
-    pub rendered_docs: BTreeMap<String, Vec<String>>,
+    /// Every Doc and Sheet that renders, in scope or not, with the
+    /// parents its listing entry names: what the folders a file is in are
+    /// worked out from.
+    pub all_documents: BTreeMap<String, Vec<String>>,
 }
 
-/// What a page of Docs reads, by file id.
+/// What a page of Docs and Sheets reads, by file id.
 #[derive(Debug, Default)]
-pub struct DocPage {
+pub struct FilePage {
     pub entries: HashMap<String, Value>,
     pub captures: HashMap<String, Capture>,
     /// Each file's comments, as `(raw key, payload)`.
@@ -77,27 +79,30 @@ pub struct DocPage {
 }
 
 impl Listing {
-    /// The one row saying what is stored and not searchable: every Sheet and
-    /// deck of a Drive would otherwise be one row each.
-    pub fn not_docs_row(&self, source_id: &str, render_version: u32) -> Option<ProblemRow> {
-        if self.not_docs.is_empty() {
+    /// The one row saying what is stored and not searchable: every deck
+    /// of a Drive would otherwise be one row each.
+    pub fn unrendered_row(&self, source_id: &str, render_version: u32) -> Option<ProblemRow> {
+        if self.unrendered.is_empty() {
             return None;
         }
         let kinds: Vec<String> = self
-            .not_docs
+            .unrendered
             .iter()
             .map(|(k, n)| format!("{n} {k}"))
             .collect();
         Some(ProblemRow::new(
             source_id,
             Stage::Render,
-            Scope::Entity(&format!("{NOT_DOCS}:all")),
+            Scope::Entity(&format!("{UNRENDERED}:all")),
             None,
             Outcome::Dropped,
             Problem::explained(
                 Reason::DeliberateLoss,
                 None,
-                &format!("Not Google Docs, so not searchable: {}", kinds.join(", ")),
+                &format!(
+                    "Not Google Docs or Sheets, so not searchable: {}",
+                    kinds.join(", ")
+                ),
             )
             .severity(Severity::Info),
             Some(render_version),
@@ -176,30 +181,30 @@ pub async fn load(db: &RawDb, range: RawRange<'_>) -> Result<Listing> {
         let mime: Option<String> = row.try_get("mime")?;
         let parents: Option<String> = row.try_get("parents")?;
         out.listed.insert(id.clone());
-        let is_doc = mime.as_deref() == Some(DOC_MIME);
-        if is_doc && captured.contains(&id) {
+        let renders = Rendered::of_mime(mime.as_deref()).is_some();
+        if renders && captured.contains(&id) {
             let parents = parents
                 .and_then(|p| serde_json::from_str::<Vec<Value>>(&p).ok())
                 .unwrap_or_default()
                 .into_iter()
                 .filter_map(|p| p.as_str().map(str::to_string))
                 .collect();
-            out.rendered_docs.insert(id.clone(), parents);
+            out.all_documents.insert(id.clone(), parents);
         }
-        if !is_doc && mime.as_deref() != Some(FOLDER_MIME) {
+        if !renders && mime.as_deref() != Some(FOLDER_MIME) {
             let kind = mime
                 .as_deref()
                 .unwrap_or("unknown")
                 .rsplit('.')
                 .next()
                 .unwrap_or("unknown");
-            *out.not_docs.entry(kind.to_string()).or_default() += 1;
+            *out.unrendered.entry(kind.to_string()).or_default() += 1;
         }
         if !out.renders(&id) {
             continue;
         }
-        if is_doc && captured.contains(&id) {
-            out.docs.push(id);
+        if renders && captured.contains(&id) {
+            out.documents.push(id);
         } else {
             out.others.push(id);
         }
@@ -258,13 +263,13 @@ pub async fn account(db: &RawDb) -> Result<Option<Account>> {
 /// Each of `files`' listing entry, newest capture with its parts, and
 /// comments, read by key: every key in those tables starts with the file
 /// id, or the capture id, and `#`.
-pub async fn load_page(db: &RawDb, files: &[String]) -> Result<DocPage> {
-    let mut out = DocPage {
+pub async fn load_page(db: &RawDb, files: &[String]) -> Result<FilePage> {
+    let mut out = FilePage {
         entries: dr::load_payloads_with_id_in(db.pool(), FILES, files)
             .await?
             .into_iter()
             .collect(),
-        ..DocPage::default()
+        ..FilePage::default()
     };
     let mut newest: HashMap<String, (i64, String)> = HashMap::new();
     for row in sql!(
@@ -325,7 +330,7 @@ pub async fn load_page(db: &RawDb, files: &[String]) -> Result<DocPage> {
 }
 
 /// Every folder, shared drive and file's parents, read whole: one rename
-/// moves every Doc under it.
+/// moves every file under it.
 async fn places(db: &RawDb) -> Result<Places> {
     let mut out = Places::default();
     for (table, sql) in [
@@ -372,7 +377,7 @@ async fn places(db: &RawDb) -> Result<Places> {
 
 /// One capture's native JSON, unpacked, or what keeps it from being
 /// read. The outer error is a failed read of the store; the inner one is
-/// a problem to put on the Doc's document (its blob missing or
+/// a problem to put on the file's document (its blob missing or
 /// unreadable).
 pub async fn native(
     db: &RawDb,

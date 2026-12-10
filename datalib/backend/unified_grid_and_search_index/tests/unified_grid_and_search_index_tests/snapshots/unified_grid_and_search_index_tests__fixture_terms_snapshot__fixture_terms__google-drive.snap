@@ -51,6 +51,13 @@ expression: source.render()
   from: email:laforge@enterprise.starfleet
   title: Engineering notes
   author: Geordi La Forge
+00000000-0000-8947-9ca8-1a7d7d56b53b  Google Sheet
+  from: email:guinan@enterprise.starfleet
+  title: Ten Forward stores
+  author: Guinan
+0b75b509-d680-83a4-ab30-fa8e2a327ca5  Google Sheet Comment
+  from: google:name/Guinan
+  author: Guinan
 00000000-0000-8b20-b75b-bda55d97b662  Google Doc
   from: email:riker@enterprise.starfleet
   title: Duty roster

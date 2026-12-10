@@ -1,11 +1,11 @@
-//! Where a Doc sits: in the folders above it, each a place, top first,
+//! Where a file sits: in the folders above it, each a place, top first,
 //! from My Drive or a shared drive down. A file can have several
 //! parents, and a shortcut puts it in one more; it sits in the first of
 //! its own, in the order the download sorted them, else in its first
 //! shortcut's, and is filed under the others.
 //!
-//! Every folder and shared drive a rendered Doc is in, at any depth, is
-//! emitted once ([`Places::containers`]); a Doc's document carries its own
+//! Every folder and shared drive a rendered file is in, at any depth, is
+//! emitted once ([`Places::containers`]); a file's document carries its own
 //! node alone and points at them.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -83,7 +83,7 @@ pub struct Places {
     pub file_parents: HashMap<String, Vec<String>>,
 }
 
-/// One container above a Doc.
+/// One container above a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Place<'a> {
     Folder { id: &'a str, name: Option<&'a str> },
@@ -129,7 +129,7 @@ impl Places {
 
     /// The containers from the top down to folder `id`, each lookup
     /// declared as a read, one that found nothing too, so a folder that
-    /// arrives later renders the Doc again.
+    /// arrives later renders the file again.
     /// An id the store holds neither as a folder nor as a drive is a
     /// folder with no name, at the top.
     fn chain<'a>(&'a self, id: &'a str, inputs: &Inputs) -> Vec<Place<'a>> {
@@ -180,7 +180,7 @@ impl Places {
             .collect()
     }
 
-    /// The filings of one Doc under every parent but the first, and where
+    /// The filings of one file under every parent but the first, and where
     /// its own row sits. The folders themselves are [`Self::containers`]'s.
     pub fn tree(
         &self,
@@ -202,10 +202,10 @@ impl Places {
         (filings, file)
     }
 
-    /// Every folder and shared drive a rendered Doc is in, at any depth,
-    /// each once: `docs` are every rendered Doc and the parents its
-    /// captured entry names. A folder with no Doc under it is none of the
-    /// source's, as one deleted upstream that still holds a kept Doc is.
+    /// Every folder and shared drive a rendered file is in, at any depth,
+    /// each once: `docs` are every rendered file and the parents its
+    /// captured entry names. A folder with no file under it is none of the
+    /// source's, as one deleted upstream that still holds a kept file is.
     pub fn containers(
         &self,
         source_id: &str,
@@ -260,7 +260,7 @@ mod tests {
         v
     }
 
-    /// The containers of one rendered Doc in `parents`.
+    /// The containers of one rendered file in `parents`.
     fn listed(p: &Places, parents: &[&str]) -> Vec<DataNodeRow> {
         let docs = BTreeMap::from([(
             "doc".to_string(),
@@ -269,7 +269,7 @@ mod tests {
         p.containers("src", &docs)
     }
 
-    /// The download listed no folders, so a Doc sat in a nameless folder
+    /// The download listed no folders, so a file sat in a nameless folder
     /// of one level. It sits under its whole chain now, named, top first,
     /// and is filed under its second parent; each folder above either is
     /// listed once.
@@ -351,8 +351,8 @@ mod tests {
         );
     }
 
-    /// The folders two Docs share are listed once, and a folder no
-    /// rendered Doc is in, at any depth, is not listed.
+    /// The folders two files share are listed once, and a folder no
+    /// rendered file is in, at any depth, is not listed.
     #[test]
     fn each_folder_a_doc_is_in_is_listed_once() {
         let docs = BTreeMap::from([
@@ -407,7 +407,7 @@ mod tests {
     }
 
     /// A file's `files` row is rewritten only when it is captured again,
-    /// and a move does not call for that, so a moved Doc stayed in its
+    /// and a move does not call for that, so a moved file stayed in its
     /// old folder. The newest listing's parents win.
     #[test]
     fn a_moved_file_sits_where_the_newest_listing_puts_it() {
@@ -426,9 +426,9 @@ mod tests {
         );
     }
 
-    /// A Doc shared with the account sits in no folder it can see; the
+    /// A file shared with the account sits in no folder it can see; the
     /// shortcut a person made to it in My Drive is where they find it. A
-    /// Doc with folders of its own sits in the first of those, and is
+    /// file with folders of its own sits in the first of those, and is
     /// filed under each shortcut's folder too, each folder once.
     #[test]
     fn a_shortcut_puts_its_file_in_the_shortcuts_folder() {
