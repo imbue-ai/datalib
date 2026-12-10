@@ -22,13 +22,16 @@ Google Chat "Senior Staff"  00000000-0000-82f5-9a07-7e4db469f8e5 [document] [pla
 Google Chat "Deleted User, Jean-Luc Picard"  00000000-0000-843c-9287-1bd388089c4f [document] [place]
   Google Chat Message  0b758679-ac7b-81c4-a3f3-3eb8424ffc00
   Google Chat Message  0b75867a-96db-87eb-8387-0f4a2ed550ce
-Google Chat "Beverly Crusher, Deanna Troi, Jean-Luc Picard"  00000000-0000-89a0-ae1c-b8cb35351b3d [document] [place]
+Google Chat "Beverly Crusher, Deanna Troi, Guinan, Jean-Luc Picard"  00000000-0000-89a0-ae1c-b8cb35351b3d [document] [place]
   Google Chat Message  0b757d76-8b7b-812e-be0a-654bcbdec0be
   Google Chat Message  0b757d78-603b-8920-ad1a-bc373e701b4b
   Google Chat Message  0b757d7e-c8db-8915-805e-d3018e3e4c66
+  Google Chat Message  0b757d81-87fb-895c-b004-e252f8a80ac3
 People "People"  00000000-0000-8c64-b269-1581b42d2139 [place]
+  Contact "Deleted User"  00000000-0000-804a-aace-e4cd87b313aa [document]
   Contact "Beverly Crusher"  00000000-0000-80ed-b25f-9646d30a64aa [document]
   Contact "William Riker"  00000000-0000-8174-be6c-e3b78d03e425 [document]
+  Contact "Guinan"  00000000-0000-8233-b150-331a074edff7 [document]
   Contact "Jean-Luc Picard"  00000000-0000-8379-9522-10170d5c81ea [document]
   Contact "Data"  00000000-0000-8402-ba8d-608b2a79dc99 [document]
   Contact "Geordi La Forge"  00000000-0000-8632-83c4-6c881b83c515 [document]
