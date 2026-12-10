@@ -1,0 +1,718 @@
+"""Turn the story into the files each of Elizabeth's sources reads, the
+shapes a real export or app leaves: her letters as a Google Takeout
+`.mbox`, her address book as vCards with each face, her calendar as an
+`.ics`, her texts with Jane as a Messages `chat.db`, her photographs as a
+Photos library, her family's WhatsApp as the spec `whatsapp-make-fixture`
+encrypts, her walks as the spec `datalib-step synthesize garmin`
+answers, and a Markdown note on how every picture in them was made. `build_library.py` runs `write_all`; the source each lands in
+is named in README.md.
+
+    make_inputs.py <out_dir>
+"""
+
+from __future__ import annotations
+
+import base64
+import email.utils
+import hashlib
+import json
+import re
+import sys
+import textwrap
+import uuid
+from datetime import UTC, datetime, timedelta
+from email.message import EmailMessage
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).parents[2] / "tests" / "fixtures"))
+# The fixture generators this library shares with the TNG corpus.
+import make_apple_messages_db
+import make_apple_photos_library
+from pictures import FACE_MODEL, SCENE_MODEL, plan, read_made
+from scenes import write_novel
+from story import Beat, Person, Story, load
+
+UNIX = datetime(1970, 1, 1, tzinfo=UTC)
+APPLE = datetime(2001, 1, 1, tzinfo=UTC)
+
+# Every id this library mints says it is made up: a uuid from this
+# namespace and the thing's own name.
+NAMESPACE = uuid.UUID("1813a000-0128-4d00-8000-000000001813")
+
+
+def made_uuid(*parts: str) -> str:
+    return str(uuid.uuid5(NAMESPACE, "/".join(parts))).upper()
+
+
+def ms(at: datetime) -> int:
+    return int((at - UNIX) / timedelta(milliseconds=1))
+
+
+def jid(p: Person) -> str:
+    assert p.tel, p.id
+    return p.tel.lstrip("+") + "@s.whatsapp.net"
+
+
+def address(p: Person) -> str:
+    return email.utils.formataddr((p.name, p.first_email))
+
+
+# ── Letters: a Google Takeout mbox ──────────────────────────────────
+
+
+def gmail_id(text: str) -> str:
+    return str(int(hashlib.blake2b(text.encode(), digest_size=7).hexdigest(), 16))
+
+
+def write_mbox(story: Story, out: Path) -> None:
+    me = story.people[story.me]
+    threads: dict[str, list[str]] = {}
+    parts = []
+    for b in story.of_kind("email"):
+        sender = story.people[b.need("from")]
+        msg = EmailMessage()
+        thread = b.get("thread", re.sub(r"^((Re|Fw): )+", "", b.need("subject")))
+        thread_id = gmail_id(thread)
+        mid = (
+            f"<{b.get('id', f'{b.file}-{b.index}')}@{sender.first_email.split('@')[1]}>"
+        )
+        sent = sender.id == me.id
+        labels = ["Sent"] if sent else ["Inbox"]
+        labels += b.get("labels", [])
+        msg["X-GM-THRID"] = thread_id
+        msg["X-Gmail-Labels"] = ",".join(labels)
+        msg["Delivered-To"] = me.first_email
+        msg["Message-Id"] = mid
+        earlier = threads.setdefault(thread_id, [])
+        if earlier:
+            msg["In-Reply-To"] = earlier[-1]
+            msg["References"] = " ".join(earlier)
+        earlier.append(mid)
+        msg["From"] = address(sender)
+        msg["To"] = ", ".join(address(story.people[p]) for p in b.need("to"))
+        if b.get("cc"):
+            msg["Cc"] = ", ".join(address(story.people[p]) for p in b.get("cc"))
+        msg["Subject"] = b.need("subject")
+        msg["Date"] = email.utils.format_datetime(b.at)
+        msg.set_content(textwrap.dedent(b.need("body")).strip() + "\n")
+        if b.get("image"):
+            img = story.image(b.get("image"), b.where)
+            msg.add_attachment(
+                img.file.read_bytes(),
+                maintype="image",
+                subtype="jpeg",
+                filename=b.get("image_name", f"{img.id}.jpg"),
+            )
+        envelope = b.at.strftime("%a %b %d %H:%M:%S +0000 %Y")
+        text = msg.as_string()
+        # mboxrd: a body line that starts "From " is quoted.
+        body = "\n".join(
+            (">" + line if line.startswith("From ") else line)
+            for line in text.splitlines()
+        )
+        # Takeout's envelope names the message's own Gmail id, which the
+        # ingest keys each message by.
+        parts.append(f"From {gmail_id(mid)}@xxx {envelope}\n{body}\n")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("\n".join(parts))
+
+
+# ── The address book: vCards with each face ─────────────────────────
+
+
+def vcard_text(p: Person, photo: bytes | None) -> str:
+    def fold(line: str) -> str:
+        return "\r\n ".join(line[i : i + 74] for i in range(0, len(line), 74))
+
+    lines = [
+        "BEGIN:VCARD",
+        "VERSION:3.0",
+        f"UID:pp-{p.id}",
+        f"N:{p.family};{p.given};;;",
+        f"FN:{p.name}",
+    ]
+    for i, e in enumerate(p.emails):
+        lines.append(f"EMAIL;TYPE=HOME{',PREF' if i == 0 else ''}:{e}")
+    if p.tel:
+        lines.append(f"TEL;TYPE=CELL:{p.tel}")
+    if p.org:
+        lines.append(f"ORG:{p.org}")
+    if p.title:
+        lines.append(f"TITLE:{p.title}")
+    if p.note:
+        lines.append("NOTE:" + p.note.replace("\n", "\\n").replace(",", "\\,"))
+    if photo:
+        lines.append(
+            fold("PHOTO;ENCODING=B;TYPE=JPEG:" + base64.b64encode(photo).decode())
+        )
+    lines.append("END:VCARD")
+    return "\r\n".join(lines) + "\r\n"
+
+
+def write_vcards(story: Story, out: Path) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    cards = []
+    for p in story.people.values():
+        if not p.in_address_book:
+            continue
+        avatar = story.images.get(f"avatar_{p.id}")
+        photo = avatar.file.read_bytes() if avatar and avatar.file.exists() else None
+        cards.append(vcard_text(p, photo))
+    (out / "Elizabeth.vcf").write_text("".join(cards))
+
+
+# ── The calendar ────────────────────────────────────────────────────
+
+
+def ics_escape(s: str) -> str:
+    return (
+        textwrap.dedent(s)
+        .strip()
+        .replace("\\", "\\\\")
+        .replace(";", "\\;")
+        .replace(",", "\\,")
+        .replace("\n", "\\n")
+    )
+
+
+def ics_fold(line: str) -> str:
+    out, cur = [], ""
+    for ch in line:
+        if len((cur + ch).encode()) > 74:
+            out.append(cur)
+            cur = " " + ch
+        else:
+            cur += ch
+    return "\r\n".join(out + [cur])
+
+
+def write_ics(story: Story, out: Path) -> None:
+    def stamp(at: datetime) -> str:
+        return at.strftime("%Y%m%dT%H%M%SZ")
+
+    me = story.people[story.me]
+    lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//Datalib examples//Pride and Prejudice//EN",
+        "CALSCALE:GREGORIAN",
+        "X-WR-CALNAME:Elizabeth",
+    ]
+    for b in story.of_kind("event"):
+        end = b.get("end")
+        end = end.astimezone(UTC) if end else b.at + timedelta(hours=2)
+        lines += [
+            "BEGIN:VEVENT",
+            f"UID:{b.get('id', made_uuid('event', b.need('title')))}@longbourn.example",
+            f"DTSTAMP:{stamp(b.at - timedelta(days=b.get('planned_days_before', 7)))}",
+            f"SUMMARY:{ics_escape(b.need('title'))}",
+            f"DTSTART:{stamp(b.at)}",
+            f"DTEND:{stamp(end)}",
+        ]
+        place = story.spot(b)
+        if place:
+            lines.append(f"LOCATION:{ics_escape(place.name)}")
+            lines.append(f"GEO:{place.lat:.6f};{place.lon:.6f}")
+        if b.get("notes"):
+            lines.append(f"DESCRIPTION:{ics_escape(b.get('notes'))}")
+        organizer = story.people[b.get("organizer", me.id)]
+        lines.append(f"ORGANIZER;CN={organizer.name}:mailto:{organizer.first_email}")
+        for pid in b.get("attendees", []):
+            p = story.people[pid]
+            lines.append(
+                f"ATTENDEE;CN={p.name};PARTSTAT=ACCEPTED:mailto:{p.first_email}"
+            )
+        lines.append("END:VEVENT")
+    lines.append("END:VCALENDAR")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("\r\n".join(ics_fold(line) for line in lines) + "\r\n")
+
+
+# ── Texts with Jane: a Messages chat.db ─────────────────────────────
+
+
+def write_chat_db(story: Story, out: Path) -> None:
+    beats = story.of_kind("imessage")
+    chats = [c for c in story.chats.values() if c.source == "imessage"]
+    me = story.people[story.me]
+    others = sorted(
+        {pid for c in chats for pid in c.members if pid != me.id},
+        key=lambda pid: story.people[pid].tel or "",
+    )
+    handle_of = {pid: i + 1 for i, pid in enumerate(others)}
+    chat_of = {c.id: i + 1 for i, c in enumerate(chats)}
+    t0 = beats[0].at if beats else story.now
+    guid: dict[int, str] = {}
+    messages = []
+    for rowid, b in enumerate(beats, start=1):
+        sender = b.need("from")
+        chat = story.chats[b.need("chat")]
+        guid[rowid] = made_uuid("imessage", str(rowid))
+        from_me = sender == me.id
+        messages.append(
+            (
+                rowid,
+                chat_of[chat.id],
+                0 if from_me else handle_of[sender],
+                1 if from_me else 0,
+                int((b.at - t0) / timedelta(minutes=1)),
+                None,
+                textwrap.dedent(b.need("text")).strip(),
+                None,
+                None,
+                None,
+            )
+        )
+    content = make_apple_messages_db.ChatDb(
+        account=f"E:{me.first_email}",
+        t0=int((t0 - APPLE) / timedelta(microseconds=1)) * 1000,
+        handles=[(handle_of[pid], story.people[pid].tel) for pid in others],
+        chats=[
+            (
+                chat_of[c.id],
+                f"iMessage;-;{story.people[c.members[1]].tel}"
+                if len(c.members) == 2
+                else f"iMessage;+;chat{made_uuid('chat', c.id)[:12]}",
+                story.people[c.members[1]].tel
+                if len(c.members) == 2
+                else f"chat{made_uuid('chat', c.id)[:12]}",
+                c.name if len(c.members) > 2 else None,
+                45 if len(c.members) == 2 else 43,
+            )
+            for c in chats
+        ],
+        chat_handles=[
+            (chat_of[c.id], handle_of[pid])
+            for c in chats
+            for pid in c.members
+            if pid != me.id
+        ],
+        guid=guid,
+        messages=messages,
+    )
+    out.parent.mkdir(parents=True, exist_ok=True)
+    make_apple_messages_db.main(str(out), content)
+
+
+# ── Photographs: a Photos library ───────────────────────────────────
+
+
+def write_photos(story: Story, bundle: Path) -> None:
+    beats = story.of_kind("photo")
+    people = sorted({pid for b in beats for pid in b.get("people", [])})
+    person_pk = {pid: 81 + i for i, pid in enumerate(people)}
+    albums_named = sorted({b.get("album") for b in beats if b.get("album")})
+    album_pk = {name: 60 + i for i, name in enumerate(albums_named)}
+    assets, captions, faces, album_assets, pictures = [], [], [], [], {}
+    for pk, b in enumerate(beats, start=1):
+        img = story.image(b.need("image"), b.where)
+        place = story.spot(b)
+        asset_uuid = made_uuid("photo", img.id)
+        assets.append(
+            (
+                pk,
+                asset_uuid,
+                1 if b.get("favorite") else 0,
+                img.width,
+                img.height,
+                (b.at - APPLE).total_seconds(),
+                place.lat if place else -180.0,
+                place.lon if place else -180.0,
+                f"IMG_{1811 + pk:04d}.jpeg",
+                b.need("title"),
+            )
+        )
+        if b.get("caption"):
+            captions.append((200 + pk, pk, textwrap.dedent(b.get("caption")).strip()))
+        for i, pid in enumerate(b.get("people", [])):
+            n = len(b.get("people"))
+            faces.append(
+                (
+                    1000 + pk * 10 + i,
+                    pk,
+                    person_pk[pid],
+                    (i + 1) / (n + 1),
+                    0.35,
+                    0.12,
+                    made_uuid("face", img.id, pid),
+                )
+            )
+        if b.get("album"):
+            album_assets.append((album_pk[b.get("album")], pk, 1024 * pk))
+        pictures[pk] = str(img.file)
+    lib = make_apple_photos_library.Library(
+        t0=(story.now - APPLE).total_seconds(),
+        assets=assets,
+        pictures=pictures,
+        default_zone=("GMT", 0),
+        captions=captions,
+        people=[
+            (
+                person_pk[pid],
+                story.people[pid].given,
+                story.people[pid].name,
+                made_uuid("person", pid),
+            )
+            for pid in people
+        ],
+        albums=[(50, made_uuid("album", "top"), 3999, None, None)]
+        + [(album_pk[n], made_uuid("album", n), 2, 50, n) for n in albums_named],
+        album_assets=album_assets,
+        faces=faces,
+        primary_keys=[
+            (1, "AdditionalAssetAttributes", 100 + len(assets)),
+            (3, "Asset", len(assets)),
+            (23, "DetectedFace", max((f[0] for f in faces), default=0)),
+            (32, "GenericAlbum", max(album_pk.values(), default=50)),
+        ],
+    )
+    make_apple_photos_library.main(str(bundle / "database" / "Photos.sqlite"), lib)
+
+
+# ── The family's WhatsApp: the spec whatsapp-make-fixture encrypts ──
+
+
+def location_message(story: Story, b: Beat) -> dict:
+    """A place sent in a chat (`share`), or, with `live_to`, a live
+    location that started there and stopped at `live_to`. WhatsApp keeps
+    no text with either."""
+    place = story.places[b.need("share")]
+    location = {
+        "latitude": place.lat,
+        "longitude": place.lon,
+        "place_name": place.name,
+    }
+    if b.get("live_to"):
+        end = story.places[b.get("live_to")]
+        location = {
+            "latitude": place.lat,
+            "longitude": place.lon,
+            "live_location_final_latitude": end.lat,
+            "live_location_final_longitude": end.lon,
+        }
+    if b.get("text") or b.get("image"):
+        raise SystemExit(f"{b.where}: a shared place carries no `text` or `image`")
+    return {
+        "message_type": 16 if b.get("live_to") else 5,
+        "text_data": None,
+        "location": location,
+    }
+
+
+def whatsapp_spec(story: Story) -> tuple[dict, dict[str, Path]]:
+    """The spec, and each media file's path under `Media/` with the
+    picture it is, which `whatsapp-make-fixture` writes as filler and
+    `build_library.py` then replaces."""
+    me = story.people[story.me]
+    chats = [c for c in story.chats.values() if c.source == "whatsapp"]
+    members = sorted({pid for c in chats for pid in c.members})
+    jid_rows = {pid: i + 1 for i, pid in enumerate(members)}
+    jids = [
+        {
+            "id": jid_rows[pid],
+            "raw_string": jid(story.people[pid]),
+            "user": jid(story.people[pid]).split("@")[0],
+            "server": "s.whatsapp.net",
+        }
+        for pid in members
+    ]
+    chat_rows = []
+    chat_id = {}
+    for i, c in enumerate(chats):
+        chat_id[c.id] = 100 + i
+        if len(c.members) > 2:
+            row = len(jids) + 1
+            group = f"{made_uuid('group', c.id)[:8].lower()}@g.us"
+            jids.append(
+                {
+                    "id": row,
+                    "raw_string": group,
+                    "user": group.split("@")[0],
+                    "server": "g.us",
+                }
+            )
+            chat_rows.append(
+                {"id": 100 + i, "jid_row_id": row, "subject": c.name, "group_type": 1}
+            )
+        else:
+            other = next(pid for pid in c.members if pid != me.id)
+            chat_rows.append(
+                {
+                    "id": 100 + i,
+                    "jid_row_id": jid_rows[other],
+                    "subject": None,
+                    "group_type": 0,
+                }
+            )
+    messages, media_files, pictures = [], [], {}
+    for n, b in enumerate(story.of_kind("whatsapp"), start=1):
+        sender = b.need("from")
+        m = {
+            "id": n,
+            "chat_row_id": chat_id[b.need("chat")],
+            "from_me": 1 if sender == me.id else 0,
+            "key_id": f"PP{n:05d}",
+            "sender_jid_row_id": jid_rows[sender],
+            "timestamp": ms(b.at),
+            "message_type": 0,
+            "text_data": textwrap.dedent(b.get("text", "")).strip() or None,
+        }
+        if b.get("share"):
+            m.update(location_message(story, b))
+        if b.get("image"):
+            img = story.image(b.get("image"), b.where)
+            rel = f"WhatsApp Images/{img.id}.jpg"
+            size = img.file.stat().st_size
+            m["message_type"] = 1
+            m["media"] = {
+                "mime_type": "image/jpeg",
+                "file_path": f"Media/{rel}",
+                "file_size": size,
+                "width": img.width,
+                "height": img.height,
+            }
+            media_files.append({"relative_path": rel, "size_bytes": size})
+            pictures[rel] = img.file
+        messages.append(m)
+    spec = {
+        "root_key_hex": "0" * 64,
+        "iv_hex": "0" * 32,
+        "backup_dir_name": "WhatsApp",
+        "self_jid": jid(me),
+        "jids": jids,
+        "jid_map": [],
+        "lid_display_names": [],
+        "chats": chat_rows,
+        "messages": messages,
+        "reactions": [],
+        "media_files": media_files,
+        "wa_contacts": [
+            {
+                "jid": jid(story.people[pid]),
+                "display_name": story.people[pid].name,
+                "given_name": story.people[pid].given,
+                "family_name": story.people[pid].family,
+                "wa_name": story.people[pid].whatsapp_name,
+            }
+            for pid in members
+            if pid != me.id
+        ],
+    }
+    return spec, pictures
+
+
+# ── Her walks: the spec the Garmin synthesizer answers ──────────────
+
+ACTIVITY_TYPES = {"walking": 9, "hiking": 3, "other": 4}
+
+
+def garmin_spec(story: Story) -> dict:
+    me = story.people[story.me]
+    walks = story.of_kind("walk")
+    days = story.of_kind("day")
+    first = min(b.at for b in walks + days)
+    activities = []
+    for n, b in enumerate(walks, start=1):
+        kind = b.get("type", "walking")
+        km = float(b.need("km"))
+        seconds = float(b.need("minutes")) * 60
+        aid = 18110000000 + n
+        listing = {
+            "activityId": aid,
+            "activityName": b.need("name"),
+            "startTimeLocal": b.at.strftime("%Y-%m-%d %H:%M:%S"),
+            "startTimeGMT": b.at.strftime("%Y-%m-%d %H:%M:%S"),
+            "activityType": {"typeId": ACTIVITY_TYPES[kind], "typeKey": kind},
+            "distance": km * 1000,
+            "duration": seconds,
+            "averageHR": float(b.need("avg_hr")),
+            "maxHR": float(b.need("max_hr")),
+            "calories": round(seconds / 60 * 4.2),
+            "deviceId": 1813012801,
+        }
+        if b.get("description"):
+            listing["description"] = textwrap.dedent(b.get("description")).strip()
+        place = story.spot(b)
+        if place:
+            listing["startLatitude"] = place.lat
+            listing["startLongitude"] = place.lon
+            listing["locationName"] = place.name
+        activities.append(
+            {
+                "listing": listing,
+                "detail": {
+                    "activityId": aid,
+                    "activityName": b.need("name"),
+                    "summaryDTO": {
+                        "distance": km * 1000,
+                        "duration": seconds,
+                        "averageHR": float(b.need("avg_hr")),
+                    },
+                    "activityTypeDTO": {"typeKey": kind},
+                },
+                "no_file": True,
+            }
+        )
+    daily: dict[str, dict] = {"daily_summary": {}}
+    for b in days:
+        d = b.at.strftime("%Y-%m-%d")
+        daily["daily_summary"][d] = {
+            "userProfileId": 1813,
+            "calendarDate": d,
+            "totalSteps": b.need("steps"),
+            "restingHeartRate": b.get("resting_hr", 62),
+            "maxHeartRate": b.get("max_hr", 120),
+            "averageStressLevel": b.get("stress", 25),
+        }
+    return {
+        "since": first.strftime("%Y-%m-%d"),
+        "today": story.now.strftime("%Y-%m-%d"),
+        "social_profile": {
+            "id": 1813,
+            "profileId": 1813,
+            "garminGUID": made_uuid("garmin", me.id).lower(),
+            "displayName": "elizabeth.bennet",
+            "fullName": me.name,
+            "userName": "lizzybennet",
+            "location": "Longbourn, Hertfordshire",
+            "primaryActivity": "walking",
+            "favoriteActivityTypes": ["walking", "hiking"],
+        },
+        "user_settings": {"id": 1813, "userData": {"measurementSystem": "metric"}},
+        "devices": [
+            {
+                "deviceId": 1813012801,
+                "productDisplayName": "Pocket pedometer",
+                "displayName": "Pocket pedometer",
+                "serialNumber": "LB-1811",
+                "primary": True,
+            }
+        ],
+        "daily": daily,
+        "activities": activities,
+    }
+
+
+def write_all(story: Story, out: Path) -> dict[str, Path]:
+    """Every source's files under `out`, by the source they are for."""
+    paths = {
+        "letters": out / "letters" / "Elizabeth.mbox",
+        "address_book": out / "address_book",
+        "calendar": out / "calendar" / "Elizabeth.ics",
+        "texts": out / "texts" / "chat.db",
+        "photos": out / "photos" / "Elizabeth.photoslibrary",
+        "whatsapp": out / "whatsapp.json",
+        "walks": out / "garmin.json",
+        "pictures": out / "pictures" / NOTE_TITLE,
+        "novel": out / "novel" / "Pride and Prejudice",
+    }
+    write_mbox(story, paths["letters"])
+    write_vcards(story, paths["address_book"])
+    write_ics(story, paths["calendar"])
+    write_chat_db(story, paths["texts"])
+    write_photos(story, paths["photos"])
+    spec, pictures = whatsapp_spec(story)
+    paths["whatsapp"].write_text(json.dumps(spec, indent=1, ensure_ascii=False))
+    (out / "whatsapp_pictures.json").write_text(
+        json.dumps({rel: str(p) for rel, p in pictures.items()}, indent=1)
+    )
+    paths["walks"].write_text(
+        json.dumps(garmin_spec(story), indent=1, ensure_ascii=False)
+    )
+    write_pictures_note(story, paths["pictures"])
+    write_novel(story, paths["novel"])
+    return paths
+
+
+NOTE_TITLE = "How the pictures were made"
+
+
+def picture_caption(story: Story, image_id: str) -> tuple[str, str]:
+    """A picture's heading in the note, and where in the library it is."""
+    if image_id.startswith("avatar_"):
+        person = story.people[image_id.removeprefix("avatar_")]
+        return (
+            person.name,
+            f"{person.name}'s face in the address book, and in every picture {person.name} is in.",
+        )
+    b = next(b for b in story.beats if b.get("image") == image_id)
+    day = f"{b.at.day} {b.at:%B %Y}"
+    if b.kind == "photo":
+        return b.need("title"), f"In Elizabeth's photographs, {day}."
+    sender = story.people[b.need("from")].name
+    if b.kind == "email":
+        return b.need("image_name").removesuffix(
+            ".jpg"
+        ), f"Attached to a letter from {sender}, {day}."
+    return f"From {sender}, {day}", f"Sent by {sender} on WhatsApp, {day}."
+
+
+def write_pictures_note(story: Story, out: Path) -> None:
+    """`<out>/<NOTE_TITLE>.md`, every picture beside it under `pictures/`:
+    each face and scene with the whole prompt it is drawn from, and the
+    model and seed once `make_images.py` has drawn it."""
+    wanted, made = plan(story), read_made()
+    (out / "pictures").mkdir(parents=True)
+    lines = [
+        f"# {NOTE_TITLE}",
+        "",
+        textwrap.fill(
+            "No picture in this library is a photograph. Each was drawn by a machine from "
+            "the words under it: every face first, from what Jane Austen says of the person, "
+            f"by {FACE_MODEL}; then every scene by {SCENE_MODEL}, given the faces of the "
+            "people in it, so a person looks the same in every picture.",
+            78,
+        ),
+    ]
+
+    def section(image_id: str) -> list[str]:
+        title, where = picture_caption(story, image_id)
+        w = wanted[image_id]
+        (out / "pictures" / f"{image_id}.jpg").write_bytes(
+            story.images[image_id].file.read_bytes()
+        )
+        if made.get(image_id) == w:
+            drawn = f"Drawn by {w['model']}, seed {w['seed']}"
+            if w.get("faces"):
+                names = [
+                    story.people[f.removeprefix("avatar_")].name for f in w["faces"]
+                ]
+                drawn += f", from the faces of {', '.join(names)}"
+            drawn += "."
+        else:
+            drawn = f"Not drawn yet: the picture is a placeholder until `make_images.py` draws it with {w['model']}."
+        return [
+            "",
+            f"### {title}",
+            "",
+            f"![{title}](pictures/{image_id}.jpg)",
+            "",
+            where,
+            drawn,
+            "",
+            *[f"> {line}".rstrip() for line in w["prompt"].splitlines()],
+        ]
+
+    lines += ["", "## Faces"]
+    for image_id in wanted:
+        if image_id.startswith("avatar_"):
+            lines += section(image_id)
+    lines += ["", "## Scenes"]
+    for image_id in wanted:
+        if not image_id.startswith("avatar_"):
+            lines += section(image_id)
+    (out / f"{NOTE_TITLE}.md").write_text("\n".join(lines) + "\n")
+
+
+def _beat_count(story: Story) -> str:
+    counts: dict[str, int] = {}
+    for b in story.beats:
+        counts[b.kind] = counts.get(b.kind, 0) + 1
+    return ", ".join(f"{n} {k}" for k, n in sorted(counts.items()))
+
+
+if __name__ == "__main__":
+    s = load()
+    write_all(s, Path(sys.argv[1]))
+    print(f"wrote {_beat_count(s)}", file=sys.stderr)

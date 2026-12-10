@@ -14,8 +14,8 @@ file per model, is a migration (§"Meaning").
 
 | file | tables | written by |
 |---|---|---|
-| the grid index's file, `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite` (plain SQLite, WAL) | `search_documents`, `search_sections`, `search_fts`, `search_state`, `search_sources` (`store.rs`) | the `unified_grid_and_search_index` step's keyword pass |
-| the inference cache, `unified_grid_and_search_index/search_index/inference_cache.sqlite` | `vectors`, `vector_file` (`cache.rs`, `vector_file.rs`); `search_chunked`, `search_chunks` (`chunked.rs`); `search_images` (`images.rs`) | each source's `embed` and `embed_images`, one at a time under the `embedder` lock; the index step's sweep, which never runs beside one |
+| the grid index's file, `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite` (plain SQLite, WAL) | `search_documents`, `search_nodes`, `search_sections`, `search_fts`, `search_state`, `search_sources` (`store.rs`) | the `unified_grid_and_search_index` step's keyword pass |
+| the inference cache, `unified_grid_and_search_index/search_index/inference_cache.sqlite` | `vectors`, `vector_file` (`cache.rs`, `vector_file.rs`); `search_chunked`, `search_cut_nodes`, `search_chunks` (`chunked.rs`); `search_images` (`images.rs`) | each source's `embed` and `embed_images`, one at a time under the `embedder` lock; the index step's sweep, which never runs beside one |
 | a vectors file per model beside it, `search_index/vectors.<model>.<generation>.f16` | the vectors themselves, no tables (`vector_file.rs`) | the inference cache's writers, in the same transactions |
 
 **The keyword tables sit beside `datalib_nodes`** so that one query can narrow
@@ -46,11 +46,57 @@ the generation. A new index starts the generation at a random number,
 so tables emptied and made again never count up to the number a reader
 last saw.
 
+**A keyword pass reads what moved since the last one.** `search_sources`
+keeps, per source, the render store commit its last finished pass read,
+that commit's tree and the text version it drew with. The next pass
+reads the render store's diff since that commit
+(`IndexedMarkdownStore::index_keys_since`) and looks only at the
+documents it names: a document whose row, rows, filings, layout or
+pieces changed. It reads every document's key instead when there is no
+commit to diff from (the first pass, a new text version, a cut-short
+pass), or when a place that documents sit under was renamed or moved,
+since that moves the `In:` line of every document below it and the
+render store keeps no index to find them by. The tree names the commit
+again after a compaction folds the store's history, as the grid
+index's cursor does.
+
 **Rows are named by uuid**, the message's `datalib_nodes.uuid`, not by the
 grid's integer row id. A row removed and written again (a source reset,
 then rendered anew) gets a new row id, and the keyword tables are
 rewritten only when a document's text changes, so a row id stored here
 would then name the wrong row.
+
+## Nodes
+
+**A document is filed node by node.** A node is a message of a
+conversation, or the part of a document before its first message
+(`IndexDoc::nodes`). A node starts at a section that has a `lead` (the
+author line a message is drawn with) and a uuid of its own, holds words,
+and is not named by an earlier node or by the document; every section
+before the first such one is the document's own node, named by its
+`document_uuid`, and a section that starts no node stays with the node
+before it. A document with no sections is one empty node.
+
+**Each node has a hash** (`IndexNode::hash`): the blake3 of everything
+that makes up its keyword rows and its chunks' prompts, which is its
+sections' uuids, leads and text, the document's title and head, whether
+the node opens the document, and whether another node of the document
+has words. When a document's text changes, the keyword index and the
+cache compare each node's hash with the one they filed, and write only
+the nodes whose hash moved and drop the nodes the document no longer
+has. A message appended to a thread of a thousand writes one node's rows
+in each, as one appended to a thread of ten does
+(`tests/cost.rs`). What still grows with the thread is reading the
+hashes held, one small row per node.
+
+**Cut node by node, a document gives exactly the prompts it gave cut
+whole** (`a_document_cut_by_node_prompts_as_it_did_whole`). A chunk never
+crosses a message, so a message's chunks are the same either way; the
+two things a chunk's prompt knew about the whole document are carried
+on the node: whether its text opens the document, which decides whether
+the chunk is shown the document's head, and whether another node has
+words, which decides whether a chunk that is only the head is dropped
+(`chunk::Frame`).
 
 **`search_chunked` looks like `search_documents`, and is kept apart from
 it on purpose.** Each has one row per document, with its source, text
@@ -75,7 +121,8 @@ read the second from the first:
    not.** If the cache read the keyword index's rows, a keyword index
    rebuilt from nothing would make every source cut every document
    again.
-3. **A chunk names its document by `doc_id`**, a row in its own file.
+3. **A chunk names its node by `node_id`**, a row of `search_cut_nodes`
+   in its own file, which names its document by `doc_id`.
 4. **Each text model has its own chunks.** A model counts the chunk
    budget in its own tokens and frames its own prompts, so the hashes
    one model's chunks are filed under name none of another's vectors.
@@ -92,7 +139,9 @@ postings and no stored copy of the text. `bm25()` works on it;
 `snippet()` and `highlight()` do not, and nothing uses them.
 `tests/fts_facts.rs` holds each fact on the SQLite we link. One FTS row is
 one section (a message, or a piece of a page), title weighted twice the
-body. The title is on a document's first section: the `title` its
+body. A section is filed under its node (`search_nodes`), as its
+`part`, so a node's rows are dropped and written without touching
+another's. The title is on a document's first section: the `title` its
 renderer put in `node_renders.front` where it wrote one (a name it cut, whole), else its
 row's name (`text::title`).
 
@@ -143,9 +192,9 @@ is part of every chunk's prompt. So does a page whose facts change: each
 of a page's chunks opens with them (`text.rs`), `Source:` first, then an
 `In:` line for where the page sits and one for each place it is filed
 under, both read off its render store's tree, then what its front
-matter says (`Kind:`, `Author:`, …). The search index draws a page's text
-again only when the page's own row changes, so a folder renamed above a
-page reaches its `In:` line when the page itself next changes.
+matter says (`Kind:`, `Author:`, …). A folder renamed above a page
+reaches its `In:` line on the next keyword pass
+(`a_document_that_moves_is_put_again`).
 
 **A picture is embedded as an image, by the node it is of.** A
 source's `embed_images` step reads the pictures the grid index lists
@@ -188,10 +237,10 @@ index, never throws embedding work away.
 **A cache in another shape is emptied; one a newer line wrote is
 refused.** Opening the cache as its writer (`InferenceCache::open`)
 drops every table when the tables `_datalib_meta` records are not this
-build's, and makes them again. Three shapes it moves instead, one after
+build's, and makes them again. Four shapes it moves instead, one after
 the other, the open (and the `unified_grid_and_search_index` step's
 `--prepare`, which says so on its progress line) doing each in one
-transaction; a reader refuses either until then:
+transaction; a reader refuses any of them until then:
 
 1. **Before the vectors file**, the `vectors` table held each model's
    32-bit vector. Every row is read in key order, written to
@@ -208,6 +257,13 @@ transaction; a reader refuses either until then:
    (`cache::key_by_model`).
 3. **No `search_images` table.** The table and its index are made, and
    nothing else moves (`cache::add_images`).
+4. **Chunks filed by document, not by node.** `search_chunked` and
+   `search_chunks` are dropped and made in the shape that files each
+   chunk under its node; the vectors, the vectors files and the
+   pictures stay (`cache::cut_by_node`). Each source's next `embed` cuts
+   every document again, which costs the tokenizer's time, and finds
+   every vector it needs already cached under its prompt's hash, since
+   the prompts are the same: no chunk is embedded again.
 
 A cache whose `datalib_version` is a
 newer `major.minor` than this build's is refused before that, with the

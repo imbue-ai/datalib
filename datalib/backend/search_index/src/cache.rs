@@ -100,7 +100,21 @@ pub fn shape() -> Shape {
 /// model ([`add_images`]).
 pub(crate) fn before_images() -> Shape {
     Shape {
-        indexes: Some(datalib_store_meta::schema_hash(crate::chunked::DDL)),
+        indexes: Some(datalib_store_meta::schema_hash(
+            crate::chunked::DDL_BEFORE_NODES,
+        )),
+        ..shape()
+    }
+}
+
+/// The shape of a cache whose chunks are filed by their place in the
+/// whole document, not by node ([`cut_by_node`]).
+pub(crate) fn before_nodes() -> Shape {
+    let filed = crate::chunked::DDL_BEFORE_NODES
+        .iter()
+        .chain(&crate::images::DDL);
+    Shape {
+        indexes: Some(datalib_store_meta::schema_hash(filed.copied())),
         ..shape()
     }
 }
@@ -464,7 +478,7 @@ async fn key_chunks(conn: &mut SqliteConnection) -> Result<()> {
     ] {
         sql.query().execute(&mut *conn).await?;
     }
-    for stmt in crate::chunked::DDL {
+    for stmt in crate::chunked::DDL_BEFORE_NODES {
         // Audited: one of `chunked.rs`'s constants.
         Sql::dynamic(sql_id!("search_index.cache.create_chunks_by_model"), stmt)
             .query()
@@ -494,8 +508,8 @@ async fn key_chunks(conn: &mut SqliteConnection) -> Result<()> {
 }
 
 /// When the cache at `path` is in the shape from before images, makes
-/// the image table beside its chunks and records this build's shape, so
-/// [`crate::file::keep_in_shape`] finds nothing to drop. Returns whether
+/// the image table beside its chunks and records the shape
+/// [`cut_by_node`] moves next. Returns whether
 /// it moved the cache.
 pub(crate) async fn add_images(pool: &SqlitePool) -> Result<bool> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -512,9 +526,53 @@ pub(crate) async fn add_images(pool: &SqlitePool) -> Result<bool> {
             .execute(&mut *tx)
             .await?;
     }
-    datalib_store_meta::write_in(&mut tx, StoreKind::InferenceCache, &shape()).await?;
+    datalib_store_meta::write_in(&mut tx, StoreKind::InferenceCache, &before_nodes()).await?;
     tx.commit().await.context("commit the image table")?;
     tracing::info!("made the inference cache's image table beside its chunks");
+    Ok(true)
+}
+
+/// When the cache's chunks are filed by their place in the whole
+/// document ([`before_nodes`]), drops the chunk tables and makes them
+/// again by node, recording this build's shape, in one transaction. The
+/// vectors and the filed pictures stay: each `embed` cuts its documents
+/// again, and the prompts it cuts are the ones it cut before, so it
+/// embeds nothing. Returns whether it moved the cache.
+pub(crate) async fn cut_by_node(pool: &SqlitePool) -> Result<bool> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let meta = datalib_store_meta::read_in(&mut tx).await?;
+    if !meta.is_some_and(|m| m.shape() == before_nodes()) {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    for sql in [
+        sql!(
+            "search_index.cache.drop_chunks_before_nodes",
+            "DROP TABLE IF EXISTS search_chunks"
+        ),
+        sql!(
+            "search_index.cache.drop_chunked_by_source_before_nodes",
+            "DROP INDEX IF EXISTS search_chunked_by_source"
+        ),
+        sql!(
+            "search_index.cache.drop_chunked_before_nodes",
+            "DROP TABLE IF EXISTS search_chunked"
+        ),
+    ] {
+        sql.query().execute(&mut *tx).await?;
+    }
+    for stmt in crate::chunked::DDL {
+        // Audited: one of `chunked.rs`'s constants.
+        Sql::dynamic(sql_id!("search_index.cache.create_chunks_by_node"), stmt)
+            .query()
+            .execute(&mut *tx)
+            .await?;
+    }
+    datalib_store_meta::write_in(&mut tx, StoreKind::InferenceCache, &shape()).await?;
+    tx.commit()
+        .await
+        .context("commit the chunk tables by node")?;
+    tracing::info!("made the inference cache's chunk tables by node; every embed cuts again");
     Ok(true)
 }
 
@@ -659,6 +717,7 @@ impl InferenceCache {
             convert(&pool, path).await?;
             key_by_model(&pool, path).await?;
             add_images(&pool).await?;
+            cut_by_node(&pool).await?;
             crate::file::keep_in_shape(
                 &pool,
                 path,
@@ -837,7 +896,8 @@ impl InferenceCache {
                LEFT JOIN (SELECT c.hash, d.source_id, \
                                  MIN(d.doc_id * 4294967296 + c.seq) AS k \
                             FROM search_chunks c \
-                            JOIN search_chunked d ON d.doc_id = c.doc_id \
+                            JOIN search_cut_nodes n ON n.node_id = c.node_id \
+                            JOIN search_chunked d ON d.doc_id = n.doc_id \
                            WHERE d.model = ?1 \
                            GROUP BY c.hash) f ON f.hash = v.hash \
               WHERE v.model = ?1 AND v.slot IS NOT NULL \

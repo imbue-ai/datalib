@@ -3737,6 +3737,7 @@ mod shape_tests {
     fn read_at_c1() -> datalib_search_index::ReadAt {
         datalib_search_index::ReadAt {
             commit: "c1".into(),
+            tree: None,
             text_version: datalib_search_index::text::INDEX_TEXT_VERSION,
         }
     }

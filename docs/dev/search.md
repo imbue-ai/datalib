@@ -51,9 +51,11 @@ the `unified_grid_and_search_index` step alone:
   retired, and is never given again: 1 was the row's own uuid, which
   `rows` holds, and 5 a name the row showed (its channel, its account),
   which the nodes above the row now hold.
-- `search_fts`, `search_sections`, `search_documents`: the keyword index.
-  One row per *piece* of a document, a message or a stretch of a page; the
-  postings and where each piece falls, never the text.
+- `search_fts`, `search_sections`, `search_nodes`, `search_documents`: the
+  keyword index. One row per *piece* of a document, a message or a
+  stretch of a page, filed under its node (a message, or the document's
+  own part before its first message); the postings and which node each
+  piece is in, never the text.
 - `node_filings`, `contact_records` and the rest of what the grid
   shows.
 

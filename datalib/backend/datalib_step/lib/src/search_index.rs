@@ -6,7 +6,7 @@
 //! opens the tokenizer only when a document needs cutting, and the model
 //! only when a chunk needs a vector.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -16,12 +16,12 @@ use anyhow::{anyhow, bail, Context, Result};
 use datalib_embedder::{Device, Embedder};
 use datalib_etl::progress::{Progress, RunBar};
 use datalib_etl::stop::StopFlag;
-use datalib_etl_render::indexed_markdown::{self, IndexedMarkdownStore};
+use datalib_etl_render::indexed_markdown::{self, IndexKeys, IndexedMarkdownStore};
 use datalib_runtime::layout;
 #[cfg(test)]
 use datalib_search_index::text::{self, Piece, INDEX_TEXT_VERSION};
 use datalib_search_index::{
-    ChunkedDoc, FiledChunk, Index, IndexDoc, IndexKey, InferenceCache, ReadAt,
+    ChunkedDoc, FiledChunk, Index, IndexDoc, IndexKey, InferenceCache, OwedChunk, ReadAt,
 };
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -156,14 +156,19 @@ pub(crate) async fn update_keywords(
     out
 }
 
-/// Where a pass over `store` reads: its commit, and the text version
-/// every document is drawn with. `None` with no store to read.
-fn read_at(store: Option<&IndexedMarkdownStore>) -> Option<ReadAt> {
-    let pin = store?.pin()?;
-    Some(ReadAt {
-        commit: pin.commit().to_string(),
+/// Where a pass over `store` reads: its commit and that commit's tree,
+/// and the text version every document is drawn with. `None` with no
+/// store to read.
+fn read_at(store: Option<&IndexedMarkdownStore>) -> Result<Option<ReadAt>> {
+    let Some((store, pin)) = store.and_then(|s| Some((s, s.pin()?))) else {
+        return Ok(None);
+    };
+    let commit = pin.commit().to_string();
+    Ok(Some(ReadAt {
+        tree: Some(store.tree_of(&commit)?),
+        commit,
         text_version: datalib_search_index::text::INDEX_TEXT_VERSION,
-    })
+    }))
 }
 
 async fn keyword_pass(
@@ -174,23 +179,50 @@ async fn keyword_pass(
     stop: &StopFlag,
 ) -> Result<Done> {
     let mut done = Done::default();
-    let reading = read_at(store.as_deref());
-    if reading.is_some() && index.read_at(group).await? == reading {
-        return Ok(done);
-    }
-    let keys = match &store {
-        None => BTreeMap::new(),
+    let reading = match &store {
+        None => None,
         Some(store) => {
             let store = Arc::clone(store);
-            tokio::task::spawn_blocking(move || store.index_keys())
+            tokio::task::spawn_blocking(move || read_at(Some(&store)))
                 .await
                 .context("render store read panicked")??
+        }
+    };
+    let last = index.read_at(group).await?;
+    if reading.is_some() && last == reading {
+        return Ok(done);
+    }
+    // From the commit the last finished pass read, when it drew the text
+    // as this build does: only the documents the diff since names.
+    let since = last.filter(|at| at.text_version == datalib_search_index::text::INDEX_TEXT_VERSION);
+    let IndexKeys { named, keys } = match &store {
+        None => IndexKeys {
+            named: None,
+            keys: BTreeMap::new(),
+        },
+        Some(store) => {
+            let store = Arc::clone(store);
+            tokio::task::spawn_blocking(move || {
+                store.index_keys_since(
+                    since
+                        .as_ref()
+                        .map(|at| (at.commit.as_str(), at.tree.as_deref())),
+                )
+            })
+            .await
+            .context("render store read panicked")??
         }
     };
     // The commit the last pass read is cleared first, so a pass cut short
     // is never taken for a finished one.
     index.set_read_at(group, None).await?;
-    let indexed = index.indexed(group).await?;
+    let indexed = match &named {
+        None => index.indexed(group).await?,
+        Some(named) => {
+            let named: Vec<String> = named.iter().cloned().collect();
+            index.indexed_in(group, &named).await?
+        }
+    };
     let mut current: BTreeMap<String, IndexKey> = BTreeMap::new();
     for (uuid, key) in keys {
         match key {
@@ -393,7 +425,12 @@ async fn cut_owed(
             .filter(|d| indexed.get(&d.document_uuid) == Some(&d.key))
             .collect();
         done.left_for_next_pass += batch.len() - in_indexed_rendering.len();
-        let cut = cut_batch(Arc::clone(&cutter), in_indexed_rendering).await?;
+        let uuids: Vec<String> = in_indexed_rendering
+            .iter()
+            .map(|d| d.document_uuid.clone())
+            .collect();
+        let filed = cache.cut_nodes(&model, &uuids).await?;
+        let cut = cut_batch(Arc::clone(&cutter), in_indexed_rendering, filed).await?;
         cache.file_chunks(&model, &cut).await?;
         done.cut += cut.len();
         bar.did(batch.len() as u64);
@@ -402,8 +439,14 @@ async fn cut_owed(
 }
 
 /// `docs` cut into chunks on every core, off the runtime, in the order
-/// given.
-async fn cut_batch(cutter: Arc<Cutter>, docs: Vec<IndexDoc>) -> Result<Vec<ChunkedDoc>> {
+/// given: of each, the nodes whose hash `filed` (`document_uuid → node
+/// uuid → hash`) does not hold.
+async fn cut_batch(
+    cutter: Arc<Cutter>,
+    docs: Vec<IndexDoc>,
+    filed: HashMap<String, HashMap<String, String>>,
+) -> Result<Vec<ChunkedDoc>> {
+    let none = HashMap::new();
     tokio::task::spawn_blocking(move || {
         let threads = std::thread::available_parallelism()
             .map_or(1, |n| n.get())
@@ -419,10 +462,10 @@ async fn cut_batch(cutter: Arc<Cutter>, docs: Vec<IndexDoc>) -> Result<Vec<Chunk
                             let Some(doc) = docs.get(i) else {
                                 return Ok::<_, anyhow::Error>(mine);
                             };
-                            let prompted = doc
-                                .prompted(&**cutter)
+                            let held = filed.get(&doc.document_uuid).unwrap_or(&none);
+                            let cut = ChunkedDoc::cut_changed(doc, held, &**cutter)
                                 .with_context(|| format!("cut document {}", doc.document_uuid))?;
-                            mine.push((i, ChunkedDoc::from_prompted(doc, &prompted)));
+                            mine.push((i, cut));
                         }
                     })
                 })
@@ -440,9 +483,9 @@ async fn cut_batch(cutter: Arc<Cutter>, docs: Vec<IndexDoc>) -> Result<Vec<Chunk
     .context("cutting panicked")?
 }
 
-/// Each owed hash once, under the first document that names it: `document_uuid
-/// → (the rendering it was cut from, its chunks to embed)`.
-type OwedByDoc = BTreeMap<String, (IndexKey, Vec<FiledChunk>)>;
+/// Each owed hash once, under the first document that names it:
+/// `document_uuid → its chunks to embed`, node by node.
+type OwedByDoc = BTreeMap<String, Vec<OwedChunk>>;
 
 /// Every chunk of `group` filed in the cache with no vector, embedded and
 /// cached. `open` is called only when one is owed here.
@@ -461,13 +504,12 @@ async fn embed_into<E: EmbedPrompt>(
     let model = datalib_search_index::model_key();
     let mut by_doc: OwedByDoc = BTreeMap::new();
     let mut queued = HashSet::new();
-    for (doc, cut_from, chunk) in cache.owed_chunks(&model, group).await? {
-        if queued.insert(chunk.hash.clone()) {
+    for owed in cache.owed_chunks(&model, group).await? {
+        if queued.insert(owed.chunk.hash.clone()) {
             by_doc
-                .entry(doc)
-                .or_insert_with(|| (cut_from, Vec::new()))
-                .1
-                .push(chunk);
+                .entry(owed.document_uuid.clone())
+                .or_default()
+                .push(owed);
         }
     }
     if queued.is_empty() {
@@ -588,8 +630,8 @@ async fn embed_on_modal(
     let driver = (on_modal.driver)()?;
     let expected: Duration = by_doc
         .values()
-        .flat_map(|(_, chunks)| chunks)
-        .map(|f| modal::expected_work(chunk_bytes(f)))
+        .flatten()
+        .map(|o| modal::expected_work(chunk_bytes(&o.chunk)))
         .sum();
     let mut slicer = modal::Slicer::new(expected, driver.options.sandboxes, driver.options.slicing);
     tracing::info!(
@@ -629,10 +671,10 @@ async fn embed_on_modal(
                     left_for_next_pass += 1;
                     continue;
                 };
-                for ((hash, prompt), chunk) in prompts.into_iter().zip(&filed.1) {
+                for ((hash, prompt), owed) in prompts.into_iter().zip(filed) {
                     prompt_bytes += prompt.len();
                     let mut lines = modal::request_line(&hash, &prompt);
-                    if let Some(slice) = slicer.push(chunk_bytes(chunk)) {
+                    if let Some(slice) = slicer.push(chunk_bytes(&owed.chunk)) {
                         lines.push_str(&modal::slice_end_line(&slice));
                     }
                     stdin
@@ -783,23 +825,34 @@ fn chunk_bytes(filed: &FiledChunk) -> usize {
 
 /// `(hash, prompt)` for each of `owed`'s chunks of `doc`, made from the
 /// spans filed for it with no tokenizer, or `None` when the document is
-/// no longer the rendering they were cut from: the next embed cuts it
-/// again.
-fn prompts_for(
-    doc: &IndexDoc,
-    (cut_from, owed): &(IndexKey, Vec<FiledChunk>),
-) -> Result<Option<Vec<(String, String)>>> {
-    if doc.key != *cut_from {
+/// no longer the rendering they were cut from, or a chunk's node is no
+/// longer what it was cut from: the next embed cuts it again.
+fn prompts_for(doc: &IndexDoc, owed: &[OwedChunk]) -> Result<Option<Vec<(String, String)>>> {
+    if owed.iter().any(|o| o.key != doc.key) {
         return Ok(None);
     }
-    let spans: Vec<_> = owed.iter().map(|f| f.chunk).collect();
-    let prompted = doc.prompts(&spans)?;
-    if prompted.iter().zip(owed).any(|(p, f)| p.hash != f.hash) {
-        return Ok(None);
+    let nodes: HashMap<&str, datalib_search_index::IndexNode> =
+        doc.nodes().into_iter().map(|n| (n.uuid, n)).collect();
+    let mut out = Vec::with_capacity(owed.len());
+    for run in owed.chunk_by(|a, b| a.chunk.node == b.chunk.node) {
+        let Some(node) = nodes.get(run[0].chunk.node.as_str()) else {
+            return Ok(None);
+        };
+        if node.hash() != run[0].node_hash {
+            return Ok(None);
+        }
+        let spans: Vec<_> = run.iter().map(|o| o.chunk.chunk).collect();
+        let prompted = node.prompts(&spans)?;
+        if prompted
+            .iter()
+            .zip(run)
+            .any(|(p, o)| p.hash != o.chunk.hash)
+        {
+            return Ok(None);
+        }
+        out.extend(prompted.into_iter().map(|p| (p.hash, p.prompt)));
     }
-    Ok(Some(
-        prompted.into_iter().map(|p| (p.hash, p.prompt)).collect(),
-    ))
+    Ok(Some(out))
 }
 
 /// Each prompt's vector, and how many had to be cut to fit the context.
@@ -1376,6 +1429,54 @@ mod tests {
         assert_eq!(indexed(root).await.keys().collect::<Vec<_>>(), ["d-tea"]);
     }
 
+    /// A pass after the first reads the keys of the documents the render
+    /// store's diff since names, not every document's: one changed thread
+    /// of many costs one key and one place lookup.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_later_pass_reads_only_the_documents_that_changed() {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        let docs: Vec<RenderedDocument> = (0..20)
+            .map(|i| rendered_doc(&format!("d{i}"), thread(&format!("Log entry {i}"))))
+            .collect();
+        commit(root, &docs, &[]);
+        update(root).await;
+        let index = Index::open(&layout::grid_index_db(root)).await.unwrap();
+        let last = index
+            .read_at(GROUP)
+            .await
+            .unwrap()
+            .expect("a finished pass");
+        index.close().await;
+
+        commit(
+            root,
+            &[rendered_doc("d7", thread("Log entry 7, amended"))],
+            &["d3".to_string()],
+        );
+        let store = IndexedMarkdownStore::open_for_reading(&render_root(root), None)
+            .unwrap()
+            .unwrap();
+        let since = store
+            .index_keys_since(Some((last.commit.as_str(), last.tree.as_deref())))
+            .unwrap();
+        store.close();
+        assert_eq!(
+            since.named,
+            Some(HashSet::from(["d7".to_string(), "d3".to_string()]))
+        );
+        assert_eq!(since.keys.keys().collect::<Vec<_>>(), ["d7"], "d3 is gone");
+        assert_eq!(
+            update(root).await,
+            Done {
+                put: 1,
+                removed: 1,
+                ..Done::default()
+            }
+        );
+        assert_eq!(indexed(root).await.len(), 19);
+    }
+
     /// A document's indexed text names the places it sits in, so a
     /// document moved into a folder, or whose folder is renamed, is put
     /// again though its rendering did not change.
@@ -1551,33 +1652,39 @@ mod tests {
             ),
         };
         let drawn = doc.prompted(&four_bytes_a_token).unwrap();
-        let filed = FiledChunk {
-            chunk: drawn[0].chunk,
-            hash: drawn[0].hash.clone(),
+        let node_hash = doc.nodes()[0].hash();
+        let owed = OwedChunk {
+            document_uuid: "d".into(),
+            key: IndexKey::drawn_now("h"),
+            node_hash: node_hash.clone(),
+            chunk: FiledChunk {
+                node: "d".into(),
+                chunk: drawn[0].chunk,
+                hash: drawn[0].hash.clone(),
+            },
         };
         assert_eq!(
-            prompts_for(&doc, &(IndexKey::drawn_now("h"), vec![filed.clone()])).unwrap(),
+            prompts_for(&doc, std::slice::from_ref(&owed)).unwrap(),
             Some(vec![(drawn[0].hash.clone(), drawn[0].prompt.clone())])
         );
-        assert_eq!(
-            prompts_for(
-                &doc,
-                &(
-                    IndexKey::drawn_now("another rendering"),
-                    vec![filed.clone()]
-                )
-            )
-            .unwrap(),
-            None
-        );
-        let misfiled = FiledChunk {
-            hash: "not-a-chunk-of-it".into(),
-            ..filed
+        let moved = OwedChunk {
+            key: IndexKey::drawn_now("another rendering"),
+            ..owed.clone()
         };
-        assert_eq!(
-            prompts_for(&doc, &(IndexKey::drawn_now("h"), vec![misfiled])).unwrap(),
-            None
-        );
+        assert_eq!(prompts_for(&doc, &[moved]).unwrap(), None);
+        let recut = OwedChunk {
+            node_hash: "another cut".into(),
+            ..owed.clone()
+        };
+        assert_eq!(prompts_for(&doc, &[recut]).unwrap(), None);
+        let misfiled = OwedChunk {
+            chunk: FiledChunk {
+                hash: "not-a-chunk-of-it".into(),
+                ..owed.chunk.clone()
+            },
+            ..owed
+        };
+        assert_eq!(prompts_for(&doc, &[misfiled]).unwrap(), None);
     }
 
     /// Chunks filed and owed a vector are embedded with no tokenizer: the

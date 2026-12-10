@@ -398,7 +398,7 @@ NOTE_NOT_UTF8 = (
     "5f31f72e-81b3-586c-8d7c-83ba9aa903d9"
     "|warning|fetch|entity|ingested_files:markdown/files:Sickbay/Medical log.md"
     "||text|coercion_failed"
-    "|not UTF-8 from byte 50: each byte that is not is stored as U+FFFD"
+    "|not UTF-8 from byte 132: each byte that is not is stored as U+FFFD"
 )
 EXPECTED_PROBLEMS = {
     "claude-api": [POISONED_PROBLEM, CLAUDE_ATTACHMENT_WITHOUT_BYTES],

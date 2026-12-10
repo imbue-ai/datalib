@@ -97,9 +97,14 @@ const NUMBERED: &[Numbered] = &[
         refers: &[],
     },
     Numbered {
+        table: "search_nodes",
+        own: "node_id",
+        refers: &[("doc_id", Id::SearchDocument)],
+    },
+    Numbered {
         table: "search_sections",
         own: "section_id",
-        refers: &[("doc_id", Id::SearchDocument)],
+        refers: &[("node_id", Id::SearchNode)],
     },
 ];
 
@@ -113,6 +118,8 @@ enum Id {
     Record,
     /// `search_documents.doc_id`, read as the document's uuid.
     SearchDocument,
+    /// `search_nodes.node_id`, read as its document's uuid and its own.
+    SearchNode,
 }
 
 /// The index at `db` as `{table: [row, …]}`, read as `plain::view` reads
@@ -169,6 +176,7 @@ struct Names {
     vals: BTreeMap<i64, Value>,
     records: BTreeMap<i64, Value>,
     search_documents: BTreeMap<i64, Value>,
+    search_nodes: BTreeMap<i64, Value>,
 }
 
 impl Names {
@@ -182,6 +190,20 @@ impl Names {
                 .filter_map(|r| Some((r[id].as_i64()?, what(r))))
                 .collect::<BTreeMap<i64, Value>>()
         };
+        let search_documents = by("search_documents", "doc_id", &|r| {
+            r["document_uuid"].clone()
+        });
+        let search_nodes = by("search_nodes", "node_id", &|r| {
+            let document = r["doc_id"]
+                .as_i64()
+                .and_then(|d| search_documents.get(&d))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            Value::String(format!(
+                "{document}/{}",
+                r["uuid"].as_str().unwrap_or_default()
+            ))
+        });
         Names {
             rows: by("rows", "row_id", &|r| r["uuid"].clone()),
             vals: by("vals", "val_id", &|r| r["value"].clone()),
@@ -192,9 +214,8 @@ impl Names {
                     r["contact_key"].as_str().unwrap_or_default()
                 ))
             }),
-            search_documents: by("search_documents", "doc_id", &|r| {
-                r["document_uuid"].clone()
-            }),
+            search_documents,
+            search_nodes,
         }
     }
 
@@ -213,6 +234,7 @@ impl Names {
                 Id::Val => &self.vals,
                 Id::Record => &self.records,
                 Id::SearchDocument => &self.search_documents,
+                Id::SearchNode => &self.search_nodes,
             };
             out.insert(
                 column.to_string(),

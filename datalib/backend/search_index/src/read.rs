@@ -2,7 +2,7 @@
 //! vector with the messages it covers. Read-only, from files a step may
 //! be writing; each read is one snapshot of each. A document's chunks
 //! count only when they were cut from the rendering the keyword index
-//! holds: their sections are numbered in it.
+//! holds: a chunk names its node, and the node's sections are in it.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -76,8 +76,8 @@ impl std::fmt::Debug for Held {
 pub struct HeldDoc {
     pub document_uuid: String,
     pub source_id: String,
-    /// Each section's message uuid, by `seq`.
-    pub sections: Vec<Option<String>>,
+    /// Each node's uuid with its sections' message uuids, in order.
+    pub nodes: Vec<NodeSections>,
     /// Its chunks that have a vector.
     pub chunks: Vec<HeldChunk>,
     /// The slot of each chunk's vector, by its place in `chunks`.
@@ -87,8 +87,13 @@ pub struct HeldDoc {
     missing: Vec<String>,
 }
 
+/// A node's uuid and each of its sections' message uuid, in order.
+pub type NodeSections = (String, Vec<Option<String>>);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeldChunk {
+    /// Its node's place in [`HeldDoc::nodes`].
+    pub node: u32,
     pub start: i64,
     pub end: i64,
     pub first_section: i64,
@@ -111,11 +116,27 @@ impl HeldDoc {
 
     fn sections_of(&self, chunk: usize) -> &[Option<String>] {
         let c = &self.chunks[chunk];
+        let Some((_, sections)) = self.nodes.get(c.node as usize) else {
+            return &[];
+        };
         let from = usize::try_from(c.first_section).unwrap_or(0);
         let to = usize::try_from(c.last_section + 1).unwrap_or(0);
-        self.sections
-            .get(from..to.min(self.sections.len()))
+        sections
+            .get(from..to.min(sections.len()))
             .unwrap_or_default()
+    }
+
+    /// The place in [`HeldDoc::nodes`] of node `uuid`, added with no
+    /// sections when the keyword index does not hold it.
+    fn node_at(&mut self, uuid: &str) -> Result<u32> {
+        let at = match self.nodes.iter().position(|(u, _)| u == uuid) {
+            Some(at) => at,
+            None => {
+                self.nodes.push((uuid.to_string(), Vec::new()));
+                self.nodes.len() - 1
+            }
+        };
+        Ok(u32::try_from(at)?)
     }
 }
 
@@ -651,7 +672,7 @@ impl Reader {
                 doc: HeldDoc {
                     document_uuid: row.document_uuid.clone(),
                     source_id: row.source_id.clone(),
-                    sections: sections_of.remove(&row.doc_id).unwrap_or_default(),
+                    nodes: sections_of.remove(&row.doc_id).unwrap_or_default(),
                     chunks: Vec::new(),
                     slots: Vec::new(),
                     key: row.key(),
@@ -699,24 +720,31 @@ impl Reader {
             .collect()
     }
 
-    /// Each of `docs`' sections' message uuids, by `seq`: for most of the
-    /// index (`whole`) read in one pass, for a few by key.
+    /// Each of `docs`' nodes with its sections' message uuids, nodes by
+    /// uuid and sections in order: for most of the index (`whole`) read in
+    /// one pass, for a few by key.
     async fn sections_of(
         &self,
         docs: &[&DocRow],
         whole: bool,
-    ) -> Result<HashMap<i64, Vec<Option<String>>>> {
+    ) -> Result<HashMap<i64, Vec<NodeSections>>> {
         let ids: HashSet<i64> = docs.iter().map(|r| r.doc_id).collect();
-        let mut out: HashMap<i64, Vec<Option<String>>> = HashMap::new();
-        let mut add = |rows: Vec<(i64, Option<String>)>| {
-            for (doc, uuid) in rows.into_iter().filter(|(doc, _)| ids.contains(doc)) {
-                out.entry(doc).or_default().push(uuid);
+        let mut out: HashMap<i64, Vec<NodeSections>> = HashMap::new();
+        let mut add = |rows: Vec<(i64, String, Option<String>)>| {
+            for (doc, node, uuid) in rows.into_iter().filter(|(doc, ..)| ids.contains(doc)) {
+                let nodes = out.entry(doc).or_default();
+                match nodes.last_mut() {
+                    Some((last, sections)) if *last == node => sections.push(uuid),
+                    _ => nodes.push((node, vec![uuid])),
+                }
             }
         };
         if whole {
             add(sql!(
                 "search_index.read.list_all_sections",
-                "SELECT doc_id, uuid FROM search_sections ORDER BY doc_id, seq"
+                "SELECT n.doc_id, n.uuid, s.uuid FROM search_nodes n \
+                   JOIN search_sections s ON s.node_id = n.node_id \
+                  ORDER BY n.doc_id, n.uuid, s.part"
             )
             .query_as()
             .fetch_all(&self.index)
@@ -727,8 +755,10 @@ impl Reader {
             for batch in ids.chunks(BATCH) {
                 add(sql!(
                     "search_index.read.list_sections_of_documents",
-                    "SELECT doc_id, uuid FROM search_sections \
-                      WHERE doc_id IN (SELECT value FROM json_each(?)) ORDER BY doc_id, seq"
+                    "SELECT n.doc_id, n.uuid, s.uuid FROM search_nodes n \
+                       JOIN search_sections s ON s.node_id = n.node_id \
+                      WHERE n.doc_id IN (SELECT value FROM json_each(?)) \
+                      ORDER BY n.doc_id, n.uuid, s.part"
                 )
                 .query_as()
                 .bind(serde_json::to_string(batch)?)
@@ -774,19 +804,20 @@ async fn held_images_in(
             .or_insert_with(|| HeldDoc {
                 document_uuid,
                 source_id,
-                sections: Vec::new(),
+                nodes: Vec::new(),
                 chunks: Vec::new(),
                 slots: Vec::new(),
                 key: IndexKey::default(),
                 missing: Vec::new(),
             });
-        let at = doc.sections.len() as i64;
-        doc.sections.push(Some(node_uuid));
+        let at = u32::try_from(doc.nodes.len())?;
+        doc.nodes.push((node_uuid.clone(), vec![Some(node_uuid)]));
         doc.chunks.push(HeldChunk {
+            node: at,
             start: 0,
             end: 0,
-            first_section: at,
-            last_section: at,
+            first_section: 0,
+            last_section: 0,
         });
         doc.slots.push(slot);
     }
@@ -818,13 +849,15 @@ impl Building {
     /// order; the others' hashes are what it waits for.
     fn finish(self, filed: Vec<crate::FiledChunk>) -> Result<HeldDoc> {
         let Building { mut doc, found } = self;
-        for (crate::FiledChunk { chunk, hash }, found) in filed.into_iter().zip(found) {
+        for (crate::FiledChunk { node, chunk, hash }, found) in filed.into_iter().zip(found) {
             match found {
                 Found::Not => doc.missing.push(hash),
                 Found::Zero => {}
                 Found::In(slot) => {
                     doc.slots.push(slot);
+                    let node = doc.node_at(&node)?;
                     doc.chunks.push(HeldChunk {
+                        node,
                         start: i64::try_from(chunk.start)?,
                         end: i64::try_from(chunk.end)?,
                         first_section: i64::try_from(chunk.first_section)?,
@@ -1031,7 +1064,8 @@ impl Reader {
              hit AS MATERIALIZED ( \
                  SELECT d.document_uuid, s.uuid, m.score \
                    FROM m JOIN search_sections s ON s.section_id = m.section_id \
-                   JOIN search_documents d ON d.doc_id = s.doc_id \
+                   JOIN search_nodes n ON n.node_id = s.node_id \
+                   JOIN search_documents d ON d.doc_id = n.doc_id \
                   WHERE NOT ? OR d.source_id IN (SELECT value FROM json_each(?))) \
              SELECT document_uuid, uuid, MAX(score) AS score FROM hit WHERE {KEEPS} \
               GROUP BY document_uuid ORDER BY score DESC, document_uuid LIMIT ?"
@@ -1086,7 +1120,7 @@ impl Reader {
                 )
                 .await?;
             let mut next: HashMap<i64, Page> = HashMap::new();
-            for (doc_id, document_uuid, seq, uuid, score) in rows {
+            for (doc_id, document_uuid, section, uuid, score) in rows {
                 let page = match pages.get(&doc_id) {
                     Some(held) if i > 0 => next.entry(doc_id).or_insert_with(|| held.clone()),
                     None if i == 0 => next.entry(doc_id).or_insert_with(|| Page {
@@ -1101,7 +1135,7 @@ impl Reader {
                 } else if let Some(b) = page.best.get_mut(i) {
                     *b = b.max(score);
                 }
-                page.holds.entry(seq).or_insert((uuid, 0)).1 |= 1u64 << i.min(63);
+                page.holds.entry(section).or_insert((uuid, 0)).1 |= 1u64 << i.min(63);
             }
             pages = next;
             if pages.is_empty() {
@@ -1114,8 +1148,12 @@ impl Reader {
                 let landing = p
                     .holds
                     .iter()
-                    .max_by_key(|(seq, (uuid, held))| {
-                        (held.count_ones(), uuid.is_some(), std::cmp::Reverse(**seq))
+                    .max_by_key(|(section, (uuid, held))| {
+                        (
+                            held.count_ones(),
+                            uuid.is_some(),
+                            std::cmp::Reverse(**section),
+                        )
                     })
                     .and_then(|(_, (uuid, _))| uuid.clone());
                 MessageHit {
@@ -1135,7 +1173,7 @@ impl Reader {
     }
 
     /// The pieces of pages holding `term` that `kept` keeps: `(doc_id,
-    /// document_uuid, seq, uuid, score)`, of `within` documents when given.
+    /// document_uuid, section_id, uuid, score)`, of `within` documents when given.
     async fn term_pieces(
         &self,
         term: &str,
@@ -1151,13 +1189,14 @@ impl Reader {
                  SELECT rowid AS section_id, -bm25(search_fts, 2.0, 1.0) AS score \
                    FROM search_fts WHERE search_fts MATCH ?), \
              hit AS MATERIALIZED ( \
-                 SELECT d.doc_id, d.document_uuid, s.seq, s.uuid, m.score \
+                 SELECT d.doc_id, d.document_uuid, s.section_id, s.uuid, m.score \
                    FROM m JOIN search_sections s ON s.section_id = m.section_id \
-                   JOIN search_documents d ON d.doc_id = s.doc_id \
+                   JOIN search_nodes n ON n.node_id = s.node_id \
+                   JOIN search_documents d ON d.doc_id = n.doc_id \
                   WHERE d.conversation = 0 \
                     AND (NOT ? OR d.source_id IN (SELECT value FROM json_each(?))) \
                     AND (NOT ? OR d.doc_id IN (SELECT value FROM json_each(?)))) \
-             SELECT doc_id, document_uuid, seq, uuid, score FROM hit WHERE {KEEPS}"
+             SELECT doc_id, document_uuid, section_id, uuid, score FROM hit WHERE {KEEPS}"
             ),
         );
         sql.query_as()

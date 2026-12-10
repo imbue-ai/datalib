@@ -18,12 +18,36 @@ use crate::{IndexKey, InferenceCache};
 use datalib_sql::{sql, Sql};
 
 /// The tables [`DDL`] makes, which a cache whose chunk shape moved drops.
-pub(crate) const TABLES: &[&str] = &["search_chunked", "search_chunks"];
+pub(crate) const TABLES: &[&str] = &["search_chunked", "search_cut_nodes", "search_chunks"];
 
 /// `UNIQUE (document_uuid, model)` serves a lookup by document alone, as
-/// deleting a document from every model's chunks makes, and by both.
-pub(crate) const DDL: [&str; 3] = [
-    "CREATE TABLE IF NOT EXISTS search_chunked (
+/// deleting a document from every model's chunks makes, and by both. A
+/// document's chunks are filed node by node ([`crate::IndexNode`]), each
+/// node under the hash it was cut from, so a node that did not change is
+/// not cut again.
+pub(crate) const DDL: [&str; 4] = [
+    SEARCH_CHUNKED_DDL,
+    "CREATE INDEX IF NOT EXISTS search_chunked_by_source ON search_chunked (model, source_id)",
+    "CREATE TABLE IF NOT EXISTS search_cut_nodes (
+        node_id INTEGER PRIMARY KEY,
+        doc_id INTEGER NOT NULL,
+        uuid TEXT NOT NULL,
+        hash TEXT NOT NULL,
+        UNIQUE (doc_id, uuid)
+    )",
+    "CREATE TABLE IF NOT EXISTS search_chunks (
+        node_id INTEGER NOT NULL,
+        seq INTEGER NOT NULL,
+        start_byte INTEGER NOT NULL,
+        end_byte INTEGER NOT NULL,
+        first_section INTEGER NOT NULL,
+        last_section INTEGER NOT NULL,
+        hash TEXT NOT NULL,
+        PRIMARY KEY (node_id, seq)
+    ) WITHOUT ROWID",
+];
+
+const SEARCH_CHUNKED_DDL: &str = "CREATE TABLE IF NOT EXISTS search_chunked (
         doc_id INTEGER PRIMARY KEY,
         model TEXT NOT NULL,
         source_id TEXT NOT NULL,
@@ -31,9 +55,15 @@ pub(crate) const DDL: [&str; 3] = [
         text_hash_blake3 TEXT NOT NULL,
         text_version INTEGER NOT NULL,
         UNIQUE (document_uuid, model)
-    )",
+    )";
+
+/// The chunk tables as builds that filed a document's chunks by their
+/// place in the whole document made them: dropped and made again in
+/// [`DDL`]'s shape ([`crate::cache::cut_by_node`]).
+pub(crate) const DDL_BEFORE_NODES: [&str; 3] = [
+    SEARCH_CHUNKED_DDL,
     "CREATE INDEX IF NOT EXISTS search_chunked_by_source ON search_chunked (model, source_id)",
-    SEARCH_CHUNKS_DDL,
+    SEARCH_CHUNKS_DDL_BEFORE_NODES,
 ];
 
 /// The chunk tables as builds that cut one model's chunks made them, with
@@ -47,10 +77,10 @@ pub(crate) const DDL_BEFORE_KEYS: [&str; 3] = [
         text_version INTEGER NOT NULL
     )",
     "CREATE INDEX IF NOT EXISTS search_chunked_by_source ON search_chunked (source_id)",
-    SEARCH_CHUNKS_DDL,
+    SEARCH_CHUNKS_DDL_BEFORE_NODES,
 ];
 
-const SEARCH_CHUNKS_DDL: &str = "CREATE TABLE IF NOT EXISTS search_chunks (
+const SEARCH_CHUNKS_DDL_BEFORE_NODES: &str = "CREATE TABLE IF NOT EXISTS search_chunks (
         doc_id INTEGER NOT NULL,
         seq INTEGER NOT NULL,
         start_byte INTEGER NOT NULL,
@@ -64,47 +94,83 @@ const SEARCH_CHUNKS_DDL: &str = "CREATE TABLE IF NOT EXISTS search_chunks (
 /// How many documents one bound JSON array names.
 const BATCH: usize = 5_000;
 
+/// A filed chunk's columns after its document's: its node, then where it
+/// falls in the node and its hash. Every reader of filed chunks takes this
+/// order, a document's nodes by uuid, so the order is the same however
+/// the chunks came to be filed.
 pub(crate) const OWED_SQL: Sql = sql!(
     "search_index.chunks.list_unembedded_chunks",
     "SELECT d.document_uuid, d.text_hash_blake3, d.text_version, \
-        c.start_byte, c.end_byte, c.first_section, c.last_section, c.hash \
-   FROM search_chunks c JOIN search_chunked d ON d.doc_id = c.doc_id \
+        n.uuid AS node, n.hash AS node_hash, c.start_byte, c.end_byte, c.first_section, c.last_section, c.hash \
+   FROM search_chunks c JOIN search_cut_nodes n ON n.node_id = c.node_id \
+   JOIN search_chunked d ON d.doc_id = n.doc_id \
   WHERE d.model = ?2 AND d.source_id = ?1 \
     AND NOT EXISTS (SELECT 1 FROM vectors v WHERE v.model = ?2 AND v.hash = c.hash) \
-  ORDER BY d.document_uuid, c.seq"
+  ORDER BY d.document_uuid, n.uuid, c.seq"
 );
 
 /// One document's chunks as an `embed` cut them from the rendering and
-/// drawing `key` names.
+/// drawing `key` names: every node it has now, and the chunks of the
+/// nodes cut now. A node not cut now keeps the chunks filed for it, which
+/// were cut from the same hash.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChunkedDoc {
     pub source_id: String,
     pub document_uuid: String,
     pub key: IndexKey,
+    /// Each of its nodes, `(uuid, hash)`, in order.
+    pub nodes: Vec<(String, String)>,
+    /// The uuids of the nodes cut now.
+    pub cut: Vec<String>,
+    /// The chunks of the nodes cut now, in order.
     pub chunks: Vec<FiledChunk>,
 }
 
-/// A chunk and the hash of the prompt it is embedded as.
+/// A chunk, the node it falls in and the hash of the prompt it is
+/// embedded as.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FiledChunk {
+    pub node: String,
     pub chunk: Chunk,
     pub hash: String,
 }
 
 impl ChunkedDoc {
-    pub fn from_prompted(doc: &crate::IndexDoc, prompted: &[crate::chunk::Prompted]) -> ChunkedDoc {
-        ChunkedDoc {
+    /// `doc` with every node cut by `ends`.
+    pub fn cut(doc: &crate::IndexDoc, ends: crate::chunk::TokenEnds) -> Result<ChunkedDoc> {
+        Self::cut_changed(doc, &HashMap::new(), ends)
+    }
+
+    /// `doc` with the nodes cut whose hash `filed` (`node uuid → hash`,
+    /// what is filed for it now) does not hold: an appended message is
+    /// one node cut, however long its thread.
+    pub fn cut_changed(
+        doc: &crate::IndexDoc,
+        filed: &HashMap<String, String>,
+        ends: crate::chunk::TokenEnds,
+    ) -> Result<ChunkedDoc> {
+        let mut out = ChunkedDoc {
             source_id: doc.source_id.clone(),
             document_uuid: doc.document_uuid.clone(),
             key: doc.key.clone(),
-            chunks: prompted
-                .iter()
-                .map(|p| FiledChunk {
-                    chunk: p.chunk,
-                    hash: p.hash.clone(),
-                })
-                .collect(),
+            nodes: Vec::new(),
+            cut: Vec::new(),
+            chunks: Vec::new(),
+        };
+        for node in doc.nodes() {
+            let hash = node.hash();
+            if filed.get(node.uuid) != Some(&hash) {
+                out.chunks
+                    .extend(node.prompted(ends)?.into_iter().map(|p| FiledChunk {
+                        node: node.uuid.to_string(),
+                        chunk: p.chunk,
+                        hash: p.hash,
+                    }));
+                out.cut.push(node.uuid.to_string());
+            }
+            out.nodes.push((node.uuid.to_string(), hash));
         }
+        Ok(out)
     }
 }
 
@@ -130,60 +196,43 @@ impl InferenceCache {
         Ok(rows.into_iter().map(keyed).collect())
     }
 
-    /// Files `docs` as cut for `model`, each replacing what was filed for
-    /// it under `model`, in one transaction.
+    /// `document_uuid → (node uuid → hash)`: what is filed for each of
+    /// these documents' nodes under `model`.
+    pub async fn cut_nodes(
+        &self,
+        model: &str,
+        document_uuids: &[String],
+    ) -> Result<HashMap<String, HashMap<String, String>>> {
+        let mut out: HashMap<String, HashMap<String, String>> = HashMap::new();
+        for batch in document_uuids.chunks(BATCH) {
+            let rows: Vec<(String, String, String)> = sql!(
+                "search_index.chunks.list_cut_nodes_of_documents",
+                "SELECT d.document_uuid, n.uuid, n.hash FROM json_each(?) j \
+                   JOIN search_chunked d ON d.document_uuid = j.value AND d.model = ? \
+                   JOIN search_cut_nodes n ON n.doc_id = d.doc_id"
+            )
+            .query_as()
+            .bind(serde_json::to_string(batch)?)
+            .bind(model)
+            .fetch_all(&self.pool)
+            .await
+            .context("read the nodes cut into chunks")?;
+            for (document, node, hash) in rows {
+                out.entry(document).or_default().insert(node, hash);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Files `docs` as cut for `model`, in one transaction: each node cut
+    /// now replaces what was filed for it, a node the document no longer
+    /// has goes, and the others are left as they are.
     pub async fn file_chunks(&self, model: &str, docs: &[ChunkedDoc]) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         for doc in docs {
-            let doc_id: i64 = sql!(
-                "search_index.chunks.upsert_cut_document",
-                "INSERT INTO search_chunked \
-                 (source_id, document_uuid, text_hash_blake3, text_version, model) \
-                 VALUES (?1, ?2, ?3, ?4, ?5) \
-                 ON CONFLICT (document_uuid, model) DO UPDATE \
-                   SET source_id = excluded.source_id, \
-                       text_hash_blake3 = excluded.text_hash_blake3, \
-                       text_version = excluded.text_version \
-                 RETURNING doc_id"
-            )
-            .query_scalar()
-            .bind(&doc.source_id)
-            .bind(&doc.document_uuid)
-            .bind(&doc.key.text_hash_blake3)
-            .bind(doc.key.text_version)
-            .bind(model)
-            .fetch_one(&mut *tx)
-            .await
-            .context("file a cut document")?;
-            sql!(
-                "search_index.chunks.delete_chunks_of_document",
-                "DELETE FROM search_chunks WHERE doc_id = ?"
-            )
-            .query()
-            .bind(doc_id)
-            .execute(&mut *tx)
-            .await?;
-            let rows: Vec<serde_json::Value> = doc
-                .chunks
-                .iter()
-                .map(|f| {
-                    let c = f.chunk;
-                    serde_json::json!([c.start, c.end, c.first_section, c.last_section, f.hash])
-                })
-                .collect();
-            sql!(
-                "search_index.chunks.insert_chunks_of_document",
-                "INSERT INTO search_chunks \
-                 (doc_id, seq, start_byte, end_byte, first_section, last_section, hash) \
-                 SELECT ?1, key, value ->> 0, value ->> 1, value ->> 2, value ->> 3, value ->> 4 \
-                   FROM json_each(?2)"
-            )
-            .query()
-            .bind(doc_id)
-            .bind(serde_json::Value::Array(rows).to_string())
-            .execute(&mut *tx)
-            .await
-            .context("file a document's chunks")?;
+            file_one(&mut tx, model, doc)
+                .await
+                .with_context(|| format!("file document {}'s chunks", doc.document_uuid))?;
         }
         tx.commit().await.context("commit the cut documents")
     }
@@ -194,19 +243,26 @@ impl InferenceCache {
         for batch in document_uuids.chunks(BATCH) {
             let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
             let uuids = serde_json::to_string(batch)?;
-            sql!(
-                "search_index.chunks.delete_chunks_of_forgotten",
-                "DELETE FROM search_chunks WHERE doc_id IN (SELECT doc_id FROM search_chunked \
-                  WHERE document_uuid IN (SELECT value FROM json_each(?)))"
-            )
-            .query()
-            .bind(&uuids)
-            .execute(&mut *tx)
-            .await?;
-            sql!("search_index.chunks.delete_forgotten_documents", "DELETE FROM search_chunked WHERE document_uuid IN (SELECT value FROM json_each(?))").query()
-            .bind(&uuids)
-            .execute(&mut *tx)
-            .await?;
+            for sql in [
+                sql!(
+                    "search_index.chunks.delete_chunks_of_forgotten",
+                    "DELETE FROM search_chunks WHERE node_id IN ( \
+                       SELECT n.node_id FROM search_chunked d \
+                         JOIN search_cut_nodes n ON n.doc_id = d.doc_id \
+                        WHERE d.document_uuid IN (SELECT value FROM json_each(?)))"
+                ),
+                sql!(
+                    "search_index.chunks.delete_nodes_of_forgotten",
+                    "DELETE FROM search_cut_nodes WHERE doc_id IN (SELECT doc_id FROM search_chunked \
+                      WHERE document_uuid IN (SELECT value FROM json_each(?)))"
+                ),
+                sql!(
+                    "search_index.chunks.delete_forgotten_documents",
+                    "DELETE FROM search_chunked WHERE document_uuid IN (SELECT value FROM json_each(?))"
+                ),
+            ] {
+                sql.query().bind(&uuids).execute(&mut *tx).await?;
+            }
             tx.commit().await.context("commit the deleted documents")?;
         }
         Ok(())
@@ -229,15 +285,10 @@ impl InferenceCache {
     }
 
     /// Each filed chunk of `source_id` that `model` has no vector for,
-    /// with its document and the rendering it was cut from, in document
-    /// order.
-    pub async fn owed_chunks(
-        &self,
-        model: &str,
-        source_id: &str,
-    ) -> Result<Vec<(String, IndexKey, FiledChunk)>> {
-        type Row = (String, String, u32, i64, i64, i64, i64, String);
-        let rows: Vec<Row> = OWED_SQL
+    /// with its document, the rendering it was cut from and the hash of
+    /// its node, in document order and node by node.
+    pub async fn owed_chunks(&self, model: &str, source_id: &str) -> Result<Vec<OwedChunk>> {
+        let rows: Vec<FiledRow> = OWED_SQL
             .query_as()
             .bind(source_id)
             .bind(model)
@@ -245,15 +296,15 @@ impl InferenceCache {
             .await
             .context("read the chunks owed a vector")?;
         rows.into_iter()
-            .map(
-                |(uuid, text_hash_blake3, text_version, start, end, first, last, hash)| {
-                    let key = IndexKey {
-                        text_hash_blake3,
-                        text_version,
-                    };
-                    Ok((uuid, key, filed(start, end, first, last, hash)?))
-                },
-            )
+            .map(|row| {
+                let (document_uuid, key, node_hash, chunk) = row.read()?;
+                Ok(OwedChunk {
+                    document_uuid,
+                    key,
+                    node_hash,
+                    chunk,
+                })
+            })
             .collect()
     }
 
@@ -295,7 +346,14 @@ impl InferenceCache {
         for sql in [
             sql!(
                 "search_index.chunks.delete_chunks_of_unkept_models",
-                "DELETE FROM search_chunks WHERE doc_id IN (SELECT doc_id FROM search_chunked \
+                "DELETE FROM search_chunks WHERE node_id IN ( \
+                   SELECT n.node_id FROM search_chunked d \
+                     JOIN search_cut_nodes n ON n.doc_id = d.doc_id \
+                    WHERE d.model NOT IN (SELECT value FROM json_each(?)))"
+            ),
+            sql!(
+                "search_index.chunks.delete_nodes_of_unkept_models",
+                "DELETE FROM search_cut_nodes WHERE doc_id IN (SELECT doc_id FROM search_chunked \
                   WHERE model NOT IN (SELECT value FROM json_each(?)))"
             ),
             sql!(
@@ -335,27 +393,183 @@ pub(crate) const SWEEP_SQL: Sql = sql!(
         OR ((model IN (SELECT model FROM search_chunked) \
              OR model IN (SELECT model FROM search_images)) \
             AND (model, hash) NOT IN (SELECT d.model, c.hash FROM search_chunks c \
-                                        JOIN search_chunked d ON d.doc_id = c.doc_id) \
+                                        JOIN search_cut_nodes n ON n.node_id = c.node_id \
+                                        JOIN search_chunked d ON d.doc_id = n.doc_id) \
             AND (model, hash) NOT IN (SELECT model, hash FROM search_images \
                                        WHERE hash IS NOT NULL))"
 );
 
-pub(crate) fn filed(
-    start: i64,
-    end: i64,
-    first: i64,
-    last: i64,
+/// A chunk owed a vector ([`InferenceCache::owed_chunks`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwedChunk {
+    pub document_uuid: String,
+    /// The rendering and drawing its document was cut from.
+    pub key: IndexKey,
+    /// The hash of the node it was cut from ([`crate::IndexNode::hash`]).
+    pub node_hash: String,
+    pub chunk: FiledChunk,
+}
+
+/// A filed chunk with its document and node, as [`OWED_SQL`] and the
+/// readers of filed chunks select it.
+#[derive(sqlx::FromRow)]
+pub(crate) struct FiledRow {
+    document_uuid: String,
+    text_hash_blake3: String,
+    text_version: u32,
+    node: String,
+    node_hash: String,
+    start_byte: i64,
+    end_byte: i64,
+    first_section: i64,
+    last_section: i64,
     hash: String,
-) -> Result<FiledChunk> {
-    Ok(FiledChunk {
-        chunk: Chunk {
-            start: usize::try_from(start)?,
-            end: usize::try_from(end)?,
-            first_section: usize::try_from(first)?,
-            last_section: usize::try_from(last)?,
-        },
-        hash,
-    })
+}
+
+impl FiledRow {
+    /// `(document_uuid, key, node hash, chunk)`.
+    fn read(self) -> Result<(String, IndexKey, String, FiledChunk)> {
+        let chunk = FiledChunk {
+            node: self.node,
+            chunk: Chunk {
+                start: usize::try_from(self.start_byte)?,
+                end: usize::try_from(self.end_byte)?,
+                first_section: usize::try_from(self.first_section)?,
+                last_section: usize::try_from(self.last_section)?,
+            },
+            hash: self.hash,
+        };
+        let key = IndexKey {
+            text_hash_blake3: self.text_hash_blake3,
+            text_version: self.text_version,
+        };
+        Ok((self.document_uuid, key, self.node_hash, chunk))
+    }
+}
+
+/// Files one cut document in `conn`'s transaction ([`InferenceCache::file_chunks`]).
+async fn file_one(conn: &mut SqliteConnection, model: &str, doc: &ChunkedDoc) -> Result<()> {
+    let doc_id: i64 = sql!(
+        "search_index.chunks.upsert_cut_document",
+        "INSERT INTO search_chunked \
+         (source_id, document_uuid, text_hash_blake3, text_version, model) \
+         VALUES (?1, ?2, ?3, ?4, ?5) \
+         ON CONFLICT (document_uuid, model) DO UPDATE \
+           SET source_id = excluded.source_id, \
+               text_hash_blake3 = excluded.text_hash_blake3, \
+               text_version = excluded.text_version \
+         RETURNING doc_id"
+    )
+    .query_scalar()
+    .bind(&doc.source_id)
+    .bind(&doc.document_uuid)
+    .bind(&doc.key.text_hash_blake3)
+    .bind(doc.key.text_version)
+    .bind(model)
+    .fetch_one(&mut *conn)
+    .await
+    .context("file a cut document")?;
+    let held: Vec<(i64, String, String)> = sql!(
+        "search_index.chunks.list_cut_nodes_of_document",
+        "SELECT node_id, uuid, hash FROM search_cut_nodes WHERE doc_id = ?"
+    )
+    .query_as()
+    .bind(doc_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let now: HashMap<&str, &str> = doc
+        .nodes
+        .iter()
+        .map(|(uuid, hash)| (uuid.as_str(), hash.as_str()))
+        .collect();
+    let cut: std::collections::HashSet<&str> = doc.cut.iter().map(String::as_str).collect();
+    let mut gone: Vec<i64> = Vec::new();
+    let mut kept: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for (node_id, uuid, hash) in &held {
+        match now.get(uuid.as_str()) {
+            Some(_) if cut.contains(uuid.as_str()) => gone.push(*node_id),
+            Some(h) if h == hash => {
+                kept.insert(uuid.as_str());
+            }
+            Some(_) => anyhow::bail!("node {uuid} is filed under another hash and was not cut"),
+            None => gone.push(*node_id),
+        }
+    }
+    if let Some((uuid, _)) = doc
+        .nodes
+        .iter()
+        .find(|(uuid, _)| !cut.contains(uuid.as_str()) && !kept.contains(uuid.as_str()))
+    {
+        anyhow::bail!("node {uuid} was neither cut nor filed");
+    }
+    let gone = serde_json::to_string(&gone)?;
+    for sql in [
+        sql!(
+            "search_index.chunks.delete_chunks_of_nodes",
+            "DELETE FROM search_chunks WHERE node_id IN (SELECT value FROM json_each(?))"
+        ),
+        sql!(
+            "search_index.chunks.delete_cut_nodes",
+            "DELETE FROM search_cut_nodes WHERE node_id IN (SELECT value FROM json_each(?))"
+        ),
+    ] {
+        sql.query().bind(&gone).execute(&mut *conn).await?;
+    }
+    if doc.cut.is_empty() {
+        return Ok(());
+    }
+    let nodes: Vec<serde_json::Value> = doc
+        .cut
+        .iter()
+        .map(|uuid| serde_json::json!([uuid, now.get(uuid.as_str()).copied().unwrap_or_default()]))
+        .collect();
+    let ids: HashMap<String, i64> = sql!(
+        "search_index.chunks.insert_cut_nodes",
+        "INSERT INTO search_cut_nodes (doc_id, uuid, hash) \
+         SELECT ?1, value ->> 0, value ->> 1 FROM json_each(?2) \
+         RETURNING uuid, node_id"
+    )
+    .query_as::<(String, i64)>()
+    .bind(doc_id)
+    .bind(serde_json::Value::Array(nodes).to_string())
+    .fetch_all(&mut *conn)
+    .await
+    .context("file the cut nodes")?
+    .into_iter()
+    .collect();
+    let mut seq: HashMap<i64, usize> = HashMap::new();
+    let mut rows: Vec<serde_json::Value> = Vec::with_capacity(doc.chunks.len());
+    for f in &doc.chunks {
+        let node_id = *ids
+            .get(&f.node)
+            .with_context(|| format!("a chunk of node {}, which was not cut", f.node))?;
+        let at = seq.entry(node_id).or_default();
+        let c = f.chunk;
+        rows.push(serde_json::json!([
+            node_id,
+            *at,
+            c.start,
+            c.end,
+            c.first_section,
+            c.last_section,
+            f.hash
+        ]));
+        *at += 1;
+    }
+    sql!(
+        "search_index.chunks.insert_chunks_of_nodes",
+        "INSERT INTO search_chunks \
+         (node_id, seq, start_byte, end_byte, first_section, last_section, hash) \
+         SELECT value ->> 0, value ->> 1, value ->> 2, value ->> 3, value ->> 4, value ->> 5, \
+                value ->> 6 \
+           FROM json_each(?)"
+    )
+    .query()
+    .bind(serde_json::Value::Array(rows).to_string())
+    .execute(&mut *conn)
+    .await
+    .context("file the nodes' chunks")?;
+    Ok(())
 }
 
 /// `document_uuid → key` of every document cut into chunks for `model`:
@@ -390,53 +604,50 @@ fn keyed((uuid, text_hash_blake3, text_version): (String, String, u32)) -> (Stri
 }
 
 /// What a reader finds filed in the cache for `model`: `document_uuid →
-/// (key, its chunks in order)`, of `uuids` (every document when `None`).
+/// (key, its chunks)`, each document's nodes by uuid and each node's
+/// chunks in order, of `uuids` (every document when `None`). A document
+/// cut with no chunk is listed with none.
 pub(crate) async fn read_filed(
     cache: &mut SqliteConnection,
     model: &str,
     uuids: Option<&[String]>,
 ) -> Result<BTreeMap<String, (IndexKey, Vec<FiledChunk>)>> {
     let mut out: BTreeMap<String, (IndexKey, Vec<FiledChunk>)> = BTreeMap::new();
-    type Row = (
-        String,
-        String,
-        u32,
-        Option<i64>,
-        Option<i64>,
-        Option<i64>,
-        Option<i64>,
-        Option<String>,
-    );
     let all = sql!(
         "search_index.chunks.read_all_filed_chunks",
         "SELECT d.document_uuid, d.text_hash_blake3, d.text_version, \
-                      c.start_byte, c.end_byte, c.first_section, c.last_section, c.hash \
-                 FROM search_chunked d LEFT JOIN search_chunks c ON c.doc_id = d.doc_id \
-                WHERE d.model = ? \
-                ORDER BY d.doc_id, c.seq"
+                n.uuid AS node, n.hash AS node_hash, c.start_byte, c.end_byte, \
+                c.first_section, c.last_section, c.hash \
+           FROM search_chunked d \
+           LEFT JOIN search_cut_nodes n ON n.doc_id = d.doc_id \
+           LEFT JOIN search_chunks c ON c.node_id = n.node_id \
+          WHERE d.model = ? \
+          ORDER BY d.doc_id, n.uuid, c.seq"
     );
     // From the asked uuids into the unique index: `NOT ? OR … IN (…)`
     // reads every cut document whatever is asked.
     let asked = sql!(
         "search_index.chunks.read_filed_chunks_of_documents",
         "SELECT d.document_uuid, d.text_hash_blake3, d.text_version, \
-                      c.start_byte, c.end_byte, c.first_section, c.last_section, c.hash \
-                 FROM json_each(?) j \
-                 JOIN search_chunked d ON d.document_uuid = j.value AND d.model = ? \
-                 LEFT JOIN search_chunks c ON c.doc_id = d.doc_id \
-                ORDER BY d.doc_id, c.seq"
+                n.uuid AS node, n.hash AS node_hash, c.start_byte, c.end_byte, \
+                c.first_section, c.last_section, c.hash \
+           FROM json_each(?) j \
+           JOIN search_chunked d ON d.document_uuid = j.value AND d.model = ? \
+           LEFT JOIN search_cut_nodes n ON n.doc_id = d.doc_id \
+           LEFT JOIN search_chunks c ON c.node_id = n.node_id \
+          ORDER BY d.doc_id, n.uuid, c.seq"
     );
-    let mut add = |rows: Vec<Row>| -> Result<()> {
-        for (uuid, text_hash_blake3, text_version, start, end, first, last, hash) in rows {
-            let entry = out.entry(uuid).or_insert_with(|| {
+    let mut add = |rows: Vec<MaybeFiledRow>| -> Result<()> {
+        for row in rows {
+            let entry = out.entry(row.document_uuid.clone()).or_insert_with(|| {
                 let key = IndexKey {
-                    text_hash_blake3,
-                    text_version,
+                    text_hash_blake3: row.text_hash_blake3.clone(),
+                    text_version: row.text_version,
                 };
                 (key, Vec::new())
             });
-            if let (Some(s), Some(e), Some(f), Some(l), Some(h)) = (start, end, first, last, hash) {
-                entry.1.push(filed(s, e, f, l, h)?);
+            if let Some(row) = row.filed() {
+                entry.1.push(row.read()?.3);
             }
         }
         Ok(())
@@ -461,6 +672,39 @@ pub(crate) async fn read_filed(
         }
     }
     Ok(out)
+}
+
+/// A row of [`read_filed`]: a document, and one of its chunks unless it
+/// has none.
+#[derive(sqlx::FromRow)]
+struct MaybeFiledRow {
+    document_uuid: String,
+    text_hash_blake3: String,
+    text_version: u32,
+    node: Option<String>,
+    node_hash: Option<String>,
+    start_byte: Option<i64>,
+    end_byte: Option<i64>,
+    first_section: Option<i64>,
+    last_section: Option<i64>,
+    hash: Option<String>,
+}
+
+impl MaybeFiledRow {
+    fn filed(self) -> Option<FiledRow> {
+        Some(FiledRow {
+            document_uuid: self.document_uuid,
+            text_hash_blake3: self.text_hash_blake3,
+            text_version: self.text_version,
+            node: self.node?,
+            node_hash: self.node_hash?,
+            start_byte: self.start_byte?,
+            end_byte: self.end_byte?,
+            first_section: self.first_section?,
+            last_section: self.last_section?,
+            hash: self.hash?,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -504,7 +748,7 @@ mod tests {
     }
 
     fn cut(doc: &IndexDoc) -> ChunkedDoc {
-        ChunkedDoc::from_prompted(doc, &doc.prompted(&four_bytes_a_token).unwrap())
+        ChunkedDoc::cut(doc, &four_bytes_a_token).unwrap()
     }
 
     async fn open() -> (tempfile::TempDir, InferenceCache) {
@@ -559,6 +803,7 @@ mod tests {
         assert_eq!(
             filed(&cache).await["d1"].1,
             [FiledChunk {
+                node: "d1".into(),
                 chunk: Chunk {
                     start: 0,
                     end: 16,
@@ -628,9 +873,19 @@ mod tests {
             .await
             .unwrap();
         let owed = cache.owed_chunks(MODEL, "mail").await.unwrap();
-        let expected: Vec<(String, IndexKey, FiledChunk)> = filed_doc.chunks[1..]
+        let expected: Vec<OwedChunk> = filed_doc.chunks[1..]
             .iter()
-            .map(|c| ("d1".to_string(), IndexKey::drawn_now("h1"), c.clone()))
+            .map(|c| OwedChunk {
+                document_uuid: "d1".to_string(),
+                key: IndexKey::drawn_now("h1"),
+                node_hash: long
+                    .nodes()
+                    .into_iter()
+                    .find(|n| n.uuid == c.node)
+                    .unwrap()
+                    .hash(),
+                chunk: c.clone(),
+            })
             .collect();
         assert_eq!(owed, expected);
         assert!(cache.owed_chunks(MODEL, "chat").await.unwrap().is_empty());
