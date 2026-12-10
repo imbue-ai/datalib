@@ -2,7 +2,7 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_db_snapshot.rs
 expression: store_as_jsonl(&snapshot)
 ---
-# datalib_nodes: 1009 rows
+# datalib_nodes: 1012 rows
 {"body_hash_blake3": "af1349b9f5f9a1a6", "is_document": 0, "is_place": 1, "kind": "Apple Photos Folder", "name": "Away missions", "parent_uuid": "00000000-0000-8d59-aaaf-2db6d9f512ab", "place_uuid": "00000000-0000-8d59-aaaf-2db6d9f512ab", "provider": "apple_photos", "sort_key": "", "source_id": "tng_photos", "source_label": "Apple Photos", "upstream_entity_kind": "ZGENERICALBUM", "upstream_id": "A1B2C3D4-0054-4000-8000-000000000054", "uuid": "00000000-0000-8001-8f70-ccb7d5bf2bde"}
 {"body_hash_blake3": "af1349b9f5f9a1a6", "document_uuid": "00000000-0000-8010-b006-a49061cc4723", "is_document": 1, "is_place": 0, "item_count": 1, "kind": "Contact", "name": "Dr. Beverly Crusher", "parent_uuid": "00000000-0000-8179-822e-ee7e07e1c6b8", "phone": "+15551234002", "place_uuid": "00000000-0000-8179-822e-ee7e07e1c6b8", "provider": "beeper", "sort_key": "", "source_id": "beeper", "source_label": "Beeper", "upstream_entity_kind": "user", "upstream_id": "tel:+15551234002", "uuid": "00000000-0000-8010-b006-a49061cc4723"}
 {"body_hash_blake3": "af1349b9f5f9a1a6", "is_document": 0, "is_place": 1, "kind": "Address Book", "name": "Borg", "provider": "contacts", "sort_key": "", "source_id": "tng_contacts", "source_label": "Contacts", "upstream_entity_kind": "addressbook", "upstream_id": "local!Borg.vcf", "uuid": "00000000-0000-8011-8429-37952155b9dc"}
