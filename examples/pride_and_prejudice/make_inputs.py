@@ -27,6 +27,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).parents[2] / "tests" / "fixtures"))
 # The fixture generators this library shares with the TNG corpus.
+import drive
 import make_apple_messages_db
 import make_apple_photos_library
 from pictures import MODEL, plan, portrait_id, read_made
@@ -604,6 +605,7 @@ def write_all(story: Story, out: Path) -> dict[str, Path]:
         "photos": out / "photos" / "Elizabeth.photoslibrary",
         "whatsapp": out / "whatsapp.json",
         "walks": out / "garmin.json",
+        "drive": out / "drive" / "drive.json",
         "pictures": out / "pictures" / NOTE_TITLE,
         "novel": out / "novel" / "Pride and Prejudice",
     }
@@ -620,6 +622,13 @@ def write_all(story: Story, out: Path) -> dict[str, Path]:
     paths["walks"].write_text(
         json.dumps(garmin_spec(story), indent=1, ensure_ascii=False)
     )
+    drive_spec, drive_pictures = drive.spec(story)
+    paths["drive"].parent.mkdir(parents=True)
+    paths["drive"].write_text(json.dumps(drive_spec, indent=1, ensure_ascii=False))
+    for name, image_id in drive_pictures.items():
+        (paths["drive"].parent / name).write_bytes(
+            story.images[image_id].file.read_bytes()
+        )
     write_pictures_note(story, paths["pictures"])
     write_novel(story, paths["novel"])
     return paths

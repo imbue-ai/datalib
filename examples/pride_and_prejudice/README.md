@@ -3,7 +3,7 @@
 A made-up Datalib library, as if Elizabeth Bennet had kept one from
 September 1811 to January 1813: her letters as email, her family's
 WhatsApp group, her texts with Jane, her photographs, her walks, her
-calendar and her address book, along with Jane Austen's novel itself as
+calendar, her address book and her Google Drive, along with Jane Austen's novel itself as
 Markdown. Every name, place and turn of the plot is Austen's (1813,
 public domain). The phones, the addresses (all ending `.example`) and
 the numbers (Ofcom's drama range, +44 7700 900xxx) are made up.
@@ -63,6 +63,7 @@ index:
 | `walks` | Garmin | her walks and a few days' summaries (Darcy's proposal was a high-stress day) |
 | `calendar` | `.ics` | the balls, the visits and the weddings |
 | `address_book` | vCards | everyone, with their faces |
+| `drive` | Google Drive | her plan for the summer's tour, with her aunt's and uncle's comments; Mrs. Reynolds's guide to Pemberley, shared by Mr. Darcy, with a picture and a table; and her father's accounts, a Sheet with Lydia's marriage worked out on its own tab, which the source downloads but does not show yet, since it renders only Docs |
 | `novel` | Markdown | the novel, one note per volume, one heading per chapter, each dated and placed |
 | `making_of` | Markdown | how every picture was made: each one with its whole prompt |
 
@@ -74,6 +75,7 @@ index:
 | `story/*.toml` | what happened, one `[[beat]]` per message, photograph, walk or event, one file per volume |
 | `chapters.toml` | when each chapter of the novel begins in the story's time, and what its label says |
 | `images.toml` | each scene's prompt, and the people whose faces it is drawn from |
+| `drive.toml` | the Docs and Sheets in Elizabeth's Google Drive, in a little Markdown and plain rows; `drive.py` turns them into what Google's APIs answer, which the build serves to the `google_drive` source as `datalib-step synthesize google_drive` does for the TNG account |
 | `images/` | the pictures `make_images.py` has drawn, `portrait_<seed>.jpg`, `avatar_<person>.jpg` and `<scene>.jpg`, with `made.toml`; and the two placeholders a picture not yet drawn uses |
 | `novel/` | the novel as Markdown, written by `novel_from_gutenberg.py` |
 | `scenes.toml` | when and where each chapter of the novel happens, and the scenes within a chapter that move to another day or place |

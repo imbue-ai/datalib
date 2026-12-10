@@ -50,6 +50,16 @@ pub struct SpecFile {
     pub images: BTreeMap<String, String>,
 }
 
+fn image_type(name: &str) -> Option<&'static str> {
+    let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        _ => None,
+    }
+}
+
 pub struct GoogleDriveSynth {
     pub spec_path: PathBuf,
 }
@@ -124,6 +134,8 @@ impl Synthesizer for GoogleDriveSynth {
             )?;
             for (url, name) in &file.images {
                 let path = beside.join(name);
+                let content_type = image_type(name)
+                    .with_context(|| format!("{name}: not a .png, .jpg or .gif"))?;
                 let body = fs::read(&path).with_context(|| format!("read {}", path.display()))?;
                 put(
                     api::req_signed(url),
@@ -131,7 +143,7 @@ impl Synthesizer for GoogleDriveSynth {
                         status: 200,
                         headers: BTreeMap::from([(
                             "content-type".to_string(),
-                            "image/png".to_string(),
+                            content_type.to_string(),
                         )]),
                         body,
                         duration_ms: 0,
