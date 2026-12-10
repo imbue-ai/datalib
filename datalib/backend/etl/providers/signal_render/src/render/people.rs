@@ -65,11 +65,11 @@ pub fn people_profile() -> ContactRenderProfile {
 mod tests {
     use super::*;
 
-    fn recipient(id: &str, identifier: Option<&str>, name: Option<&str>) -> ParsedRecipient {
+    fn recipient(id: &str, phone: Option<&str>, name: Option<&str>) -> ParsedRecipient {
         ParsedRecipient {
             id: id.into(),
-            identifier: identifier.map(String::from),
             display_name: name.map(String::from),
+            phone: phone.map(String::from),
             aci: None,
         }
     }
@@ -79,7 +79,7 @@ mod tests {
     #[test]
     fn everyone_with_a_number_has_a_card_under_people() {
         let recipients: HashMap<String, ParsedRecipient> = [
-            recipient("1", Some("me"), Some("Me")),
+            recipient(datalib_etl_signal::ingest::keys::ACCOUNT, None, None),
             recipient("2", Some("+15550101702"), Some("Will Riker")),
             recipient("3", None, Some("Bridge Crew")),
         ]

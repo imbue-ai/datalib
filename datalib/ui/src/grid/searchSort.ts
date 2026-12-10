@@ -12,8 +12,8 @@ const RANK = "score:desc";
 
 const OTHER_CHOICES: SortChoice[] = [
   { label: "Oldest first", sort: "touched_at:asc" },
-  { label: "Largest first", sort: "byte_size:desc" },
-  { label: "Smallest first", sort: "byte_size:asc" },
+  { label: "Largest first", sort: "size_bytes:desc" },
+  { label: "Smallest first", sort: "size_bytes:asc" },
   { label: "Author A to Z", sort: "author_ref:asc" },
   { label: "Name A to Z", sort: "name_ref:asc" },
 ];
@@ -60,7 +60,7 @@ export function sortOfSorters(
 
 /// Whether the rows are in order of size, which a list then has to show.
 export function sortsBySize(sort: string | null): boolean {
-  return sortersOf(sort)[0]?.columnId === "byte_size";
+  return sortersOf(sort)[0]?.columnId === "size_bytes";
 }
 
 /// Whether a column's first click asks for its largest or newest: nobody

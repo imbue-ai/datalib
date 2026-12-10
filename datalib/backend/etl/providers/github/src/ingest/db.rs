@@ -129,9 +129,9 @@ impl RawDb {
         for r in rows {
             let payload = row_payload(&r)?;
             out.push(LoadedChild {
-                id: r.try_get("id").unwrap_or_default(),
-                repo_full_name: r.try_get("repo_full_name").unwrap_or_default(),
-                pr_number: r.try_get::<i64, _>("pr_number").unwrap_or(0) as u32,
+                id: r.try_get("id")?,
+                repo_full_name: r.try_get("repo_full_name")?,
+                pr_number: r.try_get::<i64, _>("pr_number")? as u32,
                 payload,
             });
         }

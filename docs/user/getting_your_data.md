@@ -3800,7 +3800,7 @@ scanned, image-only PDF is recorded (`needs_ocr = 1` in the source's
 
 One rendered document per distinct PDF (by its bytes), titled with the PDF's own title, else its file name. The grid has one row of kind `PDF Document` for it and one row of kind `PDF Page` for each page that has text; a page without text is a note in the document and has no row. A document all of whose pages lack text, or with an undecodable font (`has_encoding_issues = 1`), is not rendered at all. No time series, no occurrences.
 
-The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`. `pdf_documents` has one row per distinct PDF, keyed by `blake3` (the lowercase hex hash of the file's bytes); `pdf_paths` has one row per file, its `id` the path under the scan root and its `blake3` the document it holds. Join them on `blake3`. The absolute path of a file is `pdf_scan_meta.abs_root || '/' || pdf_paths.id`. A PDF that would not classify is in neither table; it is a row in `problems`.
+The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`. `pdf_documents` has one row per distinct PDF, keyed by `blake3` (the lowercase hex hash of the file's bytes); `pdf_paths` has one row per file, its `id` the path under the scan root and its `blake3` the document it holds. Join them on `blake3`. A file's path is `pdf_scan_meta.root || '/' || pdf_paths.id`; `root` is the folder as the config names it, so it is relative to the library when the config names it so. A PDF that would not classify is in neither table; it is a row in `problems`.
 
 `needs_ocr = 1` means at least one page has no text, not that the document was skipped; whether it renders is `has_encoding_issues = 0 AND page_count > ocr_page_count`.
 

@@ -3,7 +3,7 @@
 A made-up Datalib library, as if Elizabeth Bennet had kept one from
 September 1811 to January 1813: her letters as email, her family's
 WhatsApp group, her texts with Jane, her photographs, her walks, her
-calendar and her address book, along with Jane Austen's novel itself as
+calendar, her address book and her Google Drive, along with Jane Austen's novel itself as
 Markdown. Every name, place and turn of the plot is Austen's (1813,
 public domain). The phones, the addresses (all ending `.example`) and
 the numbers (Ofcom's drama range, +44 7700 900xxx) are made up.
@@ -63,6 +63,7 @@ index:
 | `walks` | Garmin | her walks and a few days' summaries (Darcy's proposal was a high-stress day) |
 | `calendar` | `.ics` | the balls, the visits and the weddings |
 | `address_book` | vCards | everyone, with their faces |
+| `drive` | Google Drive | her plan for the summer's tour, with her aunt's and uncle's comments; Mrs. Reynolds's guide to Pemberley, shared by Mr. Darcy, with a picture and a table; and her father's accounts, a Sheet with Lydia's marriage worked out on its own tab, which the source downloads but does not show yet, since it renders only Docs |
 | `novel` | Markdown | the novel, one note per volume, one heading per chapter, each dated and placed |
 | `making_of` | Markdown | how every picture was made: each one with its whole prompt |
 
@@ -70,15 +71,16 @@ index:
 
 | file | what it is |
 |---|---|
-| `cast.toml` | who is in the story: their names, addresses, numbers and faces' prompts; the chats; the places, with where each is |
+| `cast.toml` | who is in the story: their names, addresses, numbers and faces' prompts; the family's photograph every family face is drawn from; the chats; the places, with where each is |
 | `story/*.toml` | what happened, one `[[beat]]` per message, photograph, walk or event, one file per volume |
 | `chapters.toml` | when each chapter of the novel begins in the story's time, and what its label says |
 | `images.toml` | each scene's prompt, and the people whose faces it is drawn from |
-| `images/` | the pictures `make_images.py` has drawn, `avatar_<person>.jpg` and `<scene>.jpg`, with `made.toml`; and the two placeholders a picture not yet drawn uses |
+| `drive.toml` | the Docs and Sheets in Elizabeth's Google Drive, in a little Markdown and plain rows; `drive.py` turns them into what Google's APIs answer, which the build serves to the `google_drive` source as `datalib-step synthesize google_drive` does for the TNG account |
+| `images/` | the pictures `make_images.py` has drawn, `portrait_<seed>.jpg`, `avatar_<person>.jpg` and `<scene>.jpg`, with `made.toml`; and the two placeholders a picture not yet drawn uses |
 | `novel/` | the novel as Markdown, written by `novel_from_gutenberg.py` |
 | `scenes.toml` | when and where each chapter of the novel happens, and the scenes within a chapter that move to another day or place |
 | `story.py` | reads and checks all of the above; every other script reads the story through it |
-| `pictures.py` | what each picture is drawn from: model, seed and whole prompt |
+| `pictures.py` | what each picture is drawn from: model, seed, the pictures it is given and whole prompt |
 | `scenes.py` | writes the library's copy of `novel/` with `scenes.toml`'s dates and places in it |
 
 ### A beat
@@ -114,16 +116,38 @@ and a shared location reach their documents only as text.
 
 ## The pictures
 
-`make_images.py` draws every picture on Modal's GPUs. First come the
-faces, from `cast.toml`'s `avatar_style` and each person's `avatar`,
-drawn by Qwen-Image. Then come the scenes, from `images.toml`, drawn by
-Qwen-Image-Edit-2509 with the faces of the people in them as reference
-pictures, so a person looks the same everywhere. Both models are
-Apache 2.0. `images/made.toml` records what each picture was drawn from.
+`make_images.py` draws every picture on Modal's GPUs with
+Qwen-Image-2.1, in three stages:
+
+1. **The family's photograph** (`cast.toml`'s `[portrait]`): the five
+   sisters, their parents, Mr. Bingley and Mr. Darcy in the parlour at
+   Longbourn, each placed in the prompt by row and from the left. Each
+   of its `seeds` is one draw of it.
+2. **The faces.** A person in the photograph says where they stand in it
+   (`in_portrait`), and their face is that person cut out of it alone, so
+   the family share one look and stay themselves. `portrait_seed` takes
+   the face from another draw; `keep` says what of the photograph to keep
+   when it should differ (Jane's hair). Anyone else is drawn from
+   `avatar_style`, their `avatar` and what is behind them (`seen_at`),
+   with no picture given: given the photograph, the model lends the
+   family's faces to strangers.
+3. **The scenes**, from `images.toml`, given the faces of the people in
+   them, so a person looks the same everywhere.
+
+`images/made.toml` records what each picture was drawn from, and a
+picture whose record still matches is kept. A face is the top middle of
+what was drawn, cut square to 512 pixels; the family's photograph stays
+full size, since faces are drawn from it.
 
 ```bash
 modal run examples/pride_and_prejudice/make_images.py
+modal run examples/pride_and_prejudice/make_images.py --only georgiana,pemberley_view
 ```
+
+Qwen-Image-2.1 is under the Qwen Research License, which allows using
+the model for research and evaluation only and puts no terms on what it
+draws. `notes/pictures.md` records how the look and the model were
+chosen, with the candidates that were not.
 
 **Until it has run, every picture is a placeholder:** every face is
 `images/placeholder_face.jpg` and every scene `images/placeholder_scene.jpg`,

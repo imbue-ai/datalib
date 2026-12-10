@@ -38,6 +38,7 @@ mod search_tests;
 mod serve_tests;
 mod sql;
 mod stored_text;
+mod tiles;
 pub(crate) mod warm;
 
 use datalib_columns::Identity;
@@ -258,6 +259,7 @@ fn routes() -> Router<Index> {
         .route("/said_by_sources", post(said_by_sources))
         .route("/people/contacts", get(people_list::contact_counts))
         .route("/people/unfiled", get(people_list::unfiled))
+        .route("/cells/{z}/{x}/{y}", get(tiles::handler))
         .route("/embedding_map", get(map::handler))
         .route("/embedding_map/matches", get(map::matches_handler))
         .route("/problems", get(problems::handler))
@@ -4227,7 +4229,7 @@ mod tests {
         let row = |uuid: &str, created: &str, author: Option<&str>, size: Option<i64>| {
             document_row(uuid, created, "Chat")
                 .author(author.map(String::from))
-                .byte_size(size)
+                .size_bytes(size)
                 .build()
                 .unwrap()
         };
@@ -4267,11 +4269,11 @@ mod tests {
             ["new", "blank", "old", "no-date"]
         );
         assert_eq!(
-            order("byte_size:asc").await,
+            order("size_bytes:asc").await,
             ["old", "blank", "new", "no-date"]
         );
         assert_eq!(
-            order("byte_size:desc").await,
+            order("size_bytes:desc").await,
             ["new", "blank", "old", "no-date"]
         );
 

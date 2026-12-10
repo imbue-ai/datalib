@@ -83,9 +83,9 @@ impl RawDb {
         for r in rows {
             let payload = row_payload(&r)?;
             out.push(LoadedMergeRequest {
-                id: r.try_get("id").unwrap_or_default(),
-                project_full_path: r.try_get("project_full_path").unwrap_or_default(),
-                mr_iid: r.try_get::<i64, _>("mr_iid").unwrap_or(0) as u32,
+                id: r.try_get("id")?,
+                project_full_path: r.try_get("project_full_path")?,
+                mr_iid: r.try_get::<i64, _>("mr_iid")? as u32,
                 payload,
             });
         }
@@ -106,10 +106,10 @@ impl RawDb {
         for r in rows {
             let payload = row_payload(&r)?;
             out.push(LoadedDiscussion {
-                id: r.try_get("id").unwrap_or_default(),
-                project_full_path: r.try_get("project_full_path").unwrap_or_default(),
-                mr_iid: r.try_get::<i64, _>("mr_iid").unwrap_or(0) as u32,
-                discussion_id: r.try_get("discussion_id").unwrap_or_default(),
+                id: r.try_get("id")?,
+                project_full_path: r.try_get("project_full_path")?,
+                mr_iid: r.try_get::<i64, _>("mr_iid")? as u32,
+                discussion_id: r.try_get("discussion_id")?,
                 payload,
             });
         }

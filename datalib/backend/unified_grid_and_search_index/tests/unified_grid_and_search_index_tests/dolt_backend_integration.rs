@@ -519,7 +519,7 @@ async fn a_repo_opened_before_the_first_commit_reads_after_it() {
 }
 
 /// The SELECT list in `dolt_repo` is hand-written and the row mapper
-/// reads each column with `try_get(..).unwrap_or_default()`, so a
+/// reads each column with `try_get(..).unwrap()`, so a
 /// column left out of the list comes back as a blank rather than an
 /// error — the one failure nothing downstream can see. Write a row
 /// with every column filled, through the same `BulkUpsertable` contract
@@ -553,7 +553,7 @@ async fn every_wire_field_survives_the_round_trip() {
         .upstream_entity_kind(Some("conversation".to_string()))
         .upstream_account(Some("org-1701".to_string()))
         .document_uuid(Some("row-1".to_string()))
-        .byte_size(Some(4096))
+        .size_bytes(Some(4096))
         .item_count(Some(7))
         .image(Some("datalib:photo/row-1".to_string()))
         .build()
@@ -644,7 +644,7 @@ const SCANS: &[&str] = &[
     "modified_at",
     "touched_at",
     "org",
-    "byte_size",
+    "size_bytes",
     "item_count",
     "diff_changed_columns",
     // Filled only on a contact's own row, and narrowed by from that row.
@@ -745,7 +745,11 @@ async fn every_filter_key_is_served_by_an_index() {
     // searches that column's index. Its rows come out in location order,
     // so they are sorted after; a cell holds few enough for that.
     let cell = "86283082fffffff";
-    for q in [format!("place:{cell}"), format!("near:{cell}")] {
+    for q in [
+        format!("place:{cell}"),
+        format!("near:{cell}"),
+        "bbox:-122.6,37.7,-122.3,37.9".to_string(),
+    ] {
         let plan = plan_of(&writer, &q).await;
         let by_location = plan
             .iter()
@@ -1312,4 +1316,52 @@ async fn a_cell_finds_the_rows_located_in_it() {
     );
     let region = ancestor(cell, Resolution::Two).unwrap();
     assert_eq!(found(format!("place:{region}")).await, ["bridge", "edge"]);
+
+    // A box is west,south,east,north, and holds what lies inside it.
+    let bay = format!(
+        "{},{},{},{}",
+        lng - 0.25,
+        lat - 0.25,
+        lng + 0.25,
+        lat + 0.25
+    );
+    assert_eq!(found(format!("bbox:{bay}")).await, ["bridge", "edge"]);
+    assert_eq!(found("bbox:150,-34,152,-33".into()).await, ["risa"]);
+    assert_eq!(found(format!("-bbox:{bay}")).await, ["nowhere", "risa"]);
+
+    // Counted by cell, a row's coarse cell is its parent by H3's links.
+    let sydney = ancestor(locate(-33.86, 151.21).unwrap(), Resolution::Two).unwrap();
+    let mut counts = repo
+        .cell_counts(&parse_query(""), Resolution::Two, None, None)
+        .await
+        .unwrap();
+    counts.sort();
+    let mut want = vec![
+        (datalib_h3::stored(region), 2),
+        (datalib_h3::stored(sydney), 1),
+    ];
+    want.sort();
+    assert_eq!(counts, want);
+    let near_bay = datalib_h3::merged_ranges(&[ancestor(cell, Resolution::One).unwrap()]);
+    let counts = repo
+        .cell_counts(&parse_query(""), Resolution::Two, Some(&near_bay), None)
+        .await
+        .unwrap();
+    assert_eq!(counts, vec![(datalib_h3::stored(region), 2)]);
+    let counts = repo
+        .cell_counts(
+            &parse_query(&format!("place:{cell}")),
+            Resolution::Two,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(counts, vec![(datalib_h3::stored(region), 1)]);
+    let among = ["bridge".to_string()];
+    let counts = repo
+        .cell_counts(&parse_query(""), Resolution::Two, None, Some(&among))
+        .await
+        .unwrap();
+    assert_eq!(counts, vec![(datalib_h3::stored(region), 1)]);
 }

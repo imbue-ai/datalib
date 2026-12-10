@@ -695,7 +695,7 @@ SORT_FIELDS: dict[str, tuple[str, Callable[[Any], Any]]] = {
     "touched_at": ("touched_at", as_stamp),
     "created_at": ("created_at", as_stamp),
     "modified_at": ("modified_at", as_stamp),
-    "byte_size": ("byte_size", int),
+    "size_bytes": ("size_bytes", int),
     "item_count": ("item_count", int),
     "author_ref": ("author", lambda v: str(v).lower()),
     "kind": ("kind", lambda v: str(v).lower()),

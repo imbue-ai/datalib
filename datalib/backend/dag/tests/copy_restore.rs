@@ -335,7 +335,7 @@ fn without_disk_use(mut answers: Value) -> Value {
     {
         for row in rows.as_object_mut().expect("rows by key").values_mut() {
             if row["provider"] == "datalib" {
-                row["byte_size"] = Value::Null;
+                row["size_bytes"] = Value::Null;
             }
         }
     }

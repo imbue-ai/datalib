@@ -119,7 +119,7 @@ export type SearchRow = {
   upstream_entity_kind: string;
   // Bytes on disk for what this row describes (a measured file or
   // store, a sized artifact). Null for rows with no meaningful size.
-  byte_size: number | null;
+  size_bytes: number | null;
   // How many things this row counts (rows in a measured table, pages in
   // a PDF). Null for rows that are a single thing.
   item_count: number | null;
@@ -785,7 +785,7 @@ export type SearchKeySpec = {
 /// `datalib_columns::KeyValues`: what decides how a value is offered and
 /// drawn. A source, group or step is drawn as its chip.
 export type KeyValues = {
-  kind: "text" | "words" | "source" | "group" | "step" | "stamp" | "person" | "node";
+  kind: "text" | "words" | "source" | "group" | "step" | "stamp" | "person" | "node" | "box";
   words?: string[];
 };
 
@@ -2126,6 +2126,26 @@ export async function putUiState(
     keepalive: opts.keepalive,
   });
   if (!r.ok) throw new Error(`PUT /api/ui/state/${name} → ${r.status}`);
+}
+
+// Whether the places map may fetch OpenStreetMap's tiles in this library
+// (`http/src/map_tiles.rs`); while off, the server refuses every tile.
+export type Basemap = { on: boolean };
+
+export async function fetchBasemap(): Promise<Basemap> {
+  const r = await fetch("/api/map_tiles");
+  if (!r.ok) throw new Error(`GET /api/map_tiles → ${r.status}: ${await r.text()}`);
+  return (await r.json()) as Basemap;
+}
+
+export async function putBasemap(on: boolean): Promise<Basemap> {
+  const r = await fetch("/api/map_tiles", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ on }),
+  });
+  if (!r.ok) throw new Error(`PUT /api/map_tiles → ${r.status}: ${await r.text()}`);
+  return (await r.json()) as Basemap;
 }
 
 // Credentials and connection testing, for the Add-a-source wizard.

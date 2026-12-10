@@ -400,6 +400,12 @@ fn field<C: Column>(
         .iter()
         .find(|k| k.key == key || k.aliases.contains(&key))
     {
+        if k.cells == crate::terms_keys::Cells::Box && datalib_h3::parse_box(value).is_none() {
+            return Err(format!(
+                "`{key}:` takes a box as west,south,east,north in degrees \
+                 (`{key}:-122.52,37.70,-122.35,37.83`), not `{value}`"
+            ));
+        }
         return Ok(Field::Terms(k));
     }
     // The search terms are the grid's, and the tree is in the same index.
@@ -610,6 +616,18 @@ mod tests {
             .refusal()
             .expect("an unreadable bound is refused, not dropped");
         assert!(why.contains("`before:yesterday`"), "{why}");
+    }
+
+    /// `bbox:` reads a box or refuses, never a place's name; a box written
+    /// with negative numbers stays one value.
+    #[test]
+    fn a_box_is_four_numbers_or_refused() {
+        let q = parse_query("bbox:-122.52,37.70,-122.35,37.83 bridge");
+        assert_eq!(q.refusal(), None);
+        assert_eq!(q.terms[0].value, "-122.52,37.70,-122.35,37.83");
+        assert_eq!(q.free_text, "bridge");
+        let why = parse_query("bbox:Paris").refusal().expect("not a box");
+        assert!(why.contains("`Paris`"), "{why}");
     }
 
     #[test]

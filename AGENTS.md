@@ -140,10 +140,13 @@ Where no migration can be written, a reset (`datalib-pipeline reset
 <data_root> <step>`) is the last resort. A reset of an ingest step makes
 everyone who upgrades download that source again, which breaks the aim
 above; say so, and why, in the commit message.
-Keep a compatibility path, too, where the input comes from a
-**person** rather than from our own code — a filter somebody typed
-into the search bar lives in their fingers and in their saved queries,
-and an alias costs one line.
+**A name a person types or saves is renamed outright**: a search key,
+a grid column's id, a sort. The old name gets no alias; it is refused,
+and the refusal names the ones there are, so a query or a saved sort
+that still uses it fails once, visibly, and is fixed in one edit. An
+alias would be a second spelling kept forever. A config, which a
+person also writes, is rewritten into the current shape instead
+(`docs/dev/config_model.md` §"The retired shapes").
 
 ## A change keeps the docs true
 
@@ -428,6 +431,9 @@ datalib/
     h3/            `datalib_h3`: where a thing is, as H3 cells over `h3o`;
                    a location is its finest cell, a cell a range of them.
                    README.md has the facts, each a test in `h3_facts`.
+    h3_tiles/      `datalib_h3_tiles`: the H3 cells that reach into a
+                   web map tile, with their counts, as a Mapbox Vector
+                   Tile; the places map's tiles (h3_tiles/README.md).
     html_entities/ reads `&amp;`-style character references back to text,
                    over quick-xml's HTML5 table; the one decoder.
     handle/        `Handle`: one identifier for a person (`email:`, `tel:`,
@@ -1115,9 +1121,9 @@ what was wanted; do not branch around it.
   job, delete one; where a value has two names, keep one and migrate the
   other.
 
-The exception is input a **person** wrote, which keeps a compatibility
-path (§"Keep a forward path for existing data"), and upstream data,
-whose shape is not ours to choose.
+The exceptions are a config a person wrote, which is rewritten into the
+current shape (§"Keep a forward path for existing data"), and upstream
+data, whose shape is not ours to choose.
 
 **An error or a warning about a record goes through `problems`, never
 only to the log.** A record a download could not fetch goes through

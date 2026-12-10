@@ -19,6 +19,7 @@ py_binary(
     srcs = [
         "build_library.py",
         "curate.py",
+        "drive.py",
         "make_inputs.py",
         "pictures.py",
         "scenes.py",

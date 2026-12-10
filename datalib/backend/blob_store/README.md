@@ -13,6 +13,16 @@ that shape is written down. The download side writes through it
 - **Where:** `<data root>/<group>/<function>/blobs.sqlite`. It is a
   plain SQLite file, not a doltlite one, and only the step whose tree
   it is in writes it.
+- **Its shape:** the store records which build wrote it and what shape
+  it is in, in `_datalib_meta`, like every other store
+  (`datalib/backend/store_meta/README.md`), and a reader opens it only
+  when that shape is this build's ([`shape`](src/lib.rs),
+  [`open_reader`](src/lib.rs)). One in any other shape, or recording
+  none, is refused naming its step, whose run brings it up to date: the
+  server answers such an address with an error, and a render with that
+  step to run. [`make`](src/lib.rs) creates the tables and records the
+  shape in one transaction; a step not written in Rust records the rows
+  `make` writes.
 - **What:** one table, `cas_objects (blake3, size_bytes, content_type,
   bytes)` ([`CAS_OBJECTS_DDL`](src/lib.rs)). Each row is filed under
   the blake3 hash of its bytes, in lowercase hex, and never changes

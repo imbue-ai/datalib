@@ -89,6 +89,9 @@ pub enum StoreKind {
     /// `<step>/problems.sqlite`: the problems of a step that keeps no
     /// store of its own. Plain SQLite.
     StepProblems,
+    /// `<step>/blobs.sqlite`: a step's attachment bytes, filed under their
+    /// blake3, and the keys that name them. Plain SQLite.
+    Blobs,
 }
 
 impl StoreKind {

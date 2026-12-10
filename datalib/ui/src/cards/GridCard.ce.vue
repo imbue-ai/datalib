@@ -222,6 +222,14 @@ const VIEWS: { id: SearchViewId; label: string; icon: string }[] = [
   { id: "table", label: "Table", icon: "M3 4h18v16H3zM3 10h18M3 15h18M9 4v16M15 4v16" },
 ];
 
+const MAP_ICON =
+  "M12 21s-6-5.6-6-11a6 6 0 0 1 12 0c0 5.4-6 11-6 11zM12 7.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z";
+
+/// The places map of what this search holds, beside the card.
+function openMap() {
+  props.ctx.host.openCards(`placesView(${JSON.stringify({ q: inScope(lastRunQuery.value) })})`);
+}
+
 const initialState = new URLSearchParams(props.ctx.initialState);
 
 const query = ref(initialState.get("q") ?? props.q ?? "");
@@ -2602,6 +2610,16 @@ onBeforeUnmount(() => {
         >
           <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="v.icon" /></svg>
           {{ v.label }}
+        </button>
+        <button
+          type="button"
+          class="view-tab"
+          data-testid="search-open-map"
+          title="Show where these results are, on a map beside this card"
+          @click="openMap"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="MAP_ICON" /></svg>
+          Map
         </button>
       </div>
     </div>

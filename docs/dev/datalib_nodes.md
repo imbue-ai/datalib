@@ -582,17 +582,17 @@ throughout (`grid_index::DOCUMENT_LOOKUP_INDEXES`), since replacing a
 document deletes its old rows by it, and without it each document
 written during such a build would scan the table.
 
-### `byte_size`, `item_count`
+### `size_bytes`, `item_count`
 
 Two nullable measurements. What each one measures is decided per
 `kind`, and this table is the list:
 
-| provider.kind | `byte_size` | `item_count` |
+| provider.kind | `size_bytes` | `item_count` |
 |---|---|---|
 | pdf.PDF Document | — | 1 |
 | markdown.Note | — | 1 |
 | markdown.Heading | — | — |
-| any chat-common conversation row | the sum of its items' `byte_size` | its messages: what a person or an assistant said |
+| any chat-common conversation row | the sum of its items' `size_bytes` | its messages: what a person or an assistant said |
 | any chat-common message row | the body's UTF-8 length | 1; — for a tool call, a tool result or a system note |
 | any chat-common reaction row | — | how many reacted, on a row that counts reactors without naming them ("3 people"); — on one person's |
 | a sensor or Garmin page | — | its readings: rows of the raw store, or for Garmin every day of a metric with data, every weigh-in and every activity |
@@ -605,9 +605,9 @@ Two nullable measurements. What each one measures is decided per
 | a calendar event, a contact, a Notion page, a Perseus book or chapter | — | 1 |
 | lightroom.Photo, lightroom.Video | — | 1 |
 
-On a chat-common row, `byte_size` is the message body and nothing else: not the
+On a chat-common row, `size_bytes` is the message body and nothing else: not the
 attachments, whose sizes only some providers know, and not the raw
-payload. So a conversation's `byte_size` is exactly the sum of its item
+payload. So a conversation's `size_bytes` is exactly the sum of its item
 rows', and its `item_count` is how many of them were said: a tool call,
 its result, a system note and a reaction are not messages, so their
 rows carry no count of messages.
@@ -657,9 +657,11 @@ every row but a Lightroom photo's.
 The finest [H3](https://h3geo.org) cell holding where the thing was, as
 an integer, which the builder sets from the latitude and longitude a
 render hands `.geo(…)`; the row keeps no other copy of them, and a
-photo's own coordinates are in its `NormalizedPhoto` (`source_photos`). `place:<cell>` and
-`near:<cell>` are ranges of this one indexed column, at any resolution
-(`datalib-step help search`).
+photo's own coordinates are in its `NormalizedPhoto` (`source_photos`). `place:<cell>`,
+`near:<cell>` and `bbox:west,south,east,north` are ranges of this one indexed column, at any resolution
+(`datalib-step help search`). The places map counts rows per coarser cell
+by changing the stored cell's bits in SQL (`datalib/backend/h3/README.md`),
+so nothing is stored per resolution.
 
 **A photo is drawn by the `photos` applet.** The applet draws the photo
 from the `NormalizedPhoto` its document carries in `source_photos`

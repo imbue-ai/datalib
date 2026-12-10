@@ -501,7 +501,7 @@ async fn load_workspace(pool: &SqlitePool) -> Result<Option<Workspace>> {
         return Ok(None);
     }
     Ok(Some(Workspace {
-        row_id: row.try_get("id").unwrap_or_default(),
+        row_id: row.try_get("id")?,
         team_id,
         team_name: opt_str(&v, "team"),
         team_url: opt_str(&v, "url"),
@@ -523,13 +523,12 @@ async fn load_users(
     .context("select users")?;
     let mut out: BTreeMap<String, User> = BTreeMap::new();
     for r in rows {
-        let id: String = r.try_get("id").unwrap_or_default();
+        let id: String = r.try_get("id")?;
         if id.is_empty() {
             continue;
         }
         let team_id: String = r
-            .try_get::<Option<String>, _>("team_id")
-            .unwrap_or(None)
+            .try_get::<Option<String>, _>("team_id")?
             .unwrap_or_default();
         let payload_str: String = match r.try_get("payload") {
             Ok(s) => s,
@@ -639,22 +638,19 @@ async fn load_channels(pool: &SqlitePool) -> Result<BTreeMap<String, Channel>> {
     .context("select channels")?;
     let mut out: BTreeMap<String, Channel> = BTreeMap::new();
     for r in rows {
-        let id: String = r.try_get("id").unwrap_or_default();
+        let id: String = r.try_get("id")?;
         if id.is_empty() {
             continue;
         }
-        let name: Option<String> = r.try_get("name").ok().flatten();
+        let name: Option<String> = r.try_get("name")?;
         out.insert(
             id.clone(),
             Channel {
                 channel_id: id,
                 name,
-                is_dm: r.try_get::<Option<i64>, _>("is_dm").ok().flatten() == Some(1),
+                is_dm: r.try_get::<Option<i64>, _>("is_dm")? == Some(1),
                 dm_user_ids: datalib_etl_slack::ingest::schema_raw::parse_dm_user_ids(
-                    r.try_get::<Option<String>, _>("dm_user_ids")
-                        .ok()
-                        .flatten()
-                        .as_deref(),
+                    r.try_get::<Option<String>, _>("dm_user_ids")?.as_deref(),
                 ),
             },
         );
@@ -711,16 +707,16 @@ async fn load_messages_for_threads(
     .fetch_all(pool)
     .await
     .context("select messages for threads")?;
-    Ok(rows_to_loaded(rows, unparsed))
+    Ok(rows_to_loaded(rows, unparsed)?)
 }
 
 fn rows_to_loaded(
     rows: Vec<sqlx::sqlite::SqliteRow>,
     unparsed: &mut Vec<Unparsed>,
-) -> Vec<LoadedMessageWithThread> {
+) -> Result<Vec<LoadedMessageWithThread>, sqlx::Error> {
     let mut out = Vec::with_capacity(rows.len());
     for r in rows {
-        let id: String = r.try_get("id").unwrap_or_default();
+        let id: String = r.try_get("id")?;
         let payload_str: String = match r.try_get("payload") {
             Ok(s) => s,
             Err(e) => {
@@ -732,20 +728,20 @@ fn rows_to_loaded(
             unparsed.push(Unparsed::new("messages", &id, &payload_str));
             continue;
         };
-        let is_root_int: Option<i64> = r.try_get("is_top_level").unwrap_or(None);
+        let is_root_int: Option<i64> = r.try_get("is_top_level")?;
         out.push(LoadedMessageWithThread {
-            id: r.try_get("id").unwrap_or_default(),
-            team_id: r.try_get("team_id").unwrap_or_default(),
-            channel_id: r.try_get("channel_id").unwrap_or_default(),
-            ts: r.try_get("ts").unwrap_or_default(),
-            thread_ts: r.try_get::<Option<String>, _>("thread_ts").unwrap_or(None),
+            id: r.try_get("id")?,
+            team_id: r.try_get("team_id")?,
+            channel_id: r.try_get("channel_id")?,
+            ts: r.try_get("ts")?,
+            thread_ts: r.try_get::<Option<String>, _>("thread_ts")?,
             is_top_level: is_root_int.unwrap_or(0) != 0,
-            user_id: r.try_get::<Option<String>, _>("user_id").unwrap_or(None),
+            user_id: r.try_get::<Option<String>, _>("user_id")?,
             payload,
-            thread_key: r.try_get("thread_key").unwrap_or_default(),
+            thread_key: r.try_get("thread_key")?,
         });
     }
-    out
+    Ok(out)
 }
 
 fn loaded_to_message(m: LoadedMessageWithThread, default_team_id: &str) -> Message {

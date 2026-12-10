@@ -662,7 +662,7 @@ async fn load_conversations(
     .context("select conversations")?;
     let mut out = Vec::with_capacity(rows.len());
     for r in &rows {
-        let id: String = r.try_get("id").unwrap_or_default();
+        let id: String = r.try_get("id")?;
         let payload_str = match r.try_get::<String, _>("payload") {
             Ok(s) => s,
             Err(e) => {

@@ -266,6 +266,7 @@ A person is found by the part they played:
 | `label:` (also `in:`, as Gmail writes `in:sent`) | (not a person) an email's labels and mailboxes; a photo's keywords (and the keywords above them), the people tagged in it and its albums; and what you filed under a label of your own, or a label inside it, in the Annotations app (below) |
 | `place:` | (not a person) where a photo was taken: a city or a landmark; or, given an [H3](https://h3geo.org) cell at any resolution (`place:86283082fffffff`), every row whose location falls in it |
 | `near:` | (not a person) given an H3 cell, every row in it or in one of its six neighbours: what the photo card's "photos in this area" writes. `place:` with a cell can miss a row just inside the cell's edge, because H3's coarse cells do not exactly hold their finer ones; `near:` never does, and also finds some rows just outside |
+| `bbox:` | (not a person) a box of longitude and latitude, `bbox:west,south,east,north` in degrees as GeoJSON orders it (`bbox:-122.52,37.70,-122.35,37.83`): every row located in it, and a few just outside, since the box is covered by H3 cells. A west greater than its east crosses the antimeridian. The places map's "Search this area" writes one |
 | `caption:` | a phrase in the text, as if quoted: `caption:"shore leave"` finds what `"shore leave"` finds. A photo's caption is in its document, so free text finds it; the key is kept for searches saved with it |
 | `keyword:` (also `tag:`) | (not a person) a photo's keywords, and the keywords above them in the keyword tree |
 | `rating:` | (not a person) a photo's stars, and the stars you gave anything, `1` to `5`: `rating:4` exactly, or compared, `rating:>=3`, `rating:<2` (`>`, `>=`, `<`, `<=`). `-rating:*` is the unrated ones |
@@ -383,12 +384,12 @@ order; so do `--sort` and `sort=`:
 
 ```sh
 datalib-applet search ~/datalib 'with:riker' --sort touched_at:desc
-datalib-applet search ~/datalib 'label:"Away"' --sort byte_size:desc,author_ref
+datalib-applet search ~/datalib 'label:"Away"' --sort size_bytes:desc,author_ref
 ```
 
 A sort names a column of the grid and a direction, `:asc` (the default) or
 `:desc`, each column breaking the ties of the one before: `touched_at`,
-`created_at` and `modified_at` for dates, `byte_size` for size, `author_ref`
+`created_at` and `modified_at` for dates, `size_bytes` for size, `author_ref`
 for author, `name_ref` for name, and any other column the table shows.
 Text ignores case, and a row with nothing there comes last in either
 direction, so `touched_at:asc` opens on the oldest row that has a date. A

@@ -72,7 +72,7 @@ const EXTRA: Record<string, BrowseColumn[]> = {
   // The one source with a real per-row size and count: a document's
   // bytes, and its page count. Everywhere else those two are non-null
   // only on the storage rows, where they would be noise.
-  pdf: ["author_ref", "byte_size", "item_count"],
+  pdf: ["author_ref", "size_bytes", "item_count"],
 };
 
 /// A type whose browse is not a list of things that say something, so

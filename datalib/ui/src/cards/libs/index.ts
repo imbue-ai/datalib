@@ -15,6 +15,7 @@ import { logView } from "./logView";
 import { logLineView } from "./logLineView";
 import { historyView } from "./historyView";
 import { umapView } from "./umapView";
+import { placesView } from "./placesView";
 import { syncDashboardView } from "./syncDashboardView";
 import { sourceView } from "./sourceView";
 import {
@@ -55,6 +56,7 @@ export const viewLibs: ViewLibs = {
   logLineView,
   historyView,
   umapView,
+  placesView,
   syncDashboardView,
   sourceView,
   personView,

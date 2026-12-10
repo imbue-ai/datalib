@@ -179,7 +179,10 @@ impl RawDb {
         .fetch_optional(&self.pool)
         .await
         .context("select sync_token")?;
-        Ok(row.and_then(|r| r.try_get::<Option<String>, _>("sync_token").ok().flatten()))
+        Ok(row
+            .map(|r| r.try_get::<Option<String>, _>("sync_token"))
+            .transpose()?
+            .flatten())
     }
 
     pub async fn set_sync_token(
@@ -607,20 +610,15 @@ impl RawDb {
         for r in rows {
             let vcard: Option<String> = r.try_get("vcard").context("contacts vcard")?;
             let Some(vcard) = vcard else { continue };
-            let id: String = r.try_get("id").unwrap_or_default();
+            let id: String = r.try_get("id")?;
             out.push(LoadedRawContact {
                 photos: photos.remove(&id).unwrap_or_default(),
                 id,
-                addressbook_id: r
-                    .try_get::<Option<String>, _>("addressbook_id")
-                    .ok()
-                    .flatten(),
-                uid: r.try_get("uid").unwrap_or_default(),
-                href: r.try_get("href").unwrap_or_default(),
+                addressbook_id: r.try_get::<Option<String>, _>("addressbook_id")?,
+                uid: r.try_get("uid")?,
+                href: r.try_get("href")?,
                 addressbook_label: r
-                    .try_get::<Option<String>, _>("addressbook_label")
-                    .ok()
-                    .flatten()
+                    .try_get::<Option<String>, _>("addressbook_label")?
                     .unwrap_or_else(|| "default".to_string()),
                 vcard,
             });
@@ -655,7 +653,7 @@ impl RawDb {
         .context("select contact uids")?;
         let mut out = HashSet::with_capacity(rows.len());
         for r in rows {
-            let uid: String = r.try_get("uid").unwrap_or_default();
+            let uid: String = r.try_get("uid")?;
             if !uid.is_empty() {
                 out.insert(uid);
             }
@@ -839,8 +837,8 @@ mod tests {
         .await
         .unwrap();
         let n: i64 = r.try_get("attempt_count").unwrap();
-        let fa: Option<String> = r.try_get("fetched_at_utc").unwrap_or(None);
-        let le: Option<String> = r.try_get("last_error").unwrap_or(None);
+        let fa: Option<String> = r.try_get("fetched_at_utc").unwrap();
+        let le: Option<String> = r.try_get("last_error").unwrap();
         assert_eq!(n, 1, "attempt_count");
         assert!(fa.is_some(), "fetched_at_utc = {fa:?}");
         assert!(le.is_none(), "last_error = {le:?}");

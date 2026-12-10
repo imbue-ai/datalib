@@ -57,7 +57,7 @@ every key is Discord's own id, a *snowflake*: a 64-bit number whose top
 | `account` | user id | the signed-in account, one row, with its email and phone number |
 | `users` | user id | everyone a stored message or direct message names |
 | `guilds` | server id | the servers copied |
-| `members` | server id | the account's own membership: its roles |
+| `account_memberships` | server id | the account's own membership: its roles |
 | `roles` | role id | each copied server's roles |
 | `channels` | channel id | channels, categories, threads, direct messages |
 | `messages` | `{channel}#{message}` | messages |

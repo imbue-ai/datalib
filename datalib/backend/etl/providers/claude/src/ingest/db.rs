@@ -807,7 +807,7 @@ pub async fn load_conversations_from(pool: &SqlitePool) -> Result<Vec<LoadedConv
     for r in &rows {
         let payload = row_payload(r, "conversations")?;
         out.push(LoadedConversation {
-            id: r.try_get("id").unwrap_or_default(),
+            id: r.try_get("id")?,
             org_uuid: r.try_get("org_uuid")?,
             org_name: r.try_get("org_name")?,
             payload,
@@ -844,7 +844,7 @@ pub async fn load_projects_from(pool: &SqlitePool) -> Result<Vec<LoadedProject>>
     for r in &rows {
         let payload = row_payload(r, "projects")?;
         out.push(LoadedProject {
-            id: r.try_get("id").unwrap_or_default(),
+            id: r.try_get("id")?,
             org_uuid: r.try_get("org_uuid")?,
             org_name: r.try_get("org_name")?,
             payload,
@@ -868,7 +868,7 @@ pub async fn load_project_docs_from(pool: &SqlitePool) -> Result<Vec<LoadedProje
         let payload = row_payload(r, "project_docs")?;
         let project_uuid: String = r.try_get("project_uuid")?;
         out.push(LoadedProjectDoc {
-            id: r.try_get("id").unwrap_or_default(),
+            id: r.try_get("id")?,
             project_uuid,
             payload,
         });
@@ -879,11 +879,10 @@ pub async fn load_project_docs_from(pool: &SqlitePool) -> Result<Vec<LoadedProje
 /// `None` only for a SQL `NULL`; a payload that does not parse is an
 /// error naming the row.
 fn row_payload(r: &sqlx::sqlite::SqliteRow, table: &str) -> Result<Value> {
-    let id = || r.try_get::<String, _>("id").unwrap_or_default();
+    let id: String = r.try_get("id").context("id column")?;
     let s: Option<String> = r.try_get("payload").context("payload column")?;
-    let s = s.with_context(|| format!("{table} {}: the payload is NULL", id()))?;
-    serde_json::from_str(&s)
-        .with_context(|| format!("{table} {}: the payload does not parse", id()))
+    let s = s.with_context(|| format!("{table} {id}: the payload is NULL"))?;
+    serde_json::from_str(&s).with_context(|| format!("{table} {id}: the payload does not parse"))
 }
 
 #[derive(Debug, Clone)]
