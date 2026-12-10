@@ -1,3 +1,4 @@
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_python//python:defs.bzl", "py_binary", "py_test")
 
 # Elizabeth Bennet's library, made from the story in this folder
@@ -180,6 +181,13 @@ py_test(
     data = PICTURE_DATA + ["picture_vectors.tsv"],
     main = "picture_vectors.py",
     tags = ["manual"],
+)
+
+# `manual` keeps `picture_vectors_test` out of `bazel test //...`; this
+# keeps it built there, so it cannot rot unnoticed (scripts/lint_repo.py).
+build_test(
+    name = "manual_targets_build",
+    targets = [":picture_vectors_test"],
 )
 
 # The library syncs as a person's would, and a second sync redoes
