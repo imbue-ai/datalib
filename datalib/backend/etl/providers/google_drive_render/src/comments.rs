@@ -13,8 +13,8 @@ use datalib_id::Identity;
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
-use crate::doc::Block;
 use crate::ids;
+use datalib_etl_doc_common::Block;
 
 #[derive(Debug, Clone)]
 pub struct Thread {
@@ -136,7 +136,7 @@ const EDITED_QUOTE_MIN_CHARS: usize = 24;
 /// comment, the one holding the longest opening of it. `None` for a
 /// thread with no quote, or one whose text is no longer there.
 pub fn place(threads: &[Thread], blocks: &[Block]) -> Vec<Option<usize>> {
-    let texts: Vec<String> = blocks.iter().map(|b| squash(&b.text)).collect();
+    let texts: Vec<String> = blocks.iter().map(|b| squash(&b.text())).collect();
     threads
         .iter()
         .map(|t| {
@@ -238,16 +238,11 @@ pub fn sections(t: &Thread) -> Vec<Section> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::doc::BlockKind;
     use datalib_etl_render::section::join;
     use serde_json::json;
 
     fn block(text: &str) -> Block {
-        Block {
-            md: text.to_string(),
-            text: text.to_string(),
-            kind: BlockKind::Plain,
-        }
+        Block::Para(vec![datalib_etl_doc_common::Inline::plain(text)])
     }
 
     fn thread_rows() -> Vec<(String, Value)> {

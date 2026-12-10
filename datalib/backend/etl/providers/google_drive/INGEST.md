@@ -4,7 +4,7 @@ A backup of a Google account's Docs, Sheets and Slides. The store keeps
 each file in Google's own native form at every version a run saw. Beside
 it are the file's comments, its revision list and the images it shows,
 and, when the config asks, an export LibreOffice can open (`exports`,
-`revision_exports`, both off by default). The Docs render to markdown
+`revision_exports`, both off by default). The Docs and Sheets render to markdown
 ([`../google_drive_render/TRANSLATE.md`](../google_drive_render/TRANSLATE.md)).
 Why it is shaped this way, what Google offers and what is still to come:
 [`docs/dev/plans/google_drive.md`](../../../../../docs/dev/plans/google_drive.md).
@@ -235,7 +235,8 @@ The exports are big because Google embeds the document's fonts in each.
 - **Only native files.** Other Drive files (PDFs, images, uploaded
   Office files) are not listed. Folders are, but only for their names
   and where they sit.
-- **Only Docs render.** Sheets and Slides stay in the raw store.
+- **Slides do not render.** A deck stays in the raw store; Docs and
+  Sheets render.
 - **A capture can be newer than its version.** It is keyed by the
   `version` the listing named. If the file was edited while it was being
   fetched, the content is newer, and the next listing captures it again
