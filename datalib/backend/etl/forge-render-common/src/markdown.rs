@@ -124,7 +124,7 @@ pub(crate) fn render(
     if !out.is_empty() {
         sections.push(Section::unkeyed(out));
     }
-    if let Some(last) = sections.last_mut() {
+    if let Some(last) = sections.last_mut().filter(|s| s.class.is_none()) {
         while last.md.ends_with("\n\n") {
             last.md.pop();
         }
@@ -389,7 +389,7 @@ pub(crate) mod tests {
         let sections = render(&profile(), &cr, &[&comment], "gh/ingest");
         let keys: Vec<Option<&str>> = sections.iter().map(|s| s.uuid.as_deref()).collect();
         assert_eq!(keys, [None, Some("u"), None, Some("c")], "{sections:#?}");
-        let description = &sections[1].md;
+        let description = &join(&sections[1..2]);
         assert!(
             description.starts_with(
                 "<div id=\"m-u\" data-section-uuid=\"u\" class=\"msg msg--github\">\n"

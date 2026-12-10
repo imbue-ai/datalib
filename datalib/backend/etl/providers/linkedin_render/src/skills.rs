@@ -246,7 +246,7 @@ mod tests {
             .filter_map(|s| s.uuid.as_deref())
             .collect();
         assert_eq!(keyed, [&doc.rows[1].uuid, &doc.rows[2].uuid]);
-        let diplomacy = &doc.sections[1].md;
+        let diplomacy = &datalib_etl_render::section::join(&doc.sections[1..2]);
         let uuid = &doc.rows[1].uuid;
         assert!(
             diplomacy.starts_with(&format!(

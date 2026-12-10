@@ -162,14 +162,12 @@ pub fn diff_sections(from: &[Section], to: &[Section]) -> Vec<Section> {
                 for i in 0..len {
                     let (before, after) = (&from[old_index + i], &to[new_index + i]);
                     out.push(match &after.uuid {
-                        Some(uuid) if before.md != after.md => Section::keyed(
+                        Some(uuid) if before.md != after.md => mark_section(
                             uuid,
-                            format!(
-                                "{MODIFIED_OPEN}{}{WRAP_CLOSE}",
-                                inline_diff(&before.md, &after.md)
-                            ),
-                        )
-                        .in_chat(after.chat.clone()),
+                            after,
+                            MODIFIED_OPEN,
+                            &inline_diff(&before.md, &after.md),
+                        ),
                         _ => after.clone(),
                     });
                 }
@@ -225,10 +223,19 @@ impl<'a> Key<'a> {
     }
 }
 
+/// The section of `uuid` saying `said` inside the mark `open` starts, in
+/// the box `like` is drawn in, laid out as `like` is.
+fn mark_section(uuid: &str, like: &Section, open: &str, said: &str) -> Section {
+    Section {
+        class: like.class.clone(),
+        ..Section::keyed(uuid, format!("{open}{said}{WRAP_CLOSE}"))
+    }
+    .in_chat(like.chat.clone())
+}
+
 fn added(s: &Section) -> Section {
     match &s.uuid {
-        Some(uuid) => Section::keyed(uuid, format!("{ADDED_OPEN}{}{WRAP_CLOSE}", s.md))
-            .in_chat(s.chat.clone()),
+        Some(uuid) => mark_section(uuid, s, ADDED_OPEN, &s.md),
         None => s.clone(),
     }
 }
@@ -236,9 +243,9 @@ fn added(s: &Section) -> Section {
 /// `None` for an unkeyed section: structure `from` had and `to` does
 /// not is not shown, `to`'s own structure is.
 fn removed(s: &Section) -> Option<Section> {
-    s.uuid.as_ref().map(|uuid| {
-        Section::keyed(uuid, format!("{REMOVED_OPEN}{}{WRAP_CLOSE}", s.md)).in_chat(s.chat.clone())
-    })
+    s.uuid
+        .as_ref()
+        .map(|uuid| mark_section(uuid, s, REMOVED_OPEN, &s.md))
 }
 
 /// `to` with what differs from `from` marked: lines first, then the
@@ -570,6 +577,22 @@ mod tests {
             rows[0].diff_changed_columns.as_deref(),
             Some("author|body_hash_blake3|preview")
         );
+    }
+
+    /// A message marked added, removed or changed is still drawn in its
+    /// box, the mark inside it.
+    #[test]
+    fn a_marked_message_keeps_its_box() {
+        let boxed = |said: &str| Section::boxed("m", "msg msg--slack".into(), said);
+        let changed = diff_sections(&[boxed("2 replies\n\n")], &[boxed("3 replies\n\n")]);
+        let added = diff_sections(&[], &[boxed("hi\n\n")]);
+        for s in changed.iter().chain(&added) {
+            assert_eq!(s.class.as_deref(), Some("msg msg--slack"), "{s:?}");
+        }
+        assert!(join(&changed).starts_with(&format!(
+            "{}\n\n{MODIFIED_OPEN}",
+            crate::section::box_open("m", "msg msg--slack")
+        )));
     }
 
     #[test]

@@ -424,7 +424,7 @@ mod tests {
             sections[0].md,
             "# &lt;script&gt;x&lt;/script&gt; &amp; co\n\n"
         );
-        let first = &sections[1].md;
+        let first = &join(&sections[1..2]);
         assert!(
             first.contains("\n\n## Warp core\n\n<div style=\"display:none\">\n"),
             "{first}"

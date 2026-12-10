@@ -13,7 +13,6 @@ use axum::{
     routing::{get, post},
     Router,
 };
-mod body_pieces;
 pub(crate) mod columns;
 mod grouping;
 mod home;
@@ -42,7 +41,7 @@ pub(crate) mod warm;
 
 use datalib_columns::Identity;
 use datalib_etl_render::indexed_markdown::{DocumentPage, PageAsk};
-use datalib_etl_render::section::Node;
+use datalib_etl_render::layout::Node;
 use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::Within;
@@ -2149,7 +2148,7 @@ async fn document(
         None => Ok(stored_text::spell(&root, &where_kept)?
             .remove(&document)
             .map(|doc| DocumentPage {
-                sections: doc.sections,
+                nodes: doc.nodes,
                 ..Default::default()
             })),
     }))
@@ -2165,18 +2164,14 @@ async fn document(
     let (pieces, before, after) = match read {
         // A picture's document is drawn by its applet, not from a page.
         _ if meta.image.is_some() => (Vec::new(), None, None),
-        Some(page) => (
-            datalib_etl_render::section::nodes(page.sections),
-            page.before,
-            page.after,
-        ),
+        Some(page) => (page.nodes, page.before, page.after),
         // The store at the commit the index read no longer holds it.
         None => return Err(StatusCode::NOT_FOUND),
     };
     let (body, pieces) = if p.pieces {
         (None, Some(pieces))
     } else {
-        (Some(body_pieces::joined(&pieces)), None)
+        (Some(datalib_etl_render::layout::joined(&pieces)), None)
     };
     // Synthesize page-level URLs for providers that don't carry one in
     // `source_url`. Claude/ChatGPT use the conversation UUID directly
@@ -2497,7 +2492,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(whole.body, body, "the body is the document");
-        assert_eq!(Some(body_pieces::joined(&got)), body);
+        assert_eq!(Some(datalib_etl_render::layout::joined(&got)), body);
         assert_eq!(whole.pieces, None, "pieces only when asked");
 
         let mut since = doc.clone();
@@ -2515,14 +2510,19 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(
-            Some(body_pieces::joined(&pieces_of(&s, uuid).await)),
+            Some(datalib_etl_render::layout::joined(
+                &pieces_of(&s, uuid).await
+            )),
             body,
             "what the index read"
         );
 
         render_and_index(root, vec![since]).await;
         let got = pieces_of(&s, uuid).await;
-        assert_eq!(body_pieces::joined(&got), "rewritten since\n");
+        assert_eq!(
+            datalib_etl_render::layout::joined(&got),
+            "rewritten since\n"
+        );
     }
 
     /// Agents and scripts were taught the route's first name, so
@@ -2664,7 +2664,7 @@ mod tests {
         );
         let joined: String = pages
             .iter()
-            .map(|p| body_pieces::joined(p.pieces.as_ref().unwrap()))
+            .map(|p| datalib_etl_render::layout::joined(p.pieces.as_ref().unwrap()))
             .collect();
         assert_eq!(Some(joined), whole.body);
         assert!(whole.version.is_some() && pages.iter().all(|p| p.version == whole.version));

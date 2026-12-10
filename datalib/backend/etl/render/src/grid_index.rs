@@ -1463,14 +1463,14 @@ impl RenderedDocument {
         self.front.head() + &self.body()
     }
 
-    /// The document's pieces laid out as its reader lays them out, joined.
+    /// The document's pieces laid out as its reader lays them out, drawn.
     pub fn body(&self) -> String {
-        self.drawn().into_iter().map(|s| s.md).collect()
+        crate::layout::joined(&self.drawn())
     }
 
-    /// The document as its reader draws it ([`crate::layout`]), from what
-    /// the renderer handed: what the store would spell back.
-    pub fn drawn(&self) -> Vec<crate::section::SpelledSection> {
+    /// The document as its reader is sent it ([`crate::layout`]), from
+    /// what the renderer handed: what the store would give back.
+    pub fn drawn(&self) -> Vec<crate::layout::Node> {
         let heading = self.heading.as_ref().map(|text| crate::layout::Heading {
             text: text.clone(),
             document_uuid: self.document_uuid.clone(),

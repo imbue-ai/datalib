@@ -44,10 +44,6 @@ pub struct Item {
     /// In the order they are drawn.
     pub reactions: Vec<Reaction>,
     pub replies: Option<Replies>,
-    /// A chat message that continues its author's run: drawn with no
-    /// header, under the first message's. Worked out where the chat is
-    /// read ([`crate::layout`]), never kept.
-    pub continues: bool,
 }
 
 /// How many replies a thread has upstream, and how many of them the
@@ -73,13 +69,14 @@ impl Item {
             link: None,
             reactions: Vec::new(),
             replies: None,
-            continues: false,
         }
     }
 
     /// What is inside the item's box. Each part is a block of markdown
-    /// with a blank line after it.
-    pub fn draw(&self) -> String {
+    /// with a blank line after it. A chat message that `continues` its
+    /// author's run, as its reader works out ([`crate::layout`]), is drawn
+    /// with no header, under the first message's.
+    pub fn draw(&self, continues: bool) -> String {
         match self.form {
             ItemForm::Event => format!(
                 "*<small>{ts} — system: {body}</small>*\n\n",
@@ -89,7 +86,7 @@ impl Item {
             ItemForm::Message | ItemForm::Chat => {
                 let chat = self.form == ItemForm::Chat;
                 let blocks = [
-                    Some(if chat && self.continues {
+                    Some(if chat && continues {
                         self.continued()
                     } else {
                         self.header()
@@ -163,7 +160,6 @@ impl Item {
             seq,
             uuid,
             text: self.body.clone(),
-            framed: false,
             form: Some(self.form.as_str().to_string()),
             heading: self.heading.clone(),
             link: self.link.clone(),
@@ -229,7 +225,6 @@ impl Item {
                 upstream: count(Some(upstream)),
                 held: count(row.replies_held),
             }),
-            continues: false,
         })
     }
 }
@@ -453,7 +448,7 @@ mod tests {
     /// line after each.
     #[test]
     fn a_message_is_drawn_from_its_facts() {
-        let drawn = riker().draw();
+        let drawn = riker().draw(false);
         let blocks: Vec<&str> = drawn.split("\n\n").collect();
         assert_eq!(blocks.len(), 6, "{drawn}");
         assert!(blocks[0].starts_with("## [Will Riker](mailto:riker@enterprise.starfleet "));
@@ -488,7 +483,6 @@ mod tests {
     fn a_chat_message_continues_a_run_and_counts_its_reactions() {
         let item = Item {
             form: ItemForm::Chat,
-            continues: true,
             reactions: vec![
                 spock("r1", "👍", "Picard"),
                 spock("r2", "👍", "Riker"),
@@ -496,7 +490,7 @@ mod tests {
             ],
             ..riker()
         };
-        let drawn = item.draw();
+        let drawn = item.draw(true);
         let blocks: Vec<&str> = drawn.split("\n\n").collect();
         assert!(!drawn.contains("## "), "{drawn}");
         assert!(
@@ -516,16 +510,8 @@ mod tests {
              <span class=\"msg-reaction\">🖖 1<span class=\"msg-reactors\"> \
              <span id=\"m-r3\" data-section-uuid=\"r3\">Spock</span></span></span>"
         );
-        let first = Item {
-            continues: false,
-            ..item.clone()
-        };
-        assert!(first.draw().starts_with("## [Will Riker]"));
-        assert_eq!(
-            read_back(&item),
-            Some(first),
-            "the layout, not the store, says it continues"
-        );
+        assert!(item.draw(false).starts_with("## [Will Riker]"));
+        assert_eq!(read_back(&item), Some(item));
     }
 
     /// An item no one wrote shows its heading where an author would be,
@@ -545,7 +531,7 @@ mod tests {
             form: ItemForm::Chat,
             ..Item::new(ItemForm::Message, "Engage.".into())
         };
-        let drawn = item.draw();
+        let drawn = item.draw(false);
         assert!(
             drawn.starts_with("## <span class=\"msg-author\">Custom instructions</span>"),
             "{drawn}"
@@ -578,7 +564,7 @@ mod tests {
     fn a_bare_message_is_its_header() {
         let item = Item::new(ItemForm::Message, String::new());
         assert_eq!(
-            item.draw(),
+            item.draw(false),
             "## <span class=\"msg-ts\">(no timestamp)</span>\n\n"
         );
     }
@@ -590,7 +576,7 @@ mod tests {
             ..Item::new(ItemForm::Event, "Worf joined".into())
         };
         assert_eq!(
-            item.draw(),
+            item.draw(false),
             "*<small><time class=\"msg-ts\" datetime=\"2364-04-11T09:00:00Z\" \
              title=\"2364-04-11 09:00:00 UTC\">Sat Apr 11th, 2364 at 09:00</time> \
              — system: Worf joined</small>*\n\n"
@@ -604,7 +590,6 @@ mod tests {
     fn an_item_round_trips_through_its_row() {
         let item = riker();
         let row = item.row("doc", 3, Some("m1".into()));
-        assert!(!row.framed);
         assert_eq!(row.form.as_deref(), Some("message"));
         assert_eq!(row.heading, None);
         assert_eq!(read_back(&item), Some(item.clone()));

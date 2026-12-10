@@ -17,7 +17,7 @@ use datalib_etl_forge_render_common::{ChangeRequest, Comment, ForgeProfile, Pars
 use datalib_etl_github_render::render::PROFILE as GITHUB;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::Inputs;
-use datalib_etl_render::section::{nodes, Node, SpelledSection};
+use datalib_etl_render::layout::{joined, Node};
 use datalib_etl_slack_render::render::mrkdwn::{to_commonmark, Labels};
 use datalib_schema::plain_text::plain_text;
 use datalib_schema::providers::Provider;
@@ -181,15 +181,7 @@ fn render(enters: Enters, text: &str) -> Result<Rendered> {
         Enters::Plain => chat(Provider::Signal, TextFormat::Plain, text.to_string())?,
         Enters::Forge => forge(text)?,
     };
-    let skip = front_matter_len(&file);
-    let body = file[skip..].to_string();
-    let sections = sections.map(|s| {
-        let mut spelled = s;
-        if let Some(first) = spelled.first_mut() {
-            first.md = first.md[skip.min(first.md.len())..].to_string();
-        }
-        nodes(spelled)
-    });
+    let body = file[front_matter_len(&file)..].to_string();
     Ok(Rendered {
         grid_text: plain_text(&body, usize::MAX),
         file,
@@ -209,7 +201,7 @@ fn front_matter_len(file: &str) -> usize {
 }
 
 /// The document's pieces as its reader lays them out.
-type Pieces = Option<Vec<SpelledSection>>;
+type Pieces = Option<Vec<Node>>;
 
 fn chat(provider: Provider, format: TextFormat, text: String) -> Result<(String, Pieces)> {
     let profile = RenderProfile {
@@ -373,7 +365,6 @@ fn forge(text: &str) -> Result<(String, Pieces)> {
 fn one_doc(docs: Vec<RenderedDocument>) -> Result<(String, Pieces)> {
     let [doc] = <[_; 1]>::try_from(docs)
         .map_err(|d| anyhow::anyhow!("expected one document, got {}", d.len()))?;
-    let spelled = doc.drawn();
-    let body = spelled.iter().map(|s| s.md.as_str()).collect();
-    Ok((body, (!spelled.is_empty()).then_some(spelled)))
+    let nodes = doc.drawn();
+    Ok((joined(&nodes), (!nodes.is_empty()).then_some(nodes)))
 }

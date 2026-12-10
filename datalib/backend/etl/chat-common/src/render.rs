@@ -1507,8 +1507,8 @@ mod tests {
         rows
     }
     use crate::types::{NormalizedAttachment, NormalizedReaction, OrphanReactions};
-    use datalib_etl_render::layout::{lay_out, Heading};
-    use datalib_etl_render::section::{inside_box, Kept, SpelledSection};
+    use datalib_etl_render::layout::{joined, lay_out, Heading, Node};
+    use datalib_etl_render::section::Kept;
 
     /// `doc` of `chat` laid out as its reader lays it out, under the
     /// heading `title`.
@@ -1517,7 +1517,7 @@ mod tests {
         chat: &NormalizedChat,
         doc: &NormalizedDoc,
         title: &str,
-    ) -> Vec<SpelledSection> {
+    ) -> Vec<Node> {
         let heading = Heading {
             text: title.to_string(),
             document_uuid: doc.document_uuid.clone(),
@@ -1537,10 +1537,7 @@ mod tests {
         doc: &NormalizedDoc,
         title: &str,
     ) -> String {
-        laid_out(profile, chat, doc, title)
-            .into_iter()
-            .map(|s| s.md)
-            .collect()
+        joined(&laid_out(profile, chat, doc, title))
     }
 
     fn mk_chat() -> NormalizedChat {
@@ -1878,10 +1875,11 @@ mod tests {
         );
         assert!(body.starts_with("Spot's portrait\n\n"), "{body}");
         assert!(body.contains("spot.png"), "{body}");
-        for drawn in ["Picard", "Starred", "Riker", "🫡", "<div", "<time", "Troi"] {
+        for drawn in ["Picard", "Starred", "Riker", "🫡", "<time", "Troi"] {
             assert!(!body.contains(drawn), "{drawn} in {body}");
             assert!(item.md.contains(drawn), "{drawn} not drawn in {}", item.md);
         }
+        assert!(!item.md.contains("<div"), "the box is drawn at read");
     }
 
     #[test]
@@ -2795,8 +2793,14 @@ mod tests {
         let class_of = |profile: &RenderProfile, uuid: &str| {
             laid_out(profile, &chat, &chat.render_units[0], "Test")
                 .into_iter()
-                .find(|s| s.uuid.as_deref() == Some(uuid))
-                .and_then(|s| s.class)
+                .find_map(|n| match n {
+                    Node::Piece {
+                        uuid: Some(u),
+                        class,
+                        ..
+                    } if u == uuid => class,
+                    _ => None,
+                })
                 .unwrap()
         };
         let chat_profile = RenderProfile {
@@ -2859,10 +2863,9 @@ mod tests {
         assert_eq!(line_of(None), None);
     }
 
-    /// A document's sections are one per item, each keyed by the item
-    /// it wraps, with the title and the `<details>` wrappers
-    /// unkeyed between them — the shape a diff subtracts by. And their
-    /// join is the document: sectioning changed no byte.
+    /// A chat is read as its heading, then one piece per item, each keyed
+    /// by the item and in its box, a run of tool steps as one fold around
+    /// its pieces.
     #[test]
     fn every_item_is_one_keyed_section_and_the_join_is_the_document() {
         let mut chat = mk_chat();
@@ -2873,40 +2876,36 @@ mod tests {
             aside_item("aside-2", "second tool"),
             spoken.clone(),
         ];
-        let sections = laid_out(
+        let nodes = laid_out(
             &test_profile(),
             &chat,
             &chat.render_units[0],
             "Test · Bridge Crew",
         );
-        let keys: Vec<Option<&str>> = sections.iter().map(|s| s.uuid.as_deref()).collect();
-        assert_eq!(
-            keys,
-            vec![
-                None,
-                Some(spoken.message_uuid.as_str()),
-                None,
-                Some("aside-1"),
-                Some("aside-2"),
-                None,
-                Some(spoken.message_uuid.as_str()),
-            ],
-            "{sections:#?}"
-        );
-        for s in &sections {
-            if let Some(uuid) = &s.uuid {
-                let class = s.class.as_deref().expect("every message is in a box");
+        let boxed = |n: &Node| match n {
+            Node::Piece {
+                uuid: Some(uuid),
+                class: Some(class),
+                ..
+            } => {
                 assert!(class.starts_with("msg msg--test"), "{class}");
-                assert!(inside_box(uuid, class, &s.md).is_some(), "{}", s.md);
+                uuid.clone()
             }
-        }
-        assert!(
-            sections[0].md.starts_with("<h1 class=\"page-title\""),
-            "{}",
-            sections[0].md
+            _ => panic!("not a message in its box: {n:?}"),
+        };
+        let [Node::Piece { uuid: None, md, .. }, first, Node::Fold { fold, pieces, .. }, last] =
+            &nodes[..]
+        else {
+            panic!("{nodes:#?}")
+        };
+        assert!(md.starts_with("<h1 class=\"page-title\""), "{md}");
+        assert_eq!(fold, "tool-group");
+        assert_eq!(boxed(first), spoken.message_uuid);
+        assert_eq!(
+            pieces.iter().map(boxed).collect::<Vec<_>>(),
+            ["aside-1", "aside-2"]
         );
-        assert!(sections[2].md.starts_with("<details"), "{}", sections[2].md);
-        assert_eq!(sections[5].md, "</details>\n\n");
+        assert_eq!(boxed(last), spoken.message_uuid);
     }
 
     #[test]

@@ -28,14 +28,11 @@ pub struct SectionRow {
     pub uuid: Option<String>,
     #[col(sql = "TEXT")]
     pub text: String,
-    /// `text` is the piece whole, as drawn, by a renderer that has not
-    /// split an item's body off its header yet: what reads it draws
-    /// nothing around it. Otherwise `text` is an item's body, and the
-    /// rest of its piece is drawn from the columns below.
-    #[col(sql = "INTEGER")]
-    pub framed: bool,
     /// How an item's piece is drawn around its body ([`ItemForm`]); null
-    /// for a piece kept whole.
+    /// for a piece kept as written, which `text` is whole: the piece of a
+    /// renderer that has not split an item's body off its header, or of no
+    /// item. Its box and its fold are drawn around it from `class` and
+    /// `folds`; `text` never holds either.
     #[col(sql = "TEXT")]
     pub form: Option<String>,
     /// What the item's header shows where an author would be, for an
