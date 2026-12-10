@@ -588,18 +588,25 @@ Nothing is marked done, and no position in a walk is stored.
 
 - **Listed.** What upstream named, each at a version: an update time,
   an etag, a newest-reply stamp, or no version for a record that only
-  has to exist. A listing can be a table the provider keeps (email's
-  `listed_messages`, the forges' `listed_change_requests`, DAV's
-  `dav_resources`), the rows of an enumeration it re-reads every run
-  (chatgpt, claude), or results that are themselves the content
-  (Notion's search, Google Calendar's events, Google's contacts).
+  has to exist. A listing can be a table the provider keeps, the rows
+  of an enumeration it re-reads every run (chatgpt, claude), or results
+  that are themselves the content (Notion's search, Google Calendar's
+  events, Google's contacts). A kept listing is named
+  `listed_<things>` (email's `listed_messages`, the forges'
+  `listed_change_requests`, Notion's `listed_pages`, DAV's
+  `listed_dav_resources`) and made by `datalib_etl_web::listing_ddl!`:
+  `id`, then `version`, upstream's own text for the version whatever
+  upstream calls it, then any column a fetch needs to find the record.
 - **Held.** The version each record's content satisfies, in
   `held_version` on that table's `_bookkeeping` sidecar, written in the
   transaction that writes the content. A failed attempt leaves a
   sidecar row too, and never reads as held. A record whose parts can
-  fail on their own gets a table per part (Slack's `threads`, Notion's
-  `page_comments`, claude's `project_docs_listings`), so rewriting one
-  part never clears another's failure.
+  fail on their own gets a table per part (Slack's `threads`), so
+  rewriting one part never clears another's failure. A part that is a
+  listing read whole is `<things>_listings`, one row per scope keyed
+  `id` (Notion's `page_comments_listings`, claude's
+  `project_docs_listings`, email's `messages_listings`, which has no
+  sidecar since a scope's listing is not held at a version).
 - **Looked at.** For a range that does not divide into listable items
   (a channel's history, a search over `updated_at`, a device's
   readings, an activity list by date), the spans already walked, in
@@ -638,12 +645,12 @@ user list, claude's orgs and project docs).
 | discord | channels, threads and direct messages, each with its newest message; file edges | `discord_attachments` sidecar | each conversation's message ids; each channel's thread listing, by newest message |
 | github, gitlab | `listed_change_requests`, from each scope's search | the PR / MR sidecar, at `updated_at` | each scope's `updated_at` |
 | email (JMAP, Gmail) | `listed_messages`, from the delta or an enumeration; under a label filter, also the rest of each kept thread, from `thread_members` | `emails` sidecar, then the `.eml` edge | — |
-| notion | search results are the `pages` rows; in roots mode, `listed_pages` (written by the walk down from the roots on a first sync, by the search after), and the pages `tree` puts under a root | `pages` (roots mode), `page_markdown`, `page_comments`, attachment edges | the page's `last_edited_time`, as the search or the walk lists it |
+| notion | search results are the `pages` rows; in roots mode, `listed_pages` (written by the walk down from the roots on a first sync, by the search after), and the pages `tree` puts under a root | `pages` (roots mode), `page_markdown`, `page_comments_listings`, attachment edges | the page's `last_edited_time`, as the search or the walk lists it |
 | linear | each walked connection's pages are the rows | the sidecar of each of the five tables walked page by page, at `updatedAt` | each connection's `updatedAt`, per selection |
 | todoist | `/sync` sends only what changed since its token, which is kept in `sync_state`; completed tasks, each page | `completed_items` sidecar, at `updated_at` | completion time, from `since`, else the account's `joined_at` |
 | garmin | days, activities, files | each table's sidecar | activity dates |
 | baby_connect | the home page's children and each day's answer are the content | — | the days read whole, less the last two, which every run reads again |
-| contacts, calendar (DAV) | `dav_resources`, at each href's etag | `dav_resources` sidecar | — |
+| contacts, calendar (DAV) | `listed_dav_resources`, at each href's etag | `listed_dav_resources` sidecar | — |
 | calendar (Google) | the events page is the content | — | — |
 | contacts (Google) | the connections page is the content; each contact's photo link | `google_photos` sidecar, at its link | — |
 | calendar (Calendly) | the scheduled-events listing, at each event's `listing_hash` | `calendly_invitees` sidecar | — |
@@ -733,7 +740,7 @@ leaves an on-disk superset, and nothing deletes it.
 | slack | An earlier `since` is a gap below the spans held; `media` turned on makes every stored file edge without bytes owed |
 | discord | An earlier `since` is a gap below the spans held; a server or channel newly named has no spans; `media` turned on makes every stored file edge without bytes owed |
 | github, gitlab | A wider `refresh_window_days` is a gap below each scope's `coverage` |
-| email (JMAP, Gmail) | An admitted mailbox or label with no `listed_whole` row is enumerated until an enumeration of it finishes, and so, on Gmail, is one whose last walk began after the `since` now set; a raised `blob_size_limit_bytes` makes a held message with no `.eml` owed; `whole_threads` turned on lists the rest of every kept thread |
+| email (JMAP, Gmail) | An admitted mailbox or label with no `messages_listings` row is enumerated until an enumeration of it finishes, and so, on Gmail, is one whose last walk began after the `since` now set; a raised `blob_size_limit_bytes` makes a held message with no `.eml` owed; `whole_threads` turned on lists the rest of every kept thread |
 | garmin | An earlier `since` leaves days with no row and dates with no `coverage`, and the next run fetches exactly those |
 | notion | A wider `refresh_window_days` lowers where the search stops |
 | yolink | An earlier `devices[].start` is a gap below the spans the device holds |

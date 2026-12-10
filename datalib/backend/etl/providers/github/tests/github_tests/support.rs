@@ -119,7 +119,7 @@ pub async fn coverage(out: &Path) -> Vec<(String, String)> {
 /// `(id, updated_at)` of every PR the searches have listed.
 pub async fn listed(out: &Path) -> Vec<(String, Option<String>)> {
     let db = RawDb::open(&db_path_for(out)).await.unwrap();
-    let rows = test_sql!("SELECT id, updated_at FROM listed_change_requests ORDER BY id")
+    let rows = test_sql!("SELECT id, version FROM listed_change_requests ORDER BY id")
         .query_as()
         .fetch_all(db.pool())
         .await

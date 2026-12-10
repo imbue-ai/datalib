@@ -19,7 +19,7 @@ use datalib_sql::{sql, sql_id, Sql};
 
 pub const PAGES: &str = "pages";
 pub const PAGE_MARKDOWN: &str = "page_markdown";
-pub const PAGE_COMMENTS: &str = "page_comments";
+pub const PAGE_COMMENTS: &str = "page_comments_listings";
 pub const COMMENTS: &str = "comments";
 pub const COMMENT_ANCHORS: &str = "comment_anchors";
 pub const USERS: &str = "users";
@@ -87,14 +87,14 @@ pub const PAGE_MARKDOWN_DDL: &str = "CREATE TABLE IF NOT EXISTS page_markdown (
     unresolved_block_ids TEXT NULL
 )";
 
-/// `page_comments` — one row per page whose comments have been listed,
+/// `page_comments_listings` — one row per page whose comments have been listed,
 /// keyed by the page. The row is only its id: what the listing is held
 /// at, the page's `last_edited_time` it was read for, is `held_version`
 /// in its sidecar, and a listing that failed is an attempt there. Its
 /// own row rather than the page's, so that the page being written again
 /// does not clear a listing that failed.
 pub const PAGE_COMMENTS_DDL: &str =
-    "CREATE TABLE IF NOT EXISTS page_comments (id TEXT PRIMARY KEY)";
+    "CREATE TABLE IF NOT EXISTS page_comments_listings (id TEXT PRIMARY KEY)";
 
 /// `comments` — one row per Notion comment UUID.
 ///
@@ -253,16 +253,13 @@ pub const TREE_ROW_OF_PLACED_PAGE_SQL: Sql = sql!(
 );
 
 /// `listed_pages` — every page roots mode listed, by the walk down from
-/// the roots or by the search, at the `last_edited_time` it was listed at: what a page under a root is owed
+/// the roots or by the search, at the `last_edited_time` it was listed at, its `version`: what a page under a root is owed
 /// against. Its own table, not a `tree` column, because `tree` changes
 /// only when a title or a parent does, and render reads it for every
 /// page under a parent.
 ///
 /// PK choice: the page's Notion id.
-pub const LISTED_PAGES_DDL: &str = "CREATE TABLE IF NOT EXISTS listed_pages (
-    id TEXT PRIMARY KEY,
-    last_edited_time TEXT NULL
-)";
+pub const LISTED_PAGES_DDL: &str = datalib_etl_web::listing_ddl!("listed_pages");
 
 /// The `ON CONFLICT` half of every `tree` write. Doltlite diffs by
 /// content, so a row written again unchanged names no change for render.
@@ -351,6 +348,17 @@ pub const LADDER: &[Migration] = &[
             Box::pin(async move {
                 account::carry_into_account(conn, "self_identity").await?;
                 account::rekey_me(conn, "id").await
+            })
+        },
+    },
+    Migration {
+        version: 7,
+        name: "a kept listing's stamp is its version; page_comments is page_comments_listings",
+        apply: |conn| {
+            Box::pin(async move {
+                dr::rename_columns(conn, "listed_pages", &[("last_edited_time", "version")])
+                    .await?;
+                dr::rename_record_table(conn, "page_comments", PAGE_COMMENTS).await
             })
         },
     },
@@ -553,15 +561,15 @@ async fn held_into_the_sidecar(conn: &mut sqlx::SqliteConnection) -> anyhow::Res
     if !forbidden {
         sql!(
             "notion.migrate_held.list_comments_of_pages",
-            "INSERT INTO page_comments (id) \
+            "INSERT INTO page_comments_listings (id) \
              SELECT p.id FROM pages p LEFT JOIN pages_bookkeeping b ON b.id = p.id \
              WHERE b.last_error IS NULL OR b.last_error NOT LIKE 'comments: %'"
         )
         .query()
         .execute(&mut *conn)
         .await?;
-        sql!("notion.migrate_held.hold_page_comments", "INSERT INTO page_comments_bookkeeping (id, attempt_count, fetched_at_utc, held_version) \
-             SELECT p.id, 0, ?, p.last_edited_time FROM page_comments c JOIN pages p ON p.id = c.id").query()
+        sql!("notion.migrate_held.hold_page_comments", "INSERT INTO page_comments_listings_bookkeeping (id, attempt_count, fetched_at_utc, held_version) \
+             SELECT p.id, 0, ?, p.last_edited_time FROM page_comments_listings c JOIN pages p ON p.id = c.id").query()
         .bind(&now)
         .execute(&mut *conn)
         .await?;

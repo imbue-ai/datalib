@@ -509,7 +509,7 @@ Three checks, in this order.
    SELECT count(*) AS messages_owed
      FROM listed_messages l
      LEFT JOIN listed_messages_bookkeeping b ON b.id = l.id
-    WHERE b.fetched_at_utc IS NULL OR b.held_version IS NOT l.stamp;
+    WHERE b.fetched_at_utc IS NULL OR b.held_version IS NOT l.version;
    ```
 
    And a message whose full `.eml` is not stored yet (this also counts
@@ -524,13 +524,13 @@ Three checks, in this order.
    ```
 
    Whether the listing itself has finished: with no label filter,
-   `listed_whole` has a `*` row once the whole account has been listed;
+   `messages_listings` has a `*` row once the whole account has been listed;
    with one, a row per label or mailbox id, plus `#threads` once the
    conversation index is whole. A missing row means messages exist that
    are not even listed yet:
 
    ```sql
-   SELECT scope FROM listed_whole;
+   SELECT id FROM messages_listings;
    ```
 
 3. **For mbox and Apple Mail**, which keep no listing, read the newest
@@ -693,24 +693,24 @@ mirror?" has the query.
 | column | what it holds |
 |---|---|
 | `id` | the message's id as the service spells it (Gmail's hex id unpadded, JMAP's email id) |
-| `stamp` | the change token that last named it (a Gmail history id, a JMAP state) |
+| `version` | the change token that last named it (a Gmail history id, a JMAP state) |
 
-### `listed_whole`
+### `messages_listings`
 
-The mailboxes or labels (or `*` for the whole account) that a listing
-has walked to its end. Until a scope has a row, the download is still
-discovering what is in it.
+The mailboxes or labels (or `*` for the whole account) whose listing of
+messages has run to its end. Until a scope has a row, the download is
+still discovering what is in it.
 
 | column | what it holds |
 |---|---|
-| `scope` | a JMAP mailbox id, a Gmail label id, `*`, or `#threads` for `thread_members` |
+| `id` | a JMAP mailbox id, a Gmail label id, `*`, or `#threads` for `thread_members` |
 
 ### `thread_members`
 
 Every message in the account, mirrored or not, and the thread it is
 in (Gmail and Fastmail, under a label filter). One walk of the whole
 account fills it, and the changes each sync reads keep it current;
-`listed_whole` has `#threads` once that walk has finished. It is how the
+`messages_listings` has `#threads` once that walk has finished. It is how the
 rest of a kept thread is found, and what `threads.upstream_email_count`
 counts.
 
@@ -1228,7 +1228,7 @@ Open the raw store with
      left out of that file.
    - `phase:multiget <calendar>` (CalDAV), `phase:invitees` (Calendly):
      the fetching gave up for this run; the rest is still owed.
-   - `dav_resources:<calendar id>#<href>` (CalDAV): one object that
+   - `listed_dav_resources:<calendar id>#<href>` (CalDAV): one object that
      would not come (`error`), or came with no event `UID` (`warning`,
      `no_identity`; it will not be asked for again until it changes).
    - `calendly_invitees:<event id>` (Calendly): that meeting's invitees
@@ -1246,10 +1246,10 @@ Open the raw store with
    hold at that version.
 
    ```sql
-   SELECT r.collection, r.href, r.etag, b.held_version, b.last_error
-     FROM dav_resources r
-     LEFT JOIN dav_resources_bookkeeping b ON b.id = r.id
-    WHERE b.fetched_at_utc IS NULL OR b.held_version IS NOT r.etag
+   SELECT r.collection, r.href, r.version, b.held_version, b.last_error
+     FROM listed_dav_resources r
+     LEFT JOIN listed_dav_resources_bookkeeping b ON b.id = r.id
+    WHERE b.fetched_at_utc IS NULL OR b.held_version IS NOT r.version
    ```
 
    A whole listing that has not reached its end yet, so deletions are
@@ -1373,12 +1373,12 @@ One iCalendar object per event `UID`.
 | `href` | where the object lives on the CalDAV server; NULL for a file's event |
 | `etag` | the server's version of the object |
 
-### `dav_resources`
+### `listed_dav_resources`
 
 What a CalDAV listing named: one row per object, with the version it
-was listed at. An object is owed when `dav_resources_bookkeeping` has
+was listed at. An object is owed when `listed_dav_resources_bookkeeping` has
 no landed fetch of it, or holds it at a different `held_version` than
-this row's `etag`. An object with no event `UID` has no `ics_objects`
+this row's `version`. An object with no event `UID` has no `ics_objects`
 row and is not owed: it is held at its etag, with a `no_identity`
 warning in `problems`.
 
@@ -1387,7 +1387,7 @@ warning in `problems`.
 | `id` | `<calendar id>#<href>` |
 | `collection` | the `calendars.id` |
 | `href` | the object's URL path |
-| `etag` | the version the listing named |
+| `version` | the etag the listing named |
 
 ### `dav_unconfirmed`
 
@@ -2035,8 +2035,8 @@ it.
 | an address book | `addressbooks.id` = `<account id>!<href>`; `contacts.addressbook_id` |
 | a card's `UID` (or, for a `.vcf` card with none, an id made from its name) | `contacts.uid` |
 | a card | `contacts.id` = `<addressbook id>#<uid>` |
-| a card's URL path on the server; for a file, the file's path, with `#<n>` for its n-th card after the first | `contacts.href`, `dav_resources.href` |
-| a card's version on the server (its etag) | `contacts.etag`, `dav_resources.etag` |
+| a card's URL path on the server; for a file, the file's path, with `#<n>` for its n-th card after the first | `contacts.href`, `listed_dav_resources.href` |
+| a card's version on the server (its etag) | `contacts.etag`, `listed_dav_resources.version` |
 
 **There is no "me".** An address book does not say which card is yours.
 
@@ -2083,7 +2083,7 @@ How to tell whether a `contacts` copy is complete:
 
    What the `scope_key` prefixes mean:
 
-   - `dav_resources:<addressbook id>#<href>`: one card is not in the
+   - `listed_dav_resources:<addressbook id>#<href>`: one card is not in the
      copy. `reason` `no_identity` (a warning) is a card with no `UID`,
      which will not be copied until it is edited upstream; `fetch_failed`
      is a card the server listed and did not return, which the next sync
@@ -2103,10 +2103,10 @@ How to tell whether a `contacts` copy is complete:
    listing named it at a version the store does not hold:
 
    ```sql
-   SELECT r.collection AS addressbook_id, r.href, r.etag
-     FROM dav_resources r
-     LEFT JOIN dav_resources_bookkeeping b ON b.id = r.id
-    WHERE b.fetched_at_utc IS NULL OR b.held_version IS NOT r.etag;
+   SELECT r.collection AS addressbook_id, r.href, r.version
+     FROM listed_dav_resources r
+     LEFT JOIN listed_dav_resources_bookkeeping b ON b.id = r.id
+    WHERE b.fetched_at_utc IS NULL OR b.held_version IS NOT r.version;
    ```
 
    And a listing still under way, whose deletions are not applied yet:
@@ -2213,7 +2213,7 @@ source's blob store.
 | `name` | which card in that row's text, counting from 0: a server's object may hold several |
 | `blake3` | the hash of the decoded photo, its key in `blobs.sqlite` |
 
-### `dav_resources`
+### `listed_dav_resources`
 
 What a CardDAV listing named: one row per card on the server, with the
 version it was listed at. A card listed here and not held at that
@@ -2224,7 +2224,7 @@ version is still owed. Empty for files.
 | `id` | `<addressbook id>#<href>` |
 | `collection` | the `addressbooks.id` |
 | `href` | the card's URL path |
-| `etag` | the version the listing named |
+| `version` | the etag the listing named |
 
 ### `dav_unconfirmed`
 
@@ -4079,9 +4079,9 @@ SELECT p.id FROM pull_requests p
 
 **What has been looked at.** The download lists pull requests with GitHub's search, then fetches the ones it does not hold:
 
-- `listed_change_requests` is every pull request a search has named, at the newest `updated_at` any search gave it.
+- `listed_change_requests` is every pull request a search has named, its `version` the newest `updated_at` any search gave it.
 - `coverage` records the stretch of `updated_at` each search has looked at.
-- A pull request is held at a version when its `pull_requests_bookkeeping.held_version` equals the listed `updated_at`. The query is in the section "Is the copy complete?".
+- A pull request is held at a version when its `pull_requests_bookkeeping.held_version` equals the listed `version`. The query is in the section "Is the copy complete?".
 
 ### Is the copy complete?
 
@@ -4108,7 +4108,7 @@ SELECT l.id, l.updated_at, b.held_version, b.attempt_count, b.last_error
   FROM listed_change_requests l
   LEFT JOIN pull_requests_bookkeeping b ON b.id = l.id
  WHERE b.fetched_at_utc IS NULL
-    OR b.held_version IS NOT l.updated_at;
+    OR b.held_version IS NOT l.version;
 ```
 
 An empty result means every pull request the searches have listed is held whole at the version listed. This is expected to be non-empty after a run capped by `max_prs`: the rest waits for later runs, and no `problems` row says so.
@@ -4234,7 +4234,7 @@ One row per pull request a search has named. Nothing was fetched to make it: it 
 | column | what it holds |
 |---|---|
 | `id` | the pull request, keyed as `pull_requests.id` is |
-| `updated_at` | the newest `updated_at` any search gave it; NULL when no search gave one |
+| `version` | the newest `updated_at` any search gave it; NULL when no search gave one |
 
 ### `coverage`
 
@@ -4302,9 +4302,9 @@ SELECT m.id FROM merge_requests m
 
 **What has been looked at.** The download lists merge requests with three lists, then fetches the ones it does not hold:
 
-- `listed_change_requests` is every merge request a list has named, at the newest `updated_at` any list gave it.
+- `listed_change_requests` is every merge request a list has named, its `version` the newest `updated_at` any list gave it.
 - `coverage` records the stretch of `updated_at` each list has looked at.
-- A merge request is held when its `merge_requests_bookkeeping.held_version` equals the listed `updated_at`. The query is in the section "Is the copy complete?".
+- A merge request is held when its `merge_requests_bookkeeping.held_version` equals the listed `version`. The query is in the section "Is the copy complete?".
 
 ### Is the copy complete?
 
@@ -4330,7 +4330,7 @@ SELECT l.id, l.updated_at, b.held_version, b.attempt_count, b.last_error
   FROM listed_change_requests l
   LEFT JOIN merge_requests_bookkeeping b ON b.id = l.id
  WHERE b.fetched_at_utc IS NULL
-    OR b.held_version IS NOT l.updated_at;
+    OR b.held_version IS NOT l.version;
 ```
 
 An empty result means every merge request the lists have named is held whole at the version listed. This is expected to be non-empty after a run capped by `max_mrs`: the rest waits for later runs, and no `problems` row says so.
@@ -4418,7 +4418,7 @@ One row per merge request a list has named. Nothing was fetched to make it: it i
 | column | what it holds |
 |---|---|
 | `id` | the merge request, keyed as `merge_requests.id` is |
-| `updated_at` | the newest `updated_at` any list gave it; NULL when no list gave one |
+| `version` | the newest `updated_at` any list gave it; NULL when no list gave one |
 
 ### `coverage`
 
@@ -6289,7 +6289,7 @@ has long expired.
 
 | you have | it is in the mirror as |
 |---|---|
-| a page id (the 32 hex digits at the end of a page's link) | `pages.id`, `page_markdown.id`, `page_comments.id`, `tree.id`, `listed_pages.id`; `page_id` on `comments` and `comment_anchors`, `owner_id` on `notion_attachments` |
+| a page id (the 32 hex digits at the end of a page's link) | `pages.id`, `page_markdown.id`, `page_comments_listings.id`, `tree.id`, `listed_pages.id`; `page_id` on `comments` and `comment_anchors`, `owner_id` on `notion_attachments` |
 | a database id | `tree.id` where `kind = 'database'`; `pages.parent_id` of its rows |
 | a data source id | not a column: a row's `payload ->> '$.parent.data_source_id'` |
 | a block id | `tree.id` where `kind = 'block'` (a toggle or column a page sits in); `comments.parent_id` where `parent_type = 'block_id'`; `comment_anchors.id` |
@@ -6360,7 +6360,7 @@ answered 403 or 404 for; it is kept so it is not asked for again.
 
 **Versions.** `pages_bookkeeping.held_version` is the page's
 `last_edited_time`. `page_markdown_bookkeeping.held_version` and
-`page_comments_bookkeeping.held_version` are the page's
+`page_comments_listings_bookkeeping.held_version` are the page's
 `last_edited_time` the body and the comments were read for. The other
 sidecars hold no version: their record is read once.
 
@@ -6375,7 +6375,7 @@ Nothing is set aside in `volatile_payload` for this source.
    - `page_markdown:<id>`: a body that did not fetch (an error), or one
      stored with something lost: too many holes, a block Notion will not
      show (a warning);
-   - `page_comments:<id>`: a page's comments that did not list;
+   - `page_comments_listings:<id>`: a page's comments that did not list;
    - `notion_attachments:<page id>#<ref_id>`: a file that did not
      download, or one over 1 GiB (a warning);
    - `comment_anchors:<id>`, `tree:<id>`, `users:<id>`: a commented
@@ -6411,7 +6411,7 @@ Nothing is set aside in `volatile_payload` for this source.
 
    -- comment listings not held at the page's edit time (when `comments` is on)
    SELECT count(*) AS comment_listings_owed FROM pages p
-     LEFT JOIN page_comments_bookkeeping b ON b.id = p.id
+     LEFT JOIN page_comments_listings_bookkeeping b ON b.id = p.id
     WHERE p.payload IS NOT NULL
       AND (b.fetched_at_utc IS NULL OR b.held_version IS NOT p.last_edited_time);
 
@@ -6434,7 +6434,7 @@ Nothing is set aside in `volatile_payload` for this source.
    SELECT l.id FROM listed_pages l
      JOIN tree t ON t.id = l.id AND t.kind = 'page'
      LEFT JOIN pages_bookkeeping b ON b.id = l.id
-    WHERE b.fetched_at_utc IS NULL OR b.held_version IS NOT l.last_edited_time;
+    WHERE b.fetched_at_utc IS NULL OR b.held_version IS NOT l.version;
    ```
 
    A page under a root not yet mirrored at all is in `listed_pages`
@@ -6480,7 +6480,7 @@ One row per page whose body has been read.
 | `truncated` | 1 if Notion's answer said it was truncated |
 | `unresolved_block_ids` | a JSON array of the block ids still missing from the body; NULL when none |
 
-### `page_comments`
+### `page_comments_listings`
 
 One row per page whose comments have been listed. The row is only the
 id; the version it was listed at is in its sidecar.
@@ -6561,7 +6561,7 @@ with its `tree` row.
 | column | what it holds |
 |---|---|
 | `id` | the page id |
-| `last_edited_time` | the `last_edited_time` it was listed at |
+| `version` | the `last_edited_time` it was listed at |
 
 ### `notion_attachments`
 

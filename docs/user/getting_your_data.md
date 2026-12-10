@@ -623,7 +623,7 @@ Every way in (CalDAV, `.ics`, Fastmail, Google, Calendly):
 CalDAV servers (iCloud, Nextcloud, and any other):
 
 - **By default every event calendar in your calendar home is mirrored**; a list that holds only tasks is skipped, and so are the scheduling Inbox and Outbox. Calendars shared into another home are reached only if the server lists them in yours. This is Datalib's implementation: it lists the collections of the one `calendar-home-set` the principal names and keeps those whose `supported-calendar-component-set` includes `VEVENT` (or names none).
-- **Tasks, journals and other non-event objects are not stored.** An object with no `VEVENT` that has a `UID` is held at its version with a `no_identity` warning on its `dav_resources:` row, and not asked for again until it changes. This is Datalib's implementation.
+- **Tasks, journals and other non-event objects are not stored.** An object with no `VEVENT` that has a `UID` is held at its version with a `no_identity` warning on its `listed_dav_resources:` row, and not asked for again until it changes. This is Datalib's implementation.
 - **A server without `sync-collection` (RFC 6578) cannot be mirrored unless you set a window.** Without a window the calendar fails with a `listing:calendar <name>` problem; there is no second way to list it. This is Datalib's implementation.
 - **On a very large calendar a first sync can take more than one run.** A run follows at most 50 truncated `sync-collection` replies and then stops; the next run carries on from there. Objects the listing named without their data are fetched 100 at a time, and three failed `multiget` requests in a row leave the rest for the next run. These limits are Datalib's implementation; nothing in the config changes them.
 - **A deletion is applied only once a whole listing finishes.** When a listing stops part way (`listing:calendar <name>`), nothing it did not reach is deleted until a later run carries it to its end, so an event deleted upstream can stay for a run or more. This is deliberate in Datalib's implementation.
@@ -1411,7 +1411,7 @@ From a CardDAV server (`carddav`):
   Nothing changes it.
 - **A card with no `UID` is not copied.** RFC 6350 requires a `UID`, and
   without one the card has no stable key. It is a `no_identity` warning
-  on a `dav_resources:` problem row, and is tried again once the server
+  on a `listed_dav_resources:` problem row, and is tried again once the server
   lists it at a new version. Cause: the vCard format plus Datalib's
   choice not to invent a key for a server's card. Nothing changes it.
 - **Edits and deletions arrive at the next sync, not before.** Each sync

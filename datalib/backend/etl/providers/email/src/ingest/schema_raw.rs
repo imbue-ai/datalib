@@ -672,6 +672,17 @@ pub const LADDER: &[Migration] = &[
             ))
         },
     },
+    Migration {
+        version: 16,
+        name: "a kept listing's stamp is its version; listed_whole is messages_listings",
+        apply: |conn| {
+            Box::pin(async move {
+                dr::rename_columns(conn, "listed_messages", &[("stamp", "version")]).await?;
+                dr::rename_record_table(conn, "listed_whole", "messages_listings").await?;
+                dr::rename_columns(conn, "messages_listings", &[("scope", "id")]).await
+            })
+        },
+    },
 ];
 
 /// The edge an email's `blob_id` named is its `.eml`; one a relabel left
@@ -858,6 +869,21 @@ pub fn full_ddl() -> Vec<String> {
         out.push(dr::bookkeeping_ddl_for(table));
     }
     out
+}
+
+/// [`full_ddl`] with the listing tables as rung 16 finds them, for a test
+/// that builds a store from before that rung.
+#[cfg(test)]
+pub(crate) fn full_ddl_before_rung_16() -> Vec<String> {
+    let (now, then) = (super::listed::DDL, super::listed::SECOND_RUNG_DDL);
+    full_ddl()
+        .into_iter()
+        .map(|ddl| match ddl {
+            d if d == now[0] => then[0].to_string(),
+            d if d == now[1] => then[2].to_string(),
+            d => d,
+        })
+        .collect()
 }
 
 #[cfg(test)]

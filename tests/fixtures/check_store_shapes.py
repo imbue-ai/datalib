@@ -57,6 +57,11 @@ NOT_UUIDS: set[tuple[str, str]] = set()
 # the record itself. These are the names a byte count used to go by.
 SIZE_NAMES = re.compile(r"^(size|byte_len|byte_size|.*_byte_size|total_byte_size)$")
 
+# Byte counts still named otherwise, each with why. `datalib_nodes.byte_size`
+# is also the grid's column id, which saved sorts and layouts name
+# (`byte_size:desc`), so renaming it needs an alias for those first.
+OLD_SIZE_NAMES = {("datalib_nodes", "byte_size")}
+
 
 @dataclass(frozen=True)
 class Column:
@@ -114,7 +119,7 @@ def other_types(cols: list[Column]) -> list[str]:
 def misnamed(cols: list[Column]) -> list[str]:
     out = []
     for c in cols:
-        if SIZE_NAMES.match(c.name):
+        if SIZE_NAMES.match(c.name) and (c.table, c.name) not in OLD_SIZE_NAMES:
             out.append(f"{c.table}.{c.name} is a byte count named other than *_bytes")
         if c.name.endswith("_ts") and (c.table, c.name) not in UPSTREAM_NAMES:
             out.append(f"{c.table}.{c.name} names no unit or clock (*_ts)")
@@ -123,13 +128,30 @@ def misnamed(cols: list[Column]) -> list[str]:
     return out
 
 
-def tables_listed_without_their_table(cols: list[Column]) -> list[str]:
-    tables = {c.table for c in cols}
-    return [
-        f"{t} lists records of {t.removeprefix('listed_')}, which the store has no table of"
-        for t in sorted(tables)
-        if t.startswith("listed_") and t.removeprefix("listed_") not in tables
-    ]
+def listings_of_another_shape(doltlite: Path, store: Path, cols: list[Column]) -> list[str]:
+    """A kept listing is `listed_<things>`, made by `listing_ddl!`: `id`
+    (its key), then `version`. A listing read whole is `<things>_listings`,
+    keyed by `id` alone. No other table is named for a listing."""
+    out = []
+    for table in sorted({c.table for c in cols} - {c.table for c in cols if c.table.endswith("_bookkeeping")}):
+        key = [
+            r["name"]
+            for r in query(
+                doltlite,
+                store,
+                f"SELECT name FROM pragma_table_info('{table}') WHERE pk > 0 ORDER BY pk",
+            )
+        ]
+        first = [(c.name, c.declared) for c in cols if c.table == table][:2]
+        if table.startswith("listed_"):
+            if key != ["id"] or first != [("id", "TEXT"), ("version", "TEXT")]:
+                out.append(f"{table} is a kept listing whose first columns are {first}, keyed {key}, not id and version")
+        elif table.endswith("_listings"):
+            if key != ["id"]:
+                out.append(f"{table} is a listing read whole keyed {key}, not by id")
+        elif "listing" in table or "listed" in table:
+            out.append(f"{table} is named for a listing, and is neither listed_<things> nor <things>_listings")
+    return out
 
 
 def payloads_not_jsonb(doltlite: Path, store: Path, cols: list[Column]) -> list[str]:
@@ -170,10 +192,16 @@ def not_uuids(doltlite: Path, store: Path, cols: list[Column]) -> list[str]:
 
 
 def records_without_a_sidecar(doltlite: Path, store: Path, cols: list[Column]) -> list[str]:
+    """A record's sidecar row is written with its first fetch attempt, and a
+    listing's with its first read. A `<source>_remote_media` row is the one
+    exception: a reference nobody let load is listed and never fetched
+    (`datalib_etl_web::remote_media`)."""
     tables = {c.table for c in cols}
     out = []
     for sidecar in sorted(t for t in tables if t.endswith("_bookkeeping")):
         table = sidecar.removesuffix("_bookkeeping")
+        if table.endswith("_remote_media"):
+            continue
         if table not in tables:
             out.append(f"{sidecar} is the sidecar of {table}, which the store has no table of")
             continue
@@ -235,7 +263,7 @@ def check(doltlite: Path, root: Path, types: dict[str, str]) -> list[str]:
             cols = datalibs_own(cols)
         found = other_types(cols) + misnamed(cols) + not_uuids(doltlite, store, cols)
         if is_raw(store):
-            found += tables_listed_without_their_table(cols)
+            found += listings_of_another_shape(doltlite, store, cols)
             found += payloads_not_jsonb(doltlite, store, cols)
             found += records_without_a_sidecar(doltlite, store, cols)
             found += read_marks_both_or_neither(doltlite, store, cols)

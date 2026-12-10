@@ -299,6 +299,11 @@ pub const LADDER: &[Migration] = &[
             })
         },
     },
+    Migration {
+        version: 6,
+        name: "the listing's updated_at is its version",
+        apply: |conn| Box::pin(datalib_etl_forge_ingest_common::rung_listing_version(conn)),
+    },
 ];
 
 /// Rung 3.

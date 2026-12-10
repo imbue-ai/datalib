@@ -555,6 +555,28 @@ What that means here:
   viewer) find the folded commit by that tree
   (`doltlite_raw::open_reader_at_cursor`).
 
+## Rules every store keeps, and what enforces each
+
+`tests/fixtures/check_store_shapes.py` reads every store the TNG
+library's build makes (raw, render, index, blob and app stores) and
+fails `//tests/fixtures:ingested_tng` naming each table that breaks one
+of these rules. The tables a mirror copies from upstream
+(`etl/sqlite_mirror/`) keep upstream's declarations and are left out.
+
+| rule | what else enforces it |
+|---|---|
+| a column is declared `TEXT`, `INTEGER`, `REAL` or `BLOB` | the table derives refuse another type at compile time |
+| `payload` and `volatile_payload` are `BLOB` and hold JSONB | the derives declare them; the writers bind `jsonb(?)` |
+| a kept listing is `listed_<things>`: `id`, then `version`, upstream's own text for the version, then what a fetch needs | `datalib_etl_web::listing_ddl!` makes every one |
+| a listing read whole is `<things>_listings`, keyed by `id` | — |
+| a record whose table has a sidecar has a sidecar row, but a remote-media reference nobody let load | every fetch writes one: `record_object_attempt`, `owed::hold` |
+| a read mark is `read_through` or `read`, never both or neither | `read_marks`' `CHECK` |
+| a byte count is `<what>_bytes` (`size_bytes` for the record's own); a count of time units ends `_ms` or `_s` and is `INTEGER`; no column ends `_ts`; a `*_uuid` column holds uuids | — |
+
+A table a rung renames takes its sidecar and its problems' keys with it:
+`doltlite_raw::rename_record_table`. `check_store_shapes_test` makes a
+small store breaking each rule and checks the rule still fires.
+
 ## Schema self-healing: additive changes and value-preserving retypes land, anything else refuses
 
 `open` plans every declared table against the file before it touches

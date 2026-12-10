@@ -408,9 +408,8 @@ async fn one_kind_of_read_mark(conn: &mut sqlx::SqliteConnection) -> Result<()> 
 /// And a record declined on purpose, with no fetch of it held, was `ok`
 /// though the mirror lacks it; it is `dropped`.
 async fn one_key_and_outcome_per_record(conn: &mut sqlx::SqliteConnection) -> Result<()> {
-    use crate::bulk::BulkUpsertable as _;
     use crate::download_problems::ProblemKey;
-    use datalib_problems::{Outcome, ProblemRow, ScopeKind, Stage};
+    use datalib_problems::{Outcome, ScopeKind, Stage};
     let has_problems: bool = sql!(
         "etl.doltlite_raw.has_problems_table",
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'problems')"
@@ -421,49 +420,13 @@ async fn one_key_and_outcome_per_record(conn: &mut sqlx::SqliteConnection) -> Re
     if !has_problems {
         return Ok(());
     }
-    let insert = Sql::dynamic(
-        sql_id!("etl.doltlite_raw.migrate_insert_rekeyed_problem"),
-        crate::bulk::insert_sql::<ProblemRow>(),
-    );
-    for (old, table) in [("record:", None), ("file:", Some("ingested_files"))] {
-        let end = crate::key_range::prefix_end(old).context("a prefix with an end")?;
-        let rows = sql!(
-            "etl.doltlite_raw.list_problems_under_old_record_prefix",
-            "SELECT * FROM problems WHERE scope_kind = ? AND scope_key >= ? AND scope_key < ? \
-             ORDER BY problem_uuid"
-        )
-        .query()
-        .bind(ScopeKind::Entity.as_str())
-        .bind(old)
-        .bind(&end)
-        .fetch_all(&mut *conn)
-        .await?;
-        for r in &rows {
-            let row = ProblemRow::from_row(r)?;
-            let rest = &row.scope_key[old.len()..];
-            let key = table.map_or_else(
-                || rest.to_string(),
-                |t| ProblemKey::record(t, rest).as_str().to_string(),
-            );
-            let new = row.clone().rekeyed(&key);
-            sql!(
-                "etl.doltlite_raw.migrate_delete_problems_by_uuid",
-                "DELETE FROM problems WHERE problem_uuid IN (SELECT value FROM json_each(?))"
-            )
-            .query()
-            .bind(serde_json::to_string(&[
-                &row.problem_uuid,
-                &new.problem_uuid,
-            ])?)
-            .execute(&mut *conn)
-            .await?;
-            // Audited: built from `ProblemRow`'s consts; every value bound.
-            new.bind_into(insert.query())
-                .execute(&mut *conn)
-                .await
-                .with_context(|| format!("rekey the problem of {}", row.scope_key))?;
-        }
-    }
+    rekey_problems(&mut *conn, "record:", |rest| rest.to_string()).await?;
+    rekey_problems(&mut *conn, "file:", |rest| {
+        ProblemKey::record("ingested_files", rest)
+            .as_str()
+            .to_string()
+    })
+    .await?;
     let sidecars: Vec<String> = sql!(
         "etl.doltlite_raw.list_sidecars_with_fetch_stamps",
         "SELECT m.name FROM sqlite_master m \
@@ -528,6 +491,100 @@ async fn name_edge_columns(conn: &mut sqlx::SqliteConnection) -> Result<()> {
     .context("find the edge tables to rename the columns of")?;
     for (table, owner, name) in edges {
         rename_columns(conn, &table, &[(&owner, "owner_id"), (&name, "name")]).await?;
+    }
+    Ok(())
+}
+
+/// Gives every record problem keyed under `old` the key `new_key` makes
+/// of the rest of its key, its id minted again.
+async fn rekey_problems(
+    conn: &mut sqlx::SqliteConnection,
+    old: &str,
+    new_key: impl Fn(&str) -> String,
+) -> Result<()> {
+    use crate::bulk::BulkUpsertable as _;
+    use datalib_problems::{ProblemRow, ScopeKind};
+    let insert = Sql::dynamic(
+        sql_id!("etl.doltlite_raw.migrate_insert_rekeyed_problem"),
+        crate::bulk::insert_sql::<ProblemRow>(),
+    );
+    let end = crate::key_range::prefix_end(old).context("a prefix with an end")?;
+    let rows = sql!(
+        "etl.doltlite_raw.list_problems_under_old_record_prefix",
+        "SELECT * FROM problems WHERE scope_kind = ? AND scope_key >= ? AND scope_key < ? \
+         ORDER BY problem_uuid"
+    )
+    .query()
+    .bind(ScopeKind::Entity.as_str())
+    .bind(old)
+    .bind(&end)
+    .fetch_all(&mut *conn)
+    .await?;
+    for r in &rows {
+        let row = ProblemRow::from_row(r)?;
+        let new = row.clone().rekeyed(&new_key(&row.scope_key[old.len()..]));
+        sql!(
+            "etl.doltlite_raw.migrate_delete_problems_by_uuid",
+            "DELETE FROM problems WHERE problem_uuid IN (SELECT value FROM json_each(?))"
+        )
+        .query()
+        .bind(serde_json::to_string(&[
+            &row.problem_uuid,
+            &new.problem_uuid,
+        ])?)
+        .execute(&mut *conn)
+        .await?;
+        // Audited: built from `ProblemRow`'s consts; every value bound.
+        new.bind_into(insert.query())
+            .execute(&mut *conn)
+            .await
+            .with_context(|| format!("rekey the problem of {}", row.scope_key))?;
+    }
+    Ok(())
+}
+
+/// Renames record table `old` to `new`, with its `_bookkeeping` sidecar
+/// and the key of every problem about one of its records
+/// (`<old>:<id>` becomes `<new>:<id>`). Drops the indexes made on either,
+/// as [`rename_columns`] does. A store without `old` is left alone.
+pub async fn rename_record_table(
+    conn: &mut sqlx::SqliteConnection,
+    old: &str,
+    new: &str,
+) -> Result<()> {
+    if !table_exists(&mut *conn, old).await? {
+        return Ok(());
+    }
+    for (from, to) in [
+        (old.to_string(), new.to_string()),
+        (format!("{old}_bookkeeping"), format!("{new}_bookkeeping")),
+    ] {
+        if !table_exists(&mut *conn, &from).await? {
+            continue;
+        }
+        rename_columns(&mut *conn, &from, &[]).await?;
+        // Audited: both names are quoted and came from a rung's literals.
+        Sql::dynamic(
+            sql_id!("etl.doltlite_raw.migrate_rename_table"),
+            format!(
+                "ALTER TABLE {} RENAME TO {}",
+                quote_ident(&from),
+                quote_ident(&to)
+            ),
+        )
+        .query()
+        .execute(&mut *conn)
+        .await
+        .with_context(|| format!("rename {from} to {to}"))?;
+    }
+    if table_exists(&mut *conn, "problems").await? {
+        let new_prefix = crate::download_problems::ProblemKey::records_of(new);
+        rekey_problems(
+            conn,
+            &crate::download_problems::ProblemKey::records_of(old),
+            |rest| format!("{new_prefix}{rest}"),
+        )
+        .await?;
     }
     Ok(())
 }
@@ -6274,6 +6331,62 @@ mod tests {
             );
             pool.close().await;
         }
+    }
+
+    /// A record table renamed by a rung keeps its rows, its sidecar's and
+    /// its problems, each problem under the key and id a fetch of the
+    /// renamed table mints, so a new failure lands on the same row.
+    #[tokio::test]
+    async fn a_renamed_record_table_keeps_its_sidecar_and_problems() {
+        let d = tempdir().unwrap();
+        let p = d.path().join("raw.doltlite_db");
+        let pool = open_test(&p).await;
+        for sql in [
+            test_sql!(
+                "INSERT INTO widgets_bookkeeping (id, fetched_at_utc, attempt_count) \
+                 VALUES ('w1', '2369-04-14T09:00:00+00:00', 1)"
+            ),
+            test_sql!(
+                "INSERT INTO problems (problem_uuid, source_id, stage, severity, outcome, \
+                 reason, scope_kind, scope_key, sample, first_seen_at_utc, changed_at_utc) \
+                 VALUES \
+                 ('p1', '', 'fetch', 'error', 'dropped', 'fetch_failed', 'entity', \
+                  'widgets:w1', 'HTTP 500', '2369-04-01', '2369-04-01'), \
+                 ('p2', '', 'fetch', 'error', 'dropped', 'fetch_failed', 'entity', \
+                  'listing:widgets', 'HTTP 500', '2369-04-01', '2369-04-01')"
+            ),
+        ] {
+            sql.query().execute(&pool).await.unwrap();
+        }
+        let mut conn = pool.acquire().await.unwrap();
+        rename_record_table(&mut conn, "widgets", "gizmos")
+            .await
+            .unwrap();
+        rename_record_table(&mut conn, "widgets", "gizmos")
+            .await
+            .unwrap();
+        drop(conn);
+        for (table, there) in [
+            ("widgets", false),
+            ("widgets_bookkeeping", false),
+            ("gizmos", true),
+            ("gizmos_bookkeeping", true),
+        ] {
+            assert_eq!(table_exists(&pool, table).await.unwrap(), there, "{table}");
+        }
+        let now = datalib_time::parse_strict("2369-04-15T09:00:00+02:00").unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        record_object_error(&mut tx, "gizmos", "w1", "HTTP 500", &now)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let keys: Vec<String> = test_sql!("SELECT scope_key FROM problems ORDER BY scope_key")
+            .query_scalar()
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(keys, ["gizmos:w1", "listing:widgets"]);
+        pool.close().await;
     }
 
     /// A blob edge table an older build made, its columns named by its

@@ -73,17 +73,17 @@ email's is the listing and how a batch is fetched and written
 (`src/ingest/listed.rs`). The Gmail API mode keeps the same tables.
 
 - `listed_messages` has a row per email upstream named, keyed by
-  upstream's id, with a **stamp**: the state token of the response that
+  upstream's id, at a **version**: the state token of the response that
   last named it as changed. It is stored because a delta's answer cannot
   be asked for again once the token has moved.
 - What is held for an email is `held_version` on its
-  `listed_messages_bookkeeping` row: the stamp its row was fetched for,
+  `listed_messages_bookkeeping` row: the version its row was fetched for,
   written by the loop in the transaction that writes the email.
 - An email is **owed** when it is listed and not held at its listed
-  stamp (`owed::owed`). Nothing marks an email as done and nothing
+  version (`owed::owed`). Nothing marks an email as done and nothing
   remembers which emails a run meant to fetch, so a run that is killed,
   stopped or refused part-way leaves exactly the unfetched emails owed.
-- `listed_whole` has a row per scope (a mailbox id, or `*` for the
+- `messages_listings` has a row per scope (a mailbox id, or `*` for the
   account) that an enumeration has listed to its end.
 
 A run does three things with emails, in this order:
@@ -95,7 +95,7 @@ A run does three things with emails, in this order:
    advances. The token never waits on a fetch. With no token to replay
    from — a first run, or `cannotCalculateChanges` —
    the run asks for the account's state now, saves it, deletes every
-   `listed_whole` row, and lists every email again so that all of them
+   `messages_listings` row, and lists every email again so that all of them
    are owed. No other error does this: an `Email/changes` that
    fails is a `problems` row, and the run goes on with what is stored.
    Listing again costs an `Email/get` of every email's envelope, but no
@@ -109,7 +109,7 @@ A run does three things with emails, in this order:
    answers (about a second each, ~40 KB): hence the batch size in step 3.
 2. **Enumerates what is not listed whole.** The scopes wanted are the
    mailboxes `only_extract_labels` admits, or `*`. `Email/query` walks
-   the ones with no `listed_whole` row, listing each page's ids; an
+   the ones with no `messages_listings` row, listing each page's ids; an
    email already listed is left as it is. The walk starts again every
    run until one reaches its end. Its last transaction records the
    scopes as listed whole and, when the walk covered the whole account,
@@ -154,7 +154,7 @@ The two API modes share one mechanism (`listed.rs`):
 - **Which thread each message is in** is `thread_members`: a row per
   message in the account, mirrored or not, with its thread. One walk
   of the whole account fills it, recorded as the scope `#threads` in
-  `listed_whole` once it reaches its end, when it also deletes every
+  `messages_listings` once it reaches its end, when it also deletes every
   member it did not name. Gmail walks `messages.list`, whose pages name
   each message's `threadId` (5 quota units a page of 500), and
   `history.list` keeps it current, naming each message with its
@@ -608,7 +608,7 @@ filter keeps for a change no document shows.
 |---|---|
 | `accounts`, `mailboxes`, `threads`, `emails` | payload-shaped entity tables, each with a paired `<table>_bookkeeping` sidecar; a mailbox's counts live in the sidecar's `volatile_payload` |
 | `listed_messages` | JMAP and Gmail API modes: a row per message upstream named, with the token that last named it as changed; its `_bookkeeping` sidecar counts the fetches and holds, in `held_version`, the token the email was fetched for |
-| `listed_whole` | JMAP and Gmail API modes: the mailboxes or labels (or `*`) an enumeration has listed to its end, and `#threads` for a whole `thread_members` |
+| `messages_listings` | JMAP and Gmail API modes: the mailboxes or labels (or `*`) an enumeration has listed to its end, and `#threads` for a whole `thread_members` |
 | `thread_members` | JMAP and Gmail API modes under a label filter: a row per message in the account, keyed by upstream's id, naming its `threads` row; see "Whole threads" |
 | `email_mailboxes`, `email_keywords` | N:M join tables with a synthesized `id` PK, refreshed delete-then-insert per email upsert; no sidecars. Indexed on `email_id`, which that delete and render's load both look up by, and on the other side (`mailbox_id`, `keyword`). `email_keywords` never holds `$seen` |
 | `read_marks` | one row per email: whether it was read (`read`) and whether its thread is muted (`muted`), keyed by the email's id; written with the email, gone with it |

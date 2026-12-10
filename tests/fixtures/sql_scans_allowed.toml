@@ -88,7 +88,7 @@ why = "A CAS edge table's two indexes, which the CasEdgeRow derive makes on ever
 
 [[index_unread]]
 store = "\\*/ingest/entities\\.doltlite_db"
-index = "addressbooks_by_account|dav_resources_by_collection"
+index = "addressbooks_by_account|listed_dav_resources_by_collection"
 why = "Read by the CardDAV and CalDAV downloads (contacts.list_account_addressbook_ids, etl.web.dav.*), which the fixture does not run: its contacts are .vcf files."
 
 [[index_unread]]
@@ -925,7 +925,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, before the page bodies are fetched: every database the workspace's tree places. The tree is one row per page or database."
 
 [[scan]]
-statement = "/* sql:etl.forge_ingest_common.list_listed_change_requests */ SELECT id, updated_at FROM listed_change_requests ORDER BY id"
+statement = "/* sql:etl.forge_ingest_common.list_listed_change_requests */ SELECT id, version FROM listed_change_requests ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
