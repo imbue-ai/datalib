@@ -1,12 +1,22 @@
 # Trying Datalib on a sample library
 
-Every release publishes a library to try the app on before you bring
-your own data: `star_trek_tng_demo_library.zip`, beside the binaries on
-the [release page](https://github.com/imbue-ai/datalib/releases/latest).
-It is the TNG library, made-up data in the world of *Star Trek: The Next
-Generation* that Datalib's own tests run on: Picard's mail, chats,
-calendar, documents, contacts, photos and a few sensors, across 28 sources,
-already synced by that release.
+Every release publishes two libraries to try the app on before you
+bring your own data, beside the binaries on the
+[release page](https://github.com/imbue-ai/datalib/releases/latest):
+
+- **`star_trek_tng_demo_library.zip`**, the TNG library: made-up data in
+  the world of *Star Trek: The Next Generation* that Datalib's own tests
+  run on. Picard's mail, chats, calendar, documents, contacts, photos and
+  a few sensors, across 28 sources, already synced by that release. The
+  rest of this page is about it.
+- **`pride_and_prejudice_library.zip`**, Elizabeth Bennet's library:
+  her letters, chats, photographs, walks, calendar and Drive from
+  September 1811 to January 1813, with Jane Austen's novel itself, which
+  read in date order tell the novel from her side. It unzips to one
+  folder, `Pride and Prejudice`, which you open the same way. Search by
+  meaning is already filled in for its text and its pictures. How it is
+  made, and what each source holds: `examples/pride_and_prejudice/README.md`
+  in Datalib's repository.
 
 ## Open it
 
