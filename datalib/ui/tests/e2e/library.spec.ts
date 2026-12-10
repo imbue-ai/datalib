@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import {
   backButton,
+  CARD_DRAWN,
   cardOf,
   sidebarEntry,
   listColumn,
@@ -310,7 +311,10 @@ test("a source's Rename and Edit settings in the tree open the Sources card on i
   await page.goto("/");
   await expect(slack).toBeVisible();
   await pick("Edit settings…");
-  await expect(page.getByRole("heading", { name: "Edit slack" })).toBeVisible();
+  // The form opens once the Sources card has read the config.
+  await expect(page.getByRole("heading", { name: "Edit slack" })).toBeVisible({
+    timeout: CARD_DRAWN,
+  });
 });
 
 test("a place's chip opens its own card", async ({ page }) => {

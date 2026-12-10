@@ -472,4 +472,22 @@ describe('vs-tree', () => {
     assert.deepEqual([...fetched].sort(), [null, ...saved.expanded].sort());
     await page.close();
   });
+
+  /// A page that opened whatever was selected opened, after a reload, what
+  /// the restored state had selected, over what the page had open since.
+  test('only_a_person_selecting_carries_an_event', async () => {
+    const { page } = await openHarness();
+    await page.evaluate(() => window.harness.mountElement());
+    await openRow(page, 'Starfleet', 'Email');
+    const clicked = await page.evaluate(() => window.harness.selects.at(-1));
+    assert.deepEqual(clicked, { ids: ['folder/work'], event: 'click' });
+    const saved = await page.evaluate(() => window.tree.viewState);
+
+    await page.evaluate((s) => window.harness.mountElement(s), saved);
+    await waitFor(page, 'selection restored', () => window.harness.selects.length > 0);
+    const restored = await page.evaluate(() => window.harness.selects);
+    assert.deepEqual(restored.at(-1).ids, saved.selection);
+    assert.ok(restored.every((e) => e.event === null), JSON.stringify(restored));
+    await page.close();
+  });
 });

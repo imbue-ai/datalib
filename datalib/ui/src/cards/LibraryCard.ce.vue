@@ -471,10 +471,12 @@ onMounted(async () => {
   el.renderLabel = (node, label) => label.append(...rowLabel(node as TreeNode));
   el.dragAndDrop = dragAndDrop;
   // Arrowing through the tree shows each place it stops on, once it stops.
+  // A select with no event is the tree's own (a restored state, `locate`).
   el.addEventListener("select", (e) => {
-    const [node] = (e as CustomEvent<{ nodes: TreeNode[] }>).detail.nodes;
+    const { nodes, event } = (e as CustomEvent<{ nodes: TreeNode[]; event?: Event }>).detail;
+    const [node] = nodes;
     clearTimeout(selecting);
-    if (!node || nodeOpts(node).node === opened) return;
+    if (!event || !node || nodeOpts(node).node === opened) return;
     selecting = setTimeout(() => pick("select", node, null), 120);
   });
   el.addEventListener("open", (e) => {

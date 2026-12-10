@@ -365,9 +365,16 @@ export async function gotoManageWithConfig(page: Page): Promise<void> {
   await page.goto(MANAGE_WITH_CONFIG);
   // Kept tabs are in place once the cards the address names are shown.
   await expect(besidePane(page).locator(".m2-editor")).toBeVisible({ timeout: 15_000 });
-  const sidebar = page.getByRole("button", { name: /^Show or hide the sidebar/ });
-  if ((await sidebar.getAttribute("aria-pressed")) === "true") await sidebar.click();
-  await expect(sidebar).toHaveAttribute("aria-pressed", "false");
+  await showSidebar(page, false);
+}
+
+/// Shows or hides the sidebar, which the window keeps as it was across a
+/// `goto` in the same test.
+export async function showSidebar(page: Page, shown: boolean): Promise<void> {
+  const toggle = page.getByRole("button", { name: /^Show or hide the sidebar/ });
+  const now = (await toggle.getAttribute("aria-pressed")) === "true";
+  if (now !== shown) await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", String(shown));
 }
 
 /// How long a save of the config may take to answer. The server checks
