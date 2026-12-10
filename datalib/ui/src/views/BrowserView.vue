@@ -50,7 +50,6 @@ import { displayTitle } from "@/cards/title";
 import { TOPIC_LIBRARY_REVEAL, type CardCtx, type HostCommands } from "@/cards/types";
 import { cardOfName } from "@/router/cardOfName";
 import { decodeColumns } from "@/router/columns";
-import { routeOfLink } from "@/router/names";
 import { registerSurface, SEARCH_CARD, SOURCES_CARD } from "@/surface";
 import { pushToast } from "@/toasts";
 import { isMainWindow } from "@/views/mainWindow";
@@ -65,7 +64,10 @@ import {
   makeCard,
   makeTab,
   open,
+  listOfPlace,
+  listOnceFound,
   parseBrowser,
+  readAddress,
   partOf,
   reopenTab,
   select,
@@ -75,7 +77,9 @@ import {
   step,
   tabOf,
   updateCard,
+  trailOf,
   type Browser,
+  type Crumb,
   type Card,
   type From,
   type How,
@@ -133,11 +137,17 @@ let saveFailed = false;
 async function save(keepalive = false) {
   saveTimer = null;
   if (!ready.value) return;
+  // Another window, or a spec beside others on one library, would trade
+  // tabs with the main window through the library; it keeps its own in the
+  // page's session storage instead, so a reload still finds them.
   if (!keeps) {
     try {
       sessionStorage.setItem(SESSION_KEY, JSON.stringify(b.value));
-    } catch {
-      // Blocked storage: the tabs last as long as the page.
+      saveFailed = false;
+    } catch (e) {
+      console.warn("could not keep the tabs", e);
+      if (!saveFailed) pushToast("This window cannot keep its tabs; a reload closes them.");
+      saveFailed = true;
     }
     return;
   }
@@ -176,7 +186,8 @@ async function readKept(): Promise<unknown> {
     try {
       return text === null ? null : (JSON.parse(text) as unknown);
     } catch {
-      return null;
+      // Not JSON: `start` says the tabs could not be read.
+      return text;
     }
   }
   try {
@@ -210,9 +221,17 @@ watch(
 let unmounted = false;
 async function start() {
   keeps = (await isMainWindow()) && storedItem(() => localStorage, UNSAVED_KEY) !== "1";
-  const kept = parseBrowser(await readKept());
+  const read = await readKept();
   if (unmounted) return;
-  if (kept) set(kept);
+  const kept = parseBrowser(read, b.value.tree);
+  if (kept.browser) set(kept.browser);
+  if (kept.dropped > 0) {
+    pushToast(
+      `${kept.dropped} of the open tabs could not be read and ${kept.dropped === 1 ? "was" : "were"} closed.`,
+    );
+  } else if (read !== null && !kept.browser) {
+    pushToast("The open tabs could not be read; starting afresh.");
+  }
   ready.value = true;
   openRoute();
   // Only now: a search asked for while the app loaded goes in front of the
@@ -315,7 +334,6 @@ function closeCard(cardId: string) {
 
 // ---- where a card lives ----
 
-type Crumb = { name: string; label: string };
 type Where = { crumbs: Crumb[]; place: Crumb | null };
 
 const labels = new Map<string, Promise<string>>();
@@ -355,12 +373,9 @@ async function findPlace(view: Card) {
   if (!name) return;
   const where = await whereIs(name);
   if (!where) return;
-  const source = where.place
-    ? paneSource({ node: where.place.name, name: where.place.label })
-    : null;
-  const list = source && isListSource(source) ? source : null;
-  const shown = [...b.value.tabs].flatMap((t) => t.steps).find((s) => s.view?.id === view.id)?.list;
-  if (shown && list && treeNameOf(shown.source) === treeNameOf(list)) return;
+  const shown = b.value.tabs.flatMap((t) => t.steps).find((s) => s.view?.id === view.id);
+  const list = listOnceFound(shown?.list ?? null, listOfPlace(where.place));
+  if (list === undefined) return;
   set(setList(b.value, view.id, list ? makeCard(newCardId(), list) : null));
 }
 
@@ -381,14 +396,7 @@ watch(
 /// The crumbs, and last the view itself when the tree does not list it.
 const trail = computed(() => {
   const shown = now.value.view ?? now.value.list;
-  const out = crumbs.value.map((c) => ({ ...c, here: false }));
-  const last = out.at(-1);
-  if (shown && (!last || last.name !== treeNameOf(shown.source))) {
-    out.push({ name: "", label: titleOf(shown), here: true });
-  } else if (last) {
-    last.here = true;
-  }
-  return out;
+  return trailOf(crumbs.value, shown ? { source: shown.source, title: titleOf(shown) } : null);
 });
 
 function openCrumb(c: Crumb) {
@@ -415,25 +423,14 @@ function editAddress() {
 
 async function goTo(text: string) {
   addressing.value = false;
-  const typed = text.trim();
-  if (!typed) return;
-  if (typed.startsWith("datalib:")) {
-    const asked = routeOfLink(typed, healthSnapshot()?.library_id ?? null);
-    if ("refused" in asked) {
-      pushToast(asked.refused);
-      return;
-    }
-    const source = await cardOfName(asked.open);
-    if (source) openIn(tab.value.id, "elsewhere", source, "here");
+  const asked = readAddress(text, healthSnapshot()?.library_id ?? null);
+  if (!asked) return;
+  if ("refused" in asked) {
+    pushToast(asked.refused);
     return;
   }
-  try {
-    parseCardSource(typed);
-  } catch (e) {
-    pushToast((e as Error).message);
-    return;
-  }
-  openIn(tab.value.id, "elsewhere", typed, "here");
+  const source = "source" in asked ? asked.source : await cardOfName(asked.open);
+  if (source) openIn(tab.value.id, "elsewhere", source, "here");
 }
 
 // ---- tabs ----

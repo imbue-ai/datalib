@@ -5,7 +5,10 @@
 // one, which replaces it, so arrowing down a list leaves one step. The decisions are pure functions here, tested in
 // tests/browser.test.ts; BrowserView applies them.
 
+import { parseCardSource } from "@/cards/cardCall";
 import { cardType } from "@/cards/cardId";
+import { paneSource, treeNameOf } from "@/cards/library";
+import { routeOfLink, type NameRoute } from "@/router/names";
 
 /// A card in a tab: what it runs, the state it keeps, and what it last
 /// called itself, so a tab not shown has a name.
@@ -278,18 +281,83 @@ function isTab(v: unknown): v is Tab {
   );
 }
 
-/// A kept browser, or null for anything that is not one in this shape.
-export function parseBrowser(v: unknown): Browser | null {
+/// What a kept browser reads back as: its tabs in this shape, and how many
+/// of them were not and were dropped, which the person is told. `browser`
+/// is null when none was in this shape: a retired layout, or nothing.
+export type Kept = { browser: Browser | null; dropped: number };
+
+/// The tree is one card per window, so a kept one in another shape is
+/// replaced by `tree` rather than costing the tabs.
+export function parseBrowser(v: unknown, tree: Card): Kept {
   const b = v as Browser;
-  if (!b || !Array.isArray(b.tabs) || b.tabs.length === 0 || !b.tabs.every(isTab)) return null;
-  if (!isCard(b.tree)) return null;
+  if (!b || !Array.isArray(b.tabs)) return { browser: null, dropped: 0 };
+  const tabs = b.tabs.filter(isTab);
+  const dropped = b.tabs.length - tabs.length;
+  if (tabs.length === 0) return { browser: null, dropped };
   const width = (w: unknown, d: number) => (typeof w === "number" && w > 0 ? w : d);
-  return {
-    tabs: b.tabs,
-    active: b.tabs.some((t) => t.id === b.active) ? b.active : b.tabs[0].id,
-    tree: b.tree,
+  const browser = {
+    tabs,
+    active: tabs.some((t) => t.id === b.active) ? b.active : tabs[0].id,
+    tree: isCard(b.tree) ? b.tree : tree,
     sidebarShown: b.sidebarShown !== false,
     sidebarWidth: width(b.sidebarWidth, SIDEBAR_WIDTH),
     listWidth: width(b.listWidth, LIST_WIDTH),
   };
+  return { browser, dropped };
+}
+
+// ---- where a card lives ----
+
+/// A node of the Library on the way down to what a tab shows.
+export type Crumb = { name: string; label: string };
+
+/// The list column's card for the place the tree says a card lives in:
+/// what picking the place in the tree shows, when that is a list.
+export function listOfPlace(place: Crumb | null): string | null {
+  const source = place ? paneSource({ node: place.name, name: place.label }) : null;
+  return source && isListSource(source) ? source : null;
+}
+
+/// What a step's list becomes once the tree says where its view lives:
+/// `place`, the list of that place or null for none, unless the list it
+/// has already shows that place, when it stays (undefined).
+export function listOnceFound(list: Card | null, place: string | null): string | null | undefined {
+  if (list && place && treeNameOf(list.source) === treeNameOf(place)) return undefined;
+  return place;
+}
+
+/// The breadcrumbs over what a tab shows: the nodes down to it, the last
+/// marked `here`; and after them its title when the tree does not list
+/// the card itself (a document, a search).
+export function trailOf(
+  crumbs: readonly Crumb[],
+  shown: { source: string; title: string } | null,
+): (Crumb & { here: boolean })[] {
+  const out = crumbs.map((c) => ({ ...c, here: false }));
+  const last = out.at(-1);
+  if (shown && (!last || last.name !== treeNameOf(shown.source))) {
+    out.push({ name: "", label: shown.title, here: true });
+  } else if (last) {
+    last.here = true;
+  }
+  return out;
+}
+
+/// What an address typed over the view asks for: what a `datalib:` link
+/// opens, or card source; or why it is neither.
+export function readAddress(
+  typed: string,
+  library: string | null,
+): NameRoute | { source: string } | { refused: string } | null {
+  const text = typed.trim();
+  if (!text) return null;
+  if (text.startsWith("datalib:")) {
+    return routeOfLink(text, library);
+  }
+  try {
+    parseCardSource(text);
+  } catch (e) {
+    return { refused: (e as Error).message };
+  }
+  return { source: text };
 }

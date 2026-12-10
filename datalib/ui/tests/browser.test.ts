@@ -8,7 +8,11 @@ import {
   makeCard,
   makeTab,
   open,
+  listOfPlace,
+  listOnceFound,
   parseBrowser,
+  readAddress,
+  trailOf,
   partOf,
   reopenTab,
   setList,
@@ -18,6 +22,8 @@ import {
   MAX_STEPS,
   type Browser,
 } from "@/views/browser";
+import { parseCardSource } from "@/cards/cardCall";
+import { nodeSource } from "@/cards/cardSources";
 
 const PLACE = 'nodeView({"node":"datalib:node/bridge"})';
 const SEARCH = 'searchView({"q":"warbird"})';
@@ -197,16 +203,80 @@ describe("cards", () => {
 });
 
 describe("parseBrowser", () => {
+  const tree = card("libraryTreeView()");
+
   it("reads back what it kept", () => {
     let b = start(PLACE);
     b = open(b, "t1", "list", card(DOC_A), "here", fresh);
-    expect(parseBrowser(JSON.parse(JSON.stringify(b)))).toEqual(b);
+    expect(parseBrowser(JSON.parse(JSON.stringify(b)), tree)).toEqual({ browser: b, dropped: 0 });
   });
 
   it("refuses another shape, such as the retired containers layout", () => {
-    expect(parseBrowser({ kind: "box", layout: "tabs", children: [] })).toBeNull();
-    expect(parseBrowser(null)).toBeNull();
+    expect(parseBrowser({ kind: "box", layout: "tabs", children: [] }, tree).browser).toBeNull();
+    expect(parseBrowser(null, tree)).toEqual({ browser: null, dropped: 0 });
+  });
+
+  /** One tab in another shape cost every tab, and said nothing. */
+  it("drops only a tab in another shape, and counts it", () => {
+    let b = start(DOC_A);
+    b = open(b, "t1", "elsewhere", card(SEARCH), "tab", () => "t2");
+    const kept = parseBrowser({ ...b, tabs: [{ ...b.tabs[0], at: 3 }, b.tabs[1]] }, tree);
+    expect(kept.dropped).toBe(1);
+    expect(kept.browser?.tabs.map((t) => t.id)).toEqual(["t2"]);
+    expect(kept.browser?.active).toBe("t2");
+    expect(parseBrowser({ ...b, tabs: [{ ...b.tabs[0], at: 3 }] }, tree)).toEqual({
+      browser: null,
+      dropped: 1,
+    });
+  });
+
+  it("keeps the tabs when the tree's card is in another shape", () => {
     const b = start(DOC_A);
-    expect(parseBrowser({ ...b, tabs: [{ ...b.tabs[0], at: 3 }] })).toBeNull();
+    expect(parseBrowser({ ...b, tree: { id: 1 } }, tree).browser?.tree).toBe(tree);
+  });
+});
+
+describe("where a card lives", () => {
+  const BRIDGE = "datalib:node/0b9f5a52-3e0f-4c5e-9d3a-1f6c1f6a7b10";
+  const place = { name: BRIDGE, label: "bridge" };
+
+  it("lists the place the tree says a card lives in", () => {
+    expect(parseCardSource(listOfPlace(place)!)).toMatchObject({
+      name: "nodeView",
+      args: [{ node: BRIDGE, name: "bridge" }],
+    });
+    expect(listOfPlace(null)).toBeNull();
+    expect(listOfPlace({ name: "datalib:area/manage", label: "Manage" })).toBeNull();
+  });
+
+  it("keeps a list that already shows the place", () => {
+    const list = listOfPlace(place)!;
+    expect(listOnceFound(card(list), list)).toBeUndefined();
+    expect(listOnceFound(card(SEARCH), list)).toBe(list);
+    expect(listOnceFound(card(list), null)).toBeNull();
+  });
+
+  it("ends the crumbs at what is shown, or its title where the tree lists none", () => {
+    const crumbs = [{ name: "datalib:group/slack", label: "slack" }, place];
+    expect(trailOf(crumbs, { source: nodeSource({ node: BRIDGE }), title: "bridge" })).toEqual([
+      { ...crumbs[0], here: false },
+      { ...place, here: true },
+    ]);
+    expect(trailOf(crumbs, { source: DOC_A, title: "Shields up" }).at(-1)).toEqual({
+      name: "",
+      label: "Shields up",
+      here: true,
+    });
+  });
+});
+
+describe("an address typed over the view", () => {
+  it("is a datalib: link, card source, or why it is neither", () => {
+    expect(readAddress("  ", null)).toBeNull();
+    expect(readAddress(`datalib:node/0b9f5a52-3e0f-4c5e-9d3a-1f6c1f6a7b10`, null)).toEqual({
+      open: { kind: "node", id: "0b9f5a52-3e0f-4c5e-9d3a-1f6c1f6a7b10" },
+    });
+    expect(readAddress(` ${SEARCH} `, null)).toEqual({ source: SEARCH });
+    expect(readAddress("searchView(", null)).toHaveProperty("refused");
   });
 });
