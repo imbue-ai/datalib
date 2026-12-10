@@ -24,6 +24,7 @@ import {
   contactSubject,
   documentSource,
   nodeSource,
+  type Within,
   personSource,
   sourceSource,
   type NodeViewOpts,
@@ -34,19 +35,18 @@ import type { MenuItem } from "./chipActions";
 import { SOURCES_CARD } from "./sourcesAsk";
 import { parseCardSource } from "./cardCall";
 
-/// The `datalib:` name a node card shows: a place's (`datalib:node/…`) or
-/// a source's top (`datalib:group/…`). A layout saved by Datalib 0.56 to
-/// 0.58 names it the way those builds wrote it, a bare uuid or
-/// `source:<group id>`, and such a tab still opens: it is read here and
-/// nowhere else, and nothing writes it. Null for anything else: a card's
-/// arguments come from whoever wrote its source, and this one goes into a
-/// search.
+/// The `datalib:` name a node card shows, `datalib:node/<uuid>`; null for
+/// anything else: a card's arguments come from whoever wrote its source,
+/// and this one goes into a search.
 export function nodeCardName(node: unknown): string | null {
-  if (typeof node !== "string") return null;
-  if (parseGroup(node) !== null || parseNode(node) !== null) return node;
-  const group = node.startsWith("source:") ? node.slice("source:".length) : null;
-  if (group !== null) return isConfigId(group) ? writeGroup(group) : null;
-  return isUuid(node) ? writeNode(node) : null;
+  return typeof node === "string" && parseNode(node) !== null ? node : null;
+}
+
+/// The source a node card's place is the data of, by its group id; null
+/// for none, and undefined for anything that is not a group id.
+export function nodeCardSource(source: unknown): string | null | undefined {
+  if (source === undefined || source === null) return null;
+  return typeof source === "string" && isConfigId(source) ? source : undefined;
 }
 
 /// One node of the tree, as `<vs-tree>` draws it.
@@ -264,9 +264,8 @@ function chipOfName(
 }
 
 /// The card a node shows beside the tree, and opens as a card of its own:
-/// a source's data and its group their place, which opens with the source's
-/// card beside it (`leadOf`), a step that card at its section, an applet its
-/// screen, a person's label what is filed under it, a
+/// a source's data its documents, its group its card (how it syncs), a step
+/// that card at its section, an applet its screen, a person's label what is filed under it, a
 /// Manage entry its table or file, a place its node card, a contact or a
 /// handle the person's page. Null for a node that only holds others: an
 /// area, Comparisons, Indexes, an applet with no screen, a folder of Home.
@@ -274,10 +273,11 @@ export function paneSource(opts: Shown): string | null {
   if (opts.folder) return null;
   if (opts.annotationLabel !== undefined) return annotationsSource({ label: opts.annotationLabel });
   if (opts.source !== undefined) {
-    return nodeSource({ node: writeGroup(opts.source), name: opts.name ?? null });
+    return nodeSource({ node: opts.node, name: opts.name ?? null, source: opts.source });
   }
   const name = opts.node;
-  if (parseGroup(name) !== null) return nodeSource({ node: name, name: opts.name ?? null });
+  const group = parseGroup(name);
+  if (group !== null) return sourceSource({ group });
   const step = parseStep(name);
   if (step !== null) return sourceSource({ group: step.split("/")[0], step });
   const applet = parseApplet(name);
@@ -306,29 +306,26 @@ export const TREE_PICKS = {
 } as const satisfies Record<string, "pane" | "card">;
 
 /// What a place's list holds, in the search's own words: what is
-/// directly in a place (`at:`), or the whole of a source (`source:`).
+/// directly in a place (`at:`).
 export function scopeOf(name: string): string {
-  const group = parseGroup(name);
-  return group !== null
-    ? filterToken("source", group, false)
-    : filterToken("at", parseNode(name) ?? "", false);
+  return filterToken("at", parseNode(name) ?? "", false);
 }
 
 /// What a search from a place covers: the place and everything under
-/// it, however deep (`node:`), or the whole of a source.
+/// it, however deep (`node:`).
 export function underOf(name: string): string {
-  const group = parseGroup(name);
-  return group !== null
-    ? filterToken("source", group, false)
-    : filterToken("node", parseNode(name) ?? "", false);
+  return filterToken("node", parseNode(name) ?? "", false);
 }
 
-/// A place of the Library a search card is held to: its `datalib:` name,
-/// what it is called, and whether the card is the place's list (what is
-/// directly in it) or a search from it (everything under it).
-export type Place = { node: string; name: string; listing: boolean };
+/// A place of the Library a search card is held to (`Within`), and
+/// whether the card is the place's list (what is directly in it) or a
+/// search from it (everything under it).
+export type Place = Within & { listing: boolean };
 
+/// A source's data holds the whole of the source (`source:`), which the
+/// search knows the source by; its node is the tree's alone.
 export function placeTerm(place: Place): string {
+  if (place.source) return filterToken("source", place.source, false);
   return place.listing ? scopeOf(place.node) : underOf(place.node);
 }
 
@@ -398,11 +395,18 @@ export function nodeCardProps(opts: Partial<NodeViewOpts> | undefined): {
   node: string;
   name: string | null;
   doc: string | null;
+  source: string | null;
 } {
   const node = nodeCardName(opts?.node);
   if (node === null) {
     throw new Error(
-      'nodeView needs the node it shows, by its name: nodeView({ node: "datalib:node/<uuid>" }) or nodeView({ node: "datalib:group/<id>" })',
+      'nodeView needs the node it shows, by its name: nodeView({ node: "datalib:node/<uuid>" })',
+    );
+  }
+  const source = nodeCardSource(opts?.source);
+  if (source === undefined) {
+    throw new Error(
+      'nodeView takes the source a node is the data of by its id: nodeView({ node, source: "slack" })',
     );
   }
   const doc = opts?.doc ?? null;
@@ -411,20 +415,17 @@ export function nodeCardProps(opts: Partial<NodeViewOpts> | undefined): {
       'nodeView takes the document a node is by its uuid: nodeView({ node, doc: "<uuid>" })',
     );
   }
-  return { node, name: typeof opts?.name === "string" ? opts.name : null, doc };
+  return { node, name: typeof opts?.name === "string" ? opts.name : null, doc, source };
 }
 
 /// What a place opens with in the view beside its list: the document it
-/// is, or a source's card; null for a place that is neither, and for any
-/// other card.
+/// is; null for a place that is none, and for any other card.
 export function leadOf(source: string): string | null {
   try {
     const call = parseCardSource(source);
     if (call.name !== "nodeView") return null;
-    const { node, doc } = nodeCardProps(call.args[0] as Partial<NodeViewOpts>);
-    if (doc !== null) return documentSource(doc);
-    const group = parseGroup(node);
-    return group !== null ? sourceSource({ group }) : null;
+    const { doc } = nodeCardProps(call.args[0] as Partial<NodeViewOpts>);
+    return doc !== null ? documentSource(doc) : null;
   } catch {
     return null;
   }

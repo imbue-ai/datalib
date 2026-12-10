@@ -354,13 +354,16 @@ test("the top is Data, Applets, Home and Manage, and Manage shows the Sources ta
   await data.click();
   await expect(data).toHaveAttribute("aria-expanded", "true");
 
-  // A source's data opens on its places alone, and shows the source as
-  // its place: its documents listed, its card beside them.
+  // A source's data opens on its places alone, and shows what the source
+  // holds: its documents listed, under Data in the crumbs, and nothing of
+  // how it syncs.
   await treeRow(page, "slack").click();
   await expect(treeRow(page, "Slack Workspace")).toBeVisible();
   await expect(page.locator("vs-tree a.chip[data-entity^='datalib:step/']")).toHaveCount(0);
-  await expect(cardOf(page, 'nodeView({"node":"datalib:group/slack"')).toBeVisible();
-  await expect(cardOf(page, 'sourceView({"group":"slack"})')).toBeVisible();
+  await expect(cardOf(page, '"source":"slack"})')).toBeVisible();
+  await expect(page.locator(".br-crumbs")).toContainText("Data");
+  await expect(page.locator(".br-crumbs")).not.toContainText("Manage");
+  await expect(cardOf(page, "sourceView(")).toHaveCount(0);
 
   // A click on an open node closes it, which brings Manage into view.
   await rowAt(page, 1, "Data").click();
@@ -368,9 +371,9 @@ test("the top is Data, Applets, Home and Manage, and Manage shows the Sources ta
   await rowAt(page, 2, "Sources").click();
   await expect(shownCards(page).getByRole("button", { name: "Add source" })).toBeVisible();
 
-  // Manage › Sources holds each source's group, which shows the same
-  // place and opens on its steps, each its chip named as the Sources
-  // table names it; a step shows its section of the source's card.
+  // Manage › Sources holds each source's group, which shows its card,
+  // how it syncs, and opens on its steps, each its chip named as the
+  // Sources table names it; a step shows its section of that card.
   await rowAt(page, 3, "slack").click();
   await expect(cardOf(page, 'sourceView({"group":"slack"})')).toBeVisible();
   const step = page
@@ -422,7 +425,7 @@ test("Home keeps the folders and links a person makes", async ({ page }) => {
   await expect(moved.locator("a.chip[data-entity='datalib:group/slack']")).toBeVisible();
   await moved.click();
   await expect(rowAt(page, 4, "USS Enterprise NCC-1701-D")).toBeVisible();
-  await expect(cardOf(page, 'sourceView({"group":"slack"})')).toBeVisible();
+  await expect(cardOf(page, '"source":"slack"})')).toBeVisible();
 
   await page.reload();
   await expect(rowAt(page, 3, "slack")).toBeVisible();

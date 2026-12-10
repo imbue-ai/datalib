@@ -3,8 +3,7 @@
 // chip, status and size — then each step's row under the group's, each with its charts over the run — what it has
 // queued and done, the warnings and errors it logged, what it weighs —
 // and the group's log at the bottom. A row's actions are its chip's menu.
-// What the source holds is its place in the list column beside this card
-// (`library.ts::leadOf`).
+// What the source holds is its data under Data, a `nodeView` of its own.
 // The rows are the Sources table's (`GET /api/manage/rows`,
 // `rowActions.ts`); the series are `GET /api/manage/groups/{id}/dashboard`.
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, type Directive } from "vue";
@@ -44,8 +43,8 @@ across its steps and when that is done (<b>ETA</b>, at the pace work has
 come off the queues lately) and its size. Right-click its name for the
 same menu as its row.</p>
 <p>Below it is one section per step, each with its charts. Right-click a
-step's name for the same menu as its row. What the source holds is in the
-list beside this card.</p>
+step's name for the same menu as its row. What the source holds is under
+<b>Data</b> in the Library.</p>
 <p>The charts cover one run: the newest the group took part in, or the one
 picked above. Each metric a step reports is a running total over the run
 (API requests, rows written, checkpoints sealed); <b>queued</b> is how

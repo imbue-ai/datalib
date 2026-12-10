@@ -366,8 +366,7 @@ how the click that asked was made:
 
 - A **list card** (a place, a search, a table, a log) goes in the list column, with
   nothing in the view; a place that is a document opens with that
-  document in the view (`nodeView`'s `doc`), and a source's place with
-  the source's card (`library.ts::leadOf`).
+  document in the view (`nodeView`'s `doc`, `library.ts::leadOf`).
 - **Any other card** goes in the view. Picked from the list, it keeps
   the list. Opened from anywhere else (a link in the view, a crumb, a
   sidebar entry, the tree), it keeps the list until the tree says where the
@@ -479,9 +478,10 @@ besides components:
   state. A view stays mounted once shown, so switching keeps each one's
   selection and scroll; a hidden view asks nothing and catches up when
   shown. `within` holds the search to a place of the Library, by its
-  `datalib:` name, and to everything under it (`library.ts::underOf`:
-  `node:` for a node, `source:` for a source), and
-  `withinName` is what the place is called; the card is titled
+  `datalib:` name, and to everything under it (`library.ts::placeTerm`:
+  `node:` for a node, `source:` for a source's data, which
+  `withinSource` names), and `withinName` is what the place is called;
+  the card is titled
   "<search> in <place>", and the crumbs over it are the place's.
 
   A search card has no box of its own, and neither has a place's list
@@ -676,11 +676,10 @@ besides components:
   lines has a legend that turns each on and off. The group's
   log for that run is a collapsible `RunLogPanel` at the bottom.
   `step` opens the card at that step's section. What the source holds
-  is not in this card: it is the source's place, `nodeView({ node:
-  "datalib:group/<id>" })`, which opens with this card in the view
-  beside it (`library.ts::leadOf`), and opening this card anywhere else
-  puts that place in the list column once the tree says where the
-  group is.
+  is not in this card: it is the source's data under *Data*, a
+  `nodeView` with `source`. The tree keeps the two apart: *Data ›
+  slack* opens the documents, *Manage › Sources › slack* this card, and
+  the source's config is its menu's *Edit settings…*.
 - `logView({ run, step, launch, q, jumpToEnd })` — the run log
   (`components/RunLogPanel.ce.vue` in `cards/LogCard.ce.vue`): one
   process's lines — a step's newest attempt, the runner, a launch of the
@@ -822,8 +821,8 @@ besides components:
   Picking a node opens its card in the tab (`library.ts::paneSource`),
   a pick from the tree that replaces the last one rather than piling up
   history (§"The browser"): a place its `nodeView`, in the list column;
-  a source's data and its group the source's place, a `nodeView`, with
-  its `sourceView` beside it; a step that card at its section; *Contacts* or a label `contactsView` held to it, an
+  a source's data the `nodeView` of its documents; a group its
+  `sourceView`, how it syncs; a step that card at its section; *Contacts* or a label `contactsView` held to it, an
   applet its screen (`cardSources.ts::appletBrowseSource`), *Manage ›
   Sources* `sourcesView()`, *Packages* `sourcesView({ packages: true })`,
   *config.toml* `configView()`, a link what it names. A node that only
@@ -832,12 +831,13 @@ besides components:
   opens the chip's card and a right-click its menu, as everywhere. What
   each way of picking does is one table, `TREE_PICKS`. What is open in
   the tree and the node shown are the card's state.
-- `nodeView({ node, name, doc })` — one node of that tree, as the Search
-  card held to it (`libs/nodeView.ts`), shown in the list column:
-  `GridCard` with a `place`, whose terms every search it makes carries
-  and no box shows. They are `at:<uuid>` for a place, what is directly
-  in it, and `source:<id>` for a source's top, the whole of the source
-  (`library.ts::scopeOf`). It opens as the list, newest first. It has
+- `nodeView({ node, name, doc, source })` — one node of that tree, as
+  the Search card held to it (`libs/nodeView.ts`), shown in the list
+  column: `GridCard` with a `place`, whose terms every search it makes
+  carries and no box shows. They are `at:<uuid>` for a place, what is
+  directly in it, and for a source's data, which the search does not
+  know by its node, `source:<id>`, the whole of the source that
+  `source` names (`library.ts::placeTerm`). It opens as the list, newest first. It has
   no box of its own: the toolbar's shows the place, and Enter there
   opens a `searchView` held to the place and everything under it (see
   `searchView` above). `doc` is the document

@@ -18,7 +18,7 @@ export function logSource(opts: LogViewOpts): string {
 }
 
 /// A source's card: how it syncs, `step` scrolled to that step's section.
-/// What it holds is its place, `nodeView({ node: "datalib:group/<id>" })`.
+/// What it holds is its data's place under Data, a `nodeView` with `source`.
 export type SourceViewOpts = {
   group: string;
   step?: string;
@@ -102,20 +102,33 @@ export function appletBrowseSource(appletId: string): string | null {
 }
 
 /// A place of the Library a search is held to, everything under it:
-/// its `datalib:` name and what it is called.
-export type Within = { node: string; name: string };
+/// its `datalib:` name, what it is called, and for a source's data, the
+/// source, whose documents are what the place holds.
+export type Within = { node: string; name: string; source?: string };
 
 /// The source of a search card on `q`, held to `within` when given.
 export function searchSource(q: string, within: Within | null = null): string {
-  const opts = within ? { q, within: within.node, withinName: within.name } : { q };
+  const opts = within
+    ? {
+        q,
+        within: within.node,
+        withinName: within.name,
+        ...(within.source ? { withinSource: within.source } : {}),
+      }
+    : { q };
   return `searchView(${JSON.stringify(opts)})`;
 }
 
-/// What a node card shows, by its `datalib:` name: a place
-/// (`datalib:node/<uuid>`) or a source's top (`datalib:group/<id>`).
+/// What a node card shows, by its `datalib:` name (`datalib:node/<uuid>`):
+/// a place, or a source's data, with `source` naming the source.
 /// `name` titles it, and `doc` is the document the place is, when it is
 /// one.
-export type NodeViewOpts = { node: string; name?: string | null; doc?: string | null };
+export type NodeViewOpts = {
+  node: string;
+  name?: string | null;
+  doc?: string | null;
+  source?: string | null;
+};
 
 /// The source of a node card.
 export function nodeSource(opts: NodeViewOpts): string {

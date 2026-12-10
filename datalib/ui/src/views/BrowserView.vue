@@ -556,19 +556,22 @@ const shownName = computed(() => {
   const shown = now.value.view ?? now.value.list;
   return shown ? treeNameOf(shown.source) : null;
 });
-/// The link in Favorites to what is shown, which ★ removes.
-const favorite = ref<string | null>(null);
-let favoriteRead = 0;
+/// The link in Favorites to a name, which ★ removes, as last read.
+const favoriteRead = ref<{ name: string; link: string | null } | null>(null);
+/// What was read for what is shown now; null until that read lands, so ☆
+/// never acts on the link of what was shown before.
+const favorite = computed(() =>
+  favoriteRead.value && favoriteRead.value.name === shownName.value ? favoriteRead.value : null,
+);
+let reads = 0;
 
 async function readFavorite() {
-  const run = ++favoriteRead;
+  const run = ++reads;
   const name = shownName.value;
-  let link: string | null = null;
-  if (name) {
-    const folder = favoritesFolder(await fetchLibraryChildren(HOME));
-    link = folder ? favoriteLink(await fetchLibraryChildren(writeNode(folder)), name) : null;
-  }
-  if (run === favoriteRead) favorite.value = link;
+  if (!name) return;
+  const folder = favoritesFolder(await fetchLibraryChildren(HOME));
+  const link = folder ? favoriteLink(await fetchLibraryChildren(writeNode(folder)), name) : null;
+  if (run === reads) favoriteRead.value = { name, link };
 }
 watch(shownName, () => void readFavorite(), { immediate: true });
 const stopLive = subscribeLive({
@@ -580,12 +583,13 @@ const stopLive = subscribeLive({
 onBeforeUnmount(stopLive);
 
 async function toggleFavorite() {
-  const name = shownName.value;
+  const known = favorite.value;
   const shown = now.value.view ?? now.value.list;
-  if (!name || !shown) return;
+  if (!known || !shown) return;
+  const name = known.name;
   try {
-    if (favorite.value) {
-      await removeHomeEntry(favorite.value);
+    if (known.link) {
+      await removeHomeEntry(known.link);
     } else {
       const folder =
         favoritesFolder(await fetchLibraryChildren(HOME)) ??
@@ -718,11 +722,12 @@ async function toggleFavorite() {
           <button
             v-if="shownName"
             class="br-icon"
-            :title="favorite ? 'Remove from Home › Favorites' : 'Add to Home › Favorites'"
-            :aria-label="favorite ? 'Remove from favorites' : 'Add to favorites'"
+            :disabled="!favorite"
+            :title="favorite?.link ? 'Remove from Home › Favorites' : 'Add to Home › Favorites'"
+            :aria-label="favorite?.link ? 'Remove from favorites' : 'Add to favorites'"
             @click="toggleFavorite"
           >
-            {{ favorite ? "★" : "☆" }}
+            {{ favorite?.link ? "★" : "☆" }}
           </button>
           <CardControls
             v-if="now.view ?? now.list"
