@@ -1222,7 +1222,8 @@ are read whole, up front. Email renders this way, and so do Slack,
 Discord and Granola (`datalib_etl_chat_common::render_paged`),
 Claude Code and Codex (`datalib_etl_agent_sessions_render::render_paged`),
 Apple Messages, WhatsApp, Notion and Google Drive. Notion's render
-units are pages and comment threads, and Google Drive's are Docs; each
+units are pages and comment threads, and Google Drive's are Docs and
+Sheets; each
 lists their ids, or takes the diff's, and hands them out with
 `RenderUnitPages::listed`. Where every key of a table starts with the
 render unit's id and `#` (a Drive file's comments, a capture's parts),
