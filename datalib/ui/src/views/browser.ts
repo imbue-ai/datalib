@@ -25,13 +25,9 @@ export type Tab = {
   listShown: boolean;
 };
 
-/// A node or a card kept at the top of the sidebar.
-export type Favorite = { source: string; name: string };
-
 export type Browser = {
   tabs: Tab[];
   active: string;
-  favorites: Favorite[];
   /// The Library tree down the sidebar.
   tree: Card;
   sidebarShown: boolean;
@@ -78,11 +74,10 @@ function stepOf(card: Card, list: Card | null, pickedBy: string | null, lead: Ca
     : { view: card, list, pickedBy };
 }
 
-export function makeBrowser(tab: Tab, tree: Card, favorites: Favorite[]): Browser {
+export function makeBrowser(tab: Tab, tree: Card): Browser {
   return {
     tabs: [tab],
     active: tab.id,
-    favorites,
     tree,
     sidebarShown: true,
     sidebarWidth: SIDEBAR_WIDTH,
@@ -246,15 +241,6 @@ export function shownCard(tab: Tab): Card {
   return (s.view ?? s.list) as Card;
 }
 
-export function addFavorite(b: Browser, fav: Favorite): Browser {
-  if (b.favorites.some((f) => f.source === fav.source)) return b;
-  return { ...b, favorites: [...b.favorites, fav] };
-}
-
-export function removeFavorite(b: Browser, source: string): Browser {
-  return { ...b, favorites: b.favorites.filter((f) => f.source !== source) };
-}
-
 function isCard(v: unknown): v is Card {
   const c = v as Card;
   return (
@@ -296,15 +282,11 @@ function isTab(v: unknown): v is Tab {
 export function parseBrowser(v: unknown): Browser | null {
   const b = v as Browser;
   if (!b || !Array.isArray(b.tabs) || b.tabs.length === 0 || !b.tabs.every(isTab)) return null;
-  if (!isCard(b.tree) || !Array.isArray(b.favorites)) return null;
-  const favorites = b.favorites.filter(
-    (f) => typeof f?.source === "string" && typeof f?.name === "string",
-  );
+  if (!isCard(b.tree)) return null;
   const width = (w: unknown, d: number) => (typeof w === "number" && w > 0 ? w : d);
   return {
     tabs: b.tabs,
     active: b.tabs.some((t) => t.id === b.active) ? b.active : b.tabs[0].id,
-    favorites,
     tree: b.tree,
     sidebarShown: b.sidebarShown !== false,
     sidebarWidth: width(b.sidebarWidth, SIDEBAR_WIDTH),

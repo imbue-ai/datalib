@@ -55,7 +55,7 @@ export type TreeNode = {
   /// Applets and under Manage, a place under a link to it) is two rows.
   id: string;
   /// The `datalib:` name it is called by: what the tree route is asked
-  /// for to open it, a link to it names and a pin of it opens.
+  /// for to open it, and what a link to it names.
   name: string;
   label: string;
   /// An image's URL, drawn before the label: a source's mark.
@@ -85,7 +85,7 @@ export type TreeNode = {
   annotationLabel?: string;
 };
 
-/// The contacts applet's node: the Contacts tab is the tree pinned there.
+/// The contacts applet's node.
 export const CONTACTS_APPLET = writeApplet("datalib_contacts");
 
 /// The Annotations applet's node, under which it places a person's labels.
@@ -171,7 +171,7 @@ export function homeUuid(n: TreeNode): string | null {
   return n.home ? parseNode(n.name) : null;
 }
 
-/// The `datalib:` name a link to `n` carries, a pin of it opens and a drag
+/// The `datalib:` name a link to `n` carries and a drag
 /// of it carries: its own, and for a link of Home what it names.
 export function nameOf(n: TreeNode): string {
   return (n.home ? n.target : undefined) ?? n.name;
@@ -213,7 +213,7 @@ export function dropOn(target: TreeNode | null, dragged: TreeNode[]): Drop[] | n
 }
 
 /// The cards the Manage entries show, by their name. Manage itself shows
-/// the Sources table, so that a pin of Manage opens on it.
+/// the Sources table.
 const MANAGE_PANES: Record<string, string> = {
   [areaName("manage")]: SOURCES_CARD,
   [areaName("manage/sources")]: SOURCES_CARD,
@@ -412,26 +412,12 @@ export function nodeCardProps(opts: Partial<NodeViewOpts> | undefined): {
   return { node, name: typeof opts?.name === "string" ? opts.name : null, doc };
 }
 
-/// The favorite a node of the tree makes: the card picking it opens,
-/// called what it is called. Null for a node that opens nothing.
-export function favoriteOf(n: TreeNode): { source: string; name: string } | null {
-  const source = paneSource(nodeOpts(n));
-  return source ? { source, name: n.label } : null;
-}
-
 /// What the tree's menu adds after a chip's own entries: a new folder in
 /// Home or one of its folders; renaming and removing a folder or a link
-/// where it lives; a link in Home to anything with a name; and pinning
-/// anything that opens a card as a favorite.
-export type TreeAction = "new-folder" | "rename" | "remove" | "add-to-home" | "pin";
+/// where it lives; and a link in Home to anything with a name.
+export type TreeAction = "new-folder" | "rename" | "remove" | "add-to-home";
 const TREE_ACTION = "tree:";
-const TREE_ACTIONS: readonly TreeAction[] = [
-  "new-folder",
-  "rename",
-  "remove",
-  "add-to-home",
-  "pin",
-];
+const TREE_ACTIONS: readonly TreeAction[] = ["new-folder", "rename", "remove", "add-to-home"];
 
 export function treeMenu(node: TreeNode): MenuItem[] {
   const out: MenuItem[] = [];
@@ -444,7 +430,6 @@ export function treeMenu(node: TreeNode): MenuItem[] {
   } else if (node.name !== HOME) {
     item("add-to-home", "Add a link to Home");
   }
-  if (favoriteOf(node)) item("pin", "Add to favorites");
   if (out.length) out[0] = { ...out[0], separator: true };
   return out;
 }

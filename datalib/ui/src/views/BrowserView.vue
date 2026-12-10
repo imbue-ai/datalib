@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // The app as a browser (views/browser.ts holds the rules). Tabs run along
 // the top, each a history of steps that Back and Forward walk. The sidebar
-// down the left holds the favorites above the Library tree. In a tab, the
+// down the left holds a few fixed entries above the Library tree, where
+// Home's Favorites folder keeps what ☆ in the bar adds (views/favorites.ts). In a tab, the
 // list column (a place's contents, or a search) sits beside the view (the
 // card picked in the list or followed to), and a pane beside the view
 // holds a card opened with ⌥. Over the view, the breadcrumbs say where it
@@ -23,11 +24,15 @@ import ShadowCard from "@/components/ShadowCard.vue";
 import CardIcon from "@/components/CardIcon.vue";
 import CardControls from "@/components/CardControls.vue";
 import {
+  fetchLibraryChildren,
   fetchLibraryNode,
   fetchLibraryPath,
   fetchUiState,
   healthSnapshot,
+  makeHomeFolder,
+  makeHomeLink,
   putUiState,
+  removeHomeEntry,
 } from "@/api";
 import { createBus } from "@/cards/bus";
 import { parseCardSource } from "@/cards/cardCall";
@@ -35,7 +40,10 @@ import { chainHref } from "@/cards/chainHref";
 import { newCardId } from "@/cards/cardId";
 import { setCardHelp } from "@/cards/help";
 import { contactsSource, documentSource, librarySource } from "@/cards/cardSources";
-import { nodeCardProps, paneSource, treeNameOf, withinOf } from "@/cards/library";
+import { HOME, nodeCardProps, paneSource, treeNameOf, withinOf } from "@/cards/library";
+import { changed, subscribeLive } from "@/live";
+import { writeNode } from "@/uri";
+import { favoriteLink, favoritesFolder, FAVORITES_FOLDER } from "@/views/favorites";
 import { noteClick, takeHow } from "@/cards/openHow";
 import { cardMeta } from "@/cards/catalog";
 import { displayTitle } from "@/cards/title";
@@ -48,7 +56,6 @@ import { pushToast } from "@/toasts";
 import { isMainWindow } from "@/views/mainWindow";
 import {
   activeTab,
-  addFavorite,
   cardsOf,
   closeBeside,
   closeTab,
@@ -60,7 +67,6 @@ import {
   open,
   parseBrowser,
   partOf,
-  removeFavorite,
   reopenTab,
   select,
   setList,
@@ -71,7 +77,6 @@ import {
   updateCard,
   type Browser,
   type Card,
-  type Favorite,
   type From,
   type How,
   type Tab,
@@ -94,7 +99,8 @@ const SESSION_KEY = "datalib-browser";
 const SAVE_DELAY_MS = 400;
 const DASHBOARD = "dashboardView()";
 
-const FAVORITES: Favorite[] = [
+/// The sidebar's fixed entries, above the tree.
+const ENTRIES: { source: string; name: string }[] = [
   { source: DASHBOARD, name: "Dashboard" },
   { source: SEARCH_CARD, name: "Search" },
   { source: SOURCES_CARD, name: "Manage" },
@@ -105,9 +111,7 @@ function freshTab(source = DASHBOARD): Tab {
   return makeTab(newCardId(), makeCard(newCardId(), source));
 }
 
-const b = shallowRef<Browser>(
-  makeBrowser(freshTab(), makeCard(newCardId(), librarySource()), FAVORITES),
-);
+const b = shallowRef<Browser>(makeBrowser(freshTab(), makeCard(newCardId(), librarySource())));
 const ready = ref(false);
 // Whether this window reads and writes the library's copy; the others
 // keep theirs in their session storage.
@@ -232,7 +236,6 @@ function ctxFor(card: Card): CardCtx {
     open: (source) => openFrom(cardId, source),
     hrefFor: (source) => chainHref([source]),
     setSource: (source) => set(updateCard(b.value, cardId, (c) => ({ ...c, source, state: "" }))),
-    pin: (source, name) => set(addFavorite(b.value, { source, name })),
     close: () => closeCard(cardId),
     setState: (state) => {
       if (cards.value.get(cardId)?.state !== state) {
@@ -471,8 +474,8 @@ function toggleList() {
   set(setListShown(b.value, tab.value.id, !tab.value.listShown));
 }
 
-function openFavorite(f: Favorite) {
-  openIn(tab.value.id, "elsewhere", f.source, takeHow());
+function openEntry(source: string) {
+  openIn(tab.value.id, "elsewhere", source, takeHow());
 }
 
 function locate(name: string) {
@@ -559,18 +562,54 @@ watchEffect(() => {
 
 const canBack = computed(() => tab.value.at > 0);
 const canForward = computed(() => tab.value.at < tab.value.steps.length - 1);
-const isFavorite = computed(() => {
+// ---- favorites: links in Home's Favorites folder ----
+
+/// The `datalib:` name of what the tab shows, which ☆ links to; null for
+/// a card with no place in the Library (a search, the logs).
+const shownName = computed(() => {
   const shown = now.value.view ?? now.value.list;
-  return !!shown && b.value.favorites.some((f) => f.source === shown.source);
+  return shown ? treeNameOf(shown.source) : null;
 });
-function toggleFavorite() {
+/// The link in Favorites to what is shown, which ★ removes.
+const favorite = ref<string | null>(null);
+let favoriteRead = 0;
+
+async function readFavorite() {
+  const run = ++favoriteRead;
+  const name = shownName.value;
+  let link: string | null = null;
+  if (name) {
+    const folder = favoritesFolder(await fetchLibraryChildren(HOME));
+    link = folder ? favoriteLink(await fetchLibraryChildren(writeNode(folder)), name) : null;
+  }
+  if (run === favoriteRead) favorite.value = link;
+}
+watch(shownName, () => void readFavorite(), { immediate: true });
+const stopLive = subscribeLive({
+  root: (e) => {
+    if (changed(e, "curated")) void readFavorite();
+  },
+  resync: () => void readFavorite(),
+});
+onBeforeUnmount(stopLive);
+
+async function toggleFavorite() {
+  const name = shownName.value;
   const shown = now.value.view ?? now.value.list;
-  if (!shown) return;
-  set(
-    isFavorite.value
-      ? removeFavorite(b.value, shown.source)
-      : addFavorite(b.value, { source: shown.source, name: titleOf(shown) }),
-  );
+  if (!name || !shown) return;
+  try {
+    if (favorite.value) {
+      await removeHomeEntry(favorite.value);
+    } else {
+      const folder =
+        favoritesFolder(await fetchLibraryChildren(HOME)) ??
+        (await makeHomeFolder(null, FAVORITES_FOLDER));
+      await makeHomeLink(folder, name, titleOf(shown));
+    }
+  } catch (e) {
+    pushToast(`Could not change your favorites: ${(e as Error).message}`);
+  }
+  await readFavorite();
 }
 </script>
 
@@ -615,19 +654,11 @@ function toggleFavorite() {
 
     <div class="br-body">
       <aside v-show="b.sidebarShown" class="br-sidebar" :style="{ width: `${b.sidebarWidth}px` }">
-        <ul class="br-favorites" aria-label="Favorites">
-          <li v-for="f in b.favorites" :key="f.source" class="br-favorite">
-            <button class="br-favorite-open" :title="f.source" @click="openFavorite(f)">
+        <ul class="br-entries">
+          <li v-for="f in ENTRIES" :key="f.source">
+            <button class="br-entry" @click="openEntry(f.source)">
               <CardIcon :source="f.source" />
               <span>{{ f.name }}</span>
-            </button>
-            <button
-              class="br-favorite-remove"
-              :title="`Remove ${f.name} from favorites`"
-              :aria-label="`Remove ${f.name} from favorites`"
-              @click="set(removeFavorite(b, f.source))"
-            >
-              ×
             </button>
           </li>
         </ul>
@@ -699,13 +730,13 @@ function toggleFavorite() {
             </li>
           </ol>
           <button
-            v-if="now.view ?? now.list"
+            v-if="shownName"
             class="br-icon"
-            :title="isFavorite ? 'Remove from favorites' : 'Add to favorites'"
-            :aria-label="isFavorite ? 'Remove from favorites' : 'Add to favorites'"
+            :title="favorite ? 'Remove from Home › Favorites' : 'Add to Home › Favorites'"
+            :aria-label="favorite ? 'Remove from favorites' : 'Add to favorites'"
             @click="toggleFavorite"
           >
-            {{ isFavorite ? "★" : "☆" }}
+            {{ favorite ? "★" : "☆" }}
           </button>
           <CardControls
             v-if="now.view ?? now.list"
@@ -811,8 +842,7 @@ function toggleFavorite() {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.br-tab-close,
-.br-favorite-remove {
+.br-tab-close {
   flex: 0 0 auto;
   border: none;
   background: none;
@@ -824,12 +854,10 @@ function toggleFavorite() {
   visibility: hidden;
 }
 .br-tab:hover .br-tab-close,
-.br-tab.is-on .br-tab-close,
-.br-favorite:hover .br-favorite-remove {
+.br-tab.is-on .br-tab-close {
   visibility: visible;
 }
-.br-tab-close:hover,
-.br-favorite-remove:hover {
+.br-tab-close:hover {
   background: var(--datalib-hover);
   color: var(--datalib-fg);
 }
@@ -878,19 +906,15 @@ function toggleFavorite() {
   flex-direction: column;
   background: var(--datalib-sidebar);
 }
-.br-favorites {
+.br-entries {
   flex: 0 0 auto;
   margin: 0;
   padding: 6px;
   list-style: none;
   border-bottom: 1px solid var(--datalib-border-soft);
 }
-.br-favorite {
-  display: flex;
-  align-items: center;
-}
-.br-favorite-open {
-  flex: 1 1 auto;
+.br-entry {
+  width: 100%;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -904,10 +928,10 @@ function toggleFavorite() {
   font: inherit;
   text-align: left;
 }
-.br-favorite-open:hover {
+.br-entry:hover {
   background: var(--datalib-hover);
 }
-.br-favorite-open span {
+.br-entry span {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;

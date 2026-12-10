@@ -131,7 +131,7 @@
                                                   and stderr; .previous.log is the run before.
                                                   Only the desktop shell writes these
 <data_root>/system/ui-state/<name>.json            JSON the UI keeps in the library: the
-                                                  browser's tabs, favorites and widths
+                                                  browser's tabs and widths
                                                   (`browser`); opaque to the server
                                                   (`http/src/ui_state.rs`)
 <data_root>/system/bin/                           the library's own programs: a step's or

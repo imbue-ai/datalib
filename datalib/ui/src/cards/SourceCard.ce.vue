@@ -148,7 +148,6 @@ const docsCtx: CardCtx = {
     hrefFor: (source) => props.ctx.host.hrefFor(source),
     setState: (state) => (docsState.value = state),
     setSource: () => {},
-    pin: (source, name) => props.ctx.host.pin(source, name),
     close: () => {},
   },
 };

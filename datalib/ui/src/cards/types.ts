@@ -38,8 +38,6 @@ export type HostCommands = {
   // repoint a card at a freshly minted component alias, and by the
   // new-card gallery once a card is picked.
   setSource(source: string): void;
-  // Keep `source`, called `name`, among the sidebar's favorites.
-  pin(source: string, name: string): void;
   // Close this card: the pane beside the view, or the tab it is in.
   close(): void;
   // Replace this card's persisted state string. The string is opaque

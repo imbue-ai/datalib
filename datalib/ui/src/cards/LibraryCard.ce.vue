@@ -50,7 +50,6 @@ import {
   nodeOpts,
   shownAt,
   paneSource,
-  favoriteOf,
   treeChip,
   treeNode,
   type Drop,
@@ -305,11 +304,6 @@ async function runAction(action: TreeAction, node: TreeNode) {
       await changeHome("remove it", () => api.removeHomeEntry(uuid), null);
       return;
     }
-    case "pin": {
-      const pin = favoriteOf(node);
-      if (pin) props.ctx.host.pin(pin.source, pin.name);
-      return;
-    }
     case "add-to-home": {
       const target = nameOf(node);
       if (target) {
@@ -459,8 +453,8 @@ onMounted(async () => {
       "searches it and everything under it; a source shows its card, and a " +
       "step its part of the card's Sync tab. A right-click shows what else " +
       "you can do with it.</p>" +
-      "<p><b>Add to favorites</b>, on the right-click menu, keeps any of it " +
-      "one click away, above the tree.</p>",
+      "<p>☆ over a tab adds a link to what it shows to <b>Home › Favorites</b>, " +
+      "where you can rename, move or remove it like any other link.</p>",
   );
   try {
     await import("vs-tree");

@@ -24,7 +24,6 @@ import {
   nodeCardProps,
   nodeOpts,
   paneSource,
-  favoriteOf,
   scopeOf,
   shownAt,
   underOf,
@@ -169,8 +168,6 @@ describe("what a node shows beside the tree", () => {
     expect(opens(step)).toBe(sourceSource({ group: "slack", step: "slack/ingest", tab: "sync" }));
   });
 
-  /** Manage, and Manage › Sources, show the Sources table, so a pin of
-   *  Manage opens on it. */
   it("opens Manage's entries as the Sources table, its packages and the config", () => {
     const at = (key: keyof typeof LIBRARY_AREAS) => paneSource({ node: LIBRARY_AREAS[key] });
     expect(at("manage")).toBe(SOURCES_CARD);
@@ -297,27 +294,15 @@ describe("Home", () => {
     ).toBe("mailto:riker@enterprise.org");
   });
 
-  it("adds Home's entries and a favorite to a row's menu", () => {
+  it("adds Home's entries to a row's menu", () => {
     const ids = (n: typeof home) => treeMenu(n).map((e) => treeActionOf(e.id));
     expect(ids(home), "a folder opens nothing").toEqual(["new-folder"]);
     expect(ids(folder)).toEqual(["new-folder", "rename", "remove"]);
-    expect(ids(link)).toEqual(["rename", "remove", "pin"]);
-    expect(ids(source)).toEqual(["add-to-home", "pin"]);
-    expect(ids(step)).toEqual(["add-to-home", "pin"]);
-    expect(ids(manage)).toEqual(["add-to-home", "pin"]);
+    expect(ids(link)).toEqual(["rename", "remove"]);
+    expect(ids(source)).toEqual(["add-to-home"]);
+    expect(ids(step)).toEqual(["add-to-home"]);
+    expect(ids(manage)).toEqual(["add-to-home"]);
     expect(treeActionOf("open")).toBeNull();
-  });
-});
-
-describe("a favorite", () => {
-  /** A favorite opens what picking its node in the tree opens, called
-   *  what the node is called; a link's opens what the link names. */
-  it("is the card picking the node opens", () => {
-    expect(favoriteOf(manage)).toEqual({ source: SOURCES_CARD, name: "Manage" });
-    expect(parseCardSource(favoriteOf(link)!.source)).toMatchObject({
-      name: "nodeView",
-      args: [{ node: node(PLACE) }],
-    });
   });
 });
 

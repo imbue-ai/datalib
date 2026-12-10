@@ -121,7 +121,7 @@ a card must also be `.ce.vue` and listed in the adapter's
 
 Every card kind describes itself with the same three fields: a
 **title** and **description** for the gallery, and an **icon** drawn
-beside the card's name — on a tab, among the favorites, in the
+beside the card's name — on a tab, in the sidebar, in the
 gallery. A builtin declares them in `datalib/ui/src/cards/catalog.ts`
 (`BUILTIN_META`, keyed by `ViewLibs`, so a new builtin without an entry
 does not type-check); a custom component declares them in its
@@ -246,7 +246,6 @@ type HostCommands = {
   open(source: string): void;
   hrefFor(source: string): string;   // the URL open(source) would land on
   setSource(source: string): void;
-  pin(source: string, name: string): void;
   close(): void;
   setState(state: string): void;
 };
@@ -268,7 +267,6 @@ type HostCommands = {
   (§ "Where an open lands").
 - `setSource(source)` replaces this card's own source and clears its
   state; the agent hand-off uses it.
-- `pin(source, name)` keeps `source` among the sidebar's favorites.
 - `close()` closes this card: the pane beside the view, or the tab it is
   in.
 - `setState(state)` replaces this card's persisted state string (see
@@ -329,15 +327,19 @@ works like a web browser:
   gallery; × or ⌘W closes one, and a middle click on it does too;
   ⇧⌘T reopens the last one closed; ⌘1 … ⌘9 show a tab. Closing the last
   tab leaves a tab on the Dashboard.
-- **The sidebar** down the left holds the **favorites** above the
-  **Library tree** (`libraryTreeView()`). ⌘B or the button left of the
-  tabs hides and shows it, and its edge drags to resize it. A favorite
-  is a card source and a name: a click opens it in this tab. The
-  defaults are the Dashboard (`dashboardView()`), Search
-  (`searchView()`), Manage (`sourcesView()`) and Contacts
-  (`contactsView()`). ☆ over the view adds what it shows, *Add to
-  favorites* on the tree's menu adds what picking a node opens
-  (`library.ts::favoriteOf`), and × beside a favorite removes it.
+- **The sidebar** down the left holds four fixed entries, the Dashboard
+  (`dashboardView()`), Search (`searchView()`), Manage (`sourcesView()`)
+  and Contacts (`contactsView()`), above the **Library tree**
+  (`libraryTreeView()`). ⌘B or the button left of the tabs hides and
+  shows it, and its edge drags to resize it.
+- **Favorites are links in Home**, in a folder of Home called
+  *Favorites* (`views/favorites.ts`). ☆ in the bar, shown when what the
+  tab shows has a place in the Library (`treeNameOf`), adds a link to it
+  there, making the folder the first time; ★ removes the link. The tree
+  shows, renames, moves and removes them as it does any link of Home,
+  and the bar reads the folder again on a `curated` live frame, so a
+  change in the tree turns ★ back to ☆. A search has no place, so it is
+  no favorite.
 - **A tab** shows two cards side by side: the **list column**, a list
   of things, each of which opens beside it (a place's contents,
   `nodeView`; a search, `searchView`; a table of rows, `gridView`; a
@@ -367,7 +369,7 @@ how the click that asked was made:
   document in the view (`nodeView`'s `doc`).
 - **Any other card** goes in the view. Picked from the list, it keeps
   the list. Opened from anywhere else (a link in the view, a crumb, a
-  favorite, the tree), it keeps the list until the tree says where the
+  sidebar entry, the tree), it keeps the list until the tree says where the
   card lives, and then the list column shows that place
   (`BrowserView.vue::findPlace`), or nothing for a card with no place.
 - **A pick replaces a pick.** An open from the list or the tree is a
@@ -390,7 +392,7 @@ show the thing in the Library tree (`surface.ts::locate`), which opens
 it in this tab.
 
 **Keeping it.** The main window — the first open (`mainWindow.ts`) —
-keeps its tabs, favorites and widths in the library through
+keeps its tabs and widths in the library through
 `/api/ui/state/browser` (`docs/dev/app_stores.md`), not the browser:
 the desktop app's server takes a new port, and so a new origin, each
 launch. Any other window keeps its own in its session storage, so a
@@ -804,9 +806,7 @@ besides components:
   and after the live stream reconnects, it reads every open level again,
   one read at a time and keeping what is open, so a source's places
   appear as the index step fills them (`<vs-tree>`'s `refresh()`).
-  It is the sidebar's, one per window, below the favorites. *Add to
-  favorites*, on the tree's menu for any node that opens a card, keeps
-  that card in the favorites above the tree (`library.ts::favoriteOf`).
+  It is the sidebar's, one per window, below the fixed entries.
   *Show in canonical location*, on the menu of a source's, a step's, a
   node's, a document's or a contact's chip anywhere, shows the thing
   where it lives (a link's, what it names): `surface.locate` publishes

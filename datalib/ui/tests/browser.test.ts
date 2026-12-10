@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   activeTab,
-  addFavorite,
   cardsOf,
   closeTab,
   go,
@@ -31,7 +30,7 @@ const fresh = () => `id${++n}`;
 const card = (source: string) => makeCard(fresh(), source);
 
 function start(source: string): Browser {
-  return makeBrowser(makeTab("t1", card(source)), card("libraryTreeView()"), []);
+  return makeBrowser(makeTab("t1", card(source)), card("libraryTreeView()"));
 }
 
 function tab(b: Browser) {
@@ -194,13 +193,6 @@ describe("cards", () => {
     b = updateCard(b, list.id, (c) => ({ ...c, state: "q=warp" }));
     expect(tab(b).steps.map((s) => s.list?.state)).toEqual(["q=warp", "q=warp"]);
     expect(cardsOf(b).get(list.id)?.state).toBe("q=warp");
-  });
-
-  it("keeps one favorite per source", () => {
-    let b = start(DOC_A);
-    b = addFavorite(b, { source: PLACE, name: "bridge" });
-    b = addFavorite(b, { source: PLACE, name: "bridge again" });
-    expect(b.favorites).toEqual([{ source: PLACE, name: "bridge" }]);
   });
 });
 
