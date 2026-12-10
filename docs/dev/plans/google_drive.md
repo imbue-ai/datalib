@@ -1,8 +1,8 @@
 # Google Docs, Sheets and Slides as a source, with their history
 
-**Status: proposal (2026-10-21). Checked against the tree on 2026-11-27:
-phases 1, 2 and 7 are built, and phase 4 is built for Docs; phases 3, 5
-and 6, and phase 4 for Sheets and Slides, are not.** The `google_drive`
+**Status: proposal (2026-10-21). Checked against the tree on 2026-12-10:
+phases 1, 2 and 7 are built, and phase 4 is built for Docs and Sheets;
+phases 3, 5 and 6, and phase 4 for Slides, are not.** The `google_drive`
 provider mirrors a Google account's Docs, Sheets and Slides into a raw
 store. The store keeps Google's own native representation of each file at
 every version a run saw, plus the comments and the revision list, and
@@ -263,10 +263,11 @@ cross-check at most.
    in place of the full listing each run. The full listing is 1 request
    per 1,000 files, so this matters only for a large Drive.
 4. **A markdown render.** Built for Docs in #1295, with folders by name
-   in #1919
+   in #1919, and for Sheets, each tab as a table, through the shared
+   document model in `etl/doc-common`
    ([`google_drive_render/TRANSLATE.md`](../../../datalib/backend/etl/providers/google_drive_render/TRANSLATE.md)).
-   Still to do: *Sheets*, each sheet as a table, and *Slides*, each
-   slide's text, as documents of their own beside the Docs.
+   Still to do: *Slides*, each slide's text, as documents of their own
+   beside the Docs and Sheets.
 5. **ODF from the native JSON**, Sheets first (above), then the
    ODF-with-versions export step built on it.
 6. **A republish command**, export upload first, Sheets replay second.

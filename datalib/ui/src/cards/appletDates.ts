@@ -35,7 +35,7 @@ export function withDateChips(render: CardRender): CardRender {
     added.observe(root, { childList: true, subtree: true });
     const stopView = watch(timeView, draw);
 
-    const host: ChipHost = { openCard: (source) => void ctx.host.openCards(source) };
+    const host: ChipHost = { openCard: (source) => void ctx.host.open(source) };
     const menu = chipMenu(root);
     const on = <K extends keyof HTMLElementEventMap>(
       type: K,

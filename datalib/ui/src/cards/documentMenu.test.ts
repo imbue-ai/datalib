@@ -15,7 +15,7 @@ const CHAT: DocumentAbout = {
   source_url: "https://chatgpt.com/c/4c1e7b20-0000-4000-8000-000000009a07",
   source_ref: { id: "chatgpt-api", label: "chatgpt-api" },
 };
-const CARD: Host = { preview: false, revealLabel: null, root: "/Users/picard/Datalib" };
+const CARD: Host = { revealLabel: null, root: "/Users/picard/Datalib" };
 
 describe("documentMenu", () => {
   it("names the app it opens in, then the source, then the copies", () => {
@@ -27,12 +27,6 @@ describe("documentMenu", () => {
       { id: "copy-both", label: "Copy title and link" },
       { id: "copy-markdown", label: "Copy as Markdown" },
     ]);
-  });
-
-  it("offers Open as card only beside a list", () => {
-    const ids = (preview: boolean) => documentMenu(CHAT, { ...CARD, preview }).map((e) => e.id);
-    expect(ids(true)[0]).toBe("open-card");
-    expect(ids(false)).not.toContain("open-card");
   });
 
   /** A document with nowhere to go starts at its copies, with no line above them. */

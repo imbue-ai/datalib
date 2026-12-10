@@ -9,6 +9,7 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import {
   actOnRowByUuid,
+  backButton,
   cardOf,
   untilGridLoaded,
   searchMenuItem,
@@ -170,9 +171,9 @@ test("muting a source's problems in the grid takes it off Needs you", async ({ p
     )
     .toBe(0);
 
-  // The Dashboard, back in front, no longer lists the source. Its library
+  // The Dashboard, a step back, no longer lists the source. Its library
   // section is the proof the Dashboard is what is on screen.
-  await page.getByRole("treeitem", { name: /^Dashboard/ }).click();
+  await backButton(page).click();
   await expect(page.getByRole("region", { name: "Your library" })).toBeVisible();
   await expect(lineOf(page, source)).toHaveCount(0, { timeout: 15_000 });
   if (listed > 1) await expect(heading).toHaveText(new RegExp(`· ${listed - 1}$`));

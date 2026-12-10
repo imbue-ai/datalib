@@ -24,7 +24,7 @@ async function openADocumentWithAChip(
   source = "slack",
 ) {
   const resp = await request.get(
-    `/applet/unified_grid_and_search_index/search?q=source_id%3A${source}&limit=200`,
+    `/applet/unified_grid_and_search_index/search?q=source%3A${source}&limit=200`,
   );
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as { rows: Row[] };
@@ -143,7 +143,7 @@ test("compose hands an email address to the mail app", async ({ page, request })
 
 test("the menu's search opens everything with the person", async ({ page, request }) => {
   const chip = await openADocumentWithAChip(page, request);
-  await expect(page.locator('.ct-card[data-card-source*="searchView({"]')).toHaveCount(0);
+  await expect(page.locator('.shadow-card-host[data-card-source*="searchView({"]')).toHaveCount(0);
 
   await chip.click({ button: "right" });
   await page.locator(".chip-menu .chip-menu-item", { hasText: /^Everything with / }).click();

@@ -13,14 +13,16 @@ import {
   pickRowMenu,
   pickRowMenuAndConfirm,
   pipelineRow as row,
-  MANAGE_WITH_CONFIG,
+  gotoManageWithConfig,
   TABLE_ROWS,
   expectSyncEverything,
+  showSidebar,
+  sidebarEntry,
   SAVE_ANSWERED,
 } from "./grid-helpers";
 
 async function openManager(page: Page) {
-  await page.goto(MANAGE_WITH_CONFIG);
+  await gotoManageWithConfig(page);
   await expectSyncEverything(page);
 }
 
@@ -378,7 +380,7 @@ test("free-text search is a choice, and only the search feels it", async ({ page
   await embedToggle(page).check();
   await wizard(page).getByRole("button", { name: "Save changes" }).click();
   // Not the toast: the first save's may still be on screen.
-  await expect(editor).toHaveValue(stepBlock("rows-only", "embed"));
+  await expect(editor).toHaveValue(stepBlock("rows-only", "embed"), { timeout: SAVE_ANSWERED });
   const saved = await editor.inputValue();
   expect(saved).toContain(
     'id = "rows-only/embed"\ncommand = "datalib-step run embed claude"\nnetwork = "any"\n' +
@@ -474,8 +476,8 @@ async function openSourcesWhileReading(page: Page, answer: (route: Route) => Pro
     if (r.request().method() === "GET") await answer(r);
     else await r.fallback();
   });
-  // Manage, pinned, shows the Sources table.
-  await page.getByRole("treeitem", { name: "Manage", exact: true }).click();
+  await showSidebar(page, true);
+  await sidebarEntry(page, "Manage").click();
 }
 
 async function fillInPhotos(page: Page) {

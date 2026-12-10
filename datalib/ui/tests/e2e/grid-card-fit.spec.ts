@@ -23,10 +23,10 @@ async function openGrid(page: Page) {
   await page.locator(SEARCH_ROWS).first().waitFor({ timeout: 15_000 });
 }
 
-/// Drag the first card's right edge by `dx` pixels, the way a person
-/// does.
-async function dragCardEdge(page: Page, dx: number) {
-  const handle = page.locator(".ct-main .ct-handle").first();
+/// Drag the sidebar's edge by `dx` pixels, the way a person does: the
+/// search fills the rest of the tab, so it narrows by as much.
+async function dragSidebarEdge(page: Page, dx: number) {
+  const handle = page.getByRole("separator", { name: "Resize the sidebar" });
   const box = (await handle.boundingBox())!;
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;
@@ -46,12 +46,12 @@ test("the grid follows the card's width, wider and narrower", async ({ page }) =
   await openGrid(page);
   const before = await gridWidth(page);
 
-  await dragCardEdge(page, 240);
+  await dragSidebarEdge(page, 240);
   // The resizer debounces what it observes; poll rather than read once.
-  await expect.poll(() => gridWidth(page), { timeout: 5_000 }).toBeGreaterThan(before + 200);
+  await expect.poll(() => gridWidth(page), { timeout: 5_000 }).toBeLessThan(before - 200);
 
-  await dragCardEdge(page, -240);
-  await expect.poll(() => gridWidth(page), { timeout: 5_000 }).toBeLessThan(before + 40);
+  await dragSidebarEdge(page, -240);
+  await expect.poll(() => gridWidth(page), { timeout: 5_000 }).toBeGreaterThan(before - 40);
 });
 
 test("clicking a group header folds the group and opens nothing", async ({ page }) => {

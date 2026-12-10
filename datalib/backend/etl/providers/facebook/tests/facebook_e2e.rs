@@ -18,7 +18,6 @@ use datalib_etl_facebook_render::ids;
 use datalib_etl_facebook_render::processor::{render_source, Source};
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::RawRange;
-use datalib_etl_render::section::join;
 use datalib_sql::{test_sql, test_sql_id, Sql};
 
 fn fixture() -> PathBuf {
@@ -160,7 +159,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
             .iter()
             .find(|d| d.rows.iter().any(|r| r.preview.contains("Tea, Earl Grey, hot.")))
             .expect("check-in post rendered");
-        let md = join(&check_in.sections);
+        let md = check_in.body();
         assert!(md.contains("Tea, Earl Grey, hot. ☕"), "{md}");
         assert!(
             md.contains("📍 [Ten Forward](https://www.facebook.com/pages/Ten-Forward/300000000000001) — Deck 10, USS Enterprise"),
@@ -175,7 +174,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
             .iter()
             .find(|d| d.rows.iter().any(|r| r.preview.contains("Two views of the bridge")))
             .expect("photo post rendered");
-        let md = join(&photo_post.sections);
+        let md = photo_post.body();
         assert_eq!(
             md.matches("](/data/").count(),
             2,
@@ -189,7 +188,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
             .iter()
             .find(|d| d.rows.iter().any(|r| r.kind == "Facebook Album"))
             .expect("album rendered");
-        let md = join(&album.sections);
+        let md = album.body();
         assert!(md.contains("Off-duty evenings on Deck 10."), "{md}");
         assert!(md.contains("Guinan behind the bar."), "{md}");
         assert_eq!(
@@ -211,7 +210,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
             comments_doc.rows.iter().all(|r| r.document_uuid.as_deref() == Some(comments_doc.document_uuid.as_str())),
             "the document is the feed's own"
         );
-        let md = join(&comments_doc.sections);
+        let md = comments_doc.body();
         assert!(md.contains("Guinan's synthehol never disappoints. 🍸"), "{md}");
         assert!(md.contains("*Jean-Luc Picard commented on his own album.*"), "{md}");
 
@@ -382,7 +381,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
 
         // Edits: an earlier version folds in above the text it became;
         // the version that is the text now is not shown twice.
-        let page = join(&check_in.sections);
+        let page = check_in.body();
         // Past the front matter and the heading, which repeat the title.
         let md = page.split_once("</h1>").map_or(page.as_str(), |(_, body)| body);
         let original = "Evening in Ten Forward with the senior staff\n";
@@ -398,7 +397,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
             .iter()
             .find(|d| d.markdown().contains("Away team to Risa"))
             .expect("the edit of a deleted post is a post of its own");
-        let md = join(&gone.sections);
+        let md = gone.body();
         assert!(md.contains("a post the export no longer has"), "{md}");
         // A life event's words are its description: its two edit records,
         // the words it has now with and without the mention's markup, are
@@ -407,11 +406,11 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
             .iter()
             .find(|d| d.rows.iter().any(|r| r.preview.contains("a new ship, a new crew")))
             .expect("life event rendered");
-        let md = join(&life_event.sections);
+        let md = life_event.body();
         assert!(md.contains("William Riker"), "{md}");
         assert!(!md.contains("Another version"), "{md}");
         assert!(!md.contains("@["), "{md}");
-        let md = join(&comments_doc.sections);
+        let md = comments_doc.body();
         assert!(
             md.find("Enjoy the chair, Number One.") < md.find("Enjoy the chair, Will."),
             "a comment's first version above it: {md}"
@@ -438,7 +437,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
             group_of("Saurian brandy"),
             Some(ids::group("facebook", "Ten Forward Regulars").uuid)
         );
-        let comments_md = join(&comments_doc.sections);
+        let comments_md = comments_doc.body();
         assert!(comments_md.contains("Proud of you, Ensign."), "{comments_md}");
 
         // Every document declares the rows it read, so a change to any of

@@ -404,6 +404,7 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedDocument {
         })
         .collect();
     RenderedDocument {
+        heading: None,
         text_hash_blake3: None,
         document_uuid: id.to_string(),
         source_id: SOURCE.into(),

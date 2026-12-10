@@ -1,40 +1,42 @@
 import { test, expect } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import {
   cardOf,
   expandGroup,
+  sidebarEntry,
   shownCards,
   shownTabName,
   stubClipboard,
   tabLabels,
   typeInto,
-  PINNED,
   SEARCH_TIMEOUT,
 } from "./grid-helpers";
 
 // The chrome around the cards: the toolbar's search box opens a search
 // card on what was typed, and ⌘K (Ctrl+K) reaches it from anywhere;
 // the status bar's "Logs" reveals the log once. Each opens a tab of
-// its own. A new window opens on the Dashboard, the first of its
-// pinned tabs.
+// its own. A new window opens on one tab, the Dashboard.
 
-const searchBox = (page: import("@playwright/test").Page) =>
-  page.getByRole("searchbox", { name: "Search your data" });
+const searchBox = (page: Page) => page.getByRole("searchbox", { name: "Search your data" });
+// A source's chip in the Dashboard's Sources section.
+const sourceChips = (page: Page) =>
+  cardOf(page, "dashboardView()").locator(
+    'section[aria-label="Sources"] .grid-row a.chip[data-entity^="datalib:group/"]',
+  );
 
 test.describe("toolbar", () => {
   test("a new window opens on the Dashboard", async ({ page }) => {
     await page.goto("/");
-    await expect(tabLabels(page)).toHaveText(PINNED);
+    await expect(tabLabels(page)).toHaveText(["Dashboard"]);
     await expect(shownTabName(page)).toHaveText("Dashboard");
-    await expect(shownCards(page)).toHaveCount(5);
+    await expect(shownCards(page)).toHaveCount(1);
   });
 
   // Every source the Dashboard names is its chip: the Sources section's
   // rows double-click open that source's sync dashboard.
   test("a source on the Dashboard is its chip", async ({ page }) => {
     await page.goto("/");
-    const chip = cardOf(page, "sourcesOverviewView()")
-      .locator('.grid-row a.chip[data-entity^="datalib:group/"]')
-      .first();
+    const chip = sourceChips(page).first();
     await expect(chip).toBeVisible({ timeout: 10_000 });
     const group = (await chip.getAttribute("data-entity"))!.slice("datalib:group/".length);
     await chip.dblclick();
@@ -63,8 +65,8 @@ test.describe("toolbar", () => {
       )?.id;
     });
     expect(group, "a source the fixture lets browse").toBeTruthy();
-    const chip = cardOf(page, "sourcesOverviewView()").locator(
-      `.grid-row a.chip[data-entity="datalib:group/${group}"]`,
+    const chip = cardOf(page, "dashboardView()").locator(
+      `section[aria-label="Sources"] .grid-row a.chip[data-entity="datalib:group/${group}"]`,
     );
     await expect(chip).toBeVisible({ timeout: 10_000 });
     await chip.dblclick();
@@ -87,9 +89,7 @@ test.describe("toolbar", () => {
   // and copies; an entry runs as the row's does.
   test("a source chip's menu is its Sources row's", async ({ page }) => {
     await page.goto("/");
-    const chip = cardOf(page, "sourcesOverviewView()")
-      .locator('.grid-row a.chip[data-entity^="datalib:group/"]')
-      .first();
+    const chip = sourceChips(page).first();
     await expect(chip).toBeVisible({ timeout: 10_000 });
     const group = (await chip.getAttribute("data-entity"))!.slice("datalib:group/".length);
     // The menu is the row's once the chip's answer has landed, which its
@@ -112,35 +112,16 @@ test.describe("toolbar", () => {
     });
   });
 
-  // A source's sync dashboard is one tab, however it is opened again: from
-  // the Dashboard a second time, or from a step's chip in the Sources
-  // table (under Manage), which shows that step's section of the tab already open.
-  test("a source's sync dashboard opens once, and a step's chip goes to its section", async ({
-    page,
-  }) => {
+  // A step's chip in the Sources table (under Manage) opens its source's
+  // card at that step's section of the Sync tab.
+  test("a step's chip opens its source's card at its section", async ({ page }) => {
     await page.goto("/");
-    const chip = cardOf(page, "sourcesOverviewView()")
-      .locator('.grid-row a.chip[data-entity^="datalib:group/"]')
-      .first();
+    const chip = sourceChips(page).first();
     await expect(chip).toBeVisible({ timeout: 10_000 });
     const group = (await chip.getAttribute("data-entity"))!.slice("datalib:group/".length);
-    const dash = cardOf(page, `sourceView({"group":"${group}"})`);
+    const dash = cardOf(page, `sourceView({"group":"${group}"`);
 
-    await chip.dblclick();
-    await expect(dash).toBeVisible({ timeout: 10_000 });
-    const tabs = await tabLabels(page).count();
-
-    await tabLabels(page)
-      .filter({ hasText: /^Dashboard$/ })
-      .click();
-    await chip.dblclick();
-    await expect(dash).toBeVisible();
-    await expect(tabLabels(page)).toHaveCount(tabs);
-
-    // Manage, pinned, shows the Sources table.
-    await tabLabels(page)
-      .filter({ hasText: /^Manage$/ })
-      .click();
+    await sidebarEntry(page, "Manage").click();
     await expandGroup(page, group);
     const stepChip = page
       .locator(`.tg-grid .slick-row[data-key^="${group}/"] [col-id="name"] a.chip`)
@@ -149,7 +130,7 @@ test.describe("toolbar", () => {
     const step = (await stepChip.getAttribute("data-entity"))!.slice("datalib:step/".length);
     await stepChip.dblclick();
     await expect(dash).toBeVisible();
-    await expect(tabLabels(page)).toHaveCount(tabs);
+    await expect(tabLabels(page)).toHaveCount(1);
     // The dashboard draws a step's section only once its rows load, which
     // on a busy runner takes longer than the default five seconds.
     await expect(dash.locator(`.sd-section[data-step="${step}"]`)).toBeInViewport({
@@ -159,7 +140,7 @@ test.describe("toolbar", () => {
 
   test("a search opens a tab from elsewhere, and changes the one it is on", async ({ page }) => {
     await page.goto("/");
-    await expect(tabLabels(page)).toHaveText(PINNED);
+    await expect(tabLabels(page)).toHaveText(["Dashboard"]);
 
     // Off the search cards there is nothing to change, so it opens a tab.
     await typeInto(searchBox(page), "warp");
@@ -169,7 +150,7 @@ test.describe("toolbar", () => {
       timeout: SEARCH_TIMEOUT,
     });
     await expect(shownTabName(page)).toHaveText("Search: warp");
-    await expect(tabLabels(page)).toHaveCount(PINNED.length + 1);
+    await expect(tabLabels(page)).toHaveCount(2);
     await expect(searchBox(page)).toHaveAttribute("data-query", "warp");
 
     // On one, what is typed waits for Enter, and then changes that tab.
@@ -187,7 +168,7 @@ test.describe("toolbar", () => {
     await expect(warp.locator(".grid-wrap")).toHaveAttribute("data-shown-query", "warp core", {
       timeout: SEARCH_TIMEOUT,
     });
-    await expect(tabLabels(page), "changing a search adds no tab").toHaveCount(PINNED.length + 1);
+    await expect(tabLabels(page), "changing a search adds no tab").toHaveCount(2);
 
     // ⌘Enter keeps it and opens another.
     await typeInto(searchBox(page), "tea");
@@ -195,16 +176,13 @@ test.describe("toolbar", () => {
     const tea = cardOf(page, 'searchView({"q":"tea"})');
     await expect(tea).toBeVisible();
     await expect(shownTabName(page)).toHaveText("Search: tea");
-    await expect(tabLabels(page)).toHaveCount(PINNED.length + 2);
+    await expect(tabLabels(page)).toHaveCount(3);
 
     // The box is the box of the tab on screen, and empty on any other.
     await tabLabels(page).first().click();
     await expect(searchBox(page)).toHaveAttribute("data-query", "");
-    await tabLabels(page).nth(PINNED.length).click();
-    await expect(searchBox(page)).toHaveAttribute("data-query", "warp core");
-    // A search from elsewhere left the pinned Search tab as it was.
     await tabLabels(page).nth(1).click();
-    await expect(searchBox(page)).toHaveAttribute("data-query", "is:document");
+    await expect(searchBox(page)).toHaveAttribute("data-query", "warp core");
   });
 
   test("Enter with nothing typed, off the search cards, shows the Search card", async ({
@@ -214,14 +192,14 @@ test.describe("toolbar", () => {
     await searchBox(page).click();
     await searchBox(page).press("Enter");
     await expect(cardOf(page, "searchView()")).toBeVisible();
-    await expect(tabLabels(page)).toHaveText(PINNED);
+    await expect(tabLabels(page)).toHaveText(["Dashboard", "Search"]);
   });
 
   /// The toolbar works before the card view has loaded. Enter then used to put
-  /// the card in the address, and the layout, once loaded, opened it as a tab
-  /// beside the pinned Search tab. The card view's code is held back here, so
-  /// the Enter always lands in that gap.
-  test("Enter before the cards have loaded shows the pinned Search tab", async ({ page }) => {
+  /// the card in the address, and the browser, once loaded, opened it as a
+  /// second tab. The card view's code is held back here, so the Enter always
+  /// lands in that gap.
+  test("Enter before the cards have loaded shows one Search tab", async ({ page }) => {
     let release = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
     let asked = false;
@@ -237,7 +215,7 @@ test.describe("toolbar", () => {
     release();
 
     await expect(cardOf(page, "searchView()")).toBeVisible();
-    await expect(tabLabels(page)).toHaveText(PINNED);
+    await expect(tabLabels(page)).toHaveText(["Dashboard", "Search"]);
     expect(asked, "the card view's code was held back").toBe(true);
   });
 
@@ -246,7 +224,9 @@ test.describe("toolbar", () => {
     await page.getByTestId("search-advanced").click();
     const hint = page.getByTestId("search-new-tab-hint");
     await expect(hint).toHaveText("Enter opens the search in a new tab.");
-    await tabLabels(page).nth(1).click();
+    await page.getByTestId("search-advanced").click();
+    await sidebarEntry(page, "Search").click();
+    await expect(cardOf(page, "searchView()")).toBeVisible();
     await page.getByTestId("search-advanced").click();
     await expect(hint).toContainText("Enter searches in this tab.");
     await expect(hint).toContainText(/(⌘|Ctrl\+)Enter opens a new one/);
@@ -268,7 +248,7 @@ test.describe("toolbar", () => {
     await expect(cardOf(page, "logView()")).toHaveCount(1);
 
     await page.getByRole("button", { name: "Logs" }).click();
-    await expect(tabLabels(page)).toHaveCount(PINNED.length + 1);
+    await expect(tabLabels(page)).toHaveCount(2);
     await expect(cardOf(page, "logView()")).toHaveCount(1);
   });
 

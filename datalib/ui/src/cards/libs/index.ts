@@ -24,6 +24,7 @@ import {
   needsYouView,
   sourcesOverviewView,
   syncStatusView,
+  dashboardView,
 } from "./dashboardSections";
 import { personView } from "./personView";
 import { contactsView } from "./contactsView";
@@ -34,6 +35,7 @@ import { nodeView } from "./nodeView";
 
 // The names in scope when card source is evaluated (cardSource.ts).
 export const viewLibs: ViewLibs = {
+  dashboardView,
   syncStatusView,
   needsYouView,
   libraryView,

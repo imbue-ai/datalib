@@ -3,11 +3,10 @@
 // title, which stay put while the document scrolls beneath, then where
 // it came from, a link to it, and a ⋯ menu of everything else
 // (`documentMenu.ts`). It draws; the card does what is picked.
-import { computed, onBeforeUnmount, ref, watchEffect } from "vue";
+import { computed, ref } from "vue";
 import { healthSnapshot, type DocumentResponse } from "@/api";
 import { iconUrl } from "@/config/icons";
 import ChipMenu from "./ChipMenu.ce.vue";
-import { people as resolver, peopleTitle } from "./contacts";
 import {
   documentLink,
   documentMenu,
@@ -18,16 +17,11 @@ import {
 
 const props = defineProps<{
   doc: DocumentResponse;
-  preview: boolean;
   revealLabel: string | null;
-  // Who the document is titled by, drawn as their chips: a contact's
-  // page, a conversation named after its people. Empty: its name.
-  people: { handle: string; shownAs: string }[];
 }>();
 const emit = defineEmits<{ act: [id: DocumentAction] }>();
 
 const host = computed(() => ({
-  preview: props.preview,
   revealLabel: props.revealLabel,
   root: healthSnapshot()?.root ?? null,
 }));
@@ -36,20 +30,6 @@ const tile = computed(() => iconUrl(props.doc.source_ref?.icon));
 const link = computed(() => outlinkOf(props.doc, host.value));
 const entries = computed(() => documentMenu(props.doc, host.value));
 const docLink = computed(() => documentLink(props.doc));
-
-const titleEl = ref<HTMLElement | null>(null);
-const answered = ref(0);
-const stopPeople = resolver.subscribe(() => answered.value++);
-onBeforeUnmount(stopPeople);
-watchEffect(() => {
-  void answered.value;
-  const el = titleEl.value;
-  if (!el || props.people.length === 0) return;
-  const chips = peopleTitle(props.people);
-  // A chip's href is for a copy, never to be followed from the bar.
-  chips.addEventListener("click", (e) => e.preventDefault());
-  el.replaceChildren(chips);
-});
 
 /// Where the menu is open: under the ⋯, its right edge on the button's,
 /// or at a right-click on the bar.
@@ -77,21 +57,7 @@ function pick(id: string) {
 <template>
   <header class="doc-bar" @contextmenu.prevent.stop="openAt">
     <img v-if="tile" class="doc-bar-tile" :src="tile" alt="" />
-    <strong v-if="people.length" ref="titleEl" class="doc-bar-title" />
-    <strong v-else class="doc-bar-title" :title="title">{{ title }}</strong>
-    <button
-      v-if="preview"
-      type="button"
-      class="doc-bar-btn"
-      aria-label="Open as card"
-      title="Open as card"
-      @click="emit('act', 'open-card')"
-    >
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="3" y="4" width="18" height="16" rx="2" />
-        <path d="M14 4v16M7 10l2 2-2 2" />
-      </svg>
-    </button>
+    <strong class="doc-bar-title" :title="title">{{ title }}</strong>
     <a
       v-if="link?.id === 'open-url'"
       class="doc-bar-btn"
@@ -159,9 +125,6 @@ function pick(id: string) {
 </template>
 
 <style>
-/* Room on the right for whatever the layout floats over the bar's end
-   (`--datalib-chrome-inset`, set by ContainerNode on a card that draws
-   its own title bar). */
 .doc-bar {
   flex: none;
   display: flex;
@@ -169,7 +132,7 @@ function pick(id: string) {
   gap: 4px;
   min-height: 32px;
   box-sizing: border-box;
-  padding: 0 calc(4px + var(--datalib-chrome-inset, 0px)) 0 10px;
+  padding: 0 4px 0 10px;
   border-bottom: 1px solid var(--datalib-border-soft);
   background: var(--datalib-bg);
   font-size: var(--datalib-font-size);

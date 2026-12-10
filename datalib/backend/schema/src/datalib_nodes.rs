@@ -187,7 +187,7 @@ pub struct DatalibNode {
     /// it. Set when the row is written
     /// (`grid_index::apply_one`), not by a renderer; the `source:` filter
     /// compares it.
-    #[col(sql = "TEXT", search = "source", alias = "source_id")]
+    #[col(sql = "TEXT", search = "source")]
     pub source_id: Option<String>,
     /// Canonical link back to the provider's own web UI. Null for providers
     /// with no stable public link.

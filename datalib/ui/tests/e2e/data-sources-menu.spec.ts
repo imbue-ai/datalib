@@ -14,7 +14,7 @@ import {
   groupRow,
   menuEntry,
   pipelineRow,
-  MANAGE_WITH_CONFIG,
+  gotoManageWithConfig,
   expectSyncEverything,
   SAVE_ANSWERED,
 } from "./grid-helpers";
@@ -23,7 +23,7 @@ import {
 const menuEntries = (page: Page) => page.locator(".slick-context-menu .slick-menu-content");
 
 async function openManager(page: Page) {
-  await page.goto(MANAGE_WITH_CONFIG);
+  await gotoManageWithConfig(page);
   await expectSyncEverything(page);
 }
 

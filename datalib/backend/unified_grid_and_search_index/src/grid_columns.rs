@@ -131,7 +131,7 @@ mod tests {
                 ("created_at", none, "created_at"),
                 ("modified_at", none, "modified_at"),
                 ("touched_at", none, "touched_at"),
-                ("source", &["source_id"], "source_id"),
+                ("source", none, "source_id"),
                 ("id", none, "upstream_id"),
                 ("size_bytes", none, "size_bytes"),
                 ("item_count", none, "item_count"),

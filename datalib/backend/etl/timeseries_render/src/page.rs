@@ -250,6 +250,7 @@ pub fn write_page(
     }
 
     on_doc_complete(RenderedDocument {
+        heading: None,
         text_hash_blake3: None,
         document_uuid: m_uuid.to_string(),
         source_id: source_id.to_string(),

@@ -84,13 +84,17 @@ rust_test(
     ],
 )
 
-# The TNG fixture's picture vectors: embeds them, or files the checked-in
-# ones, through the step's own code (tools/fixture_pictures.rs).
+# A built library's picture vectors, the TNG fixture's and the Pride and
+# Prejudice example's: embeds them, or files the checked-in ones, through
+# the step's own code (tools/fixture_pictures.rs).
 rust_binary(
     name = "fixture_pictures",
     srcs = ["tools/fixture_pictures.rs"],
     edition = "2021",
-    visibility = ["//tests/fixtures:__pkg__"],
+    visibility = [
+        "//examples/pride_and_prejudice:__pkg__",
+        "//tests/fixtures:__pkg__",
+    ],
     deps = [
         ":datalib_step_lib",
         "//datalib/backend/embedder:datalib_embedder",

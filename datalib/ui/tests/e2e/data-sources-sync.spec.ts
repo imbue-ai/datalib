@@ -29,7 +29,7 @@ import {
   groupRow,
   LAST_UPDATE_AT,
   lastSuccessOf,
-  MANAGE_WITH_CONFIG,
+  gotoManageWithConfig,
   nameCell,
   pickRowMenu,
   pickRowMenuAndConfirm,
@@ -41,6 +41,7 @@ import {
   untilNoSyncThenReload,
   showColumn,
   shownCards,
+  shownTabName,
   stampOf as lastSyncedOf,
   stampsBefore,
   statusLog,
@@ -106,7 +107,7 @@ async function resolveDataRoot(request: APIRequestContext): Promise<string> {
 const syncBtn = (page: Page, id: string) => row(page, id).getByRole("button", { name: "Sync now" });
 
 async function openManager(page: Page) {
-  await page.goto(MANAGE_WITH_CONFIG);
+  await gotoManageWithConfig(page);
   await expectSyncEverything(page);
 }
 
@@ -670,10 +671,10 @@ command = "/bin/sh -c 'echo walking page 1 >&2; echo listing failed: 429 too man
     ).toHaveAttribute("title", "Failed — flaky/ingest: double-click to open the log at the error");
 
     await cell.dblclick();
-    // The log is the column after the Manage card.
+    // The log opens in the tab.
     const dialog = shownCards(page).filter({ has: page.locator(".rl-panel") });
     await expect(dialog).toBeVisible();
-    await expect(dialog.locator(".ct-card-title")).toHaveText("Log · flaky/ingest");
+    await expect(shownTabName(page)).toHaveText("Log · flaky/ingest");
     // Opened on the step's invocation in the sync — with how it ended in
     // its name — and on the whole of it: the step's own words and the
     // runner's about it.
@@ -807,11 +808,11 @@ command = "/bin/sh -c 'mkdir -p $DATALIB_DAG_STEP; if [ -e ${once} ]; then echo 
     expect(succeeded).not.toBeNull();
     expect(await lastSuccessOf(page, "soured/ingest")).toBe(succeeded);
 
-    // The step's log, left open beside the table: its Step chip says the
+    // The step's log, opened beside the table (⌥): its Step chip says the
     // step succeeded, and follows the next sync's failure without a
     // reload (the chip's answer is asked again on each live frame).
     const log = shownCards(page).filter({ has: page.locator(".rl-panel") });
-    await pickRowMenu(page, row(page, "soured/ingest"), "Show step log", log);
+    await pickRowMenu(page, row(page, "soured/ingest"), "Show step log", log, ["Alt"]);
     const stepChip = log
       .locator('.rl-grid a.chip[data-entity="datalib:step/soured/ingest"]')
       .first();

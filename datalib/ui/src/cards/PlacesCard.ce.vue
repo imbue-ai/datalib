@@ -11,7 +11,8 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vu
 import { subscribeLive } from "@/live";
 import { basemapOn, loadBasemap, loadOutlinesGeoJson, setBasemap } from "./basemap";
 import { useApi } from "./cardApi";
-import { isBrowserClick } from "./chatLink";
+import { searchSource } from "./cardSources";
+import { noteClick } from "./openHow";
 import {
   bboxTerm,
   boundsOf,
@@ -170,13 +171,11 @@ function fitToData() {
   if (Math.abs(map.getZoom() - before) < 0.25) fitsLeft = 0;
 }
 
-function openSearch(q: string, ev?: MouseEvent) {
-  const source = `searchView(${JSON.stringify({ q })})`;
-  if (ev && isBrowserClick(ev)) {
-    window.open(props.ctx.host.hrefFor(source), "_blank", "noopener");
-    return;
-  }
-  props.ctx.host.openCards(source);
+/// Where it opens (here, a new tab, beside) is the click's (`openHow.ts`);
+/// the map's own events never reach the window, so the click is noted here.
+function openSearch(q: string, ev: MouseEvent) {
+  noteClick(ev);
+  props.ctx.host.open(searchSource(q));
 }
 
 function searchThisArea(ev: MouseEvent) {

@@ -1833,8 +1833,8 @@ export const CATALOG: CatalogEntry[] = [
     nameHint: "Work Drive",
     wizard: true,
     intro:
-      "Each Doc becomes a document you can read and search, its comments beside the text. " +
-      "Sheets and Slides are kept, but not shown yet.",
+      "Each Doc and Sheet becomes a document you can read and search, its comments beside the text. " +
+      "Slides are kept, but not shown yet.",
     credentialService: "google-drive",
     credentialAlso: [
       { service: "google-docs", label: "Google Docs" },

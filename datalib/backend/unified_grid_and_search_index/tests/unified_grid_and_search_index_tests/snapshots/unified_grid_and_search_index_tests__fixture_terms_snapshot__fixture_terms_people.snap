@@ -53,6 +53,7 @@ email:data@enterprise.starfleet.test	Me
 email:drone.4.of.12@unimatrix01.borg	drone.4.of.12@unimatrix01.borg
 email:geordi.laforge@enterprise.starfleet.invalid	Geordi La Forge
 email:glaforge@enterprise.starfleet	Geordi La Forge
+email:guinan@enterprise.starfleet	Guinan
 email:guinan@tenforward.example	Guinan
 email:hello@risa.tourism	Risa Tourism Board
 email:jean-luc.picard@enterprise.starfleet.invalid	Jean-Luc Picard
@@ -109,6 +110,7 @@ gitlab:gitlab.com/wtriker	William T. Riker
 google:name/Data	Data
 google:name/Deanna Troi	Deanna Troi
 google:name/Geordi La Forge	Geordi La Forge
+google:name/Guinan	Guinan
 linkedin:datasoong	Data Soong
 linkedin:jlpicard	Jean-Luc Picard
 linkedin:wriker	William Riker

@@ -909,6 +909,547 @@
      }
     ]
    }
+  },
+  {
+   "entry": {
+    "kind": "drive#file",
+    "id": "1GuinanTenForwardStores",
+    "name": "Ten Forward stores",
+    "mimeType": "application/vnd.google-apps.spreadsheet",
+    "version": "7",
+    "createdTime": "2369-04-05T08:00:00.000Z",
+    "modifiedTime": "2369-04-14T08:00:00.000Z",
+    "ownedByMe": false,
+    "owners": [
+     {
+      "kind": "drive#user",
+      "displayName": "Guinan",
+      "me": false,
+      "permissionId": "guinan",
+      "emailAddress": "guinan@enterprise.starfleet"
+     }
+    ],
+    "lastModifyingUser": {
+     "kind": "drive#user",
+     "displayName": "Guinan",
+     "me": false,
+     "permissionId": "guinan",
+     "emailAddress": "guinan@enterprise.starfleet"
+    },
+    "capabilities": {
+     "canEdit": true,
+     "canComment": true,
+     "canReadRevisions": false
+    },
+    "webViewLink": "https://docs.google.com/spreadsheets/d/1GuinanTenForwardStores/edit",
+    "trashed": false,
+    "parents": [
+     "1FolderSeniorStaff"
+    ]
+   },
+   "native": {
+    "spreadsheetId": "1GuinanTenForwardStores",
+    "properties": {
+     "title": "Ten Forward stores",
+     "locale": "en_US",
+     "timeZone": "America/Los_Angeles"
+    },
+    "sheets": [
+     {
+      "properties": {
+       "sheetId": 0,
+       "title": "Stores",
+       "index": 0,
+       "sheetType": "GRID",
+       "gridProperties": {
+        "rowCount": 1000,
+        "columnCount": 26,
+        "frozenRowCount": 1
+       }
+      },
+      "data": [
+       {
+        "rowData": [
+         {
+          "values": [
+           {
+            "userEnteredValue": {
+             "stringValue": "Item"
+            },
+            "effectiveValue": {
+             "stringValue": "Item"
+            },
+            "formattedValue": "Item",
+            "userEnteredFormat": {
+             "textFormat": {
+              "bold": true
+             }
+            }
+           },
+           {
+            "userEnteredValue": {
+             "stringValue": "Quantity"
+            },
+            "effectiveValue": {
+             "stringValue": "Quantity"
+            },
+            "formattedValue": "Quantity",
+            "userEnteredFormat": {
+             "textFormat": {
+              "bold": true
+             }
+            }
+           },
+           {
+            "userEnteredValue": {
+             "stringValue": "Unit cost"
+            },
+            "effectiveValue": {
+             "stringValue": "Unit cost"
+            },
+            "formattedValue": "Unit cost",
+            "userEnteredFormat": {
+             "textFormat": {
+              "bold": true
+             }
+            }
+           },
+           {
+            "userEnteredValue": {
+             "stringValue": "Line total"
+            },
+            "effectiveValue": {
+             "stringValue": "Line total"
+            },
+            "formattedValue": "Line total",
+            "userEnteredFormat": {
+             "textFormat": {
+              "bold": true
+             }
+            }
+           },
+           {
+            "userEnteredFormat": {
+             "backgroundColor": {
+              "red": 1,
+              "green": 0.95,
+              "blue": 0.8
+             }
+            }
+           }
+          ]
+         },
+         {
+          "values": [
+           {
+            "userEnteredValue": {
+             "stringValue": "Synthehol (case)"
+            },
+            "effectiveValue": {
+             "stringValue": "Synthehol (case)"
+            },
+            "formattedValue": "Synthehol (case)"
+           },
+           {
+            "userEnteredValue": {
+             "numberValue": 40
+            },
+            "effectiveValue": {
+             "numberValue": 40
+            },
+            "formattedValue": "40"
+           },
+           {
+            "userEnteredValue": {
+             "numberValue": 12.5
+            },
+            "effectiveValue": {
+             "numberValue": 12.5
+            },
+            "formattedValue": "12.50 cr",
+            "userEnteredFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            },
+            "effectiveFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            }
+           },
+           {
+            "userEnteredValue": {
+             "formulaValue": "=B2*C2"
+            },
+            "effectiveValue": {
+             "numberValue": 500
+            },
+            "formattedValue": "500.00 cr",
+            "userEnteredFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            },
+            "effectiveFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            }
+           }
+          ]
+         },
+         {
+          "values": [
+           {
+            "userEnteredValue": {
+             "stringValue": "Earl Grey tea (tin)"
+            },
+            "effectiveValue": {
+             "stringValue": "Earl Grey tea (tin)"
+            },
+            "formattedValue": "Earl Grey tea (tin)"
+           },
+           {
+            "userEnteredValue": {
+             "numberValue": 12
+            },
+            "effectiveValue": {
+             "numberValue": 12
+            },
+            "formattedValue": "12"
+           },
+           {
+            "userEnteredValue": {
+             "numberValue": 3.75
+            },
+            "effectiveValue": {
+             "numberValue": 3.75
+            },
+            "formattedValue": "3.75 cr",
+            "userEnteredFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            },
+            "effectiveFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            }
+           },
+           {
+            "userEnteredValue": {
+             "formulaValue": "=B3*C3"
+            },
+            "effectiveValue": {
+             "numberValue": 45
+            },
+            "formattedValue": "45.00 cr",
+            "userEnteredFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            },
+            "effectiveFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            }
+           }
+          ]
+         },
+         {
+          "values": [
+           {
+            "userEnteredValue": {
+             "stringValue": "Aldebaran whiskey"
+            },
+            "effectiveValue": {
+             "stringValue": "Aldebaran whiskey"
+            },
+            "formattedValue": "Aldebaran whiskey"
+           },
+           {
+            "userEnteredValue": {
+             "numberValue": 1
+            },
+            "effectiveValue": {
+             "numberValue": 1
+            },
+            "formattedValue": "1"
+           },
+           {
+            "userEnteredValue": {
+             "numberValue": 250
+            },
+            "effectiveValue": {
+             "numberValue": 250
+            },
+            "formattedValue": "250.00 cr",
+            "userEnteredFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            },
+            "effectiveFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            }
+           },
+           {
+            "userEnteredValue": {
+             "formulaValue": "=B4*C4"
+            },
+            "effectiveValue": {
+             "numberValue": 250
+            },
+            "formattedValue": "250.00 cr",
+            "userEnteredFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            },
+            "effectiveFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            }
+           }
+          ]
+         },
+         {
+          "values": [
+           {
+            "userEnteredValue": {
+             "stringValue": "Total"
+            },
+            "effectiveValue": {
+             "stringValue": "Total"
+            },
+            "formattedValue": "Total",
+            "userEnteredFormat": {
+             "textFormat": {
+              "bold": true
+             }
+            }
+           },
+           {},
+           {},
+           {
+            "userEnteredValue": {
+             "formulaValue": "=SUM(D2:D4)"
+            },
+            "effectiveValue": {
+             "numberValue": 795
+            },
+            "formattedValue": "795.00 cr",
+            "userEnteredFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            },
+            "effectiveFormat": {
+             "numberFormat": {
+              "type": "NUMBER",
+              "pattern": "#,##0.00 \"cr\""
+             }
+            }
+           }
+          ]
+         },
+         {
+          "values": [
+           {
+            "userEnteredFormat": {
+             "backgroundColor": {
+              "red": 1,
+              "green": 0.95,
+              "blue": 0.8
+             }
+            }
+           },
+           {
+            "userEnteredFormat": {
+             "backgroundColor": {
+              "red": 1,
+              "green": 0.95,
+              "blue": 0.8
+             }
+            }
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "properties": {
+       "sheetId": 1,
+       "title": "Orders",
+       "index": 1,
+       "sheetType": "GRID",
+       "gridProperties": {
+        "rowCount": 1000,
+        "columnCount": 26
+       }
+      },
+      "data": [
+       {
+        "rowData": [
+         {
+          "values": [
+           {
+            "userEnteredValue": {
+             "stringValue": "Stardate"
+            },
+            "effectiveValue": {
+             "stringValue": "Stardate"
+            },
+            "formattedValue": "Stardate",
+            "userEnteredFormat": {
+             "textFormat": {
+              "bold": true
+             }
+            }
+           },
+           {
+            "userEnteredValue": {
+             "stringValue": "Supplier"
+            },
+            "effectiveValue": {
+             "stringValue": "Supplier"
+            },
+            "formattedValue": "Supplier",
+            "userEnteredFormat": {
+             "textFormat": {
+              "bold": true
+             }
+            }
+           },
+           {
+            "userEnteredValue": {
+             "stringValue": "Status"
+            },
+            "effectiveValue": {
+             "stringValue": "Status"
+            },
+            "formattedValue": "Status",
+            "userEnteredFormat": {
+             "textFormat": {
+              "bold": true
+             }
+            }
+           }
+          ]
+         },
+         {
+          "values": [
+           {
+            "userEnteredValue": {
+             "numberValue": 41153.7
+            },
+            "effectiveValue": {
+             "numberValue": 41153.7
+            },
+            "formattedValue": "41153.7"
+           },
+           {
+            "userEnteredValue": {
+             "stringValue": "Starbase 74"
+            },
+            "effectiveValue": {
+             "stringValue": "Starbase 74"
+            },
+            "formattedValue": "Starbase 74"
+           },
+           {
+            "userEnteredValue": {
+             "stringValue": "Delivered"
+            },
+            "effectiveValue": {
+             "stringValue": "Delivered"
+            },
+            "formattedValue": "Delivered"
+           }
+          ]
+         },
+         {
+          "values": [
+           {
+            "userEnteredValue": {
+             "numberValue": 41209.2
+            },
+            "effectiveValue": {
+             "numberValue": 41209.2
+            },
+            "formattedValue": "41209.2"
+           },
+           {
+            "userEnteredValue": {
+             "stringValue": "Ferengi trader"
+            },
+            "effectiveValue": {
+             "stringValue": "Ferengi trader"
+            },
+            "formattedValue": "Ferengi trader"
+           },
+           {
+            "userEnteredValue": {
+             "stringValue": "Disputed"
+            },
+            "effectiveValue": {
+             "stringValue": "Disputed"
+            },
+            "formattedValue": "Disputed",
+            "hyperlink": "https://memory-alpha.fandom.com/wiki/Rules_of_Acquisition"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "spreadsheetUrl": "https://docs.google.com/spreadsheets/d/1GuinanTenForwardStores/edit"
+   },
+   "comments": [
+    {
+     "kind": "drive#comment",
+     "id": "AAAAwhiskey",
+     "content": "The last bottle. Ask the captain before it is opened.",
+     "author": {
+      "kind": "drive#user",
+      "displayName": "Guinan",
+      "me": false
+     },
+     "createdTime": "2369-04-14T09:00:00.000Z",
+     "modifiedTime": "2369-04-14T09:00:00.000Z",
+     "resolved": false,
+     "deleted": false,
+     "anchor": "{\"type\":\"workbook-range\",\"uid\":0,\"range\":\"A4\"}",
+     "quotedFileContent": {
+      "mimeType": "text/html",
+      "value": "Aldebaran whiskey"
+     },
+     "replies": []
+    }
+   ]
   }
  ],
  "root": {

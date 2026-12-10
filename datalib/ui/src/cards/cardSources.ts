@@ -1,6 +1,6 @@
 // The card sources other cards open, as strings, with nothing else
 // attached: a chip or a menu that only needs `logView(…)` to hand to
-// `openCards` should not pull the card's components in with it.
+// `open` should not pull the card's components in with it.
 import { annotationsSource } from "./annotations";
 import { parseCardSource } from "./cardCall";
 
@@ -80,42 +80,6 @@ export function historySource(opts: HistoryViewOpts): string {
   return `historyView(${JSON.stringify(opts)})`;
 }
 
-/// What makes two card sources the same card, for an open that would add
-/// a tab (`containerTree.ts::tabShowing`). A source's card is one per
-/// window, wherever it was opened and under either name; its `step` and
-/// `tab` only say where to look. Every other card is the same card only by the same source, and
-/// only in a tab near its opener (docs/dev/cards.md § "An open that shows
-/// a tab already there").
-export function sameCard(source: string): { key: string; anywhere: boolean } {
-  const card = sourceCardOpts(source);
-  if (card) return { key: `source:${card.group}`, anywhere: true };
-  // The whole Library is one card too; `reveal` only says what to show.
-  if (wholeLibrary(source)) return { key: "library", anywhere: true };
-  return { key: source, anywhere: false };
-}
-
-/// Whether `source` is the whole Library, not one rooted at a node.
-function wholeLibrary(source: string): boolean {
-  try {
-    const call = parseCardSource(source);
-    const opts = call.args[0] as Partial<LibraryOpts> | undefined;
-    return call.name === "libraryTreeView" && opts?.root === undefined;
-  } catch {
-    return false;
-  }
-}
-
-/// The node a whole-Library source asks to show, by its `datalib:` name.
-export function libraryReveal(source: string): string | null {
-  try {
-    const call = parseCardSource(source);
-    const opts = call.args[0] as Partial<LibraryOpts> | undefined;
-    return call.name === "libraryTreeView" && typeof opts?.reveal === "string" ? opts.reveal : null;
-  } catch {
-    return null;
-  }
-}
-
 export type PersonViewOpts = {
   /** The source the chip was seen in: its record of the person leads. */
   seenIn?: string | null;
@@ -157,9 +121,14 @@ export function appletBrowseSource(appletId: string): string | null {
   return null;
 }
 
-/// The source of a search card on `q`.
-export function searchSource(q: string): string {
-  return `searchView(${JSON.stringify({ q })})`;
+/// A place of the Library a search is held to, everything under it:
+/// its `datalib:` name and what it is called.
+export type Within = { node: string; name: string };
+
+/// The source of a search card on `q`, held to `within` when given.
+export function searchSource(q: string, within: Within | null = null): string {
+  const opts = within ? { q, within: within.node, withinName: within.name } : { q };
+  return `searchView(${JSON.stringify(opts)})`;
 }
 
 /// What a node card shows, by its `datalib:` name: a place
@@ -173,21 +142,9 @@ export function nodeSource(opts: NodeViewOpts): string {
   return `nodeView(${JSON.stringify(opts)})`;
 }
 
-/// The source of the Library card: the library as a tree, with the node
-/// picked in it beside.
-export function librarySource(opts?: LibraryOpts): string {
-  return opts ? `libraryTreeView(${JSON.stringify(opts)})` : "libraryTreeView()";
-}
-
-/// A Library card rooted at one node: `root` is its `datalib:` name, a
-/// source's (`datalib:group/<id>`) or a node's (`datalib:node/<uuid>`);
-/// `name` is what the card is called. `reveal`, on the whole Library, is
-/// a node to show where it lives (its canonical location), by its name.
-export type LibraryOpts = { root?: string; name?: string; reveal?: string };
-
-/// The whole Library, showing `name` where it lives.
-export function revealSource(name: string): string {
-  return librarySource({ reveal: name });
+/// The source of the Library tree, down the sidebar.
+export function librarySource(): string {
+  return "libraryTreeView()";
 }
 
 /// The source of a document's card, at `section` when it is one of its

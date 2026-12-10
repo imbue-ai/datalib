@@ -1,40 +1,18 @@
 //! A Google Doc's native JSON (the Docs API's `documents.get`, every tab,
-//! suggestions inline) as markdown blocks. Pure: the caller says where
-//! each stored image landed, and gets back the blocks in document order
-//! with the plain text of each, which is what comment threads are placed
-//! by. TRANSLATE.md says what becomes what and what is left out.
+//! suggestions inline) as `doc-common` blocks. Pure: the caller says
+//! where each stored image landed, and gets back the blocks in document
+//! order. TRANSLATE.md says what becomes what and what is left out.
 
 use std::collections::HashMap;
 
-use datalib_etl_render::html::{
-    escape_md_inline, escape_name_inline, md_code_block, md_code_span, md_link_dest,
-};
-use datalib_etl_render::message::chip_link;
+use datalib_etl_doc_common::{Block, Inline, Marks, Table};
+use datalib_etl_render::html::without_bidi_controls;
 use datalib_handle::Handle;
 use serde_json::Value;
 
 use crate::unsupported::Unsupported;
 
-/// One top-level piece of the body, in order.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Block {
-    pub md: String,
-    /// What it says, as a reader would quote it: no markup, its lines
-    /// joined by spaces.
-    pub text: String,
-    pub kind: BlockKind,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BlockKind {
-    Plain,
-    /// A list item: the next block joins it with a single newline when
-    /// it is one too, so the list stays one list.
-    ListItem,
-    /// A run of monospace paragraphs, fenced together.
-    Code,
-}
-
+/// A file's body as blocks, and what of it could not be shown.
 #[derive(Debug, Default)]
 pub struct DocBody {
     pub blocks: Vec<Block>,
@@ -95,12 +73,14 @@ pub fn convert(native: &Value, images: &HashMap<String, String>) -> DocBody {
     let mut cx = Cx {
         images,
         out: DocBody::default(),
+        list: Vec::new(),
     };
     let tabs = flatten_tabs(native);
     let titled = tabs.len() > 1;
     for (pointer, tab) in tabs {
         cx.tab(&pointer, tab, titled);
     }
+    cx.end_list();
     cx.out
 }
 
@@ -125,6 +105,16 @@ fn flatten_tabs(native: &Value) -> Vec<(String, &Value)> {
 struct Cx<'a> {
     images: &'a HashMap<String, String>,
     out: DocBody,
+    /// The list items read since the last block that is not one: Docs
+    /// gives a list as a run of paragraphs, each with its nesting level.
+    list: Vec<ListItem>,
+}
+
+struct ListItem {
+    level: u64,
+    ordered: bool,
+    list_id: String,
+    blocks: Vec<Block>,
 }
 
 /// What one tab's elements need from the tab around them.
@@ -159,7 +149,24 @@ impl Tab<'_> {
     }
 }
 
+/// One paragraph's runs, and what in it could not be shown, which goes
+/// after it.
+struct Paragraph {
+    content: Vec<Inline>,
+    after: Vec<Block>,
+}
+
 impl Cx<'_> {
+    fn push(&mut self, block: Block) {
+        self.end_list();
+        self.out.blocks.push(block);
+    }
+
+    fn end_list(&mut self) {
+        let items = std::mem::take(&mut self.list);
+        self.out.blocks.extend(nest(&items));
+    }
+
     fn tab(&mut self, pointer: &str, tab: &Value, titled: bool) {
         let Some(doc) = tab.get("documentTab") else {
             self.unsupported_block("tab", pointer, tab);
@@ -174,10 +181,9 @@ impl Cx<'_> {
                 .pointer("/tabProperties/title")
                 .and_then(Value::as_str)
                 .unwrap_or("Untitled tab");
-            self.out.blocks.push(Block {
-                md: format!("# {}", escape_name_inline(title)),
-                text: title.to_string(),
-                kind: BlockKind::Plain,
+            self.push(Block::Heading {
+                level: 1,
+                content: vec![Inline::plain(&without_bidi_controls(title))],
             });
         }
         let body = doc
@@ -215,11 +221,9 @@ impl Cx<'_> {
         if code.is_empty() {
             return;
         }
-        let body = code.join("\n");
-        self.out.blocks.push(Block {
-            md: md_code_block("", &body),
-            text: code.join(" "),
-            kind: BlockKind::Code,
+        self.push(Block::CodeBlock {
+            lang: String::new(),
+            text: code.join("\n"),
         });
         code.clear();
     }
@@ -236,31 +240,28 @@ impl Cx<'_> {
             return;
         }
         if let Some(p) = el.get("paragraph") {
-            let pointer = format!("{pointer}/paragraph");
-            if let Some(block) = self.paragraph(tab, &pointer, p, footnotes) {
-                self.out.blocks.push(block);
-            }
+            self.paragraph(tab, &format!("{pointer}/paragraph"), p, footnotes);
             self.positioned(tab, p);
         } else if let Some(t) = el.get("table") {
-            self.table(tab, &format!("{pointer}/table"), t, footnotes);
+            let table = self.table(tab, &format!("{pointer}/table"), t, footnotes);
+            if let Some(table) = table {
+                self.push(table);
+            }
         }
         // A section break is page layout, and a table of contents is the
         // headings again, which are already here.
     }
 
-    /// One paragraph: a heading, a list item or a plain paragraph. `None`
-    /// for one with nothing in it.
+    /// One paragraph: a heading, a list item or a plain paragraph,
+    /// unless it has nothing in it. A horizontal rule in it splits it.
     fn paragraph(
         &mut self,
         tab: &Tab,
         pointer: &str,
         p: &Value,
         footnotes: &mut Vec<(String, String)>,
-    ) -> Option<Block> {
-        let (md, text) = self.inline(tab, pointer, p, footnotes);
-        if md.trim().is_empty() {
-            return None;
-        }
+    ) {
+        let Paragraph { content, after } = self.inline(tab, pointer, p, footnotes);
         let style = p
             .pointer("/paragraphStyle/namedStyleType")
             .and_then(Value::as_str);
@@ -273,56 +274,68 @@ impl Cx<'_> {
             Some("HEADING_6") => Some(6),
             _ => None,
         };
-        if let Some(level) = heading {
-            return Some(Block {
-                md: format!("{} {}", "#".repeat(level), md.replace('\n', " ")),
-                text,
-                kind: BlockKind::Plain,
-            });
-        }
-        if let Some(bullet) = p.get("bullet") {
+        let block = match heading {
+            Some(level) => Block::Heading { level, content },
+            None if style == Some("SUBTITLE") => Block::Para(
+                content
+                    .into_iter()
+                    .map(|run| match run {
+                        Inline::Text(s, marks) => Inline::Text(
+                            s,
+                            Marks {
+                                italic: true,
+                                ..marks
+                            },
+                        ),
+                        other => other,
+                    })
+                    .collect(),
+            ),
+            None => Block::Para(content),
+        };
+        let bullet = p.get("bullet").filter(|_| heading.is_none());
+        if let Some(bullet) = bullet {
             let level = bullet
                 .get("nestingLevel")
                 .and_then(Value::as_u64)
                 .unwrap_or(0);
-            let ordered = bullet
+            let list_id = bullet
                 .get("listId")
                 .and_then(Value::as_str)
-                .is_some_and(|id| tab.list_ordered(id, level));
-            let marker = if ordered { "1." } else { "-" };
-            let indent = " ".repeat(4 * level as usize);
-            let hang = " ".repeat(indent.len() + marker.len() + 1);
-            return Some(Block {
-                md: format!(
-                    "{indent}{marker} {}",
-                    md.replace('\n', &format!("\n{hang}"))
-                ),
-                text,
-                kind: BlockKind::ListItem,
+                .unwrap_or_default();
+            let blocks: Vec<Block> = std::iter::once(block)
+                .chain(after)
+                .filter(|b| !b.is_empty())
+                .collect();
+            if blocks.is_empty() {
+                return;
+            }
+            self.list.push(ListItem {
+                level,
+                ordered: tab.list_ordered(list_id, level),
+                list_id: list_id.to_string(),
+                blocks,
             });
+            return;
         }
-        let md = if style == Some("SUBTITLE") {
-            format!("*{}*", md.trim())
-        } else {
-            md
-        };
-        Some(Block {
-            md,
-            text,
-            kind: BlockKind::Plain,
-        })
+        for b in std::iter::once(block).chain(after) {
+            if !b.is_empty() {
+                self.push(b);
+            }
+        }
     }
 
-    /// A paragraph's elements as one line of markdown, and its text.
+    /// A paragraph's elements as runs.
     fn inline(
         &mut self,
         tab: &Tab,
         pointer: &str,
         p: &Value,
         footnotes: &mut Vec<(String, String)>,
-    ) -> (String, String) {
-        let mut runs: Vec<Run> = Vec::new();
-        let mut trailing: Vec<Unsupported> = Vec::new();
+    ) -> Paragraph {
+        let mut content: Vec<Inline> = Vec::new();
+        let mut after: Vec<Block> = Vec::new();
+        let mut before_rules: Vec<Vec<Inline>> = Vec::new();
         let elements = p
             .get("elements")
             .and_then(Value::as_array)
@@ -331,26 +344,31 @@ impl Cx<'_> {
         for (i, e) in elements.iter().enumerate() {
             let pointer = format!("{pointer}/elements/{i}");
             if let Some(unknown) = unknown_key(e, PARAGRAPH_ELEMENT_KEYS) {
-                runs.push(Run::markup(
-                    md_code_span(&format!("unsupported: {unknown}")),
-                    String::new(),
+                content.push(Inline::Text(
+                    format!("unsupported: {unknown}"),
+                    Marks {
+                        code: true,
+                        ..Marks::default()
+                    },
                 ));
-                trailing.push(Unsupported::new(unknown, &pointer, e));
+                after.push(self.unsupported(unknown, &pointer, e));
                 continue;
             }
             if let Some(t) = e.get("textRun") {
-                let content = t.get("content").and_then(Value::as_str).unwrap_or("");
-                runs.push(Run::text(content, Style::of(t)));
+                let content_text = t.get("content").and_then(Value::as_str).unwrap_or("");
+                content.push(Inline::Text(text_of(content_text), marks_of(t)));
             } else if let Some(person) = e.get("person") {
                 let props = person.get("personProperties");
                 let name = props.and_then(|p| p.get("name")).and_then(Value::as_str);
                 let email = props.and_then(|p| p.get("email")).and_then(Value::as_str);
                 let shown = name.or(email).unwrap_or("");
-                let md = match email.and_then(Handle::email) {
-                    Some(h) => chip_link(shown, &h),
-                    None => escape_name_inline(shown),
-                };
-                runs.push(Run::markup(md, shown.to_string()));
+                content.push(match email.and_then(Handle::email) {
+                    Some(handle) => Inline::Person {
+                        name: shown.to_string(),
+                        handle,
+                    },
+                    None => Inline::plain(&without_bidi_controls(shown)),
+                });
             } else if let Some(link) = e.get("richLink") {
                 let props = link.get("richLinkProperties");
                 let uri = props.and_then(|p| p.get("uri")).and_then(Value::as_str);
@@ -360,23 +378,25 @@ impl Cx<'_> {
                     .filter(|t| !t.is_empty())
                     .or(uri)
                     .unwrap_or("");
-                let md = match uri {
-                    Some(uri) => format!("[{}]({})", escape_name_inline(title), md_link_dest(uri)),
-                    None => escape_name_inline(title),
-                };
-                runs.push(Run::markup(md, title.to_string()));
+                content.push(Inline::Text(
+                    without_bidi_controls(title),
+                    Marks {
+                        link: uri.map(str::to_string),
+                        ..Marks::default()
+                    },
+                ));
             } else if let Some(date) = e.get("dateElement") {
                 let shown = date
                     .pointer("/dateElementProperties/displayText")
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                runs.push(Run::text(shown, Style::default()));
+                content.push(Inline::plain(shown));
             } else if let Some(dropdown) = e.get("dropdown") {
                 let shown = dropdown
                     .pointer("/dropdownProperties/displayValue")
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                runs.push(Run::text(shown, Style::default()));
+                content.push(Inline::plain(shown));
             } else if let Some(fref) = e.get("footnoteReference") {
                 let n = fref
                     .get("footnoteNumber")
@@ -385,52 +405,66 @@ impl Cx<'_> {
                 if let Some(id) = fref.get("footnoteId").and_then(Value::as_str) {
                     footnotes.push((id.to_string(), n.to_string()));
                 }
-                runs.push(Run::markup(
-                    format!("<sup>{}</sup>", escape_md_inline(n)),
-                    String::new(),
-                ));
+                content.push(Inline::NoteRef(n.to_string()));
             } else if let Some(obj) = e.get("inlineObjectElement") {
                 let id = obj
                     .get("inlineObjectId")
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                let md = self.image(tab, "inlineObjects", "inlineObjectProperties", id);
-                runs.push(Run::markup(md, String::new()));
+                match self.image(tab, "inlineObjects", "inlineObjectProperties", id) {
+                    Ok(image) => content.push(image),
+                    Err(details) => after.push(details),
+                }
             } else if e.get("horizontalRule").is_some() {
-                runs.push(Run::markup("\n\n---\n\n".to_string(), String::new()));
+                before_rules.push(std::mem::take(&mut content));
             } else if e.get("equation").is_some() {
                 // The API carries an equation's place and nothing of what
                 // it says.
-                runs.push(Run::markup("*(equation)*".to_string(), String::new()));
+                content.push(Inline::Text(
+                    "(equation)".to_string(),
+                    Marks {
+                        italic: true,
+                        ..Marks::default()
+                    },
+                ));
             }
             // An auto text (a page number), a page or column break: page
             // furniture, with nothing to say in a document that has no pages.
         }
-        let (md, text) = render_runs(&runs);
-        let mut md = md;
-        for u in trailing {
-            md.push_str("\n\n");
-            md.push_str(&u.details());
-            self.out.unsupported.push(u);
+        // A rule splits the paragraph: what comes before the first rule
+        // is the paragraph, and each rule and what follows it come after.
+        if before_rules.is_empty() {
+            return Paragraph { content, after };
         }
-        (md, text)
+        before_rules.push(content);
+        let mut segments = before_rules.into_iter();
+        let first = segments.next().unwrap_or_default();
+        let mut split: Vec<Block> = segments
+            .flat_map(|s| [Block::Rule, Block::Para(s)])
+            .collect();
+        split.extend(after);
+        Paragraph {
+            content: first,
+            after: split,
+        }
     }
 
-    /// An image object (`inlineObjects` or `positionedObjects`) by id.
-    fn image(&mut self, tab: &Tab, map: &str, props: &str, id: &str) -> String {
+    /// An image object (`inlineObjects` or `positionedObjects`) by id, or
+    /// the JSON of an object that is not an image.
+    fn image(&mut self, tab: &Tab, map: &str, props: &str, id: &str) -> Result<Inline, Block> {
         let Some(obj) = tab.get(map).and_then(|m| m.get(id)) else {
-            return "*(image not in the document)*".to_string();
+            return Ok(Inline::Text(
+                "(image not in the document)".to_string(),
+                Marks {
+                    italic: true,
+                    ..Marks::default()
+                },
+            ));
         };
         let embedded = obj.get(props).and_then(|p| p.get("embeddedObject"));
         let Some(embedded) = embedded.filter(|e| e.get("imageProperties").is_some()) else {
-            let u = Unsupported::new(
-                "embeddedObject",
-                &format!("{}/{map}/{}", tab.pointer, escape_pointer(id)),
-                obj,
-            );
-            let md = format!("\n\n{}\n\n", u.details());
-            self.out.unsupported.push(u);
-            return md;
+            let at = format!("{}/{map}/{}", tab.pointer, escape_pointer(id));
+            return Err(self.unsupported("embeddedObject", &at, obj));
         };
         let alt = ["title", "description"]
             .iter()
@@ -441,13 +475,14 @@ impl Cx<'_> {
             tab.pointer,
             escape_pointer(id)
         );
-        match self.images.get(&pointer) {
-            Some(path) => format!("![{}]({})", escape_md_inline(alt), md_link_dest(path)),
-            None => {
-                self.out.images_missing.push(pointer);
-                format!("*(image not downloaded: {})*", escape_md_inline(alt))
-            }
+        let src = self.images.get(&pointer).cloned();
+        if src.is_none() {
+            self.out.images_missing.push(pointer);
         }
+        Ok(Inline::Image {
+            alt: alt.to_string(),
+            src,
+        })
     }
 
     /// Images floated beside a paragraph, after it.
@@ -459,25 +494,24 @@ impl Cx<'_> {
             .flatten()
             .filter_map(Value::as_str)
         {
-            let md = self.image(tab, "positionedObjects", "positionedObjectProperties", id);
-            self.out.blocks.push(Block {
-                md,
-                text: String::new(),
-                kind: BlockKind::Plain,
-            });
+            let block = match self.image(tab, "positionedObjects", "positionedObjectProperties", id)
+            {
+                Ok(image) => Block::Para(vec![image]),
+                Err(details) => details,
+            };
+            self.push(block);
         }
     }
 
-    /// A table as a markdown table, its first row the header. A cell's
-    /// paragraphs are joined with `<br>`, since a table row is one line.
+    /// A table, its first row the header. `None` for one with no cells.
     fn table(
         &mut self,
         tab: &Tab,
         pointer: &str,
         t: &Value,
         footnotes: &mut Vec<(String, String)>,
-    ) {
-        let mut rows: Vec<Vec<(String, String)>> = Vec::new();
+    ) -> Option<Block> {
+        let mut rows: Vec<Vec<Vec<Block>>> = Vec::new();
         for (r, row) in t
             .get("tableRows")
             .and_then(Value::as_array)
@@ -498,49 +532,26 @@ impl Cx<'_> {
             }
             rows.push(cells);
         }
-        let width = rows.iter().map(Vec::len).max().unwrap_or(0);
-        if width == 0 {
-            return;
+        if rows.iter().all(Vec::is_empty) {
+            return None;
         }
-        let line = |cells: &[(String, String)]| {
-            let mut s = String::from("|");
-            for i in 0..width {
-                let md = cells.get(i).map(|(md, _)| md.as_str()).unwrap_or("");
-                s.push(' ');
-                s.push_str(md);
-                s.push_str(" |");
-            }
-            s
-        };
-        let mut md = line(&rows[0]);
-        md.push_str(&format!("\n|{}", " --- |".repeat(width)));
-        for row in &rows[1..] {
-            md.push('\n');
-            md.push_str(&line(row));
-        }
-        let text = rows
-            .iter()
-            .flatten()
-            .map(|(_, text)| text.as_str())
-            .filter(|t| !t.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
-        self.out.blocks.push(Block {
-            md,
-            text,
-            kind: BlockKind::Plain,
-        });
+        let header = rows.remove(0);
+        Some(Block::Table(Table {
+            header: Some(header),
+            rows,
+        }))
     }
 
+    /// A cell's paragraphs, a bullet in it a one-item list. A table inside
+    /// a cell has no markdown form; its text is kept as a paragraph.
     fn cell(
         &mut self,
         tab: &Tab,
         pointer: &str,
         cell: &Value,
         footnotes: &mut Vec<(String, String)>,
-    ) -> (String, String) {
-        let mut parts: Vec<String> = Vec::new();
-        let mut texts: Vec<String> = Vec::new();
+    ) -> Vec<Block> {
+        let mut blocks: Vec<Block> = Vec::new();
         for (i, el) in cell
             .get("content")
             .and_then(Value::as_array)
@@ -550,39 +561,38 @@ impl Cx<'_> {
         {
             let at = format!("{pointer}/{i}");
             if let Some(unknown) = unknown_key(el, STRUCTURAL_KEYS) {
-                parts.push(md_code_span(&format!("unsupported: {unknown}")));
-                self.out
-                    .unsupported
-                    .push(Unsupported::new(unknown, &at, el));
+                blocks.push(Block::Para(vec![Inline::Text(
+                    format!("unsupported: {unknown}"),
+                    Marks {
+                        code: true,
+                        ..Marks::default()
+                    },
+                )]));
+                let u = Unsupported::new(unknown, &at, el);
+                self.out.unsupported.push(u);
                 continue;
             }
             if let Some(p) = el.get("paragraph") {
-                let (md, text) = self.inline(tab, &format!("{at}/paragraph"), p, footnotes);
-                if md.trim().is_empty() {
+                let Paragraph { content, .. } =
+                    self.inline(tab, &format!("{at}/paragraph"), p, footnotes);
+                let para = Block::Para(content);
+                if para.is_empty() {
                     continue;
                 }
-                let bullet = if p.get("bullet").is_some() {
-                    "• "
-                } else {
-                    ""
-                };
-                parts.push(format!("{bullet}{}", md.trim()));
-                texts.push(text);
+                blocks.push(match p.get("bullet") {
+                    Some(_) => Block::List {
+                        ordered: false,
+                        items: vec![vec![para]],
+                    },
+                    None => para,
+                });
             } else if el.get("table").is_some() {
-                // A table inside a table cell has no markdown form; its
-                // text is kept on one line.
                 let mut inner = Vec::new();
                 collect_text(el, &mut inner);
-                let text = inner.join(" ");
-                parts.push(escape_md_inline(&text));
-                texts.push(text);
+                blocks.push(Block::Para(vec![Inline::plain(&inner.join(" "))]));
             }
         }
-        let md = parts
-            .join("<br>")
-            .replace("\n\n", "<br>")
-            .replace('\n', " ");
-        (md, texts.join(" "))
+        blocks
     }
 
     fn footnotes(&mut self, tab: &Tab, refs: &[(String, String)]) {
@@ -596,36 +606,78 @@ impl Cx<'_> {
                 continue;
             };
             let at = format!("{}/footnotes/{}/content", tab.pointer, escape_pointer(id));
-            let mut mds = Vec::new();
-            let mut texts = Vec::new();
+            let mut runs = vec![Inline::NoteRef(n.clone())];
             let mut nested = Vec::new();
             for (i, el) in content.iter().enumerate() {
                 if let Some(p) = el.get("paragraph") {
-                    let (md, text) =
+                    let Paragraph { content, .. } =
                         self.inline(tab, &format!("{at}/{i}/paragraph"), p, &mut nested);
-                    if !md.trim().is_empty() {
-                        mds.push(md.trim().to_string());
-                        texts.push(text);
+                    if !Block::Para(content.clone()).is_empty() {
+                        runs.push(Inline::plain(" "));
+                        runs.extend(content);
                     }
                 }
             }
-            self.out.blocks.push(Block {
-                md: format!("<sup>{}</sup> {}", escape_md_inline(n), mds.join(" ")),
-                text: texts.join(" "),
-                kind: BlockKind::Plain,
-            });
+            self.push(Block::Para(runs));
         }
     }
 
-    fn unsupported_block(&mut self, key: &str, pointer: &str, value: &Value) {
+    /// The JSON of something not known, kept to show where it was, and
+    /// reported.
+    fn unsupported(&mut self, key: &str, pointer: &str, value: &Value) -> Block {
         let u = Unsupported::new(key, pointer, value);
-        self.out.blocks.push(Block {
+        let block = Block::Raw {
             md: u.details(),
             text: String::new(),
-            kind: BlockKind::Plain,
-        });
+        };
         self.out.unsupported.push(u);
+        block
     }
+
+    fn unsupported_block(&mut self, key: &str, pointer: &str, value: &Value) {
+        let block = self.unsupported(key, pointer, value);
+        self.push(block);
+    }
+}
+
+/// A run of list items as lists: an item holds the items after it that
+/// are nested deeper, and a new list starts where the list or its
+/// numbering changes.
+fn nest(items: &[ListItem]) -> Vec<Block> {
+    let mut out: Vec<Block> = Vec::new();
+    let mut last_id: Option<&str> = None;
+    let mut i = 0;
+    while i < items.len() {
+        let it = &items[i];
+        let mut end = i + 1;
+        while end < items.len() && items[end].level > it.level {
+            end += 1;
+        }
+        let mut blocks = it.blocks.clone();
+        blocks.extend(nest(&items[i + 1..end]));
+        match out.last_mut() {
+            Some(Block::List { ordered, items })
+                if *ordered == it.ordered && last_id == Some(&it.list_id) =>
+            {
+                items.push(blocks);
+            }
+            _ => out.push(Block::List {
+                ordered: it.ordered,
+                items: vec![blocks],
+            }),
+        }
+        last_id = Some(&it.list_id);
+        i = end;
+    }
+    out
+}
+
+/// A text run's content as a run's text: the paragraph's closing newline
+/// and Docs' code block marker gone, a soft line break (U+000B) a `\n`.
+fn text_of(content: &str) -> String {
+    content
+        .replace(['\n', CODE_BLOCK_MARK], "")
+        .replace('\u{b}', "\n")
 }
 
 /// The first key of `v` that is none of `known`.
@@ -695,7 +747,7 @@ fn code_line(el: &Value) -> Option<CodeLine> {
             line.push_str(&content);
             continue;
         }
-        if !Style::of(t).code || t.get("suggestedDeletionIds").is_some() {
+        if !marks_of(t).code || t.get("suggestedDeletionIds").is_some() {
             return None;
         }
         any_code = true;
@@ -709,170 +761,45 @@ fn code_line(el: &Value) -> Option<CodeLine> {
     ))
 }
 
-/// How a run of text is set, as far as markdown can say it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Style {
-    bold: bool,
-    italic: bool,
-    strike: bool,
-    code: bool,
-    sup: bool,
-    sub: bool,
-    link: Option<String>,
-    inserted: bool,
-    deleted: bool,
-}
-
-impl Style {
-    fn of(run: &Value) -> Self {
-        let ts = run.get("textStyle");
-        let flag = |k: &str| {
-            ts.and_then(|s| s.get(k))
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-        };
-        let family = ts
-            .and_then(|s| s.pointer("/weightedFontFamily/fontFamily"))
-            .and_then(Value::as_str);
-        let offset = ts
-            .and_then(|s| s.get("baselineOffset"))
-            .and_then(Value::as_str);
-        let has = |k: &str| {
-            run.get(k)
-                .and_then(Value::as_array)
-                .is_some_and(|a| !a.is_empty())
-        };
-        Style {
-            bold: flag("bold"),
-            italic: flag("italic"),
-            strike: flag("strikethrough"),
-            code: family.is_some_and(|f| MONOSPACE.contains(&f)),
-            sup: offset == Some("SUPERSCRIPT"),
-            sub: offset == Some("SUBSCRIPT"),
-            link: ts
-                .and_then(|s| s.pointer("/link/url"))
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            inserted: has("suggestedInsertionIds"),
-            deleted: has("suggestedDeletionIds"),
-        }
-    }
-}
-
-/// A piece of a paragraph: plain text to escape and style, or markup a
-/// chip or an image already made.
-#[derive(Debug, Clone)]
-enum Run {
-    Text(String, Style),
-    Markup { md: String, text: String },
-}
-
-impl Run {
-    fn text(s: &str, style: Style) -> Self {
-        Run::Text(s.to_string(), style)
-    }
-
-    fn markup(md: String, text: String) -> Self {
-        Run::Markup { md, text }
-    }
-}
-
-/// The runs of one paragraph as markdown and as plain text. Neighbouring
-/// runs set alike are merged first, so a word Docs split in two is not
-/// `**a****b**`.
-fn render_runs(runs: &[Run]) -> (String, String) {
-    let mut merged: Vec<Run> = Vec::new();
-    for run in runs {
-        match (merged.last_mut(), run) {
-            (Some(Run::Text(prev, a)), Run::Text(s, b)) if a == b => prev.push_str(s),
-            _ => merged.push(run.clone()),
-        }
-    }
-    let mut md = String::new();
-    let mut text = String::new();
-    for run in &merged {
-        match run {
-            Run::Text(s, style) => {
-                let s = s
-                    .replace(['\n', CODE_BLOCK_MARK], "")
-                    .replace('\u{b}', "\n");
-                text.push_str(&s);
-                md.push_str(&styled(&s, style));
-            }
-            Run::Markup { md: m, text: t } => {
-                md.push_str(m);
-                text.push_str(t);
-            }
-        }
-    }
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    (md.trim_end().to_string(), text)
-}
-
-/// One run with its style as markdown. Whitespace at either end stays
-/// outside the markers, which markdown does not close across.
-fn styled(s: &str, style: &Style) -> String {
-    let lines: Vec<String> = s.split('\n').map(|line| styled_line(line, style)).collect();
-    lines.join("<br>\n")
-}
-
-fn styled_line(s: &str, style: &Style) -> String {
-    let core = s.trim();
-    if core.is_empty() {
-        return s.to_string();
-    }
-    let lead = &s[..s.len() - s.trim_start().len()];
-    let trail = &s[s.trim_end().len()..];
-    let mut out = if style.code {
-        md_code_span(core)
-    } else {
-        escape_md_inline(core)
+/// How a text run is set, as far as markdown can say it.
+fn marks_of(run: &Value) -> Marks {
+    let ts = run.get("textStyle");
+    let flag = |k: &str| {
+        ts.and_then(|s| s.get(k))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
     };
-    if !style.code {
-        for (on, marker) in [
-            (style.strike, "~~"),
-            (style.italic, "*"),
-            (style.bold, "**"),
-        ] {
-            if on {
-                out = format!("{marker}{out}{marker}");
-            }
-        }
+    let family = ts
+        .and_then(|s| s.pointer("/weightedFontFamily/fontFamily"))
+        .and_then(Value::as_str);
+    let offset = ts
+        .and_then(|s| s.get("baselineOffset"))
+        .and_then(Value::as_str);
+    let has = |k: &str| {
+        run.get(k)
+            .and_then(Value::as_array)
+            .is_some_and(|a| !a.is_empty())
+    };
+    Marks {
+        bold: flag("bold"),
+        italic: flag("italic"),
+        strike: flag("strikethrough"),
+        code: family.is_some_and(|f| MONOSPACE.contains(&f)),
+        sup: offset == Some("SUPERSCRIPT"),
+        sub: offset == Some("SUBSCRIPT"),
+        link: ts
+            .and_then(|s| s.pointer("/link/url"))
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        inserted: has("suggestedInsertionIds"),
+        deleted: has("suggestedDeletionIds"),
     }
-    if style.sup {
-        out = format!("<sup>{out}</sup>");
-    } else if style.sub {
-        out = format!("<sub>{out}</sub>");
-    }
-    if let Some(url) = &style.link {
-        out = format!("[{out}]({})", md_link_dest(url));
-    }
-    if style.deleted {
-        out = format!("<del>{out}</del>");
-    } else if style.inserted {
-        out = format!("<ins>{out}</ins>");
-    }
-    format!("{lead}{out}{trail}")
-}
-
-/// The blocks as one markdown body: a blank line between blocks, one
-/// newline between two items of the same list.
-pub fn join_blocks(blocks: &[Block]) -> String {
-    let mut out = String::new();
-    for (i, b) in blocks.iter().enumerate() {
-        if i > 0 {
-            let same_list =
-                b.kind == BlockKind::ListItem && blocks[i - 1].kind == BlockKind::ListItem;
-            out.push_str(if same_list { "\n" } else { "\n\n" });
-        }
-        out.push_str(&b.md);
-    }
-    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use datalib_etl_doc_common::markdown;
     use serde_json::json;
 
     fn doc(content: Value) -> Value {
@@ -898,7 +825,7 @@ mod tests {
     }
 
     fn render(content: Value) -> String {
-        join_blocks(&convert(&doc(content), &HashMap::new()).blocks)
+        markdown(&convert(&doc(content), &HashMap::new()).blocks)
     }
 
     #[test]
@@ -934,7 +861,7 @@ mod tests {
     }
 
     #[test]
-    fn lists_nest_and_number_and_stay_one_list() {
+    fn lists_nest_and_number_and_two_lists_are_apart() {
         let item = |list: &str, level: u64, text: &str| {
             json!({"paragraph": {"elements": [{"textRun": {"content": text}}],
                                  "bullet": {"listId": list, "nestingLevel": level},
@@ -946,7 +873,7 @@ mod tests {
             item("numbers", 0, "Engage\n"),
             styled_para("NORMAL_TEXT", "After.\n"),
         ]));
-        assert_eq!(md, "- Bridge\n    - Ops\n1. Engage\n\nAfter.");
+        assert_eq!(md, "- Bridge\n    - Ops\n\n1. Engage\n\nAfter.");
     }
 
     #[test]
@@ -1041,10 +968,10 @@ mod tests {
                        embeddedObject/imageProperties/contentUri";
         let images = HashMap::from([(pointer.to_string(), "blobs/0a1b.png".to_string())]);
         let body = convert(&d, &images);
-        assert_eq!(join_blocks(&body.blocks), "![NCC-1701-D](blobs/0a1b.png)");
+        assert_eq!(markdown(&body.blocks), "![NCC-1701-D](blobs/0a1b.png)");
         let body = convert(&d, &HashMap::new());
         assert_eq!(
-            join_blocks(&body.blocks),
+            markdown(&body.blocks),
             "*(image not downloaded: NCC-1701-D)*"
         );
         assert_eq!(body.images_missing, vec![pointer.to_string()]);
@@ -1060,7 +987,7 @@ mod tests {
         d["tabs"][0]["documentTab"]["footnotes"] = json!({"kix.fn1": {"content": [
             styled_para("NORMAL_TEXT", "Briefly.\n")]}});
         assert_eq!(
-            join_blocks(&convert(&d, &HashMap::new()).blocks),
+            markdown(&convert(&d, &HashMap::new()).blocks),
             "Warp nine<sup>1</sup>\n\n<sup>1</sup> Briefly."
         );
     }
@@ -1076,7 +1003,7 @@ mod tests {
                 styled_para("NORMAL_TEXT", "Three.\n")]}}}]},
         ]});
         assert_eq!(
-            join_blocks(&convert(&d, &HashMap::new()).blocks),
+            markdown(&convert(&d, &HashMap::new()).blocks),
             "# Log\n\nOne.\n\n# Notes\n\nTwo.\n\n# Aside\n\nThree."
         );
     }
@@ -1092,7 +1019,7 @@ mod tests {
             ])),
             &HashMap::new(),
         );
-        let md = join_blocks(&body.blocks);
+        let md = markdown(&body.blocks);
         assert!(
             md.starts_with("Before `unsupported: holodeckProgram`\n\n<details"),
             "{md}"

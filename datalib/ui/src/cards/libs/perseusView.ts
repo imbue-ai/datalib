@@ -4,11 +4,8 @@
 // down the left it shows a togglable list of "versions" — one per
 // published edition/translation (`grc2`, `eng1`, `eng6`, `fre1`,
 // `ger2`, …) — and a collapsible hierarchy of locators (book → chapter
-// → section). Clicking any locator opens one reader panel per enabled
-// version via `ctx.host.openCards(…)` — in a Columns container that
-// lands the panels as columns to the right of this one (and re-clicking
-// swaps them out), which is the scaife "open the same passage
-// side-by-side in every version" gesture.
+// → section). Clicking any locator opens the passage in the first
+// enabled version via `ctx.host.open(…)`; ⌥-click puts it beside.
 import { cardApi } from "../cardApi";
 import type { CardRender } from "../types";
 
@@ -234,17 +231,17 @@ export function perseusView(): CardRender {
         .map((v) => c.byVer[v.id])
         .filter((md): md is string => !!md)
         .map((md) => docSource(md, null));
-      if (sources.length) ctx.host.openCards(...sources);
+      if (sources.length) ctx.host.open(sources[0]);
     }
     function openSection(s: SectionNode) {
       const sources = enabledVersions()
         .map((v) => s.byVer[v.id])
         .filter((x): x is { md: string; anchor: string } => !!x)
         .map((x) => docSource(x.md, x.anchor));
-      if (sources.length) ctx.host.openCards(...sources);
+      if (sources.length) ctx.host.open(sources[0]);
     }
     function openBook(b: BookNode) {
-      if (b.md) ctx.host.openCards(docSource(b.md, null));
+      if (b.md) ctx.host.open(docSource(b.md, null));
     }
 
     function toggle(path: string) {

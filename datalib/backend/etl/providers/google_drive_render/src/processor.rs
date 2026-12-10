@@ -20,7 +20,7 @@ use datalib_etl_render::processor::{
 };
 use datalib_schema::providers::Provider;
 
-use crate::render::{render_doc, DocInput, RENDER_VERSION, SOURCE_LABEL};
+use crate::render::{render_file, FileInput, RENDER_VERSION, SOURCE_LABEL};
 use crate::{ids, store};
 
 pub fn plan_render(
@@ -77,7 +77,7 @@ impl SourceRender for GoogleDriveRender {
 }
 
 /// The render unit every folder and drive is emitted under. Which folders
-/// a Doc is in comes from all of these, so a change to any names it.
+/// a file is in comes from all of these, so a change to any names it.
 const FOLDERS_RENDER_UNIT: &str = "folders";
 const FOLDERS_READ: &[&str] = &["folders", "drives", "file_parents", "files", "captures"];
 
@@ -109,12 +109,13 @@ fn emit_people(ctx: &RenderCtx<'_>, account: Option<&Account>) -> Result<()> {
     )
 }
 
-/// The folders and the account's card, then the Docs a page at a time,
-/// each page's render units declared before the next is read.
+/// The folders and the account's card, then the Docs and Sheets a page at
+/// a time, each page's render units declared before the next is read.
 async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>, blob_step: &str) -> Result<String> {
     let head = db.pin().map(|p| p.commit().to_string());
     let listing = store::load(db, ctx.raw_range()).await?;
-    ctx.progress.set_length(Some(listing.docs.len() as u64));
+    ctx.progress
+        .set_length(Some(listing.documents.len() as u64));
     ctx.emit_containers(
         &Containers {
             render_unit_key: FOLDERS_RENDER_UNIT,
@@ -123,12 +124,14 @@ async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>, blob_step: &str) -> Result<
             source_label: SOURCE_LABEL,
             render_version: RENDER_VERSION,
         },
-        || Ok(listing.places.containers(ctx.name, &listing.rendered_docs)),
+        || Ok(listing.places.containers(ctx.name, &listing.all_documents)),
     )?;
     emit_people(ctx, store::account(db).await?.as_ref())?;
     let mut rendered = 0;
-    let mut pages =
-        RenderUnitPages::listed(listing.docs.iter().cloned(), ctx.page_size.render_units);
+    let mut pages = RenderUnitPages::listed(
+        listing.documents.iter().cloned(),
+        ctx.page_size.render_units,
+    );
     while let Some(files) = pages.next(db.pool()).await? {
         let page = store::load_page(db, &files).await?;
         let mut render_units: Vec<RenderUnit> = Vec::with_capacity(files.len());
@@ -137,15 +140,15 @@ async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>, blob_step: &str) -> Result<
             let (Some(entry), Some(capture)) =
                 (page.entries.get(&file_id), page.captures.get(&file_id))
             else {
-                anyhow::bail!("{file_id} is a captured Doc at this commit and read without its entry or capture");
+                anyhow::bail!("{file_id} is a captured file at this commit and read without its entry or capture");
             };
             let native = store::native(db, &file_id, capture).await?;
             let inputs = Inputs::default();
             let comments: &[(String, serde_json::Value)] =
                 page.comments.get(&file_id).map_or(&[], Vec::as_slice);
-            let md = render_doc(
+            let md = render_file(
                 ctx.name,
-                &DocInput {
+                &FileInput {
                     file_id: &file_id,
                     entry,
                     capture,
@@ -166,12 +169,15 @@ async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>, blob_step: &str) -> Result<
         ctx.declare_render_units(&render_units)?;
         rendered += render_units.len();
     }
-    let not_docs: Vec<_> = listing
-        .not_docs_row(ctx.name, RENDER_VERSION)
+    let unrendered: Vec<_> = listing
+        .unrendered_row(ctx.name, RENDER_VERSION)
         .into_iter()
         .collect();
-    ctx.report_entity_problems(&ReadScope::Whole(vec![crate::store::NOT_DOCS]), &not_docs)?;
-    // A file that is not a Doc, or a Doc with no capture, renders nothing,
+    ctx.report_entity_problems(
+        &ReadScope::Whole(vec![crate::store::UNRENDERED]),
+        &unrendered,
+    )?;
+    // A file that does not render, or one with no capture, renders nothing,
     // and is excluded so that whatever document it had is deleted.
     for id in &listing.others {
         ctx.exclude_render_unit(id)?;
@@ -188,5 +194,5 @@ async fn render_all(db: &RawDb, ctx: &RenderCtx<'_>, blob_step: &str) -> Result<
     if let Some(head) = &head {
         ctx.consumed(head);
     }
-    Ok(format!("rendered {rendered} Doc(s)"))
+    Ok(format!("rendered {rendered} file(s)"))
 }

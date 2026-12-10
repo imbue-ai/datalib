@@ -2,12 +2,7 @@
 // the wizard, removal, the menu and the row actions. SourcesCard.ce.vue
 // owns only the template and the styles.
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef } from "vue";
-import {
-  TOPIC_CARD_REOPENED,
-  TOPIC_CONFIG_WRITTEN,
-  type CardCtx,
-  type CardReopenedPayload,
-} from "./types";
+import { TOPIC_CONFIG_WRITTEN, type CardCtx } from "./types";
 import { takeSourcesAsk } from "./sourcesAsk";
 import {
   UNIFIED_GRID_AND_SEARCH_INDEX,
@@ -207,7 +202,7 @@ export function useSourcesCard(ctx: CardCtx) {
 
   /// The config editor, as a card beside this one.
   function openConfig() {
-    ctx.host.openCards("configView()");
+    ctx.host.open("configView()");
   }
 
   const configText = ref("");
@@ -1202,13 +1197,7 @@ export function useSourcesCard(ctx: CardCtx) {
     await answerAsk();
   });
 
-  /// Opened again while open, by a chip's Edit, Rename or Remove: do it.
-  const stopReopened = ctx.bus.subscribe(TOPIC_CARD_REOPENED, (payload) => {
-    if ((payload as CardReopenedPayload).cardId === ctx.cardId) void answerAsk();
-  });
-
   onUnmounted(() => {
-    stopReopened();
     unsubscribe?.();
     unsubscribe = null;
     gridApi = null;

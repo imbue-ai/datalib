@@ -2684,9 +2684,9 @@ never saved is in the second.
 ## Google Drive
 
 `type = "google_drive"` — your Google Docs, Sheets and Slides through
-the Drive API and latchkey (`api`). Each Doc renders as one document
-with its comment threads folded in after the text they were made on;
-Sheets and Slides are kept but not rendered yet. Each sync keeps every
+the Drive API and latchkey (`api`). Each Doc and Sheet renders as one
+document with its comment threads folded in after the text they were
+made on; Slides are kept but not rendered yet. Each sync keeps every
 file whose version moved,
 whole and in Google's own form, beside its comments, its revision list
 and the images it shows. It can also keep a copy LibreOffice opens
@@ -2747,7 +2747,7 @@ file with a long history then fetches every revision.
 - **Versions from before the first sync are not in Google's own form.** Google's Docs, Sheets and Slides APIs return only the current version. With `revision_exports` set (default none), each Doc and Sheet revision Drive lists is fetched once as an export (`odf`, `ooxml` or `pdf`); a deck's revisions never are, because Drive's export link for a deck ignores the revision asked for and exports the deck as it is now (measured). Drive may already have merged or dropped old revisions. Cause: the Google APIs. `revision_exports` is the only way in.
 - **Comments, and the revision list, are read only when the file is fetched again.** They are not checked on their own: a new comment or reply reaches the copy at the next sync after the file's `version` moves. Cause: Datalib's implementation. Nothing changes it.
 - **A file deleted, trashed or unshared in Drive stays in the copy, and keeps its rendered document.** Nothing in the store says that a file has left Drive. A comment or revision Google later drops also stays; a deleted comment is kept and marked `deleted`. Cause: Datalib's implementation, on purpose: it is a backup. `when_deleted_upstream` is not offered.
-- **Only Google Docs are rendered and searchable.** Sheets and decks are kept in the raw store only, counted in one note on the source. Cause: Datalib's implementation.
+- **Only Google Docs and Sheets are rendered and searchable.** Decks are kept in the raw store only, counted in one note on the source. A Sheet shows what each cell displays: not its formulas, formatting, notes, charts or images. Cause: Datalib's implementation.
 - **In a rendered Doc some things are left out.** Headers, footers, page and section breaks, and a table of contents are dropped on purpose; fonts, sizes, colours and underline are lost; an equation shows as `(equation)` because the Docs API says where it is and not what it says. Cause: Datalib's implementation for the layout, the Docs API for equations.
 - **A comment's author is known by display name only, except the account's own.** Drive gives no address for a comment's author; the account's own comments get its address when the file names the account as an owner, last editor or sharer. Cause: the Drive API.
 - **A comment thread on text that was since rewritten or deleted is shown at the end of the Doc**, under "Comments not tied to the text", not where it was made. Drive's anchor can be resolved only by the Docs editor, so the thread is placed by the text it quoted (measured: 2,311 of 2,966 threads placed). Cause: the Drive API.
@@ -2761,9 +2761,9 @@ file with a long history then fetches every revision.
 
 ### Reading the copy
 
-- One rendered document per Google Doc, from its newest stored version: the text as markdown (headings, lists, tables, images linked to the stored bytes, suggestions as `<ins>`/`<del>`), with each comment thread folded in after the paragraph it was made on. Sheets and decks render nothing.
-- Grid rows: the Doc has kind `Google Doc`; each comment and each reply has kind `Google Doc Comment`. Each row's `source_url` opens the Doc in Google Docs; a comment's opens that comment.
-- Each Doc sits under its folders, named, from `My Drive` or its shared drive down. A Doc in several folders sits in the one with the lowest folder id and is filed under the others, and under each folder a shortcut to it is in. A Doc in no folder the account can see (most Docs shared with it) sits in the folder its shortcut is in.
+- One rendered document per Google Doc, from its newest stored version: the text as markdown (headings, lists, tables, images linked to the stored bytes, suggestions as `<ins>`/`<del>`), with each comment thread folded in after the paragraph it was made on. One per Google Sheet: each tab a table of what its cells show, the first row as the header. Decks render nothing.
+- Grid rows: a Doc has kind `Google Doc`, a Sheet `Google Sheet`; each comment and each reply has kind `Google Doc Comment` or `Google Sheet Comment`. Each row's `source_url` opens the file in Google Docs or Sheets; a comment's opens that comment.
+- Each Doc and Sheet sits under its folders, named, from `My Drive` or its shared drive down. A Doc in several folders sits in the one with the lowest folder id and is filed under the others, and under each folder a shortcut to it is in. A Doc in no folder the account can see (most Docs shared with it) sits in the folder its shortcut is in.
 - No time series and no occurrences.
 - The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`, beside `blobs.sqlite`. `files` holds each file's Drive listing entry; `captures` one row per stored version; `capture_parts` points at the bytes (the native JSON, gzipped, the images, the exports) in `blobs.sqlite`; `comments` and `revisions` hang off a file by `file_id`.
 - **Google's own content is not in `entities.doltlite_db`.** It is a gzipped JSON blob in `blobs.sqlite`, found through `capture_parts` with `name = 'native:<file id>'`. The newest version is the capture with the highest `CAST(version AS INTEGER)`.

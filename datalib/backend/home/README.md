@@ -19,6 +19,10 @@ What it holds is kept like a directory:
   file in the library (`datalib:file/<path>`) or a handle, by its chip's link
   (`mailto:…`, `tel:…`).
 
+The app's ☆ over a tab is one more way to make a link: it puts one in
+the folder of *Home* called *Favorites*, making that folder the first
+time, and ★ removes it (`datalib/ui/src/views/favorites.ts`).
+
 A source stays in *Data*; putting it in a folder puts a link to it
 there. Removing a folder removes the folders and links in it, never what a
 link names. A link whose target is gone (a source removed from the

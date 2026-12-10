@@ -16,27 +16,34 @@ import {
   type Page,
 } from "@playwright/test";
 
-/// The search grid's rows, wherever it is on the page.
-// The containers layout: the tabs down the side, and the cards the
-// selected tab shows (every card in it, however deep). A tab shown once
-// stays mounted, hidden and marked ct-hidden-pane; its cards do not
-// count, nor does a card that is the hidden tab itself. (Not
-// `:visible`: a card that draws nothing is zero-high.)
-export const SHOWN_CARDS = ".ct-main .ct-card:not(.ct-hidden-pane, .ct-hidden-pane .ct-card)";
+// The browser (src/views/BrowserView.vue): tabs along the top, the
+// Library sidebar, and in the tab shown its list column, its view and the
+// pane beside the view. Only the tab shown is drawn, so its cards are
+// every card host under the page. (Not `:visible`: a card that draws
+// nothing is zero-high.)
+export const SHOWN_CARDS = ".br-page .shadow-card-host";
 export const shownCards = (page: Page) => page.locator(SHOWN_CARDS);
-export const tabLabels = (page: Page) => page.locator(".ct-tab .ct-tab-label");
-/// The tabs a new window has pinned, in order.
-export const PINNED = ["Dashboard", "Search", "Manage", "Contacts", "Library"];
+export const tabLabels = (page: Page) => page.locator(".br-tab .br-tab-title");
+/// The fixed entries above the Library tree, in order.
+export const SIDEBAR_ENTRIES = ["Dashboard", "Search", "Manage", "Contacts"];
+export const sidebarEntry = (page: Page, name: string) =>
+  page.locator("button.br-entry", { hasText: name });
 // The shown card whose source contains `source`.
 export const cardOf = (page: Page, source: string) =>
   page.locator(`${SHOWN_CARDS}[data-card-source*=${JSON.stringify(source)}]`);
-// A card's title, in the header it has inside a container outside a
-// solidified one.
-export const cardTitle = (card: Locator) => card.locator(".ct-card-title");
-// The shown tab's name. A card that fills its tab has no header; its
-// title names the tab.
-export const shownTabName = (page: Page) => page.locator(".ct-tab.is-selected .ct-tab-label");
+// What the tab shows, as the last of the crumbs over it names it.
+export const shownName = (page: Page) => page.locator(".br-crumbs .is-here");
+// The shown tab's name.
+export const shownTabName = (page: Page) => page.locator(".br-tab.is-on .br-tab-title");
+// The list column and the view of the tab shown, and the pane beside it.
+export const listColumn = (page: Page) => page.locator(".br-list");
+export const viewPane = (page: Page) => page.locator(".br-main .br-view-row > .br-view");
+export const besidePane = (page: Page) => page.locator(".br-beside");
+export const backButton = (page: Page) => page.getByRole("button", { name: "Back", exact: true });
+export const forwardButton = (page: Page) =>
+  page.getByRole("button", { name: "Forward", exact: true });
 
+/// The search grid's rows, wherever it is on the page.
 export const SEARCH_ROWS = ".grid-box .slick-row";
 
 /// The search grid on its default query, documents only. `/` opens on
@@ -350,7 +357,25 @@ export async function fillConfigEditor(page: Page, text: string) {
 /// `/data_sources` opens the sources card alone, which is what a person
 /// gets; a spec that reads or writes `config.toml` through the editor
 /// asks for both cards by their stack.
-export const MANAGE_WITH_CONFIG = "/sourcesView():1.6/configView()";
+export const MANAGE_WITH_CONFIG = "/sourcesView()/configView()";
+
+/// Both cards, with the sidebar hidden so the sources table keeps the
+/// width its row buttons need beside the editor.
+export async function gotoManageWithConfig(page: Page): Promise<void> {
+  await page.goto(MANAGE_WITH_CONFIG);
+  // Kept tabs are in place once the cards the address names are shown.
+  await expect(besidePane(page).locator(".m2-editor")).toBeVisible({ timeout: 15_000 });
+  await showSidebar(page, false);
+}
+
+/// Shows or hides the sidebar, which the window keeps as it was across a
+/// `goto` in the same test.
+export async function showSidebar(page: Page, shown: boolean): Promise<void> {
+  const toggle = page.getByRole("button", { name: /^Show or hide the sidebar/ });
+  const now = (await toggle.getAttribute("aria-pressed")) === "true";
+  if (now !== shown) await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", String(shown));
+}
 
 /// How long a save of the config may take to answer. The server checks
 /// every step's params before it writes, running each step's program
@@ -482,13 +507,14 @@ export async function pickRowMenu(
   row: Locator,
   entry: string | RegExp,
   effect: Locator,
+  modifiers: ("Alt" | "ControlOrMeta")[] = [],
 ): Promise<void> {
   await expect(
     async () => {
       if (await effect.isVisible()) return;
       await page.keyboard.press("Escape");
       const option = await rowMenuEntry(page, row, entry).open();
-      await option.click({ timeout: 2_000 });
+      await option.click({ timeout: 2_000, modifiers });
       await expect(effect).toBeVisible({ timeout: 2_000 });
     },
     `${String(entry)} never took`,

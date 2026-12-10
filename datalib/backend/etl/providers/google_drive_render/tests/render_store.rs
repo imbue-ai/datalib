@@ -1,4 +1,5 @@
-//! A Doc written into a real raw store the way the download writes it,
+//! A Doc and a Sheet written into a real raw store the way the download
+//! writes them,
 //! then read back and rendered: the store reads (JSONB payloads, the
 //! gzipped native JSON in the CAS, the image parts) are what the unit
 //! tests cannot reach.
@@ -12,7 +13,7 @@ use datalib_etl_google_drive::ingest::schema_raw::{
 };
 use datalib_etl_google_drive::ingest::shape::gzip;
 use datalib_etl_google_drive::ingest::RawDb;
-use datalib_etl_google_drive_render::render::{render_doc, DocInput};
+use datalib_etl_google_drive_render::render::{render_file, FileInput};
 use datalib_etl_google_drive_render::{ids, store, tree};
 use datalib_etl_render::inputs::{Inputs, RawRange};
 use datalib_etl_render::section::join;
@@ -21,6 +22,7 @@ use std::collections::HashMap;
 
 const DOC: &str = "1PicardLogSupplemental";
 const SHEET: &str = "1LaForgeDutyRoster";
+const DECK: &str = "1RikerAwayTeamBriefing";
 const IMAGE_POINTER: &str = "/tabs/0/documentTab/inlineObjects/kix.enterprise/\
     inlineObjectProperties/embeddedObject/imageProperties/contentUri";
 /// The smallest PNG: its signature and an empty IHDR are enough for the
@@ -129,16 +131,33 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
                    "quotedFileContent": {"mimeType": "text/html", "value": "reached Farpoint"}}),
         )],
     );
+    let sheet_native = json!({"spreadsheetId": SHEET, "sheets": [{"data": [{"rowData": [
+        {"values": [{"formattedValue": "Shift"}, {"formattedValue": "Officer"}]},
+        {"values": [{"formattedValue": "Alpha"}, {"formattedValue": "La Forge"}]},
+    ]}]}]});
     let sheet = capture(
         SHEET,
-        "application/vnd.google-apps.spreadsheet",
+        store::SHEET_MIME,
+        vec![Part {
+            name: native_part(SHEET),
+            body: put(
+                gzip(sheet_native.to_string().as_bytes()).unwrap(),
+                "application/gzip",
+            )
+            .await,
+        }],
+        Vec::new(),
+    );
+    let deck = capture(
+        DECK,
+        "application/vnd.google-apps.presentation",
         Vec::new(),
         Vec::new(),
     );
     let mut tx = db.pool().begin().await.unwrap();
     store_captures(
         &mut tx,
-        &[&doc, &sheet],
+        &[&doc, &sheet, &deck],
         &datalib_time::IsoOffsetTimestamp::now_local(),
     )
     .await
@@ -167,28 +186,53 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         .unwrap()
         .expect("committed");
     let listing = store::load(&db, RawRange::cold()).await.unwrap();
-    // The Sheet renders nothing, and one problem row says so.
-    let row = listing.not_docs_row("drive", 1).unwrap();
+    // The deck renders nothing, and one problem row says so.
+    let row = listing.unrendered_row("drive", 1).unwrap();
     assert_eq!(row.scope_key, "unrendered_files:all");
     assert_eq!(
         row.sample,
-        "Not Google Docs, so not searchable: 1 spreadsheet"
+        "Not Google Docs or Sheets, so not searchable: 1 presentation"
     );
-    assert_eq!(listing.docs, vec![DOC], "a Sheet does not render");
-    assert_eq!(listing.others, vec![SHEET]);
+    assert_eq!(listing.documents, vec![SHEET, DOC], "a Sheet renders");
+    assert_eq!(listing.others, vec![DECK]);
     let account = store::account(&db)
         .await
         .unwrap()
         .expect("the owner marked me");
     assert_eq!(account.handle.as_str(), "email:picard@enterprise.test");
     assert_eq!(account.name.as_deref(), Some("Jean-Luc Picard"));
-    let page = store::load_page(&db, &listing.docs).await.unwrap();
+    let page = store::load_page(&db, &listing.documents).await.unwrap();
+    let sheet_capture = &page.captures[SHEET];
+    let sheet_native = store::native(&db, SHEET, sheet_capture)
+        .await
+        .unwrap()
+        .unwrap();
+    let sheet_md = render_file(
+        "drive",
+        &FileInput {
+            file_id: SHEET,
+            entry: &page.entries[SHEET],
+            capture: sheet_capture,
+            native: Ok(&sheet_native),
+            blob_step: "drive/ingest",
+            comments: &[],
+            places: &listing.places,
+        },
+        &Inputs::default(),
+    )
+    .unwrap();
+    assert_eq!(sheet_md.rows[0].kind.as_str(), "Google Sheet");
+    let sheet_text = join(&sheet_md.sections);
+    assert!(
+        sheet_text.contains("| Shift | Officer |\n| --- | --- |\n| Alpha | La Forge |\n"),
+        "{sheet_text}"
+    );
     let capture = &page.captures[DOC];
     let native = store::native(&db, DOC, capture).await.unwrap().unwrap();
     let inputs = Inputs::default();
-    let md = render_doc(
+    let md = render_file(
         "drive",
-        &DocInput {
+        &FileInput {
             file_id: DOC,
             entry: &page.entries[DOC],
             capture,
@@ -207,7 +251,7 @@ async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
         "a Doc holds no folder: {:?}",
         md.rows
     );
-    let listed = listing.places.containers("drive", &listing.rendered_docs);
+    let listed = listing.places.containers("drive", &listing.all_documents);
     let mut places: Vec<(&str, Option<&str>)> = listed
         .iter()
         .map(|n| (n.kind.as_str(), n.name.as_deref()))
@@ -310,9 +354,9 @@ fn a_doc_whose_text_is_lost_renders_with_the_loss_on_it() {
     let doc = capture(DOC, store::DOC_MIME, Vec::new(), Vec::new());
     let entry: Value = serde_json::from_str(&doc.file.row.id_and_payload.payload).unwrap();
     let lost = Problem::field("native", Reason::BlobMissing, "the blob store has lost it");
-    let md = render_doc(
+    let md = render_file(
         "drive",
-        &DocInput {
+        &FileInput {
             file_id: DOC,
             entry: &entry,
             capture: &store::Capture {
@@ -352,9 +396,9 @@ fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
         "replies": [{"id": "r1", "author": {"displayName": "Data"}, "content": "Stable.",
                      "createdTime": "2364-03-01T10:00:00.000Z"}],
     });
-    let md = render_doc(
+    let md = render_file(
         "drive",
-        &DocInput {
+        &FileInput {
             file_id: DOC,
             entry: &entry,
             capture: &store::Capture {
@@ -514,10 +558,10 @@ async fn a_narrowed_run_reads_only_the_changed_docs_rows() {
         stale: Some(&none),
     };
     let listing = store::load(&db, warm).await.unwrap();
-    let page = store::load_page(&db, &listing.docs).await.unwrap();
+    let page = store::load_page(&db, &listing.documents).await.unwrap();
     let ran = recording.take();
     db.close().await;
-    assert_eq!(listing.docs, vec!["0Log3"]);
+    assert_eq!(listing.documents, vec!["0Log3"]);
     assert_eq!(page.comments["0Log3"].len(), 1);
     let payloads_read = |table: &str| -> u64 {
         ran.iter()
@@ -544,14 +588,14 @@ async fn a_doc_a_page_renders_what_one_page_does() {
         .unwrap()
         .expect("committed");
     let listing = store::load(&db, RawRange::cold()).await.unwrap();
-    assert_eq!(listing.docs, vec!["0Log0", "0Log1", "0Log2"]);
-    let render = |page: &store::DocPage, file: &str| {
+    assert_eq!(listing.documents, vec!["0Log0", "0Log1", "0Log2"]);
+    let render = |page: &store::FilePage, file: &str| {
         let capture = &page.captures[file];
         format!(
             "{:?}",
-            render_doc(
+            render_file(
                 "drive",
-                &DocInput {
+                &FileInput {
                     file_id: file,
                     entry: &page.entries[file],
                     capture,
@@ -569,8 +613,8 @@ async fn a_doc_a_page_renders_what_one_page_does() {
             .unwrap()
         )
     };
-    let whole = store::load_page(&db, &listing.docs).await.unwrap();
-    for file in &listing.docs {
+    let whole = store::load_page(&db, &listing.documents).await.unwrap();
+    for file in &listing.documents {
         let alone = store::load_page(&db, std::slice::from_ref(file))
             .await
             .unwrap();

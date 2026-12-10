@@ -123,8 +123,8 @@ export function useDashboard(
     }
   }
 
-  function open(...cardSources: string[]) {
-    ctx.host.openCards(...cardSources);
+  function open(cardSource: string) {
+    ctx.host.open(cardSource);
   }
 
   function addSource() {

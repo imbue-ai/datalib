@@ -32,7 +32,7 @@ import {
   stampsBefore,
   statusOf,
   syncAllButton,
-  MANAGE_WITH_CONFIG,
+  gotoManageWithConfig,
   SAVE_ANSWERED,
 } from "./grid-helpers";
 
@@ -85,7 +85,7 @@ async function resolveDataRoot(request: APIRequestContext): Promise<string> {
 }
 
 async function openManager(page: Page) {
-  await page.goto(MANAGE_WITH_CONFIG);
+  await gotoManageWithConfig(page);
   await expect(syncAllButton(page)).toBeVisible();
 }
 
