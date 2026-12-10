@@ -136,7 +136,7 @@ const KIND_ICON: Record<HandleKind, string> = {
   signal_aci: "signal",
   facebook: "facebook",
   linkedin: "linkedin",
-  google: "google_drive",
+  google: "google",
   github: "github",
   gitlab: "gitlab",
   notion: "notion",
