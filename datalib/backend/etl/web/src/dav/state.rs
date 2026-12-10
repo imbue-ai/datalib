@@ -1,8 +1,8 @@
 //! What a DAV collection lists, kept in the provider's raw store so it
 //! outlives a run (docs/dev/data_architecture_ingestion.md, "What is left to fetch").
 //!
-//! - `dav_resources`: one row per object a listing named as present,
-//!   with the etag it was listed at. Its `_bookkeeping` sidecar's
+//! - `listed_dav_resources`: one row per object a listing named as present,
+//!   its `version` the etag it was listed at. Its `_bookkeeping` sidecar's
 //!   `held_version` is the etag the stored object satisfies, written in
 //!   the transaction that stored it (`crate::owed::hold`). What is owed
 //!   is the difference, asked each time and never stored, so an object a
@@ -11,7 +11,7 @@
 //!   row, an `ics_objects` row), keyed by the object's UID; this table is
 //!   keyed by href because the listing knows nothing else.
 //! - `dav_unconfirmed`: while a whole listing is under way, the hrefs it
-//!   has not named yet. Filled from `dav_resources` when the listing
+//!   has not named yet. Filled from `listed_dav_resources` when the listing
 //!   begins and emptied as pages name things; when the listing reaches
 //!   its end, in this run or a later one that carries on from the token
 //!   a cut-short run kept, what is left was deleted upstream.
@@ -25,17 +25,15 @@ use crate::owed::{self, Listed};
 use datalib_etl::doltlite_raw as dr;
 use datalib_sql::{sql, sql_id, Sql};
 
-pub const RESOURCES: &str = "dav_resources";
+pub const RESOURCES: &str = "listed_dav_resources";
 
-const RESOURCES_DDL: &str = "CREATE TABLE IF NOT EXISTS dav_resources (
-    id TEXT PRIMARY KEY,
-    collection TEXT NOT NULL,
-    href TEXT NOT NULL,
-    etag TEXT NULL
-)";
+const RESOURCES_DDL: &str = crate::listing_ddl!(
+    "listed_dav_resources",
+    "collection TEXT NOT NULL, href TEXT NOT NULL"
+);
 
 const RESOURCES_BY_COLLECTION_DDL: &str =
-    "CREATE INDEX IF NOT EXISTS dav_resources_by_collection ON dav_resources(collection)";
+    "CREATE INDEX IF NOT EXISTS listed_dav_resources_by_collection ON listed_dav_resources(collection)";
 
 const UNCONFIRMED_DDL: &str = "CREATE TABLE IF NOT EXISTS dav_unconfirmed (
     collection TEXT NOT NULL,
@@ -53,7 +51,7 @@ pub fn ddl() -> Vec<String> {
     ]
 }
 
-/// The `dav_resources` key of an object: its collection's id, then its
+/// The `listed_dav_resources` key of an object: its collection's id, then its
 /// href. Both may hold any character, so nothing parses this back; a
 /// caller that needs the href keeps it beside the key.
 pub fn resource_id(collection: &str, href: &str) -> String {
@@ -84,8 +82,8 @@ pub async fn list(
     for r in resources {
         sql!(
             "etl.web.dav.upsert_listed_resource",
-            "INSERT INTO dav_resources (id, collection, href, etag) VALUES (?, ?, ?, ?)
-             ON CONFLICT(id) DO UPDATE SET etag = excluded.etag"
+            "INSERT INTO listed_dav_resources (id, collection, href, version) VALUES (?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET version = excluded.version"
         )
         .query()
         .bind(resource_id(collection, &r.href))
@@ -103,7 +101,7 @@ pub async fn list(
 pub async fn resources(pool: &SqlitePool, collection: &str) -> Result<Vec<Resource>> {
     let rows: Vec<(String, Option<String>)> = sql!(
         "etl.web.dav.list_resources_of_collection",
-        "SELECT href, etag FROM dav_resources INDEXED BY dav_resources_by_collection \
+        "SELECT href, version FROM listed_dav_resources INDEXED BY listed_dav_resources_by_collection \
          WHERE collection = ? ORDER BY href"
     )
     .query_as()
@@ -149,7 +147,7 @@ pub async fn delete_object(
 pub async fn unlist(tx: &mut Transaction<'_, Sqlite>, collection: &str, href: &str) -> Result<()> {
     sql!(
         "etl.web.dav.delete_resource",
-        "DELETE FROM dav_resources WHERE id = ?"
+        "DELETE FROM listed_dav_resources WHERE id = ?"
     )
     .query()
     .bind(resource_id(collection, href))
@@ -169,18 +167,18 @@ pub async fn delete_collection(tx: &mut Transaction<'_, Sqlite>, collection: &st
             "etl.web.forget_collection.delete_problems",
             "DELETE FROM problems INDEXED BY problems_by_scope \
          WHERE scope_kind = ? AND scope_key IN \
-         (SELECT 'dav_resources:' || id FROM dav_resources \
-           INDEXED BY dav_resources_by_collection WHERE collection = ?)"
+         (SELECT 'listed_dav_resources:' || id FROM listed_dav_resources \
+           INDEXED BY listed_dav_resources_by_collection WHERE collection = ?)"
         ),
         sql!(
-            "etl.web.forget_collection.delete_dav_resources_bookkeeping",
-            "DELETE FROM dav_resources_bookkeeping WHERE id IN \
-         (SELECT id FROM dav_resources INDEXED BY dav_resources_by_collection \
+            "etl.web.forget_collection.delete_listed_dav_resources_bookkeeping",
+            "DELETE FROM listed_dav_resources_bookkeeping WHERE id IN \
+         (SELECT id FROM listed_dav_resources INDEXED BY listed_dav_resources_by_collection \
            WHERE collection = ?)"
         ),
         sql!(
-            "etl.web.forget_collection.delete_dav_resources",
-            "DELETE FROM dav_resources INDEXED BY dav_resources_by_collection \
+            "etl.web.forget_collection.delete_listed_dav_resources",
+            "DELETE FROM listed_dav_resources INDEXED BY listed_dav_resources_by_collection \
              WHERE collection = ?"
         ),
         sql!(
@@ -216,7 +214,7 @@ pub async fn begin_whole(tx: &mut Transaction<'_, Sqlite>, collection: &str) -> 
     sql!(
         "etl.web.dav.insert_unconfirmed_from_listed",
         "INSERT OR IGNORE INTO dav_unconfirmed (collection, href) \
-         SELECT collection, href FROM dav_resources INDEXED BY dav_resources_by_collection \
+         SELECT collection, href FROM listed_dav_resources INDEXED BY listed_dav_resources_by_collection \
          WHERE collection = ?"
     )
     .query()
@@ -233,7 +231,7 @@ pub async fn begin_whole(tx: &mut Transaction<'_, Sqlite>, collection: &str) -> 
 pub async fn stored(pool: &SqlitePool, ids: &[String]) -> Result<HashSet<String>> {
     let stored = sql!(
         "etl.web.dav.list_stored_resource_ids",
-        "SELECT id FROM dav_resources_bookkeeping \
+        "SELECT id FROM listed_dav_resources_bookkeeping \
          WHERE fetched_at_utc IS NOT NULL AND last_error IS NULL \
          AND id IN (SELECT value FROM json_each(?))"
     )
@@ -295,7 +293,16 @@ pub async fn finish_listing(
     Ok(gone)
 }
 
-/// A rung for a store from before `dav_resources`: every object `table`
+/// A rung that renames `dav_resources` to `listed_dav_resources`, and
+/// its `etag` to `version`, as every kept listing names them, then copies
+/// it into the declared order, `version` second.
+pub async fn rung_rename_listing(conn: &mut SqliteConnection) -> Result<()> {
+    dr::rename_record_table(&mut *conn, "dav_resources", RESOURCES).await?;
+    dr::rename_columns(&mut *conn, RESOURCES, &[("etag", "version")]).await?;
+    dr::copy_into_declared(conn, RESOURCES_DDL, RESOURCES).await
+}
+
+/// A rung for a store from before the DAV listing: every object `table`
 /// holds from a server (an href and an etag; a `.vcf` or `.ics` file's
 /// rows have no etag) is listed at that etag and held at it, with its
 /// attempts carried over, so nothing is fetched again. What the old
@@ -321,7 +328,7 @@ pub async fn adopt(
     Sql::dynamic(
         sql_id!("etl.web.dav.migrate_list_held_objects"),
         format!(
-            "INSERT OR IGNORE INTO dav_resources (id, collection, href, etag) \
+            "INSERT OR IGNORE INTO listed_dav_resources (id, collection, href, version) \
          SELECT {collection_col} || '#' || href, {collection_col}, href, etag FROM {table} \
          WHERE href IS NOT NULL AND etag IS NOT NULL"
         ),
@@ -333,7 +340,7 @@ pub async fn adopt(
     Sql::dynamic(
         sql_id!("etl.web.dav.migrate_hold_listed_objects"),
         format!(
-            "INSERT OR IGNORE INTO dav_resources_bookkeeping \
+            "INSERT OR IGNORE INTO listed_dav_resources_bookkeeping \
             (id, fetched_at_utc, attempt_count, last_attempt_at_utc, last_error, \
              volatile_payload, tz_offset, held_version) \
          SELECT t.{collection_col} || '#' || t.href, COALESCE(b.fetched_at_utc, ?), \
@@ -362,7 +369,7 @@ pub async fn adopt(
     }
     sql!(
         "etl.web.dav.migrate_list_unstored",
-        "INSERT OR IGNORE INTO dav_resources (id, collection, href, etag) \
+        "INSERT OR IGNORE INTO listed_dav_resources (id, collection, href, version) \
          SELECT collection || '#' || href, collection, href, NULL FROM dav_unstored"
     )
     .query()
@@ -371,7 +378,7 @@ pub async fn adopt(
     .context("list what could not be stored")?;
     sql!(
         "etl.web.dav.migrate_unstored_attempts",
-        "INSERT OR IGNORE INTO dav_resources_bookkeeping \
+        "INSERT OR IGNORE INTO listed_dav_resources_bookkeeping \
             (id, fetched_at_utc, attempt_count, last_attempt_at_utc, last_error, \
              volatile_payload, tz_offset, held_version) \
          SELECT collection || '#' || href, NULL, 1, ?, detail, NULL, ?, NULL FROM dav_unstored"
@@ -524,7 +531,10 @@ mod tests {
             .unwrap();
         assert_eq!(
             keys,
-            [format!("dav_resources:{}", resource_id("book", "/z"))]
+            [format!(
+                "listed_dav_resources:{}",
+                resource_id("book", "/z")
+            )]
         );
         pool.close().await;
     }

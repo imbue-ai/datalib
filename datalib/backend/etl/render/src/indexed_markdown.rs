@@ -3939,8 +3939,8 @@ mod tests {
             norm(datalib_schema::document_sizes::DDL[0].1),
             norm(
                 "CREATE TABLE IF NOT EXISTS document_sizes (
-                    document_uuid VARCHAR(96) NOT NULL,
-                    text_bytes BIGINT NOT NULL,
+                    document_uuid TEXT NOT NULL,
+                    text_bytes INTEGER NOT NULL,
                     PRIMARY KEY (document_uuid)
                 )"
             )

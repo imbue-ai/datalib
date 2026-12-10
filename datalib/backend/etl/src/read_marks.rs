@@ -23,7 +23,10 @@ pub const TABLE: &str = "read_marks";
 /// one of the two is set. `muted` says whether the person muted the item,
 /// NULL where the source has not said.
 #[derive(Debug, Clone, PartialEq, Eq, RawTable)]
-#[raw_table(table = "read_marks")]
+#[raw_table(
+    table = "read_marks",
+    check = "(read_through IS NULL) <> (read IS NULL)"
+)]
 pub struct ReadMarkRow {
     /// What the mark is on, in the source's own key space.
     pub id: String,

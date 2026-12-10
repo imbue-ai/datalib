@@ -1,0 +1,1052 @@
+# Volume III: Derbyshire, the elopement, and the end, July 1812 to
+# January 1813. The fields of each kind are listed in README.md.
+
+[[beat]]
+kind = "email"
+at = 1812-07-06T10:00:00+00:00
+from = "mrs_gardiner"
+to = ["elizabeth"]
+subject = "Our tour: not the Lakes, I am afraid"
+labels = ["Family"]
+body = """My dear Lizzy,
+
+I am sorry to say your uncle's business will not let him go till a fortnight
+later in July, and he must be in London again within a month. That is too
+short a time to go so far and see so much as we had planned. We must give up
+the Lakes, and go no farther northwards than Derbyshire.
+
+There is enough to be seen there to occupy the chief of our three weeks; and
+I have a particular wish to see Lambton again, where I spent so many years of
+my youth. Chatsworth, Dovedale, Matlock, the Peak: you shall not be
+disappointed.
+
+Your affectionate aunt,
+M. Gardiner"""
+
+[[beat]]
+kind = "email"
+at = 1812-07-06T13:40:00+00:00
+from = "elizabeth"
+to = ["mrs_gardiner"]
+subject = "Re: Our tour: not the Lakes, I am afraid"
+labels = ["Family"]
+body = """Dearest aunt,
+
+Derbyshire, then, and gladly. I could not see the word Derbyshire without
+thinking of Pemberley and its owner. "But surely," said I, "I may enter his
+county with impunity, and rob it of a few petrified spars without his
+perceiving me." I shall be ready the moment you come.
+
+Lizzy"""
+
+[[beat]]
+kind = "walk"
+at = 1812-07-28T10:30:00+00:00
+name = "Dovedale, the stepping stones"
+type = "hiking"
+km = 9.2
+minutes = 176
+avg_hr = 112
+max_hr = 138
+place = "dovedale"
+description = """Up the dale past Thorpe Cloud to the stepping stones and on to the
+rocks my aunt calls the Twelve Apostles. My uncle fished. What are men to rocks
+and mountains?"""
+spot = "Below Thorpe Cloud, Dovedale"
+lat = 53.0571
+lon = -1.7741
+
+[[beat]]
+kind = "photo"
+at = 1812-07-28T12:15:00+00:00
+image = "dovedale"
+title = "Dovedale"
+caption = "My uncle on the stepping stones, my aunt refusing to follow him across."
+place = "dovedale"
+people = ["elizabeth", "mr_gardiner", "mrs_gardiner"]
+album = "Derbyshire"
+favorite = true
+spot = "The stepping stones, Dovedale"
+lat = 53.0597
+lon = -1.779
+
+[[beat]]
+kind = "email"
+id = "jane-express-1"
+at = 1812-08-03T09:30:00+00:00
+from = "jane"
+to = ["elizabeth"]
+subject = "Something has occurred of a most unexpected and serious nature"
+thread = "Lydia"
+labels = ["Family"]
+body = """Dearest Lizzy,
+
+Since writing the above, dearest Lizzy, something has occurred of a most
+unexpected and serious nature; but I am afraid of alarming you; be assured
+that we are all well. What I have to say relates to poor Lydia. An express
+came at twelve last night, just as we were all gone to bed, from Colonel
+Forster, to inform us that she was gone off to Scotland with one of his
+officers; to own the truth, with Wickham!
+
+Imagine our surprise. To Kitty, however, it does not seem so wholly
+unexpected. I am very, very sorry. So imprudent a match on both sides! But I
+am willing to hope the best, and that his character has been misunderstood.
+Thoughtless and indiscreet I can easily believe him, but this step (and let
+us rejoice over it) marks nothing bad at heart. His choice is disinterested
+at least, for he must know my father can give her nothing.
+
+Our poor mother is sadly grieved. My father bears it better. How thankful am
+I that we never let them know what has been said against him; we must forget
+it ourselves.
+
+Your ever loving Jane"""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-08-03T10:05:00+00:00
+chapter = 47
+chat = "longbourn"
+from = "mrs_bennet"
+text = """Lydia!!! My poor dear child!!! If I had been able to carry my point of
+going to Brighton, with all my family, this would not have happened. Why did
+the Forsters ever let her go out of their sight?? I am frightened out of my
+wits, and have such tremblings, such flutterings, all over me, such spasms in
+my side and pains in my head, and such beatings at heart, that I can get no
+rest by night nor by day."""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-08-04T20:00:00+00:00
+chat = "longbourn"
+from = "mrs_bennet"
+text = """And now here's Mr. Bennet gone away to London, and I know he will fight
+Wickham, wherever he meets him, and then he will be killed, and what is to
+become of us all? The Collinses will turn us out before he is cold in his
+grave 😭😭😭"""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-08-03T10:30:00+00:00
+chapter = 47
+chat = "longbourn"
+from = "mary"
+text = """This is a most unfortunate affair, and will probably be much talked of.
+But we must stem the tide of malice, and pour into the wounded bosoms of each
+other the balm of sisterly consolation."""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-08-03T10:31:00+00:00
+chapter = 47
+chat = "longbourn"
+from = "kitty"
+text = "I knew. I knew for weeks. She made me promise 😢"
+
+[[beat]]
+kind = "email"
+id = "jane-express-2"
+chapter = 46
+at = 1812-08-04T07:00:00+00:00
+from = "jane"
+to = ["elizabeth"]
+subject = "Re: Something has occurred of a most unexpected and serious nature"
+thread = "Lydia"
+labels = ["Family"]
+body = """By this time, my dearest sister, you have received my hurried letter; I
+wish this may be more intelligible, but though not confined for time, my head
+is so bewildered that I cannot answer for being coherent.
+
+Dearest Lizzy, I hardly know what I would write, but I have bad news for you,
+and it cannot be delayed. Imprudent as a marriage between Mr. Wickham and our
+poor Lydia would be, we are now anxious to be assured it has taken place, for
+there is but too much reason to fear they are not gone to Scotland. Colonel
+Forster came yesterday. He traced them easily to Clapham, but no farther; for
+on entering that place, they removed into a hackney coach. All that is known
+after this is, that they were seen to continue the London road.
+
+My father is going to London with Colonel Forster instantly, to try to
+discover her. Circumstances are such that I cannot help earnestly begging you
+all to come here as soon as possible. I know my dear uncle and aunt so well,
+that I am not afraid of requesting it.
+
+Jane"""
+
+[[beat]]
+kind = "event"
+at = 1812-08-04T11:00:00+00:00
+end = 1812-08-04T15:00:00+00:00
+title = "Pemberley: see the house (the family are away)"
+place = "pemberley"
+organizer = "mrs_gardiner"
+attendees = ["elizabeth", "mrs_gardiner", "mr_gardiner"]
+notes = "The chambermaid at the inn says the family are not come down for the summer."
+
+[[beat]]
+kind = "photo"
+at = 1812-08-04T11:20:00+00:00
+image = "pemberley_view"
+title = "Pemberley, from the top of the rise"
+caption = """I have never seen a place for which nature had done more, or where
+natural beauty had been so little counteracted by an awkward taste. And of
+this place, I thought, I might have been mistress!"""
+place = "pemberley"
+album = "Derbyshire"
+favorite = true
+spot = "The top of the rise, Pemberley woods"
+lat = 53.2338
+lon = -1.6204
+
+[[beat]]
+kind = "photo"
+at = 1812-08-04T12:05:00+00:00
+image = "pemberley_portrait"
+title = "The picture gallery"
+caption = """Mrs. Reynolds, the housekeeper: "He is the best landlord, and the best
+master, that ever lived. I have never had a cross word from him in my life,
+and I have known him ever since he was four years old." The portrait has the
+smile I remember he sometimes wore when he looked at me."""
+place = "pemberley"
+people = ["darcy", "mrs_reynolds"]
+album = "Derbyshire"
+
+[[beat]]
+kind = "photo"
+at = 1812-08-04T12:48:00+00:00
+image = "pemberley_meeting"
+title = "By the stables"
+caption = """He came round the corner, twenty yards off, and stopped. Our eyes met.
+He asked after my family, twice, and civilly. He asked to be introduced to my
+uncle and aunt, who he must have thought were people of fashion, and then
+talked to my uncle of fishing. I could not have been more astonished."""
+place = "pemberley"
+people = ["darcy", "elizabeth", "mr_gardiner", "mrs_gardiner"]
+album = "Derbyshire"
+spot = "The stables, Pemberley"
+lat = 53.2283
+lon = -1.6097
+
+[[beat]]
+kind = "walk"
+at = 1812-08-04T12:40:00+00:00
+name = "Pemberley park, round the water"
+type = "walking"
+km = 4.1
+minutes = 82
+avg_hr = 101
+max_hr = 148
+place = "pemberley"
+description = """Round the lake and back by the woods, slowly, because my aunt was
+tired, and because he walked with us. Highest heart rate of the summer, and
+not on a hill."""
+spot = "The water, Pemberley"
+lat = 53.2247
+lon = -1.6139
+
+[[beat]]
+kind = "imessage"
+at = 1812-08-04T21:50:00+00:00
+chat = "jane"
+from = "elizabeth"
+text = """Jane, I am at Lambton and I have been to Pemberley, and HE WAS THERE,
+come a day early, and he was civil. To my uncle! He asked whether he might
+introduce his sister to me. He wishes his sister to know me. I have not had
+a letter from you in two days; is all well?"""
+
+[[beat]]
+kind = "photo"
+at = 1812-08-06T11:30:00+00:00
+image = "georgiana_piano"
+title = "Miss Darcy at her new pianoforte"
+caption = """Not proud at all, as Mr. Wickham told me; only exceedingly shy. Miss
+Bingley asked whether the militia had been removed from Meryton, meaning to
+wound me with Mr. Wickham's name. It wounded Georgiana instead, and I
+answered lightly for her sake. He looked at me."""
+place = "pemberley"
+people = ["georgiana", "elizabeth"]
+album = "Derbyshire"
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-08-07T09:40:00+00:00
+chat = "charlotte"
+from = "elizabeth"
+text = """Charlotte, everything came at once this morning when the signal came back:
+Jane's emails, both of them, and three days of the family group. Lydia has
+gone off with Mr. Wickham, and they are not married. Mr. Darcy walked
+in as I was reading, and I told him. I could not help it. He walked up and
+down the room with his brow contracted. I am sure I shall never see him
+again. We leave Lambton within the hour."""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-08-07T09:52:00+00:00
+chat = "charlotte"
+from = "charlotte"
+text = """Oh, Eliza. I am so very sorry. Mr. Collins will write to your father.
+I will try to stop him, but you know I cannot. Go home to Jane."""
+
+[[beat]]
+kind = "imessage"
+at = 1812-08-07T09:44:00+00:00
+chat = "jane"
+from = "elizabeth"
+text = "Have them both. Coming home now, with my uncle and aunt. Hold on, dearest."
+
+[[beat]]
+kind = "imessage"
+at = 1812-08-07T09:45:00+00:00
+chat = "jane"
+from = "jane"
+text = "Thank God. Hurry 💛"
+
+[[beat]]
+kind = "day"
+at = 1812-08-07T23:59:00+00:00
+steps = 2810
+resting_hr = 74
+max_hr = 126
+stress = 84
+
+[[beat]]
+kind = "email"
+at = 1812-08-17T11:00:00+00:00
+from = "collins"
+to = ["mr_bennet"]
+cc = ["elizabeth"]
+subject = "Your present distress"
+thread = "Lydia"
+body = """My dear Sir,
+
+I feel myself called upon, by our relationship, and my situation in life, to
+condole with you on the grievous affliction you are now suffering under. Be
+assured, my dear Sir, that Mrs. Collins and myself sincerely sympathise with
+you and all your respectable family. The death of your daughter would have
+been a blessing in comparison of this.
+
+Let me advise you, then, my dear Sir, to console yourself as much as possible,
+to throw off your unworthy child from your affection for ever, and leave her
+to reap the fruits of her own heinous offence.
+
+I am, dear sir, &c., &c.
+
+W. Collins"""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-08-18T20:00:00+00:00
+chat = "longbourn"
+from = "mr_bennet"
+text = """Home. Say nothing of that. Who should suffer but myself? It has been my
+own doing, and I ought to feel it. Lizzy, I bear you no ill-will for being
+justified in your advice to me last May. No, let me once in my life feel how
+much I have been to blame. I am not afraid of being overpowered by the
+impression. It will pass away soon enough."""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-08-18T20:06:00+00:00
+chat = "longbourn"
+from = "kitty"
+text = "If I should ever go to Brighton, I would behave better than Lydia."
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-08-18T20:09:00+00:00
+chat = "longbourn"
+from = "mr_bennet"
+text = """You go to Brighton. I would not trust you so near it as Eastbourne for
+fifty pounds! No, Kitty, I have at last learnt to be cautious, and you will
+feel the effects of it. No officer is ever to enter into my house again, nor
+even to pass through the village."""
+
+[[beat]]
+kind = "email"
+id = "gardiner-terms"
+at = 1812-08-20T09:00:00+00:00
+from = "mr_gardiner"
+to = ["mr_bennet"]
+cc = ["elizabeth"]
+subject = "I have seen them both"
+thread = "Lydia"
+labels = ["Family"]
+body = """My dear Brother,
+
+At last I am able to send you some tidings of my niece, and such as, upon the
+whole, I hope it will give you satisfaction. I have seen them both. They are
+not married, nor can I find there was any intention of being so; but if you
+are willing to perform the engagements which I have ventured to make on your
+side, I hope it will not be long before they are.
+
+All that is required of you is, to assure to your daughter, by settlement,
+her equal share of the five thousand pounds secured among your children after
+the decease of yourself and my sister; and, moreover, to enter into an
+engagement of allowing her, during your life, one hundred pounds per annum.
+
+Send back your answer as fast as you can, and be careful to write explicitly.
+She comes to us to-day. I shall write again as soon as anything more is
+determined on.
+
+Yours, &c.,
+Edw. Gardiner"""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-08-20T10:30:00+00:00
+chat = "longbourn"
+from = "mrs_bennet"
+text = """My dear, dear Lydia!! This is delightful indeed! She will be married! I
+shall see her again! She will be married at sixteen! My good, kind brother!
+I knew how it would be. I knew he would manage everything 💐💐💐 And the
+wedding clothes!! I will write to my sister Gardiner about them directly."""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-08-20T10:41:00+00:00
+chat = "longbourn"
+from = "mr_bennet"
+text = """There is nothing else to be done. But it must be done soon. And they
+must marry! Yet he is such a man! Wickham's a fool if he takes her with a
+farthing less than ten thousand pounds. I wonder how your uncle has done it."""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-08-31T14:00:00+00:00
+chat = "longbourn"
+from = "lydia"
+text = "MRS. WICKHAM 💍💍💍 married at St. Clement's this morning!!! we come to you tomorrow!! Jane I take your place now and you must go lower, because I am a married woman 😘"
+
+[[beat]]
+kind = "photo"
+at = 1812-09-01T15:10:00+00:00
+image = "lydia_married"
+title = "Mr. and Mrs. Wickham"
+caption = """Lydia was Lydia still; untamed, unabashed, wild, noisy, and fearless.
+She took off her glove so that her ring could be seen. He smiled, and his
+manners were so pleasing that I could almost have believed them."""
+place = "longbourn"
+people = ["lydia", "wickham", "mrs_bennet"]
+album = "Hertfordshire"
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-09-03T16:12:00+00:00
+chat = "longbourn"
+from = "lydia"
+text = """Lizzy you never asked about my wedding!! My uncle was called away just as
+we were going, and I was so frightened, because if he did not come, who was
+to give me away? But luckily he came back again in ten minutes' time. Well,
+and so it did not signify, because Mr. Darcy might have done as well."""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-09-03T16:13:00+00:00
+chat = "longbourn"
+from = "elizabeth"
+text = "Mr. Darcy?!"
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-09-03T16:14:00+00:00
+chat = "longbourn"
+from = "lydia"
+text = """Oh, yes! he was to come there with Wickham, you know. But gracious me! I
+quite forgot! I ought not to have said a word about it. I promised them so
+faithfully! What will Wickham say? It was to be such a secret!! 🙊🙊 do not
+ask me Lizzy because I shall not tell"""
+
+[[beat]]
+kind = "email"
+at = 1812-09-03T17:00:00+00:00
+from = "elizabeth"
+to = ["mrs_gardiner"]
+subject = "One question"
+thread = "Mr. Darcy at the wedding"
+body = """My dear aunt,
+
+Lydia has let slip that Mr. Darcy was at her wedding. You may readily
+comprehend what my curiosity must be to know how a person unconnected with any
+of us, and (comparatively speaking) a stranger to our family, should have been
+amongst you at such a time. Pray write instantly, and let me understand it,
+unless it is, for very cogent reasons, to remain in the secrecy which Lydia
+seems to think necessary; and then I must endeavour to be satisfied with
+ignorance.
+
+Not that I shall, though.
+
+Lizzy"""
+
+[[beat]]
+kind = "email"
+id = "aunt-gardiner-reveals"
+at = 1812-09-06T08:30:00+00:00
+from = "mrs_gardiner"
+to = ["elizabeth"]
+subject = "Re: One question"
+thread = "Mr. Darcy at the wedding"
+labels = ["Starred", "Family"]
+body = """My dear niece,
+
+I have just received your letter, and shall devote this whole morning to
+answering it. I must confess myself surprised by your application; I did not
+expect it from you.
+
+On the very day of my coming home from Longbourn, your uncle had a most
+unexpected visitor. Mr. Darcy called, and was shut up with him several hours.
+He came to tell Mr. Gardiner that he had found out where your sister and
+Mr. Wickham were, and that he had seen and talked with them both. He generously
+imputed the whole to his mistaken pride, and confessed that he had before
+thought it beneath him to lay his private actions open to the world. He called
+it, therefore, his duty to step forward.
+
+Lydia would not leave Wickham. She cared for none of her friends; and she was
+sure they should be married some time or other, and it did not much signify
+when. Wickham's debts are to be paid, amounting, I believe, to considerably
+more than a thousand pounds, another thousand in addition to her own settled
+upon her, and his commission purchased. Nothing was to be done that he did
+not do himself; though I am sure your uncle would most readily have settled
+the whole. They battled it together for a long time. Your uncle was forced to
+yield, and instead of being allowed to be of use to his niece, was forced to
+put up with only having the probable credit of it.
+
+Will you be very angry with me, my dear Lizzy, if I take this opportunity of
+saying (what I was never bold enough to say before) how much I like him? His
+behaviour to us has, in every respect, been as pleasing as when we were in
+Derbyshire. He wants nothing but a little more liveliness, and that, if he
+marry prudently, his wife may teach him.
+
+But I must write no more. The children have been wanting me this half hour.
+
+Yours, very sincerely,
+M. Gardiner"""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-09-09T18:30:00+00:00
+chat = "wickham"
+from = "wickham"
+text = """I am afraid I interrupted your solitary ramble, my dear sister? I
+understand from Mrs. Gardiner that you have actually seen Pemberley. I almost
+envy you the pleasure. And you saw the old housekeeper, I suppose? Poor
+Reynolds, she was always very fond of me. But of course she did not mention
+my name to you."""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-09-09T18:36:00+00:00
+chat = "wickham"
+from = "elizabeth"
+text = "Yes, she did."
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-09-09T18:44:00+00:00
+chat = "wickham"
+from = "wickham"
+text = "And what did she say?"
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-09-09T18:51:00+00:00
+chat = "wickham"
+from = "elizabeth"
+text = """That you were gone into the army, and she was afraid had not turned out
+well. Come, Mr. Wickham, we are brother and sister, you know. Do not let us
+quarrel about the past. In future, I hope we shall be always of one mind 🙂"""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-09-10T08:00:00+00:00
+chat = "longbourn"
+from = "mrs_bennet"
+text = "Oh! my dear Lydia, when shall we meet again? Write to me very often, my dear 😭"
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-09-10T08:02:00+00:00
+chat = "longbourn"
+from = "lydia"
+text = "As often as I can. But you know married women have never much time for writing. My sisters may write to ME, they will have nothing else to do 😘 off to Newcastle!!!"
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-09-10T09:15:00+00:00
+chat = "longbourn"
+from = "mr_bennet"
+text = """He is as fine a fellow as ever I saw. He simpers, and smirks, and makes
+love to us all. I am prodigiously proud of him. I defy even Sir William Lucas
+himself to produce a more valuable son-in-law."""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-09-15T11:20:00+00:00
+chat = "longbourn"
+from = "mrs_bennet"
+text = """Mr. Bingley is coming down!!! Mrs. Nicholls is gone to Meryton to order
+in some meat on Wednesday, and she has got three couple of ducks just fit to
+be killed. Well, so much the better. Not that I care about it, though. He is
+nothing to us, you know, and I am sure I never want to see him again 💐"""
+
+[[beat]]
+kind = "imessage"
+at = 1812-09-15T11:40:00+00:00
+chat = "jane"
+from = "jane"
+text = """Lizzy, do not look at me like that across the table. I assure you that
+the news does not affect me either with pleasure or pain. I am only glad that
+he comes alone; because we shall see the less of him."""
+
+[[beat]]
+kind = "imessage"
+at = 1812-09-15T11:41:00+00:00
+chat = "jane"
+from = "elizabeth"
+text = "Of course, dearest. Entirely indifferent. Both of us. 🙂"
+
+[[beat]]
+kind = "imessage"
+at = 1812-09-28T22:30:00+00:00
+chat = "jane"
+from = "jane"
+text = """Lizzy. 'Tis too much! By far too much. I do not deserve it. Oh! why is
+not everybody as happy? He asked me tonight, in the drawing room, when
+everybody else had gone. He did not know I was in town in the spring! Come
+up, come up now."""
+
+[[beat]]
+kind = "imessage"
+at = 1812-09-28T22:31:00+00:00
+chat = "jane"
+from = "elizabeth"
+text = "I KNEW IT. I am already on the stairs 💛💛💛"
+
+[[beat]]
+kind = "photo"
+at = 1812-09-28T21:50:00+00:00
+image = "jane_engaged"
+title = "Jane and Mr. Bingley"
+caption = "Kitty and I came back into the drawing room and found them standing together over the hearth, as if engaged in earnest conversation. Which they were."
+place = "longbourn"
+people = ["bingley", "jane"]
+album = "Hertfordshire"
+favorite = true
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-09-28T22:45:00+00:00
+chat = "longbourn"
+from = "mrs_bennet"
+text = """Oh! my dear, dear Jane, I am so happy! I am sure I shan't get a wink of
+sleep all night. I knew how it would be. I always said it must be so, at last.
+I was sure you could not be so beautiful for nothing! Four or five thousand a
+year, and very likely more 💐💐💐💐"""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-09-28T22:52:00+00:00
+chat = "longbourn"
+from = "mr_bennet"
+text = """Jane, I congratulate you. You will be a very happy woman. You are each of
+you so complying, that nothing will ever be resolved on; so easy, that every
+servant will cheat you; and so generous, that you will always exceed your
+income."""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-10-07T09:10:00+00:00
+chat = "charlotte"
+from = "charlotte"
+text = """Eliza, be warned. Lady Catherine set off for Hertfordshire at six this
+morning. She has heard a report that you are to be married to Mr. Darcy. I
+did not tell her it was nonsense, because I am not sure that it is."""
+
+[[beat]]
+kind = "photo"
+at = 1812-10-07T14:20:00+00:00
+image = "lady_catherine_visit"
+title = "Lady Catherine, in the little wilderness"
+caption = """"Are the shades of Pemberley to be thus polluted?" Kitty took this
+from the window of the breakfast room, which I think was very brave of her."""
+place = "longbourn"
+people = ["lady_catherine", "elizabeth"]
+album = "Hertfordshire"
+spot = "The little wilderness, Longbourn"
+lat = 51.8016
+lon = -0.1263
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-10-07T16:00:00+00:00
+chat = "charlotte"
+from = "elizabeth"
+text = """She came. She demanded I promise never to enter into an engagement with
+him. I told her I am only resolved to act in that manner, which will, in my
+own opinion, constitute my happiness, without reference to her, or to any
+person so wholly unconnected with me. She said she was most seriously
+displeased. I sent no compliments to her daughter."""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-10-07T16:08:00+00:00
+chat = "charlotte"
+from = "charlotte"
+text = "Eliza. You did not promise. 👀"
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-10-07T16:10:00+00:00
+chat = "charlotte"
+from = "elizabeth"
+text = "I did not promise."
+
+[[beat]]
+kind = "email"
+at = 1812-10-09T10:15:00+00:00
+from = "mr_bennet"
+to = ["elizabeth"]
+subject = "Fw: Your present distress, again"
+labels = ["Family"]
+body = """Lizzy, come and laugh with me. I have had a letter from Mr. Collins.
+
+> Your daughter Elizabeth, it is presumed, will not long bear the name of
+> Bennet, and the chosen partner of her fate may be reasonably looked up to
+> as one of the most illustrious personages in this land. Young Mr. Darcy!
+> His aunt, Lady Catherine de Bourgh, does not look on the match with a
+> friendly eye.
+
+Mr. Darcy, who never looks at any woman but to see a blemish, and who probably
+never looked at you in his life! It is admirable! For what do we live, but to
+make sport for our neighbours, and laugh at them in our turn?
+
+You look as if you did not enjoy it. You are not going to be missish, I hope,
+and pretend to be affronted at an idle report.
+
+Papa"""
+
+[[beat]]
+kind = "walk"
+at = 1812-10-14T10:30:00+00:00
+name = "Towards Lucas Lodge, then the long way round"
+type = "walking"
+km = 8.6
+minutes = 158
+avg_hr = 108
+max_hr = 151
+place = "longbourn"
+description = """Kitty went in to see Maria; we went on. I thanked him for Lydia. He
+said "If you will thank me, let it be for yourself alone." Then: "You are too
+generous to trifle with me. If your feelings are still what they were last
+April, tell me so at once. My affections and wishes are unchanged; but one
+word from you will silence me on this subject for ever." We walked on without
+knowing in what direction. There was too much to be thought, and felt, and
+said, for attention to any other objects."""
+
+[[beat]]
+kind = "photo"
+at = 1812-10-14T11:40:00+00:00
+image = "second_proposal_walk"
+title = "The lane, on the way back"
+caption = "Unchanged."
+place = "longbourn"
+people = ["elizabeth", "darcy"]
+album = "Hertfordshire"
+favorite = true
+spot = "The lane towards Lucas Lodge"
+lat = 51.8041
+lon = -0.1148
+
+[[beat]]
+kind = "imessage"
+at = 1812-10-14T22:10:00+00:00
+chat = "jane"
+from = "elizabeth"
+text = "Jane. I am engaged to Mr. Darcy."
+
+[[beat]]
+kind = "imessage"
+at = 1812-10-14T22:11:00+00:00
+chat = "jane"
+from = "jane"
+text = "You are joking, Lizzy. This cannot be! Engaged to Mr. Darcy! No, no, you shall not deceive me. I know it to be impossible."
+
+[[beat]]
+kind = "imessage"
+at = 1812-10-14T22:13:00+00:00
+chat = "jane"
+from = "elizabeth"
+text = "This is a wretched beginning indeed! My sole dependence was on you. I speak nothing but the truth. He still loves me, and we are engaged."
+
+[[beat]]
+kind = "imessage"
+at = 1812-10-14T22:15:00+00:00
+chat = "jane"
+from = "jane"
+text = "Oh, Lizzy! do anything rather than marry without affection. Will you tell me how long you have loved him?"
+
+[[beat]]
+kind = "imessage"
+at = 1812-10-14T22:19:00+00:00
+chat = "jane"
+from = "elizabeth"
+text = """It has been coming on so gradually, that I hardly know when it began.
+But I believe I must date it from my first seeing his beautiful grounds at
+Pemberley. 😇"""
+
+[[beat]]
+kind = "day"
+at = 1812-10-14T23:59:00+00:00
+steps = 14320
+resting_hr = 64
+max_hr = 151
+stress = 18
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-10-15T21:30:00+00:00
+chat = "longbourn"
+from = "mrs_bennet"
+text = """Good gracious! Lord bless me! only think! dear me! Mr. Darcy! Who would
+have thought it! And is it really true? Oh! my sweetest Lizzy! how rich and
+how great you will be! What pin-money, what jewels, what carriages you will
+have! Jane's is nothing to it, nothing at all. A house in town! Everything that
+is charming! Three daughters married! Ten thousand a year! Oh, Lord! What will
+become of me. I shall go distracted 💐💐💐💐💐💐"""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-10-15T21:41:00+00:00
+chat = "longbourn"
+from = "mr_bennet"
+text = """I have given him my consent. He is the kind of man, indeed, to whom I
+should never dare refuse anything, which he condescended to ask. Lizzy has
+told me about Lydia. So much the better: it will save me a world of trouble
+and economy. These violent young lovers carry everything their own way. If
+any young men come for Mary or Kitty, send them in, for I am quite at
+leisure."""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-10-15T21:43:00+00:00
+chat = "longbourn"
+from = "kitty"
+text = "PAPA 😳"
+
+[[beat]]
+kind = "email"
+at = 1812-10-16T09:00:00+00:00
+from = "mr_bennet"
+to = ["collins"]
+cc = ["elizabeth"]
+subject = "Congratulations, once more"
+labels = ["Family"]
+body = """Dear Sir,
+
+I must trouble you once more for congratulations. Elizabeth will soon be the
+wife of Mr. Darcy. Console Lady Catherine as well as you can. But, if I were
+you, I would stand by the nephew. He has more to give.
+
+Yours sincerely, &c."""
+
+[[beat]]
+kind = "email"
+at = 1812-10-16T11:00:00+00:00
+from = "elizabeth"
+to = ["mrs_gardiner"]
+subject = "The happiest creature in the world"
+labels = ["Family"]
+body = """My dear aunt,
+
+I would have thanked you before, as I ought to have done, for your long, kind,
+satisfactory detail of particulars; but, to say the truth, I was too cross to
+write. You supposed more than really existed. But now suppose as much as you
+choose; give a loose rein to your fancy, indulge your imagination in every
+possible flight which the subject will afford, and unless you believe me
+actually married, you cannot greatly err.
+
+I am the happiest creature in the world. Perhaps other people have said so
+before, but not one with such justice. I am happier even than Jane; she only
+smiles, I laugh. Mr. Darcy sends you all the love in the world that he can
+spare from me. You are all to come to Pemberley at Christmas.
+
+Yours, &c."""
+
+[[beat]]
+kind = "email"
+at = 1812-10-19T20:00:00+00:00
+from = "elizabeth"
+to = ["darcy"]
+subject = "A question"
+thread = "A question"
+body = """How could you begin? I can comprehend your going on charmingly, when you
+had once made a beginning; but what could set you off in the first place?
+
+Now be sincere; did you admire me for my impertinence?
+
+E."""
+
+[[beat]]
+kind = "email"
+id = "darcy-in-the-middle"
+at = 1812-10-19T21:30:00+00:00
+from = "darcy"
+to = ["elizabeth"]
+subject = "Re: A question"
+thread = "A question"
+labels = ["Starred"]
+body = """I cannot fix on the hour, or the spot, or the look, or the words, which
+laid the foundation. It is too long ago. I was in the middle before I knew
+that I had begun.
+
+For the liveliness of your mind, I did.
+
+F.D."""
+
+[[beat]]
+kind = "email"
+at = 1812-10-19T21:48:00+00:00
+from = "elizabeth"
+to = ["darcy"]
+subject = "Re: A question"
+thread = "A question"
+body = """You may as well call it impertinence at once. It was very little less.
+The fact is, that you were sick of civility, of deference, of officious
+attention. You were disgusted with the women who were always speaking, and
+looking, and thinking for your approbation alone. I roused, and interested
+you, because I was so unlike them.
+
+There, I have saved you the trouble of accounting for it.
+
+E."""
+
+[[beat]]
+kind = "event"
+at = 1812-12-10T11:00:00+00:00
+end = 1812-12-10T13:00:00+00:00
+title = "Our wedding, and Jane's"
+place = "longbourn_church"
+organizer = "elizabeth"
+attendees = ["elizabeth", "darcy", "jane", "bingley", "mr_bennet", "mrs_bennet", "mary", "kitty", "mr_gardiner", "mrs_gardiner", "georgiana", "charlotte"]
+notes = "Happy for all her maternal feelings was the day on which Mrs. Bennet got rid of her two most deserving daughters."
+
+[[beat]]
+kind = "photo"
+at = 1812-12-10T12:40:00+00:00
+image = "double_wedding"
+title = "Two weddings"
+caption = "Mrs. Darcy and Mrs. Bingley, on the church steps at Longbourn, in the cold."
+place = "longbourn_church"
+people = ["jane", "bingley", "elizabeth", "darcy"]
+album = "Hertfordshire"
+favorite = true
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-12-10T15:00:00+00:00
+chat = "longbourn"
+from = "mrs_bennet"
+text = "TWO DAUGHTERS MARRIED IN ONE MORNING 💐💐💐💐💐💐💐💐 Lady Lucas may say what she likes"
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-12-10T15:20:00+00:00
+chat = "longbourn"
+from = "mr_bennet"
+text = "I shall miss Lizzy exceedingly. I shall be at Pemberley, I suspect, especially when I am least expected."
+
+[[beat]]
+kind = "email"
+at = 1812-12-28T10:00:00+00:00
+from = "lydia"
+to = ["elizabeth"]
+subject = "I wish you joy"
+body = """My dear Lizzy,
+
+I wish you joy. If you love Mr. Darcy half as well as I do my dear Wickham,
+you must be very happy. It is a great comfort to have you so rich, and when
+you have nothing else to do, I hope you will think of us. I am sure Wickham
+would like a place at court very much, and I do not think we shall have quite
+money enough to live upon without some help. Any place would do, of about
+three or four hundred a year; but however, do not speak to Mr. Darcy about it,
+if you had rather not.
+
+Yours, &c. 😘"""
+
+[[beat]]
+kind = "walk"
+at = 1813-01-20T11:00:00+00:00
+name = "Pemberley, round the water, with F."
+type = "walking"
+km = 4.3
+minutes = 71
+avg_hr = 92
+max_hr = 106
+place = "pemberley"
+description = """The same path as in August, the other way round, in a hard frost. The
+Gardiners come next week; Georgiana says she has never heard anyone talk to
+her brother as I do."""
+spot = "The water, Pemberley"
+lat = 53.2247
+lon = -1.6139
+
+[[beat]]
+kind = "imessage"
+at = 1813-01-27T20:30:00+00:00
+chat = "jane"
+from = "jane"
+text = """Lizzy, Charles says that Netherfield is too near Mama and to our Meryton
+relations, even for his easy temper and my affectionate heart. He is looking
+at an estate in a neighbouring county to Derbyshire. Within thirty miles of
+you! Do not tell Mama yet."""
+
+[[beat]]
+kind = "imessage"
+at = 1813-01-27T20:34:00+00:00
+chat = "jane"
+from = "elizabeth"
+text = "Within thirty miles! I will not tell a soul. Come soon, dearest. 💛"
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-08-01T23:41:00+00:00
+chat = "longbourn"
+from = "lydia"
+share = "brighton"
+live_to = "clapham"
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-08-04T21:20:00+00:00
+chat = "longbourn"
+from = "mr_bennet"
+share = "gracechurch"
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-08-04T21:22:00+00:00
+chat = "longbourn"
+from = "mr_bennet"
+text = """At your uncle's. Colonel Forster and I go to Epsom and Clapham tomorrow to ask at the inns
+where they changed horses. I will write when there is anything to say."""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-08-03T20:05:00+00:00
+chat = "charlotte"
+from = "elizabeth"
+share = "lambton"
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-08-03T20:06:00+00:00
+chat = "charlotte"
+from = "elizabeth"
+text = """Here, with my aunt and uncle, at the inn at Lambton, five miles from
+Pemberley. The family are away. We go to see the house tomorrow. I have
+decided this is perfectly safe. The signal at Lambton is dreadful: messages
+come a day late, if they come at all, so do not worry if I am silent."""
+
+[[beat]]
+kind = "whatsapp"
+at = 1812-08-31T10:40:00+00:00
+chat = "longbourn"
+from = "lydia"
+share = "st_clements"

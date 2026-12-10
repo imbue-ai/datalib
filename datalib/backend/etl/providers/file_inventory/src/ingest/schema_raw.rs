@@ -10,6 +10,7 @@
 //! `identity_uuid` and `entries` on a file).
 
 use datalib_etl::bulk::BulkUpsertable;
+use datalib_etl::doltlite_raw::{self as dr, Migration};
 use sqlx::query::Query;
 use sqlx::sqlite::SqliteArguments;
 use sqlx::Sqlite;
@@ -20,6 +21,19 @@ use sqlx::Sqlite;
 // diff cheap. A secondary index on a TEXT-keyed table re-stores the
 // full path per row (see `STORAGE_NOTES.md` §2).
 
+/// The raw store's migration ladder (etl/README.md §"The migration
+/// ladder").
+pub const LADDER: &[Migration] = &[Migration {
+    version: 1,
+    name: "files.size and dirs.size are size_bytes",
+    apply: |conn| {
+        Box::pin(async move {
+            dr::rename_columns(conn, "files", &[("size", "size_bytes")]).await?;
+            dr::rename_columns(conn, "dirs", &[("size", "size_bytes")]).await
+        })
+    },
+}];
+
 // files
 
 /// `files` — one row per file or symlink visible to the indexer
@@ -27,7 +41,7 @@ use sqlx::Sqlite;
 pub const FILES_DDL: &str = "CREATE TABLE IF NOT EXISTS files (
     id              TEXT PRIMARY KEY,
     kind            TEXT NOT NULL,
-    size            INTEGER NOT NULL,
+    size_bytes      INTEGER NOT NULL,
     blake3          BLOB NOT NULL,
     symlink_target  TEXT NULL
 )";
@@ -37,7 +51,7 @@ pub const FILES_DDL: &str = "CREATE TABLE IF NOT EXISTS files (
 pub struct FileRow {
     pub id: String,
     pub kind: FileKind,
-    pub size: i64,
+    pub size_bytes: i64,
     /// Raw 32-byte blake3 digest of the file's content — or, for a
     /// symlink, of its target path string. See [`super::hash::Blake3`].
     pub blake3: super::hash::Blake3,
@@ -64,7 +78,8 @@ impl FileKind {
 
 impl BulkUpsertable for FileRow {
     const TABLE: &'static str = "files";
-    const TYPED_COLUMNS: &'static [&'static str] = &["kind", "size", "blake3", "symlink_target"];
+    const TYPED_COLUMNS: &'static [&'static str] =
+        &["kind", "size_bytes", "blake3", "symlink_target"];
     const PAYLOAD_COLUMN: Option<&'static str> = None;
     fn id(&self) -> &str {
         &self.id
@@ -75,7 +90,7 @@ impl BulkUpsertable for FileRow {
     ) -> Query<'q, Sqlite, SqliteArguments> {
         q.bind(&self.id)
             .bind(self.kind.as_str())
-            .bind(self.size)
+            .bind(self.size_bytes)
             .bind(&self.blake3[..])
             .bind(self.symlink_target.as_deref())
     }
@@ -84,12 +99,12 @@ impl BulkUpsertable for FileRow {
 // dirs
 
 /// `dirs` — one row per directory, the scan root included (its `id`
-/// is the empty string). `size` and `entries` are rolled up over the
+/// is the empty string). `size_bytes` and `entries` are rolled up over the
 /// whole subtree; `blake3` is the tree-hash, so it changes whenever
 /// anything below the directory does and survives a move intact.
 pub const DIRS_DDL: &str = "CREATE TABLE IF NOT EXISTS dirs (
     id              TEXT PRIMARY KEY,
-    size            INTEGER NOT NULL,
+    size_bytes      INTEGER NOT NULL,
     entries         INTEGER NOT NULL,
     blake3          BLOB NOT NULL,
     identity_uuid   TEXT NULL
@@ -101,7 +116,7 @@ pub struct DirRow {
     pub id: String,
     /// Total content bytes of every file and symlink beneath this
     /// directory, recursively.
-    pub size: i64,
+    pub size_bytes: i64,
     /// Files, symlinks and directories beneath this directory,
     /// recursively — the directory itself not counted.
     pub entries: i64,
@@ -114,7 +129,8 @@ pub struct DirRow {
 
 impl BulkUpsertable for DirRow {
     const TABLE: &'static str = "dirs";
-    const TYPED_COLUMNS: &'static [&'static str] = &["size", "entries", "blake3", "identity_uuid"];
+    const TYPED_COLUMNS: &'static [&'static str] =
+        &["size_bytes", "entries", "blake3", "identity_uuid"];
     const PAYLOAD_COLUMN: Option<&'static str> = None;
     fn id(&self) -> &str {
         &self.id
@@ -124,7 +140,7 @@ impl BulkUpsertable for DirRow {
         q: Query<'q, Sqlite, SqliteArguments>,
     ) -> Query<'q, Sqlite, SqliteArguments> {
         q.bind(&self.id)
-            .bind(self.size)
+            .bind(self.size_bytes)
             .bind(self.entries)
             .bind(&self.blake3[..])
             .bind(self.identity_uuid.as_deref())

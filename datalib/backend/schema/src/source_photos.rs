@@ -9,12 +9,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(table = "source_photos", primary_key = "document_uuid, photo_uuid")]
 pub struct SourcePhotoRow {
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub document_uuid: String,
     /// `NormalizedPhoto::uuid`: the photo's grid row.
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub photo_uuid: String,
-    #[col(sql = "VARCHAR(128)")]
+    #[col(sql = "TEXT")]
     pub source_id: String,
     /// The whole `NormalizedPhoto`, as JSON, so the type can grow without
     /// a column per field.

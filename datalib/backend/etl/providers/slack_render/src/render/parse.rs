@@ -53,14 +53,14 @@ const CONVERSATIONS_SQL: Sql = sql!(
 
 const THREAD_KEY: KeyColumn = KeyColumn {
     table: "messages",
-    column: "thread_root_uuid",
+    column: "thread_key",
     index: "messages_by_thread",
 };
 
 /// Result of the dolt_diff scan.
 #[derive(Debug, Clone, Default)]
 pub struct ScanResult {
-    /// `Some(set)` → render only threads whose `thread_root_uuid` is
+    /// `Some(set)` → render only threads whose `thread_key` is
     /// in `set`: the ones the driver found stale through their declared
     /// inputs, plus the ones the diff named. `None` → render everything.
     pub render: Option<HashSet<String>>,
@@ -75,7 +75,7 @@ pub struct ScanResult {
 /// belonging to this thread plus the attachment bytes they reference.
 #[derive(Debug, Clone)]
 pub struct SlackThreadRenderUnit {
-    /// The raw store's `thread_root_uuid`: `{team}#{channel}#{thread_ts}`,
+    /// The raw store's `thread_key`: `{team}#{channel}#{thread_ts}`,
     /// the render unit key. The thread's entity id is minted from its parts.
     pub thread_key: String,
     pub messages: Vec<Message>,
@@ -216,7 +216,7 @@ impl SlackStore {
         let team_id = self.shared.team_id();
         let mut by_thread: BTreeMap<String, (Vec<Message>, Inputs)> = BTreeMap::new();
         for m in messages {
-            let (msgs, inputs) = by_thread.entry(m.thread_root_uuid.clone()).or_default();
+            let (msgs, inputs) = by_thread.entry(m.thread_key.clone()).or_default();
             let id = m.id.clone();
             inputs.read("messages", &id);
             let msg = loaded_to_message(m, team_id);
@@ -357,17 +357,17 @@ async fn open_async(db_path: &Path, range: RawRange<'_>) -> Result<Option<SlackS
 
 /// Threads with a message or an attachment edge that changed.
 const CHANGED_MESSAGES_SQL: &str = "
-    SELECT coalesce(to_thread_root_uuid, from_thread_root_uuid) AS thread_root_uuid
+    SELECT coalesce(to_thread_key, from_thread_key) AS thread_key
       FROM dolt_diff_messages
      WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
     UNION
-    SELECT m.thread_root_uuid
+    SELECT m.thread_key
       FROM dolt_diff_slack_attachments d
       JOIN messages m ON m.id = coalesce(d.to_owner_id, d.from_owner_id)
      WHERE d.from_ref = ?1 AND d.to_ref = ?2 AND d.diff_type != 'unchanged'";
 
 /// Phase 1: union over the per-table dolt_diff vtabs to project
-/// touched `thread_root_uuid`s — what a new or changed message or
+/// touched `thread_key`s — what a new or changed message or
 /// attachment row maps to — and then the threads a moved read mark
 /// crosses. A workspace, user or channel change reaches a thread through
 /// the inputs it declared, so none of them fans out.
@@ -377,8 +377,8 @@ async fn scan_diff(
     pin: &datalib_etl::pin::Pin,
 ) -> Result<ScanResult> {
     let render_unit_query = format!(
-        "SELECT DISTINCT thread_root_uuid FROM ({CHANGED_MESSAGES_SQL}) \
-         WHERE thread_root_uuid IS NOT NULL"
+        "SELECT DISTINCT thread_key FROM ({CHANGED_MESSAGES_SQL}) \
+         WHERE thread_key IS NOT NULL"
     );
     let mut scan = datalib_etl::doltlite_raw::scan_render_units(
         pool,
@@ -434,8 +434,8 @@ async fn threads_a_moved_mark_crossed(
         let seconds = |micros: i64| micros as f64 / 1e6;
         let roots: Vec<(String, String)> = sql!(
             "slack_render.list_roots_a_mark_crossed",
-            "SELECT thread_root_uuid, ts FROM messages \
-             WHERE channel_id = ? AND is_thread_root = 1 AND CAST(ts AS REAL) >= ? \
+            "SELECT thread_key, ts FROM messages \
+             WHERE channel_id = ? AND is_top_level = 1 AND CAST(ts AS REAL) >= ? \
                AND (? IS NULL OR CAST(ts AS REAL) <= ?)"
         )
         .query_as()
@@ -454,8 +454,8 @@ async fn threads_a_moved_mark_crossed(
     if !threads.is_empty() {
         let held: Vec<String> = sql!(
             "slack_render.list_threads_whose_mark_moved",
-            "SELECT DISTINCT thread_root_uuid FROM messages \
-             WHERE thread_root_uuid IN (SELECT value FROM json_each(?))"
+            "SELECT DISTINCT thread_key FROM messages \
+             WHERE thread_key IN (SELECT value FROM json_each(?))"
         )
         .query_scalar()
         .bind(serde_json::to_string(&threads)?)
@@ -662,7 +662,7 @@ async fn load_channels(pool: &SqlitePool) -> Result<BTreeMap<String, Channel>> {
     Ok(out)
 }
 
-/// Internal loaded-message shape carrying the thread_root_uuid column
+/// Internal loaded-message shape carrying the thread_key column
 /// (which `LoadedMessage` doesn't surface).
 struct LoadedMessageWithThread {
     id: String,
@@ -670,16 +670,16 @@ struct LoadedMessageWithThread {
     channel_id: String,
     ts: String,
     thread_ts: Option<String>,
-    is_thread_root: bool,
+    is_top_level: bool,
     user_id: Option<String>,
     payload: Value,
-    thread_root_uuid: String,
+    thread_key: String,
 }
 
 async fn thread_count(pool: &SqlitePool) -> Result<usize> {
     let row = sql!(
         "slack_render.count_threads",
-        "SELECT COUNT(DISTINCT thread_root_uuid) FROM messages WHERE payload IS NOT NULL"
+        "SELECT COUNT(DISTINCT thread_key) FROM messages WHERE payload IS NOT NULL"
     )
     .query_scalar::<i64>()
     .fetch_one(pool)
@@ -699,12 +699,12 @@ async fn load_messages_for_threads(
     }
     let rows = sql!(
         "slack_render.load_messages_of_threads",
-        "SELECT id, team_id, channel_id, ts, thread_ts, is_thread_root, user_id,
-                json(payload) AS payload, thread_root_uuid
+        "SELECT id, team_id, channel_id, ts, thread_ts, is_top_level, user_id,
+                json(payload) AS payload, thread_key
            FROM messages INDEXED BY messages_by_thread
           WHERE payload IS NOT NULL
-            AND thread_root_uuid IN (SELECT value FROM json_each(?))
-          ORDER BY thread_root_uuid, ts"
+            AND thread_key IN (SELECT value FROM json_each(?))
+          ORDER BY thread_key, ts"
     )
     .query()
     .bind(serde_json::to_string(keys)?)
@@ -732,17 +732,17 @@ fn rows_to_loaded(
             unparsed.push(Unparsed::new("messages", &id, &payload_str));
             continue;
         };
-        let is_root_int: Option<i64> = r.try_get("is_thread_root").unwrap_or(None);
+        let is_root_int: Option<i64> = r.try_get("is_top_level").unwrap_or(None);
         out.push(LoadedMessageWithThread {
             id: r.try_get("id").unwrap_or_default(),
             team_id: r.try_get("team_id").unwrap_or_default(),
             channel_id: r.try_get("channel_id").unwrap_or_default(),
             ts: r.try_get("ts").unwrap_or_default(),
             thread_ts: r.try_get::<Option<String>, _>("thread_ts").unwrap_or(None),
-            is_thread_root: is_root_int.unwrap_or(0) != 0,
+            is_top_level: is_root_int.unwrap_or(0) != 0,
             user_id: r.try_get::<Option<String>, _>("user_id").unwrap_or(None),
             payload,
-            thread_root_uuid: r.try_get("thread_root_uuid").unwrap_or_default(),
+            thread_key: r.try_get("thread_key").unwrap_or_default(),
         });
     }
     out
@@ -762,7 +762,7 @@ fn loaded_to_message(m: LoadedMessageWithThread, default_team_id: &str) -> Messa
         ts: m.ts,
         thread_ts: m.thread_ts,
         effective_thread_ts: effective,
-        is_thread_root: m.is_thread_root,
+        is_top_level: m.is_top_level,
         user_id: m.user_id,
         raw_json: m.payload,
     }
@@ -838,7 +838,7 @@ mod narrowing_tests {
         test_sql!(
             "WITH RECURSIVE s(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM s WHERE value < ?1)
              INSERT INTO messages (id, payload, team_id, channel_id, ts, thread_ts,
-                                   thread_root_uuid, is_thread_root)
+                                   thread_key, is_top_level)
              SELECT 'T1#C10#' || value || '.0', json_object('ts', value || '.0'), 'T1', 'C10',
                     value || '.0', value || '.0', 'T1#C10#' || value || '.0', 1
                FROM s"

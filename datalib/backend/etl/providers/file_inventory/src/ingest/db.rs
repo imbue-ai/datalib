@@ -12,7 +12,7 @@ use sqlx::Row;
 use datalib_etl::bulk::{bulk_upsert_entity_in_tx, bulk_upsert_first_seen_in_tx};
 use datalib_etl::doltlite_raw as dr;
 
-use super::schema_raw::{full_ddl, DirRow, FileRow, ScanMetaRow};
+use super::schema_raw::{full_ddl, DirRow, FileRow, ScanMetaRow, LADDER};
 use datalib_sql::{sql, sql_id, Sql};
 
 #[derive(Clone, Debug, RawStoreHandle)]
@@ -35,7 +35,7 @@ impl RawDb {
     pub async fn open(db_path: &Path) -> Result<Self> {
         let owned = full_ddl();
         let slices: Vec<&str> = owned.iter().map(String::as_str).collect();
-        let pool = dr::open(db_path, &slices).await?;
+        let pool = dr::open_migrating(db_path, &slices, LADDER).await?;
         Ok(Self { pool })
     }
 

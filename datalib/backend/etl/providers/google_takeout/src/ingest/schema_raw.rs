@@ -55,7 +55,7 @@ pub fn ns_id(recipe: &str) -> String {
 #[wire_payload_row(table = "maps_reviews")]
 pub struct MapsReviewRow {
     pub id_and_payload: WirePayload,
-    pub when_ts: Option<String>,
+    pub occurred_at: Option<String>,
 }
 
 /// `maps_saved_places` — one row per "saved place" (starred, wantgo,
@@ -65,7 +65,7 @@ pub struct MapsReviewRow {
 #[wire_payload_row(table = "maps_saved_places")]
 pub struct MapsSavedPlaceRow {
     pub id_and_payload: WirePayload,
-    pub when_ts: Option<String>,
+    pub occurred_at: Option<String>,
 }
 
 /// `maps_photos` — one row per photo the user uploaded to a place. Its
@@ -74,7 +74,7 @@ pub struct MapsSavedPlaceRow {
 #[wire_payload_row(table = "maps_photos")]
 pub struct MapsPhotoRow {
     pub id_and_payload: WirePayload,
-    pub when_ts: Option<String>,
+    pub occurred_at: Option<String>,
 }
 
 /// `maps_photo_files` — per-provider CAS edge for a Maps photo's media.
@@ -109,14 +109,14 @@ impl MapsPhotoFileRow {
 #[wire_payload_row(table = "youtube_watch_history")]
 pub struct YoutubeWatchRow {
     pub id_and_payload: WirePayload,
-    pub when_ts: Option<String>,
+    pub occurred_at: Option<String>,
     pub video_id: Option<String>,
     pub channel_id: Option<String>,
 }
 
 /// `youtube_subscriptions` — one row per channel the user subscribes
 /// to. PK is the upstream `Channel Id` (`UC…`). Not event-shaped; no
-/// `when_ts`.
+/// `occurred_at`.
 #[derive(Debug, Clone, WirePayloadRow)]
 #[wire_payload_row(table = "youtube_subscriptions")]
 pub struct YoutubeSubscriptionRow {
@@ -153,7 +153,7 @@ pub struct MyMapsPlacemarkRow {
 pub struct PlayBooksAnnotationRow {
     pub id_and_payload: WirePayload,
     pub file: String,
-    pub when_ts: Option<String>,
+    pub occurred_at: Option<String>,
 }
 
 // ── Google Chat ─────────────────────────────────────────────────────
@@ -185,7 +185,7 @@ pub struct ChatMessageRow {
     pub id_and_payload: WirePayload,
     pub group_id: String,
     pub sender_email: Option<String>,
-    pub when_ts: Option<String>,
+    pub occurred_at: Option<String>,
 }
 
 /// `chat_attachments` — per-provider CAS edge for attachments
@@ -223,7 +223,7 @@ impl ChatAttachmentRow {
 #[wire_payload_row(table = "gemini_activity")]
 pub struct GeminiActivityRow {
     pub id_and_payload: WirePayload,
-    pub when_ts: Option<String>,
+    pub occurred_at: Option<String>,
 }
 
 /// `gemini_attachments` — per-provider CAS edge for files Gemini
@@ -348,7 +348,43 @@ pub const LADDER: &[Migration] = &[
                photo's media by its file",
         apply: |conn| Box::pin(files_keyed(conn)),
     },
+    Migration {
+        version: 7,
+        name: "a record's own time is occurred_at, and a Maps photo's is RFC 9557",
+        apply: |conn| Box::pin(occurred_at(conn)),
+    },
 ];
+
+/// Rung 7. The tables that kept a record's time as `when_ts`.
+const KEPT_WHEN_TS: [&str; 8] = [
+    "chat_messages",
+    "gemini_activity",
+    "maps_photos",
+    "maps_reviews",
+    "maps_saved_places",
+    "play_books_annotations",
+    "voice_messages",
+    "youtube_watch_history",
+];
+
+/// Rung 7. A Maps photo's Unix seconds become the text
+/// `maps_photos::unix_seconds_as_rfc9557` writes; anything else is kept.
+const MAPS_PHOTO_TIMES: [dr::Statement; 1] = [dr::Statement {
+    what: "writing each Maps photo's Unix time as RFC 9557",
+    sql: "UPDATE maps_photos \
+          SET occurred_at = strftime('%Y-%m-%dT%H:%M:%SZ', CAST(occurred_at AS INTEGER), 'unixepoch') \
+          WHERE occurred_at <> '' AND occurred_at NOT GLOB '*[^0-9]*'",
+}];
+
+async fn occurred_at(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
+    for table in KEPT_WHEN_TS {
+        dr::rename_columns(conn, table, &[("when_ts", "occurred_at")]).await?;
+    }
+    if dr::table_exists(&mut *conn, "maps_photos").await? {
+        dr::run_statements(conn, &MAPS_PHOTO_TIMES).await?;
+    }
+    Ok(())
+}
 
 async fn files_keyed(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
     attachments_keyed_by_owner(conn).await?;

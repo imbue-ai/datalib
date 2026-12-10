@@ -355,7 +355,7 @@ anything: it was not held, so it is owed, and the next run fetches it.
 | what failed | its row | what clears it |
 |---|---|---|
 | a page object, in roots mode | `pages:<id>` | the page fetching; it is owed until held at the stamp `listed_pages` holds. For a root the tree places as a database, the next roots run |
-| a page's comments listing | `page_comments:<id>` | the listing fetching whole |
+| a page's comments listing | `page_comments_listings:<id>` | the listing fetching whole |
 | comments the credential may not read (403: an integration without the read-comments capability) | one `listing:comments`, a warning; comments are not asked for again that run, and no page is marked failed | a run that reads comments, or has none to read |
 | a page's body | `page_markdown:<id>` | the body fetching |
 | a follow-up for a hole | `page_markdown:<id>`; the body is owed, not stored short | the body fetching whole; a hole the tree places as a database is linked, not followed |
@@ -422,14 +422,14 @@ one as the end of a listing would silently truncate.
 |---|---|---|
 | `pages` | the page object: properties, parent, `in_trash`, timestamps | its `last_edited_time` |
 | `page_markdown` | the body, slots not signatures | the page's `last_edited_time` it was read for |
-| `page_comments` | one id-only row per page whose comments were listed | the page's `last_edited_time` it was read for |
+| `page_comments_listings` | one id-only row per page whose comments were listed | the page's `last_edited_time` it was read for |
 | `comments` | one row per comment, with `page_id` and `discussion_id` | — (written with its page's listing) |
 | `comment_anchors` | the text a block-anchored comment hangs off | read once |
 | `users` | display names: from a people property, `GET /v1/users/{id}`, or a comment's name for its author | read once |
 | `account` | one row, the bot's user id: `GET /v1/users/me` as the last run heard it | every run |
 | `notion_attachments` | CAS edge, `name` = the slot, written with the body | its bytes, once |
 | `tree` | each page, database and block a page sits under: kind, title, parent; in roots mode each page under a root and what sits above it (§"What a roots run keeps") | read once; a page's with the page, a database's again when search lists it |
-| `listed_pages` | roots mode only: each page under a root, or held, at the `last_edited_time` the walk down or the search listed it at | — |
+| `listed_pages` | roots mode only: each page under a root, or held, its `version` the `last_edited_time` the walk down or the search listed it at | — |
 | `coverage` | the stretch of edit times the search has read, scope `search` (`roots` in roots mode) | — |
 
 The render links each upload by its key,
@@ -439,7 +439,7 @@ and renders nothing again; the key resolves once it lands.
 
 `page_markdown` is its own table so `dolt_diff_page_markdown` means
 exactly "the body changed", separate from "a property changed".
-`page_comments` is its own row so that a page being written again does
+`page_comments_listings` is its own row so that a page being written again does
 not clear a listing that failed. The ladder (`schema_raw::LADDER`)
 carries a store from before any of this over: rung 1 moves the body
 stamp a column held into the sidecar, holds every page's comments

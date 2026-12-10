@@ -22,24 +22,24 @@ pub const BY_RENDER_UNIT_INDEX: &str = "CREATE INDEX IF NOT EXISTS node_renders_
 #[portable_table(table = "node_renders", primary_key = "uuid")]
 pub struct RenderedNodeRow {
     /// The node's uuid, and its `datalib_nodes` row's.
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub uuid: String,
     /// `"<index>.<render>"`. NULL on a uuid an earlier build's table named,
     /// carried so the next render's sweep finds it, until that render
     /// writes the node again.
-    #[col(sql = "VARCHAR(32)")]
+    #[col(sql = "TEXT")]
     pub renderer_version: Option<String>,
     /// The render unit that emitted it — a conversation, a thread, a page —
     /// so a render unit that re-renders to fewer nodes can drop the extras.
     /// NULL on a carried uuid, and on a document its renderer named no
     /// render unit for, which only tests do.
-    #[col(sql = "VARCHAR(256)")]
+    #[col(sql = "TEXT")]
     pub render_unit_key: Option<String>,
     /// A document's text, its sections end to end, as blake3 hex: what the
     /// search index compares to learn whether it holds this rendering.
     /// NULL on a node in no document, and from a renderer that declares no
     /// sections.
-    #[col(sql = "VARCHAR(64)")]
+    #[col(sql = "TEXT")]
     pub text_hash_blake3: Option<String>,
     /// A document's front matter as its renderer handed it, as JSON: its
     /// keys in order, each with its value

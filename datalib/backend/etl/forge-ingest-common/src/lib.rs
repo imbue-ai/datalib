@@ -42,8 +42,7 @@ pub use client::{ForgeClient, ForgeError, Search, LATCHKEY_TIMEOUT, PER_PAGE};
 /// as [`Forge::item_key`], at the newest `updated_at` any search gave
 /// it. No sidecar: it is what upstream said, not something fetched.
 pub const LISTED: &str = "listed_change_requests";
-pub const LISTED_DDL: &str = "CREATE TABLE IF NOT EXISTS listed_change_requests (\
-    id TEXT PRIMARY KEY, updated_at TEXT NULL)";
+pub const LISTED_DDL: &str = datalib_etl_web::listing_ddl!("listed_change_requests");
 
 /// Requests in a row that came to nothing before the fetch loop gives
 /// up on this run: a credential every change request refuses should not
@@ -308,7 +307,7 @@ async fn work<F: Forge>(
 async fn listing(pool: &SqlitePool) -> Result<Vec<owed::Listed>> {
     let rows: Vec<(String, Option<String>)> = sql!(
         "etl.forge_ingest_common.list_listed_change_requests",
-        "SELECT id, updated_at FROM listed_change_requests ORDER BY id"
+        "SELECT id, version FROM listed_change_requests ORDER BY id"
     )
     .query_as()
     .fetch_all(pool)
@@ -316,7 +315,7 @@ async fn listing(pool: &SqlitePool) -> Result<Vec<owed::Listed>> {
     .context("read the listing")?;
     Ok(rows
         .into_iter()
-        .map(|(id, updated_at)| owed::Listed::new(id, updated_at))
+        .map(|(id, version)| owed::Listed::new(id, version))
         .collect())
 }
 
@@ -641,11 +640,11 @@ async fn store_listing<F: Forge>(
         let version = (!l.updated_at.is_empty()).then_some(l.updated_at.as_str());
         sql!(
             "etl.forge_ingest_common.upsert_listed_change_request",
-            "INSERT INTO listed_change_requests (id, updated_at) VALUES (?, ?) \
-             ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at \
-             WHERE excluded.updated_at IS NOT NULL \
-               AND (listed_change_requests.updated_at IS NULL \
-                    OR excluded.updated_at > listed_change_requests.updated_at)"
+            "INSERT INTO listed_change_requests (id, version) VALUES (?, ?) \
+             ON CONFLICT(id) DO UPDATE SET version = excluded.version \
+             WHERE excluded.version IS NOT NULL \
+               AND (listed_change_requests.version IS NULL \
+                    OR excluded.version > listed_change_requests.version)"
         )
         .query()
         .bind(&key)
@@ -764,6 +763,12 @@ pub fn split_item_key(id: &str, sigil: char) -> Option<(String, u32)> {
     Some((container.to_string(), number.parse().ok()?))
 }
 
+/// A forge store's rung that names the listing's version `version`, as
+/// every kept listing names it ([`datalib_etl_web::listing_ddl`]).
+pub async fn rung_listing_version(conn: &mut SqliteConnection) -> Result<()> {
+    datalib_etl::doltlite_raw::rename_columns(conn, LISTED, &[("updated_at", "version")]).await
+}
+
 /// Rung 1 of a forge store's ladder (etl/README.md §"The migration
 /// ladder"). A change request was held by having a payload and no
 /// `last_error`; each becomes a `held_version` in its sidecar, at the
@@ -828,11 +833,11 @@ pub async fn rung_listed_minus_held(
     .await?;
     for sql in [
         format!(
-            "INSERT OR IGNORE INTO listed_change_requests (id, updated_at) \
+            "INSERT OR IGNORE INTO listed_change_requests (id, version) \
              SELECT id, updated_at FROM {table}"
         ),
         format!(
-            "INSERT OR IGNORE INTO listed_change_requests (id, updated_at) \
+            "INSERT OR IGNORE INTO listed_change_requests (id, version) \
              SELECT id, NULL FROM {table}_bookkeeping"
         ),
     ] {
@@ -1219,7 +1224,7 @@ mod tests {
             .unwrap();
         let mut tx = pool.begin().await.unwrap();
         for (id, at) in [("o/r#1", T2), ("o/r#2", T3), ("o/r#3", T1), ("o/r#4", T1)] {
-            test_sql!("INSERT INTO listed_change_requests (id, updated_at) VALUES (?, ?)")
+            test_sql!("INSERT INTO listed_change_requests (id, version) VALUES (?, ?)")
                 .query()
                 .bind(id)
                 .bind(at)

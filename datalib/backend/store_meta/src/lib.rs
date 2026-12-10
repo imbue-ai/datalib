@@ -22,6 +22,7 @@ use strum::{EnumString, IntoStaticStr, VariantArray};
 
 pub mod guard;
 pub mod ladder;
+pub mod retype;
 pub mod shape;
 pub use guard::{inspect_root, refuse_if_newer, NewerBuild};
 pub use ladder::{Ladder, Migration};
@@ -36,8 +37,8 @@ pub const DDL: &str = "CREATE TABLE IF NOT EXISTS _datalib_meta (
     tz_offset TEXT NULL
 )";
 
-/// What is stored in `git_hash` when the build cannot name its commit
-/// (a bare `bazel run` outside the dev launcher). Read back as `None`.
+/// What an older build stored in `git_hash` or `doltlite_version` when it
+/// could not name one. Read back as `None`; this build writes no row.
 const UNKNOWN: &str = "unknown";
 
 /// Which of Datalib's stores a file is. Stored as the snake_case word.
@@ -211,59 +212,62 @@ pub async fn write_in(
         .await
         .context("create _datalib_meta")?;
     let doltlite_version = doltlite_version(&mut *conn).await;
-    let git_hash = datalib_runtime::build_id::git_hash().unwrap_or_else(|| UNKNOWN.to_string());
-    let mut wanted: Vec<(Key, String)> = vec![
+    // A value the build cannot name has no row: an older build wrote
+    // `unknown` there, which reads back as `None` too.
+    let wanted: Vec<(Key, Option<String>)> = vec![
         (
             Key::DatalibVersion,
-            datalib_runtime::build_id::DATALIB_VERSION.to_string(),
+            Some(datalib_runtime::build_id::DATALIB_VERSION.to_string()),
         ),
-        (Key::GitHash, git_hash),
+        (Key::GitHash, datalib_runtime::build_id::git_hash()),
+        (Key::DoltliteVersion, doltlite_version),
+        (Key::SchemaHash, Some(shape.tables.clone())),
+        (Key::SchemaVersion, Some(shape.versions.schema.to_string())),
         (
-            Key::DoltliteVersion,
-            doltlite_version.unwrap_or_else(|| UNKNOWN.to_string()),
+            Key::SharedSchemaVersion,
+            Some(shape.versions.shared.to_string()),
         ),
-        (Key::SchemaHash, shape.tables.clone()),
-        (Key::SchemaVersion, shape.versions.schema.to_string()),
-        (Key::SharedSchemaVersion, shape.versions.shared.to_string()),
-        (Key::StoreKind, kind.as_str().to_string()),
+        (Key::StoreKind, Some(kind.as_str().to_string())),
+        (Key::IndexHash, shape.indexes.clone()),
     ];
-    if let Some(indexes) = &shape.indexes {
-        wanted.push((Key::IndexHash, indexes.clone()));
-    }
     let current = rows(&mut *conn).await?;
     let (now, tz_offset) = datalib_time::IsoOffsetTimestamp::now_local().to_utc_and_offset();
     let mut changed = false;
     for (key, value) in &wanted {
-        if current.get(key.as_str()).map(|(v, _)| v) == Some(value) {
+        let held = current.get(key.as_str()).map(|(v, _)| v);
+        if held == value.as_ref() {
             continue;
         }
-        sql!(
-            "store_meta.upsert_meta_key",
-            "INSERT INTO _datalib_meta (key, value, written_at_utc, tz_offset) \
-             VALUES (?, ?, ?, ?) \
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value, \
-             written_at_utc = excluded.written_at_utc, tz_offset = excluded.tz_offset"
-        )
-        .query()
-        .bind(key.as_str())
-        .bind(value)
-        .bind(&now)
-        .bind(&tz_offset)
-        .execute(&mut *conn)
-        .await
-        .with_context(|| format!("write _datalib_meta.{}", key.as_str()))?;
-        changed = true;
-    }
-    if shape.indexes.is_none() && current.contains_key(Key::IndexHash.as_str()) {
-        sql!(
-            "store_meta.delete_index_hash",
-            "DELETE FROM _datalib_meta WHERE key = ?"
-        )
-        .query()
-        .bind(Key::IndexHash.as_str())
-        .execute(&mut *conn)
-        .await
-        .context("clear _datalib_meta.index_hash")?;
+        match value {
+            Some(value) => {
+                sql!(
+                    "store_meta.upsert_meta_key",
+                    "INSERT INTO _datalib_meta (key, value, written_at_utc, tz_offset) \
+                     VALUES (?, ?, ?, ?) \
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value, \
+                     written_at_utc = excluded.written_at_utc, tz_offset = excluded.tz_offset"
+                )
+                .query()
+                .bind(key.as_str())
+                .bind(value)
+                .bind(&now)
+                .bind(&tz_offset)
+                .execute(&mut *conn)
+                .await
+                .with_context(|| format!("write _datalib_meta.{}", key.as_str()))?;
+            }
+            None => {
+                sql!(
+                    "store_meta.delete_meta_key",
+                    "DELETE FROM _datalib_meta WHERE key = ?"
+                )
+                .query()
+                .bind(key.as_str())
+                .execute(&mut *conn)
+                .await
+                .with_context(|| format!("clear _datalib_meta.{}", key.as_str()))?;
+            }
+        }
         changed = true;
     }
     Ok(changed)
@@ -632,6 +636,43 @@ mod tests {
             meta.parts.into_iter().collect::<Vec<_>>(),
             [("grid".into(), "g2".into())]
         );
+    }
+
+    /// A build that cannot name its commit writes no `git_hash` row, and
+    /// clears the `unknown` an older build wrote there.
+    #[tokio::test]
+    async fn a_commit_the_build_cannot_name_has_no_row() {
+        assert_eq!(
+            datalib_runtime::build_id::git_hash(),
+            None,
+            "a test binary names no commit"
+        );
+        let td = tempfile::tempdir().unwrap();
+        let p = pool(&td.path().join("s.db")).await;
+        let git_hash_rows = || async {
+            test_sql!("SELECT COUNT(*) FROM _datalib_meta WHERE key = 'git_hash'")
+                .query_scalar::<i64>()
+                .fetch_one(&p)
+                .await
+                .unwrap()
+        };
+        write(&p, StoreKind::DiskStats, &Shape::of_tables("h".into()))
+            .await
+            .unwrap();
+        assert_eq!(git_hash_rows().await, 0);
+        test_sql!(
+            "INSERT INTO _datalib_meta (key, value, written_at_utc) \
+             VALUES ('git_hash', 'unknown', '2026-01-01T00:00:00Z')"
+        )
+        .query()
+        .execute(&p)
+        .await
+        .unwrap();
+        let changed = write(&p, StoreKind::DiskStats, &Shape::of_tables("h".into()))
+            .await
+            .unwrap();
+        assert!(changed);
+        assert_eq!(git_hash_rows().await, 0);
     }
 
     /// A kind or a hash written by a newer build reads as `None` /

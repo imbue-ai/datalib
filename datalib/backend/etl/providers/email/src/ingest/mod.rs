@@ -1258,7 +1258,7 @@ async fn sync_blobs(
             EmlJob {
                 email_id: em.id,
                 blob_id: em.blob_id,
-                advertised_size: em.size,
+                advertised_size: em.size_bytes,
             },
         );
     }

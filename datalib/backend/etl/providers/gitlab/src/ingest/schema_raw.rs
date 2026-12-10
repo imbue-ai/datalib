@@ -210,6 +210,11 @@ pub const LADDER: &[Migration] = &[
         name: "self_identity becomes account",
         apply: |conn| Box::pin(account::carry_into_account(conn, "self_identity")),
     },
+    Migration {
+        version: 5,
+        name: "the listing's updated_at is its version",
+        apply: |conn| Box::pin(datalib_etl_forge_ingest_common::rung_listing_version(conn)),
+    },
 ];
 
 /// Rung 3.

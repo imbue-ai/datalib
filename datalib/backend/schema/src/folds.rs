@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(table = "folds", primary_key = "document_uuid, seq")]
 pub struct FoldRow {
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub document_uuid: String,
     /// Its place in the document, as in `sections`.
     #[col(sql = "INTEGER")]

@@ -1,0 +1,159 @@
+load("@rules_python//python:defs.bzl", "py_binary", "py_test")
+
+# Elizabeth Bennet's library, made from the story in this folder
+# (README.md). Three actions, as the TNG corpus's search index is made
+# (//tests/fixtures:ingested_tng_search_index): the library and its
+# chunks' prompts, whose inputs change with every build of the step
+# program; the embedding, the slow one, which Bazel runs again only when
+# a prompt or the model changes; and the zip, with the vectors filed.
+
+STORY = glob([
+    "*.toml",
+    "story/*.toml",
+    "images/*",
+    "novel/*.md",
+])
+
+py_binary(
+    name = "build_library",
+    srcs = [
+        "build_library.py",
+        "curate.py",
+        "make_inputs.py",
+        "pictures.py",
+        "scenes.py",
+        "story.py",
+    ],
+    data = STORY + [
+        # Imported from `tests/fixtures` by path, as the TNG build does.
+        "//tests/fixtures:python_sources",
+    ],
+    main = "build_library.py",
+    deps = ["//tests/fixtures:library_builder"],
+)
+
+py_binary(
+    name = "pack_library",
+    srcs = ["pack_library.py"],
+    main = "pack_library.py",
+    deps = ["//tests/fixtures:library_builder"],
+)
+
+# The library, unzipped and with no vectors, as a tar; and as each
+# source's `embed` cuts them, its chunks filed in an inference cache
+# with no vectors yet, and their prompts. The binaries are `srcs`, not
+# `tools`, for the reason //tests/fixtures:ingested_tng gives.
+genrule(
+    name = "library_unembedded",
+    srcs = [
+        "//datalib/backend/applets:datalib_applet",
+        "//datalib/backend/dag:datalib_pipeline_bin",
+        "//datalib/backend/datalib_step:datalib_step",
+        "//datalib/backend/etl/providers/whatsapp:whatsapp_make_fixture",
+        "//datalib/backend/search_index:search_prompts",
+        "//third-party/embedding_models:embeddinggemma",
+    ],
+    outs = [
+        "built/library.tar",
+        "built/search_prompts.tsv",
+        "built/search_chunks.sqlite",
+    ],
+    tools = [
+        ":build_library",
+        "//tests/fixtures:quiet.sh",
+    ],
+    cmd = " && ".join([
+        "rm -rf $(RULEDIR)/work && mkdir $(RULEDIR)/work",
+        " ".join([
+            # The runner runs inside Bazel's sandbox here, and macOS
+            # cannot start a step's sandbox inside it
+            # (docs/dev/testing.md §"Tests run with no network").
+            "DATALIB_OUTER_SANDBOX=1",
+            "$(execpath //tests/fixtures:quiet.sh) $(RULEDIR)/build.log",
+            "$(execpath :build_library)",
+            "$(RULEDIR)/work/Pride\\ and\\ Prejudice",
+            "$(execpath //datalib/backend/dag:datalib_pipeline_bin)",
+            "$(execpath //datalib/backend/datalib_step:datalib_step)",
+            "$(execpath //datalib/backend/etl/providers/whatsapp:whatsapp_make_fixture)",
+            "$(execpath //datalib/backend/applets:datalib_applet)",
+        ]),
+        " ".join([
+            "$(execpath //datalib/backend/search_index:search_prompts)",
+            "$(RULEDIR)/work/Pride\\ and\\ Prejudice",
+            "$(execpath //third-party/embedding_models:embeddinggemma)",
+            "$(execpath built/search_prompts.tsv)",
+            "$(execpath built/search_chunks.sqlite)",
+        ]),
+        "tar -cf $(execpath built/library.tar) -C $(RULEDIR)/work 'Pride and Prejudice'",
+    ]),
+)
+
+genrule(
+    name = "vectors",
+    srcs = [
+        "built/search_prompts.tsv",
+        "//datalib/backend/embedder:embed_prompts",
+        "//third-party/embedding_models:embeddinggemma",
+    ],
+    outs = ["built/vectors.tsv"],
+    tools = ["//tests/fixtures:quiet.sh"],
+    cmd = " ".join([
+        "$(execpath //tests/fixtures:quiet.sh) $(RULEDIR)/vectors.log",
+        "$(execpath //datalib/backend/embedder:embed_prompts)",
+        "$(execpath built/search_prompts.tsv)",
+        "$(execpath //third-party/embedding_models:embeddinggemma)",
+        "$(execpath built/vectors.tsv)",
+    ]),
+    # Cached remotely, never run there, as :ingested_tng_vectors.
+    tags = ["no-remote-exec"],
+)
+
+# The library a person unzips and opens with the app.
+genrule(
+    name = "library",
+    srcs = [
+        "built/library.tar",
+        "built/search_chunks.sqlite",
+        "built/vectors.tsv",
+        "//datalib/backend/search_index:cache_vectors",
+    ],
+    outs = ["pride_and_prejudice_library.zip"],
+    tools = [":pack_library"],
+    cmd = " ".join([
+        "$(execpath :pack_library)",
+        "$(execpath built/library.tar)",
+        "$(execpath //datalib/backend/search_index:cache_vectors)",
+        "$(execpath built/vectors.tsv)",
+        "$(execpath built/search_chunks.sqlite)",
+        "$@",
+    ]),
+    visibility = ["//visibility:public"],
+)
+
+# The library syncs as a person's would, and a second sync redoes
+# nothing; its clock is the story's (`now` in cast.toml).
+py_test(
+    name = "library_test",
+    size = "medium",
+    srcs = ["//tests/fixtures:library_sync_test.py"],
+    args = [
+        "$(rootpath :library)",
+        "$(rootpath //datalib/backend:bin)",
+        "1813-01-28T09:00:00+00:00",
+    ],
+    data = [
+        ":library",
+        "//datalib/backend:bin",
+        "//third-party/embedding_models:embeddinggemma",
+    ],
+    # Every `embed` needs the model in place, even with nothing to embed.
+    env = {"INGESTED_TNG_EMBED_MODEL": "$(rootpath //third-party/embedding_models:embeddinggemma)"},
+    main = "//tests/fixtures:library_sync_test.py",
+)
+
+# This package's contribution to `//:python_sources`.
+filegroup(
+    name = "python_sources",
+    srcs = glob(["*.py"]),
+    visibility = ["//visibility:public"],
+)

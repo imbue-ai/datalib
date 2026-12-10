@@ -19,7 +19,7 @@ async fn an_file_inventory_render_reports_its_files_as_items() {
         .await
         .unwrap();
     for path in ["bridge/log.txt", "bridge/map.png", "engineering/warp.dat"] {
-        test_sql!("INSERT INTO files (id, kind, size, blake3) VALUES (?, 'file', 1, x'00')")
+        test_sql!("INSERT INTO files (id, kind, size_bytes, blake3) VALUES (?, 'file', 1, x'00')")
             .query()
             .bind(path)
             .execute(db.pool())

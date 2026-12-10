@@ -3,7 +3,8 @@
 //! the old table gone: rung 1 of
 //! `schema_raw::LADDER`. And one whose read marks sat in its sidecars
 //! opens with them in `read_marks`: rung 2. And one from before `bots`
-//! opens owing a `bots.info` for each bot its messages name: rung 3.
+//! opens owing a `bots.info` for each bot its messages name: rung 3,
+//! with its thread columns renamed: rung 5.
 
 use datalib_etl::doltlite_raw::{self as dr, WirePayloadRow};
 use datalib_etl::read_marks::{self, ReadMark};
@@ -21,6 +22,13 @@ const STAMPS_DDL: &str = "CREATE TABLE IF NOT EXISTS replies_pages (
 /// The thread read whole, and the one only ever tried.
 const READ: &str = "1.0";
 const TRIED: &str = "5.0";
+
+/// `messages` as it was before rung 5 renamed its thread columns.
+fn messages_ddl_before_rung_5() -> String {
+    MessageRow::ddl()
+        .replace("thread_key", "thread_root_uuid")
+        .replace("is_top_level", "is_thread_root")
+}
 
 async fn thread_root(pool: &sqlx::SqlitePool, ts: &str, latest_reply: &str) {
     let payload = format!(
@@ -53,7 +61,7 @@ async fn a_store_with_thread_stamps_opens_holding_each_thread_at_its_stamp() {
     let path = db_path_for(d.path());
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let ddl = [
-        MessageRow::ddl(),
+        messages_ddl_before_rung_5(),
         dr::bookkeeping_ddl_for("messages"),
         STAMPS_DDL.to_string(),
         dr::bookkeeping_ddl_for("replies_pages"),
@@ -176,7 +184,7 @@ async fn a_store_with_read_marks_in_its_sidecars_opens_with_them_in_read_marks()
     let path = db_path_for(d.path());
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let ddl = [
-        MessageRow::ddl(),
+        messages_ddl_before_rung_5(),
         dr::bookkeeping_ddl_for("messages"),
         ChannelReadStateRow::ddl(),
         dr::bookkeeping_ddl_for("channel_read_states"),
@@ -287,7 +295,10 @@ async fn a_store_from_before_bots_opens_owing_each_bot_its_messages_name() {
     let d = tempfile::tempdir().unwrap();
     let path = db_path_for(d.path());
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let ddl = [MessageRow::ddl(), dr::bookkeeping_ddl_for("messages")];
+    let ddl = [
+        messages_ddl_before_rung_5(),
+        dr::bookkeeping_ddl_for("messages"),
+    ];
     let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
     let pool = dr::open(&path, &ddl).await.unwrap();
     for (ts, payload) in [
@@ -329,6 +340,20 @@ async fn a_store_from_before_bots_opens_owing_each_bot_its_messages_name() {
         .collect();
     drop(conn);
     assert_eq!(owed, ["B_ROSTER", "B_SENSORS"]);
+    let threads: Vec<(String, i64)> =
+        test_sql!("SELECT thread_key, is_top_level FROM messages ORDER BY ts")
+            .query_as()
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+    let keys: Vec<(String, i64)> = ["1.0", "2.0", "3.0", "4.0"]
+        .iter()
+        .map(|ts| (slack_message_key("T1", "C1", ts), 1))
+        .collect();
+    assert_eq!(
+        threads, keys,
+        "rung 5 renames the thread columns and keeps their values"
+    );
     let version: String = test_sql!("SELECT value FROM _datalib_meta WHERE key = 'schema_version'")
         .query_scalar()
         .fetch_one(db.pool())

@@ -1093,7 +1093,11 @@ fn a_messages_read_flag_is_a_mark_of_its_own() -> Result<()> {
         .await?;
         assert_eq!(flagged, 0, "no payload keeps a read flag");
         let held = marks(&db).await?;
-        assert_eq!(held.len(), 6, "every message but Worf's: {held:?}");
+        assert_eq!(
+            held.len(),
+            3,
+            "every message received, but Worf's: {held:?}"
+        );
         assert_eq!(
             held.iter()
                 .filter(|(_, read)| *read == 0)
@@ -1129,7 +1133,7 @@ fn a_messages_read_flag_is_a_mark_of_its_own() -> Result<()> {
         .fetch_one(db.pool())
         .await?;
         db.close().await;
-        assert_eq!(held.len(), 5);
+        assert_eq!(held.len(), 2);
         assert!(held.iter().all(|(_, read)| *read == 1), "{held:?}");
         assert_eq!(orphans, 0);
         anyhow::Ok(())

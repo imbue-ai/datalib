@@ -36,7 +36,7 @@ pub const MIRRORED: &[&str] = &[
     "read_marks",
     "email_blobs",
     "listed_messages",
-    "listed_whole",
+    "messages_listings",
     "thread_members",
     "sync_scope_state",
 ];

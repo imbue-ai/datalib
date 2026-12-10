@@ -50,6 +50,7 @@ filegroup(
         "//datalib/backend/etl/providers/lightroom:python_sources",
         "//datalib/backend/lightroom_retime:python_sources",
         "//datalib/reader:python_sources",
+        "//examples/pride_and_prejudice:python_sources",
         "//tests/fixtures:python_sources",
         "//tests/fixtures/curated:python_sources",
         "//tools:python_sources",

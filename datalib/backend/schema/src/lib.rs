@@ -140,10 +140,10 @@ mod tests {
     #[test]
     fn node_renders_ddl_is_exactly_this() {
         const EXPECTED: &str = r#"CREATE TABLE IF NOT EXISTS node_renders (
-    uuid VARCHAR(96) NOT NULL,
-    renderer_version VARCHAR(32),
-    render_unit_key VARCHAR(256),
-    text_hash_blake3 VARCHAR(64),
+    uuid TEXT NOT NULL,
+    renderer_version TEXT,
+    render_unit_key TEXT,
+    text_hash_blake3 TEXT,
     front TEXT,
     heading TEXT,
     PRIMARY KEY (uuid)

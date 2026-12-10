@@ -153,7 +153,7 @@ pub struct Message {
     pub ts: String,
     pub thread_ts: Option<String>,
     pub effective_thread_ts: String,
-    pub is_thread_root: bool,
+    pub is_top_level: bool,
     pub user_id: Option<String>,
     pub text: String,
     /// The parsed `ts` as ISO-8601, or `None` when `ts` isn't a shape

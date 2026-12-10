@@ -565,7 +565,7 @@ fn ingest_text_thread(
                 payload: payload.to_string(),
             },
             conversation_key: Some(conversation_key.clone()),
-            when_ts: when,
+            occurred_at: when,
             kind: Some("text".to_string()),
             folder: Some(folder.to_string()),
         });
@@ -639,7 +639,7 @@ fn ingest_event(
             payload: payload.to_string(),
         },
         conversation_key: Some(conversation_key),
-        when_ts: when,
+        occurred_at: when,
         kind: Some(kind.as_str().to_string()),
         folder: Some(folder.to_string()),
     });
@@ -700,7 +700,7 @@ fn ingest_orphan_audio(
             payload: payload.to_string(),
         },
         conversation_key: Some(conversation_key),
-        when_ts: when,
+        occurred_at: when,
         kind: Some(kind.as_str().to_string()),
         folder: Some(folder.to_string()),
     });
