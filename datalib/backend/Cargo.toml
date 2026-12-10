@@ -108,7 +108,7 @@ prost-types = "0.14"
 # crate_universe only generates for a crate in this list.
 protoc-gen-prost = "0.5"
 # Reads Notion's inline markdown into doc-common's runs; no HTML writer.
-pulldown-cmark = { version = "0.13", default-features = false }
+pulldown-cmark = { version = "0.13.6", default-features = false }
 quick-xml = { version = "0.42", features = ["escape-html"] }
 quote = "1"
 rayon = "1.10"
