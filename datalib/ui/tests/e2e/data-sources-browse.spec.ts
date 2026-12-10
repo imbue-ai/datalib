@@ -19,6 +19,8 @@ import {
   searchAndAwaitResults,
   searchHeader,
   shownCards,
+  shownTabName,
+  viewPane,
   TABLE_ROWS,
   expectSyncEverything,
   SAVE_ANSWERED,
@@ -102,7 +104,7 @@ async function browse(page: Page, groupId: string, expectQuery: string) {
   await expect(page.locator(SEARCH)).toBeVisible({ timeout: 30_000 });
   await expect(page.locator(SEARCH)).toHaveAttribute("data-query", expectQuery);
   if (groupId !== "unified_grid_and_search_index") {
-    await expect(viewTab(page, "List and preview")).toHaveAttribute("aria-selected", "true");
+    await expect(viewTab(page, "List")).toHaveAttribute("aria-selected", "true");
   }
   await viewTab(page, "Table").click();
   await page.locator(SEARCH_ROWS).first().waitFor({ timeout: 30_000 });
@@ -132,7 +134,7 @@ test("a source's row opens that source, with its type's columns", async ({ page 
 
   // The card is named for what it holds, not for its query, and keeps
   // that name while the person searches inside it (checked below).
-  const name = page.locator(".ct-main .ct-card-title").last();
+  const name = shownTabName(page);
   await expect(name).toHaveText(/ documents$/);
 
   // Every row came from this source, and every row is a document: one
@@ -206,15 +208,13 @@ test("a Browse opens on the list, and a click shows the document", async ({ page
   await expect(page.locator(SEARCH)).toHaveAttribute("data-query", "source:slack is:document", {
     timeout: 30_000,
   });
-  await expect(viewTab(page, "List and preview")).toHaveAttribute("aria-selected", "true");
+  await expect(viewTab(page, "List")).toHaveAttribute("aria-selected", "true");
   const first = shownCards(page)
     .getByRole("list", { name: "Results" })
     .locator(".sc-result")
     .first();
   await first.click();
-  await expect(
-    shownCards(page).getByRole("region", { name: "Preview" }).locator(".chat-preview").first(),
-  ).toBeVisible({ timeout: 30_000 });
+  await expect(viewPane(page).locator(".chat-preview").first()).toBeVisible({ timeout: 30_000 });
 });
 
 test("a different type gets a different column set", async ({ page }) => {

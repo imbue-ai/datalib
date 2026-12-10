@@ -184,7 +184,7 @@ function addComment() {
 // ── The app and a label ────────────────────────────────────────────────
 
 function openLabel(l: Label) {
-  props.ctx.host.openCards(annotationsSource({ label: l.label_uuid }));
+  props.ctx.host.open(annotationsSource({ label: l.label_uuid }));
 }
 
 function addLabel() {
@@ -235,7 +235,7 @@ function chipInto(el: unknown, a: Annotation) {
   void resolveTargets(el, [a.target]);
 }
 
-const chipHost = { openCard: (source: string) => void props.ctx.host.openCards(source) };
+const chipHost = { openCard: (source: string) => void props.ctx.host.open(source) };
 
 function onDblClick(ev: MouseEvent) {
   const el = chipElAt(ev.target);

@@ -1,34 +1,33 @@
 import { test, expect, type Page } from "@playwright/test";
-import { stubStream } from "./grid-helpers";
+import {
+  backButton,
+  cardOf,
+  favorite,
+  listColumn,
+  shownCards,
+  shownName,
+  stubStream,
+  tabLabels,
+  typeInto,
+  viewPane,
+} from "./grid-helpers";
 
-// The Library card on the TNG root (cards/LibraryCard.ce.vue): Datalib's
-// areas and Home as a tree, each source's places under Data and its
+// The Library tree down the sidebar on the TNG root (cards/LibraryCard.ce.vue):
+// Datalib's areas and Home, each source's places under Data and its
 // steps under Manage › Sources, a level at a time, each drawn as its chip,
-// and the node picked there shown beside it: a place as a node card (the
-// search list held to it, with its preview), a source as its card, a
-// Manage entry as its table or file. Home takes the
-// folders and links a person makes. What is open survives a reload.
+// and the node picked there opened in the tab: a place as a node card (the
+// search list held to it) in the list column, a source as its card, a
+// Manage entry as its table or file. Home takes the folders and links a
+// person makes. What is open survives a reload.
 
 const treeRow = (page: Page, text: string) =>
   page.locator("vs-tree .monaco-list-row", { hasText: text }).first();
-// The Library card's own pane, not a node card opened from it.
-const pane = (page: Page) => page.locator("[data-testid=library-node]");
-const nodeRows = (page: Page) => pane(page).locator(".sc-result");
-const previewTitle = (page: Page) => pane(page).locator(".sc-preview-body .doc-bar-title");
+const nodeRows = (page: Page) => listColumn(page).locator(".sc-result");
+const docTitle = (page: Page) => viewPane(page).locator(".doc-bar-title");
 const chipMenu = (page: Page) => page.locator(".chip-menu");
 /// A row by its level and its whole name, for a name two levels share.
 const rowAt = (page: Page, level: number, name: string) =>
   page.locator(`vs-tree .monaco-list-row[aria-level="${level}"][aria-label="${name}"]`);
-
-// The whole Library is one card per window, so a link to it shows the
-// pinned one, as it was left. Each test starts from a layout of its own.
-test.beforeEach(async ({ page }) => {
-  const cleared = await page.request.put("/api/ui/state/layout", {
-    data: "null",
-    headers: { "content-type": "application/json" },
-  });
-  expect(cleared.status()).toBe(204);
-});
 
 type Level = { children: { name: string; source?: string }[] };
 
@@ -50,7 +49,7 @@ async function sourceDataName(page: Page, source: string): Promise<string> {
 }
 
 async function openLibrary(page: Page) {
-  await page.goto("/" + encodeURIComponent("libraryTreeView()"));
+  await page.goto("/");
   await expect(treeRow(page, "slack")).toBeVisible();
 }
 
@@ -69,7 +68,7 @@ test("the tree says it is loading until its sources answer, and why when they ca
     await released;
     await route.continue();
   });
-  await page.goto("/" + encodeURIComponent("libraryTreeView()"));
+  await page.goto("/");
   const loading = page.locator("[data-testid=library-loading]");
   await expect(loading).toBeVisible();
   release();
@@ -84,7 +83,7 @@ test("the tree says it is loading until its sources answer, and why when they ca
   await expect(loading).toHaveCount(0);
 });
 
-test("a channel opened in the tree is listed beside it, a thread read in place", async ({
+test("a channel picked in the tree is listed in the tab, a thread read beside it", async ({
   page,
 }) => {
   await openLibrary(page);
@@ -99,26 +98,25 @@ test("a channel opened in the tree is listed beside it, a thread read in place",
   await expect(treeRow(page, "Lt. Cmdr. Data")).toBeVisible();
 
   await treeRow(page, "bridge").click();
-  await expect(page.locator(".lib-pane-title")).toHaveText("bridge");
+  await expect(shownName(page)).toHaveText("bridge");
   // A channel's threads are each named for their first line, not for
   // the channel.
   await expect(nodeRows(page).filter({ hasText: "Shields up." })).toHaveCount(1);
   await expect(nodeRows(page).filter({ hasText: /^bridge/ })).toHaveCount(0);
 
-  // The newest is read beside the list at once, and another when picked.
-  await expect(nodeRows(page).first()).toHaveClass(/is-picked/);
+  // A thread picked is read beside the list.
   const report = nodeRows(page).filter({ hasText: "Mr. Data, status report." });
   await report.click();
   await expect(report).toHaveClass(/is-picked/);
-  await expect(previewTitle(page)).toContainText("Mr. Data, status report.");
+  await expect(docTitle(page)).toContainText("Mr. Data, status report.");
 
-  // The keyboard stays in the tree: the pane's box does not take it.
+  // The keyboard stays in the tree: the list does not take it.
   await treeRow(page, "engineering").click();
-  await expect(page.locator(".lib-pane-title")).toHaveText("engineering");
+  await expect(shownName(page)).toHaveText("engineering");
   await expect(nodeRows(page).first()).toBeVisible();
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("Enter");
-  await expect(page.locator(".lib-pane-title")).not.toHaveText("engineering");
+  await expect(shownName(page)).not.toHaveText("engineering");
 });
 
 // A source's places are rows of the grid index, which an upgrade empties
@@ -166,24 +164,45 @@ test("a source's places appear in the open tree when the index moves", async ({ 
   await expect(treeRow(page, "bridge")).toBeVisible();
 });
 
-test("what is typed in a place's box searches within it", async ({ page }) => {
+/// A place's list holds only what is directly in it, so a search from the
+/// place has to reach below it: a Slack workspace holds only channels.
+test("the toolbar's box searches a place and everything under it", async ({ page }) => {
+  const box = page.getByTestId("search-input");
+  const place = page.getByTestId("search-place");
+  const searched = cardOf(page, "searchView(");
+  // The suite opens a search on its table; this one reads the list.
+  await page.addInitScript(() => localStorage.setItem("datalib-search-view", "list"));
   await openLibrary(page);
   await treeRow(page, "slack").click();
   await treeRow(page, "Slack Workspace").click();
-  // The channels are in the workspace; their threads are in them.
-  await expect(pane(page)).toContainText("Nothing is directly in here");
-  await treeRow(page, "bridge").click();
-  await expect(nodeRows(page).filter({ hasText: "Shields up." })).toHaveCount(1);
-  const all = await nodeRows(page).count();
-  const box = pane(page).getByTestId("grid-search-input");
-  // The place is the card's, so it is not among the words to edit.
-  await expect(box).toHaveText("is:document");
-  await box.click();
-  await page.keyboard.press("End");
-  await page.keyboard.type(' "shields up"');
-  await expect(nodeRows(page)).toHaveCount(1);
-  expect(all).toBeGreaterThan(1);
-  await expect(nodeRows(page)).toContainText("Shields up.");
+  await expect(listColumn(page)).toContainText("Nothing is directly in here");
+  // The place is the box's, so it is not among the words to edit.
+  await expect(place).toContainText("USS Enterprise NCC-1701-D");
+  await expect(box).toHaveAttribute("data-query", "is:document");
+
+  await typeInto(box, "shields");
+  await box.press("Enter");
+  await expect(shownName(page)).toHaveText(/^Search: shields in USS Enterprise/);
+  const results = searched.locator(".sc-result");
+  await expect(results.filter({ hasText: "Shields up." })).not.toHaveCount(0);
+  // Every result is under the workspace: none from another source.
+  const fromSlack = (meta: string) => /^\s*slack(\s*·|\s*$)/.test(meta);
+  const sources = () => results.locator(".sc-meta").allTextContents();
+  expect((await sources()).every(fromSlack)).toBe(true);
+  await expect(place).toBeVisible();
+
+  // Back is the place again.
+  await backButton(page).click();
+  await expect(shownName(page)).toHaveText("USS Enterprise NCC-1701-D");
+  await expect(listColumn(page)).toContainText("Nothing is directly in here");
+
+  // Without the place, the search is of all your data.
+  await page.getByTestId("search-place-drop").click();
+  await expect(place).toHaveCount(0);
+  await typeInto(box, "shields");
+  await box.press("Enter");
+  await expect(shownName(page)).toHaveText("Search: shields");
+  await expect.poll(async () => (await sources()).some((m) => !fromSlack(m))).toBe(true);
 });
 
 test("a mailbox's labels are places, and a label lists the threads filed under it", async ({
@@ -200,7 +219,7 @@ test("a mailbox's labels are places, and a label lists the threads filed under i
   await treeRow(page, "Email Account").click();
   await expect(treeRow(page, "Inbox")).toBeVisible();
   await treeRow(page, "Inbox").click();
-  await expect(page.locator(".lib-pane-title")).toHaveText("Inbox");
+  await expect(shownName(page)).toHaveText("Inbox");
   await expect(nodeRows(page).filter({ hasText: "Mission Briefing" })).toHaveCount(1);
 });
 
@@ -211,34 +230,38 @@ test("a Notion page is a place in the tree, and shows its own text beside it", a
   // A page under a page is a place as Notion's sidebar has it.
   await expect(treeRow(page, "Shift Roster")).toBeVisible();
   await treeRow(page, "Shift Roster").click();
-  await expect(page.locator(".lib-pane-title")).toHaveText("Shift Roster");
-  // It holds nothing below it, so its own text is all the pane shows.
-  await expect(previewTitle(page)).toContainText("Shift Roster");
-  await expect(pane(page).getByRole("list", { name: "Results" })).toBeHidden();
+  // It holds nothing below it, so its own text is what the tab reads.
+  await expect(docTitle(page)).toContainText("Shift Roster");
+  await expect(listColumn(page).getByRole("list", { name: "Results" })).toBeHidden();
 
   // A page with a page in it: both are listed, its own text read first.
   await treeRow(page, "Bridge Operations Handbook").click();
   await expect(nodeRows(page).filter({ hasText: "Shift Roster" })).not.toHaveCount(0);
-  await expect(previewTitle(page)).toContainText("Bridge Operations Handbook");
+  await expect(docTitle(page)).toContainText("Bridge Operations Handbook");
 });
 
-test("what was open in the tree and beside it comes back after a reload", async ({ page }) => {
+test("what was open in the tree and in the tab comes back after a reload", async ({ page }) => {
   await openLibrary(page);
   await treeRow(page, "slack").click();
   await treeRow(page, "Slack Workspace").click();
   await treeRow(page, "engineering").click();
-  await expect(page.locator(".lib-pane-title")).toHaveText("engineering");
-  // The card saves its state a frame after the change, and the layout
-  // keeps it (in this window's session storage, as the suite runs it).
+  await expect(shownName(page)).toHaveText("engineering");
+  // The browser keeps its tabs a moment after a change (in this window's
+  // session storage, as the suite runs it); the tree's own state, kept
+  // there too, names engineering sooner than the step does.
   await expect
     .poll(() =>
-      page.evaluate(() => Object.values(sessionStorage).some((v) => v.includes("engineering"))),
+      page.evaluate(() =>
+        (sessionStorage.getItem("datalib-browser") ?? "").includes(
+          String.raw`\"name\":\"engineering\"`,
+        ),
+      ),
     )
     .toBe(true);
 
   await page.reload();
   await expect(treeRow(page, "engineering")).toBeVisible();
-  await expect(page.locator(".lib-pane-title")).toHaveText("engineering");
+  await expect(shownName(page)).toHaveText("engineering");
   await expect(nodeRows(page).first()).toBeVisible();
 });
 
@@ -284,7 +307,7 @@ test("a source's Rename and Edit settings in the tree open the Sources card on i
   await page.keyboard.press("Escape");
   await expect(editor).toHaveCount(0);
 
-  await page.goto("/" + encodeURIComponent("libraryTreeView()"));
+  await page.goto("/");
   await expect(slack).toBeVisible();
   await pick("Edit settings…");
   await expect(page.getByRole("heading", { name: "Edit slack" })).toBeVisible();
@@ -302,15 +325,15 @@ test("a place's chip opens its own card", async ({ page }) => {
   ]);
   await page.keyboard.press("Escape");
   await engineering.dblclick();
-  await expect(page.locator('.ct-card[data-card-source^="nodeView("]')).toHaveCount(1);
-  // A card opened from the pinned Library is a tab of its own.
-  await expect(page.locator(".ct-tab.is-selected .ct-tab-label")).toHaveText("engineering");
+  await expect(listColumn(page).locator('[data-card-source^="nodeView("]')).toHaveCount(1);
+  await expect(shownName(page)).toHaveText("engineering");
+  await expect(tabLabels(page)).toHaveCount(1);
 });
 
 /// The top is Datalib's areas and Home, Data open the first time; a
 /// source's data holds its places alone, and its group under Manage ›
 /// Sources its steps; Manage holds the Sources table and config.toml, each
-/// shown beside the tree when picked (docs/dev/plans/library_tree.md §2).
+/// opened in the tab when picked.
 test("the top is Data, Applets, Home and Manage, and Manage shows the Sources table", async ({
   page,
 }) => {
@@ -332,36 +355,31 @@ test("the top is Data, Applets, Home and Manage, and Manage shows the Sources ta
   await treeRow(page, "slack").click();
   await expect(treeRow(page, "Slack Workspace")).toBeVisible();
   await expect(page.locator("vs-tree a.chip[data-entity^='datalib:step/']")).toHaveCount(0);
-  await expect(pane(page).getByRole("tab", { name: "Documents", selected: true })).toBeVisible();
+  await expect(
+    shownCards(page).getByRole("tab", { name: "Documents", selected: true }),
+  ).toBeVisible();
 
   // A click on an open node closes it, which brings Manage into view.
   await rowAt(page, 1, "Data").click();
   await rowAt(page, 1, "Manage").click();
   await rowAt(page, 2, "Sources").click();
-  await expect(page.locator(".lib-pane-title")).toHaveText("Sources");
-  await expect(pane(page).getByRole("button", { name: "Add source" })).toBeVisible();
+  await expect(shownCards(page).getByRole("button", { name: "Add source" })).toBeVisible();
 
   // Manage › Sources holds each source's group, which shows its card on
   // the Sync tab and opens on its steps, each its chip named as the
   // Sources table names it.
   await rowAt(page, 3, "slack").click();
-  await expect(pane(page).getByRole("tab", { name: "Sync", selected: true })).toBeVisible();
+  await expect(shownCards(page).getByRole("tab", { name: "Sync", selected: true })).toBeVisible();
   const step = page
     .locator('vs-tree .monaco-list-row[aria-level="4"]')
     .locator("a.chip[data-entity='datalib:step/slack/render_markdown']");
   await expect(step).toBeVisible();
   await step.click();
-  await expect(pane(page).getByRole("tab", { name: "Sync", selected: true })).toBeVisible();
+  await expect(shownCards(page).getByRole("tab", { name: "Sync", selected: true })).toBeVisible();
 
   await rowAt(page, 2, "Sources").click();
   await rowAt(page, 2, "config.toml").click();
-  await expect(page.locator(".lib-pane-title")).toHaveText("config.toml");
-  await expect(pane(page).getByRole("button", { name: "Save", exact: true })).toBeVisible();
-
-  // An area holds what is under it, and shows nothing of its own.
-  await rowAt(page, 1, "Applets").click();
-  await expect(page.locator(".lib-pane-title")).toHaveText("Applets");
-  await expect(page.locator(".lib-pane")).toContainText("What it holds is under it in the tree.");
+  await expect(shownCards(page).getByRole("button", { name: "Save", exact: true })).toBeVisible();
 });
 
 /// A folder made in Home holds links: a source's data linked from its
@@ -399,7 +417,7 @@ test("Home keeps the folders and links a person makes", async ({ page }) => {
   await expect(moved.locator("a.chip[data-entity='datalib:group/slack']")).toBeVisible();
   await moved.click();
   await expect(rowAt(page, 4, "USS Enterprise NCC-1701-D")).toBeVisible();
-  await expect(pane(page).getByRole("tab", { name: "Documents" })).toBeVisible();
+  await expect(shownCards(page).getByRole("tab", { name: "Documents" })).toBeVisible();
 
   await page.reload();
   await expect(rowAt(page, 3, "slack")).toBeVisible();
@@ -417,30 +435,25 @@ test("Home keeps the folders and links a person makes", async ({ page }) => {
   await expect(rowAt(page, 2, "slack")).toBeVisible();
 });
 
-/// Any node with a name is pinned from its menu: a pinned tab of the tree
-/// under it, called what it is called, which shows its own card first and
-/// comes back after a reload (docs/dev/plans/library_tree.md §4).
-test("a node pinned from the tree is a tab of the tree under it", async ({ page }) => {
+/// Any node that opens a card is added to the favorites from its menu: a
+/// favorite called what it is called, which opens that card.
+test("a node added to the favorites from the tree opens its card", async ({ page }) => {
   await openLibrary(page);
   await rowAt(page, 2, "slack").click({ button: "right" });
-  await chipMenu(page).locator(".chip-menu-item", { hasText: "Pin to sidebar" }).click();
-  const tab = page.locator(".ct-tabs-pinned .ct-tab", { hasText: "slack" });
-  await expect(tab).toHaveClass(/is-selected/);
-  // Its top is the source's places, and beside it the source.
-  await expect(rowAt(page, 1, "USS Enterprise NCC-1701-D")).toBeVisible();
-  await expect(rowAt(page, 1, "Data")).toHaveCount(0);
-  await expect(pane(page).getByRole("tab", { name: "Documents" })).toBeVisible();
+  await chipMenu(page).locator(".chip-menu-item", { hasText: "Add to favorites" }).click();
+  await expect(favorite(page, "slack")).toBeVisible();
 
-  await page.reload();
-  await expect(rowAt(page, 1, "USS Enterprise NCC-1701-D")).toBeVisible();
-  await tab.getByTitle("unpin").click();
-  await expect(page.locator(".ct-tabs-pinned .ct-tab", { hasText: "slack" })).toHaveCount(0);
+  await favorite(page, "Dashboard").click();
+  await expect(shownCards(page).getByRole("tab", { name: "Documents" })).toHaveCount(0);
+  await favorite(page, "slack").click();
+  await expect(shownCards(page).getByRole("tab", { name: "Documents" })).toBeVisible();
+  await page.getByRole("button", { name: "Remove slack from favorites" }).click();
+  await expect(favorite(page, "slack")).toHaveCount(0);
 });
 
 /// "Show in canonical location" shows a thing where it lives: from a link
 /// under Home, the place it names, opened down to and selected; from a
-/// chip anywhere else, the one whole Library, which the tab already open
-/// shows (docs/dev/plans/library_tree.md §3, "Reveal original").
+/// chip anywhere else, the same, in the sidebar's tree.
 test("Show in canonical location opens the tree down to where a thing lives", async ({ page }) => {
   const located = (level: number, name: string) =>
     rowAt(page, level, name).and(page.locator(".monaco-list-row.selected"));
@@ -470,43 +483,18 @@ test("Show in canonical location opens the tree down to where a thing lives", as
   await expect(link).toBeVisible();
   await locate(link.locator("a.chip[data-node]"));
   await expect(located(4, "ten-forward")).toBeVisible();
-  await expect(page.locator(".lib-pane-title")).toHaveText("ten-forward");
+  await expect(shownName(page)).toHaveText("ten-forward");
   await setOpen(rowAt(page, 1, "Data"), false);
   await link.click({ button: "right" });
   await entry("Remove link").click();
   await expect(link).toHaveCount(0);
 
-  // From a chip elsewhere: the Dashboard's (the layout reopens on the tab
-  // last shown, so it is picked).
-  await page.goto("/");
-  await page.locator(".ct-tab-label", { hasText: /^Dashboard$/ }).click();
-  // The one whole Library shows it: no tab is added.
-  const libraryLabels = page.locator(".ct-tab-label", { hasText: /^Library$/ });
-  const before = await libraryLabels.count();
-  expect(before, "the Library is pinned").toBeGreaterThan(0);
+  // From a chip elsewhere: the Dashboard's. No tab is added.
+  await favorite(page, "Dashboard").click();
   await locate(
     page.locator('section[aria-label="Sources"] a.chip[data-entity="datalib:group/slack"]'),
   );
-  await expect(page.locator(".ct-tab.is-selected .ct-tab-label")).toHaveText("Library");
   // A source's chip names its group, which lives under Manage › Sources.
   await expect(located(3, "slack")).toBeVisible();
-  await expect(libraryLabels).toHaveCount(before);
-});
-
-/// The whole Library is one card per window: picking it from the gallery,
-/// or following a link to it, shows the one already open rather than a
-/// second.
-test("opening the Library again shows the one already open", async ({ page }) => {
-  await page.goto("/");
-  const libraryTabs = page.locator(".ct-tab-label", { hasText: /^Library$/ });
-  await expect(libraryTabs).toHaveCount(1);
-  await page.locator(".ct-new").click();
-  await page.locator(".gv-row", { hasText: "Your library as a tree" }).click();
-  await expect(page.locator(".ct-tab.is-selected .ct-tab-label")).toHaveText("Library");
-  await expect(libraryTabs).toHaveCount(1);
-  await expect(page.locator('.ct-card[data-card-source="galleryView()"]')).toHaveCount(0);
-
-  await page.goto("/" + encodeURIComponent("libraryTreeView()"));
-  await expect(page.locator(".ct-tab.is-selected .ct-tab-label")).toHaveText("Library");
-  await expect(libraryTabs).toHaveCount(1);
+  await expect(tabLabels(page)).toHaveCount(1);
 });

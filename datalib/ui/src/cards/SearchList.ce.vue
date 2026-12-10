@@ -1,16 +1,15 @@
 <script setup lang="ts">
-// The search as a list with a preview: each result with the words that
-// were typed marked, and the picked one read in place beside the list.
-// One of the Search card's two views (GridCard.ce.vue hosts it and owns
-// the query); the other is the table.
+// The search as a list: each result with the words that were typed
+// marked. Picking one opens it in the tab's view, beside the list column
+// this sits in. One of the Search card's two views (GridCard.ce.vue hosts
+// it and owns the query); the other is the table.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 import type { SearchResponse, SearchRow } from "@/api";
 import { useApi } from "@/cards/cardApi";
-import type { CardCtx, CardRender, Teardown } from "./types";
+import type { CardCtx } from "./types";
 import { oneAtATime, subscribeLive } from "@/live";
 import { iconUrl } from "@/config/icons";
 import { formatRelative } from "@/config/timeFormat";
-import { documentPreview } from "./libs/documentView";
 import { ensureFrontend } from "./frontendRegistry";
 import { thumbnailUrl } from "./photos";
 import { freeText, markWords, titleWithin } from "./search";
@@ -44,8 +43,8 @@ const props = defineProps<{
   // The name of the place the search is held to, which a result's own name
   // may only repeat.
   within?: string | null;
-  // The document that place is, when it is one: what is read until another
-  // is picked, and all there is where nothing else is directly there.
+  // The document that place is, when it is one: the result picked until
+  // another is, and all there is where nothing else is directly there.
   lead?: string | null;
   // What to say when nothing is found and no words were typed.
   nothing?: string;
@@ -138,7 +137,6 @@ async function run(keepPick = false) {
     if (!again) rowsEl.value?.scrollTo({ top: 0 });
     if (!keepPick || !results.value.some((r) => r.uuid === picked.value?.uuid)) {
       picked.value = firstPick();
-      if (!picked.value && props.lead && !teardown) showPreview(null);
     }
     report(q, "rows", { rows: page.rows.length, total: page.total });
     // The observer speaks only when the end comes or goes; a first page
@@ -157,10 +155,10 @@ async function run(keepPick = false) {
 const wordless = (q: string | null) => q !== null && freeText(q) === "";
 const leads = () => !!props.lead && wordless(shownQuery.value);
 
-/// The result read first: the place's own document while nothing has been
-/// typed, else the first.
+/// The result picked before any is: the place's own document while
+/// nothing has been typed, which the place opens with beside it.
 function firstPick(): SearchRow | null {
-  if (!leads()) return results.value[0] ?? null;
+  if (!leads()) return null;
   return results.value.find((r) => r.is_document && r.document_uuid === props.lead) ?? null;
 }
 
@@ -223,11 +221,7 @@ watch(
   },
 );
 
-// ── The preview: the picked result's document card, drawn inside a
-// shadow root of its own.
-const previewEl = useTemplateRef<HTMLDivElement>("previewEl");
-let previewRoot: ShadowRoot | null = null;
-let teardown: Teardown | null = null;
+// ── Opening what is picked, in the tab's view.
 
 function docSource(row: SearchRow): string | null {
   if (!row.document_uuid) return null;
@@ -235,37 +229,19 @@ function docSource(row: SearchRow): string | null {
   return `documentView(${args.map((a) => JSON.stringify(a)).join(", ")})`;
 }
 
-function previewRender(row: SearchRow | null): CardRender | null {
-  if (!row) {
-    return props.lead ? documentPreview(props.lead, null, []) : null;
-  }
-  if (!row.document_uuid) return null;
-  return documentPreview(row.document_uuid, row.is_document ? null : row.uuid, titlePeople(row));
+// Arrowing down the list opens each result it stops on, once it stops.
+const SETTLE_MS = 120;
+let opening: ReturnType<typeof setTimeout> | undefined;
+
+function openRow(row: SearchRow) {
+  clearTimeout(opening);
+  const src = docSource(row);
+  if (src) props.ctx.host.open(src);
 }
 
-function showPreview(row: SearchRow | null) {
-  teardown?.();
-  teardown = null;
-  if (!previewEl.value) return;
-  previewRoot ??= previewEl.value.attachShadow({ mode: "open" });
-  previewRoot.replaceChildren();
-  const render = previewRender(row);
-  if (!render) return;
-  teardown = render(previewRoot, {
-    cardId: `${props.ctx.cardId}:preview`,
-    cardType: "documentView",
-    initialState: "",
-    setTitle: () => {},
-    setHelp: () => {},
-    bus: props.ctx.bus,
-    host: { ...props.ctx.host, setState: () => {}, setSource: () => {}, close: () => {} },
-  });
-}
-watch(picked, (row) => showPreview(row), { flush: "post" });
-
-function openPicked() {
-  const src = picked.value && docSource(picked.value);
-  if (src) props.ctx.host.openCards(src);
+function pick(row: SearchRow) {
+  picked.value = row;
+  openRow(row);
 }
 
 /// A photo's row leads with its picture rather than its source's mark.
@@ -291,7 +267,7 @@ function onListKey(e: KeyboardEvent) {
   if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
     if (!picked.value) return;
     e.preventDefault();
-    openPicked();
+    openRow(picked.value);
     return;
   }
   const at = results.value.findIndex((r) => r.uuid === picked.value?.uuid);
@@ -299,10 +275,10 @@ function onListKey(e: KeyboardEvent) {
   if (to == null) return;
   e.preventDefault();
   if (e.key === "ArrowDown" && to === at && nextOffset.value != null) {
-    void more().then(() => pickAt(at + 1));
+    void more().then(() => pickAt(at + 1, true));
     return;
   }
-  pickAt(to);
+  pickAt(to, true);
 }
 
 /// Tab into the list from outside lands on the picked result, not on
@@ -315,10 +291,15 @@ function onListFocus(e: FocusEvent) {
   pickAt(Math.max(at, 0));
 }
 
-function pickAt(i: number) {
+/// Picks the `i`th result, and opens it once the arrows stop when `open`.
+function pickAt(i: number, open = false) {
   const row = results.value[i];
   if (!row) return;
   picked.value = row;
+  if (open) {
+    clearTimeout(opening);
+    opening = setTimeout(() => openRow(row), SETTLE_MS);
+  }
   void nextTick(() => {
     const el = rowsEl.value?.querySelectorAll<HTMLElement>(".sc-result")[i];
     el?.focus();
@@ -436,7 +417,7 @@ onBeforeUnmount(() => {
   stopPeople();
   stopPages();
   inflight?.abort();
-  teardown?.();
+  clearTimeout(opening);
 });
 </script>
 
@@ -462,8 +443,7 @@ onBeforeUnmount(() => {
             class="sc-result"
             :class="{ 'is-picked': picked?.uuid === r.uuid }"
             :tabindex="(picked ?? results[0])?.uuid === r.uuid ? 0 : -1"
-            @click="picked = r"
-            @dblclick="openPicked"
+            @click="pick(r)"
           >
             <img
               v-if="tileOf(r)"
@@ -510,10 +490,6 @@ onBeforeUnmount(() => {
         </li>
       </ul>
       <span ref="afterList" class="sc-edge" tabindex="-1" />
-      <section class="sc-preview" aria-label="Preview">
-        <p v-if="!picked && !lead" class="sc-empty">Pick a result to read it here.</p>
-        <div ref="previewEl" class="sc-preview-body" />
-      </section>
     </div>
   </div>
 </template>
@@ -556,13 +532,12 @@ onBeforeUnmount(() => {
   outline: none;
 }
 .sc-list {
-  flex: 0 0 min(440px, 42%);
+  flex: 1 1 auto;
   min-width: 0;
   margin: 0;
   padding: 0;
   list-style: none;
   overflow-y: auto;
-  border-right: 1px solid var(--datalib-border-soft);
 }
 .sc-result {
   display: flex;
@@ -644,16 +619,5 @@ onBeforeUnmount(() => {
 .sc-empty {
   padding: 10px var(--datalib-pad);
   color: var(--datalib-muted);
-}
-.sc-preview {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-.sc-preview-body {
-  position: relative;
-  flex: 1 1 auto;
-  min-height: 0;
 }
 </style>

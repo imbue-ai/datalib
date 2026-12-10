@@ -16,14 +16,9 @@ import type { MenuEntry } from "@/grid/menu";
 import { filterToken } from "@/grid/query";
 import { pushToast } from "@/toasts";
 import { menuTarget, rowActions, withBrowse } from "./rowActions";
-import {
-  contactSubject,
-  pageSubject,
-  personSource,
-  revealSource,
-  searchSource,
-} from "./cardSources";
-import { LOCATE_LABEL, askToLocate, isTreeName } from "./library";
+import { contactSubject, pageSubject, personSource, searchSource } from "./cardSources";
+import { LOCATE_LABEL, isTreeName } from "./library";
+import { locate } from "@/surface";
 import {
   personName,
   chipMenu,
@@ -481,10 +476,7 @@ async function runRowAction(action: MenuAction, uri: string, host: ChipHost) {
     const actions = rowActions({
       api,
       host: {
-        openCards: (...sources) => {
-          for (const s of sources) host.openCard(s);
-          return [];
-        },
+        open: (source) => host.openCard(source),
       },
       rows: () => rows,
       run: () => manage.run,
@@ -568,8 +560,7 @@ export async function runChipAction(id: ChipEntryId, chip: Chip, host: ChipHost)
     case "locate": {
       const located = locatedName(ref);
       if (!located) return;
-      askToLocate(located);
-      host.openCard(revealSource(located));
+      locate(located);
       return;
     }
     case "browse": {

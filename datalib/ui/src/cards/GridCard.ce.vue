@@ -16,7 +16,7 @@
 //
 // A click only selects a row (grid/rowIdioms.ts). A double-click, Enter
 // or the row menu opens the row's document as a new card via
-// ctx.host.openCards — structural changes never go through the bus —
+// ctx.host.open — structural changes never go through the bus —
 // and the menu can open it in a new tab instead. On the problems, the
 // menu also mutes or unmutes the rows it is about (`RowsResponse.mutes`).
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
@@ -115,6 +115,7 @@ import {
 import { markdownsToAsk, widen } from "@/grid/indexStateAsk";
 import { searchNotices, type SearchEcho } from "@/grid/searchCoverage";
 import { registerSearchCard } from "@/search/searchCards";
+import { placeTerm, type Place } from "./library";
 import {
   chosenSort,
   sortChoices,
@@ -194,15 +195,16 @@ const props = defineProps<{
   // The search is one source's, drawn in that source's card: no row of
   // every source's chips to narrow it by.
   oneSource?: boolean;
-  // Terms every search here is held to, kept out of the box: the place of
-  // the library's tree this card shows (`library.ts::scopeOf`).
-  scope?: string;
+  // The place of the library's tree every search here is held to, kept
+  // out of the box (`library.ts::placeTerm`).
+  place?: Place;
   // The document that place is, when it is one.
   lead?: string;
 }>();
 
-/// `q` as it is asked: held to the card's scope.
-const inScope = (q: string) => (props.scope ? `${props.scope} ${q}`.trim() : q);
+const scope = props.place ? placeTerm(props.place) : null;
+/// `q` as it is asked: held to the card's place.
+const inScope = (q: string) => (scope ? `${scope} ${q}`.trim() : q);
 type AfterQuery<F> = F extends (url: string, q: string, ...rest: infer R) => unknown ? R : never;
 const fetchRows = <R,>(of: string, q: string, ...rest: AfterQuery<typeof api.fetchRows>) =>
   api.fetchRows<R>(of, inScope(q), ...rest);
@@ -212,13 +214,14 @@ const fetchGroups = <R,>(q: string, by: string, signal: AbortSignal, of: string)
 const url = props.url ?? SEARCH;
 // The search itself, not another table that pages the way it does.
 const isSearch = url === SEARCH;
-// A search card's box is the toolbar's. A source's own documents are a filter
-// on one list, and keep a box beside it, as a grid over any other table does.
-const inToolbar = isSearch && !props.oneSource;
+// A search card's box is the toolbar's, and so is a place's. A source's own
+// documents are a filter on one list, and keep a box beside it, as a grid over
+// any other table does.
+const inToolbar = isSearch && (!props.oneSource || props.place !== undefined);
 
 // Each view's tab: its name and its glyph, a stroked path on a 24px grid.
 const VIEWS: { id: SearchViewId; label: string; icon: string }[] = [
-  { id: "list", label: "List and preview", icon: "M3 4h18v16H3zM10 4v16M5 8h3M5 12h3M5 16h3" },
+  { id: "list", label: "List", icon: "M3 4h18v16H3zM10 4v16M5 8h3M5 12h3M5 16h3" },
   { id: "table", label: "Table", icon: "M3 4h18v16H3zM3 10h18M3 15h18M9 4v16M15 4v16" },
 ];
 
@@ -244,9 +247,13 @@ let tableBehind = false;
 props.ctx.setHelp(
   isSearch
     ? `${
-        props.scope
-          ? `<p>What is directly in this part of your library, newest first. What you type
-searches within it.</p>`
+        props.place
+          ? `<p>${
+              props.place.listing
+                ? "What is directly in this part of your library, newest first."
+                : "A search in this part of your library and everything under it."
+            } What you type in the search box searches this part and everything under it;
+remove the place from the box to search all your data.</p>`
           : ""
       }
 <p>Type what you are looking for. Plain words find the ids, people, titles and names a row
@@ -260,8 +267,8 @@ smallest, by author or by title. A result with nothing to sort by comes last.</p
 <p>The arrow in the search box opens <b>Advanced search</b>: how closely a match has to be
 in meaning, the sources the results come from and how many each, and filters to start. Everything
 in it writes into the search box, the same words you could type.</p>
-<p>The two tabs above the results are two ways to see them. <b>List and preview</b> shows
-each result with your words marked, and the picked one to read beside it. <b>Table</b>
+<p>The two tabs above the results are two ways to see them. <b>List</b> shows
+each result with your words marked, and opens the one picked beside the list. <b>Table</b>
 shows the same results with every column, sorting and grouping: a click selects a row
 (⌘ and Shift add to the selection, ⌘A takes them all), and a double-click, Enter or
 <b>Open document</b> on its right-click menu opens it. A new search opens on the one you
@@ -300,7 +307,10 @@ watch(
   [query, namesAnswered],
   ([q]) =>
     props.ctx.setTitle(
-      props.name ?? (q && q !== DEFAULT_QUERY ? searchTitle(q, shownValue) : "Search"),
+      props.name ??
+        `${q && q !== DEFAULT_QUERY ? searchTitle(q, shownValue) : "Search"}${
+          props.place ? ` in ${props.place.name}` : ""
+        }`,
     ),
   { immediate: true },
 );
@@ -1503,7 +1513,7 @@ function docSource(doc: { md: string; anchor: string | null }): string {
 
 function openBeside(row: Row) {
   const doc = documentOf(row);
-  if (doc) props.ctx.host.openCards(docSource(doc));
+  if (doc) props.ctx.host.open(docSource(doc));
 }
 
 /// A standalone single-column page, with the row's section highlighted.
@@ -1842,7 +1852,7 @@ async function setMuted(m: MenuScope, mute: boolean) {
 /// search within this grid rather than beside it.
 function chipHost(m: MenuScope): ChipHost {
   return {
-    openCard: (source) => props.ctx.host.openCards(source),
+    openCard: (source) => props.ctx.host.open(source),
     search: (q, how) => (how === "narrow" ? appendFilterToQuery(q) : (query.value = q)),
     seenIn: m.anchor?.source_id || null,
   };
@@ -2478,7 +2488,7 @@ function onDblClick(e: SlickEventData, args: OnDblClickEventArgs) {
     pickAndOpen(data);
     return;
   }
-  openChip(chip.ref, data?.source_id || null, (source) => props.ctx.host.openCards(source));
+  openChip(chip.ref, data?.source_id || null, (source) => props.ctx.host.open(source));
 }
 
 // Any change a USER can make to columns gets reflected in the persisted
@@ -2520,9 +2530,11 @@ if (inToolbar) {
     id: props.ctx.cardId,
     query,
     lastRun: lastRunQuery,
+    place: props.place ?? null,
     run: (q) => {
       query.value = q;
     },
+    open: (source) => props.ctx.host.open(source),
   });
   let onScreen: IntersectionObserver | null = null;
   onMounted(() => {
@@ -2558,7 +2570,7 @@ onBeforeUnmount(() => {
           :placeholder="hint"
           class="search-input"
           testid="grid-search-input"
-          :open-card="(source: string) => props.ctx.host.openCards(source)"
+          :open-card="(source: string) => props.ctx.host.open(source)"
           :autofocus="!scope"
         />
         <button
@@ -2623,9 +2635,11 @@ onBeforeUnmount(() => {
       :query="inScope(lastRunQuery)"
       :active="view === 'list'"
       :sort="sortOrder"
-      :within="scope ? name : null"
+      :within="place?.name ?? null"
       :lead="lead ?? null"
-      :nothing="scope && 'Nothing is directly in here. Look in the places below it.'"
+      :nothing="
+        place?.listing ? 'Nothing is directly in here. Look in the places below it.' : undefined
+      "
       @answered="searchEcho = $event"
     />
 

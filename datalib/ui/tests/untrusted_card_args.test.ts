@@ -26,7 +26,7 @@ const ctx = {
   setTitle: () => {},
   setHelp: () => {},
   bus: { publish: () => {}, subscribe: () => () => {} },
-  host: { setState: () => {}, openCards: () => {}, setSource: () => {} },
+  host: { setState: () => {}, open: () => {}, setSource: () => {} },
 } as unknown as CardCtx;
 
 /// What the app's own streams need to exist; nothing here reads them.

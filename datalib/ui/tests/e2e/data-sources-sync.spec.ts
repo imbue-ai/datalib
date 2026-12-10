@@ -41,6 +41,7 @@ import {
   untilNoSyncThenReload,
   showColumn,
   shownCards,
+  shownTabName,
   stampOf as lastSyncedOf,
   stampsBefore,
   statusLog,
@@ -670,10 +671,10 @@ command = "/bin/sh -c 'echo walking page 1 >&2; echo listing failed: 429 too man
     ).toHaveAttribute("title", "Failed — flaky/ingest: double-click to open the log at the error");
 
     await cell.dblclick();
-    // The log is the column after the Manage card.
+    // The log opens in the tab.
     const dialog = shownCards(page).filter({ has: page.locator(".rl-panel") });
     await expect(dialog).toBeVisible();
-    await expect(dialog.locator(".ct-card-title")).toHaveText("Log · flaky/ingest");
+    await expect(shownTabName(page)).toHaveText("Log · flaky/ingest");
     // Opened on the step's invocation in the sync — with how it ended in
     // its name — and on the whole of it: the step's own words and the
     // runner's about it.

@@ -6,6 +6,7 @@ import {
   rewriteLinkButtonsForCopy,
 } from "../src/cards/chatLink";
 import { copyWithHandles } from "../src/cards/contacts";
+import { takeHow } from "../src/cards/openHow";
 
 // Forge a MouseEvent-shaped object whose `target` is an `<a>` carrying
 // the given href (or an arbitrary descendant of it). jsdom's
@@ -74,9 +75,20 @@ describe("linkFromClick", () => {
     expect(linkFromClick(clickOn("https://example.com/x"))?.resolved).toBe("https://example.com/x");
   });
 
-  it("says when a modifier or non-primary button asked for a new tab", () => {
-    for (const opts of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { button: 1 }]) {
-      expect(linkFromClick(clickOn("datalib:node/u4", opts))?.browserClick).toBe(true);
+  /** A modifier is the app's (a tab of its own, or beside the view), so
+   *  the click is noted for the open it asks for; a button other than the
+   *  first stays the browser's. */
+  it("leaves the browser only a click of another button, and notes how a modifier asked", () => {
+    expect(linkFromClick(clickOn("datalib:node/u4", { button: 1 }))?.browserClick).toBe(true);
+    const asked: [MouseEventInit, string][] = [
+      [{ metaKey: true }, "tab"],
+      [{ ctrlKey: true, shiftKey: true }, "front"],
+      [{ altKey: true }, "beside"],
+      [{}, "here"],
+    ];
+    for (const [opts, how] of asked) {
+      expect(linkFromClick(clickOn("datalib:node/u4", opts))?.browserClick).toBe(false);
+      expect(takeHow()).toBe(how);
     }
   });
 });

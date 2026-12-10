@@ -1,20 +1,22 @@
-import { test, expect } from "@playwright/test";
-import { cardOf, cardTitle, GRID, shownCards } from "./grid-helpers";
+import { test, expect, type Page } from "@playwright/test";
+import { cardOf, GRID, shownCards, shownTabName, tabLabels } from "./grid-helpers";
 
-// Card creation outside edit mode goes through the new-card gallery: the
-// "+" strip at the end of a Columns container adds a `galleryView()`
-// card — a list of parameter-less components — and picking an entry
-// REPLACES that card via host.setSource. Components that need arguments
+// A new card starts in the new-card gallery: ＋ (or ⌘T) opens a tab on a
+// `galleryView()` card — a list of parameter-less components — and
+// picking an entry REPLACES that card via host.setSource. Components that need arguments
 // hide behind a picker: the gallery's "Document" entry opens
 // documentPickerView (a /applet/unified_grid_and_search_index/docs listing), which in
 // turn replaces itself with `documentView("<uuid>")` on pick.
 
-test.describe("new-card gallery (outside edit mode)", () => {
-  test("+ strip → gallery → Document → picker → document card", async ({ page }) => {
-    await page.goto(GRID);
-    // No source boxes outside edit mode, but the "+" strip is there.
-    await expect(page.locator(".ct-source")).toHaveCount(0);
-    await page.locator(".ct-main .ct-add").click();
+async function newTab(page: Page) {
+  await page.getByRole("button", { name: "New tab" }).click();
+  await expect(cardOf(page, "galleryView()")).toHaveCount(1);
+}
+
+test.describe("new-card gallery", () => {
+  test("＋ → gallery → Document → picker → document card", async ({ page }) => {
+    await page.goto("/");
+    await newTab(page);
 
     // The gallery card appears, builtins listed by title.
     const galleryRows = page.locator(".gv-row");
@@ -35,8 +37,8 @@ test.describe("new-card gallery (outside edit mode)", () => {
   });
 
   test("gallery's Logs entry becomes a log card over every run", async ({ page }) => {
-    await page.goto(GRID);
-    await page.locator(".ct-main .ct-add").click();
+    await page.goto("/");
+    await newTab(page);
     // Logs is a developer tool: listed in that section, after the views.
     const section = page.getByRole("region", { name: "Developer tools" });
     const titles = section.locator(".gv-row .gv-title");
@@ -56,38 +58,40 @@ test.describe("new-card gallery (outside edit mode)", () => {
     await section.locator(".gv-row", { hasText: "Logs" }).click();
     const col = shownCards(page).filter({ has: page.locator(".rl-panel") });
     await expect(col).toBeVisible({ timeout: 10_000 });
-    await expect(cardTitle(col)).toHaveText("Log · everything");
+    await expect(shownTabName(page)).toHaveText("Log · everything");
     await expect(cardOf(page, "logView()")).toHaveCount(1);
   });
 
   test("gallery's Search entry becomes a second search", async ({ page }) => {
     await page.goto(GRID);
-    await page.locator(".ct-main .ct-add").click();
+    await expect(tabLabels(page)).toHaveText(["Dashboard", "Search"]);
+    await newTab(page);
     await page
       .locator(".gv-row", { has: page.locator(".gv-title", { hasText: /^Search$/ }) })
       .click();
-    // Two search cards now: the one the page opened on and the one picked.
-    await expect(cardOf(page, "searchView()")).toHaveCount(2);
-    await expect(page.locator(".grid-box .slickgrid-container")).toHaveCount(2, {
+    // A tab of its own beside the one the page opened on.
+    await expect(tabLabels(page)).toHaveText(["Dashboard", "Search", "Search"]);
+    await expect(cardOf(page, "searchView()")).toHaveCount(1);
+    await expect(cardOf(page, "galleryView()")).toHaveCount(0);
+    await expect(page.locator(".grid-box .slickgrid-container")).toHaveCount(1, {
       timeout: 10_000,
     });
   });
 
-  test("the gallery's Dashboard makes the card the Dashboard composite", async ({ page }) => {
-    await page.goto(GRID);
-    await page.locator(".ct-main .ct-add").click();
+  test("the gallery's Dashboard makes the card the Dashboard", async ({ page }) => {
+    await page.goto("/");
+    await newTab(page);
     await page
       .locator(".gv-row", { has: page.locator(".gv-title", { hasText: /^Dashboard$/ }) })
       .click();
     await expect(cardOf(page, "galleryView()")).toHaveCount(0);
-    for (const view of ["syncStatusView()", "libraryView()", "sourcesOverviewView()"]) {
-      await expect(cardOf(page, view)).toHaveCount(1);
-    }
+    await expect(cardOf(page, "dashboardView()")).toHaveCount(1);
+    await expect(shownCards(page).getByRole("button", { name: "Open Sources" })).toBeVisible();
   });
 
   test("a Dashboard section is listed among the developer tools", async ({ page }) => {
-    await page.goto(GRID);
-    await page.locator(".ct-main .ct-add").click();
+    await page.goto("/");
+    await newTab(page);
     const library = page.locator(".gv-row", {
       has: page.locator(".gv-title", { hasText: /^Dashboard: Your library$/ }),
     });

@@ -5,13 +5,12 @@
 // links a person keeps (made, renamed, moved and removed here, by the menu
 // and by dragging), a level at a time, each level
 // one answer of the tree route (`…/library/children`) and each node drawn
-// as its chip — and, beside it, the card of the node picked there
-// (`paneSource`: a place's node card, a source's card, the Sources
-// table), drawn in a shadow root of its own the way the Search card draws
-// its preview. A chip's double-click and right-click are a chip's
-// everywhere (docs/dev/chips.md § Clicks). What is open in the tree, and
-// the node shown, are the card's state. The rules are cards/library.ts.
-import { onBeforeUnmount, onMounted, ref, useTemplateRef, watchEffect } from "vue";
+// as its chip. It is the sidebar's: a node picked here opens its card in
+// the tab (`paneSource`: a place's contents, a source's card, the Sources
+// table). A chip's double-click and right-click are a chip's everywhere
+// (docs/dev/chips.md § Clicks). What is open in the tree is the card's
+// state. The rules are cards/library.ts.
+import { onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
 import type { VsTree, VsTreeNode, VsTreeViewState } from "vs-tree";
 import type { LibraryPath } from "@/api";
 import { useApi } from "@/cards/cardApi";
@@ -19,10 +18,7 @@ import { confirmAction } from "@/desktop";
 import { changed, oneAtATime, subscribeLive } from "@/live";
 import { pushToast } from "@/toasts";
 import { parseContact, parseHandle, parseNode } from "@/uri";
-import { TOPIC_CARD_REOPENED, type CardCtx, type CardRender, type Teardown } from "./types";
-import { libraryReveal, revealSource } from "./cardSources";
-import { compileCardSource } from "./cardSource";
-import { cardType } from "./cardId";
+import { TOPIC_LIBRARY_REVEAL, type CardCtx, type LibraryRevealPayload } from "./types";
 import ChipMenu from "./ChipMenu.ce.vue";
 import chipCss from "./chip.css?inline";
 import {
@@ -53,9 +49,8 @@ import {
   isTreeName,
   nodeOpts,
   shownAt,
-  takeLocateAsk,
   paneSource,
-  pinOf,
+  favoriteOf,
   treeChip,
   treeNode,
   type Drop,
@@ -66,18 +61,10 @@ import {
   ANNOTATIONS_NODE,
 } from "./library";
 
-// `root`: the `datalib:` name the tree is rooted at, for a pinned node;
-// null for the whole library. `reveal`: a node to show where it lives
-// (`library.ts::libraryCardProps`).
-const props = defineProps<{
-  ctx: CardCtx;
-  root: string | null;
-  name: string | null;
-  reveal: string | null;
-}>();
+const props = defineProps<{ ctx: CardCtx }>();
 const api = useApi();
 
-type State = { tree?: VsTreeViewState; node?: Shown | null };
+type State = { tree?: VsTreeViewState };
 
 function readState(): State {
   try {
@@ -90,9 +77,6 @@ function readState(): State {
 const state: State = readState();
 
 const treeHost = useTemplateRef<HTMLDivElement>("treeHost");
-const paneEl = useTemplateRef<HTMLDivElement>("paneEl");
-const shown = ref<Shown | null>(null);
-const paneTitle = ref("");
 const failed = ref<string | null>(null);
 // Until the tree has its first level: `<vs-tree>` draws nothing meanwhile.
 const loading = ref(true);
@@ -110,15 +94,11 @@ async function levelUnder(parent: TreeNode | null): Promise<TreeNode[]> {
   return level;
 }
 
-// The node the tree is rooted at, as the route says it is; null for the
-// whole library.
-let rootNode: TreeNode | null = null;
-
 const dataSource = {
   async getChildren(node: VsTreeNode | null): Promise<VsTreeNode[]> {
     if (node !== null) return levelUnder(node as TreeNode);
     try {
-      const level = await levelUnder(rootNode);
+      const level = await levelUnder(null);
       failed.value = null;
       return level;
     } catch (e) {
@@ -136,71 +116,26 @@ function save() {
   saving = true;
   requestAnimationFrame(() => {
     saving = false;
-    props.ctx.host.setState(JSON.stringify({ tree: tree?.viewState, node: shown.value }));
+    props.ctx.host.setState(JSON.stringify({ tree: tree?.viewState }));
   });
 }
 
-// ---- the node beside the tree ----
-let paneRoot: ShadowRoot | null = null;
-let teardown: Teardown | null = null;
-// The card the shown node is drawn as; null for one that only holds others.
-const shownSource = ref<string | null>(null);
-// Compiling a card is async: a later pick wins over an earlier one.
-let showing = 0;
+// ---- opening what is picked ----
 
-// A pick in the tree waiting for the selection to settle. Whatever the pane
-// shows meanwhile, from the pane itself, cancels it.
+// The node last opened from here, so the selection settling on it again
+// opens nothing.
+let opened: string | null = null;
+
+// A pick in the tree waiting for the selection to settle.
 let selecting: ReturnType<typeof setTimeout> | undefined;
 
-async function show(opts: Shown | null) {
+/// Opens what `opts` shows in the tab. A node that only holds others (a
+/// folder of Home, an area) opens nothing: what it holds is under it here.
+function openNode(opts: Shown) {
   clearTimeout(selecting);
-  const run = ++showing;
-  teardown?.();
-  teardown = null;
-  shown.value = opts;
-  paneTitle.value = opts?.name ?? "";
-  save();
-  const source = opts ? paneSource(opts) : null;
-  shownSource.value = source;
-  if (!paneEl.value) return;
-  paneRoot ??= paneEl.value.attachShadow({ mode: "open" });
-  paneRoot.replaceChildren();
-  if (!source) return;
-  let render: CardRender;
-  try {
-    render = (await compileCardSource(source)).render;
-  } catch (e) {
-    if (run === showing) paneFailed(`This could not be shown: ${(e as Error).message}`);
-    return;
-  }
-  if (run !== showing || !paneRoot) return;
-  teardown = render(paneRoot, {
-    cardId: `${props.ctx.cardId}:node`,
-    cardType: cardType(source),
-    initialState: "",
-    setTitle: (t) => {
-      if (t) paneTitle.value = t;
-    },
-    setHelp: () => {},
-    bus: props.ctx.bus,
-    host: {
-      ...props.ctx.host,
-      setState: () => {},
-      setSource: () => {},
-      close: () => void show(null),
-    },
-  });
-}
-
-function paneFailed(why: string) {
-  const p = document.createElement("p");
-  p.textContent = why;
-  p.style.cssText = "margin: 0; padding: 10px; color: var(--datalib-error-fg);";
-  paneRoot?.replaceChildren(p);
-}
-
-function openShownAsCard() {
-  if (shownSource.value) props.ctx.host.openCards(shownSource.value);
+  opened = opts.node;
+  const source = paneSource(opts);
+  if (source) props.ctx.host.open(source);
 }
 
 // ---- chips ----
@@ -217,7 +152,7 @@ function chipEl(c: TreeChip | null): HTMLElement | null {
   return entityCell(c.uri, view?.row?.name.label ?? c.shown, view, null, { keepShown: true });
 }
 
-const chipHost = { openCard: (source: string) => void props.ctx.host.openCards(source) };
+const chipHost = { openCard: (source: string) => void props.ctx.host.open(source) };
 
 type MenuAt = {
   chip: Chip | null;
@@ -254,15 +189,11 @@ async function onMenuPick(id: string) {
 // Until the tree has drawn its first level.
 let treeReady: Promise<void> = new Promise(() => {});
 
-/// Shows what `name` names where it lives (its canonical location, a link
-/// followed to what it names): opens each node on its path from the top,
-/// selects it and shows it beside the tree. A thing outside this tree's
-/// root is shown by the whole Library.
-/// Opens the tree down `steps`, names below its root, and answers the last
+/// Opens the tree down `steps`, names from its top, and answers the last
 /// node: null for no steps, undefined when one is not where it should be.
 async function openDown(steps: string[], name: string): Promise<TreeNode | null | undefined> {
   // A row's id is the names from the tree's top down to it.
-  let id = rootNode?.id ?? null;
+  let id: string | null = null;
   let last: TreeNode | null = null;
   for (const step of steps) {
     if (last) await tree?.expand(last);
@@ -276,6 +207,9 @@ async function openDown(steps: string[], name: string): Promise<TreeNode | null 
   return last;
 }
 
+/// Shows what `name` names where it lives (its canonical location, a link
+/// followed to what it names): opens each node on its path from the top,
+/// selects it, and opens it in the tab.
 async function locate(name: string) {
   if (!isTreeName(name) || !tree) return;
   let where: LibraryPath;
@@ -285,35 +219,23 @@ async function locate(name: string) {
     pushToast(`Could not find where ${name} lives: ${(e as Error).message}`);
     return;
   }
-  const from = rootNode ? where.path.indexOf(rootNode.name) : -1;
-  if (rootNode && from < 0) {
-    props.ctx.host.openCards(revealSource(name));
-    return;
-  }
   await treeReady;
   // A refresh replaces the nodes the tree holds, and `expand` does nothing
   // with one it no longer holds, so the walk takes its turn among them.
-  const opening = reading.then(() => openDown(where.path.slice(from + 1), name));
+  const opening = reading.then(() => openDown(where.path, name));
   reading = opening.then(
     () => undefined,
     () => undefined,
   );
   const last = await opening;
-  if (last === undefined || !tree) return;
-  if (last) tree.select(last);
-  const at = last ?? rootNode;
-  if (!at) return;
-  void show(shownAt(at, where.open));
+  if (!last || !tree) return;
+  tree.select(last);
+  openNode(shownAt(last, where.open));
+  opened = last.name;
 }
 
-// Opening the whole Library again, to show something, lands here once
-// its card is drawn; before, the ask waits for it (`takeLocateAsk`).
-const stopReopened = props.ctx.bus.subscribe(TOPIC_CARD_REOPENED, (payload) => {
-  const { cardId, source } = payload as { cardId: string; source: string };
-  const reveal = cardId === props.ctx.cardId ? libraryReveal(source) : null;
-  if (!reveal) return;
-  takeLocateAsk();
-  void locate(reveal);
+const stopReveal = props.ctx.bus.subscribe(TOPIC_LIBRARY_REVEAL, (payload) => {
+  void locate((payload as LibraryRevealPayload).name);
 });
 
 // ---- Home ----
@@ -380,12 +302,11 @@ async function runAction(action: TreeAction, node: TreeNode) {
       if (holds && !(await confirmAction(asked))) return;
       const uuid = homeUuid(node);
       if (!uuid) return;
-      if (shown.value?.node === node.name) void show(null);
       await changeHome("remove it", () => api.removeHomeEntry(uuid), null);
       return;
     }
     case "pin": {
-      const pin = pinOf(node);
+      const pin = favoriteOf(node);
       if (pin) props.ctx.host.pin(pin.source, pin.name);
       return;
     }
@@ -510,68 +431,18 @@ function chipAt(ev: Event | undefined): HTMLElement | null {
 function pick(how: keyof typeof TREE_PICKS, node: TreeNode, chip: HTMLElement | null) {
   const c = chip ? chipOf(chip) : null;
   if (TREE_PICKS[how] === "card" && c) void runChipAction("open", c, chipHost);
-  else void show(nodeOpts(node));
+  else openNode(nodeOpts(node));
 }
 
-// The shown node's chip, in the pane's bar.
-const titleEl = useTemplateRef<HTMLElement>("titleEl");
-const entitiesMoved = ref(0);
-const stopEntities = entities.subscribe(() => {
-  entitiesMoved.value++;
-  tree?.redraw();
-});
-watchEffect(() => {
-  void entitiesMoved.value;
-  const el = titleEl.value;
-  const opts = shown.value;
-  if (!el || !opts) return;
-  if (opts.folder || opts.annotationLabel !== undefined) {
-    el.replaceChildren(paneTitle.value || opts.name || "");
-    return;
-  }
-  const node: TreeNode = {
-    id: opts.node,
-    name: opts.node,
-    label: paneTitle.value || opts.name || "",
-    hasChildren: false,
-    ...(opts.doc ? { doc: opts.doc } : {}),
-  };
-  const c = chipEl(treeChip(node));
-  el.replaceChildren(c ?? node.label);
-});
-
-function onTitleDblClick(ev: MouseEvent) {
-  const el = chipElAt(ev.target);
-  const c = el ? chipOf(el) : null;
-  if (c) void runChipAction("open", c, chipHost);
-}
-
-function onTitleMenu(ev: MouseEvent) {
-  const el = chipElAt(ev.target);
-  if (!el) return;
-  ev.preventDefault();
-  openMenu(el, ev.clientX, ev.clientY);
-}
+const stopEntities = entities.subscribe(() => tree?.redraw());
 
 /// A chip is a link only to be copied: a click on one selects its row.
 function holdLink(ev: Event) {
   if (chipElAt(ev.composedPath()[0])) ev.preventDefault();
 }
 
-/// The node `root` names, as the route says it is; null, having said why,
-/// when the library has none.
-async function readRoot(root: string): Promise<TreeNode | null> {
-  try {
-    return treeNode(await api.fetchLibraryNode(root));
-  } catch (e) {
-    failed.value = `${props.name ?? root} is not in this library: ${(e as Error).message}`;
-    loading.value = false;
-    return null;
-  }
-}
-
 onMounted(async () => {
-  props.ctx.setTitle(props.name ?? "Library");
+  props.ctx.setTitle("Library");
   props.ctx.setHelp(
     "<p>Your library as a tree. <b>Sources</b> holds each source: its steps, " +
       "then the places in it — accounts, labels, workspaces, channels, " +
@@ -583,20 +454,14 @@ onMounted(async () => {
       "and links moves them; removing one never touches what a link names. " +
       "<b>Manage</b> holds the Sources table, the comparisons, the indexes, " +
       "the applets, the packages and config.toml.</p>" +
-      "<p>Pick something to see it beside the tree: a place lists what is " +
-      "directly in it, newest first, and the box above searches within it; a " +
-      "source shows its card, and a step its part of the card's Sync tab. " +
-      "A double-click on a name opens its card, and a right-click shows what " +
-      "else you can do with it. ↗ opens what is shown as a card of its own.</p>" +
-      "<p><b>Pin to sidebar</b>, on the right-click menu, keeps any of it one " +
-      "click away: the tree under it, with what you pick beside it.</p>" +
-      "<p>The tree keeps what you opened, and what you showed, when you come back.</p>",
+      "<p>Pick something to open it in the tab: a place lists what is " +
+      "directly in it, newest first, and the search box at the top then " +
+      "searches it and everything under it; a source shows its card, and a " +
+      "step its part of the card's Sync tab. A right-click shows what else " +
+      "you can do with it.</p>" +
+      "<p><b>Add to favorites</b>, on the right-click menu, keeps any of it " +
+      "one click away, above the tree.</p>",
   );
-  if (props.root !== null) {
-    rootNode = await readRoot(props.root);
-    if (!rootNode) return;
-    if (!props.name) props.ctx.setTitle(rootNode.label);
-  }
   try {
     await import("vs-tree");
   } catch (e) {
@@ -606,7 +471,7 @@ onMounted(async () => {
   }
   const el = document.createElement("vs-tree") as VsTree;
   el.setAttribute("aria-label", "Library");
-  el.viewState = state.tree ?? (rootNode ? {} : FIRST_OPEN);
+  el.viewState = state.tree ?? FIRST_OPEN;
   el.addEventListener("viewstatechange", save);
   el.extraCss = chipCss + TREE_CHIP_CSS;
   el.renderLabel = (node, label) => label.append(...rowLabel(node as TreeNode));
@@ -615,7 +480,7 @@ onMounted(async () => {
   el.addEventListener("select", (e) => {
     const [node] = (e as CustomEvent<{ nodes: TreeNode[] }>).detail.nodes;
     clearTimeout(selecting);
-    if (!node || nodeOpts(node).node === shown.value?.node) return;
+    if (!node || nodeOpts(node).node === opened) return;
     selecting = setTimeout(() => pick("select", node, null), 120);
   });
   el.addEventListener("open", (e) => {
@@ -637,16 +502,6 @@ onMounted(async () => {
   el.dataSource = dataSource;
   treeHost.value?.appendChild(el);
   tree = el;
-  // A tree opened to show something shows it, once; a rooted tree opens
-  // on its root's own card, as a pin of Manage on the Sources table.
-  const asked = rootNode ? null : takeLocateAsk();
-  const reveal = asked ?? (state.node ? null : props.reveal);
-  if (reveal) {
-    void locate(reveal);
-    return;
-  }
-  const first = state.node ?? (rootNode ? nodeOpts(rootNode) : null);
-  if (first) void show(first);
 });
 
 /// Reads every open level again. A source's places are rows of the grid
@@ -675,8 +530,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  teardown?.();
-  stopReopened();
+  clearTimeout(selecting);
+  stopReveal();
   stopEntities();
   stopLive?.();
   asking.value?.resolve(null);
@@ -715,28 +570,6 @@ const TREE_CHIP_CSS = `.label { display: flex; align-items: center; gap: 4px; mi
       <p v-else-if="loading" class="lib-note" data-testid="library-loading">Loading…</p>
       <div ref="treeHost" class="lib-tree-host" data-testid="library-tree" />
     </div>
-    <section class="lib-pane" :class="{ 'is-empty': !shown }">
-      <header v-if="shown" class="lib-pane-bar">
-        <strong
-          ref="titleEl"
-          class="lib-pane-title"
-          @click="holdLink"
-          @dblclick="onTitleDblClick"
-          @contextmenu="onTitleMenu"
-        />
-        <button
-          v-if="shownSource"
-          class="lib-pane-open"
-          title="Open as a card of its own"
-          @click="openShownAsCard"
-        >
-          ↗
-        </button>
-      </header>
-      <p v-else class="lib-note">Pick something in the tree to see it here.</p>
-      <p v-if="shown && !shownSource" class="lib-note">What it holds is under it in the tree.</p>
-      <div ref="paneEl" class="lib-pane-body" data-testid="library-node" />
-    </section>
     <div v-if="asking" class="lib-ask-backdrop" @click.self="answer(null)">
       <form class="lib-ask" @submit.prevent="answer(askedName)">
         <label class="lib-ask-title" for="lib-ask-input">{{ asking.title }}</label>
@@ -772,14 +605,10 @@ const TREE_CHIP_CSS = `.label { display: flex; align-items: center; gap: 4px; mi
   background: var(--datalib-bg);
 }
 .lib-tree {
-  flex: 0 0 auto;
-  width: 280px;
-  min-width: 160px;
-  max-width: 60%;
+  flex: 1 1 auto;
+  min-width: 0;
   position: relative;
-  resize: horizontal;
   overflow: hidden;
-  border-right: 1px solid var(--datalib-border-soft);
 }
 .lib-tree-host {
   position: absolute;
@@ -799,48 +628,6 @@ const TREE_CHIP_CSS = `.label { display: flex; align-items: center; gap: 4px; mi
   --vs-tree-guide: var(--datalib-border);
   --vs-tree-guide-faint: var(--datalib-border-soft);
   --vs-tree-font: var(--datalib-font-size) / 1.4 var(--datalib-font);
-}
-.lib-pane {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-.lib-pane-bar {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px var(--datalib-pad);
-  border-bottom: 1px solid var(--datalib-border-soft);
-}
-.lib-pane-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.lib-pane-open {
-  flex: 0 0 auto;
-  font: inherit;
-  color: var(--datalib-muted);
-  background: none;
-  border: 1px solid var(--datalib-border-soft);
-  border-radius: var(--datalib-radius);
-  cursor: pointer;
-}
-.lib-pane-open:hover {
-  color: var(--datalib-fg);
-  background: var(--datalib-hover);
-}
-.lib-pane-body {
-  position: relative;
-  flex: 1 1 auto;
-  min-height: 0;
-}
-.lib-pane.is-empty .lib-pane-body {
-  display: none;
 }
 .lib-note {
   margin: 0;

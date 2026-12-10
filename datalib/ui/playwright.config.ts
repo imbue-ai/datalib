@@ -639,10 +639,10 @@ export default defineConfig({
   snapshotPathTemplate: "{snapshotDir}/{testFileDir}/{testFileName}-snapshots/{arg}{ext}",
   use: {
     baseURL: BACKEND_URL,
-    // Specs running side by side share a library, so the layout is
-    // neither read from nor written to it (ContainersView's UNSAVED_KEY):
+    // Specs running side by side share a library, so the tabs are
+    // neither read from nor written to it (BrowserView's UNSAVED_KEY):
     // every page starts on the Dashboard plus what its URL names.
-    // containers.spec.ts, about keeping the layout, clears this and has a
+    // browser.spec.ts, about keeping the tabs, clears this and has a
     // library of its own.
     storageState: {
       cookies: [],

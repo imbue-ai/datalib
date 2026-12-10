@@ -1,4 +1,4 @@
-// The Library card's decisions, apart from what draws them: what a level
+// The Library tree.s decisions, apart from what draws them: what a level
 // of the tree holds, how it is ordered, what a node opens and what its card
 // searches (cards/LibraryCard.ce.vue, cards/libs/nodeView.ts).
 import type { LibraryChild } from "@/api";
@@ -13,23 +13,25 @@ import {
   parseNode,
   parseStep,
   writeApplet,
+  writeContact,
   writeGroup,
+  writeHandle,
   writeNode,
+  writeStep,
 } from "@/uri";
 import {
   appletBrowseSource,
   contactSubject,
-  librarySource,
   nodeSource,
   personSource,
   sourceSource,
-  type LibraryOpts,
   type NodeViewOpts,
 } from "./cardSources";
 import { LIBRARY_AREAS } from "@/generated/libraryAreas";
 import { annotationsSource, MARK } from "./annotations";
 import type { MenuItem } from "./chipActions";
 import { SOURCES_CARD } from "./sourcesAsk";
+import { parseCardSource } from "./cardCall";
 
 /// The `datalib:` name a node card shows: a place's (`datalib:node/…`) or
 /// a source's top (`datalib:group/…`). A layout saved by Datalib 0.56 to
@@ -125,32 +127,9 @@ export function isArea(name: string): boolean {
   return AREAS.has(name);
 }
 
-/// The Library rooted at Manage, which shows the Sources table: the pin
-/// that holds what the Sources card did, and what "Open Sources" shows.
-export const MANAGE_CARD = librarySource({ root: areaName("manage"), name: "Manage" });
-
 /// What the menu entry that shows a thing where it lives says: the place
 /// `realpath` would name for it, a link followed to what it names.
 export const LOCATE_LABEL = "Show in canonical location";
-
-/// A thing asked to be shown where it lives, held in this page's memory
-/// until the whole Library takes it: the tab already open may not have
-/// drawn its card yet, and one that has not hears no `card.reopened`.
-/// One the Library is opened for takes it at once, so an older one was
-/// never taken and is dropped rather than shown on the next open.
-let askedToLocate: { name: string; at: number } | null = null;
-const TAKEN_WITHIN_MS = 10_000;
-
-export function askToLocate(name: string, now = Date.now()): void {
-  askedToLocate = { name, at: now };
-}
-
-/// The thing waiting to be shown where it lives, once.
-export function takeLocateAsk(now = Date.now()): string | null {
-  const ask = askedToLocate;
-  askedToLocate = null;
-  return ask && now - ask.at <= TAKEN_WITHIN_MS ? ask.name : null;
-}
 
 /// Whether `name` names a node of the tree, as the tree route takes one:
 /// a group, a step, an applet, a node (a page among them), or one of your
@@ -169,38 +148,6 @@ export function isTreeName(name: string): boolean {
 /// handle, which lives nowhere in it.
 export function isLinkName(name: string): boolean {
   return isTreeName(name) || parseHandle(name) !== null;
-}
-
-/// Whether a Library card can be rooted at `root`: a group, an applet or
-/// a node, which can hold others.
-export function isRootName(root: string): boolean {
-  return parseGroup(root) !== null || parseApplet(root) !== null || parseNode(root) !== null;
-}
-
-/// A Library card's arguments, as card source gave them, or why they will
-/// not do: each goes into a request, so it is taken only as a name.
-export function libraryCardProps(opts: Partial<LibraryOpts> | undefined): {
-  root: string | null;
-  name: string | null;
-  reveal: string | null;
-} {
-  const root = opts?.root;
-  if (root !== undefined && (typeof root !== "string" || !isRootName(root))) {
-    throw new Error(
-      'libraryTreeView roots the tree at a source, an applet or a node by its name: libraryTreeView({ root: "datalib:node/<uuid>" })',
-    );
-  }
-  const reveal = opts?.reveal;
-  if (reveal !== undefined && (typeof reveal !== "string" || !isTreeName(reveal))) {
-    throw new Error(
-      'libraryTreeView shows a source, a step, an applet, a node or a document where it lives, by its name: libraryTreeView({ reveal: "datalib:node/<uuid>" })',
-    );
-  }
-  return {
-    root: root ?? null,
-    name: typeof opts?.name === "string" ? opts.name : null,
-    reveal: reveal ?? null,
-  };
 }
 
 /// Home, the person's own part of the tree: the folders they made and the
@@ -356,14 +303,43 @@ export const TREE_PICKS = {
   doubleClickElsewhere: "pane",
 } as const satisfies Record<string, "pane" | "card">;
 
-/// What a node's card holds its search to, in the search's own words:
-/// what is directly in a place (`at:`), or the whole of a source
-/// (`source:`).
+/// What a place's list holds, in the search's own words: what is
+/// directly in a place (`at:`), or the whole of a source (`source:`).
 export function scopeOf(name: string): string {
   const group = parseGroup(name);
   return group !== null
     ? filterToken("source", group, false)
     : filterToken("at", parseNode(name) ?? "", false);
+}
+
+/// What a search from a place covers: the place and everything under
+/// it, however deep (`datalib_node_id:`), or the whole of a source.
+export function underOf(name: string): string {
+  const group = parseGroup(name);
+  return group !== null
+    ? filterToken("source", group, false)
+    : filterToken("datalib_node_id", parseNode(name) ?? "", false);
+}
+
+/// A place of the Library a search card is held to: its `datalib:` name,
+/// what it is called, and whether the card is the place's list (what is
+/// directly in it) or a search from it (everything under it).
+export type Place = { node: string; name: string; listing: boolean };
+
+export function placeTerm(place: Place): string {
+  return place.listing ? scopeOf(place.node) : underOf(place.node);
+}
+
+/// The place a search card is held to, by its `datalib:` name; null for
+/// any other card.
+export function withinOf(source: string): string | null {
+  try {
+    const call = parseCardSource(source);
+    const [opts] = call.args as { within?: unknown }[];
+    return call.name === "searchView" ? nodeCardName(opts?.within) : null;
+  } catch {
+    return null;
+  }
 }
 
 /// What the pane beside the tree shows, by the node's name: what a node
@@ -436,18 +412,17 @@ export function nodeCardProps(opts: Partial<NodeViewOpts> | undefined): {
   return { node, name: typeof opts?.name === "string" ? opts.name : null, doc };
 }
 
-/// The card a pin of `n` opens: the Library rooted at it, called what it
-/// is called. Null for a node no card can be rooted at (a step).
-export function pinOf(n: TreeNode): { source: string; name: string } | null {
-  const root = nameOf(n);
-  if (!isRootName(root)) return null;
-  return { source: librarySource({ root, name: n.label }), name: n.label };
+/// The favorite a node of the tree makes: the card picking it opens,
+/// called what it is called. Null for a node that opens nothing.
+export function favoriteOf(n: TreeNode): { source: string; name: string } | null {
+  const source = paneSource(nodeOpts(n));
+  return source ? { source, name: n.label } : null;
 }
 
 /// What the tree's menu adds after a chip's own entries: a new folder in
 /// Home or one of its folders; renaming and removing a folder or a link
 /// where it lives; a link in Home to anything with a name; and pinning
-/// anything a Library card can be rooted at.
+/// anything that opens a card as a favorite.
 export type TreeAction = "new-folder" | "rename" | "remove" | "add-to-home" | "pin";
 const TREE_ACTION = "tree:";
 const TREE_ACTIONS: readonly TreeAction[] = [
@@ -469,7 +444,7 @@ export function treeMenu(node: TreeNode): MenuItem[] {
   } else if (node.name !== HOME) {
     item("add-to-home", "Add a link to Home");
   }
-  if (pinOf(node)) item("pin", "Pin to sidebar");
+  if (favoriteOf(node)) item("pin", "Add to favorites");
   if (out.length) out[0] = { ...out[0], separator: true };
   return out;
 }
@@ -479,4 +454,48 @@ export function treeActionOf(id: string): TreeAction | null {
   if (!id.startsWith(TREE_ACTION)) return null;
   const action = id.slice(TREE_ACTION.length);
   return TREE_ACTIONS.find((a) => a === action) ?? null;
+}
+
+/// The cards that show a node of the tree without arguments: Manage's.
+const AREA_CARDS: Record<string, string> = {
+  sourcesView: areaName("manage/sources"),
+  configView: areaName("manage/config"),
+  contactsView: writeApplet("datalib_contacts"),
+  annotationsView: writeApplet("datalib_annotations"),
+  timeSeriesView: writeApplet("unified_time_series_index"),
+};
+
+/// The `datalib:` name of what the card `source` shows, which the tree
+/// knows where to find (`fetchLibraryPath`): a document's node, a place, a
+/// source or one of its steps, a person, a screen of Manage or an applet.
+/// Null for a card that shows no one thing (a search, the logs).
+export function treeNameOf(source: string): string | null {
+  let call;
+  try {
+    call = parseCardSource(source);
+  } catch {
+    return null;
+  }
+  const [first] = call.args as unknown[];
+  const opts = (typeof first === "object" && first !== null ? first : {}) as Record<
+    string,
+    unknown
+  >;
+  switch (call.name) {
+    case "documentView":
+      return typeof first === "string" && isUuid(first) ? writeNode(first) : null;
+    case "nodeView":
+      return typeof opts.node === "string" ? opts.node : null;
+    case "sourceView":
+    case "syncDashboardView":
+      if (typeof opts.step === "string") return writeStep(opts.step);
+      return typeof opts.group === "string" ? writeGroup(opts.group) : null;
+    case "personView": {
+      if (typeof first !== "string") return null;
+      if (first.startsWith("contact:")) return writeContact(first.slice("contact:".length));
+      return writeHandle(first);
+    }
+    default:
+      return call.args.length === 0 ? (AREA_CARDS[call.name] ?? null) : null;
+  }
 }

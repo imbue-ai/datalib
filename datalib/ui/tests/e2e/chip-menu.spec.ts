@@ -143,7 +143,7 @@ test("compose hands an email address to the mail app", async ({ page, request })
 
 test("the menu's search opens everything with the person", async ({ page, request }) => {
   const chip = await openADocumentWithAChip(page, request);
-  await expect(page.locator('.ct-card[data-card-source*="searchView({"]')).toHaveCount(0);
+  await expect(page.locator('.shadow-card-host[data-card-source*="searchView({"]')).toHaveCount(0);
 
   await chip.click({ button: "right" });
   await page.locator(".chip-menu .chip-menu-item", { hasText: /^Everything with / }).click();

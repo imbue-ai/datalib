@@ -3,7 +3,7 @@
 // over the query it still is.
 
 import { test, expect, type Page } from "@playwright/test";
-import { cardOf, GRID, SEARCH_TIMEOUT, tabLabels, typeInto } from "./grid-helpers";
+import { cardOf, favorite, GRID, SEARCH_TIMEOUT, typeInto } from "./grid-helpers";
 
 const field = (page: Page) => page.getByTestId("search-input");
 const menu = (page: Page) => page.locator(".cm-tooltip-autocomplete");
@@ -97,14 +97,14 @@ test("what is typed after an Enter while the app loads stays too", async ({ page
 });
 
 /// A draft typed with no search on screen goes with the person to the Search
-/// tab, where Enter would run it; Escape puts back what that tab shows.
-test("what is typed off a search tab stays when the Search tab is clicked", async ({ page }) => {
+/// card, where Enter would run it; Escape puts back what that tab shows.
+test("what is typed off a search tab stays when the Search favorite is clicked", async ({
+  page,
+}) => {
   await page.goto("/");
   await expect(onSearchCard(page)).toHaveAttribute("data-on-search-card", "false");
   await typeInto(field(page), "warp");
-  await tabLabels(page)
-    .filter({ hasText: /^Search$/ })
-    .click();
+  await favorite(page, "Search").click();
   await expect(onSearchCard(page)).toHaveAttribute("data-on-search-card", "true");
   await expect(field(page)).toHaveAttribute("data-query", "warp");
   // The first closes any suggestions; the next puts back what is shown.

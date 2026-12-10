@@ -308,7 +308,7 @@ test("the arrows move among several selected rows and keep them", async ({ page 
 /// every one of them was a Tab stop.
 test("the arrows move the list's pick, and Tab leaves the list", async ({ page }) => {
   await page.goto(GRID);
-  await viewTab(page, "List and preview").click();
+  await viewTab(page, "List").click();
   await expect(results(page).nth(2)).toBeVisible({ timeout: 10_000 });
   await results(page).first().click();
   await expect(results(page).first()).toHaveClass(/is-picked/);

@@ -77,7 +77,7 @@ export function dactalView(opts?: { load?: string; q?: string }): CardRender {
     window.addEventListener("message", onMessage);
 
     // Future: a `dactal:open` message so a DACTAL row can open a
-    // Datalib document card via ctx.host.openCards(`documentView("<uuid>")`).
+    // Datalib document card via ctx.host.open(`documentView("<uuid>")`).
     return () => {
       window.removeEventListener("message", onMessage);
       frame.remove();

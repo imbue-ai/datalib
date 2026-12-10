@@ -260,7 +260,7 @@ function addStep() {
 }
 
 function openInGrid() {
-  props.ctx.host.openCards(`searchView(${JSON.stringify({ q: applied.value })})`);
+  props.ctx.host.open(`searchView(${JSON.stringify({ q: applied.value })})`);
 }
 
 // --- drawing -------------------------------------------------------------
@@ -482,7 +482,7 @@ function open(p: MapPoint, ev: MouseEvent) {
     return;
   }
   select(p);
-  props.ctx.host.openCards(docSource(p));
+  props.ctx.host.open(docSource(p));
 }
 
 // --- the legend ----------------------------------------------------------

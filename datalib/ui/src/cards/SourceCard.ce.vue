@@ -31,7 +31,7 @@ import { uriFromEntity } from "./chipLinks";
 import EntityChip from "./EntityChip.ce.vue";
 import GridCard from "./GridCard.ce.vue";
 import { logLineSource } from "./libs/logLineView";
-import { TOPIC_CARD_REOPENED, type CardCtx, type CardReopenedPayload } from "./types";
+import type { CardCtx } from "./types";
 
 const props = defineProps<{ ctx: CardCtx; opts: SourceViewOpts }>();
 const api = useApi();
@@ -144,11 +144,10 @@ const docsCtx: CardCtx = {
   setHelp: () => {},
   bus: props.ctx.bus,
   host: {
-    openCards: (...sources) => props.ctx.host.openCards(...sources),
-    hrefFor: (...sources) => props.ctx.host.hrefFor(...sources),
+    open: (source) => props.ctx.host.open(source),
+    hrefFor: (source) => props.ctx.host.hrefFor(source),
     setState: (state) => (docsState.value = state),
     setSource: () => {},
-    becomeComposite: () => {},
     pin: (source, name) => props.ctx.host.pin(source, name),
     close: () => {},
   },
@@ -211,7 +210,7 @@ const invocations = ref<InvocationInfo[]>([]);
 const invocationsOf = (step: string) => invocations.value.filter((i) => i.step === step);
 
 function openInvocationLog(i: InvocationInfo) {
-  props.ctx.host.openCards(
+  props.ctx.host.open(
     logSource({
       run: run.value?.run_id ?? null,
       q: `min_level:info invocation:${i.invocation_id}`,
@@ -332,19 +331,12 @@ function show(asked: SourceViewOpts) {
   }
 }
 
-/// Opened again while open: show what the new open asks for.
-const stopReopened = props.ctx.bus.subscribe(TOPIC_CARD_REOPENED, (payload) => {
-  const p = payload as CardReopenedPayload;
-  const asked = p.cardId === props.ctx.cardId ? sourceCardOpts(p.source) : null;
-  if (asked) show(asked);
-});
-
 /// A chip on this card asking for a card: this source's card is this one,
 /// so its own chips show their part of it here; anything else opens beside.
 function openFromChip(source: string) {
   const asked = sourceCardOpts(source);
   if (asked?.group === group) show(asked);
-  else props.ctx.host.openCards(source);
+  else props.ctx.host.open(source);
 }
 let unsubscribe: (() => void) | null = null;
 let clock: ReturnType<typeof setInterval> | null = null;
@@ -383,7 +375,6 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
-  stopReopened();
   unsubscribe?.();
   if (clock) clearInterval(clock);
   if (dashTimer) clearTimeout(dashTimer);
@@ -608,8 +599,8 @@ onUnmounted(() => {
             :run-id="run.run_id"
             :step="null"
             :initial-query="`group:${group}`"
-            @line-opened="(seq: number) => ctx.host.openCards(logLineSource(seq))"
-            @open-card="(source: string) => ctx.host.openCards(source)"
+            @line-opened="(seq: number) => ctx.host.open(logLineSource(seq))"
+            @open-card="(source: string) => ctx.host.open(source)"
           />
         </div>
       </details>

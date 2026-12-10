@@ -1,16 +1,16 @@
-# Cards — source-defined cards and the layouts that host them
+# Cards — source-defined cards and the browser that hosts them
 
-The Datalib UI is a surface of cards: each card is defined by its
-source, a call the user can read (and edit) in the card's header bar in
-edit mode. The host parses that source and calls what it names to
-produce the card's content.
+The Datalib UI is a browser of cards: each card is defined by its
+source, a call like `documentView("…")` that the address bar shows
+for a card with no `datalib:` name. The host parses that source and
+calls what it names to produce the card's content.
 `datalib/ui/src/cards/types.ts` is the canonical home of every
 shape described here; this doc is the narrative version.
 
-The **containers layout** arranges cards on screen
-(`datalib/ui/src/views/ContainersView.vue`; § "The containers layout"
-below). Most of this doc is the contract between a card and that host:
-what a card gets, what it can ask for, and what it must not assume.
+The **browser** arranges cards on screen
+(`datalib/ui/src/views/BrowserView.vue`; § "The browser" below). Most
+of this doc is the contract between a card and that host: what a card
+gets, what it can ask for, and what it must not assume.
 
 ## Card source
 
@@ -117,12 +117,12 @@ a card must also be `.ce.vue` and listed in the adapter's
 `styleSources` so their CSS lands in the root too (see
 `datalib/ui/src/cards/libs/documentView.ts` for the pattern).
 
-## Titles, icons and edit mode
+## Titles and icons
 
 Every card kind describes itself with the same three fields: a
-**title** and **description** for the gallery, and an **icon** the
-layouts draw beside the card's name — on a tab, in a card's header, in
-the gallery. A builtin declares them in `datalib/ui/src/cards/catalog.ts`
+**title** and **description** for the gallery, and an **icon** drawn
+beside the card's name — on a tab, among the favorites, in the
+gallery. A builtin declares them in `datalib/ui/src/cards/catalog.ts`
 (`BUILTIN_META`, keyed by `ViewLibs`, so a new builtin without an entry
 does not type-check); a custom component declares them in its
 `<name>.json` (see [`applets.md`](applets.md)). `cardMeta(source)`
@@ -134,73 +134,52 @@ a `data:image/…` URL; anything else draws the generic component glyph.
 A card kind can also say it is a **developer tool** (`devTool` in
 `BUILTIN_META`, `"dev_tool": true` in a `<name>.json`): a tool for
 working on the library or on Datalib itself — its logs, its config, its
-pipeline, its components — or a building block of a composite that is
-rarely wanted alone, such as a Dashboard section, rather than a view of
-the data. The gallery
-lists every entry that says so, builtin or custom alike, after the rest
-in a "Developer tools" section with a heading and a shaded ground of
-its own, with the "build a component with an agent" entry last in it.
-Nothing else reads the field: a developer tool opens, pins and saves
-like any card.
+pipeline, its components — or a section of the Dashboard, which is
+rarely wanted alone, rather than a view of the data. The gallery lists
+every entry that says so, builtin or custom alike, after the rest in a
+"Developer tools" section with a heading and a shaded ground of its
+own, with the "build a component with an agent" entry last in it.
+Nothing else reads the field: a developer tool opens and is kept like
+any card.
 
-The header around each card has two faces, switched by the **Edit**
-toggle in the status bar (`datalib/ui/src/editMode.ts`, persisted in
-localStorage):
+The bar over the view carries the card's controls
+(`components/CardControls.vue`): its help (?), and the 🤖 agent
+hand-off button, only on cards backed by a user-defined component (the
+source's callee is an alias in the `/api/lib` manifest — builtins live
+in the app bundle, so there's nothing an agent could modify). Pressing
+it walks the user through handing the component to a coding agent
+(`datalib/ui/src/handoff.ts` and `components/AgentHandoffModal.vue`): a
+step list whose first step copies a "wayfinder" prompt, plus a
+persisted "skip these steps next time" opt-out that turns the button
+into a straight copy.
 
-- **Edit mode off** (the default): the bar shows the card's
-  human-readable **title** — read-only, no code visible.
-- **Edit mode on**: the bar shows the card's source in the editable box
-  described below (Enter re-runs the card).
-
-A card kind that draws its own title bar says so (`titleBar` in
-`BUILTIN_META`; only `documentView` does). With edit mode off, the
-layout then draws no title of its own: it floats its buttons over the
-right end of the card's bar, after a divider, with arranging drawn as a
-layout mark rather than ⋯ (the card's ⋯ is the card's own menu), and
-sets `--datalib-chrome-inset` on the card to their width so the card's
-title stops short of them (`views/ContainerNode.vue`).
-
-The 🤖 agent hand-off button shows in **both** modes, but only on cards
-backed by a user-defined component (the source's callee is an alias in
-the `/api/lib` manifest — builtins live in the app bundle, so there's
-nothing an agent could modify). Pressing it walks the user through
-handing the component to a coding agent (`datalib/ui/src/handoff.ts`
-and `components/AgentHandoffModal.vue`): a step list whose first step
-copies a "wayfinder" prompt, plus a persisted "skip these steps next
-time" opt-out that turns the button into a straight copy.
-
-Every way to add a card — the ＋ strip at the end of a Columns
-container, the sidebar's "＋ New card", a container panel's Add → Card —
-creates a `galleryView()` card — the **new-card gallery**
+A new tab (＋, ⌘T) opens on `galleryView()` — the **new-card gallery**
 (`datalib/ui/src/cards/libs/galleryView.ts`). It lists, each with a
 short description:
 
-1. the composites (`views/composites.ts`); picking one replaces the
-   gallery card with a copy of it (`host.becomeComposite`);
-2. the builtins `cards/catalog.ts` offers;
-3. every titled component in the frontend store, each expanding to its
+1. the builtins `cards/catalog.ts` offers;
+2. every titled component in the frontend store, each expanding to its
    qualified name called with its stored `component_args` — so one
    component appears once per namespace with its own arguments
    (`comp.slack_work.channels("slack_work")`,
    `comp.slack_personal.channels(…)`) — and each with a small mark
    after its title saying it is a custom component;
-4. a "build a component with an agent" entry that mints a fresh
+3. a "build a component with an agent" entry that mints a fresh
    component seeded with `agentSeedView` (the in-card hand-off
    instructions) and repoints the card at it.
 
-The first three kinds are listed together, not kind by kind: the views
+The first two kinds are listed together, not kind by kind: the views
 of the data, then the developer tools (above), each group in
 alphabetical order by title (`byAudience` in `cards/catalog.ts`). The
 agent entry is last among the developer tools.
 
 A builtin in the gallery takes no arguments, so one that needs them
 offers a parameter-less stand-in: `documentView`'s is
-`documentPickerView()`. In edit mode the gallery also shows each entry's
-source and a note that source can be typed straight into the chrome
-bar. Picking an entry replaces the gallery card with the chosen
-component via `host.setSource`. An agent can rename a component
-(`POST /api/lib/{name}/rename`); the store leaves a tombstone and
-`ShadowCard` rewrites any card still referencing the old name.
+`documentPickerView()`. Picking an entry opens it (`host.open`), as a
+link does, so Back returns to the gallery. Card source can also be
+typed into the address bar (§ "The browser"). An agent can rename a
+component (`POST /api/lib/{name}/rename`); the store leaves a tombstone
+and `ShadowCard` rewrites any card still referencing the old name.
 
 A card sets its title with `ctx.setTitle`, usually first thing in its
 render — and again whenever a better title emerges, so titles are
@@ -234,8 +213,8 @@ type CardCtx = {
   cardId: string;        // a UUIDv7 minted when the card opens (cards/cardId.ts)
   cardType: string;      // what its source calls: `gridView`, `comp.user.tetris`
   initialState: string;  // persisted state from the host ("" when absent)
-  setTitle(title: string | null): void;  // chrome-bar title (see above)
-  setHelp(html: string | null): void;    // the chrome's "?" (see below)
+  setTitle(title: string | null): void;  // its tab's title (see above)
+  setHelp(html: string | null): void;    // the bar's "?" (see below)
   bus: Bus;              // ambient cross-card events
   host: HostCommands;    // structural + persistence commands
 };
@@ -252,10 +231,9 @@ log records. The scope ends at the first `await`, so a function in
 ### Help
 
 Every card should offer help: what it shows and how to work it, as
-HTML, through `ctx.setHelp` — usually right after `setTitle`. The chrome
-grows a "?" that opens it in a popup over the page (`CardControls.vue`;
-the text is kept per card id in `cards/help.ts`, so every layout
-shares one mechanism). A card with no help is a card that assumes its
+HTML, through `ctx.setHelp` — usually right after `setTitle`. The bar
+over the view grows a "?" that opens it in a popup over the page
+(`CardControls.vue`; the text is kept per card id in `cards/help.ts`). A card with no help is a card that assumes its
 reader already knows it. The host clears the offer when the card is
 torn down, as it does the title.
 
@@ -265,31 +243,34 @@ Each card gets its own instance, pre-bound to that card:
 
 ```ts
 type HostCommands = {
-  openCards(...sources: string[]): string[];  // returns the new cards' ids
-  hrefFor(...sources: string[]): string;      // the URL openCards would land on
+  open(source: string): void;
+  hrefFor(source: string): string;   // the URL open(source) would land on
   setSource(source: string): void;
+  pin(source: string, name: string): void;
   close(): void;
   setState(state: string): void;
 };
 ```
 
-- `openCards(...sources)` opens a chain of new cards "from" this one
-  (one source is the common case). The card supplies only the new
-  cards' **source** — e.g. the grid card composes
+- `open(source)` shows the card `source` "from" this one. The card
+  supplies only the new card's **source** — e.g. the grid card composes
   `documentView("<md>", "<row>")` when a row is clicked — and makes
   **no assumption about placement**: where the new card lands is the
-  host's business (§ "The containers layout"). Structural operations
-  always go through host commands, never the bus.
-- `hrefFor(...sources)` is the URL `openCards(...sources)` would land
-  on, so a card can draw a **real link**: a plain click goes through
-  `openCards`, and a modified click, a middle click, the context menu
-  and a drag are the browser's — a new tab, a copied link, a bookmark.
-  The document card's edge list is the pattern (`onEdgeLinkClick`;
-  `isBrowserClick` in `cards/chatLink.ts` is the one rule for which
-  clicks to leave alone). The link names the chain alone, which a new
-  window opens as a tab.
-- `close()` closes this card. The host may close more with it (a tab
-  takes the tabs opened from it) — that's its call, not the card's.
+  host's business (§ "The browser"). Structural operations always go
+  through host commands, never the bus.
+- `hrefFor(source)` is the URL `open(source)` would land on, so a card
+  can draw a **real link**: a plain click goes through `open`, and the
+  context menu and a drag are the browser's — a copied link, a
+  bookmark. The document card's edge list is the pattern
+  (`onEdgeLinkClick`; `isBrowserClick` in `cards/chatLink.ts` says which
+  clicks to leave alone: a button other than the first). A click with a
+  modifier is the app's: the host reads it when the card calls `open`
+  (§ "Where an open lands").
+- `setSource(source)` replaces this card's own source and clears its
+  state; the agent hand-off uses it.
+- `pin(source, name)` keeps `source` among the sidebar's favorites.
+- `close()` closes this card: the pane beside the view, or the tab it is
+  in.
 - `setState(state)` replaces this card's persisted state string (see
   below).
 
@@ -297,9 +278,9 @@ type HostCommands = {
 
 A card may persist state so it survives a re-run and a reload. The
 string is **opaque to the host**: the card passes whatever it likes to
-`setState`, the host keeps it with the card in the layout it saves, and
-the card reads it back as `ctx.initialState`. Setting `""` clears it. A
-saved layout can be lost or unreadable, so a card must treat
+`setState`, the host keeps it with the card in the tabs it saves, and
+the card reads it back as `ctx.initialState`. Setting `""` clears it.
+Saved tabs can be lost or unreadable, so a card must treat
 `initialState` as a best-effort restore, never a guarantee.
 
 The grid card is the reference user
@@ -331,167 +312,137 @@ receiver. It carries no structural operations. The topics:
   `config.toml`; `configView` reloads.
 - `log.query`: a log line card's *keep* / *exclude* buttons send a
   token to the log card's query bar.
+- `library.reveal` (`TOPIC_LIBRARY_REVEAL`): the host asks the Library
+  tree down the sidebar to show `{ name }` where it lives and open it,
+  for *Show in canonical location* (`surface.ts::locate`).
 
 Payloads cross card boundaries as `unknown`; subscribers validate the
 shape before acting. Unsubscribe in the card's teardown.
 
-## The containers layout
+## The browser
 
-`ContainersView.vue` hosts every card; the rules are pure functions in
-`containerTree.ts`, tested in `tests/container_tree.test.ts`. The
-layout is a tree of **containers** whose leaves are cards, and each
-container lays out its own children:
+`BrowserView.vue` hosts every card; the rules are pure functions in
+`views/browser.ts`, tested in `tests/browser.test.ts`. It looks and
+works like a web browser:
 
-- **Tabs** shows one child at a time. The outermost container is always
-  Tabs, drawn as the sidebar: the pinned tabs first (below), then each
-  other tab under the tab it was opened from, as in Firefox's Tree
-  Style Tab.
-- **Page** puts children one after another at their natural height and
-  scrolls. A card there is as tall as its content (`ShadowCard`'s
-  `natural`, honoured by `vueCard`).
-- **Split** shares the space side by side or top to bottom (its
-  direction), with dividers to resize.
-- **Columns** puts children side by side at set widths and scrolls
-  sideways; a column that appears is scrolled into view.
+- **Tabs** run along the top. ＋ or ⌘T opens a tab on the new-card
+  gallery; × or ⌘W closes one, and a middle click on it does too;
+  ⇧⌘T reopens the last one closed; ⌘1 … ⌘9 show a tab. Closing the last
+  tab leaves a tab on the Dashboard.
+- **The sidebar** down the left holds the **favorites** above the
+  **Library tree** (`libraryTreeView()`). ⌘B or the button left of the
+  tabs hides and shows it, and its edge drags to resize it. A favorite
+  is a card source and a name: a click opens it in this tab. The
+  defaults are the Dashboard (`dashboardView()`), Search
+  (`searchView()`), Manage (`sourcesView()`) and Contacts
+  (`contactsView()`). ☆ over the view adds what it shows, *Add to
+  favorites* on the tree's menu adds what picking a node opens
+  (`library.ts::favoriteOf`), and × beside a favorite removes it.
+- **A tab** shows two cards side by side: the **list column**, a list
+  of things, each of which opens beside it (a place's contents,
+  `nodeView`; a search, `searchView`; a table of rows, `gridView`; a
+  log, `logView`), and the **view**, any other card. Its edge drags to resize the list,
+  and the list button in the bar hides it. A card opened with ⌥ goes in
+  a **pane beside the view**, with its own ✕; what it opens stays there.
+- **The bar over the view** has Back and Forward (⌘[ and ⌘]), the
+  **breadcrumbs**, ☆, and the card's controls. The breadcrumbs are
+  where the view lives in the Library: the nodes `GET /library/path`
+  answers for the view's `datalib:` name (`library.ts::treeNameOf`),
+  each a click away, then the view itself. A click beside them, or ⌘L,
+  turns them into an **address bar**: it shows the view's `datalib:`
+  name, or its card source when it has none, and Enter opens a
+  `datalib:` name the way its link does (`router/cardOfName.ts`), or
+  any other text as card source.
 
-**Where an opened card goes.** A container can be **solidified**, which
-holds for everything inside it too. When a card opens cards
-(`openCards`), they land in the nearest container above the opener that
-is not solidified, and that container's layout decides where: Columns
-drop what was right of the opener's column and add the chain; a Split or
-Page insert it after the opener's child; Tabs give each card a tab of
-its own, filling it, under the tab of the card before. The outermost
-container is never solidified, so an open always lands somewhere. A
-card opened from the toolbar (Logs, Data sources, a search) is a tab of
-its own. A link opens its cards as one tab holding a Columns container,
-so what they open lands beside them.
+**A tab is a history of steps.** Each step is the list and the view it
+showed. Back and Forward walk them, a tab keeps its last 50, and an open
+after a Back drops the steps ahead, as a browser does.
 
-**Pinned tabs.** A tab of the outermost container can be pinned (its
-panel's Pin; the pin on its row unpins it). The pinned tabs are listed
-first, above a line, and stay there while the list below scrolls. Three
-things follow from a tab being pinned:
+**Where an open lands.** A card asks with `host.open(source)` and says
+nothing of where; the host decides from which part of the tab asked and
+how the click that asked was made:
 
-- A card opened from it gets a tab after every other tab, with no
-  opener, instead of a tab under it. So nothing is ever closed along
-  with a pinned tab, and pinning a tab moves what it had opened under
-  its own opener.
-- It has no Close: unpin it first.
-- An open that would make a new tab for a card a pinned tab already
-  shows — the same source, exactly — shows that tab instead
-  (`tabShowing`). The Dashboard's "Open Sources" goes to the pinned
-  Sources tab; `sourcesView({"add":true})` is another source and gets a
-  tab.
+- A **list card** (a place, a search, a table, a log) goes in the list column, with
+  nothing in the view; a place that is a document opens with that
+  document in the view (`nodeView`'s `doc`).
+- **Any other card** goes in the view. Picked from the list, it keeps
+  the list. Opened from anywhere else (a link in the view, a crumb, a
+  favorite, the tree), it keeps the list until the tree says where the
+  card lives, and then the list column shows that place
+  (`BrowserView.vue::findPlace`), or nothing for a card with no place.
+- **A pick replaces a pick.** An open from the list or the tree is a
+  new step, unless the step showing was itself picked from the same
+  list or the tree; then it replaces it. So arrowing down a list of
+  fifty results leaves one step, and Back leaves the list.
+- **A modifier asks for elsewhere** (`cards/openHow.ts`): ⌘ (Ctrl
+  elsewhere) for a new tab behind this one, ⌘⇧ for one in front, ⌥ for
+  the pane beside the view. A card calls `open` with no event in hand,
+  so the host notes every click, double-click and Enter as it passes
+  the window, and `open` reads the last if it came within a second. A
+  link in a document's frame, which the window does not see, notes its
+  own (`chatLink.ts::linkFromClick`).
 
-**An open that shows a tab already there.** An open of one card that
-would make a new tab shows an existing tab instead when that tab is a
-card of exactly the same source and is either pinned or was opened from
-the opener's own tab (`tabShowing`); a pinned one is preferred. So
-opening the same document twice from a search shows the one tab. A tab
-opened from a pinned tab has no opener, so opening the same card from a
-pinned tab twice makes two tabs.
-
-A view can say more about what is "the same card"
-(`cardSources.ts::sameCard`, which `tabShowing` is handed): a key that
-two of its sources share, and whether a tab of it anywhere in the
-window counts. A source's card is one per window: its key is the group,
-under either of its names (`sourceView`, or the older
-`syncDashboardView`), and its `step` and `tab` only say where to look.
-So a source's or a step's chip double-clicked anywhere, or "Show sync
-dashboard" on any row of that group, shows the card already open. The
-host then publishes `card.reopened` on the bus (`TOPIC_CARD_REOPENED`)
-with the source that asked, and the card shows its Sync tab at the step
-it names, or the tab it names. The tab keeps its own source: the step is
-where to look this time, not what the card is. Every other view is the same card only by its exact source, near
-its opener, as above.
-
-A main window with no kept tree starts with four pinned tabs
-(`defaultPins` in `ContainersView.vue`): the Dashboard, Search
-(`searchView()`), Sources (`sourcesView()`) and Contacts
-(`contactsView()`). A kept tree counts how many of them it has been
-given (`pinsGiven`), and is given the rest once, pinning a tab it
-already has for one rather than adding a second; so a default the
-person unpinned or closed stays that way, and a new default goes last
-in the list. A tree from before the count had the first three, or none
-if it is from before tabs could be pinned.
-
-**What shows.** Outside edit mode a solidified subtree shows no card
-chrome, so a composite such as the Dashboard (a Page of its five
-section cards) reads as one page; elsewhere each card
-has a header with its title and controls, and a Columns container ends
-in a ＋ strip that adds a card. In edit mode every card shows its edge
-and its source, and each container is a frame coloured by its layout,
-with a folder tab on its top edge that opens its panel (layout,
-Solidified, add a card or container, move, put in a new container, take
-the cards out, rename, save as composite, reset, close). The frame's
-edge is dashed while cards open into it, and a thick solid line once
-it is solidified.
-
-**Names.** A tab or container is named by its first card until the
-person renames it (its panel, or a double-click on a tab's name); a
-card's own `ctx.setTitle` never replaces a name the person gave. The
-page's title names the tab shown.
-
-**Composites.** A composite is a container subtree kept under a name
-(`composites.ts`): the built-in Dashboard, or one a person saved. A
-container made from one can be reset to it.
+The chrome asks the browser for a card through `surface.ts`
+(`showCard`): the Logs button, a sync pill, a chip in the toolbar. It
+shows the tab whose view is exactly that card, else opens one in front.
+*Show in canonical location*, on a chip's menu anywhere, asks it to
+show the thing in the Library tree (`surface.ts::locate`), which opens
+it in this tab.
 
 **Keeping it.** The main window — the first open (`mainWindow.ts`) —
-keeps the tree, and the saved composites, in the library through
-`/api/ui/state/{name}` (`docs/dev/app_stores.md`), not the browser: the
-desktop app's server takes a new port, and so a new origin, each
-launch. Any other window (a card popped out with ↗) keeps its own tree
-in its session storage, so a reload finds its tabs. A browser with
-`datalib-layout-unsaved` set in localStorage does the same in its main
-window; the e2e suite sets it, so specs sharing one library do not
-trade tabs.
+keeps its tabs, favorites and widths in the library through
+`/api/ui/state/browser` (`docs/dev/app_stores.md`), not the browser:
+the desktop app's server takes a new port, and so a new origin, each
+launch. Any other window keeps its own in its session storage, so a
+reload finds its tabs. A browser with `datalib-layout-unsaved` set in
+localStorage does the same in its main window; the e2e suite sets it,
+so specs sharing one library do not trade tabs. Only the cards the
+current steps show are mounted; a card read again later starts from
+its state string.
 
 **The URL.** A path naming cards (`/code:size:state/…`,
 `router/columns.ts`, where `code` is card source as in § "Card source",
-so the URL is data like any other source) is a link: the layout opens
-those cards as a tab
-and puts the address back to `/`, since what is open is kept in the
-tree. A `/name/<kind>/<id>` address, a `datalib:` name's fixed address,
+so the URL is data like any other source) is a link: each card it names
+opens in a tab of its own, in front, and the address goes back to `/`,
+since what is open is kept in the library. `hrefFor` writes one such
+path. A `/name/<kind>/<id>` address, a `datalib:` name's fixed address,
 opens the card the name opens the same way (`router/names.ts`,
 `datalib/backend/uri/README.md` § "The fixed address"). A `/chat/<uuid>`
 address, which a document had before it had a name and a person may
-have bookmarked, opens that document alone (`router/index.ts`).
-The browser's Back and Forward do not step through cards.
+have bookmarked, opens that document alone (`router/index.ts`). The
+web browser's own Back and Forward do not step through a tab's history.
 
-## How a card and its layout interact
+In the desktop app, Close Window is ⇧⌘W, so ⌘W reaches the page and
+closes the tab (`app_menu` in `datalib/tauri/src/main.rs`).
+
+## How a card and its browser interact
 
 Everything a card needs from its surroundings is the `CardCtx`; it
-never reaches for the layout directly. The division of labour:
+never reaches for the browser directly. The division of labour:
 
 - **The card** owns its shadow root, renders into it, persists its own
   opaque state, and asks for new cards / closure through host commands.
-- **The layout** owns placement and chrome. Around each card it draws
-  a header with the card's title (in edit mode, the source box: Enter
-  re-runs the card, Shift+Enter inserts a newline; committing new
-  source clears the old state string), an ↗ "open this card alone"
-  link — a new browser tab, or in the desktop app a second native
-  window of the app (the shell's `on_new_window` handler in
-  `datalib/tauri/src/main.rs`), so a card can live on another screen —
-  and a ✕ close button. Anything past that — resize handles, frames,
-  add strips, tab strips — is layout furniture, invisible to the card.
-  The layout also decides what `openCards` placement means and what
-  `close` takes with it.
+- **The browser** owns placement and chrome: the tabs, the bar over
+  the view, the columns and their widths. It decides where `open`
+  lands and what `close` closes.
 
 **A card, not a modal**, for anything a person reads, keeps open or
-clicks through from — a log, a commit history, a table. It sits in the
-layout beside what opened it and is kept with the layout. A modal
-dialog is for a question that has to be answered before anything else
-happens: a confirm, a short form that is submitted or cancelled (the
-source wizard).
+clicks through from — a log, a commit history, a table. It opens in the
+tab like anything else and is kept with it. A modal dialog is for a
+question that has to be answered before anything else happens: a
+confirm, a short form that is submitted or cancelled (the source
+wizard).
 
 ## Prebuilt views
 
 The factories in `ViewLibs` are the names card source can call
 besides components:
 
-- The Dashboard's sections, each a card of its own, which the Dashboard
-  composite — what a new window opens on — lays out as a solidified
-  Page (`cards/libs/dashboardSections.ts`; the gallery lists each
-  among its developer tools, as a building block of the Dashboard):
+- `dashboardView()` — the Dashboard, what a new window opens on: its
+  five sections one above the other, each as tall as what it holds, in
+  a page that scrolls (`cards/libs/dashboardSections.ts`). Each section
+  is also a card of its own, which the gallery lists among its
+  developer tools:
   - `syncStatusView()` — when the library last synced, and Sync now /
     Stop syncing; "Start your first sync" when its sources never have;
   - `needsYouView()` — a source whose last sync failed or stopped, or
@@ -509,40 +460,59 @@ besides components:
   `cards/useDashboard.ts`, which reads only `GET /api/manage/rows` and
   the search; their decisions are `cards/dashboard.ts`, their look
   `cards/dashboardCard.css`. A section card leaves the ground and the
-  space below it to the Page it sits in.
-- `searchView(opts?: { q?, columns?, name?, view? })` — "Search", one
-  card (`cards/GridCard.ce.vue`) with two views of one query, picked by
-  two tabs at the end of the source chips' row, right above what they
-  switch: **List and preview** (`cards/SearchList.ce.vue`: the results
-  as a list with the typed words marked, and the picked result drawn in
-  place by `documentPreview` — the document card, whose title bar adds
-  Open as card and titles a contact or a conversation named after its
-  people by their chips — in a shadow root of its own) and **Table**
-  (the grid below). A new search opens on the view picked last, in any
-  search, kept in the browser (`cards/searchViewPref.ts`), and on the
-  list before any was picked; `view` in the card source insists on one,
-  which a Browse does because it names columns. A card whose view was
-  picked keeps it in its own state. A view stays mounted once shown, so
-  switching keeps each one's selection and scroll; a hidden view asks
-  nothing and catches up when shown. A search card has no box of its own:
-  the toolbar's (`components/CommandBox.vue`) is the box of the search
-  card last used among those on screen (`search/searchCards.ts`). What is
-  typed there is a draft until Enter runs it, in that card, as an address bar
-  does in its tab. With no search card on screen, Enter opens one, and ⌘Enter
-  always does, so a search that should stay open beside another gets a tab of
-  its own. The box shows its card's query, but never over text someone typed
-  that they are still in the box with, or that a card arriving would replace:
-  the box is up before any card has mounted (`draftAfterMove`). A card the
-  toolbar asks for then waits for the card view and its layout, and is shown
-  once they are there (`registerSurface` in `surface.ts`, `askedBeforeReady`
-  in `ContainersView.vue`), so an early Enter shows the pinned Search tab
-  rather than opening a second one. A click
-  elsewhere followed by another tab shows that tab's query, and Escape puts
-  back the card's. A source's own documents (`oneSource`) and a grid over any other
-  table keep a box beside them, which asks as it is typed in. Either box is
-  the one search field (`search/SearchField.vue`, on CodeMirror 6), which the
-  run log shares: it offers keys and values from the table's `…/keys` and
-  `…/values` and draws a source, group or step value as its chip.
+  space below it to the page it sits in.
+- `searchView(opts?: { q?, columns?, name?, view?, within?, withinName? })` —
+  "Search", one card (`cards/GridCard.ce.vue`) with two views of one
+  query, picked by two tabs at the end of the source chips' row, right
+  above what they switch: **List** (`cards/SearchList.ce.vue`: the
+  results as a list with the typed words marked; a pick opens the
+  result through `host.open`, which shows it in the view beside the
+  list) and **Table** (the grid below). A new search opens on the view
+  picked last, in any search, kept in the browser
+  (`cards/searchViewPref.ts`), and on the list before any was picked;
+  `view` in the card source insists on one, which a Browse does because
+  it names columns. A card whose view was picked keeps it in its own
+  state. A view stays mounted once shown, so switching keeps each one's
+  selection and scroll; a hidden view asks nothing and catches up when
+  shown. `within` holds the search to a place of the Library, by its
+  `datalib:` name, and to everything under it (`library.ts::underOf`:
+  `datalib_node_id:` for a node, `source:` for a source), and
+  `withinName` is what the place is called; the card is titled
+  "<search> in <place>", and the crumbs over it are the place's.
+
+  A search card has no box of its own, and neither has a place's list
+  (`nodeView`): the toolbar's (`components/CommandBox.vue`) is the box
+  of the one last used among those on screen (`search/searchCards.ts`).
+  What is typed there is a draft until Enter runs it, as an address bar
+  does in its tab. A card held to a place shows the place as a chip at
+  the start of the box ("in bridge ×"); × or Backspace in the empty box
+  takes it out, and Escape puts it back. What Enter does is one pure
+  decision (`whatEnterDoes`):
+
+  1. On a search card held to the place the box shows, or to none,
+     Enter runs the query in that card.
+  2. From a place's list, which holds only what is directly in the
+     place, Enter opens a search held to the place, and to everything
+     under it, as a new step of the tab (`host.open`), so Back returns
+     to the list.
+  3. With the place taken out, Enter opens a search of all your data as
+     a new step of the tab.
+  4. ⌘Enter opens the same search, place and all, in a new tab in front.
+  5. With no search card on screen, Enter opens a search in a tab of its
+     own (`surface.showCard`).
+
+  The box shows its card's query, but never over text someone typed
+  that they are still in the box with, or that a card arriving would
+  replace: the box is up before any card has mounted (`draftAfterMove`).
+  A card the toolbar asks for before the browser has mounted waits for
+  it (`registerSurface` in `surface.ts`). A click elsewhere followed by
+  another tab shows that tab's query, and Escape puts back the card's. A
+  source's own documents (`oneSource`) and a grid over any other table
+  keep a box beside them, which asks as it is typed in. Either box is the
+  one search field (`search/SearchField.vue`, on CodeMirror 6), which
+  the run log shares: it offers keys and values from the table's
+  `…/keys` and `…/values` and draws a source, group or step value as its
+  chip.
   The arrow in the toolbar's box opens the advanced panel
   (`components/SearchPanel.vue`): meaning on or off and its cutoff, one row
   per document, the sources the results come from with their counts
@@ -563,7 +533,7 @@ besides components:
   the table's `grid/pagedWindow.ts`; when the index
   moves it reads again as many rows as it holds, through the picked one,
   so a sync costs nobody their place. Its table is the grid below, over the search: row click
-  opens the row's document via `host.openCards`, as does a double-click
+  opens the row's document via `host.open`, as does a double-click
   on the document's chip that ends an In cell, at the row's own section; double-click on the row
   opens it as a standalone single-column page in a new tab. In an
   order newest first by a date (its own, or a Touched, Created or
@@ -602,7 +572,7 @@ besides components:
   opens a fresh card rather than mutating an existing one. Shows
   doc-level outgoing edges and decorates span-level edge sources
   (see [`edges.md`](edges.md)); clicking either opens the destination
-  via `host.openCards`. The body is drawn in a frame whose policy runs
+  via `host.open`. The body is drawn in a frame whose policy runs
   no script (`cards/docFrame.ts`). Its links, clicks and selection
   reach the card as events, and the frame scrolls itself. A click no
   listener of the app's takes does nothing: no link follows itself,
@@ -620,8 +590,8 @@ besides components:
   serves `photo` draws it on demand, its picture and details from its
   own routes, and the card draws that applet's component as the body,
   in a shadow root of its own under the same title bar, where it
-  scrolls as a page does (`cards/photos.ts`). The search list's preview
-  is this card, so a photo is shown one way wherever it is opened.
+  scrolls as a page does (`cards/photos.ts`). A pick from the search
+  list opens this card, so a photo is shown one way wherever it is opened.
 - `documentPickerView()` — parameter-less gallery stand-in for
   `documentView`: lists every rendered document (`/applet/unified_grid_and_search_index/docs`) and
   replaces itself with `documentView("<uuid>")` on pick.
@@ -641,7 +611,7 @@ besides components:
   field and isolates on hover; hovering a point previews it, clicking
   opens `documentView` beside the card. Persists `q`/`by`/`sel`. The
   pure half — colours, view, hit-testing — is `cards/embeddingMap.ts`.
-- `galleryView()` — the new-card gallery (see "Titles, icons and edit mode"
+- `galleryView()` — the new-card gallery (see "Titles and icons"
   above): the views of the data, then the developer tools; replaces
   itself with whatever the user picks.
 - `agentSeedView(name)` — the in-card hand-off instructions a freshly
@@ -664,8 +634,7 @@ besides components:
   word first ("Failed · 2 hours ago"), and its rows follow the density. A
   group row has a grip to drag it into a new place in the config
   ([`config_model.md`](config_model.md) §"What the Manage screen and
-  the wizard make of it"). Through `host.openCards` it opens beside
-  itself a `searchView(...)` for Browse, a `gridView(...)` for a problems count, a
+  the wizard make of it"). Through `host.open` it opens a `searchView(...)` for Browse, a `gridView(...)` for a problems count, a
   `logView(...)` for a step's log or the server's, a `historyView(...)`
   for a row's commit history, a `syncDashboardView(...)` (its source's
   card, on its Sync tab) for a group's sync, and `configView()`. What a row's actions do is
@@ -704,9 +673,9 @@ besides components:
   (`components/RunLogPanel.ce.vue` in `cards/LogCard.ce.vue`): one
   process's lines — a step's newest attempt, the runner, a launch of the
   server — or a whole run's, with pickers to move between them and the
-  query bar over `/api/log`. The Manage card opens one beside itself for
+  query bar over `/api/log`. The Manage card opens one in its tab for
   a step or for the server. Selecting a line (a click, or the arrow
-  keys) opens `logLineView` via `host.openCards`, the way the grid
+  keys) opens `logLineView` via `host.open`, the way the grid
   opens a document.
 - `historyView({ trees, title, source, compare })` — the commit
   history of every doltlite store under some trees
@@ -783,7 +752,7 @@ besides components:
   Manage screen opens it with Browse, and the card gallery lists it. Its
   chart (`TimeSeriesChart.vue`) also draws the charts inside documents
   (`docs/dev/time_series.md` §"Charts in documents").
-- `libraryTreeView()`, `libraryTreeView({ root, name })` — "Library" (`cards/LibraryCard.ce.vue`, its
+- `libraryTreeView()` — "Library" (`cards/LibraryCard.ce.vue`, its
   rules in `cards/library.ts`): the library as a tree, the way an
   editor's file panel shows a project. The tree is `<vs-tree>`, VS Code's
   own tree as a custom element (`third-party/vscode-tree/README.md`),
@@ -823,40 +792,26 @@ besides components:
   and after the live stream reconnects, it reads every open level again,
   one read at a time and keeping what is open, so a source's places
   appear as the index step fills them (`<vs-tree>`'s `refresh()`).
-  `root` is a node's `datalib:` name, a source's
-  (`datalib:group/<id>`) or a node's (`datalib:node/<uuid>`), and the
-  tree is then what is under that node, opening on the node's own card;
-  `name` is the card's title (`library.ts::libraryCardProps`). *Pin to
-  sidebar*, on the tree's menu for any node with such a name, pins
-  `libraryTreeView({ root, name })` as a tab of its own
-  (`library.ts::pinOf`, the host's `pin`). The default pins are the
-  Dashboard, Search, *Manage* (whose own card is the Sources table, which
-  "Open Sources" shows), *Contacts* and the whole Library
-  (`ContainersView.vue::defaultPins`). A `/name/node/<uuid>` address the
-  index holds no node for opens the Library rooted there when it is a
-  folder or link of *Home* or a node Datalib makes. *Show in canonical
-  location*, on the menu of a source's, a step's, a node's, a
-  document's or a contact's chip anywhere, shows the thing where it
-  lives (a link's, what it names): it opens `libraryTreeView({ reveal })`, the whole
-  Library, which `sameCard` makes one card per window, so the tab
-  already open shows it (as it is for a pick from the new-card gallery
-  and a link to it: `ContainersView.vue::openAlready`); that card opens each node on the path
-  `GET /library/path` answers and selects the last, showing beside it
+  It is the sidebar's, one per window, below the favorites. *Add to
+  favorites*, on the tree's menu for any node that opens a card, keeps
+  that card in the favorites above the tree (`library.ts::favoriteOf`).
+  *Show in canonical location*, on the menu of a source's, a step's, a
+  node's, a document's or a contact's chip anywhere, shows the thing
+  where it lives (a link's, what it names): `surface.locate` publishes
+  `library.reveal`, and the tree opens each node on the path
+  `GET /library/path` answers, selects the last, and opens in the tab
   the `open` the route answers when the thing is no row (a thread, a
-  contact). A Library card not
-  drawn yet takes the ask when it mounts (`library.ts::takeLocateAsk`).
-  Inside the Library the same entry shows it in that tree, or in the
-  whole Library when it lives outside a rooted card's root. A node that holds nothing has no arrow,
+  contact).
+  A node that holds nothing has no arrow,
   and "Loading…" stands in for the tree until its top answers. A group
   and a step are their chips (`docs/dev/chips.md`), a step named as the
   Sources table names it rather than as "<group> · <step>"; a source's
   data is its group's chip, with its status and menu; a place is
   its node's chip; the rest are their words. Chips are drawn into the
   tree's own shadow root through its `renderLabel` and `extraCss`.
-  Picking a node shows its card beside the tree (`library.ts::paneSource`),
-  drawn in a shadow root of its own as the Search card draws its
-  preview, so it lands there whatever layout holds the card: a place
-  its `nodeView`, a source's data its `sourceView` on the documents, a
+  Picking a node opens its card in the tab (`library.ts::paneSource`),
+  a pick from the tree that replaces the last one rather than piling up
+  history (§"The browser"): a place its `nodeView`, in the list column, a source's data its `sourceView` on the documents, a
   group that card's Sync tab, a step that tab at its section, *Contacts* or a label `contactsView` held to it, an
   applet its screen (`cardSources.ts::appletBrowseSource`), *Manage ›
   Sources* `sourcesView()`, *Packages* `sourcesView({ packages: true })`,
@@ -864,25 +819,24 @@ besides components:
   holds others (an area, *Comparisons*, *Indexes*, a folder of *Home*)
   shows nothing; *Manage* shows the Sources table. A double-click on a chip
   opens the chip's card and a right-click its menu, as everywhere. What
-  each way of picking does is one table, `TREE_PICKS`, and ↗ opens the
-  card shown as one of its own. What is open in the tree and the node
-  shown are the
-  card's state.
+  each way of picking does is one table, `TREE_PICKS`. What is open in
+  the tree and the node shown are the card's state.
 - `nodeView({ node, name, doc })` — one node of that tree, as the Search
-  card held to it (`libs/nodeView.ts`): `GridCard` with a `scope`, terms
-  every search it makes carries and its box never shows. The scope is
-  `at:<uuid>` for a place, what is directly in it, and `source:<id>` for
-  a source's top, the whole of the source (`library.ts::scopeOf`). It
-  opens as the list with a preview, newest first. `doc` is the document
+  card held to it (`libs/nodeView.ts`), shown in the list column:
+  `GridCard` with a `place`, whose terms every search it makes carries
+  and no box shows. They are `at:<uuid>` for a place, what is directly
+  in it, and `source:<id>` for a source's top, the whole of the source
+  (`library.ts::scopeOf`). It opens as the list, newest first. It has
+  no box of its own: the toolbar's shows the place, and Enter there
+  opens a `searchView` held to the place and everything under it (see
+  `searchView` above). `doc` is the document
   the node is, when it is one (a Notion page, a chat): it is read until
   another is picked, and alone, with no list, where nothing else is
   directly there. The card refuses any other shape of `node` or `doc`,
   since `node` goes into a search and `doc` names a document to read
   (`nodeCardProps`). A result whose name only repeats the place's (a
   channel's threads are each named for the channel) is titled by its
-  author, else its first line (`search.ts::titleWithin`). Its box does
-  not take the keyboard as it opens, so a person moving through the tree
-  stays there.
+  author, else its first line (`search.ts::titleWithin`).
 - `configView()` — `config.toml` itself, edited directly, saved through
   the backend's loader. Reloads on the root's `config_changed` frame
   and, a beat sooner, on the `config.written` bus topic a card publishes

@@ -1,4 +1,4 @@
-// The Search card: one query, shown as a list with a preview or as a
+// The Search card: one query, shown as a list or as a
 // table, whichever was picked last, run from the toolbar's box, whose panel writes the query the person could
 // have typed.
 
@@ -14,7 +14,6 @@ import {
   SEARCH_TIMEOUT,
 } from "./grid-helpers";
 
-// In the tab shown: a tab switched away from keeps its cards mounted.
 const input = (page: Page) => page.getByTestId("search-input");
 const viewTab = (page: Page, name: string) =>
   shownCards(page).getByRole("tab", { name, exact: true });
@@ -63,7 +62,7 @@ test("the list and the table are two views of one query", async ({ page }) => {
     sessionStorage.setItem("view-pick-cleared", "1");
   });
   await page.goto(GRID);
-  await expect(viewTab(page, "List and preview")).toHaveAttribute("aria-selected", "true");
+  await expect(viewTab(page, "List")).toHaveAttribute("aria-selected", "true");
   await expect(results(page).first()).toBeVisible({ timeout: 10_000 });
   // The table asks nothing until it is shown.
   await expect(shownCards(page).locator(".grid-box .slickgrid-container")).toHaveCount(0);
@@ -82,7 +81,7 @@ test("the list and the table are two views of one query", async ({ page }) => {
   await expect(viewTab(page, "Table")).toHaveAttribute("aria-selected", "true");
   await expect(tableShows(page)).toHaveAttribute("data-shown-query", "is:document -kind:nothing");
 
-  await viewTab(page, "List and preview").click();
+  await viewTab(page, "List").click();
   await expect(results(page).first()).toBeVisible({ timeout: 10_000 });
   await expect(shownCards(page).locator(".grid-box .slickgrid-container")).toBeHidden();
 });
@@ -91,11 +90,11 @@ test("a new search opens on the view picked last", async ({ page }) => {
   // The suite's pick is the table.
   await page.goto(GRID);
   await expect(viewTab(page, "Table")).toHaveAttribute("aria-selected", "true");
-  await viewTab(page, "List and preview").click();
+  await viewTab(page, "List").click();
   await expect(results(page).first()).toBeVisible({ timeout: 10_000 });
 
   await page.goto(`${GRID}::q%3D`);
-  await expect(viewTab(page, "List and preview")).toHaveAttribute("aria-selected", "true");
+  await expect(viewTab(page, "List")).toHaveAttribute("aria-selected", "true");
   await expect(results(page).first()).toBeVisible({ timeout: 10_000 });
 });
 
@@ -171,7 +170,7 @@ test("the panel writes the query a person could have typed", async ({ page }) =>
   await expect(tableShows(page)).toHaveAttribute("data-shown-query", shown ?? "");
 
   // A click outside puts it away.
-  await page.locator(".ct-main").click({ position: { x: 5, y: 5 } });
+  await page.locator(".br-page").click({ position: { x: 5, y: 5 } });
   await expect(panel(page)).toHaveCount(0);
 });
 
@@ -179,7 +178,7 @@ test("the sort control orders either view, and agrees with the table's headers",
   page,
 }) => {
   await page.goto(GRID);
-  await viewTab(page, "List and preview").click();
+  await viewTab(page, "List").click();
   await expect(results(page).first()).toBeVisible({ timeout: 10_000 });
   await expect(sortPick(page).locator("option:checked")).toHaveText("Newest first");
 
@@ -204,7 +203,7 @@ test("the sort control orders either view, and agrees with the table's headers",
 
   await page.reload();
   await expect(sortPick(page).locator("option:checked")).toHaveText("Largest first");
-  await viewTab(page, "List and preview").click();
+  await viewTab(page, "List").click();
   await expect(results(page).first()).toContainText(await firstTitle(page, "byte_size:desc"));
   await expect(results(page).first()).toContainText(/\d (B|kB|MB)/);
 });
@@ -214,7 +213,7 @@ test("the sort control orders either view, and agrees with the table's headers",
 test("the list keeps what is loaded and picked when the index moves", async ({ page }) => {
   const commit = await stubStream(page);
   await page.goto(GRID);
-  await viewTab(page, "List and preview").click();
+  await viewTab(page, "List").click();
   await expect(results(page)).toHaveCount(50, { timeout: 10_000 });
 
   // Scrolling to the end of the list reads the next page.
@@ -255,7 +254,7 @@ test("a search says above its results what it could not reach, in either view", 
     await route.fulfill({ response, json: body });
   });
   await page.goto(GRID);
-  await viewTab(page, "List and preview").click();
+  await viewTab(page, "List").click();
   await expect(results(page).first()).toBeVisible({ timeout: 10_000 });
   const notices = shownCards(page).getByTestId("search-notice");
   await expect(notices).toHaveCount(0);
