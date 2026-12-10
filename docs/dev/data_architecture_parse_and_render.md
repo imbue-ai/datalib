@@ -1219,7 +1219,7 @@ values"), renders it, and declares the page's render units before reading
 the next, so nothing about a render unit outlives its page. Only the small
 tables every render unit looks up (users, channels, accounts, mailboxes)
 are read whole, up front. Email renders this way, and so do Slack,
-Discord and Granola (`datalib_etl_chat_common::render_paged`),
+Discord, Google Chat and Granola (`datalib_etl_chat_common::render_paged`),
 Claude Code and Codex (`datalib_etl_agent_sessions_render::render_paged`),
 Apple Messages, WhatsApp, Notion and Google Drive. Notion's render
 units are pages and comment threads, and Google Drive's are Docs; each

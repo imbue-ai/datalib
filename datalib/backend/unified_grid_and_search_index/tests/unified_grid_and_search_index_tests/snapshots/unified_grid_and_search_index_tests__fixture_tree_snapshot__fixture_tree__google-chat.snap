@@ -1,0 +1,35 @@
+---
+source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_tree_snapshot.rs
+expression: text
+---
+Google Chat "Jean-Luc Picard, William Riker"  00000000-0000-8110-a106-17f2d0b627d2 [document] [place]
+  Google Chat Message  0b758153-507b-843e-8983-69b6e61d4284
+  Google Chat Message  0b758156-f9fb-8a13-ac16-6865c764ab9d
+Google Chat "Senior Staff"  00000000-0000-82f5-9a07-7e4db469f8e5 [document] [place]
+  Google Chat Message  0b757706-987b-8715-9da8-1af39f634e32
+    Google Chat Reaction  0b757706-987b-8475-aa6a-a49b58a8a899
+    Google Chat Reaction  0b757706-987b-8920-8716-e2e6511a83c7
+  Google Chat Message  0b75770b-2c5b-8f92-8d6a-9dc22b888190
+  Google Chat Message  0b75770e-d5db-8381-83e8-09e2aa410340
+  Google Chat Message  0b757722-0fbb-88ff-962e-f6bbdbf9c8f1
+  Google Chat Message  0b757722-fa1b-880f-8f6d-ab9af3e891f4
+  Google Chat Message  0b75773d-86fb-8e3b-85d0-01ebc88b451a
+  Google Chat Message  0b75773e-715b-8996-b428-0b32c43330e9
+  Google Chat Message  0b75773f-5bbb-876c-925c-5bb3a0bc2a75
+  Google Chat Message  0b757c2c-f47b-8ed5-a0c7-957863cea0a9
+  Google Chat Message  0b757c2f-b39b-873b-b04b-94763685629f
+  Google Chat Message  0b757c30-9dfb-82b7-9cd5-e29720e4117a
+Google Chat "Deleted User, Jean-Luc Picard"  00000000-0000-843c-9287-1bd388089c4f [document] [place]
+  Google Chat Message  0b758679-ac7b-81c4-a3f3-3eb8424ffc00
+  Google Chat Message  0b75867a-96db-87eb-8387-0f4a2ed550ce
+Google Chat "Beverly Crusher, Deanna Troi, Jean-Luc Picard"  00000000-0000-89a0-ae1c-b8cb35351b3d [document] [place]
+  Google Chat Message  0b757d76-8b7b-812e-be0a-654bcbdec0be
+  Google Chat Message  0b757d78-603b-8920-ad1a-bc373e701b4b
+  Google Chat Message  0b757d7e-c8db-8915-805e-d3018e3e4c66
+People "People"  00000000-0000-8c64-b269-1581b42d2139 [place]
+  Contact "Beverly Crusher"  00000000-0000-80ed-b25f-9646d30a64aa [document]
+  Contact "William Riker"  00000000-0000-8174-be6c-e3b78d03e425 [document]
+  Contact "Jean-Luc Picard"  00000000-0000-8379-9522-10170d5c81ea [document]
+  Contact "Data"  00000000-0000-8402-ba8d-608b2a79dc99 [document]
+  Contact "Geordi La Forge"  00000000-0000-8632-83c4-6c881b83c515 [document]
+  Contact "Deanna Troi"  00000000-0000-8e4c-bc7d-1d509bde4808 [document]

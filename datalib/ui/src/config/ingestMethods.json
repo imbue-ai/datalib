@@ -155,6 +155,12 @@
       "reach": "origin"
     }
   ],
+  "google_chat": [
+    {
+      "path": "api",
+      "reach": "origin"
+    }
+  ],
   "google_drive": [
     {
       "path": "api",

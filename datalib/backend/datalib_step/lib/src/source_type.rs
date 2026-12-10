@@ -81,6 +81,9 @@ pub enum SourceType {
     Garmin,
     Github,
     Gitlab,
+    /// Google Chat's spaces, group chats and direct messages, over its
+    /// API, signed in through latchkey's `google-chat`.
+    GoogleChat,
     /// Google Docs, Sheets and Slides, reached through the Drive API
     /// (docs/dev/plans/google_drive.md). Named for Drive because that is
     /// where a person finds them, and where the other kinds will come from.
@@ -139,6 +142,7 @@ impl SourceType {
                 | SourceType::Garmin
                 | SourceType::Github
                 | SourceType::Gitlab
+                | SourceType::GoogleChat
                 | SourceType::GoogleDrive
                 | SourceType::Granola
                 | SourceType::Linear
