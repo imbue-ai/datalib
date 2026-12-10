@@ -64,7 +64,7 @@ async fn index_and_cut(root: &Path, docs: &[IndexDoc]) -> InferenceCache {
         .unwrap();
     let cut: Vec<ChunkedDoc> = docs
         .iter()
-        .map(|d| ChunkedDoc::from_prompted(d, &d.prompted(&four_bytes_a_token).unwrap()))
+        .map(|d| ChunkedDoc::cut(d, &four_bytes_a_token).unwrap())
         .collect();
     cache.file_chunks(&model_key(), &cut).await.unwrap();
     cache

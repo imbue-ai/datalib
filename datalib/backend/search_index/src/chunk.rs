@@ -39,7 +39,8 @@ pub fn four_bytes_a_token(text: &str) -> Result<Vec<usize>> {
         .collect())
 }
 
-/// A span of the document, its sections laid end to end, in bytes.
+/// A span of a node, its sections laid end to end, in bytes, and the
+/// first and last of its sections the span reaches into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Chunk {
     pub start: usize,
@@ -67,34 +68,60 @@ pub struct Prompted {
     pub prompt: String,
 }
 
-/// Each chunk of a document's sections with its prompt: [`chunks`] then
+/// What a node's chunks take from outside it: its document's title and
+/// head, and where it sits among the document's nodes.
+#[derive(Debug, Clone, Copy)]
+pub struct Frame<'a> {
+    pub title: &'a str,
+    /// The document's head ([`crate::text::head`]): a page's facts line.
+    pub head: Option<&'a str>,
+    /// Its text opens the document, which already says the head, so its
+    /// first chunk is not given it twice.
+    pub opens: bool,
+    /// Another node of the document has a chunk, so a chunk holding the
+    /// head alone is dropped: every other chunk says it.
+    pub crowded: bool,
+}
+
+impl<'a> Frame<'a> {
+    /// The frame of a document cut as one node.
+    pub fn whole(title: &'a str, head: Option<&'a str>) -> Self {
+        Frame {
+            title,
+            head,
+            opens: true,
+            crowded: false,
+        }
+    }
+}
+
+/// Each chunk of a node's sections with its prompt: [`chunks`] then
 /// [`prompts`]. The embed step cuts and files chunks with this, and later
 /// shows the model what [`prompts`] makes of the spans it filed, so the
 /// two never disagree.
 pub fn prompted(
-    title: &str,
-    head: Option<&str>,
+    frame: Frame,
     sections: &[crate::IndexSection],
     ends: TokenEnds,
 ) -> Result<Vec<Prompted>> {
-    let cut = chunks(head, sections, ends)?;
-    prompts(title, head, sections, &cut)
+    let cut = chunks(frame, sections, ends)?;
+    prompts(frame, sections, &cut)
 }
 
-/// Where a document's chunks fall, counted in `ends`'s tokens: the one
-/// part of chunking that needs the model's tokenizer. A chunk holding
-/// the document's head alone is dropped: every other chunk says it.
+/// Where a node's chunks fall, counted in `ends`'s tokens: the one part
+/// of chunking that needs the model's tokenizer. A chunk holding the
+/// document's head alone is dropped when its document has another.
 pub fn chunks(
-    head: Option<&str>,
+    frame: Frame,
     sections: &[crate::IndexSection],
     ends: TokenEnds,
 ) -> Result<Vec<Chunk>> {
     let texts: Vec<&str> = sections.iter().map(|s| s.text.as_str()).collect();
     let items: Vec<bool> = sections.iter().map(|s| s.lead.is_some()).collect();
     let whole = texts.concat();
-    let head = head.map(str::trim).filter(|h| !h.is_empty());
+    let head = frame.head.map(str::trim).filter(|h| !h.is_empty());
     let mut chunks = chunks_within(&texts, &items, MAX_TOKENS, OVERLAP_TOKENS, ends)?;
-    if chunks.len() > 1 {
+    if chunks.len() > 1 || frame.crowded {
         chunks.retain(|c| Some(whole[c.start..c.end].trim()) != head);
     }
     Ok(chunks)
@@ -104,12 +131,11 @@ pub fn chunks(
 /// document's head (a page's facts line) and the lead of the item it
 /// starts inside, so a piece cut from the middle of a long page still
 /// says what the page is, and one from a long message who wrote it and
-/// when. The document's text opens with its head, so the first chunk is
+/// when. The document's text opens with its head, so its first chunk is
 /// not given it twice. No tokenizer: a span filed earlier is shown to
 /// the model by this alone. Fails on a span the sections do not hold.
 pub fn prompts(
-    title: &str,
-    head: Option<&str>,
+    frame: Frame,
     sections: &[crate::IndexSection],
     chunks: &[Chunk],
 ) -> Result<Vec<Prompted>> {
@@ -120,21 +146,21 @@ pub fn prompts(
         starts.push(at);
         at += s.text.len();
     }
-    let head = head.map(str::trim).filter(|h| !h.is_empty());
+    let head = frame.head.map(str::trim).filter(|h| !h.is_empty());
     chunks
         .iter()
         .map(|&chunk| {
             let span = whole
                 .get(chunk.start..chunk.end)
-                .with_context(|| format!("a chunk at {chunk:?} the document does not hold"))?;
+                .with_context(|| format!("a chunk at {chunk:?} the node does not hold"))?;
             let section = sections
                 .get(chunk.first_section)
-                .with_context(|| format!("a chunk at {chunk:?} the document does not hold"))?;
+                .with_context(|| format!("a chunk at {chunk:?} the node does not hold"))?;
             let lead = section
                 .lead
                 .as_deref()
                 .filter(|_| chunk.start > starts[chunk.first_section]);
-            let head = head.filter(|_| chunk.start > 0);
+            let head = head.filter(|_| chunk.start > 0 || !frame.opens);
             let text: String = [head, lead, Some(span)]
                 .into_iter()
                 .flatten()
@@ -142,8 +168,8 @@ pub fn prompts(
                 .join("\n\n");
             Ok(Prompted {
                 chunk,
-                hash: chunk_hash(title, &text),
-                prompt: crate::prompt::document(&text, Some(title)),
+                hash: chunk_hash(frame.title, &text),
+                prompt: crate::prompt::document(&text, Some(frame.title)),
             })
         })
         .collect()
@@ -328,7 +354,12 @@ mod tests {
             text: format!("{lead}\n\n{body}\n\n"),
             lead: Some(lead.clone()),
         }];
-        let got = prompted("Ten Forward", None, &sections, &four_bytes_a_token).unwrap();
+        let got = prompted(
+            Frame::whole("Ten Forward", None),
+            &sections,
+            &four_bytes_a_token,
+        )
+        .unwrap();
         assert!(got.len() > 1, "{} chunks", got.len());
         for (i, p) in got.iter().enumerate() {
             let text = p.prompt.split(" | text: ").nth(1).unwrap();
@@ -360,11 +391,16 @@ mod tests {
                 lead: Some(lead.clone()),
             },
         ];
-        let cut = prompted("Ten Forward", Some(head), &sections, &four_bytes_a_token).unwrap();
+        let cut = prompted(
+            Frame::whole("Ten Forward", Some(head)),
+            &sections,
+            &four_bytes_a_token,
+        )
+        .unwrap();
         assert!(cut.len() > 2, "{} chunks", cut.len());
         let spans: Vec<Chunk> = cut.iter().map(|p| p.chunk).collect();
         assert_eq!(
-            prompts("Ten Forward", Some(head), &sections, &spans).unwrap(),
+            prompts(Frame::whole("Ten Forward", Some(head)), &sections, &spans).unwrap(),
             cut
         );
         let past_the_end = Chunk {
@@ -373,7 +409,12 @@ mod tests {
             first_section: 0,
             last_section: 1,
         };
-        assert!(prompts("Ten Forward", Some(head), &sections, &[past_the_end]).is_err());
+        assert!(prompts(
+            Frame::whole("Ten Forward", Some(head)),
+            &sections,
+            &[past_the_end]
+        )
+        .is_err());
     }
 
     fn page_text(prompt: &str) -> &str {
@@ -393,8 +434,7 @@ mod tests {
             lead: None,
         }];
         let got = prompted(
-            "Warp core tuning",
-            Some(head),
+            Frame::whole("Warp core tuning", Some(head)),
             &sections,
             &four_bytes_a_token,
         )
@@ -428,13 +468,17 @@ mod tests {
             },
         ];
         let with_head = prompted(
-            "enterprise storage",
-            Some(head),
+            Frame::whole("enterprise storage", Some(head)),
             &sections,
             &four_bytes_a_token,
         )
         .unwrap();
-        let without = prompted("enterprise storage", None, &sections, &four_bytes_a_token).unwrap();
+        let without = prompted(
+            Frame::whole("enterprise storage", None),
+            &sections,
+            &four_bytes_a_token,
+        )
+        .unwrap();
         assert_eq!(
             page_text(&without[0].prompt).trim(),
             head,
@@ -482,7 +526,7 @@ mod tests {
             text: dense.clone(),
             lead: None,
         }];
-        let got = prompted("Codes", None, &sections, &bytes).unwrap();
+        let got = prompted(Frame::whole("Codes", None), &sections, &bytes).unwrap();
         assert!(
             got.len() >= dense.len() / MAX_TOKENS,
             "{} chunks",

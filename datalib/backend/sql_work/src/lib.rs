@@ -182,7 +182,9 @@ fn finished(stmt: Stmt<'_>, nanos: i64) {
     };
     // Doltlite marks some reads as writes, and the connection's count of
     // changes is then its last write's: a read counts the rows it returned.
-    if !stmt.readonly() && judge::changes_rows(&sql) {
+    // So does a write that returns rows, which may end before it sets the
+    // count.
+    if !stmt.readonly() && !stmt.returns_rows() && judge::changes_rows(&sql) {
         work.rows = work.rows.max(stmt.changes());
     }
     let name = datalib_sql::tag::filed_under(&sql);
