@@ -19,14 +19,12 @@ which finds the runtime in one of three places, in this order:
 
 | where | who |
 |---|---|
-| `$DATALIB_RUNTIME_DIR` | a dev pointing at a tree `scripts/stage_runtime.sh` staged |
+| `$DATALIB_RUNTIME_DIR` | a checkout build or a test, pointing at a tree `scripts/stage_runtime.sh` or the dev launchers staged; a step is handed it only where `DATALIB_CHILD_ENV` names it |
 | `runtime/` beside the binaries, or one level up | the docker image (`/opt/datalib/runtime`), the .app (`Contents/Resources/runtime`) |
 | `~/.cache/datalib/runtime/<sha12>/`, fetched on first use | a release tarball install |
 
-The fourth option, `DATALIB_ALLOW_NPX=1`, runs latchkey through
-`npx -y` from the live registry. It is a dev escape hatch that warns
-once per process, so every step log shows it, and is never
-a default.
+There is no fourth: nothing runs latchkey through `npx` or takes a
+`latchkey` from the host's `PATH`, whose packages would be unpinned.
 
 ## Why the tarballs fetch
 
@@ -147,8 +145,9 @@ of them go through `datalib_fetch` (`download_verified`, and
 enforced. An install that ships what it runs says so by setting
 `DATALIB_NO_FETCH=1`; every fetch is then refused with an error naming
 the URL it wanted and the switch, so a missing piece shows up as a
-failed step rather than as a download. The docker image sets it, and every
-child process is handed it (`datalib_env`). `DATALIB_MODELS_NO_FETCH`
+failed step rather than as a download. The docker image sets it, and names
+it in `DATALIB_CHILD_ENV`, which is how a step or an applet is handed
+it (`datalib_env`). `DATALIB_MODELS_NO_FETCH`
 is a narrower switch: the pinned models the runner downloads for a step
 and `datalib-step pull-models` downloads, reported as missing rather
 than refused, for a test root that stages the one model it loads. The

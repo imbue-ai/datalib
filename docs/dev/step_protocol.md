@@ -780,8 +780,9 @@ The line names a pin, never a URL or a path:
 3. **The file goes at `<models folder>/<repo>/<revision>/<file>`.** The
    models folder is `$DATALIB_MODELS_DIR` when that is set, else
    `models/` in Datalib's cache folder: `$XDG_CACHE_HOME/datalib/models`,
-   or `~/.cache/datalib/models`. Your step is handed the same three
-   variables the runner has, so it finds the file at the same path.
+   or `~/.cache/datalib/models`. The runner sets `DATALIB_MODELS_DIR` on
+   every step it starts to the folder it chose, so your step finds the
+   file there.
 
 Before each run, the runner checks that each file is there with its
 sha256, hashing it again only when its size or modification time has

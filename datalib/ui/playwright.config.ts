@@ -361,6 +361,7 @@ const TEST_SWITCHES = [
   "DATALIB_HTTP_PLAYBACK",
   "DATALIB_HTTP_PLAYBACK_HOLD",
   "DATALIB_HTTP_PLAYBACK_HOLD_SEALED",
+  "DATALIB_GIT_HASH",
 ];
 
 function spawnBackend(name: string, root: string, env: Record<string, string> = {}): Pending {

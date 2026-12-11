@@ -2,8 +2,9 @@
 # Sourced by the dev launchers (serve_dev.sh, dev.sh) after the runfiles
 # bootstrap: stage a `DATALIB_RUNTIME_DIR` tree out of the Bazel-managed
 # Node and the latchkey package store, so a sync started from the dev UI
-# runs latchkey from the same lockfile-pinned tree the release ships — never through `npx`, which the binaries refuse without
-# `DATALIB_ALLOW_NPX=1`.
+# runs latchkey from the same lockfile-pinned tree the release ships.
+# It also names the variable in `DATALIB_CHILD_ENV`, since the runner
+# hands a step only the variables it lists.
 #
 # Symlinks, not copies: the stores live in bazel-bin and outlive this
 # run. The layout is the one `datalib_runtime::node_runtime` resolves
@@ -25,11 +26,14 @@
 if [[ -z "${DATALIB_GIT_HASH:-}" && -n "${BUILD_WORKSPACE_DIRECTORY:-}" ]]; then
   if DATALIB_GIT_HASH="$(git -C "$BUILD_WORKSPACE_DIRECTORY" rev-parse HEAD 2>/dev/null)"; then
     export DATALIB_GIT_HASH
+    export DATALIB_CHILD_ENV="${DATALIB_CHILD_ENV:+$DATALIB_CHILD_ENV,}DATALIB_GIT_HASH"
     echo "git hash: $DATALIB_GIT_HASH"
   else
     unset DATALIB_GIT_HASH
   fi
 fi
+
+export DATALIB_CHILD_ENV="${DATALIB_CHILD_ENV:+$DATALIB_CHILD_ENV,}DATALIB_RUNTIME_DIR"
 
 if [[ -n "${DATALIB_RUNTIME_DIR:-}" ]]; then
   echo "runtime dir: $DATALIB_RUNTIME_DIR (caller-supplied)"
