@@ -60,6 +60,11 @@ instead from `bazel run //:precommit` and as a plain step in
      bindings `//third-party/doltlite:bindings_match_header` compiles
      against doltlite's header. Nor does any name a constant that test
      skips as wrong for doltlite (`BINDINGS_WRONG_FOR_DOLTLITE`).
+ 28. The Cargo.toml of each crate a step outside the repo takes from
+     git (`datalib_step_protocol`, `datalib_parent_watch`) says what its
+     BUILD.bazel says: the same name and edition, the same third-party
+     crates at the versions datalib/backend/Cargo.toml asks for, and no
+     first-party crate.
 
 Checks 4, 5 and 6 — a render read must be pinned, a reader must not
 open writably, a download takes its store rather than opening one —
@@ -382,6 +387,7 @@ def main() -> int:
     rc |= _check_server_names_step_program_where_listed(root)
     rc |= _check_kinds_are_composed_in_kinds_rs(root)
     rc |= _check_sqlite_comes_from_the_bindings(root)
+    rc |= _check_cargo_crates(root)
     return rc
 
 
@@ -1387,7 +1393,8 @@ def _check_no_hand_rolled_atomic_write(root: Path) -> int:
 
 # --- Check 15: every crate the Cargo manifest lists is used -------------
 #
-# The first-party crates have no Cargo.toml; datalib/backend/Cargo.toml is
+# The first-party crates have no Cargo.toml of their own for Bazel (check 28
+# has the two cargo-only ones); datalib/backend/Cargo.toml is
 # one list of the third-party crates, which crate_universe turns into
 # `@datalib_crates//:<name>`. Bazel already fails on a target that names a
 # crate the list lacks. This is the other direction: a crate nothing names
@@ -2097,6 +2104,120 @@ def _check_sqlite_comes_from_the_bindings(root: Path) -> int:
         "  //third-party/doltlite:bindings_match_header compiles against\n"
         "  doltlite's header. A constant the bindings have wrong is asked of\n"
         "  the library instead. See lint_repo.py check 27.",
+        file=sys.stderr,
+    )
+    return 1
+
+
+# --- Check 28: a git-dependency crate's Cargo.toml says what Bazel builds -
+#
+# A step written in Rust outside the repo takes these crates from git, and
+# cargo builds each from its Cargo.toml; Bazel builds it here from its
+# BUILD.bazel. Nothing in the Bazel build reads the Cargo.toml, so a crate
+# added to the BUILD deps, or a version bumped in the backend's manifest,
+# would leave it building for us and failing for them.
+_CARGO_CRATES = ("datalib/backend/step_protocol", "datalib/backend/parent_watch")
+_RUST_LIBRARY = re.compile(r"^rust_library\((.*?)^\)", re.DOTALL | re.MULTILINE)
+_LABEL = re.compile(r'"([^"]+)"')
+
+
+def _attr(block: str, name: str) -> str | None:
+    m = re.search(rf"^\s*{name}\s*=\s*\"([^\"]*)\"", block, re.MULTILINE)
+    return m.group(1) if m else None
+
+
+def _version_req(entry: object) -> str | None:
+    if isinstance(entry, str):
+        return entry
+    if isinstance(entry, dict):
+        version = entry.get("version")
+        return version if isinstance(version, str) else None
+    return None
+
+
+def cargo_crate_problems(
+    manifest_text: str, build_text: str, backend_manifest_text: str
+) -> list[str]:
+    libraries = _RUST_LIBRARY.findall(build_text)
+    if len(libraries) != 1:
+        return [f"BUILD.bazel has {len(libraries)} rust_library rules, not one"]
+    library = libraries[0]
+    deps = re.search(r"^\s*deps\s*=\s*\[(.*?)\]", library, re.DOTALL | re.MULTILINE)
+    labels = _LABEL.findall(deps.group(1)) if deps else []
+    manifest = tomllib.loads(manifest_text)
+    backend = tomllib.loads(backend_manifest_text)
+    package = manifest.get("package", {})
+    problems = []
+    if package.get("name") != _attr(library, "crate_name"):
+        problems.append(
+            f"[package].name is {package.get('name')!r}; BUILD.bazel's crate_name is "
+            f"{_attr(library, 'crate_name')!r}"
+        )
+    if package.get("edition") != _attr(library, "edition"):
+        problems.append(
+            f"[package].edition is {package.get('edition')!r}; BUILD.bazel's is "
+            f"{_attr(library, 'edition')!r}"
+        )
+    if "workspace" not in manifest:
+        problems.append(
+            "it has no [workspace] table, so cargo takes it for a member of "
+            "datalib/backend/Cargo.toml's workspace"
+        )
+    for label in labels:
+        if not label.startswith("@datalib_crates//:"):
+            problems.append(
+                f"BUILD.bazel's deps name {label}, which cargo cannot fetch: "
+                "the crate takes no first-party dependency"
+            )
+    built = {
+        label.split(":", 1)[1]
+        for label in labels
+        if label.startswith("@datalib_crates//:")
+    }
+    listed = manifest.get("dependencies", {})
+    for name in sorted(built - set(listed)):
+        problems.append(f"BUILD.bazel's deps name {name}; [dependencies] does not")
+    for name in sorted(set(listed) - built):
+        problems.append(f"[dependencies] names {name}; BUILD.bazel's deps do not")
+    wanted = backend.get("dependencies", {})
+    for name in sorted(built & set(listed)):
+        have, want = _version_req(listed[name]), _version_req(wanted.get(name))
+        if have != want:
+            problems.append(
+                f"[dependencies] asks for {name} {have!r}; "
+                f"datalib/backend/Cargo.toml asks for {want!r}"
+            )
+    if package.get("rust-version") != backend.get("package", {}).get("rust-version"):
+        problems.append(
+            f"[package].rust-version is {package.get('rust-version')!r}; "
+            "datalib/backend/Cargo.toml's is "
+            f"{backend.get('package', {}).get('rust-version')!r}"
+        )
+    return problems
+
+
+def _check_cargo_crates(root: Path) -> int:
+    backend = (root / _CARGO_MANIFEST).read_text(encoding="utf-8")
+    hits = []
+    for crate in _CARGO_CRATES:
+        hits += [
+            f"{crate}/Cargo.toml: {p}"
+            for p in cargo_crate_problems(
+                (root / crate / "Cargo.toml").read_text(encoding="utf-8"),
+                (root / crate / "BUILD.bazel").read_text(encoding="utf-8"),
+                backend,
+            )
+        ]
+    if not hits:
+        print(
+            "OK: each crate a step takes from git has a Cargo.toml that says what its BUILD.bazel builds."
+        )
+        return 0
+    print(
+        "ERROR: a Cargo.toml no longer says what its BUILD.bazel builds:\n\n"
+        + "\n".join(f"  {h}" for h in hits)
+        + "\n\n  A step outside the repo builds the crate with cargo from that\n"
+        "  manifest. Make the two agree. See lint_repo.py check 28.",
         file=sys.stderr,
     )
     return 1

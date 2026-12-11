@@ -15,7 +15,8 @@ exports_files([
 # Enforces that every copy of the project version matches
 # [package].version in datalib/backend/Cargo.toml (the single
 # source of truth): the `rust_binary version = "..."` attrs in dag's and
-# http's BUILD.bazel. Picked up by `bazelisk test //...`; fails with a
+# http's BUILD.bazel, and the Cargo.toml of each crate a step outside the
+# repo takes from git. Picked up by `bazelisk test //...`; fails with a
 # diff that names both files so the bump is obvious.
 sh_test(
     name = "version_consistency_test",
@@ -25,7 +26,9 @@ sh_test(
         "Cargo.toml",
         "//datalib/backend/dag:BUILD.bazel",
         "//datalib/backend/http:BUILD.bazel",
+        "//datalib/backend/parent_watch:Cargo.toml",
         "//datalib/backend/runtime:BUILD.bazel",
+        "//datalib/backend/step_protocol:Cargo.toml",
     ],
     deps = ["@bazel_tools//tools/bash/runfiles"],
 )

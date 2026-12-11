@@ -1,10 +1,11 @@
-"""lint_repo.py's checks on what can be misspelled: checks 11, 19, 20, 23, 24, 25, 26 and 27."""
+"""lint_repo.py's checks on what can be misspelled: checks 11, 19, 20, 23, 24, 25, 26, 27 and 28."""
 
 from __future__ import annotations
 
 import unittest
 
 from lint_repo import (
+    cargo_crate_problems,
     checkout_token_settings,
     duplicate_sql_names,
     floating_images,
@@ -624,6 +625,113 @@ class SqliteBindingsTest(unittest.TestCase):
             sqlite_bypasses(files, wrong),
             ["a.rs:1: names SQLITE_VERSION_NUMBER, which the bindings have wrong"],
         )
+
+
+class CargoCrateTest(unittest.TestCase):
+    """The Cargo.toml a step outside the repo builds a crate with says what Bazel builds."""
+
+    BUILD = """\
+rust_library(
+    name = "datalib_step_protocol",
+    crate_name = "datalib_step_protocol",
+    edition = "2021",
+    deps = [
+        "@datalib_crates//:serde",
+        # a comment
+        "@datalib_crates//:serde_json",
+    ],
+)
+
+rust_test(
+    name = "t",
+    deps = ["@datalib_crates//:tempfile"],
+)
+"""
+    BACKEND = """\
+[package]
+name = "datalib-crates"
+version = "0.62.0"
+rust-version = "1.83"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+"""
+    MANIFEST = """\
+[package]
+name = "datalib_step_protocol"
+version = "0.62.0"
+edition = "2021"
+rust-version = "1.83"
+
+[workspace]
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+"""
+
+    def problems(self, manifest=MANIFEST, build=BUILD, backend=BACKEND):
+        return cargo_crate_problems(manifest, build, backend)
+
+    def test_a_manifest_that_agrees_passes(self):
+        self.assertEqual(self.problems(), [])
+
+    def test_a_crate_bazel_links_and_cargo_lacks_is_refused(self):
+        build = self.BUILD.replace(
+            '"@datalib_crates//:serde_json",',
+            '"@datalib_crates//:serde_json",\n        "@datalib_crates//:strum",',
+        )
+        self.assertEqual(
+            self.problems(build=build),
+            ["BUILD.bazel's deps name strum; [dependencies] does not"],
+        )
+
+    def test_a_first_party_crate_is_refused(self):
+        build = self.BUILD.replace(
+            "# a comment", '"//datalib/backend/sql:datalib_sql",'
+        )
+        self.assertEqual(
+            self.problems(build=build),
+            [
+                (
+                    "BUILD.bazel's deps name //datalib/backend/sql:datalib_sql, which cargo "
+                    "cannot fetch: the crate takes no first-party dependency"
+                )
+            ],
+        )
+
+    def test_a_version_the_backend_has_moved_past_is_refused(self):
+        backend = self.BACKEND.replace('serde_json = "1.0"', 'serde_json = "2.0"')
+        self.assertEqual(
+            self.problems(backend=backend),
+            [
+                (
+                    "[dependencies] asks for serde_json '1.0'; "
+                    "datalib/backend/Cargo.toml asks for '2.0'"
+                )
+            ],
+        )
+
+    def test_a_crate_with_no_deps_needs_no_dependencies_table(self):
+        build = """\
+rust_library(
+    name = "datalib_parent_watch",
+    srcs = ["src/lib.rs"],
+    crate_name = "datalib_parent_watch",
+    edition = "2021",
+)
+"""
+        manifest = self.MANIFEST.replace(
+            "datalib_step_protocol", "datalib_parent_watch"
+        )
+        manifest = manifest[: manifest.index("[dependencies]")]
+        self.assertEqual(self.problems(manifest=manifest, build=build), [])
+
+    def test_a_manifest_without_its_own_workspace_is_refused(self):
+        manifest = self.MANIFEST.replace("[workspace]\n", "")
+        self.assertEqual(len(self.problems(manifest=manifest)), 1)
+        self.assertIn("[workspace]", self.problems(manifest=manifest)[0])
 
 
 if __name__ == "__main__":
