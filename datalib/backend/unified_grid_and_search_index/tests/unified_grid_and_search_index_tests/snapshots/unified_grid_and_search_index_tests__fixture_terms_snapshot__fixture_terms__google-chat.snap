@@ -4,10 +4,15 @@ expression: source.render()
 ---
 00000000-0000-8c64-b269-1581b42d2139  People
   title: People
+00000000-0000-804a-aace-e4cd87b313aa  Contact
+  title: Deleted User
+  about: Deleted User
+  about: google:id/110000000000000001707
 00000000-0000-80ed-b25f-9646d30a64aa  Contact
   title: Beverly Crusher
   about: Beverly Crusher
   about: email:crusher@enterprise.starfleet
+  about: google:id/110000000000000001706
 00000000-0000-8110-a106-17f2d0b627d2  Google Chat
   title: Jean-Luc Picard, William Riker
   participant: email:picard@enterprise.starfleet
@@ -24,6 +29,11 @@ expression: source.render()
   title: William Riker
   about: William Riker
   about: email:riker@enterprise.starfleet
+  about: google:id/110000000000000001702
+00000000-0000-8233-b150-331a074edff7  Contact
+  title: Guinan
+  about: Guinan
+  about: google:id/110000000000000001708
 00000000-0000-82f5-9a07-7e4db469f8e5  Google Chat
   title: Senior Staff
   participant: email:crusher@enterprise.starfleet
@@ -72,17 +82,20 @@ expression: source.render()
   title: Jean-Luc Picard
   about: Jean-Luc Picard
   about: email:picard@enterprise.starfleet
+  about: google:id/110000000000000001701
 00000000-0000-8402-ba8d-608b2a79dc99  Contact
   title: Data
   about: Data
   about: email:data@enterprise.starfleet
+  about: google:id/110000000000000001704
 00000000-0000-843c-9287-1bd388089c4f  Google Chat
   title: Deleted User, Jean-Luc Picard
-  participant: Deleted User
   participant: email:picard@enterprise.starfleet
-  subject: Deleted User
+  participant: google:id/110000000000000001707
   subject: email:picard@enterprise.starfleet
+  subject: google:id/110000000000000001707
 0b758679-ac7b-81c4-a3f3-3eb8424ffc00  Google Chat Message
+  from: google:id/110000000000000001707
   author: Deleted User
 0b75867a-96db-87eb-8387-0f4a2ed550ce  Google Chat Message
   from: email:picard@enterprise.starfleet
@@ -91,16 +104,20 @@ expression: source.render()
   title: Geordi La Forge
   about: Geordi La Forge
   about: email:laforge@enterprise.starfleet
+  about: google:id/110000000000000001705
 00000000-0000-89a0-ae1c-b8cb35351b3d  Google Chat
-  title: Beverly Crusher, Deanna Troi, Jean-Luc Picard
+  title: Beverly Crusher, Deanna Troi, Guinan, Jean-Luc Picard
   participant: email:crusher@enterprise.starfleet
   participant: email:picard@enterprise.starfleet
   participant: email:troi@enterprise.starfleet
+  participant: google:id/110000000000000001708
   subject: email:crusher@enterprise.starfleet
   subject: email:picard@enterprise.starfleet
   subject: email:troi@enterprise.starfleet
+  subject: google:id/110000000000000001708
 0b757d76-8b7b-812e-be0a-654bcbdec0be  Google Chat Message
   from: email:crusher@enterprise.starfleet
+  mention: google:id/110000000000000001708
   author: Beverly Crusher
 0b757d78-603b-8920-ad1a-bc373e701b4b  Google Chat Message
   from: email:troi@enterprise.starfleet
@@ -108,7 +125,11 @@ expression: source.render()
 0b757d7e-c8db-8915-805e-d3018e3e4c66  Google Chat Message
   from: email:picard@enterprise.starfleet
   author: Jean-Luc Picard
+0b757d81-87fb-895c-b004-e252f8a80ac3  Google Chat Message
+  from: google:id/110000000000000001708
+  author: Guinan
 00000000-0000-8e4c-bc7d-1d509bde4808  Contact
   title: Deanna Troi
   about: Deanna Troi
   about: email:troi@enterprise.starfleet
+  about: google:id/110000000000000001703

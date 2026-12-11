@@ -11,7 +11,9 @@ What it exists to cover:
   * **messages**: a thread with replies, an edited message, a mention and
     bold text in `formattedText`, a file a person uploaded, a Drive file a message links, reactions
   * **people**: each member's name and address, which tie the source to
-    the rest of the corpus by `email:` handle
+    the rest of the corpus by `email:` handle; Guinan, a guest in the
+    group chat whose membership gives no address, known by her account's
+    id (`google:id/…`), and mentioned there
 
 Every space is read for the first time, so no event is asked for. Field
 names are the live API's (2026-12-09); the values are made up. Output is
@@ -45,6 +47,10 @@ PEOPLE: dict[str, tuple[str, str]] = {
 PICARD, RIKER, TROI, DATA, GEORDI, CRUSHER = PEOPLE
 # Tasha Yar's account, deleted: Google names it and nothing resolves it.
 YAR = "users/110000000000000001707"
+# Guinan, a guest from outside the domain: her membership names her and
+# gives no address.
+GUINAN = "users/110000000000000001708"
+GUESTS: dict[str, str] = {GUINAN: "Guinan"}
 
 STAFF = "spaces/AAAAStaff01"
 GROUP = "spaces/AAAAGroup01"
@@ -62,22 +68,21 @@ def stamp(minutes: float) -> str:
 
 
 def sender(user: str) -> dict[str, Any]:
-    name = PEOPLE[user][0] if user in PEOPLE else "Deleted User"
+    name = PEOPLE[user][0] if user in PEOPLE else GUESTS.get(user, "Deleted User")
     return {"name": user, "displayName": name, "type": "HUMAN"}
 
 
 def member(space: str, user: str) -> dict[str, Any]:
-    name, email = PEOPLE[user]
+    person: dict[str, Any] = {"name": user, "type": "HUMAN"}
+    if user in PEOPLE:
+        name, email = PEOPLE[user]
+        person |= {"displayName": name, "email": email, "domainId": "enterprise"}
+    else:
+        person["displayName"] = GUESTS[user]
     return {
         "name": f"{space}/members/{user.removeprefix('users/')}",
         "state": "JOINED",
-        "member": {
-            "name": user,
-            "displayName": name,
-            "email": email,
-            "type": "HUMAN",
-            "domainId": "enterprise",
-        },
+        "member": person,
         "createTime": stamp(-60 * 24),
         "role": "ROLE_MEMBER",
     }
@@ -237,7 +242,21 @@ def world() -> dict[str, Any]:
         ),
         message(GROUP, 2, TROI, 60 * 30 + 2, "Only if it is chocolate."),
         message(GROUP, 3, PICARD, 60 * 30 + 9, "Count me in."),
+        message(GROUP, 4, GUINAN, 60 * 30 + 12, "I will save you a table."),
     ]
+    vintage = group_messages[0]
+    vintage["annotations"] = [
+        {
+            "type": "USER_MENTION",
+            "startIndex": 21,
+            "length": 7,
+            "userMention": {"user": sender(GUINAN), "type": "MENTION"},
+        }
+    ]
+    vintage["text"] = vintage["argumentText"] = (
+        "Ten Forward at 1900? @Guinan has a new vintage."
+    )
+    vintage["formattedText"] = f"Ten Forward at 1900? <{GUINAN}> has a new vintage.\n"
     riker_messages = [
         message(RIKER_DM, 1, RIKER, 60 * 48, "Captain, a word about the Pegasus?"),
         message(RIKER_DM, 2, PICARD, 60 * 48 + 4, "My ready room, Number One."),
@@ -257,7 +276,7 @@ def world() -> dict[str, Any]:
             STAFF: [
                 member(STAFF, u) for u in (PICARD, RIKER, TROI, DATA, GEORDI, CRUSHER)
             ],
-            GROUP: [member(GROUP, u) for u in (PICARD, TROI, CRUSHER)],
+            GROUP: [member(GROUP, u) for u in (PICARD, TROI, CRUSHER, GUINAN)],
             RIKER_DM: [member(RIKER_DM, u) for u in (PICARD, RIKER)],
         },
         "messages": {

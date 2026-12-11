@@ -136,7 +136,7 @@ const KIND_ICON: Record<HandleKind, string> = {
   signal_aci: "signal",
   facebook: "facebook",
   linkedin: "linkedin",
-  google: "google_drive",
+  google: "google",
   github: "github",
   gitlab: "gitlab",
   notion: "notion",
@@ -1150,7 +1150,7 @@ export function peopleTitle(named: { handle: string; shownAs: string }[]): HTMLE
 
 /** Kinds whose identifier a service minted and no person reads: a Slack
  *  user's `T…/U…`, a Discord or WhatsApp number, a Signal or Notion id,
- *  and Facebook's and Google's `name/…` and `deleted/…`. */
+ *  Google's `id/…`, and Facebook's and Google's `name/…` and `deleted/…`. */
 const MINTED: ReadonlySet<HandleKind> = new Set<HandleKind>([
   "slack",
   "discord",
