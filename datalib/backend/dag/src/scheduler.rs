@@ -39,10 +39,19 @@ pub(crate) struct Serves {
 /// and its "now".
 pub(crate) fn invocation_env(
     base: &BTreeMap<String, String>,
+    models: &crate::needed_files::Models,
     invocation: &str,
     now: &str,
 ) -> BTreeMap<String, String> {
     let mut env = base.clone();
+    // The folder the runner puts a `needs_file` in, so the step finds it
+    // there (docs/dev/step_protocol.md §"Files a step needs").
+    if let Ok(dir) = &models.dir {
+        env.insert(
+            datalib_runtime::models::MODELS_DIR_ENV.into(),
+            dir.to_string_lossy().into_owned(),
+        );
+    }
     env.insert(
         datalib_step_protocol::env::DATALIB_DAG_INVOCATION_ID.into(),
         invocation.into(),
@@ -310,7 +319,7 @@ impl Runner {
         let data_root = self.data_root.clone();
         let sink = self.sink.clone();
         let invocation = new_invocation_id();
-        let child_env = invocation_env(&self.steps_env(), &invocation, &serves.now);
+        let child_env = invocation_env(&self.steps_env(), &self.models, &invocation, &serves.now);
         sink.emit(&Event::InvocationStart {
             step: spec.id.clone(),
             invocation: invocation.clone(),

@@ -74,12 +74,13 @@ pub const DATALIB_OUTER_SANDBOX: &str = "DATALIB_OUTER_SANDBOX";
 pub const DATALIB_STEP_SANDBOX: &str = "DATALIB_STEP_SANDBOX";
 
 /// Names of more variables every child is handed, comma-separated: for a
-/// custom step or applet that reads one of its own, or a test harness.
+/// custom step or applet that reads one of its own, a switch a person
+/// debugging sets, a checkout's launcher, or a test harness.
 pub const DATALIB_CHILD_ENV: &str = "DATALIB_CHILD_ENV";
 
 /// Set to anything but empty to log a heavy statement with its parameters'
 /// values in place (`datalib_sql_work`), for debugging one's own library.
-/// Handed to every child, so one switch reaches every step and applet.
+/// It reaches a step or an applet only where [`DATALIB_CHILD_ENV`] names it.
 pub const DATALIB_SQL_VALUES: &str = "DATALIB_SQL_VALUES";
 
 /// A folder `datalib_sql_work` records every statement a process runs in,
@@ -114,9 +115,10 @@ pub enum Child {
 
 /// What every child needs to run at all: where programs, home and
 /// scratch space are, the locale and zone, the proxy and certificates a
-/// network may require, and how this build logs and where it keeps its
-/// models. `DATALIB_RUNTIME_DIR` is not here: no install sets it, and a
-/// checkout or a test that does names it in [`DATALIB_CHILD_ENV`].
+/// network may require, and how this build logs. No variable of Datalib's
+/// own is here: a launcher, a test or a person debugging names the ones
+/// it sets in [`DATALIB_CHILD_ENV`], and what a step or an applet must be
+/// told, such as the models folder, its parent sets on it.
 const EVERY_CHILD: &[&str] = &[
     "PATH",
     "HOME",
@@ -150,12 +152,6 @@ const EVERY_CHILD: &[&str] = &[
     "RUST_LOG",
     "RUST_BACKTRACE",
     "RUST_LIB_BACKTRACE",
-    "DATALIB_GIT_HASH",
-    "DATALIB_POOL_ACQUIRE_SECS",
-    DATALIB_SQL_VALUES,
-    "DATALIB_MODELS_DIR",
-    "DATALIB_MODELS_NO_FETCH",
-    "DATALIB_NO_FETCH",
     // Bazel's, so a child of a test finds its runfiles and keeps out of
     // the host's caches.
     "RUNFILES_DIR",
@@ -281,8 +277,8 @@ mod tests {
         assert!(!hands_down("LATCHKEY_ENCRYPTION_KEY", Child::Modal, &[]));
     }
 
-    /// A switch only tests set reaches no child of a real install: the
-    /// test that sets it names it in `DATALIB_CHILD_ENV`.
+    /// A variable of Datalib's own reaches no child unless whoever set it
+    /// names it in `DATALIB_CHILD_ENV`.
     #[test]
     fn a_test_s_switch_reaches_a_child_only_when_named() {
         let switches = [
@@ -294,8 +290,15 @@ mod tests {
             "DATALIB_SEARCH_NOW",
             "DATALIB_SEARCH_NO_WARM",
             "DATALIB_CACHE_DIR",
+            "DATALIB_RUNTIME_DIR",
+            "DATALIB_GIT_HASH",
+            "DATALIB_POOL_ACQUIRE_SECS",
+            "DATALIB_MODELS_DIR",
+            "DATALIB_MODELS_NO_FETCH",
+            "DATALIB_NO_FETCH",
             DATALIB_EMBED_THREADS,
             DATALIB_SQL_CENSUS,
+            DATALIB_SQL_VALUES,
         ];
         for name in switches {
             for child in [Child::Step, Child::Applet, Child::Latchkey, Child::Modal] {

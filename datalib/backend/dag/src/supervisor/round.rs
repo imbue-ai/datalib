@@ -973,7 +973,8 @@ impl Runner {
                     fingerprint: graph.fingerprints[i].clone(),
                     reads: ctx.reads.clone(),
                 });
-                let child_env = invocation_env(&self.steps_env(), &invocation.id, &serves.now);
+                let child_env =
+                    invocation_env(&self.steps_env(), &self.models, &invocation.id, &serves.now);
                 slot_of(&mut slots, graph, i).live = Some(Live {
                     invocation: invocation.id,
                     consumed: Read::of(graph, &start.consumed),

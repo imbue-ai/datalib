@@ -46,7 +46,7 @@ test --test_env=DATALIB_EMBED_THREADS=2
 # the fingerprint cache a test points into its own sandbox
 # (datalib/backend/etl/files/README.md). A test that sets
 # DATALIB_CHILD_ENV itself names them there too.
-test --test_env=DATALIB_CHILD_ENV=DATALIB_EMBED_THREADS,DATALIB_CACHE_DIR,DATALIB_RUNTIME_DIR
+test --test_env=DATALIB_CHILD_ENV=DATALIB_EMBED_THREADS,DATALIB_CACHE_DIR,DATALIB_RUNTIME_DIR,DATALIB_NO_FETCH,DATALIB_POOL_ACQUIRE_SECS
 
 # A sandboxed action in a `bazel test` reaches loopback and nothing else,
 # so code that calls home fails a test instead of passing it; a target
