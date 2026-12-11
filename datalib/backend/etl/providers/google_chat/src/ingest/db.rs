@@ -91,6 +91,17 @@ pub async fn write_spaces(
     write(tx, &rows, &volatile, Stamp::FirstSeen, now).await
 }
 
+/// The OpenID userinfo answer, as the account.
+pub async fn write_account(
+    tx: &mut Tx<'_>,
+    id: &str,
+    userinfo: &Value,
+    now: &IsoOffsetTimestamp,
+) -> Result<()> {
+    let (base, volatile) = split_account(userinfo);
+    datalib_etl::account::write(tx, id, &base, volatile.as_ref(), now).await
+}
+
 /// Everyone `messages` name as their sender.
 pub async fn write_users(
     tx: &mut Tx<'_>,

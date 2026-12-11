@@ -14,6 +14,7 @@ use datalib_sql::{test_sql, test_sql_id, Sql};
 
 /// Every table a run's result is compared on.
 pub const TABLES: &[&str] = &[
+    "account",
     "spaces",
     "members",
     "users",
@@ -112,6 +113,15 @@ async fn a_first_sync_copies_every_space_and_its_files() {
     assert_eq!(s.files, 1, "{s:?}");
     assert_eq!(problems(&store).await, [] as [&str; 0]);
 
+    let me = payload(&store, "account", PICARD)
+        .await
+        .expect("the account");
+    assert_eq!(me["email"], "picard@enterprise.starfleet");
+    assert!(
+        me.get("picture").is_none(),
+        "the picture link is in the sidecar"
+    );
+
     let m = payload(&store, "messages", &key(BRIDGE, 0)).await.unwrap();
     assert_eq!(m["sender"], json!({"name": RIKER, "type": "HUMAN"}));
     let riker = payload(&store, "users", RIKER).await.unwrap();
@@ -165,7 +175,8 @@ async fn a_direct_message_with_a_deleted_account_keeps_its_messages() {
         .is_some());
 }
 
-/// Nothing new: the spaces are listed, and nothing else is asked.
+/// Nothing new: the account is asked for and the spaces are listed, and
+/// nothing else is asked.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_sync_with_nothing_new_only_lists() {
     let d = tempfile::tempdir().unwrap();
@@ -173,7 +184,7 @@ async fn a_second_sync_with_nothing_new_only_lists() {
     let tape = World::before().tape(d.path(), "before");
     run(&store, &tape, world::now()).await;
     let s = run(&store, &tape, world::now()).await;
-    assert_eq!((s.walked, s.messages, s.requests), (0, 0, 1), "{s:?}");
+    assert_eq!((s.walked, s.messages, s.requests), (0, 0, 2), "{s:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -207,7 +218,7 @@ async fn a_later_sync_reads_what_is_new_and_the_changes_from_the_feed() {
     // An hour later, nothing is due.
     let soon = datalib_time::parse_with_assumed_utc("2364-06-02T01:00:00Z").unwrap();
     let s = run(&store, &tape, soon).await;
-    assert_eq!((s.walked, s.events, s.requests), (0, 0, 1), "{s:?}");
+    assert_eq!((s.walked, s.events, s.requests), (0, 0, 2), "{s:?}");
 }
 
 /// Last read further back than the feed reaches: the space's messages
@@ -306,4 +317,43 @@ async fn a_file_over_the_limit_waits_for_a_higher_one() {
         assert_eq!(s.files, files, "{limit:?}");
         assert_eq!(problems(&store).await.len(), rows, "{limit:?}");
     }
+}
+
+/// A store made before the account table: the first rung makes it, and
+/// the members' listing ages are kept, where an open making it would
+/// have cleared them and listed every space's members again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_first_rung_makes_the_account_table_and_keeps_the_cursors() {
+    let d = tempfile::tempdir().unwrap();
+    let store = d.path().join("store");
+    let path = db_path_for(&store);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    {
+        let ddl: Vec<String> = schema_raw::full_ddl()
+            .into_iter()
+            .filter(|sql| !sql.contains(schema_raw::ACCOUNT))
+            .collect();
+        let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
+        let pool = datalib_etl::doltlite_raw::open(&path, &ddl).await.unwrap();
+        ingest::db::SWEEPS
+            .record(&pool, &format!("members:{BRIDGE}"), &world::now())
+            .await
+            .unwrap();
+        commit_run(&pool, "before the account").await.unwrap();
+        pool.close().await;
+    }
+
+    let db = RawDb::open(&path).await.unwrap();
+    let age = ingest::db::SWEEPS
+        .age(db.pool(), &format!("members:{BRIDGE}"), &world::now())
+        .await
+        .unwrap();
+    assert_eq!(age.map(|a| a.num_seconds()), Some(0), "the cursor is kept");
+    let accounts: i64 = test_sql!("SELECT COUNT(*) FROM account")
+        .query_scalar()
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(accounts, 0);
+    db.close().await;
 }

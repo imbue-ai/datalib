@@ -218,6 +218,23 @@ impl Ctx<'_> {
         Ok(age.is_none_or(|age| age >= every))
     }
 
+    /// Who the account is. A run that cannot ask goes on without it: a
+    /// space's messages do not need it.
+    async fn account(&mut self) -> Result<()> {
+        let Some(userinfo) = self.ask("account", api::account_request()).await? else {
+            return Ok(());
+        };
+        let Some(id) = schema_raw::account_key(&userinfo) else {
+            self.found
+                .listing("account", "Google's userinfo answer names no `sub`");
+            return Ok(());
+        };
+        let now = self.opts.now.clone();
+        db::write_account(self.writes.tx().await?, &id, &userinfo, &now).await?;
+        self.writes.wrote(1).await?;
+        Ok(())
+    }
+
     /// Every space the account is in, and whether the listing was whole.
     async fn list_spaces(&mut self) -> Result<(Vec<Value>, bool)> {
         let mut out = Vec::new();
@@ -640,6 +657,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
 
 async fn run_phases(ctx: &mut Ctx<'_>, s: &mut FetchSummary) -> Result<()> {
     ctx.opts.progress.set_message("listing");
+    ctx.account().await?;
     let spaces = ctx.spaces().await?;
     s.spaces = spaces.len();
     *ctx.held_files.lock().unwrap() = db::held_files(ctx.writes.tx().await?).await?;

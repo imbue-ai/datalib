@@ -29,6 +29,11 @@ in with four scopes, all read-only:
 3. `chat.memberships.readonly`
 4. `chat.messages.reactions.readonly`
 
+latchkey adds `userinfo.email` and `userinfo.profile` to every Google
+sign-in, and its `google-chat` service also sends Google's OpenID
+userinfo request with the same credential. That is how a run learns
+who is signed in, which the Chat API never says.
+
 **The change feed needs a Chat app.** Without one configured in the
 OAuth client's project, `spaceEvents` answers 404 "Google Chat app not
 found", read-only scopes or not, though Google's page on configuring the
@@ -42,10 +47,12 @@ run again.
 
 ## API surface used
 
-`https://chat.googleapis.com/v1`, every one a `GET` (`src/ingest/api.rs`):
+`https://chat.googleapis.com/v1`, every one a `GET` (`src/ingest/api.rs`),
+and one request to Google's OpenID userinfo:
 
 | Endpoint | Purpose |
 |---|---|
+| `https://openidconnect.googleapis.com/v1/userinfo` | who is signed in: `sub`, `email`, `name` |
 | `/spaces` | every space, group chat and direct message the account is in |
 | `/spaces/{id}/members` | who is in a space, with their name and address |
 | `/spaces/{id}/messages` | a page of a space's messages, newest first, `filter=createTime < "…"` |
@@ -60,6 +67,7 @@ keyed by Google's resource names (`spaces/<id>`, `users/<id>`, …).
 
 | table | key | holds |
 |---|---|---|
+| `account` | `users/<sub>` | the userinfo answer: who is signed in |
 | `spaces` | `spaces/<id>` | each space as listed |
 | `members` | `spaces/<id>/members/<id>` | who is in a space, with their address |
 | `users` | `users/<id>` | each sender, as a message names them |
@@ -71,10 +79,17 @@ A message's key holds its `createTime` as microseconds since 1970,
 padded to 20 digits, so a space's messages are one range of the table in
 the order they were sent. The walk's spans are made of the same number.
 
+**The account** is keyed by `users/<sub>`: userinfo's `sub` is the id
+the Chat API names the same person by, so the row's id is the `user` of
+each of the account's `members` rows. It is asked for every run and
+replaces the one before (`datalib_etl::account`); one the run could not
+ask for is a `listing:account` problem, and the run goes on without it.
+
 **What is kept out of the content.** Google fills in a person's name of
 the moment wherever it names them, and may sign a file's links anew. So
 the sidecar's `volatile_payload` takes (`schema_raw.rs`): a space's
-`lastActiveTime` and `membershipCount`; a membership's picture link; a
+`lastActiveTime` and `membershipCount`; the account's and a
+membership's picture link; a
 message's sender beyond its `name` and `type` (who they are is in
 `members` and `users`); a file's `thumbnailUri` and `downloadUri`.
 
@@ -130,7 +145,8 @@ Nothing in the store is a cursor, and nothing is marked done
 
 A run, in order:
 
-1. Lists the spaces, and each space's members when they are due.
+1. Asks who is signed in, then lists the spaces, and each space's
+   members when they are due.
 2. Walks what each space owes of its messages, newest first across
    every space, 100 a page: a run cut off part way has the newest of
    the account. A space whose `lastActiveTime` is covered costs no
@@ -227,6 +243,11 @@ else:
 - a Takeout export of the account names its direct messages by the
   same ids the API does.
 
+On 2026-12-10, against the same account: userinfo answered `sub`,
+`email`, `email_verified`, `name`, `given_name`, `family_name`,
+`picture` and `hd`, and `users/<sub>` was a member of each of the three
+spaces checked, with userinfo's address.
+
 Not yet seen live: an event of any kind (the account had nothing in the
 28 days the feed reaches), a named space and its threads, a reaction, an
 uploaded file, a 429. Their shapes are from Google's reference.
@@ -243,9 +264,9 @@ datalib-doltlite -readonly <root>/google_chat/ingest/entities.doltlite_db \
 ## Sample data
 
 `tests/fixtures/google_chat_tng/` is Picard's account in the
-[TNG corpus](/tests/fixtures/README.md): `world.json`, which says what
-the account can see and so every response a request about it can get,
-and the file a message carries. It has a direct message with Tasha
+[TNG corpus](/tests/fixtures/README.md): `world.json`, which says who
+is signed in and what the account can see, and so every response a
+request about it can get, and the file a message carries. It has a direct message with Tasha
 Yar, whose account is deleted: her messages come from "Deleted User",
 and the space refuses its members and its changes.
 `tests/fixtures/make_google_chat_fixtures.py` writes it, and its header

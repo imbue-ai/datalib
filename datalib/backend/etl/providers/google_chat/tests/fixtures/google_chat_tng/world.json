@@ -1,4 +1,14 @@
 {
+ "account": {
+  "sub": "110000000000000001701",
+  "name": "Jean-Luc Picard",
+  "given_name": "Jean-Luc",
+  "family_name": "Picard",
+  "picture": "https://lh3.googleusercontent.com/a/picard=s96-c",
+  "email": "picard@enterprise.starfleet",
+  "email_verified": true,
+  "hd": "enterprise.starfleet"
+ },
  "spaces": [
   {
    "name": "spaces/AAAAStaff01",

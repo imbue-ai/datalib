@@ -1,14 +1,18 @@
 //! The raw store: one `(id, payload)` table per kind of Google Chat
 //! object, the payload the object as the API sent it less what its
 //! sidecar keeps. A space, a membership and a person are keyed by the
-//! resource name Google gives them; a message by its space, when it was
-//! made and its own id, so a space's messages are one range of the table
-//! in the order they were sent.
+//! resource name Google gives them, the account by the one Chat names it
+//! by; a message by its space, when it was made and its own id, so a
+//! space's messages are one range of the table in the order they were
+//! sent.
 
+use datalib_etl::account::AccountRow;
+pub use datalib_etl::account::TABLE as ACCOUNT;
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
 use datalib_etl_macros::{CasEdgeRow, WirePayloadRow};
 use datalib_etl_web::history_walk;
+use datalib_sql::{sql_id, Sql};
 use serde_json::{Map, Value};
 
 pub const SPACES: &str = "spaces";
@@ -18,7 +22,7 @@ pub const MESSAGES: &str = "messages";
 pub const ATTACHMENTS: &str = "google_chat_attachments";
 
 /// Every table with a bookkeeping sidecar.
-pub const DATA_TABLES: &[&str] = &[SPACES, MEMBERS, USERS, MESSAGES, ATTACHMENTS];
+pub const DATA_TABLES: &[&str] = &[ACCOUNT, SPACES, MEMBERS, USERS, MESSAGES, ATTACHMENTS];
 
 /// `spaces`: every space the account is in, as last listed.
 #[derive(Debug, Clone, WirePayloadRow)]
@@ -148,6 +152,18 @@ pub fn split_space(space: &Value) -> (Value, Option<Value>) {
     split_by(space, &[vec!["lastActiveTime"], vec!["membershipCount"]])
 }
 
+/// The `users/<id>` the Chat API names the person whose OpenID userinfo
+/// answer this is: its `sub` is that id.
+pub fn account_key(userinfo: &Value) -> Option<String> {
+    let sub = userinfo.get("sub")?.as_str()?;
+    (!sub.is_empty() && !sub.contains('/')).then(|| format!("users/{sub}"))
+}
+
+/// The account's picture link, like a member's.
+pub fn split_account(userinfo: &Value) -> (Value, Option<Value>) {
+    split_by(userinfo, &[vec!["picture"]])
+}
+
 /// A picture's link is signed anew from one answer to the next.
 pub fn split_member(member: &Value) -> (Value, Option<Value>) {
     split_by(member, &[vec!["member", "avatarUrl"]])
@@ -184,10 +200,28 @@ pub fn split_message(message: &Value) -> (Value, Option<Value>) {
     split_by(message, &paths)
 }
 
-pub const LADDER: &[Migration] = &[];
+pub const LADDER: &[Migration] = &[Migration {
+    version: 1,
+    name: "account: who is signed in, from Google's OpenID userinfo",
+    apply: |conn| {
+        Box::pin(async move {
+            // Made here rather than by the open, which would clear the
+            // store's cursors for a table that holds none of their rows.
+            for ddl in [AccountRow::ddl(), dr::bookkeeping_ddl_for(ACCOUNT)] {
+                // Audited: the derive's own DDL; nothing from upstream.
+                Sql::dynamic(sql_id!("google_chat.migrate.create_account"), ddl)
+                    .query()
+                    .execute(&mut *conn)
+                    .await?;
+            }
+            Ok(())
+        })
+    },
+}];
 
 pub fn full_ddl() -> Vec<String> {
     let mut out: Vec<String> = vec![
+        AccountRow::ddl(),
         SpaceRow::ddl(),
         MemberRow::ddl(),
         MEMBERS_BY_SPACE_INDEX_DDL.to_string(),
