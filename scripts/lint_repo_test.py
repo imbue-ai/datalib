@@ -5,6 +5,7 @@ from __future__ import annotations
 import unittest
 
 from lint_repo import (
+    cargo_crate_problems,
     checkout_token_settings,
     duplicate_sql_names,
     floating_images,
@@ -16,7 +17,6 @@ from lint_repo import (
     server_step_program_problems,
     sqlite_bypasses,
     step_program_mentions,
-    cargo_crate_problems,
     ui_code_sinks,
     unliteral_opens,
     wrong_for_doltlite,
@@ -694,8 +694,10 @@ serde_json = "1.0"
         self.assertEqual(
             self.problems(build=build),
             [
-                "BUILD.bazel's deps name //datalib/backend/sql:datalib_sql, which cargo "
-                "cannot fetch: the crate takes no first-party dependency"
+                (
+                    "BUILD.bazel's deps name //datalib/backend/sql:datalib_sql, which cargo "
+                    "cannot fetch: the crate takes no first-party dependency"
+                )
             ],
         )
 
@@ -704,8 +706,10 @@ serde_json = "1.0"
         self.assertEqual(
             self.problems(backend=backend),
             [
-                "[dependencies] asks for serde_json '1.0'; "
-                "datalib/backend/Cargo.toml asks for '2.0'"
+                (
+                    "[dependencies] asks for serde_json '1.0'; "
+                    "datalib/backend/Cargo.toml asks for '2.0'"
+                )
             ],
         )
 

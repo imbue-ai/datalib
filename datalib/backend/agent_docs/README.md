@@ -38,8 +38,9 @@ link anywhere. Every anchor into a doc here must name a heading.
   check` would, with a stand-in step for each input it names and does
   not declare and datalib-step's `[[locks]]` where it declares none
   (`datalib_step`'s `agent_docs_test.rs`). Part of a config
-  (one params table, say) is marked ` ```toml fragment `, and is only
-  parsed as TOML.
+  (one params table, say), or TOML that is not a config (a step's
+  `Cargo.toml`), is marked ` ```toml fragment `, and is only parsed as
+  TOML.
 - A command in a shell block (` ```sh `, ` ```bash `, or no language)
   that runs `datalib-pipeline`, `datalib-step`, `datalib-applet`,
   `datalib-migrate-config` or `datalib-http` is put through that

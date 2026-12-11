@@ -22,7 +22,7 @@ program Datalib ships, writes its own with it.
 Bazel builds the crate here; a step in its own cargo project takes it
 from git, at the tag of the Datalib release it runs under:
 
-```toml
+```toml fragment
 [dependencies]
 datalib_step_protocol = { git = "https://github.com/imbue-ai/datalib", tag = "vX.Y.Z" }
 ```
