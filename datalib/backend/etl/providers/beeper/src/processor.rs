@@ -77,7 +77,7 @@ impl DataProcessor for BeeperIngest {
                     // alone: the copy still runs.
                     let history = if self.sync.fetch_history {
                         let pass = async {
-                            let api = history::api_for(&self.sync, ctx.root)?;
+                            let api = history::api_for(&self.sync, |var| std::env::var(var).ok())?;
                             history::fetch(
                                 index_db,
                                 db,

@@ -125,11 +125,6 @@
                                                   (the server holds both while it is up)
 <data_root>/system/applet-secret                  what the server's applets require of a
                                                   request (`applets.md`)
-<data_root>/system/secrets/<name>                 a secret a person pasted for a step, one
-                                                  file each, 0600; the server writes it
-                                                  (`PUT /api/secrets/<name>`), the step
-                                                  its params name reads it
-                                                  (`step_protocol.md`)
 <data_root>/system/tmp/                           a protected library's temp files; the
                                                   server empties it at start
 <data_root>/system/server-output.log               what the desktop app's server wrote to stdout

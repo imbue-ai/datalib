@@ -50,7 +50,6 @@ import {
   paramsObject,
   patchSource,
   picturesAllowed,
-  secretName,
   seedFieldValues,
   slugify,
   stepIdFor,
@@ -114,8 +113,6 @@ const {
   fetchHealth,
   healthSnapshot,
   latchkeyService,
-  listSecrets,
-  putSecret,
   runProbe,
   setLatchkeyCredential,
   setLatchkeyOAuthClient,
@@ -443,50 +440,6 @@ function selectOptions(f: Field & { kind: "select" }): { value: string; label: s
   return [...f.options, { value: current, label: `${current} (not a known value)` }];
 }
 
-/// A `secret` field's pasted value, held apart from `values` so it is
-/// never written into the config: saving sends it to the library and
-/// empties the box, and `values` then holds the secret's name.
-const secretPaste = ref<Record<string, string>>({});
-const secretSave = ref<Record<string, { state: "saving" | "failed"; message?: string }>>({});
-/// When each secret the library holds was set, by name.
-const secretsSetAt = ref<Record<string, string>>({});
-
-async function loadSecrets() {
-  try {
-    secretsSetAt.value = Object.fromEntries((await listSecrets()).map((s) => [s.name, s.set_at]));
-  } catch {
-    secretsSetAt.value = {};
-  }
-}
-
-/// When the secret this field names was set, or null when the library
-/// holds none by that name.
-function secretSetAt(f: Field): string | null {
-  const name = String(values.value[f.target] ?? "");
-  const at = name ? secretsSetAt.value[name] : undefined;
-  return at ? new Date(at).toLocaleString() : null;
-}
-
-async function saveSecret(f: Field) {
-  const value = (secretPaste.value[f.target] ?? "").trim();
-  if (!value || secretSave.value[f.target]?.state === "saving") return;
-  const name = String(values.value[f.target] ?? "") || secretName(groupId.value, f.target);
-  secretSave.value[f.target] = { state: "saving" };
-  try {
-    await putSecret(name, value);
-  } catch (e) {
-    secretSave.value[f.target] = { state: "failed", message: (e as Error).message };
-    return;
-  }
-  delete secretSave.value[f.target];
-  secretPaste.value[f.target] = "";
-  values.value[f.target] = name;
-  await loadSecrets();
-  // A stored token is only a guess until something uses it.
-  resetProbes();
-  if (canProbe.value) await checkConnection();
-}
-
 /// The unit each `bytes` field is shown in. A `bytes` value is the
 /// string the config holds ("5 MB"); the unit is read off it when it is
 /// one the dropdown offers, else chosen so the number shows whole, and
@@ -498,9 +451,6 @@ function seed(entry: CatalogEntry, steps?: SourceSteps) {
   values.value = seedFieldValues(entry, steps);
   seedApplet(entry);
   seedAnswers(entry);
-  secretPaste.value = {};
-  secretSave.value = {};
-  if (entry.fields?.some((f) => f.kind === "secret")) void loadSecrets();
   byteUnits.value = {};
   for (const f of entry.fields ?? []) {
     if (f.kind !== "bytes") continue;
@@ -2465,46 +2415,6 @@ function submit() {
                         </small>
                       </span>
 
-                      <!-- A pasted secret: stored in the library when saved,
-                           never shown again, and only its name is written
-                           into the config. -->
-                      <template v-else-if="f.kind === 'secret'">
-                        <span v-if="secretSetAt(f)" class="wiz-note">
-                          Saved {{ secretSetAt(f) }}. Paste a new one to replace it.
-                        </span>
-                        <span class="wiz-secret">
-                          <input
-                            class="wiz-input"
-                            type="password"
-                            autocomplete="off"
-                            spellcheck="false"
-                            :aria-label="f.label"
-                            :value="secretPaste[f.target] ?? ''"
-                            @input="
-                              secretPaste[f.target] = ($event.target as HTMLInputElement).value
-                            "
-                            @keydown.enter.prevent="saveSecret(f)"
-                          />
-                          <button
-                            type="button"
-                            class="btn"
-                            :disabled="
-                              !(secretPaste[f.target] ?? '').trim() ||
-                              secretSave[f.target]?.state === 'saving'
-                            "
-                            @click="saveSecret(f)"
-                          >
-                            {{ secretSave[f.target]?.state === "saving" ? "Saving…" : "Save" }}
-                          </button>
-                        </span>
-                        <small v-if="secretSave[f.target]?.state === 'failed'" class="wiz-error">
-                          Not saved: {{ secretSave[f.target]?.message }}
-                        </small>
-                        <small class="wiz-help">
-                          Kept in this library, not in the config, and never shown again.
-                        </small>
-                      </template>
-
                       <!-- The name of an environment variable holding a
                            secret: the default name to copy, and the box only
                            for someone who uses another. -->
@@ -3311,13 +3221,5 @@ function submit() {
   padding: 10px 12px;
   border: 1px solid var(--datalib-border);
   border-radius: var(--datalib-radius);
-}
-.wiz-secret {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.wiz-secret .wiz-input {
-  flex: 1;
 }
 </style>

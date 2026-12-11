@@ -3,7 +3,7 @@
 //! reads of the log itself, which would otherwise wake the log panel
 //! into refetching forever; and a path under the home directory is
 //! stored as `~/…`. A line says how many rows were read to answer and how
-//! big the answer was, and never what a request's body held. One test, because the subscriber it installs is the
+//! big the answer was. One test, because the subscriber it installs is the
 //! process's only one.
 
 use axum::body::Body;
@@ -41,15 +41,6 @@ async fn send_with(
         .await
         .unwrap();
     (status, bytes.to_vec())
-}
-
-async fn put(root: &Path, uri: &str, body: &str) -> StatusCode {
-    let app = router(state(root).await);
-    let req = Request::put(uri)
-        .header("x-datalib-token", TEST_TOKEN)
-        .body(Body::from(body.to_owned()))
-        .unwrap();
-    app.oneshot(req).await.unwrap().status()
 }
 
 /// The request lines in the store, oldest first.
@@ -128,10 +119,6 @@ async fn every_request_but_a_read_of_the_log_leaves_a_line() {
     let processes: Vec<serde_json::Value> = serde_json::from_slice(&body).unwrap();
     assert_eq!(processes.len(), 1, "{processes:#?}");
     let processes_bytes = body.len();
-    // A secret's value travels in the body, which no line records.
-    let secret = "bat_never-in-the-log";
-    let status = put(root, "/api/secrets/beeper.token", secret).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
     // The read the log panel makes on every `log` frame. Made while the
     // writer is still up, so a line for it would be flushed with the rest.
     let (status, _) = send(root, "/api/log", true).await;
@@ -143,10 +130,6 @@ async fn every_request_but_a_read_of_the_log_leaves_a_line() {
     drop(log);
 
     let (_, body) = send(root, "/api/log", true).await;
-    assert!(
-        !String::from_utf8_lossy(&body).contains(secret),
-        "a secret's value reached the log"
-    );
     let all: Vec<serde_json::Value> = serde_json::from_slice(&body).unwrap();
     let read_a_file = all.iter().find(|l| l["msg"] == "read a file").unwrap();
     assert_eq!(fields(read_a_file)["path"], "~/notes/x.md");
@@ -169,8 +152,7 @@ async fn every_request_but_a_read_of_the_log_leaves_a_line() {
             "/modules/not-a-hash",
             "/api/health",
             "/api/config",
-            "/api/processes",
-            "/api/secrets/beeper.token"
+            "/api/processes"
         ],
         "{lines:#?}"
     );

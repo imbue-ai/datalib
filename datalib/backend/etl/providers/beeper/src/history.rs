@@ -96,7 +96,7 @@ impl Api {
         if status == reqwest::StatusCode::UNAUTHORIZED {
             bail!(
                 "GET {url}: Beeper refused the token (401). Make a new one in Beeper, under \
-                 Settings, Beeper Desktop API, and paste it into this source's settings"
+                 Settings, Beeper Desktop API"
             );
         }
         if !status.is_success() {
@@ -121,21 +121,22 @@ impl Api {
     }
 }
 
-/// The API this source's settings name, with the token its
-/// `token_secret` names, read from the library's secrets.
-pub fn api_for(sync: &BeeperSync, data_root: &Path) -> Result<Api> {
-    let Some(name) = sync.token_secret.as_deref() else {
-        bail!(
-            "texts.token_secret is not set: fetching older messages needs a token for the \
-             Beeper Client API, made in Beeper under Settings, Beeper Desktop API"
-        );
-    };
-    let token = datalib_runtime::secrets::read(data_root, name)
-        .with_context(|| format!("read the secret {name}"))?
+/// The API this source's settings name, with the token from the
+/// environment variable its `token_env_var` names.
+pub fn api_for(sync: &BeeperSync, env: impl Fn(&str) -> Option<String>) -> Result<Api> {
+    let var = sync
+        .token_env_var
+        .as_deref()
+        .unwrap_or(datalib_env::BEEPER_API_TOKEN);
+    let token = env(var)
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
         .ok_or_else(|| {
             anyhow!(
-                "no secret {name} in {}: paste the Beeper API token into this source's settings",
-                datalib_runtime::secrets::SECRETS_DIR_REL
+                "the environment variable `{var}` holds no token: fetching older messages needs \
+                 a token for the Beeper Client API, made in Beeper under Settings, Beeper \
+                 Desktop API, in a variable `texts.token_env_var` names (a step is handed \
+                 only the variables its params name)"
             )
         })?;
     Api::new(sync.url.as_deref().unwrap_or(DESKTOP_URL), token)

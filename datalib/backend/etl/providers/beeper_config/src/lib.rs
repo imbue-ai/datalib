@@ -72,14 +72,15 @@ pub struct BeeperSync {
     /// Before copying, page each chat back through the Beeper Client API,
     /// so Beeper fetches the older messages it has not downloaded, as far
     /// back as each network lets it. Needs the app (or Beeper Server)
-    /// running with its API's connections allowed, and `token_secret`.
+    /// running with its API's connections allowed, and a token in the
+    /// environment variable `token_env_var` names.
     #[serde(default)]
     pub fetch_history: bool,
-    /// The secret holding a token for the Beeper Client API, made in
-    /// Beeper's settings under Beeper Desktop API: a name in
-    /// `system/secrets/`. Unused without `fetch_history`.
+    /// The environment variable holding a token for the Beeper Client
+    /// API, made in Beeper's settings under Beeper Desktop API. Defaults
+    /// to `BEEPER_API_TOKEN`. Unused without `fetch_history`.
     #[serde(default)]
-    pub token_secret: Option<String>,
+    pub token_env_var: Option<String>,
     /// Where the Beeper Client API answers. Defaults to the desktop app's,
     /// `http://127.0.0.1:23373`; Beeper Server prints its own.
     #[serde(default)]

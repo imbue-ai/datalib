@@ -1,5 +1,5 @@
 // The Beeper form. What it must get right: the folder, the media switch
-// and the history switch with its token and address under `texts`, the table that names the method, and the network filter
+// and the history switch with its token's variable and address under `texts`, the table that names the method, and the network filter
 // on the render step, written only when networks are chosen.
 import { describe, expect, it } from "vitest";
 import { CATALOG } from "../src/config/catalog";
@@ -30,17 +30,16 @@ describe("Beeper", () => {
     expect(body).toContain("media = true");
   });
 
-  it("names the token, not its value, only when older messages are fetched", () => {
-    const plain = step("download", { "texts.token_secret": "beeper.token" });
+  it("names the token's variable, not the token, only when older messages are fetched", () => {
+    const plain = step("download", { "texts.token_env_var": "MY_BEEPER_TOKEN" });
     expect(plain).toContain("fetch_history = false");
-    expect(plain).not.toContain("token_secret");
+    expect(plain).not.toContain("token_env_var");
     const fetching = step("download", {
       "texts.fetch_history": true,
-      "texts.token_secret": "beeper.token",
       "texts.url": "http://127.0.0.1:23380",
     });
     expect(fetching).toContain("fetch_history = true");
-    expect(fetching).toContain('token_secret = "beeper.token"');
+    expect(fetching).toContain('token_env_var = "BEEPER_API_TOKEN"');
     expect(fetching).toContain('url = "http://127.0.0.1:23380"');
   });
 

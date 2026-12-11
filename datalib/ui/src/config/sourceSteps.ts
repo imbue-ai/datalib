@@ -885,32 +885,6 @@ export function answerIsEmpty(fields: Field[], values: FieldValues): boolean {
   return fields.length > 0 && !fields.some((f) => isSet(f, values[f.target]));
 }
 
-/// The name a `secret` field stores its value under, for one group:
-/// `<group>.<the target's last key, less "_secret">`, so `token_secret` in
-/// group `beeper` is `beeper.token`.
-export function secretName(group: string, target: string): string {
-  const key = target
-    .split(".")
-    .pop()!
-    .replace(/_secret$/, "");
-  return `${group}.${key}`;
-}
-
-/// Every secret the steps' params name, under a key ending in `_secret`
-/// at any depth, as the steps read them.
-export function secretsNamed(steps: { params: Record<string, unknown> }[]): Set<string> {
-  const names = new Set<string>();
-  const walk = (v: unknown) => {
-    if (typeof v !== "object" || v === null) return;
-    for (const [k, inner] of Object.entries(v as Record<string, unknown>)) {
-      if (k.endsWith("_secret") && typeof inner === "string") names.add(inner);
-      else walk(inner);
-    }
-  };
-  for (const s of steps) walk(s.params);
-  return names;
-}
-
 /// Is this field's gate open? A field with no `requires` always is.
 export function fieldIsActive(field: Field, values: FieldValues): boolean {
   return field.requires === undefined || !!values[field.requires];
@@ -919,12 +893,7 @@ export function fieldIsActive(field: Field, values: FieldValues): boolean {
 function isSet(field: Field, value: unknown): boolean {
   if (value === undefined || value === null) return false;
   if (field.kind === "string_list") return Array.isArray(value) && value.length > 0;
-  if (
-    field.kind === "text" ||
-    field.kind === "date" ||
-    field.kind === "path" ||
-    field.kind === "secret"
-  ) {
+  if (field.kind === "text" || field.kind === "date" || field.kind === "path") {
     return String(value).trim() !== "";
   }
   if (field.kind === "int") return value !== "" && Number.isFinite(Number(value));

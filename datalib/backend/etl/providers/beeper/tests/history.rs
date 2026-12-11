@@ -1,7 +1,7 @@
 //! The history pass run against the TNG fixture and a fake Beeper Client
 //! API on a local port: which pages it asks for, which chats it records
-//! the start of, what it does when a chat or the token fails, and how it
-//! finds its token among the library's secrets.
+//! the start of, what it does when a chat or the token fails, and which
+//! environment variable it reads its token from.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -318,41 +318,39 @@ async fn a_refused_token_fails_the_pass() -> Result<()> {
     Ok(())
 }
 
-/// The token is the library's secret the settings name, read as the step
-/// reads it; a setting that names none, or a secret never pasted, says
-/// what to do instead.
+/// The token is read from the variable the settings name, or
+/// `BEEPER_API_TOKEN` when they name none; an unset or empty variable
+/// says what to make.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_token_is_read_from_the_secret_the_settings_name() -> Result<()> {
-    let root = tempfile::tempdir()?;
+async fn the_token_is_read_from_the_variable_the_settings_name() -> Result<()> {
     let beeper = FakeBeeper::start(to_the_start(&[])).await;
     let mut sync = BeeperSync {
         path: None,
         media: true,
         fetch_history: true,
-        token_secret: None,
+        token_env_var: None,
         url: Some(beeper.url.clone()),
     };
-    let unnamed = history::api_for(&sync, root.path()).expect_err("no name");
-    assert!(
-        format!("{unnamed:#}").contains("token_secret"),
-        "{unnamed:#}"
-    );
-
-    sync.token_secret = Some("beeper.token".to_string());
-    let unpasted = history::api_for(&sync, root.path()).expect_err("no file");
-    assert!(
-        format!("{unpasted:#}").contains("system/secrets"),
-        "{unpasted:#}"
-    );
-
-    datalib_runtime::secrets::write(root.path(), "beeper.token", &format!("{TOKEN}\n"))?;
-    let api = history::api_for(&sync, root.path())?;
+    let env = |var: &str| match var {
+        "BEEPER_API_TOKEN" => Some(format!("{TOKEN}\n")),
+        "EMPTY" => Some(" ".to_string()),
+        _ => None,
+    };
+    let api = history::api_for(&sync, env)?;
     assert_eq!(api.token, TOKEN);
     assert_eq!(api.base_url, beeper.url);
-    sync.url = None;
-    assert_eq!(
-        history::api_for(&sync, root.path())?.base_url,
-        history::DESKTOP_URL
+
+    sync.token_env_var = Some("EMPTY".to_string());
+    let empty = history::api_for(&sync, env).expect_err("empty");
+    assert!(
+        format!("{empty:#}").contains("`EMPTY` holds no token"),
+        "{empty:#}"
     );
+
+    sync.token_env_var = Some("UNSET".to_string());
+    sync.url = None;
+    assert!(history::api_for(&sync, env).is_err());
+    sync.token_env_var = None;
+    assert_eq!(history::api_for(&sync, env)?.base_url, history::DESKTOP_URL);
     Ok(())
 }

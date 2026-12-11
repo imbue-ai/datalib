@@ -448,10 +448,11 @@ Copying it needs no credentials. With `texts.fetch_history = true`, each sync fi
 pages every chat back through Beeper's local API, which makes the app
 download the older messages it has not cached. That needs a token: in
 Beeper, open Settings, then Beeper Desktop API, turn on Allow
-connections and create one, choosing Never under Expires In, then paste
-it into the source's form, which keeps it in the library
-(`texts.token_secret` names it). `texts.url` is where the API answers,
-for Beeper Server. Lightly used — expect rough edges. The app's cache is
+connections and create one, choosing Never under Expires In, then set
+the environment variable `texts.token_env_var` names to it; the app
+writes `BEEPER_API_TOKEN` there. Name the variable even when it is that
+one: the runner hands a step only the variables its params name.
+`texts.url` is where the API answers, for Beeper Server. Lightly used — expect rough edges. The app's cache is
 all it reads, and keeping what that cache lets go is the point of
 mirroring it, so nothing is ever deleted from the copy.
 

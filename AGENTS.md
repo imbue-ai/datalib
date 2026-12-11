@@ -1295,13 +1295,3 @@ Cloudflare-fronted hosts go through the bundled `curl-impersonate`
 ([`docs/dev/curl_impersonate.md`](docs/dev/curl_impersonate.md)); if
 Cloudflare still 403s, the IP or user agent may be flagged — wait it
 out or swap networks.
-
-A token a person makes themselves, for a service latchkey has no
-sign-in for, is pasted once into a `secret` field of the "Add source"
-form and kept in the library, `system/secrets/<name>`; the step's
-params name it under a key ending in `_secret` and the step reads the
-file ([`docs/dev/step_protocol.md`](docs/dev/step_protocol.md) § "A
-secret your step needs"). Beeper's local API is the first. No secret
-goes in the config or on a command line. The Signal backup passphrase
-and the WhatsApp backup key still come from an environment variable
-the config names, until they move to `secret` fields.

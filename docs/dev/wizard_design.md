@@ -49,13 +49,8 @@ when they are important.
   source that needs something fetched from a phone or set up in a
   terminal says so in `before`.
 - **A path is chosen, not typed** ([`wizard_file_pickers.md`](wizard_file_pickers.md)).
-- **A secret is pasted once and never shown again.** A token a person
-  makes themselves goes in a `secret` field: the form stores it in the
-  library and writes only its name into the config
-  (`step_protocol.md` § "A secret your step needs"). A service latchkey
-  signs in to is a latchkey account instead. An `envVar` field names an
-  environment variable, which an app launched from the Finder cannot be
-  given; it is on its way out.
+- **A secret is never typed into the form.** It is named, by an
+  environment variable (`envVar`) or a latchkey account.
 
 ## Wording
 

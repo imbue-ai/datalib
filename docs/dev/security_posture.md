@@ -329,22 +329,6 @@ applet would have to read a pipe instead of a file. Studio sets `DATALIB_TOKEN`
 in the environment, where `ps` shows it; that is fine in its workspace, which
 is not what this section defends, and the desktop app does not use it.
 
-**A token a person pastes for a step follows the same rule.** It opens a
-service rather than the library, but the library is where a step can use it,
-so it is a file there, `system/secrets/<name>`, and nowhere else: the config
-names it, the step reads the file, and no variable or argument carries it
-(`step_protocol.md` § "A secret your step needs"). The server takes it in a
-request body, which the request log does not record, and never sends it back.
-Two consequences were accepted when this was added:
-
-1. **A copy of the library carries its secrets.** A backup, a library moved
-   to another machine, or one shared with someone else holds every token
-   pasted into it, where a sign-in in latchkey's shared store (`~/.latchkey`)
-   stays behind.
-2. **In Imbue Studio the token is in the workspace's files**, readable by
-   whatever runs there, where a sign-in through latchkey's gateway is held
-   outside the workspace.
-
 ### What guards each way in
 
 | way in | what guards it | what it does not stop | how we know |
@@ -356,7 +340,6 @@ Two consequences were accepted when this was added:
 | Temp files, which hold web responses, decrypted databases, unpacked archives and a sign-in browser's state | `TMPDIR` names `<library>/system/tmp` for the server and everything it runs; the server empties it at start | A program that ignores `TMPDIR`, which macOS's own tools do (below). Anything written there by earlier builds, until macOS clears it | `protected_temp_test`, on the real server with a real step. One launch of the real desktop app at the protected path, with a scratch home: the server and its applets had this `TMPDIR`, and what a crash left was gone |
 | The web view's disk cache, which would hold documents and search results | The server of a protected library answers everything but `/assets/`, the app's own code, `Cache-Control: no-store` (`keep_off_disk`), and the shell empties `~/Library/Caches/com.imbue.datalib/WebKit/NetworkCache` at launch for anyone with a protected folder, which clears what earlier builds stored | A library's pages in the web view's memory while it runs | The cache's files opened from a shell with no prompt (measured, 2,142 files). `disk_cache` tests, and the header read off a real server. That WKWebView obeys it follows from the standard and has not been measured |
 | A `datalib:` link, which any app or web page can hand macOS | The desktop app passes on only `datalib:<kind>/<id>` of letters, digits, dashes and underscores, with a `library` that is a uuid, and only to `/name/` on the open library's server, whose page opens a card and never writes (`cards.md` § "Card source"). It opens or closes a library only after the person clicks Open in a native dialog | A link that opens a card in the open library unasked, as a card link in a browser already can | `deep_link_test` (`only_plain_links_are_handed_on`) |
-| A pasted secret | The folder, as the library's other files. The server writes it 0600 in a 0700 folder and never returns it; the request log records no body | Any program that can read the library, and the token's service itself | `secrets` tests in `datalib_runtime`; `http_tests` `secrets`, and `request_log_test`, seen failing with the value logged |
 | An applet's own socket | Each applet listens on a unix socket in an owner-only directory under `/tmp`, which no web page can reach, and requires the secret in `system/applet-secret` (`datalib_env::secret_file`; `applets/src/gate.rs`) | A published applet that skips the check or hands the secret on | Measured on two real applets: `401` with what `ps` shows, `200` through the gateway. `applet_tests`; `gate_tests::every_applet_refuses_a_request_without_the_gateways_secret` starts every applet `datalib-applet` serves, and failed with the contacts applet's check taken off |
 
 **`TMPDIR` only moves what follows it.** Rust's `temp_dir()` and Node's

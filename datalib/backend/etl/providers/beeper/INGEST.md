@@ -38,7 +38,7 @@ chats.
    media = true
    # path = "~/Library/Application Support/BeeperTexts"   # the default
    # fetch_history = true          # page every chat back first, through Beeper's API
-   # token_secret = "beeper.token" # the API token, pasted into the form
+   # token_env_var = "BEEPER_API_TOKEN" # the variable holding the API token
 
    [[steps]]
    id = "beeper/render_markdown"
@@ -100,7 +100,8 @@ client pages back through the chat, and keeps what it downloaded in
 Beeper Client API that the app (and Beeper Server) serves on
 `127.0.0.1` pages back as far as a caller asks. With `fetch_history =
 true` the run does that for every chat, before it copies `index.db`,
-sending the token `token_secret` names as `Authorization: Bearer`:
+sending the token in the environment variable `token_env_var` names
+(`BEEPER_API_TOKEN` when it names none) as `Authorization: Bearer`:
 
 1. It sends `GET /v1/info` once. If no token is set, Beeper is not
    answering, or it refuses the token, the pass ends with one
@@ -146,12 +147,14 @@ Setup:
 
 1. In Beeper, open Settings, then Beeper Desktop API. Turn on Allow
    connections and create a token, choosing Never under Expires In: a
-   token that expires stops the pass until a new one is pasted. Read
+   token that expires stops the pass until a new one is set. Read
    access is enough.
-2. In the source's form, choose "Everything Beeper can download" and
-   paste the token. The form stores it as `system/secrets/<group>.token`
-   and writes `token_secret = "<group>.token"`
-   (`docs/dev/step_protocol.md` § "A secret your step needs").
+2. Put the token in an environment variable of the process that runs
+   the sync, `BEEPER_API_TOKEN` unless `token_env_var` names another.
+   In the source's form, choose "Everything Beeper can download"; it
+   writes `token_env_var = "BEEPER_API_TOKEN"`. Name the variable even
+   when it is that one: the runner hands a step only the variables its
+   params name (`docs/dev/step_protocol.md`).
 3. To read from Beeper Server instead of the app, point `path` at the
    server's data folder (`~/.beeper/profiles/server/server`) and `url`
    at the address it prints when it starts. The desktop app's,
@@ -202,7 +205,7 @@ again.
 | a `megabridge.db` that will not read | `phase:megabridge local-<bridge>`; its earlier rows stay |
 | `media/` entries that will not list | `phase:media` |
 | a cached file that will not read | `beeper_media_files:<path>` |
-| no token set or pasted, Beeper not answering, or the token refused | `phase:history`; nothing is paged, the copy runs |
+| the token's variable unset or empty, Beeper not answering, or the token refused | `phase:history`; nothing is paged, the copy runs |
 | a chat the API will not page | `beeper_history_starts:<chat>`; the next run tries it again |
 
 ## Three Beeper runtimes, two covered

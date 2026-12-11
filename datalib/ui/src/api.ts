@@ -2128,31 +2128,6 @@ export async function putUiState(
   if (!r.ok) throw new Error(`PUT /api/ui/state/${name} → ${r.status}`);
 }
 
-// A secret a person pasted for a step (`http/src/secrets.rs`): stored by
-// name in the library, listed without its value, never read back.
-export type SecretEntry = { name: string; set_at: string };
-
-export async function listSecrets(): Promise<SecretEntry[]> {
-  const r = await fetch("/api/secrets");
-  if (!r.ok) throw new Error(`GET /api/secrets → ${r.status}`);
-  return (await r.json()) as SecretEntry[];
-}
-
-export async function putSecret(name: string, value: string): Promise<void> {
-  const r = await fetch(`/api/secrets/${encodeURIComponent(name)}`, {
-    method: "PUT",
-    headers: { "content-type": "text/plain; charset=utf-8" },
-    body: value,
-  });
-  if (!r.ok) throw new Error(`PUT /api/secrets/${name} → ${r.status}`);
-}
-
-/// A secret already gone is not an error.
-export async function deleteSecret(name: string): Promise<void> {
-  const r = await fetch(`/api/secrets/${encodeURIComponent(name)}`, { method: "DELETE" });
-  if (!r.ok && r.status !== 404) throw new Error(`DELETE /api/secrets/${name} → ${r.status}`);
-}
-
 // Whether the places map may fetch OpenStreetMap's tiles in this library
 // (`http/src/map_tiles.rs`); while off, the server refuses every tile.
 export type Basemap = { on: boolean };
