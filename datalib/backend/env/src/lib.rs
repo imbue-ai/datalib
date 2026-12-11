@@ -114,7 +114,9 @@ pub enum Child {
 
 /// What every child needs to run at all: where programs, home and
 /// scratch space are, the locale and zone, the proxy and certificates a
-/// network may require, and how this build logs and finds its runtime.
+/// network may require, and how this build logs and where it keeps its
+/// models. `DATALIB_RUNTIME_DIR` is not here: no install sets it, and a
+/// checkout or a test that does names it in [`DATALIB_CHILD_ENV`].
 const EVERY_CHILD: &[&str] = &[
     "PATH",
     "HOME",
@@ -148,9 +150,6 @@ const EVERY_CHILD: &[&str] = &[
     "RUST_LOG",
     "RUST_BACKTRACE",
     "RUST_LIB_BACKTRACE",
-    "DATALIB_RUNTIME_DIR",
-    "DATALIB_ALLOW_NPX",
-    "NPX_BIN",
     "DATALIB_GIT_HASH",
     "DATALIB_POOL_ACQUIRE_SECS",
     DATALIB_SQL_VALUES,

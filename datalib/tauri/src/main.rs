@@ -1152,13 +1152,14 @@ fn main() {
 
 /// Apps launched from Finder/Dock inherit launchd's minimal PATH
 /// (`/usr/bin:/bin:/usr/sbin:/sbin`), which lacks the Homebrew / nvm
-/// directories where node and npx live. The backend normally runs
-/// latchkey via the bundled runtime under `Resources/runtime/`
-/// (see `datalib_core::node_runtime`) and doesn't need host node —
-/// but its `npx` fallback (unstaged version pins, dev-ish setups) still
-/// does. Capture the user's login-shell PATH so that fallback keeps
-/// working (the spawned `datalib-http` child inherits it), the same
-/// trick as the `fix-path-env` crate, without the extra dependency.
+/// directories where a person's own programs live. The backend runs
+/// latchkey from the bundled runtime under `Resources/runtime/` and
+/// needs no host Node, but a step's command is looked up on the host's
+/// PATH after the binaries' own directory (`datalib_config::step_path`),
+/// so a custom step that runs a program from Homebrew or nvm needs the
+/// login shell's. Capture it (the spawned `datalib-http` child inherits
+/// it), the same trick as the `fix-path-env` crate, without the extra
+/// dependency.
 #[cfg(target_os = "macos")]
 fn inherit_shell_path() {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());

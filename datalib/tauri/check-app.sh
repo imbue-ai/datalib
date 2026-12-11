@@ -26,7 +26,7 @@ step="$resources/binaries/datalib-step"
 [[ -x "$step" ]] || { echo "check-app: no datalib-step at $step" >&2; exit 1; }
 
 # The env that would let the resolver find a runtime anywhere else.
-unset DATALIB_RUNTIME_DIR DATALIB_ALLOW_NPX
+unset DATALIB_RUNTIME_DIR
 report="$(cd / && "$step" pull-runtime 2>&1)" || {
     printf '%s\n' "$report" >&2
     echo "check-app: the bundled runtime does not run" >&2

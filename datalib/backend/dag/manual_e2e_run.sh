@@ -118,7 +118,7 @@ echo "[manual-e2e] LATCHKEY_CURL=$LATCHKEY_CURL" >&2
 # plus its package tree, found beside themselves or through
 # DATALIB_RUNTIME_DIR (docs/dev/runtime_fetch.md). A checkout build has
 # neither a tree beside the binaries nor the manifest a release uses to
-# fetch one, and the `npx` fallback is opt-in — so without this every
+# fetch one, so without this every
 # latchkey-backed source fails at its first request with "spawn latchkey
 # failed: no bundled runtime", before any credential is looked at. Stage
 # one out of Bazel the way first_time_dev.md says to for a hand-run
@@ -130,6 +130,9 @@ if [[ -z "${DATALIB_RUNTIME_DIR:-}" ]]; then
   export DATALIB_RUNTIME_DIR
 fi
 echo "[manual-e2e] DATALIB_RUNTIME_DIR=$DATALIB_RUNTIME_DIR" >&2
+# The runner hands a step only the variables it lists, and this one only
+# where DATALIB_CHILD_ENV names it.
+export DATALIB_CHILD_ENV="${DATALIB_CHILD_ENV:+$DATALIB_CHILD_ENV,}DATALIB_RUNTIME_DIR"
 
 case "${1:-}" in
   --config)

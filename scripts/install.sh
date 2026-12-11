@@ -230,8 +230,8 @@ if [ -f "${LIB_DIR}/runtime.manifest" ]; then
     say "the Node runtime for latchkey is fetched on first use (once per release,"
     say "sha256-checked, into ${XDG_CACHE_HOME:-~/.cache}/datalib/runtime); \`datalib-step pull-runtime\` does it now."
 else
-    say "note: this tarball names no Node runtime; latchkey needs"
-    say "      DATALIB_RUNTIME_DIR pointed at one, or DATALIB_ALLOW_NPX=1 with Node on the host."
+    say "note: this tarball names no Node runtime; latchkey needs a runtime/"
+    say "      folder beside the binaries (scripts/stage_runtime.sh builds one)."
 fi
 
 # --- PATH hint ---
