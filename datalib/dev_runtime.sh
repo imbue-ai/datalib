@@ -26,6 +26,7 @@
 if [[ -z "${DATALIB_GIT_HASH:-}" && -n "${BUILD_WORKSPACE_DIRECTORY:-}" ]]; then
   if DATALIB_GIT_HASH="$(git -C "$BUILD_WORKSPACE_DIRECTORY" rev-parse HEAD 2>/dev/null)"; then
     export DATALIB_GIT_HASH
+    export DATALIB_CHILD_ENV="${DATALIB_CHILD_ENV:+$DATALIB_CHILD_ENV,}DATALIB_GIT_HASH"
     echo "git hash: $DATALIB_GIT_HASH"
   else
     unset DATALIB_GIT_HASH

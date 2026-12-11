@@ -239,7 +239,8 @@ attempt ends, naming the statement that did most of the work and its
 file; under ten million steps in all, that line is `debug` too. A bound
 value can be anything, a secret included, so the line names its shape;
 `DATALIB_SQL_VALUES=1` writes the values in place, for a session on
-one's own library.
+one's own library; add `DATALIB_CHILD_ENV=DATALIB_SQL_VALUES` for it to
+reach the steps and applets too.
 
 **What every statement did is counted under its name.** Every statement
 Datalib runs carries a name (`sql!("runs.count_tables", …)`,

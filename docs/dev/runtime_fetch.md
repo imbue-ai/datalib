@@ -145,8 +145,9 @@ of them go through `datalib_fetch` (`download_verified`, and
 enforced. An install that ships what it runs says so by setting
 `DATALIB_NO_FETCH=1`; every fetch is then refused with an error naming
 the URL it wanted and the switch, so a missing piece shows up as a
-failed step rather than as a download. The docker image sets it, and every
-child process is handed it (`datalib_env`). `DATALIB_MODELS_NO_FETCH`
+failed step rather than as a download. The docker image sets it, and names
+it in `DATALIB_CHILD_ENV`, which is how a step or an applet is handed
+it (`datalib_env`). `DATALIB_MODELS_NO_FETCH`
 is a narrower switch: the pinned models the runner downloads for a step
 and `datalib-step pull-models` downloads, reported as missing rather
 than refused, for a test root that stages the one model it loads. The
