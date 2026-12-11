@@ -55,8 +55,16 @@ rust_library(
         "//datalib/backend/etl/providers/beeper_config:datalib_etl_beeper_config",
         "//datalib/backend/etl/sqlite_mirror:datalib_etl_sqlite_mirror",
         "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/env:datalib_env",
+        "//datalib/backend/fetch:datalib_fetch",
+        "//datalib/backend/sqlite_open:datalib_sqlite_open",
+        "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
+        "@datalib_crates//:reqwest",
+        "@datalib_crates//:serde",
+        "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
+        "@datalib_crates//:urlencoding",
     ],
 )
 
@@ -64,6 +72,32 @@ rust_test(
     name = "beeper_unittests",
     crate = ":datalib_etl_beeper",
     deps = [
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+    ],
+)
+
+rust_test(
+    name = "history_test",
+    size = "small",
+    srcs = ["tests/history.rs"],
+    crate_name = "history_test",
+    data = [
+        ":tng_beeper_texts",
+        ":tng_beeper_texts/index.db",
+    ],
+    edition = "2021",
+    env = {
+        "BEEPER_TNG_INDEX_DB": "$(rootpath :tng_beeper_texts/index.db)",
+    },
+    deps = [
+        ":datalib_etl_beeper",
+        "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/etl/providers/beeper_config:datalib_etl_beeper_config",
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/time:datalib_time",
+        "@datalib_crates//:anyhow",
+        "@datalib_crates//:axum",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
     ],

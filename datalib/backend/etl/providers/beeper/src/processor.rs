@@ -10,6 +10,7 @@ use datalib_etl::processor::{DataProcessor, PlanContext, RunCtx};
 use datalib_etl::run_problems;
 use datalib_etl_beeper_config::{BeeperConfig, BeeperSync};
 
+use crate::history;
 use crate::ingest::{self, RawDb};
 
 pub async fn migrate(raw_dir: &std::path::Path) -> anyhow::Result<()> {
@@ -64,16 +65,40 @@ impl DataProcessor for BeeperIngest {
         let db = RawDb::open(&datalib_etl::doltlite_raw::db_path_for(&self.raw_path)).await?;
         let (pool, cas_pool) = (db.pool().clone(), db.cas().pool().clone());
         let db = &db;
+        let index_db = &index_db;
         ctx.run_store(pool.clone(), Some(cas_pool), |_| async move {
             run_problems::collecting(
                 &pool,
                 &ctx.control.stop,
                 &ctx.run_now()?,
                 |found| async move {
+                    // Before the copy, so what it makes Beeper fetch is in the
+                    // `index.db` the mirror reads. Its failure costs this pass
+                    // alone: the copy still runs.
+                    let history = if self.sync.fetch_history {
+                        let pass = async {
+                            let api = history::api_for(&self.sync, |var| std::env::var(var).ok())?;
+                            history::fetch(
+                                index_db,
+                                db,
+                                &api,
+                                ctx.progress,
+                                &found,
+                                &ctx.control.stop,
+                            )
+                            .await
+                        };
+                        found.run_phase("history", pass).await
+                    } else {
+                        None
+                    };
                     let summary =
                         ingest::fetch(&beeper_dir, db, self.sync.media, ctx.progress, &found)
                             .await?;
-                    Ok(summary.summary())
+                    Ok(match history {
+                        Some(h) => format!("{} {}", summary.summary(), h.summary()),
+                        None => summary.summary(),
+                    })
                 },
             )
             .await

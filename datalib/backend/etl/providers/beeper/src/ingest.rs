@@ -60,7 +60,17 @@ fn server_of(rel_path: &str) -> &str {
 
 /// The tables this provider keeps beside the mirrored ones.
 pub fn full_ddl() -> Vec<String> {
-    MediaFileRow::all_ddl()
+    let mut ddl = MediaFileRow::all_ddl();
+    ddl.push(crate::history::HISTORY_STARTS_DDL.to_string());
+    ddl
+}
+
+/// The tables the mirror leaves alone: this provider's own.
+fn sidecar_tables() -> Vec<String> {
+    vec![
+        MEDIA_FILES.to_string(),
+        crate::history::HISTORY_STARTS.to_string(),
+    ]
 }
 
 datalib_etl::raw_db!(pub RawDb: CasEntityStore, full_ddl(), LADDER);
@@ -200,7 +210,7 @@ fn index_options(index_db: &Path) -> MirrorOptions {
             "mx_room_messages".to_string(),
             vec!["roomID".to_string(), "eventID".to_string()],
         )]),
-        sidecar_tables: vec![MEDIA_FILES.to_string()],
+        sidecar_tables: sidecar_tables(),
         append_only: true,
         ..MirrorOptions::new(index_db)
     }
@@ -219,7 +229,7 @@ fn bridge_options(megabridge_db: &Path) -> MirrorOptions {
             "message".to_string(),
             vec!["bridge_id".to_string(), "mxid".to_string()],
         )]),
-        sidecar_tables: vec![MEDIA_FILES.to_string()],
+        sidecar_tables: sidecar_tables(),
         append_only: true,
         ..MirrorOptions::new(megabridge_db)
     }

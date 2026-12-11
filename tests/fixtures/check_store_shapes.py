@@ -36,6 +36,7 @@ MIRROR_TYPES = {"apple_messages", "apple_photos", "beeper", "lightroom", "whatsa
 # The tables Datalib adds to a mirror's store, beside every store's own
 # (`problems`, `_datalib_meta`, the sync tables and the sidecars).
 MIRRORS_OWN_TABLES = {
+    "beeper_history_starts",
     "beeper_media_files",
     "lightroom_snapshots",
     "wa_db_contacts",
