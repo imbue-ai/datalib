@@ -1,9 +1,13 @@
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 
+# For a step outside the repo, which builds the crate with cargo.
+exports_files(["Cargo.toml"])
+
 # Exit when the parent process is gone, even one that was SIGKILLed.
-# The applet, `datalib-http`, the runner and nothing else link it; std
-# only, so Bazel-only like the `<p>_config` crates, and a change here
-# rebuilds those binaries and nothing that downloads or renders.
+# The applet, `datalib-http` and the runner link it, and a step outside
+# the repo may take it from git with its Cargo.toml (lint_repo check 28).
+# std only, so a change here rebuilds those binaries and nothing that
+# downloads or renders.
 rust_library(
     name = "datalib_parent_watch",
     srcs = ["src/lib.rs"],

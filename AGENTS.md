@@ -1105,7 +1105,10 @@ dep used only under `#[cfg(test)]` goes on the `rust_test`, not the
 library. A dep needed but never named is kept with `use <crate> as _;`.
 
 A first-party crate has no `Cargo.toml`; its `BUILD.bazel` is the whole
-truth. `datalib/backend/Cargo.toml` lists the third-party crates and
+truth. The two exceptions are the crates a Rust step outside the repo
+takes from git, `datalib_step_protocol` and `datalib_parent_watch`:
+each has a `Cargo.toml` for cargo alone, which `//:lint_repo` check 28
+holds to its `BUILD.bazel`. `datalib/backend/Cargo.toml` lists the third-party crates and
 nothing else, for crate_universe, `cargo deny` and `cargo about`. A new
 one goes there and into the `deps` that take it, then
 `tools/repin_cargo.sh`; `//:lint_repo` refuses an entry no `BUILD.bazel`
