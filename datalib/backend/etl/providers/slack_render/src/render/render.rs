@@ -358,6 +358,7 @@ fn build_chat(
         id: render_unit.thread_key.clone(),
         containers,
         filed_under: Vec::new(),
+        kind: None,
         chat_uuid: thread_uuid.clone(),
         display: name,
         title: None,

@@ -191,6 +191,7 @@ fn conversation(
         id: format!("conversation:{row_id}"),
         containers: vec![inbox_node(&owner.source_id, folder)],
         filed_under: Vec::new(),
+        kind: None,
         chat_uuid: chat.uuid.clone(),
         display: display(row_id, thread, &participants, owner),
         title: None,

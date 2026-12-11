@@ -274,6 +274,7 @@ pub fn feed_chat(
             &profile(chat_id).source_label,
         )],
         filed_under: Vec::new(),
+        kind: None,
         chat_uuid: feed.uuid.clone(),
         display: display.to_string(),
         title: None,

@@ -529,6 +529,7 @@ fn one_item_chat(
         id: format!("post:{row_id}"),
         containers: Vec::new(),
         filed_under: Vec::new(),
+        kind: None,
         chat_uuid: post.uuid.clone(),
         display,
         title: None,

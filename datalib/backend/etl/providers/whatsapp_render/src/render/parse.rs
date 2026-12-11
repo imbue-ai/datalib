@@ -1064,6 +1064,7 @@ impl ChatHeader {
             id: self.chat_jid,
             containers: Vec::new(),
             filed_under: Vec::new(),
+            kind: None,
             chat_uuid: chat_id.uuid,
             display: self.display,
             named_after: self.named_after,

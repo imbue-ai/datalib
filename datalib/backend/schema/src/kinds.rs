@@ -31,7 +31,7 @@ pub struct Kind {
 )]
 #[strum(serialize_all = "snake_case")]
 pub enum NodeKey {
-    /// A Slack or Discord channel.
+    /// A Slack or Discord channel, a named Google Chat space.
     Channel,
     /// A project, a repository, a project folder, or a folder a source
     /// files its conversations in (Takeout's products, Facebook's inboxes
