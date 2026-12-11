@@ -118,8 +118,10 @@ in the environment so that nothing the step starts inherits it.
 dates/times arrive as their string form), in `DATALIB_DAG_PARAMS`.
 Unset when the entry has none. The environment, unlike the command
 line, is readable only by the same user and root; still, put a secret's
-*name* in params (`key_env_var = "WHATSAPP_KEY"`) rather than its value,
-since everything a step starts inherits its environment. A command that
+*name* in params rather than its value, since everything a step starts
+inherits its environment: the name of a secret the library keeps
+(`token_secret = "weather.token"`, below), or of an environment variable
+(`key_env_var = "WHATSAPP_KEY"`). A command that
 takes nothing still works: declare no params and it sees nothing extra.
 There is no `--outputs`: the one tree a step writes is its id, which
 arrives in the environment.
@@ -144,6 +146,31 @@ arrives in the environment.
 plus `PATH` (with the binary dir first), `PYTHONUNBUFFERED=1`, the
 config's `[env]`, and the entry's own `env` (which wins over everything
 else on collision).
+
+**A secret your step needs.** A token a person pastes in the "Add
+source" form is kept in the library, one file each:
+`system/secrets/<name>`, relative to the data root, which is your
+working directory. The file holds the value and nothing else; strip a
+trailing newline if you read it with a tool that keeps one. Your
+params name the secret, never its value, under a key ending in
+`_secret` at any depth:
+
+```toml fragment
+[steps.params.api]
+token_secret = "weather.token"   # read system/secrets/weather.token
+```
+
+Nothing hands you the value: not the environment, not the command line.
+A form field of kind `secret` asks for it (`packages.md`, `sources.wizard`)
+and writes the name, `<group>.<key less _secret>`; the app stores what
+was pasted with `PUT /api/secrets/<name>`, lists names with
+`GET /api/secrets` and never sends a value back. Removing the last
+entry that names a secret deletes it. A secret that is not there, or
+that the service refuses, is a failure of kind `auth` (§ "Failure
+classification"); name the file in the message, so a person knows what
+to paste again. The probe gets the same params in the same directory,
+so "Check connection" reads the same file. Why a file in the library
+and nowhere else: `security_posture.md` § "The rule for a secret".
 
 **Put a temp file where `TMPDIR` says.** In a protected library it names
 a folder inside the library, and your temp files hold what the library

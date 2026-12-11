@@ -91,7 +91,8 @@ command = "bin/weather-chart"
   built-in source declares. The "Add source" dialog draws it with the
   same code, so `wizard_design.md` applies to it unchanged. A form can
   only ask for what a field kind can ask for; a package cannot bring its
-  own form code.
+  own form code. A token its program needs is a field of kind `secret`
+  (`step_protocol.md` § "A secret your step needs").
 - **`sources.applets`**: the applets a source of this type brings. An
   applet belongs to a source: it is written into the config when a
   source of the type is added, filed under the source's group, and

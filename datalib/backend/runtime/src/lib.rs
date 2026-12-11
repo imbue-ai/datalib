@@ -12,3 +12,4 @@ pub mod models;
 pub mod node_runtime;
 pub mod plain_sqlite;
 pub mod runtime_manifest;
+pub mod secrets;

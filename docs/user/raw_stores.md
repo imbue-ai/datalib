@@ -1905,7 +1905,7 @@ for table by the shared SQLite mirror. They are not listed below because
 their columns are whatever the installed version of the app writes, and
 Datalib creates them on the first sync rather than when the store is
 made: **the store has no tables of its own for the messages**, only
-`beeper_media_files`. `.schema` in `datalib-doltlite` shows the columns
+`beeper_media_files` and `beeper_history_starts`. `.schema` in `datalib-doltlite` shows the columns
 a given store has.
 
 How the mirrored tables are named and kept:
@@ -1978,7 +1978,8 @@ An attachment's bytes: the attachment ids are in
 ### Is the copy complete?
 
 Beeper keeps no record of what is owed: it copies whatever the app has
-cached. The newest `sync_runs` row says how the last sync ended; what
+cached. With `fetch_history`, `beeper_history_starts` names the chats a
+sync has paged back to their first message. The newest `sync_runs` row says how the last sync ended; what
 it could not copy is in `problems`:
 
 ```sql
@@ -1986,6 +1987,7 @@ SELECT scope_key, severity, sample, changed_at_utc
   FROM problems
  WHERE scope_key LIKE 'phase:%'
     OR scope_key LIKE 'beeper_media_files:%'
+    OR scope_key LIKE 'beeper_history_starts:%'
  ORDER BY changed_at_utc DESC;
 ```
 
@@ -1997,6 +1999,9 @@ SELECT scope_key, severity, sample, changed_at_utc
 - `phase:media`: some folders under `media/` would not list, so files
   under them were not copied.
 - `beeper_media_files:<path>`: one cached file would not read.
+- `phase:history`: the Beeper CLI was missing, not signed in or could
+  not reach Beeper, so no chat was paged back; the copy still ran.
+- `beeper_history_starts:<chat>`: the API would not page that chat.
 
 A row stays until a later run does the same thing without failing. A
 missing `index.db` fails the step outright and writes nothing. Chats
@@ -2021,6 +2026,18 @@ it is held. Its size is `cas_objects.size_bytes`.
 | `owner_id` | the first part of the path, the server or `localhost<bridge>` |
 | `name` | the file's path under `media/`, `<server>/<media id>` |
 | `blake3` | the hash of its bytes, the key of its row in `blobs.sqlite`'s `cas_objects` |
+
+### `beeper_history_starts`
+
+One row per chat a sync with `fetch_history` paged back until Beeper
+answered that there was nothing older: the chat's first message, or the
+oldest one Beeper's bridge for that network will fetch. A later sync
+pages such a chat back only to the messages the store already holds.
+
+| column | what it holds |
+|---|---|
+| `room_id` | the chat, as `threads.threadID` |
+| `oldest_message_at` | the time of the oldest message the API returned, as Beeper wrote it; empty when it returned none |
 
 ## CardDAV, Fastmail, Google and `.vcf` contacts (`contacts`)
 

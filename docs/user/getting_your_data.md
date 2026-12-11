@@ -443,8 +443,15 @@ directory (`texts.path`): every chat the app holds, from Signal, Google
 Chat, Slack and the rest Beeper bridges. The render step's `networks`
 picks which networks to show; unset, it shows them all.
 
-On macOS the directory is `~/Library/Application Support/BeeperTexts`;
-no credentials. Lightly used — expect rough edges. The app's cache is
+On macOS the directory is `~/Library/Application Support/BeeperTexts`.
+Copying it needs no credentials. With `texts.fetch_history = true`, each sync first
+pages every chat back through Beeper's local API, which makes the app
+download the older messages it has not cached. That needs a token: in
+Beeper, open Settings, then Beeper Desktop API, turn on Allow
+connections and create one, choosing Never under Expires In, then paste
+it into the source's form, which keeps it in the library
+(`texts.token_secret` names it). `texts.url` is where the API answers,
+for Beeper Server. Lightly used — expect rough edges. The app's cache is
 all it reads, and keeping what that cache lets go is the point of
 mirroring it, so nothing is ever deleted from the copy.
 
@@ -453,12 +460,18 @@ mirroring it, so nothing is ever deleted from the copy.
 #### Limitations
 
 - **The copy holds only what the Beeper Texts desktop app has cached on
-  this computer.** Datalib reads the app's data directory and nothing
-  else; it never asks Beeper's servers or any chat network for history.
-  A chat or a stretch of history the app never loaded is not in the
-  copy. Cause: Datalib's own design (the source reads the app's local
-  files). Nothing in the config changes it; scrolling back in the app
-  makes it cache more.
+  this computer.** Datalib reads the app's data directory. Without
+  `texts.fetch_history` the app holds only what it loaded, which for
+  most chats is their latest messages. Cause: Datalib's own design (the
+  source reads the app's local files). `texts.fetch_history = true`
+  makes the app download each chat's older messages before the copy.
+- **History goes back only as far as Beeper's bridge for the network
+  fetches it,** even with `texts.fetch_history`. Beeper's hosted Slack
+  bridge, for one, stops a channel at about 550 messages from before
+  you connected it, and a direct message has no limit. Cause: Beeper's
+  bridges (each network's limit is at
+  https://help.beeper.com/chat-networks/history-import). Nothing in the
+  config changes it; a self-hosted bridge can raise it.
 - **There is no `since`: everything the cache holds is mirrored, from
   every network.** The render step's `networks` list picks which
   networks become documents (every network when unset); the download

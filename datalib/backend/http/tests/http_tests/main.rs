@@ -30,6 +30,7 @@ mod referrer_policy;
 mod remote_media;
 mod request_log;
 mod runs_endpoints;
+mod secrets;
 mod server_log;
 mod support;
 mod sync_loop;

@@ -5,11 +5,15 @@
 
 Beeper Texts, the desktop app, keeps a cache of every chat it shows in
 its data directory (on macOS, `~/Library/Application Support/BeeperTexts`).
-This provider mirrors that cache. **No network, no auth, no Beeper API
-calls.** The app has already pulled the messages from Beeper's servers
-(cloud bridges such as Slack and Google Chat) and from its on-device
-bridges (Signal, WhatsApp), so the cache is the one place every network
-meets.
+This provider mirrors that cache. The app has already pulled the
+messages from Beeper's servers (cloud bridges such as Slack and Google
+Chat) and from its on-device bridges (Signal, WhatsApp), so the cache is
+the one place every network meets.
+
+The cache holds only what the app has fetched, which for most chats is
+their latest messages. With `fetch_history = true` a run first makes
+Beeper fetch the older ones (§"Fetching older messages"); without it,
+the run makes no network request and calls no Beeper API.
 
 The download keeps the files' rows as they are and reads no meaning into
 them; `../beeper_render/TRANSLATE.md` says how render turns them into
@@ -33,6 +37,8 @@ chats.
    [steps.params.texts]
    media = true
    # path = "~/Library/Application Support/BeeperTexts"   # the default
+   # fetch_history = true          # page every chat back first, through Beeper's API
+   # token_secret = "beeper.token" # the API token, pasted into the form
 
    [[steps]]
    id = "beeper/render_markdown"
@@ -46,7 +52,10 @@ chats.
 
 ## What one run does
 
-Three passes into `<data_root>/<group>/ingest/entities.doltlite_db`, each
+With `fetch_history = true`, the run first pages every chat back
+through the Beeper Client API, so that Beeper writes the older messages into
+`index.db` (§"Fetching older messages"). Then three passes copy into
+`<data_root>/<group>/ingest/entities.doltlite_db`, each
 **append-only**: a row the app drops from its cache stays here, because
 keeping what the cache lets go is the reason to mirror it. A run that
 finds nothing new commits nothing.
@@ -78,7 +87,79 @@ finds nothing new commits nothing.
    bytes.
 
 Every network the app holds is mirrored; the render step's `networks`
-picks which ones become documents.
+picks which ones become documents. The download reads every network
+alike: `index.db` has one schema for all of them, and the network a
+chat came through is only a value in its rows (`threads.accountID`).
+Render is where networks differ (`../beeper_render/TRANSLATE.md`).
+
+## Fetching older messages
+
+Beeper downloads a chat's older messages from its servers only when a
+client pages back through the chat, and keeps what it downloaded in
+`index.db`. Opening a chat in the app pages back a screenful; the
+Beeper Client API that the app (and Beeper Server) serves on
+`127.0.0.1` pages back as far as a caller asks. With `fetch_history =
+true` the run does that for every chat, before it copies `index.db`,
+sending the token `token_secret` names as `Authorization: Bearer`:
+
+1. It sends `GET /v1/info` once. If no token is set, Beeper is not
+   answering, or it refuses the token, the pass ends with one
+   `phase:history` row saying which, and the copy runs as usual.
+2. For each chat in `index.db`'s `threads` (but Beeper's own spaces,
+   whose `accountID` starts with `$`), it sends
+   `GET /v1/chats/<chat>/messages`, then again with
+   `?cursor=<oldestCursor>&direction=before`, page after page. Each
+   page Beeper answers makes it download that page, and it writes the
+   messages into `index.db`.
+3. When Beeper answers `hasMore: true` with no cursor, it is still
+   downloading that page: the same page is asked for again after two
+   seconds, up to 15 times.
+4. When Beeper answers `hasMore: false`, the chat's first message has
+   been reached, and the run adds the chat to `beeper_history_starts`.
+   A later run pages such a chat back only until a page reaches the
+   newest message the store held before that run, so the messages that
+   arrived in between are all downloaded too.
+
+The pass reads the API only to drive the download; every message is
+still read from `index.db`. The API names a message by `index.db`'s
+local row number (`mx_room_messages.id`), which a re-index renumbers,
+while the copy keys it by its Matrix event; and every message the API
+returned was in `index.db` with the same content.
+
+Nothing in `index.db` says whether a chat has been paged to its start,
+so `beeper_history_starts` is the store's own record of it, written
+only when the start is reached. A run stopped halfway records nothing
+for the chat it was in, and the next run pages it again from the top;
+Beeper answers the pages it already holds without asking its servers.
+
+**How far back a network goes is Beeper's choice, not this run's.**
+`hasMore: false` means Beeper will not go further, which is either the
+start of the chat or the end of what Beeper's bridge for that network
+backfills. Beeper's hosted Slack bridge, for one, stops a channel after
+about 550 messages before you connected it (direct messages have no
+limit), and a plain Matrix room cannot be paged back past what the
+server sent at all. Beeper lists each network's limit at
+<https://help.beeper.com/chat-networks/history-import>. A
+self-hosted bridge (`bbctl run --no-override-config`) can raise it.
+
+Setup:
+
+1. In Beeper, open Settings, then Beeper Desktop API. Turn on Allow
+   connections and create a token, choosing Never under Expires In: a
+   token that expires stops the pass until a new one is pasted. Read
+   access is enough.
+2. In the source's form, choose "Everything Beeper can download" and
+   paste the token. The form stores it as `system/secrets/<group>.token`
+   and writes `token_secret = "<group>.token"`
+   (`docs/dev/step_protocol.md` § "A secret your step needs").
+3. To read from Beeper Server instead of the app, point `path` at the
+   server's data folder (`~/.beeper/profiles/server/server`) and `url`
+   at the address it prints when it starts. The desktop app's,
+   `http://127.0.0.1:23373`, is a constant in the app and the default.
+
+A page is 20 messages: about 3 milliseconds for a page Beeper already
+holds, longer for one it downloads from its servers. A first run over a large account can take hours;
+later runs ask for little more than what is new.
 
 ## Matching a message to a phone's backup
 
@@ -121,6 +202,8 @@ again.
 | a `megabridge.db` that will not read | `phase:megabridge local-<bridge>`; its earlier rows stay |
 | `media/` entries that will not list | `phase:media` |
 | a cached file that will not read | `beeper_media_files:<path>` |
+| no token set or pasted, Beeper not answering, or the token refused | `phase:history`; nothing is paged, the copy runs |
+| a chat the API will not page | `beeper_history_starts:<chat>`; the next run tries it again |
 
 ## Three Beeper runtimes, two covered
 
@@ -132,7 +215,7 @@ again.
 
 iMessage is the `apple_messages` source's, which mirrors `chat.db`.
 
-The app also serves a local HTTP API (Beeper Desktop API, on
-`localhost:23373`). It reads the same cache, has no history `index.db`
-lacks, and names a message by `index.db`'s local `id` rather than its
-Matrix event, so the files are the better source.
+The app also serves a local HTTP API (the Beeper Client API, on
+`localhost:23373`). A read of it returns what `index.db` holds, and its
+one use here is making Beeper download more into `index.db`
+(§"Fetching older messages").

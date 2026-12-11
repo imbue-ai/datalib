@@ -57,6 +57,7 @@ pub mod remote_media;
 pub mod request_log;
 pub mod request_progress;
 pub mod runs_view;
+pub mod secrets;
 pub mod starter;
 pub mod step_program;
 pub mod supervisor;
@@ -242,6 +243,13 @@ fn routes(state: AppState) -> Router {
         .route(
             "/api/latchkey/connect/{id}/status",
             get(connect::connect_status),
+        )
+        // A secret a person pasted for a step (secrets.rs): set and
+        // removed by name, listed without its value.
+        .route("/api/secrets", get(secrets::list))
+        .route(
+            "/api/secrets/{name}",
+            axum::routing::put(secrets::put).delete(secrets::delete),
         )
         .route("/api/packages", get(packages::list))
         .route("/api/packages/lookup", post(packages::lookup))

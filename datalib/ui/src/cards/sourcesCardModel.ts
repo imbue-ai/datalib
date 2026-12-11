@@ -26,6 +26,7 @@ import { useApi } from "@/cards/cardApi";
 import {
   listGroups,
   listSteps,
+  secretsNamed,
   insertEntries,
   moveGroup,
   moveAgainstDataFlow,
@@ -198,6 +199,7 @@ export function useSourcesCard(ctx: CardCtx) {
     fetchManageRows,
     fetchRequests,
     purgeGroups,
+    deleteSecret,
   } = api;
 
   /// The config editor, as a card beside this one.
@@ -992,8 +994,17 @@ export function useSourcesCard(ctx: CardCtx) {
   }
 
   async function removeAndPurge(next: string, what: string, purge: string[]) {
+    const kept = secretsNamed(listSteps(next));
+    const orphaned = [...secretsNamed(listSteps(configText.value))].filter((n) => !kept.has(n));
     const ok = await writeConfig(next, what);
-    if (!ok || purge.length === 0) return;
+    if (!ok) return;
+    // A secret no entry names any more is a token nothing will use.
+    for (const name of orphaned) {
+      await deleteSecret(name).catch((e: Error) => {
+        banner.value = { ok: false, text: `${what} Its secret ${name} stays: ${e.message}` };
+      });
+    }
+    if (purge.length === 0) return;
     try {
       const done = await purgeGroups(purge);
       banner.value = {

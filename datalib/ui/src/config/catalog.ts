@@ -44,6 +44,13 @@ export type Field =
         /// The value written is the account string either way.
         latchkey?: boolean;
       })
+  /// A secret a person pastes, such as a token. The value is stored in
+  /// the library (`PUT /api/secrets/<name>`), never in the config;
+  /// `target` is a params key ending in `_secret`, and what it is
+  /// written with is the secret's name (`secretName`), which the step
+  /// reads as `system/secrets/<name>` (docs/dev/step_protocol.md § "A
+  /// secret your step needs"). `help` says where the value comes from.
+  | ({ kind: "secret" } & FieldBase & { required?: boolean })
   /// A path on the machine running the backend.
   ///
   /// **A path field must offer a native OS picker** — the rule, and
@@ -2712,10 +2719,28 @@ export const CATALOG: CatalogEntry[] = [
     wizard: true,
     intro:
       "Copies the chats the Beeper desktop app keeps on this Mac, for every network you " +
-      "connected in it. Only what Beeper has downloaded is here: a chat you never opened in " +
-      "Beeper may have only its latest messages.",
+      "connected in it. Beeper keeps only what it has downloaded, which for most chats is " +
+      "their latest messages, unless you have it download the older ones too.",
     sections: [
       { heading: "Beeper folder", fields: ["texts.path"] },
+      {
+        heading: "How far back?",
+        answers: [
+          {
+            label: "What Beeper has downloaded",
+            sets: { "texts.fetch_history": false },
+          },
+          {
+            label: "Everything Beeper can download",
+            help:
+              "Each sync first scrolls every chat back to its start, so Beeper downloads its " +
+              "older messages. Beeper limits how far back some networks go, such as Slack " +
+              "channels. The first sync can take hours.",
+            sets: { "texts.fetch_history": true },
+            fields: ["texts.token_secret"],
+          },
+        ],
+      },
       {
         heading: "Which networks?",
         answers: [
@@ -2753,6 +2778,33 @@ export const CATALOG: CatalogEntry[] = [
         label: "Copy photos and files",
         default: true,
         help: "Only the ones Beeper has downloaded. Off, a message still says what was attached.",
+      },
+      {
+        kind: "bool",
+        target: "texts.fetch_history",
+        label: "Fetch older messages",
+        default: false,
+        help:
+          "Before copying index.db, page every chat back through the Beeper Client API " +
+          "(GET /v1/chats/<chat>/messages) until Beeper has nothing older.",
+      },
+      {
+        kind: "secret",
+        target: "texts.token_secret",
+        requires: "texts.fetch_history",
+        label: "Beeper API token",
+        help:
+          "In Beeper, open Settings, then Beeper Desktop API: turn on Allow connections and " +
+          "create a token. Choose Never under Expires In, or syncs stop when it expires.",
+      },
+      {
+        kind: "text",
+        target: "texts.url",
+        requires: "texts.fetch_history",
+        label: "Beeper API address",
+        help:
+          "Where the Beeper Client API answers. Empty is the desktop app's, " +
+          "http://127.0.0.1:23373; Beeper Server prints its own when it starts.",
       },
     ],
   },

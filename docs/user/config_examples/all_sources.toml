@@ -327,7 +327,8 @@ locks = ["embedder"]
 # --- beeper by `texts` --------------------------------------------------
 
 # The Beeper Texts desktop app's local data, with every option set, and
-# searchable. No sign-in; it reads the app's data directory.
+# searchable. It reads the app's data directory, after paging every chat
+# back through Beeper's local API so the app downloads the older messages.
 [[groups]]
 id = "beeper"
 name = "Beeper"
@@ -343,6 +344,12 @@ path = "~/Library/Application Support/BeeperTexts"  # the app's data directory; 
                                                     # the default on macOS
 media = true         # copy the app's cached media into blobs; false keeps the
                      # attachments' names without their bytes; default true
+fetch_history = true  # first page every chat back through Beeper's API, so
+                      # Beeper downloads its older messages; default false
+token_secret = "beeper.token"  # the API token, kept in system/secrets/; the
+                               # "Add source" form stores what you paste there
+url = "http://127.0.0.1:23373"  # where the API answers; this is the desktop
+                                # app's, the default
 
 [[steps]]
 id = "beeper/render_markdown"
