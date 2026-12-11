@@ -1,0 +1,2 @@
+# //tools:source_support_test checks the JSON's shape.
+exports_files(["source_support.json"])
