@@ -3,7 +3,8 @@
 //! of two things the grid index lists for the source:
 //!
 //! 1. a photo's own picture (`source_photos`): a Lightroom photo's
-//!    preview or the JPEG an Apple Photos library drew of it, found
+//!    preview or the JPEG an Apple Photos library drew of it, else its
+//!    original drawn turned and cropped as the app shows it, found
 //!    through `datalib_photo_pictures`;
 //! 2. an image a message or a note carries (`row_images`), read from the
 //!    blob store that keeps it, or from the stored email it is a part of.
@@ -23,8 +24,8 @@ use datalib_embedder::{Device, Embedder, Image, DECODES};
 use datalib_etl::progress::Progress;
 use datalib_etl::stop::StopFlag;
 pub use datalib_photo_pictures::Unreachable;
-use datalib_photo_pictures::{best_first, Drawn, Found, Lookup};
-use datalib_photo_schema::Pictures;
+use datalib_photo_pictures::{best_first, Drawn, Found, Lookup, Photo};
+use datalib_photo_schema::{MediaKind, Original, Pictures};
 use datalib_runtime::layout;
 use datalib_schema::row_images::PartOf;
 use datalib_search_index::{FiledImage, InferenceCache, PictureKey, OWN_PICTURE};
@@ -91,15 +92,41 @@ impl Listed {
     fn key(&self) -> PictureKey {
         (self.node_uuid.clone(), self.picture.clone())
     }
+
+    fn photo(&self) -> Option<Photo<'_>> {
+        match &self.at {
+            Where::Photo(photo) => Some(photo.photo()),
+            Where::Blob(_) => None,
+        }
+    }
 }
 
 /// Where a picture's bytes are.
 #[derive(Debug, Clone)]
 enum Where {
-    /// A photo's own pictures, which its source drew.
-    Photo(Pictures),
+    /// A photo's own pictures: those its source drew, and its original.
+    Photo(Box<Photographed>),
     /// A blob store's.
     Blob(Kept),
+}
+
+/// What [`Found`] reads of a photo, as its stored `NormalizedPhoto`
+/// says.
+#[derive(Debug, Clone)]
+struct Photographed {
+    kind: MediaKind,
+    original: Original,
+    pictures: Pictures,
+}
+
+impl Photographed {
+    fn photo(&self) -> Photo<'_> {
+        Photo {
+            kind: self.kind,
+            original: &self.original,
+            pictures: &self.pictures,
+        }
+    }
 }
 
 /// A picture a blob store keeps: a row of its own, or a part of a message
@@ -222,11 +249,8 @@ async fn embed_into<E: EmbedImage>(
 ) -> Result<Done> {
     let model = datalib_search_index::image_key();
     let filed = cache.images(&model, group).await?;
-    let mut found = Found::of_many(listed.iter().filter_map(|p| match &p.at {
-        Where::Photo(pictures) => Some(pictures),
-        Where::Blob(_) => None,
-    }))
-    .await?;
+    let photos: Vec<Photo<'_>> = listed.iter().filter_map(Listed::photo).collect();
+    let mut found = Found::of_many(&photos).await?;
     let unreachable = std::mem::take(&mut found.unreachable);
     let plan = plan(&listed, &filed, &found);
     cache.delete_images(group, &plan.gone).await?;
@@ -618,7 +642,9 @@ impl Picture {
     /// Its bytes, turn and hash, or why there are none to hand the model.
     async fn read(&self, blobs: &mut BlobStores) -> Result<Read> {
         Ok(match self {
-            Picture::Drawn(drawn) => drawn_read(self.words(), drawn, drawn.bytes().await),
+            Picture::Drawn(drawn) => {
+                drawn_read(self.words(), drawn, drawn.bytes(PREVIEW_LONG_EDGE).await)
+            }
             Picture::Blob(kept) => blob_read(self.words(), kept, blobs.bytes(kept).await?),
             Picture::Missing(why) => Read::Unread {
                 why: why.clone(),
@@ -686,11 +712,11 @@ fn is_icon(bytes: &[u8]) -> bool {
 /// or its library are not on this computer, so nothing can be said of it
 /// this run.
 fn picture_of(item: &Listed, found: &Found) -> Option<Picture> {
-    let pictures = match &item.at {
-        Where::Photo(pictures) => pictures,
+    let photo = match &item.at {
+        Where::Photo(photo) => photo.photo(),
         Where::Blob(kept) => return Some(Picture::Blob(kept.clone())),
     };
-    Some(match found.lookup(pictures) {
+    Some(match found.lookup(photo) {
         Lookup::Unreachable => return None,
         Lookup::Missing(why) => Picture::Missing(why),
         Lookup::Drawn(drawn) => {
@@ -726,7 +752,9 @@ async fn listed_of(root: &Path, group: &str) -> Result<Vec<Listed>> {
 async fn photos_of(pool: &sqlx::SqlitePool, group: &str) -> Result<Vec<Listed>> {
     let rows = sql!(
         "step.embed_images.list_photos_of_source",
-        "SELECT photo_uuid, document_uuid, photo_json ->> '$.pictures' AS pictures \
+        "SELECT photo_uuid, document_uuid, photo_json ->> '$.kind' AS kind, \
+                photo_json ->> '$.original' AS original, \
+                photo_json ->> '$.pictures' AS pictures \
            FROM source_photos WHERE source_id = ? ORDER BY photo_uuid"
     )
     .query()
@@ -737,12 +765,21 @@ async fn photos_of(pool: &sqlx::SqlitePool, group: &str) -> Result<Vec<Listed>> 
     rows.into_iter()
         .map(|r| {
             let node_uuid: String = r.get("photo_uuid");
-            let pictures: String = r.get("pictures");
+            let stored = |field: &str| -> Result<String> {
+                r.try_get::<Option<String>, _>(field)?
+                    .with_context(|| format!("photo {node_uuid} stores no {field}"))
+            };
+            let kind = stored("kind")?;
+            let photo = Photographed {
+                kind: MediaKind::parse(&kind)
+                    .with_context(|| format!("photo {node_uuid} is a {kind:?}"))?,
+                original: serde_json::from_str(&stored("original")?)
+                    .with_context(|| format!("the stored original of photo {node_uuid}"))?,
+                pictures: serde_json::from_str(&stored("pictures")?)
+                    .with_context(|| format!("the stored pictures of photo {node_uuid}"))?,
+            };
             Ok(Listed {
-                at: Where::Photo(
-                    serde_json::from_str(&pictures)
-                        .with_context(|| format!("the stored pictures of photo {node_uuid}"))?,
-                ),
+                at: Where::Photo(Box::new(photo)),
                 picture: OWN_PICTURE.to_string(),
                 document_uuid: r.get("document_uuid"),
                 node_uuid,

@@ -1,9 +1,10 @@
 //! `datalib-applet photos` — a photo's details and its pictures, by the
 //! uuid of its grid row. Details are the `NormalizedPhoto` its render
 //! stored in the grid index (`source_photos`); pictures are the source's
-//! own previews, looked up when asked, else the original when a browser
-//! can draw it, and the answer says which. It never reads a source's raw
-//! store. Which previews a photo has, and where: `datalib_photo_pictures`.
+//! own previews, looked up when asked, else its original drawn turned and
+//! cropped as the source shows it, and the answer says which. It never
+//! reads a source's raw store. Which pictures a photo has, and where:
+//! `datalib_photo_pictures`.
 
 mod pictures;
 
@@ -20,7 +21,7 @@ use axum::{
     routing::get,
     Router,
 };
-use datalib_photo_pictures::{best_first, Drawn, Found, Lookup};
+use datalib_photo_pictures::{best_first, original_candidates, Drawn, Found, Lookup};
 use datalib_photo_schema::{NormalizedPhoto, Pictures};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -245,22 +246,32 @@ async fn one(
         .await
         .map_err(ours)?
         .ok_or_else(|| not_found(format!("no photo {uuid}")))?;
-    let previews = match drawn_of(&photo).await.map_err(ours)? {
-        Some(drawn) => {
-            let long_edges: Vec<i64> = drawn.iter().filter_map(Drawn::long_edge).collect();
-            Some(if long_edges.is_empty() {
-                json!({})
-            } else {
-                json!({ "long_edges": long_edges })
-            })
+    let drawn = drawn_of(&photo).await.map_err(ours)?;
+    let app_drew: Vec<&Drawn> = drawn
+        .iter()
+        .filter(|d| !matches!(d, Drawn::Original { .. }))
+        .collect();
+    let previews = (!app_drew.is_empty()).then(|| {
+        let long_edges: Vec<i64> = app_drew.iter().filter_map(|d| d.long_edge()).collect();
+        if long_edges.is_empty() {
+            json!({})
+        } else {
+            json!({ "long_edges": long_edges })
         }
-        None => None,
-    };
+    });
+    let full_from = best_first(&drawn, Size::Full.long_edge())
+        .first()
+        .map(|d| match d {
+            Drawn::Original { shown: Some(_), .. } => "original_as_shown",
+            Drawn::Original { shown: None, .. } => "original",
+            Drawn::Lightroom { .. } | Drawn::ApplePhotos { .. } => "preview",
+        });
     let original = original_file(&photo).await;
     Ok(Json(json!({
         "photo": photo,
         "previews_by": previews_by(&photo.pictures),
         "previews": previews,
+        "full_from": full_from,
         "original": original.as_ref().map(|(path, content_type)| json!({
             "path": path,
             "content_type": content_type,
@@ -279,28 +290,27 @@ fn previews_by(pictures: &Pictures) -> &'static str {
     }
 }
 
-/// The pictures its app drew of `photo` that are on this computer;
-/// `None` for none.
-async fn drawn_of(photo: &NormalizedPhoto) -> Result<Option<Vec<Drawn>>> {
-    let found = Found::of_one(&photo.pictures).await?;
-    Ok(match found.lookup(&photo.pictures) {
-        Lookup::Drawn(drawn) => Some(drawn),
-        Lookup::Missing(_) | Lookup::Unreachable => None,
+/// The pictures of `photo` on this computer; none, and why, when there
+/// are none.
+async fn lookup(photo: &NormalizedPhoto) -> Result<Result<Vec<Drawn>, String>> {
+    let found = Found::of_one(photo.into()).await?;
+    Ok(match found.lookup(photo.into()) {
+        Lookup::Drawn(drawn) => Ok(drawn),
+        Lookup::Missing(why) => Err(why),
+        Lookup::Unreachable => Err(format!(
+            "{}'s pictures are not on this computer",
+            previews_by(&photo.pictures)
+        )),
     })
+}
+
+async fn drawn_of(photo: &NormalizedPhoto) -> Result<Vec<Drawn>> {
+    Ok(lookup(photo).await?.unwrap_or_default())
 }
 
 /// The original that is on disk, with the type its bytes say.
 async fn original_file(photo: &NormalizedPhoto) -> Option<(PathBuf, Option<&'static str>)> {
-    let catalog = match &photo.pictures {
-        Pictures::Lightroom { catalog, .. } => catalog.as_deref(),
-        Pictures::ApplePhotos { .. } => None,
-    };
-    let candidates = pictures::original_candidates(
-        photo.original.absolute.as_deref(),
-        photo.original.relative_to_catalog.as_deref(),
-        catalog.map(Path::new),
-    );
-    for path in candidates {
+    for path in original_candidates(&photo.original, &photo.pictures) {
         if let Ok(mut file) = tokio::fs::File::open(&path).await {
             use tokio::io::AsyncReadExt;
             let mut head = [0u8; 16];
@@ -326,7 +336,11 @@ async fn image(
         .await
         .map_err(ours)?
         .ok_or_else(|| not_found(format!("no photo {uuid}")))?;
-    let drawn = drawn_of(&photo).await.map_err(ours)?.unwrap_or_default();
+    let drawn = match lookup(&photo).await.map_err(ours)? {
+        Ok(drawn) => drawn,
+        Err(why) => return Err(not_found(why)),
+    };
+    let mut failed = Vec::new();
     for at in best_first(&drawn, q.size.long_edge()) {
         // A full view of an unedited photo is its original, before a
         // smaller picture of it.
@@ -337,27 +351,30 @@ async fn image(
                 }
             }
         }
-        if let Some(bytes) = at.bytes().await.map_err(ours)? {
-            let etag = format!("\"{}\"", at.words());
-            let bytes = turned(bytes, at, &uuid);
-            return Ok(picture(bytes, "preview", &etag, &headers));
+        let etag = format!("\"{}\"", at.words());
+        let from = match at {
+            Drawn::Original { .. } => "original",
+            Drawn::Lightroom { .. } | Drawn::ApplePhotos { .. } => "preview",
+        };
+        if is_fresh(&headers, &etag) {
+            return Ok(not_modified(from, &etag));
+        }
+        match at.bytes(q.size.long_edge()).await {
+            Ok(Some(bytes)) => {
+                let bytes = turned(bytes, at, &uuid);
+                return Ok(picture(bytes, from, &etag, &headers));
+            }
+            Ok(None) => failed.push(format!("{at}, is not on disk")),
+            Err(e) => {
+                tracing::warn!(photo = %uuid, picture = %at, "could not read: {e:#}");
+                failed.push(format!("{e:#}"));
+            }
         }
     }
-    let why_no_preview = format!("{} has no preview of it", previews_by(&photo.pictures));
-    match original_file(&photo).await {
-        Some((path, Some(ct))) if ct.starts_with("image/") && pictures::drawable(ct) => {
-            tracing::warn!(photo = %uuid, path = %path.display(), "no preview; serving the original");
-            whole_original(&path, &headers).await
-        }
-        Some((path, ct)) => Err(not_found(format!(
-            "{why_no_preview}, and its original {} is {}, which a browser does not draw",
-            path.display(),
-            ct.unwrap_or("of a type this does not know")
-        ))),
-        None => Err(not_found(format!(
-            "{why_no_preview}, and its original is not on this computer"
-        ))),
-    }
+    Err(not_found(format!(
+        "no picture of it could be read: {}",
+        failed.join("; ")
+    )))
 }
 
 /// An original drawn whole, as a picture.
@@ -393,22 +410,37 @@ fn turned(bytes: Vec<u8>, drawn: &Drawn, uuid: &str) -> Vec<u8> {
     }
 }
 
-/// A picture's bytes, typed by what they are. Not cached as immutable:
-/// an edit in Lightroom changes the picture at the same address.
-fn picture(bytes: Vec<u8>, from: &'static str, etag: &str, headers: &HeaderMap) -> Response {
-    let fresh = headers
+/// Whether the browser already holds the picture named `etag`.
+fn is_fresh(headers: &HeaderMap, etag: &str) -> bool {
+    headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v == etag);
-    let mut builder = Response::builder()
+        .is_some_and(|v| v == etag)
+}
+
+fn picture_headers(from: &'static str, etag: &str) -> axum::http::response::Builder {
+    Response::builder()
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .header(header::CACHE_CONTROL, "private, no-cache")
         .header(header::ETAG, etag)
-        .header(IMAGE_FROM, from);
-    if fresh {
-        builder = builder.status(StatusCode::NOT_MODIFIED);
-        return builder.body(Body::empty()).unwrap_or_default();
+        .header(IMAGE_FROM, from)
+}
+
+/// The browser's copy is current: an original is not drawn again.
+fn not_modified(from: &'static str, etag: &str) -> Response {
+    picture_headers(from, etag)
+        .status(StatusCode::NOT_MODIFIED)
+        .body(Body::empty())
+        .unwrap_or_default()
+}
+
+/// A picture's bytes, typed by what they are. Not cached as immutable:
+/// an edit in Lightroom changes the picture at the same address.
+fn picture(bytes: Vec<u8>, from: &'static str, etag: &str, headers: &HeaderMap) -> Response {
+    if is_fresh(headers, etag) {
+        return not_modified(from, etag);
     }
+    let builder = picture_headers(from, etag);
     let content_type = pictures::sniff(&bytes).unwrap_or("application/octet-stream");
     builder
         .header(header::CONTENT_TYPE, content_type)
@@ -633,6 +665,7 @@ mod tests {
             original: datalib_photo_schema::Original {
                 absolute: Some(library.join("originals/1/1A2B.jpeg").display().to_string()),
                 relative_to_catalog: None,
+                shown: None,
             },
             pictures: Pictures::ApplePhotos {
                 library: Some(library.display().to_string()),

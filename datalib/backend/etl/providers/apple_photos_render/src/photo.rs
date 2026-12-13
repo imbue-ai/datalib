@@ -128,6 +128,7 @@ pub fn doc(asset: &AssetRow, library: &Library, ctx: &Context<'_>) -> PhotoDoc {
         original: Original {
             absolute: ctx.library.map(in_library),
             relative_to_catalog: None,
+            shown: None,
         },
         pictures: Pictures::ApplePhotos {
             library: ctx.library.map(str::to_string),
