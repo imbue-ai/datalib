@@ -405,7 +405,8 @@ def is_lock(name: str) -> bool:
 
 
 def pack_library(root: str, out: str) -> None:
-    """`root` as `<its name>/…`, zipped with no time or owner of its own,
+    """`root` as `<its name>.datalib/…`, the folder Finder opens with the
+    app (datalib/tauri/README.md), zipped with no time or owner of its own,
     so the archive is the same bytes for the same stores; a zip opens on
     every platform. A symbolic link is not packed as a link, since Windows
     Explorer's unzip makes none: a link to a file is packed as a copy of
@@ -418,11 +419,14 @@ def pack_library(root: str, out: str) -> None:
         info.compress_type = zipfile.ZIP_DEFLATED
         return info
 
+    top = os.path.basename(os.path.normpath(root)) + ".datalib"
+    if top.endswith(".datalib.datalib"):
+        raise SystemExit(f"{root}: pack_library adds `.datalib` itself")
     inside = os.path.realpath(root) + os.sep
     with zipfile.ZipFile(out, "w") as zf:
         for dirpath, dirnames, filenames in os.walk(root):
             dirnames.sort()
-            rel = os.path.relpath(dirpath, os.path.dirname(root))
+            rel = os.path.normpath(os.path.join(top, os.path.relpath(dirpath, root)))
             zf.writestr(entry(rel + "/", stat.S_IFDIR | 0o755), b"")
             for name in sorted(filenames):
                 if is_lock(name):
