@@ -243,6 +243,7 @@ fn build_post_chats(
             id: format!("posts:{key}"),
             containers: Vec::new(),
             filed_under: Vec::new(),
+            kind: None,
             chat_uuid: post.uuid.clone(),
             display: thread_title(thread.share.map(|(_, s)| s), &comment_payloads),
             title: None,

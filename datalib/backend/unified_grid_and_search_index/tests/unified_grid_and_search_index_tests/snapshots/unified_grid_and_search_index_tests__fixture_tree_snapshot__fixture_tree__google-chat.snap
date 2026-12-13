@@ -5,7 +5,7 @@ expression: text
 Google Chat "Jean-Luc Picard, William Riker"  00000000-0000-8110-a106-17f2d0b627d2 [document] [place]
   Google Chat Message  0b758153-507b-843e-8983-69b6e61d4284
   Google Chat Message  0b758156-f9fb-8a13-ac16-6865c764ab9d
-Google Chat "Senior Staff"  00000000-0000-82f5-9a07-7e4db469f8e5 [document] [place]
+Google Chat Space "Senior Staff"  00000000-0000-82f5-9a07-7e4db469f8e5 [document] [place]
   Google Chat Message  0b757706-987b-8715-9da8-1af39f634e32
     Google Chat Reaction  0b757706-987b-8475-aa6a-a49b58a8a899
     Google Chat Reaction  0b757706-987b-8920-8716-e2e6511a83c7
