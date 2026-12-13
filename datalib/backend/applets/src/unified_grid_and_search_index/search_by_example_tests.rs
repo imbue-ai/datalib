@@ -79,6 +79,7 @@ fn chat(uuid: &str, display: &str, item: NormalizedChatItem) -> NormalizedChat {
         id: uuid.into(),
         containers: Vec::new(),
         filed_under: Vec::new(),
+        kind: None,
         chat_uuid: uuid.into(),
         display: display.into(),
         title: None,

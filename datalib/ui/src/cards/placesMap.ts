@@ -3,6 +3,7 @@
 // outlines the app carries as GeoJSON, how a count is labelled, and the
 // searches the card opens. The card (PlacesCard.ce.vue) draws and listens.
 
+import type { MapGeoJSONFeature } from "maplibre-gl";
 import { UNIFIED_GRID_AND_SEARCH_INDEX } from "@/api";
 
 export const MAX_LAT = 85.05112878;
@@ -31,15 +32,33 @@ export function cellsTileUrl(origin: string, q: string, detail: number): string 
 }
 
 /// The smallest box holding every point, `[lng, lat]`, taken the short
-/// way round when the points sit on both sides of the antimeridian.
+/// way round when the points sit on both sides of the antimeridian. A
+/// tile draws a cell near ±180° on the copy of the world nearest it, so a
+/// longitude may arrive past ±180.
 export function boundsOf(points: [number, number][]): Box | null {
   if (points.length === 0) return null;
-  const lats = points.map(([, lat]) => lat);
-  const span = (lngs: number[]) => [Math.min(...lngs), Math.max(...lngs)];
-  const plain = span(points.map(([lng]) => lng));
-  const turned = span(points.map(([lng]) => (lng < 0 ? lng + 360 : lng)));
+  const span = (lngs: number[]) => [
+    lngs.reduce((a, b) => Math.min(a, b)),
+    lngs.reduce((a, b) => Math.max(a, b)),
+  ];
+  const lngs = points.map(([lng]) => (lng > 180 ? lng - 360 : lng < -180 ? lng + 360 : lng));
+  const lats = span(points.map(([, lat]) => lat));
+  const plain = span(lngs);
+  const turned = span(lngs.map((lng) => (lng < 0 ? lng + 360 : lng)));
   const [west, east] = turned[1] - turned[0] < plain[1] - plain[0] ? turned : plain;
-  return { west, south: Math.min(...lats), east, north: Math.max(...lats) };
+  return { west, south: lats[0], east, north: lats[1] };
+}
+
+/// Every corner of a cell outline as the `cells` layer gives it, so a fit
+/// holds whole hexagons: a lone coarse cell's centre may be out at sea.
+export function outlineCorners(geometry: MapGeoJSONFeature["geometry"]): [number, number][] {
+  const rings =
+    geometry.type === "Polygon"
+      ? geometry.coordinates
+      : geometry.type === "MultiPolygon"
+        ? geometry.coordinates.flat()
+        : [];
+  return rings.flat().map(([lng, lat]: number[]) => [lng, lat] as [number, number]);
 }
 
 /// The offline basemap as `basemap/natural_earth.json` holds it: each

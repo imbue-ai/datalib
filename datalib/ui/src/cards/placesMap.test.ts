@@ -7,6 +7,7 @@ import {
   decodeState,
   encodeState,
   isDarkColor,
+  outlineCorners,
   outlinesGeoJson,
   shortCount,
   type Outlines,
@@ -37,6 +38,32 @@ describe("places map", () => {
       [-178, -17],
     ])!;
     expect([fiji.west, fiji.east]).toEqual([178, 182]);
+  });
+
+  /// A fit to label points zoomed a lone coarse cell's centre to the
+  /// 13 cap, out at sea; a fit to its outline holds the whole hexagon.
+  it("fits a lone cell to its outline, not its centre", () => {
+    const hexagon = [
+      [-6, 50],
+      [2, 50],
+      [4, 54],
+      [-2, 58],
+      [-8, 55],
+      [-6, 50],
+    ];
+    const b = boundsOf(outlineCorners({ type: "Polygon", coordinates: [hexagon] }))!;
+    expect(b).toEqual({ west: -8, south: 50, east: 4, north: 58 });
+    expect(outlineCorners({ type: "Point", coordinates: [0, 0] })).toEqual([]);
+  });
+
+  /// A tile draws a cell near the antimeridian on its nearest world copy.
+  it("reads a longitude past 180 as its place on the globe", () => {
+    const b = boundsOf([
+      [179, -18],
+      [181, -17],
+      [-181, -16],
+    ])!;
+    expect([b.west, b.east]).toEqual([179, 181]);
   });
 
   it("writes a box as GeoJSON orders it", () => {

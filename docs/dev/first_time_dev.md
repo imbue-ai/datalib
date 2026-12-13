@@ -295,13 +295,14 @@ for a hand-run binary, stage it once and point at it:
 ```sh
 scripts/stage_runtime.sh ~/.cache/datalib/staged-runtime
 export DATALIB_RUNTIME_DIR=~/.cache/datalib/staged-runtime
+export DATALIB_CHILD_ENV=DATALIB_RUNTIME_DIR
 ```
 
-Without a tree the spawn fails with a message naming the fixes. One of
-them, `DATALIB_ALLOW_NPX=1`, runs the tool through `npx -y` from the
-live registry instead — a dev-only escape hatch that warns once per
-process per package, because the transitive packages are unpinned and
-their install scripts run.
+The second line hands the variable on to each step: the runner gives a
+step only the variables it lists, and this one only where
+`DATALIB_CHILD_ENV` names it. Without a tree the spawn fails with a
+message naming the fixes; there is no fallback to `npx` or to a
+`latchkey` on the host.
 
 ### Search index (default-on, incremental)
 

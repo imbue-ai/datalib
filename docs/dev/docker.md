@@ -27,7 +27,10 @@ security model the walkthrough's bind-mount rules rest on.
   for itself (the runtime, the embedding model, a package) is fetched at run
   time: a missing piece is a failed step naming it
   ([`runtime_fetch.md`](runtime_fetch.md) § "When anything may be
-  fetched");
+  fetched"). The image also sets `DATALIB_CHILD_ENV=DATALIB_NO_FETCH`,
+  since a step or an applet is handed a variable of Datalib's own only
+  where that names it, so a `-e DATALIB_CHILD_ENV=…` of your own keeps
+  `DATALIB_NO_FETCH` in its list;
 - the embedding model (about 310 MB) and its image projector (about
   555 MB), put in `/root/.cache/datalib/models` by `datalib-step
   pull-models` at build time from their pinned HuggingFace revision and

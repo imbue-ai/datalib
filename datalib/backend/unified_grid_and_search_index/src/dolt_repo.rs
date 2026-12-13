@@ -1481,9 +1481,9 @@ impl IndexRepo for DoltRepo {
             ranges,
             among.as_deref(),
         );
-        // Audited: a literal table and index name, integers computed from
-        // H3 cells, `build_where`'s static column names; every value is
-        // bound.
+        // Audited: a literal table and index name, the parent bits computed
+        // from the resolution, `build_where`'s static column names; every
+        // value, the ranges among them, is bound.
         let mut query = Sql::dynamic(
             sql_id!("unified_grid_and_search_index.count_rows_by_cell"),
             sql,

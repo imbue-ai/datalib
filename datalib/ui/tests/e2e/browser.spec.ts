@@ -41,6 +41,9 @@ async function openBridge(page: Page) {
   await treeRow(page, "slack").click();
   await treeRow(page, "Slack Workspace").click();
   await treeRow(page, "bridge").click();
+  // slack's own list is a place's too, and holds the same result: wait for
+  // bridge by name.
+  await expect(page.locator(".br-crumbs .is-here")).toHaveText("bridge");
   await expect(listColumn(page).locator('[data-card-source^="nodeView("]')).toHaveCount(1);
   await expect(results(page).filter({ hasText: "Shields up." })).toHaveCount(1);
 }
@@ -143,8 +146,15 @@ test("☆ links what the tab shows in Home's Favorites, and ★ takes it away", 
   // Data closed, so Home is in the tree's view.
   await rowAt(1, "Data").click();
   await expect(rowAt(1, "Data")).toHaveAttribute("aria-expanded", "false");
+  // Home holds nothing until the tree reads it again after ☆ made the
+  // folder; only then does a click open it.
+  await expect(rowAt(1, "Home")).toHaveAttribute("aria-expanded", "false");
   await rowAt(1, "Home").click();
-  await rowAt(2, "Favorites").click();
+  // The tree keeps Favorites open from an earlier test on this library,
+  // and a click on an open folder closes it.
+  const favorites = rowAt(2, "Favorites");
+  await expect(favorites).toHaveAttribute("aria-expanded", /true|false/);
+  if ((await favorites.getAttribute("aria-expanded")) === "false") await favorites.click();
   const link = rowAt(3, "bridge");
   await expect(link).toBeVisible();
 

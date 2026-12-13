@@ -11,7 +11,8 @@ This doc is the contract from the command's side. The runner's side
 (when a step is stale, retries, what a dropped config entry costs) is
 [the runner's README](../../datalib/backend/dag/README.md). A step
 written in Rust can take this side of it as a crate,
-[`datalib_step_protocol`](../../datalib/backend/step_protocol/README.md):
+[`datalib_step_protocol`](../../datalib/backend/step_protocol/README.md),
+from git in a project of its own:
 it reads what the runner hands a step and prints every line below. This
 doc describes protocol version 1, the `step_protocol` a package's
 manifest declares.
@@ -562,7 +563,8 @@ A step that does not watch it carries on with its store open and nobody
 recording how the invocation ended.
 
 `DATALIB_PARENT_PIPE` holds the descriptor's number; read it rather
-than hard-coding 3. In Rust it is one call at startup:
+than hard-coding 3. In Rust it is one call at startup, with
+`datalib_parent_watch` taken from git as `datalib_step_protocol` is:
 
 ```rust
 datalib_parent_watch::exit_with_parent(|| { /* stop; see below */ })?;
@@ -751,8 +753,9 @@ The line names a pin, never a URL or a path:
 3. **The file goes at `<models folder>/<repo>/<revision>/<file>`.** The
    models folder is `$DATALIB_MODELS_DIR` when that is set, else
    `models/` in Datalib's cache folder: `$XDG_CACHE_HOME/datalib/models`,
-   or `~/.cache/datalib/models`. Your step is handed the same three
-   variables the runner has, so it finds the file at the same path.
+   or `~/.cache/datalib/models`. The runner sets `DATALIB_MODELS_DIR` on
+   every step it starts to the folder it chose, so your step finds the
+   file there.
 
 Before each run, the runner checks that each file is there with its
 sha256, hashing it again only when its size or modification time has

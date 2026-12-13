@@ -6,7 +6,9 @@ use datalib_schema::kinds::{Kind, NodeKey};
 /// One of Google's products the export has a folder for: Gemini, YouTube.
 pub const GOOGLE_PRODUCT: Kind = Kind::new("Google Product").found_by(NodeKey::Project);
 
-pub use datalib_etl_chat_common::kinds::{GOOGLE_CHAT, GOOGLE_CHAT_MESSAGE, GOOGLE_CHAT_REACTION};
+pub use datalib_etl_chat_common::kinds::{
+    GOOGLE_CHAT, GOOGLE_CHAT_MESSAGE, GOOGLE_CHAT_REACTION, GOOGLE_CHAT_SPACE,
+};
 pub const GOOGLE_CHAT_MESSAGE_VERSION: Kind = Kind::new("Google Chat Message Version");
 pub const GOOGLE_VOICE_CONVERSATION: Kind = Kind::new("Google Voice Conversation");
 pub const GOOGLE_VOICE_MESSAGE: Kind = Kind::new("Google Voice Message");

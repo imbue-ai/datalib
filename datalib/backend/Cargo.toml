@@ -6,7 +6,9 @@
 # advisory gate) and `cargo about` (the release's notices).
 #
 # The first-party crates have no Cargo.toml; their BUILD.bazel is the
-# whole truth about what they link. To use a new crate, add it here and
+# whole truth about what they link. The two a step outside the repo takes
+# from git, step_protocol/ and parent_watch/, have one for cargo alone,
+# held to their BUILD.bazel by `//:lint_repo` check 28. To use a new crate, add it here and
 # to the BUILD.bazel deps that take it, then run tools/repin_cargo.sh.
 # `//:lint_repo` refuses an entry here that no BUILD.bazel names.
 #

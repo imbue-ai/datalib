@@ -13,7 +13,7 @@ bring your own data, beside the binaries on the
   her letters, chats, photographs, walks, calendar and Drive from
   September 1811 to January 1813, with Jane Austen's novel itself, which
   read in date order tell the novel from her side. It unzips to one
-  folder, `Pride and Prejudice`, which you open the same way. Search by
+  folder, `Pride and Prejudice.datalib`, which you open the same way. Search by
   meaning is already filled in for its text and its pictures. How it is
   made, and what each source holds: `examples/pride_and_prejudice/README.md`
   in Datalib's repository.

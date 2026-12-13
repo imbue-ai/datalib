@@ -27,6 +27,7 @@ export type PageEventName =
   | "card_rename"
   | "error"
   | "toast"
+  | "places_fit"
   | WaitName;
 
 export type PageEventLevel = "info" | "warn" | "error";
