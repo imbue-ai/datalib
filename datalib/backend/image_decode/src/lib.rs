@@ -10,6 +10,7 @@
 //! on macOS only, by the same ImageIO, which reads every camera's raw
 //! files too.
 
+#[cfg(any(target_os = "macos", test))]
 mod develop;
 #[cfg(target_os = "macos")]
 mod image_io;
