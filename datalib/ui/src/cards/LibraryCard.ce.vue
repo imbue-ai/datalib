@@ -33,6 +33,7 @@ import {
   type MenuItem,
 } from "./chipActions";
 import { entityFromUri } from "./chipLinks";
+import { people } from "./contacts";
 import { entities, entityCell } from "./entities";
 import { nodeCell } from "./nodeChip";
 import {
@@ -138,7 +139,7 @@ function openNode(opts: Shown) {
 /// what `entities` says of it, a place's from its own row.
 function chipEl(c: TreeChip | null): HTMLElement | null {
   if (!c) return null;
-  if (c.kind === "node") return nodeCell(c.id, c.name, c.nodeKind, c.doc);
+  if (c.kind === "node") return nodeCell(c.id, c.name, c.nodeKind, c.doc, c.people);
   const view = entities.lookup(c.uri);
   if (c.kind === "group") return entityCell(c.uri, c.shown, view, c.mark);
   // Under its group, a step is called what the Sources table calls it,
@@ -423,6 +424,9 @@ function pick(how: keyof typeof TREE_PICKS, node: TreeNode, chip: HTMLElement | 
 }
 
 const stopEntities = entities.subscribe(() => tree?.redraw());
+// A conversation's chip is titled by its people, as the contacts app
+// calls them now.
+const stopPeople = people.subscribe(() => tree?.redraw());
 
 /// A chip is a link only to be copied: a click on one selects its row.
 function holdLink(ev: Event) {
@@ -526,6 +530,7 @@ onBeforeUnmount(() => {
   clearTimeout(selecting);
   stopReveal();
   stopEntities();
+  stopPeople();
   stopLive?.();
   asking.value?.resolve(null);
 });

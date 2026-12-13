@@ -7,6 +7,8 @@
 use datalib_sql::{sql, Sql};
 use serde::Serialize;
 
+use crate::search::SubjectPerson;
+
 /// Where a place sorts in its level. Also a cursor: the last place of a
 /// page, never a count, so one that arrives later moves no page.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -47,6 +49,10 @@ pub struct Place {
     pub document_uuid: Option<String>,
     /// Whether places lie below it.
     pub places_below: bool,
+    /// Who it is named after, when it is a conversation named by its
+    /// people, the most active first.
+    #[sqlx(skip)]
+    pub named_after: Vec<SubjectPerson>,
 }
 
 impl Place {
@@ -110,6 +116,9 @@ pub struct Node {
     pub document_uuid: Option<String>,
     /// Whether places lie below it.
     pub places_below: bool,
+    /// Who it is named after, as on [`Place`].
+    #[sqlx(skip)]
+    pub named_after: Vec<SubjectPerson>,
 }
 
 impl Node {

@@ -278,8 +278,7 @@ fn json_array(values: &[String]) -> Result<String, RepoError> {
 }
 
 /// A conversation's own row, where the conversation is named by its
-/// people, gets them, read from its `subject` terms, with the name it
-/// knows each handle by and how much they wrote, the most active first.
+/// people, gets them ([`named_after`]).
 async fn add_subject_people<'r>(
     at: &mut At,
     rows: impl Iterator<Item = &'r mut SearchRow>,
@@ -289,11 +288,29 @@ async fn add_subject_people<'r>(
     for row in rows.filter(|r| r.contact.is_none() && r.is_document) {
         by_doc.entry(row.uuid.clone()).or_default().push(row);
     }
-    if by_doc.is_empty() {
-        return Ok(());
+    let docs: Vec<&str> = by_doc.keys().map(String::as_str).collect();
+    for (doc, named) in named_after(at, &docs).await? {
+        for row in by_doc.get_mut(&doc).into_iter().flatten() {
+            row.subject_people = named.clone();
+        }
     }
-    let docs: Vec<&String> = by_doc.keys().collect();
-    let wanted = serde_json::to_string(&docs)
+    Ok(())
+}
+
+/// Who each of `docs` is named after, where it is a conversation named by
+/// its people: read from its own row's `subject` terms, with the name it
+/// knows each handle by and how much they wrote, the most active first.
+/// A document named by nothing has no entry.
+async fn named_after(
+    at: &mut At,
+    docs: &[&str],
+) -> Result<std::collections::HashMap<String, Vec<crate::search::SubjectPerson>>, RepoError> {
+    let mut people: std::collections::HashMap<String, Vec<crate::search::SubjectPerson>> =
+        std::collections::HashMap::new();
+    if docs.is_empty() {
+        return Ok(people);
+    }
+    let wanted = serde_json::to_string(docs)
         .map_err(|e| RepoError::Internal(format!("encode documents: {e}")))?;
     let found: Vec<(String, String, Option<String>, Option<i64>)> = match sql!(
         "unified_grid_and_search_index.list_subject_people",
@@ -319,8 +336,6 @@ async fn add_subject_people<'r>(
         Ok(found) => found,
         Err(e) => return Err(RepoError::Internal(format!("read subject people: {e}"))),
     };
-    let mut people: std::collections::HashMap<String, Vec<crate::search::SubjectPerson>> =
-        std::collections::HashMap::new();
     for (doc, value, name, items) in found {
         people
             .entry(doc)
@@ -331,13 +346,10 @@ async fn add_subject_people<'r>(
                 items: items.unwrap_or(0),
             });
     }
-    for (doc, mut named) in people {
+    for named in people.values_mut() {
         named.sort_by(|a, b| b.items.cmp(&a.items).then_with(|| a.value.cmp(&b.value)));
-        for row in by_doc.get_mut(&doc).into_iter().flatten() {
-            row.subject_people = named.clone();
-        }
     }
-    Ok(())
+    Ok(people)
 }
 
 /// A card's own row, the row of a document `contact_records` holds a
@@ -1130,24 +1142,41 @@ impl IndexRepo for DoltRepo {
         .bind((limit + 1) as i64)
         .fetch_all(&mut *at.tx)
         .await;
-        match read {
-            Ok(read) => Ok(places::page(read, limit, at.commit)),
-            Err(e) => Err(RepoError::Internal(format!(
-                "list the places in {parent:?}: {e}"
-            ))),
+        let mut read =
+            read.map_err(|e| RepoError::Internal(format!("list the places in {parent:?}: {e}")))?;
+        let docs: Vec<&str> = read
+            .iter()
+            .filter_map(|p| p.document_uuid.as_deref())
+            .collect();
+        let mut named = named_after(&mut at, &docs).await?;
+        for place in &mut read {
+            if let Some(doc) = &place.document_uuid {
+                place.named_after = named.remove(doc).unwrap_or_default();
+            }
         }
+        Ok(places::page(read, limit, at.commit))
     }
 
     async fn node(&self, uuid: &str) -> Result<Option<places::Node>, RepoError> {
         let Some(mut at) = self.pinned().await? else {
             return Ok(None);
         };
-        places::NODE_SQL
+        let node: Option<places::Node> = places::NODE_SQL
             .query_as()
             .bind(uuid)
             .fetch_optional(&mut *at.tx)
             .await
-            .map_err(|e| RepoError::Internal(format!("read the node {uuid}: {e}")))
+            .map_err(|e| RepoError::Internal(format!("read the node {uuid}: {e}")))?;
+        let Some(mut node) = node else {
+            return Ok(None);
+        };
+        if let Some(doc) = node.document_uuid.clone() {
+            node.named_after = named_after(&mut at, &[&doc])
+                .await?
+                .remove(&doc)
+                .unwrap_or_default();
+        }
+        Ok(Some(node))
     }
 
     async fn ancestors(&self, uuid: &str) -> Result<Vec<places::Ancestor>, RepoError> {

@@ -353,6 +353,7 @@ async fn a_level_holds_only_places() {
             preview: Some(String::new()),
             document_uuid: None,
             places_below: true,
+            named_after: Vec::new(),
         }]
     );
     assert_eq!(
@@ -416,6 +417,7 @@ async fn a_node_is_read_by_its_uuid() {
             preview: Some(String::new()),
             document_uuid: None,
             places_below: false,
+            named_after: Vec::new(),
         })
     );
     let thread = repo

@@ -120,6 +120,7 @@ describe("treeChip", () => {
       name: "#bridge",
       nodeKind: "Slack Channel",
       doc: null,
+      people: [],
     });
     for (const text of [manage, home, contacts, label, folder]) {
       expect(treeChip(text), text.label).toBeNull();
