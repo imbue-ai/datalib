@@ -1348,6 +1348,38 @@ async fn a_cell_finds_the_rows_located_in_it() {
         .await
         .unwrap();
     assert_eq!(counts, vec![(datalib_h3::stored(region), 2)]);
+
+    // A tile at a fine resolution can need more ranges than SQLite joins
+    // `SELECT`s by `UNION ALL` (500): they are bound as one value, and each
+    // is still a walk of the index, never a scan of the table.
+    let many: Vec<_> = (0..600i64)
+        .map(|k| k * 10..=k * 10 + 1)
+        .chain(near_bay.iter().cloned())
+        .collect();
+    let counts = repo
+        .cell_counts(&parse_query(""), Resolution::Two, Some(&many), None)
+        .await
+        .unwrap();
+    assert_eq!(counts, vec![(datalib_h3::stored(region), 2)]);
+    let (sql, params) = datalib_unified_grid_and_search_index::db::cell_counts_sql(
+        "datalib_nodes",
+        &parse_query("is:document"),
+        datalib_h3::parent_bits(Resolution::Two),
+        Some(&many),
+        None,
+    );
+    let plan = explain(&writer, &sql, &params).await;
+    assert!(
+        plan.iter()
+            .any(|d| d.starts_with("SEARCH datalib_nodes USING")
+                && d.contains("INDEX nodes_by_h3 (h3>? AND h3<?)")),
+        "{plan:?}"
+    );
+    assert!(
+        plan.iter().all(|d| !d.starts_with("SCAN datalib_nodes")),
+        "{plan:?}"
+    );
+
     let counts = repo
         .cell_counts(
             &parse_query(&format!("place:{cell}")),

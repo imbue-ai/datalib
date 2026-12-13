@@ -1,9 +1,10 @@
-//! H3 cells drawn into web map tiles: which cells touch a z/x/y tile, the
-//! resolution a zoom level draws at, and the cells with their counts as a
+//! H3 cells drawn into web map tiles: where to count a z/x/y tile's cells,
+//! the resolution a zoom level draws at, and the cells with their counts as a
 //! Mapbox Vector Tile (README.md).
 
 use std::collections::HashMap;
 use std::f64::consts::PI;
+use std::ops::RangeInclusive;
 
 use datalib_h3::{CellIndex, LatLng, LatLngBox, Resolution};
 use prost::Message;
@@ -27,9 +28,13 @@ pub const LABELS_LAYER: &str = "labels";
 /// A map shows a tile 512 pixels across at its own zoom.
 const TILE_PX: f64 = 512.0;
 const EQUATOR_KM: f64 = 40_075.016_686;
-/// About the area, in screen pixels, of a cell at the resolution a zoom
-/// picks: some 300 cells on a 1200×800 map at the equator.
-const CELL_PX2: f64 = 3000.0;
+/// About the area, in screen pixels, of the cells a tile is covered with
+/// to find what to count: some 300 on a 1200×800 map at the equator, few
+/// enough that covering a tile is quick.
+const COVER_PX2: f64 = 3000.0;
+/// How many resolutions finer than the cover a zoom draws: each is a
+/// seventh of the area, so cells about 60 pixels in area at the equator.
+const DRAWN_FINER: i16 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TileId {
@@ -90,27 +95,35 @@ impl TileId {
     }
 }
 
-/// The resolution tiles at zoom `z` are drawn at, moved `detail`
-/// resolutions finer (or coarser): the one whose average cell is nearest
-/// [`CELL_PX2`] on screen. A tile's resolution depends on its zoom alone,
-/// so the cells on both sides of a tile's edge are the same cells.
-pub fn resolution_for_zoom(z: u8, detail: i8) -> Resolution {
+/// The resolution whose average cell is nearest [`COVER_PX2`] on screen at
+/// zoom `z`.
+fn cover_resolution(z: u8) -> Resolution {
     let km_per_px = EQUATOR_KM / (TILE_PX * 2f64.powi(i32::from(z)));
-    let want = (CELL_PX2 * km_per_px * km_per_px).ln();
-    let picked = (0..=15u8)
+    let want = (COVER_PX2 * km_per_px * km_per_px).ln();
+    (0..=15u8)
         .filter_map(|r| Resolution::try_from(r).ok())
         .min_by(|a, b| {
             let off = |r: &Resolution| (r.area_km2().ln() - want).abs();
             off(a).total_cmp(&off(b))
         })
-        .map_or(0, u8::from);
-    let r = (i16::from(picked) + i16::from(detail)).clamp(0, 15) as u8;
-    Resolution::try_from(r).expect("clamped to H3's resolutions")
+        .unwrap_or(Resolution::Zero)
 }
 
-/// Every cell at `resolution` whose outline reaches into the tile, and some
-/// just outside it; `None` when the tile holds too many to list.
-pub fn cells_touching(tile: TileId, resolution: Resolution) -> Option<Vec<CellIndex>> {
+/// The resolution tiles at zoom `z` are drawn at: [`DRAWN_FINER`] finer
+/// than the cover, moved `detail` resolutions finer (or coarser). A tile's
+/// resolution depends on its zoom alone, so the cells on both sides of a
+/// tile's edge are the same cells.
+pub fn resolution_for_zoom(z: u8, detail: i8) -> Resolution {
+    let r = i16::from(u8::from(cover_resolution(z))) + DRAWN_FINER + i16::from(detail);
+    Resolution::try_from(r.clamp(0, 15) as u8).expect("clamped to H3's resolutions")
+}
+
+/// The ranges of stored cells (`datalib_h3::finest_range`) that hold every
+/// cell at `resolution` whose outline reaches into the tile, and some just
+/// outside it; `None` when the tile holds too many cells to list. The tile
+/// is covered at the coarser of `resolution` and [`cover_resolution`], so a
+/// fine resolution costs no more to cover than the zoom's own.
+pub fn ranges_touching(tile: TileId, resolution: Resolution) -> Option<Vec<RangeInclusive<i64>>> {
     let b = tile.bounds();
     let top_row = tile.y == 0;
     let bottom_row = tile.y + 1 == 1 << tile.z;
@@ -119,7 +132,9 @@ pub fn cells_touching(tile: TileId, resolution: Resolution) -> Option<Vec<CellIn
         south: if bottom_row { -90.0 } else { b.south },
         ..b
     };
-    datalib_h3::cover(&reach, resolution)
+    let covered_at = resolution.min(cover_resolution(tile.z));
+    let cells = datalib_h3::cover(&reach, covered_at)?;
+    Some(datalib_h3::merged_ranges(&cells))
 }
 
 /// The tile as a Mapbox Vector Tile: [`CELLS_LAYER`] holds each cell's
@@ -317,9 +332,10 @@ mod tests {
 
     #[test]
     fn the_resolution_grows_with_the_zoom_from_the_coarsest_to_the_finest() {
-        assert_eq!(resolution_for_zoom(0, 0), Resolution::Zero);
+        assert_eq!(resolution_for_zoom(0, -2), Resolution::Zero);
+        assert_eq!(resolution_for_zoom(0, 0), Resolution::Two);
         assert_eq!(resolution_for_zoom(MAX_ZOOM, 0), Resolution::Fifteen);
-        let mut last = Resolution::Zero;
+        let mut last = Resolution::Two;
         for z in 0..=MAX_ZOOM {
             let r = resolution_for_zoom(z, 0);
             assert!(r >= last, "zoom {z}");
@@ -335,18 +351,22 @@ mod tests {
         );
     }
 
-    /// Every cell a point in the tile or on its edge falls in is listed, so
-    /// no cell that reaches into the tile goes undrawn.
+    /// Every cell a point in the tile or on its edge falls in is inside the
+    /// ranges counted, at every detail the map offers, so no cell that
+    /// reaches into the tile goes undrawn or is counted in part.
     #[test]
-    fn the_cells_touching_a_tile_include_every_cell_inside_it() {
-        for tile in [
+    fn the_ranges_touching_a_tile_hold_every_cell_inside_it() {
+        for (tile, detail) in [
             TileId::new(11, 327, 791).unwrap(),
             TileId::new(4, 0, 5).unwrap(),
             TileId::new(4, 15, 0).unwrap(),
             TileId::new(0, 0, 0).unwrap(),
-        ] {
-            let r = resolution_for_zoom(tile.z, 0);
-            let cells = cells_touching(tile, r).unwrap();
+        ]
+        .into_iter()
+        .flat_map(|t| (-3..=3).map(move |d| (t, d)))
+        {
+            let r = resolution_for_zoom(tile.z, detail);
+            let ranges = ranges_touching(tile, r).unwrap();
             let b = tile.bounds();
             for i in 0..=20 {
                 for j in 0..=20 {
@@ -354,7 +374,13 @@ mod tests {
                     let lng = b.west + (b.east - b.west) * f64::from(j) / 20.0;
                     let lng = if lng >= 180.0 { lng - 360.0 } else { lng };
                     let c = cell_at(lat, lng, r);
-                    assert!(cells.contains(&c), "{tile:?} misses {c} at {lat},{lng}");
+                    let held = datalib_h3::finest_range(c);
+                    assert!(
+                        ranges
+                            .iter()
+                            .any(|r| r.start() <= held.start() && held.end() <= r.end()),
+                        "{tile:?} at detail {detail} misses {c} at {lat},{lng}"
+                    );
                 }
             }
         }
