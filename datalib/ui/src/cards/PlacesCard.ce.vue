@@ -9,6 +9,7 @@ import type { Map as MapLibre, MapLayerMouseEvent } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { subscribeLive } from "@/live";
+import { track } from "@/telemetry";
 import { basemapOn, loadBasemap, loadOutlinesGeoJson, setBasemap } from "./basemap";
 import { useApi } from "./cardApi";
 import { searchSource } from "./cardSources";
@@ -20,6 +21,7 @@ import {
   decodeState,
   encodeState,
   isDarkColor,
+  outlineCorners,
   placeTerm,
   shortCount,
   withTerm,
@@ -153,11 +155,8 @@ function refit() {
 /// finer cells of the new view arrive, a few times.
 function fitToData() {
   if (!map || !autoFit || fitsLeft <= 0) return;
-  const points = map
-    .querySourceFeatures("cells", { sourceLayer: "labels" })
-    .map((f) => (f.geometry.type === "Point" ? (f.geometry.coordinates as [number, number]) : null))
-    .filter((p): p is [number, number] => p !== null);
-  const b = boundsOf(points);
+  const features = map.querySourceFeatures("cells", { sourceLayer: "cells" });
+  const b = boundsOf(features.flatMap((f) => outlineCorners(f.geometry)));
   if (!b) return;
   fitsLeft--;
   const before = map.getZoom();
@@ -168,7 +167,16 @@ function fitToData() {
     ],
     { padding: 48, maxZoom: 13, duration: 0 },
   );
-  if (Math.abs(map.getZoom() - before) < 0.25) fitsLeft = 0;
+  const after = map.getZoom();
+  if (Math.abs(after - before) < 0.25) fitsLeft = 0;
+  track("places_fit", {
+    q: applied.value,
+    cells: new Set(features.map((f) => String(f.properties.cell))).size,
+    bounds: b,
+    zoom_before: before,
+    zoom_after: after,
+    fits_left: fitsLeft,
+  });
 }
 
 /// Where it opens (here, a new tab, beside) is the click's (`openHow.ts`);
