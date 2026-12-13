@@ -2,7 +2,8 @@
 //! uuid of its grid row. Details are the `NormalizedPhoto` its render
 //! stored in the grid index (`source_photos`); pictures are the source's
 //! own previews, looked up when asked, else its original drawn turned and
-//! cropped as the source shows it, and the answer says which. It never
+//! cropped as the source shows it (where originals are not drawn, the
+//! original file whole), and the answer says which. It never
 //! reads a source's raw store. Which pictures a photo has, and where:
 //! `datalib_photo_pictures`.
 
@@ -21,7 +22,9 @@ use axum::{
     routing::get,
     Router,
 };
-use datalib_photo_pictures::{best_first, original_candidates, Drawn, Found, Lookup};
+use datalib_photo_pictures::{
+    best_first, original_candidates, Drawn, Found, Lookup, DRAWS_ORIGINALS,
+};
 use datalib_photo_schema::{NormalizedPhoto, Pictures};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -338,7 +341,12 @@ async fn image(
         .ok_or_else(|| not_found(format!("no photo {uuid}")))?;
     let drawn = match lookup(&photo).await.map_err(ours)? {
         Ok(drawn) => drawn,
-        Err(why) => return Err(not_found(why)),
+        Err(why) => {
+            return match whole_where_not_drawn(&photo, &headers).await? {
+                Some(whole) => Ok(whole),
+                None => Err(not_found(why)),
+            }
+        }
     };
     let mut failed = Vec::new();
     for at in best_first(&drawn, q.size.long_edge()) {
@@ -371,10 +379,30 @@ async fn image(
             }
         }
     }
+    if let Some(whole) = whole_where_not_drawn(&photo, &headers).await? {
+        return Ok(whole);
+    }
     Err(not_found(format!(
         "no picture of it could be read: {}",
         failed.join("; ")
     )))
+}
+
+/// On a computer that does not draw originals, a photo with no picture
+/// to serve is its original whole, when a browser draws its type.
+async fn whole_where_not_drawn(
+    photo: &NormalizedPhoto,
+    headers: &HeaderMap,
+) -> Result<Option<Response>, ApiError> {
+    if DRAWS_ORIGINALS {
+        return Ok(None);
+    }
+    match original_file(photo).await {
+        Some((path, Some(ct))) if ct.starts_with("image/") && pictures::drawable(ct) => {
+            whole_original(&path, headers).await.map(Some)
+        }
+        _ => Ok(None),
+    }
 }
 
 /// An original drawn whole, as a picture.

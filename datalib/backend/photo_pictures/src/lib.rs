@@ -7,6 +7,7 @@
 
 mod disk;
 
+pub use datalib_image_decode::DRAWS_ORIGINALS;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
