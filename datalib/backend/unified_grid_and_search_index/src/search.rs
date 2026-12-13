@@ -7,7 +7,7 @@ use serde::Serialize;
 /// Someone a conversation is named after: their handle, else the name
 /// shown; the name this conversation knows a handle by; and how many of
 /// its messages they wrote.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SubjectPerson {
     pub value: String,
     pub name: Option<String>,

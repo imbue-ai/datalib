@@ -1,7 +1,7 @@
 // The Library tree.s decisions, apart from what draws them: what a level
 // of the tree holds, how it is ordered, what a node opens and what its card
 // searches (cards/LibraryCard.ce.vue, cards/libs/nodeView.ts).
-import type { LibraryChild } from "@/api";
+import type { LibraryChild, NamedPerson } from "@/api";
 import { filterToken } from "@/grid/query";
 import {
   isConfigId,
@@ -84,6 +84,9 @@ export type TreeNode = {
   /// A label a person made, which the Annotations applet places under its
   /// node: the label's uuid.
   annotationLabel?: string;
+  /// Who a conversation with no name of its own is named after: its chip
+  /// is titled by what each is called now.
+  people?: NamedPerson[];
 };
 
 /// The contacts applet's node.
@@ -112,6 +115,7 @@ export function treeNode(c: LibraryChild, parent: TreeNode | null = null): TreeN
     ...(c.gone ? { gone: true } : {}),
     ...(viaLink ? { viaLink: true as const } : {}),
     ...(c.annotation_label ? { annotationLabel: parseNode(c.name) ?? "" } : {}),
+    ...(c.people?.length ? { people: c.people } : {}),
   };
 }
 
@@ -229,7 +233,14 @@ const MANAGE_PANES: Record<string, string> = {
 /// contact label, a folder of Home, a link to what is gone.
 export type TreeChip =
   | { kind: "group" | "step"; uri: string; shown: string; mark: string | null }
-  | { kind: "node"; id: string; name: string; nodeKind: string; doc: string | null };
+  | {
+      kind: "node";
+      id: string;
+      name: string;
+      nodeKind: string;
+      doc: string | null;
+      people: NamedPerson[];
+    };
 
 export function treeChip(node: TreeNode): TreeChip | null {
   if (node.gone) return null;
@@ -245,7 +256,14 @@ export function treeChip(node: TreeNode): TreeChip | null {
     return node.target ? chipOfName(node.target, node.label, null, "", node.doc ?? null) : null;
   }
   if (node.annotationLabel !== undefined) return null;
-  return chipOfName(node.name, node.label, node.mark ?? null, node.kind ?? "", node.doc ?? null);
+  return chipOfName(
+    node.name,
+    node.label,
+    node.mark ?? null,
+    node.kind ?? "",
+    node.doc ?? null,
+    node.people ?? [],
+  );
 }
 
 /// The chip a name is drawn as, for a node or a link to one.
@@ -255,11 +273,12 @@ function chipOfName(
   mark: string | null,
   nodeKind: string,
   doc: string | null,
+  people: NamedPerson[] = [],
 ): TreeChip | null {
   if (parseGroup(name) !== null) return { kind: "group", uri: name, shown, mark };
   if (parseStep(name) !== null) return { kind: "step", uri: name, shown, mark: null };
   const node = parseNode(name);
-  if (node && !isArea(name)) return { kind: "node", id: node, name: shown, nodeKind, doc };
+  if (node && !isArea(name)) return { kind: "node", id: node, name: shown, nodeKind, doc, people };
   return null;
 }
 
