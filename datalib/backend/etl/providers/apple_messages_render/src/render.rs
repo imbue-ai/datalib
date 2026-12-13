@@ -825,6 +825,7 @@ impl ChatBuild {
             inputs: self.inputs.declared(),
             containers: Vec::new(),
             filed_under: Vec::new(),
+            kind: None,
             chat_uuid,
             external_id: Some(self.guid.clone()),
             id: self.guid,

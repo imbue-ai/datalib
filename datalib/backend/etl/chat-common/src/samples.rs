@@ -118,6 +118,7 @@ fn chat(id: &str, display: &str, items: Vec<NormalizedChatItem>) -> NormalizedCh
         id: id.to_string(),
         containers: Vec::new(),
         filed_under: Vec::new(),
+        kind: None,
         chat_uuid: id.to_string(),
         display: display.to_string(),
         title: Some(display.to_string()),

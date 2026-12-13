@@ -14,9 +14,13 @@ message. A message that changes renders its whole space again.
 
 A space with no name is named after its members, or where it lists none
 (a direct message with a deleted account refuses to), after whoever
-wrote in it. Every space is a document of the kind `Google Chat`, and
-links to where it opens on the web (`chat.google.com/room/…` or
-`/dm/…`). Takeout's copy of Google Chat renders to the same kinds.
+wrote in it. A named space is a document of the kind `Google Chat Space`,
+which `channel:` finds by its name (`channel:"Senior Staff"`), as it
+finds a Slack or Discord channel; a group chat or a direct message is one
+of the kind `Google Chat`, which `channel:` does not find. Every space links to where
+it opens on the web (`chat.google.com/room/…` or `/dm/…`). Takeout's
+copy of Google Chat renders to the same kinds: a space whose
+`group_info.json` names it is a `Google Chat Space`.
 
 ## A message's text
 

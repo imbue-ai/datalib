@@ -19,7 +19,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from library_builder import pack_library
 
-TOP = "star_trek_tng_demo_library.datalib"
+TOP = "star_trek_tng_demo_library"
 
 # Where the library's config says its inputs are, as the fixture build
 # leaves it (`run_sync_pipeline.py`'s INPUTS).

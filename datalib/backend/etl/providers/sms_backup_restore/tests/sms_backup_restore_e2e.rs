@@ -958,7 +958,7 @@ fn a_backup_that_will_not_open_holds_deletions_back() -> Result<()> {
         let keys: Vec<String> = problems(&db).await?.into_iter().map(|(k, _)| k).collect();
         assert_eq!(
             keys,
-            ["listing:removed_records", "files:calls-2369041512000.xml"]
+            ["files:calls-2369041512000.xml", "listing:removed_records"]
         );
 
         let caught_up = fetch_dir(&db, &input, &cache).await?;

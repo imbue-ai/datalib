@@ -739,6 +739,7 @@ fn build_chat(
         id: render_unit_key(account_id, &render_unit.thread_id),
         containers: vec![account],
         filed_under,
+        kind: None,
         chat_uuid: tuid.clone(),
         display: subject.clone(),
         title: Some(subject),

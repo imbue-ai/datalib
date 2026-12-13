@@ -40,6 +40,28 @@ const DISCORD_RIFT_THREAD: Row = ("discord", "Discord Chat", "123515625799680170
 const DISCORD_RIFT_MESSAGE: Row = ("discord", "Discord Message", "1235157767946241703");
 const DISCORD_TEN_FORWARD_MESSAGE: Row = ("discord", "Discord Message", "1235304736358401701");
 
+const GOOGLE_CHAT_SENIOR_STAFF: Row = ("google-chat", "Google Chat Space", "spaces/AAAAStaff01");
+const GOOGLE_CHAT_SENIOR_STAFF_MESSAGE: Row = (
+    "google-chat",
+    "Google Chat Message",
+    "spaces/AAAAStaff01/messages/m1.m1",
+);
+const GOOGLE_CHAT_SENIOR_STAFF_REACTION: Row = (
+    "google-chat",
+    "Google Chat Reaction",
+    "spaces/AAAAStaff01/messages/m1.m1#👍",
+);
+const GOOGLE_CHAT_GROUP: Row = ("google-chat", "Google Chat", "spaces/AAAAGroup01");
+const GOOGLE_CHAT_RIKER_DM_MESSAGE: Row = (
+    "google-chat",
+    "Google Chat Message",
+    "spaces/AAAARikerDM/messages/m1.m1",
+);
+const TAKEOUT_TEN_FORWARD: Row = ("google-takeout", "Google Chat Space", "AAAATenFwd");
+const TAKEOUT_TEN_FORWARD_MESSAGE: Row =
+    ("google-takeout", "Google Chat Message", "AAAATenFwd/N1/N1");
+const TAKEOUT_BRIDGE_DM: Row = ("google-takeout", "Google Chat", "TNG-BRIDGE");
+
 const NOTION_HANDBOOK: Row = (
     "notion",
     "Notion Page",
@@ -125,6 +147,31 @@ const CASES: &[Case] = &[
             CONTACTS_BRIDGE_CARD,
             EMAIL_BRIDGE_LABEL,
         ],
+    },
+    // A named Google Chat space is one document, and `channel:` finds it
+    // and every row in it; a group chat or a direct message is no channel.
+    Case {
+        query: r#"channel:"Senior Staff""#,
+        node: None,
+        finds: &[
+            GOOGLE_CHAT_SENIOR_STAFF,
+            GOOGLE_CHAT_SENIOR_STAFF_MESSAGE,
+            GOOGLE_CHAT_SENIOR_STAFF_REACTION,
+        ],
+        misses: &[GOOGLE_CHAT_GROUP, GOOGLE_CHAT_RIKER_DM_MESSAGE],
+    },
+    // Takeout's copy of a named space is found the same way.
+    Case {
+        query: r#"channel:"Ten Forward regulars""#,
+        node: None,
+        finds: &[TAKEOUT_TEN_FORWARD, TAKEOUT_TEN_FORWARD_MESSAGE],
+        misses: &[TAKEOUT_BRIDGE_DM],
+    },
+    Case {
+        query: "channel:*",
+        node: None,
+        finds: &[GOOGLE_CHAT_SENIOR_STAFF, TAKEOUT_TEN_FORWARD],
+        misses: &[GOOGLE_CHAT_GROUP, TAKEOUT_BRIDGE_DM],
     },
     // A Discord thread is a document under its channel.
     Case {

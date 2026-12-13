@@ -25,7 +25,7 @@ bazelisk build //examples/pride_and_prejudice:library
 ```
 
 This writes `bazel-bin/examples/pride_and_prejudice/pride_and_prejudice_library.zip`.
-Unzip it and open the `Pride and Prejudice` folder with the app. Its
+Unzip it and open the `Pride and Prejudice.datalib` folder with the app. Its
 config names nothing outside the folder. Its first sync runs every step
 and each finds nothing new: the vectors for search by meaning are
 already filled in.
