@@ -10,9 +10,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use datalib_photo_schema::{
-    Crop, Exposure, MediaKind, NormalizedPhoto, Original, Pictures, Place, Shown,
-};
+use datalib_photo_schema::{Exposure, MediaKind, NormalizedPhoto, Original, Pictures, Place};
 use datalib_sql::test_sql;
 
 const SECRET: &str = "a-test-secret";
@@ -288,6 +286,7 @@ async fn pictures_come_from_the_current_preview_else_the_original() {
 }
 
 /// The width and height a JPEG's frame header says.
+#[cfg(target_os = "macos")]
 fn jpeg_size(jpeg: &[u8]) -> (u32, u32) {
     assert!(jpeg.starts_with(&[0xFF, 0xD8]), "a JPEG");
     let mut at = 2;
@@ -312,9 +311,9 @@ fn jpeg_size(jpeg: &[u8]) -> (u32, u32) {
 async fn an_original_is_drawn_cropped_and_turned_as_lightroom_shows_it() {
     let root = tempfile::tempdir().unwrap();
     let mut cropped = photo("cropped", 9997, "Hermann_Hesse_2.jpg");
-    cropped.original.shown = Some(Shown {
+    cropped.original.shown = Some(datalib_photo_schema::Shown {
         turn: 6,
-        crop: Some(Crop {
+        crop: Some(datalib_photo_schema::Crop {
             left: 0.5,
             top: 0.0,
             right: 1.0,
