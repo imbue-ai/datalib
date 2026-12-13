@@ -260,10 +260,12 @@ async fn pictures_come_from_the_current_preview_else_the_original() {
 
     let missing = get(&socket, "/photo/nothing/image?size=thumb", "");
     assert_eq!(missing.status, 404);
-    assert!(missing.json()["error"]
-        .as_str()
-        .unwrap()
-        .contains("not on this computer"));
+    let why = if cfg!(target_os = "macos") {
+        "Lightroom has drawn no preview of it, and its original is not on this computer"
+    } else {
+        "Lightroom has drawn no preview of it"
+    };
+    assert_eq!(missing.json()["error"].as_str(), Some(why));
 
     let details = get(&socket, "/photo/gg", "").json();
     assert_eq!(details["full_from"], "preview");
