@@ -36,7 +36,7 @@ use crate::store::{text, Conversation, Member, Message, Shared, Space, Store};
 
 /// Bump when the rendered output changes in a way that must invalidate
 /// stale documents.
-pub const RENDER_VERSION: u32 = 3;
+pub const RENDER_VERSION: u32 = 4;
 
 /// Spaces read at once: a busy space is a great many messages, so far
 /// fewer than the shared page of render units.
