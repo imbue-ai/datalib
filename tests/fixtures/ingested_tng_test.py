@@ -1812,6 +1812,49 @@ class IngestedTngPipelineTest(unittest.TestCase):
             ],
             "Signal's account of a person: number and ACI together",
         )
+        # Google Chat knows each person by their account's id: beside the
+        # address on a member's card, and alone for Guinan, a guest whose
+        # membership gives no address, and for Yar's deleted account. Her
+        # message, Crusher's mention of her and the group chat named after
+        # its members find her by it.
+        self.assertEqual(
+            self._query(
+                self._index_db,
+                "SELECT h.handle || '|' || c.name || '|' "
+                "|| (SELECT group_concat(json_extract(j.value, '$.handle'), ' ') "
+                "    FROM json_each(c.contact_json, '$.handles') j) "
+                "FROM contact_record_handles h JOIN contact_records c "
+                "ON c.record_id = h.record_id "
+                "WHERE c.source_id = 'google-chat' AND h.handle LIKE 'google:id/%' "
+                "AND c.name IN ('Jean-Luc Picard', 'Guinan', 'Deleted User') "
+                "ORDER BY 1;",
+            ),
+            [
+                (
+                    "google:id/110000000000000001701|Jean-Luc Picard|"
+                    "email:picard@enterprise.starfleet google:id/110000000000000001701"
+                ),
+                (
+                    "google:id/110000000000000001707|Deleted User|"
+                    "google:id/110000000000000001707"
+                ),
+                (
+                    "google:id/110000000000000001708|Guinan|"
+                    "google:id/110000000000000001708"
+                ),
+            ],
+            "Google Chat's account of a person: address and account id together",
+        )
+        self.assertEqual(
+            self._query(
+                self._index_db,
+                f"SELECT DISTINCT p.role || '|' || coalesce(p.name, '') "
+                f"FROM {ROWS_PEOPLE} p "
+                "WHERE p.handle = 'google:id/110000000000000001708' ORDER BY 1;",
+            ),
+            ["author|Guinan", "mentioned|", "subject|Guinan"],
+            "a Google Chat member with no address, by her account's id",
+        )
         # The Signal fixture is two phones: the backup the account moved
         # from, holding the PNG's bytes, and the one it moved to, which
         # numbers everyone anew and never downloaded the PNG. Keyed by who

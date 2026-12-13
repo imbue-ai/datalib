@@ -25,6 +25,8 @@ the light and dark backgrounds.
   commit `dafdf2df`:
   - `gmail.svg`, `google_calendar.svg` and `google_drive.svg`: the
     current (2020) product icons, `google-*-2020.svg` there;
+  - `google.svg`: the four-colour G, `google-icon.svg` there. It marks
+    a `google:` handle, a Google account seen from any Google product;
   - `gitlab.svg`: `gitlab-icon.svg`.
 
   `slack.svg` is Simple Icons' shape with each part filled in Slack's
