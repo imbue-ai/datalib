@@ -1,5 +1,5 @@
-//! What SQLite's planner does with a search's statements, as
-//! docs/dev/search.md states it: one test each, so a new SQLite that moves
+//! What SQLite's planner does with a search's statements, and the limits
+//! a long one reaches, as docs/dev/search.md states them: one test each, so a new SQLite that moves
 //! one says which. Most on a table of their own, in a grid index's file.
 
 use sqlx::sqlite::SqlitePool;
@@ -185,4 +185,81 @@ async fn two_sets_one_index_covers_are_tried_in_pairs() {
     let tested = pairs.replace("AND author_handle IN", "AND +author_handle IN");
     let plan = explain(&db, &tested, &[]).await;
     assert!(plan[0].starts_with("SCAN "), "{plan:?}");
+}
+
+const BY_STAMP: &str = "CREATE INDEX by_stamp ON t (stamp)";
+
+async fn answer(db: &SqlitePool, sql: &str) -> Result<i64, String> {
+    Sql::dynamic(test_sql_id!(), sql)
+        .query_scalar::<i64>()
+        .fetch_one(db)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// So a statement with one `SELECT` per item of a list, joined by `UNION
+/// ALL`, works for a short list and fails for a long one: a places map
+/// tile did, with one `SELECT` per range of cells.
+#[tokio::test]
+async fn one_statement_joins_at_most_500_selects() {
+    let db = table(&[]).await;
+    let joined = |n: usize| {
+        let arms = vec!["SELECT 1 AS one"; n].join(" UNION ALL ");
+        format!("SELECT count(*) FROM ({arms})")
+    };
+    assert_eq!(answer(&db, &joined(500)).await, Ok(500));
+    let refused = answer(&db, &joined(501)).await.unwrap_err();
+    assert!(
+        refused.contains("too many terms in compound SELECT"),
+        "{refused}"
+    );
+}
+
+/// So a filter written as one `OR` per range has a limit too: `place:`,
+/// `near:` and `bbox:` write theirs that way, and stay well under it.
+#[tokio::test]
+async fn one_expression_nests_at_most_1000_deep() {
+    let db = table(&[BY_STAMP]).await;
+    let ored = |n: i64| {
+        let any = (0..n)
+            .map(|k| format!("stamp BETWEEN {} AND {}", 2 * k, 2 * k))
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        format!("SELECT count(*) FROM t WHERE {any}")
+    };
+    assert_eq!(answer(&db, &ored(999)).await, Ok(0));
+    let refused = answer(&db, &ored(1000)).await.unwrap_err();
+    assert!(
+        refused.contains("Expression tree is too large (maximum depth 1000)"),
+        "{refused}"
+    );
+}
+
+/// Ranges bound as one JSON array of `[first, last]` pairs, read as a table
+/// of their own and joined first, are one walk of the index each, for any
+/// number of them.
+#[tokio::test]
+async fn ranges_bound_as_one_array_are_each_a_walk_of_the_index() {
+    let db = table(&[BY_STAMP]).await;
+    fill(&db).await;
+    let spans: Vec<[i64; 2]> = (0..5000).map(|k| [2 * k, 2 * k]).collect();
+    let spans = serde_json::to_string(&spans).unwrap();
+    let sql = "WITH spans(span_first, span_last) AS (\
+               SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') \
+               FROM json_each(?)) \
+               SELECT count(*) FROM spans CROSS JOIN t WHERE stamp BETWEEN span_first AND span_last";
+    let plan = explain(&db, sql, std::slice::from_ref(&spans)).await;
+    assert!(
+        plan.iter()
+            .any(|d| d == "SEARCH t USING COVERING INDEX by_stamp (stamp>? AND stamp<?)"),
+        "{plan:?}"
+    );
+    assert!(plan.iter().all(|d| !d.starts_with("SCAN t")), "{plan:?}");
+    let counted = Sql::dynamic(test_sql_id!(), sql)
+        .query_scalar::<i64>()
+        .bind(spans)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(counted, 500, "the even stamps of 0 to 999");
 }
