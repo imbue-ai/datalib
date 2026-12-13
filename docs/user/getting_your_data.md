@@ -281,12 +281,14 @@ at that folder gives you their EXIF and content hashes.
   of it. Photos in Recently Deleted are left out. Nothing changes it.
 - **A favourite is shown on the photo's card and is no search key.**
   Cause: Datalib's implementation.
-- **A search by meaning looks at a photo's picture only where Photos
-  drew one, and only once `embed_images` is on.** Cause: Datalib's
-  implementation. The step reads the JPEG Photos keeps in the library
-  (the photo as Photos shows it, else a small picture of the original),
-  never the original, and needs the render step's `library_path`. A
-  photo with neither picture is a problem on its document.
+- **A search by meaning looks at a photo's picture only once
+  `embed_images` is on, and at its edits only where Photos drew them.**
+  Cause: Datalib's implementation. The step reads the JPEG Photos keeps
+  in the library (the photo as Photos shows it, else a small picture of
+  the original), and needs the render step's `library_path`. Where
+  Photos drew neither, it reads the original itself, as the file is, on
+  a mac only. A photo with none of the three is a problem on its
+  document.
 - **A photo deleted from the library leaves the current copy at the next
   sync, and only the store's history keeps it.** Cause: Datalib's
   implementation. Each sync empties the mirror and fills it again from
@@ -3207,7 +3209,17 @@ then mirrors the catalog on top.
   `.zip` files) and nothing else; the pictures the `photos` applet shows
   are read live from the `<catalog name> Previews.lrdata` folder beside
   the catalog, so they are missing when that folder is not reachable
-  from this machine. `catalog_path` on the render step tells it where the
+  from this machine.
+- **A photo with no large preview is shown, and searched by meaning,
+  from its original, cropped and turned as Lightroom shows it but
+  without its colour and tone edits, Upright or lens corrections.**
+  Cause: Datalib's implementation. Lightroom draws a preview only when
+  something asks for one, so most photos in a large catalog have none,
+  or only small ones; where none is at least 1,024 px long, Datalib
+  reads the original file where the catalog says it is, on a mac only.
+  To have Lightroom's own picture instead, select the photos and choose
+  Library › Previews › Build Standard-Sized Previews, with the standard
+  preview size at least 1,024 px. `catalog_path` on the render step tells it where the
   catalog is now when Lightroom's own record of it is out of date.
 - **A photo removed from the catalog leaves the grid at the next sync;
   only the store's history keeps it.** Cause: Datalib's implementation.

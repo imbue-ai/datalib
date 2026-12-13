@@ -224,7 +224,11 @@ package's programs by its path under the data root, in its `command`;
   and runs on this machine only, at about 10 s a picture on four CPU
   cores (`datalib_step/lib/src/embed_images.rs`). What it reads:
   1. **A `lightroom` source:** one preview of each photo, the smallest
-     Lightroom drew at least 1,024 px long, turned as Lightroom shows it.
+     Lightroom drew at least 1,024 px long, turned as Lightroom shows it;
+     where it drew none that long, the photo's original file, cropped
+     and turned as Lightroom shows it, on a mac only
+     (`etl/providers/lightroom/INGEST.md` §"A photo with no large
+     preview").
      **An `apple_photos` source:** the largest JPEG Photos drew of each
      photo in the library its render's `library_path` names, the photo
      as Photos shows it (about 1,000 px long) where Photos drew one,
