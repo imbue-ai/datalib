@@ -35,11 +35,17 @@ NOW: str
 
 def lay_down(library: Path, into: Path) -> Path:
     """The library at a path under `into`: the archive unpacked, its one
-    top folder the root, or the root `materialize_tng_root` lays down."""
+    top folder the root, or the root `materialize_tng_root` lays down.
+    An archive a person unzips makes a `<name>.datalib` folder, which
+    Finder opens with the app (datalib/tauri/README.md)."""
     if library.name.endswith(".zip"):
         with zipfile.ZipFile(library) as zf:
             zf.extractall(into)
         (top,) = into.iterdir()
+        if top.suffix != ".datalib":
+            raise AssertionError(
+                f"{library.name} unzips to {top.name!r}, not a `.datalib` folder"
+            )
         return top
     root = into / "library"
     subprocess.run([str(library), str(root)], check=True, stdout=subprocess.DEVNULL)
