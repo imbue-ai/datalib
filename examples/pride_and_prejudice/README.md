@@ -89,7 +89,7 @@ The picture in the Pemberley guide is not searched by meaning: the
 | `whatsapp` | WhatsApp backup | the Longbourn family group, and Elizabeth's chats with Charlotte and Mr. Wickham; pictures, shared places and Lydia's live location |
 | `texts` | Apple Messages `chat.db` | Elizabeth and Jane |
 | `photos` | Apple Photos library | Elizabeth's photographs, with people, albums, favorites and where each was taken |
-| `walks` | Garmin | her walks and a few days' summaries (Darcy's proposal was a high-stress day) |
+| `walks` | Garmin | her walks, a few days' summaries with her weight that morning (Darcy's proposal was a high-stress day), and the records and badges they earned |
 | `calendar` | `.ics` | the balls, the visits and the weddings |
 | `address_book` | vCards | everyone, with their faces |
 | `drive` | Google Drive | her plan for the summer's tour, with her aunt's and uncle's comments; Mrs. Reynolds's guide to Pemberley, shared by Mr. Darcy, with a picture and a table; and her father's accounts, a Sheet with Lydia's marriage worked out on its own tab |
@@ -127,7 +127,7 @@ it. The fields each kind reads:
 | `imessage` | `chat`, `from`, `text` | |
 | `photo` | `image`, `title` | `caption`, `people`, `album`, `favorite`, `place` |
 | `walk` | `name`, `km`, `minutes`, `avg_hr`, `max_hr` | `type`, `description`, `place` |
-| `day` | `steps` | `resting_hr`, `max_hr`, `stress` |
+| `day` | `steps` | `resting_hr`, `max_hr`, `stress`, `weight` (kg, weighed that morning) |
 | `event` | `title` | `end`, `place`, `organizer`, `attendees`, `notes` |
 
 A `place` names one in `cast.toml`. `spot`, `lat` and `lon` move it to
@@ -163,8 +163,8 @@ Qwen-Image-2.1, in three stages:
 3. **The scenes**, from `images.toml`, given the faces of the people in
    them, so a person looks the same everywhere.
 
-`images/made.toml` records what each picture was drawn from, and a
-picture whose record still matches is kept. A face is the top middle of
+`images/made.toml` records what each picture was drawn from and when,
+and a picture whose record still matches is kept. A face is the top middle of
 what was drawn, cut square to 512 pixels; the family's photograph stays
 full size, since faces are drawn from it.
 
@@ -182,7 +182,9 @@ chosen, with the candidates that were not.
 `images/placeholder_face.jpg` and every scene `images/placeholder_scene.jpg`,
 a parchment card saying it is not drawn yet. The `making_of` note shows
 each picture with the prompt it is drawn from, and says which are still
-placeholders.
+placeholders. It is dated when the pictures were made, not in the story:
+each drawn picture's heading has a `date::` line, the day `made.toml`
+says it was drawn, and the note's file the latest of them.
 
 ## The novel
 

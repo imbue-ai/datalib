@@ -86,6 +86,21 @@ export function dateText(s: Stamp, view = timeView.value): string {
   return dateWallText(s, view);
 }
 
+/** A list row's date, where rows of every age sit together: how long
+ *  ago for the last day, which is the question about something that just
+ *  happened; otherwise the date itself, without the year when it is this
+ *  year in the view's zone. "214 years ago" tells no two rows apart. */
+export function listDateText(iso: string, now: number, view = timeView.value): string {
+  const s = parseStamp(iso);
+  if (!s) return iso;
+  if (s.kind === "day") return dateWallText(s, view);
+  if (view.t0) return sinceT0(s.ms, view.t0.ms);
+  if (now - s.ms >= 0 && now - s.ms < 86_400_000) return formatRelative(iso, now);
+  const thisYear = wallClock({ ms: now, offsetMin: null }, view.zone).year;
+  const sameYear = wallClock(s, view.zone).year === thisYear;
+  return formatAt(s, view, { day: sameYear ? "noYear" : "medium", clock: true });
+}
+
 const INSTANT_IN_TEXT = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})/g;
 
 /** Text read out of a render (a snippet, a row's preview), where each

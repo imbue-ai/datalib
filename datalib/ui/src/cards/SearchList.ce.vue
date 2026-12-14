@@ -9,11 +9,10 @@ import { useApi } from "@/cards/cardApi";
 import type { CardCtx } from "./types";
 import { oneAtATime, subscribeLive } from "@/live";
 import { iconUrl } from "@/config/icons";
-import { formatRelative } from "@/config/timeFormat";
 import { ensureFrontend } from "./frontendRegistry";
 import { thumbnailUrl } from "./photos";
 import { freeText, markWords, titleWithin } from "./search";
-import { datesInText } from "./dates";
+import { datesInText, listDateText } from "./dates";
 import { contactPageCell, contactPages } from "./contactPages";
 import { people, peopleTitle } from "./contacts";
 import { contactPageFromUri, handleFromUri } from "./chipLinks";
@@ -360,8 +359,7 @@ function drawTitle(el: unknown, row: SearchRow) {
 }
 
 function when(iso: string | null): string {
-  if (!iso) return "";
-  return formatRelative(iso, now);
+  return iso ? listDateText(iso, now) : "";
 }
 
 const listEl = useTemplateRef<HTMLDivElement>("listEl");
