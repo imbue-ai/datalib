@@ -29,7 +29,9 @@ A thread is in its channel or DM. A channel is in its workspace; a DM
 or group DM is in the workspace's `DMs` (kind `Slack DMs`, which Slack
 has no record of), so the DMs do not bury the channels in the Library
 tree. `DMs` is emitted only for a workspace with a DM that holds a
-stored message. Each workspace, `DMs` and channel is emitted once,
+stored message. The login's workspace has the name `auth.test` gave
+it; any other has its team id, which is all the store holds of it.
+Each workspace, `DMs` and channel is emitted once,
 owning itself
 (`RenderCtx::emit_containers`, [`datalib_nodes.md`](../../../../../docs/dev/datalib_nodes.md)
 §"`parent_uuid`, …"), under the render unit `workspaces and channels`,

@@ -135,6 +135,16 @@ impl Shared {
             .as_ref()
             .map_or("unknown", |w| w.team_id.as_str())
     }
+
+    /// The login's workspace by the name `auth.test` gave it, if any;
+    /// another organization's by its team id, which is all the store
+    /// holds of it.
+    pub fn workspace_name(&self, team_id: &str) -> Option<String> {
+        match &self.workspace {
+            Some(w) if w.team_id == team_id => w.team_name.clone().filter(|n| !n.trim().is_empty()),
+            _ => Some(team_id.to_string()),
+        }
+    }
 }
 
 /// The raw store and its blob CAS, open for one render: what every

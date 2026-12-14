@@ -92,7 +92,8 @@ use datalib_schema::providers::Provider;
 /// v31: a workspace's own emoji whose image is held is drawn as that
 ///     image, in a message's text and on its reaction.
 /// v33: a person Slack lists from another organization is filed in the
-///     login workspace's `People`, not one under a workspace never written.
+///     login workspace's `People`, not one under a workspace never written;
+///     only the login's workspace has its name, another by its team id.
 pub const RENDER_VERSION: u32 = 33;
 
 pub const SOURCE_LABEL: &str = "Slack";
@@ -118,7 +119,6 @@ struct Lookups<'a> {
     shared: &'a Shared,
     user_labels: BTreeMap<String, String>,
     channel_labels: BTreeMap<String, String>,
-    workspace_name: Option<String>,
 }
 
 impl<'a> Lookups<'a> {
@@ -135,11 +135,6 @@ impl<'a> Lookups<'a> {
                 .iter()
                 .filter_map(|(id, c)| Some((id.clone(), c.name.clone()?)))
                 .collect(),
-            workspace_name: shared
-                .workspace
-                .as_ref()
-                .and_then(|w| w.team_name.clone())
-                .filter(|n| !n.trim().is_empty()),
         }
     }
 }
@@ -304,7 +299,7 @@ fn build_chat(
         source_id,
         &root.team_id,
         &root.channel_id,
-        lookups.workspace_name.clone(),
+        shared.workspace_name(&root.team_id),
         cname,
         is_dm,
     );
@@ -493,7 +488,7 @@ pub fn containers(
         .as_ref()
         .and_then(|w| w.self_user_id.as_deref());
     let workspace =
-        |team_id: &str| workspace_node(source_id, team_id, lookups.workspace_name.clone());
+        |team_id: &str| workspace_node(source_id, team_id, shared.workspace_name(team_id));
     let mut out: BTreeMap<String, DataNodeRow> = BTreeMap::new();
     let teams = shared
         .workspace
@@ -510,7 +505,7 @@ pub fn containers(
             source_id,
             team_id,
             channel_id,
-            lookups.workspace_name.clone(),
+            shared.workspace_name(team_id),
             name,
             is_dm,
         );
@@ -545,7 +540,7 @@ pub fn directory(source_id: &str, shared: &Shared) -> (Vec<DataNodeRow>, Vec<Con
     let workspace = workspace_node(
         source_id,
         &login.team_id,
-        Lookups::new(shared).workspace_name,
+        shared.workspace_name(&login.team_id),
     );
     let people = people_of(source_id, &login.team_id).under(&Lineage::top().below(&workspace));
     let cards = people_cards(source_id, shared, &people);
@@ -1016,7 +1011,6 @@ mod reaction_tests {
             shared: &shared,
             user_labels: BTreeMap::new(),
             channel_labels: BTreeMap::new(),
-            workspace_name: None,
         };
         let render_unit = SlackThreadRenderUnit {
             thread_key: "T1#C1#12604000100.000100".to_string(),
@@ -1367,6 +1361,38 @@ mod tests {
         assert_eq!(
             emitted, want,
             "one DMs, every DM under it, a channel beside it"
+        );
+    }
+
+    /// Every workspace was named after the login's: a channel in another
+    /// organization's workspace sat under a second "Enterprise".
+    #[test]
+    fn only_the_logins_workspace_has_its_name() {
+        let shared = Shared {
+            workspace: Some(super::super::Workspace {
+                row_id: "T1".into(),
+                team_id: "T1".into(),
+                team_name: Some("Enterprise".into()),
+                team_url: None,
+                self_user_id: None,
+            }),
+            ..Default::default()
+        };
+        let conversations = [("T1", "C1"), ("T_ROMULAN", "C2")]
+            .map(|(t, c)| (t.to_string(), c.to_string()))
+            .into();
+        let names: BTreeMap<String, Option<String>> = containers("src", &shared, &conversations)
+            .into_iter()
+            .filter(|n| n.kind == crate::kinds::SLACK_WORKSPACE)
+            .map(|n| (n.uuid, n.name))
+            .collect();
+        let workspace = |team: &str| ids::workspace("src", team).uuid;
+        assert_eq!(
+            names,
+            BTreeMap::from([
+                (workspace("T1"), Some("Enterprise".to_string())),
+                (workspace("T_ROMULAN"), Some("T_ROMULAN".to_string())),
+            ])
         );
     }
 
