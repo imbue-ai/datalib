@@ -1015,7 +1015,7 @@ async fn a_notes_sections_are_found_by_their_words_dates_and_places() {
         }
     }
 
-    let q = format!("node:{log}");
+    let q = format!("under:{log}");
     assert_eq!(
         found(&search(&s, &q, None, 100, None).await),
         BTreeSet::from([log.clone(), follow_up.clone()]),
