@@ -456,6 +456,10 @@ export type LibraryChild = {
   /// A word drawn after the label: how much is filed under a person's
   /// label.
   description?: string;
+  /// How many rows of the index are below it, at any depth: what
+  /// `under:` it finds besides itself. Absent for a node the index holds
+  /// nothing below.
+  items?: number;
   has_children: boolean;
   /// The document a place is, when it is one.
   doc?: string;

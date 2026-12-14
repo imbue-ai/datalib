@@ -1,6 +1,6 @@
 // <vs-tree>: VS Code's AsyncDataTree, built from VS Code's own source, as a
 // custom element with its own shadow root. The page hands it a data
-// source of plain nodes, `{ id, label, icon?, kind?, description?, hasChildren }`;
+// source of plain nodes, `{ id, label, icon?, kind?, description?, count?, hasChildren }`;
 // the element keeps VS Code's renderer and delegate plumbing to itself and
 // says what is open by id, so a page can save and restore it. It fires
 // `select` as the selection moves, `open` on a double-click or Enter and
@@ -69,6 +69,8 @@ const OWN_CSS = `
 .label { overflow: hidden; text-overflow: ellipsis; }
 .kind { opacity: .55; font-size: 11px; text-transform: uppercase; letter-spacing: .03em; }
 .desc { opacity: .6; font-size: 12px; }
+.count { margin-left: auto; padding: 0 8px 0 12px; opacity: .55; font-size: 11px;
+  font-variant-numeric: tabular-nums; }
 `;
 
 const ROOT = Object.freeze({ id: '\u0000root', label: '' });
@@ -89,7 +91,13 @@ class Renderer {
       el.className = cls;
       return el;
     };
-    return { icon, label: part('label'), kind: part('kind'), desc: part('desc') };
+    return {
+      icon,
+      label: part('label'),
+      kind: part('kind'),
+      desc: part('desc'),
+      count: part('count'),
+    };
   }
   renderElement(treeNode, _index, template) {
     const node = treeNode.element;
@@ -99,6 +107,7 @@ class Renderer {
     if (!this.drawLabel(node, template.label)) template.label.textContent = node.label;
     template.kind.textContent = node.kind ?? '';
     template.desc.textContent = node.description ?? '';
+    template.count.textContent = node.count === undefined ? '' : node.count.toLocaleString();
   }
   disposeTemplate() {}
 }

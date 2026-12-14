@@ -501,6 +501,17 @@ under one whose ancestors came out different are walked up again too
 (`etl/render/src/grid_index/descendants.rs`). The table is a part of the
 file of its own, so a build that changes it, or drops it, refills that
 table alone, from the rows the index holds.
+
+Beside it in that part, `node_counts` (`data_nodes::COUNTS_DDL`) holds
+for each node how many rows are below it, which the Library's tree
+draws at the right of each row. A node's `own` is its own row and, for
+a document, every row inside it; its `items` is the `own` of every node
+`node_descendants` puts below it, itself included. The writer keeps it
+in the same pass: a node that moves takes its `own` from the nodes it
+was below and gives it to the ones it is below now, and a document
+whose rows change gives the difference to every node above it. A row
+inside a document that a filing puts somewhere other than its document,
+which no source writes, is counted only where its document is.
 `dolt_backend_integration`'s plan test names the index each part
 reads.
 

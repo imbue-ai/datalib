@@ -408,3 +408,68 @@ async fn under_a_place_keeps_what_the_tree_puts_there_whatever_else_is_asked() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     pool.close().await;
 }
+
+/// The Library's count beside every node of the TNG library, a source's
+/// top included, is how many rows are below it: what a walk down the tree
+/// reaches, less the node itself, and for a source's top every row of the
+/// source. The counts are read off `node_counts`, which the index's writer
+/// keeps; the walk reads only the rows and filings.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_nodes_count_is_the_rows_below_it() {
+    let root = library(&fixture_db_path());
+    let pool = open_readonly(&datalib_core::layout::grid_index_db(&root)).await;
+    let repo = DoltRepo::open(root.clone()).await.expect("open the repo");
+    let nodes: Vec<String> = test_sql!(
+        "SELECT uuid FROM datalib_nodes \
+          WHERE document_uuid IS NULL OR document_uuid = uuid ORDER BY uuid"
+    )
+    .query_scalar()
+    .fetch_all(&pool)
+    .await
+    .expect("list the nodes outside documents");
+    let sources: Vec<String> = test_sql!(
+        "SELECT DISTINCT source_id FROM datalib_nodes WHERE source_id IS NOT NULL ORDER BY 1"
+    )
+    .query_scalar()
+    .fetch_all(&pool)
+    .await
+    .expect("list the sources");
+    let mut want: Vec<(String, i64)> = Vec::new();
+    for node in &nodes {
+        let below: i64 = test_sql!(
+            "WITH RECURSIVE below(uuid) AS (SELECT ?1 \
+               UNION SELECT c.uuid FROM datalib_nodes c JOIN below ON c.parent_uuid = below.uuid \
+               UNION SELECT f.node_uuid FROM node_filings f JOIN below ON f.under_uuid = below.uuid) \
+             SELECT count(*) - 1 FROM datalib_nodes \
+              WHERE uuid IN (SELECT uuid FROM below) OR document_uuid IN (SELECT uuid FROM below)"
+        )
+        .query_scalar()
+        .bind(node)
+        .fetch_one(&pool)
+        .await
+        .expect("walk down from the node");
+        want.push((node.clone(), below));
+    }
+    for source in &sources {
+        let rows: i64 = test_sql!("SELECT count(*) FROM datalib_nodes WHERE source_id = ?")
+            .query_scalar()
+            .bind(source)
+            .fetch_one(&pool)
+            .await
+            .expect("count the source's rows");
+        want.push((datalib_uri::library::source_data_uuid(source), rows));
+    }
+    assert!(
+        want.iter().any(|(_, n)| *n > 100) && sources.len() > 5,
+        "the library holds nodes with much below them"
+    );
+    let asked: Vec<String> = want.iter().map(|(u, _)| u.clone()).collect();
+    let got = repo.items_below(&asked).await.expect("read the counts");
+    let wrong: Vec<String> = want
+        .iter()
+        .filter(|(u, n)| got.get(u) != Some(n))
+        .map(|(u, n)| format!("{u}: counted {:?}, {n} below", got.get(u)))
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    pool.close().await;
+}

@@ -55,6 +55,9 @@ export type TreeNode = {
   /// `<vs-tree>` would draw after the label.
   nodeKind?: string;
   description?: string;
+  /// How many rows are below it, at any depth: what `under:` it finds
+  /// besides itself. Drawn at the row's right edge.
+  count?: number;
   hasChildren: boolean;
   /// The document the place, or what a link of Home names, is, when it is
   /// one: a Notion page, a contact group's card.
@@ -105,6 +108,7 @@ export function treeNode(c: LibraryChild, parent: TreeNode | null = null): TreeN
     hasChildren: c.has_children,
     ...(c.kind ? { nodeKind: c.kind } : {}),
     ...(c.description ? { description: c.description } : {}),
+    ...(c.items !== undefined ? { count: c.items } : {}),
     ...(c.doc ? { doc: c.doc } : {}),
     ...(c.mark ? { mark: c.mark } : {}),
     ...(c.source ? { source: c.source } : {}),

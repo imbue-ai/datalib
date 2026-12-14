@@ -4,9 +4,14 @@
 //! the ones whose ancestors came out different have their descendants
 //! walked again too. So a channel whose time moves costs one walk, and a
 //! channel moved to another workspace costs one for each row under it.
-//! The table is a part of the file of its own (`Part::Descendants`): a
-//! build that changes it empties it alone, and the next pass fills it
-//! from the rows the index holds ([`fill_when_empty`]).
+//! `node_counts` (`datalib_schema::data_nodes::COUNTS_DDL`) is kept in the
+//! same follow: a node's `items` is the sum of the `own` of every node it
+//! is an ancestor of, so a pair that goes takes its node's `own` from the
+//! ancestor and a pair that comes gives it, and a node whose `own` changed
+//! gives the difference to each of its ancestors.
+//! The two tables are a part of the file of their own (`Part::Descendants`):
+//! a build that changes them empties them alone, and the next pass fills
+//! them from the rows the index holds ([`fill_when_empty`]).
 
 use anyhow::{Context, Result};
 use datalib_sql::sql;
@@ -27,12 +32,26 @@ pub(super) async fn follow(conn: &mut SqliteConnection, touched: &[String]) -> R
     .query()
     .execute(&mut *conn)
     .await?;
+    for sql in [
+        sql!(
+            "etl.render.counts.empty_candidates",
+            "DELETE FROM temp.counts_candidates"
+        ),
+        sql!(
+            "etl.render.counts.empty_touched",
+            "DELETE FROM temp.counts_touched"
+        ),
+    ] {
+        sql.query().execute(&mut *conn).await?;
+    }
     for part in touched.chunks(PART) {
         follow_part(conn, part)
             .await
             .context("place the rows written under their ancestors")?;
     }
-    Ok(())
+    settle_own(conn)
+        .await
+        .context("count the rows each node written holds")
 }
 
 /// Fill the table from every row and filing the index holds, when it is
@@ -74,6 +93,29 @@ pub(super) async fn fill_when_empty(
     .execute(&mut *conn)
     .await?;
     empty_staging(conn).await?;
+    sql!(
+        "etl.render.counts.own_every_node",
+        "INSERT INTO node_counts (node_uuid, own, items) \
+         SELECT n.uuid, CASE WHEN n.document_uuid IS NULL THEN 1 ELSE (\
+           SELECT count(*) FROM datalib_nodes d INDEXED BY nodes_by_document \
+            WHERE d.document_uuid = n.uuid) END, 0 \
+           FROM datalib_nodes n \
+          WHERE n.document_uuid IS NULL OR n.document_uuid = n.uuid"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await?;
+    sql!(
+        "etl.render.counts.items_every_node",
+        "INSERT INTO node_counts (node_uuid, own, items) \
+         SELECT a.ancestor_uuid, 0, sum(c.own) FROM node_descendants a \
+           JOIN node_counts c ON c.node_uuid = a.node_uuid \
+          WHERE true GROUP BY a.ancestor_uuid \
+         ON CONFLICT (node_uuid) DO UPDATE SET items = excluded.items"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await?;
     Ok(true)
 }
 
@@ -101,6 +143,23 @@ async fn create_staging(conn: &mut SqliteConnection) -> Result<()> {
         sql!(
             "etl.render.descendants.create_walked",
             "CREATE TEMP TABLE IF NOT EXISTS descendants_walked (uuid TEXT PRIMARY KEY) WITHOUT ROWID"
+        ),
+        // The nodes whose `own` may have changed: those written or gone,
+        // and the documents of the rows written.
+        sql!(
+            "etl.render.counts.create_candidates",
+            "CREATE TEMP TABLE IF NOT EXISTS counts_candidates (uuid TEXT PRIMARY KEY) WITHOUT ROWID"
+        ),
+        // The nodes whose `items` went down: one that comes to hold
+        // nothing, and has no row, goes.
+        sql!(
+            "etl.render.counts.create_touched",
+            "CREATE TEMP TABLE IF NOT EXISTS counts_touched (uuid TEXT PRIMARY KEY) WITHOUT ROWID"
+        ),
+        sql!(
+            "etl.render.counts.create_own",
+            "CREATE TEMP TABLE IF NOT EXISTS counts_own (uuid TEXT PRIMARY KEY, \
+             was INTEGER NOT NULL, now INTEGER NOT NULL) WITHOUT ROWID"
         ),
     ] {
         sql.query().execute(&mut *conn).await?;
@@ -151,6 +210,18 @@ async fn follow_part(conn: &mut SqliteConnection, touched: &[String]) -> Result<
     .await?;
     walk_up(conn).await?;
     note_walked(conn).await?;
+    sql!(
+        "etl.render.counts.stage_candidates",
+        "INSERT OR IGNORE INTO temp.counts_candidates (uuid) \
+         SELECT uuid FROM temp.descendants_touched \
+         UNION SELECT n.document_uuid FROM datalib_nodes n \
+           INDEXED BY sqlite_autoindex_datalib_nodes_1 \
+          WHERE n.uuid IN (SELECT uuid FROM temp.descendants_touched) \
+            AND n.document_uuid IS NOT NULL"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await?;
     // A touched row whose pairs came out other than those held: it moved,
     // went, or is new, and what is under it moved with it.
     sql!(
@@ -200,6 +271,28 @@ async fn follow_part(conn: &mut SqliteConnection, touched: &[String]) -> Result<
         .await?;
     }
     sql!(
+        "etl.render.counts.note_moved_from",
+        "INSERT OR IGNORE INTO temp.counts_touched (uuid) \
+         SELECT a.ancestor_uuid FROM node_descendants a INDEXED BY node_descendants_by_node \
+          WHERE a.node_uuid IN (SELECT uuid FROM temp.descendants_redo)"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await?;
+    sql!(
+        "etl.render.counts.take_moved_pairs",
+        "INSERT INTO node_counts (node_uuid, own, items) \
+         SELECT a.ancestor_uuid, 0, -sum(c.own) \
+           FROM node_descendants a INDEXED BY node_descendants_by_node \
+           JOIN node_counts c ON c.node_uuid = a.node_uuid \
+          WHERE a.node_uuid IN (SELECT uuid FROM temp.descendants_redo) \
+          GROUP BY a.ancestor_uuid \
+         ON CONFLICT (node_uuid) DO UPDATE SET items = items + excluded.items"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await?;
+    sql!(
         "etl.render.descendants.delete_moved",
         "DELETE FROM node_descendants INDEXED BY node_descendants_by_node \
           WHERE node_uuid IN (SELECT uuid FROM temp.descendants_redo)"
@@ -216,6 +309,76 @@ async fn follow_part(conn: &mut SqliteConnection, touched: &[String]) -> Result<
     .query()
     .execute(&mut *conn)
     .await?;
+    sql!(
+        "etl.render.counts.give_moved_pairs",
+        "INSERT INTO node_counts (node_uuid, own, items) \
+         SELECT a.ancestor_uuid, 0, sum(coalesce(c.own, 0)) \
+           FROM node_descendants a INDEXED BY node_descendants_by_node \
+           LEFT JOIN node_counts c ON c.node_uuid = a.node_uuid \
+          WHERE a.node_uuid IN (SELECT uuid FROM temp.descendants_redo) \
+          GROUP BY a.ancestor_uuid \
+         ON CONFLICT (node_uuid) DO UPDATE SET items = items + excluded.items"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Count again the rows of each candidate that is a node, give each of its
+/// ancestors the difference, and drop a node left holding nothing. The
+/// `CROSS JOIN` keeps the planner from reading every pair in ancestor order
+/// to serve the `GROUP BY`.
+async fn settle_own(conn: &mut SqliteConnection) -> Result<()> {
+    for sql in [
+        sql!("etl.render.counts.empty_own", "DELETE FROM temp.counts_own"),
+        sql!(
+            "etl.render.counts.count_own",
+            "INSERT INTO temp.counts_own (uuid, was, now) \
+             SELECT k.uuid, coalesce(c.own, 0), CASE \
+                 WHEN n.uuid IS NULL THEN 0 \
+                 WHEN n.document_uuid IS NULL THEN 1 \
+                 ELSE (SELECT count(*) FROM datalib_nodes d INDEXED BY nodes_by_document \
+                        WHERE d.document_uuid = n.uuid) END \
+               FROM temp.counts_candidates k \
+               LEFT JOIN datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 \
+                 ON n.uuid = k.uuid \
+               LEFT JOIN node_counts c ON c.node_uuid = k.uuid \
+              WHERE n.uuid IS NULL OR n.document_uuid IS NULL OR n.document_uuid = n.uuid"
+        ),
+        sql!(
+            "etl.render.counts.keep_changed_own",
+            "DELETE FROM temp.counts_own WHERE now = was"
+        ),
+        sql!(
+            "etl.render.counts.note_own_lowered",
+            "INSERT OR IGNORE INTO temp.counts_touched (uuid) \
+             SELECT uuid FROM temp.counts_own WHERE now < was"
+        ),
+        sql!(
+            "etl.render.counts.give_own_change",
+            "INSERT INTO node_counts (node_uuid, own, items) \
+             SELECT a.ancestor_uuid, 0, sum(o.now - o.was) \
+               FROM temp.counts_own o \
+              CROSS JOIN node_descendants a INDEXED BY node_descendants_by_node \
+              WHERE a.node_uuid = o.uuid GROUP BY a.ancestor_uuid \
+             ON CONFLICT (node_uuid) DO UPDATE SET items = items + excluded.items"
+        ),
+        sql!(
+            "etl.render.counts.set_own",
+            "INSERT INTO node_counts (node_uuid, own, items) \
+             SELECT uuid, now, 0 FROM temp.counts_own WHERE true \
+             ON CONFLICT (node_uuid) DO UPDATE SET own = excluded.own"
+        ),
+        sql!(
+            "etl.render.counts.drop_empty",
+            "DELETE FROM node_counts \
+              WHERE node_uuid IN (SELECT uuid FROM temp.counts_touched) \
+                AND own = 0 AND items = 0"
+        ),
+    ] {
+        sql.query().execute(&mut *conn).await?;
+    }
     Ok(())
 }
 
@@ -395,7 +558,9 @@ mod tests {
             test_sql!("SELECT ancestor_uuid, node_uuid FROM node_descendants ORDER BY 1, 2");
         let as_written: Vec<(String, String)> = written.query_as().fetch_all(&pool).await.unwrap();
         assert!(as_written.len() > 3, "{as_written:?}");
-        test_sql!("DELETE FROM node_descendants")
+        let counted = counts(&pool).await;
+        assert!(!counted.is_empty());
+        test_sql!("DELETE FROM node_descendants; DELETE FROM node_counts")
             .query()
             .execute(&pool)
             .await
@@ -410,5 +575,136 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(filled, as_written);
+        let refilled: Vec<(String, i64, i64)> =
+            test_sql!("SELECT node_uuid, own, items FROM node_counts ORDER BY 1")
+                .query_as()
+                .fetch_all(&mut *conn)
+                .await
+                .unwrap();
+        assert_eq!(refilled, counted);
+    }
+
+    fn with_messages(uuid: &str, parent: &str, messages: &[&str]) -> RenderedDocument {
+        let mut md = thread(uuid, parent);
+        for m in messages {
+            let mut row = md.rows[0].clone();
+            row.uuid = (*m).to_string();
+            row.is_document = false;
+            row.parent_uuid = Some(uuid.to_string());
+            md.rows.push(row);
+        }
+        md
+    }
+
+    async fn counts(pool: &SqlitePool) -> Vec<(String, i64, i64)> {
+        test_sql!("SELECT node_uuid, own, items FROM node_counts ORDER BY 1")
+            .query_as()
+            .fetch_all(pool)
+            .await
+            .unwrap()
+    }
+
+    /// What `node_counts` should hold, counted from nothing: each node's
+    /// rows, and the rows of every node it is an ancestor of.
+    async fn recounted(pool: &SqlitePool) -> Vec<(String, i64, i64)> {
+        test_sql!(
+            "WITH own(uuid, own) AS (\
+               SELECT n.uuid, CASE WHEN n.document_uuid IS NULL THEN 1 ELSE \
+                 (SELECT count(*) FROM datalib_nodes d WHERE d.document_uuid = n.uuid) END \
+                 FROM datalib_nodes n \
+                WHERE n.document_uuid IS NULL OR n.document_uuid = n.uuid) \
+             SELECT a.ancestor_uuid, coalesce((SELECT own FROM own WHERE uuid = a.ancestor_uuid), 0), \
+                    sum(o.own) \
+               FROM node_descendants a JOIN own o ON o.uuid = a.node_uuid \
+              GROUP BY a.ancestor_uuid ORDER BY 1"
+        )
+        .query_as()
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    async fn items(pool: &SqlitePool, node: &str) -> i64 {
+        test_sql!("SELECT items FROM node_counts WHERE node_uuid = ?")
+            .query_scalar()
+            .bind(node)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// The counts follow each kind of write as a count from nothing would
+    /// have them: messages that come and go inside a thread, a channel
+    /// moved to another workspace, a thread filed under a label, a message
+    /// moved from one thread to another by a later run, and a thread
+    /// deleted.
+    #[tokio::test]
+    async fn the_counts_follow_each_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = open_index(&dir.path().join("db.sqlite")).await.unwrap();
+        let lock = WriteLock::for_index(pool.clone());
+        let top = datalib_uri::library::source_data_uuid("src");
+        apply_nodes(
+            &lock,
+            &[
+                place("ws-a", None),
+                place("ws-b", None),
+                place("ch", Some("ws-a")),
+                place("label", None),
+            ],
+        )
+        .await
+        .unwrap();
+        apply_one(&lock, &with_messages("t1", "ch", &["m1", "m2"]))
+            .await
+            .unwrap();
+        apply_one(&lock, &with_messages("t2", "ch", &["m3"]))
+            .await
+            .unwrap();
+        seal(&lock).await.unwrap();
+        assert_eq!(counts(&pool).await, recounted(&pool).await);
+        // ch, t1 and its two messages, t2 and its one.
+        assert_eq!(items(&pool, "ch").await, 6);
+        assert_eq!(items(&pool, "ws-a").await, 7);
+        assert_eq!(items(&pool, &top).await, 9);
+
+        apply_one(&lock, &with_messages("t1", "ch", &["m2", "m4", "m5"]))
+            .await
+            .unwrap();
+        seal(&lock).await.unwrap();
+        assert_eq!(counts(&pool).await, recounted(&pool).await);
+        assert_eq!(items(&pool, "ws-a").await, 8);
+
+        apply_nodes(&lock, &[place("ch", Some("ws-b"))])
+            .await
+            .unwrap();
+        seal(&lock).await.unwrap();
+        assert_eq!(counts(&pool).await, recounted(&pool).await);
+        assert_eq!(items(&pool, "ws-a").await, 1);
+        assert_eq!(items(&pool, "ws-b").await, 8);
+
+        let mut filed = with_messages("t2", "ch", &["m3"]);
+        filed.filings = vec![FilingRow::new("t2", "t2", "label")];
+        apply_one(&lock, &filed).await.unwrap();
+        seal(&lock).await.unwrap();
+        assert_eq!(counts(&pool).await, recounted(&pool).await);
+        assert_eq!(items(&pool, "label").await, 3);
+
+        let later = WriteLock::for_index(pool.clone());
+        apply_one(
+            &later,
+            &with_messages("t1", "ch", &["m2", "m4", "m5", "m3"]),
+        )
+        .await
+        .unwrap();
+        seal(&later).await.unwrap();
+        assert_eq!(counts(&pool).await, recounted(&pool).await);
+        assert_eq!(items(&pool, "label").await, 2);
+
+        delete_documents(&later, &["t1".to_string()]).await.unwrap();
+        seal(&later).await.unwrap();
+        assert_eq!(counts(&pool).await, recounted(&pool).await);
+        assert_eq!(items(&pool, "ws-b").await, 3);
+        close_index(pool).await.unwrap();
     }
 }
