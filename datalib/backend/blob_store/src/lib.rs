@@ -288,7 +288,7 @@ pub async fn read_ref(
     pool.close().await;
     Ok(match part {
         None => got?,
-        Some(part) => got?.and_then(|stored| part_of(&stored, part)),
+        Some(part) => got?.and_then(|stored| part_of(&stored, part).ok()),
     })
 }
 
@@ -310,16 +310,32 @@ pub async fn read(path: &Path, blake3: &str) -> Result<Option<Stored>> {
 pub async fn read_part(path: &Path, message: &str, part: &str) -> Result<Option<Stored>> {
     Ok(read(path, message)
         .await?
-        .and_then(|stored| part_of(&stored, part)))
+        .and_then(|stored| part_of(&stored, part).ok()))
+}
+
+/// Why a stored row gave no part.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoPart {
+    /// The row is not a message: typed as something else, or untyped and
+    /// with no headers. `content_type` is what it is typed as.
+    NotAMessage { content_type: Option<String> },
+    /// It is a message, and no part's decoded bytes hash to the one asked
+    /// for.
+    NoSuchPart,
 }
 
 /// The part of the message `stored` whose decoded bytes hash to `part`,
 /// typed as the message says it is. Text comes out as UTF-8 whatever
 /// charset it was sent in, and is typed so.
-pub fn part_of(stored: &Stored, part: &str) -> Option<Stored> {
-    let msg = MessageParser::default().parse(&stored.bytes)?;
+pub fn part_of(stored: &Stored, part: &str) -> Result<Stored, NoPart> {
+    let not_a_message = || NoPart::NotAMessage {
+        content_type: stored.content_type.clone(),
+    };
+    let msg = MessageParser::default()
+        .parse(&stored.bytes)
+        .ok_or_else(not_a_message)?;
     if !is_a_message(stored.content_type.as_deref(), !msg.headers().is_empty()) {
-        return None;
+        return Err(not_a_message());
     }
     let found = msg.root().parts().find_map(|p| {
         let declared = p.content_type().map(|ct| match ct.subtype() {
@@ -339,7 +355,7 @@ pub fn part_of(stored: &Stored, part: &str) -> Option<Stored> {
             bytes: bytes.into_owned(),
         })
     });
-    found
+    found.ok_or(NoPart::NoSuchPart)
 }
 
 fn text_bytes(text: Cow<'_, str>) -> Cow<'_, [u8]> {
@@ -630,7 +646,10 @@ iVBORw0KGgo=\r\n\
         let text = part_of(&eml, &blake3::hash(html).to_hex()).expect("the html part");
         assert_eq!(text, message(Some("text/html; charset=utf-8"), html));
 
-        assert_eq!(part_of(&eml, &blake3::hash(b"never").to_hex()), None);
+        assert_eq!(
+            part_of(&eml, &blake3::hash(b"never").to_hex()),
+            Err(NoPart::NoSuchPart)
+        );
     }
 
     /// A part is found inside the message a key holds, as a document
@@ -704,7 +723,7 @@ VGVhLCBFYXJsIEdyZXksIGhvdA\r\n\
             &message(Some("message/rfc822"), UNPADDED),
             &blake3::hash(order).to_hex(),
         );
-        assert_eq!(part, Some(message(Some("application/octet-stream"), order)));
+        assert_eq!(part, Ok(message(Some("application/octet-stream"), order)));
     }
 
     /// A link to an email attached to an email found nothing to serve.
@@ -738,10 +757,16 @@ VGVhLCBFYXJsIEdyZXksIGhvdA\r\n\
     #[test]
     fn only_a_message_is_taken_apart() {
         let png = blake3::hash(b"\x89PNG\r\n\x1a\n").to_hex().to_string();
-        assert!(part_of(&message(None, EML), &png).is_some());
-        assert!(part_of(&message(Some("Message/RFC822; x=y"), EML), &png).is_some());
-        assert_eq!(part_of(&message(Some("text/plain"), EML), &png), None);
-        assert_eq!(part_of(&message(Some("application/pdf"), EML), &png), None);
+        assert!(part_of(&message(None, EML), &png).is_ok());
+        assert!(part_of(&message(Some("Message/RFC822; x=y"), EML), &png).is_ok());
+        for typed in ["text/plain; charset=utf-8", "application/pdf"] {
+            assert_eq!(
+                part_of(&message(Some(typed), EML), &png),
+                Err(NoPart::NotAMessage {
+                    content_type: Some(typed.to_string())
+                })
+            );
+        }
     }
 
     #[test]

@@ -344,6 +344,52 @@ async fn a_part_of_a_stored_email_comes_back_with_its_type() {
     assert_eq!(&body[..], PNG);
 }
 
+/// A JMAP download stored each `.eml` as Fastmail typed it,
+/// `text/plain; charset=utf-8`, so the app served the whole email as text
+/// and answered "not found" for every attachment and inline image in it.
+/// The email raw store's ladder types every `.eml` as a message
+/// (`BlobCas::retype`, the call its rung makes), and then the email's
+/// parts are served by its key, and the email itself as a download: the
+/// server shows no `message/rfc822` inline.
+#[tokio::test]
+async fn a_part_of_an_email_a_jmap_download_stored_is_served_once_it_is_typed() {
+    let td = tempfile::tempdir().unwrap();
+    std::fs::write(td.path().join("config.toml"), CONFIG).unwrap();
+    let tree = td.path().join("pdfs/ingest");
+    let hashes = blob_store(&tree, &[(Some("text/plain; charset=utf-8"), EML)]).await;
+    hold(&tree, "email_blobs", "BM1", &hashes[0]).await;
+    let app = router(state(td.path()).await);
+    let whole = datalib_blob_store::ref_address("pdfs/ingest", "email_blobs", "BM1");
+    let part =
+        datalib_blob_store::ref_part_address("pdfs/ingest", "email_blobs", "BM1", &hash_of(PNG));
+
+    let before = get(&app, &whole).await;
+    assert_eq!(
+        header_of(&before, header::CONTENT_TYPE),
+        Some("text/plain; charset=utf-8")
+    );
+    assert_eq!(get(&app, &part).await.status(), StatusCode::NOT_FOUND);
+
+    let cas = datalib_etl::blob_cas::BlobCas::open(&tree.join(datalib_blob_store::BLOBS_DB))
+        .await
+        .unwrap();
+    assert_eq!(cas.retype(&hashes, "message/rfc822").await.unwrap(), 1);
+    cas.close().await;
+
+    let after = get(&app, &whole).await;
+    assert_eq!(
+        header_of(&after, header::CONTENT_TYPE),
+        Some("application/octet-stream")
+    );
+    let resp = get(&app, &part).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(header_of(&resp, header::CONTENT_TYPE), Some("image/png"));
+    let body = axum::body::to_bytes(resp.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    assert_eq!(&body[..], PNG);
+}
+
 /// A part the email does not have, a row that is not an email though it
 /// holds one's bytes, and anything after the hash but `part/<hash>` are
 /// all "not found".
