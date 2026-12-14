@@ -395,6 +395,14 @@ every MIME part, attachments included. It is stored in the shared per-source
 CAS, its edge in `email_blobs` named by the `blobId` in the email's
 payload, and everything else is metadata around it.
 
+Every download stores an `.eml` typed `message/rfc822`, the type the
+blob store takes a message apart by to serve a part or hand a picture to
+`embed_images` (`datalib_blob_store::part_of`). The JMAP download does not
+keep the type the server answers with: Fastmail answers a `.eml`
+`text/plain; charset=utf-8`. Rung 18 types as `message/rfc822` every
+`.eml` an `email_blobs` edge names, in the blob store beside the raw
+store, for the ones an older build stored as Fastmail typed them.
+
 One header is kept out of it. A Takeout writes each message's Gmail labels
 into its bytes, as `X-Gmail-Labels:`, so a relabel in Gmail would make the
 next export of the same message a different file. The mbox download cuts

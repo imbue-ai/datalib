@@ -17,6 +17,7 @@ mod gmail_takeout_seed;
 mod gmail_whole_threads;
 mod gmail_widened_labels_backfill;
 mod jmap_account_row;
+mod jmap_eml_type;
 mod jmap_interrupt;
 mod jmap_listed_then_fetched;
 mod jmap_mbox;

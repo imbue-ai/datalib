@@ -562,26 +562,31 @@ impl BlobStores {
         }
     }
 
-    /// The bytes `kept` names, `None` when its store keeps none, or no
-    /// message with that part, or there is no store.
-    async fn bytes(&mut self, kept: &Kept) -> Result<Option<Vec<u8>>> {
+    /// The bytes `kept` names, or what the store holds instead.
+    async fn bytes(&mut self, kept: &Kept) -> Result<InStore> {
         let step = kept.step.as_str();
         if !self.open.contains_key(step) {
             let path = self.root.join(step).join(datalib_blob_store::BLOBS_DB);
             if !path.exists() {
-                return Ok(None);
+                return Ok(InStore::Nothing);
             }
             let pool = datalib_blob_store::open_reader(&path).await?;
             self.open.insert(step.to_string(), pool);
         }
         let pool = &self.open[step];
-        let stored = match &kept.part_of {
-            None => datalib_blob_store::get(pool, &kept.blake3).await?,
-            Some(p) => datalib_blob_store::get_ref(pool, &p.edge, &p.message)
-                .await?
-                .and_then(|message| datalib_blob_store::part_of(&message, &kept.blake3)),
-        };
-        Ok(stored.map(|s| s.bytes))
+        Ok(match &kept.part_of {
+            None => match datalib_blob_store::get(pool, &kept.blake3).await? {
+                Some(stored) => InStore::Bytes(stored.bytes),
+                None => InStore::Nothing,
+            },
+            Some(p) => match datalib_blob_store::get_ref(pool, &p.edge, &p.message).await? {
+                None => InStore::Nothing,
+                Some(message) => match datalib_blob_store::part_of(&message, &kept.blake3) {
+                    Ok(part) => InStore::Bytes(part.bytes),
+                    Err(no_part) => InStore::NoPart(no_part),
+                },
+            },
+        })
     }
 
     async fn close(self) {
@@ -615,6 +620,17 @@ pub fn picture_hash(bytes: &[u8], orientation: u16) -> String {
     hasher.update(bytes);
     hasher.update(&orientation.to_be_bytes());
     hasher.finalize().to_hex().to_string()
+}
+
+/// What a blob store holds where a picture should be.
+#[derive(Debug)]
+enum InStore {
+    Bytes(Vec<u8>),
+    /// No store, no row under the picture's hash, or no message under
+    /// its key.
+    Nothing,
+    /// The message is there, and gave no part with the picture's hash.
+    NoPart(datalib_blob_store::NoPart),
 }
 
 /// What a picture is now.
@@ -678,29 +694,56 @@ fn drawn_read(words: String, drawn: &Drawn, bytes: Result<Option<Vec<u8>>>) -> R
     }
 }
 
-/// A blob's bytes, `None` when its store holds none. A blob it does not
-/// hold is filed as [`NO_PICTURE`], so the next run looks for it again.
-fn blob_read(render: String, kept: &Kept, bytes: Option<Vec<u8>>) -> Read {
+/// A blob's bytes, or why there are none. A blob its store does not give
+/// is filed as [`NO_PICTURE`], so the next run looks for it again.
+fn blob_read(render: String, kept: &Kept, found: InStore) -> Read {
     let Kept {
         step,
         blake3,
         part_of,
     } = kept;
-    match bytes {
-        None => Read::Unread {
-            why: match part_of {
-                None => format!("{step}'s blob store holds no bytes under {blake3}"),
-                Some(PartOf { edge, message }) => format!(
-                    "{step}'s blob store holds no message {edge}/{message} with a part {blake3}"
-                ),
-            },
-            render: NO_PICTURE.into(),
-        },
-        Some(bytes) if is_icon(&bytes) => Read::TooSmall,
-        Some(bytes) => {
+    let no_part = match found {
+        InStore::Bytes(bytes) if is_icon(&bytes) => return Read::TooSmall,
+        InStore::Bytes(bytes) => {
             let orientation = exif_orientation(&bytes);
-            Read::Bytes(Bytes::new(render, bytes, orientation))
+            return Read::Bytes(Bytes::new(render, bytes, orientation));
         }
+        InStore::Nothing => None,
+        InStore::NoPart(no_part) => Some(no_part),
+    };
+    Read::Unread {
+        why: unread_blob(step, blake3, part_of.as_ref(), no_part.as_ref()),
+        render: NO_PICTURE.into(),
+    }
+}
+
+/// Why a blob's bytes were not read: its store holds nothing where they
+/// should be, or (`no_part`) holds a message that gave no such part.
+fn unread_blob(
+    step: &str,
+    blake3: &str,
+    part_of: Option<&PartOf>,
+    no_part: Option<&datalib_blob_store::NoPart>,
+) -> String {
+    use datalib_blob_store::NoPart;
+    let Some(PartOf { edge, message }) = part_of else {
+        return format!("{step}'s blob store holds no bytes under {blake3}");
+    };
+    match no_part {
+        None => format!("{step}'s blob store holds no message {edge}/{message}"),
+        Some(NoPart::NoSuchPart) => {
+            format!("{step}'s message {edge}/{message} has no part {blake3}")
+        }
+        Some(NoPart::NotAMessage {
+            content_type: Some(content_type),
+        }) => format!(
+            "{step}'s blob store holds {edge}/{message} as {content_type}, \
+             not message/rfc822, so no part of it is read"
+        ),
+        Some(NoPart::NotAMessage { content_type: None }) => format!(
+            "{step}'s blob store holds {edge}/{message} with no type, \
+             and it does not read as a message"
+        ),
     }
 }
 
