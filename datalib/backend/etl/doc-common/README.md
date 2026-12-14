@@ -48,9 +48,10 @@ the source boxes that part under the heading's row, so search files its
 text there and a link to the heading opens the document at it. A source
 says only how a heading's uuid is minted: a Google Doc by the id Docs
 gives the heading (`Block::Heading`'s `id`), which a rename keeps; a
-Notion page and a Markdown note by `Heading::natural_key`, the
-document's id and the heading's text, with a count when two headings
-say the same thing. A Google Doc and a Notion page read their headings
+Notion page by `Heading::natural_key`, the document's id and the
+heading's text, with a count when two headings say the same thing; a
+Markdown note by its text the same way, or by the `{#id}` or `^id` its
+author gave it (`markdown_render/TRANSLATE.md` §"Ids"). A Google Doc and a Notion page read their headings
 from their blocks; a Markdown note, which is not read into blocks, from
 the pieces its own heading cut makes (`outline_of`), so all three nest
 and are keyed one way.

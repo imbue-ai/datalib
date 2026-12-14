@@ -3629,7 +3629,7 @@ image beside them, so a note shows the pictures it embeds.
 
 Nothing but a path. A note is its path under the folder: editing it
 updates its document, and renaming or moving it replaces the document
-with one at the new path. Search knows where a note is filed, the same
+with one at the new path, unless the note gives itself an id (below). Search knows where a note is filed, the same
 way it does for a PDF. Folders whose names start with a dot
 (`.obsidian`, `.trash`, `.git`) are skipped. Each sync keeps the text
 it read, so the copy holds earlier versions of a note even after the
@@ -3672,6 +3672,43 @@ place you can right-click to open on the map or to search what is near
 it. A `date::` that is no date, or a
 `geo:` link that is not a latitude and a longitude, leaves the row
 undated or unplaced and is reported as a problem on the note.
+
+### Ids that keep a link working
+
+A link to a note or to a heading (the 🔗 on a heading, a link filed in
+Home, an annotation) names it by its path and its text, so renaming the
+heading or moving the note breaks it. Give either an id and a link names
+it by the id instead, which a rename or a move keeps:
+
+```markdown
+---
+id: 20241105-netherfield
+---
+#### The Netherfield ball {#ball}
+#### Mr. Darcy's letter ^letter
+```
+
+- `id:` in a note's properties is its id. Dendron and several
+  Zettelkasten plugins write one.
+- `{#ball}` at the end of a heading's line is Pandoc's, also read by
+  kramdown (Jekyll), Hugo, MkDocs and Docusaurus. Other attributes in
+  the braces (`.class`, `key=value`) are allowed and ignored.
+- `^letter` at the end of a heading's line is Obsidian's block id.
+  Obsidian hides it; GitHub and most other viewers show it.
+
+Neither id is shown on the page or in the heading's name. A link in
+another note finds the heading by its id (`[[Note#^letter]]`,
+`[text](Note.md#ball)`) or by its text (`[[Note#The Netherfield
+ball]]`), and the note by its name, as before. When a note's ids
+change, every note that may link to it is rendered again.
+
+An id is the id of one thing. Two headings of a note with the same id,
+or two notes with the same `id:` (the first by path keeps it), leave
+the later one known by its text or its path, and a problem on its note
+says which already has it.
+
+Adding an id to a note or a heading changes its row's uuid once, so a
+link made before then stops working; one made after keeps working.
 
 ### Limitations
 
@@ -3763,10 +3800,12 @@ undated or unplaced and is reported as a problem on the note.
   `markdown_attachments` holds each image's path and the hash its bytes
   are under in `blobs.sqlite` beside it; `markdown_scan_meta` holds the
   folder the paths are under.
-- **A note's path is its identity everywhere**: `markdown_files.id`,
-  the grid row's `upstream_id`, and the `rel_path` of its
-  `ingested_files` row. The rendered uuid is minted from the path alone,
-  so an edit keeps it and a move changes it.
+- **A note's path is its identity in the raw store**: `markdown_files.id`
+  and the `rel_path` of its `ingested_files` row. The rendered uuid is
+  minted from the note's `id:` where it gives one, otherwise from its
+  path, so an edit keeps it and a move keeps it only with an `id:`. A
+  problem the scan reports on a file that gives an `id:` is on no
+  note's row: the scan names the file only by its path.
 - A note's text in the store is the file's whole content, properties
   block included; the store's history holds every version a sync read.
 

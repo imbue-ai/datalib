@@ -218,6 +218,49 @@ impl RawDb {
         .context("find the notes that mention a name")
     }
 
+    /// The path and text of every note that may give itself or a heading
+    /// an id: one that holds `{`, `^` or `id:`, the marks every spelling
+    /// of an id holds (`markdown_render`'s `ids::MARKERS`).
+    pub async fn notes_with_ids(&self) -> Result<Vec<(String, String)>> {
+        sql!(
+            "markdown.list_notes_with_ids",
+            "SELECT id, text FROM markdown_files
+              WHERE instr(text, '{') > 0 OR instr(text, '^') > 0 OR instr(text, 'id:') > 0
+              ORDER BY id"
+        )
+        .query_as()
+        .fetch_all(self.pool())
+        .await
+        .context("read the notes that may give an id")
+    }
+
+    /// Each note that came, went or changed between `from` and `to` and
+    /// may give an id on either side, with its text on each side (`None`
+    /// on the side it is not on), as [`Self::notes_with_ids`] picks them.
+    pub async fn id_changes(
+        &self,
+        from: &str,
+        to: &str,
+    ) -> Result<Vec<(String, Option<String>, Option<String>)>> {
+        sql!(
+            "markdown.list_id_changes",
+            "SELECT coalesce(to_id, from_id), from_text, to_text FROM dolt_diff_markdown_files
+              WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
+                AND (instr(coalesce(from_text, ''), '{') > 0
+                  OR instr(coalesce(from_text, ''), '^') > 0
+                  OR instr(coalesce(from_text, ''), 'id:') > 0
+                  OR instr(coalesce(to_text, ''), '{') > 0
+                  OR instr(coalesce(to_text, ''), '^') > 0
+                  OR instr(coalesce(to_text, ''), 'id:') > 0)"
+        )
+        .query_as()
+        .bind(from)
+        .bind(to)
+        .fetch_all(self.pool())
+        .await
+        .with_context(|| format!("read the notes whose ids may have changed from {from} to {to}"))
+    }
+
     /// Every stored note, or the ones `only` names, in path order.
     pub async fn notes(&self, only: Option<&HashSet<String>>) -> Result<Vec<MarkdownFileRow>> {
         let rows = match only {

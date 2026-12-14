@@ -6,9 +6,10 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
 
 ## The document
 
-- **Its id** is minted from the path alone (`IdNamespace::Markdown`,
-  entity kind `note`, no stamp), so an edit keeps it and a rename makes
-  a new note, as the store does.
+- **Its id** is minted from the path (`IdNamespace::Markdown`, entity
+  kind `note`, no stamp), so an edit keeps it and a rename makes a new
+  note, as the store does; or from the `id:` its properties give it
+  (entity kind `note_id`), which a rename keeps (§"Ids").
 - **Its title** is the file name without `.md` or `.markdown`, the way
   Obsidian names a note. A `#` heading the note opens with that says
   the title again (by its key, below) is not drawn, so the page shows
@@ -49,14 +50,16 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   section has any fence or HTML block it leaves open closed at its end
   (`close_open_blocks`), and is rendered alone, so nothing in a note
   reaches its title or the next heading.
-- **A heading's section uuid** is minted from the note's path and the
-  heading's key (`IdNamespace::Markdown`, entity kind `heading`, no
-  stamp): its letters and digits, lowercased, so `Captain's log,
-  stardate 41153.7` and the slug `captains-log-stardate-411537` are one
-  key. A heading repeated in a note gets the occurrence after the key,
-  from the second on. A link mints the same uuid from the same two
-  things, without reading the note it names. Renaming a heading changes
-  its uuid, and a link to the old name then opens nothing.
+- **A heading's section uuid** is minted from what its note is known by
+  and the heading's key (`IdNamespace::Markdown`, no stamp): its letters
+  and digits, lowercased, so `Captain's log, stardate 41153.7` and the
+  slug `captains-log-stardate-411537` are one key. A heading repeated in
+  a note gets the occurrence after the key, from the second on. The
+  entity kind is `heading`, or `heading_in_note_id` in a note known by
+  its `id:`. A heading whose line gives it an id is keyed by the id's
+  key instead (`heading_id`, `heading_id_in_note_id`), so renaming it
+  keeps its uuid; renaming one with no id changes it, and a link to the
+  old name then opens nothing (§"Ids").
 - **Each heading is a row** of the note's document, kind `Heading`
   (`src/kinds.rs`), under that section uuid, named by the heading's
   text, its parent the nearest heading above it with fewer `#`s, or the
@@ -86,6 +89,33 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   and a longitude on the globe is a `location` problem, and the row has
   no place.
 
+## Ids
+
+An author may give a note or a heading an id (`src/render/ids.rs`), so
+that a rename or a move keeps its uuid:
+
+- **A note's** is `id:`, a top-level key of its properties block, its
+  value unquoted.
+- **A heading's** ends its line: Pandoc's attribute block,
+  `{#id .class key=value}` after a space, whose `#id` is the id (a block
+  of only attributes gives none, and is taken off the name too, as
+  Pandoc does), or Obsidian's block id, `^id` after a space, of letters,
+  digits and dashes. Its key is the id's `headings::key`. The id is not
+  in the heading's row name, in its key for the title rule above, or on
+  the drawn page: the line is drawn again without it.
+
+Every spelling holds `{`, `^` or `id:` (`ids::MARKERS`), and render
+reads the ids of only the notes whose text holds one
+(`markdown.list_notes_with_ids`), once a pass, into the `Vault`.
+
+**One id, one thing.** The first heading of a note with an id has it; a
+later one with that id is keyed by its text, and a problem on its row
+says which heading has it (`Reason::Ignored`, `Outcome::Nulled`, field
+`id`). The first note by path that gives an `id:` has it; a later one is
+keyed by its path, with a problem on its row naming the first. A
+problem the download keeps on a file names the path's uuid
+(`item_of_entity`), so on a note known by its `id:` it reaches no row.
+
 ## Links
 
 A note's links name files by their place in the folder, which means
@@ -99,10 +129,12 @@ the store holds at that thing in the library (`src/render/links.rs`):
 - A heading in the link, `[[Name#Heading]]`, `[text](Name.md#heading)`,
   or `[[#Heading]]` and `[text](#heading)` in the same note, names the
   heading's own row instead: `datalib:node/<section>`, the uuid of the
-  section the heading starts. A heading the note does not have still
-  gets that name, which then opens nothing. Of Obsidian's
-  `[[Name#Heading#Subheading]]` the last heading is the one named. A
-  link to a block (`[[Name#^id]]`) goes to the note. A wiki link with
+  section the heading starts. The heading is the one whose id has that
+  key, else the first whose text does; a heading the note does not have
+  still gets the name its text would, which then opens nothing. Of
+  Obsidian's `[[Name#Heading#Subheading]]` the last heading is the one
+  named. A link to a block (`[[Name#^id]]`) names the heading with that
+  id, and the note when no heading has it. A wiki link with
   no `|shown` text reads as Obsidian shows it, `Name > Heading`.
 - `![[picture.png]]` and `![alt](picture.png)` to an image become an
   image at its key, `/data/<group>/ingest/ref/markdown_attachments/<path>`
@@ -148,11 +180,19 @@ was added, removed or changed, or a note that was added or removed,
 renders again every note whose text holds its name without its
 extension, letters in either case, with its spaces written as spaces or
 as `%20` (`markdown.list_notes_mentioning`, a scan of every note's text
-that runs only when a file came, went or, for an image, changed). A
-note whose bytes changed renders none but itself: a link's address is a
-path, whatever the file holds. Pinned by
-`a_file_that_comes_or_goes_renders_the_notes_that_name_it`. A
-path it was asked for that has no row any more is passed to
+that runs only when a file came, went or, for an image, changed).
+Pinned by `a_file_that_comes_or_goes_renders_the_notes_that_name_it`.
+
+A note whose bytes changed renders none but itself, unless what a link
+into it resolves by changed: its `id:`, or which of its headings have an
+id. Then every note whose text holds its name renders again, and every
+note that gives an `id:` it gave or gives, since which note an id is the
+id of may have moved, with the notes that hold their names
+(`linking_to_changed_ids`, which reads the old and new text of the
+changed notes that hold an id's mark from `dolt_diff_markdown_files`).
+Pinned by `a_note_whose_ids_change_renders_the_notes_that_link_to_it`.
+
+A path it was asked for that has no row any more is passed to
 `declare_empty`, so its document is deleted. Pinned by
 `an_edit_a_move_and_a_delete_render_only_those_notes` in
 `../markdown/tests/markdown_e2e.rs`.
