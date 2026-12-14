@@ -6,14 +6,14 @@ expression: source.render()
   title: picard@enterprise.starfleet
 00000000-0000-8d5d-b389-62df41fa320d  People
   title: People
-00000000-0000-8469-a4a7-5fe4eb1cc14c  Event
-  from: email:picard@enterprise.starfleet
-  title: Senior staff briefing: the Risa survey
-  author: picard@enterprise.starfleet
-00000000-0000-8daa-baaf-c61103cb8308  Event
+00000000-0000-8a4f-a8a9-ecc7d759deb2  Event
   from: email:picard@enterprise.starfleet
   title: Captain's holiday
   author: picard@enterprise.starfleet
 00000000-0000-8e6c-a67c-4a1985efe94f  Contact
   title: picard@enterprise.starfleet
   about: email:picard@enterprise.starfleet
+00000000-0000-8eff-b99b-ccf035f4fc19  Event
+  from: email:picard@enterprise.starfleet
+  title: Senior staff briefing: the Risa survey
+  author: picard@enterprise.starfleet

@@ -97,9 +97,9 @@ const WHATSAPP_BRIDGE_CREW: Row = ("whatsapp", "WhatsApp Chat", "bridge-crew@g.u
 const CALENDAR_BRIDGE_EVENT: Row = (
     "tng_calendar",
     "Event",
-    "Bridge#tng-risa-shore-leave@enterprise.test",
+    "tng-risa-shore-leave@enterprise.test",
 );
-const CONTACTS_BRIDGE_CARD: Row = ("tng_contacts", "Contact", "Bridge#tng-riker");
+const CONTACTS_BRIDGE_CARD: Row = ("tng_contacts", "Contact", "tng-riker");
 const EMAIL_BRIDGE_LABEL: Row = ("tng_email", "Email Label", "mbox-5dfc09e7c0685f33299b3753");
 
 /// A query, where `{node}` stands for the uuid of `node`.

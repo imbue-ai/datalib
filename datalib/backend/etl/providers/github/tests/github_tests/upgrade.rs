@@ -81,7 +81,7 @@ async fn a_store_from_before_the_listing_opens_holding_what_it_had() {
             &[PullRequestRow::from_payload(
                 REPO,
                 num,
-                &json!({"number": num, "title": "Safety protocols", "updated_at": at}),
+                &json!({"id": 1_701_000 + num, "number": num, "title": "Safety protocols", "updated_at": at}),
             )
             .unwrap()],
             &datalib_time::IsoOffsetTimestamp::now_local(),
@@ -250,7 +250,7 @@ async fn a_store_opens_with_the_images_its_pull_requests_load_listed() {
         .await
         .unwrap();
     let upload = "https://github.com/user-attachments/assets/0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e";
-    let pr = json!({"number": 1, "body": format!("Warp field ![shot]({upload})")});
+    let pr = json!({"id": 1_701_001, "number": 1, "body": format!("Warp field ![shot]({upload})")});
     bulk_upsert(
         &pool,
         &[PullRequestRow::from_payload(REPO, 1, &pr).unwrap()],

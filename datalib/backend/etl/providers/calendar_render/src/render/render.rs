@@ -14,6 +14,7 @@ use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{keys_reading, Input, RawRange, RenderUnit, RenderUnits};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::problems::{Problem, Severity};
 use datalib_schema::providers::Provider;
 
 use super::parse::Parsed;
@@ -33,8 +34,11 @@ use super::{calendly, google, ics, ids};
 /// account became one card under the source's `People`; 15 when an
 /// event's node stopped naming the account its row does not; 16 when an
 /// account card with no name was called by its address, not `email:…`;
-/// 17 when a calendar's node became what `calendar:` finds.
-pub const RENDER_VERSION: u32 = 17;
+/// 17 when a calendar's node became what `calendar:` finds; 18 when an
+/// event was keyed by its own id alone, not its calendar's, so renaming
+/// or moving the calendar keeps it and two calendars holding it make
+/// one event, filed under both.
+pub const RENDER_VERSION: u32 = 18;
 
 /// A calendar as its events need it.
 #[derive(Debug, Clone)]
@@ -115,7 +119,11 @@ pub fn render_all(
         account: parsed.account.as_ref().and_then(|a| a.login.clone()),
         render_version: RENDER_VERSION,
     };
-    let mut events = normalize_all(parsed, source_id);
+    let copies = normalize_all(parsed, source_id);
+    // Before the copies are merged: a calendar may hold nothing but a
+    // copy another calendar's event stands for.
+    let calendars = containers(parsed, &copies, source_id, profile.account.clone());
+    let mut events = one_per_event(copies);
     // Every document shows the account's login and service, so every
     // document reads its row.
     if let Some(a) = &parsed.account {
@@ -135,7 +143,6 @@ pub fn render_all(
                 .map(|e| (e.event_uuid.as_str(), e.inputs.as_slice())),
         )
     });
-    let calendars = containers(parsed, &events, source_id, profile.account.clone());
     let render = range.narrow(forward.as_ref());
     let gone = gone_keys(render.as_ref(), &events, parsed);
     let mut render_units: RenderUnits = render
@@ -157,6 +164,61 @@ pub fn render_all(
         gone,
         calendars,
     })
+}
+
+/// One document per event. An event two calendars hold mints one id, and
+/// the render's load refuses two documents of one id: it sits in the
+/// first calendar, is filed under the others, and reads every copy's
+/// rows, so a change to any renders it again. A copy that says something
+/// else of the event is not shown, and the event's page says so; a guest's
+/// own answer is expected to differ between their copy and another's, so
+/// only what the event is (its title, time, place, status, description
+/// and organizer) is compared.
+fn one_per_event(events: Vec<NormalizedEvent>) -> Vec<NormalizedEvent> {
+    let mut out: Vec<NormalizedEvent> = Vec::with_capacity(events.len());
+    let mut at: HashMap<String, usize> = HashMap::new();
+    for copy in events {
+        let Some(&i) = at.get(&copy.event_uuid) else {
+            at.insert(copy.event_uuid.clone(), out.len());
+            out.push(copy);
+            continue;
+        };
+        let event = &mut out[i];
+        for input in copy.inputs.iter() {
+            if !event.inputs.contains(input) {
+                event.inputs.push(input.clone());
+            }
+        }
+        if copy.calendar_uuid != event.calendar_uuid && !event.also_on.contains(&copy.calendar_uuid)
+        {
+            event.also_on.push(copy.calendar_uuid.clone());
+        }
+        let says = |e: &NormalizedEvent| {
+            (
+                e.title.clone(),
+                e.start.clone(),
+                e.end.clone(),
+                e.location.clone(),
+                e.status.clone(),
+                e.description.clone(),
+                e.organizer.clone(),
+            )
+        };
+        if says(&copy) != says(event) {
+            event.problems.push(
+                Problem::lossy_explained(
+                    "one event per id",
+                    None,
+                    &format!(
+                        "{} holds this event too, and its copy says something else; that copy is not shown",
+                        copy.calendar_label
+                    ),
+                )
+                .severity(Severity::Info),
+            );
+        }
+    }
+    out
 }
 
 /// The keys asked for that no event mints. Every event row is read on
@@ -408,6 +470,57 @@ mod tests {
             .map(String::from)
             .into();
         assert!(gone_keys(Some(&asked), &events, &parsed).is_empty());
+    }
+
+    /// An event's id was minted from its calendar's, so renaming or
+    /// moving an `.ics` file re-keyed every event in it, and an invitation
+    /// on two calendars was two events. Now it is keyed by its `UID`:
+    /// the same event on two calendars is one document, in the first,
+    /// filed under the second, reading both copies' rows. A copy saying
+    /// something else leaves a note on the page.
+    #[test]
+    fn an_event_two_calendars_hold_is_one_event_filed_under_both() {
+        let mut parsed = tng();
+        let shared = parsed
+            .ics
+            .iter()
+            .find(|o| o.calendar_id == "Bridge")
+            .expect("a Bridge event")
+            .clone();
+        let mut copy = LoadedIcsObject {
+            id: format!("Engineering#{}", shared.uid),
+            calendar_id: "Engineering".into(),
+            ..shared.clone()
+        };
+        parsed.ics.push(copy.clone());
+        let id = ids::event("tng_calendar", &shared.uid).uuid;
+        let engineering = ids::calendar("tng_calendar", "Engineering").uuid;
+
+        let events = one_per_event(normalize_all(&parsed, "tng_calendar"));
+        let held: Vec<&NormalizedEvent> = events.iter().filter(|e| e.event_uuid == id).collect();
+        assert_eq!(held.len(), 1);
+        let event = held[0];
+        assert_eq!(
+            event.calendar_uuid,
+            ids::calendar("tng_calendar", "Bridge").uuid
+        );
+        assert_eq!(event.also_on, std::slice::from_ref(&engineering));
+        let read: Vec<&str> = event.inputs.iter().map(|i| i.id.as_str()).collect();
+        assert!(
+            read.contains(&shared.id.as_str()) && read.contains(&copy.id.as_str()),
+            "{read:?}"
+        );
+        assert!(event.problems.is_empty(), "{:?}", event.problems);
+
+        copy.ics = copy.ics.replacen("SUMMARY:", "SUMMARY:Rescheduled ", 1);
+        *parsed.ics.last_mut().unwrap() = copy;
+        let events = one_per_event(normalize_all(&parsed, "tng_calendar"));
+        let event = events.iter().find(|e| e.event_uuid == id).unwrap();
+        let notes: Vec<&str> = event.problems.iter().map(|p| p.sample.as_str()).collect();
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].ends_with(
+            "holds this event too, and its copy says something else; that copy is not shown"
+        ));
     }
 }
 

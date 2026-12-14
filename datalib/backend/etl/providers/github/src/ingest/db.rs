@@ -141,9 +141,9 @@ impl RawDb {
     /// `pull request → its document's uuid`, for each whose bodies load
     /// remote media the store does not hold.
     pub async fn remote_media_documents(&self, source_id: &str) -> Result<HashMap<String, String>> {
-        let rows: Vec<(String, String, i64, Option<String>)> = sql!(
+        let rows: Vec<(String, Option<i64>, Option<String>)> = sql!(
             "github.remote_media.list_unheld_pull_requests",
-            "SELECT DISTINCT p.id, p.repo_full_name, p.pr_number, \
+            "SELECT DISTINCT p.id, json_extract(json(p.payload), '$.id'), \
                     json_extract(json(p.payload), '$.created_at') \
                FROM github_remote_media r JOIN pull_requests p ON p.id = r.owner_id \
               WHERE r.blake3 IS NULL"
@@ -154,10 +154,9 @@ impl RawDb {
         .context("list the pull requests of the remote media not held")?;
         Ok(rows
             .into_iter()
-            .map(|(id, repo, num, created)| {
-                let uuid =
-                    crate::ids::pull_request(source_id, &repo, num as u32, created.as_deref());
-                (id, uuid.uuid)
+            .filter_map(|(row, id, created)| {
+                let uuid = crate::ids::pull_request(source_id, id?, created.as_deref());
+                Some((row, uuid.uuid))
             })
             .collect())
     }
