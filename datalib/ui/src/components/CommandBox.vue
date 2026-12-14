@@ -13,11 +13,11 @@ import { withToken } from "@/grid/query";
 import SearchField from "@/search/SearchField.vue";
 import { searchSource } from "@/cards/cardSources";
 import { noteHow } from "@/cards/openHow";
-import { activeSearch, draftAfterMove } from "@/search/searchCards";
+import { activeSearch, boxDraft, draftAfterMove } from "@/search/searchCards";
 import { showCard, SEARCH_CARD } from "@/surface";
 import SearchPanel from "./SearchPanel.vue";
 
-const draft = ref("");
+const draft = boxDraft;
 const input = useTemplateRef<InstanceType<typeof SearchField>>("input");
 const box = useTemplateRef<HTMLFormElement>("box");
 const panelOpen = ref(false);

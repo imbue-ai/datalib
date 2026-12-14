@@ -289,7 +289,7 @@ function chipOfName(
 /// a source's data its documents, its group its card (how it syncs), a step
 /// that card at its section, an applet its screen, a person's label what is filed under it, a
 /// Manage entry its table or file, a place its node card (searching it for
-/// what the search `showing` asked, `placeQuery`), a contact or a
+/// the words in the toolbar's box, `showing`, `placeQuery`), a contact or a
 /// handle the person's page. Null for a node that only holds others: an
 /// area, Comparisons, Indexes, an applet with no screen, a folder of Home.
 export function paneSource(opts: Shown, showing: string | null = null): string | null {
@@ -349,8 +349,8 @@ export function placeTerm(place: Place): string {
 /// them, as a pick of a folder in a file browser replaces the folder.
 const WHERE_KEYS: ReadonlySet<string> = new Set(["under", "at", "source"]);
 
-/// What picking `place` searches: its term first, then the search that was
-/// showing (`showing`) less where that one looked, or every document of
+/// What picking `place` searches: its term first, then what the box held
+/// (`showing`) less where that looked, or every document of
 /// the place when nothing was. An excluded place (`-under:`) stays out.
 export function placeQuery(place: Place, showing: string | null): string {
   const kept = queryWords(showing ?? "").filter((w) => {

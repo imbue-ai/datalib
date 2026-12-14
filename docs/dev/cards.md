@@ -833,9 +833,10 @@ besides components:
   a source's data, which the search does not know by its node,
   `source:<id>`, the whole of the source that `source` names
   (`library.ts::placeTerm`). `q` is the query it opens on: a pick in the
-  tree writes the place's term ahead of the search on screen, less the
-  terms that said where that one looked (`under:`, `at:`, `source:`), so
-  words being searched for carry from place to place
+  tree writes the place's term ahead of what the toolbar's box holds,
+  run or not (`searchCards.ts::boxDraft`), less the terms that said where
+  it looked (`under:`, `at:`, `source:`), so words being searched for
+  carry from place to place
   (`library.ts::placeQuery`); with none, the place's documents. It opens
   as the list, newest first, and its box is the toolbar's, which shows
   the term as the place's chip. `doc` is the document

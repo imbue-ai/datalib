@@ -17,7 +17,7 @@ import { useApi } from "@/cards/cardApi";
 import { confirmAction } from "@/desktop";
 import { changed, oneAtATime, subscribeLive } from "@/live";
 import { pushToast } from "@/toasts";
-import { activeSearch } from "@/search/searchCards";
+import { boxDraft } from "@/search/searchCards";
 import { parseContact, parseHandle, parseNode } from "@/uri";
 import { TOPIC_LIBRARY_REVEAL, type CardCtx, type LibraryRevealPayload } from "./types";
 import ChipMenu from "./ChipMenu.ce.vue";
@@ -124,12 +124,12 @@ function save() {
 // A pick in the tree waiting for the selection to settle.
 let selecting: ReturnType<typeof setTimeout> | undefined;
 
-/// Opens what `opts` shows in the tab, a place searched for what the search
-/// on screen asks (`placeQuery`). A node that only holds others (a folder of
+/// Opens what `opts` shows in the tab, a place searched for the words in the
+/// toolbar's box, run or not (`placeQuery`). A node that only holds others (a folder of
 /// Home, an area) opens nothing: what it holds is under it here.
 function openNode(opts: Shown) {
   clearTimeout(selecting);
-  const source = paneSource(opts, activeSearch.value?.query.value ?? null);
+  const source = paneSource(opts, boxDraft.value);
   if (source) props.ctx.host.open(source);
 }
 

@@ -2,7 +2,7 @@
 // here that they exist and when they show; the box reads and runs the query of
 // the one last used among those on screen. A layout can show two side by side,
 // so "the one showing" is not enough.
-import { computed, shallowRef, type Ref } from "vue";
+import { computed, ref, shallowRef, type Ref } from "vue";
 
 export type SearchCard = {
   id: string;
@@ -49,6 +49,10 @@ export function draftAfterMove(move: BoxMove): string {
   const typed = move.draft !== move.shown;
   return typed && (move.inBox || !move.hadCard) ? move.draft : move.query;
 }
+
+/// What the toolbar's box holds, run or not. A pick in the Library keeps its
+/// words, so words typed and then a place picked search that place.
+export const boxDraft = ref("");
 
 const entries = shallowRef<CardEntry[]>([]);
 let clock = 0;

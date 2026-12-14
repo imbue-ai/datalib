@@ -201,6 +201,12 @@ test("a pick in the Library searches the place and everything under it", async (
   await expect(tabLabels(page)).toHaveText(["Search: shields in engineering"]);
   await expect(box).toHaveAttribute("data-query", /^under:[0-9a-f-]+ is:document shields$/);
 
+  // Words typed and not yet run go with a pick too.
+  await typeInto(box, `${await box.getAttribute("data-query")} warp`);
+  await treeRow(page, "ten-forward").click();
+  await expect(tabLabels(page)).toHaveText(["Search: shields warp in ten-forward"]);
+  await expect(box).toHaveAttribute("data-query", /^under:[0-9a-f-]+ is:document shields warp$/);
+
   // Without the place, the search is of all your data: a search of its own,
   // and Back is the place again.
   await typeInto(box, "shields");
