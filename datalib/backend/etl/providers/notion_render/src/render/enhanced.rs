@@ -359,6 +359,7 @@ impl Builder {
             self.top().push(Block::Heading {
                 level: u8::try_from(marker.trim().len()).unwrap_or(6),
                 content: inlines(rest, cx),
+                id: None,
             });
             self.walk(children, cx);
         } else if marker.starts_with('>') {

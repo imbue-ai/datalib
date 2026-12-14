@@ -27,6 +27,7 @@ pub fn convert(native: &Value) -> DocBody {
             blocks.push(Block::Heading {
                 level: 1,
                 content: vec![Inline::plain(&without_bidi_controls(title))],
+                id: None,
             });
         }
         if let Some(table) = table(grid(sheet)) {
