@@ -71,7 +71,10 @@ pub struct Containers {
 #[derive(Debug, Clone, PartialEq)]
 pub struct RootFolder {
     pub id_local: i64,
-    pub id_global: String,
+    /// The `id_global` of the root's own `AgLibraryFolder` row, the one
+    /// whose path is empty. Lightroom keeps that row when it replaces the
+    /// `AgLibraryRootFolder` row, as pointing a catalog at a folder does.
+    pub folder_id: Option<String>,
     pub absolute: String,
 }
 
@@ -137,8 +140,8 @@ pub struct ImageRow {
     /// a rename or a move inside Lightroom keeps; `None` for a level the
     /// catalog has no row for.
     pub folder_ids: Vec<Option<String>>,
-    /// The root folder's `AgLibraryRootFolder` id.
-    pub root_id: Option<String>,
+    /// The root folder's [`RootFolder::folder_id`].
+    pub root_folder_id: Option<String>,
     /// The root folder's `id_local`, which a level is looked up under.
     pub root_local: Option<i64>,
     pub root_absolute: Option<String>,
@@ -183,9 +186,17 @@ pub async fn load(pool: &SqlitePool) -> Result<Catalog> {
         .is_some_and(|sql| sql.contains("\"xmp\""));
 
     let mut images = load_images(pool).await?;
+    let folders = load_folder_ids(pool, &mut images).await?;
+    let mut roots = load_root_folders(pool).await?;
+    for root in &mut roots {
+        root.folder_id = folders
+            .iter()
+            .find(|f| f.root == root.id_local && f.path.is_empty())
+            .map(|f| f.id_global.clone());
+    }
     let mut containers = Containers {
-        roots: load_root_folders(pool).await?,
-        folders: load_folder_ids(pool, &mut images).await?,
+        roots,
+        folders,
         ..Containers::default()
     };
     if has("AgLibraryIPTC") {
@@ -293,7 +304,6 @@ async fn load_images(pool: &SqlitePool) -> Result<BTreeMap<i64, ImageRow>> {
                 CAST(f.id_global AS TEXT) AS file_uuid, CAST(f.baseName AS TEXT) AS base_name, \
                 CAST(f.extension AS TEXT) AS extension, \
                 CAST(fo.pathFromRoot AS TEXT) AS folder, \
-                CAST(rf.id_global AS TEXT) AS root_id, \
                 CAST(fo.rootFolder AS INTEGER) AS root_local, \
                 CAST(rf.absolutePath AS TEXT) AS root_absolute, \
                 CAST(rf.relativePathFromCatalog AS TEXT) AS root_relative \
@@ -327,7 +337,6 @@ async fn load_images(pool: &SqlitePool) -> Result<BTreeMap<i64, ImageRow>> {
                 base_name: r.get("base_name"),
                 extension: non_empty(r.get("extension")),
                 folder: non_empty(r.get("folder")),
-                root_id: non_empty(r.get("root_id")),
                 root_local: r.get("root_local"),
                 root_absolute: non_empty(r.get("root_absolute")),
                 root_relative: non_empty(r.get("root_relative")),
@@ -342,8 +351,7 @@ async fn load_images(pool: &SqlitePool) -> Result<BTreeMap<i64, ImageRow>> {
 async fn load_root_folders(pool: &SqlitePool) -> Result<Vec<RootFolder>> {
     let rows = sql!(
         "lightroom_render.list_root_folders",
-        "SELECT CAST(id_local AS INTEGER) AS id, CAST(id_global AS TEXT) AS id_global, \
-                CAST(absolutePath AS TEXT) AS absolute \
+        "SELECT CAST(id_local AS INTEGER) AS id, CAST(absolutePath AS TEXT) AS absolute \
            FROM AgLibraryRootFolder ORDER BY id_local"
     )
     .query()
@@ -355,7 +363,7 @@ async fn load_root_folders(pool: &SqlitePool) -> Result<Vec<RootFolder>> {
         .filter_map(|r| {
             Some(RootFolder {
                 id_local: r.get("id"),
-                id_global: non_empty(r.get("id_global"))?,
+                folder_id: None,
                 absolute: non_empty(r.get("absolute"))?,
             })
         })
@@ -396,6 +404,7 @@ async fn load_folder_ids(
         let Some(root) = image.root_local else {
             continue;
         };
+        image.root_folder_id = ids.get(&(root, String::new())).cloned();
         image.folder_ids = folder_levels(image.folder.as_deref())
             .map(|(_, path)| ids.get(&(root, path)).cloned())
             .collect();
@@ -1050,7 +1059,8 @@ mod folder_tests {
 
     use datalib_sql::test_sql;
     /// Each level of a photo's folder is found by its root and its path
-    /// from it, and a level with no row is none.
+    /// from it, and a level with no row is none; the root itself is its
+    /// row whose path is empty.
     #[tokio::test]
     async fn each_level_of_a_folder_is_found_by_its_root_and_path() {
         // One connection: each connection to `:memory:` is a database of its own.
@@ -1088,6 +1098,7 @@ mod folder_tests {
         let id = |s: &str| Some(s.to_string());
         assert_eq!(images[&1].folder_ids, vec![id("F-2369"), id("F-RISA")]);
         assert_eq!(images[&2].folder_ids, vec![id("F-2369"), None]);
+        assert_eq!(images[&1].root_folder_id, id("F-ROOT"));
         pool.close().await;
     }
 }

@@ -2,7 +2,7 @@
 //! comment's id is unique within its file, so its natural key carries the
 //! file's, as the raw store's keys do.
 
-use datalib_id::{IdNamespace, Identity, Minter};
+use datalib_id::{composite_key, IdNamespace, Identity, Minter};
 use datalib_time::{record_stamp_ms, RecordStampPrecision};
 
 pub const ID_NAMESPACE: IdNamespace = IdNamespace::GoogleDrive;
@@ -14,6 +14,7 @@ pub const KIND_FOLDER: &str = "folder";
 pub const KIND_DRIVE: &str = "drive";
 pub const KIND_USER: &str = "user";
 pub const KIND_PEOPLE: &str = "people";
+pub const KIND_HEADING: &str = "heading";
 
 const IDS: Minter = Minter::new(ID_NAMESPACE, RecordStampPrecision::Millis);
 
@@ -43,6 +44,18 @@ pub fn user(source_id: &str, handle: &str) -> Identity {
 /// The source's one `People` place.
 pub fn people(source_id: &str) -> Identity {
     IDS.mint(source_id, KIND_PEOPLE, String::new(), None)
+}
+
+/// A heading in the Doc `file_id`, by its id within the Doc: its tab's
+/// `tabId` and its own `headingId`, which Docs keeps through edits to the
+/// heading's text. No stamp: a heading has no time of its own.
+pub fn heading(source_id: &str, file_id: &str, in_doc: &str) -> Identity {
+    IDS.mint(
+        source_id,
+        KIND_HEADING,
+        composite_key(&[file_id, in_doc]),
+        None,
+    )
 }
 
 /// `comment_key` is the raw store's, `{file}#{comment}`.

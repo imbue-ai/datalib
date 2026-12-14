@@ -9,17 +9,11 @@ use datalib_id::{composite_key, IdNamespace, Identity};
 /// The `entity_kind` of a heading's section uuid.
 pub const ENTITY_KIND_HEADING: &str = "heading";
 
-/// What a heading is known by: its letters and digits, lowercased. The
-/// text as written (`Captain's log, stardate 41153.7`) and the slug a
-/// markdown link writes for it (`captains-log-stardate-411537`) are known
-/// by the same key.
-pub fn key(heading: &str) -> String {
-    heading
-        .chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
-}
+/// What a heading is known by, as every source's are. The text as
+/// written (`Captain's log, stardate 41153.7`) and the slug a markdown
+/// link writes for it (`captains-log-stardate-411537`) are known by the
+/// same key.
+pub use datalib_etl_doc_common::outline::key;
 
 /// The section uuid of the `nth` heading known by `key` in the note at
 /// `rel_path`, counting from 1. A link names the first.

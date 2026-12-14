@@ -22,10 +22,10 @@ expression: source.render()
   title: Bridge
 00000000-0000-8555-a485-c03a4bcbb6de  Lightroom Person
   title: Jean-Luc Picard
-00000000-0000-8560-a428-ea072e4bad7c  Lightroom Folder
-  title: Pictures
 00000000-0000-859a-abe5-4e680cf8b249  Lightroom Keyword
   title: Species
+00000000-0000-8628-bc92-41435e1a7fca  Lightroom Folder
+  title: Pictures
 00000000-0000-862d-a980-c19207730a28  Lightroom Collection
   title: Shore leave
 00000000-0000-865f-95c3-86ce398a758a  Lightroom Keyword

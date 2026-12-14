@@ -56,7 +56,6 @@ In: Bridge Operations Handbook (Notion Page)
 Incident Log: Stardate 47988.1
 
 Bridge Operations Handbook
-
 ## Audit
 
 Reviewing tickets logged against the warp coil since Tue Apr 8th, 2369. Geordi La Forge <geordi.laforge@enterprise.starfleet.invalid> owns the audit; Data cross-checks the plasma readings.
@@ -65,14 +64,12 @@ Reviewing tickets logged against the warp coil since Tue Apr 8th, 2369. Geordi L
     - Root cause: a misaligned injector on the third nacelle coil.
 - Holodeck safety override, see incident-tracker.starfleet.invalid/issue/NCC-1701-D-23 — in progress.
     - Barclay's program bypassed the safeties twice; both times nobody was hurt.
-
 ## Planning
 
 1. Schedule diagnostic with Geordi La Forge <geordi.laforge@enterprise.starfleet.invalid> by 0900 hours.
 1. Brief Jean-Luc Picard <jean-luc.picard@enterprise.starfleet.invalid> before alpha shift.
     1. Bring the injector trace.
     1. Bring the holodeck override log.
-
 
 --- chunk 1
 title: Incident Log: Stardate 47988.1 | text: Source: Notion
@@ -93,7 +90,6 @@ End of log. Signed: **William T. Riker, First Officer.**
 title: Bridge Operations Handbook | text: Source: Notion
 
 Bridge Operations Handbook
-
 # Mission Overview
 
 The USS Enterprise-D is on a deep-space survey near the Romulan Neutral Zone. Coordinate any sensor sweeps with Data before adjusting sensor gain.
@@ -101,7 +97,6 @@ The USS Enterprise-D is on a deep-space survey near the Romulan Neutral Zone. Co
 > 🖖 Captain on the bridge: Jean-Luc Picard <jean-luc.picard@enterprise.starfleet.invalid> presides over all standing orders below.
 >
 > These orders hold until the ship leaves the Neutral Zone or the captain rescinds them in writing.
-
 ## Crew Roster
 
 - Duty roster lives at Shift Roster — refer to it before bridge handoff.
@@ -120,7 +115,6 @@ The USS Enterprise-D is on a deep-space survey near the Romulan Neutral Zone. Co
 | Ops | Lieutenant Commander Data |
 
 ---
-
 
 --- chunk 1
 title: Bridge Operations Handbook | text: Source: Notion
@@ -144,7 +138,6 @@ Hail before firing. Shields raised only after a second sensor confirmation.
 def hail(frequency):
     return f"Open channel {frequency}."
 ```
-
 ## Reference Material
 
 https://memory-alpha.starfleet.invalid/wiki/Romulan_Neutral_Zone
@@ -179,7 +172,6 @@ Shift Roster
 Bridge Operations Handbook
 
 Alpha shift staffing for Tue Apr 15th, 2369, posted by Jean-Luc Picard <jean-luc.picard@enterprise.starfleet.invalid>.
-
 ### Alpha shift
 
 - **Bridge:** Jean-Luc Picard, William T. Riker
@@ -188,12 +180,10 @@ Alpha shift staffing for Tue Apr 15th, 2369, posted by Jean-Luc Picard <jean-luc
     - Two junior engineers on the plasma conduits until the coil audit closes.
 - **Tactical:** Worf
 - **Sickbay:** Beverly Crusher <beverly.crusher@enterprise.starfleet.invalid>, with Nurse Ogawa on call.
-
 ### Beta shift
 
 - **Bridge:** Data <data@enterprise.starfleet.invalid> in command, Ensign Ro at conn.
 - **Engineering:** Lieutenant Barclay, on light duty.
-
 ### Swaps
 
 Cross-reference with Bridge Operations Handbook before swapping stations. A swap the duty officer has not countersigned does not stand.
