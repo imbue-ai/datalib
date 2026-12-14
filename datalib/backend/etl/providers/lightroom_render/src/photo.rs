@@ -37,7 +37,8 @@ pub use datalib_etl_photo_common::Built;
 /// v15: no caption term: the caption is in the photo's document.
 /// v16: a photo's original says how Lightroom turns and crops it, and a
 /// face is placed on the cropped picture.
-pub const RENDER_VERSION: u32 = 16;
+/// v17: a root folder is keyed by its own `AgLibraryFolder` row.
+pub const RENDER_VERSION: u32 = 17;
 
 pub const ENTITY_KIND: &str = "image";
 

@@ -14,6 +14,7 @@ pub const KIND_DATABASE: &str = "database";
 pub const KIND_COMMENT: &str = "comment";
 pub const KIND_USER: &str = "user";
 pub const KIND_PEOPLE: &str = "people";
+pub const KIND_HEADING: &str = "heading";
 
 /// Millis: a stamp here is the record's own string, read back whole
 /// by `record_stamp_ms`, so nothing is rounded away.
@@ -56,6 +57,12 @@ pub fn comment(source_id: &str, comment_id: &str, created_time: Option<&str>) ->
 /// carries no time of their own.
 pub fn user(source_id: &str, handle: &str) -> Identity {
     IDS.mint(source_id, KIND_USER, handle.to_string(), None)
+}
+
+/// A heading in a page, by the key its render gives it: the page's id
+/// and what the heading says. No stamp: a heading has no time of its own.
+pub fn heading(source_id: &str, natural_key: String) -> Identity {
+    IDS.mint(source_id, KIND_HEADING, natural_key, None)
 }
 
 /// The source's one `People` place.
