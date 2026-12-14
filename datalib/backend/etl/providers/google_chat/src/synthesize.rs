@@ -12,8 +12,8 @@
 //!  "files": {"<resourceName>": "<a file beside world.json>"}}
 //! ```
 //!
-//! Messages may be in any order. A space in `refused` answers 403 for its
-//! members and its change feed, and its messages as any other's: a direct
+//! Messages may be in any order. A space in `refused` answers 403 for
+//! its members and its change feed, and its messages as any other's: a direct
 //! message with a deleted account. A feed answers only the window it
 //! names, since the request names it; one with `no_chat_app` answers the
 //! 404 Google gives when the OAuth client's project has no Chat app.
