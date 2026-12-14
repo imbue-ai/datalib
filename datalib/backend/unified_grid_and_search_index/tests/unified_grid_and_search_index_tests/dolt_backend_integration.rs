@@ -762,18 +762,15 @@ async fn every_filter_key_is_served_by_an_index() {
             _ => unserved.push(format!("{q:?} (not served by its location): {plan:?}")),
         }
     }
-    // A key that walks the tree finds its nodes by name among the rows
-    // not inside a document, goes down through those rows alone and what
-    // is filed under each, and from a row inside a document down every
-    // child. The rows come out by node and are sorted after. `at:` reads a node's own rows and what is
-    // filed there off the document's index.
+    // A key that keeps the rows under a node finds its nodes by name among
+    // the rows not inside a document, reads what is under them off
+    // `node_ancestors` by its key, and goes down from a row inside a
+    // document filed under one of them, or named, through every child.
+    // The rows come out by node and are sorted after. `at:` reads a
+    // node's own rows and what is filed there off the document's index.
     let node = "00000000-0000-4000-8000-000000000001";
     let by_name = "nodes_outside_documents_by_name";
-    let walk = [
-        "nodes_outside_documents_by_parent",
-        "nodes_by_parent",
-        "node_filings_by_under",
-    ];
+    let walk = ["PRIMARY KEY", "nodes_by_parent", "node_filings_by_under"];
     for (q, wanted) in [
         ("channel:x".to_string(), [&[by_name][..], &walk].concat()),
         ("subject:x".to_string(), [&[by_name][..], &walk].concat()),
@@ -782,7 +779,11 @@ async fn every_filter_key_is_served_by_an_index() {
     ] {
         let plan = plan_of(&writer, &q).await;
         for index in wanted {
-            if !plan.iter().any(|d| d.contains(&format!("INDEX {index} "))) {
+            let served = |d: &String| {
+                d.contains(&format!("INDEX {index} "))
+                    || (index == "PRIMARY KEY" && d.contains("USING PRIMARY KEY (ancestor_uuid=?)"))
+            };
+            if !plan.iter().any(served) {
                 unserved.push(format!("{q:?} (not served by {index}): {plan:?}"));
             }
         }

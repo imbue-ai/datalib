@@ -276,3 +276,135 @@ async fn lightroom_filed_documents_are_under_every_place_above() {
     filed_documents_are_under_every_place_above(&lightroom_index_path(), "Lightroom Collection")
         .await;
 }
+
+/// `under:` keeps what is under a place, whatever else a query asks: the
+/// Library scopes a search to a place and then narrows it by time, by
+/// person, to documents or to the rows inside them. For every place of
+/// the TNG library that holds anything, and each source's top node (the
+/// one the Library names a source's data by), `under:<place> <filter>`
+/// is the rows a walk down the tree reaches that `<filter>` alone keeps,
+/// and a source's top keeps what `source:` does. `under:` is read off
+/// `node_ancestors`, which the index's writer keeps; the walk here reads
+/// only the rows and filings.
+#[tokio::test(flavor = "multi_thread")]
+async fn under_a_place_keeps_what_the_tree_puts_there_whatever_else_is_asked() {
+    let root = library(&fixture_db_path());
+    let pool = open_readonly(&datalib_core::layout::grid_index_db(&root)).await;
+    let repo = DoltRepo::open(root.clone()).await.expect("open the repo");
+    let found = |q: String| {
+        let repo = &repo;
+        async move {
+            let parsed = parse_query(&q);
+            assert_eq!(parsed.refusal(), None, "{q}");
+            let mut uuids = repo
+                .ordered_uuids(&parsed, &[], &[])
+                .await
+                .unwrap_or_else(|e| panic!("{q}: {e}"))
+                .uuids;
+            uuids.sort();
+            uuids
+        }
+    };
+    let middle: String = test_sql!(
+        "SELECT substr(touched_at_utc, 1, 10) FROM datalib_nodes \
+          WHERE touched_at_utc IS NOT NULL ORDER BY touched_at_utc \
+          LIMIT 1 OFFSET (SELECT count(touched_at_utc) / 2 FROM datalib_nodes)"
+    )
+    .query_scalar()
+    .fetch_one(&pool)
+    .await
+    .expect("find the middle of the library's times");
+    let filters = [
+        String::new(),
+        "is:document".to_string(),
+        "-is:document".to_string(),
+        format!("after:{middle}"),
+        format!("before:{middle}"),
+        "with:riker".to_string(),
+        format!("is:document after:{middle} with:riker"),
+    ];
+    let mut kept_by = Vec::new();
+    for filter in &filters {
+        kept_by.push(if filter.is_empty() {
+            test_sql!("SELECT uuid FROM datalib_nodes ORDER BY uuid")
+                .query_scalar()
+                .fetch_all(&pool)
+                .await
+                .expect("list every row")
+        } else {
+            found(filter.clone()).await
+        });
+    }
+    assert!(
+        kept_by.iter().all(|k| !k.is_empty()),
+        "every filter keeps a row of the library"
+    );
+
+    let places: Vec<String> = test_sql!(
+        "SELECT p.uuid FROM datalib_nodes p \
+          WHERE (p.document_uuid IS NULL OR p.document_uuid = p.uuid) \
+            AND (EXISTS (SELECT 1 FROM datalib_nodes c WHERE c.parent_uuid = p.uuid) \
+              OR EXISTS (SELECT 1 FROM node_filings f WHERE f.under_uuid = p.uuid)) \
+          ORDER BY p.uuid"
+    )
+    .query_scalar()
+    .fetch_all(&pool)
+    .await
+    .expect("list the places that hold anything");
+    let sources: Vec<String> = test_sql!(
+        "SELECT DISTINCT source_id FROM datalib_nodes WHERE source_id IS NOT NULL ORDER BY 1"
+    )
+    .query_scalar()
+    .fetch_all(&pool)
+    .await
+    .expect("list the sources");
+    assert!(
+        places.len() > 20 && sources.len() > 5,
+        "the library holds places"
+    );
+
+    let mut wrong = Vec::new();
+    let mut check = |q: String, want: Vec<String>, got: Vec<String>| {
+        if want != got {
+            let lacks: Vec<&String> = want.iter().filter(|u| !got.contains(u)).collect();
+            let extra: Vec<&String> = got.iter().filter(|u| !want.contains(u)).collect();
+            wrong.push(format!("{q}: lacks {lacks:?}, has besides {extra:?}"));
+        }
+    };
+    for place in &places {
+        let under: Vec<String> = test_sql!(
+            "WITH RECURSIVE below(uuid) AS (SELECT ?1 \
+               UNION SELECT c.uuid FROM datalib_nodes c JOIN below ON c.parent_uuid = below.uuid \
+               UNION SELECT f.node_uuid FROM node_filings f JOIN below ON f.under_uuid = below.uuid) \
+             SELECT uuid FROM datalib_nodes \
+              WHERE uuid IN (SELECT uuid FROM below) OR document_uuid IN (SELECT uuid FROM below) \
+              ORDER BY uuid"
+        )
+        .query_scalar()
+        .bind(place)
+        .fetch_all(&pool)
+        .await
+        .expect("walk down from the place");
+        for (filter, kept) in filters.iter().zip(&kept_by) {
+            let want: Vec<String> = under.iter().filter(|u| kept.contains(u)).cloned().collect();
+            let q = format!("under:{place} {filter}");
+            let got = found(q.clone()).await;
+            check(q, want, got);
+        }
+    }
+    for source in &sources {
+        let top = datalib_uri::library::source_data_uuid(source);
+        for filter in &filters {
+            let q = format!("under:{top} {filter}");
+            let want = found(format!("source:{source} {filter}")).await;
+            assert!(
+                !want.is_empty() || !filter.is_empty(),
+                "source:{source} keeps a row"
+            );
+            let got = found(q.clone()).await;
+            check(q, want, got);
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    pool.close().await;
+}

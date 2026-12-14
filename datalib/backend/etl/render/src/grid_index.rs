@@ -27,7 +27,8 @@ use datalib_etl::doltlite_raw::StoreKind;
 use datalib_etl::stop::StopFlag;
 use datalib_photo_schema::NormalizedPhoto;
 use datalib_schema::data_nodes::{
-    DataNodeRow, IN_DOCUMENT_INDEX, PLACE_INDEX, TREE_INDEXES, UNDER_INDEXES,
+    DataNodeRow, ANCESTORS_BY_NODE, ANCESTORS_DDL, IN_DOCUMENT_INDEX, PLACE_INDEX, TREE_INDEXES,
+    UNDER_INDEXES,
 };
 use datalib_schema::datalib_nodes::{
     DatalibNode, DDL as DATALIB_NODES_DDL, INDEXES as DATALIB_NODES_INDEXES,
@@ -49,6 +50,7 @@ use tokio::sync::Mutex;
 use crate::section::Section;
 use datalib_sql::{sql, sql_id, Sql};
 
+mod ancestors;
 pub(crate) mod contact_records;
 mod nodes;
 mod page;
@@ -104,6 +106,9 @@ struct Changed {
     /// The grid rows written or deleted since the search terms last
     /// followed them.
     rows: Vec<String>,
+    /// The documents whose filings were written since `node_ancestors`
+    /// last followed them, which may not have changed a row.
+    filed: Vec<String>,
 }
 
 struct WriteLockInner {
@@ -171,6 +176,12 @@ impl WriteLock {
         self.note_changed(rows);
     }
 
+    fn note_filed(&self, documents: impl IntoIterator<Item = String>) {
+        if let Some(changed) = &self.changed {
+            changed.lock().unwrap().filed.extend(documents);
+        }
+    }
+
     fn changed_rows(&self) -> usize {
         self.changed
             .as_ref()
@@ -181,6 +192,12 @@ impl WriteLock {
         self.changed
             .as_ref()
             .map_or_else(Vec::new, |c| std::mem::take(&mut c.lock().unwrap().rows))
+    }
+
+    fn take_filed(&self) -> Vec<String> {
+        self.changed
+            .as_ref()
+            .map_or_else(Vec::new, |c| std::mem::take(&mut c.lock().unwrap().filed))
     }
 
     fn note_written(&self, document_uuid: &str) {
@@ -242,6 +259,7 @@ impl WriteLock {
     pub async fn rollback_transaction(&self) -> Result<()> {
         // What the rolled-back writes changed was never written.
         self.take_changed();
+        self.take_filed();
         let mut inner = self.inner.lock().await;
         let Some(mut conn) = inner.tx_conn.take() else {
             return Ok(());
@@ -501,6 +519,12 @@ pub enum Part {
     /// what each group's stores looked like when copied
     /// ([`step_problems`]), so the step fills them alone.
     Problems,
+    /// `node_ancestors`, which `under:` reads, filled from the rows the
+    /// index holds and kept as they are written ([`ancestors`]). A part
+    /// of its own so that changing it, or a build without it, costs
+    /// refilling it alone. Emptying [`Part::Grid`] empties it too, since
+    /// its rows name the grid's.
+    Ancestors,
 }
 
 impl Part {
@@ -517,6 +541,7 @@ impl Part {
             Part::Contacts => datalib_store_meta::schema_hash(contact_records::DDL.iter().copied()),
             Part::Keywords => datalib_store_meta::schema_hash(datalib_search_index::KEYWORD_DDL),
             Part::Problems => datalib_store_meta::schema_hash(step_problems::ddl()),
+            Part::Ancestors => datalib_store_meta::schema_hash([ANCESTORS_DDL]),
         }
     }
 
@@ -529,6 +554,8 @@ impl Part {
             Part::Contacts
         } else if step_problems::holds(table) {
             Part::Problems
+        } else if table == "node_ancestors" {
+            Part::Ancestors
         } else {
             Part::Grid
         };
@@ -574,8 +601,12 @@ fn refill(meta: Option<&datalib_store_meta::Meta>) -> Refill {
         .copied()
         .filter(|p| meta.parts.get(p.as_str()) != Some(&p.tables()))
         .collect();
-    if moved.contains(&Part::Grid) && !moved.contains(&Part::Contacts) {
-        moved.push(Part::Contacts);
+    if moved.contains(&Part::Grid) {
+        for follows in [Part::Contacts, Part::Ancestors] {
+            if !moved.contains(&follows) {
+                moved.push(follows);
+            }
+        }
         moved.sort_by_key(|p| all.iter().position(|q| q == p));
     }
     // No part moved and yet the whole did: the parts it records do not
@@ -627,6 +658,7 @@ fn indexes() -> impl Iterator<Item = &'static str> {
         .chain([
             AUTHORS_INDEX,
             AUTHOR_NUMBERS_INDEX,
+            ANCESTORS_BY_NODE,
             ROW_IMAGES_BY_SOURCE,
             DOCUMENTS_BY_SOURCE,
         ])
@@ -684,6 +716,7 @@ pub(crate) const AUTHOR_NUMBERS_INDEX: &str =
 /// contacts', the keyword index's and the steps' problems'.
 fn index_ddl() -> impl Iterator<Item = &'static str> {
     grid_ddl()
+        .chain(std::iter::once(ANCESTORS_DDL))
         .chain(contact_records::DDL.iter().copied())
         .chain(datalib_search_index::KEYWORD_DDL)
         .chain(step_problems::ddl())
@@ -1383,9 +1416,55 @@ async fn bump_generation(conn: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>) ->
 pub async fn seal(write_lock: &WriteLock) -> Result<i64> {
     let mut guard = write_lock.acquire().await?;
     let conn = guard.conn();
-    crate::search_terms::write_rows(conn, &write_lock.take_changed(), |_, _| {}).await?;
+    follow_changes(conn, write_lock, |_, _| {}).await?;
     crate::search_terms::write_people(conn).await?;
     bump_generation(conn).await
+}
+
+/// Bring what the index derives from its rows up to what `write_lock`
+/// wrote: each row's ancestors, then its search terms. Returns the terms
+/// written.
+async fn follow_changes(
+    conn: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+    write_lock: &WriteLock,
+    terms_written: impl FnMut(usize, usize),
+) -> Result<usize> {
+    let rows = write_lock.take_changed();
+    let touched: Vec<String> = rows
+        .iter()
+        .cloned()
+        .chain(write_lock.take_filed())
+        .collect();
+    ancestors::follow(conn, &touched).await?;
+    crate::search_terms::write_rows(conn, &rows, terms_written).await
+}
+
+/// Fill `node_ancestors` when a build emptied it alone, in a seal of its
+/// own.
+async fn fill_ancestors(write_lock: &WriteLock, progress: &impl IndexProgress) -> Result<()> {
+    write_lock.begin_transaction().await?;
+    let res = async {
+        let mut guard = write_lock.acquire().await?;
+        let conn = guard.conn();
+        let started = Instant::now();
+        let filling = || progress.message("placing every row under its ancestors");
+        if !ancestors::fill_when_empty(conn, filling).await? {
+            return Ok(());
+        }
+        tracing::info!(
+            took_ms = started.elapsed().as_millis() as u64,
+            "filled node_ancestors from the rows the index holds"
+        );
+        bump_generation(conn).await.map(|_| ())
+    }
+    .await;
+    match res {
+        Ok(()) => write_lock.commit_transaction().await,
+        Err(e) => {
+            let _ = write_lock.rollback_transaction().await;
+            Err(e)
+        }
+    }
 }
 
 /// Where the index is now, as its step reports it.
@@ -1772,6 +1851,7 @@ pub async fn build_grid_index_for(
         drop_search_indexes(&mut *pool.acquire().await?).await?;
     }
     let held: usize = indexed.values().map(HashSet::len).sum();
+    fill_ancestors(&write_lock, &progress).await?;
 
     let mut stanzas: Vec<(String, PathBuf)> = Vec::new();
     let mut pass = PassCounts::default();
@@ -2004,7 +2084,7 @@ async fn retire_source(
         if remade {
             create_search_indexes(conn, progress).await?;
         }
-        crate::search_terms::write_rows(conn, &write_lock.take_changed(), |_, _| {}).await?;
+        follow_changes(conn, write_lock, |_, _| {}).await?;
         clear_source_problems(conn, source).await?;
         sql!(
             "etl.render.grid.delete_cursor_of_retired_source",
@@ -2427,9 +2507,7 @@ async fn apply_source(
             ));
             budget.report(progress, 0.5 + 0.5 * rows as f64 / of as f64);
         };
-        summary.terms_written +=
-            crate::search_terms::write_rows(conn, &write_lock.take_changed(), terms_written)
-                .await?;
+        summary.terms_written += follow_changes(conn, write_lock, terms_written).await?;
         took.terms_ms = laps.lap();
         let problems_moved = clear_source_problems(conn, stanza)
             .await
@@ -3833,8 +3911,17 @@ mod shape_tests {
         for (moved, emptied) in [
             (&["keywords"][..], vec![Part::Keywords]),
             (&["contacts"][..], vec![Part::Contacts]),
-            (&["grid"][..], vec![Part::Grid, Part::Contacts]),
-            (&["grid", "contacts"][..], vec![Part::Grid, Part::Contacts]),
+            (
+                &["grid"][..],
+                vec![Part::Grid, Part::Contacts, Part::Ancestors],
+            ),
+            (
+                &["grid", "contacts"][..],
+                vec![Part::Grid, Part::Contacts, Part::Ancestors],
+            ),
+            // Changing `node_ancestors`, or a build without it, refills
+            // that table alone.
+            (&["ancestors"][..], vec![Part::Ancestors]),
             (
                 &["contacts", "keywords"][..],
                 vec![Part::Contacts, Part::Keywords],
@@ -3864,6 +3951,16 @@ mod shape_tests {
             refill(Some(&meta_with("older", &before_problems))),
             Refill::Parts(vec![Part::Problems])
         );
+        // Nor, from before `node_ancestors`, that one.
+        let before_ancestors: Vec<(&str, String)> = all
+            .iter()
+            .filter(|(p, _)| *p != Part::Ancestors.as_str())
+            .cloned()
+            .collect();
+        assert_eq!(
+            refill(Some(&meta_with("older", &before_ancestors))),
+            Refill::Parts(vec![Part::Ancestors])
+        );
     }
 
     /// The whole file's hash is still a hash over every statement, so a
@@ -3878,6 +3975,7 @@ mod shape_tests {
         assert_eq!(
             index_ddl().collect::<Vec<_>>(),
             grid_ddl()
+                .chain([datalib_schema::data_nodes::ANCESTORS_DDL])
                 .chain(contacts.iter().copied())
                 .chain(keywords.iter().copied())
                 .chain(problems.iter().copied())
@@ -3899,6 +3997,8 @@ mod shape_tests {
                 Part::Contacts
             } else if problems.contains(&ddl) {
                 Part::Problems
+            } else if ddl == datalib_schema::data_nodes::ANCESTORS_DDL {
+                Part::Ancestors
             } else {
                 Part::Grid
             };

@@ -238,7 +238,7 @@ differ. It cannot show that a statement really sorts or walks by the
 column; the reviewer checks that. A value that is only ever matched,
 never shown or sorted, is a search term, not a column: a Notion
 comment's page is a `Container` term its render supplies, and
-`under:` finds the page's rows by walking down from the page's node.
+`under:` finds the page's rows as the rows under the page's node.
 
 ## Column conventions
 
@@ -480,19 +480,29 @@ past a `(sort_key, uuid)` pair and a null in that comparison would put
 the place on no page. The Library tree's route lists the places in a place in that
 order ([the route](../user/applets.md#places)), off `nodes_that_are_places`,
 a partial index over the rows with `is_place = 1`, which only the grid
-index has (`data_nodes::TREE_INDEXES`). The keys that walk down the tree
-(`channel:`, `subject:`, `under:`) take any node: a channel, a
-thread, a Google Doc's comment. From the nodes a key names, the walk
-goes down through the rows that are not inside a document (a document's
-own row, or a node in no document) off `nodes_outside_documents_by_parent`,
-a partial index over those rows alone, so it never visits a document's
-messages one by one; from a row inside a document it goes down every
-child, off `nodes_by_parent`. From each node it reaches, it also goes to
-the documents filed under that node (`node_filings`, below), off
-`node_filings_by_under`, so a folder of albums reaches the albums'
-photos. A row answers when the walk reached it or its document (`unified_grid_and_search_index/src/under_node.rs`,
-`data_nodes::UNDER_INDEXES`); `dolt_backend_integration`'s plan test
-names the index each part reads.
+index has (`data_nodes::TREE_INDEXES`). The keys that keep the rows
+under a node (`channel:`, `subject:`, `under:`) take any node: a
+channel, a thread, a Google Doc's comment, and a source's top node, the
+one the Library names a source's data by, which has no row. They read
+`node_ancestors` (`data_nodes::ANCESTORS_DDL`), which the grid index
+alone has: every row not inside a document (a document's own row, or a
+node in no document), once beside each node at or above it. That is its
+parent and every node above that, every node it is filed under
+(`node_filings`, below) and every node above those, and its source's
+top node. So a folder of albums is above the albums' photos, and a
+thread under its account and filed under three labels is beside all
+four. A row answers when it is in that range or its document is; from
+a row inside a document, named or filed under the node, the key goes
+down every child off `nodes_by_parent`
+(`unified_grid_and_search_index/src/under_node.rs`,
+`data_nodes::UNDER_INDEXES`). The index's writer keeps the table as it
+writes rows: each row a write touched is walked up again, and the rows
+under one whose ancestors came out different are walked up again too
+(`etl/render/src/grid_index/ancestors.rs`). The table is a part of the
+file of its own, so a build that changes it, or drops it, refills that
+table alone, from the rows the index holds.
+`dolt_backend_integration`'s plan test names the index each part
+reads.
 
 `place_uuid` is the nearest place above the row, so grouping by place is
 one column, as grouping by document is. A place lives in a place, and in

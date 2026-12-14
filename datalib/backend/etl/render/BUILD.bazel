@@ -32,6 +32,7 @@ rust_library(
         "//datalib/backend/step_problems:datalib_step_problems",
         "//datalib/backend/store_meta:datalib_store_meta",
         "//datalib/backend/time:datalib_time",
+        "//datalib/backend/uri:datalib_uri",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:blake3",
         "@datalib_crates//:futures",
