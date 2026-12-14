@@ -106,7 +106,7 @@ describe("treeNode", () => {
       id: node(PLACE),
       name: node(PLACE),
       label: "#bridge",
-      kind: "Slack Channel",
+      nodeKind: "Slack Channel",
       hasChildren: false,
     });
     expect(label.annotationLabel).toBe(FOLDER);
