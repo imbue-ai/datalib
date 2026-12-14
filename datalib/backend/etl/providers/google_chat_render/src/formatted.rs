@@ -1,11 +1,13 @@
 //! A message's `formattedText`, Google's text with its formatting, in
 //! the markup chat-common turns into markdown
 //! (`datalib_etl_chat_common::mrkdwn`): Slack's, which Google's is but
-//! for the three things [`as_mrkdwn`] rewrites.
+//! for its backslash escapes and the three things [`as_mrkdwn`] rewrites.
 
 use std::sync::LazyLock;
 
-use datalib_etl_chat_common::mrkdwn::{encode, is_link, replace_constructs};
+use datalib_etl_chat_common::mrkdwn::{
+    encode, is_link, replace_constructs, to_commonmark, Dialect,
+};
 use regex::{Captures, Regex};
 
 static MD_LINK: LazyLock<Regex> = LazyLock::new(|| {
@@ -21,6 +23,61 @@ pub fn mentioned_user(inner: &str) -> Option<&str> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     plain.then_some(inner)
+}
+
+/// The first of the private-use characters that hold an escaped ASCII
+/// character, one each, through the translation.
+const HELD_BASE: u32 = 0xE100;
+
+/// `formatted` as markdown. Google escapes a character it shows as typed
+/// the way CommonMark does, `\*` outside code; Slack's markup has no
+/// escapes, so each is held aside through the translation and written
+/// back as markdown's own.
+pub fn to_markdown(formatted: &str, plain: &str, dialect: &dyn Dialect) -> String {
+    let translated = to_commonmark(&as_mrkdwn(&hold_escapes(formatted), plain), dialect);
+    translated
+        .chars()
+        .flat_map(|c| match held(c) {
+            Some(typed) => vec!['\\', typed],
+            None => vec![c],
+        })
+        .collect()
+}
+
+fn held(c: char) -> Option<char> {
+    let typed = char::from_u32((c as u32).checked_sub(HELD_BASE)?)?;
+    typed.is_ascii_punctuation().then_some(typed)
+}
+
+/// Each `\` and the ASCII punctuation after it, outside code, as the one
+/// character that holds it; a holding character already there is dropped.
+fn hold_escapes(formatted: &str) -> String {
+    let mut out = String::with_capacity(formatted.len());
+    let mut chars = formatted.chars().peekable();
+    let (mut in_block, mut in_span) = (false, false);
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if !in_block && !in_span => match chars.next_if(char::is_ascii_punctuation) {
+                Some(typed) => out.extend(char::from_u32(HELD_BASE + typed as u32)),
+                None => out.push(c),
+            },
+            '`' => {
+                let mut run = 1;
+                while chars.next_if_eq(&'`').is_some() {
+                    run += 1;
+                }
+                match run {
+                    1 if !in_block => in_span = !in_span,
+                    3.. if !in_span => in_block = !in_block,
+                    _ => {}
+                }
+                out.extend(std::iter::repeat_n('`', run));
+            }
+            c if held(c).is_some() => {}
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// `formatted` as Slack's markup:
@@ -86,6 +143,45 @@ mod tests {
             as_mrkdwn("Duty:\n* Bridge\n* Sickbay\n```\n* not\n```", ""),
             "Duty:\n• Bridge\n• Sickbay\n```\n* not\n```"
         );
+    }
+
+    struct NoOne;
+
+    impl Dialect for NoOne {
+        fn named(&self, _: &str) -> Option<datalib_etl_chat_common::mrkdwn::Named> {
+            None
+        }
+        fn emojize(&self, text: &str) -> String {
+            text.to_string()
+        }
+    }
+
+    fn md(formatted: &str) -> String {
+        to_markdown(formatted, "", &NoOne)
+    }
+
+    /// Google escapes a `!` it shows as typed, `\!`, and the backslash
+    /// was kept as typed too, so every such message read "Engage\!".
+    #[test]
+    fn googles_escape_shows_the_character_alone() {
+        assert_eq!(md(r"Engage\! Make it so\!\!"), r"Engage\! Make it so\!\!");
+        assert_eq!(md(r"a typed backslash: \\"), r"a typed backslash: \\");
+    }
+
+    /// An escaped character is the character typed, never the markup it
+    /// would otherwise open: no bold, no bullet, no link, no mention.
+    #[test]
+    fn an_escaped_character_opens_no_markup() {
+        assert_eq!(md(r"\*not bold\* but *bold*"), r"\*not bold\* but **bold**");
+        assert_eq!(md("\\* not a bullet"), r"\* not a bullet");
+        assert_eq!(md(r"\<users/1701\>"), r"\<users/1701\>");
+        assert_eq!(md(r"\[x\](https://e.test)"), r"\[x\](https://e.test)");
+    }
+
+    /// In code a backslash is the character typed.
+    #[test]
+    fn a_backslash_in_code_is_kept() {
+        assert_eq!(md(r"run `ls \*` now"), r"run `ls \*` now");
     }
 
     #[test]

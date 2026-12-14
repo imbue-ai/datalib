@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
 use datalib_etl::blob_cas::BlobBundle;
 use datalib_etl::progress::Progress;
-use datalib_etl_chat_common::mrkdwn::{to_commonmark, Dialect, Named};
+use datalib_etl_chat_common::mrkdwn::{Dialect, Named};
 use datalib_etl_chat_common::render::{ChatRenderer, RenderProfile};
 use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
@@ -30,7 +30,7 @@ use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
-use crate::formatted::{as_mrkdwn, mentioned_user};
+use crate::formatted::{mentioned_user, to_markdown};
 use crate::ids;
 use crate::store::{text, Conversation, Member, Message, Shared, Space, Store};
 
@@ -368,7 +368,7 @@ impl Building<'_> {
             return text(raw, "/text").map(|t| escape_md_block(&t));
         };
         let plain = raw.get("text").and_then(Value::as_str).unwrap_or("");
-        Some(to_commonmark(&as_mrkdwn(&formatted, plain), self)).filter(|b| !b.is_empty())
+        Some(to_markdown(&formatted, plain, self)).filter(|b| !b.is_empty())
     }
 
     /// The people the text mentions, where the space says who they are.

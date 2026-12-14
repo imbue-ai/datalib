@@ -8,8 +8,9 @@ What it exists to cover:
     with no name, a direct message, and a direct message with a deleted
     account: Tasha Yar's, which lists its messages from "Deleted User"
     and refuses its members and its events, as Google does
-  * **messages**: a thread with replies, an edited message, a mention and
-    bold text in `formattedText`, a file a person uploaded, a Drive file a message links, reactions
+  * **messages**: a thread with replies, an edited message, a mention,
+    bold text and Google's backslash escapes (`\\!`, `\\*`) in
+    `formattedText`, a file a person uploaded, a Drive file a message links, reactions
   * **people**: each member's name and address, which tie the source to
     the rest of the corpus by `email:` handle; Guinan, a guest in the
     group chat whose membership gives no address, known by her account's
@@ -263,8 +264,18 @@ def world() -> dict[str, Any]:
     ]
     yar_messages = [
         message(YAR_DM, 1, YAR, 60 * 72, "Security drill at 0800, Captain."),
-        message(YAR_DM, 2, PICARD, 60 * 72 + 1, "Make it a surprise, Lieutenant."),
+        message(
+            YAR_DM,
+            2,
+            PICARD,
+            60 * 72 + 1,
+            "Make it a surprise, Lieutenant! *Not* a drill.",
+        ),
     ]
+    # Google escapes in `formattedText` what it shows as typed, CommonMark's way.
+    yar_messages[1]["formattedText"] = (
+        r"Make it a surprise, Lieutenant\! \*Not\* a drill." + "\n"
+    )
     return {
         "spaces": [
             space(STAFF, "Senior Staff", "SPACE", staff_messages),

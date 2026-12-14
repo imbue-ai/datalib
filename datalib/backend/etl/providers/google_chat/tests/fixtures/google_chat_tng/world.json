@@ -623,9 +623,9 @@
      "type": "HUMAN"
     },
     "createTime": "2369-04-05T08:01:00.123456Z",
-    "text": "Make it a surprise, Lieutenant.",
-    "formattedText": "Make it a surprise, Lieutenant.\n",
-    "argumentText": "Make it a surprise, Lieutenant.",
+    "text": "Make it a surprise, Lieutenant! *Not* a drill.",
+    "formattedText": "Make it a surprise, Lieutenant\\! \\*Not\\* a drill.\n",
+    "argumentText": "Make it a surprise, Lieutenant! *Not* a drill.",
     "thread": {
      "name": "spaces/AAAAYarDM01/threads/t2"
     },

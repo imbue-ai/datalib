@@ -29,9 +29,14 @@ copy of Google Chat renders to the same kinds: a space whose
 
 A message's text comes from its `formattedText`, Google's text with its
 formatting. That is Slack's markup, and chat-common's translator
-(`chat-common/src/mrkdwn.rs`) turns it into markdown for both. Before
-it does, `formatted.rs` rewrites the three things Google writes
-differently:
+(`chat-common/src/mrkdwn.rs`) turns it into markdown for both, but for
+Google's backslash escapes: Google writes a character it shows as typed
+the way CommonMark does, `\!`, `\*`, `\<`, outside code. Slack's markup
+has no escapes, so `formatted.rs` holds each escaped character aside
+through the translation and writes it back as markdown's own `\!`: it
+shows as the character alone and opens no bold, bullet, link or
+mention. Before the translation, `formatted.rs` also rewrites the three
+things Google writes differently:
 
 1. An app writes a link `[label](url)`, and Google draws it as a link;
    it becomes `<url|label>`. Where the message's plain `text` holds the
