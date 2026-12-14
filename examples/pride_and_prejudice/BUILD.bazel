@@ -116,13 +116,23 @@ genrule(
     tags = ["no-remote-exec"],
 )
 
+# The story's clock, `now` in cast.toml: what the library's own sync and
+# its test pin a step's clock to.
+STORY_NOW = "1813-01-28T09:00:00+00:00"
+
 # The library a person unzips and opens with the app, its chunks' vectors
 # filed from text_vectors.tsv (text_vectors.py) and its pictures' from
-# picture_vectors.tsv (picture_vectors.py).
+# picture_vectors.tsv (picture_vectors.py), synced once to ship the
+# record of that sync. The binaries are `srcs`, not `tools`, for the
+# reason //tests/fixtures:ingested_tng gives; `:bin_unstamped`, so a
+# commit alone does not rebuild the library.
 genrule(
     name = "library",
     srcs = [
         "built/library.tar",
+        "//datalib/backend:bin_unstamped",
+        "//third-party/embedding_models:embeddinggemma",
+        "//third-party/embedding_models:embeddinggemma_vision",
         "built/search_chunks.sqlite",
         "built/search_prompts.tsv",
         "picture_vectors.tsv",
@@ -133,6 +143,9 @@ genrule(
     outs = ["pride_and_prejudice_library.zip"],
     tools = [":pack_library"],
     cmd = " ".join([
+        # The runner runs inside Bazel's sandbox here, as in
+        # :library_unembedded.
+        "DATALIB_OUTER_SANDBOX=1",
         "$(execpath :pack_library)",
         "$(execpath built/library.tar)",
         "$(execpath //datalib/backend/search_index:cache_vectors)",
@@ -141,7 +154,11 @@ genrule(
         "$(execpath built/search_chunks.sqlite)",
         "$(execpath //datalib/backend/datalib_step/lib:fixture_pictures)",
         "$(execpath picture_vectors.tsv)",
+        "$(execpath //datalib/backend:bin_unstamped)",
+        STORY_NOW,
         "$@",
+        "$(execpath //third-party/embedding_models:embeddinggemma)",
+        "$(execpath //third-party/embedding_models:embeddinggemma_vision)",
     ]),
     visibility = ["//visibility:public"],
 )
@@ -231,8 +248,8 @@ build_test(
     ],
 )
 
-# The library syncs as a person's would, and a second sync redoes
-# nothing; its clock is the story's (`now` in cast.toml).
+# The library opens with the record of its sync, and syncs as a person's
+# would, redoing nothing.
 py_test(
     name = "library_test",
     size = "medium",
@@ -240,7 +257,8 @@ py_test(
     args = [
         "$(rootpath :library)",
         "$(rootpath //datalib/backend:bin)",
-        "1813-01-28T09:00:00+00:00",
+        STORY_NOW,
+        "ships_record",
     ],
     data = [
         ":library",
@@ -255,6 +273,7 @@ py_test(
         "$(rootpath //third-party/embedding_models:embeddinggemma_vision)",
     ])},
     main = "//tests/fixtures:library_sync_test.py",
+    deps = ["//tests/fixtures:library_builder"],
 )
 
 # This package's contribution to `//:python_sources`.

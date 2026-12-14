@@ -26,16 +26,19 @@ bazelisk build //examples/pride_and_prejudice:library
 
 This writes `bazel-bin/examples/pride_and_prejudice/pride_and_prejudice_library.zip`.
 Unzip it and open the `Pride and Prejudice.datalib` folder with the app. Its
-config names nothing outside the folder. Its first sync runs every step
-and each finds nothing new: the vectors for search by meaning are
-already filled in.
+config names nothing outside the folder. It opens as synced: each source
+shows its last run and how many items it holds, because the zip carries
+the record of a sync the build ran (`system/supervisor.sqlite` and
+`system/runs/runs.sqlite`). That record's times are when the library was
+built, not the story's, and its log names the temporary folder the build
+synced in. A person's first sync redoes nothing.
 
 ```bash
 bazelisk test //examples/pride_and_prejudice:library_test
 ```
 
-The library syncs as a person's would, and a second sync redoes
-nothing. This is `//tests/fixtures:library_sync_test.py`, the test the
+The library opens with that record, and syncs as a person's would,
+redoing nothing. This is `//tests/fixtures:library_sync_test.py`, the test the
 TNG libraries run.
 
 The build is two actions:
@@ -46,8 +49,10 @@ The build is two actions:
    the contacts and Annotations applets' routes (`curate.py`). It then
    cuts every document into chunks, as each source's `embed` step would.
 2. `:library` files the vectors of those chunks and of the library's
-   pictures into its inference cache and zips the library
-   (`pack_library.py`).
+   pictures into its inference cache, syncs the library once with the
+   shipped binaries and keeps the record of that sync, and zips the
+   library (`pack_library.py`). The sync runs every step, and each finds
+   nothing new.
 
 **The build embeds nothing.** Its inputs change on every build of the
 step program, and a build whose cache has never seen it, such as a
