@@ -3,7 +3,7 @@
 //! rank order and paging, the structured terms narrowing the ranking, and
 //! what a search says when the index cannot answer.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use super::tests::{groups, index_over, search, search_part, search_within, uuids, Part};
 use super::warm::Warming;
@@ -949,4 +949,76 @@ async fn a_document_is_found_at_its_picture() {
     );
     let off = search_part(&s, &format!("{SEEN} semantic:off"), Part::Pictures, 0, 10).await;
     assert!(off.rows.is_empty());
+}
+
+/// A Markdown note is found section by section: a word in one section,
+/// the `date::` written under a heading, or the `geo:` place under it
+/// finds that heading's row and no other part of the note, and `node:`
+/// on a heading keeps the headings under it. TNG's `Medical log` opens
+/// with a heading dated and placed in San Francisco and has a `##
+/// Follow-up` under it, dated a week later and placed in Paris.
+#[tokio::test]
+async fn a_notes_sections_are_found_by_their_words_dates_and_places() {
+    let root = fixture_root();
+    let s = index_over(root.path()).await;
+    let headings = search(&s, "source:tng_notes kind:Heading", None, 100, None).await;
+    let uuid_of = |name: &str| {
+        headings
+            .rows
+            .iter()
+            .find(|r| r.name.as_deref() == Some(name))
+            .map(|r| r.uuid.clone())
+            .unwrap_or_else(|| panic!("no heading {name:?} in {:?}", headings.rows))
+    };
+    let log = uuid_of("Medical log");
+    let follow_up = uuid_of("Follow-up");
+    let diagnostics = uuid_of("Diagnostics");
+    let found = |r: &SearchResponse| -> BTreeSet<String> {
+        assert_eq!(search_error(r), None);
+        r.rows.iter().map(|row| row.uuid.clone()).collect()
+    };
+    let only = |uuid: &str| BTreeSet::from([uuid.to_string()]);
+
+    for (words, section) in [
+        ("convalescence", &follow_up),
+        ("\"dilithium matrix\"", &diagnostics),
+    ] {
+        let q = format!("source:tng_notes {words}");
+        let hit = search_part(&s, &q, Part::Words, 0, 100).await;
+        assert_eq!(found(&hit), only(section), "{q}");
+    }
+
+    for (day, section) in [("2364-04-14", &log), ("2364-04-20", &follow_up)] {
+        let q = format!("source:tng_notes after:{day}T00:00:00+00:00 before:{day}T23:59:59+00:00");
+        assert_eq!(
+            found(&search(&s, &q, None, 100, None).await),
+            only(section),
+            "{q}"
+        );
+    }
+
+    let san_francisco = datalib_h3::locate(37.8022, -122.4486).unwrap();
+    let paris = datalib_h3::locate(48.8566, 2.3522).unwrap();
+    let city = |cell: datalib_h3::CellIndex| cell.parent(datalib_h3::Resolution::Seven).unwrap();
+    for (cell, section) in [
+        (san_francisco, &log),
+        (paris, &follow_up),
+        (city(paris), &follow_up),
+    ] {
+        for key in ["place", "near"] {
+            let q = format!("source:tng_notes {key}:{:x}", u64::from(cell));
+            assert_eq!(
+                found(&search(&s, &q, None, 100, None).await),
+                only(section),
+                "{q}"
+            );
+        }
+    }
+
+    let q = format!("node:{log}");
+    assert_eq!(
+        found(&search(&s, &q, None, 100, None).await),
+        BTreeSet::from([log.clone(), follow_up.clone()]),
+        "{q}"
+    );
 }

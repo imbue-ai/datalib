@@ -20,3 +20,4 @@ Folder "Ready room"  00000000-0000-8dad-bb1a-9a453be51063 [place]
 Folder "Sickbay"  00000000-0000-8fdd-b15a-8ac24f5013ea [place]
   Note "Medical log"  00000000-0000-8a8b-b97f-9bc9dc02c83c [document]
     Heading "Medical log"  00000000-0000-8351-b765-a078e1f0e0e1
+      Heading "Follow-up"  00000000-0000-8db4-a4c2-9ad0dd121224
