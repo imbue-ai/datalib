@@ -17,7 +17,7 @@ use datalib_etl_chat_common::types::{
 use datalib_etl_chat_common::{render_paged, FileKey, Page, PageEnd, PagedChats, TextFormat};
 use datalib_etl_contact_common::{people_node, ContactDoc, ContactRenderProfile};
 use datalib_etl_google_chat::ingest::schema_raw::{
-    GoogleChatAttachmentRow, MEMBERS, SPACES, USERS,
+    GoogleChatAttachmentRow, ACCOUNT, MEMBERS, SPACES, USERS,
 };
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::{escape_md_block, escape_md_inline, escape_name_inline};
@@ -36,7 +36,7 @@ use crate::store::{text, Conversation, Member, Message, Shared, Space, Store};
 
 /// Bump when the rendered output changes in a way that must invalidate
 /// stale documents.
-pub const RENDER_VERSION: u32 = 4;
+pub const RENDER_VERSION: u32 = 5;
 
 /// Spaces read at once: a busy space is a great many messages, so far
 /// fewer than the shared page of render units.
@@ -450,14 +450,15 @@ fn account(user: &str) -> Option<Handle> {
 }
 
 /// What the directory reads, whole.
-pub const PEOPLE_READ: &[&str] = &[MEMBERS, USERS];
+pub const PEOPLE_READ: &[&str] = &[MEMBERS, USERS, ACCOUNT];
 
 /// The source's `People`, and a card there for every person: each member,
 /// by the names and the address their memberships give and their
 /// account's id, and each sender no membership names (a deleted account),
 /// by the name Google gave them and their account's id. A card is keyed
 /// by the person's handle on their messages, the address where there is
-/// one.
+/// one. The card of the address the account signs in as is marked as the
+/// account; one is made for it when no membership gives that address.
 pub fn directory(source_id: &str, shared: &Shared) -> (Vec<DataNodeRow>, Vec<ContactDoc>) {
     let people = people_node(source_id, ids::people(source_id).uuid);
     let mut addresses: BTreeMap<&str, Handle> = BTreeMap::new();
@@ -504,6 +505,17 @@ pub fn directory(source_id: &str, shared: &Shared) -> (Vec<DataNodeRow>, Vec<Con
                 contact.names.push(name.clone());
             }
         }
+    }
+    if let Some(address) = shared.account.as_deref().and_then(Handle::email) {
+        let contact = by_key
+            .entry(address.as_str().to_string())
+            .or_insert_with(|| {
+                let mut c =
+                    NormalizedContact::new(source_id, address.as_str(), ContactKind::Person);
+                c.handles.push(ContactHandle::of(address.clone()));
+                c
+            });
+        contact.account = true;
     }
     let cards = by_key
         .into_values()
@@ -581,6 +593,47 @@ mod tests {
         s.users.insert("users/1705".into(), "Deleted User".into());
         s.index_people();
         s
+    }
+
+    /// Whether each card is the account, by its key.
+    fn marked(shared: &Shared) -> Vec<(String, bool)> {
+        let (_, cards) = directory("src", shared);
+        cards
+            .iter()
+            .map(|c| (c.contact.key.clone(), c.contact.account))
+            .collect()
+    }
+
+    /// The card of the address the account signs in as is the account, so
+    /// `me` finds its messages; nobody else's is. With no account stored,
+    /// or one latchkey names by something other than an address, no card
+    /// is.
+    #[test]
+    fn the_accounts_card_is_marked_by_its_address() {
+        let mut s = shared();
+        for account in [None, Some("work")] {
+            s.account = account.map(String::from);
+            assert!(marked(&s).iter().all(|(_, mine)| !mine), "{account:?}");
+        }
+        s.account = Some("picard@enterprise.starfleet".into());
+        let mine: Vec<String> = marked(&s)
+            .into_iter()
+            .filter(|(_, mine)| *mine)
+            .map(|(key, _)| key)
+            .collect();
+        assert_eq!(mine, ["email:picard@enterprise.starfleet"]);
+    }
+
+    /// An address no stored membership gives, as when the account's only
+    /// space refuses its members, still has its card.
+    #[test]
+    fn an_address_no_membership_gives_has_a_card_of_its_own() {
+        let mut s = shared();
+        let before = marked(&s).len();
+        s.account = Some("picard@starbase.starfleet".into());
+        let marks = marked(&s);
+        assert_eq!(marks.len(), before + 1);
+        assert!(marks.contains(&("email:picard@starbase.starfleet".to_string(), true)));
     }
 
     fn message(space: &str, n: u64, user: &str, text: &str, thread: &str) -> Message {

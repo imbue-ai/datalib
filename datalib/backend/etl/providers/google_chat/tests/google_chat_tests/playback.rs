@@ -5,6 +5,7 @@ use std::path::Path;
 use datalib_etl::doltlite_raw::commit_run;
 use datalib_etl_google_chat::ingest::{self, db_path_for, schema_raw, FetchSummary, RawDb};
 use datalib_etl_google_chat_config::GoogleChatSync;
+use datalib_etl_web::http::LatchkeySettings;
 use datalib_etl_web::playback;
 use datalib_time::IsoOffsetTimestamp;
 use serde_json::{json, Value};
@@ -14,6 +15,7 @@ use datalib_sql::{test_sql, test_sql_id, Sql};
 
 /// Every table a run's result is compared on.
 pub const TABLES: &[&str] = &[
+    "account",
     "spaces",
     "members",
     "users",
@@ -22,9 +24,16 @@ pub const TABLES: &[&str] = &[
     "coverage",
 ];
 
+/// The latchkey account the TNG download signs in as: Picard's, named by
+/// the address he signed in with, as latchkey names a browser sign-in.
+pub const PICARDS_SIGN_IN: &str = "picard@enterprise.starfleet";
+
 pub fn options(db: RawDb, sync: GoogleChatSync, now: IsoOffsetTimestamp) -> ingest::FetchOptions {
     ingest::FetchOptions {
         sync,
+        latchkey: LatchkeySettings {
+            account: Some(PICARDS_SIGN_IN.into()),
+        },
         ..ingest::FetchOptions::new(db, now)
     }
 }
@@ -111,6 +120,11 @@ async fn a_first_sync_copies_every_space_and_its_files() {
     assert_eq!(s.messages, BRIDGE_MESSAGES + 2 + 1, "{s:?}");
     assert_eq!(s.files, 1, "{s:?}");
     assert_eq!(problems(&store).await, [] as [&str; 0]);
+
+    let me = payload(&store, "account", PICARDS_SIGN_IN)
+        .await
+        .expect("the account");
+    assert_eq!(me, json!({"latchkey_account": PICARDS_SIGN_IN}));
 
     let m = payload(&store, "messages", &key(BRIDGE, 0)).await.unwrap();
     assert_eq!(m["sender"], json!({"name": RIKER, "type": "HUMAN"}));
@@ -306,4 +320,43 @@ async fn a_file_over_the_limit_waits_for_a_higher_one() {
         assert_eq!(s.files, files, "{limit:?}");
         assert_eq!(problems(&store).await.len(), rows, "{limit:?}");
     }
+}
+
+/// A store made before the account table: the first rung makes it, and
+/// the members' listing ages are kept, where an open making it would
+/// have cleared them and listed every space's members again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_first_rung_makes_the_account_table_and_keeps_the_cursors() {
+    let d = tempfile::tempdir().unwrap();
+    let store = d.path().join("store");
+    let path = db_path_for(&store);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    {
+        let ddl: Vec<String> = schema_raw::full_ddl()
+            .into_iter()
+            .filter(|sql| !sql.contains(schema_raw::ACCOUNT))
+            .collect();
+        let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
+        let pool = datalib_etl::doltlite_raw::open(&path, &ddl).await.unwrap();
+        ingest::db::SWEEPS
+            .record(&pool, &format!("members:{BRIDGE}"), &world::now())
+            .await
+            .unwrap();
+        commit_run(&pool, "before the account").await.unwrap();
+        pool.close().await;
+    }
+
+    let db = RawDb::open(&path).await.unwrap();
+    let age = ingest::db::SWEEPS
+        .age(db.pool(), &format!("members:{BRIDGE}"), &world::now())
+        .await
+        .unwrap();
+    assert_eq!(age.map(|a| a.num_seconds()), Some(0), "the cursor is kept");
+    let accounts: i64 = test_sql!("SELECT COUNT(*) FROM account")
+        .query_scalar()
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(accounts, 0);
+    db.close().await;
 }

@@ -43,8 +43,7 @@ import {
   entityLogSource,
   entityMenu,
 } from "./entities";
-import { documentCopyHtml, documentCopyText, documentId, documentMenu } from "./documentChip";
-import { nodeCardSource, nodeMenu } from "./nodeChip";
+import { nodeCopyHtml, nodeCopyText, nodeMenu, titleOfNode } from "./nodeChip";
 import { outsideLink } from "@/outsideLink";
 import { parseNode, writeContact, writeHandle, writeNode } from "@/uri";
 import { cardOfName } from "@/router/cardOfName";
@@ -56,9 +55,8 @@ import { geoText, nearQuery, placeMapSource, placeMenu, type Geo } from "./place
 
 /** What a chip names: what the search field can name (a group or a step
  *  by its node, once the field's resolver has said which), whoever a contact's
- *  page is about, a date, a label or a place, which only a document draws, a
- *  document, which a grid draws, or a node of a source's tree, with the
- *  name and the document its card opens on. */
+ *  page is about, a date, a label or a place, which only a document draws,
+ *  or a node: a page, a row of one, a place of a source's tree. */
 export type AnyChipRef =
   | Exclude<ChipRef, { kind: "entry" }>
   | { kind: "entity"; uri: string }
@@ -66,8 +64,7 @@ export type AnyChipRef =
   | { kind: "date"; datetime: string }
   | { kind: "label"; name: string }
   | ({ kind: "place"; name: string } & Geo)
-  | { kind: "document"; uri: string }
-  | { kind: "node"; uri: string; doc: string | null };
+  | { kind: "node"; uri: string };
 export type { ChipRef };
 
 /** A chip as it was drawn: what it names, and the name its producer
@@ -187,7 +184,7 @@ export function asMenuEntries(entries: ChipEntry[], run: (id: ChipEntryId) => vo
 }
 
 export const CHIP_SELECTOR =
-  "a.chip[data-handle], a.chip[data-entity], a.chip[data-contact], a.chip[data-contact-page], a.chip[data-doc], a.chip[data-node], a.chip[data-geo], time.chip[datetime], span.chip[data-label]";
+  "a.chip[data-handle], a.chip[data-entity], a.chip[data-contact], a.chip[data-contact-page], a.chip[data-node], a.chip[data-geo], time.chip[datetime], span.chip[data-label]";
 
 /** The chip element `target` is in, of any kind; null off a chip. */
 export function chipElAt(target: EventTarget | null | undefined): HTMLElement | null {
@@ -204,13 +201,7 @@ export function chipOf(el: HTMLElement): Chip | null {
     return { ref: { kind: "page", page: el.dataset.contactPage }, shownAs };
   }
   if (el.dataset.contact) return { ref: { kind: "contact", id: el.dataset.contact }, shownAs };
-  if (el.dataset.doc) return { ref: { kind: "document", uri: el.dataset.doc }, shownAs };
-  if (el.dataset.node) {
-    return {
-      ref: { kind: "node", uri: el.dataset.node, doc: el.dataset.nodeDoc ?? null },
-      shownAs,
-    };
-  }
+  if (el.dataset.node) return { ref: { kind: "node", uri: el.dataset.node }, shownAs };
   if (el.dataset.geo) {
     const [lat, lon] = el.dataset.geo.split(",").map(Number);
     if (Number.isFinite(lat) && Number.isFinite(lon)) {
@@ -236,9 +227,8 @@ export function chipName(chip: Chip): string {
       return contactLook(shownAs || "a contact", contactsById.get(ref.id)).text;
     case "page":
       return contactPageLook(shownAs, contactPages.get(ref.page)).text;
-    case "document":
     case "node":
-      return shownAs || ref.uri;
+      return titleOfNode(ref.uri, shownAs) || ref.uri;
     case "label":
       return ref.name;
     case "place":
@@ -281,7 +271,6 @@ export function annotationTarget(ref: AnyChipRef): string | null {
     case "page":
       return writeNode(ref.page);
     case "entity":
-    case "document":
     case "node":
       return ref.uri;
     case "date":
@@ -321,8 +310,6 @@ function ownMenuOf(chip: Chip): ChipEntry[] {
         ...add,
       ]);
     }
-    case "document":
-      return withLocate(ref, documentMenu(ref.uri, chipName(chip)));
     case "label":
       return labelMenu(ref.name);
     case "place":
@@ -349,7 +336,7 @@ function withLocate(ref: AnyChipRef, entries: ChipEntry[]): ChipEntry[] {
  *  contact's page by the document it is. */
 export function locatedName(ref: AnyChipRef): string | null {
   const uri =
-    ref.kind === "entity" || ref.kind === "node" || ref.kind === "document"
+    ref.kind === "entity" || ref.kind === "node"
       ? ref.uri
       : ref.kind === "contact"
         ? writeContact(ref.id)
@@ -362,7 +349,7 @@ export function locatedName(ref: AnyChipRef): string | null {
 /** The search a chip stands for when it is dragged into a search bar:
  *  everything with a person or a contact, a group's documents, a date's
  *  day, a label's messages, what is near a place. Null for a step or a
- *  document, which no search key names. */
+ *  node, which no search key names. */
 export function chipDragQuery(ref: AnyChipRef): string | null {
   switch (ref.kind) {
     case "entity":
@@ -372,7 +359,6 @@ export function chipDragQuery(ref: AnyChipRef): string | null {
     case "contact":
       return contactQuery(ref.id);
     case "page":
-    case "document":
     case "node":
       return null;
     case "label":
@@ -388,12 +374,11 @@ export function chipDragQuery(ref: AnyChipRef): string | null {
 
 /** What double-clicking a chip opens: a person's card, led by the
  *  source the chip was seen in; a group's sync dashboard; a step's log;
- *  a node's card; a date's or a label's search; the map at a place. A document chip opens
- *  what its node is, which only the index knows (`openChip`). */
+ *  a date's or a label's search; the map at a place. A node chip opens
+ *  what its node is, which `nodes` says (`openChip`). */
 export function chipCardSource(
-  ref: Exclude<AnyChipRef, { kind: "document" }>,
+  ref: Exclude<AnyChipRef, { kind: "node" }>,
   seenIn: string | null,
-  shownAs = "",
 ): string | null {
   switch (ref.kind) {
     case "entity":
@@ -402,8 +387,6 @@ export function chipCardSource(
     case "contact":
     case "page":
       return personSource(subjectOf(ref), { seenIn });
-    case "node":
-      return nodeCardSource(ref.uri, shownAs, ref.doc);
     case "place":
       return placeMapSource(ref.name, ref);
     case "label":
@@ -434,14 +417,13 @@ function subjectOf(ref: PersonRef): string {
 export const justOpened = shallowRef<{ subject: string } | null>(null);
 
 /** Open what a chip names; false for one that names nothing to open. A
- *  document chip's card opens once the index has said what its node is. */
+ *  node chip's card opens once `nodes` has said what the node is. */
 export function openChip(
   ref: AnyChipRef,
   seenIn: string | null,
   openCard: (source: string) => void,
-  shownAs = "",
 ): boolean {
-  if (ref.kind === "document") {
+  if (ref.kind === "node") {
     const id = parseNode(ref.uri);
     if (!id) return false;
     justOpened.value = null;
@@ -458,7 +440,7 @@ export function openChip(
     });
     return true;
   }
-  const source = chipCardSource(ref, seenIn, shownAs);
+  const source = chipCardSource(ref, seenIn);
   if (!source) return false;
   const person = ref.kind === "person" || ref.kind === "contact" || ref.kind === "page";
   justOpened.value = person ? { subject: subjectOf(ref) } : null;
@@ -535,7 +517,7 @@ export async function runChipAction(id: ChipEntryId, chip: Chip, host: ChipHost)
   switch (id) {
     case "open":
     case "add":
-      openChip(ref, host.seenIn ?? null, host.openCard, name);
+      openChip(ref, host.seenIn ?? null, host.openCard);
       return;
     case "annotate": {
       const target = annotationTarget(ref);
@@ -555,7 +537,6 @@ export async function runChipAction(id: ChipEntryId, chip: Chip, host: ChipHost)
     case "copy-id":
       if (ref.kind === "person") await copy(handleValue(ref.handle));
       if (ref.kind === "entity") await copy(entryOf(ref.uri)?.id ?? ref.uri);
-      if (ref.kind === "document") await copy(documentId(ref.uri) ?? ref.uri);
       if (ref.kind === "node") await copy(parseNode(ref.uri) ?? ref.uri);
       if (ref.kind === "date") await copy(ref.datetime.trim());
       if (ref.kind === "place") await copy(geoText(ref));
@@ -568,9 +549,9 @@ export async function runChipAction(id: ChipEntryId, chip: Chip, host: ChipHost)
     case "copy-both":
       if (ref.kind === "person") await copy(copyText(ref.handle, name));
       if (ref.kind === "entity") await copy(entityCopyText(ref.uri, name));
-      if (ref.kind === "document" || ref.kind === "node") {
+      if (ref.kind === "node") {
         const link = outsideLink(ref.uri);
-        await copyLink(documentCopyText(link, name), documentCopyHtml(link, name));
+        await copyLink(nodeCopyText(link, name), nodeCopyHtml(link, name));
       }
       return;
     case "search":

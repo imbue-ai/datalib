@@ -7,7 +7,7 @@ import {
   searchSource,
   sourceSource,
 } from "./cardSources";
-import type { ManageRow, TreeNodeAbout } from "@/api";
+import type { LibraryChild, ManageRow } from "@/api";
 import {
   CHIP_ACTIONS,
   annotationTarget,
@@ -37,35 +37,53 @@ vi.mock("@/clipboard", () => ({
   copyRichToClipboard: vi.fn(async () => true),
 }));
 
-/** What the index says each node is: a page, a message on it, a channel. */
+/** jsdom has no `EventSource`; nothing here follows the live stream. */
+vi.mock("@/live", async (actual) => ({
+  ...(await actual<typeof import("@/live")>()),
+  subscribeLive: () => () => {},
+}));
+
+/** What the index says each node is: a page, a message on it, a channel,
+ *  and a page with pages below it. */
 vi.mock("@/api", async (importOriginal) => {
   const page = "6c8f2f43-1d3c-4a5e-9b5e-0d3f6a1b2c3d";
   const message = "0190a5e1-0000-7000-8000-00000000000c";
   const channel = "0b75b842-ba60-88dd-b090-baf44d88db59";
-  const nodes: Record<string, TreeNodeAbout> = {
-    [page]: {
-      uuid: page,
-      source_id: "log",
+  const roster = "5a1e0000-0000-4000-8000-000000000007";
+  const node = (id: string, facts: Omit<LibraryChild, "name">): [string, LibraryChild] => [
+    `datalib:node/${id}`,
+    { name: `datalib:node/${id}`, ...facts },
+  ];
+  const nodes = new Map([
+    node(page, {
+      label: "Captain's log",
       kind: "Note",
-      name: "Captain's log",
-      document_uuid: page,
-    },
-    [message]: { uuid: message, source_id: "log", kind: "Entry", name: null, document_uuid: page },
-    [channel]: {
-      uuid: channel,
-      source_id: "slack",
-      kind: "Slack Channel",
-      name: "#bridge",
-      document_uuid: null,
-    },
-  };
+      doc: page,
+      has_children: false,
+      indexed: true,
+    }),
+    node(message, {
+      label: "Stardate 41153.7",
+      kind: "Entry",
+      doc: page,
+      has_children: false,
+      indexed: true,
+    }),
+    node(channel, { label: "#bridge", kind: "Slack Channel", has_children: true, indexed: true }),
+    node(roster, {
+      label: "Shift Roster",
+      kind: "Page",
+      doc: roster,
+      has_children: true,
+      indexed: true,
+    }),
+  ]);
   return {
     ...(await importOriginal<typeof import("@/api")>()),
-    fetchNode: vi.fn(async (uuid: string) => {
-      const node = nodes[uuid];
-      if (!node) throw new Error(`no node ${uuid}`);
-      return node;
-    }),
+    fetchLibraryNodes: vi.fn(
+      async (names: string[]) =>
+        new Map(names.flatMap((n) => (nodes.has(n) ? [[n, nodes.get(n)!] as const] : []))),
+    ),
   };
 });
 
@@ -101,7 +119,7 @@ const CONTACT: Chip = { ref: { kind: "contact", id: "c1" }, shownAs: "Will Riker
 const CARD: Chip = { ref: { kind: "page", page: "p-1" }, shownAs: "Sonya Gomez" };
 const LOG_PAGE = "6c8f2f43-1d3c-4a5e-9b5e-0d3f6a1b2c3d";
 const LOG: Chip = {
-  ref: { kind: "document", uri: `datalib:node/${LOG_PAGE}` },
+  ref: { kind: "node", uri: `datalib:node/${LOG_PAGE}` },
   shownAs: "Captain's log",
 };
 
@@ -112,11 +130,12 @@ const FARPOINT: Chip = {
 };
 const BRIDGE_ID = "0b75b842-ba60-88dd-b090-baf44d88db59";
 const BRIDGE: Chip = {
-  ref: { kind: "node", uri: `datalib:node/${BRIDGE_ID}`, doc: null },
+  ref: { kind: "node", uri: `datalib:node/${BRIDGE_ID}` },
   shownAs: "#bridge",
 };
+const ROSTER_ID = "5a1e0000-0000-4000-8000-000000000007";
 const ROSTER: Chip = {
-  ref: { kind: "node", uri: `datalib:node/${BRIDGE_ID}`, doc: BRIDGE_ID },
+  ref: { kind: "node", uri: `datalib:node/${ROSTER_ID}` },
   shownAs: "Shift Roster",
 };
 
@@ -142,13 +161,6 @@ describe("chipMenuOf", () => {
   /** What a person can say something about ends its menu in Annotate…,
    *  which opens the Annotations card on its name; a label a source drew is
    *  the source's, and has none. */
-  /** One page is one target, whichever chip it was annotated from, so it
-   *  cannot collect two ratings. */
-  it("annotates a page by its node from its document chip and its node chip", () => {
-    const asNode = { kind: "node", uri: `datalib:node/${LOG_PAGE}`, doc: LOG_PAGE } as const;
-    expect(annotationTarget(LOG.ref)).toBe(annotationTarget(asNode));
-  });
-
   it("offers Annotate… on what can be annotated", () => {
     const last = (chip: Chip) => chipMenuOf(chip).at(-1)?.id;
     for (const chip of [SLACK, INGEST, RIKER, LOG, BRIDGE]) expect(last(chip)).toBe("annotate");
@@ -205,26 +217,13 @@ describe("chipOf", () => {
     expect(chipElAt(document.createElement("span"))).toBeNull();
   });
 
-  it("reads a document chip", () => {
-    const a = document.createElement("a");
-    a.className = "chip";
-    a.dataset.doc = `datalib:node/${LOG_PAGE}`;
-    a.dataset.shownAs = "Captain's log";
-    expect(chipElAt(a)).toBe(a);
-    expect(chipOf(a)).toEqual(LOG);
-  });
-
-  /** A node chip carries the document it is, so its card opens on it. */
-  it("reads a node chip, and the document it is", () => {
+  it("reads a node chip", () => {
     const a = document.createElement("a");
     a.className = "chip";
     a.dataset.node = `datalib:node/${BRIDGE_ID}`;
     a.dataset.shownAs = "#bridge";
     expect(chipElAt(a)).toBe(a);
     expect(chipOf(a)).toEqual(BRIDGE);
-    a.dataset.nodeDoc = BRIDGE_ID;
-    a.dataset.shownAs = "Shift Roster";
-    expect(chipOf(a)).toEqual(ROSTER);
   });
 });
 
@@ -310,40 +309,34 @@ describe("runChipAction", () => {
     expect(chipCardSource({ kind: "page", page: "p-1" }, "book")).toBe(
       'personView("page:p-1", {"seenIn":"book"})',
     );
-    const node = host();
-    await runChipAction("open", BRIDGE, node);
-    await runChipAction("open", ROSTER, node);
-    expect(node.openCard.mock.calls).toEqual([
-      [nodeSource({ node: `datalib:node/${BRIDGE_ID}`, name: "#bridge" })],
-      [nodeSource({ node: `datalib:node/${BRIDGE_ID}`, name: "Shift Roster", doc: BRIDGE_ID })],
-    ]);
   });
 
-  /** A document chip opens what the index says its node is: a page, the
-   *  page at a message on it, else the node's own card. */
-  it("opens a document chip as what its node is", async () => {
+  /** A node chip opens what the index says its node is: a page, the page
+   *  at a message on it, a page with pages below it as its node card on
+   *  the page, else the node's own card. */
+  it("opens a node chip as what its node is", async () => {
     const doc = host();
     const MESSAGE = "0190a5e1-0000-7000-8000-00000000000c";
     const named = (id: string, shownAs: string): Chip => ({
-      ref: { kind: "document", uri: `datalib:node/${id}` },
+      ref: { kind: "node", uri: `datalib:node/${id}` },
       shownAs,
     });
-    await runChipAction("open", LOG, doc);
-    await vi.waitFor(() => expect(doc.openCard).toHaveBeenCalledTimes(1));
-    await runChipAction("open", named(MESSAGE, "Stardate 41153.7"), doc);
-    await vi.waitFor(() => expect(doc.openCard).toHaveBeenCalledTimes(2));
-    await runChipAction("open", named(BRIDGE_ID, "#bridge"), doc);
-    await vi.waitFor(() => expect(doc.openCard).toHaveBeenCalledTimes(3));
+    const opened = [LOG, named(MESSAGE, "Stardate 41153.7"), BRIDGE, ROSTER];
+    for (const [i, chip] of opened.entries()) {
+      await runChipAction("open", chip, doc);
+      await vi.waitFor(() => expect(doc.openCard).toHaveBeenCalledTimes(i + 1));
+    }
     expect(doc.openCard.mock.calls).toEqual([
       [documentSource(LOG_PAGE)],
       [documentSource(LOG_PAGE, MESSAGE)],
       [nodeSource({ node: `datalib:node/${BRIDGE_ID}`, name: "#bridge" })],
+      [nodeSource({ node: `datalib:node/${ROSTER_ID}`, name: "Shift Roster", doc: ROSTER_ID })],
     ]);
   });
 
-  /** A document chip's "Copy title and link" pastes as a link where
+  /** A node chip's "Copy title and link" pastes as a link where
    *  rich text is taken, and as the title and its name elsewhere. */
-  it("copies a document as a link by its title", async () => {
+  it("copies a node as a link by its title", async () => {
     await runChipAction("copy-both", LOG, host());
     expect(vi.mocked(copyRichToClipboard)).toHaveBeenCalledWith(
       `Captain's log (datalib:node/${LOG_PAGE})`,

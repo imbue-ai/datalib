@@ -33,8 +33,8 @@ import {
   type MenuItem,
 } from "./chipActions";
 import { people } from "./contacts";
-import { entities, entityCell, entryOf } from "./entities";
-import { nodeCell } from "./nodeChip";
+import { entities, entryOf } from "./entities";
+import { treeChipCell } from "./nodeChip";
 import {
   FIRST_OPEN,
   HOME,
@@ -55,7 +55,6 @@ import {
   type Drop,
   type TreeAction,
   type Shown,
-  type TreeChip,
   type TreeNode,
   ANNOTATIONS_NODE,
 } from "./library";
@@ -136,16 +135,6 @@ function openNode(opts: Shown) {
 
 /// A node's chip, drawn from what is known now: a group's or a step's from
 /// what `entities` says of it, a place's from its own row.
-function chipEl(c: TreeChip | null): HTMLElement | null {
-  if (!c) return null;
-  if (c.kind === "node") return nodeCell(c.id, c.name, c.nodeKind, c.doc, c.people);
-  const view = entities.lookup(c.uri);
-  if (c.kind === "group") return entityCell(c.uri, c.shown, view, c.mark);
-  // Under its group, a step is called what the Sources table calls it,
-  // not "<group> · <step>" as a chip on its own is.
-  return entityCell(c.uri, view?.row?.name.label ?? c.shown, view, null, { keepShown: true });
-}
-
 const chipHost = { openCard: (source: string) => void props.ctx.host.open(source) };
 
 type MenuAt = {
@@ -537,7 +526,7 @@ onBeforeUnmount(() => {
 /// What a row draws: its chip, a link's with a mark saying it is one; a
 /// link to what is gone as its last name, greyed; the rest as text.
 function rowLabel(node: TreeNode): (Node | string)[] {
-  const c = chipEl(treeChip(node));
+  const c = treeChipCell(treeChip(node));
   const mark = (text: string, cls: string, title: string) => {
     const span = document.createElement("span");
     span.className = cls;

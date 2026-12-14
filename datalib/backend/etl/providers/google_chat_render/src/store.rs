@@ -58,6 +58,10 @@ pub struct Member {
 /// What every space looks up.
 #[derive(Debug, Default)]
 pub struct Shared {
+    /// The name latchkey gives the account the download signs in as, an
+    /// address for a browser sign-in; `None` before a download has stored
+    /// one.
+    pub account: Option<String>,
     pub spaces: BTreeMap<String, Space>,
     /// Each space's members, by space.
     pub members: BTreeMap<String, Vec<Member>>,
@@ -261,7 +265,13 @@ pub fn text(v: &Value, pointer: &str) -> Option<String> {
 }
 
 async fn shared(pool: &SqlitePool, unparsed: &mut Vec<Unparsed>) -> Result<Shared> {
-    let mut out = Shared::default();
+    let account = datalib_etl::account::load(pool)
+        .await?
+        .map(|(name, _)| name);
+    let mut out = Shared {
+        account,
+        ..Shared::default()
+    };
     for (id, v) in rows(pool, SPACES, unparsed).await? {
         let direct = text(&v, "/spaceType").as_deref() == Some("DIRECT_MESSAGE")
             || text(&v, "/type").as_deref() == Some("DM");
