@@ -5,7 +5,8 @@ account can be answered, and the file a message carries.
 What it exists to cover:
 
   * **spaces**: a named space whose messages are threaded, a group chat
-    with no name, a direct message, and a direct message with a deleted
+    with no name, a direct message, a direct message Data is invited to and
+    has not joined, and a direct message with a deleted
     account: Tasha Yar's, which lists its messages from "Deleted User"
     and refuses its members and its events, as Google does
   * **messages**: a thread with replies, an edited message, a mention,
@@ -57,6 +58,8 @@ STAFF = "spaces/AAAAStaff01"
 GROUP = "spaces/AAAAGroup01"
 RIKER_DM = "spaces/AAAARikerDM"
 YAR_DM = "spaces/AAAAYarDM01"
+# Picard's direct message to Data, who is invited and has not joined.
+DATA_DM = "spaces/AAAADataDM01"
 
 REPORT = "AAAAStaff01/engineering-report"
 
@@ -73,7 +76,7 @@ def sender(user: str) -> dict[str, Any]:
     return {"name": user, "displayName": name, "type": "HUMAN"}
 
 
-def member(space: str, user: str) -> dict[str, Any]:
+def member(space: str, user: str, state: str = "JOINED") -> dict[str, Any]:
     person: dict[str, Any] = {"name": user, "type": "HUMAN"}
     if user in PEOPLE:
         name, email = PEOPLE[user]
@@ -82,7 +85,7 @@ def member(space: str, user: str) -> dict[str, Any]:
         person["displayName"] = GUESTS[user]
     return {
         "name": f"{space}/members/{user.removeprefix('users/')}",
-        "state": "JOINED",
+        "state": state,
         "member": person,
         "createTime": stamp(-60 * 24),
         "role": "ROLE_MEMBER",
@@ -276,12 +279,16 @@ def world() -> dict[str, Any]:
     yar_messages[1]["formattedText"] = (
         r"Make it a surprise, Lieutenant\! \*Not\* a drill." + "\n"
     )
+    data_messages = [
+        message(DATA_DM, 1, PICARD, 60 * 96, "Mr. Data, are you receiving?"),
+    ]
     return {
         "spaces": [
             space(STAFF, "Senior Staff", "SPACE", staff_messages),
             space(GROUP, None, "GROUP_CHAT", group_messages),
             space(RIKER_DM, None, "DIRECT_MESSAGE", riker_messages),
             space(YAR_DM, None, "DIRECT_MESSAGE", yar_messages),
+            space(DATA_DM, None, "DIRECT_MESSAGE", data_messages),
         ],
         "members": {
             STAFF: [
@@ -289,12 +296,14 @@ def world() -> dict[str, Any]:
             ],
             GROUP: [member(GROUP, u) for u in (PICARD, TROI, CRUSHER, GUINAN)],
             RIKER_DM: [member(RIKER_DM, u) for u in (PICARD, RIKER)],
+            DATA_DM: [member(DATA_DM, PICARD), member(DATA_DM, DATA, "INVITED")],
         },
         "messages": {
             STAFF: staff_messages,
             GROUP: group_messages,
             RIKER_DM: riker_messages,
             YAR_DM: yar_messages,
+            DATA_DM: data_messages,
         },
         "refused": [YAR_DM],
         "files": {REPORT: "files/engineering_report.txt"},
