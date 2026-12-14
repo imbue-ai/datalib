@@ -103,7 +103,8 @@ crate::closed_set! {
         /// A configured entry that exists and this credential cannot read.
         Forbidden = "forbidden",
         /// A setting the run did not use because another one the config
-        /// gives takes its place.
+        /// gives takes its place, or an id a record gives itself that
+        /// another record already has.
         Ignored = "ignored",
         /// A unit a render looked at produced no document, though its rows
         /// are still upstream; an earlier document is kept.

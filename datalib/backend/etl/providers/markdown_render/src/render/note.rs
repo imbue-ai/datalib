@@ -18,7 +18,8 @@ use datalib_schema::providers::Provider;
 use datalib_schema::row_images::RowImage;
 use datalib_uri::file_link;
 
-use super::headings;
+use super::headings::{self, HeadingKey, NoteKey};
+use super::ids::NoteIds;
 use super::links::{rewrite, Vault};
 use super::markers;
 use super::RENDER_VERSION;
@@ -29,18 +30,23 @@ pub const SOURCE_LABEL: &str = "Markdown";
 /// The `entity_kind` of a note's id. Unlike [`crate::kinds::NOTE`], which is the
 /// grid's label and may be reworded, this is part of the uuid.
 pub const ENTITY_KIND_NOTE: &str = "note";
+pub const ENTITY_KIND_NOTE_ID: &str = "note_id";
 pub const ENTITY_KIND_FOLDER: &str = "folder";
 
-/// A note is its path under the scan root, so the id is minted from the
-/// path and carries no stamp: an edit moves the file's mtime, and must
+/// A note is its path under the scan root, or the `id:` it gives itself,
+/// so the id carries no stamp: an edit moves the file's mtime, and must
 /// not move the note's id.
-pub fn note_id(source_id: &str, rel_path: &str) -> Identity {
+pub fn note_id(source_id: &str, note: NoteKey<'_>) -> Identity {
+    let (kind, key) = match note {
+        NoteKey::Path(path) => (ENTITY_KIND_NOTE, path),
+        NoteKey::Id(id) => (ENTITY_KIND_NOTE_ID, id),
+    };
     Identity::mint(
         IdNamespace::Markdown,
         source_id,
         None,
-        ENTITY_KIND_NOTE,
-        rel_path.to_string(),
+        kind,
+        key.to_string(),
         None,
     )
 }
@@ -106,11 +112,13 @@ fn place_of(
 /// note there. Its `date::` line is drawn as a date chip, and a `#`
 /// heading the note opens with that says its `title` again is not drawn:
 /// the page's title says it already.
+#[allow(clippy::too_many_arguments)]
 fn cut_body(
     source_id: &str,
     note: &MarkdownFileRow,
     title: &str,
     body: &str,
+    (key, ids): (NoteKey<'_>, &NoteIds),
     in_note: &Lineage,
     vault: &Vault,
     problems: &mut Vec<ProblemRow>,
@@ -127,8 +135,29 @@ fn cut_body(
             }),
     );
     let nodes = HeadingNodes::new(outline, source_id, in_note, |h| {
-        headings::section_id(source_id, &note.id, &h.key, h.nth)
+        let heading = match ids.at(h.at).and_then(|x| x.id.as_deref()) {
+            Some(id) => HeadingKey::Id(id),
+            None => HeadingKey::Text {
+                key: &h.key,
+                nth: h.nth,
+            },
+        };
+        headings::section_id(source_id, key, heading)
     });
+    for repeated in &ids.repeated {
+        let Some(node) = nodes.starting_at(repeated.at) else {
+            continue;
+        };
+        problems.push(repeated_id(
+            source_id,
+            note,
+            &node.uuid,
+            &format!(
+                "the id `{}` is also the heading `{}`'s, above; this heading is known by its text",
+                repeated.id, repeated.first
+            ),
+        ));
+    }
     let last = pieces.len().saturating_sub(1);
     for (i, (heading, text)) in pieces.into_iter().enumerate() {
         if text.trim().is_empty() {
@@ -143,7 +172,13 @@ fn cut_body(
             Some(h) => {
                 let says_title =
                     h.level == 1 && out.sections.is_empty() && h.key == headings::key(title);
-                let line = if says_title { "" } else { line };
+                let line = match (headings::written(line), headings::title(line)) {
+                    _ if says_title => String::new(),
+                    (Some(written), Some(name)) if written != name => {
+                        format!("{} {name}\n", "#".repeat(h.level))
+                    }
+                    _ => line.to_string(),
+                };
                 format!("{line}{}", markers::with_date_chip(under, &marked))
             }
             None => text.to_string(),
@@ -218,13 +253,29 @@ pub fn split_properties(text: &str) -> (Option<&str>, &str) {
     (None, text)
 }
 
+/// A problem saying an id is not used because something else has it, so
+/// `uuid`'s row is known by its path or its text.
+fn repeated_id(source_id: &str, note: &MarkdownFileRow, uuid: &str, why: &str) -> ProblemRow {
+    ProblemRow::new(
+        source_id,
+        Stage::Render,
+        Scope::Markdown(&note.id),
+        Some(uuid),
+        Outcome::Nulled,
+        Problem::explained(Reason::Ignored, Some("id".to_string()), why),
+        Some(RENDER_VERSION),
+    )
+}
+
 pub fn render_note(
     source_id: &str,
     note: &MarkdownFileRow,
     root: Option<&Path>,
     vault: &Vault,
 ) -> RenderedDocument {
-    let id = note_id(source_id, &note.id);
+    let key = vault.note_key(&note.id);
+    let ids = vault.ids_of(&note.id);
+    let id = note_id(source_id, key);
     let title = title_of(&note.id);
     let url = root.and_then(|r| file_link(&r.join(&note.id)));
     let (properties, body) = split_properties(&note.text);
@@ -258,6 +309,15 @@ pub fn render_note(
         )));
     }
     let mut problems: Vec<ProblemRow> = Vec::new();
+    if let (Some(given), NoteKey::Path(_)) = (&ids.note, key) {
+        let holder = vault.holder_of(given).unwrap_or_default();
+        problems.push(repeated_id(
+            source_id,
+            note,
+            &id.uuid,
+            &format!("the id `{given}` is also `{holder}`'s; this note is known by its path"),
+        ));
+    }
     let at = datalib_etl_render::folders::of_file(&note.id, &|p| folder_id(source_id, p));
     let node = DataNodeRow::new(&id.uuid, source_id, crate::kinds::NOTE)
         .named(Some(title.clone()))
@@ -268,6 +328,7 @@ pub fn render_note(
         note,
         &title,
         body.trim_end(),
+        (key, ids),
         &at.below(&node),
         vault,
         &mut problems,
@@ -790,5 +851,81 @@ mod tests {
         let page = join(&md.sections);
         assert!(page.contains("&lt;b&gt;x &amp; co"), "{page}");
         assert!(page.trim_end().ends_with("```"), "{page}");
+    }
+
+    fn with_ids(paths: &[(&str, &str)]) -> Vault {
+        Vault::new("notes", "notes/ingest", paths.iter().map(|(p, _)| *p), []).with_ids(
+            paths
+                .iter()
+                .map(|(p, t)| (p.to_string(), super::super::ids::of_note(t))),
+        )
+    }
+
+    /// A heading's `{#id}` keys its row, so renaming the heading keeps
+    /// it, and is not drawn; a second heading with that id is known by
+    /// its text, and a problem says so.
+    #[test]
+    fn a_headings_id_keys_its_row_and_is_not_drawn() {
+        let text = "## Warp core {#engines}\n\nEjected.\n\n## Nacelles ^engines\n\nFine.\n";
+        let engines =
+            headings::section_id("notes", NoteKey::Path("Log.md"), HeadingKey::Id("engines")).uuid;
+        let nacelles = headings::section_id(
+            "notes",
+            NoteKey::Path("Log.md"),
+            HeadingKey::Text {
+                key: "nacelles",
+                nth: 1,
+            },
+        )
+        .uuid;
+        for (written, name) in [
+            (text.to_string(), "Warp core"),
+            (text.replace("Warp core", "Antimatter"), "Antimatter"),
+        ] {
+            let vault = with_ids(&[("Log.md", &written)]);
+            let doc = render_note("notes", &note("Log.md", &written), None, &vault);
+            let row = doc
+                .rows
+                .iter()
+                .find(|r| r.uuid == engines)
+                .expect("the heading's row");
+            assert_eq!(row.name.as_deref(), Some(name));
+            let page = join(&doc.sections);
+            assert!(
+                page.contains(&format!("## {name}\n")) && !page.contains("{#engines}"),
+                "{page}"
+            );
+            assert!(doc.rows.iter().any(|r| r.uuid == nacelles));
+            let repeated: Vec<_> = doc
+                .problems
+                .iter()
+                .filter(|p| p.field.as_deref() == Some("id"))
+                .collect();
+            assert_eq!(repeated.len(), 1, "{:?}", doc.problems);
+            assert_eq!(repeated[0].item_uuid.as_deref(), Some(nacelles.as_str()));
+            assert!(repeated[0].sample.contains(name), "{:?}", repeated[0]);
+        }
+    }
+
+    /// A note's `id:` keys it, so a move keeps it, unless a note before it
+    /// by path gives that id too: that one is known by its path, and a
+    /// problem names the note that has the id.
+    #[test]
+    fn a_notes_id_keys_it_unless_an_earlier_note_gives_it() {
+        let text = "---\nid: warp-core\n---\nHolding at 98%.\n";
+        let vault = with_ids(&[("Bridge/Warp core.md", text), ("Engineering/Core.md", text)]);
+        let first = render_note("notes", &note("Bridge/Warp core.md", text), None, &vault);
+        assert_eq!(
+            first.document_uuid,
+            note_id("notes", NoteKey::Id("warp-core")).uuid
+        );
+        assert!(first.problems.is_empty(), "{:?}", first.problems);
+        let second = render_note("notes", &note("Engineering/Core.md", text), None, &vault);
+        assert_eq!(
+            second.document_uuid,
+            note_id("notes", NoteKey::Path("Engineering/Core.md")).uuid
+        );
+        assert_eq!(second.problems.len(), 1, "{:?}", second.problems);
+        assert!(second.problems[0].sample.contains("Bridge/Warp core.md"));
     }
 }
