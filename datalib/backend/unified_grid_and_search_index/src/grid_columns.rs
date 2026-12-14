@@ -162,6 +162,8 @@ mod tests {
             for_column::<GridColumn>("above_ref"),
             Some(("node", "above_uuid"))
         );
+        assert!(crate::view::filters_by_terms::<GridColumn>("author_ref"));
+        assert!(!crate::view::filters_by_terms::<GridColumn>("name_ref"));
         assert_eq!(for_column::<GridColumn>("score"), None);
         assert_eq!(for_column::<GridColumn>("snippet"), None);
     }

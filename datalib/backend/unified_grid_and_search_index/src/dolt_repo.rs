@@ -676,18 +676,6 @@ pub fn term_values_sql(
     )
 }
 
-/// The values of the terms of kind `code` on the rows `where_sql` keeps,
-/// each with how many of those rows hold it. Read from each kept row's
-/// terms by `terms_by_row`, never from every term of the kind.
-pub fn term_counts_among_sql(datalib_nodes: &str, where_sql: &str, code: u8) -> String {
-    format!(
-        "SELECT v.value, count(*) FROM terms t INDEXED BY terms_by_row \
-         JOIN vals v ON v.val_id = t.val_id \
-         WHERE t.row_id IN (SELECT rowid FROM {datalib_nodes}{where_sql}) AND t.kind = {code} \
-         GROUP BY v.val_id ORDER BY 1"
-    )
-}
-
 /// One group as `group_sql` counts it: its values, its count, and its
 /// newest row's primary key.
 type GroupKey = (Vec<Option<String>>, u64, String);
@@ -1470,36 +1458,6 @@ impl IndexRepo for DoltRepo {
         if by_name {
             query = query.bind(like_pattern(typed));
         }
-        for p in &params {
-            query = query.bind(p);
-        }
-        let rows = query
-            .fetch_all(&mut *at.tx)
-            .await
-            .map_err(|e| RepoError::Internal(e.to_string()))?;
-        Ok(rows
-            .iter()
-            .map(|r| (r.get::<String, _>(0), r.get::<i64, _>(1) as u64))
-            .collect())
-    }
-
-    async fn term_counts_among(
-        &self,
-        q: &ParsedQuery,
-        kind: datalib_schema::search_terms::SearchTermKind,
-    ) -> Result<Vec<(String, u64)>, RepoError> {
-        let Some(mut at) = self.pinned().await? else {
-            return Ok(Vec::new());
-        };
-        let q = at.read_at(q).await?;
-        let (where_sql, params) = where_within(&q, &[]);
-        let sql = Sql::dynamic(
-            sql_id!("unified_grid_and_search_index.count_term_values_among"),
-            term_counts_among_sql(at.datalib_nodes, &where_sql, kind.code()),
-        );
-        // Audited: the kind is the enum's code, the table name is
-        // `&'static str`, and every value is bound.
-        let mut query = sql.query();
         for p in &params {
             query = query.bind(p);
         }

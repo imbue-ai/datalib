@@ -214,8 +214,6 @@ under it, over every month of a chat; Keep only on a Name cell writes
 it. Every row is such a node, a message and a reaction too: a message's
 own id keeps that message and the reactions to it, and a Google Doc
 comment's id keeps the comment and its replies.
-A step's or a group's link keeps what is filed under it, its problems,
-though it has no row of its own.
 
 `at:` takes a **place** (a channel, a label, a folder, a page with pages
 in it) by its id, or the link its chip copies, and keeps what is

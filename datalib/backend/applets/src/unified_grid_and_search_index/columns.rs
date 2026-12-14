@@ -297,7 +297,7 @@ pub fn searchable<V: View>(mut columns: Vec<ColumnSpec>) -> Vec<ColumnSpec> {
         c.search = view::for_column::<V>(&c.field).map(|(key, field)| ColumnSearch {
             key: key.into(),
             field: field.into(),
-            partial: datalib_unified_grid_and_search_index::terms_keys::key(key).is_some(),
+            partial: view::filters_by_terms::<V>(&c.field),
         });
     }
     columns

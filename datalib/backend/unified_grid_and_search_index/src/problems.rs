@@ -246,5 +246,9 @@ mod tests {
             Some(("source", "source_id"))
         );
         assert_eq!(for_column::<ProblemColumn>("sample"), None);
+        assert!(
+            !crate::view::filters_by_terms::<ProblemColumn>("severity_chip"),
+            "the problems grid's own severity key is not the terms key of that name"
+        );
     }
 }
