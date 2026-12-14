@@ -6,8 +6,8 @@
 // and by dragging), a level at a time, each level
 // one answer of the tree route (`…/library/children`) and each node drawn
 // as its chip. It is the sidebar's: a node picked here opens its card in
-// the tab (`paneSource`: a place's contents, a source's card, the Sources
-// table). A chip's double-click and right-click are a chip's everywhere
+// the tab (`paneSource`: a search of a place and everything under it, a
+// source's card, the Sources table). A chip's double-click and right-click are a chip's everywhere
 // (docs/dev/chips.md § Clicks). What is open in the tree is the card's
 // state. The rules are cards/library.ts.
 import { onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
@@ -17,6 +17,7 @@ import { useApi } from "@/cards/cardApi";
 import { confirmAction } from "@/desktop";
 import { changed, oneAtATime, subscribeLive } from "@/live";
 import { pushToast } from "@/toasts";
+import { activeSearch } from "@/search/searchCards";
 import { parseContact, parseHandle, parseNode } from "@/uri";
 import { TOPIC_LIBRARY_REVEAL, type CardCtx, type LibraryRevealPayload } from "./types";
 import ChipMenu from "./ChipMenu.ce.vue";
@@ -123,11 +124,12 @@ function save() {
 // A pick in the tree waiting for the selection to settle.
 let selecting: ReturnType<typeof setTimeout> | undefined;
 
-/// Opens what `opts` shows in the tab. A node that only holds others (a
-/// folder of Home, an area) opens nothing: what it holds is under it here.
+/// Opens what `opts` shows in the tab, a place searched for what the search
+/// on screen asks (`placeQuery`). A node that only holds others (a folder of
+/// Home, an area) opens nothing: what it holds is under it here.
 function openNode(opts: Shown) {
   clearTimeout(selecting);
-  const source = paneSource(opts);
+  const source = paneSource(opts, activeSearch.value?.query.value ?? null);
   if (source) props.ctx.host.open(source);
 }
 

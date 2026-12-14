@@ -1,6 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
 import {
-  backButton,
   CARD_DRAWN,
   cardOf,
   sidebarEntry,
@@ -166,41 +165,43 @@ test("a source's places appear in the open tree when the index moves", async ({ 
   await expect(treeRow(page, "bridge")).toBeVisible();
 });
 
-/// A place's list holds only what is directly in it, so a search from the
-/// place has to reach below it: a Slack workspace holds only channels.
-test("the toolbar's box searches a place and everything under it", async ({ page }) => {
+/// A pick in the Library writes the place into the search as its first
+/// term, `under:`: a Slack workspace holds only channels, so a place's
+/// own list ("Nothing is directly in here") hid every message below it,
+/// and a pick dropped the words that were being searched for.
+test("a pick in the Library searches the place and everything under it", async ({ page }) => {
   const box = page.getByTestId("search-input");
-  const place = page.getByTestId("search-place");
-  const searched = cardOf(page, "searchView(");
+  const placeChip = box.getByRole("link", { name: /^USS Enterprise NCC-1701-D/ });
+  const results = nodeRows(page);
+  const fromSlack = (meta: string) => /^\s*slack(\s*·|\s*$)/.test(meta);
+  const sources = () => results.locator(".sc-meta").allTextContents();
   // The suite opens a search on its table; this one reads the list.
   await page.addInitScript(() => localStorage.setItem("datalib-search-view", "list"));
   await openLibrary(page);
   await treeRow(page, "slack").click();
   await treeRow(page, "Slack Workspace").click();
-  await expect(listColumn(page)).toContainText("Nothing is directly in here");
-  // The place is the box's, so it is not among the words to edit.
-  await expect(place).toContainText("USS Enterprise NCC-1701-D");
-  await expect(box).toHaveAttribute("data-query", "is:document");
-
-  await typeInto(box, "shields");
-  await box.press("Enter");
-  await expect(shownName(page)).toHaveText(/^Search: shields in USS Enterprise/);
-  const results = searched.locator(".sc-result");
-  await expect(results.filter({ hasText: "Shields up." })).not.toHaveCount(0);
-  // Every result is under the workspace: none from another source.
-  const fromSlack = (meta: string) => /^\s*slack(\s*·|\s*$)/.test(meta);
-  const sources = () => results.locator(".sc-meta").allTextContents();
-  expect((await sources()).every(fromSlack)).toBe(true);
-  await expect(place).toBeVisible();
-
-  // Back is the place again.
-  await backButton(page).click();
   await expect(shownName(page)).toHaveText("USS Enterprise NCC-1701-D");
-  await expect(listColumn(page)).toContainText("Nothing is directly in here");
+  // The place is a chip in the box, ahead of the query it came with.
+  await expect(placeChip).toBeVisible();
+  await expect(box).toHaveAttribute("data-query", /^under:[0-9a-f-]+ is:document$/);
+  await expect(results.filter({ hasText: "Shields up." })).not.toHaveCount(0);
+  expect((await sources()).every(fromSlack)).toBe(true);
+
+  // Words typed after the place search it.
+  await box.click();
+  await box.press("End");
+  await page.keyboard.insertText(" shields");
+  await box.press("Enter");
+  await expect(shownName(page)).toHaveText("Search: shields in USS Enterprise NCC-1701-D");
+  await expect(results.filter({ hasText: "Shields up." })).not.toHaveCount(0);
+  expect((await sources()).every(fromSlack)).toBe(true);
+
+  // Another pick keeps the words and puts its own place in front.
+  await treeRow(page, "engineering").click();
+  await expect(shownName(page)).toHaveText("Search: shields in engineering");
+  await expect(box).toHaveAttribute("data-query", /^under:[0-9a-f-]+ is:document shields$/);
 
   // Without the place, the search is of all your data.
-  await page.getByTestId("search-place-drop").click();
-  await expect(place).toHaveCount(0);
   await typeInto(box, "shields");
   await box.press("Enter");
   await expect(shownName(page)).toHaveText("Search: shields");

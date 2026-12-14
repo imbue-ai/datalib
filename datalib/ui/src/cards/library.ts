@@ -2,7 +2,8 @@
 // of the tree holds, how it is ordered, what a node opens and what its card
 // searches (cards/LibraryCard.ce.vue, cards/libs/nodeView.ts).
 import type { LibraryChild, NamedPerson } from "@/api";
-import { filterToken } from "@/grid/query";
+import { filterToken, queryWords, unquoteValue } from "@/grid/query";
+import { DEFAULT_QUERY } from "./searchDefaults";
 import {
   isConfigId,
   isUuid,
@@ -10,6 +11,7 @@ import {
   parseContact,
   parseHandle,
   parseNode,
+  uuidAtEnd,
   writeApplet,
   writeContact,
   writeHandle,
@@ -21,7 +23,6 @@ import {
   contactSubject,
   documentSource,
   nodeSource,
-  type Within,
   personSource,
   sourceSource,
   type NodeViewOpts,
@@ -287,16 +288,19 @@ function chipOfName(
 /// The card a node shows beside the tree, and opens as a card of its own:
 /// a source's data its documents, its group its card (how it syncs), a step
 /// that card at its section, an applet its screen, a person's label what is filed under it, a
-/// Manage entry its table or file, a place its node card, a contact or a
+/// Manage entry its table or file, a place its node card (searching it for
+/// what the search `showing` asked, `placeQuery`), a contact or a
 /// handle the person's page. Null for a node that only holds others: an
 /// area, Comparisons, Indexes, an applet with no screen, a folder of Home.
-export function paneSource(opts: Shown): string | null {
+export function paneSource(opts: Shown, showing: string | null = null): string | null {
   if (opts.folder) return null;
   if (opts.annotationLabel !== undefined) return annotationsSource({ label: opts.annotationLabel });
-  if (opts.source !== undefined) {
-    return nodeSource({ node: opts.node, name: opts.name ?? null, source: opts.source });
-  }
   const name = opts.node;
+  const placeName = opts.name ?? null;
+  if (opts.source !== undefined) {
+    const q = placeQuery({ node: name, name: placeName ?? "", source: opts.source }, showing);
+    return nodeSource({ node: name, name: placeName, source: opts.source, q });
+  }
   if (opts.group !== undefined) return sourceSource({ group: opts.group });
   if (opts.step !== undefined)
     return sourceSource({ group: opts.step.split("/")[0], step: opts.step });
@@ -308,7 +312,9 @@ export function paneSource(opts: Shown): string | null {
   const handle = parseHandle(name);
   if (handle !== null) return personSource(handle);
   const node = isArea(name) ? null : parseNode(name);
-  return node ? nodeSource({ node: name, name: opts.name ?? null, doc: opts.doc ?? null }) : null;
+  if (!node) return null;
+  const q = placeQuery({ node: name, name: placeName ?? "" }, showing);
+  return nodeSource({ node: name, name: placeName, doc: opts.doc ?? null, q });
 }
 
 /// What the tree opens onto the first time, before anything was opened in
@@ -325,37 +331,46 @@ export const TREE_PICKS = {
   doubleClickElsewhere: "pane",
 } as const satisfies Record<string, "pane" | "card">;
 
-/// What a place's list holds, in the search's own words: what is
-/// directly in a place (`at:`).
-export function scopeOf(name: string): string {
-  return filterToken("at", parseNode(name) ?? "", false);
-}
+/// A place of the Library a node card opens on: its `datalib:` name, what
+/// it is called, and for a source's data, the source, whose documents are
+/// what the place holds.
+export type Place = { node: string; name: string; source?: string };
 
-/// What a search from a place covers: the place and everything under
-/// it, however deep (`under:`).
-export function underOf(name: string): string {
-  return filterToken("under", parseNode(name) ?? "", false);
-}
-
-/// A place of the Library a search card is held to (`Within`), and
-/// whether the card is the place's list (what is directly in it) or a
-/// search from it (everything under it).
-export type Place = Within & { listing: boolean };
-
-/// A source's data holds the whole of the source (`source:`), which the
-/// search knows the source by; its node is the tree's alone.
+/// The term a search holds itself to a place by: the place and everything
+/// under it, however deep (`under:`). A source's data holds the whole of
+/// the source (`source:`), which the search knows the source by; its node
+/// is the tree's alone.
 export function placeTerm(place: Place): string {
   if (place.source) return filterToken("source", place.source, false);
-  return place.listing ? scopeOf(place.node) : underOf(place.node);
+  return filterToken("under", parseNode(place.node) ?? "", false);
 }
 
-/// The place a search card is held to, by its `datalib:` name; null for
-/// any other card.
+/// The keys that say where a search looks. A pick of a place replaces
+/// them, as a pick of a folder in a file browser replaces the folder.
+const WHERE_KEYS: ReadonlySet<string> = new Set(["under", "at", "source"]);
+
+/// What picking `place` searches: its term first, then the search that was
+/// showing (`showing`) less where that one looked, or every document of
+/// the place when nothing was. An excluded place (`-under:`) stays out.
+export function placeQuery(place: Place, showing: string | null): string {
+  const kept = queryWords(showing ?? "").filter((w) => {
+    const colon = w.indexOf(":");
+    return colon <= 0 || !WHERE_KEYS.has(w.slice(0, colon));
+  });
+  return [placeTerm(place), ...(kept.length ? kept : [DEFAULT_QUERY])].join(" ");
+}
+
+/// The node a search is under, by its `datalib:` name: its one `under:`
+/// term's, for the crumbs over it. Null for a search under none or
+/// several, and for any other card.
 export function withinOf(source: string): string | null {
   try {
     const call = parseCardSource(source);
-    const [opts] = call.args as { within?: unknown }[];
-    return call.name === "searchView" ? nodeCardName(opts?.within) : null;
+    const [opts] = call.args as { q?: unknown }[];
+    if (call.name !== "searchView" || typeof opts?.q !== "string") return null;
+    const under = queryWords(opts.q).filter((w) => w.startsWith("under:"));
+    const id = under.length === 1 ? uuidAtEnd(unquoteValue(under[0]!.slice(6))) : null;
+    return id ? writeNode(id) : null;
   } catch {
     return null;
   }
@@ -428,6 +443,7 @@ export function nodeCardProps(opts: Partial<NodeViewOpts> | undefined): {
   name: string | null;
   doc: string | null;
   source: string | null;
+  q: string | null;
 } {
   const node = nodeCardName(opts?.node);
   if (node === null) {
@@ -447,7 +463,11 @@ export function nodeCardProps(opts: Partial<NodeViewOpts> | undefined): {
       'nodeView takes the document a node is by its uuid: nodeView({ node, doc: "<uuid>" })',
     );
   }
-  return { node, name: typeof opts?.name === "string" ? opts.name : null, doc, source };
+  const q = opts?.q ?? null;
+  if (q !== null && typeof q !== "string") {
+    throw new Error('nodeView takes the search it opens on as text: nodeView({ node, q: "…" })');
+  }
+  return { node, name: typeof opts?.name === "string" ? opts.name : null, doc, source, q };
 }
 
 /// What a place opens with in the view beside its list: the document it

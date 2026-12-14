@@ -49,7 +49,7 @@ import { timeView, type TimeView } from "@/config/timeView";
 import { watch } from "vue";
 import { entities, entries, entryCell } from "@/cards/entities";
 import { nodeCell, nodeLook, nodes, onNodeChipsMoved, titleOfNode } from "@/cards/nodeChip";
-import { fieldChipMenu, toggleNegate, type FieldMenuId } from "./chipMenu";
+import { fieldChipMenu, toggleNegate, toggleUnder, type FieldMenuId } from "./chipMenu";
 import {
   chipFor,
   chipKey,
@@ -380,7 +380,7 @@ function menuDom(view: EditorView, at: number): HTMLElement {
   const pressed = asChip(chip, w.value);
   if (!pressed) return dom;
   const own = chipMenuOf(pressed);
-  for (const entry of fieldChipMenu(chipName(pressed), w.negate, own)) {
+  for (const entry of fieldChipMenu(chipName(pressed), w, own)) {
     if (entry.separator)
       dom.append(
         Object.assign(document.createElement("div"), { className: "cm-chip-menu-divider" }),
@@ -410,6 +410,7 @@ function menuDom(view: EditorView, at: number): HTMLElement {
 async function runMenu(view: EditorView, id: FieldMenuId, w: Word, chip: Chip) {
   if (id === "edit-text") editChip(view, w);
   else if (id === "toggle-negate") view.dispatch({ changes: toggleNegate(w) });
+  else if (id === "toggle-under") view.dispatch({ changes: toggleUnder(w) });
   else {
     const hooks = view.state.facet(hooksFacet);
     await runChipAction(id, chip, { openCard: (source) => hooks?.openCard(source) });

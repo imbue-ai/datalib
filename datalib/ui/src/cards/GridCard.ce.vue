@@ -104,6 +104,7 @@ import {
   sameSearch,
   searchDelay,
   withToken,
+  filterToken,
   type FilterEntry,
 } from "@/grid/query";
 import { menuSlots, onAfterMenuShowFit, perOpening } from "@/grid/menu";
@@ -195,21 +196,12 @@ const props = defineProps<{
   // it the search opens on the view picked last; the persisted state's
   // wins over both.
   view?: SearchViewId;
-  // The place of the library's tree every search here is held to, kept
-  // out of the box (`library.ts::placeTerm`).
+  // The place of the library's tree a node card opens on, whose term
+  // (`library.ts::placeTerm`) its query starts with.
   place?: Place;
   // The document that place is, when it is one.
   lead?: string;
 }>();
-
-const scope = props.place ? placeTerm(props.place) : null;
-/// `q` as it is asked: held to the card's place.
-const inScope = (q: string) => (scope ? `${scope} ${q}`.trim() : q);
-type AfterQuery<F> = F extends (url: string, q: string, ...rest: infer R) => unknown ? R : never;
-const fetchRows = <R,>(of: string, q: string, ...rest: AfterQuery<typeof api.fetchRows>) =>
-  api.fetchRows<R>(of, inScope(q), ...rest);
-const fetchGroups = <R,>(q: string, by: string, signal: AbortSignal, of: string) =>
-  api.fetchGroups<R>(inScope(q), by, signal, of);
 
 const url = props.url ?? SEARCH;
 // The search itself, not another table that pages the way it does.
@@ -228,7 +220,7 @@ const MAP_ICON =
 
 /// The places map of what this search holds, beside the card.
 function openMap() {
-  props.ctx.host.open(`placesView(${JSON.stringify({ q: inScope(lastRunQuery.value) })})`);
+  props.ctx.host.open(`placesView(${JSON.stringify({ q: lastRunQuery.value })})`);
 }
 
 const initialState = new URLSearchParams(props.ctx.initialState);
@@ -254,12 +246,9 @@ props.ctx.setHelp(
   isSearch
     ? `${
         props.place
-          ? `<p>${
-              props.place.listing
-                ? "What is directly in this part of your library, newest first."
-                : "A search in this part of your library and everything under it."
-            } What you type in the search box searches this part and everything under it;
-remove the place from the box to search all your data.</p>`
+          ? `<p>This part of your library and everything under it, newest first. The place is
+the first term in the search box: take it out to search all your data, or pick <b>Only what
+is directly in</b> from its menu.</p>`
           : ""
       }
 <p>Type what you are looking for. Plain words find the ids, people, titles and names a row
@@ -286,6 +275,12 @@ rows selected ↑ and ↓ move among them alone.</p>
     : null,
 );
 
+// What the card's place is called now: a conversation by its people.
+const { title: placeName } = useNodeTitle(
+  () => props.place?.node ?? null,
+  () => props.place?.name ?? "",
+);
+
 // An unnamed card's name tracks the live query, not just the factory
 // argument — searching from inside the card renames it — and calls a
 // person in it by their name once it is known, a date as its chip, and a
@@ -293,6 +288,8 @@ rows selected ↑ and ↓ move among them alone.</p>
 const searchKeys = shallowRef<SearchKeySpec[]>([]);
 if (isSearch) void keysOf(url).then((keys) => (searchKeys.value = keys));
 function shownValue(value: string, key: string): string | null {
+  if (props.place && placeTerm(props.place) === filterToken(key, value, false))
+    return placeName.value;
   const spec = keyNamed(searchKeys.value, key);
   const chip = spec ? chipFor(spec.values, value) : null;
   if (chip?.kind === "node") {
@@ -320,21 +317,11 @@ onBeforeUnmount(() => {
   stopTitleContacts();
   stopTitleNodes();
 });
-// What the card's place is called now: a conversation by its people.
-const { title: placeName } = useNodeTitle(
-  () => props.place?.node ?? null,
-  () => props.place?.name ?? "",
-);
 watch(
   [query, namesAnswered, placeName, searchKeys],
   ([q]) =>
     props.ctx.setTitle(
-      props.place?.listing
-        ? placeName.value
-        : (props.name ??
-            `${q && q !== DEFAULT_QUERY ? searchTitle(q, shownValue) : "Search"}${
-              props.place ? ` in ${placeName.value}` : ""
-            }`),
+      props.name ?? (q && q !== DEFAULT_QUERY ? searchTitle(q, shownValue) : "Search"),
     ),
   { immediate: true },
 );
@@ -1008,7 +995,14 @@ async function runSearch(q: string, refresh = false) {
   searchIndexMissing.value = false;
   try {
     // The card shows a failure itself, beside the rows it concerns.
-    const r = await fetchRows<Row>(url, q, limit, ctrl.signal, { toast: false }, { sort, through });
+    const r = await api.fetchRows<Row>(
+      url,
+      q,
+      limit,
+      ctrl.signal,
+      { toast: false },
+      { sort, through },
+    );
     unfinished.value = r.refused?.[0] ?? null;
     if (unfinished.value !== null) return answered(q, "refused");
     rowsSpec = { row_key: r.row_key, document: r.document, free_text: r.free_text };
@@ -1059,7 +1053,7 @@ async function loadThrough(through: number, uuid: string | null = null) {
   win = asking(win, fetch);
   const load = (async () => {
     try {
-      const r = await fetchRows<Row>(
+      const r = await api.fetchRows<Row>(
         url,
         search.q,
         fetch.limit,
@@ -1159,7 +1153,7 @@ async function runGrouped(q: string, refresh: boolean) {
   searchError.value = null;
   searchIndexMissing.value = false;
   try {
-    const r = await fetchGroups<Row>(q, by.join(","), ctrl.signal, url);
+    const r = await api.fetchGroups<Row>(q, by.join(","), ctrl.signal, url);
     unfinished.value = r.refused?.[0] ?? null;
     if (unfinished.value !== null) return answered(q, "refused", { grouped_by: by });
     const windows = new Map(r.groups.map((g) => [groupKey(g.values), unread(g, r.at)]));
@@ -1169,7 +1163,7 @@ async function runGrouped(q: string, refresh: boolean) {
           const held = was.windows.get(groupKey(g.values));
           const last = held?.rows[held.rows.length - 1];
           if (!last) return;
-          const page = await fetchRows<Row>(
+          const page = await api.fetchRows<Row>(
             url,
             q,
             refreshLimit(held!),
@@ -1217,7 +1211,7 @@ async function loadGroupPage(key: string) {
   g.windows.set(key, asking(held, fetch));
   const values = JSON.parse(key) as (string | null)[];
   try {
-    const r = await fetchRows<Row>(
+    const r = await api.fetchRows<Row>(
       url,
       g.q,
       fetch.limit,
@@ -2360,7 +2354,7 @@ async function keepWhatTheSearchHolds() {
     try {
       const answers = await Promise.all(
         batches.map((among) =>
-          fetchRows<Row>(
+          api.fetchRows<Row>(
             url,
             search.q,
             1,
@@ -2575,7 +2569,6 @@ if (isSearch) {
     id: props.ctx.cardId,
     query,
     lastRun: lastRunQuery,
-    place: props.place ?? null,
     run: (q) => {
       query.value = q;
     },
@@ -2616,7 +2609,7 @@ onBeforeUnmount(() => {
           class="search-input"
           testid="grid-search-input"
           :open-card="(source: string) => props.ctx.host.open(source)"
-          :autofocus="!scope"
+          autofocus
         />
         <button
           v-if="query.length > 0"
@@ -2687,14 +2680,11 @@ onBeforeUnmount(() => {
       v-if="listSeen"
       v-show="view === 'list'"
       :ctx="ctx"
-      :query="inScope(lastRunQuery)"
+      :query="lastRunQuery"
       :active="view === 'list'"
       :sort="sortOrder"
       :within="place ? placeName : null"
       :lead="lead ?? null"
-      :nothing="
-        place?.listing ? 'Nothing is directly in here. Look in the places below it.' : undefined
-      "
       @answered="searchEcho = $event"
     />
 
