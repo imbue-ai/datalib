@@ -283,7 +283,6 @@ A person is found by the part they played:
 | `collection:` (also `album:`) | (not a person) the collections a photo is in: in Lightroom its collections, the Quick Collection, a saved book, slideshow, print or web gallery, and a publish service's collections (Flickr, Hard Drive, …). A collection inside a set answers to its own name, each set's name above it, and its whole path, `"Trips › Japan"`. A smart collection is a saved search, not a list of photos, and is not one |
 | `camera:` | (not a person) the camera model a photo was taken with, as the camera named it: `camera:"Canon EOS R5"` |
 | `lens:` | (not a person) the lens a photo was taken with, as the camera named it: `lens:"50.0 mm f/1.8"` |
-| `severity:` | (not a person) `severity:error` or `severity:warning`: a problem's, something a step could not fully do. `kind:Problem severity:error` |
 
 The value can be:
 

@@ -1,6 +1,5 @@
 //! A problem's row, as `datalib_etl_render::problem` builds it, rendered
-//! and indexed: the search finds it by its kind and its severity, under
-//! the node it is about.
+//! and indexed: the search finds it by its kind.
 
 use std::sync::Arc;
 
@@ -52,7 +51,7 @@ fn sorted(mut uuids: Vec<String>) -> Vec<String> {
 /// Thread `t1` holds message `m1`, with an error under `m1` and a warning
 /// under `t1`.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_problem_is_found_by_its_kind_and_its_severity() {
+async fn a_problem_is_found_by_its_kind() {
     let root = Arc::new(unique_db_path().parent().unwrap().to_path_buf());
     let error = problem("m1", "fetch_failed", Severity::Error);
     let warning = problem("t1", "render_partial", Severity::Warning);
@@ -67,9 +66,4 @@ async fn a_problem_is_found_by_its_kind_and_its_severity() {
         found(&repo, "kind:Problem").await,
         sorted(vec![error.uuid(), warning.uuid()])
     );
-    assert_eq!(
-        found(&repo, "kind:Problem severity:error").await,
-        [error.uuid()]
-    );
-    assert_eq!(found(&repo, "severity:warning").await, [warning.uuid()]);
 }
