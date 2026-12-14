@@ -15,7 +15,7 @@ aliases: [Stardate 41153.7]
 created: 2364-04-13
 ```
 # Captain's log, stardate 41153.7
-date:: 2364-04-13T09:00+00:00
+Mon Apr 13th, 2364 at 09:00
 
 Our destination is planet [[Deneb IV]], beyond which lies the great unexplored
 mass of the galaxy. See the Warp core notes, and its
@@ -52,7 +52,7 @@ aliases: [Stardate 41153.7]
 created: 2364-04-13
 ```
 # Captain's log, stardate 41153.7
-date:: 2364-04-13T09:00+00:00
+Mon Apr 13th, 2364 at 09:00
 
 Our destination is planet [[Deneb IV]], beyond which lies the great unexplored
 mass of the galaxy. See the Warp core notes, and its
@@ -70,8 +70,6 @@ In: Crew › Data (Folder)
 Path: Crew/Data/Spot.md
 
 Spot
-# Spot
-
 Data's cat. Feed her Feline Supplement No. 74, and not on the console.
 
 Spot, asleep at ops
@@ -85,8 +83,7 @@ In: Sickbay (Folder)
 Path: Sickbay/Medical log.md
 
 Medical log
-# Medical log
-date:: 2364-04-14T08:30
+Tue Apr 14th, 2364 at 08:30
 Starfleet Medical, San Francisco
 
 Dr. Crusher: patient temperature 38�C, recovering.
@@ -98,8 +95,6 @@ In: Bridge (Folder)
 Path: Bridge/Warp core.md
 
 Warp core
-# Warp core
-
 Antimatter containment holding at 98%. Geordi recommends a full
 diagnostic before the next jump.
 

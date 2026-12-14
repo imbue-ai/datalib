@@ -1312,6 +1312,13 @@ time.date-chip {
   padding: 0 0.3em;
   cursor: default;
 }
+/* A place (placeChip.ts): led by a pin, no fill, like a date: nothing
+   resolves it. */
+a.chip.place-chip {
+  padding: 0 0.3em 0 0.1em;
+  cursor: default;
+}
+
 /* A table's date cell (`fittingDateCell`): the whole date where the
    column has room, `2369-04-14 12:05` where it has less, the day alone
    where it has less still. */
@@ -8660,7 +8667,7 @@ recommend a brief stop at Starbase 173 if the mission allows.</p>
 </code></pre>
 <div id="m-00000000-0000-8691-8c1c-444dda71a642" data-section-uuid="00000000-0000-8691-8c1c-444dda71a642" class="msg msg--markdown msg--page">
 <h1>Captain's log, stardate 41153.7</h1>
-<p>date:: 2364-04-13T09:00+00:00</p>
+<p><time datetime="2364-04-13T09:00:00+00:00" title="2364-04-13 09:00:00 UTC">Mon Apr 13th, 2364 at 09:00</time></p>
 <p>Our destination is planet [[Deneb IV]], beyond which lies the great unexplored
 mass of the galaxy. See the <a href="datalib:node/00000000-0000-8ca4-9bae-01a6b1db131e">Warp core</a> notes, and its
 <a href="datalib:node/00000000-0000-8421-8dc9-695532fee354">diagnostics</a>, before we leave orbit.</p>
@@ -8709,7 +8716,7 @@ mass of the galaxy. See the <a href="datalib:node/00000000-0000-8ca4-9bae-01a6b1
 </code></pre>
 <div id="m-00000000-0000-8201-ac04-e1ba0fa0ccf5" data-section-uuid="00000000-0000-8201-ac04-e1ba0fa0ccf5" class="msg msg--markdown msg--page">
 <h1>Captain's log, stardate 41153.7</h1>
-<p>date:: 2364-04-13T09:00+00:00</p>
+<p><time datetime="2364-04-13T09:00:00+00:00" title="2364-04-13 09:00:00 UTC">Mon Apr 13th, 2364 at 09:00</time></p>
 <p>Our destination is planet [[Deneb IV]], beyond which lies the great unexplored
 mass of the galaxy. See the <a href="datalib:node/00000000-0000-8ca4-9bae-01a6b1db131e">Warp core</a> notes, and its
 <a href="datalib:node/00000000-0000-8421-8dc9-695532fee354">diagnostics</a>, before we leave orbit.</p>
@@ -8725,7 +8732,6 @@ mass of the galaxy. See the <a href="datalib:node/00000000-0000-8ca4-9bae-01a6b1
 <h3 class="preview-name">tng_notes/00000000-0000-848e-824e-8be851f24e1a.md</h3>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-848e-824e-8be851f24e1a">Spot</h1>
 <div id="m-00000000-0000-8364-981d-c5681b13aec7" data-section-uuid="00000000-0000-8364-981d-c5681b13aec7" class="msg msg--markdown msg--page">
-<h1>Spot</h1>
 <p>Data's cat. Feed her Feline Supplement No. 74, and not on the console.</p>
 <p><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4IDgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiM5NGEzYjgiLz48L3N2Zz4=" alt="Spot, asleep at ops"></p>
 <p>See also the <a href="datalib:node/00000000-0000-8a8b-b97f-9bc9dc02c83c">Medical log</a> for her allergy to Commander Riker.</p>
@@ -8736,8 +8742,7 @@ mass of the galaxy. See the <a href="datalib:node/00000000-0000-8ca4-9bae-01a6b1
 <h3 class="preview-name">tng_notes/00000000-0000-8a8b-b97f-9bc9dc02c83c.md</h3>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8a8b-b97f-9bc9dc02c83c">Medical log</h1>
 <div id="m-00000000-0000-8351-b765-a078e1f0e0e1" data-section-uuid="00000000-0000-8351-b765-a078e1f0e0e1" class="msg msg--markdown msg--page">
-<h1>Medical log</h1>
-<p>date:: 2364-04-14T08:30
+<p><time datetime="2364-04-14T08:30:00Z" title="2364-04-14 08:30:00 UTC">Tue Apr 14th, 2364 at 08:30</time>
 <a href="geo:37.8022,-122.4486">Starfleet Medical, San Francisco</a></p>
 <p>Dr. Crusher: patient temperature 38�C, recovering.</p>
 </div>
@@ -8747,7 +8752,6 @@ mass of the galaxy. See the <a href="datalib:node/00000000-0000-8ca4-9bae-01a6b1
 <h3 class="preview-name">tng_notes/00000000-0000-8ca4-9bae-01a6b1db131e.md</h3>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8ca4-9bae-01a6b1db131e">Warp core</h1>
 <div id="m-00000000-0000-8df6-ad6b-5f8e627df84f" data-section-uuid="00000000-0000-8df6-ad6b-5f8e627df84f" class="msg msg--markdown msg--page">
-<h1>Warp core</h1>
 <p>Antimatter containment holding at 98%. Geordi recommends a full
 diagnostic before the next jump.</p>
 <p><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4IDgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiM5NGEzYjgiLz48L3N2Zz4=" alt="The warp core at full power"></p>
@@ -9013,7 +9017,7 @@ plasma flow:      nominal
 </div>
 <div id="m-0b50e81f-61e0-8e2b-b443-6c405684c16d" data-section-uuid="0b50e81f-61e0-8e2b-b443-6c405684c16d" class="msg msg--whatsapp msg--chat">
 <h2><a href="tel:+17015550102" title="Data (+17015550102)" class="chip" data-handle="tel:+17015550102">Data</a> <time class="msg-ts" datetime="2364-04-11T00:21:00Z" title="2364-04-11 00:21:00 UTC">Sat Apr 11th, 2364 at 00:21</time></h2>
-<p>Location: Starfleet Academy, Presidio, San Francisco (37.8, -122.47)</p>
+<p>Location: <a href="geo:37.8,-122.47" title="37.8, -122.47">Starfleet Academy, Presidio, San Francisco</a></p>
 </div>
 <div id="m-0b50e824-e020-8ecb-b5a9-35eefbf82bb8" data-section-uuid="0b50e824-e020-8ecb-b5a9-35eefbf82bb8" class="msg msg--whatsapp msg--chat">
 <p><em><small><time class="msg-ts" datetime="2364-04-11T00:27:00Z" title="2364-04-11 00:27:00 UTC">Sat Apr 11th, 2364 at 00:27</time> — system: Voice call to Data, not answered</small></em></p>
@@ -9038,7 +9042,7 @@ plasma flow:      nominal
 </div>
 <div id="m-0b50e826-b4e0-892d-8929-b5f6418571f3" data-section-uuid="0b50e826-b4e0-892d-8929-b5f6418571f3" class="msg msg--whatsapp msg--chat">
 <h2><a href="tel:+17015550104" title="Worf (+17015550104)" class="chip" data-handle="tel:+17015550104">Worf</a> <time class="msg-ts" datetime="2364-04-11T00:29:00Z" title="2364-04-11 00:29:00 UTC">Sat Apr 11th, 2364 at 00:29</time></h2>
-<p>Live location (37.81, -122.42)</p>
+<p>Live location: <a href="geo:37.81,-122.42" title="37.81, -122.42">37.81, -122.42</a></p>
 </div>
 <div id="m-0b50e827-9f40-836b-8215-f6d133fab696" data-section-uuid="0b50e827-9f40-836b-8215-f6d133fab696" class="msg msg--whatsapp msg--chat">
 <h2><a href="datalib:handle/me/self" title="Me" class="chip" data-handle="me:self">Me</a> <time class="msg-ts" datetime="2364-04-11T00:30:00Z" title="2364-04-11 00:30:00 UTC">Sat Apr 11th, 2364 at 00:30</time></h2>
