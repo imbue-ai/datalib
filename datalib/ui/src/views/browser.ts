@@ -5,6 +5,7 @@
 // one, which replaces it, so arrowing down a list leaves one step. The decisions are pure functions here, tested in
 // tests/browser.test.ts; BrowserView applies them.
 
+import type { LibraryChild } from "@/api";
 import { parseCardSource } from "@/cards/cardCall";
 import { cardType } from "@/cards/cardId";
 import { paneSource, treeNameOf } from "@/cards/library";
@@ -309,8 +310,15 @@ export function parseBrowser(v: unknown, tree: Card): Kept {
 // ---- where a card lives ----
 
 /// A node of the Library on the way down to what a tab shows, with the
-/// group or step of the config it is, as the tree says.
-export type Crumb = { name: string; label: string; group?: string; step?: string };
+/// group or step of the config it is, and the node as the tree read it,
+/// which its chip is drawn from.
+export type Crumb = {
+  name: string;
+  label: string;
+  group?: string;
+  step?: string;
+  child?: LibraryChild;
+};
 
 /// What the pane shows for a crumb.
 export function crumbPane(c: Crumb): string | null {
