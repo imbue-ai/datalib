@@ -51,17 +51,19 @@ import { annotationsSource } from "./annotations";
 import { CONTACT, type ChipRef } from "@/search/queryText";
 import { dateCopyText, dateMenu, dateWallText, dayQuery, parseStamp, sideQuery } from "./dates";
 import { labelMenu, labelQuery } from "./labelChip";
+import { geoText, nearQuery, placeMapSource, placeMenu, type Geo } from "./placeChip";
 
 /** What a chip names: what the search field can name (a group or a step
  *  by its node, once the field's resolver has said which), whoever a contact's
- *  page is about, a date or a label, which only a document draws, or a
- *  node: a page, a row of one, a place of a source's tree. */
+ *  page is about, a date, a label or a place, which only a document draws,
+ *  or a node: a page, a row of one, a place of a source's tree. */
 export type AnyChipRef =
   | Exclude<ChipRef, { kind: "entry" }>
   | { kind: "entity"; uri: string }
   | { kind: "page"; page: string }
   | { kind: "date"; datetime: string }
   | { kind: "label"; name: string }
+  | ({ kind: "place"; name: string } & Geo)
   | { kind: "node"; uri: string };
 export type { ChipRef };
 
@@ -182,7 +184,7 @@ export function asMenuEntries(entries: ChipEntry[], run: (id: ChipEntryId) => vo
 }
 
 export const CHIP_SELECTOR =
-  "a.chip[data-handle], a.chip[data-entity], a.chip[data-contact], a.chip[data-contact-page], a.chip[data-node], time.chip[datetime], span.chip[data-label]";
+  "a.chip[data-handle], a.chip[data-entity], a.chip[data-contact], a.chip[data-contact-page], a.chip[data-node], a.chip[data-geo], time.chip[datetime], span.chip[data-label]";
 
 /** The chip element `target` is in, of any kind; null off a chip. */
 export function chipElAt(target: EventTarget | null | undefined): HTMLElement | null {
@@ -200,6 +202,12 @@ export function chipOf(el: HTMLElement): Chip | null {
   }
   if (el.dataset.contact) return { ref: { kind: "contact", id: el.dataset.contact }, shownAs };
   if (el.dataset.node) return { ref: { kind: "node", uri: el.dataset.node }, shownAs };
+  if (el.dataset.geo) {
+    const [lat, lon] = el.dataset.geo.split(",").map(Number);
+    if (Number.isFinite(lat) && Number.isFinite(lon)) {
+      return { ref: { kind: "place", name: shownAs, lat: lat!, lon: lon! }, shownAs };
+    }
+  }
   const datetime = el.tagName === "TIME" ? el.getAttribute("datetime") : null;
   if (datetime) return { ref: { kind: "date", datetime }, shownAs };
   if (el.dataset.label) return { ref: { kind: "label", name: el.dataset.label }, shownAs };
@@ -223,6 +231,8 @@ export function chipName(chip: Chip): string {
       return titleOfNode(ref.uri, shownAs) || ref.uri;
     case "label":
       return ref.name;
+    case "place":
+      return ref.name || geoText(ref);
     case "date": {
       const s = parseStamp(ref.datetime);
       return s ? dateWallText(s) : ref.datetime;
@@ -250,8 +260,8 @@ export function chipMenuOf(chip: Chip): ChipEntry[] {
 
 /** The name an annotation about a chip's thing is about: a handle by its
  *  link, a contact, a contact's page by its document, and anything else
- *  with a `datalib:` name. Null for a date, and for a label a source drew,
- *  which is the source's. */
+ *  with a `datalib:` name. Null for a date and a place, and for a label a
+ *  source drew, which is the source's. */
 export function annotationTarget(ref: AnyChipRef): string | null {
   switch (ref.kind) {
     case "person":
@@ -265,6 +275,7 @@ export function annotationTarget(ref: AnyChipRef): string | null {
       return ref.uri;
     case "date":
     case "label":
+    case "place":
       return null;
   }
 }
@@ -301,6 +312,8 @@ function ownMenuOf(chip: Chip): ChipEntry[] {
     }
     case "label":
       return labelMenu(ref.name);
+    case "place":
+      return placeMenu(ref.name, ref);
     case "node":
       return withLocate(ref, nodeMenu(ref.uri, chipName(chip)));
     case "date": {
@@ -335,7 +348,8 @@ export function locatedName(ref: AnyChipRef): string | null {
 
 /** The search a chip stands for when it is dragged into a search bar:
  *  everything with a person or a contact, a group's documents, a date's
- *  day, a label's messages. Null for a step or a node, which no search key names. */
+ *  day, a label's messages, what is near a place. Null for a step or a
+ *  node, which no search key names. */
 export function chipDragQuery(ref: AnyChipRef): string | null {
   switch (ref.kind) {
     case "entity":
@@ -349,6 +363,8 @@ export function chipDragQuery(ref: AnyChipRef): string | null {
       return null;
     case "label":
       return labelQuery(ref.name);
+    case "place":
+      return nearQuery(ref);
     case "date": {
       const s = parseStamp(ref.datetime);
       return s ? dayQuery(s) : null;
@@ -358,8 +374,8 @@ export function chipDragQuery(ref: AnyChipRef): string | null {
 
 /** What double-clicking a chip opens: a person's card, led by the
  *  source the chip was seen in; a group's sync dashboard; a step's log;
- *  a date's or a label's search. A node chip opens what its node is,
- *  which `nodes` says (`openChip`). */
+ *  a date's or a label's search; the map at a place. A node chip opens
+ *  what its node is, which `nodes` says (`openChip`). */
 export function chipCardSource(
   ref: Exclude<AnyChipRef, { kind: "node" }>,
   seenIn: string | null,
@@ -371,6 +387,8 @@ export function chipCardSource(
     case "contact":
     case "page":
       return personSource(subjectOf(ref), { seenIn });
+    case "place":
+      return placeMapSource(ref.name, ref);
     case "label":
     case "date": {
       const q = chipDragQuery(ref);
@@ -521,6 +539,7 @@ export async function runChipAction(id: ChipEntryId, chip: Chip, host: ChipHost)
       if (ref.kind === "entity") await copy(entryOf(ref.uri)?.id ?? ref.uri);
       if (ref.kind === "node") await copy(parseNode(ref.uri) ?? ref.uri);
       if (ref.kind === "date") await copy(ref.datetime.trim());
+      if (ref.kind === "place") await copy(geoText(ref));
       return;
     case "copy-name": {
       const s = ref.kind === "date" ? parseStamp(ref.datetime) : null;
@@ -540,7 +559,7 @@ export async function runChipAction(id: ChipEntryId, chip: Chip, host: ChipHost)
         search(everythingWith(ref.handle, people.get(ref.handle)?.mine ?? []), "narrow");
       }
       if (ref.kind === "contact") search(contactQuery(ref.id), "narrow");
-      if (ref.kind === "date" || ref.kind === "label") {
+      if (ref.kind === "date" || ref.kind === "label" || ref.kind === "place") {
         const q = chipDragQuery(ref);
         if (q) search(q, "narrow");
       }

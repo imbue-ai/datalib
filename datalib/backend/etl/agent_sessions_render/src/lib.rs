@@ -85,6 +85,7 @@ pub fn item(
     is_aside: bool,
 ) -> NormalizedChatItem {
     NormalizedChatItem {
+        place: None,
         reply_to: None,
         message_uuid: id.uuid,
         author_handle: None,

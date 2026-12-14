@@ -221,6 +221,7 @@ fn chat_common() -> Result<Vec<Document>> {
         remote_media: None,
     };
     let item = |uuid: &str, author: String, text: Option<String>| NormalizedChatItem {
+        place: None,
         reply_to: None,
         message_uuid: uuid.to_string(),
         author_handle: None,

@@ -3667,8 +3667,9 @@ finds a photo. A heading with no `date::` has no date of its own, not
 even the file's: when the file was last written says nothing about when
 the heading is about. The note's own row keeps no date: a note is dated by
 its headings. The page shows the date as a date, which you can hover
-for the exact time or drag into the search bar, and the place's link as
-written. A `date::` that is no date, or a
+for the exact time or drag into the search bar, and the place as a
+place you can right-click to open on the map or to search what is near
+it. A `date::` that is no date, or a
 `geo:` link that is not a latitude and a longitude, leaves the row
 undated or unplaced and is reported as a problem on the note.
 

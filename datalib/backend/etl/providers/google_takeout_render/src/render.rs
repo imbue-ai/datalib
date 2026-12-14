@@ -616,6 +616,7 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 .filter(|s| !s.is_empty())
                 .map(escape_md_block);
             NormalizedChatItem {
+                place: None,
                 reply_to: None,
                 message_uuid,
                 author_handle,
@@ -659,6 +660,7 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 _ => format!("**{label}**"),
             };
             NormalizedChatItem {
+                place: None,
                 reply_to: None,
                 message_uuid,
                 author_handle: party_handle(party),
@@ -700,6 +702,7 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
             let (author_display, author_kind) = shown(party);
             let system_note = Some(format!("{note} — {author_display}"));
             NormalizedChatItem {
+                place: None,
                 reply_to: None,
                 message_uuid,
                 author_handle: party_handle(party),

@@ -79,7 +79,9 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   it is modified, which a date a note is about (a stardate, a trip
   next month) need not be. The `date::` line is drawn as the date chip
   every page writes (`stamp_text_html`), a day as a day; the place's
-  link stays as written. A date the row cannot store is a `created_at`
+  link stays as written, already the `geo:` link a place is
+  (`docs/user/rendered_documents.md` § "A place"), which the viewer
+  draws as a place chip. A date the row cannot store is a `created_at`
   problem from the row's builder; a `geo:` link that is not a latitude
   and a longitude on the globe is a `location` problem, and the row has
   no place.

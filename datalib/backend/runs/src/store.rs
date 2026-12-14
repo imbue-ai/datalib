@@ -12,12 +12,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
 
 use crate::redact::Redactor;
-use crate::{
-    is_terminal, runs_path, LiveState, Retention, INDEXES, INVOCATIONS_BY_START,
-    INVOCATIONS_BY_STEP, INVOCATION_METRICS_BY_NAME, INVOCATION_SAMPLES_BY_NAME,
-    INVOCATION_SAMPLES_BY_TIME, LOG_BY_INVOCATION, METRICS_BY_NAME, METRIC_SAMPLES_BY_NAME,
-    PROCESSES_BY_INVOCATION, PROCESSES_BY_RUN, REQUESTS_BY_REQUEST, RUNS_BY_START, SCHEMA_VERSION,
-};
+use crate::{is_terminal, runs_path, LiveState, Retention, INDEXES, SCHEMA_VERSION};
 use anyhow::Context as _;
 use app_schema::runs::{
     InvocationMetricRow, InvocationRequestRow, InvocationRow, LogRow, Process, ProcessRow, RunRow,
@@ -170,10 +165,13 @@ pub async fn prepare_store(data_root: &Path) -> Result<(), sqlx::Error> {
 }
 
 /// Open the store and make sure its schema is there, emptying a file
-/// that will not read or was written by another schema version, after
-/// keeping a copy of it. `synchronous=Off` means an OS crash can leave
-/// an unreadable file behind, and losing old logs is a better outcome
-/// than a run that refuses to start.
+/// that will not read or was written by another schema version. The
+/// store holds logs and metrics for debugging, so a new shape starts
+/// over rather than carrying them forward: copying a gigabyte of old
+/// lines, or keeping a copy of them, took over a minute and held up
+/// every process that opens the store. `synchronous=Off` means an OS
+/// crash can leave an unreadable file behind, which is emptied the
+/// same way.
 async fn open_or_recreate(path: &Path) -> Result<SqlitePool, sqlx::Error> {
     let _deciding = hold_open_lock(path).await;
     let why = match open_or_create(path).await {
@@ -195,7 +193,6 @@ async fn open_or_recreate(path: &Path) -> Result<SqlitePool, sqlx::Error> {
     };
     tracing::warn!(path = %path.display(), why, "run store: emptying the file");
     let emptying = emptying_of(path)?;
-    keep_a_copy(path, &emptying).await;
     empty_in_place(path, &emptying).await?;
     let pool = open_or_create(path).await?;
     install_schema(&pool).await?;
@@ -243,58 +240,6 @@ fn emptying_of(path: &Path) -> Result<Emptying, sqlx::Error> {
         .and_then(|f| f.take(16).read_to_end(&mut head))
         .map_err(sqlx::Error::Io)?;
     Ok(emptying_for(&head))
-}
-
-/// Where a file about to be emptied is kept: beside it, named for the
-/// moment it was set aside, in UTC. Not `runs.sqlite…`, which the app's
-/// file watcher reads as a write to the store.
-fn backup_path(path: &Path, now: &datalib_time::IsoOffsetTimestamp) -> PathBuf {
-    path.with_file_name(format!(
-        "runs.bak_{}.sqlite",
-        now.inner().naive_utc().format("%Y%m%dT%H%M%SZ")
-    ))
-}
-
-/// Copied, never renamed: a reader that opened the file keeps it under
-/// its new name but looks for its journal by the old one, which is the
-/// trap [`Emptying`] describes. A copy that fails costs the old lines
-/// and nothing else.
-async fn keep_a_copy(path: &Path, emptying: &Emptying) {
-    let to = backup_path(path, &datalib_time::IsoOffsetTimestamp::now_local());
-    let kept = match emptying {
-        Emptying::Reset => vacuum_into(path, &to).await.map_err(|e| e.to_string()),
-        Emptying::Truncate => std::fs::copy(path, &to)
-            .map(|_| ())
-            .map_err(|e| e.to_string()),
-    };
-    match kept {
-        Ok(()) => tracing::warn!(copy = %to.display(), "run store: kept a copy of the old file"),
-        Err(why) => tracing::error!(
-            copy = %to.display(),
-            why,
-            "run store: could not keep a copy of the old file; its lines are gone"
-        ),
-    }
-}
-
-/// `VACUUM INTO` reads under the file's lock, so a writer of the old
-/// build still attached cannot tear the copy. The target names the
-/// plain-SQLite engine the way every open of this store does, so the
-/// copy is one a stock `sqlite3` reads.
-async fn vacuum_into(from: &Path, to: &Path) -> Result<(), sqlx::Error> {
-    use sqlx::Connection;
-
-    let bare = SqliteConnectOptions::new()
-        .filename(datalib_runtime::plain_sqlite::uri(from))
-        .busy_timeout(BUSY_TIMEOUT);
-    let mut conn = sqlx::sqlite::SqliteConnection::connect_with(&bare).await?;
-    let copied = sql!("runs.vacuum_into_copy", "VACUUM INTO ?")
-        .query()
-        .bind(datalib_runtime::plain_sqlite::uri(to))
-        .execute(&mut conn)
-        .await;
-    conn.close().await?;
-    copied.map(|_| ())
 }
 
 async fn empty_in_place(path: &Path, emptying: &Emptying) -> Result<(), sqlx::Error> {
@@ -392,70 +337,14 @@ async fn write_meta(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
-/// The rungs from an older version: the statements that bring a store at
-/// the version named to the next one, in place. Every rung is one
-/// transaction, under the open lock [`open_or_recreate`] holds.
-const UPGRADES: &[(i32, Rung)] = &[
-    (
-        10,
-        Rung::Statements(&[
-            "ALTER TABLE processes ADD COLUMN applet VARCHAR(255)",
-            "ALTER TABLE processes ADD COLUMN peak_rss_bytes BIGINT",
-        ]),
-    ),
-    (
-        11,
-        Rung::Statements(&[
-            "ALTER TABLE runs ADD COLUMN kind VARCHAR(16)",
-            "ALTER TABLE runs ADD COLUMN reason TEXT",
-        ]),
-    ),
-    (12, Rung::Statements(&[PROCESSES_BY_RUN])),
-    (13, Rung::Statements(&[RUNS_BY_START])),
-    (
-        14,
-        Rung::Statements(&[METRICS_BY_NAME, METRIC_SAMPLES_BY_NAME]),
-    ),
-    // Invocations replace runs. The run tables keep what they hold and get
-    // no new rows; `log` and `processes` gain the column an invocation's
-    // rows are found by, last, where a new store's DDL puts it too.
-    (
-        15,
-        Rung::Statements(&[
-            "ALTER TABLE log ADD COLUMN invocation_id VARCHAR(64)",
-            "ALTER TABLE processes ADD COLUMN invocation_id VARCHAR(64)",
-            app_schema::runs::invocations::DDL[0].1,
-            app_schema::runs::invocation_requests::DDL[0].1,
-            app_schema::runs::invocation_metrics::DDL[0].1,
-            app_schema::runs::invocation_metric_samples::DDL[0].1,
-            LOG_BY_INVOCATION,
-            PROCESSES_BY_INVOCATION,
-            INVOCATIONS_BY_START,
-            INVOCATIONS_BY_STEP,
-            REQUESTS_BY_REQUEST,
-            INVOCATION_METRICS_BY_NAME,
-            INVOCATION_SAMPLES_BY_NAME,
-        ]),
-    ),
-    (16, Rung::Statements(&[INVOCATION_SAMPLES_BY_TIME])),
-    // Every column in one of the four types SQLite stores, spelled as a
-    // new store's DDL spells it.
-    (17, Rung::CopyEveryTable),
-];
-
-/// `true` when the file carries this build's schema, running the
-/// [`UPGRADES`] up to it first where there are rungs; `false` for a version
-/// with none. A brand-new file (version 0, no tables) gets the schema
+/// `true` when the file carries this build's schema; `false` for any
+/// other version. A brand-new file (version 0, no tables) gets the schema
 /// installed and reads as a match.
 async fn schema_matches(pool: &SqlitePool) -> Result<bool, sqlx::Error> {
-    let mut version: i32 = sql!("runs.read_user_version", "PRAGMA user_version")
+    let version: i32 = sql!("runs.read_user_version", "PRAGMA user_version")
         .query_scalar()
         .fetch_one(pool)
         .await?;
-    while let Some((_, rung)) = UPGRADES.iter().find(|(from, _)| *from == version) {
-        climb(pool, rung, version + 1).await?;
-        version += 1;
-    }
     if version == SCHEMA_VERSION {
         return Ok(true);
     }
@@ -471,52 +360,6 @@ async fn schema_matches(pool: &SqlitePool) -> Result<bool, sqlx::Error> {
         return Ok(true);
     }
     Ok(false)
-}
-
-/// What one rung of [`UPGRADES`] does.
-enum Rung {
-    Statements(&'static [&'static str]),
-    /// Copies every table into the shape this build's DDL declares and
-    /// creates its indexes again.
-    CopyEveryTable,
-}
-
-async fn climb(pool: &SqlitePool, rung: &Rung, to: i32) -> Result<(), sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    match rung {
-        Rung::Statements(statements) => {
-            for statement in *statements {
-                // Safe: every statement is a compile-time literal in `UPGRADES`.
-                Sql::dynamic(sql_id!("runs.migrate_run_upgrade"), *statement)
-                    .query()
-                    .execute(&mut *tx)
-                    .await?;
-            }
-        }
-        Rung::CopyEveryTable => {
-            for (table, ddl) in app_schema::runs::tables() {
-                datalib_store_meta::retype::copy_into_declared(&mut tx, ddl, table)
-                    .await
-                    .map_err(|e| sqlx::Error::Protocol(format!("{e:#}")))?;
-            }
-            for index in INDEXES {
-                // Safe: every index is a compile-time literal in `INDEXES`.
-                Sql::dynamic(sql_id!("runs.migrate_recreate_index"), *index)
-                    .query()
-                    .execute(&mut *tx)
-                    .await?;
-            }
-        }
-    }
-    // Safe: a compile-time integer, not input.
-    Sql::dynamic(
-        sql_id!("runs.migrate_set_user_version"),
-        format!("PRAGMA user_version = {to}"),
-    )
-    .query()
-    .execute(&mut *tx)
-    .await?;
-    tx.commit().await
 }
 
 /// One transaction, because another process deciding what to do with
@@ -2687,7 +2530,7 @@ async fn insert_sample(
 mod tests {
     use super::*;
 
-    use datalib_sql::{test_sql, test_sql_id};
+    use datalib_sql::test_sql;
     /// The run store's `-wal` stays within its size limit with no
     /// checkpoint of ours: the engine checkpoints as it goes. Under
     /// doltlite 0.51.3, which never did, a live root's `-wal` reached 4 GB
@@ -2846,16 +2689,14 @@ mod tests {
             let path = path.clone();
             async move { open_or_recreate(&path).await }
         });
-        // The copy is the step before the reset, so the remake is at
-        // the reset when the reader goes.
+        // The remake holds the open lock from its start to its end, so
+        // the reader goes while the remake is under way.
         let deadline = Instant::now() + Duration::from_secs(5);
-        while !std::fs::read_dir(td.path()).unwrap().any(|e| {
-            e.unwrap()
-                .file_name()
-                .to_string_lossy()
-                .starts_with("runs.bak_")
-        }) {
-            assert!(Instant::now() < deadline, "the remake never kept a copy");
+        while !FileLock::acquire(&open_lock_path(&path)).is_err_and(|e| e.is_held()) {
+            assert!(
+                Instant::now() < deadline,
+                "the remake never took the open lock"
+            );
             tokio::task::yield_now().await;
         }
         reader.close().await;
@@ -2893,85 +2734,15 @@ mod tests {
         writer.close().await;
     }
 
-    /// A store an older build made, its columns declared `VARCHAR(n)`
-    /// and `BIGINT`, climbs to this build's types and keeps every row.
-    #[tokio::test]
-    async fn a_store_with_other_declared_types_is_copied_and_keeps_its_rows() {
-        let td = tempfile::tempdir().unwrap();
-        let path = td.path().join("runs.sqlite");
-        let old = open_or_create(&path).await.unwrap();
-        for (_, ddl) in app_schema::runs::tables() {
-            let older = ddl
-                .replace(" TEXT", " VARCHAR(64)")
-                .replace(" INTEGER,", " BIGINT,");
-            assert_ne!(older, ddl, "the older shape differs");
-            Sql::dynamic(test_sql_id!(), older)
-                .query()
-                .execute(&old)
-                .await
-                .unwrap();
-        }
-        test_sql!(
-            "INSERT INTO log (seq, process_id, attempt, ts_utc, level, msg) \
-             VALUES (7, 'p', 1, '2026-12-10T00:00:00Z', 'info', 'kept')"
-        )
-        .query()
-        .execute(&old)
-        .await
-        .unwrap();
-        test_sql!("PRAGMA user_version = 17")
-            .query()
-            .execute(&old)
-            .await
-            .unwrap();
-        old.close().await;
-
-        let pool = open_or_recreate(&path).await.expect("open the store");
-        let kept: Vec<(i64, String)> = test_sql!("SELECT seq, msg FROM log")
-            .query_as()
-            .fetch_all(&pool)
-            .await
-            .unwrap();
-        assert_eq!(kept, [(7, "kept".to_string())]);
-        let other: Vec<String> = test_sql!(
-            "SELECT m.name || '.' || c.name || ' ' || c.type FROM sqlite_master m, \
-             pragma_table_info(m.name) c WHERE m.type = 'table' \
-             AND c.type NOT IN ('TEXT', 'INTEGER', 'REAL', 'BLOB')"
-        )
-        .query_scalar()
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert!(other.is_empty(), "{other:?}");
-        pool.close().await;
-    }
-
-    /// The bytes of a file that is not a database are kept as they
-    /// were, beside the file emptied for the new store.
+    /// A file that is not a database is emptied, and the store opens in
+    /// its place.
     #[tokio::test]
     async fn a_file_that_is_not_a_database_is_emptied_and_opens() {
         let td = tempfile::tempdir().unwrap();
         let path = td.path().join("runs.sqlite");
-        let junk = b"this is not a database, sqlite or otherwise";
-        std::fs::write(&path, junk).unwrap();
+        std::fs::write(&path, b"this is not a database, sqlite or otherwise").unwrap();
         let pool = open_or_recreate(&path).await.expect("open the store");
         assert!(schema_matches(&pool).await.unwrap());
         pool.close().await;
-        let kept: Vec<_> = std::fs::read_dir(td.path())
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .filter(|n| n.starts_with("runs.bak_"))
-            .collect();
-        assert_eq!(kept.len(), 1, "{kept:?}");
-        assert_eq!(std::fs::read(td.path().join(&kept[0])).unwrap(), junk);
-    }
-
-    #[test]
-    fn the_copy_is_named_for_the_moment_in_utc() {
-        let at = datalib_time::parse_strict("2026-09-30T10:15:02-04:00").unwrap();
-        assert_eq!(
-            backup_path(Path::new("/r/system/runs/runs.sqlite"), &at),
-            Path::new("/r/system/runs/runs.bak_20260930T141502Z.sqlite")
-        );
     }
 }

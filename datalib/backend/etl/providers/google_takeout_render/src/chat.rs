@@ -526,6 +526,7 @@ fn message_items(
     let body = (!parts.is_empty()).then(|| parts.join("\n\n"));
     let id = ids::message(ctx.source_id, ctx.message_id, date_ms);
     let mut item = NormalizedChatItem {
+        place: None,
         reply_to: None,
         message_uuid: id.uuid.clone(),
         author_handle: handle,

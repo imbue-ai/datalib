@@ -649,6 +649,7 @@ fn build_item(
     let mut problems = Vec::new();
     let date_ms = own_stamp_ms(Some(&m.ts), "ts", ts_to_ms, &mut problems);
     let item = NormalizedChatItem {
+        place: None,
         reply_to: None,
         message_uuid: msg_id.uuid.clone(),
         author_handle: m

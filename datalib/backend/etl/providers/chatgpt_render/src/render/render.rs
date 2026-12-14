@@ -233,6 +233,7 @@ fn build_chat(
 
         let msg_id = ids::message(source_id, &conv_id, &m.message_id, ms);
         items.push(NormalizedChatItem {
+            place: None,
             reply_to: None,
             message_uuid: msg_id.uuid.clone(),
             author_handle,

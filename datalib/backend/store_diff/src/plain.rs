@@ -1,6 +1,7 @@
 //! A plain SQLite file read for comparison: every table as `store_dump`
-//! reads it, the stamps a sync mints redacted (`volatile`), each table's
-//! rows in the order of their text. For the grid index, whose rows are
+//! reads it, the stamps a sync mints redacted (`volatile`), the
+//! `git_hash` row of `_datalib_meta` left out, each table's rows in the
+//! order of their text. For the grid index, whose rows are
 //! numbered in load order, `grid_index::view` reads it instead.
 
 use std::collections::BTreeSet;
@@ -14,6 +15,13 @@ use crate::volatile::{redact_row, strip_volatile};
 /// The file at `path` as `{table: [row, …]}`, stamps redacted.
 pub async fn view(path: &Path) -> Value {
     let mut dump = datalib_store_dump::dump(path, |_| Keep::Rows).await;
+    // Which build wrote the file, and only there when that build could
+    // name its commit: a store a shipped library carries from an
+    // unstamped build has none, and the same store a stamped one writes
+    // has one.
+    if let Some(Value::Array(meta)) = dump.get_mut("_datalib_meta") {
+        meta.retain(|r| r["key"] != "git_hash");
+    }
     for (table, rows) in dump.as_object_mut().into_iter().flatten() {
         for row in rows.as_array_mut().into_iter().flatten() {
             redact_row(table, row);

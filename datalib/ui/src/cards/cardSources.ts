@@ -135,6 +135,19 @@ export function nodeSource(opts: NodeViewOpts): string {
   return `nodeView(${JSON.stringify(opts)})`;
 }
 
+/// What the places map shows: the located rows of `q`, and for a place a
+/// chip names, the map centred `at` it with a pin, titled by its `name`.
+export type PlacesViewOpts = {
+  q?: string;
+  at?: { lat: number; lng: number };
+  name?: string;
+};
+
+/// The source of a places map.
+export function placesSource(opts: PlacesViewOpts): string {
+  return `placesView(${JSON.stringify(opts)})`;
+}
+
 /// The source of the Library tree, down the sidebar.
 export function librarySource(): string {
   return "libraryTreeView()";

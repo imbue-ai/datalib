@@ -359,13 +359,14 @@ export function sanitizeRenderedHtml(html: string, options: SanitizeOptions = {}
   chipMark = options.chipMark ?? null;
   found = [];
   const clean = DOMPurify.sanitize(html, {
-    // The schemes the app opens (`externalLinks.ts`), the two a chip link
-    // can carry — Slack's deep link for a user, and `datalib:` for our
-    // own entities (docs/dev/chips.md) — and a relative path. An href in
-    // any other scheme is dropped. An email's `cid:` image the renderer
-    // could not match to an attachment would load nothing anyway.
+    // The schemes the app opens (`externalLinks.ts`), the three a chip
+    // link can carry — Slack's deep link for a user, `datalib:` for our
+    // own entities and `geo:` for a place (docs/dev/chips.md) — and a
+    // relative path. An href in any other scheme is dropped. An email's
+    // `cid:` image the renderer could not match to an attachment would
+    // load nothing anyway.
     ALLOWED_URI_REGEXP:
-      /^(?:(?:https?|mailto|tel|slack|datalib):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
+      /^(?:(?:https?|mailto|tel|slack|datalib|geo):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
     ALLOWED_TAGS: TAGS,
     ALLOWED_ATTR: ATTRS,
     // DOMPurify reads every other attribute's value as a URL in those
