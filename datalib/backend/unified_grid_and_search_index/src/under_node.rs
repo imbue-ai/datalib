@@ -110,7 +110,7 @@ pub fn clause(under: Under, value: &str, negate: bool) -> (String, Vec<String>) 
 }
 
 /// The rows at or under the nodes `start` lists. What is not inside a
-/// document is read off `node_ancestors`, which has every node and
+/// document is read off `node_descendants`, which has every node and
 /// document under each node above it, filings and a source's top node
 /// included, and every row of a document found there is kept by its
 /// `document_uuid`. What is inside a document is reached from the rows of
@@ -119,7 +119,7 @@ pub fn clause(under: Under, value: &str, negate: bool) -> (String, Vec<String>) 
 /// and takes every row below it.
 fn rows_under(start: &str, inside: Option<&str>, set: &str, negate: bool) -> String {
     let at_or_below =
-        format!("SELECT a.node_uuid FROM node_ancestors a WHERE a.ancestor_uuid IN ({start})");
+        format!("SELECT a.node_uuid FROM node_descendants a WHERE a.ancestor_uuid IN ({start})");
     let inside_start = inside.map_or(String::new(), |start| {
         format!(
             "SELECT uuid FROM datalib_nodes INDEXED BY sqlite_autoindex_datalib_nodes_1 \
@@ -129,7 +129,7 @@ fn rows_under(start: &str, inside: Option<&str>, set: &str, negate: bool) -> Str
     });
     let inside_rows = format!(
         "WITH RECURSIVE inside(uuid) AS ({inside_start}\
-         SELECT f.node_uuid FROM node_ancestors a \
+         SELECT f.node_uuid FROM node_descendants a \
          JOIN node_filings f INDEXED BY node_filings_by_under ON f.under_uuid = a.node_uuid \
          WHERE a.ancestor_uuid IN ({start}) AND f.node_uuid != f.document_uuid \
          UNION SELECT c.uuid FROM datalib_nodes c INDEXED BY nodes_by_parent \

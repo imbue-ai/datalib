@@ -764,7 +764,7 @@ async fn every_filter_key_is_served_by_an_index() {
     }
     // A key that keeps the rows under a node finds its nodes by name among
     // the rows not inside a document, reads what is under them off
-    // `node_ancestors` by its key, and goes down from a row inside a
+    // `node_descendants` by its key, and goes down from a row inside a
     // document filed under one of them, or named, through every child.
     // The rows come out by node and are sorted after. `at:` reads a
     // node's own rows and what is filed there off the document's index.

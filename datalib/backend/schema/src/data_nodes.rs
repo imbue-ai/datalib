@@ -27,7 +27,7 @@ pub const TREE_INDEXES: &[&str] = &[
 pub const NOT_INSIDE_A_DOCUMENT: &str = "(document_uuid IS NULL OR document_uuid = uuid)";
 
 /// What a key that keeps the rows under a node (`channel:`, `subject:`,
-/// `under:`) reads besides [`ANCESTORS_DDL`]: the nodes of a name to start
+/// `under:`) reads besides [`DESCENDANTS_DDL`]: the nodes of a name to start
 /// from, and the rows inside a document under a row of it. In the grid
 /// index alone.
 pub const UNDER_INDEXES: &[&str] = &[
@@ -38,22 +38,22 @@ pub const UNDER_INDEXES: &[&str] = &[
      ON datalib_nodes (parent_uuid, touched_at_utc, is_document, uuid, source_id)",
 ];
 
-/// Every row not inside a document, once beside each node at or above it:
-/// itself, its parent and its parent's parent, what it is filed under and
-/// what is above that, and its source's top node, the one the Library
-/// names a source's data by (`datalib_uri::library::source_data_uuid`),
-/// which has no row. A thread under its account and filed under three
-/// labels is here beside each of them. `under:` reads what is under a
-/// node as one range of it. In the grid index alone; its writer keeps it
-/// as it writes rows (`etl/render/src/grid_index/ancestors.rs`).
-pub const ANCESTORS_DDL: &str = "CREATE TABLE IF NOT EXISTS node_ancestors (\
+/// Each node beside every row not inside a document that is under it, at
+/// any depth, itself included: a row is under its parent and its parent's
+/// parent, what it is filed under and what is above that, and its
+/// source's top node, the one the Library names a source's data by
+/// (`datalib_uri::library::source_data_uuid`), which has no row. A thread
+/// under its account and filed under three labels is under each of them.
+/// `under:` reads what is under a node as one range of it. In the grid index alone; its writer keeps it
+/// as it writes rows (`etl/render/src/grid_index/descendants.rs`).
+pub const DESCENDANTS_DDL: &str = "CREATE TABLE IF NOT EXISTS node_descendants (\
      ancestor_uuid TEXT NOT NULL, node_uuid TEXT NOT NULL, \
      PRIMARY KEY (ancestor_uuid, node_uuid)) WITHOUT ROWID";
 
-/// What the writer reads a node's ancestors by, when the node moves or
-/// goes. Never dropped for a large write, which reads it.
-pub const ANCESTORS_BY_NODE: &str = "CREATE INDEX IF NOT EXISTS node_ancestors_by_node \
-     ON node_ancestors (node_uuid, ancestor_uuid)";
+/// What the writer reads the nodes above a node by, when the node moves
+/// or goes. Never dropped for a large write, which reads it.
+pub const DESCENDANTS_BY_NODE: &str = "CREATE INDEX IF NOT EXISTS node_descendants_by_node \
+     ON node_descendants (node_uuid, ancestor_uuid)";
 
 /// What `at:<node>` reads a place's rows off, newest first and from the
 /// index alone, as the indexes of the search's own keys are. In the grid

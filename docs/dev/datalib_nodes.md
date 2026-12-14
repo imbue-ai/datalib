@@ -484,21 +484,21 @@ index has (`data_nodes::TREE_INDEXES`). The keys that keep the rows
 under a node (`channel:`, `subject:`, `under:`) take any node: a
 channel, a thread, a Google Doc's comment, and a source's top node, the
 one the Library names a source's data by, which has no row. They read
-`node_ancestors` (`data_nodes::ANCESTORS_DDL`), which the grid index
-alone has: every row not inside a document (a document's own row, or a
-node in no document), once beside each node at or above it. That is its
-parent and every node above that, every node it is filed under
-(`node_filings`, below) and every node above those, and its source's
-top node. So a folder of albums is above the albums' photos, and a
-thread under its account and filed under three labels is beside all
-four. A row answers when it is in that range or its document is; from
+`node_descendants` (`data_nodes::DESCENDANTS_DDL`), which the grid index
+alone has: each node beside every row not inside a document (a
+document's own row, or a node in no document) under it at any depth,
+and itself. A row is under its parent and every node above that,
+every node it is filed under (`node_filings`, below) and every node
+above those, and its source's top node. So a folder of albums is above
+the albums' photos, and a thread under its account and filed under
+three labels is under all four. A row answers when it is in that range or its document is; from
 a row inside a document, named or filed under the node, the key goes
 down every child off `nodes_by_parent`
 (`unified_grid_and_search_index/src/under_node.rs`,
 `data_nodes::UNDER_INDEXES`). The index's writer keeps the table as it
 writes rows: each row a write touched is walked up again, and the rows
 under one whose ancestors came out different are walked up again too
-(`etl/render/src/grid_index/ancestors.rs`). The table is a part of the
+(`etl/render/src/grid_index/descendants.rs`). The table is a part of the
 file of its own, so a build that changes it, or drops it, refills that
 table alone, from the rows the index holds.
 `dolt_backend_integration`'s plan test names the index each part

@@ -1,10 +1,10 @@
-//! Keeps `node_ancestors` (`datalib_schema::data_nodes::ANCESTORS_DDL`)
+//! Keeps `node_descendants` (`datalib_schema::data_nodes::DESCENDANTS_DDL`)
 //! true to the rows and filings the index holds, after a write and in its
 //! transaction. Only the rows a write touched are walked up again. Only
 //! the ones whose ancestors came out different have their descendants
 //! walked again too. So a channel whose time moves costs one walk, and a
 //! channel moved to another workspace costs one for each row under it.
-//! The table is a part of the file of its own (`Part::Ancestors`): a
+//! The table is a part of the file of its own (`Part::Descendants`): a
 //! build that changes it empties it alone, and the next pass fills it
 //! from the rows the index holds ([`fill_when_empty`]).
 
@@ -21,8 +21,8 @@ const PART: usize = 10_000;
 pub(super) async fn follow(conn: &mut SqliteConnection, touched: &[String]) -> Result<()> {
     create_staging(conn).await?;
     sql!(
-        "etl.render.ancestors.empty_walked",
-        "DELETE FROM temp.ancestors_walked"
+        "etl.render.descendants.empty_walked",
+        "DELETE FROM temp.descendants_walked"
     )
     .query()
     .execute(&mut *conn)
@@ -43,8 +43,8 @@ pub(super) async fn fill_when_empty(
     filling: impl FnOnce(),
 ) -> Result<bool> {
     let empty: bool = sql!(
-        "etl.render.ancestors.is_empty_beside_rows",
-        "SELECT NOT EXISTS (SELECT 1 FROM node_ancestors) \
+        "etl.render.descendants.is_empty_beside_rows",
+        "SELECT NOT EXISTS (SELECT 1 FROM node_descendants) \
             AND EXISTS (SELECT 1 FROM datalib_nodes)"
     )
     .query_scalar()
@@ -57,8 +57,8 @@ pub(super) async fn fill_when_empty(
     create_staging(conn).await?;
     empty_staging(conn).await?;
     sql!(
-        "etl.render.ancestors.walk_every_row",
-        "INSERT INTO temp.ancestors_from (uuid) \
+        "etl.render.descendants.walk_every_row",
+        "INSERT INTO temp.descendants_from (uuid) \
          SELECT uuid FROM datalib_nodes WHERE document_uuid IS NULL OR document_uuid = uuid"
     )
     .query()
@@ -66,9 +66,9 @@ pub(super) async fn fill_when_empty(
     .await?;
     walk_up(conn).await?;
     sql!(
-        "etl.render.ancestors.insert_every_row",
-        "INSERT INTO node_ancestors (ancestor_uuid, node_uuid) \
-         SELECT ancestor_uuid, node_uuid FROM temp.ancestors_fresh"
+        "etl.render.descendants.insert_every_row",
+        "INSERT INTO node_descendants (ancestor_uuid, node_uuid) \
+         SELECT ancestor_uuid, node_uuid FROM temp.descendants_fresh"
     )
     .query()
     .execute(&mut *conn)
@@ -80,27 +80,27 @@ pub(super) async fn fill_when_empty(
 async fn create_staging(conn: &mut SqliteConnection) -> Result<()> {
     for sql in [
         sql!(
-            "etl.render.ancestors.create_from",
-            "CREATE TEMP TABLE IF NOT EXISTS ancestors_from (uuid TEXT PRIMARY KEY) WITHOUT ROWID"
+            "etl.render.descendants.create_from",
+            "CREATE TEMP TABLE IF NOT EXISTS descendants_from (uuid TEXT PRIMARY KEY) WITHOUT ROWID"
         ),
         sql!(
-            "etl.render.ancestors.create_touched",
-            "CREATE TEMP TABLE IF NOT EXISTS ancestors_touched (uuid TEXT PRIMARY KEY) WITHOUT ROWID"
+            "etl.render.descendants.create_touched",
+            "CREATE TEMP TABLE IF NOT EXISTS descendants_touched (uuid TEXT PRIMARY KEY) WITHOUT ROWID"
         ),
         sql!(
-            "etl.render.ancestors.create_fresh",
-            "CREATE TEMP TABLE IF NOT EXISTS ancestors_fresh (node_uuid TEXT NOT NULL, \
+            "etl.render.descendants.create_fresh",
+            "CREATE TEMP TABLE IF NOT EXISTS descendants_fresh (node_uuid TEXT NOT NULL, \
              ancestor_uuid TEXT NOT NULL, PRIMARY KEY (node_uuid, ancestor_uuid)) WITHOUT ROWID"
         ),
         sql!(
-            "etl.render.ancestors.create_redo",
-            "CREATE TEMP TABLE IF NOT EXISTS ancestors_redo (uuid TEXT PRIMARY KEY) WITHOUT ROWID"
+            "etl.render.descendants.create_redo",
+            "CREATE TEMP TABLE IF NOT EXISTS descendants_redo (uuid TEXT PRIMARY KEY) WITHOUT ROWID"
         ),
         // The rows this follow has walked up: every row is written before
         // it starts, so what one part walked, a later part has no need to.
         sql!(
-            "etl.render.ancestors.create_walked",
-            "CREATE TEMP TABLE IF NOT EXISTS ancestors_walked (uuid TEXT PRIMARY KEY) WITHOUT ROWID"
+            "etl.render.descendants.create_walked",
+            "CREATE TEMP TABLE IF NOT EXISTS descendants_walked (uuid TEXT PRIMARY KEY) WITHOUT ROWID"
         ),
     ] {
         sql.query().execute(&mut *conn).await?;
@@ -111,20 +111,20 @@ async fn create_staging(conn: &mut SqliteConnection) -> Result<()> {
 async fn empty_staging(conn: &mut SqliteConnection) -> Result<()> {
     for sql in [
         sql!(
-            "etl.render.ancestors.empty_from",
-            "DELETE FROM temp.ancestors_from"
+            "etl.render.descendants.empty_from",
+            "DELETE FROM temp.descendants_from"
         ),
         sql!(
-            "etl.render.ancestors.empty_touched",
-            "DELETE FROM temp.ancestors_touched"
+            "etl.render.descendants.empty_touched",
+            "DELETE FROM temp.descendants_touched"
         ),
         sql!(
-            "etl.render.ancestors.empty_fresh",
-            "DELETE FROM temp.ancestors_fresh"
+            "etl.render.descendants.empty_fresh",
+            "DELETE FROM temp.descendants_fresh"
         ),
         sql!(
-            "etl.render.ancestors.empty_redo",
-            "DELETE FROM temp.ancestors_redo"
+            "etl.render.descendants.empty_redo",
+            "DELETE FROM temp.descendants_redo"
         ),
     ] {
         sql.query().execute(&mut *conn).await?;
@@ -135,16 +135,16 @@ async fn empty_staging(conn: &mut SqliteConnection) -> Result<()> {
 async fn follow_part(conn: &mut SqliteConnection, touched: &[String]) -> Result<()> {
     empty_staging(conn).await?;
     sql!(
-        "etl.render.ancestors.stage_touched",
-        "INSERT OR IGNORE INTO temp.ancestors_touched (uuid) SELECT value FROM json_each(?)"
+        "etl.render.descendants.stage_touched",
+        "INSERT OR IGNORE INTO temp.descendants_touched (uuid) SELECT value FROM json_each(?)"
     )
     .query()
     .bind(serde_json::to_string(touched)?)
     .execute(&mut *conn)
     .await?;
     sql!(
-        "etl.render.ancestors.walk_touched",
-        "INSERT INTO temp.ancestors_from (uuid) SELECT uuid FROM temp.ancestors_touched"
+        "etl.render.descendants.walk_touched",
+        "INSERT INTO temp.descendants_from (uuid) SELECT uuid FROM temp.descendants_touched"
     )
     .query()
     .execute(&mut *conn)
@@ -154,35 +154,35 @@ async fn follow_part(conn: &mut SqliteConnection, touched: &[String]) -> Result<
     // A touched row whose pairs came out other than those held: it moved,
     // went, or is new, and what is under it moved with it.
     sql!(
-        "etl.render.ancestors.find_moved",
-        "INSERT OR IGNORE INTO temp.ancestors_redo (uuid) \
+        "etl.render.descendants.find_moved",
+        "INSERT OR IGNORE INTO temp.descendants_redo (uuid) \
          SELECT node_uuid FROM (\
-           SELECT node_uuid, ancestor_uuid FROM temp.ancestors_fresh \
+           SELECT node_uuid, ancestor_uuid FROM temp.descendants_fresh \
            EXCEPT SELECT a.node_uuid, a.ancestor_uuid \
-             FROM node_ancestors a INDEXED BY node_ancestors_by_node \
-            WHERE a.node_uuid IN (SELECT uuid FROM temp.ancestors_touched)) \
+             FROM node_descendants a INDEXED BY node_descendants_by_node \
+            WHERE a.node_uuid IN (SELECT uuid FROM temp.descendants_touched)) \
          UNION SELECT node_uuid FROM (\
            SELECT a.node_uuid, a.ancestor_uuid \
-             FROM node_ancestors a INDEXED BY node_ancestors_by_node \
-            WHERE a.node_uuid IN (SELECT uuid FROM temp.ancestors_touched) \
-           EXCEPT SELECT node_uuid, ancestor_uuid FROM temp.ancestors_fresh)"
+             FROM node_descendants a INDEXED BY node_descendants_by_node \
+            WHERE a.node_uuid IN (SELECT uuid FROM temp.descendants_touched) \
+           EXCEPT SELECT node_uuid, ancestor_uuid FROM temp.descendants_fresh)"
     )
     .query()
     .execute(&mut *conn)
     .await?;
     sql!(
-        "etl.render.ancestors.empty_from_again",
-        "DELETE FROM temp.ancestors_from"
+        "etl.render.descendants.empty_from_again",
+        "DELETE FROM temp.descendants_from"
     )
     .query()
     .execute(&mut *conn)
     .await?;
     let below = sql!(
-        "etl.render.ancestors.stage_below_moved",
-        "INSERT OR IGNORE INTO temp.ancestors_from (uuid) \
-         SELECT a.node_uuid FROM node_ancestors a \
-          WHERE a.ancestor_uuid IN (SELECT uuid FROM temp.ancestors_redo) \
-            AND a.node_uuid NOT IN (SELECT uuid FROM temp.ancestors_walked)"
+        "etl.render.descendants.stage_below_moved",
+        "INSERT OR IGNORE INTO temp.descendants_from (uuid) \
+         SELECT a.node_uuid FROM node_descendants a \
+          WHERE a.ancestor_uuid IN (SELECT uuid FROM temp.descendants_redo) \
+            AND a.node_uuid NOT IN (SELECT uuid FROM temp.descendants_walked)"
     )
     .query()
     .execute(&mut *conn)
@@ -192,26 +192,26 @@ async fn follow_part(conn: &mut SqliteConnection, touched: &[String]) -> Result<
         walk_up(conn).await?;
         note_walked(conn).await?;
         sql!(
-            "etl.render.ancestors.redo_below_moved",
-            "INSERT OR IGNORE INTO temp.ancestors_redo (uuid) SELECT uuid FROM temp.ancestors_from"
+            "etl.render.descendants.redo_below_moved",
+            "INSERT OR IGNORE INTO temp.descendants_redo (uuid) SELECT uuid FROM temp.descendants_from"
         )
         .query()
         .execute(&mut *conn)
         .await?;
     }
     sql!(
-        "etl.render.ancestors.delete_moved",
-        "DELETE FROM node_ancestors INDEXED BY node_ancestors_by_node \
-          WHERE node_uuid IN (SELECT uuid FROM temp.ancestors_redo)"
+        "etl.render.descendants.delete_moved",
+        "DELETE FROM node_descendants INDEXED BY node_descendants_by_node \
+          WHERE node_uuid IN (SELECT uuid FROM temp.descendants_redo)"
     )
     .query()
     .execute(&mut *conn)
     .await?;
     sql!(
-        "etl.render.ancestors.insert_moved",
-        "INSERT INTO node_ancestors (ancestor_uuid, node_uuid) \
-         SELECT ancestor_uuid, node_uuid FROM temp.ancestors_fresh \
-          WHERE node_uuid IN (SELECT uuid FROM temp.ancestors_redo)"
+        "etl.render.descendants.insert_moved",
+        "INSERT INTO node_descendants (ancestor_uuid, node_uuid) \
+         SELECT ancestor_uuid, node_uuid FROM temp.descendants_fresh \
+          WHERE node_uuid IN (SELECT uuid FROM temp.descendants_redo)"
     )
     .query()
     .execute(&mut *conn)
@@ -221,8 +221,8 @@ async fn follow_part(conn: &mut SqliteConnection, touched: &[String]) -> Result<
 
 async fn note_walked(conn: &mut SqliteConnection) -> Result<()> {
     sql!(
-        "etl.render.ancestors.note_walked",
-        "INSERT OR IGNORE INTO temp.ancestors_walked (uuid) SELECT uuid FROM temp.ancestors_from"
+        "etl.render.descendants.note_walked",
+        "INSERT OR IGNORE INTO temp.descendants_walked (uuid) SELECT uuid FROM temp.descendants_from"
     )
     .query()
     .execute(&mut *conn)
@@ -230,17 +230,17 @@ async fn note_walked(conn: &mut SqliteConnection) -> Result<()> {
     Ok(())
 }
 
-/// Every pair of each row in `ancestors_from` that is not inside a
+/// Every pair of each row in `descendants_from` that is not inside a
 /// document, read from the rows and filings as they are now, into
-/// `ancestors_fresh`. A document is filed by a filing of its own uuid, which
+/// `descendants_fresh`. A document is filed by a filing of its own uuid, which
 /// the document carries. `UNION` keeps a pair reached two ways once, and
 /// so ends a walk that comes back on itself.
 async fn walk_up(conn: &mut SqliteConnection) -> Result<()> {
     let sources: Vec<String> = sql!(
-        "etl.render.ancestors.sources_walked",
+        "etl.render.descendants.sources_walked",
         "SELECT DISTINCT n.source_id FROM datalib_nodes n \
          INDEXED BY sqlite_autoindex_datalib_nodes_1 \
-          WHERE n.uuid IN (SELECT uuid FROM temp.ancestors_from) AND n.source_id IS NOT NULL"
+          WHERE n.uuid IN (SELECT uuid FROM temp.descendants_from) AND n.source_id IS NOT NULL"
     )
     .query_scalar()
     .fetch_all(&mut *conn)
@@ -253,11 +253,11 @@ async fn walk_up(conn: &mut SqliteConnection) -> Result<()> {
         })
         .collect();
     sql!(
-        "etl.render.ancestors.walk_up",
-        "INSERT OR IGNORE INTO temp.ancestors_fresh (node_uuid, ancestor_uuid) \
+        "etl.render.descendants.walk_up",
+        "INSERT OR IGNORE INTO temp.descendants_fresh (node_uuid, ancestor_uuid) \
          WITH RECURSIVE up(node_uuid, ancestor_uuid) AS (\
            SELECT n.uuid, n.uuid FROM datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 \
-            WHERE n.uuid IN (SELECT uuid FROM temp.ancestors_from) \
+            WHERE n.uuid IN (SELECT uuid FROM temp.descendants_from) \
               AND (n.document_uuid IS NULL OR n.document_uuid = n.uuid) \
            UNION SELECT up.node_uuid, p.parent_uuid FROM up \
              JOIN datalib_nodes p INDEXED BY sqlite_autoindex_datalib_nodes_1 \
@@ -270,7 +270,7 @@ async fn walk_up(conn: &mut SqliteConnection) -> Result<()> {
          UNION SELECT n.uuid, top.value ->> 1 \
            FROM datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 \
            JOIN json_each(?) top ON top.value ->> 0 = n.source_id \
-          WHERE n.uuid IN (SELECT uuid FROM temp.ancestors_from) \
+          WHERE n.uuid IN (SELECT uuid FROM temp.descendants_from) \
             AND (n.document_uuid IS NULL OR n.document_uuid = n.uuid)"
     )
     .query()
@@ -308,7 +308,7 @@ mod tests {
     }
 
     async fn below(pool: &SqlitePool, ancestor: &str) -> Vec<String> {
-        test_sql!("SELECT node_uuid FROM node_ancestors WHERE ancestor_uuid = ? ORDER BY 1")
+        test_sql!("SELECT node_uuid FROM node_descendants WHERE ancestor_uuid = ? ORDER BY 1")
             .query_scalar()
             .bind(ancestor)
             .fetch_all(pool)
@@ -368,7 +368,7 @@ mod tests {
             below(&pool, &top).await,
             s(&["ch", "label", "t1", "ws-a", "ws-b"])
         );
-        let left: i64 = test_sql!("SELECT count(*) FROM node_ancestors WHERE node_uuid = 't2'")
+        let left: i64 = test_sql!("SELECT count(*) FROM node_descendants WHERE node_uuid = 't2'")
             .query_scalar()
             .fetch_one(&pool)
             .await
@@ -392,10 +392,10 @@ mod tests {
         apply_one(&lock, &filed).await.unwrap();
         seal(&lock).await.unwrap();
         let written =
-            test_sql!("SELECT ancestor_uuid, node_uuid FROM node_ancestors ORDER BY 1, 2");
+            test_sql!("SELECT ancestor_uuid, node_uuid FROM node_descendants ORDER BY 1, 2");
         let as_written: Vec<(String, String)> = written.query_as().fetch_all(&pool).await.unwrap();
         assert!(as_written.len() > 3, "{as_written:?}");
-        test_sql!("DELETE FROM node_ancestors")
+        test_sql!("DELETE FROM node_descendants")
             .query()
             .execute(&pool)
             .await
@@ -404,7 +404,7 @@ mod tests {
         assert!(super::fill_when_empty(conn, || {}).await.unwrap());
         assert!(!super::fill_when_empty(conn, || {}).await.unwrap());
         let filled: Vec<(String, String)> =
-            test_sql!("SELECT ancestor_uuid, node_uuid FROM node_ancestors ORDER BY 1, 2")
+            test_sql!("SELECT ancestor_uuid, node_uuid FROM node_descendants ORDER BY 1, 2")
                 .query_as()
                 .fetch_all(&mut *conn)
                 .await
