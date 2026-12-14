@@ -59,7 +59,7 @@ pasted: participant
   checked: beeper 3, google-chat 12, google-takeout 12, granola 8, linkedin 2, signal 7, sms-backup-restore 4, tng_email 16, whatsapp 8
   never: chatgpt-api, claude-api, claude-code, codex, discord, facebook, garmin, github, gitlab, google-calendar, google-drive, notion, ship-air, slack, slack-diff, tng_calendar, tng_contacts, tng_contacts-diff, tng_notes, tng_pdfs, tng_photos, yolink
 pasted: subject
-  checked: beeper 2, google-chat 6, google-takeout 9, signal 1, whatsapp 3
+  checked: beeper 2, google-chat 3, google-takeout 9, signal 1, whatsapp 3
   never: chatgpt-api, claude-api, claude-code, codex, discord, facebook, garmin, github, gitlab, google-calendar, google-drive, granola, linkedin, notion, ship-air, slack, slack-diff, sms-backup-restore, tng_calendar, tng_contacts, tng_contacts-diff, tng_email, tng_notes, tng_pdfs, tng_photos, yolink
 pasted: title
   checked: google-calendar 2, google-takeout 2, tng_contacts 1, tng_email 1

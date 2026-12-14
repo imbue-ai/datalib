@@ -2,7 +2,7 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_tree_snapshot.rs
 expression: text
 ---
-Google Chat "Jean-Luc Picard, William Riker"  00000000-0000-8110-a106-17f2d0b627d2 [document] [place]
+Google Chat "William Riker"  00000000-0000-8110-a106-17f2d0b627d2 [document] [place]
   Google Chat Message  0b758153-507b-843e-8983-69b6e61d4284
   Google Chat Message  0b758156-f9fb-8a13-ac16-6865c764ab9d
 Google Chat Space "Senior Staff"  00000000-0000-82f5-9a07-7e4db469f8e5 [document] [place]
@@ -19,10 +19,10 @@ Google Chat Space "Senior Staff"  00000000-0000-82f5-9a07-7e4db469f8e5 [document
   Google Chat Message  0b757c2c-f47b-8ed5-a0c7-957863cea0a9
   Google Chat Message  0b757c2f-b39b-873b-b04b-94763685629f
   Google Chat Message  0b757c30-9dfb-82b7-9cd5-e29720e4117a
-Google Chat "Deleted User, Jean-Luc Picard"  00000000-0000-843c-9287-1bd388089c4f [document] [place]
+Google Chat "Deleted User"  00000000-0000-843c-9287-1bd388089c4f [document] [place]
   Google Chat Message  0b758679-ac7b-81c4-a3f3-3eb8424ffc00
   Google Chat Message  0b75867a-96db-87eb-8387-0f4a2ed550ce
-Google Chat "Beverly Crusher, Deanna Troi, Guinan, Jean-Luc Picard"  00000000-0000-89a0-ae1c-b8cb35351b3d [document] [place]
+Google Chat "Beverly Crusher, Deanna Troi, Guinan"  00000000-0000-89a0-ae1c-b8cb35351b3d [document] [place]
   Google Chat Message  0b757d76-8b7b-812e-be0a-654bcbdec0be
   Google Chat Message  0b757d78-603b-8920-ad1a-bc373e701b4b
   Google Chat Message  0b757d7e-c8db-8915-805e-d3018e3e4c66
