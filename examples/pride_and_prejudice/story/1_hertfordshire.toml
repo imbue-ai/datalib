@@ -642,6 +642,7 @@ steps = 21480
 resting_hr = 64
 max_hr = 151
 stress = 61
+weight = 54.6
 
 [[beat]]
 kind = "imessage"

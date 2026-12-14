@@ -48,6 +48,11 @@ words needs nothing.
 
 - Every source's raw store, what it rendered, and the search index, as a
   sync leaves them.
+- The record of the sync the release ran (`system/supervisor.sqlite` and
+  `system/runs/runs.sqlite`), so Manage and the Dashboard show each
+  source's last run and how many items it holds, and the first time you
+  press Sync it redoes nothing. Its times are when the release built the
+  library.
 - Picard's contacts, some linked across sources and many still to link,
   and his annotations: bookmarks, labels inside labels, stars, thumbs,
   comments with a reply, and an agent's suggestions waiting for a Yes

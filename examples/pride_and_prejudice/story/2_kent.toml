@@ -248,6 +248,7 @@ steps = 9210
 resting_hr = 71
 max_hr = 141
 stress = 79
+weight = 53.9
 
 [[beat]]
 kind = "email"
@@ -390,6 +391,7 @@ steps = 15840
 resting_hr = 69
 max_hr = 133
 stress = 66
+weight = 53.5
 
 [[beat]]
 kind = "whatsapp"

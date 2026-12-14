@@ -26,16 +26,19 @@ bazelisk build //examples/pride_and_prejudice:library
 
 This writes `bazel-bin/examples/pride_and_prejudice/pride_and_prejudice_library.zip`.
 Unzip it and open the `Pride and Prejudice.datalib` folder with the app. Its
-config names nothing outside the folder. Its first sync runs every step
-and each finds nothing new: the vectors for search by meaning are
-already filled in.
+config names nothing outside the folder. It opens as synced: each source
+shows its last run and how many items it holds, because the zip carries
+the record of a sync the build ran (`system/supervisor.sqlite` and
+`system/runs/runs.sqlite`). That record's times are when the library was
+built, not the story's, and its log names the temporary folder the build
+synced in. A person's first sync redoes nothing.
 
 ```bash
 bazelisk test //examples/pride_and_prejudice:library_test
 ```
 
-The library syncs as a person's would, and a second sync redoes
-nothing. This is `//tests/fixtures:library_sync_test.py`, the test the
+The library opens with that record, and syncs as a person's would,
+redoing nothing. This is `//tests/fixtures:library_sync_test.py`, the test the
 TNG libraries run.
 
 The build is two actions:
@@ -46,8 +49,10 @@ The build is two actions:
    the contacts and Annotations applets' routes (`curate.py`). It then
    cuts every document into chunks, as each source's `embed` step would.
 2. `:library` files the vectors of those chunks and of the library's
-   pictures into its inference cache and zips the library
-   (`pack_library.py`).
+   pictures into its inference cache, syncs the library once with the
+   shipped binaries and keeps the record of that sync, and zips the
+   library (`pack_library.py`). The sync runs every step, and each finds
+   nothing new.
 
 **The build embeds nothing.** Its inputs change on every build of the
 step program, and a build whose cache has never seen it, such as a
@@ -89,7 +94,7 @@ The picture in the Pemberley guide is not searched by meaning: the
 | `whatsapp` | WhatsApp backup | the Longbourn family group, and Elizabeth's chats with Charlotte and Mr. Wickham; pictures, shared places and Lydia's live location |
 | `texts` | Apple Messages `chat.db` | Elizabeth and Jane |
 | `photos` | Apple Photos library | Elizabeth's photographs, with people, albums, favorites and where each was taken |
-| `walks` | Garmin | her walks and a few days' summaries (Darcy's proposal was a high-stress day) |
+| `walks` | Garmin | her walks, a few days' summaries with her weight that morning (Darcy's proposal was a high-stress day), and the records and badges they earned |
 | `calendar` | `.ics` | the balls, the visits and the weddings |
 | `address_book` | vCards | everyone, with their faces |
 | `drive` | Google Drive | her plan for the summer's tour, with her aunt's and uncle's comments; Mrs. Reynolds's guide to Pemberley, shared by Mr. Darcy, with a picture and a table; and her father's accounts, a Sheet with Lydia's marriage worked out on its own tab |
@@ -127,7 +132,7 @@ it. The fields each kind reads:
 | `imessage` | `chat`, `from`, `text` | |
 | `photo` | `image`, `title` | `caption`, `people`, `album`, `favorite`, `place` |
 | `walk` | `name`, `km`, `minutes`, `avg_hr`, `max_hr` | `type`, `description`, `place` |
-| `day` | `steps` | `resting_hr`, `max_hr`, `stress` |
+| `day` | `steps` | `resting_hr`, `max_hr`, `stress`, `weight` (kg, weighed that morning) |
 | `event` | `title` | `end`, `place`, `organizer`, `attendees`, `notes` |
 
 A `place` names one in `cast.toml`. `spot`, `lat` and `lon` move it to
@@ -163,8 +168,8 @@ Qwen-Image-2.1, in three stages:
 3. **The scenes**, from `images.toml`, given the faces of the people in
    them, so a person looks the same everywhere.
 
-`images/made.toml` records what each picture was drawn from, and a
-picture whose record still matches is kept. A face is the top middle of
+`images/made.toml` records what each picture was drawn from and when,
+and a picture whose record still matches is kept. A face is the top middle of
 what was drawn, cut square to 512 pixels; the family's photograph stays
 full size, since faces are drawn from it.
 
@@ -182,7 +187,9 @@ chosen, with the candidates that were not.
 `images/placeholder_face.jpg` and every scene `images/placeholder_scene.jpg`,
 a parchment card saying it is not drawn yet. The `making_of` note shows
 each picture with the prompt it is drawn from, and says which are still
-placeholders.
+placeholders. It is dated when the pictures were made, not in the story:
+each drawn picture's heading has a `date::` line, the day `made.toml`
+says it was drawn, and the note's file the latest of them.
 
 ## The novel
 
