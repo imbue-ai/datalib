@@ -27,8 +27,8 @@ use datalib_etl::doltlite_raw::StoreKind;
 use datalib_etl::stop::StopFlag;
 use datalib_photo_schema::NormalizedPhoto;
 use datalib_schema::data_nodes::{
-    DataNodeRow, ANCESTORS_BY_NODE, ANCESTORS_DDL, IN_DOCUMENT_INDEX, PLACE_INDEX, TREE_INDEXES,
-    UNDER_INDEXES,
+    DataNodeRow, ANCESTORS_BY_NODE, ANCESTORS_DDL, COUNTS_DDL, IN_DOCUMENT_INDEX, PLACE_INDEX,
+    TREE_INDEXES, UNDER_INDEXES,
 };
 use datalib_schema::datalib_nodes::{
     DatalibNode, DDL as DATALIB_NODES_DDL, INDEXES as DATALIB_NODES_INDEXES,
@@ -106,9 +106,10 @@ struct Changed {
     /// The grid rows written or deleted since the search terms last
     /// followed them.
     rows: Vec<String>,
-    /// The documents whose filings were written since `node_ancestors`
-    /// last followed them, which may not have changed a row.
-    filed: Vec<String>,
+    /// The documents whose filings were written, or that lost a row to
+    /// another document, since `node_ancestors` last followed them: either
+    /// may leave every row of theirs unchanged.
+    documents: Vec<String>,
 }
 
 struct WriteLockInner {
@@ -176,9 +177,9 @@ impl WriteLock {
         self.note_changed(rows);
     }
 
-    fn note_filed(&self, documents: impl IntoIterator<Item = String>) {
+    fn note_documents(&self, documents: impl IntoIterator<Item = String>) {
         if let Some(changed) = &self.changed {
-            changed.lock().unwrap().filed.extend(documents);
+            changed.lock().unwrap().documents.extend(documents);
         }
     }
 
@@ -194,10 +195,10 @@ impl WriteLock {
             .map_or_else(Vec::new, |c| std::mem::take(&mut c.lock().unwrap().rows))
     }
 
-    fn take_filed(&self) -> Vec<String> {
-        self.changed
-            .as_ref()
-            .map_or_else(Vec::new, |c| std::mem::take(&mut c.lock().unwrap().filed))
+    fn take_documents(&self) -> Vec<String> {
+        self.changed.as_ref().map_or_else(Vec::new, |c| {
+            std::mem::take(&mut c.lock().unwrap().documents)
+        })
     }
 
     fn note_written(&self, document_uuid: &str) {
@@ -259,7 +260,7 @@ impl WriteLock {
     pub async fn rollback_transaction(&self) -> Result<()> {
         // What the rolled-back writes changed was never written.
         self.take_changed();
-        self.take_filed();
+        self.take_documents();
         let mut inner = self.inner.lock().await;
         let Some(mut conn) = inner.tx_conn.take() else {
             return Ok(());
@@ -519,8 +520,9 @@ pub enum Part {
     /// what each group's stores looked like when copied
     /// ([`step_problems`]), so the step fills them alone.
     Problems,
-    /// `node_ancestors`, which `under:` reads, filled from the rows the
-    /// index holds and kept as they are written ([`ancestors`]). A part
+    /// `node_ancestors`, which `under:` reads, and `node_counts`, which
+    /// the Library's tree reads, filled from the rows the index holds and
+    /// kept as they are written ([`ancestors`]). A part
     /// of its own so that changing it, or a build without it, costs
     /// refilling it alone. Emptying [`Part::Grid`] empties it too, since
     /// its rows name the grid's.
@@ -541,7 +543,7 @@ impl Part {
             Part::Contacts => datalib_store_meta::schema_hash(contact_records::DDL.iter().copied()),
             Part::Keywords => datalib_store_meta::schema_hash(datalib_search_index::KEYWORD_DDL),
             Part::Problems => datalib_store_meta::schema_hash(step_problems::ddl()),
-            Part::Ancestors => datalib_store_meta::schema_hash([ANCESTORS_DDL]),
+            Part::Ancestors => datalib_store_meta::schema_hash([ANCESTORS_DDL, COUNTS_DDL]),
         }
     }
 
@@ -554,7 +556,7 @@ impl Part {
             Part::Contacts
         } else if step_problems::holds(table) {
             Part::Problems
-        } else if table == "node_ancestors" {
+        } else if table == "node_ancestors" || table == "node_counts" {
             Part::Ancestors
         } else {
             Part::Grid
@@ -716,7 +718,7 @@ pub(crate) const AUTHOR_NUMBERS_INDEX: &str =
 /// contacts', the keyword index's and the steps' problems'.
 fn index_ddl() -> impl Iterator<Item = &'static str> {
     grid_ddl()
-        .chain(std::iter::once(ANCESTORS_DDL))
+        .chain([ANCESTORS_DDL, COUNTS_DDL])
         .chain(contact_records::DDL.iter().copied())
         .chain(datalib_search_index::KEYWORD_DDL)
         .chain(step_problems::ddl())
@@ -1422,7 +1424,8 @@ pub async fn seal(write_lock: &WriteLock) -> Result<i64> {
 }
 
 /// Bring what the index derives from its rows up to what `write_lock`
-/// wrote: each row's ancestors, then its search terms. Returns the terms
+/// wrote: each row's ancestors and what each node holds, then the search
+/// terms. Returns the terms
 /// written.
 async fn follow_changes(
     conn: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
@@ -1433,7 +1436,7 @@ async fn follow_changes(
     let touched: Vec<String> = rows
         .iter()
         .cloned()
-        .chain(write_lock.take_filed())
+        .chain(write_lock.take_documents())
         .collect();
     ancestors::follow(conn, &touched).await?;
     crate::search_terms::write_rows(conn, &rows, terms_written).await
@@ -3975,7 +3978,10 @@ mod shape_tests {
         assert_eq!(
             index_ddl().collect::<Vec<_>>(),
             grid_ddl()
-                .chain([datalib_schema::data_nodes::ANCESTORS_DDL])
+                .chain([
+                    datalib_schema::data_nodes::ANCESTORS_DDL,
+                    datalib_schema::data_nodes::COUNTS_DDL,
+                ])
                 .chain(contacts.iter().copied())
                 .chain(keywords.iter().copied())
                 .chain(problems.iter().copied())
@@ -3997,7 +4003,9 @@ mod shape_tests {
                 Part::Contacts
             } else if problems.contains(&ddl) {
                 Part::Problems
-            } else if ddl == datalib_schema::data_nodes::ANCESTORS_DDL {
+            } else if ddl == datalib_schema::data_nodes::ANCESTORS_DDL
+                || ddl == datalib_schema::data_nodes::COUNTS_DDL
+            {
                 Part::Ancestors
             } else {
                 Part::Grid
