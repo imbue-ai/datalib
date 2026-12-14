@@ -9,3 +9,7 @@ pub const FOLDER: Kind = Kind::new("Folder");
 /// A heading in a note or a page, and the part of it the heading opens:
 /// Markdown's, Notion's and a Google Doc's alike.
 pub const HEADING: Kind = Kind::new("Heading");
+
+/// Something a step could not fully do, under the node it is about
+/// (`crate::problem`).
+pub const PROBLEM: Kind = Kind::new("Problem");
