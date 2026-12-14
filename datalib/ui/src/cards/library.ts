@@ -59,7 +59,9 @@ export type TreeNode = {
   label: string;
   /// An image's URL, drawn before the label: a source's mark.
   icon?: string;
-  kind?: string;
+  /// What the node is ("Slack Channel"), for its chip; not `kind`, which
+  /// `<vs-tree>` would draw after the label.
+  nodeKind?: string;
   description?: string;
   hasChildren: boolean;
   /// The document the place, or what a link of Home names, is, when it is
@@ -109,7 +111,7 @@ export function treeNode(c: LibraryChild, parent: TreeNode | null = null): TreeN
     name: c.name,
     label: c.annotation_label ? `${MARK} ${c.label}` : c.label,
     hasChildren: c.has_children,
-    ...(c.kind ? { kind: c.kind } : {}),
+    ...(c.kind ? { nodeKind: c.kind } : {}),
     ...(c.description ? { description: c.description } : {}),
     ...(c.doc ? { doc: c.doc } : {}),
     ...(c.mark ? { mark: c.mark } : {}),
@@ -261,7 +263,7 @@ export function treeChip(node: TreeNode): TreeChip | null {
     node,
     node.label,
     node.mark ?? null,
-    node.kind ?? "",
+    node.nodeKind ?? "",
     node.doc ?? null,
     node.people ?? [],
   );

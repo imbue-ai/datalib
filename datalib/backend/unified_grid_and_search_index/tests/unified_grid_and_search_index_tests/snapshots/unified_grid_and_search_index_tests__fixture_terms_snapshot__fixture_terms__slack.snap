@@ -137,6 +137,12 @@ expression: source.render()
 0b7698ff-13a0-808c-b7ce-cea9b1aeadd7  Slack Message
   from: slack:T_NCC1701D/U_RIKER
   author: William T. Riker
+00000000-0000-8778-b1d0-3c85379caf00  Contact
+  title: Leah Brahms
+  about: Dr. Brahms
+  about: Leah Brahms
+  about: lbrahms
+  about: slack:T_UTOPIA_PLANITIA/U_BRAHMS
 00000000-0000-89a0-9bd6-7e928c9b2396  Slack Thread
   title: Sir, I have completed my analysis of the Romulan signature.
   participant: slack:T_NCC1701D/U_DATA

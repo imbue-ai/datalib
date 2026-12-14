@@ -89,13 +89,13 @@ test("a channel picked in the tree is listed in the tab, a thread read beside it
 }) => {
   await openLibrary(page);
   await treeRow(page, "slack").click();
-  await treeRow(page, "Slack Workspace").click();
+  await treeRow(page, "USS Enterprise NCC-1701-D").click();
   await expect(treeRow(page, "bridge")).toBeVisible();
   // A thread is no place: the channel has nothing below it in the tree.
-  await expect(treeRow(page, "Slack Thread")).toHaveCount(0);
+  await expect(treeRow(page, "bridge")).not.toHaveAttribute("aria-expanded");
   // The DMs are under one place beside the channels, not among them.
   await expect(treeRow(page, "Lt. Cmdr. Data")).toHaveCount(0);
-  await treeRow(page, "Slack DMs").click();
+  await rowAt(page, 4, "DMs").click();
   await expect(treeRow(page, "Lt. Cmdr. Data")).toBeVisible();
 
   await treeRow(page, "bridge").click();
@@ -142,15 +142,15 @@ test("a source's places appear in the open tree when the index moves", async ({ 
   await openLibrary(page);
   await treeRow(page, "slack").click();
   await expect.poll(() => emptyReads, { timeout: 10_000 }).toBeGreaterThan(0);
-  await expect(treeRow(page, "Slack Workspace")).toHaveCount(0);
+  await expect(treeRow(page, "USS Enterprise NCC-1701-D")).toHaveCount(0);
 
   empty = false;
   commit();
-  await expect(treeRow(page, "Slack Workspace")).toBeVisible({ timeout: 10_000 });
+  await expect(treeRow(page, "USS Enterprise NCC-1701-D")).toBeVisible({ timeout: 10_000 });
 
   // Each later frame reads the open levels again, and what is open stays
   // open.
-  await treeRow(page, "Slack Workspace").click();
+  await treeRow(page, "USS Enterprise NCC-1701-D").click();
   await expect(treeRow(page, "bridge")).toBeVisible();
   let workspaceReads = 0;
   page.on("request", (r) => {
@@ -179,7 +179,7 @@ test("a pick in the Library searches the place and everything under it", async (
   await page.addInitScript(() => localStorage.setItem("datalib-search-view", "list"));
   await openLibrary(page);
   await treeRow(page, "slack").click();
-  await treeRow(page, "Slack Workspace").click();
+  await treeRow(page, "USS Enterprise NCC-1701-D").click();
   await expect(shownName(page)).toHaveText("USS Enterprise NCC-1701-D");
   // The place is a chip in the box, ahead of the query it came with.
   await expect(placeChip).toBeVisible();
@@ -227,7 +227,7 @@ test("a mailbox's labels are places, and a label lists the threads filed under i
   await expect(treeRow(page, "archive")).toBeVisible();
   await expect(treeRow(page, "holodeck")).toBeVisible();
   await treeRow(page, "tng_email").click();
-  await treeRow(page, "Email Account").click();
+  await treeRow(page, "picard@enterprise.starfleet").click();
   await expect(treeRow(page, "Inbox")).toBeVisible();
   await treeRow(page, "Inbox").click();
   await expect(shownName(page)).toHaveText("Inbox");
@@ -254,7 +254,7 @@ test("a Notion page is a place in the tree, and shows its own text beside it", a
 test("what was open in the tree and in the tab comes back after a reload", async ({ page }) => {
   await openLibrary(page);
   await treeRow(page, "slack").click();
-  await treeRow(page, "Slack Workspace").click();
+  await treeRow(page, "USS Enterprise NCC-1701-D").click();
   await treeRow(page, "engineering").click();
   await expect(shownName(page)).toHaveText("engineering");
   // The browser keeps its tabs a moment after a change (in this window's
@@ -330,7 +330,7 @@ test("a source's Rename and Edit settings in the tree open the Sources card on i
 test("a place's chip opens its own card", async ({ page }) => {
   await openLibrary(page);
   await treeRow(page, "slack").click();
-  await treeRow(page, "Slack Workspace").click();
+  await treeRow(page, "USS Enterprise NCC-1701-D").click();
   const engineering = treeRow(page, "engineering").locator("a.chip[data-node]");
   await engineering.click({ button: "right" });
   await expect(chipMenu(page).locator(".chip-menu-item")).toContainText([
@@ -368,7 +368,7 @@ test("the top is Data, Applets, Home and Manage, and Manage shows the Sources ta
   // holds: its documents listed, under Data in the crumbs, and nothing of
   // how it syncs.
   await treeRow(page, "slack").click();
-  await expect(treeRow(page, "Slack Workspace")).toBeVisible();
+  await expect(treeRow(page, "USS Enterprise NCC-1701-D")).toBeVisible();
   for (const step of ["slack/ingest", "slack/render_markdown"]) {
     await expect(page.locator(`vs-tree ${entryChip(step)}`)).toHaveCount(0);
   }
