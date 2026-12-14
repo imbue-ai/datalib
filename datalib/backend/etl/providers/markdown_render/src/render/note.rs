@@ -65,7 +65,8 @@ pub fn folder_nodes(source_id: &str, note_paths: &[String]) -> Vec<DataNodeRow> 
 /// A note's text cut at its headings: a section for what comes before
 /// its first heading and one for each heading on, each drawn alone with
 /// its links pointed at what they name; a row for each heading, in the
-/// note; and the images the links name, by their BLAKE3.
+/// note, under the nearest heading above it of a higher level; and the
+/// images the links name, by their BLAKE3.
 #[derive(Default)]
 struct Body {
     sections: Vec<Section>,
@@ -101,16 +102,22 @@ fn place_of(
 
 /// The note's [`Body`]. A heading's section is boxed under its row's
 /// uuid ([`headings::section_id`]), so a link to the heading opens the
-/// note there.
+/// note there. Its `date::` line is drawn as a date chip, and a `#`
+/// heading the note opens with that says its `title` again is not drawn:
+/// the page's title says it already.
 fn cut_body(
     source_id: &str,
     note: &MarkdownFileRow,
+    title: &str,
     body: &str,
     in_note: &Lineage,
     vault: &Vault,
     problems: &mut Vec<ProblemRow>,
 ) -> Body {
     let mut seen: HashMap<String, usize> = HashMap::new();
+    // The headings whose part of the note has not ended, outermost first:
+    // each one's level and where a heading under it sits.
+    let mut open: Vec<(usize, Lineage)> = Vec::new();
     let mut out = Body::default();
     let pieces = headings::cut(body);
     let last = pieces.len().saturating_sub(1);
@@ -118,30 +125,45 @@ fn cut_body(
         if text.trim().is_empty() {
             continue;
         }
-        let drawn = rewrite(text.trim_end(), &note.id, vault);
+        let (line, under) = text.split_at(text.find('\n').map_or(text.len(), |n| n + 1));
+        let marked = heading
+            .as_ref()
+            .map(|_| markers::read(under))
+            .unwrap_or_default();
+        let shown = match &heading {
+            Some(h) => {
+                let says_title =
+                    h.level == 1 && out.sections.is_empty() && h.key == headings::key(title);
+                let line = if says_title { "" } else { line };
+                format!("{line}{}", markers::with_date_chip(under, &marked))
+            }
+            None => text.to_string(),
+        };
+        let drawn = rewrite(shown.trim_end(), &note.id, vault);
         out.images.extend(drawn.images);
         let drawn = close_open_blocks(&drawn.text);
         let section = match heading {
             None if i == last => Section::unkeyed(format!("{drawn}\n")),
             None => Section::unkeyed(format!("{drawn}\n\n")),
-            Some(key) => {
-                let nth = seen.entry(key.clone()).or_default();
+            Some(heading) => {
+                let nth = seen.entry(heading.key.clone()).or_default();
                 *nth += 1;
-                let id = headings::section_id(source_id, &note.id, &key, *nth);
+                let id = headings::section_id(source_id, &note.id, &heading.key, *nth);
                 let index = out.headings.len() + 1;
+                open.retain(|(level, _)| *level < heading.level);
+                let parent = open.last().map_or(in_note, |(_, under)| under);
                 let node = DataNodeRow::new(&id.uuid, source_id, crate::kinds::HEADING)
                     .named(headings::title(text).map(str::to_string))
                     .upstream(id.entity_kind, id.natural_key.clone(), None)
                     .sort_key(format!("{index:010}"))
-                    .under(in_note);
-                let marked = markers::read(text.split_once('\n').map_or("", |(_, under)| under));
+                    .under(parent);
+                open.push((heading.level, parent.below(&node)));
                 let place = place_of(marked.place, source_id, note, &id.uuid, problems);
                 out.headings.extend(
                     DatalibNode::builder()
                         .node(&node)
                         .provider(PROVIDER)
                         .source_label(SOURCE_LABEL)
-                        .modified_at(note.modified_at.clone())
                         .created_at(marked.date)
                         .geo(place)
                         .message_index(Some(index as i64))
@@ -246,6 +268,7 @@ pub fn render_note(
     let body = cut_body(
         source_id,
         note,
+        &title,
         body.trim_end(),
         &at.below(&node),
         vault,
@@ -565,8 +588,50 @@ mod tests {
         assert!(core.problems.is_empty(), "{:?}", core.problems);
     }
 
+    /// A heading sits under the nearest heading above it of a higher
+    /// level, so `node:` on a chapter keeps its scenes.
+    #[test]
+    fn a_heading_sits_under_the_heading_above_it() {
+        let log = render_note(
+            "notes",
+            &note(
+                "Log.md",
+                "Before.\n# Volume\n## Chapter 1\nOne.\n### 1.2 Later\nLater.\n\
+                 #### 1.2.1 Detail\n## Chapter 2\nTwo.\n# Appendix\n### Loose\n",
+            ),
+            None,
+            &Vault::default(),
+        );
+        let tree: Vec<_> = log.rows[1..]
+            .iter()
+            .map(|r| {
+                let parent = log
+                    .rows
+                    .iter()
+                    .find(|p| Some(&p.uuid) == r.parent_uuid.as_ref())
+                    .and_then(|p| p.name.as_deref());
+                (r.name.as_deref(), parent, r.document_uuid.as_deref())
+            })
+            .collect();
+        let doc = Some(log.document_uuid.as_str());
+        assert_eq!(
+            tree,
+            vec![
+                (Some("Volume"), Some("Log"), doc),
+                (Some("Chapter 1"), Some("Volume"), doc),
+                (Some("1.2 Later"), Some("Chapter 1"), doc),
+                (Some("1.2.1 Detail"), Some("1.2 Later"), doc),
+                (Some("Chapter 2"), Some("Volume"), doc),
+                (Some("Appendix"), Some("Log"), doc),
+                (Some("Loose"), Some("Appendix"), doc),
+            ]
+        );
+        assert!(log.problems.is_empty(), "{:?}", log.problems);
+    }
+
     /// The `date::` and `[place](geo:…)` lines under a heading date and
-    /// place its row, and the note is dated by its earliest heading.
+    /// place its row, and it sorts by that date, not by when its file was
+    /// last written.
     #[test]
     fn the_lines_under_a_heading_date_and_place_it() {
         let log = render_note(
@@ -584,15 +649,33 @@ mod tests {
         let rows: Vec<_> = log
             .rows
             .iter()
-            .map(|r| (r.name.as_deref(), r.created_at.as_deref(), r.h3.is_some()))
+            .map(|r| {
+                (
+                    r.name.as_deref(),
+                    r.created_at.as_deref(),
+                    r.touched_at.as_deref(),
+                    r.h3.is_some(),
+                )
+            })
             .collect();
+        let file = Some("2364-04-13T15:45:00Z");
         assert_eq!(
             rows,
             vec![
-                (Some("Log"), None, false),
-                (Some("Stardate 41153.7"), Some("2364-04-13T15:45:00Z"), true),
-                (Some("Before"), Some("2364-04-12T09:00:00+01:00"), false),
-                (Some("Undated"), None, false),
+                (Some("Log"), None, file, false),
+                (
+                    Some("Stardate 41153.7"),
+                    Some("2364-04-13T15:45:00Z"),
+                    Some("2364-04-13T15:45:00Z"),
+                    true
+                ),
+                (
+                    Some("Before"),
+                    Some("2364-04-12T09:00:00+01:00"),
+                    Some("2364-04-12T09:00:00+01:00"),
+                    false
+                ),
+                (Some("Undated"), None, None, false),
             ]
         );
         assert_eq!(
@@ -607,7 +690,40 @@ mod tests {
                 .h3
         );
         assert!(log.problems.is_empty(), "{:?}", log.problems);
-        assert!(join(&log.sections).contains("date:: 2364-04-13T15:45"));
+        let page = join(&log.sections);
+        assert!(
+            page.contains("<time datetime=\"2364-04-13T15:45:00Z\""),
+            "{page}"
+        );
+        assert!(!page.contains("date:: 2364-04-13"), "{page}");
+        assert!(page.contains("date:: 2364-05-01"), "{page}");
+    }
+
+    /// A note that opens with a `#` heading saying its title again draws
+    /// the title once; the heading is still a row the note's headings sit
+    /// under.
+    #[test]
+    fn a_heading_that_repeats_the_title_is_not_drawn_again() {
+        let drawn = |path: &str, text: &str| {
+            let doc = render_note("notes", &note(path, text), None, &Vault::default());
+            (join(&doc.sections), doc)
+        };
+        let (page, log) = drawn("Log.md", "\n# Log\n\n## Later\nText.\n");
+        assert!(!page.contains("# Log"), "{page}");
+        assert!(page.contains("## Later"), "{page}");
+        assert_eq!(log.rows[1].name.as_deref(), Some("Log"));
+        assert_eq!(log.rows[2].parent_uuid, Some(log.rows[1].uuid.clone()));
+        let keyed = log.sections.iter().filter(|s| s.uuid.is_some()).count();
+        assert_eq!(keyed, 2, "the title's heading still has its anchor");
+        for (path, text, kept) in [
+            ("Log.md", "## Log\n", "## Log"),
+            ("Log.md", "# Another\n", "# Another"),
+            ("Log.md", "Text first.\n# Log\n", "# Log"),
+            ("Log.md", "# Intro\n# Log\n", "# Log"),
+        ] {
+            let (page, _) = drawn(path, text);
+            assert!(page.contains(kept), "{text:?}: {page}");
+        }
     }
 
     /// A note is a document, which is created no later than its file
