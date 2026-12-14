@@ -271,10 +271,11 @@ async fn a_photo_with_no_recorded_offset_uses_the_configured_zone() {
     assert!(terms(hesse, SearchTermKind::TimeZone).is_empty());
 }
 
-/// Every folder the catalog lists is keyed by the catalog's id for it,
+/// Every folder the catalog lists is keyed by its `AgLibraryFolder` id,
 /// which a rename keeps, and every photo sits in one of them. Catalog 03
-/// keeps its photos in their root folders, so this checks the roots; a
-/// level below one is read in `tree.rs`'s tests.
+/// keeps its photos in their root folders, so this checks that a root is
+/// keyed by its own folder row, not by its `AgLibraryRootFolder` row,
+/// which Lightroom replaced between catalogs 01, 02 and 03.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_folder_is_keyed_by_its_catalog_id() {
     let catalog = load().await;
@@ -286,8 +287,8 @@ async fn every_folder_is_keyed_by_its_catalog_id() {
     for f in &folders {
         let table = f.upstream_entity_kind.as_deref();
         assert!(
-            matches!(table, Some(tree::ROOT_FOLDER_TABLE | tree::FOLDER_TABLE)),
-            "{:?} is keyed by its path",
+            table == Some(tree::FOLDER_TABLE),
+            "{:?} is not keyed by its AgLibraryFolder row",
             f.name,
         );
     }
