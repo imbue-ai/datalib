@@ -14,10 +14,9 @@ expression: source.render()
   about: email:crusher@enterprise.starfleet
   about: google:id/110000000000000001706
 00000000-0000-8110-a106-17f2d0b627d2  Google Chat
-  title: Jean-Luc Picard, William Riker
+  title: William Riker
   participant: email:picard@enterprise.starfleet
   participant: email:riker@enterprise.starfleet
-  subject: email:picard@enterprise.starfleet
   subject: email:riker@enterprise.starfleet
 0b758153-507b-843e-8983-69b6e61d4284  Google Chat Message
   from: email:riker@enterprise.starfleet
@@ -89,10 +88,9 @@ expression: source.render()
   about: email:data@enterprise.starfleet
   about: google:id/110000000000000001704
 00000000-0000-843c-9287-1bd388089c4f  Google Chat
-  title: Deleted User, Jean-Luc Picard
+  title: Deleted User
   participant: email:picard@enterprise.starfleet
   participant: google:id/110000000000000001707
-  subject: email:picard@enterprise.starfleet
   subject: google:id/110000000000000001707
 0b758679-ac7b-81c4-a3f3-3eb8424ffc00  Google Chat Message
   from: google:id/110000000000000001707
@@ -106,13 +104,12 @@ expression: source.render()
   about: email:laforge@enterprise.starfleet
   about: google:id/110000000000000001705
 00000000-0000-89a0-ae1c-b8cb35351b3d  Google Chat
-  title: Beverly Crusher, Deanna Troi, Guinan, Jean-Luc Picard
+  title: Beverly Crusher, Deanna Troi, Guinan
   participant: email:crusher@enterprise.starfleet
   participant: email:picard@enterprise.starfleet
   participant: email:troi@enterprise.starfleet
   participant: google:id/110000000000000001708
   subject: email:crusher@enterprise.starfleet
-  subject: email:picard@enterprise.starfleet
   subject: email:troi@enterprise.starfleet
   subject: google:id/110000000000000001708
 0b757d76-8b7b-812e-be0a-654bcbdec0be  Google Chat Message
@@ -128,6 +125,13 @@ expression: source.render()
 0b757d81-87fb-895c-b004-e252f8a80ac3  Google Chat Message
   from: google:id/110000000000000001708
   author: Guinan
+00000000-0000-8c53-b2f7-f5f328f4b2e0  Google Chat
+  title: Data
+  participant: email:picard@enterprise.starfleet
+  subject: email:data@enterprise.starfleet
+0b758ba0-087b-8ec5-9a63-3c4688ada44c  Google Chat Message
+  from: email:picard@enterprise.starfleet
+  author: Jean-Luc Picard
 00000000-0000-8e4c-bc7d-1d509bde4808  Contact
   title: Deanna Troi
   about: Deanna Troi

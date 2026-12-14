@@ -179,6 +179,29 @@ async fn a_direct_message_with_a_deleted_account_keeps_its_messages() {
         .is_some());
 }
 
+/// A direct message the other person has not joined listed only the
+/// account, since Google lists an invited member only when asked, so it
+/// was named after the account alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_who_is_invited_and_has_not_joined_is_copied() {
+    let d = tempfile::tempdir().unwrap();
+    let store = d.path().join("store");
+    let mut w = World::before();
+    let mut data = member(RIKER_DM, DATA);
+    data["state"] = json!("INVITED");
+    w.value["members"][RIKER_DM]
+        .as_array_mut()
+        .unwrap()
+        .push(data);
+    run(&store, &w.tape(d.path(), "invited"), world::now()).await;
+    let id = format!("{RIKER_DM}/members/{}", DATA.trim_start_matches("users/"));
+    let data = payload(&store, "members", &id)
+        .await
+        .expect("the invited membership");
+    assert_eq!(data["state"], "INVITED");
+    assert_eq!(members_of(&store, RIKER_DM).await, 3);
+}
+
 /// Nothing new: the spaces are listed, and nothing else is asked.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_sync_with_nothing_new_only_lists() {

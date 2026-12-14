@@ -46,6 +46,18 @@
     "joinedDirectHumanUserCount": 0
    },
    "singleUserBotDm": false
+  },
+  {
+   "name": "spaces/AAAADataDM01",
+   "spaceType": "DIRECT_MESSAGE",
+   "type": "DM",
+   "spaceThreadingState": "UNTHREADED_MESSAGES",
+   "spaceHistoryState": "HISTORY_ON",
+   "lastActiveTime": "2369-04-06T08:00:00.123456Z",
+   "membershipCount": {
+    "joinedDirectHumanUserCount": 0
+   },
+   "singleUserBotDm": false
   }
  ],
  "members": {
@@ -203,6 +215,34 @@
      "type": "HUMAN",
      "displayName": "William Riker",
      "email": "riker@enterprise.starfleet",
+     "domainId": "enterprise"
+    },
+    "createTime": "2369-04-01T08:00:00.123456Z",
+    "role": "ROLE_MEMBER"
+   }
+  ],
+  "spaces/AAAADataDM01": [
+   {
+    "name": "spaces/AAAADataDM01/members/110000000000000001701",
+    "state": "JOINED",
+    "member": {
+     "name": "users/110000000000000001701",
+     "type": "HUMAN",
+     "displayName": "Jean-Luc Picard",
+     "email": "picard@enterprise.starfleet",
+     "domainId": "enterprise"
+    },
+    "createTime": "2369-04-01T08:00:00.123456Z",
+    "role": "ROLE_MEMBER"
+   },
+   {
+    "name": "spaces/AAAADataDM01/members/110000000000000001704",
+    "state": "INVITED",
+    "member": {
+     "name": "users/110000000000000001704",
+     "type": "HUMAN",
+     "displayName": "Data",
+     "email": "data@enterprise.starfleet",
      "domainId": "enterprise"
     },
     "createTime": "2369-04-01T08:00:00.123456Z",
@@ -623,14 +663,34 @@
      "type": "HUMAN"
     },
     "createTime": "2369-04-05T08:01:00.123456Z",
-    "text": "Make it a surprise, Lieutenant.",
-    "formattedText": "Make it a surprise, Lieutenant.\n",
-    "argumentText": "Make it a surprise, Lieutenant.",
+    "text": "Make it a surprise, Lieutenant! *Not* a drill.",
+    "formattedText": "Make it a surprise, Lieutenant\\! \\*Not\\* a drill.\n",
+    "argumentText": "Make it a surprise, Lieutenant! *Not* a drill.",
     "thread": {
      "name": "spaces/AAAAYarDM01/threads/t2"
     },
     "space": {
      "name": "spaces/AAAAYarDM01"
+    }
+   }
+  ],
+  "spaces/AAAADataDM01": [
+   {
+    "name": "spaces/AAAADataDM01/messages/m1.m1",
+    "sender": {
+     "name": "users/110000000000000001701",
+     "displayName": "Jean-Luc Picard",
+     "type": "HUMAN"
+    },
+    "createTime": "2369-04-06T08:00:00.123456Z",
+    "text": "Mr. Data, are you receiving?",
+    "formattedText": "Mr. Data, are you receiving?\n",
+    "argumentText": "Mr. Data, are you receiving?",
+    "thread": {
+     "name": "spaces/AAAADataDM01/threads/t1"
+    },
+    "space": {
+     "name": "spaces/AAAADataDM01"
     }
    }
   ]

@@ -55,7 +55,7 @@ run again.
 | Endpoint | Purpose |
 |---|---|
 | `/spaces` | every space, group chat and direct message the account is in |
-| `/spaces/{id}/members` | who is in a space, with their name and address |
+| `/spaces/{id}/members` | who is in a space, with their name and address, and who is invited and has not joined (`showInvited=true`: Google leaves them out unless asked) |
 | `/spaces/{id}/messages` | a page of a space's messages, newest first, `filter=createTime < "…"` |
 | `/spaces/{id}/messages/{id}` | one message, read again after its reactions changed |
 | `/spaces/{id}/spaceEvents` | what changed in a space between two times |
