@@ -50,6 +50,7 @@ use tokio::sync::Mutex;
 use crate::section::Section;
 use datalib_sql::{sql, sql_id, Sql};
 
+pub mod config_nodes;
 pub(crate) mod contact_records;
 mod descendants;
 mod nodes;
@@ -2833,14 +2834,15 @@ async fn load_source(
 
 /// Every document and every node in no document the index holds, read
 /// once a pass: the work grows with the whole index, not with what
-/// changed.
+/// changed. Not the rows made from the config (provider `?1`), which no
+/// render store holds ([`config_nodes`]).
 const INDEXED_DOCUMENTS: Sql = sql!(
     "etl.render.grid.list_documents_by_source",
     "SELECT source_id, uuid AS document_uuid FROM datalib_nodes INDEXED BY documents_by_source \
       WHERE is_document = 1 \
      UNION ALL SELECT n.source_id, n.uuid AS document_uuid \
       FROM datalib_nodes n INDEXED BY nodes_by_document \
-      WHERE n.document_uuid IS NULL"
+      WHERE n.document_uuid IS NULL AND n.provider <> ?1"
 );
 
 async fn load_document_uuids_by_source(
@@ -2848,6 +2850,7 @@ async fn load_document_uuids_by_source(
 ) -> Result<HashMap<String, HashSet<String>>> {
     let rows = INDEXED_DOCUMENTS
         .query()
+        .bind(Provider::Datalib.as_str())
         .fetch_all(pool)
         .await
         .context("load_document_uuids_by_source")?;
@@ -5112,6 +5115,9 @@ mod source_cursor_tests {
             .await
             .unwrap()
         };
+        // The workspace is at the source's top, which the index files
+        // under the source's data node.
+        let slack_data = datalib_uri::library::source_data_uuid("s");
         let row = |uuid: &str, name: &str, parent: Option<&str>| {
             (
                 uuid.to_string(),
@@ -5128,7 +5134,7 @@ mod source_cursor_tests {
             [
                 row("chan", "bridge", Some("ws")),
                 row("empty", "holodeck", Some("ws")),
-                row("ws", "Enterprise", None),
+                row("ws", "Enterprise", Some(&slack_data)),
             ]
         );
         assert_eq!(accounts().await, (4, 4), "each node is told of once");
@@ -5143,7 +5149,7 @@ mod source_cursor_tests {
             node_rows().await,
             [
                 row("chan", "bridge", Some("ws")),
-                row("ws", "Enterprise", None)
+                row("ws", "Enterprise", Some(&slack_data))
             ]
         );
         assert_eq!(accounts().await, (2, 2));

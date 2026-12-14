@@ -1,7 +1,10 @@
 """The fixture's search index: `:ingested_tng`'s rendered tree and grid
 index, with the `unified_grid_and_search_index` step run over them by the real
 `datalib-step`, as a sync runs it: the grid is already loaded, so the
-step's keyword pass over every source is what it writes.
+step's keyword pass over every source is what it writes. It is handed the
+library's groups and steps from `config_body.toml`, as the runner hands
+them to a step whose entry says `config_entries = true`, so the grid holds
+the rows a sync of the library would make of them.
 
 Writes the grid index with the search index's tables in it; then, as
 each source's `embed` cuts them (`search_prompts`), every document's
@@ -13,8 +16,8 @@ changes: this one's inputs carry wall-clock stamps and change on every
 run (tar_rendered.py).
 
 Usage: build_search_index.py <datalib-step> <search_prompts> <model.gguf>
-       <rendered.tar> <backend_index.sqlite> <out grid> <out prompts>
-       <out chunks>
+       <rendered.tar> <backend_index.sqlite> <config_body.toml> <out grid>
+       <out prompts> <out chunks>
 """
 
 import os
@@ -25,6 +28,12 @@ import sys
 import tempfile
 from pathlib import Path
 
+# A py_binary's interpreter runs with safe-path on, which leaves this
+# script's own directory off `sys.path`.
+sys.path.insert(0, str(Path(__file__).parent))
+
+from library_builder import config_entries
+
 
 def main() -> int:
     (
@@ -33,6 +42,7 @@ def main() -> int:
         model,
         rendered_tar,
         grid,
+        config_body,
         out_grid,
         out_prompts,
         out_chunks,
@@ -62,6 +72,7 @@ def main() -> int:
             "DATALIB_DAG_STEP": "unified_grid_and_search_index/unified_grid_and_search_index",
             "DATALIB_DAG_INPUTS": "\n".join(f"{g}/render_markdown" for g in groups),
             "DATALIB_MODELS_NO_FETCH": "1",
+            "DATALIB_DAG_CONFIG_ENTRIES": config_entries(Path(config_body).read_text()),
         }
         subprocess.run(
             [step, "run", "unified_grid_and_search_index"], env=env, check=True

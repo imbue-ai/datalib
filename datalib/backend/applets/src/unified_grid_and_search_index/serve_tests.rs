@@ -590,6 +590,7 @@ inputs = ["tng_email/ingest"]
 [[steps]]
 id = "unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
+config_entries = true
 
 [[steps]]
 id = "slack-diff/render_markdown"
@@ -1649,8 +1650,11 @@ fn a_drive_opens_onto_its_folders() {
         assert_eq!(status, 200, "{body}");
         body["rows"].as_array().unwrap().clone()
     };
-    let tops: Vec<(String, String)> = sql("SELECT kind, name FROM datalib_nodes \
-         WHERE source_id = 'google-drive' AND is_place AND parent_uuid IS NULL ORDER BY name")
+    let tops: Vec<(String, String)> = sql(&format!(
+        "SELECT kind, name FROM datalib_nodes \
+         WHERE source_id = 'google-drive' AND is_place AND parent_uuid = '{}' ORDER BY name",
+        datalib_uri::library::source_data_uuid("google-drive")
+    ))
     .iter()
     .map(|r| (r[0].as_str().unwrap().into(), r[1].as_str().unwrap().into()))
     .collect();

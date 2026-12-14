@@ -30,6 +30,7 @@ rust_library(
         "//datalib/backend/search_index:datalib_search_index",
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/step_problems:datalib_step_problems",
+        "//datalib/backend/step_protocol:datalib_step_protocol",
         "//datalib/backend/store_meta:datalib_store_meta",
         "//datalib/backend/time:datalib_time",
         "//datalib/backend/uri:datalib_uri",

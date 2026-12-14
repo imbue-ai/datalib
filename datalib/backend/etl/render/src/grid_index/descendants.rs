@@ -399,22 +399,6 @@ async fn note_walked(conn: &mut SqliteConnection) -> Result<()> {
 /// the document carries. `UNION` keeps a pair reached two ways once, and
 /// so ends a walk that comes back on itself.
 async fn walk_up(conn: &mut SqliteConnection) -> Result<()> {
-    let sources: Vec<String> = sql!(
-        "etl.render.descendants.sources_walked",
-        "SELECT DISTINCT n.source_id FROM datalib_nodes n \
-         INDEXED BY sqlite_autoindex_datalib_nodes_1 \
-          WHERE n.uuid IN (SELECT uuid FROM temp.descendants_from) AND n.source_id IS NOT NULL"
-    )
-    .query_scalar()
-    .fetch_all(&mut *conn)
-    .await?;
-    let tops: Vec<(String, String)> = sources
-        .into_iter()
-        .map(|s| {
-            let top = datalib_uri::library::source_data_uuid(&s);
-            (s, top)
-        })
-        .collect();
     sql!(
         "etl.render.descendants.walk_up",
         "INSERT OR IGNORE INTO temp.descendants_fresh (node_uuid, ancestor_uuid) \
@@ -429,15 +413,9 @@ async fn walk_up(conn: &mut SqliteConnection) -> Result<()> {
            UNION SELECT up.node_uuid, f.under_uuid FROM up \
              JOIN node_filings f ON f.document_uuid = up.ancestor_uuid \
               AND f.node_uuid = up.ancestor_uuid) \
-         SELECT node_uuid, ancestor_uuid FROM up \
-         UNION SELECT n.uuid, top.value ->> 1 \
-           FROM datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 \
-           JOIN json_each(?) top ON top.value ->> 0 = n.source_id \
-          WHERE n.uuid IN (SELECT uuid FROM temp.descendants_from) \
-            AND (n.document_uuid IS NULL OR n.document_uuid = n.uuid)"
+         SELECT node_uuid, ancestor_uuid FROM up"
     )
     .query()
-    .bind(serde_json::to_string(&tops)?)
     .execute(&mut *conn)
     .await?;
     Ok(())

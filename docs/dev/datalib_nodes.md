@@ -461,6 +461,34 @@ a node that turns from one into the other is never held twice.
 A Notion page this source does not mirror, above one it does, is still
 a document: its text says its content is not here.
 
+**Above a source, the index adds the config.** A renderer knows nothing
+above its source, so a row at a source's top has no parent, and one
+with no place above it no `place_uuid`, in its render store; the grid
+index fills both with the source's data node
+(`datalib_uri::library::source_data_uuid`) as it copies the row. The
+index step, whose entry says `config_entries = true`, also writes a row
+for each area of the Library that holds the config, each group, each
+step and each source's data, with the `Datalib` provider and the
+`source_label` "Datalib", since that is where each of them opens
+(`etl/render/src/grid_index/config_nodes.rs`). A group's rows carry its
+id as `source_id`, so `source:<id>` finds them beside the source's own. A run handed no config
+(`DATALIB_DAG_CONFIG_ENTRIES` unset) leaves those rows as they are.
+
+| row | kind | under |
+|---|---|---|
+| *Data*, *Manage* | `Area` | nothing |
+| *Sources*, *Comparisons*, *Indexes* | `Area` | *Manage* |
+| a group that is a source | `Source` | *Manage › Sources* |
+| a comparison | `Comparison` | *Manage › Comparisons* |
+| an index | `Index` | *Manage › Indexes* |
+| a step | `Step` | its group |
+| a source's data | `Source Data` | *Data*; a comparison's, its group |
+
+So `under:` from any of them keeps everything below it. The Library
+still draws these levels from the config, and Manage reads the config
+itself; a node's path in the Library walks up its rows only as far as
+its source's data (`places::ANCESTORS_SQL`).
+
 What a source emits is its own to say, and the choice follows what a
 person sees upstream. Email lists every account and mailbox, an empty
 one too, as a mail client does, and Lightroom every folder, keyword,
@@ -482,14 +510,15 @@ order ([the route](../user/applets.md#places)), off `nodes_that_are_places`,
 a partial index over the rows with `is_place = 1`, which only the grid
 index has (`data_nodes::TREE_INDEXES`). The keys that keep the rows
 under a node (`channel:`, `subject:`, `under:`) take any node: a
-channel, a thread, a Google Doc's comment, and a source's top node, the
-one the Library names a source's data by, which has no row. They read
+channel, a thread, a Google Doc's comment, and a source's data, the
+node the Library names a source by. They read
 `node_descendants` (`data_nodes::DESCENDANTS_DDL`), which the grid index
 alone has: each node beside every row not inside a document (a
 document's own row, or a node in no document) under it at any depth,
 and itself. A row is under its parent and every node above that,
 every node it is filed under (`node_filings`, below) and every node
-above those, and its source's top node. So a folder of albums is above
+above those. A source's top rows have its data as their parent (above),
+so every row of a source is under its data. So a folder of albums is above
 the albums' photos, and a thread under its account and filed under
 three labels is under all four. A row answers when it is in that range or its document is; from
 a row inside a document, named or filed under the node, the key goes

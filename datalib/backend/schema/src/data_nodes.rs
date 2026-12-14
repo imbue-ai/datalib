@@ -40,9 +40,9 @@ pub const UNDER_INDEXES: &[&str] = &[
 
 /// Each node beside every row not inside a document that is under it, at
 /// any depth, itself included: a row is under its parent and its parent's
-/// parent, what it is filed under and what is above that, and its
-/// source's top node, the one the Library names a source's data by
-/// (`datalib_uri::library::source_data_uuid`), which has no row. A thread
+/// parent, and what it is filed under and what is above that. A source's
+/// top rows have its data (`datalib_uri::library::source_data_uuid`) as
+/// their parent in the index, so every node of a source is under it. A thread
 /// under its account and filed under three labels is under each of them.
 /// `under:` reads what is under a node as one range of it. In the grid index alone; its writer keeps it
 /// as it writes rows (`etl/render/src/grid_index/descendants.rs`).

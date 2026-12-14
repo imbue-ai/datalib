@@ -60,7 +60,7 @@ pub trait IndexRepo: Send + Sync {
     /// ([`crate::places`]). Empty for a root with no index yet.
     async fn places(
         &self,
-        parent: &crate::places::Parent,
+        parent: &str,
         after: &crate::places::Key,
         limit: usize,
     ) -> Result<crate::places::PlacesPage, RepoError>;
@@ -73,8 +73,8 @@ pub trait IndexRepo: Send + Sync {
         nodes: &[String],
     ) -> Result<Vec<crate::source_said::SourceSaid>, RepoError>;
 
-    /// The sources that hold places at their top, by id.
-    async fn sources_with_places(&self) -> Result<Vec<String>, RepoError>;
+    /// Which of `nodes` have a place directly under them.
+    async fn holding_places(&self, nodes: &[String]) -> Result<Vec<String>, RepoError>;
 
     /// How many rows are below each of `nodes` ([`crate::places::ITEMS_BELOW_SQL`]),
     /// keyed by uuid; a node the index holds nothing below is absent.

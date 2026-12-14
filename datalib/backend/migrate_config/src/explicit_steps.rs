@@ -1072,7 +1072,8 @@ at_most_every_secs = 2.5
     fn a_rewritten_config_is_current() {
         let out = after();
         assert!(!is_retired(&out).unwrap());
-        let current = crate::step_network::rewrite(&out).unwrap();
+        let current =
+            crate::config_entries::rewrite(&crate::step_network::rewrite(&out).unwrap()).unwrap();
         let err = crate::detect(&current).unwrap_err().to_string();
         assert!(err.contains("already"), "{err}");
         // An earlier rewrite sees this config first: some of its steps

@@ -316,6 +316,7 @@ name = "Grid and Search Index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "'${STEP_BIN}' run unified_grid_and_search_index"
+config_entries = true
 inputs = [${sources.map((s) => `"${renderOf(s)}"`).join(", ")}]
 reads = "pinned"
 locks = ["index"]

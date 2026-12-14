@@ -45,6 +45,7 @@ id = "unified_grid_and_search_index"       # no type: it mirrors nothing
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
+config_entries = true
 network = "any"
 # every source's render
 inputs = ["*/render_markdown"]
@@ -991,6 +992,12 @@ the next would put the first back:
 20. Each applet's network (`upgrade_applet_network`,
     `applet_network.rs`): the same, for every applet that does not
     write `network`.
+21. The config's entries (`upgrade_config_entries`,
+    `config_entries.rs`): a step running `datalib-step run
+    unified_grid_and_search_index` that does not write `config_entries`
+    gets `config_entries = true` after its `command`, so the index gives
+    each group and step a row ([`step_protocol.md`](step_protocol.md)
+    § "What your command receives").
 
 `datalib-migrate-config` is Datalib's own migration tool, and it may
 know `datalib-step`: most of its rewrites are about `datalib-step`'s

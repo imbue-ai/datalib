@@ -1,6 +1,6 @@
 # A problem is a node
 
-*Proposal (2026-12-10); steps 1 and 2 of §"Order of work" built, the
+*Proposal (2026-12-10); steps 1 to 3 of §"Order of work" built, the
 rest not. Decided 2026-12-14: everything is a `datalib_node`, the
 config's groups and steps included, indexed and kept current in the
 grid index (§"The config's entries are rows"); Manage keeps reading the
@@ -314,7 +314,10 @@ changes.
 3. **The config's entries are rows of the index**
    (§"The config's entries are rows"): the `config_entries` key and its
    variable in the runner, the rows, the top rows filed under their
-   source's data, and the config upgrade.
+   source's data, and the config upgrade. Built as
+   `grid_index::config_nodes` and `nodes::under_its_source`, with the
+   `Datalib` provider; the Library reads a source's top as the level
+   under its data node, and a top row's place is its source's data.
 4. **A problem's own table, and a key over it** (§"A problem's own
    table"): `problem_nodes` in the render store and the grid index, and
    the column key that joins a kind's table, `severity:` first.

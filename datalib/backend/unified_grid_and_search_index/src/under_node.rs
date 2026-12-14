@@ -5,9 +5,10 @@
 //! (`datalib_schema::kinds::NodeKey`). Every row is a node, so
 //! `under:` takes the uuid of any row; the rows under a node are
 //! the node itself, the nodes below it and every row of a document among
-//! them ([`rows_under`]). A source's top node, the one the Library names
-//! its data by, has no row but is above every node of the source, so
-//! `under:` takes its uuid too.
+//! them ([`rows_under`]). The index gives a source's top rows its data,
+//! the node the Library names a source by, as their parent, so `under:`
+//! its uuid keeps every row of the source, whether or not the index holds
+//! a row for it.
 
 use datalib_schema::data_nodes::NOT_INSIDE_A_DOCUMENT;
 use datalib_schema::kinds::NodeKey;

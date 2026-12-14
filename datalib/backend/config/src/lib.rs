@@ -484,6 +484,9 @@ pub struct StepEntry {
     pub start: Option<StartWhen>,
     /// What it may reach over the network. Left out, anything.
     pub network: Network,
+    /// Whether it is handed the config's groups and steps, in
+    /// `DATALIB_DAG_CONFIG_ENTRIES`, and runs again when they change.
+    pub config_entries: bool,
 }
 
 /// A `[[steps]]` table exactly as a person writes it. `group` and
@@ -517,6 +520,8 @@ struct StepTable {
     start: Option<StartWhen>,
     #[serde(default)]
     network: Network,
+    #[serde(default)]
+    config_entries: bool,
 }
 
 impl TryFrom<StepTable> for StepEntry {
@@ -550,6 +555,7 @@ impl TryFrom<StepTable> for StepEntry {
             reads: t.reads,
             start: t.start,
             network: t.network,
+            config_entries: t.config_entries,
         })
     }
 }

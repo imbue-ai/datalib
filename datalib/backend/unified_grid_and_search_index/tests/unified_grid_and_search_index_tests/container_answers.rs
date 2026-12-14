@@ -11,9 +11,10 @@ use std::sync::Arc;
 
 use datalib_store_dump::open_readonly;
 use datalib_unified_grid_and_search_index::dolt_repo::DoltRepo;
-use datalib_unified_grid_and_search_index::places::{Key, Parent};
+use datalib_unified_grid_and_search_index::places::Key;
 use datalib_unified_grid_and_search_index::query::parse_query;
 use datalib_unified_grid_and_search_index::repo::IndexRepo;
+use datalib_uri::library::source_data_uuid;
 use sqlx::Row;
 
 use crate::dolt_backend_integration::unique_db_path;
@@ -86,8 +87,8 @@ async fn answers(index: &Path, prefix: &str) {
         let mut levels = vec![format!("source:{source}")];
         while let Some(parent) = levels.pop() {
             let of = match parent.strip_prefix("source:") {
-                Some(id) => Parent::SourceTop(id.to_string()),
-                None => Parent::Node(parent.clone()),
+                Some(id) => source_data_uuid(id),
+                None => parent.clone(),
             };
             let page = repo
                 .places(&of, &Key::default(), 10_000)
@@ -283,7 +284,8 @@ async fn lightroom_filed_documents_are_under_every_place_above() {
 /// the TNG library that holds anything, and each source's top node (the
 /// one the Library names a source's data by), `under:<place> <filter>`
 /// is the rows a walk down the tree reaches that `<filter>` alone keeps,
-/// and a source's top keeps what `source:` does. `under:` is read off
+/// and a source's top keeps what `source:` does, the config's own rows
+/// aside. `under:` is read off
 /// `node_descendants`, which the index's writer keeps; the walk here reads
 /// only the rows and filings.
 #[tokio::test(flavor = "multi_thread")]
@@ -352,7 +354,8 @@ async fn under_a_place_keeps_what_the_tree_puts_there_whatever_else_is_asked() {
     .await
     .expect("list the places that hold anything");
     let sources: Vec<String> = test_sql!(
-        "SELECT DISTINCT source_id FROM datalib_nodes WHERE source_id IS NOT NULL ORDER BY 1"
+        "SELECT DISTINCT source_id FROM datalib_nodes \
+          WHERE source_id IS NOT NULL AND provider <> 'datalib' ORDER BY 1"
     )
     .query_scalar()
     .fetch_all(&pool)
@@ -392,16 +395,34 @@ async fn under_a_place_keeps_what_the_tree_puts_there_whatever_else_is_asked() {
             check(q, want, got);
         }
     }
+    // A group's own rows, its Source and Steps, carry its id but sit in
+    // *Manage*, not under its data.
+    let config_rows: Vec<String> =
+        test_sql!("SELECT uuid FROM datalib_nodes WHERE provider = 'datalib'")
+            .query_scalar()
+            .fetch_all(&pool)
+            .await
+            .expect("list the config's rows");
+    assert!(
+        !config_rows.is_empty(),
+        "the library is indexed with its config"
+    );
+    let of_the_source = |uuids: Vec<String>| -> Vec<String> {
+        uuids
+            .into_iter()
+            .filter(|u| !config_rows.contains(u))
+            .collect()
+    };
     for source in &sources {
         let top = datalib_uri::library::source_data_uuid(source);
         for filter in &filters {
             let q = format!("under:{top} {filter}");
-            let want = found(format!("source:{source} {filter}")).await;
+            let want = of_the_source(found(format!("source:{source} {filter}")).await);
             assert!(
                 !want.is_empty() || !filter.is_empty(),
                 "source:{source} keeps a row"
             );
-            let got = found(q.clone()).await;
+            let got = of_the_source(found(q.clone()).await);
             check(q, want, got);
         }
     }
@@ -410,9 +431,9 @@ async fn under_a_place_keeps_what_the_tree_puts_there_whatever_else_is_asked() {
 }
 
 /// The Library's count beside every node of the TNG library, a source's
-/// top included, is how many rows are below it: what a walk down the tree
-/// reaches, less the node itself, and for a source's top every row of the
-/// source. The counts are read off `node_counts`, which the index's writer
+/// data included, is how many rows are below it: what a walk down the tree
+/// reaches, less the node itself, and for a source's data every row of the
+/// source but the config's own. The counts are read off `node_counts`, which the index's writer
 /// keeps; the walk reads only the rows and filings.
 #[tokio::test(flavor = "multi_thread")]
 async fn each_nodes_count_is_the_rows_below_it() {
@@ -428,7 +449,8 @@ async fn each_nodes_count_is_the_rows_below_it() {
     .await
     .expect("list the nodes outside documents");
     let sources: Vec<String> = test_sql!(
-        "SELECT DISTINCT source_id FROM datalib_nodes WHERE source_id IS NOT NULL ORDER BY 1"
+        "SELECT DISTINCT source_id FROM datalib_nodes \
+          WHERE source_id IS NOT NULL AND provider <> 'datalib' ORDER BY 1"
     )
     .query_scalar()
     .fetch_all(&pool)
@@ -451,13 +473,21 @@ async fn each_nodes_count_is_the_rows_below_it() {
         want.push((node.clone(), below));
     }
     for source in &sources {
-        let rows: i64 = test_sql!("SELECT count(*) FROM datalib_nodes WHERE source_id = ?")
-            .query_scalar()
-            .bind(source)
-            .fetch_one(&pool)
-            .await
-            .expect("count the source's rows");
-        want.push((datalib_uri::library::source_data_uuid(source), rows));
+        let rows: i64 = test_sql!(
+            "SELECT count(*) FROM datalib_nodes WHERE source_id = ? AND provider <> 'datalib'"
+        )
+        .query_scalar()
+        .bind(source)
+        .fetch_one(&pool)
+        .await
+        .expect("count the source's rows");
+        let top = datalib_uri::library::source_data_uuid(source);
+        let walked = want.iter().find(|(u, _)| *u == top).map(|(_, n)| *n);
+        assert_eq!(
+            walked,
+            Some(rows),
+            "every row of {source} is below its data"
+        );
     }
     assert!(
         want.iter().any(|(_, n)| *n > 100) && sources.len() > 5,

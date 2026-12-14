@@ -2,8 +2,16 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
+00000000-0000-809d-87b3-510221b449a7  Source Data
+  title: google-chat
+00000000-0000-8acd-9808-83bf274d45ec  Step
+  title: google-chat/render_markdown
 00000000-0000-8c64-b269-1581b42d2139  People
   title: People
+00000000-0000-8dee-b3ae-536c089be008  Step
+  title: google-chat/ingest
+00000000-0000-8e86-b179-0f6fde955c85  Source
+  title: google-chat
 00000000-0000-804a-aace-e4cd87b313aa  Contact
   title: Deleted User
   about: Deleted User

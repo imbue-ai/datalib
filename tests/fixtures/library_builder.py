@@ -18,6 +18,7 @@ import stat
 import subprocess
 import tarfile
 import tempfile
+import tomllib
 import zipfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -221,12 +222,15 @@ def config_texts(
     groups = [s.id for s in sources] + [e.id for e in extra_groups]
     has_series = any(s.type in TIME_SERIES_TYPES for s in sources)
     grid_list = '"*/render_markdown"'
-    grid_step = step(
-        "unified_grid_and_search_index",
-        "unified_grid_and_search_index",
-        run("unified_grid_and_search_index"),
-        "pinned",
-        "index",
+    grid_step = (
+        step(
+            "unified_grid_and_search_index",
+            "unified_grid_and_search_index",
+            run("unified_grid_and_search_index"),
+            "pinned",
+            "index",
+        )
+        + "\nconfig_entries = true"
     )
     blocks.append(
         f"""[[groups]]
@@ -340,6 +344,18 @@ def step_bindir(workspace: Path, step_bin: Path) -> Path:
 
 
 # ── Curated stores ──────────────────────────────────────────────────
+
+
+def config_entries(config_text: str) -> str:
+    """`DATALIB_DAG_CONFIG_ENTRIES` for a config: what the runner hands a
+    step whose entry says `config_entries = true`, its groups and steps."""
+    config = tomllib.loads(config_text)
+    groups = [
+        {"id": g["id"], "name": g.get("name"), "type": g.get("type")}
+        for g in config.get("groups", [])
+    ]
+    steps = [s["id"] for s in config.get("steps", [])]
+    return json.dumps({"groups": groups, "steps": steps})
 
 
 def curated_applets(applet_bin: str) -> str:

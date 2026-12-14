@@ -2,8 +2,16 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
+00000000-0000-83c5-8560-ea8cdea343f6  Source Data
+  title: claude-code
 00000000-0000-8786-8f6c-275d45dd8d49  Claude Code Project
   title: enterprise
+00000000-0000-879d-9ac6-10a666d4c74b  Step
+  title: claude-code/ingest
+00000000-0000-8b3e-acc0-c07d072f904a  Source
+  title: claude-code
+00000000-0000-8b80-9821-ef8a8b26a479  Step
+  title: claude-code/render_markdown
 00000000-0000-83df-8efb-7b99abfef902  Claude Code Session
   title: Scan the emitter logs since stardate 41153.7 for phase… — subagent of Deflector dish drift
   participant: Claude Code
