@@ -51,7 +51,8 @@ import { problemLabel, severityWord, shownProblems } from "./problems";
 import { ensureFrontend } from "./frontendRegistry";
 import { compileCardSource } from "./cardSource";
 import { photoViewSource } from "./photos";
-import { parsePhoto } from "@/uri";
+import { parsePhoto, writeNode } from "@/uri";
+import { useNodeTitle } from "./nodeChip";
 import { PHOTOS_APP, setApplet } from "@/config/builtinApplets";
 import {
   TOPIC_CONFIG_WRITTEN,
@@ -511,9 +512,9 @@ async function onDocAction(id: DocumentAction) {
     case "copy-id":
       return copy(doc.document_uuid);
     case "copy-name":
-      return copy(documentTitle(doc));
+      return copy(docTitle.value);
     case "copy-both":
-      return copy(documentCopyText(doc));
+      return copy(documentCopyText(doc, docTitle.value));
     case "copy-markdown":
       return copy(await fetchDocumentBody(doc.document_uuid), "the Markdown");
   }
@@ -780,11 +781,18 @@ async function addPhotosApplet() {
   }
 }
 
+// What the document is called, as its chip is wherever it is drawn: a
+// conversation named after its people by what each is called now.
+const { title: docTitle, named: titlePeople } = useNodeTitle(
+  () => (chat.value ? writeNode(chat.value.document_uuid) : null),
+  () => (chat.value ? documentTitle(chat.value) : ""),
+);
+
 // Chrome title: generic while nothing is loaded (the uuid means
 // nothing to a human), the document's own name once the fetch lands.
 watch(
-  () => chat.value?.name,
-  (name) => props.ctx.setTitle(name || "Document"),
+  () => (chat.value ? docTitle.value : null),
+  (title) => props.ctx.setTitle(title || "Document"),
   { immediate: true },
 );
 </script>
@@ -796,7 +804,13 @@ watch(
     :data-document-uuid="chat?.document_uuid ?? null"
     @contextmenu="onPaneContextMenu"
   >
-    <DocTitleBar v-if="chat" :doc="chat" :reveal-label="revealLabel" @act="onDocAction" />
+    <DocTitleBar
+      v-if="chat"
+      :doc="chat"
+      :title="docTitle"
+      :reveal-label="revealLabel"
+      @act="onDocAction"
+    />
     <div class="doc-scroll">
       <p v-if="!documentUuid" class="empty">Select a row to preview the conversation.</p>
       <p v-else-if="loading && !chat" class="empty">loading…</p>
@@ -973,7 +987,8 @@ watch(
           <ChatBody
             :pieces="chat.pieces"
             :document-uuid="chat.document_uuid"
-            :doc-title="chat.name"
+            :doc-title="docTitle"
+            :title-people="titlePeople"
             :selected-section-uuid="jumpTo ?? sectionUuid"
             :outgoing-edges="chat.outgoing_edges"
             :hover-anchor-uuid="hoverAnchor"

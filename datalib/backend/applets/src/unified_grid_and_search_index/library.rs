@@ -5,7 +5,10 @@
 //! - `GET /library/node?node=`: the node itself, as its parent's level
 //!   lists it;
 //! - `GET /library/path?node=`: where it lives, its canonical path, the
-//!   names to open from the top down to it.
+//!   names to open from the top down to it;
+//! - `POST /library/nodes` `{"names": […]}`: each node itself, as
+//!   `/library/node` answers it, keyed by the name it was asked by; what a
+//!   chip naming a node is drawn from (`docs/dev/chips.md` § "A node").
 //!
 //! A node is one of:
 //! - an area Datalib makes (`datalib_uri::library::Area`): *Data*,
@@ -176,6 +179,14 @@ pub struct Child {
     /// most active first: its chip is titled by what each is called now.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub people: Vec<NamedPerson>,
+    /// Who wrote it, by handle: a message's sender, whose face leads its
+    /// chip.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    /// A node of a source's tree, which the index holds: its card is the
+    /// search held to it, or its document.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub indexed: bool,
 }
 
 /// Someone a node is named after: their handle, which the page asks the
@@ -624,10 +635,60 @@ pub async fn node_handler(
 ) -> Result<Json<NodeResponse>, Refusal> {
     let config = Sources::read(&s.root);
     let node = node_of(p.node.as_deref())?.of(&config);
-    match self_of(&s, &config, node).await.map_err(failed)? {
+    match self_of(&s, &config, node, Below::Counted)
+        .await
+        .map_err(failed)?
+    {
         Some(node) => Ok(Json(NodeResponse { node })),
         None => Err(not_here(p.node)),
     }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NodesRequest {
+    names: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct NodesResponse {
+    nodes: HashMap<String, Child>,
+}
+
+/// The most names one `POST /library/nodes` asks about: more than a page
+/// of chips draws at once.
+const MOST_NAMES: usize = 500;
+
+/// `POST /library/nodes`: each of `names` as `/library/node` answers it,
+/// keyed by the name as it was asked; a name of no node this library has
+/// is absent. What lies below each is not read: a chip does not open, so
+/// `has_children` is only what the node's own row says.
+pub async fn nodes_handler(
+    State(s): State<Index>,
+    Json(req): Json<NodesRequest>,
+) -> Result<Json<NodesResponse>, Refusal> {
+    if req.names.len() > MOST_NAMES {
+        return Err(refuse(
+            StatusCode::BAD_REQUEST,
+            format!(
+                "asked about {} names; ask about at most {MOST_NAMES} at once",
+                req.names.len()
+            ),
+        ));
+    }
+    let config = Sources::read(&s.root);
+    let mut nodes = HashMap::new();
+    for spelled in req.names {
+        let Some(node) = Node::parse(Some(&spelled)) else {
+            continue;
+        };
+        let read = self_of(&s, &config, node.of(&config), Below::Unread)
+            .await
+            .map_err(failed)?;
+        if let Some(child) = read {
+            nodes.insert(spelled, child);
+        }
+    }
+    Ok(Json(NodesResponse { nodes }))
 }
 
 /// Where a node lives: the names to open from the top down to it, and,
@@ -690,14 +751,30 @@ async fn kept(s: &Index, uuid: &str) -> anyhow::Result<Option<Kept>> {
         .map(|l| Kept::Label(l, all)))
 }
 
+/// Whether [`self_of`] reads what lies below a node to say whether it
+/// opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Below {
+    Counted,
+    Unread,
+}
+
 /// `node` as the level holding it lists it, or `None` when the library
 /// does not have it.
-async fn self_of(s: &Index, config: &Sources, node: Node) -> anyhow::Result<Option<Child>> {
-    let opens = !level_of(s, config, node.clone(), true).await?.is_empty();
+async fn self_of(
+    s: &Index,
+    config: &Sources,
+    node: Node,
+    below: Below,
+) -> anyhow::Result<Option<Child>> {
+    let opens = match below {
+        Below::Counted => Some(!level_of(s, config, node.clone(), true).await?.is_empty()),
+        Below::Unread => None,
+    };
     let running: HashSet<&str> = config.applet_ids().collect();
     let only = |level: Vec<Child>| {
         level.into_iter().next().map(|c| Child {
-            has_children: opens,
+            has_children: opens.unwrap_or(c.has_children),
             ..c
         })
     };
@@ -707,7 +784,7 @@ async fn self_of(s: &Index, config: &Sources, node: Node) -> anyhow::Result<Opti
     }
     Ok(match node {
         Node::Top => None,
-        Node::Area(area) => Some(area_child(area, opens)),
+        Node::Area(area) => Some(area_child(area, opens.unwrap_or(true))),
         Node::Group(id) => only(groups(&group_entries(
             config,
             [id.as_str()].into_iter(),
@@ -743,10 +820,13 @@ async fn self_of(s: &Index, config: &Sources, node: Node) -> anyhow::Result<Opti
             Some(Kept::Indexed(n)) => Some(Child {
                 name: node_name(&n.uuid),
                 label: n.label(),
+                mark: config.identity(&n.source_id).icon,
+                has_children: opens.unwrap_or(n.places_below),
+                people: named_people(&n.named_after),
+                author: n.author_handle.clone(),
+                indexed: true,
                 kind: Some(n.kind),
                 doc: n.document_uuid,
-                has_children: opens,
-                people: named_people(&n.named_after),
                 ..Default::default()
             }),
         },

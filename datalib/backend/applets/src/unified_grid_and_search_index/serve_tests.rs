@@ -1244,6 +1244,116 @@ type = "email"
     child.kill().ok();
 }
 
+/// `POST /library/nodes` answers each name as `/library/node` does, keyed
+/// by the name asked, but for whether it opens, which it does not read: a
+/// message with its author and its document, a conversation with the
+/// people it is named after, a group of the config. A name of nothing
+/// here is absent, and so is a handle, which lives nowhere.
+#[test]
+fn nodes_are_answered_by_name_as_the_tree_answers_one() {
+    use sqlx::{ConnectOptions, Connection};
+    let root = tempfile::tempdir().unwrap();
+    datalib_search_fixture::copy_grid_index(root.path());
+    std::fs::write(
+        root.path().join("config.toml"),
+        "[[groups]]\nid = \"google-takeout\"\ntype = \"google_takeout\"\n\n\
+         [[groups]]\nid = \"chatgpt-api\"\ntype = \"chatgpt\"\n",
+    )
+    .unwrap();
+    let (message, author, document, conversation): (String, String, String, String) =
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let mut grid = sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(datalib_runtime::layout::grid_index_db(root.path()))
+                .read_only(true)
+                .connect()
+                .await
+                .unwrap();
+            let (message, author, document): (String, String, String) = datalib_sql::test_sql!(
+                "SELECT uuid, author_handle, document_uuid FROM datalib_nodes \
+                 WHERE source_id = 'chatgpt-api' AND author_handle IS NOT NULL \
+                 AND is_document = 0 ORDER BY uuid LIMIT 1"
+            )
+            .query_as()
+            .fetch_one(&mut grid)
+            .await
+            .unwrap();
+            let (conversation,): (String,) = datalib_sql::test_sql!(
+                "SELECT g.uuid FROM datalib_nodes g \
+                 JOIN row_people p ON p.row_id = g.rowid \
+                 WHERE g.source_id = 'google-takeout' AND g.is_document = 1 \
+                 AND p.role = 'subject' ORDER BY g.uuid LIMIT 1"
+            )
+            .query_as()
+            .fetch_one(&mut grid)
+            .await
+            .unwrap();
+            grid.close().await.unwrap();
+            (message, author, document, conversation)
+        });
+    let socket = Socket::new();
+    let mut child = applet(&socket)
+        .env(super::DATA_ROOT_ENV, root.path())
+        .current_dir(root.path())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("start the applet");
+    wait_until_ready(&mut child);
+    let node = |uuid: &str| format!("datalib:node/{uuid}");
+    let nowhere = node("00000000-0000-8000-8000-00000000dead");
+    let handle = "mailto:picard@enterprise.org";
+    let asked = [
+        node(&message),
+        node(&conversation),
+        group("google-takeout"),
+        nowhere.clone(),
+        handle.to_string(),
+    ];
+    let (status, body) = post(
+        &socket,
+        "/library/nodes",
+        &serde_json::json!({ "names": asked }).to_string(),
+    );
+    assert_eq!(status, 200, "{body}");
+    let nodes = body["nodes"].as_object().expect("nodes by name");
+    let mut answered: Vec<&str> = nodes.keys().map(String::as_str).collect();
+    answered.sort();
+    let mut wanted = [node(&message), node(&conversation), group("google-takeout")];
+    wanted.sort();
+    assert_eq!(answered, wanted, "{body}");
+
+    let said = &nodes[&node(&message)];
+    assert_eq!(said["indexed"], true, "{said}");
+    assert_eq!(said["author"].as_str(), Some(author.as_str()), "{said}");
+    assert_eq!(said["doc"].as_str(), Some(document.as_str()), "{said}");
+    assert!(said["mark"].is_string(), "led by its source's mark: {said}");
+    let people = nodes[&node(&conversation)]["people"].as_array();
+    assert!(
+        people.is_some_and(|p| !p.is_empty()),
+        "a conversation named after its people carries them: {body}"
+    );
+    assert_eq!(nodes[&group("google-takeout")]["group"], "google-takeout");
+    assert!(nodes[&group("google-takeout")].get("indexed").is_none());
+
+    for name in [node(&message), node(&conversation), group("google-takeout")] {
+        let (status, one) = get(&socket, &format!("/library/node?node={name}"), Some(SECRET));
+        assert_eq!(status, 200, "{name}: {one}");
+        let mut one = one["node"].clone();
+        let mut batch = nodes[&name].clone();
+        one.as_object_mut().unwrap().remove("has_children");
+        batch.as_object_mut().unwrap().remove("has_children");
+        assert_eq!(batch, one, "{name}");
+    }
+
+    let too_many: Vec<String> = (0..501).map(|_| nowhere.clone()).collect();
+    let (status, body) = post(
+        &socket,
+        "/library/nodes",
+        &serde_json::json!({ "names": too_many }).to_string(),
+    );
+    assert_eq!(status, 400, "{body}");
+    child.kill().ok();
+}
+
 /// A node with no name is called by the first line of its text wherever
 /// it is shown: `/library/node` labels it as a level of the tree would
 /// (`places::label`), so a pin of it is titled by its text, not its kind.

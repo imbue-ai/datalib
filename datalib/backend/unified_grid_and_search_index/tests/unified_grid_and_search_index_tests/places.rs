@@ -416,6 +416,7 @@ async fn a_node_is_read_by_its_uuid() {
             name: Some("#bridge".into()),
             preview: Some(String::new()),
             document_uuid: None,
+            author_handle: None,
             places_below: false,
             named_after: Vec::new(),
         })

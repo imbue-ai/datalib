@@ -344,7 +344,7 @@ one row per scope of `ingested_files` that reads its input whole.
 ### `account`
 
 The account a source signs in as, in a store that has one: ChatGPT,
-Discord, GitHub, GitLab, Granola, Notion and Signal. One row; a run
+Discord, GitHub, GitLab, Google Chat, Granola, Notion and Signal. One row; a run
 signed in as another account replaces it. Each source's section says
 what its `id` and `payload` are. The `accounts` tables of `email`,
 `calendar` and `contacts` are something else: every mail or server
@@ -352,8 +352,8 @@ account the source reads, which can be several.
 
 | column | what it holds |
 |---|---|
-| `id` | upstream's id for the account |
-| `payload` | what upstream answered when asked who the account is (JSONB) |
+| `id` | upstream's id for the account; Google Chat's, the name latchkey gives it |
+| `payload` | what upstream answered when asked who the account is (JSONB); Google Chat's, that name |
 
 ## Gmail, Fastmail, Apple Mail and mbox (`email`)
 
@@ -4453,7 +4453,8 @@ changes from one answer to the next (below): `payload` is the space,
 membership, person or message JSON from `/v1/spaces`,
 `/v1/spaces/{id}/members`, `/v1/spaces/{id}/messages` and
 `/v1/spaces/{id}/messages/{id}`, or from a message event in
-`/v1/spaces/{id}/spaceEvents`.
+`/v1/spaces/{id}/spaceEvents`. The account is the name latchkey gives
+the account the sync signs in as.
 
 Every record is named by Google's *resource name*: `spaces/<id>`,
 `spaces/<id>/members/<id>`, `users/<id>`,
@@ -4466,13 +4467,15 @@ since 1970, padded to 20 digits, so they sort as times do.
 | you have | it is in the mirror as |
 |---|---|
 | a space, group chat or direct message | `spaces.id`, `members.space`, `messages.space` |
+| the account | `account.id`, `members.member.email` |
 | a person | `users.id`, `members.user`, a message's `$.sender.name` |
 | a membership | `members.id` |
 | a message's name | `messages.name`; the row's `id` is `<space>#<createTime in microseconds, padded to 20 digits>#<message id>` |
 | a file a person uploaded | `google_chat_attachments.name`, a message's `$.attachment[*].attachmentDataRef.resourceName` |
 
-**Me** is not named: Google Chat's API says nothing of who is signed
-in. In a direct message, `members` lists you and the other person.
+**Me** is `account.id`: the name latchkey gives the account you signed
+in as, which for a browser sign-in is your address. Your memberships
+are the `members` rows whose `$.member.email` it is.
 
 **Who wrote a message.** The payload keeps only the sender's `name` and
 `type`. Their name and address are on the space's `members` row; the
@@ -4499,7 +4502,8 @@ with that `thread.name` and no `threadReply`.
 
 **Set aside from the payload** (in `volatile_payload` on the table's
 `_bookkeeping` row): a space's `lastActiveTime` and `membershipCount`;
-a membership's `member.avatarUrl`; a person's fields beyond `name`,
+a membership's `member.avatarUrl`; a person's
+fields beyond `name`,
 `displayName`, `type`, `domainId` and `isAnonymous`; a message's
 sender beyond `name` and `type`, and its files' `thumbnailUri` and
 `downloadUri`.
@@ -4525,7 +4529,9 @@ were last read.
    `listing:messages of <space>` (that space was not read through),
    `listing:changes of <space>` (its events were not read; the next
    sync reads them, or its newest messages again),
-   `listing:members of <space>`, `listing:spaces`,
+   `listing:members of <space>`, `listing:spaces`, `listing:account`
+   (`latchkey services info` failed, so this sync could not learn who
+   is signed in; the account stored before stays),
    `google_chat_attachments:<id>` with reason `fetch_failed` (a file's
    bytes are missing) or `over_size_limit` (skipped on purpose), and
    `config:spaces:<entry>` (a name in the config matches nothing). One
@@ -4565,6 +4571,14 @@ were last read.
    ```sql
    SELECT count(*) AS files_owed FROM google_chat_attachments WHERE blake3 IS NULL;
    ```
+
+### `account`
+
+`id` is the name latchkey gives the account the sync signs in as: the
+source's `latchkey_settings.account`, else the one credential `latchkey
+services info google-chat --offline` lists, which for a browser sign-in
+is the address that signed in. `payload` is `{"latchkey_account":
+<that name>}`. With no name to take, there is no row.
 
 ### `spaces`
 

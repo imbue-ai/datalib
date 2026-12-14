@@ -481,6 +481,10 @@ export type LibraryChild = {
   /// Who a conversation with no name of its own is named after, the most
   /// active first: by handle, and the name it showed for each.
   people?: NamedPerson[];
+  /// Who wrote it, by handle: a message's sender.
+  author?: string;
+  /// A node of a source's tree, which the index holds.
+  indexed?: boolean;
 };
 
 /// Someone a node is named after; one with no handle is known by the name
@@ -503,6 +507,20 @@ export async function fetchLibraryChildren(
 export async function fetchLibraryNode(node: string, signal?: AbortSignal): Promise<LibraryChild> {
   const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/library/node?node=${encodeURIComponent(node)}`;
   return (await getJson<{ node: LibraryChild }>(path, signal, { toast: false })).node;
+}
+
+/// Each of `names` as `fetchLibraryNode` answers it, by the name it was
+/// asked by, but for whether it opens, which is not read; a name of
+/// nothing in this library is absent. What a node chip is drawn from.
+export async function fetchLibraryNodes(names: string[]): Promise<Map<string, LibraryChild>> {
+  const r = await fetch(`${UNIFIED_GRID_AND_SEARCH_INDEX}/library/nodes`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ names }),
+  });
+  if (!r.ok) throw new Error(`library/nodes → ${r.status}: ${await r.text()}`);
+  const body = (await r.json()) as { nodes: Record<string, LibraryChild> };
+  return new Map(Object.entries(body.nodes));
 }
 
 /// Where a node of the Library tree lives, its canonical path: the nodes

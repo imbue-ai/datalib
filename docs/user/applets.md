@@ -102,6 +102,7 @@ has the parameters.
 | `GET /node/{uuid}` | one node of a source's tree, what a `/name/node/<uuid>` address opens: `{uuid, source_id, kind, name, preview, document_uuid, places_below}`; 404 for one the index does not hold |
 | `GET /library/children?node=` | what lies directly under one node of the Library tree, whatever kind it is ([below](#the-library-tree)) |
 | `GET /library/node?node=` | one node of the Library tree itself, as its parent's level lists it; 404 for one the library does not have |
+| `POST /library/nodes` | `{"names": […]}`, at most 500: `{"nodes": {<name>: …}}`, each node as `/library/node` answers it, keyed by the name asked; one the library does not have is left out ([below](#the-library-tree)) |
 | `GET /library/path?node=` | where a node lives, its canonical path: `{"path": […], "open"?}`, the nodes to open from the top down to it ([below](#the-library-tree)) |
 | `POST /library/folder`, `/link`, `/rename`, `/move`, `/remove` | change *Home*, your folders and the links in them ([below](#home)) |
 | `POST /people` | `{"handles": […]}`: every source's record of each handle, best first |
@@ -172,13 +173,19 @@ search's cutoff, so ask with `semantic:0` to see all of them.
 
 ### The Library tree
 
-Three routes read the Library tree, and each takes a node by its
-`datalib:` name (`node=`) and answers nodes by theirs:
+Four routes read the Library tree, and each takes a node by its
+`datalib:` name and answers nodes by theirs:
 
 - `GET /library/children?node=`: what lies directly under the node, the
   whole level, as `{"children": [ … ]}`;
 - `GET /library/node?node=`: the node itself, as its parent's level
   lists it, as `{"node": … }`; 404 for one the library does not have;
+- `POST /library/nodes` with `{"names": […]}`, at most 500: each node
+  as `/library/node` answers it, but with `has_children` not counted,
+  so it can be true of a node with nothing to show under it, as
+  `{"nodes": {<name>: … }}` keyed by the name asked; a name the
+  library does not have is left out. A node of a source's tree says
+  `"indexed": true`, and a message who wrote it, as `author`, a handle;
 - `GET /library/path?node=`: where it lives (below).
 
 A node is named one of these ways:

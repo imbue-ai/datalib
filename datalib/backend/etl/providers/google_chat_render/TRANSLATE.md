@@ -77,9 +77,17 @@ Every person has a card, a `Contact` under the source's one `People`:
 
 A card is keyed by the handle on the person's messages: the address
 where there is one, else the account's id. `People` and the cards are
-one render unit, `people`, which reads `members` and `users` whole
-(`contact_common::emit_directory`). No card is marked as the account:
-the store does not hold which account it is.
+one render unit, `people`, which reads `members`, `users` and `account`
+whole (`contact_common::emit_directory`).
+
+The card keyed by the address in the `account` row, the name latchkey
+gives the account the download signs in as, is marked as the account,
+so `me` finds the account's messages. When no membership gives that
+address (the account's only space refuses its members), it gets a card
+of its own. With no `account` row, or one latchkey names by something
+other than an address (a pasted credential stored under a name of its
+own), no card is marked. A message names no account, so a change of
+account renders `people` again and no space.
 
 A message's time is its `createTime`, which Google writes in UTC
 naming no clock (`Z`).

@@ -94,9 +94,9 @@ describe("an identity cell that names a person", () => {
   });
 
   /** A page and a place above a row are both named by their node, and
-   *  both draw as a document chip, whose double-click asks the index what
-   *  the node is. */
-  it("draws a node, a page or a place, as a document chip", () => {
+   *  both draw as a node chip, whose double-click asks the index what the
+   *  node is. */
+  it("draws a node, a page or a place, as a node chip", () => {
     const id = "0b75b842-ba60-88dd-b090-baf44d88db59";
     const place: Identity = {
       id,
@@ -106,8 +106,8 @@ describe("an identity cell that names a person", () => {
       entity: `datalib:node/${id}`,
     };
     const cell = draw(undefined, place);
-    expect(cell.matches("a.chip.doc-chip")).toBe(true);
-    expect(cell.dataset.doc).toBe(`datalib:node/${id}`);
+    expect(cell.matches("a.chip.node-chip")).toBe(true);
+    expect(cell.dataset.node).toBe(`datalib:node/${id}`);
     expect(cell.getAttribute("aria-label")).toBe("#bridge, Slack Channel");
   });
 });
