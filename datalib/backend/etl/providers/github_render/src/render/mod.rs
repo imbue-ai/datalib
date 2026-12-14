@@ -40,7 +40,10 @@ pub use parse::parse_api_dir;
 /// v16: the account is one card under the source's `People`, and a
 ///      change request names it nowhere: a change to the profile
 ///      renders that card alone.
-pub const RENDER_VERSION: u32 = 17;
+/// v18: a PR and a comment are keyed by GitHub's own `id`, not by the
+///      repository's name, so renaming or transferring the repository
+///      keeps every id in it.
+pub const RENDER_VERSION: u32 = 18;
 
 pub const PROFILE: ForgeProfile = ForgeProfile {
     provider: Provider::Github,

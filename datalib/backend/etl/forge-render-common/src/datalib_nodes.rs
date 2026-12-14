@@ -3,7 +3,6 @@
 //! will not validate is dropped and recorded on `problems` rather than
 //! failing the source's render — see `DatalibNodeBuilder::build_or_record`.
 
-use datalib_id::composite_key;
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::ProblemRow;
 
@@ -65,10 +64,7 @@ pub(crate) fn rows_for(
                 .message_index(Some(idx as i64))
                 .body(c.body.clone())
                 .source_url(c.url.clone())
-                .upstream_id(Some(composite_key(&[
-                    &cr.container,
-                    &c.external_id.to_string(),
-                ])))
+                .upstream_id(Some(c.external_id.to_string()))
                 .upstream_entity_kind(Some(c.entity_kind.to_string()))
                 .document_uuid(Some(cr.uuid.clone()))
                 .lineage(&tree.inside)

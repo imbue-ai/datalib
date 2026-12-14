@@ -71,6 +71,7 @@ fn serve(pb: &Path, url: &str, body: Value) {
 
 fn pr(num: u64, updated_at: &str, title: &str) -> Value {
     json!({
+        "id": 1_701_000 + num,
         "number": num,
         "title": title,
         "state": "open",

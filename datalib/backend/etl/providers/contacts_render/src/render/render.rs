@@ -14,7 +14,7 @@ use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{keys_reading, RawRange, RenderUnit, RenderUnits};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::problems::{Problem, Reason};
+use datalib_schema::problems::{Problem, Reason, Severity};
 
 use datalib_etl_contacts::ingest::schema_raw::member_uid;
 
@@ -52,21 +52,23 @@ use datalib_schema::providers::Provider;
 /// 22: a Google contact's photo is linked by its key.
 /// 23: a card's photo is the one `contact_photos` names, which its card
 /// declares it read.
-pub const RENDER_VERSION: u32 = 24;
+/// 25: a card is keyed by its `UID` alone, not its address book's label,
+/// so renaming or moving the book keeps every card's id; a `UID` two
+/// books hold is one card, filed under both.
+pub const RENDER_VERSION: u32 = 25;
 
-/// Every card by `(addressbook, UID)`, for a group to name its members.
+/// Every card by `(address book, UID)`, for a group to name its members:
+/// a group's `MEMBER` names a card in the group's own book.
 type Cards<'a> = HashMap<(&'a str, &'a str), &'a ParsedContact>;
 
-/// The groups naming each `(addressbook, UID)` as a member.
+/// The groups naming each `(address book, UID)` as a member.
 type Groups<'a> = HashMap<(&'a str, &'a str), Vec<&'a ParsedContact>>;
 
 fn groups_by_member(contacts: &[ParsedContact]) -> Groups<'_> {
     let mut out: Groups = HashMap::new();
     for group in contacts.iter().filter(|c| c.is_group) {
         for uid in group.members.iter().filter_map(|m| member_uid(m)) {
-            out.entry((group.addressbook.as_str(), uid))
-                .or_default()
-                .push(group);
+            out.entry((group.book(), uid)).or_default().push(group);
         }
     }
     for groups in out.values_mut() {
@@ -98,7 +100,7 @@ pub fn render_all(
     let cards: Cards = parsed
         .contacts
         .iter()
-        .map(|c| ((c.addressbook.as_str(), c.uid.as_str()), c))
+        .map(|c| ((c.book(), c.uid.as_str()), c))
         .collect();
     let groups = groups_by_member(&parsed.contacts);
     let mut contacts: Vec<(bool, ContactDoc)> = parsed
@@ -118,13 +120,14 @@ pub fn render_all(
         .zip(&contacts)
         .filter(|(c, _)| c.is_group)
         .map(|(c, (_, doc))| {
-            let key = (c.addressbook.as_str(), c.uid.as_str());
+            let key = (c.book(), c.uid.as_str());
             (key, card_node(&group_profile, doc, source_id))
         })
         .collect();
     for (c, (_, doc)) in parsed.contacts.iter().zip(contacts.iter_mut()) {
         doc.groups = filed_under(c, source_id, &groups, &group_nodes);
     }
+    let mut contacts = one_per_card(contacts);
 
     // What to render: the contacts the driver found stale, plus every
     // card that read a row the diff named. A card reads more than its own
@@ -163,6 +166,57 @@ pub fn render_all(
     Ok(render_units)
 }
 
+/// One document per card. A `UID` two address books hold is one card: it
+/// sits in the first book, is filed under the other and its groups, and
+/// reads both copies' rows, so a change to either renders it again. A
+/// copy that says something else of the person is not shown, and the
+/// card's page says so.
+fn one_per_card(cards: Vec<(bool, ContactDoc)>) -> Vec<(bool, ContactDoc)> {
+    let mut out: Vec<(bool, ContactDoc)> = Vec::with_capacity(cards.len());
+    let mut at: HashMap<String, usize> = HashMap::new();
+    for (is_group, copy) in cards {
+        let Some(&i) = at.get(&copy.doc_uuid) else {
+            at.insert(copy.doc_uuid.clone(), out.len());
+            out.push((is_group, copy));
+            continue;
+        };
+        let card = &mut out[i].1;
+        for input in copy.inputs {
+            if !card.inputs.contains(&input) {
+                card.inputs.push(input);
+            }
+        }
+        let sits_in = card.address_book.as_ref().map(|b| b.uuid.clone());
+        for node in copy.address_book.into_iter().chain(copy.groups) {
+            let held = sits_in.as_ref() == Some(&node.uuid)
+                || card.groups.iter().any(|g| g.uuid == node.uuid);
+            if !held {
+                card.groups.push(node);
+            }
+        }
+        // Each book names its own groups, so the groups are not what the
+        // copy says of the person.
+        let says = |c: &NormalizedContact| NormalizedContact {
+            groups: Vec::new(),
+            ..c.clone()
+        };
+        if says(&copy.contact) != says(&card.contact) {
+            card.problems.push(
+                Problem::lossy_explained(
+                    "one card per UID",
+                    None,
+                    &format!(
+                        "{} holds this card too, and its copy says something else; that copy is not shown",
+                        copy.group_label
+                    ),
+                )
+                .severity(Severity::Info),
+            );
+        }
+    }
+    out
+}
+
 /// The groups a card is filed under: each group card naming it, as that
 /// card describes itself, and each of its categories, a group with no card
 /// of its own, in its address book.
@@ -173,16 +227,13 @@ fn filed_under(
     group_nodes: &HashMap<(&str, &str), DataNodeRow>,
 ) -> Vec<DataNodeRow> {
     let mut out: Vec<DataNodeRow> = groups
-        .get(&(contact.addressbook.as_str(), contact.uid.as_str()))
+        .get(&(contact.book(), contact.uid.as_str()))
         .into_iter()
         .flatten()
-        .filter_map(|g| group_nodes.get(&(g.addressbook.as_str(), g.uid.as_str())))
+        .filter_map(|g| group_nodes.get(&(g.book(), g.uid.as_str())))
         .cloned()
         .collect();
-    let book = contact
-        .addressbook_id
-        .as_deref()
-        .unwrap_or(&contact.addressbook);
+    let book = contact.book();
     for name in contact.categories.iter().filter_map(|c| category_name(c)) {
         let id = ids::category(source_id, book, &name);
         if out.iter().any(|n| n.uuid == id.uuid) {
@@ -242,7 +293,7 @@ pub fn containers(parsed: &ParsedContacts, source_id: &str) -> Vec<DataNodeRow> 
         let at = book
             .as_ref()
             .map_or_else(Lineage::top, |b| Lineage::top().below(b));
-        let in_book = c.addressbook_id.as_deref().unwrap_or(&c.addressbook);
+        let in_book = c.book();
         for name in c.categories.iter().filter_map(|c| category_name(c)) {
             add(category_node(source_id, in_book, name).under(&at));
         }
@@ -263,7 +314,7 @@ fn normalize(
     groups: &Groups,
     held_photos: &HeldPhotos,
 ) -> ContactDoc {
-    let id = ids::contact(source_id, &contact.addressbook, &contact.uid);
+    let id = contact.identity(source_id);
     let kind = if contact.is_group {
         ContactKind::Group
     } else {
@@ -275,7 +326,7 @@ fn normalize(
     // membership lives: a member added or dropped re-renders this card.
     let mut group_names: Vec<String> = Vec::new();
     for group in groups
-        .get(&(contact.addressbook.as_str(), contact.uid.as_str()))
+        .get(&(contact.book(), contact.uid.as_str()))
         .into_iter()
         .flatten()
     {
@@ -294,7 +345,7 @@ fn normalize(
     let mut member_handles = Vec::new();
     for member in &contact.members {
         let uid = member_uid(member).unwrap_or(member);
-        let card = cards.get(&(contact.addressbook.as_str(), uid));
+        let card = cards.get(&(contact.book(), uid));
         // The member's name and handle are part of this page, so its card
         // is an input.
         inputs.extend(card.iter().flat_map(|c| c.inputs.iter().cloned()));
@@ -401,6 +452,7 @@ mod tests {
         ParsedContact {
             inputs: Vec::new(),
             uid: "tng-picard".to_string(),
+            uid_is_its_own: true,
             addressbook: "Bridge".to_string(),
             addressbook_id: Some("acct!/books/bridge/".to_string()),
             display_name: Some("Jean-Luc Picard".to_string()),
@@ -532,13 +584,10 @@ mod tests {
             &Groups::new(),
             &HeldPhotos::default(),
         );
-        assert_eq!(
-            n.doc_uuid,
-            ids::contact("tng_contacts", "Bridge", "tng-picard").uuid
-        );
+        assert_eq!(n.doc_uuid, ids::contact("tng_contacts", "tng-picard").uuid);
         assert_eq!(n.group_label, "Bridge");
         assert_eq!(n.contact.name(), Some("Jean-Luc Picard"));
-        assert_eq!(n.contact.key, "Bridge#tng-picard");
+        assert_eq!(n.contact.key, "tng-picard");
         assert_eq!(n.upstream_account, None);
         assert_eq!(n.contact.created_at, None, "this card has no CREATED");
         assert_eq!(
@@ -637,7 +686,9 @@ mod tests {
             inputs: vec![Input::new("contacts", "row-group")],
             ..sample()
         };
-        let cards: Cards = [(("Bridge", "tng-picard"), &picard)].into_iter().collect();
+        let cards: Cards = [((picard.book(), "tng-picard"), &picard)]
+            .into_iter()
+            .collect();
         let n = normalize(
             &group,
             "tng_contacts",
@@ -778,5 +829,96 @@ mod tests {
         assert_eq!(book.upstream_id.as_deref(), Some("acct!/books/bridge/"));
         assert_eq!(book.name.as_deref(), Some("Bridge"));
         assert!(book.is_place);
+    }
+
+    fn doc(c: &ParsedContact) -> (bool, ContactDoc) {
+        let n = normalize(
+            c,
+            "tng_contacts",
+            &Cards::new(),
+            &Groups::new(),
+            &HeldPhotos::default(),
+        );
+        (c.is_group, n)
+    }
+
+    /// Renaming an address book, or a `.vcf` file's book moving, re-keyed
+    /// every card in it while a card's id was minted from the book's
+    /// label. A card with its own `UID` keeps its id in any book; one
+    /// whose `UID` its download made up is keyed in its book.
+    #[test]
+    fn a_card_keeps_its_id_when_its_address_book_is_renamed_or_moved() {
+        let in_book = |label: &str, book: &str, own: bool| ParsedContact {
+            addressbook: label.to_string(),
+            addressbook_id: Some(book.to_string()),
+            uid_is_its_own: own,
+            ..sample()
+        };
+        let id = |c: ParsedContact| doc(&c).1.doc_uuid;
+        let before = id(in_book("Bridge", "acct!/books/bridge/", true));
+        assert_eq!(
+            before,
+            id(in_book("Main bridge", "acct!/books/bridge/", true))
+        );
+        assert_eq!(before, id(in_book("Bridge", "local!Bridge.vcf", true)));
+        let made_up = id(in_book("Bridge", "local!Bridge.vcf", false));
+        assert_ne!(made_up, before);
+        assert_ne!(
+            made_up,
+            id(in_book("Bridge", "local!Ship/Bridge.vcf", false))
+        );
+    }
+
+    /// Two books holding one `UID` mint one id, and the render's load
+    /// refuses two documents of one id: the card is one document, in the
+    /// first book, filed under the second, reading both copies' rows. A
+    /// copy saying the same thing leaves no note; one saying something
+    /// else leaves one, since what it says is not shown.
+    #[test]
+    fn a_uid_two_books_hold_is_one_card_filed_under_both() {
+        let copy = |label: &str, book: &str| ParsedContact {
+            addressbook: label.to_string(),
+            addressbook_id: Some(book.to_string()),
+            inputs: vec![
+                Input::new("contacts", format!("{book}#tng-picard")),
+                Input::new("addressbooks", book),
+            ],
+            ..sample()
+        };
+        let bridge = copy("Bridge", "acct!/books/bridge/");
+        let ready_room = copy("Ready room", "acct!/books/ready-room/");
+        let one = one_per_card(vec![doc(&bridge), doc(&ready_room)]);
+        assert_eq!(one.len(), 1);
+        let card = &one[0].1;
+        assert_eq!(
+            card.address_book.as_ref().map(|b| b.uuid.clone()),
+            Some(ids::addressbook("tng_contacts", "acct!/books/bridge/").uuid)
+        );
+        let filed: Vec<String> = card.groups.iter().map(|g| g.uuid.clone()).collect();
+        assert_eq!(
+            filed,
+            vec![ids::addressbook("tng_contacts", "acct!/books/ready-room/").uuid]
+        );
+        assert_eq!(card.inputs.len(), 4, "both copies' rows: {:?}", card.inputs);
+        assert!(card.problems.is_empty());
+
+        let other = ParsedContact {
+            title: Some("Admiral".to_string()),
+            ..ready_room
+        };
+        let one = one_per_card(vec![doc(&bridge), doc(&other)]);
+        let notes: Vec<(&str, Option<Severity>)> = one[0]
+            .1
+            .problems
+            .iter()
+            .map(|p| (p.sample.as_str(), p.severity))
+            .collect();
+        assert_eq!(
+            notes,
+            vec![(
+                "Ready room holds this card too, and its copy says something else; that copy is not shown",
+                Some(Severity::Info)
+            )]
+        );
     }
 }

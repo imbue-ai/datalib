@@ -387,6 +387,7 @@ fn calendar() -> Result<Vec<Document>> {
         calendar_entity_kind: "calendar",
         calendar_upstream_id: "bridge".into(),
         calendar_time_zone: Some("America/Los_Angeles".into()),
+        also_on: Vec::new(),
         upstream_id: f.hostile("event upstream id"),
         upstream_entity_kind: "event",
         title: Some(f.hostile("event title")),
@@ -553,6 +554,7 @@ fn forge() -> Result<Vec<Document>> {
     };
     let cr = ChangeRequest {
         uuid: "00000000-0000-8000-8000-000000000101".into(),
+        id: 1,
         row_id: "r".into(),
         container: "o/repo".into(),
         container_node: None,

@@ -145,7 +145,7 @@ expression: dump
   "fields": [
     {
       "contact_id": "[contact William T. Riker]",
-      "copied_from_key": "Bridge#tng-riker",
+      "copied_from_key": "tng-riker",
       "copied_from_source": "tng_contacts",
       "field_id": "f-riker-title",
       "handle": null,
