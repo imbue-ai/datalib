@@ -4,8 +4,8 @@ One query language answers everywhere you can search Datalib: the
 search box at the top of the app (Enter runs it in the search you are on,
 or a new tab from anywhere else; ⌘Enter always opens a new tab; and its arrow
 opens Advanced search, whose every setting writes the same
-words into the box; on a place of the Library, the box starts with that
-place, and searches it and everything under it until you remove the place), `datalib-applet search <data_root> '<query>'`
+words into the box; picking a place in the Library puts it at the start of
+the box as `under:` and keeps the rest of your search), `datalib-applet search <data_root> '<query>'`
 from a shell (no app or server needed; it prints JSON), and
 `GET /applet/unified_grid_and_search_index/search?q=…` on a running
 `datalib-http`. This page is that language.
@@ -225,8 +225,10 @@ directly in it: a channel's threads and their messages, the threads
 filed under a label, a page and the pages in it. It also takes a thread
 or a chat, for what is in that. What is in a place below it is not
 directly in it, so a Slack workspace, which holds only channels, finds
-no thread: `under:` finds those. The Library lists a place with it; `GET
-/library/children` ([the route](applets.md#places)) lists the ids.
+no thread: `under:` finds those. A place picked in the Library is
+searched `under:` it, and its chip's menu in the search box switches to
+`at:` and back; `GET /library/children` ([the route](applets.md#places))
+lists the ids.
 
 ### Writing a time
 

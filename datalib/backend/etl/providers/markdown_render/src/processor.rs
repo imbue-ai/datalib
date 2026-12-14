@@ -12,6 +12,7 @@ use datalib_etl_render::processor::{
     plan_source_render, Containers, RenderCtx, RenderProcessor, SourceRender,
 };
 
+use crate::render::headings::NoteKey;
 use crate::render::{self, note};
 
 pub fn plan_render(
@@ -36,9 +37,10 @@ impl SourceRender for MarkdownRender {
     }
 
     /// A problem the download keeps on a file names it by its path, which
-    /// is the note's.
+    /// is the note's unless the note gives itself an `id:`; the driver
+    /// then finds no row by that uuid, and the problem is on no note.
     fn item_of_entity(&self, source_id: &str, table: &str, id: &str) -> Option<String> {
-        (table == "files").then(|| note::note_id(source_id, id).uuid)
+        (table == "files").then(|| note::note_id(source_id, NoteKey::Path(id)).uuid)
     }
 
     fn upstream_of_entity(&self, table: &str, id: &str) -> Option<(&'static str, String)> {

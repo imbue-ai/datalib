@@ -15,7 +15,6 @@ import {
   timeSeriesSource,
 } from "./cardSources";
 import { SOURCES_CARD } from "./sourcesAsk";
-import { whatEnterDoes } from "@/search/searchCards";
 import {
   CONTACTS_APPLET,
   HOME,
@@ -28,10 +27,10 @@ import {
   nodeCardProps,
   nodeOpts,
   paneSource,
+  holdsPlace,
+  placeQuery,
   placeTerm,
-  scopeOf,
   shownAt,
-  underOf,
   withinOf,
   treeActionOf,
   treeChip,
@@ -180,7 +179,7 @@ describe("what a node shows beside the tree", () => {
   it("opens a place as its node card, by its uuid and its name", () => {
     expect(parseCardSource(opens(place) ?? "")).toEqual({
       name: "nodeView",
-      args: [{ node: node(PLACE), name: "#bridge", doc: null }],
+      args: [{ node: node(PLACE), name: "#bridge", doc: null, q: `under:${PLACE} is:document` }],
     });
     const page = treeNode(child({ name: node(PLACE), label: "Roster", doc: PLACE }));
     expect(parseCardSource(opens(page) ?? "").args[0]).toMatchObject({ doc: PLACE });
@@ -189,7 +188,12 @@ describe("what a node shows beside the tree", () => {
   /** A source's data and its group opened the same pair, its documents
    *  and its card, so Data and Manage › Sources meant the same thing. */
   it("opens a source's data as its documents, its group and a step as its card", () => {
-    const slack = nodeSource({ node: node(DATA), name: "Slack", source: "slack" });
+    const slack = nodeSource({
+      node: node(DATA),
+      name: "Slack",
+      source: "slack",
+      q: "source:slack is:document",
+    });
     expect(opens(data)).toBe(slack);
     expect(opens({ ...link, target: node(DATA), source: "slack", label: "Slack" })).toBe(slack);
     expect(leadOf(slack)).toBeNull();
@@ -257,29 +261,46 @@ describe("what a node shows beside the tree", () => {
     expect(shownAt(place, undefined)).toEqual(nodeOpts(place));
   });
 
-  it("searches a place, everything under it, or a source's whole data", () => {
-    expect(scopeOf(node(PLACE))).toBe(`at:${PLACE}`);
-    expect(underOf(node(PLACE))).toBe(`under:${PLACE}`);
+  it("searches a place and everything under it, or a source's whole data", () => {
+    expect(placeTerm({ node: node(PLACE), name: "bridge" })).toBe(`under:${PLACE}`);
+    expect(placeTerm({ node: node(DATA), name: "Slack", source: "slack" })).toBe("source:slack");
+  });
+
+  /** Picking a place in the Library dropped the search on screen and
+   *  showed only what is directly in the place: a folder of albums held
+   *  "nothing". A pick now searches the place for what was asked. */
+  it("searches a picked place for what the search on screen asked", () => {
+    const bridge = { node: node(PLACE), name: "bridge" };
+    expect(placeQuery(bridge, null)).toBe(`under:${PLACE} is:document`);
+    expect(placeQuery(bridge, "")).toBe(`under:${PLACE} is:document`);
+    expect(placeQuery(bridge, `under:${FOLDER} tactical`)).toBe(`under:${PLACE} tactical`);
+    expect(placeQuery(bridge, `at:${FOLDER} source:slack is:document -under:${LINK}`)).toBe(
+      `under:${PLACE} is:document -under:${LINK}`,
+    );
     const slack = { node: node(DATA), name: "Slack", source: "slack" };
-    expect(placeTerm({ ...slack, listing: true })).toBe("source:slack");
-    expect(placeTerm({ ...slack, listing: false })).toBe("source:slack");
-    expect(placeTerm({ node: node(PLACE), name: "bridge", listing: true })).toBe(`at:${PLACE}`);
+    expect(placeQuery(slack, `under:${FOLDER} warp`)).toBe("source:slack warp");
+    expect(parseCardSource(paneSource(nodeOpts(place), "warp") ?? "").args[0]).toMatchObject({
+      q: `under:${PLACE} warp`,
+    });
   });
 
-  /** A search from a source's data held to its group's name, whose crumbs
-   *  then read Manage › Sources rather than Data. */
-  it("keeps a source's data by its node, with the source beside it", () => {
-    const within = { node: node(DATA), name: "Slack", source: "slack" };
-    const q = searchSource("warp", within);
-    expect(withinOf(q)).toBe(node(DATA));
-    expect(parseCardSource(q).args[0]).toMatchObject({ withinSource: "slack" });
-    expect(whatEnterDoes({ place: { ...within, listing: true } }, true, false)).toEqual({ within });
+  /** With the pill gone, taking the place out of the box ran the search
+   *  in the place's card, under the place's crumbs. */
+  it("runs in a place's card only a query that still searches the place", () => {
+    const bridge = { node: node(PLACE), name: "bridge" };
+    expect(holdsPlace(`under:${PLACE} warp`, bridge)).toBe(true);
+    expect(holdsPlace("warp", bridge)).toBe(false);
+    expect(holdsPlace(`at:${PLACE} warp`, bridge)).toBe(false);
+    expect(holdsPlace("source:slack", { ...bridge, source: "slack" })).toBe(true);
   });
 
-  it("reads the place a search is held to, and only a name", () => {
-    expect(withinOf(searchSource("warp", { node: node(PLACE), name: "bridge" }))).toBe(node(PLACE));
+  it("reads the place a search is in, and only one", () => {
+    expect(withinOf(searchSource(`under:${PLACE} warp`))).toBe(node(PLACE));
+    expect(withinOf(searchSource(`under:Bridge-${PLACE.replace(/-/g, "")}`))).toBe(node(PLACE));
+    expect(withinOf(searchSource(`under:${PLACE} under:${FOLDER}`))).toBeNull();
+    expect(withinOf(searchSource(`at:${PLACE} warp`))).toBe(node(PLACE));
+    expect(withinOf(searchSource(`at:${PLACE} under:${FOLDER}`))).toBeNull();
     expect(withinOf(searchSource("warp"))).toBeNull();
-    expect(withinOf('searchView({ q: "warp", within: "at:x" })')).toBeNull();
     expect(withinOf(nodeSource({ node: node(PLACE) }))).toBeNull();
   });
 });
@@ -297,6 +318,7 @@ describe("a node card's arguments", () => {
     expect(() => nodeCardProps({ node: PLACE })).toThrow(/name/);
     expect(() => nodeCardProps({ node: node(PLACE), doc: "../x" })).toThrow(/uuid/);
     expect(() => nodeCardProps({ node: node(DATA), source: "source:.." })).toThrow(/source/);
+    expect(() => nodeCardProps({ node: node(PLACE), q: 3 as unknown as string })).toThrow(/text/);
   });
 });
 
