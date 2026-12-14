@@ -284,7 +284,7 @@ async fn lightroom_filed_documents_are_under_every_place_above() {
 /// one the Library names a source's data by), `under:<place> <filter>`
 /// is the rows a walk down the tree reaches that `<filter>` alone keeps,
 /// and a source's top keeps what `source:` does. `under:` is read off
-/// `node_ancestors`, which the index's writer keeps; the walk here reads
+/// `node_descendants`, which the index's writer keeps; the walk here reads
 /// only the rows and filings.
 #[tokio::test(flavor = "multi_thread")]
 async fn under_a_place_keeps_what_the_tree_puts_there_whatever_else_is_asked() {

@@ -37,7 +37,7 @@ const AS_THEY_STAND: &[&str] = &[
     "edge_kinds",
     "edges",
     "names",
-    "node_ancestors",
+    "node_descendants",
     "node_filings",
     "problems",
     "row_images",
