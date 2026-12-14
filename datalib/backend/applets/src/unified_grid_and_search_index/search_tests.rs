@@ -953,7 +953,7 @@ async fn a_document_is_found_at_its_picture() {
 
 /// A Markdown note is found section by section: a word in one section,
 /// the `date::` written under a heading, or the `geo:` place under it
-/// finds that heading's row and no other part of the note, and `node:`
+/// finds that heading's row and no other part of the note, and `under:`
 /// on a heading keeps the headings under it. TNG's `Medical log` opens
 /// with a heading dated and placed in San Francisco and has a `##
 /// Follow-up` under it, dated a week later and placed in Paris.
@@ -1015,7 +1015,7 @@ async fn a_notes_sections_are_found_by_their_words_dates_and_places() {
         }
     }
 
-    let q = format!("node:{log}");
+    let q = format!("under:{log}");
     assert_eq!(
         found(&search(&s, &q, None, 100, None).await),
         BTreeSet::from([log.clone(), follow_up.clone()]),
