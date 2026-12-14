@@ -3,15 +3,19 @@
 //! `date:: 1811-11-26T20:00+00:00`, and Map View's inline location
 //! `[Netherfield](geo:51.8199,-0.1717)`, a `geo:` URI (RFC 5870).
 
-use datalib_etl_render::message::stamp_text_html;
+use std::ops::Range;
+
+use datalib_etl_render::message::{stamp_html, stamp_text_html};
 
 /// What the lines directly under a heading say. `date` is the stamp as
 /// a row stores it, or the text as written when it is no date
-/// ([`stamp`]), so the row's check reports it; `place` is a latitude and
-/// longitude H3 can place, or `Err` with the link as written.
+/// ([`stamp`]), so the row's check reports it; `date_line` is where its
+/// line is in the text read. `place` is a latitude and longitude H3 can
+/// place, or `Err` with the link as written.
 #[derive(Debug, Default, PartialEq)]
 pub struct Markers {
     pub date: Option<String>,
+    pub date_line: Option<Range<usize>>,
     pub place: Option<Result<(f64, f64), String>>,
 }
 
@@ -19,13 +23,19 @@ pub struct Markers {
 /// that is neither blank nor a marker. The first of each kind counts.
 pub fn read(text: &str) -> Markers {
     let mut found = Markers::default();
-    for line in text.lines() {
-        let line = line.trim();
+    let mut at = 0;
+    for raw in text.split_inclusive('\n') {
+        let start = at;
+        at += raw.len();
+        let line = raw.trim();
         if line.is_empty() {
             continue;
         }
         if let Some(value) = line.strip_prefix("date::") {
-            found.date.get_or_insert_with(|| stamp(value.trim()));
+            if found.date.is_none() {
+                found.date = Some(stamp(value.trim()));
+                found.date_line = Some(start..start + raw.trim_end().len());
+            }
         } else if let Some(uri) = geo_link(line) {
             found
                 .place
@@ -37,40 +47,30 @@ pub fn read(text: &str) -> Markers {
     found
 }
 
-/// `drawn`, a heading's section, with each `date::` line of the markers
-/// under its heading drawn as the `<time>` every page writes, so the
-/// viewer shows it as a date; a value that is no date stays as written.
-pub fn draw_dates(drawn: &str) -> String {
-    let mut out = String::with_capacity(drawn.len() + 64);
-    let mut lines = drawn.split_inclusive('\n');
-    out.extend(lines.next());
-    let mut in_markers = true;
-    for line in lines {
-        let bare = line.trim_end_matches(['\n', '\r']);
-        let trimmed = bare.trim();
-        if in_markers && !trimmed.is_empty() {
-            if let Some(value) = trimmed.strip_prefix("date::") {
-                if let Some(time) = date_html(value.trim()) {
-                    out.push_str(&time);
-                    out.push_str(&line[bare.len()..]);
-                    continue;
-                }
-            } else if geo_link(trimmed).is_none() {
-                in_markers = false;
-            }
-        }
-        out.push_str(line);
+/// `text` with the `date::` line [`read`] found in it drawn as the date
+/// every page writes, a `<time>` chip; as written when it names no date.
+pub fn with_date_chip(text: &str, found: &Markers) -> String {
+    let Some(range) = found.date_line.clone() else {
+        return text.to_string();
+    };
+    let value = text[range.clone()]
+        .trim()
+        .strip_prefix("date::")
+        .map_or("", str::trim);
+    match chip(value) {
+        Some(chip) => format!("{}{chip}{}", &text[..range.start], &text[range.end..]),
+        None => text.to_string(),
     }
-    out
 }
 
-/// A `date::` value as a `<time>`: a day as a day, a time as the instant
-/// [`stamp`] makes of it. `None` for a value that is no date.
-fn date_html(value: &str) -> Option<String> {
-    let stamped = stamp(value);
-    let is_day = value.len() == 10 && stamped != value;
-    let html = stamp_text_html(if is_day { value } else { &stamped });
-    html.starts_with("<time").then_some(html)
+/// The `<time>` a `date::` value is drawn as: a day as a day, a moment
+/// with its clock. `None` for a value that is no date.
+fn chip(value: &str) -> Option<String> {
+    if datalib_time::short_day(value).is_some() {
+        return Some(stamp_text_html(value));
+    }
+    let t = datalib_time::parse_strict(&stamp(value)).ok()?;
+    Some(stamp_html(&t))
 }
 
 /// A date as Dataview reads one, made RFC 3339: `1811-11-26`,
@@ -167,31 +167,38 @@ mod tests {
             m,
             Markers {
                 date: Some("1811-11-26T20:00:00+00:00".into()),
+                date_line: Some(1..30),
                 place: Some(Ok((51.8199, -0.1717))),
             }
         );
         assert_eq!(read("The ball.\ndate:: 1811-11-26\n"), Markers::default());
     }
 
-    /// A heading's `date::` line was drawn as its text, so the viewer
-    /// showed `date:: 1811-11-26T20:00+00:00` rather than a date.
+    /// The `date::` line is drawn as the page's date chip, a day as a day;
+    /// one that names no date stays as written.
     #[test]
-    fn a_date_line_under_a_heading_is_drawn_as_a_time() {
-        let drawn = draw_dates(
-            "## Chapter 18\n\ndate:: 1811-11-26T20:00+00:00\n[Netherfield](geo:51.82,-0.09)\n\n\
-             The ball.\ndate:: 1811-11-27\n",
-        );
+    fn the_date_line_is_drawn_as_a_date_chip() {
+        let drawn = |text: &str| with_date_chip(text, &read(text));
         assert_eq!(
-            drawn,
-            "## Chapter 18\n\n<time datetime=\"1811-11-26T20:00:00+00:00\" \
-             title=\"1811-11-26 20:00:00 UTC\">Tue Nov 26th, 1811 at 20:00</time>\n\
-             [Netherfield](geo:51.82,-0.09)\n\nThe ball.\ndate:: 1811-11-27\n"
+            drawn("\n  date:: 1811-11-26\n[Netherfield](geo:51.8,-0.1)\n\nThe ball.\n"),
+            format!(
+                "\n{}\n[Netherfield](geo:51.8,-0.1)\n\nThe ball.\n",
+                stamp_text_html("1811-11-26")
+            )
         );
-        assert!(draw_dates("## A\ndate:: 1811-11-26\n").contains("<time datetime=\"1811-11-26\">"));
-        assert_eq!(
-            draw_dates("## A\ndate:: the 26th\n"),
-            "## A\ndate:: the 26th\n"
+        assert!(stamp_text_html("1811-11-26").starts_with("<time datetime=\"1811-11-26\""));
+        let moment = drawn("date:: 1811-11-26T20:00+00:00\nThe ball.");
+        assert!(
+            moment.starts_with("<time datetime=\"1811-11-26T20:00:00+00:00\""),
+            "{moment}"
         );
+        assert!(moment.ends_with("</time>\nThe ball."), "{moment}");
+        for as_written in [
+            "date:: the next day\nThe ball.",
+            "The ball.\ndate:: 1811-11-26\n",
+        ] {
+            assert_eq!(drawn(as_written), as_written);
+        }
     }
 
     #[test]
