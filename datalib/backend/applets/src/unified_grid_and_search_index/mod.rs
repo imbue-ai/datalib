@@ -272,6 +272,7 @@ fn routes() -> Router<Index> {
         .route("/node/{uuid}", get(places::node_handler))
         .route("/library/children", get(library::handler))
         .route("/library/node", get(library::node_handler))
+        .route("/library/nodes", post(library::nodes_handler))
         .route("/library/path", get(library::path_handler))
         .route("/library/folder", post(home::folder))
         .route("/library/link", post(home::link))

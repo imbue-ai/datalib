@@ -9,7 +9,8 @@ use datalib_etl::blob_cas::CasEdgeRow;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_contact_common::{emit_directory, PEOPLE_RENDER_UNIT};
 use datalib_etl_google_chat::ingest::schema_raw::{
-    split_message_key, GoogleChatAttachmentRow, ATTACHMENTS, MEMBERS, MESSAGES, SPACES, USERS,
+    split_message_key, GoogleChatAttachmentRow, ACCOUNT, ATTACHMENTS, MEMBERS, MESSAGES, SPACES,
+    USERS,
 };
 use datalib_etl_google_chat_config::GoogleChatRenderConfig;
 use datalib_etl_render::processor::{
@@ -101,7 +102,7 @@ impl SourceRender for GoogleChatRender {
         store.close();
         rendered?;
         // Everything but the messages is read whole every run.
-        let mut whole = vec![SPACES, MEMBERS, USERS];
+        let mut whole = vec![ACCOUNT, SPACES, MEMBERS, USERS];
         if !narrowed {
             whole.push(MESSAGES);
         }

@@ -114,6 +114,8 @@ pub struct Node {
     pub preview: Option<String>,
     /// The document it is; `None` for a node that is none.
     pub document_uuid: Option<String>,
+    /// Who wrote it, by handle: a message's sender.
+    pub author_handle: Option<String>,
     /// Whether places lie below it.
     pub places_below: bool,
     /// Who it is named after, as on [`Place`].
@@ -149,7 +151,7 @@ pub fn label(name: Option<&str>, preview: Option<&str>, kind: &str) -> String {
 /// The node `?1` names.
 pub const NODE_SQL: Sql = sql!(
     "unified_grid_and_search_index.read_node",
-    "SELECT n.uuid, n.source_id, n.kind, n.name, n.preview, n.document_uuid, \
+    "SELECT n.uuid, n.source_id, n.kind, n.name, n.preview, n.document_uuid, n.author_handle, \
          EXISTS (SELECT 1 FROM datalib_nodes b INDEXED BY nodes_that_are_places \
                  WHERE b.parent_uuid = n.uuid AND b.is_place = 1) AS places_below \
      FROM datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 \

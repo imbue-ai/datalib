@@ -14,6 +14,7 @@ import { withToken } from "@/grid/query";
 import SearchField from "@/search/SearchField.vue";
 import { searchSource } from "@/cards/cardSources";
 import { noteHow } from "@/cards/openHow";
+import { useNodeTitle } from "@/cards/nodeChip";
 import { activeSearch, draftAfterMove, whatEnterDoes } from "@/search/searchCards";
 import { showCard, SEARCH_CARD } from "@/surface";
 import SearchPanel from "./SearchPanel.vue";
@@ -30,6 +31,11 @@ let shown = "";
 /// The person took the card's place out of the box, to search all their data.
 const placeDropped = ref(false);
 const place = computed(() => (placeDropped.value ? null : (activeSearch.value?.place ?? null)));
+/// What the place is called now: a conversation by its people.
+const { title: placeName } = useNodeTitle(
+  () => place.value?.node ?? null,
+  () => place.value?.name ?? "",
+);
 
 /// On the search card asked for, its search changes; from a place's list, or
 /// with the place taken out, a search opens in its tab. With no card on screen
@@ -176,13 +182,13 @@ const newTabKey = onMac ? "⌘Enter" : "Ctrl+Enter";
       />
     </svg>
     <span v-if="place" class="command-place" data-testid="search-place">
-      <span class="command-place-name" :title="`Searches ${place.name} and everything under it`"
-        >in {{ place.name }}</span
+      <span class="command-place-name" :title="`Searches ${placeName} and everything under it`"
+        >in {{ placeName }}</span
       >
       <button
         type="button"
         class="command-place-drop"
-        :aria-label="`Search all your data, not only ${place.name}`"
+        :aria-label="`Search all your data, not only ${placeName}`"
         title="Search all your data"
         data-testid="search-place-drop"
         @click="placeDropped = true"
@@ -195,7 +201,7 @@ const newTabKey = onMac ? "⌘Enter" : "Ctrl+Enter";
       v-model="draft"
       :base="SEARCH"
       label="Search your data"
-      :placeholder="place ? `Search in ${place.name}` : 'Search your data'"
+      :placeholder="place ? `Search in ${placeName}` : 'Search your data'"
       testid="search-input"
       @submit="submit"
       @submit-new="submitNew"

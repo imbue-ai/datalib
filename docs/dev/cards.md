@@ -350,7 +350,11 @@ works like a web browser:
   **breadcrumbs**, ☆, and the card's controls. The breadcrumbs are
   where the view lives in the Library: the nodes `GET /library/path`
   answers for the view's `datalib:` name (`library.ts::treeNameOf`),
-  each a click away, then the view itself. A click beside them, or ⌘L,
+  then the view itself. Each is drawn as the Library tree draws it
+  (`nodeChip.ts::treeChipCell`): a group, a step or a place is its chip,
+  which a double-click goes to and a right-click gives its menu
+  (`docs/dev/chips.md` § "A node"); an area, an applet or a folder of
+  *Home* is a word a click goes to. A click beside them, or ⌘L,
   turns them into an **address bar**: it shows the view's `datalib:`
   name, or its card source when it has none, and Enter opens a
   `datalib:` name the way its link does (`router/cardOfName.ts`), or

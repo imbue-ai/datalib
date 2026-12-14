@@ -47,6 +47,7 @@ import { copyText, typedColumns, groupTitle } from "./typedColumns";
 import type { Identity } from "@/api";
 import { handleFromUri } from "./chipLinks";
 import { entities, entityCopyText } from "./entities";
+import { nodes, titleOfNode, useNodeTitle } from "./nodeChip";
 import { addContactPages, contactPages } from "./contactPages";
 import {
   addedSummary,
@@ -83,7 +84,7 @@ import {
   type RowsSpec,
   type SearchRow,
 } from "@/api";
-import { isUuid, parseNode } from "@/uri";
+import { isUuid, parseNode, writeNode } from "@/uri";
 import { thumbnailUrl } from "./photos";
 import { ensureFrontend, frontendManifest } from "./frontendRegistry";
 import { useApi } from "@/cards/cardApi";
@@ -306,14 +307,21 @@ onBeforeUnmount(() => {
   stopTitlePeople();
   stopTitleContacts();
 });
+// What the card's place is called now: a conversation by its people.
+const { title: placeName } = useNodeTitle(
+  () => props.place?.node ?? null,
+  () => props.place?.name ?? "",
+);
 watch(
-  [query, namesAnswered],
+  [query, namesAnswered, placeName],
   ([q]) =>
     props.ctx.setTitle(
-      props.name ??
-        `${q && q !== DEFAULT_QUERY ? searchTitle(q, shownValue) : "Search"}${
-          props.place ? ` in ${props.place.name}` : ""
-        }`,
+      props.place?.listing
+        ? placeName.value
+        : (props.name ??
+            `${q && q !== DEFAULT_QUERY ? searchTitle(q, shownValue) : "Search"}${
+              props.place ? ` in ${placeName.value}` : ""
+            }`),
     ),
   { immediate: true },
 );
@@ -400,12 +408,16 @@ function refreshIndexState() {
 // document and grid asks (docs/dev/chips.md § Resolving): a
 // cell that draws a handle asks as it draws, and when an answer changes —
 // it lands, or a link made anywhere drops it — the cells are drawn again.
-// The Source cells are group chips, answered by `entities` the same way.
-const PERSON_COLUMNS = ["author_ref", "contact_ref", "name_ref"];
+// The Source cells are group chips, answered by `entities` the same way,
+// and a node's chips are titled by what `nodes` says, a conversation's by
+// its people.
+const PERSON_COLUMNS = ["author_ref", "contact_ref", "name_ref", "above_ref", "document_ref"];
+const NODE_COLUMNS = ["name_ref", "above_ref", "document_ref"];
 const SOURCE_COLUMN = "source_ref";
 const stopPeople = people.subscribe(() => PERSON_COLUMNS.forEach(refreshCells));
 const stopPages = contactPages.subscribe(() => PERSON_COLUMNS.forEach(refreshCells));
 const stopEntities = entities.subscribe(() => refreshCells(SOURCE_COLUMN));
+const stopNodes = nodes.subscribe(() => NODE_COLUMNS.forEach(refreshCells));
 
 function refreshCells(columnId: string) {
   const grid = vueGrid?.slickGrid;
@@ -778,6 +790,9 @@ type FilterCtx = {
   value: string;
   // Written quoted, for a key that matches a bare value in part.
   whole?: boolean;
+  // What the menu calls the value, where the cell names it: a place's
+  // title, not its uuid.
+  shown?: string;
 };
 
 function appendFilterToQuery(token: string) {
@@ -837,6 +852,18 @@ async function copyIds(targets: Row[], pick: (r: Row) => string) {
 
 // Build a FilterCtx for the cell at `colId` on the given row, from the
 // search key the applet declares for the column.
+/// The title of the identity in `cell` (one, or a list as the In column
+/// holds) whose id or node is `value`, as its chip draws it.
+function identityTitle(cell: unknown, value: string): string | undefined {
+  const all = (Array.isArray(cell) ? cell : [cell]) as (Identity | null | undefined)[];
+  const node = isUuid(value) ? writeNode(value) : null;
+  const hit = all.find(
+    (i) => i && typeof i === "object" && (i.id === value || (node && i.entity === node)),
+  );
+  if (!hit) return undefined;
+  return hit.entity ? titleOfNode(hit.entity, hit.label) : hit.label;
+}
+
 function buildFilterCtx(colId: string, data: Row): FilterCtx | null {
   const spec = columns.value.find((c) => c.field === colId);
   if (!spec?.search) return null;
@@ -846,13 +873,14 @@ function buildFilterCtx(colId: string, data: Row): FilterCtx | null {
   const value = String(raw);
   // A uuid rides with the name a person reads, as `slug-uuid`: a
   // conversation's from its own cell.
-  const shown = row[colId];
+  const cell = row[colId];
   const label =
-    colId !== "author_ref" && spec.search.field !== colId && typeof shown === "string" ? shown : "";
+    colId !== "author_ref" && spec.search.field !== colId && typeof cell === "string" ? cell : "";
   return {
     key: spec.search.key,
     header: spec.header,
     value: formatSlugUuid(label, value),
+    shown: label || identityTitle(cell, value),
     // A handle is matched whole bare; a name only quoted.
     whole: spec.search.partial === true && handleKind(value) === null,
   };
@@ -1508,6 +1536,7 @@ onBeforeUnmount(() => unsubscribeLive?.());
 onBeforeUnmount(stopPeople);
 onBeforeUnmount(stopPages);
 onBeforeUnmount(stopEntities);
+onBeforeUnmount(stopNodes);
 
 function docSource(doc: { md: string; anchor: string | null }): string {
   const args = [doc.md, doc.anchor].map((a) => JSON.stringify(a)).join(", ");
@@ -2381,8 +2410,8 @@ function pickAndOpen(data: Row) {
   openBeside(data);
 }
 
-/// Whether a document chip names the document `row` opens; a chip of a
-/// place above the row names another node.
+/// Whether a node chip names the document `row` opens; a chip of a place
+/// above the row names another node.
 function isRowDocument(uri: string, row: Row): boolean {
   const node = parseNode(uri);
   return node !== null && node === documentOf(row)?.md;
@@ -2487,7 +2516,7 @@ function onDblClick(e: SlickEventData, args: OnDblClickEventArgs) {
   if (!chip) return;
   e.stopImmediatePropagation();
   const data = rowData(args.row);
-  if (chip.ref.kind === "document" && data && isRowDocument(chip.ref.uri, data)) {
+  if (chip.ref.kind === "node" && data && isRowDocument(chip.ref.uri, data)) {
     pickAndOpen(data);
     return;
   }
@@ -2648,7 +2677,7 @@ onBeforeUnmount(() => {
       :query="inScope(lastRunQuery)"
       :active="view === 'list'"
       :sort="sortOrder"
-      :within="place?.name ?? null"
+      :within="place ? placeName : null"
       :lead="lead ?? null"
       :nothing="
         place?.listing ? 'Nothing is directly in here. Look in the places below it.' : undefined

@@ -392,6 +392,15 @@ describe("an account known only by its id", () => {
     expect(chipLook(SLACK, "Deanna Troi", NOBODY).text).toBe("Deanna Troi");
     expect(chipLook("email:troi@enterprise.org", "", NOBODY).text).toBe("troi@enterprise.org");
   });
+
+  /** A Google Doc comment's author is known by name alone: the handle is
+   *  the name, which the chip shows. */
+  it("is called by the name a `name/…` handle is made of", () => {
+    const GARDINER = "google:name/Edward Gardiner";
+    expect(chipLook(GARDINER, "Edward Gardiner", NOBODY).text).toBe("Edward Gardiner");
+    expect(chipLook(GARDINER, "", NOBODY).text).toBe("Edward Gardiner");
+    expect(chipLook("google:id/1701", "", NOBODY).text).toBe("Google user");
+  });
 });
 
 describe("the me mark", () => {
