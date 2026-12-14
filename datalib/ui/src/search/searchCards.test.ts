@@ -6,6 +6,7 @@ const card = (id: string): SearchCard => ({
   id,
   query: ref(""),
   lastRun: ref(""),
+  holds: () => true,
   run: () => {},
   open: () => {},
 });

@@ -188,23 +188,25 @@ test("a pick in the Library searches the place and everything under it", async (
   expect((await sources()).every(fromSlack)).toBe(true);
 
   // Words typed after the place search it.
-  await box.click();
-  await box.press("End");
-  await page.keyboard.insertText(" shields");
+  await typeInto(box, `${await box.getAttribute("data-query")} shields`);
   await box.press("Enter");
-  await expect(shownName(page)).toHaveText("Search: shields in USS Enterprise NCC-1701-D");
+  // The card is the place's still, under its crumbs; the tab says what it searches.
+  await expect(tabLabels(page)).toHaveText(["Search: shields in USS Enterprise NCC-1701-D"]);
+  await expect(shownName(page)).toHaveText("USS Enterprise NCC-1701-D");
   await expect(results.filter({ hasText: "Shields up." })).not.toHaveCount(0);
   expect((await sources()).every(fromSlack)).toBe(true);
 
   // Another pick keeps the words and puts its own place in front.
   await treeRow(page, "engineering").click();
-  await expect(shownName(page)).toHaveText("Search: shields in engineering");
+  await expect(tabLabels(page)).toHaveText(["Search: shields in engineering"]);
   await expect(box).toHaveAttribute("data-query", /^under:[0-9a-f-]+ is:document shields$/);
 
-  // Without the place, the search is of all your data.
+  // Without the place, the search is of all your data: a search of its own,
+  // and Back is the place again.
   await typeInto(box, "shields");
   await box.press("Enter");
   await expect(shownName(page)).toHaveText("Search: shields");
+  await expect(cardOf(page, "searchView(")).toBeVisible();
   await expect.poll(async () => (await sources()).some((m) => !fromSlack(m))).toBe(true);
 });
 
@@ -364,7 +366,7 @@ test("the top is Data, Applets, Home and Manage, and Manage shows the Sources ta
   for (const step of ["slack/ingest", "slack/render_markdown"]) {
     await expect(page.locator(`vs-tree ${entryChip(step)}`)).toHaveCount(0);
   }
-  await expect(cardOf(page, '"source":"slack"})')).toBeVisible();
+  await expect(cardOf(page, '"source":"slack","q":')).toBeVisible();
   await expect(page.locator(".br-crumbs")).toContainText("Data");
   await expect(page.locator(".br-crumbs")).not.toContainText("Manage");
   await expect(cardOf(page, "sourceView(")).toHaveCount(0);
@@ -429,7 +431,7 @@ test("Home keeps the folders and links a person makes", async ({ page }) => {
   await expect(moved.locator(entryChip("slack"))).toBeVisible();
   await moved.click();
   await expect(rowAt(page, 4, "USS Enterprise NCC-1701-D")).toBeVisible();
-  await expect(cardOf(page, '"source":"slack"})')).toBeVisible();
+  await expect(cardOf(page, '"source":"slack","q":')).toBeVisible();
 
   await page.reload();
   await expect(rowAt(page, 3, "slack")).toBeVisible();

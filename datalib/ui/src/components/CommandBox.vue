@@ -26,12 +26,14 @@ const panelOpen = ref(false);
 /// screen. A draft that differs was typed since.
 let shown = "";
 
-/// On the search card on screen, its search changes; ⌘Enter opens it in a
+/// On the search card on screen, its search changes; a place's card takes
+/// only a query that still searches the place, and any other opens as a
+/// new step of the tab, so Back returns to the place. ⌘Enter opens it in a
 /// new tab instead. With no card on screen a search opens a tab of its own,
 /// and the box with nothing in it shows the Search card.
 function run(q: string, newTab = false) {
   const card = activeSearch.value;
-  if (card && !newTab) {
+  if (card && !newTab && card.holds(q)) {
     card.run(q);
     return;
   }

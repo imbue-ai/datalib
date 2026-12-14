@@ -27,6 +27,7 @@ import {
   nodeCardProps,
   nodeOpts,
   paneSource,
+  holdsPlace,
   placeQuery,
   placeTerm,
   shownAt,
@@ -283,11 +284,22 @@ describe("what a node shows beside the tree", () => {
     });
   });
 
-  it("reads the place a search is under, and only one", () => {
+  /** With the pill gone, taking the place out of the box ran the search
+   *  in the place's card, under the place's crumbs. */
+  it("runs in a place's card only a query that still searches the place", () => {
+    const bridge = { node: node(PLACE), name: "bridge" };
+    expect(holdsPlace(`under:${PLACE} warp`, bridge)).toBe(true);
+    expect(holdsPlace("warp", bridge)).toBe(false);
+    expect(holdsPlace(`at:${PLACE} warp`, bridge)).toBe(false);
+    expect(holdsPlace("source:slack", { ...bridge, source: "slack" })).toBe(true);
+  });
+
+  it("reads the place a search is in, and only one", () => {
     expect(withinOf(searchSource(`under:${PLACE} warp`))).toBe(node(PLACE));
     expect(withinOf(searchSource(`under:Bridge-${PLACE.replace(/-/g, "")}`))).toBe(node(PLACE));
     expect(withinOf(searchSource(`under:${PLACE} under:${FOLDER}`))).toBeNull();
-    expect(withinOf(searchSource(`at:${PLACE}`))).toBeNull();
+    expect(withinOf(searchSource(`at:${PLACE} warp`))).toBe(node(PLACE));
+    expect(withinOf(searchSource(`at:${PLACE} under:${FOLDER}`))).toBeNull();
     expect(withinOf(searchSource("warp"))).toBeNull();
     expect(withinOf(nodeSource({ node: node(PLACE) }))).toBeNull();
   });

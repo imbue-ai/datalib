@@ -119,7 +119,7 @@ import {
 import { markdownsToAsk, widen } from "@/grid/indexStateAsk";
 import { searchNotices, type SearchEcho } from "@/grid/searchCoverage";
 import { registerSearchCard } from "@/search/searchCards";
-import { placeTerm, type Place } from "./library";
+import { holdsPlace, placeTerm, type Place } from "./library";
 import {
   chosenSort,
   sortChoices,
@@ -2569,6 +2569,7 @@ if (isSearch) {
     id: props.ctx.cardId,
     query,
     lastRun: lastRunQuery,
+    holds: (q) => !props.place || holdsPlace(q, props.place),
     run: (q) => {
       query.value = q;
     },

@@ -360,16 +360,25 @@ export function placeQuery(place: Place, showing: string | null): string {
   return [placeTerm(place), ...(kept.length ? kept : [DEFAULT_QUERY])].join(" ");
 }
 
-/// The node a search is under, by its `datalib:` name: its one `under:`
-/// term's, for the crumbs over it. Null for a search under none or
+/// Whether `q` still searches `place`, as the place's card opened on it:
+/// a query without its term is a search of its own, under its own crumbs.
+export function holdsPlace(q: string, place: Place): boolean {
+  return queryWords(q).includes(placeTerm(place));
+}
+
+/// The node a search is in, by its `datalib:` name: its one `under:` or
+/// `at:` term's, for the crumbs over it. Null for a search in none or
 /// several, and for any other card.
 export function withinOf(source: string): string | null {
   try {
     const call = parseCardSource(source);
     const [opts] = call.args as { q?: unknown }[];
     if (call.name !== "searchView" || typeof opts?.q !== "string") return null;
-    const under = queryWords(opts.q).filter((w) => w.startsWith("under:"));
-    const id = under.length === 1 ? uuidAtEnd(unquoteValue(under[0]!.slice(6))) : null;
+    const places = queryWords(opts.q).filter((w) => /^(under|at):/.test(w));
+    const id =
+      places.length === 1
+        ? uuidAtEnd(unquoteValue(places[0]!.slice(places[0]!.indexOf(":") + 1)))
+        : null;
     return id ? writeNode(id) : null;
   } catch {
     return null;

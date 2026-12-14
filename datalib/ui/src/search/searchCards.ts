@@ -10,6 +10,9 @@ export type SearchCard = {
   query: Ref<string>;
   /** The query as last run. */
   lastRun: Ref<string>;
+  /** Whether the card runs `q` itself: a place's card runs only a query
+   *  that still searches its place (`library.ts::holdsPlace`). */
+  holds(q: string): boolean;
   run(q: string): void;
   /** Opens `source` from the card, in its tab. */
   open(source: string): void;

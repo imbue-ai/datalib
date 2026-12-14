@@ -492,7 +492,10 @@ besides components:
   of the one last used among those on screen (`search/searchCards.ts`).
   What is typed there is a draft until Enter runs it, as an address bar
   does in its tab: Enter runs the query in that card, ⌘Enter opens it
-  in a new tab in front, and with no search card on screen Enter opens
+  in a new tab in front. A place's card (`nodeView`) runs only a query
+  that still searches its place (`library.ts::holdsPlace`); any other
+  opens as a search of its own, a new step of the tab, so its crumbs are
+  its own and Back returns to the place, and with no search card on screen Enter opens
   a search in a tab of its own (`surface.showCard`). A place is a chip
   of the query (`under:`), so taking it out searches all your data, and
   its menu turns it into what is directly in the place (`at:`) and back.
