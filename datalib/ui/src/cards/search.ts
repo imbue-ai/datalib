@@ -25,16 +25,19 @@ export function pickedSource(query: string): string | null {
   return picked.length === 1 ? carried(picked[0]) : null;
 }
 
-/// A search's tab name: the query, each value in it (a person, a date)
-/// called what `nameOf` calls it where it knows, and a search for
-/// everything with one person called that, as the menu entry that opens
-/// it is.
-export function searchTitle(query: string, nameOf: (value: string) => string | null): string {
+/// A search's tab name: the query, each value in it (a person, a date, a
+/// place) called what `nameOf` calls it under its key where it knows, and
+/// a search for everything with one person called that, as the menu entry
+/// that opens it is.
+export function searchTitle(
+  query: string,
+  nameOf: (value: string, key: string) => string | null,
+): string {
   const named = queryWords(query).map((w) => {
     const colon = w.indexOf(":");
     if (colon <= 0) return { w, key: null, name: null };
     const key = w.slice(0, colon);
-    const name = nameOf(unquoteValue(w.slice(colon + 1)));
+    const name = nameOf(unquoteValue(w.slice(colon + 1)), key.replace(/^-/, ""));
     return { w: name ? `${key}:${name}` : w, key, name };
   });
   if (named.length === 0) return "Search";
