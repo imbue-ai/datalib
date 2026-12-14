@@ -13,7 +13,7 @@ import {
 import { useApi } from "@/cards/cardApi";
 import { changed, oneAtATime, subscribeLive } from "@/live";
 import { formatRelative } from "@/config/timeFormat";
-import { formatAt, parseInstant, timeView } from "@/config/timeView";
+import { listDateText } from "./dates";
 import { syncAllButton } from "@/config/syncAll";
 import { isDesktopApp, revealActionLabel, revealInFileManager } from "@/desktop";
 import { copyToClipboard } from "@/clipboard";
@@ -170,11 +170,7 @@ export function useDashboard(
   }
 
   function when(iso: string | null): string {
-    const at = iso ? parseInstant(iso) : null;
-    if (!iso || !at) return "";
-    return now.value - at.ms < 86_400_000
-      ? formatRelative(iso, now.value)
-      : formatAt(at, timeView.value, { day: "monthDay" });
+    return iso ? listDateText(iso, now.value) : "";
   }
 
   function statusClass(row: ManageRow): string {

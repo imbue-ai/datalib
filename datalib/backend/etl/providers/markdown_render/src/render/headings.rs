@@ -40,13 +40,21 @@ pub fn section_id(source_id: &str, rel_path: &str, key: &str, nth: usize) -> Ide
     )
 }
 
+/// The heading a piece [`cut`] made opens with: its level, 1 for `#` to 6
+/// for `######`, and its [`key`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Heading {
+    pub level: usize,
+    pub key: String,
+}
+
 /// `body` cut before each ATX heading (`#` to `######`) outside a fenced
-/// code block, each piece with its heading's key: `None` for the text
-/// before the first heading. Joined in order, the pieces are `body`.
-pub fn cut(body: &str) -> Vec<(Option<String>, &str)> {
+/// code block, each piece with its heading: `None` for the text before
+/// the first heading. Joined in order, the pieces are `body`.
+pub fn cut(body: &str) -> Vec<(Option<Heading>, &str)> {
     let mut pieces = Vec::new();
     let mut start = 0;
-    let mut heading: Option<String> = None;
+    let mut heading: Option<Heading> = None;
     let mut fence: Option<String> = None;
     let mut at = 0;
     for line in body.split_inclusive('\n') {
@@ -60,12 +68,15 @@ pub fn cut(body: &str) -> Vec<(Option<String>, &str)> {
             }
             None if indent > 3 => {}
             None => {
-                if let Some(text) = atx_heading(trimmed) {
+                if let Some((level, text)) = atx_heading(trimmed) {
                     if at > start || heading.is_some() {
                         pieces.push((heading.take(), &body[start..at]));
                     }
                     start = at;
-                    heading = Some(key(text));
+                    heading = Some(Heading {
+                        level,
+                        key: key(text),
+                    });
                 } else {
                     fence = opens_fence(trimmed);
                 }
@@ -81,12 +92,13 @@ pub fn cut(body: &str) -> Vec<(Option<String>, &str)> {
 
 /// The text of the heading a piece [`cut`] made opens with.
 pub fn title(piece: &str) -> Option<&str> {
-    atx_heading(piece.lines().next()?.trim_start_matches(' '))
+    atx_heading(piece.lines().next()?.trim_start_matches(' ')).map(|(_, text)| text)
 }
 
-/// The text of the ATX heading `line` is, without its marks: `# Text`,
-/// `## Text ##`. `None` for a line that is no heading (`#tag`, `####### x`).
-fn atx_heading(line: &str) -> Option<&str> {
+/// The level and the text of the ATX heading `line` is, without its
+/// marks: `# Text`, `## Text ##`. `None` for a line that is no heading
+/// (`#tag`, `####### x`).
+fn atx_heading(line: &str) -> Option<(usize, &str)> {
     let marks = line.len() - line.trim_start_matches('#').len();
     if !(1..=6).contains(&marks) {
         return None;
@@ -97,11 +109,12 @@ fn atx_heading(line: &str) -> Option<&str> {
     }
     let text = rest.trim();
     let closed = text.trim_end_matches('#');
-    Some(if closed.is_empty() || closed.ends_with([' ', '\t']) {
+    let text = if closed.is_empty() || closed.ends_with([' ', '\t']) {
         closed.trim_end()
     } else {
         text
-    })
+    };
+    Some((marks, text))
 }
 
 #[cfg(test)]
@@ -121,6 +134,13 @@ mod tests {
         assert_eq!(key("Ärztin **Crusher**"), "ärztincrusher");
     }
 
+    fn h(level: usize, key: &str) -> Option<Heading> {
+        Some(Heading {
+            level,
+            key: key.to_string(),
+        })
+    }
+
     #[test]
     fn a_note_is_cut_before_each_heading_outside_code() {
         let body =
@@ -130,14 +150,8 @@ mod tests {
             pieces,
             vec![
                 (None, "intro\n"),
-                (
-                    Some("one".to_string()),
-                    "# One\ntext\n```\n# not a heading\n```\n"
-                ),
-                (
-                    Some("two".to_string()),
-                    "## Two ##\n#tag\n    # indented code\n"
-                ),
+                (h(1, "one"), "# One\ntext\n```\n# not a heading\n```\n"),
+                (h(2, "two"), "## Two ##\n#tag\n    # indented code\n"),
             ]
         );
         assert_eq!(pieces.iter().map(|(_, p)| *p).collect::<String>(), body);
@@ -147,10 +161,11 @@ mod tests {
     fn a_note_that_opens_with_a_heading_has_no_piece_before_it() {
         assert_eq!(
             cut("# Spot\n\nData's cat."),
-            vec![(Some("spot".to_string()), "# Spot\n\nData's cat.")]
+            vec![(h(1, "spot"), "# Spot\n\nData's cat.")]
         );
         assert_eq!(cut("no headings"), vec![(None, "no headings")]);
-        assert_eq!(cut(""), Vec::<(Option<String>, &str)>::new());
+        assert_eq!(cut("###### Six\n")[0].0, h(6, "six"));
+        assert_eq!(cut(""), Vec::<(Option<Heading>, &str)>::new());
     }
 
     #[test]

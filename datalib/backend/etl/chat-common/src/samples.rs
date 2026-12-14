@@ -75,6 +75,7 @@ pub fn write_samples(out_dir: &Path) -> Result<Vec<String>> {
 
 fn text(uuid: &str, author: &str, at: i64, body: &str) -> NormalizedChatItem {
     NormalizedChatItem {
+        place: None,
         reply_to: None,
         message_uuid: uuid.to_string(),
         author_handle: None,

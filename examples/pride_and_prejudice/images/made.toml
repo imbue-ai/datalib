@@ -1,10 +1,11 @@
-# What each picture in this folder was drawn from, written by
-# make_images.py. A picture with no entry is a placeholder.
+# What each picture in this folder was drawn from and when, written
+# by make_images.py. A picture with no entry is a placeholder.
 
 [[image]]
 id = "avatar_bingley"
 model = "Qwen/Qwen-Image-2.1"
 seed = 2294133078
+drawn = 2026-12-10T13:48:40+01:00
 references = ["portrait_1813"]
 prompt = """Image 1 is a photograph of a family of nine. Make a new photograph in exactly the same photographic style as Image 1:
 the same naturalistic period-film look, soft daylight, warm earthy colour,
@@ -19,6 +20,7 @@ The person is Charles Bingley, standing in the back row, second from the left in
 id = "avatar_caroline"
 model = "Qwen/Qwen-Image-2.1"
 seed = 3672279296
+drawn = 2026-12-10T13:48:40+01:00
 prompt = """A photograph like a still from a naturalistic period film shot on 35mm
 film: England, 1811. Soft overcast daylight from
 tall sash windows, a warm earthy palette, gentle film grain, natural skin with
@@ -31,6 +33,7 @@ A close portrait of one person alone, head and shoulders, three-quarter view, lo
 id = "avatar_charlotte"
 model = "Qwen/Qwen-Image-2.1"
 seed = 2117226116
+drawn = 2026-12-10T13:48:40+01:00
 prompt = """A photograph like a still from a naturalistic period film shot on 35mm
 film: England, 1811. Soft overcast daylight from
 tall sash windows, a warm earthy palette, gentle film grain, natural skin with
@@ -43,6 +46,7 @@ A close portrait of one person alone, head and shoulders, three-quarter view, lo
 id = "avatar_col_fitzwilliam"
 model = "Qwen/Qwen-Image-2.1"
 seed = 1933768770
+drawn = 2026-12-10T13:48:40+01:00
 prompt = """A photograph like a still from a naturalistic period film shot on 35mm
 film: England, 1811. Soft overcast daylight from
 tall sash windows, a warm earthy palette, gentle film grain, natural skin with
@@ -55,6 +59,7 @@ A close portrait of one person alone, head and shoulders, three-quarter view, lo
 id = "avatar_collins"
 model = "Qwen/Qwen-Image-2.1"
 seed = 1354268576
+drawn = 2026-12-10T13:48:40+01:00
 prompt = """A photograph like a still from a naturalistic period film shot on 35mm
 film: England, 1811. Soft overcast daylight from
 tall sash windows, a warm earthy palette, gentle film grain, natural skin with
@@ -67,6 +72,7 @@ A close portrait of one person alone, head and shoulders, three-quarter view, lo
 id = "avatar_darcy"
 model = "Qwen/Qwen-Image-2.1"
 seed = 149246979
+drawn = 2026-12-10T13:48:40+01:00
 references = ["portrait_1813"]
 prompt = """Image 1 is a photograph of a family of nine. Make a new photograph in exactly the same photographic style as Image 1:
 the same naturalistic period-film look, soft daylight, warm earthy colour,
@@ -81,6 +87,7 @@ The person is Fitzwilliam Darcy, standing in the back row, fourth from the left 
 id = "avatar_elizabeth"
 model = "Qwen/Qwen-Image-2.1"
 seed = 1064393832
+drawn = 2026-12-10T13:48:40+01:00
 references = ["portrait_1811"]
 prompt = """Image 1 is a photograph of a family of nine. Make a new photograph in exactly the same photographic style as Image 1:
 the same naturalistic period-film look, soft daylight, warm earthy colour,
@@ -95,6 +102,7 @@ The person is Elizabeth Bennet, standing in the back row, in the middle in Image
 id = "avatar_georgiana"
 model = "Qwen/Qwen-Image-2.1"
 seed = 22
+drawn = 2026-12-10T13:48:40+01:00
 prompt = """A photograph like a still from a naturalistic period film shot on 35mm
 film: England, 1811. Soft overcast daylight from
 tall sash windows, a warm earthy palette, gentle film grain, natural skin with
@@ -107,6 +115,7 @@ A close portrait of one person alone, head and shoulders, three-quarter view, lo
 id = "avatar_jane"
 model = "Qwen/Qwen-Image-2.1"
 seed = 32
+drawn = 2026-12-10T13:48:40+01:00
 references = ["portrait_1813"]
 prompt = """Image 1 is a photograph of a family of nine. Make a new photograph in exactly the same photographic style as Image 1:
 the same naturalistic period-film look, soft daylight, warm earthy colour,
@@ -121,6 +130,7 @@ The person is Jane Bennet, standing in the back row, first from the left in Imag
 id = "avatar_kitty"
 model = "Qwen/Qwen-Image-2.1"
 seed = 1309610777
+drawn = 2026-12-10T13:48:40+01:00
 references = ["portrait_1813"]
 prompt = """Image 1 is a photograph of a family of nine. Make a new photograph in exactly the same photographic style as Image 1:
 the same naturalistic period-film look, soft daylight, warm earthy colour,
@@ -135,6 +145,7 @@ The person is Catherine Bennet, seated in the front row, fourth from the left, i
 id = "avatar_lady_catherine"
 model = "Qwen/Qwen-Image-2.1"
 seed = 4180586568
+drawn = 2026-12-10T13:48:40+01:00
 prompt = """A photograph like a still from a naturalistic period film shot on 35mm
 film: England, 1811. Soft overcast daylight from
 tall sash windows, a warm earthy palette, gentle film grain, natural skin with
@@ -147,6 +158,7 @@ A close portrait of one person alone, head and shoulders, three-quarter view, lo
 id = "avatar_lydia"
 model = "Qwen/Qwen-Image-2.1"
 seed = 1544605612
+drawn = 2026-12-10T13:48:40+01:00
 references = ["portrait_1813"]
 prompt = """Image 1 is a photograph of a family of nine. Make a new photograph in exactly the same photographic style as Image 1:
 the same naturalistic period-film look, soft daylight, warm earthy colour,
@@ -161,6 +173,7 @@ The person is Lydia Bennet, standing at the far right, in the white dress with t
 id = "avatar_mary"
 model = "Qwen/Qwen-Image-2.1"
 seed = 124381410
+drawn = 2026-12-10T13:48:40+01:00
 references = ["portrait_1813"]
 prompt = """Image 1 is a photograph of a family of nine. Make a new photograph in exactly the same photographic style as Image 1:
 the same naturalistic period-film look, soft daylight, warm earthy colour,
@@ -175,6 +188,7 @@ The person is Mary Bennet, seated in the front row, third from the left in Image
 id = "avatar_mr_bennet"
 model = "Qwen/Qwen-Image-2.1"
 seed = 1031095345
+drawn = 2026-12-10T13:48:40+01:00
 references = ["portrait_1813"]
 prompt = """Image 1 is a photograph of a family of nine. Make a new photograph in exactly the same photographic style as Image 1:
 the same naturalistic period-film look, soft daylight, warm earthy colour,
@@ -189,6 +203,7 @@ The person is Thomas Bennet, seated in the front row, first from the left in Ima
 id = "avatar_mr_gardiner"
 model = "Qwen/Qwen-Image-2.1"
 seed = 2312653675
+drawn = 2026-12-10T13:48:40+01:00
 prompt = """A photograph like a still from a naturalistic period film shot on 35mm
 film: England, 1811. Soft overcast daylight from
 tall sash windows, a warm earthy palette, gentle film grain, natural skin with
@@ -201,6 +216,7 @@ A close portrait of one person alone, head and shoulders, three-quarter view, lo
 id = "avatar_mrs_bennet"
 model = "Qwen/Qwen-Image-2.1"
 seed = 2260553989
+drawn = 2026-12-10T13:48:40+01:00
 references = ["portrait_1813"]
 prompt = """Image 1 is a photograph of a family of nine. Make a new photograph in exactly the same photographic style as Image 1:
 the same naturalistic period-film look, soft daylight, warm earthy colour,
@@ -215,6 +231,7 @@ The person is Frances Bennet, seated in the front row, second from the left in I
 id = "avatar_mrs_gardiner"
 model = "Qwen/Qwen-Image-2.1"
 seed = 1596975039
+drawn = 2026-12-10T13:48:40+01:00
 prompt = """A photograph like a still from a naturalistic period film shot on 35mm
 film: England, 1811. Soft overcast daylight from
 tall sash windows, a warm earthy palette, gentle film grain, natural skin with
@@ -227,6 +244,7 @@ A close portrait of one person alone, head and shoulders, three-quarter view, lo
 id = "avatar_mrs_reynolds"
 model = "Qwen/Qwen-Image-2.1"
 seed = 7
+drawn = 2026-12-10T13:48:40+01:00
 prompt = """A photograph like a still from a naturalistic period film shot on 35mm
 film: England, 1811. Soft overcast daylight from
 tall sash windows, a warm earthy palette, gentle film grain, natural skin with
@@ -239,6 +257,7 @@ A close portrait of one person alone, head and shoulders, three-quarter view, lo
 id = "avatar_wickham"
 model = "Qwen/Qwen-Image-2.1"
 seed = 1990377619
+drawn = 2026-12-10T13:48:40+01:00
 prompt = """A photograph like a still from a naturalistic period film shot on 35mm
 film: England, 1811. Soft overcast daylight from
 tall sash windows, a warm earthy palette, gentle film grain, natural skin with
@@ -251,6 +270,7 @@ A close portrait of one person alone, head and shoulders, three-quarter view, lo
 id = "brighton_camp"
 model = "Qwen/Qwen-Image-2.1"
 seed = 1799006862
+drawn = 2026-12-10T14:20:07+01:00
 references = ["avatar_lydia", "avatar_wickham"]
 prompt = """Image 1 is Lydia Bennet. Image 2 is George Wickham. A candid photograph taken on a phone camera, as if phones existed in
 England in 1811-1812: natural light, real textures, slightly imperfect
@@ -270,6 +290,7 @@ arm with the handsome officer in scarlet, waving at the camera."""
 id = "charlotte_wedding"
 model = "Qwen/Qwen-Image-2.1"
 seed = 1888236602
+drawn = 2026-12-10T14:20:07+01:00
 references = ["avatar_charlotte", "avatar_collins", "avatar_elizabeth"]
 prompt = """Image 1 is Charlotte Lucas. Image 2 is William Collins. Image 3 is Elizabeth Bennet. A candid photograph taken on a phone camera, as if phones existed in
 England in 1811-1812: natural light, real textures, slightly imperfect
@@ -290,6 +311,7 @@ watching with a brave smile."""
 id = "collins_bow"
 model = "Qwen/Qwen-Image-2.1"
 seed = 3654661922
+drawn = 2026-12-10T14:20:07+01:00
 references = ["avatar_collins", "avatar_mrs_bennet", "avatar_elizabeth"]
 prompt = """Image 1 is William Collins. Image 2 is Frances Bennet. Image 3 is Elizabeth Bennet. A candid photograph taken on a phone camera, as if phones existed in
 England in 1811-1812: natural light, real textures, slightly imperfect
@@ -309,6 +331,7 @@ while the family around the table try not to laugh."""
 id = "double_wedding"
 model = "Qwen/Qwen-Image-2.1"
 seed = 1319103764
+drawn = 2026-12-10T14:20:07+01:00
 references = ["avatar_jane", "avatar_bingley", "avatar_elizabeth", "avatar_darcy"]
 prompt = """Image 1 is Jane Bennet. Image 2 is Charles Bingley. Image 3 is Elizabeth Bennet. Image 4 is Fitzwilliam Darcy. A candid photograph taken on a phone camera, as if phones existed in
 England in 1811-1812: natural light, real textures, slightly imperfect
@@ -329,6 +352,7 @@ is smiling openly; a carriage with ribbons waits at the gate."""
 id = "dovedale"
 model = "Qwen/Qwen-Image-2.1"
 seed = 3373607930
+drawn = 2026-12-10T14:20:07+01:00
 references = ["avatar_elizabeth", "avatar_mr_gardiner", "avatar_mrs_gardiner"]
 prompt = """Image 1 is Elizabeth Bennet. Image 2 is Edward Gardiner. Image 3 is Margaret Gardiner. A candid photograph taken on a phone camera, as if phones existed in
 England in 1811-1812: natural light, real textures, slightly imperfect
@@ -349,6 +373,7 @@ follow carefully behind."""
 id = "georgiana_piano"
 model = "Qwen/Qwen-Image-2.1"
 seed = 1032261111
+drawn = 2026-12-10T14:20:07+01:00
 references = ["avatar_georgiana", "avatar_elizabeth"]
 prompt = """Image 1 is Georgiana Darcy. Image 2 is Elizabeth Bennet. A candid photograph taken on a phone camera, as if phones existed in
 England in 1811-1812: natural light, real textures, slightly imperfect
@@ -368,6 +393,7 @@ summer sun through tall windows."""
 id = "hunsford_parsonage"
 model = "Qwen/Qwen-Image-2.1"
 seed = 2966411366
+drawn = 2026-12-10T14:20:07+01:00
 references = ["avatar_charlotte"]
 prompt = """Image 1 is Charlotte Lucas. A candid photograph taken on a phone camera, as if phones existed in
 England in 1811-1812: natural light, real textures, slightly imperfect
@@ -387,6 +413,7 @@ visible over the trees beyond."""
 id = "jane_engaged"
 model = "Qwen/Qwen-Image-2.1"
 seed = 553896937
+drawn = 2026-12-10T14:20:07+01:00
 references = ["avatar_bingley", "avatar_jane"]
 prompt = """Image 1 is Charles Bingley. Image 2 is Jane Bennet. A candid photograph taken on a phone camera, as if phones existed in
 England in 1811-1812: natural light, real textures, slightly imperfect
@@ -406,6 +433,7 @@ happiness, his hand in hers; evening light."""
 id = "jane_ill"
 model = "Qwen/Qwen-Image-2.1"
 seed = 868242655
+drawn = 2026-12-10T14:20:07+01:00
 references = ["avatar_jane", "avatar_elizabeth"]
 prompt = """Image 1 is Jane Bennet. Image 2 is Elizabeth Bennet. A candid photograph taken on a phone camera, as if phones existed in
 England in 1811-1812: natural light, real textures, slightly imperfect
@@ -425,6 +453,7 @@ sits on the bed holding her hand. Rain on the window."""
 id = "lady_catherine_visit"
 model = "Qwen/Qwen-Image-2.1"
 seed = 2974668405
+drawn = 2026-12-10T14:20:07+01:00
 references = ["avatar_lady_catherine", "avatar_elizabeth"]
 prompt = """Image 1 is Lady Catherine de Bourgh. Image 2 is Elizabeth Bennet. A candid photograph taken on a phone camera, as if phones existed in
 England in 1811-1812: natural light, real textures, slightly imperfect
@@ -444,6 +473,7 @@ quite composed, chin up, refusing."""
 id = "lydia_bonnet"
 model = "Qwen/Qwen-Image-2.1"
 seed = 3137217294
+drawn = 2026-12-10T14:20:07+01:00
 references = ["avatar_lydia", "avatar_kitty"]
 prompt = """Image 1 is Lydia Bennet. Image 2 is Catherine Bennet. A candid photograph taken on a phone camera, as if phones existed in
 England in 1811-1812: natural light, real textures, slightly imperfect
@@ -463,6 +493,7 @@ her; a cold luncheon of ham and salad on the table."""
 id = "lydia_married"
 model = "Qwen/Qwen-Image-2.1"
 seed = 1451344033
+drawn = 2026-12-10T14:20:07+01:00
 references = ["avatar_lydia", "avatar_wickham", "avatar_mrs_bennet"]
 prompt = """Image 1 is Lydia Bennet. Image 2 is George Wickham. Image 3 is Frances Bennet. A candid photograph taken on a phone camera, as if phones existed in
 England in 1811-1812: natural light, real textures, slightly imperfect
@@ -483,6 +514,7 @@ raptures; the rest of the family stand stiffly."""
 id = "meryton_assembly"
 model = "Qwen/Qwen-Image-2.1"
 seed = 1659317268
+drawn = 2026-12-10T14:20:07+01:00
 references = ["avatar_elizabeth", "avatar_darcy", "avatar_bingley", "avatar_jane"]
 prompt = """Image 1 is Elizabeth Bennet. Image 2 is Fitzwilliam Darcy. Image 3 is Charles Bingley. Image 4 is Jane Bennet. A candid photograph taken on a phone camera, as if phones existed in
 England in 1811-1812: natural light, real textures, slightly imperfect
@@ -505,6 +537,7 @@ woman."""
 id = "muddy_petticoat"
 model = "Qwen/Qwen-Image-2.1"
 seed = 449398726
+drawn = 2026-12-10T14:20:07+01:00
 references = ["avatar_elizabeth"]
 prompt = """Image 1 is Elizabeth Bennet. A candid photograph taken on a phone camera, as if phones existed in
 England in 1811-1812: natural light, real textures, slightly imperfect
@@ -524,6 +557,7 @@ polished shoes and a marble floor in the background. Morning light, November."""
 id = "netherfield_ball"
 model = "Qwen/Qwen-Image-2.1"
 seed = 2973321153
+drawn = 2026-12-10T14:20:07+01:00
 references = ["avatar_elizabeth", "avatar_darcy"]
 prompt = """Image 1 is Elizabeth Bennet. Image 2 is Fitzwilliam Darcy. A candid photograph taken on a phone camera, as if phones existed in
 England in 1811-1812: natural light, real textures, slightly imperfect
@@ -543,6 +577,7 @@ around them is watching."""
 id = "netherfield_let"
 model = "Qwen/Qwen-Image-2.1"
 seed = 1079698729
+drawn = 2026-12-10T14:20:07+01:00
 prompt = """A candid photograph taken on a phone camera, as if phones existed in
 England in 1811-1812: natural light, real textures, slightly imperfect
 framing, shallow depth of field, a warm earthy palette and gentle grain, like
@@ -561,6 +596,7 @@ unloading trunks, autumn trees turning gold."""
 id = "pemberley_house"
 model = "Qwen/Qwen-Image-2.1"
 seed = 2163941970
+drawn = 2026-12-10T14:29:14+01:00
 prompt = """A photograph for a printed guide to a country house: a wide, still,
 carefully framed view in soft natural light, a warm earthy palette and gentle
 grain, like a landscape shot from a naturalistic period film. Everything in
@@ -578,6 +614,7 @@ deer. A picture for a guide to the house."""
 id = "pemberley_meeting"
 model = "Qwen/Qwen-Image-2.1"
 seed = 856818810
+drawn = 2026-12-10T14:20:07+01:00
 references = ["avatar_darcy", "avatar_elizabeth", "avatar_mr_gardiner", "avatar_mrs_gardiner"]
 prompt = """Image 1 is Fitzwilliam Darcy. Image 2 is Elizabeth Bennet. Image 3 is Edward Gardiner. Image 4 is Margaret Gardiner. A candid photograph taken on a phone camera, as if phones existed in
 England in 1811-1812: natural light, real textures, slightly imperfect
@@ -598,6 +635,7 @@ politely a little apart, pretending to admire the trees."""
 id = "pemberley_portrait"
 model = "Qwen/Qwen-Image-2.1"
 seed = 2052268852
+drawn = 2026-12-10T14:20:07+01:00
 references = ["avatar_darcy", "avatar_mrs_reynolds"]
 prompt = """Image 1 is Fitzwilliam Darcy. Image 2 is Mrs. Reynolds. A candid photograph taken on a phone camera, as if phones existed in
 England in 1811-1812: natural light, real textures, slightly imperfect
@@ -617,6 +655,7 @@ elderly housekeeper with a ring of keys stands proudly pointing to it."""
 id = "pemberley_view"
 model = "Qwen/Qwen-Image-2.1"
 seed = 1758159744
+drawn = 2026-12-10T14:20:07+01:00
 prompt = """A candid photograph taken on a phone camera, as if phones existed in
 England in 1811-1812: natural light, real textures, slightly imperfect
 framing, shallow depth of field, a warm earthy palette and gentle grain, like
@@ -636,6 +675,7 @@ appearance, nothing awkward. Golden light."""
 id = "portrait_1811"
 model = "Qwen/Qwen-Image-2.1"
 seed = 1811
+drawn = 2026-12-10T13:48:40+01:00
 prompt = """A photograph like a still from a naturalistic period film shot on 35mm
 film: rural Hertfordshire, England, autumn 1811. Soft overcast daylight from
 tall sash windows, a warm earthy palette, gentle film grain, natural skin with
@@ -680,6 +720,7 @@ scarlet ribbon."""
 id = "portrait_1813"
 model = "Qwen/Qwen-Image-2.1"
 seed = 1813
+drawn = 2026-12-10T13:48:40+01:00
 prompt = """A photograph like a still from a naturalistic period film shot on 35mm
 film: rural Hertfordshire, England, autumn 1811. Soft overcast daylight from
 tall sash windows, a warm earthy palette, gentle film grain, natural skin with
@@ -724,6 +765,7 @@ scarlet ribbon."""
 id = "rosings_dinner"
 model = "Qwen/Qwen-Image-2.1"
 seed = 3010239718
+drawn = 2026-12-10T14:20:07+01:00
 references = ["avatar_elizabeth", "avatar_darcy", "avatar_col_fitzwilliam", "avatar_lady_catherine"]
 prompt = """Image 1 is Elizabeth Bennet. Image 2 is Fitzwilliam Darcy. Image 3 is Colonel Fitzwilliam. Image 4 is Lady Catherine de Bourgh. A candid photograph taken on a phone camera, as if phones existed in
 England in 1811-1812: natural light, real textures, slightly imperfect
@@ -745,6 +787,7 @@ and talks over the music."""
 id = "rosings_grove"
 model = "Qwen/Qwen-Image-2.1"
 seed = 1189994636
+drawn = 2026-12-10T14:20:07+01:00
 references = ["avatar_darcy", "avatar_elizabeth"]
 prompt = """Image 1 is Fitzwilliam Darcy. Image 2 is Elizabeth Bennet. A candid photograph taken on a phone camera, as if phones existed in
 England in 1811-1812: natural light, real textures, slightly imperfect
@@ -764,6 +807,7 @@ grass, new leaves."""
 id = "second_proposal_walk"
 model = "Qwen/Qwen-Image-2.1"
 seed = 2148066939
+drawn = 2026-12-10T14:20:07+01:00
 references = ["avatar_elizabeth", "avatar_darcy"]
 prompt = """Image 1 is Elizabeth Bennet. Image 2 is Fitzwilliam Darcy. A candid photograph taken on a phone camera, as if phones existed in
 England in 1811-1812: natural light, real textures, slightly imperfect
@@ -783,6 +827,7 @@ him, he looks down at her, both smiling and shy."""
 id = "the_letter"
 model = "Qwen/Qwen-Image-2.1"
 seed = 2311394816
+drawn = 2026-12-10T14:20:07+01:00
 prompt = """A candid photograph taken on a phone camera, as if phones existed in
 England in 1811-1812: natural light, real textures, slightly imperfect
 framing, shallow depth of field, a warm earthy palette and gentle grain, like
@@ -802,6 +847,7 @@ new leaves."""
 id = "wickham_meryton"
 model = "Qwen/Qwen-Image-2.1"
 seed = 1259230154
+drawn = 2026-12-10T14:20:07+01:00
 references = ["avatar_wickham", "avatar_elizabeth", "avatar_lydia", "avatar_darcy"]
 prompt = """Image 1 is George Wickham. Image 2 is Elizabeth Bennet. Image 3 is Lydia Bennet. Image 4 is Fitzwilliam Darcy. A candid photograph taken on a phone camera, as if phones existed in
 England in 1811-1812: natural light, real textures, slightly imperfect

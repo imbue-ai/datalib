@@ -24,12 +24,13 @@ from __future__ import annotations
 
 import io
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import modal
 
 sys.path.insert(0, str(Path(__file__).absolute().parent))
-from pictures import MODEL, PORTRAIT_WIDTH, plan, read_made, write_made
+from pictures import MODEL, PORTRAIT_WIDTH, plan, read_drawn, read_made, write_made
 
 # What is kept in the repository. A face is the top middle of its picture,
 # where the head is; the family's photograph stays full size, since every
@@ -125,7 +126,7 @@ def main(only: str = "", force: bool = False):
 
     story = load()
     wanted = plan(story)
-    made = read_made()
+    made, when = read_made(), read_drawn()
     named = {f"avatar_{n}" if n in story.people else n for n in only.split(",") if n}
     unknown = named - set(wanted)
     if unknown:
@@ -168,6 +169,7 @@ def main(only: str = "", force: bool = False):
         for image_id, picture in zip(todo, Draw().draw.starmap(args)):
             story.images[image_id].drawn.write_bytes(picture)
             made[image_id] = wanted[image_id]
+            when[image_id] = datetime.now().astimezone().replace(microsecond=0)
             drawn.add(image_id)
             print(f"drew {image_id}", flush=True)
-        write_made(made)
+        write_made(made, when)

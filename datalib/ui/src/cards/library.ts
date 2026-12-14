@@ -332,9 +332,9 @@ export function scopeOf(name: string): string {
 }
 
 /// What a search from a place covers: the place and everything under
-/// it, however deep (`node:`).
+/// it, however deep (`under:`).
 export function underOf(name: string): string {
-  return filterToken("node", parseNode(name) ?? "", false);
+  return filterToken("under", parseNode(name) ?? "", false);
 }
 
 /// A place of the Library a search card is held to (`Within`), and

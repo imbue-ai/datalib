@@ -38,6 +38,7 @@ import {
 } from "./chipActions";
 import { decorateChatDays, decorateDates, rewriteDatesForCopy } from "./dates";
 import { decorateLabels } from "./labelChip";
+import { decoratePlaces } from "./placeChip";
 import { timeView } from "@/config/timeView";
 import { decorateEntities, entities } from "./entities";
 import { renderDocument } from "./renderDocument";
@@ -254,6 +255,12 @@ function onEntityChipClick(ev: MouseEvent) {
 /// link.
 function onHandleChipClick(ev: MouseEvent) {
   if (chipAt(ev) && !isBrowserClick(ev)) ev.preventDefault();
+}
+
+/// A click on a place chip is safe too: its `geo:` href is never
+/// followed, even with a modifier; the map is its double-click.
+function onPlaceChipClick(ev: MouseEvent) {
+  if (asElement(ev.target)?.closest("a.chip[data-geo]")) ev.preventDefault();
 }
 
 /// Double-click opens the chip's card: a person's, led by this
@@ -517,6 +524,7 @@ function paint() {
   decorateDates(el);
   decorateChatDays(el);
   decorateLabels(el);
+  decoratePlaces(el);
   decorateEdgeSources();
   if (kind === "grew" && anchor) {
     // A page drawn above pushed what the reader was looking at down; put
@@ -567,6 +575,7 @@ function onFrameLoad() {
   on("click", (ev) => {
     onEntityChipClick(ev);
     onHandleChipClick(ev);
+    onPlaceChipClick(ev);
     onBodyEdgeClick(ev);
     onCopyClick(ev);
     onRemoteChipClick(ev);
@@ -577,6 +586,7 @@ function onFrameLoad() {
     // A right button's auxclick belongs to the context menu, not the link.
     if (ev.button === 2) return;
     onEntityChipClick(ev);
+    onPlaceChipClick(ev);
     onFrameLinkClick(ev);
     finishFrameClick(ev);
   });

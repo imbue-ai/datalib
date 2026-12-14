@@ -156,7 +156,7 @@ const DAY_OPTS: Record<DayWidth, Intl.DateTimeFormatOptions> = {
 /** What `formatAt` writes: the day, the clock, or both; with seconds or
  *  the year left off where the caller has no room for them. */
 export type Shape = {
-  day?: DayWidth | "noYear" | "monthDay";
+  day?: DayWidth | "noYear";
   clock?: boolean;
   seconds?: boolean;
   zoneName?: boolean;
@@ -170,7 +170,7 @@ function clockText(w: Wall, hours: HourCycle, seconds: boolean): string {
 }
 
 function isoDay(w: Wall, shape: Shape["day"]): string {
-  if (shape === "noYear" || shape === "monthDay") return `${p2(w.month)}-${p2(w.day)}`;
+  if (shape === "noYear") return `${p2(w.month)}-${p2(w.day)}`;
   return `${w.year}-${p2(w.month)}-${p2(w.day)}`;
 }
 
@@ -178,11 +178,9 @@ function localeOpts(shape: Shape, hours: HourCycle): Intl.DateTimeFormatOptions 
   const day: Intl.DateTimeFormatOptions =
     shape.day === "noYear"
       ? { weekday: "short", month: "short", day: "numeric" }
-      : shape.day === "monthDay"
-        ? { month: "short", day: "numeric" }
-        : shape.day
-          ? DAY_OPTS[shape.day]
-          : {};
+      : shape.day
+        ? DAY_OPTS[shape.day]
+        : {};
   const clock: Intl.DateTimeFormatOptions = shape.clock
     ? {
         hour: hours === "h23" ? "2-digit" : "numeric",
