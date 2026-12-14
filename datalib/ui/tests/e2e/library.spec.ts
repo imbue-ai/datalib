@@ -372,7 +372,7 @@ test("the top is Data, Applets, Home and Manage, and Manage shows the Sources ta
   for (const step of ["slack/ingest", "slack/render_markdown"]) {
     await expect(page.locator(`vs-tree ${entryChip(step)}`)).toHaveCount(0);
   }
-  await expect(cardOf(page, '"source":"slack","q":')).toBeVisible();
+  await expect(cardOf(page, '"name":"slack","doc":null,"q":"under:')).toBeVisible();
   await expect(page.locator(".br-crumbs")).toContainText("Data");
   await expect(page.locator(".br-crumbs")).not.toContainText("Manage");
   await expect(cardOf(page, "sourceView(")).toHaveCount(0);
@@ -437,7 +437,7 @@ test("Home keeps the folders and links a person makes", async ({ page }) => {
   await expect(moved.locator(entryChip("slack"))).toBeVisible();
   await moved.click();
   await expect(rowAt(page, 4, "USS Enterprise NCC-1701-D")).toBeVisible();
-  await expect(cardOf(page, '"source":"slack","q":')).toBeVisible();
+  await expect(cardOf(page, '"name":"slack","doc":null,"q":"under:')).toBeVisible();
 
   await page.reload();
   await expect(rowAt(page, 3, "slack")).toBeVisible();

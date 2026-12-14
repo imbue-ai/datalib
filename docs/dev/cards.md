@@ -826,12 +826,11 @@ besides components:
   opens the chip's card and a right-click its menu, as everywhere. What
   each way of picking does is one table, `TREE_PICKS`. What is open in
   the tree and the node shown are the card's state.
-- `nodeView({ node, name, doc, source, q })` — one node of that tree,
-  as a Search card whose query starts with the place's term
+- `nodeView({ node, name, doc, q })` — one node of that tree, as a
+  Search card whose query starts with the place's term
   (`libs/nodeView.ts`), shown in the list column. The term is
-  `under:<uuid>` for a place, the place and everything under it, and for
-  a source's data, which the search does not know by its node,
-  `source:<id>`, the whole of the source that `source` names
+  `under:<uuid>`, the place and everything under it; a source's data is
+  a place like any other, whose node is above every node of the source
   (`library.ts::placeTerm`). `q` is the query it opens on: a pick in the
   tree writes the place's term ahead of what the toolbar's box holds,
   run or not (`searchCards.ts::boxDraft`), less the terms that said where

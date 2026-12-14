@@ -176,6 +176,7 @@ async fn apply_run(write_lock: &WriteLock, run: &[&RenderedDocument]) -> Result<
     put_datalib_nodes(conn, write_lock, kept, &documents).await?;
     put_edges(conn, kept, &documents).await?;
     put_filings(conn, kept, &documents).await?;
+    write_lock.note_filed(kept.iter().map(|md| md.document_uuid.clone()));
     put_contacts(conn, store, kept, &documents).await?;
     put_photos(conn, kept, &documents).await?;
     put_images(conn, kept, &documents).await?;
