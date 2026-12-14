@@ -35,7 +35,9 @@ use links::Vault;
 /// v7: a heading's `date::` and `[place](geo:…)` lines give
 /// its row a date and a place.
 /// v8: a heading's row sits under the nearest heading above it of a
-/// higher level, not under its note.
+/// higher level, not under its note, and keeps no `modified_at`; its
+/// `date::` line is drawn as a date chip; a `#` heading that repeats the
+/// note's title is not drawn.
 pub const RENDER_VERSION: u32 = 8;
 
 /// The render unit every folder is emitted under. It reads the notes'

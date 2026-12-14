@@ -102,10 +102,13 @@ fn place_of(
 
 /// The note's [`Body`]. A heading's section is boxed under its row's
 /// uuid ([`headings::section_id`]), so a link to the heading opens the
-/// note there.
+/// note there. Its `date::` line is drawn as a date chip, and a `#`
+/// heading the note opens with that says its `title` again is not drawn:
+/// the page's title says it already.
 fn cut_body(
     source_id: &str,
     note: &MarkdownFileRow,
+    title: &str,
     body: &str,
     in_note: &Lineage,
     vault: &Vault,
@@ -122,7 +125,21 @@ fn cut_body(
         if text.trim().is_empty() {
             continue;
         }
-        let drawn = rewrite(text.trim_end(), &note.id, vault);
+        let (line, under) = text.split_at(text.find('\n').map_or(text.len(), |n| n + 1));
+        let marked = heading
+            .as_ref()
+            .map(|_| markers::read(under))
+            .unwrap_or_default();
+        let shown = match &heading {
+            Some(h) => {
+                let says_title =
+                    h.level == 1 && out.sections.is_empty() && h.key == headings::key(title);
+                let line = if says_title { "" } else { line };
+                format!("{line}{}", markers::with_date_chip(under, &marked))
+            }
+            None => text.to_string(),
+        };
+        let drawn = rewrite(shown.trim_end(), &note.id, vault);
         out.images.extend(drawn.images);
         let drawn = close_open_blocks(&drawn.text);
         let section = match heading {
@@ -141,7 +158,6 @@ fn cut_body(
                     .sort_key(format!("{index:010}"))
                     .under(parent);
                 open.push((heading.level, parent.below(&node)));
-                let marked = markers::read(text.split_once('\n').map_or("", |(_, under)| under));
                 let place = place_of(marked.place, source_id, note, &id.uuid, problems);
                 out.headings.extend(
                     DatalibNode::builder()
@@ -252,6 +268,7 @@ pub fn render_note(
     let body = cut_body(
         source_id,
         note,
+        &title,
         body.trim_end(),
         &at.below(&node),
         vault,
@@ -673,7 +690,40 @@ mod tests {
                 .h3
         );
         assert!(log.problems.is_empty(), "{:?}", log.problems);
-        assert!(join(&log.sections).contains("date:: 2364-04-13T15:45"));
+        let page = join(&log.sections);
+        assert!(
+            page.contains("<time datetime=\"2364-04-13T15:45:00Z\""),
+            "{page}"
+        );
+        assert!(!page.contains("date:: 2364-04-13"), "{page}");
+        assert!(page.contains("date:: 2364-05-01"), "{page}");
+    }
+
+    /// A note that opens with a `#` heading saying its title again draws
+    /// the title once; the heading is still a row the note's headings sit
+    /// under.
+    #[test]
+    fn a_heading_that_repeats_the_title_is_not_drawn_again() {
+        let drawn = |path: &str, text: &str| {
+            let doc = render_note("notes", &note(path, text), None, &Vault::default());
+            (join(&doc.sections), doc)
+        };
+        let (page, log) = drawn("Log.md", "\n# Log\n\n## Later\nText.\n");
+        assert!(!page.contains("# Log"), "{page}");
+        assert!(page.contains("## Later"), "{page}");
+        assert_eq!(log.rows[1].name.as_deref(), Some("Log"));
+        assert_eq!(log.rows[2].parent_uuid, Some(log.rows[1].uuid.clone()));
+        let keyed = log.sections.iter().filter(|s| s.uuid.is_some()).count();
+        assert_eq!(keyed, 2, "the title's heading still has its anchor");
+        for (path, text, kept) in [
+            ("Log.md", "## Log\n", "## Log"),
+            ("Log.md", "# Another\n", "# Another"),
+            ("Log.md", "Text first.\n# Log\n", "# Log"),
+            ("Log.md", "# Intro\n# Log\n", "# Log"),
+        ] {
+            let (page, _) = drawn(path, text);
+            assert!(page.contains(kept), "{text:?}: {page}");
+        }
     }
 
     /// A note is a document, which is created no later than its file
