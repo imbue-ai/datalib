@@ -69,14 +69,12 @@ samples in `system/disk_stats.sqlite`, not this store.
 Nothing the loop decides reads this store: which steps are due and
 what each last succeeded with are in `system/supervisor.sqlite`. So
 losing it loses the logs, metrics and history the app shows, and
-nothing else. A store from an older schema version is
-upgraded in place, keeping its rows. One that will not open, or is at a
-version this build has no upgrade from (a newer build's, say), is
-emptied and remade; the old file is first copied to
-`runs.bak_<UTC stamp>.sqlite` beside it, which `sqlite3` reads and
-nothing deletes, so remove those by hand. A writer that cannot open the
-store at all is refused at its start with an ERROR saying why, and
-nothing is recorded.
+nothing else. So a store from another schema version, older or newer,
+or one that will not open, is emptied and remade, and nothing is copied
+aside: carrying a large store's lines forward took over a minute, and
+every process that opens the store waited for it. A writer that cannot
+open the store at all is refused at its start with an ERROR saying why,
+and nothing is recorded.
 
 ## Every line has an author
 

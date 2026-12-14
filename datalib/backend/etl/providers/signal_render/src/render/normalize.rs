@@ -161,6 +161,7 @@ fn to_item(
         None => (None, Vec::new()),
     };
     NormalizedChatItem {
+        place: None,
         reply_to: None,
         message_uuid: id.uuid,
         author_handle: author_handle(recipients, item),

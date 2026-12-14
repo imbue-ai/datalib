@@ -35,13 +35,13 @@ from library_builder import (
     Source,
     config_texts,
     curated_applets,
-    index_for_library,
     stage,
     step_bindir,
     synthesize,
 )
 from library_builder import curate as serve_and_curate
 from picture_vectors import IMAGE_GROUPS
+from pictures import read_drawn
 from story import SOURCE_OF_KIND, load
 from sync_drivers import PROGRAM_AND_LOCKS, CliDriver
 
@@ -120,12 +120,18 @@ def sources(
     whatsapp = Path("inputs") / "whatsapp" / "WhatsApp"
     novel = stage(workspace, "novel", paths["novel"])
     making_of = stage(workspace, "making_of", paths["pictures"])
-    # A note's date is its file's, and the library's zip keeps none older
-    # than ZIP_EPOCH: so the notes carry that one, before and after a zip.
+    # A note's date is its file's. The novel's carry the oldest a zip can
+    # hold; the note on the pictures, when the last of them was drawn. The
+    # zip gives every file ZIP_EPOCH in the unzipping machine's zone, and a
+    # sync that finds a note's bytes unchanged keeps the date it stored.
     epoch = datetime(*ZIP_EPOCH, tzinfo=UTC).timestamp()
-    for folder in (novel, making_of):
+    pictures_drawn = max(read_drawn().values(), default=None)
+    for folder, at in (
+        (novel, epoch),
+        (making_of, pictures_drawn.timestamp() if pictures_drawn else epoch),
+    ):
         for note in (workspace / folder).rglob("*.md"):
-            os.utime(note, (epoch, epoch))
+            os.utime(note, (at, at))
     kept = {"common": {"download": False}}
 
     def same(params: dict) -> tuple[dict, dict]:
@@ -283,7 +289,6 @@ def main(
         )
         driver.build_config([dag_text])
         driver.sync()
-        index_for_library(Path(step_bin), workspace, library_text, env)
 
         # The curated stores, made through the applets' routes over the
         # library as it will be opened.

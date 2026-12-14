@@ -47,7 +47,7 @@ import { copyText, typedColumns, groupTitle } from "./typedColumns";
 import type { Identity } from "@/api";
 import { handleFromUri } from "./chipLinks";
 import { entities, entityCopyText } from "./entities";
-import { nodes, titleOfNode, useNodeTitle } from "./nodeChip";
+import { nodes, onNodeChipsMoved, titleOfNode, useNodeTitle } from "./nodeChip";
 import { addContactPages, contactPages } from "./contactPages";
 import {
   addedSummary,
@@ -61,7 +61,8 @@ import {
   people,
   sharedName,
 } from "./contacts";
-import { CONTACT } from "@/search/queryText";
+import { CONTACT, chipFor, keyNamed } from "@/search/queryText";
+import { keysOf } from "@/search/field";
 import { dateWallText, datesInText, parseStamp } from "./dates";
 import {
   CHIP_SELECTOR,
@@ -82,6 +83,7 @@ import {
   type DocIndexState,
   type RowsResponse,
   type RowsSpec,
+  type SearchKeySpec,
   type SearchRow,
 } from "@/api";
 import { isUuid, parseNode, writeNode } from "@/uri";
@@ -286,8 +288,17 @@ rows selected ↑ and ↓ move among them alone.</p>
 
 // An unnamed card's name tracks the live query, not just the factory
 // argument — searching from inside the card renames it — and calls a
-// person in it by their name once it is known, and a date as its chip.
-function shownValue(value: string): string | null {
+// person in it by their name once it is known, a date as its chip, and a
+// node by the title its chip shows.
+const searchKeys = shallowRef<SearchKeySpec[]>([]);
+if (isSearch) void keysOf(url).then((keys) => (searchKeys.value = keys));
+function shownValue(value: string, key: string): string | null {
+  const spec = keyNamed(searchKeys.value, key);
+  const chip = spec ? chipFor(spec.values, value) : null;
+  if (chip?.kind === "node") {
+    const facts = nodes.lookup(chip.uri);
+    return facts ? titleOfNode(chip.uri, facts.label, facts) : null;
+  }
   const stamp = parseStamp(value);
   if (stamp) return dateWallText(stamp);
   if (value.startsWith(CONTACT)) {
@@ -303,9 +314,11 @@ function shownValue(value: string): string | null {
 const namesAnswered = ref(0);
 const stopTitlePeople = people.subscribe(() => namesAnswered.value++);
 const stopTitleContacts = contactsById.subscribe(() => namesAnswered.value++);
+const stopTitleNodes = onNodeChipsMoved(() => namesAnswered.value++);
 onBeforeUnmount(() => {
   stopTitlePeople();
   stopTitleContacts();
+  stopTitleNodes();
 });
 // What the card's place is called now: a conversation by its people.
 const { title: placeName } = useNodeTitle(
@@ -313,7 +326,7 @@ const { title: placeName } = useNodeTitle(
   () => props.place?.name ?? "",
 );
 watch(
-  [query, namesAnswered, placeName],
+  [query, namesAnswered, placeName, searchKeys],
   ([q]) =>
     props.ctx.setTitle(
       props.place?.listing
@@ -1793,13 +1806,13 @@ function menuScope(args: MenuFromCellCallbackArgs): MenuScope {
   const targets = resolveTargetRows(anchor);
   const filterCtx = anchor ? buildFilterCtx(colId, anchor) : null;
   // "Filter by Notion Page": the nearest Notion page at or above the
-  // right-clicked row, which `node:` keeps with everything under
+  // right-clicked row, which `under:` keeps with everything under
   // it, its discussions and its sub-pages included. A discussion is a
   // document of its own, so the page is not the row's document.
   const page = anchor ? nearestNotionPage(anchor) : null;
   const notionCtx: FilterCtx | null = page
     ? {
-        key: "node",
+        key: "under",
         header: "Notion Page",
         value: formatSlugUuid(page.name ?? "", page.uuid),
       }

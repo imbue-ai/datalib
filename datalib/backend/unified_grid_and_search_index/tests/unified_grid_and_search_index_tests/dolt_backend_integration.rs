@@ -763,17 +763,21 @@ async fn every_filter_key_is_served_by_an_index() {
         }
     }
     // A key that walks the tree finds its nodes by name among the rows
-    // not inside a document, goes down through those rows alone, and from
-    // a row inside a document down every child. The rows come out by node
-    // and are sorted after. `at:` reads a node's own rows and what is
+    // not inside a document, goes down through those rows alone and what
+    // is filed under each, and from a row inside a document down every
+    // child. The rows come out by node and are sorted after. `at:` reads a node's own rows and what is
     // filed there off the document's index.
     let node = "00000000-0000-4000-8000-000000000001";
     let by_name = "nodes_outside_documents_by_name";
-    let walk = ["nodes_outside_documents_by_parent", "nodes_by_parent"];
+    let walk = [
+        "nodes_outside_documents_by_parent",
+        "nodes_by_parent",
+        "node_filings_by_under",
+    ];
     for (q, wanted) in [
         ("channel:x".to_string(), [&[by_name][..], &walk].concat()),
         ("subject:x".to_string(), [&[by_name][..], &walk].concat()),
-        (format!("node:{node}"), walk.to_vec()),
+        (format!("under:{node}"), walk.to_vec()),
         (format!("at:{node}"), vec!["nodes_in_document"]),
     ] {
         let plan = plan_of(&writer, &q).await;

@@ -2,13 +2,14 @@
 the pictures it is given and the whole prompt, as `make_images.py` draws
 it and the library's note on how the pictures were made shows it; and
 `images/made.toml`, the record of what each picture in the folder was
-drawn from. Standard library only, so the library's build reads it
+drawn from and when. Standard library only, so the library's build reads it
 without Modal."""
 
 from __future__ import annotations
 
 import tomllib
 import zlib
+from datetime import datetime
 from pathlib import Path
 
 MADE = Path(__file__).absolute().parent / "images" / "made.toml"
@@ -115,10 +116,10 @@ def toml_string(s: str) -> str:
     return '"""' + s.replace("\\", "\\\\").replace('"""', '\\"""') + '"""'
 
 
-def write_made(made: dict[str, dict]) -> None:
+def write_made(made: dict[str, dict], drawn: dict[str, datetime]) -> None:
     lines = [
-        "# What each picture in this folder was drawn from, written by",
-        "# make_images.py. A picture with no entry is a placeholder.",
+        "# What each picture in this folder was drawn from and when, written",
+        "# by make_images.py. A picture with no entry is a placeholder.",
     ]
     for image_id in sorted(made):
         m = made[image_id]
@@ -128,6 +129,7 @@ def write_made(made: dict[str, dict]) -> None:
             f'id = "{image_id}"',
             f'model = "{m["model"]}"',
             f"seed = {m['seed']}",
+            f"drawn = {drawn[image_id].isoformat()}",
         ]
         if m.get("references"):
             refs = ", ".join(f'"{f}"' for f in m["references"])
@@ -136,10 +138,18 @@ def write_made(made: dict[str, dict]) -> None:
     MADE.write_text("\n".join(lines) + "\n")
 
 
+def _entries() -> list[dict]:
+    return tomllib.loads(MADE.read_text())["image"] if MADE.exists() else []
+
+
 def read_made() -> dict[str, dict]:
-    if not MADE.exists():
-        return {}
+    """What each drawn picture was drawn from, in the shape `plan` gives."""
     return {
-        m["id"]: {k: v for k, v in m.items() if k != "id"}
-        for m in tomllib.loads(MADE.read_text())["image"]
+        m["id"]: {k: v for k, v in m.items() if k not in ("id", "drawn")}
+        for m in _entries()
     }
+
+
+def read_drawn() -> dict[str, datetime]:
+    """When each drawn picture was drawn, on the clock it was drawn on."""
+    return {m["id"]: m["drawn"] for m in _entries()}

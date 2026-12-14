@@ -153,7 +153,7 @@ source by its id in the config), `kind:` (`Email`,
 `account:` (an email account), `calendar:`, `project:` (a project, a
 repository, a folder a source files its conversations in), `id:` (a row
 by the id its source gave it),
-`node:` (anything in the Library by Datalib's id for it, and
+`under:` (anything in the Library by Datalib's id for it, and
 everything under it), `at:` (what is
 directly in a place, below), `org:` (an organization: a Claude org, a
 Slack workspace, a Discord server), and the id of any
@@ -165,7 +165,7 @@ old ones: `kind:"Address book"` finds what is now `Address Book`. A
 uuid is the one exception: 32 hex digits, with or without the four
 dashes, match the same uuid however it is written and however its
 source stored it, dashed or not, in capitals or not.
-`node:` also takes its uuid at the end of a slug or a link,
+`under:` and `at:` also take a uuid at the end of a slug or a link,
 such as the one a chip copies. A link to a Notion page carries Notion's
 id for the page, not Datalib's, so it goes after `id:` instead.
 
@@ -208,12 +208,16 @@ Slack message is `<channel>#<ts>`, a GitHub comment
 `id:` is the exact match, unlike an id pasted as free text (above):
 the rows whose source id is that value, and nothing else.
 
-`node:` takes the id Datalib gave anything in the Library (a
-channel, a thread, a conversation, a page) and keeps it and everything
-under it, over every month of a chat; Keep only on a Name cell writes
-it. Every row is such a node, a message and a reaction too: a message's
-own id keeps that message and the reactions to it, and a Google Doc
-comment's id keeps the comment and its replies.
+`under:` takes the id Datalib gave anything in the Library (a
+channel, a thread, a conversation, a page, a folder, an album) and keeps
+it and everything under it, however deep, over every month of a chat;
+Keep only on a Name cell writes it. What is filed in a place is under
+it, and under every place above it: `under:` a folder of albums keeps
+the photos in each album, and `under:` a keyword the photos of the
+keywords inside it, as Lightroom shows a collection set or a parent
+keyword. Every row is such a node, a message and a reaction too: a
+message's own id keeps that message and the reactions to it, and a
+Google Doc comment's id keeps the comment and its replies.
 
 `at:` takes a **place** (a channel, a label, a folder, a page with pages
 in it) by its id, or the link its chip copies, and keeps what is
@@ -221,7 +225,7 @@ directly in it: a channel's threads and their messages, the threads
 filed under a label, a page and the pages in it. It also takes a thread
 or a chat, for what is in that. What is in a place below it is not
 directly in it, so a Slack workspace, which holds only channels, finds
-no thread. The Library lists a place with it; `GET
+no thread: `under:` finds those. The Library lists a place with it; `GET
 /library/children` ([the route](applets.md#places)) lists the ids.
 
 ### Writing a time
