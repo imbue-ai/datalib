@@ -701,5 +701,5 @@ where `at:` shows its id; a node
 chip anywhere but the Library card; a document chip in a rendered page (a `datalib:node/` link in
 markdown is not marked as one yet, and would need a resolver for its
 title) or in the search field; a search when a document chip is
-dragged (`node:` could name it); and the title bar's
+dragged (`under:` could name it); and the title bar's
 whole menu on a document chip.

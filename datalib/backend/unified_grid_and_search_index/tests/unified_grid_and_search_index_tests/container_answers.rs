@@ -137,7 +137,7 @@ async fn lightroom_containers_answer_as_recorded() {
     answers(&lightroom_index_path(), "lightroom_containers").await;
 }
 
-/// A row inside a document is named like any node: `node:`
+/// A row inside a document is named like any node: `under:`
 /// with a Google Doc comment's uuid finds the comment and its replies,
 /// and with the Doc's uuid finds them among the Doc's rows. So for every
 /// row inside a document that has rows under it, a Slack message with
@@ -204,10 +204,75 @@ async fn a_row_inside_a_document_is_named_like_any_node() {
         .await
         .expect("walk down from the row");
         assert!(below.len() > 1, "{uuid} holds a row");
-        assert_eq!(found(format!("node:{uuid}")).await, below);
-        let in_document = found(format!("node:{document}")).await;
+        assert_eq!(found(format!("under:{uuid}")).await, below);
+        let in_document = found(format!("under:{document}")).await;
         let missing: Vec<&String> = below.iter().filter(|u| !in_document.contains(u)).collect();
         assert!(missing.is_empty(), "{document} lacks {missing:?}");
     }
     pool.close().await;
+}
+
+/// A document filed under a place is under every place above that one too:
+/// a search from a folder of albums finds the photos filed in its albums,
+/// and one from a keyword the photos of the keywords inside it. The walk
+/// once followed only each node's parent, and found the albums but none of
+/// their photos.
+async fn filed_documents_are_under_every_place_above(index: &Path, deeper: &str) {
+    let root = library(index);
+    let pool = open_readonly(&datalib_core::layout::grid_index_db(&root)).await;
+    let filings = test_sql!(
+        "WITH RECURSIVE above(start, filed, uuid) AS ( \
+           SELECT under_uuid, node_uuid, under_uuid FROM node_filings \
+           UNION SELECT above.start, above.filed, n.parent_uuid FROM datalib_nodes n \
+             JOIN above ON n.uuid = above.uuid WHERE n.parent_uuid IS NOT NULL) \
+         SELECT above.uuid, above.filed, a.kind FROM above \
+           JOIN datalib_nodes a ON a.uuid = above.uuid ORDER BY above.uuid, above.filed"
+    )
+    .query()
+    .fetch_all(&pool)
+    .await
+    .expect("list each filed document with every node above its filing");
+    assert!(
+        filings.iter().any(|f| f.get::<String, _>("kind") == deeper),
+        "the fixture files a document under a place inside a {deeper}"
+    );
+    let repo = DoltRepo::open(root.clone()).await.expect("open the repo");
+    let mut missing = Vec::new();
+    for filing in &filings {
+        let start: String = filing.get("uuid");
+        let filed: String = filing.get("filed");
+        let rows: Vec<String> =
+            test_sql!("SELECT uuid FROM datalib_nodes WHERE uuid = ?1 OR document_uuid = ?1")
+                .query_scalar()
+                .bind(&filed)
+                .fetch_all(&pool)
+                .await
+                .expect("list the filed document's rows");
+        assert!(!rows.is_empty(), "{filed} has rows");
+        let q = parse_query(&format!("under:{start}"));
+        assert_eq!(q.refusal(), None, "under:{start}");
+        let found = repo
+            .ordered_uuids(&q, &[], &[])
+            .await
+            .unwrap_or_else(|e| panic!("under:{start}: {e}"))
+            .uuids;
+        missing.extend(
+            rows.iter()
+                .filter(|r| !found.contains(r))
+                .map(|r| format!("under:{start} lacks {r} (filed {filed})")),
+        );
+    }
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
+    pool.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tng_filed_documents_are_under_every_place_above() {
+    filed_documents_are_under_every_place_above(&fixture_db_path(), "Apple Photos Folder").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lightroom_filed_documents_are_under_every_place_above() {
+    filed_documents_are_under_every_place_above(&lightroom_index_path(), "Lightroom Collection")
+        .await;
 }

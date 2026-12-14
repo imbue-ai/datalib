@@ -479,7 +479,7 @@ besides components:
   selection and scroll; a hidden view asks nothing and catches up when
   shown. `within` holds the search to a place of the Library, by its
   `datalib:` name, and to everything under it (`library.ts::placeTerm`:
-  `node:` for a node, `source:` for a source's data, which
+  `under:` for a node, `source:` for a source's data, which
   `withinSource` names), and `withinName` is what the place is called;
   the card is titled
   "<search> in <place>", and the crumbs over it are the place's.
