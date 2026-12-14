@@ -47,8 +47,8 @@ import {
 import { dateCell } from "@/cards/dates";
 import { timeView, type TimeView } from "@/config/timeView";
 import { watch } from "vue";
-import { entries, entryCell } from "@/cards/entities";
-import { nodeCell, nodes, onNodeChipsMoved, titleOfNode } from "@/cards/nodeChip";
+import { entities, entries, entryCell } from "@/cards/entities";
+import { nodeCell, nodeLook, nodes, onNodeChipsMoved, titleOfNode } from "@/cards/nodeChip";
 import { fieldChipMenu, toggleNegate, type FieldMenuId } from "./chipMenu";
 import {
   chipFor,
@@ -186,9 +186,11 @@ function answerOf(chip: ChipRef): unknown {
       return `${look.text}\n${look.photo ?? ""}`;
     }
     case "node": {
-      // What it draws also moves with the people it is named after or by.
+      // What it draws also moves with the people it is named after or by,
+      // and for a group or a step, with what `entities` says of it.
       const facts = nodes.lookup(chip.uri);
-      return facts ? nodeCell(chip.uri, facts.label)?.outerHTML : undefined;
+      if (!facts) return undefined;
+      return JSON.stringify([nodeLook(chip.uri, facts), entities.get(chip.uri) ?? null]);
     }
   }
 }
