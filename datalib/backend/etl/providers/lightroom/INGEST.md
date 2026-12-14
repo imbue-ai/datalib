@@ -931,6 +931,22 @@ Lightroom's People view shows them), and each collection and set — an
 empty one too. A smart collection sits among them and holds nothing: the
 catalog keeps its rules (`AgLibraryCollectionContent`), not its members.
 
+Each container keeps its node through a rename or a move inside
+Lightroom, because its uuid comes from the catalog's id for it rather
+than its name or path:
+
+- **A keyword or collection** by its table's `id_local`. A collection
+  has no `id_global`.
+- **A folder** by its `AgLibraryFolder.id_global`.
+- **A root folder** by its own `AgLibraryFolder` row, the one whose
+  `pathFromRoot` is empty, not by its `AgLibraryRootFolder` row. Test
+  catalogs 02 and 03 each have a new `AgLibraryRootFolder` row, a new
+  `id_local` and `id_global` for the same `absolutePath`, made when the
+  copied catalog was pointed at the photos, while the folder row under
+  it kept its `id_global` in all four.
+- **A folder level or a root with no `AgLibraryFolder` row** by its
+  path, so renaming it makes a new node.
+
 A photo's keywords are `keyword:` terms, the people tagged on its faces
 or by person keywords `pictured:` terms (which `with:` reads too), its
 stars a `rating:` term, and every collection it is a member of a
