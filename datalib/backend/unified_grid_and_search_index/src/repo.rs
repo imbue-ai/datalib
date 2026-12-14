@@ -76,6 +76,13 @@ pub trait IndexRepo: Send + Sync {
     /// The sources that hold places at their top, by id.
     async fn sources_with_places(&self) -> Result<Vec<String>, RepoError>;
 
+    /// How many rows are below each of `nodes` ([`crate::places::ITEMS_BELOW_SQL`]),
+    /// keyed by uuid; a node the index holds nothing below is absent.
+    async fn items_below(
+        &self,
+        nodes: &[String],
+    ) -> Result<std::collections::HashMap<String, i64>, RepoError>;
+
     /// The node `uuid` names, `None` when the index holds none.
     async fn node(&self, uuid: &str) -> Result<Option<crate::places::Node>, RepoError>;
 

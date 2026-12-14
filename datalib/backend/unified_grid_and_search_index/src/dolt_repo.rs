@@ -1228,6 +1228,23 @@ impl IndexRepo for DoltRepo {
         }
     }
 
+    async fn items_below(
+        &self,
+        nodes: &[String],
+    ) -> Result<std::collections::HashMap<String, i64>, RepoError> {
+        let Some(mut at) = self.pinned().await? else {
+            return Ok(std::collections::HashMap::new());
+        };
+        let nodes = serde_json::to_string(nodes).map_err(|e| RepoError::Internal(e.to_string()))?;
+        let rows: Vec<(String, i64)> = places::ITEMS_BELOW_SQL
+            .query_as()
+            .bind(nodes)
+            .fetch_all(&mut *at.tx)
+            .await
+            .map_err(|e| RepoError::Internal(format!("count the rows below the nodes: {e}")))?;
+        Ok(rows.into_iter().collect())
+    }
+
     async fn source_ids(&self) -> Result<Vec<String>, RepoError> {
         let Some(mut at) = self.pinned().await? else {
             return Ok(Vec::new());
