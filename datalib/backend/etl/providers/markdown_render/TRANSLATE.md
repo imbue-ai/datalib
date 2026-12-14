@@ -56,8 +56,8 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   slug `captains-log-stardate-411537` are one key. A heading repeated in
   a note gets the occurrence after the key, from the second on. The
   entity kind is `heading`, or `heading_in_note_id` in a note known by
-  its `id:`. A heading whose line gives it an id is keyed by the id's
-  key instead (`heading_id`, `heading_id_in_note_id`), so renaming it
+  its `id:`. A heading whose line gives it an id is keyed by the id
+  instead (`heading_id`, `heading_id_in_note_id`), so renaming it
   keeps its uuid; renaming one with no id changes it, and a link to the
   old name then opens nothing (§"Ids").
 - **Each heading is a row** of the note's document, kind `Heading`
@@ -100,7 +100,8 @@ that a rename or a move keeps its uuid:
   `{#id .class key=value}` after a space, whose `#id` is the id (a block
   of only attributes gives none, and is taken off the name too, as
   Pandoc does), or Obsidian's block id, `^id` after a space, of letters,
-  digits and dashes. Its key is the id's `headings::key`. The id is not
+  digits and dashes. An id is matched as written, as Pandoc and
+  Obsidian match it, so `scene-1-22` and `scene-12-2` are two. The id is not
   in the heading's row name, in its key for the title rule above, or on
   the drawn page: the line is drawn again without it.
 
@@ -129,8 +130,8 @@ the store holds at that thing in the library (`src/render/links.rs`):
 - A heading in the link, `[[Name#Heading]]`, `[text](Name.md#heading)`,
   or `[[#Heading]]` and `[text](#heading)` in the same note, names the
   heading's own row instead: `datalib:node/<section>`, the uuid of the
-  section the heading starts. The heading is the one whose id has that
-  key, else the first whose text does; a heading the note does not have
+  section the heading starts. The heading is the one whose id is the
+  text after `#`, as written, else the first whose text has its key; a heading the note does not have
   still gets the name its text would, which then opens nothing. Of
   Obsidian's `[[Name#Heading#Subheading]]` the last heading is the one
   named. A link to a block (`[[Name#^id]]`) names the heading with that

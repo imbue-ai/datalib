@@ -90,7 +90,18 @@ def mark_volume(text: str, scenes: dict[int, list[Scene]]) -> str:
     scene's heading put in. A scene whose `starts` opens no paragraph of
     its chapter, or more than one, stops the build."""
     head, *rest = re.split(r"(?m)^(?=## Chapter \d+$)", text)
-    out = [head.replace("---\n\n", "locations:\n---\n\n", 1)]
+    volume = re.search(r"(?m)^# Volume (\w+)$", head)
+    assert volume, "a volume opens with its `# Volume <n>` heading"
+    # Ids, so a link to a volume, a chapter or a scene survives a rename:
+    # the volume's in its properties, a chapter's in Pandoc's `{#id}`, a
+    # scene's in Obsidian's `^id`, beside the Dataview and Map View lines.
+    out = [
+        head.replace(
+            "---\n\n",
+            f"id: volume-{volume.group(1).lower()}\nlocations:\n---\n\n",
+            1,
+        )
+    ]
     for chapter in rest:
         heading, body = chapter.split("\n", 1)
         m = CHAPTER.match(heading)
@@ -114,10 +125,17 @@ def mark_volume(text: str, scenes: dict[int, list[Scene]]) -> str:
                 raise SystemExit(f"scenes.toml: chapter {n}'s scenes are out of order")
             at = hits[0]
             paragraphs[at] = "\n\n".join(
-                [f"### {n}.{number} {s.title}", "\n".join(markers(s)), paragraphs[at]]
+                [
+                    f"### {n}.{number} {s.title} ^scene-{n}-{number}",
+                    "\n".join(markers(s)),
+                    paragraphs[at],
+                ]
             )
         out.append(
-            "\n\n".join([heading, "\n".join(markers(first)), *paragraphs]) + "\n\n"
+            "\n\n".join(
+                [f"{heading} {{#chapter-{n}}}", "\n".join(markers(first)), *paragraphs]
+            )
+            + "\n\n"
         )
     return "".join(out).rstrip("\n") + "\n"
 

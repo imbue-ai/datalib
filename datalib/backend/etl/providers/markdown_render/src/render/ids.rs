@@ -77,8 +77,9 @@ pub struct NoteHeading {
     pub at: usize,
     /// Its text's [`headings::key`].
     pub text_key: String,
-    /// The key of the id its line gives it, unless an earlier heading has
-    /// that id.
+    /// The id its line gives it, as written, unless an earlier heading
+    /// has that id. Ids are told apart as written, as Pandoc and Obsidian
+    /// tell them: `scene-1-22` is not `scene-12-2`.
     pub id: Option<String>,
 }
 
@@ -101,16 +102,17 @@ pub struct NoteIds {
 }
 
 impl NoteIds {
-    /// The heading a link's `#…` names: the one whose id is `key`, else
-    /// the first whose text is.
-    pub fn named(&self, key: &str) -> Option<&NoteHeading> {
-        self.with_id(key)
+    /// The heading a link's `#written` names: the one whose id is
+    /// `written`, else the first whose text has `written`'s key.
+    pub fn named(&self, written: &str) -> Option<&NoteHeading> {
+        let key = headings::key(written);
+        self.with_id(written)
             .or_else(|| self.headings.iter().find(|h| h.text_key == key))
     }
 
-    /// The heading whose id is `key`: what a link's `#^…` names.
-    pub fn with_id(&self, key: &str) -> Option<&NoteHeading> {
-        self.headings.iter().find(|h| h.id.as_deref() == Some(key))
+    /// The heading whose id is `id`: what a link's `#^id` names.
+    pub fn with_id(&self, id: &str) -> Option<&NoteHeading> {
+        self.headings.iter().find(|h| h.id.as_deref() == Some(id))
     }
 
     /// The heading cut piece `at` starts.
@@ -149,7 +151,7 @@ pub fn of_note(text: &str) -> NoteIds {
         };
         let (name, id) = of_heading(written);
         names.push((at, name));
-        let mut id = id.map(headings::key).filter(|k| !k.is_empty());
+        let mut id = id.map(str::to_string);
         if let Some(key) = &id {
             if let Some(first) = ids.with_id(key).map(|h| h.at) {
                 let first = names
@@ -227,7 +229,7 @@ mod tests {
 
     #[test]
     fn a_repeated_id_names_the_heading_that_has_it() {
-        let text = "---\nid: log\n---\n# Log\n## Warp core {#engines}\n## Nacelles ^engines\n## Deck ^deck\n";
+        let text = "---\nid: log\n---\n# Log\n## Warp core {#engines}\n## Nacelles ^engines\n## Deck ^deck\n## Hull ^Deck\n";
         let ids = of_note(text);
         assert_eq!(ids.note.as_deref(), Some("log"));
         let keyed: Vec<_> = ids
@@ -241,7 +243,8 @@ mod tests {
                 ("log", None),
                 ("warpcore", Some("engines")),
                 ("nacelles", None),
-                ("deck", Some("deck"))
+                ("deck", Some("deck")),
+                ("hull", Some("Deck"))
             ]
         );
         assert_eq!(

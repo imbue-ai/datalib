@@ -214,14 +214,13 @@ impl Vault {
     fn heading_named<'a>(&'a self, path: &str, fragment: &'a Fragment) -> Option<HeadingKey<'a>> {
         let ids = self.ids_of(path);
         match fragment {
-            Fragment::Block(key) => Some(HeadingKey::Id(ids.with_id(key)?.id.as_deref()?)),
-            Fragment::Heading(key) => Some(match ids.named(key) {
-                Some(h) => match &h.id {
+            Fragment::Block(id) => Some(HeadingKey::Id(ids.with_id(id)?.id.as_deref()?)),
+            Fragment::Heading { written, key } => {
+                Some(match ids.named(written).and_then(|h| h.id.as_deref()) {
                     Some(id) => HeadingKey::Id(id),
                     None => HeadingKey::Text { key, nth: 1 },
-                },
-                None => HeadingKey::Text { key, nth: 1 },
-            }),
+                })
+            }
         }
     }
 
@@ -389,22 +388,22 @@ fn note_image(named: Named<'_>, images: &mut BTreeSet<String>) {
 /// What a link's `#…` names, by its key: a heading, the last of
 /// Obsidian's `Heading#Subheading`, or a block (`#^id`).
 enum Fragment {
-    Heading(String),
+    /// The text after `#` as written, and its key.
+    Heading { written: String, key: String },
+    /// The id after `#^`, as written.
     Block(String),
 }
 
 impl Fragment {
     fn of(fragment: &str) -> Option<Self> {
-        let last = fragment.rsplit('#').find(|h| !h.trim().is_empty())?;
-        let (block, text) = match last.trim_start().strip_prefix('^') {
-            Some(id) => (true, id),
-            None => (false, last),
-        };
-        let key = Some(headings::key(text)).filter(|k| !k.is_empty())?;
-        Some(if block {
-            Self::Block(key)
-        } else {
-            Self::Heading(key)
+        let last = fragment.rsplit('#').find(|h| !h.trim().is_empty())?.trim();
+        if let Some(id) = last.strip_prefix('^') {
+            return (!id.is_empty()).then(|| Self::Block(id.to_string()));
+        }
+        let key = headings::key(last);
+        (!key.is_empty()).then(|| Self::Heading {
+            written: last.to_string(),
+            key,
         })
     }
 }

@@ -767,6 +767,9 @@ def write_pictures_note(story: Story, out: Path) -> None:
     wanted, made, when = plan(story), read_made(), read_drawn()
     (out / "pictures").mkdir(parents=True)
     lines = [
+        "---",
+        "id: how-the-pictures-were-made",
+        "---",
         f"# {NOTE_TITLE}",
         "",
         textwrap.fill(
@@ -801,7 +804,7 @@ def write_pictures_note(story: Story, out: Path) -> None:
             drawn = f"Not drawn yet: the picture is a placeholder until `make_images.py` draws it with {w['model']}."
         return [
             "",
-            f"### {title}",
+            f"### {title} ^{image_id.replace('_', '-')}",
             "",
             *dated,
             f"![{title}](pictures/{image_id}.jpg)",
